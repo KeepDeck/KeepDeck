@@ -1,0 +1,1696 @@
+//! The views of one terminal: which of them show it, where each stands in
+//! its history, and when each is drawn. One row per view.
+//!
+//! - **Shown or hidden.** The page's layout lists the views that show the
+//!   terminal ([`Event::Laid`]); a view it no longer lists is hidden and
+//!   keeps its place until the page lets it go ([`Event::Gone`]) or the
+//!   terminal is freed. A view is drawn only while it is shown, so a
+//!   terminal no view shows hands out no Frame — its program is still read
+//!   and answered.
+//! - **An open update.** While the terminal holds an update open
+//!   ([`Event::Held`]) its screen is half built and its history may be set
+//!   aside: no view is drawn, nor seated against it. What moves a view
+//!   meanwhile is kept in its row, and the screen's change that shows the
+//!   update ([`Event::Changed`]) draws every shown view as it stands then.
+//! - **The size.** The terminal takes the size of the view listed first: a
+//!   hidden view never sizes it, and it keeps one screen, of that size.
+//!   Every view is drawn at its own size: the history laid out at its
+//!   width, the screen cut to it.
+//! - **The place.** A view follows the newest output, or is pinned to a row
+//!   of the history and a part of a row below that row's top
+//!   ([`Position`]). Output never moves a pinned view; the person's own
+//!   keys and paste bring every view back to the bottom, the deck's text
+//!   moves none. Where a view stands is settled against the history in the
+//!   step that draws it ([`seat`]), with the content it shows: a row the
+//!   history evicted gives way to the oldest one held, and a view whose row
+//!   ED3 or RIS wiped goes back to the bottom — unless the program printed
+//!   the row again, and then it stays on it.
+//! - **The wheel.** A turn is counted in whole lines, the rest carried per
+//!   view (xterm's `getLinesScrolled`) — a turn the screen does not read
+//!   carries nothing — for the program's report or arrow keys; whether it
+//!   goes to the program or scrolls the view — by the turn's points — is
+//!   the terminal's screen's to say.
+//! - **The glide.** After a gesture a pinned view whose last turn the
+//!   screen scrolled glides on — one whose turn went to the program does
+//!   not: its segment rides in the view's Frame, which whoever draws cuts
+//!   on every display refresh; the machine hears only its start, its halt
+//!   and its stop, and then adds the distance it went to the view's
+//!   place. Each change of the screen also adds the distance gone by then
+//!   and starts the glide anew from there at the speed it has then — the
+//!   same glide, as its decay keeps no memory — so the view is seated
+//!   against the history where it stands, the line it shows, not where it
+//!   started gliding.
+//!
+//! - **The page keys.** Shift+PageUp and Shift+PageDown page a view by its
+//!   rows less one, as xterm does: nothing goes to the program.
+//! - **The focus.** The page says which view has the focus. The
+//!   terminal's program hears whether any of its views has it — when that
+//!   changes ([`Effect::Focused`]). The view with the focus draws the
+//!   cursor in the program's shape, blinking every [`BLINK`] — shown anew
+//!   when the focus comes, the person writes or composes — or, while the
+//!   program asks for a steady cursor ([`Event::Blinks`]), always shown,
+//!   with no timer; every other view draws it hollow. Where the text input
+//!   stands in the view with the focus — the cursor's cell, after the text
+//!   an input method composes, whether the program shows its cursor or
+//!   hides it — is told when it changes ([`Effect::Caret`]), as the view is
+//!   drawn; while the cursor's line is not shown, where it was told last
+//!   stands.
+//! - **Composition.** An input method's text not committed yet is kept in
+//!   its view's row and drawn at the cursor; the grid is untouched.
+//! - **Input.** The layout says whether the person's input through a view
+//!   reaches the program. Through a view without it, nothing does: a press
+//!   or a drag selects as if the program did not hear the mouse, and shows
+//!   the pointer so; an Option+click walks no cursor; the wheel never goes
+//!   to the program — on the main screen it scrolls the view, on the
+//!   alternate one it does nothing; the view draws the focus, but the
+//!   program hears only the focus of a view with input — told anew when
+//!   the focused view's input changes; nothing is composed in it; and a
+//!   key, typed text or a paste of the pasteboard it names is not written
+//!   ([`writes`]). The page keys still page it.
+//!
+//! Distances are points (the page's CSS px), and a view's place counts
+//! down: positive toward newer output. A scroll or a glide speed arrives
+//! with the scroll event's sign — positive toward older output — and is
+//! turned here, in [`Event::Scrolled`] and [`Event::Glided`] alone. Time is
+//! the events' own, on the system's uptime clock; the timers — the glide's
+//! stop, the blink — are fired back as events.
+//!
+//! - **The pointer** ([`press`]) selects in a view, or the program hears
+//!   it while it tracks the mouse in SGR and Shift is not held; it drags the
+//!   scrollbar's thumb, pages from its track, moves the shell's cursor on
+//!   an Option+click and shows the link under it underlined — read again
+//!   each time the view is drawn anew while the pointer stays still over
+//!   it, as its text may have moved. Each view keeps its selection, which
+//!   a person's input, a switch of the screens and the history's eviction
+//!   clear, and tells whether it has one and what the pointer shows over
+//!   it when that changes.
+//! - **The scrollbar** follows the display's style: beside the grid,
+//!   always shown, or over it, shown while the view scrolls and a second
+//!   after, and while the pointer is over it. Its thumb stands where the
+//!   view was drawn last.
+//! - **The search.** Each view keeps its own ([`super::search`]): a Find
+//!   reads the screen's lines at once ([`Effect::Rescan`]) and the history
+//!   in chunks toward the oldest line, each told back after whatever waits
+//!   ([`Effect::Scan`]), so output and input are read between two of them;
+//!   no chunk is read while an update is held — the screen's next change
+//!   goes on with it. Before every change of the screen its search is told
+//!   what the history holds now, and the screen's lines are read again, in
+//!   time for the change to draw them. A switch of the screens ends it. Its
+//!   hits are drawn under the selection and the link; a hit it moves to is
+//!   shown where the view is next drawn ([`seat`]), and the view stays
+//!   there, at the bottom too, until the person moves it. What it tells the
+//!   page is told when it changes ([`Effect::Found`]).
+
+#[cfg(test)]
+mod tests;
+
+mod press;
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use keepdeck_fsm::{stay, to, Next, Owed};
+use keepdeck_vt::{LineNo, Mods, MouseAction, MouseButton, MouseEvent, RenderView, RowId, Toward};
+
+use super::display::ScrollerStyle;
+use super::frame::{
+    self, Bar, Caret, CursorLook, Highlight, HighlightKind, Shape, TextPoint, Thumb, Viewport,
+};
+use super::gesture::CssPoint;
+use super::keys::{Page, Writer};
+use super::layout::{Listed, ViewId};
+use super::metrics::CellMetrics;
+use super::pointer::{Hit, Hover, Pointer, ALT_CLICK, DRAG_TICK};
+use super::scroll::{self, offset_at, stops_after, Segment, SCROLL_BOTTOM_EPSILON};
+use super::search::{
+    self, Change, Chunk, Finding, Findings, Found, History, Rescan, Scanned, Search,
+};
+use super::selection::{Selection, Unit};
+use super::terminal::Grid;
+
+/// The cell of the display the views are shown on, and its scale: what
+/// turns points into physical px and rows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    pub cell: CellMetrics,
+    pub scale: f64,
+}
+
+impl Metrics {
+    /// A row's height in points; none for a cell or a scale that measures
+    /// nothing.
+    pub fn row_pt(&self) -> Option<f64> {
+        let row_pt = f64::from(self.cell.height) / self.scale;
+        (row_pt > 0.0 && row_pt.is_finite()).then_some(row_pt)
+    }
+}
+
+/// Where a view stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Position {
+    /// At the bottom: the newest rows, whatever comes.
+    Follow,
+    /// Row `top` — a row at the view's width — at the view's top edge,
+    /// `into` points of it above the edge (`0 ≤ into <` a row's height), as
+    /// the history stood after `wipes` wipes of it; `revealed` while it
+    /// stands where its search put it to show a hit, and the person has not
+    /// moved it since.
+    Pinned {
+        top: RowId,
+        into: f64,
+        wipes: u64,
+        revealed: bool,
+    },
+}
+
+/// A glide's or a blink's attempt: what its timer names.
+pub use super::attempt::Attempt;
+
+/// How long the cursor of the view with the focus stays shown, and then
+/// hidden, as it blinks (xterm's blink interval).
+pub const BLINK: Duration = Duration::from_millis(600);
+
+/// How long a scrollbar over the content stays shown after its view
+/// scrolled.
+pub const FADE: Duration = Duration::from_secs(1);
+
+/// The width, in points, of the strip along a view's right edge over which
+/// a scrollbar over the content shows and takes the pointer — the width
+/// xterm 5.5 reserves for one beside it.
+pub const BAR_ZONE: f64 = 15.0;
+
+/// The least height of a thumb, in points: what a long history leaves to
+/// grab.
+pub const LEAST_THUMB: f64 = 20.0;
+
+/// One terminal's views.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Views {
+    rows: BTreeMap<ViewId, Row>,
+    /// The shown views, in the layout's order; the other rows are hidden.
+    listed: Vec<ViewId>,
+    /// The terminal's size.
+    size: Grid,
+    metrics: Option<Metrics>,
+    /// The terminal holds an update open: nothing is drawn but by its
+    /// screen's change.
+    held: bool,
+    /// The view with the focus, if one of the terminal's has it.
+    focused: Option<ViewId>,
+    /// The focused view's cursor blink.
+    blink: Blink,
+    /// Where the text input stood in a view with the focus, as last told.
+    caret: Option<(ViewId, Caret)>,
+    /// How the display shows scrollbars.
+    style: ScrollerStyle,
+    /// The buffer the screen shows — the alternate one or not — and the
+    /// lines it holds as a search reads them, as last told.
+    buffer: Option<(bool, History)>,
+    /// The screen's change is told ([`Event::Buffer`]) and not drawn yet
+    /// ([`Event::Changed`]): what changes meanwhile is drawn by it.
+    changing: bool,
+    /// The last attempt given.
+    last: Attempt,
+}
+
+/// The lines of a screen no change of which was told yet: none above its
+/// first.
+const UNTOLD: History = History {
+    first: LineNo(0),
+    live: LineNo(0),
+    wipes: 0,
+};
+
+/// The cursor's blink, as the program asks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Blink {
+    /// It asks for a steady cursor: always shown, with no timer.
+    Steady,
+    /// It asks for a blinking one, or asks nothing: shown or not, and the
+    /// attempt its timer names.
+    Blinking { on: bool, attempt: Attempt },
+}
+
+impl Blink {
+    /// Whether the cursor shows now.
+    fn on(self) -> bool {
+        match self {
+            Blink::Steady => true,
+            Blink::Blinking { on, .. } => on,
+        }
+    }
+}
+
+/// One view of the terminal.
+#[derive(Clone, Debug, PartialEq)]
+struct Row {
+    /// Its size in cells.
+    grid: Grid,
+    /// The person's input through it reaches the program, as last laid.
+    input: bool,
+    /// Where it stood when it was last drawn.
+    position: Position,
+    /// The points it has moved since, down: not seated yet.
+    owed: f64,
+    /// The part of a line its wheel turns carry, with the turns' sign.
+    partial: f64,
+    /// The screen said its last wheel turn scrolls it: a turn that went to
+    /// the program, or did nothing, leaves no glide to follow it.
+    scrolled: bool,
+    glide: Option<Glide>,
+    /// The text an input method composes in it and has not committed.
+    preedit: Option<String>,
+    /// Its selection: one with nothing in it still anchors a Shift+click.
+    selection: Option<Selection>,
+    /// What the pointer pressed in it and holds.
+    press: Option<Press>,
+    /// What the pointer over it shows, as last told.
+    hover: Hover,
+    /// The link under the pointer, underlined.
+    link: Option<Unit>,
+    /// The pointer over its text holding nothing, as last told: where what
+    /// lies under it is read again when the text moves under it.
+    hovering: Option<Pointer>,
+    /// Where its thumb stood when it was last drawn.
+    thumb: Option<Thumb>,
+    /// The pointer is over its scrollbar.
+    over_bar: bool,
+    /// Its scrollbar over the content shows a while after it scrolled,
+    /// until this attempt's timer.
+    fade: Option<Attempt>,
+    /// Where down the rows above the bottom's the thumb was dragged to, as
+    /// a fraction of them: where it stands once drawn.
+    jump: Option<f64>,
+    /// Its search.
+    finding: Option<Finding>,
+    /// Its search's Find has not had the screen's lines read yet: nothing
+    /// of it is told until they are, so the page never hears of a count
+    /// before it.
+    answering: bool,
+    /// Where the hit its search moved to starts: shown once drawn.
+    reveal: Option<TextPoint>,
+}
+
+/// What the pointer pressed in a view and holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Press {
+    /// A selection: the pointer last told — where a drag past the view goes
+    /// on from at each tick, `beyond` lines a tick, the tick's attempt —
+    /// and the attempt of the time an Option+click still moves the cursor
+    /// in.
+    Select {
+        pointer: Pointer,
+        beyond: i32,
+        tick: Option<Attempt>,
+        alt: Option<Attempt>,
+    },
+    /// The thumb, grabbed `grab` points below its top.
+    Thumb { grab: f64 },
+    /// The track: it paged once.
+    Track,
+    /// A press the program heard: its moves and its release are its too.
+    Report,
+}
+
+/// A view's glide: from where the view stands, at `segment`'s speed from
+/// its time (points, positive down, `o0` 0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Glide {
+    segment: Segment,
+    attempt: Attempt,
+}
+
+/// What reaches a terminal's views.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// The page's layout lists these views of the terminal, in its order,
+    /// each at its size, taking input or not; every other view is hidden.
+    Laid(Vec<Listed>),
+    /// The page let these views go: their holes left the page, and no
+    /// layout lists them again.
+    Gone(Vec<ViewId>),
+    /// The display's cell and scale.
+    Metrics(Metrics),
+    /// The terminal's screen changed at `at` — shown whole, an update held
+    /// open included: what its views show is drawn anew, a gliding one
+    /// from where its glide stands then.
+    Changed { at: Duration },
+    /// The terminal holds an update open, or holds none any more — the
+    /// [`Event::Changed`] that shows it comes next.
+    Held(bool),
+    /// The gesture scrolls `view` by `by` points (positive toward older
+    /// output), the pointer at `point` with `mods` held, at `at`: a turn
+    /// for the screen to place.
+    Wheel {
+        view: ViewId,
+        by: f64,
+        point: CssPoint,
+        mods: Mods,
+        at: Duration,
+    },
+    /// The screen said the turn scrolls `view`: by `by` points, positive
+    /// toward older output, at `at`.
+    Scrolled { view: ViewId, by: f64, at: Duration },
+    /// `view` glides on from `at` at `v` points a second, positive toward
+    /// older output — if the screen scrolled it with its last turn.
+    Glided { view: ViewId, v: f64, at: Duration },
+    /// `view`'s glide stops at `at`.
+    Halted { view: ViewId, at: Duration },
+    /// A glide's timer: it has stopped by now.
+    Stopped { view: ViewId, attempt: Attempt },
+    /// Input went to the program.
+    Wrote(Writer),
+    /// A page key pressed in `view` at `at`: it moves `toward` older output
+    /// or newer.
+    Page {
+        view: ViewId,
+        toward: Page,
+        at: Duration,
+    },
+    /// The text an input method composes in `view`; empty: none.
+    Preedit { view: ViewId, text: String },
+    /// `view` gained the focus, or lost it.
+    Focus { view: ViewId, on: bool },
+    /// The blink's timer.
+    Blinked(Attempt),
+    /// The program asks for a blinking cursor, or for a steady one: told
+    /// before each change of the screen.
+    Blinks(bool),
+    /// `view` was drawn standing at `position`, `used` points of what it
+    /// owed seated, the text input at `caret` in it, its thumb at `thumb`:
+    /// the answer to its [`Effect::Draw`], before its next one.
+    Seated {
+        view: ViewId,
+        position: Position,
+        used: f64,
+        caret: Option<Caret>,
+        thumb: Option<Thumb>,
+    },
+    /// The pointer over `view` at `at`, `hit` what lies under it, the
+    /// program hearing the mouse (`tracking`) or not.
+    Pointer {
+        view: ViewId,
+        pointer: Pointer,
+        hit: Box<Hit>,
+        tracking: bool,
+        at: Duration,
+    },
+    /// What lies under `view`'s still `pointer` now, read again as its text
+    /// moved under it ([`Effect::Under`]), the program hearing the mouse
+    /// (`tracking`) or not.
+    Under {
+        view: ViewId,
+        pointer: Pointer,
+        hit: Box<Hit>,
+        tracking: bool,
+    },
+    /// Select all of `view`'s buffer: its lines `first` to `last`.
+    SelectAll {
+        view: ViewId,
+        first: LineNo,
+        last: LineNo,
+    },
+    /// The screen shows the alternate buffer or not, holding the lines of
+    /// `history`: told before each change of the screen.
+    Buffer { alt: bool, history: History },
+    /// The page asks `search` of `view`'s search: a Find's query is the
+    /// selection's text already, when it offered it ([`search::offer`]).
+    Search { view: ViewId, search: Search },
+    /// A chunk of `view`'s search's reading under `attempt` found
+    /// `scanned`.
+    Scanned {
+        view: ViewId,
+        attempt: Attempt,
+        scanned: Scanned,
+    },
+    /// `view`'s search read the live lines again under `attempt`, from line
+    /// `from` on: they hold `hits`.
+    Rescanned {
+        view: ViewId,
+        attempt: Attempt,
+        from: LineNo,
+        hits: Vec<search::Hit>,
+    },
+    /// How the display shows scrollbars.
+    Scroller(ScrollerStyle),
+    /// A tick of a drag past `view`.
+    Dragging { view: ViewId, attempt: Attempt },
+    /// The time an Option+click in `view` moves the cursor in is over.
+    Lapsed { view: ViewId, attempt: Attempt },
+    /// `view`'s scrollbar over the content fades.
+    Faded { view: ViewId, attempt: Attempt },
+    /// The terminal is freed.
+    Free,
+}
+
+/// What the views ask, in order.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    /// The terminal takes this size; once it has, its screen changed.
+    Size(Grid),
+    /// Draw a view: seat it ([`seat`]), hand over its Frame, answer
+    /// [`Event::Seated`].
+    Draw(Draw),
+    /// A wheel turn for the terminal's screen to place: `lines` whole lines
+    /// at `event`, or a scroll of the view by `by` points ([`Event::Scrolled`]
+    /// at `at`).
+    Turn {
+        view: ViewId,
+        event: MouseEvent,
+        lines: u32,
+        by: f64,
+        at: Duration,
+    },
+    /// The view is gone with its terminal: let it go.
+    Release(ViewId),
+    /// The page let the view go: the screen keeps none of the rows it
+    /// showed from packing any more, though no frame closes.
+    Gone(ViewId),
+    /// Whether a view of the terminal that takes input has the focus
+    /// changed: its program hears it.
+    Focused(bool),
+    /// The text input of the view with the focus stands at `caret` now.
+    Caret { view: ViewId, caret: Caret },
+    /// The program hears the mouse: report `event` to it.
+    Report(MouseEvent),
+    /// An Option+click: walk the shell's cursor to this cell of the
+    /// screen, as the person's input.
+    Cursor(GridPoint),
+    /// Tell `view` again what lies under `pointer`, where the view stands
+    /// now ([`Event::Pointer`]).
+    Hit { view: ViewId, pointer: Pointer },
+    /// Tell `view` what lies under its still `pointer`, where the view
+    /// stands now ([`Event::Under`]).
+    Under { view: ViewId, pointer: Pointer },
+    /// Whether `view` has a selection changed.
+    Selected { view: ViewId, has: bool },
+    /// What the pointer over `view` shows changed.
+    Hovered { view: ViewId, hover: Hover },
+    /// Read `chunk` of `view`'s search's reading of the history, and tell
+    /// what it found ([`Event::Scanned`]) after whatever waits.
+    Scan { view: ViewId, chunk: Chunk },
+    /// Read `view`'s live lines again for its search, at once, and tell
+    /// what they hold ([`Event::Rescanned`]) before anything else.
+    Rescan { view: ViewId, rescan: Rescan },
+    /// What `view`'s search tells the page changed.
+    Found { view: ViewId, findings: Findings },
+}
+
+/// What drawing a view needs: where it stood, the points it has moved
+/// since (down) — or where down the rows above the bottom's its thumb was
+/// dragged to, or the place of a hit its search moved to — its size in
+/// cells — its width the one its rows are laid out at — the display's
+/// cell and scale, its glide, how it draws the cursor and the text an
+/// input method composes in it, what it lays over its text — its search's
+/// hits (boxed, as the views' effects go by value), under its selection,
+/// then the link under the pointer — and its scrollbar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Draw {
+    pub view: ViewId,
+    pub position: Position,
+    pub by: f64,
+    pub jump: Option<f64>,
+    pub reveal: Option<TextPoint>,
+    pub cols: u16,
+    pub rows: u16,
+    pub metrics: Option<Metrics>,
+    pub glide: Option<Segment>,
+    pub cursor: CursorLook,
+    pub preedit: Option<String>,
+    pub found: Option<Box<Found>>,
+    pub highlights: Vec<Highlight>,
+    pub bar: Bar,
+}
+
+/// Where a drawn view stands, and the viewport its Frame is built through.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seated {
+    pub position: Position,
+    pub viewport: Viewport,
+}
+
+/// A cell of the terminal's screen: its column and its row, 0-based.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GridPoint {
+    pub col: usize,
+    pub row: usize,
+}
+
+impl Views {
+    /// The views of a terminal of `size`: none yet.
+    pub fn new(size: Grid) -> Views {
+        Views {
+            rows: BTreeMap::new(),
+            listed: Vec::new(),
+            size,
+            metrics: None,
+            held: false,
+            focused: None,
+            blink: Blink::Blinking {
+                on: true,
+                attempt: Attempt::default(),
+            },
+            caret: None,
+            style: ScrollerStyle::Overlay,
+            buffer: None,
+            changing: false,
+            last: Attempt::default(),
+        }
+    }
+
+    /// The draw `view` owes, as it stands.
+    fn draw(&self, view: ViewId) -> Option<Effect> {
+        let row = self.rows.get(&view)?;
+        Some(Effect::Draw(self.draw_of(view, row)))
+    }
+
+    /// How `row`, `view`'s, is drawn.
+    fn draw_of(&self, view: ViewId, row: &Row) -> Draw {
+        let cursor = if self.focused == Some(view) {
+            CursorLook::Focused {
+                on: self.blink.on(),
+            }
+        } else {
+            CursorLook::Unfocused
+        };
+        let selection = row
+            .selection
+            .filter(Selection::has)
+            .map(|selection| selection.highlight());
+        let link = row.link.map(|link| Highlight {
+            kind: HighlightKind::Link,
+            start: link.start,
+            end: link.end,
+            shape: Shape::Linear,
+        });
+        Draw {
+            view,
+            position: row.position,
+            by: row.owed,
+            jump: row.jump,
+            reveal: row.reveal,
+            cols: row.grid.cols,
+            rows: row.grid.rows,
+            metrics: self.metrics,
+            glide: row.glide.map(|glide| glide.segment),
+            cursor,
+            preedit: row.preedit.clone(),
+            found: row
+                .finding
+                .as_ref()
+                .map(|finding| Box::new(finding.found().clone())),
+            highlights: selection.into_iter().chain(link).collect(),
+            bar: self.bar(row),
+        }
+    }
+
+    /// How `row`'s scrollbar is drawn: beside the grid, always shown; over
+    /// it, while it glides, a while after it scrolled, while the pointer is
+    /// over it or drags its thumb.
+    fn bar(&self, row: &Row) -> Bar {
+        let scale = self.metrics.map_or(1.0, |metrics| metrics.scale);
+        let grid_pt = self
+            .metrics
+            .and_then(|metrics| metrics.row_pt())
+            .map_or(0.0, |row_pt| f64::from(row.grid.rows) * row_pt);
+        let shown = match self.style {
+            ScrollerStyle::Legacy => true,
+            ScrollerStyle::Overlay => {
+                row.fade.is_some()
+                    || row.glide.is_some()
+                    || row.over_bar
+                    || matches!(row.press, Some(Press::Thumb { .. }))
+            }
+        };
+        Bar {
+            track_px: (self.style.track() * scale).round() as u32,
+            shown,
+            least: if grid_pt > 0.0 {
+                (LEAST_THUMB / grid_pt) as f32
+            } else {
+                0.0
+            },
+        }
+    }
+
+    /// A new attempt for a timer.
+    fn attempt(&mut self) -> Attempt {
+        self.last = self.last.next();
+        self.last
+    }
+
+    /// A scrollbar over the content shows a while from now: its timer's
+    /// attempt — none beside the content, which always shows.
+    fn fade(&mut self) -> Option<Attempt> {
+        (self.style == ScrollerStyle::Overlay).then(|| self.attempt())
+    }
+
+    /// `view` scrolled by `change` to its row: drawn, its scrollbar over
+    /// the content shown a while from now.
+    fn scrolled(&self, view: ViewId, change: impl FnOnce(&mut Row)) -> Next<Views, Effect> {
+        let mut next = self.clone();
+        let fade = next.fade();
+        next.changed(view, |row| {
+            change(row);
+            row.fade = fade.or(row.fade);
+        })
+    }
+
+    /// `view` scrolled by `by` points, positive toward older output, at
+    /// `at`, as the screen says a turn scrolls it: what it glided by then
+    /// owed, and a glide may follow.
+    fn scrolled_by(&self, view: ViewId, by: f64, at: Duration) -> Next<Views, Effect> {
+        self.scrolled(view, |row| {
+            row.fold(at);
+            row.owed -= by;
+            row.scrolled = true;
+        })
+    }
+
+    /// The blink started anew, shown — its timer counts from now — if the
+    /// cursor blinks: a steady one is shown already.
+    fn shown_anew(&mut self) {
+        if let Blink::Blinking { .. } = self.blink {
+            self.blink = self.blinking();
+        }
+    }
+
+    /// A blink that starts now, shown: its timer counts from now.
+    fn blinking(&mut self) -> Blink {
+        Blink::Blinking {
+            on: true,
+            attempt: self.attempt(),
+        }
+    }
+
+    fn shown(&self, view: ViewId) -> bool {
+        self.listed.contains(&view)
+    }
+
+    /// Whether the person's input through `view` reaches the program: as
+    /// the layout last said — and for a view no layout listed yet, as
+    /// through every view before the layout said.
+    fn takes_input(&self, view: ViewId) -> bool {
+        self.rows.get(&view).is_none_or(|row| row.input)
+    }
+
+    /// Whether the program hears its terminal has the focus: a view that
+    /// takes input has it.
+    fn heard_focus(&self) -> bool {
+        self.focused.is_some_and(|view| self.takes_input(view))
+    }
+
+    /// `next` with the program told of the focus it hears now, when that
+    /// differs from what it heard in `self`.
+    fn focus_told(&self, next: Next<Views, Effect>) -> Next<Views, Effect> {
+        let heard = next.state.as_ref().unwrap_or(self).heard_focus();
+        if heard == self.heard_focus() {
+            return next;
+        }
+        next.run(Effect::Focused(heard))
+    }
+
+    /// `views` drawn, the shown ones of them, in order — none while the
+    /// terminal holds an update open: its screen's change draws them.
+    fn drawn(self, views: impl IntoIterator<Item = ViewId>) -> Next<Views, Effect> {
+        if self.held {
+            return to(self);
+        }
+        self.drawn_now(views)
+    }
+
+    /// `views` drawn, the shown ones of them, in order, whatever is held.
+    fn drawn_now(self, views: impl IntoIterator<Item = ViewId>) -> Next<Views, Effect> {
+        let draws: Vec<Effect> = views
+            .into_iter()
+            .filter(|&view| self.shown(view))
+            .filter_map(|view| self.draw(view))
+            .collect();
+        draws.into_iter().fold(to(self), Next::run)
+    }
+
+    /// The views with `view`'s row changed by `change`, and `view` drawn —
+    /// if it is shown; nothing for a view with no row.
+    fn changed(&self, view: ViewId, change: impl FnOnce(&mut Row)) -> Next<Views, Effect> {
+        let mut next = self.clone();
+        let Some(row) = next.rows.get_mut(&view) else {
+            return stay();
+        };
+        change(row);
+        next.drawn([view])
+    }
+
+    /// `view`'s search changed to `change`: kept in its row with the hit it
+    /// moved to, to show once drawn, its rescan asked onto `asked`, and the
+    /// next chunk of its reading — none while an update is held. Whether
+    /// what the view draws of it changed.
+    fn search(&mut self, view: ViewId, change: Change, asked: &mut Vec<Effect>) -> bool {
+        let held = self.held;
+        let Some(row) = self.rows.get_mut(&view) else {
+            return false;
+        };
+        let Change {
+            mut finding,
+            reveal,
+            rescan,
+        } = change;
+        asked.extend(rescan.map(|rescan| Effect::Rescan { view, rescan }));
+        if !held {
+            if let Some((out, chunk)) = finding.chunk() {
+                finding = out;
+                asked.push(Effect::Scan { view, chunk });
+            }
+        }
+        let drawn = row.finding.as_ref().map(Finding::found) != Some(finding.found());
+        if let Some(hit) = reveal {
+            row.reveal = Some(hit.point());
+        }
+        row.finding = Some(finding);
+        drawn || reveal.is_some()
+    }
+
+    /// `asked`, in order, then `view` drawn when `redraw`.
+    fn asking(self, asked: Vec<Effect>, view: ViewId, redraw: bool) -> Next<Views, Effect> {
+        let Next { state, effects } = if redraw { self.drawn([view]) } else { to(self) };
+        Next {
+            state,
+            effects: asked.into_iter().chain(effects).collect(),
+        }
+    }
+}
+
+impl Row {
+    /// A view newly listed as `listed`: at the bottom.
+    fn new(listed: Listed) -> Row {
+        Row {
+            grid: listed.grid,
+            input: listed.input,
+            position: Position::Follow,
+            owed: 0.0,
+            partial: 0.0,
+            scrolled: false,
+            glide: None,
+            preedit: None,
+            selection: None,
+            press: None,
+            hover: Hover::default(),
+            link: None,
+            hovering: None,
+            thumb: None,
+            over_bar: false,
+            fade: None,
+            jump: None,
+            finding: None,
+            answering: false,
+            reveal: None,
+        }
+    }
+
+    /// Whether it has a selection with something in it.
+    fn selects(&self) -> bool {
+        self.selection.is_some_and(|selection| selection.has())
+    }
+
+    /// At the bottom, owing nothing, not gliding: where an Option+click
+    /// moves the cursor.
+    fn at_bottom(&self) -> bool {
+        self.position == Position::Follow && self.owed == 0.0 && self.glide.is_none()
+    }
+
+    /// The glide, if any, ended at `at` (or where it stops, if sooner): the
+    /// distance it went is owed.
+    fn fold(&mut self, at: Duration) {
+        if let Some(glide) = self.glide.take() {
+            self.owed += offset_at(&glide.segment, at) - glide.segment.o0;
+        }
+    }
+
+    /// The glide, if any, started anew at `at` (not before its start) from
+    /// where it stands then, at the speed it has then: the distance it went
+    /// is owed, and it goes on along the same curve to the same stop.
+    fn rebase(&mut self, at: Duration) {
+        if let Some(glide) = &mut self.glide {
+            let segment = glide.segment;
+            let at = at.max(segment.t0);
+            self.owed += offset_at(&segment, at) - segment.o0;
+            glide.segment = Segment {
+                o0: 0.0,
+                v0: scroll::decay(segment.v0, at - segment.t0),
+                t0: at,
+            };
+        }
+    }
+}
+
+/// What `event` does to a terminal's views, and the effects it asks for, in
+/// order — and after them, for each view whose selection came to hold
+/// something or nothing, whose pointer shows something else, or whose
+/// search tells the page something else — that it is over, for one that
+/// went while its view stays, its Find answered or not — that fact; then, for each view drawn anew
+/// by anything but the pointer's own events, whose pointer holds nothing
+/// over its text, a read of what lies under the pointer now: the text may
+/// have moved under it. Every effect comes from here; [`work`] owes only
+/// timers.
+pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
+    // The pointer's own events read what lies under it themselves.
+    let reads = !matches!(event, Event::Pointer { .. } | Event::Under { .. });
+    let next = decide(state, event);
+    let Some(after) = &next.state else {
+        return next;
+    };
+    let drawn = next.effects.iter().filter(|_| reads);
+    let again: Vec<Effect> = drawn
+        .filter_map(|effect| match effect {
+            Effect::Draw(draw) => Some(draw.view),
+            _ => None,
+        })
+        .filter_map(|view| {
+            let pointer = after.rows.get(&view)?.hovering?;
+            Some(Effect::Under { view, pointer })
+        })
+        .collect();
+    let told: Vec<Effect> = after
+        .rows
+        .iter()
+        .flat_map(|(&view, row)| {
+            let before = state.rows.get(&view);
+            let had = before.is_some_and(Row::selects);
+            let hover = before.map_or(Hover::default(), |before| before.hover);
+            let selected = (row.selects() != had).then_some(Effect::Selected {
+                view,
+                has: row.selects(),
+            });
+            let hovered = (row.hover != hover).then_some(Effect::Hovered {
+                view,
+                hover: row.hover,
+            });
+            let had = before.and_then(|before| before.finding.as_ref());
+            let told = before
+                .filter(|before| !before.answering)
+                .and_then(|before| before.finding.as_ref());
+            let found = match &row.finding {
+                // Over, told or not yet: the page waits on no answer.
+                None => had.map(Finding::ended),
+                Some(_) if row.answering => None,
+                Some(now) if told == Some(now) => None,
+                Some(now) => Some(now.findings())
+                    .filter(|findings| told.map(Finding::findings).as_ref() != Some(findings)),
+            }
+            .map(|findings| Effect::Found { view, findings });
+            selected.into_iter().chain(hovered).chain(found)
+        })
+        .collect();
+    told.into_iter().chain(again).fold(next, Next::run)
+}
+
+fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
+    match event {
+        Event::Laid(listed) => laid(state, &listed),
+        Event::Gone(views) => gone(state, &views),
+        Event::Metrics(metrics) if state.metrics == Some(metrics) => stay(),
+        Event::Metrics(metrics) => {
+            let next = Views {
+                metrics: Some(metrics),
+                ..state.clone()
+            };
+            let shown = next.listed.clone();
+            next.drawn(shown)
+        }
+        Event::Changed { at } => {
+            let mut next = state.clone();
+            next.changing = false;
+            for row in next.rows.values_mut() {
+                row.rebase(at);
+            }
+            let shown = next.listed.clone();
+            next.drawn_now(shown)
+        }
+        Event::Held(held) if held == state.held => stay(),
+        Event::Held(held) => to(Views {
+            held,
+            ..state.clone()
+        }),
+        Event::Wheel {
+            view,
+            by,
+            point,
+            mods,
+            at,
+        } => {
+            let (Some(metrics), Some(row)) = (state.metrics, state.rows.get(&view)) else {
+                return stay();
+            };
+            let Some(row_pt) = metrics.row_pt().filter(|_| state.shown(view)) else {
+                return stay();
+            };
+            if !row.input {
+                // Never the program's: the main screen's history scrolls,
+                // as the screen scrolls a view; the alternate screen has
+                // none, and a turn the screen does not read does nothing.
+                let alt = state.buffer.is_some_and(|(alt, _)| alt);
+                if alt || !mods.reads_wheel() {
+                    return stay();
+                }
+                return state.scrolled_by(view, by, at);
+            }
+            // A turn the screen does not read carries no part of a line.
+            let (lines, partial) = if mods.reads_wheel() {
+                scroll::lines(row.partial, by, row_pt)
+            } else {
+                (0, row.partial)
+            };
+            let mut next = state.clone();
+            if let Some(row) = next.rows.get_mut(&view) {
+                row.partial = partial;
+                // Until the screen says this turn scrolls it.
+                row.scrolled = false;
+            }
+            let cell = cell_at(point, metrics, state.size);
+            let event = MouseEvent {
+                col: cell.col,
+                row: cell.row,
+                x: css_px(point.x),
+                y: css_px(point.y),
+                button: MouseButton::Wheel,
+                action: if by > 0.0 {
+                    MouseAction::Up
+                } else {
+                    MouseAction::Down
+                },
+                mods,
+            };
+            to(next).run(Effect::Turn {
+                view,
+                event,
+                lines,
+                by,
+                at,
+            })
+        }
+        Event::Scrolled { view, by, at } => state.scrolled_by(view, by, at),
+        Event::Glided { view, v, at } => {
+            let glides = state
+                .rows
+                .get(&view)
+                .is_some_and(|row| row.scrolled && matches!(row.position, Position::Pinned { .. }));
+            if !glides {
+                // The wheel went to the program, or the view is at the
+                // bottom: nothing glides.
+                return stay();
+            }
+            let attempt = state.last.next();
+            let mut next = state.clone();
+            next.last = attempt;
+            next.changed(view, |row| {
+                row.fold(at);
+                let segment = Segment {
+                    o0: 0.0,
+                    v0: -v,
+                    t0: at,
+                };
+                row.glide = Some(Glide { segment, attempt });
+            })
+        }
+        Event::Halted { view, at } => match state.rows.get(&view) {
+            Some(row) if row.glide.is_some() => state.scrolled(view, |row| row.fold(at)),
+            _ => stay(),
+        },
+        Event::Stopped { view, attempt } => match state.rows.get(&view).and_then(|row| row.glide) {
+            Some(glide) if glide.attempt == attempt => {
+                let stop = glide.segment.stops_at();
+                state.scrolled(view, |row| row.fold(stop))
+            }
+            // A late timer of a glide halted, replaced or dropped.
+            _ => stay(),
+        },
+        Event::Wrote(Writer::Person) => {
+            let mut next = state.clone();
+            let mut moved = Vec::new();
+            // The cursor shows while the person writes.
+            if next.focused.is_some() {
+                next.shown_anew();
+                moved.extend(next.focused);
+            }
+            for (&view, row) in &mut next.rows {
+                // The person's input clears the selection, as xterm's does.
+                if row.position != Position::Follow
+                    || row.owed != 0.0
+                    || row.glide.is_some()
+                    || row.selects()
+                {
+                    moved.push(view);
+                }
+                row.position = Position::Follow;
+                row.owed = 0.0;
+                row.glide = None;
+                row.jump = None;
+                row.reveal = None;
+                row.selection = None;
+            }
+            let order: Vec<ViewId> = next
+                .listed
+                .iter()
+                .copied()
+                .filter(|view| moved.contains(view))
+                .collect();
+            next.drawn(order)
+        }
+        // The deck's text moves no view.
+        Event::Wrote(Writer::Deck) => stay(),
+        Event::Page { view, toward, at } => {
+            let (Some(row_pt), Some(row)) = (
+                state.metrics.and_then(|metrics| metrics.row_pt()),
+                state.rows.get(&view),
+            ) else {
+                return stay();
+            };
+            // Positive toward older output.
+            let by = f64::from(row.grid.rows.saturating_sub(1)) * row_pt;
+            let by = match toward {
+                Page::Up => by,
+                Page::Down => -by,
+            };
+            state.scrolled(view, |row| {
+                row.fold(at);
+                row.owed -= by;
+            })
+        }
+        // Nothing is composed in a view without input.
+        Event::Preedit { view, .. } if !state.takes_input(view) => stay(),
+        Event::Preedit { view, text } => {
+            let mut next = state.clone();
+            if next.focused == Some(view) {
+                next.shown_anew();
+            }
+            next.changed(view, |row| row.preedit = (!text.is_empty()).then_some(text))
+        }
+        Event::Focus { view, on } => {
+            let focused = match (on, state.focused) {
+                (true, _) => Some(view),
+                (false, Some(had)) if had == view => None,
+                // A view that lost a focus it did not have.
+                (false, had) => had,
+            };
+            if focused == state.focused {
+                return stay();
+            }
+            // The view that has it now tells where its text input stands
+            // as it is drawn, even where it stood when it last had it.
+            let mut next = Views {
+                focused,
+                caret: None,
+                ..state.clone()
+            };
+            if focused.is_some() {
+                next.shown_anew();
+            }
+            // The view that had it and the one that has it draw the cursor
+            // anew.
+            let redrawn = state.focused.into_iter().chain(focused);
+            state.focus_told(next.drawn(redrawn))
+        }
+        Event::Blinked(attempt) => match state.blink {
+            Blink::Blinking { on, attempt: owed } if owed == attempt => {
+                let mut next = state.clone();
+                next.blink = Blink::Blinking {
+                    on: !on,
+                    attempt: next.attempt(),
+                };
+                let focused = next.focused;
+                next.drawn(focused)
+            }
+            // A late timer, of a blink started anew or of a cursor steady
+            // since.
+            _ => stay(),
+        },
+        // Drawn by the screen's change that comes next.
+        Event::Blinks(blinks) => match (blinks, state.blink) {
+            (true, Blink::Blinking { .. }) | (false, Blink::Steady) => stay(),
+            (true, Blink::Steady) => {
+                let mut next = state.clone();
+                next.blink = next.blinking();
+                to(next)
+            }
+            (false, Blink::Blinking { .. }) => to(Views {
+                blink: Blink::Steady,
+                ..state.clone()
+            }),
+        },
+        Event::Seated {
+            view,
+            position,
+            used,
+            caret,
+            thumb,
+        } => {
+            let mut next = state.clone();
+            let Some(row) = next.rows.get_mut(&view) else {
+                return stay();
+            };
+            row.position = position;
+            row.owed -= used;
+            row.thumb = thumb;
+            // Where the thumb was dragged to is where it stands now.
+            row.jump = None;
+            // So is the hit its search moved to: its glide stopped there.
+            if row.reveal.take().is_some() {
+                row.glide = None;
+            }
+            if position == Position::Follow {
+                // The place it glided from is gone: at the bottom, it
+                // follows.
+                row.glide = None;
+            }
+            match caret {
+                // Where the text input stands, told when it moved — only in
+                // the view with the focus, and kept while the cursor's line
+                // is not shown.
+                Some(caret)
+                    if state.focused == Some(view) && state.caret != Some((view, caret)) =>
+                {
+                    next.caret = Some((view, caret));
+                    to(next).run(Effect::Caret { view, caret })
+                }
+                _ => to(next),
+            }
+        }
+        Event::Pointer {
+            view,
+            pointer,
+            hit,
+            tracking,
+            at,
+        } => press::pointer(state, view, pointer, hit, tracking, at),
+        Event::Under {
+            view,
+            pointer,
+            hit,
+            tracking,
+        } => press::under(state, view, pointer, &hit, tracking),
+        Event::SelectAll { view, first, last } => state.changed(view, |row| {
+            row.selection = Some(Selection::all(first, last));
+        }),
+        Event::Buffer { alt, history } => {
+            let switched = state.buffer.is_some_and(|(was, _)| was != alt);
+            let mut next = Views {
+                buffer: Some((alt, history)),
+                changing: true,
+                ..state.clone()
+            };
+            let first = history.first;
+            // Drawn by the screen's change that comes next.
+            for row in next.rows.values_mut() {
+                if switched {
+                    // Another buffer's lines: none of it is selected or
+                    // searched.
+                    row.selection = None;
+                    row.link = None;
+                    row.finding = None;
+                    row.answering = false;
+                    row.reveal = None;
+                } else {
+                    row.selection = row.selection.and_then(|selection| selection.clamp(first));
+                    row.link = row.link.filter(|link| link.start.line >= first);
+                }
+            }
+            let searching: Vec<ViewId> = next
+                .rows
+                .iter()
+                .filter(|(_, row)| row.finding.is_some())
+                .map(|(&view, _)| view)
+                .collect();
+            let mut asked = Vec::new();
+            for view in searching {
+                let attempt = next.attempt();
+                let Some(finding) = next.rows.get(&view).and_then(|row| row.finding.as_ref())
+                else {
+                    continue;
+                };
+                let change = finding.moved(history, attempt);
+                next.search(view, change, &mut asked);
+            }
+            asked.into_iter().fold(to(next), Next::run)
+        }
+        Event::Search { view, search } => searched(state, view, search),
+        Event::Scanned {
+            view,
+            attempt,
+            scanned,
+        } => {
+            let Some(change) = state
+                .rows
+                .get(&view)
+                .and_then(|row| row.finding.as_ref())
+                .and_then(|finding| finding.scanned(attempt, &scanned))
+            else {
+                // A chunk of a search replaced or gone.
+                return stay();
+            };
+            let mut next = state.clone();
+            let mut asked = Vec::new();
+            let redraw = next.search(view, change, &mut asked);
+            next.asking(asked, view, redraw)
+        }
+        Event::Rescanned {
+            view,
+            attempt,
+            from,
+            hits,
+        } => {
+            let Some(change) = state
+                .rows
+                .get(&view)
+                .and_then(|row| row.finding.as_ref())
+                .and_then(|finding| finding.rescanned(attempt, from, &hits))
+            else {
+                return stay();
+            };
+            let mut next = state.clone();
+            let mut asked = Vec::new();
+            next.search(view, change, &mut asked);
+            if let Some(row) = next.rows.get_mut(&view) {
+                row.answering = false;
+            }
+            // The answer to a Find is drawn now; the screen's change told
+            // draws the one it asked.
+            let redraw = !next.changing;
+            next.asking(asked, view, redraw)
+        }
+        Event::Scroller(style) if style == state.style => stay(),
+        Event::Scroller(style) => {
+            let next = Views {
+                style,
+                ..state.clone()
+            };
+            let shown = next.listed.clone();
+            next.drawn(shown)
+        }
+        Event::Dragging { view, attempt } => press::tick(state, view, attempt),
+        Event::Lapsed { view, attempt } => match state.rows.get(&view).and_then(|row| row.press) {
+            Some(Press::Select {
+                pointer,
+                beyond,
+                tick,
+                alt: Some(alt),
+            }) if alt == attempt => {
+                let mut next = state.clone();
+                if let Some(row) = next.rows.get_mut(&view) {
+                    row.press = Some(Press::Select {
+                        pointer,
+                        beyond,
+                        tick,
+                        alt: None,
+                    });
+                }
+                to(next)
+            }
+            _ => stay(),
+        },
+        Event::Faded { view, attempt } => match state.rows.get(&view) {
+            Some(row) if row.fade == Some(attempt) => state.changed(view, |row| row.fade = None),
+            _ => stay(),
+        },
+        Event::Free => {
+            let released: Vec<Effect> = state.rows.keys().copied().map(Effect::Release).collect();
+            let freed = Views {
+                rows: BTreeMap::new(),
+                listed: Vec::new(),
+                ..state.clone()
+            };
+            released.into_iter().fold(to(freed), Next::run)
+        }
+    }
+}
+
+/// The views `listed` shown, in order — as the routes lay them out, none
+/// twice — the others hidden, under no pointer, each taking input or not:
+/// one that takes none any more composes nothing, and the program is told
+/// of the focus anew when the focused view's input changes. The first
+/// sizes the terminal: at another size than the terminal's, the terminal
+/// takes it, and its screen's change draws every shown view. Else each
+/// view newly shown, of a new size or whose composition went is drawn.
+fn laid(state: &Views, listed: &[Listed]) -> Next<Views, Effect> {
+    let mut next = state.clone();
+    let mut order = Vec::new();
+    let mut fresh = Vec::new();
+    // A view hidden is under no pointer: shown again, it takes none until
+    // the pointer moves over it.
+    for (view, row) in &mut next.rows {
+        if !listed.iter().any(|listed| listed.view == *view) {
+            row.hovering = None;
+            row.link = None;
+            row.hover = Hover::default();
+        }
+    }
+    for &listed in listed {
+        let Listed { view, grid, input } = listed;
+        order.push(view);
+        let row = next.rows.entry(view).or_insert_with(|| Row::new(listed));
+        let composed = !input && row.preedit.take().is_some();
+        if !state.shown(view) || row.grid != grid || composed {
+            fresh.push(view);
+        }
+        row.grid = grid;
+        row.input = input;
+    }
+    next.listed = order;
+    let sized = match next.listed.first().and_then(|first| next.rows.get(first)) {
+        Some(first) if first.grid != next.size => {
+            let size = first.grid;
+            next.size = size;
+            to(next).run(Effect::Size(size))
+        }
+        _ => next.drawn(fresh),
+    };
+    state.focus_told(sized)
+}
+
+/// The views `views` forgotten whole: each one's row — its place, its
+/// selection, its search, its glide and whatever the pointer holds in it —
+/// and the screen's rows kept for it, its place in the layout's order, and
+/// the focus and the caret, when it had them; the program hears the focus
+/// lost when it heard it. Nothing is drawn or told of them, and nothing let
+/// go on the display: the routes let it go. A view the terminal holds
+/// nothing of changes nothing; the terminal's size is the next layout's,
+/// which comes next.
+fn gone(state: &Views, views: &[ViewId]) -> Next<Views, Effect> {
+    let named = |view: ViewId| views.contains(&view);
+    let rows: Vec<ViewId> = state
+        .rows
+        .keys()
+        .copied()
+        .filter(|&view| named(view))
+        .collect();
+    let holds = !rows.is_empty()
+        || state.focused.is_some_and(named)
+        || state.caret.is_some_and(|(view, _)| named(view));
+    if !holds {
+        return stay();
+    }
+    let mut next = state.clone();
+    next.rows.retain(|&view, _| !named(view));
+    next.listed.retain(|&view| !named(view));
+    next.focused = next.focused.filter(|&view| !named(view));
+    next.caret = next.caret.filter(|&(view, _)| !named(view));
+    let unshown = rows.into_iter().map(Effect::Gone);
+    state.focus_told(unshown.fold(to(next), Next::run))
+}
+
+/// What the page asks of `view`'s search: a Find replaces it — a new one,
+/// its reading under a new attempt, none while an update is held, which
+/// the screen's next change starts, and nothing told of it until the
+/// screen's lines are read; a step moves its current hit, and an end ends
+/// it. A view drawn with the hits gone or moved to: a Find's, as the
+/// answer to its rescan, when it asked one.
+fn searched(state: &Views, view: ViewId, search: Search) -> Next<Views, Effect> {
+    let Some(row) = state.rows.get(&view) else {
+        return stay();
+    };
+    let mut next = state.clone();
+    let mut asked = Vec::new();
+    let redraw = match search {
+        Search::Find {
+            query,
+            options,
+            asked: count,
+            ..
+        } => {
+            let attempt = next.attempt();
+            let history = next.buffer.map_or(UNTOLD, |(_, history)| history);
+            let mut change = Finding::find(count, &query, options, attempt, history);
+            let reads = change.rescan.is_some();
+            if next.held {
+                change.rescan = None;
+            }
+            let answered = change.rescan.is_some();
+            if let Some(row) = next.rows.get_mut(&view) {
+                row.answering = reads;
+                row.reveal = None;
+            }
+            next.search(view, change, &mut asked) && !answered
+        }
+        Search::Older | Search::Newer => {
+            let Some(finding) = &row.finding else {
+                return stay();
+            };
+            let toward = if matches!(search, Search::Older) {
+                Toward::Older
+            } else {
+                Toward::Newer
+            };
+            next.search(view, finding.step(toward), &mut asked)
+        }
+        Search::End => {
+            if row.finding.is_none() {
+                return stay();
+            }
+            if let Some(row) = next.rows.get_mut(&view) {
+                row.finding = None;
+                row.answering = false;
+                row.reveal = None;
+            }
+            true
+        }
+    };
+    next.asking(asked, view, redraw)
+}
+
+/// The timers the views need: each gliding view's stop, the blink of the
+/// view with the focus while it is shown and its cursor blinks, each drag
+/// past a view's tick, the end of each Option+click's time, and each
+/// scrollbar's fade; each named by its attempt, so a late one changes
+/// nothing.
+pub fn work(state: &Views) -> Owed<Effect, Event> {
+    let owed = state
+        .rows
+        .iter()
+        .fold(Owed::nothing(), |mut owed, (&view, row)| {
+            if let Some(glide) = row.glide {
+                owed = owed.after(
+                    stops_after(glide.segment.v0),
+                    Event::Stopped {
+                        view,
+                        attempt: glide.attempt,
+                    },
+                );
+            }
+            if let Some(Press::Select { tick, alt, .. }) = row.press {
+                if let Some(attempt) = tick {
+                    owed = owed.after(DRAG_TICK, Event::Dragging { view, attempt });
+                }
+                if let Some(attempt) = alt {
+                    owed = owed.after(ALT_CLICK, Event::Lapsed { view, attempt });
+                }
+            }
+            if let Some(attempt) = row.fade {
+                owed = owed.after(FADE, Event::Faded { view, attempt });
+            }
+            owed
+        });
+    match (state.focused, state.blink) {
+        (Some(view), Blink::Blinking { attempt, .. }) if state.shown(view) => {
+            owed.after(BLINK, Event::Blinked(attempt))
+        }
+        _ => owed,
+    }
+}
+
+/// `view`'s selection, when it has something in it, and the width it is
+/// read at: what a copy of it reads.
+pub fn selection(views: &Views, view: ViewId) -> Option<(Selection, usize)> {
+    let row = views.rows.get(&view)?;
+    let selection = row.selection.filter(Selection::has)?;
+    Some((selection, usize::from(row.grid.cols)))
+}
+
+/// Whether what the person wrote through `view` — a key, typed text, a
+/// paste of the pasteboard — is written to the program: through a view
+/// that takes input, through one the views do not know yet, and when it
+/// names no view.
+pub fn writes(views: &Views, view: Option<ViewId>) -> bool {
+    view.is_none_or(|view| views.takes_input(view))
+}
+
+/// How `view` would be drawn at `at`, the distance its glide went by then
+/// owed: where a pointer over it finds what lies under it.
+pub fn stands(views: &Views, view: ViewId, at: Duration) -> Option<Draw> {
+    let mut row = views.rows.get(&view)?.clone();
+    row.fold(at);
+    Some(views.draw_of(view, &row))
+}
+
+/// Where `draw`'s view stands once what it owes is seated on `screen` — the
+/// terminal's screen as a view of `draw`'s width reads it — its history
+/// wiped `wipes` times by now, and the viewport it shows through.
+///
+/// A following view starts from the top of the newest rows its height
+/// shows. A pinned view whose row is no longer held lost it to a wipe — and
+/// starts there too — or to eviction — and starts at the oldest row held,
+/// at its top. Then it moves by what it owes, row by row, no higher than
+/// the first row held; at or past the top of the newest rows — or less
+/// than [`SCROLL_BOTTOM_EPSILON`] short of it — it follows them. A resize keeps its row: a row of a line that has fewer rows now is
+/// that line's last — as a change of the view's own width does. Only a
+/// pinned view glides. A view whose thumb was dragged stands at the row
+/// as far down the rows above the bottom's, and owes nothing.
+///
+/// A view whose search moved to a hit, from where it stands so, shows the
+/// row the hit starts on as [`search::reveal`] says, its top a whole row
+/// no lower than the bottom's, and is pinned there, revealed — at the
+/// bottom's top too. What it owed is spent and its glide stops there; with
+/// no history above the screen, it follows. A view standing revealed on its
+/// row stays there, output or not — at the bottom too, no lower than its
+/// top, where any other view follows — until the person moves it: by what
+/// it owes, a glide or its thumb.
+pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
+    let held = screen.held();
+    let rows = usize::from(draw.rows).max(1);
+    let bottom = held.saturating_sub(rows);
+    let row_pt = draw.metrics.and_then(|metrics| metrics.row_pt());
+    let (from, revealed) = match (draw.jump, draw.position) {
+        (Some(down), _) => (
+            ((down.clamp(0.0, 1.0) * bottom as f64).round() as usize, 0.0),
+            false,
+        ),
+        (None, Position::Follow) => ((bottom, 0.0), false),
+        (
+            None,
+            Position::Pinned {
+                top,
+                into,
+                wipes: seen,
+                revealed,
+            },
+        ) => {
+            let index = screen.index_of(top);
+            if row_id(screen, index).is_some_and(|id| id.line == top.line) {
+                ((index, into), revealed)
+            } else if wipes > seen {
+                // ED3 or RIS took its line, and no reprint brought it back.
+                ((bottom, 0.0), false)
+            } else {
+                // Evicted: the oldest row held.
+                ((0, 0.0), false)
+            }
+        }
+    };
+    let by = if draw.jump.is_some() { 0.0 } else { draw.by };
+    let (index, into) = match row_pt {
+        Some(row_pt) if by.is_finite() => moved(from.0, from.1, by, row_pt),
+        _ => from,
+    };
+    if let Some(point) = draw.reveal {
+        let top = frame::locate(screen, point)
+            .map_or(index, |at| search::reveal(at.row, index, rows))
+            .min(bottom);
+        let position = match row_id(screen, top) {
+            Some(top) if bottom > 0 => Position::Pinned {
+                top,
+                into: 0.0,
+                wipes,
+                revealed: true,
+            },
+            _ => Position::Follow,
+        };
+        return Seated {
+            position,
+            viewport: viewport(position, None, draw.metrics),
+        };
+    }
+    let stays = revealed && by == 0.0 && draw.glide.is_none() && bottom > 0;
+    let index = if stays { index.min(bottom) } else { index };
+    let at_bottom = !stays
+        && match row_pt {
+            Some(row_pt) => {
+                index as f64 * row_pt + into >= bottom as f64 * row_pt - SCROLL_BOTTOM_EPSILON
+            }
+            None => index >= bottom,
+        };
+    let position = (!at_bottom)
+        .then(|| row_id(screen, index))
+        .flatten()
+        .map_or(Position::Follow, |top| Position::Pinned {
+            top,
+            into,
+            wipes,
+            revealed: stays,
+        });
+    Seated {
+        position,
+        viewport: viewport(position, draw.glide, draw.metrics),
+    }
+}
+
+/// The id of held row `index`, if it is held.
+fn row_id(screen: &RenderView<'_>, index: usize) -> Option<RowId> {
+    (index < screen.held())
+        .then(|| screen.rows(index..index + 1).next())
+        .flatten()
+        .map(|row| row.id)
+}
+
+/// Row `index`, `into` points down it, moved `by` points over rows of
+/// `row_pt`: the row it reaches and how far into it, never above the first.
+fn moved(index: usize, into: f64, by: f64, row_pt: f64) -> (usize, f64) {
+    let total = index as f64 * row_pt + into + by;
+    if total.is_nan() || total <= 0.0 {
+        return (0, 0.0);
+    }
+    // The remainder is exact: never below 0, never a whole row.
+    let into = total % row_pt;
+    (((total - into) / row_pt).round() as usize, into)
+}
+
+/// The viewport a view at `position` shows through: the newest rows when
+/// it follows; else from its row, the part of it above the edge in
+/// physical px, gliding along `glide` (in px too, to the stop the glide in
+/// points has) when it glides and the display's cell is known.
+fn viewport(position: Position, glide: Option<Segment>, metrics: Option<Metrics>) -> Viewport {
+    let Position::Pinned { top, into, .. } = position else {
+        return Viewport::Bottom;
+    };
+    let Some(metrics) = metrics else {
+        return Viewport::At {
+            top,
+            offset_px: 0.0,
+        };
+    };
+    let offset_px = (into * metrics.scale) as f32;
+    match glide {
+        Some(segment) => Viewport::Glide {
+            top,
+            offset_px,
+            segment: Segment {
+                o0: segment.o0 * metrics.scale,
+                v0: segment.v0 * metrics.scale,
+                t0: segment.t0,
+            },
+            stop: segment.stops_at(),
+            row_px: f64::from(metrics.cell.height),
+        },
+        None => Viewport::At { top, offset_px },
+    }
+}
+
+/// The cell of a screen of `grid` under `point`, the pointer in CSS px from
+/// a view's top-left corner, on cells of `metrics`: clamped to the screen.
+pub fn cell_at(point: CssPoint, metrics: Metrics, grid: Grid) -> GridPoint {
+    let along = |px: f64, cell: u32, cells: u16| {
+        let at = (px * metrics.scale / f64::from(cell)).floor();
+        // A negative or no number is the first; `as` saturates past the last.
+        let at = if at > 0.0 { at as usize } else { 0 };
+        at.min(usize::from(cells).saturating_sub(1))
+    };
+    GridPoint {
+        col: along(point.x, metrics.cell.width, grid.cols),
+        row: along(point.y, metrics.cell.height, grid.rows),
+    }
+}
+
+/// A CSS px coordinate as a mouse report carries it: whole, never below 0.
+fn css_px(px: f64) -> u32 {
+    if px > 0.0 {
+        px as u32
+    } else {
+        0
+    }
+}

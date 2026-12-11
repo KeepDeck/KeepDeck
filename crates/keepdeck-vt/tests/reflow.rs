@@ -1,0 +1,217 @@
+//! The width change on the main screen: xterm's reflow (`Buffer._reflow*`,
+//! `BufferReflow.ts`), which rewraps every line but the cursor's.
+
+use keepdeck_vt::LineNo;
+
+use crate::support::{cell, cursor, feed, held_texts, row_text, screen, screen_text};
+
+#[test]
+fn narrowing_keeps_the_cursor_row_and_cuts_its_line() {
+    // `_reflowSmaller` skips the cursor's line (Buffer.ts:366-371); the cut
+    // follows (Buffer.ts:244-252).
+    let mut em = screen(6, 3, 10, b"abcdef");
+    em.resize(4, 3);
+    assert_eq!(held_texts(&em), ["abcd", "", ""]);
+}
+
+#[test]
+fn narrowing_rewraps_lines_above_the_cursor() {
+    // `reflowSmallerGetNewLineLengths` and the copy (Buffer.ts:373-420); with
+    // no history the cursor moves down and the bottom row goes
+    // (Buffer.ts:441-448).
+    let mut em = screen(6, 3, 10, b"abcdef\r\nz");
+    em.resize(4, 3);
+    assert_eq!(held_texts(&em), ["abcd", "ef", "z"]);
+    assert_eq!(cursor(&em), (2, 1));
+}
+
+#[test]
+fn widening_pulls_history_down_and_keeps_the_cursor_row() {
+    // `reflowLargerGetLinesToRemove` rejoins the line; one row less is taken
+    // from the history (`_reflowLargerAdjustViewport`, Buffer.ts:322-341).
+    let mut em = screen(4, 3, 10, b"abcdefgh\r\nxy\r\nz");
+    assert_eq!(em.view().held(), 4);
+    em.resize(8, 3);
+    assert_eq!(held_texts(&em), ["abcdefgh", "xy", "z"]);
+    assert_eq!(cursor(&em), (2, 1));
+}
+
+#[test]
+fn narrowing_rewraps_the_lines_it_popped() {
+    // With no history, each row a line gains moves the cursor down and pops
+    // the last line (Buffer.ts:441-448). `CircularList.pop` only lowers the
+    // list's length, so `_reflowSmaller` goes on reading the popped lines by
+    // index and rewraps them; only their first rows are lost, as the
+    // insertion (Buffer.ts:458-490) no longer holds them.
+    // Rewrapping `cccccc` pops it and `bbbbbb`.
+    let mut em = screen(6, 3, 100, b"aaaaaa\r\nbbbbbb\r\ncccccc\x1b[H");
+    em.resize(2, 3);
+    assert_eq!(held_texts(&em), ["aa", "aa", "aa", "bb", "bb", "cc", "cc"]);
+    assert_eq!(em.view().visible_start(), 4);
+    assert_eq!(cursor(&em), (2, 0));
+}
+
+#[test]
+fn cursor_after_trailing_blank_keeps_its_column() {
+    let mut em = screen(6, 3, 10, b"$ ");
+    em.resize(4, 3);
+    assert_eq!(cursor(&em), (0, 2));
+    em.resize(10, 3);
+    assert_eq!(cursor(&em), (0, 2));
+}
+
+#[test]
+fn saved_cursor_follows_rewrap() {
+    // `savedY = max(savedY - countRemoved, 0)` (Buffer.ts:340).
+    let mut em = screen(4, 3, 10, b"abcdefgh\r\nk\x1b7");
+    em.resize(8, 3);
+    assert_eq!(held_texts(&em), ["abcdefgh", "k", ""]);
+    feed(&mut em, b"\x1b[3;3H\x1b8");
+    assert_eq!(cursor(&em), (1, 1));
+}
+
+#[test]
+fn written_trailing_spaces_rewrap_as_content() {
+    // A printed space is content to `getTrimmedLength` (BufferLine.ts:461-468):
+    // the line needs a third row at three columns.
+    let mut written = screen(4, 3, 10, b"abcdef  \r\nz");
+    written.resize(3, 3);
+    assert_eq!(held_texts(&written), ["abc", "def", "", "z"]);
+    let mut erased = screen(4, 3, 10, b"abcdef\r\nz");
+    erased.resize(3, 3);
+    assert_eq!(held_texts(&erased), ["abc", "def", "z"]);
+}
+
+#[test]
+fn wide_char_at_new_edge_moves_to_next_row() {
+    // `endsWithWide` (BufferReflow.ts:209-224) and the nulled end
+    // (Buffer.ts:431-436).
+    let mut em = screen(6, 3, 10, "abcd漢ef\r\nz".as_bytes());
+    em.resize(5, 3);
+    assert_eq!(held_texts(&em), ["abcd", "漢ef", "z"]);
+}
+
+#[test]
+fn reflow_counts_the_limit_at_the_arrival_width() {
+    // `abcdefgh` arrived in two rows, which is the limit: narrowed to four
+    // rows it still counts two, and the history keeps it whole.
+    let mut em = screen(4, 2, 2, b"abcdefgh\r\nij\r\nk");
+    em.resize(2, 2);
+    assert_eq!(held_texts(&em), ["ab", "cd", "ef", "gh", "ij", "k"]);
+    assert_eq!(em.view().first(), LineNo(0));
+}
+
+#[test]
+fn alt_is_cut_not_reflowed() {
+    let mut em = screen(6, 3, 10, b"\x1b[?1049habcdef\r\nz");
+    em.resize(4, 3);
+    assert_eq!(screen_text(&em), ["abcd", "z", ""]);
+    em.resize(6, 3);
+    assert_eq!(screen_text(&em), ["abcd", "z", ""]);
+}
+
+#[test]
+fn a_cut_blanks_a_wide_head_left_without_its_spacer() {
+    let mut em = screen(5, 2, 10, "\x1b[?1049habc漢".as_bytes());
+    em.resize(4, 2);
+    assert_eq!(row_text(&em, 0), "abc");
+    assert!(!cell(&em, 0, 3).flags().wide_char());
+}
+
+#[test]
+fn widening_leaves_the_cursor_s_line_wrapped() {
+    // `reflowLargerGetLinesToRemove` skips the lines holding the cursor
+    // (BufferReflow.ts:46); the program redraws them.
+    let mut em = screen(4, 3, 10, b"abcdef");
+    em.resize(8, 3);
+    assert_eq!(screen_text(&em), ["abcd", "ef", ""]);
+    assert_eq!(cursor(&em), (1, 2));
+    let mut em = screen(4, 3, 10, b"abcdef\r\nx");
+    em.resize(8, 3);
+    assert_eq!(screen_text(&em), ["abcdef", "x", ""]);
+}
+
+#[test]
+fn regression_widening_drops_the_cells_a_wide_cluster_left_when_it_wrapped() {
+    // `कोः` takes three columns: at column 2 of four it wraps whole and
+    // leaves two empty cells, which are no part of the line.
+    let mut em = screen(4, 3, 10, "  कोः\r\nz".as_bytes());
+    assert_eq!(held_texts(&em), ["", "कोः", "z"]);
+    em.resize(10, 3);
+    assert_eq!(held_texts(&em)[0], "  कोः");
+    assert_eq!(cell(&em, 0, 2).base(), 'क');
+}
+
+#[test]
+fn regression_padding_before_a_wrapped_wide_character_stays() {
+    // `कोः` fills three of four columns with its padding; `漢` wraps and
+    // leaves the fourth. Widening keeps the padding, so `漢` stays where Ink
+    // counts it: after three columns.
+    let mut em = screen(4, 3, 10, "कोः漢\r\nz".as_bytes());
+    em.resize(3, 3);
+    em.resize(10, 3);
+    // The padding reads as a blank.
+    assert_eq!(held_texts(&em)[0], "कोः 漢");
+    assert_eq!(cell(&em, 0, 3).base(), '漢');
+}
+
+#[test]
+fn regression_narrowing_steps_over_the_short_rows_wide_clusters_left() {
+    // Rows a cluster of four columns wrapped from give fewer cells than
+    // the new width; the new rows' lengths are found past them, so no pair
+    // is cut in two.
+    let mut em = screen(7, 1, 6, b"");
+    em.resize(4, 1);
+    feed(&mut em, "一\u{1161}ｶﾞ一a\u{1100}가ァ".as_bytes());
+    em.resize(5, 1);
+    feed(&mut em, b"\x1bD");
+    em.resize(3, 1);
+    let view = em.view();
+    for index in 0..view.held() {
+        let row = view.row(index);
+        let cells = row.cells();
+        for (col, cell) in cells.iter().enumerate() {
+            if cell.flags().wide_char_spacer() {
+                assert!(
+                    col > 0 && cells[col - 1].flags().wide_char(),
+                    "held row {index}: a spacer at {col} without its head"
+                );
+            }
+        }
+    }
+    // The cluster's fourth column, padding, goes on to the next row.
+    assert_eq!(held_texts(&em)[3..6], ["a", "ᄀ가", " ァ"]);
+}
+
+#[test]
+fn regression_narrowing_reads_cells_a_row_moved_left_before_they_move() {
+    // The first row gives five cells (`aaaa` and one of the empty cells the
+    // six-column cluster left when it wrapped), fewer than the nine the new
+    // first row takes: the second row's cells move left. Copying them in
+    // place wrote over the cluster before it was read, and left old cells,
+    // a spacer among them, past the second row's new length.
+    let mut em = screen(5, 1, 23, "aaaa\u{a960}\u{1100}\u{1100}\u{1161}".as_bytes());
+    em.resize(10, 1);
+    feed(&mut em, "a\u{30ab}\u{ff9e}a\u{1161}\x1b[L".as_bytes());
+    em.resize(9, 1);
+    let view = em.view();
+    for index in 0..view.held() {
+        let row = view.row(index);
+        let cells = row.cells();
+        for (col, cell) in cells.iter().enumerate() {
+            if cell.flags().wide_char_spacer() {
+                assert!(
+                    col > 0 && cells[col - 1].flags().wide_char(),
+                    "held row {index}: a spacer at {col} without its head"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        held_texts(&em)[..2],
+        [
+            "aaaa \u{a960}\u{1100}\u{1100}\u{1161}",
+            " a\u{30ab}\u{ff9e} a"
+        ]
+    );
+}

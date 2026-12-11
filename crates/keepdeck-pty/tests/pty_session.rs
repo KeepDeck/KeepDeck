@@ -1,9 +1,16 @@
 //! Integration tests for [`PtySession`] — they spawn real processes in a PTY and
 //! assert the streamed events. Unix-only commands (`echo`, `sh`, `cat`).
 
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use keepdeck_pty::{Consumer, ExitInfo, PtyEvent, PtySession, PtySpec, TermSize};
+use keepdeck_pty::{ExitInfo, PtySession, PtySpec, TermSize};
+
+mod support;
+use support::{read, Seen};
+
+/// The grace a kill gives the tree between its TERM and its KILL.
+const GRACE: Duration = Duration::from_secs(1);
 
 fn spec(command: &str, args: &[&str]) -> PtySpec {
     PtySpec {
@@ -18,22 +25,28 @@ fn spec(command: &str, args: &[&str]) -> PtySpec {
 
 /// Drain events until `Exited` (or timeout), returning accumulated output and the
 /// exit info if the session ended in time.
-fn run_to_exit(rx: &Consumer, timeout: Duration) -> (Vec<u8>, Option<ExitInfo>) {
+fn run_to_exit(rx: &Receiver<Seen>, timeout: Duration) -> (Vec<u8>, Option<ExitInfo>) {
     let mut out = Vec::new();
     let deadline = Instant::now() + timeout;
     while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
         match rx.recv_timeout(remaining) {
-            Some(PtyEvent::Output(bytes)) => out.extend_from_slice(&bytes),
-            Some(PtyEvent::Exited(info)) => return (out, Some(info)),
-            None => break,
+            Ok(Seen::Output(bytes)) => out.extend_from_slice(&bytes),
+            Ok(Seen::Exited(info)) => return (out, Some(info)),
+            Err(_) => break,
         }
     }
     (out, None)
 }
 
+/// Spawn `spec` and read its output on a thread of its own.
+fn spawn(spec: PtySpec) -> std::io::Result<(PtySession, Receiver<Seen>)> {
+    let (session, output) = PtySession::spawn(spec)?;
+    Ok((session, read(output)))
+}
+
 #[test]
 fn streams_command_output_then_exits() {
-    let (_session, rx) = PtySession::spawn(spec("echo", &["keepdeck"])).expect("spawn echo");
+    let (_session, rx) = spawn(spec("echo", &["keepdeck"])).expect("spawn echo");
     let (out, exit) = run_to_exit(&rx, Duration::from_secs(5));
 
     let text = String::from_utf8_lossy(&out);
@@ -46,7 +59,7 @@ fn streams_command_output_then_exits() {
 
 #[test]
 fn reports_nonzero_exit_code() {
-    let (_session, rx) = PtySession::spawn(spec("sh", &["-c", "exit 3"])).expect("spawn sh");
+    let (_session, rx) = spawn(spec("sh", &["-c", "exit 3"])).expect("spawn sh");
     let (_out, exit) = run_to_exit(&rx, Duration::from_secs(5));
 
     let exit = exit.expect("should report an exit");
@@ -57,33 +70,33 @@ fn reports_nonzero_exit_code() {
 #[test]
 fn echoes_written_input() {
     // `cat` re-emits whatever is written to its stdin.
-    let (session, rx) = PtySession::spawn(spec("cat", &[])).expect("spawn cat");
+    let (session, rx) = spawn(spec("cat", &[])).expect("spawn cat");
     session.write(b"ping\n").expect("write to pty");
 
     let mut seen = String::new();
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         match rx.recv_timeout(Duration::from_millis(200)) {
-            Some(PtyEvent::Output(bytes)) => {
+            Ok(Seen::Output(bytes)) => {
                 seen.push_str(&String::from_utf8_lossy(&bytes));
                 if seen.contains("ping") {
                     break;
                 }
             }
-            Some(PtyEvent::Exited(_)) => break,
-            None => {}
+            Ok(Seen::Exited(_)) => break,
+            Err(_) => {}
         }
     }
     assert!(seen.contains("ping"), "expected echoed input, saw: {seen:?}");
 
-    session.kill().expect("kill cat");
+    session.kill(GRACE).expect("kill cat");
     let (_out, exit) = run_to_exit(&rx, Duration::from_secs(5));
     assert!(exit.is_some(), "session should terminate after kill");
 }
 
 #[test]
 fn resize_succeeds_on_live_session() {
-    let (session, _rx) = PtySession::spawn(spec("cat", &[])).expect("spawn cat");
+    let (session, _rx) = spawn(spec("cat", &[])).expect("spawn cat");
     session.resize(120, 40).expect("resize a live pty should succeed");
 }
 
@@ -94,7 +107,7 @@ fn kill_lands_while_a_write_is_blocked_on_a_hung_child() {
     // `sleep` never reads stdin: the PTY input buffer fills and a large write
     // blocks holding the writer lock. Kill must not queue behind it — one
     // shared lock here turned a hung agent into an uncloseable pane.
-    let (session, rx) = PtySession::spawn(spec("sleep", &["30"])).expect("spawn sleep");
+    let (session, rx) = spawn(spec("sleep", &["30"])).expect("spawn sleep");
     let session = Arc::new(session);
 
     let writer = session.clone();
@@ -106,7 +119,9 @@ fn kill_lands_while_a_write_is_blocked_on_a_hung_child() {
     });
     std::thread::sleep(Duration::from_millis(300));
 
-    session.kill().expect("kill must not block behind the write");
+    session
+        .kill(GRACE)
+        .expect("kill must not block behind the write");
     let (_out, exit) = run_to_exit(&rx, Duration::from_secs(10));
     let exit = exit.expect("child should exit after kill despite the blocked write");
     assert!(!exit.success, "sleep was killed, not completed");
@@ -118,7 +133,7 @@ fn child_environment_selects_a_utf8_locale() {
     // host env when it has one, injected by the spawn otherwise (GUI-launched
     // apps get launchd's LANG-less env, where pbcopy in a pane would garble
     // non-ASCII text as MacRoman).
-    let (_session, rx) = PtySession::spawn(spec(
+    let (_session, rx) = spawn(spec(
         "sh",
         &["-c", r#"printf '<%s|%s|%s>' "$LC_ALL" "$LC_CTYPE" "$LANG""#],
     ))
@@ -137,7 +152,7 @@ fn child_environment_selects_a_utf8_locale() {
 fn missing_command_is_handled() {
     // Either the spawn errors outright, or the child terminates non-successfully;
     // both are acceptable — what matters is we don't hang or panic.
-    match PtySession::spawn(spec("keepdeck-no-such-binary-xyz", &[])) {
+    match spawn(spec("keepdeck-no-such-binary-xyz", &[])) {
         Err(_) => {}
         Ok((_session, rx)) => {
             let (_out, exit) = run_to_exit(&rx, Duration::from_secs(5));

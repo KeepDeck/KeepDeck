@@ -1,0 +1,1217 @@
+//! The store against a plainly right history (`reference`), the layout of
+//! the lines a terminal makes hardest to lay out, and packing.
+
+use std::ops::ControlFlow;
+
+use proptest::collection::vec;
+use proptest::prelude::*;
+
+use super::block::{BlockView, Body, Builder, BLOCK_LINES};
+use super::pack::{unpack, Cache, Unpacked};
+use super::reference::{self, RefLine, Reference};
+use super::{pack, Closed, LineNo, LineStore, PackJob, RowId, Toward, PIECE};
+use crate::{Cell, Palette, Row, Setup, TermColor, VtEmulator};
+
+/// The clusters a line is printed from: narrow, wide, a VS16 emoji, a ZWJ
+/// family, a combining mark and a written space.
+const CLUSTERS: [&str; 9] = [
+    "a",
+    "Z",
+    "~",
+    "中",
+    "文",
+    "\u{2764}\u{fe0f}",
+    "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+    "e\u{301}",
+    " ",
+];
+
+/// The attributes a line is printed in: 16, 256 and RGB colours, an
+/// underline's colour, a link, and back to the default.
+const STYLES: [&str; 9] = [
+    "\x1b[0m",
+    "\x1b[31m",
+    "\x1b[38;5;123m",
+    "\x1b[48;2;1;2;3m",
+    "\x1b[4:3m\x1b[58;5;9m",
+    "\x1b]8;;https://example.com\x1b\\",
+    "\x1b]8;;\x1b\\",
+    "\x1b[1;7m",
+    "\x1b[44m",
+];
+
+const PALETTE: Palette = Palette {
+    foreground: [1, 2, 3],
+    background: [4, 5, 6],
+    cursor: [7, 8, 9],
+    ansi: [[0; 3]; 16],
+};
+
+#[derive(Clone, Debug)]
+enum Piece {
+    Cluster(usize),
+    Tab,
+    Style(usize),
+    /// Erases cells in the current background and steps over them.
+    Erase(u8),
+}
+
+/// A line to print: what it holds, the width it arrives at, and whether it
+/// continues the one before.
+#[derive(Clone, Debug)]
+struct Spec {
+    pieces: Vec<Piece>,
+    width: usize,
+    continues: bool,
+}
+
+fn piece() -> impl Strategy<Value = Piece> {
+    prop_oneof![
+        8 => (0..CLUSTERS.len()).prop_map(Piece::Cluster),
+        1 => Just(Piece::Tab),
+        2 => (0..STYLES.len()).prop_map(Piece::Style),
+        1 => (1u8..6).prop_map(Piece::Erase),
+    ]
+}
+
+fn spec() -> impl Strategy<Value = Spec> {
+    (
+        vec(piece(), 0..80),
+        prop_oneof![3 => 2usize..=12, 1 => 2usize..=250],
+        prop::bool::weighted(0.1),
+    )
+        .prop_map(|(pieces, width, continues)| Spec {
+            pieces,
+            width,
+            continues,
+        })
+}
+
+/// The rows `bytes` leave from the screen's top to the cursor's row, printed
+/// at `width` columns.
+fn printed(bytes: &[u8], width: usize, bound: usize) -> Vec<Row> {
+    let mut em = VtEmulator::new(Setup {
+        cols: width,
+        rows: bound / width + 2,
+        scrollback: 0,
+        palette: PALETTE,
+        new_line_mode: false,
+        cursor_blink: false,
+    });
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let taken = em.process(rest).unwrap_or(rest.len());
+        rest = &rest[taken..];
+    }
+    let view = em.view();
+    (0..=view.cursor().row)
+        .map(|row| Row::clone(&view.row(view.visible_start() + row)))
+        .collect()
+}
+
+/// The rows `spec` arrives in, its text led by `serial` so no two lines are
+/// equal.
+fn arrive(spec: &Spec, serial: u64) -> Vec<Row> {
+    let mut bytes = format!("#{serial}").into_bytes();
+    for piece in &spec.pieces {
+        match piece {
+            Piece::Cluster(at) => bytes.extend_from_slice(CLUSTERS[*at].as_bytes()),
+            Piece::Tab => bytes.push(b'\t'),
+            Piece::Style(at) => bytes.extend_from_slice(STYLES[*at].as_bytes()),
+            Piece::Erase(n) => bytes.extend_from_slice(format!("\x1b[{n}X\x1b[{n}C").as_bytes()),
+        }
+    }
+    let mut rows = printed(&bytes, spec.width, 24 + spec.pieces.len() * 8);
+    rows[0].set_wrapped(spec.continues);
+    rows
+}
+
+/// How a cycle's reprint relates to the held lines.
+#[derive(Clone, Debug)]
+enum Shape {
+    /// Held again, the lines the mask marks printed anew in place.
+    Changed(Vec<bool>),
+    /// Held again, then new lines.
+    After,
+    /// New lines among the held ones, before the one at the index.
+    Inserted(usize),
+    /// New lines, then the held ones, the newest left out or not.
+    Before(bool),
+}
+
+#[derive(Clone, Debug)]
+enum Op {
+    Push(Spec),
+    Width(usize),
+    Limit(usize),
+    Pull(usize),
+    /// ED3, the reprint and the frame's close, with new lines from the
+    /// specs, on a screen of so many rows.
+    Cycle(Shape, Vec<Spec>, usize),
+    /// Every block the store hands out packed: what it reads must not
+    /// change, then or after.
+    Pack,
+}
+
+fn op() -> impl Strategy<Value = Op> {
+    let shape = prop_oneof![
+        vec(prop::bool::weighted(0.3), 0..40).prop_map(Shape::Changed),
+        Just(Shape::After),
+        (0usize..40).prop_map(Shape::Inserted),
+        any::<bool>().prop_map(Shape::Before),
+    ];
+    prop_oneof![
+        10 => spec().prop_map(Op::Push),
+        2 => prop_oneof![3 => 1usize..=12, 1 => 1usize..=250].prop_map(Op::Width),
+        2 => prop_oneof![0usize..=40, 40usize..=2000].prop_map(Op::Limit),
+        1 => (1usize..4).prop_map(Op::Pull),
+        2 => (shape, vec(spec(), 1..4), 1usize..4).prop_map(|(s, specs, rows)| Op::Cycle(s, specs, rows)),
+        2 => Just(Op::Pack),
+    ]
+}
+
+/// The store and the reference, side by side, and the next line's number.
+struct Pair {
+    store: LineStore,
+    reference: Reference,
+    next: u64,
+    serial: u64,
+}
+
+impl Pair {
+    fn new() -> Self {
+        Self {
+            store: LineStore::new(1000, 20),
+            reference: Reference {
+                lines: Default::default(),
+                limit: 1000,
+                width: 20,
+                cut: false,
+            },
+            next: 0,
+            serial: 0,
+        }
+    }
+
+    fn fresh(&mut self, spec: &Spec) -> Vec<Row> {
+        self.serial += 1;
+        arrive(spec, self.serial)
+    }
+
+    /// Stores `rows` as the next line in both.
+    fn push(&mut self, rows: Vec<Row>) {
+        self.store.push(&rows, self.next, None);
+        self.store.fit(0);
+        self.reference.lines.push_back(RefLine {
+            number: self.next,
+            arrival: rows.len() as u32,
+            rows,
+        });
+        self.reference.fit();
+        self.next += 1;
+    }
+
+    fn apply(&mut self, op: &Op) {
+        match op {
+            Op::Push(spec) => {
+                let rows = self.fresh(spec);
+                self.push(rows);
+            }
+            Op::Width(width) => {
+                self.store.set_width(*width);
+                self.reference.width = *width;
+            }
+            Op::Limit(limit) => {
+                self.store.set_limit(*limit);
+                self.store.fit(0);
+                self.reference.set_limit(*limit);
+            }
+            Op::Pull(n) => {
+                for _ in 0..*n {
+                    let pulled = self.store.pull();
+                    let line = self.reference.lines.pop_back();
+                    assert_eq!(pulled.is_some(), line.is_some(), "a line to pull");
+                    let (Some(pulled), Some(line)) = (pulled, line) else {
+                        break;
+                    };
+                    assert_eq!(pulled.number, line.number);
+                    assert_eq!(pulled.arrival, line.arrival);
+                    assert_rows(
+                        &pulled.rows,
+                        &reference::layout(&line.rows, self.reference.width),
+                    );
+                }
+            }
+            Op::Cycle(shape, specs, screen_rows) => self.cycle(shape, specs, *screen_rows),
+            Op::Pack => pack_all(&mut self.store),
+        }
+    }
+
+    /// ED3, the reprint `shape` makes, and the frame's close; what the
+    /// reference keeps follows from the shape.
+    fn cycle(&mut self, shape: &Shape, specs: &[Spec], screen_rows: usize) {
+        let held: Vec<RefLine> = self.reference.lines.iter().cloned().collect();
+        let mut fresh: Vec<Vec<Row>> = specs.iter().map(|spec| self.fresh(spec)).collect();
+        // Each incoming line: its rows and the held line it is, if any.
+        let mut incoming: Vec<(Vec<Row>, Option<usize>)> = Vec::new();
+        // What the reference keeps if the reprint matches: (held line it
+        // keeps the number of, or none for a new one; the rows).
+        let mut matched: Vec<(Option<usize>, Vec<Row>)> = Vec::new();
+        let mut skipped_any = false;
+        match shape {
+            Shape::Changed(mask) => {
+                for (at, line) in held.iter().enumerate() {
+                    if mask.get(at).copied().unwrap_or(false) && !fresh.is_empty() {
+                        let rows = fresh.remove(0);
+                        incoming.push((rows.clone(), None));
+                        matched.push((Some(at), rows));
+                    } else {
+                        incoming.push((line.rows.clone(), Some(at)));
+                        matched.push((Some(at), line.rows.clone()));
+                    }
+                }
+            }
+            Shape::After => {
+                for (at, line) in held.iter().enumerate() {
+                    incoming.push((line.rows.clone(), Some(at)));
+                    matched.push((Some(at), line.rows.clone()));
+                }
+                for rows in fresh {
+                    incoming.push((rows.clone(), None));
+                    matched.push((None, rows));
+                }
+            }
+            Shape::Inserted(before) => {
+                let before = (*before).clamp(1, held.len().max(1));
+                for (at, line) in held.iter().enumerate() {
+                    if at == before {
+                        for rows in std::mem::take(&mut fresh) {
+                            incoming.push((rows.clone(), None));
+                            matched.push((None, rows));
+                        }
+                    }
+                    incoming.push((line.rows.clone(), Some(at)));
+                    // Lines inserted end the matching: every later line is
+                    // new.
+                    let keeps = (at < before).then_some(at);
+                    matched.push((keeps, line.rows.clone()));
+                }
+                for rows in fresh {
+                    incoming.push((rows.clone(), None));
+                    matched.push((None, rows));
+                }
+            }
+            Shape::Before(leave_newest) => {
+                for rows in fresh {
+                    incoming.push((rows, None));
+                }
+                skipped_any = !incoming.is_empty();
+                let end = held.len() - usize::from(*leave_newest && !held.is_empty());
+                for (at, line) in held[..end].iter().enumerate() {
+                    incoming.push((line.rows.clone(), Some(at)));
+                    matched.push((Some(at), line.rows.clone()));
+                }
+            }
+        }
+        let arrival: u64 = incoming.iter().map(|(rows, _)| rows.len() as u64).sum();
+        if arrival > self.reference.limit as u64 {
+            // The reprint would evict itself; this test leaves that out.
+            return;
+        }
+        let end = self.next;
+        self.store.set_aside(end);
+        for (number, (rows, _)) in (end..).zip(&incoming) {
+            self.store.push(rows, number, None);
+            assert_eq!(self.store.fit(0), 0);
+        }
+        let closed = self.store.close_frame(screen_rows);
+        self.store.fit(0);
+        // A match needs a held line printed again; a reprint of older lines
+        // first needs a cut history.
+        let anchored = incoming.iter().any(|(_, held)| held.is_some());
+        let matches = !held.is_empty() && anchored && (!skipped_any || self.reference.cut);
+        let reference = &mut self.reference;
+        if matches {
+            let mut lines = std::collections::VecDeque::new();
+            let mut number = end;
+            for (keeps, rows) in matched {
+                let line = match keeps {
+                    Some(at) => RefLine {
+                        number: held[at].number,
+                        arrival: rows.len() as u32,
+                        rows,
+                    },
+                    None => {
+                        number += 1;
+                        RefLine {
+                            number: number - 1,
+                            arrival: rows.len() as u32,
+                            rows,
+                        }
+                    }
+                };
+                lines.push_back(line);
+            }
+            reference.lines = lines;
+            reference.cut |= skipped_any;
+            self.next = number;
+            assert!(
+                matches!(closed, Closed::Matched { next, .. } if next == number),
+                "{closed:?}"
+            );
+        } else {
+            reference.lines = (end..)
+                .zip(incoming)
+                .map(|(number, (rows, _))| RefLine {
+                    number,
+                    arrival: rows.len() as u32,
+                    rows,
+                })
+                .collect();
+            if !held.is_empty() {
+                reference.cut = false;
+            }
+            self.next = end + reference.lines.len() as u64;
+            let expected = if held.is_empty() {
+                Closed::Nothing
+            } else {
+                Closed::Unmatched
+            };
+            assert_eq!(closed, expected);
+        }
+        reference.fit();
+    }
+
+    /// Everything the store holds against the reference.
+    fn check(&mut self) {
+        let (store, reference) = (&mut self.store, &self.reference);
+        store.check().unwrap();
+        let numbers: Vec<u64> = reference.lines.iter().map(|line| line.number).collect();
+        let expected = reference.rows();
+        let mut rows = Vec::new();
+        let mut starts = Vec::new();
+        let mut held = Vec::new();
+        let width = reference.width.max(1);
+        let mut walk = store.rows_from(0, width);
+        while let Some((number, _)) = walk.next_line(&mut rows, &mut starts) {
+            held.push(number);
+        }
+        assert_eq!(held, numbers, "the held numbers");
+        assert_eq!(store.lines(), numbers.len());
+        assert_eq!(store.arrival(), reference.arrival(), "the arrival rows");
+        assert_eq!(
+            store.rows_at(width),
+            expected.len() as u64,
+            "the rows at the width"
+        );
+        for (at, (row, (number, sub, want))) in rows.iter().zip(&expected).enumerate() {
+            assert_eq!(row.cells().len(), width);
+            assert_eq!(
+                (row.cells(), row.wrapped()),
+                (want.cells(), want.wrapped()),
+                "row {at}: line {number} row {sub}"
+            );
+        }
+        // Where rows are found, held or not.
+        if let (Some(first), Some(last)) = (numbers.first(), numbers.last()) {
+            for line in [0, *first, first + (last - first) / 2, *last, last + 1] {
+                for sub in [0, 1, 7] {
+                    assert_eq!(
+                        store.index_of(line, sub, width),
+                        reference.index_of(line, sub),
+                        "index of line {line} row {sub}"
+                    );
+                }
+            }
+            // The texts, both ways from the middle.
+            let middle = first + (last - first) / 2;
+            for toward in [Toward::Older, Toward::Newer] {
+                let mut seen = Vec::new();
+                let _ = store.scan(middle, toward, &mut |line, text| {
+                    seen.push((line, text.text().to_string()));
+                    ControlFlow::Continue(())
+                });
+                let mut want: Vec<(LineNo, String)> = reference
+                    .lines
+                    .iter()
+                    .filter(|line| match toward {
+                        Toward::Older => line.number <= middle,
+                        Toward::Newer => line.number >= middle,
+                    })
+                    .map(|line| (LineNo(line.number), reference::text(&line.rows)))
+                    .collect();
+                if toward == Toward::Older {
+                    want.reverse();
+                }
+                assert_eq!(seen, want, "scan {toward:?} from {middle}");
+            }
+        }
+    }
+}
+
+/// Packs every block the store hands out, on this thread.
+fn pack_all(store: &mut LineStore) {
+    while let Some(job) = store.take_pack_job() {
+        store.install(pack(&job));
+    }
+}
+
+fn assert_rows(got: &[Row], want: &[Row]) {
+    assert_eq!(got.len(), want.len(), "rows");
+    for (got, want) in got.iter().zip(want) {
+        assert_eq!((got.cells(), got.wrapped()), (want.cells(), want.wrapped()));
+    }
+}
+
+proptest! {
+    #[test]
+    fn store_matches_the_reference(ops in vec(op(), 1..40)) {
+        let mut pair = Pair::new();
+        for op in &ops {
+            pair.apply(op);
+            pair.check();
+        }
+    }
+}
+
+// --- The hardest lines -------------------------------------------------------
+
+/// The store's rows for one line arrived in `rows`, laid out at `width`,
+/// as many as it counts.
+fn stored(rows: &[Row], width: usize) -> Vec<Row> {
+    let mut store = LineStore::new(usize::MAX, rows[0].cells().len());
+    store.push(rows, 0, None);
+    store.set_width(width);
+    let (mut out, mut starts) = (Vec::new(), Vec::new());
+    store.rows_from(0, width).next_line(&mut out, &mut starts);
+    assert_eq!(store.rows_at(width), out.len() as u64, "counted as laid");
+    out
+}
+
+fn texts(rows: &[Row]) -> Vec<String> {
+    rows.iter()
+        .map(|row| {
+            row.cells()
+                .iter()
+                .filter(|cell| !cell.is_spacer())
+                .map(|cell| cell.cluster().collect::<String>())
+                .collect::<String>()
+                .replace('\0', " ")
+                .trim_end()
+                .to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn wide_char_at_the_right_edge_wraps_whole_and_keeps_its_gap() {
+    let rows = printed("abc\x1b[44m中\x1b[0md".as_bytes(), 4, 8);
+    assert_eq!(texts(&rows), ["abc", "中d"]);
+    let gap = rows[0].cells()[3].clone();
+    assert!(
+        !gap.has_content() && gap.bg() != TermColor::Default,
+        "{gap:?}"
+    );
+    let back = stored(&rows, 4);
+    assert_rows(&back, &rows);
+    assert_eq!(back[0].cells()[3], gap, "the gap keeps its colour");
+    // At another width the gap is gone and the unit moves only if it must.
+    assert_eq!(texts(&stored(&rows, 5)), ["abc中", "d"]);
+    assert_eq!(texts(&stored(&rows, 3)), ["abc", "中d"]);
+}
+
+#[test]
+fn vs16_widens_its_cluster_as_one_unit() {
+    let rows = printed("a\u{2764}\u{fe0f}b".as_bytes(), 8, 8);
+    let back = stored(&rows, 8);
+    assert_rows(&back, &rows);
+    let head = &back[0].cells()[1];
+    assert!(head.is_wide());
+    assert_eq!(head.cluster().collect::<String>(), "\u{2764}\u{fe0f}");
+    assert!(back[0].cells()[2].is_spacer());
+    assert_eq!(texts(&stored(&rows, 2)), ["a", "\u{2764}\u{fe0f}", "b"]);
+}
+
+#[test]
+fn zwj_family_is_one_unit_at_every_width() {
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+    let rows = printed(format!("x{family}{family}y").as_bytes(), 6, 8);
+    for width in 1..=8 {
+        let laid = stored(&rows, width);
+        let heads: Vec<String> = laid
+            .iter()
+            .flat_map(|row| row.cells())
+            .filter(|cell| cell.cluster_len() > 1)
+            .map(|cell| cell.cluster().collect())
+            .collect();
+        assert_eq!(heads, [family, family], "width {width}");
+    }
+}
+
+#[test]
+fn width_one_lays_a_wide_unit_in_one_cell_and_its_lost_column_below() {
+    let rows = printed("a中b".as_bytes(), 6, 6);
+    let laid = stored(&rows, 1);
+    assert_eq!(texts(&laid), ["a", "中", "", "b"]);
+    assert!(laid.iter().all(|row| row.cells().len() == 1));
+    assert!(!laid[1].cells()[0].is_wide(), "one cell holds no spacer");
+    let lost = &laid[2].cells()[0];
+    assert!(
+        !lost.has_content() && !lost.is_spacer(),
+        "the lost column is an empty cell: {lost:?}"
+    );
+    assert!(laid[1..].iter().all(Row::wrapped));
+}
+
+/// The rows line `line` is shown in.
+fn shown_rows(em: &VtEmulator, line: u64) -> Vec<Row> {
+    let view = em.view();
+    (0..view.held())
+        .filter(|&at| view.rows(at..at + 1).all(|row| row.id.line == LineNo(line)))
+        .map(|at| Row::clone(&view.row(at)))
+        .collect()
+}
+
+#[test]
+fn a_cluster_wider_than_the_row_lays_the_same_cells_in_the_ring_and_in_the_store() {
+    // `कोः` takes three columns. Narrowed to two, xterm's reflow of the
+    // ring cuts it after its spacer and its padding starts the next row;
+    // the store lays the line it holds the same way.
+    let line = "aकोःb";
+    let mut em = emulator(80, 8, 100, format!("{line}\r\n").as_bytes());
+    em.resize(2, 8);
+    assert_eq!(em.view().visible_start(), 0, "the line is the ring's");
+    let ring = shown_rows(&em, 0);
+    assert_eq!(texts(&ring), ["a", "कोः", "b"]);
+    assert!(
+        !ring[2].cells()[0].has_content(),
+        "the padding starts a row"
+    );
+    assert_rows(&stored(&printed(line.as_bytes(), 80, 80), 2), &ring);
+    // Stored from the ring's rows, the line gives them back at that width.
+    assert_rows(&stored(&ring, 2), &ring);
+}
+
+#[test]
+fn at_its_width_a_unit_xterm_cut_at_a_row_s_end_is_cut_there_again() {
+    // At three columns xterm's reflow keeps `कोः`'s head and spacer after
+    // `a` and starts the next row with its padding: the unit was cut, not
+    // moved down, and a line stored from those rows is laid out so again.
+    let mut em = emulator(80, 8, 100, "aकोःb\r\n".as_bytes());
+    em.resize(3, 8);
+    let ring = shown_rows(&em, 0);
+    assert_eq!(texts(&ring), ["aकोः", "b"]);
+    assert_rows(&stored(&ring, 3), &ring);
+}
+
+#[test]
+fn a_cut_cluster_leaves_its_line_s_text_as_it_was_at_every_width() {
+    let mut em = emulator(80, 8, 100, "aकोःb\r\n".as_bytes());
+    let text = |em: &mut VtEmulator| lines(em)[0].1.clone();
+    assert_eq!(text(&mut em), "aकोःb");
+    for width in [3, 2, 80] {
+        em.resize(width, 8);
+        assert_eq!(text(&mut em), "aकोःb", "at {width} columns");
+    }
+}
+
+/// Line `line`'s clusters: each one's text and cells.
+fn clusters_of(em: &mut VtEmulator, line: u64) -> Vec<(String, u32, u32)> {
+    let mut clusters = Vec::new();
+    em.scan(LineNo(line), Toward::Newer, |_, text| {
+        clusters = text
+            .clusters()
+            .map(|cluster| {
+                let bytes = &text.text()[cluster.bytes];
+                (bytes.to_string(), cluster.cells.start, cluster.cells.end)
+            })
+            .collect();
+        ControlFlow::Break(())
+    });
+    clusters
+}
+
+fn want(clusters: &[(&str, u32, u32)]) -> Vec<(String, u32, u32)> {
+    clusters
+        .iter()
+        .map(|&(text, start, end)| (text.to_string(), start, end))
+        .collect()
+}
+
+#[test]
+fn a_line_s_clusters_are_its_items_with_their_bytes_and_cells() {
+    // A combining mark is its base's, a wide char covers its spacer, an
+    // empty cell is a space of its own.
+    let mut em = emulator(80, 8, 100, "e\u{301}中\x1b[2Cz\r\n".as_bytes());
+    let expected = [
+        ("e\u{301}", 0, 1),
+        ("中", 1, 3),
+        (" ", 3, 4),
+        (" ", 4, 5),
+        ("z", 5, 6),
+    ];
+    assert_eq!(clusters_of(&mut em, 0), want(&expected));
+    // The columns a narrowing cut off `कोः` are its own: no cluster of
+    // theirs, at the width that cut it and at the one it came at.
+    let mut em = emulator(80, 8, 100, "aकोःb\r\n".as_bytes());
+    let expected = want(&[("a", 0, 1), ("कोः", 1, 4), ("b", 4, 5)]);
+    assert_eq!(clusters_of(&mut em, 0), expected);
+    em.resize(2, 8);
+    assert_eq!(clusters_of(&mut em, 0), expected);
+}
+
+#[test]
+fn at_its_width_a_unit_after_its_gap_starts_a_row_where_it_would_fit() {
+    // `कोः` takes three columns: at column 2 of four it wraps whole and
+    // leaves a gap of two. A `z` written over its padding leaves the unit
+    // two columns, which would fit the gap; at the width it arrived at, the
+    // line still starts a row with it.
+    let rows = printed("  कोः\x1b[2;3Hz".as_bytes(), 4, 8);
+    assert_eq!(texts(&rows), ["", "कोःz"]);
+    let mut store = LineStore::new(usize::MAX, 5);
+    store.push(&rows, 0, None);
+    store.set_width(4);
+    assert_eq!(store.rows_at(4), 2, "counted");
+    let (mut back, mut starts) = (Vec::new(), Vec::new());
+    store.rows_from(0, 4).next_line(&mut back, &mut starts);
+    assert_rows(&back, &rows);
+}
+
+#[test]
+fn arrival_width_gives_back_the_rows() {
+    let bytes = "\x1b[31mhello\x1b[0m \x1b[44m\x1b[3Xok\t中文\u{2764}\u{fe0f}e\u{301}\x1b]8;;u\x1b\\link\x1b]8;;\x1b\\ end".as_bytes();
+    for width in [2, 3, 5, 7, 11] {
+        let rows = printed(bytes, width, 80);
+        assert_rows(&stored(&rows, width), &rows);
+    }
+}
+
+// --- The limit and the open line, through the screen ----------------------------
+
+fn emulator(cols: usize, rows: usize, limit: usize, bytes: &[u8]) -> VtEmulator {
+    let mut em = VtEmulator::new(Setup {
+        cols,
+        rows,
+        scrollback: limit,
+        palette: PALETTE,
+        new_line_mode: false,
+        cursor_blink: false,
+    });
+    feed(&mut em, bytes);
+    em
+}
+
+fn feed(em: &mut VtEmulator, mut bytes: &[u8]) {
+    while !bytes.is_empty() {
+        let taken = em.process(bytes).unwrap_or(bytes.len());
+        bytes = &bytes[taken..];
+    }
+}
+
+/// Every held line's number and text.
+fn lines(em: &mut VtEmulator) -> Vec<(u64, String)> {
+    let mut lines = Vec::new();
+    em.scan(LineNo(0), Toward::Newer, |line, text| {
+        lines.push((line.0, text.text().trim_end().to_string()));
+        ControlFlow::Continue(())
+    });
+    lines
+}
+
+fn numbered(lines: &[(u64, &str)]) -> Vec<(u64, String)> {
+    lines
+        .iter()
+        .map(|(line, text)| (*line, text.to_string()))
+        .collect()
+}
+
+#[test]
+fn eviction_drops_whole_lines_and_counts_arrival_rows() {
+    // `abcdefgh` arrived in two rows: with `x` and `y` in, the history's
+    // four rows pass the limit of three, and the line leaves whole.
+    let mut em = emulator(4, 2, 3, b"abcdefgh\r\nx\r\ny\r\nz\r\nw");
+    assert_eq!(
+        lines(&mut em),
+        numbered(&[(1, "x"), (2, "y"), (3, "z"), (4, "w")])
+    );
+    // Narrowed, two lines take four rows of history and still count the two
+    // they arrived in: the limit of two keeps both.
+    let mut em = emulator(4, 2, 2, b"abcd\r\nefgh\r\ni\r\nj");
+    em.resize(2, 2);
+    assert_eq!(em.view().visible_start(), 4);
+    assert_eq!(
+        lines(&mut em),
+        numbered(&[(0, "abcd"), (1, "efgh"), (2, "i"), (3, "j")])
+    );
+}
+
+#[test]
+fn lowering_the_limit_evicts_at_once() {
+    let mut em = emulator(4, 2, 10, b"a\r\nb\r\nc\r\nd\r\ne");
+    em.set_history_limit(1);
+    assert_eq!(lines(&mut em), numbered(&[(2, "c"), (3, "d"), (4, "e")]));
+    em.set_history_limit(0);
+    assert_eq!(lines(&mut em), numbered(&[(3, "d"), (4, "e")]));
+}
+
+#[test]
+fn raising_it_keeps_everything() {
+    let mut em = emulator(4, 2, 2, b"a\r\nb\r\nc\r\nd\r\ne");
+    assert_eq!(em.view().first(), LineNo(1));
+    em.set_history_limit(100);
+    assert_eq!(em.view().first(), LineNo(1), "nothing comes back");
+    feed(&mut em, b"\r\nf\r\ng");
+    let numbers: Vec<u64> = lines(&mut em).iter().map(|line| line.0).collect();
+    assert_eq!(numbers, [1, 2, 3, 4, 5, 6]);
+}
+
+#[test]
+fn the_open_line_is_split_at_256_rows() {
+    // A line of 300 rows: its first 256 go to the store as one line while
+    // its rest is still on the screen, and the rest is the next number,
+    // continuing it.
+    let mut em = emulator(4, 2, 1000, "x".repeat(4 * 300).as_bytes());
+    let view = em.view();
+    assert_eq!(view.held(), 300);
+    let ids: Vec<RowId> = view.rows(0..view.held()).map(|row| row.id).collect();
+    assert_eq!(
+        ids[PIECE - 1],
+        RowId {
+            line: LineNo(0),
+            sub: PIECE as u32 - 1
+        }
+    );
+    assert_eq!(
+        ids[PIECE],
+        RowId {
+            line: LineNo(1),
+            sub: 0
+        }
+    );
+    assert_eq!(
+        ids[299],
+        RowId {
+            line: LineNo(1),
+            sub: 43
+        }
+    );
+    let mut texts = Vec::new();
+    em.scan(LineNo(0), Toward::Newer, |line, text| {
+        texts.push((line.0, text.text().len(), text.continues()));
+        ControlFlow::Continue(())
+    });
+    assert_eq!(texts, [(0, 4 * PIECE, false), (1, 4 * 44, true)]);
+}
+
+// --- Packing ------------------------------------------------------------------
+
+/// Line `number`, as the packing tests print it: its number first, then
+/// clusters wide and narrow in turning styles, at 20 columns.
+pub(super) fn styled_line(number: u64) -> Vec<Row> {
+    let n = number as usize;
+    let pieces = (0..12)
+        .map(|k| {
+            if k % 3 == 0 {
+                Piece::Style((n + k) % STYLES.len())
+            } else {
+                Piece::Cluster((n * 7 + k) % CLUSTERS.len())
+            }
+        })
+        .collect();
+    let spec = Spec {
+        pieces,
+        width: 20,
+        continues: false,
+    };
+    arrive(&spec, number)
+}
+
+/// A store at 20 columns holding `count` styled lines: closed blocks of 256
+/// lines, then the open one.
+pub(super) fn styled_store(count: u64) -> LineStore {
+    let mut store = LineStore::new(usize::MAX, 20);
+    for number in 0..count {
+        store.push(&styled_line(number), number, None);
+    }
+    store
+}
+
+/// What a history gives back: every held row's cells and whether it
+/// continues a line, and every line's number and text.
+type ReadBack = (Vec<(Vec<Cell>, bool)>, Vec<(LineNo, String)>);
+
+/// What the store gives back.
+fn read_back(store: &mut LineStore) -> ReadBack {
+    let (mut rows, mut starts) = (Vec::new(), Vec::new());
+    let mut walk = store.rows_from(0, 20);
+    while walk.next_line(&mut rows, &mut starts).is_some() {}
+    let rows = rows
+        .iter()
+        .map(|row| (row.cells().to_vec(), row.wrapped()))
+        .collect();
+    let mut texts = Vec::new();
+    let _ = store.scan(0, Toward::Newer, &mut |line, text| {
+        texts.push((line, text.text().to_string()));
+        ControlFlow::Continue(())
+    });
+    (rows, texts)
+}
+
+/// The number the first line of a job's block was printed with.
+fn first_line(job: &PackJob) -> u64 {
+    let text = BlockView::of(&job.body).line(0).text;
+    text[1..]
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .and_then(|digits| digits.parse().ok())
+        .expect("a line's number leads its text")
+}
+
+/// The held rows of line `number`, as `show` takes them.
+fn rows_of(store: &LineStore, number: u64) -> std::ops::Range<u64> {
+    let top = store.index_of(number, 0, 20);
+    top..top + 3
+}
+
+#[test]
+fn pack_then_unpack_gives_the_body_back() {
+    let mut store = styled_store(BLOCK_LINES as u64 + 10);
+    let before = read_back(&mut store);
+    let job = store
+        .take_pack_job()
+        .expect("the closed block is handed out");
+    assert!(
+        store.take_pack_job().is_none(),
+        "the open block is not, nor a block already out"
+    );
+    let packed = pack(&job);
+    assert!(
+        packed.bytes.len() < job.body.len(),
+        "packed into {} bytes of {}",
+        packed.bytes.len(),
+        job.body.len()
+    );
+    assert_eq!(*unpack(&packed.bytes), *job.body, "byte for byte");
+    store.install(packed);
+    assert!(store.take_pack_job().is_none(), "a packed block is done");
+    assert_eq!(
+        read_back(&mut store),
+        before,
+        "the same rows, styles and text"
+    );
+}
+
+#[test]
+fn nothing_is_handed_out_to_pack_while_lines_are_pending() {
+    let lines = BLOCK_LINES as u64;
+    let mut store = styled_store(2 * lines + 10);
+    store.set_aside(2 * lines + 10);
+    // The reprint closes blocks of its own; the frame's close drops one
+    // side, so packing waits for it.
+    for number in 0..2 * lines + 10 {
+        store.push(&styled_line(number), number + 2 * lines + 10, None);
+    }
+    assert!(store.take_pack_job().is_none(), "pending");
+    let _ = store.close_frame(3);
+    assert!(store.take_pack_job().is_some(), "the frame closed");
+}
+
+#[test]
+fn a_scan_toward_older_from_the_last_number_reads_every_line() {
+    // `u64::MAX` is any number past the newest: a backward search from the
+    // end.
+    let mut store = styled_store(10);
+    let mut seen = Vec::new();
+    let _ = store.scan(u64::MAX, Toward::Older, &mut |line, _| {
+        seen.push(line.0);
+        ControlFlow::Continue(())
+    });
+    assert_eq!(seen, (0..10).rev().collect::<Vec<u64>>());
+}
+
+#[test]
+fn the_shown_window_is_not_offered() {
+    let lines = BLOCK_LINES as u64;
+    let mut store = styled_store(3 * lines + 10);
+    let before = read_back(&mut store);
+    // The view shows rows of the second block.
+    store.show(1, 20, rows_of(&store, lines + 5));
+    let mut jobs = Vec::new();
+    while let Some(job) = store.take_pack_job() {
+        jobs.push(job);
+    }
+    let firsts: Vec<u64> = jobs.iter().map(first_line).collect();
+    assert_eq!(
+        firsts,
+        [2 * lines, 0],
+        "the newest first; never the open block"
+    );
+    for job in &jobs {
+        store.install(pack(job));
+    }
+    // The view moves off it: it is handed out.
+    store.show(1, 20, rows_of(&store, 5));
+    let job = store.take_pack_job().expect("the block no longer shown");
+    assert_eq!(first_line(&job), lines);
+    // Its packing comes back while the view shows it again: it stays
+    // unpacked, and is handed out once the view leaves it.
+    store.show(1, 20, rows_of(&store, lines + 200));
+    store.install(pack(&job));
+    assert!(store.take_pack_job().is_none(), "shown");
+    store.show(1, 20, 0..0);
+    let again = store.take_pack_job().expect("not shown");
+    assert_eq!(first_line(&again), lines);
+    store.install(pack(&again));
+    assert!(store.take_pack_job().is_none());
+    assert_eq!(read_back(&mut store), before);
+}
+
+#[test]
+fn the_cache_keeps_four_bodies() {
+    let closed: Vec<_> = (0..6)
+        .map(|number| {
+            let mut builder = Builder::default();
+            builder.push(&styled_line(number));
+            builder.close()
+        })
+        .collect();
+    let bodies: Vec<Body> = (0u64..)
+        .zip(&closed)
+        .map(|(made, body)| {
+            let job = PackJob {
+                made,
+                body: body.clone(),
+            };
+            Body::Packed(pack(&job).bytes)
+        })
+        .collect();
+    let cached = |cache: &Cache, made: u64| {
+        matches!(cache.peek(made, &bodies[made as usize]), Unpacked::Bytes(_))
+    };
+    let mut cache = Cache::default();
+    for made in 0..5 {
+        cache.take(made, &bodies[made as usize]);
+    }
+    assert!(
+        !cached(&cache, 0),
+        "past four the least recently used leaves"
+    );
+    assert!((1..5).all(|made| cached(&cache, made)));
+    // A read keeps its body: the one read longest ago leaves next.
+    cache.take(1, &bodies[1]);
+    cache.take(5, &bodies[5]);
+    assert!(cached(&cache, 1) && !cached(&cache, 2));
+    let Unpacked::Bytes(body) = cache.peek(3, &bodies[3]) else {
+        panic!("cached")
+    };
+    assert_eq!(body, &*closed[3], "the body unpacked");
+    // A block that leaves the store leaves the cache.
+    cache.forget(3);
+    assert!(!cached(&cache, 3));
+}
+
+#[test]
+fn a_late_result_for_a_gone_block_is_dropped() {
+    let lines = BLOCK_LINES as u64;
+    // Evicted while its packing was out.
+    let mut store = styled_store(lines + 10);
+    let job = store.take_pack_job().expect("the closed block");
+    store.set_limit(4);
+    store.fit(0);
+    let kept = read_back(&mut store);
+    store.install(pack(&job));
+    store.check().unwrap();
+    assert_eq!(read_back(&mut store), kept);
+    // Written again by the frame's close, line 3 changed, while its packing
+    // was out: the old body would give line 3 back as it was.
+    let mut store = styled_store(lines + 10);
+    let job = store.take_pack_job().expect("the closed block");
+    let end = lines + 10;
+    store.set_aside(end);
+    for (at, number) in (end..).zip(0..end) {
+        let rows = styled_line(if number == 3 { 9999 } else { number });
+        store.push(&rows, at, None);
+    }
+    assert_eq!(
+        store.close_frame(10),
+        Closed::Matched {
+            next: end,
+            changed: vec![LineNo(3)]
+        }
+    );
+    let written = read_back(&mut store);
+    let (_, texts) = &written;
+    let (_, third) = &texts[3];
+    assert!(third.starts_with("#9999"), "{third:?}");
+    store.install(pack(&job));
+    assert_eq!(read_back(&mut store), written, "line 3 keeps its new text");
+    let again = store.take_pack_job().expect("the block written again");
+    assert_ne!(again.made, job.made, "a body written again is a new block");
+}
+
+// --- At another width -----------------------------------------------------------
+
+/// The store's rows at `width`, another than its own, against the
+/// reference's at that width: every row, how many, a walk from the middle,
+/// and where rows are found.
+fn assert_at(store: &mut LineStore, reference: &Reference, width: usize) {
+    store.count(width);
+    let reference = Reference {
+        width,
+        ..reference.clone()
+    };
+    let expected = reference.rows();
+    assert_eq!(
+        store.rows_at(width),
+        expected.len() as u64,
+        "the rows at {width}"
+    );
+    let (mut rows, mut starts) = (Vec::new(), Vec::new());
+    let mut walk = store.rows_from(0, width);
+    while walk.next_line(&mut rows, &mut starts).is_some() {}
+    assert_eq!(rows.len(), expected.len(), "the rows walked at {width}");
+    for (at, (row, (number, sub, want))) in rows.iter().zip(&expected).enumerate() {
+        assert_eq!(
+            (row.cells(), row.wrapped()),
+            (want.cells(), want.wrapped()),
+            "row {at} at {width}: line {number} row {sub}"
+        );
+    }
+    let middle = expected.len() / 2;
+    let (mut rows, mut starts) = (Vec::new(), Vec::new());
+    let (number, sub, want) = &expected[middle];
+    assert_eq!(
+        store
+            .rows_from(middle as u64, width)
+            .next_line(&mut rows, &mut starts),
+        Some((*number, *sub)),
+        "the walk from row {middle} at {width}"
+    );
+    assert_eq!(rows[0].cells(), want.cells());
+    let numbers: Vec<u64> = reference.lines.iter().map(|line| line.number).collect();
+    let (Some(&first), Some(&last)) = (numbers.first(), numbers.last()) else {
+        return;
+    };
+    for line in [first, first + (last - first) / 2, last, last + 1] {
+        for sub in [0, 1, 7] {
+            assert_eq!(
+                store.index_of(line, sub, width),
+                reference.index_of(line, sub),
+                "index of line {line} row {sub} at {width}"
+            );
+        }
+    }
+}
+
+/// The reference holding styled lines `numbers`, at 20 columns.
+fn styled_reference(numbers: std::ops::Range<u64>) -> Reference {
+    Reference {
+        lines: numbers
+            .map(|number| {
+                let rows = styled_line(number);
+                RefLine {
+                    number,
+                    arrival: rows.len() as u32,
+                    rows,
+                }
+            })
+            .collect(),
+        limit: usize::MAX,
+        width: 20,
+        cut: false,
+    }
+}
+
+#[test]
+fn the_history_at_another_width_is_the_reference_s_reflow() {
+    let count = BLOCK_LINES as u64 + 40;
+    let mut store = styled_store(count);
+    // The closed block is read from its packed body.
+    pack_all(&mut store);
+    let reference = styled_reference(0..count);
+    for width in [7, 33] {
+        assert_at(&mut store, &reference, width);
+    }
+    // At its own width nothing changed.
+    assert_at(&mut store, &reference, 20);
+}
+
+#[test]
+fn counts_at_another_width_follow_growth_eviction_and_a_pull() {
+    let mut pair = Pair::new();
+    for number in 0..200 {
+        pair.push(styled_line(number));
+    }
+    assert_at(&mut pair.store, &pair.reference, 7);
+    // The open block closes at 256 lines, and the next opens.
+    for number in 200..300 {
+        pair.push(styled_line(number));
+    }
+    assert_at(&mut pair.store, &pair.reference, 7);
+    // The limit evicts into the first block's middle.
+    let kept: u64 = pair
+        .reference
+        .lines
+        .iter()
+        .skip(128)
+        .map(|line| u64::from(line.arrival))
+        .sum();
+    pair.apply(&Op::Limit(kept as usize));
+    assert_eq!(pair.store.first(), Some(128));
+    assert_at(&mut pair.store, &pair.reference, 7);
+    // The newest line taken back, and a line of other rows at 7 stored in
+    // its place — its number, the open block's same index — as a resize
+    // gives a line back.
+    let pulled = pair.reference.lines.back().expect("a held line").clone();
+    pair.apply(&Op::Pull(1));
+    pair.next = pulled.number;
+    let short = arrive(
+        &Spec {
+            pieces: Vec::new(),
+            width: 20,
+            continues: false,
+        },
+        1,
+    );
+    assert_ne!(
+        reference::layout(&pulled.rows, 7).len(),
+        reference::layout(&short, 7).len(),
+        "the line in its place lays out otherwise"
+    );
+    pair.push(short);
+    assert_at(&mut pair.store, &pair.reference, 7);
+}
+
+#[test]
+fn each_view_s_window_is_kept_from_packing_at_its_width_or_another_s() {
+    let lines = BLOCK_LINES as u64;
+    let mut store = styled_store(4 * lines + 10);
+    store.count(7);
+    let rows = |store: &LineStore, number: u64, width: usize| {
+        let top = store.index_of(number, 0, width);
+        top..top + 3
+    };
+    // View 1 at the store's width shows block 0, view 2 at 7 block 1.
+    store.show(1, 20, rows(&store, 5, 20));
+    store.show(2, 7, rows(&store, lines + 5, 7));
+    let job = store.take_pack_job().expect("the block no window shows");
+    assert_eq!(first_line(&job), 3 * lines);
+    // View 3, at view 1's width, shows block 2: each keeps its own window.
+    store.show(3, 20, rows(&store, 2 * lines + 5, 20));
+    assert!(store.take_pack_job().is_none(), "blocks 0 to 2 are shown");
+    // View 2 moves onto block 3 while its packing is out: its window
+    // replaces its own, so block 1 is offered, and block 3's packing comes
+    // back to a block shown.
+    store.show(2, 7, rows(&store, 3 * lines + 5, 7));
+    let freed = store.take_pack_job().expect("block 1, no longer shown");
+    assert_eq!(first_line(&freed), lines);
+    store.install(pack(&job));
+    store.install(pack(&freed));
+    assert!(store.take_pack_job().is_none(), "block 3 is kept unpacked");
+    // The frame's close: no window stands, and the rest is offered.
+    store.forget_windows();
+    let rest: Vec<u64> = std::iter::from_fn(|| store.take_pack_job())
+        .map(|job| first_line(&job))
+        .collect();
+    assert_eq!(rest, [3 * lines, 2 * lines, 0]);
+}

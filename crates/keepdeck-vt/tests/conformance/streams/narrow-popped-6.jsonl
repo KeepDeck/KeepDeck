@@ -1,0 +1,5 @@
+{"cols": 12, "rows": 8, "scrollback": 1000, "source": "6 full lines, the cursor home, narrowed to 3 columns: the reflow pops lines it has still to rewrap"}
+{"bytes": "4141414141414141414141410d0a4242424242424242424242420d0a4343434343434343434343430d0a4444444444444444444444440d0a4545454545454545454545450d0a4646464646464646464646461b5b48"}
+{"quiet": true}
+{"resize": [3, 8]}
+{"quiet": true}

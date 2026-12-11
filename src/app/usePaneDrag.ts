@@ -14,7 +14,7 @@ import { deliverPathsToPoint } from "./dragDrop";
  * `dragstart`/`drop` approach never fires. Pointer events are not intercepted.
  * Listeners are document-level and CAPTURE-phase so the terminal can't consume
  * the stream, and hit-testing is by coordinate (`paneAtPoint`) so it works over
- * the xterm canvas without the panes knowing about it. `onDropped` fires with
+ * a terminal's hole without the panes knowing about it. `onDropped` fires with
  * the pane id so the caller can focus it.
  */
 const DRAG_PATH_ATTR = "data-kd-drag-path";

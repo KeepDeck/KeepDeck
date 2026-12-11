@@ -6,11 +6,12 @@
 # std::filesystem below 10.15. Older Xcode (16.x) does not enforce it, which is
 # why the build passes locally but breaks in CI and release.
 #
-# Pin the whole workspace's macOS deployment target to 11.0 — arm64's real floor
-# and comfortably above 10.15 — so the native voice deps build everywhere. One
-# place, and it reaches dependency build scripts (the cmake invocation reads it).
+# Pin the whole workspace's macOS deployment target to 14.0 — the app's minimum
+# system version (src-tauri/tauri.conf.json), and far above 10.15 — so the
+# native voice deps build everywhere. One place, and it reaches dependency
+# build scripts (the cmake invocation reads it).
 [env]
-MACOSX_DEPLOYMENT_TARGET = "11.0"
+MACOSX_DEPLOYMENT_TARGET = "14.0"
 
 # ts-rs writes the TS side of the Rust types that cross IPC (the task
 # store's wire types) into the webview's source, beside the IPC wrappers.

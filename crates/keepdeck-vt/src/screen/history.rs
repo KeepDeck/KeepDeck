@@ -1,0 +1,583 @@
+//! The main buffer's history: lines that leave the screen whole go to the
+//! store, the open line — the newest line's rows above the screen while its
+//! rest is on it — stays in the ring, and both count against the limit. The
+//! held rows are the store's, then the ring's; a row is known by its line's
+//! number and its place in the line (`RowId`). A view of another width than
+//! the screen's holds the store's lines laid out at its width and the
+//! ring's rows cut to it: the ring is the live screen, which keeps its own.
+
+use std::borrow::Cow;
+use std::ops::{ControlFlow, Range};
+
+use super::Screen;
+use crate::lines::{given_len, Closed, LineStore, LineText, Scratch, PIECE};
+use crate::{Cell, LineNo, PackJob, Packed, Row, RowId, ShownRow, Toward};
+
+/// The rows a line pulled back for a resize counts against the limit, by
+/// its number: it keeps them when it goes back to the history.
+pub(super) struct Arrival {
+    line: u64,
+    rows: u32,
+}
+
+impl Screen {
+    /// Whether ED3 or RIS set lines aside that the frame's close has not
+    /// matched yet.
+    pub(crate) fn has_pending(&self) -> bool {
+        self.store.as_ref().is_some_and(LineStore::has_pending)
+    }
+
+    /// The history's limit in rows, 0 for the alternate buffer.
+    pub(crate) fn limit(&self) -> usize {
+        self.store.as_ref().map_or(0, LineStore::limit)
+    }
+
+    /// How many times ED3 or RIS wiped the history; always 0 for the
+    /// alternate buffer, which keeps none.
+    pub(crate) fn wipes(&self) -> u64 {
+        self.wipes
+    }
+
+    /// Lines above the screen go to the store, the oldest first: each line
+    /// whose rows have all left the screen, and a piece of `PIECE` rows of a
+    /// longer one still on it. Then the limit. The alternate buffer keeps no
+    /// row above its screen. A line in `arrivals` counts the rows given there
+    /// against the limit.
+    pub(super) fn settle(&mut self, arrivals: &[Arrival]) {
+        let Some(store) = &mut self.store else {
+            let history = self.ring.history();
+            self.ring.lines.drain(..history);
+            return;
+        };
+        loop {
+            let history = self.ring.history();
+            let end = (1..=history.min(PIECE)).find(|&row| !self.ring.lines[row].wrapped());
+            let n = match end {
+                Some(n) => n,
+                None if history >= PIECE => PIECE,
+                None => break,
+            };
+            let rows = &mut self.ring.lines.make_contiguous()[..n];
+            let mut changed = self.restructured;
+            for row in rows.iter_mut() {
+                changed |= row.take_changed();
+                // The lines after it took other numbers since the last take.
+                self.restructured |= row.take_rewrapped();
+            }
+            if end.is_none() {
+                // The rest of the line is a line of its own now.
+                self.restructured = true;
+            }
+            if changed {
+                if let Some(record) = &mut self.stored_changes {
+                    record.push(LineNo(self.base));
+                }
+            }
+            let arrival = arrivals
+                .binary_search_by_key(&self.base, |arrival| arrival.line)
+                .ok()
+                .map(|at| arrivals[at].rows);
+            if arrival.unwrap_or(n as u32) as usize > store.limit() {
+                store.pass(self.base);
+            } else {
+                store.push(rows, self.base, arrival);
+            }
+            self.base += 1;
+            let mut leaving = self.ring.lines.drain(..n);
+            if self.ring.spare.is_none() {
+                self.ring.spare = leaving.next();
+            }
+        }
+        self.fit();
+    }
+
+    /// Applies the limit: the oldest stored lines leave, then, with none
+    /// left, the open line's first rows.
+    fn fit(&mut self) {
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        let over = store.fit(self.ring.history());
+        if over > 0 {
+            self.ring.lines.drain(..over);
+            // The open line lost its start: its rows took other places.
+            self.ring.lines[0].mark();
+        }
+    }
+
+    /// A new history limit, applied at once: a lower one evicts, a higher
+    /// one keeps everything.
+    pub(crate) fn set_history_limit(&mut self, rows: usize) {
+        if let Some(store) = &mut self.store {
+            store.set_limit(rows);
+            self.fit();
+        }
+    }
+
+    /// `rows` more rows like screen row 0 leave the screen, as that many
+    /// scrolls of a screen that does not change would send them: the open
+    /// line grows. Rows the limit would drop whole are only counted.
+    pub(super) fn grow_open(&mut self, mut rows: usize) {
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        let limit = store.limit();
+        if limit < PIECE {
+            // The open line keeps at most the limit's rows.
+            rows = rows.min(limit + 1);
+        } else {
+            let history = self.ring.history();
+            let pieces = (history + rows) / PIECE;
+            let kept = limit / PIECE + 1;
+            if pieces > kept + 1 {
+                let skipped = pieces - kept - 1;
+                self.ring.lines.drain(..history);
+                store.pass(self.base + skipped as u64 - 1);
+                self.base += skipped as u64;
+                rows = history + rows - skipped * PIECE;
+                self.restructured = true;
+            }
+        }
+        let row = self.ring.lines[self.ring.history()].clone();
+        while rows > 0 {
+            let history = self.ring.history();
+            let take = rows.min(PIECE - history);
+            for _ in 0..take {
+                self.ring.lines.insert(history, row.clone());
+            }
+            rows -= take;
+            self.settle(&[]);
+        }
+    }
+
+    /// ED3 (`CSI 3 J`): the history leaves. On the main buffer the rows
+    /// above the screen go — the ring's first line keeps its number — and
+    /// the stored lines are set aside: the frame's close matches the lines
+    /// the program prints again to them (`close_frame`). A frame still open
+    /// is closed first. Each counts as a wipe, a history empty already too.
+    pub(crate) fn clear_history(&mut self) {
+        if self.store.is_none() {
+            return;
+        }
+        self.wipes += 1;
+        if self.has_pending() {
+            self.close_frame();
+        }
+        let history = self.ring.history();
+        let ended = (1..=history).any(|row| !self.ring.lines[row].wrapped());
+        self.ring.lines.drain(..history);
+        if ended {
+            // The screen's lines take the numbers of the lines that left:
+            // a reprint numbers them as they were.
+            self.restructured = true;
+        } else if self.ring.lines[0].wrapped() {
+            // The open line lost its start.
+            self.ring.lines[0].mark();
+        }
+        if let Some(store) = &mut self.store {
+            store.set_aside(self.base);
+        }
+    }
+
+    /// Ends a frame: lines set aside by ED3 or RIS are matched to the lines
+    /// printed since (`LineStore::close_frame`), and the limit applied.
+    pub(crate) fn close_frame(&mut self) {
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        let rows = self.ring.rows;
+        if let Closed::Matched { next, changed } = store.close_frame(rows) {
+            if let Some(record) = &mut self.stored_changes {
+                record.extend(changed);
+            }
+            self.base = next;
+            self.renumbered = true;
+        }
+        self.fit();
+    }
+
+    /// Before a resize: the newest stored lines, as many as the screen has
+    /// rows, come back to the ring at the width they are laid out at, to be
+    /// reflowed with it; `saved`, a ring index, moves down with the ring.
+    /// Returns the rows each pulled line counts against the limit, by
+    /// number.
+    pub(super) fn pull_back(&mut self, rows: usize, saved: &mut usize) -> Vec<Arrival> {
+        let Some(store) = &mut self.store else {
+            return Vec::new();
+        };
+        let mut pulled = Vec::new();
+        for _ in 0..store.lines().min(rows) {
+            pulled.extend(store.pull());
+        }
+        if pulled.is_empty() {
+            return Vec::new();
+        }
+        pulled.reverse();
+        // The pulled lines and the ring keep their numbers only if each
+        // follows the one before and stays a line of its own.
+        let keeps = pulled
+            .windows(2)
+            .all(|pair| pair[1].number == pair[0].number + 1)
+            && pulled
+                .last()
+                .is_some_and(|last| last.number + 1 == self.base)
+            && pulled.iter().skip(1).all(|line| !line.rows[0].wrapped())
+            && !self.ring.lines[0].wrapped();
+        let arrivals = if keeps {
+            pulled
+                .iter()
+                .map(|line| Arrival {
+                    line: line.number,
+                    rows: line.arrival,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.base = if keeps {
+            pulled[0].number
+        } else {
+            store.high().max(self.base)
+        };
+        let mut count = 0;
+        for line in pulled.into_iter().rev() {
+            count += line.rows.len();
+            for row in line.rows.into_iter().rev() {
+                self.ring.lines.push_front(row);
+            }
+        }
+        *saved += count;
+        arrivals
+    }
+
+    /// After a resize: the store lays its lines out at the new width and the
+    /// lines above the screen go back to it; `saved`, a ring index, moves up
+    /// with the ring.
+    pub(super) fn push_back(&mut self, arrivals: &[Arrival], saved: &mut usize) {
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        store.set_width(self.cols);
+        let before = self.ring.history();
+        self.settle(arrivals);
+        let gone = before - self.ring.history();
+        *saved = saved.saturating_sub(gone);
+    }
+
+    // --- Numbers --------------------------------------------------------------
+
+    /// Each ring row's id and the offset of its first cell in its line.
+    fn ring_ids(&self) -> impl Iterator<Item = (RowId, u32)> + '_ {
+        let main = self.store.is_some();
+        let cols = self.cols;
+        let (mut line, mut sub, mut start) = (self.base, 0, 0);
+        let mut above: Option<&Row> = None;
+        self.ring.lines.iter().map(move |row| {
+            match above {
+                None => {}
+                Some(above) if main && row.wrapped() => {
+                    sub += 1;
+                    start += given_len(above, row, cols) as u32;
+                }
+                Some(_) => (line, sub, start) = (line + 1, 0, 0),
+            }
+            above = Some(row);
+            (
+                RowId {
+                    line: LineNo(line),
+                    sub,
+                },
+                start,
+            )
+        })
+    }
+
+    /// The rows the store holds at `width`.
+    fn stored_at(&self, width: usize) -> usize {
+        self.store
+            .as_ref()
+            .map_or(0, |store| store.rows_at(width) as usize)
+    }
+
+    /// The history's rows at `width` counted, for a view that wide to read
+    /// (`LineStore::count`).
+    pub(crate) fn count(&mut self, width: usize) {
+        if let Some(store) = &mut self.store {
+            store.count(width);
+        }
+    }
+
+    /// How many rows a view `width` wide holds: the history's laid out at
+    /// it, then the screen's.
+    pub(crate) fn held_at(&self, width: usize) -> usize {
+        self.stored_at(width) + self.ring.lines.len()
+    }
+
+    /// Ring row `row` as a view `width` wide shows it: borrowed at the
+    /// screen's width; else cut — a wide head the cut splits blanked — or
+    /// filled with empty cells, as the alternate screen's cut does it.
+    fn cut<'a>(&self, row: &'a Row, width: usize) -> Cow<'a, Row> {
+        if width == self.cols {
+            return Cow::Borrowed(row);
+        }
+        let mut row = row.clone();
+        row.resize(width, &Cell::default());
+        Cow::Owned(row)
+    }
+
+    /// The number of the first held line.
+    pub(crate) fn first_line(&self) -> LineNo {
+        LineNo(
+            self.store
+                .as_ref()
+                .and_then(LineStore::first)
+                .unwrap_or(self.base),
+        )
+    }
+
+    /// The number the alternate buffer's first row takes.
+    pub(crate) fn set_base(&mut self, base: LineNo) {
+        if self.base != base.0 {
+            self.base = base.0;
+            self.renumbered = true;
+        }
+    }
+
+    /// The line holding the screen's first row.
+    pub(crate) fn screen_line(&self) -> LineNo {
+        self.ring_ids()
+            .nth(self.ring.history())
+            .map_or(LineNo(self.base), |(id, _)| id.line)
+    }
+
+    /// The cursor's line, and the cursor's cell offset in it.
+    pub(crate) fn cursor_point(&self) -> (LineNo, usize) {
+        let (id, start) = self
+            .ring_ids()
+            .nth(self.ring.history() + self.y)
+            .expect("the cursor's row is held");
+        (id.line, start as usize + self.x)
+    }
+
+    /// Held rows `range` of a view `width` wide, each with its id and its
+    /// first cell's offset in its line: the stored ones laid out at
+    /// `width`, the ring's cut to it (`cut`) with the ids and offsets they
+    /// have on the screen.
+    pub(crate) fn held_rows_at(
+        &self,
+        range: Range<usize>,
+        width: usize,
+    ) -> impl Iterator<Item = ShownRow<'_>> {
+        let stored = self.stored_at(width);
+        let mut laid = Vec::new();
+        if let (Some(store), true) = (&self.store, range.start < stored) {
+            let mut want = range.end.min(stored) - range.start;
+            let mut walk = store.rows_from(range.start as u64, width);
+            let (mut rows, mut starts) = (Vec::new(), Vec::new());
+            while want > 0 {
+                let Some((line, skip)) = walk.next_line(&mut rows, &mut starts) else {
+                    break;
+                };
+                let take = want.min(rows.len());
+                for (sub, (row, start)) in (skip..)
+                    .zip(rows.drain(..).zip(starts.drain(..)))
+                    .take(take)
+                {
+                    laid.push(ShownRow {
+                        id: RowId {
+                            line: LineNo(line),
+                            sub,
+                        },
+                        start,
+                        row: Cow::Owned(row),
+                    });
+                }
+                want -= take;
+            }
+        }
+        let ring = range.start.saturating_sub(stored)..range.end.saturating_sub(stored);
+        laid.into_iter().chain(
+            self.ring_ids()
+                .zip(&self.ring.lines)
+                .skip(ring.start)
+                .take(ring.len())
+                .map(move |((id, start), row)| ShownRow {
+                    id,
+                    start,
+                    row: self.cut(row, width),
+                }),
+        )
+    }
+
+    /// Held row `index` of a view `width` wide; it panics past
+    /// `held_at(width)`.
+    pub(crate) fn held_row_at(&self, index: usize, width: usize) -> Cow<'_, Row> {
+        let stored = self.stored_at(width);
+        if index >= stored {
+            return self.cut(&self.ring.lines[index - stored], width);
+        }
+        self.held_rows_at(index..index + 1, width)
+            .next()
+            .expect("a stored row")
+            .row
+    }
+
+    /// The index of the held row `id` in a view `width` wide: its line's
+    /// last row past its rows, the next held line's first row for a line
+    /// not held (0 below the first), and `held_at(width)` past the last.
+    pub(crate) fn index_of_at(&self, id: RowId, width: usize) -> usize {
+        if id.line.0 < self.base {
+            return self
+                .store
+                .as_ref()
+                .map_or(0, |store| store.index_of(id.line.0, id.sub, width) as usize);
+        }
+        let stored = self.stored_at(width);
+        let mut found = None;
+        for (at, (row, _)) in self.ring_ids().enumerate() {
+            if row.line == id.line {
+                found = Some(at);
+                if row.sub >= id.sub {
+                    break;
+                }
+            } else if found.is_some() {
+                break;
+            }
+        }
+        found.map_or(self.held_at(width), |at| stored + at)
+    }
+
+    // --- Packing --------------------------------------------------------------
+
+    /// View `view`, `width` wide, shows `rows` held rows from `top`: the
+    /// stored lines among them stay unpacked — one window a view, until the
+    /// frame's close (`LineStore::show`).
+    pub(crate) fn show(&mut self, view: u64, width: usize, top: RowId, rows: usize) {
+        self.count(width);
+        let start = self.index_of_at(top, width) as u64;
+        if let Some(store) = &mut self.store {
+            store.show(view, width, start..start + rows as u64);
+        }
+    }
+
+    /// View `view`'s window gone (`LineStore::forget_view`).
+    pub(crate) fn forget_view(&mut self, view: u64) {
+        if let Some(store) = &mut self.store {
+            store.forget_view(view);
+        }
+    }
+
+    /// No window stands until a view is drawn again
+    /// (`LineStore::forget_windows`).
+    pub(crate) fn forget_windows(&mut self) {
+        if let Some(store) = &mut self.store {
+            store.forget_windows();
+        }
+    }
+
+    /// A closed block of the history to pack (`LineStore::take_pack_job`).
+    pub(crate) fn take_pack_job(&mut self) -> Option<PackJob> {
+        self.store.as_mut()?.take_pack_job()
+    }
+
+    /// A packing comes back (`LineStore::install`).
+    pub(crate) fn install_packed(&mut self, packed: Packed) {
+        if let Some(store) = &mut self.store {
+            store.install(packed);
+        }
+    }
+
+    // --- Text -----------------------------------------------------------------
+
+    /// Visits the held lines from `from` (or the next held one that way)
+    /// toward `toward`, each with its text, until `visit` breaks. Packed
+    /// lines are read through the store's cache.
+    pub(crate) fn scan(
+        &mut self,
+        from: LineNo,
+        toward: Toward,
+        visit: &mut dyn FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
+    ) {
+        let mut lines: Vec<(LineNo, Range<usize>)> = Vec::new();
+        for (at, (id, _)) in self.ring_ids().enumerate() {
+            match lines.last_mut() {
+                Some((line, rows)) if *line == id.line => rows.end = at + 1,
+                _ => lines.push((id.line, at..at + 1)),
+            }
+        }
+        let mut scratch = Scratch::default();
+        match toward {
+            Toward::Newer => {
+                if let Some(store) = &mut self.store {
+                    if store.scan(from.0, toward, visit).is_break() {
+                        return;
+                    }
+                }
+                let newer = lines.iter().filter(|(line, _)| *line >= from);
+                let _ = self.visit_ring(newer, &mut scratch, visit);
+            }
+            Toward::Older => {
+                let older = lines.iter().rev().filter(|(line, _)| *line <= from);
+                if self.visit_ring(older, &mut scratch, visit).is_break() {
+                    return;
+                }
+                if let Some(store) = &mut self.store {
+                    let _ = store.scan(from.0, toward, visit);
+                }
+            }
+        }
+    }
+
+    /// Visits the ring's `lines`, each its rows' range, with their texts.
+    fn visit_ring<'l>(
+        &self,
+        lines: impl Iterator<Item = &'l (LineNo, Range<usize>)>,
+        scratch: &mut Scratch,
+        visit: &mut dyn FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        for (line, rows) in lines {
+            let rows: Vec<Row> = self.ring.lines.range(rows.clone()).cloned().collect();
+            visit(*line, &scratch.text(&rows))?;
+        }
+        ControlFlow::Continue(())
+    }
+
+    // --- Changes --------------------------------------------------------------
+
+    /// The held lines that changed since the last take, sorted, their rows'
+    /// bits cleared; returns whether every held line counts as changed.
+    /// Every one does at the first take: a taker that never took has seen
+    /// none, so the lines stored before it are not recorded.
+    pub(crate) fn take_changes(&mut self, lines: &mut Vec<LineNo>) -> bool {
+        let never_taken = self.stored_changes.is_none();
+        let all = std::mem::take(&mut self.renumbered) | never_taken;
+        let record = self.stored_changes.get_or_insert_with(Vec::new);
+        if let Some(store) = &self.store {
+            let first = store.first().unwrap_or(u64::MAX);
+            lines.extend(
+                record
+                    .drain(..)
+                    .filter(|line| line.0 >= first && store.holds(line.0)),
+            );
+        }
+        let ids: Vec<RowId> = self.ring_ids().map(|(id, _)| id).collect();
+        let main = self.store.is_some();
+        let mut below = std::mem::take(&mut self.restructured);
+        for (at, (row, id)) in self.ring.lines.iter_mut().zip(&ids).enumerate() {
+            if row.take_rewrapped() && main {
+                // The lines below take other numbers, and the line above
+                // gained or lost this row.
+                below = true;
+                if at > 0 {
+                    lines.push(ids[at - 1].line);
+                }
+            }
+            if row.take_changed() || below {
+                lines.push(id.line);
+            }
+        }
+        lines.sort_unstable();
+        lines.dedup();
+        all
+    }
+}

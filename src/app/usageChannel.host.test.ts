@@ -59,7 +59,7 @@ describe("the usage channel, on the host", () => {
     it("carries a record of the pane's file into its numbers", async () => {
       const d = await open();
       const { paneId } = await followedUp(d);
-      d.type(paneId, 'record {"type":"usage","usedPct":10}');
+      await d.type(paneId, 'record {"type":"usage","usedPct":10}');
       await until("the record is read", () => paneUsage(d, paneId)?.context?.usedPct === 10);
     });
 
@@ -70,7 +70,7 @@ describe("the usage channel, on the host", () => {
       expect(await d.report(paneId, { type: "session.bound", payload: { sessionId: "s-moved", source: "clear" } })).toBe(204);
       await until("the pane moved", () => d.pane(paneId).session?.id === "s-moved");
       const mark = host().tape.length;
-      d.type(paneId, 'record {"type":"usage","calls":["call-1"]}');
+      await d.type(paneId, 'record {"type":"usage","calls":["call-1"]}');
       await until("its calls are booked", () => callsOf(host(), "usage_book_calls", mark).length > 0);
       expect(callsOf(host(), "usage_book_calls", mark)).toEqual([
         { entry: expect.objectContaining({ batch: expect.objectContaining({ agent: "stub", sessionId: session, calls: [expect.objectContaining({ id: "call-1" })] }) }) },

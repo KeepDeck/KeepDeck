@@ -1,0 +1,550 @@
+import { errorMessage } from "@keepdeck/plugin-api";
+import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
+import type { CssPoint } from "../ipc/generated/terminal/CssPoint";
+import type { CssRect } from "../ipc/generated/terminal/CssRect";
+import type { Findings } from "../ipc/generated/terminal/Findings";
+import type { Input } from "../ipc/generated/terminal/Input";
+import type { Link } from "../ipc/generated/terminal/Link";
+import type { MarkerFormat } from "../ipc/generated/terminal/MarkerFormat";
+import type { Pointer } from "../ipc/generated/terminal/Pointer";
+import type { Search } from "../ipc/generated/terminal/Search";
+import type { TerminalFact } from "../ipc/generated/terminal/TerminalFact";
+import type { ViewId } from "../ipc/generated/terminal/ViewId";
+import { log } from "../ipc/log";
+import { claimTerminalWheel, copyTerminal, inputTerminal, layoutTerminals, searchTerminal, selectTerminal, terminalLink } from "../ipc/terminal";
+import { cellBox } from "../presentation/arrangement/geometry";
+import { blurOf, FLOATING, FLOOR, floorCut, SCRIM_FILTERS, SCRIMS, STAGE, stageCut, type MeasuredScrim, type StageCut } from "../presentation/terminal/covers";
+import { createHolePointer, type PointerEventFields } from "../presentation/terminal/holePointer";
+import { createKeyClassifier, typesText, type KeyEventFields, type KeyVerdict } from "../presentation/terminal/keyClassifier";
+import { pointerCursor } from "../presentation/terminal/pointerCursor";
+import { resizesHoles, rootSurface, type SurfaceFacts } from "../presentation/terminal/surfaceFacts";
+import { layoutOf, markerTransform, sends, type MeasuredHole } from "../presentation/terminal/surfaceLayout";
+import type { TerminalWindow } from "./terminalWindow";
+
+/** The page's half of the window's terminals: the holes they show through. */
+export interface TerminalSurface {
+  /** Show `session`'s terminal through `element`, as a view of its own,
+   * measured every frame something may have moved it, its input — the
+   * hole's text input, where the keyboard and the IME are focused — and the
+   * pointer and the wheel over it handed to the terminal, its links and its
+   * find to `calls`, until the answer's `release`. */
+  hole(element: HTMLElement, session: SessionId, calls: HoleCalls): Hole;
+}
+
+/** What a hole calls on: its terminal's links, each at the point clicked
+ * (CSS px from the hole's top-left) — opens the one a Cmd-click found
+ * there, and tells a plain click on one how to open it — the find the
+ * hole's Cmd+F asks for, and what its view tells of its search. */
+export interface HoleCalls {
+  open(link: Link, at: CssPoint): void;
+  hint(at: CssPoint): void;
+  find(): void;
+  found(findings: Findings): void;
+}
+
+/** A hole as its view's: `search` in it, whether the person's input
+ * through it reaches its program — every hole's does until it says — until
+ * `release` lets it go. */
+export interface Hole {
+  search(search: Search): void;
+  input(on: boolean): void;
+  /** The hole leaves the page: called once its element is taken out of
+   * it, never to hide it. The core then forgets its view — where it
+   * stands, its selection, its search — which a hole only hidden keeps. */
+  release(): void;
+}
+
+/** The root's attribute that says how the page sits over the display
+ * (terminal.css paints the chain to the holes by it). */
+const ROOT_SURFACE = "data-terminals";
+
+/** What a claim answered: the epoch marker, in its format, on the page. */
+interface Claimed {
+  format: MarkerFormat;
+  marker: HTMLElement;
+}
+
+/** A box as the page measured it, from the viewport's top-left. */
+function rectOf(element: Element): CssRect {
+  const box = element.getBoundingClientRect();
+  return { x: box.x, y: box.y, width: box.width, height: box.height };
+}
+
+/** Every scrim on the page as it is now: its boxes, and the filters it
+ * blurs the page under it by, as it computes them. */
+function measureScrims(): MeasuredScrim[] {
+  return Array.from(document.querySelectorAll<HTMLElement>(SCRIMS), (scrim) => {
+    const style = getComputedStyle(scrim);
+    return { boxes: scrim.getClientRects().length, filters: SCRIM_FILTERS.map((filter) => style.getPropertyValue(filter)) };
+  });
+}
+
+/** A hole as the surface holds it: its box, the terminal it shows, its
+ * text input, if it has one, whether the person's input through it reaches
+ * the program, what it calls on, and whether its view selects anything and
+ * has a link under the pointer, as the view last said. */
+interface HeldHole {
+  element: HTMLElement;
+  session: SessionId;
+  textarea: HTMLTextAreaElement | null;
+  input: boolean;
+  calls: HoleCalls;
+  selects: boolean;
+  link: boolean;
+}
+
+/**
+ * Start this page life's surface over the window's terminals `terminals` has
+ * claimed — once, at the page's start — and from the claim's answer on keep
+ * the display placing each view under its hole. Whatever may have moved a
+ * hole (a hole registered or let go, a hole resized, the window resized,
+ * the screen's resolution, anything on the page that changed, a fact that
+ * resizes holes) asks for one frame. That frame measures every hole, the
+ * scrims shown — a dialog's backdrop, a peek — the stage and the dock
+ * floating over it, and the dock's floor, and cuts the stage where the dock
+ * covers it and the floor where a terminal shows in the dock; when the
+ * layout — the holes, each as the dock cuts it and taking input as it says,
+ * and the blur the scrims put over them — differs from the last one sent —
+ * the first always does, so the display's start check has a layout to wait
+ * on — or a hole was let go since, it is a new epoch: the marker moved to
+ * it, and the layout sent unawaited, in the same frame, so the display
+ * places it, blurred and cut as the page is, in the commit that shows the
+ * marker there. A hole let go — taken out of the page, not hidden — is told
+ * the core once, in that layout, so the core forgets its view — unless it
+ * was let go before the claim answered, when no layout listed it; a hidden
+ * hole is still registered, and keeps its view.
+ *
+ * Each hole's text input is the terminal's: its keys as the classifier
+ * sorts them, a composition while it lasts and the text it ends in, text an
+ * input method or dictation puts in, a paste of the pasteboard, its focus —
+ * each sent to the terminal in order, the input left empty — what the
+ * person writes naming the hole's view, so the terminal drops it while the
+ * layout lists the view without input (`Hole.input`). Where the
+ * terminal says its caret stands, the input stands too, so an input
+ * method's candidates show at the cursor. While its view says it selects,
+ * the copy chord and a copy copy the selection. Its Cmd+F calls its find;
+ * its searches go to its view in the order of its input, and what its view
+ * says its search finds goes to its `found`.
+ *
+ * The pointer over each hole is its view's too: a press, the moves of a
+ * drag — inside the hole or out of it — and of a hover, at most one a
+ * frame, and the release, in order; the hole shows the cursor its view says
+ * it shows. A Cmd-click opens the link its view finds under it; a plain
+ * click on a link is told how to open it. The wheel over a hole claims the
+ * window's scroll gesture for its view, at most once a frame, at the
+ * pointer's point.
+ */
+export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface {
+  const holes = new Map<ViewId, HeldHole>();
+  let claimed: Claimed | null = null;
+  let nextView: ViewId = 1;
+  let epoch = 0;
+  let sent: string | null = null;
+  // The views of the holes let go since the layout sent last — none before
+  // the claim answered: no layout listed them, and none will.
+  let gone: ViewId[] = [];
+  let requested = false;
+  // The clip-path the surface last cut each of the stage and the dock's
+  // floor by. Only the surface cuts them: one it has not cut is whole.
+  const cuts = new WeakMap<HTMLElement, string>();
+
+  function request(): void {
+    if (claimed === null || requested) return;
+    requested = true;
+    requestAnimationFrame(frame);
+  }
+
+  /** `element` cut by `clipPath`, written only when it changes: the write
+   * is a change on the page, and asks for a frame of its own. */
+  function cut(element: HTMLElement, clipPath: string): void {
+    if ((cuts.get(element) ?? "") === clipPath) return;
+    element.style.clipPath = clipPath;
+    cuts.set(element, clipPath);
+  }
+
+  function frame(): void {
+    requested = false;
+    if (claimed === null) return;
+    const stage = document.querySelector<HTMLElement>(STAGE);
+    const floor = document.querySelector<HTMLElement>(FLOOR);
+    const dock = floor?.parentElement ?? null;
+    const measured: MeasuredHole[] = Array.from(holes, ([view, { element, session, input }]) => ({
+      view,
+      session,
+      input,
+      rect: rectOf(element),
+      visibility: getComputedStyle(element).visibility,
+      staged: stage?.contains(element) ?? false,
+      docked: dock?.contains(element) ?? false,
+    }));
+    const blur = blurOf(measureScrims());
+    let staged: StageCut | null = null;
+    if (stage !== null) {
+      const floating = document.querySelector(FLOATING);
+      staged = stageCut(rectOf(stage), floating === null ? null : rectOf(floating));
+      cut(stage, staged.clipPath);
+    }
+    const layout = layoutOf(measured, terminals.facts(), { blur, cut: staged }, gone);
+    if (floor !== null) cut(floor, floorCut(rectOf(floor), layout.docked));
+    if (!sends(layout, sent)) return;
+    sent = layout.key;
+    gone = [];
+    epoch += 1;
+    claimed.marker.style.transform = markerTransform(epoch, claimed.format);
+    layoutTerminals({ epoch, shown: layout.shown, ghost: null, blur: layout.blur, gone: [...layout.gone] }, layout.terminals).catch((thrown: unknown) => log.warn("web:terminal", `layout: ${errorMessage(thrown)}`));
+  }
+
+  function showThrough(facts: SurfaceFacts): void {
+    const root = rootSurface(facts);
+    if (root === null) document.documentElement.removeAttribute(ROOT_SURFACE);
+    else document.documentElement.setAttribute(ROOT_SURFACE, root);
+  }
+
+  /** The hole's input to where `view`'s caret stands, in its cells. */
+  function placeInput(view: ViewId, col: number, row: number): void {
+    const input = holes.get(view)?.textarea;
+    const cell = terminals.facts().cell;
+    if (!input || cell === null) return;
+    const box = cellBox(col, row, cell.metrics, cell.scale);
+    input.style.left = `${box.left}px`;
+    input.style.top = `${box.top}px`;
+    input.style.width = `${box.width}px`;
+    input.style.height = `${box.height}px`;
+  }
+
+  function hear(fact: TerminalFact): void {
+    showThrough(terminals.facts());
+    if (resizesHoles(fact)) request();
+    if (fact.kind === "caret") placeInput(fact.view, fact.col, fact.row);
+    if (fact.kind === "selected") {
+      const hole = holes.get(fact.view);
+      if (hole) hole.selects = fact.has;
+    }
+    if (fact.kind === "found") holes.get(fact.view)?.calls.found(fact.findings);
+    if (fact.kind === "hover") {
+      const hole = holes.get(fact.view);
+      if (!hole) return;
+      hole.element.style.cursor = pointerCursor(fact.cursor);
+      hole.link = fact.link;
+    }
+  }
+
+  const resized = new ResizeObserver(request);
+  new MutationObserver((records) => {
+    if (records.some((record) => record.target !== claimed?.marker)) request();
+  }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  window.addEventListener("resize", request);
+  // The ratio only arms the query: what a hole holds in cells is sized by
+  // the display's own Scale fact.
+  const watchResolution = (): void => {
+    matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener(
+      "change",
+      () => {
+        request();
+        watchResolution();
+      },
+      { once: true },
+    );
+  };
+  watchResolution();
+  showThrough(terminals.facts());
+  terminals.subscribe(hear);
+  void terminals.claimed().then((answer) => {
+    if (answer?.kind !== "claimed") return;
+    const marker = document.createElement("div");
+    marker.className = "terminal-marker";
+    marker.style.width = `${answer.marker.width}px`;
+    marker.style.height = `${answer.marker.height}px`;
+    document.body.append(marker);
+    claimed = { format: answer.marker, marker };
+    request();
+  });
+
+  return {
+    hole(element, session, calls) {
+      const view = nextView++;
+      const textarea = element.querySelector("textarea");
+      const hole: HeldHole = { element, session, textarea, input: true, calls, selects: false, link: false };
+      holes.set(view, hole);
+      resized.observe(element);
+      const letInputGo = textarea ? takeInput(textarea, view, hole) : () => {};
+      // A view's pointer shows text until the view says otherwise.
+      element.style.cursor = pointerCursor("text");
+      const letPointerGo = takePointer(hole, view);
+      request();
+      return {
+        search(search) {
+          if (holes.has(view)) searchTerminal(session, view, search).catch((thrown: unknown) => log.warn("web:terminal", `search: ${errorMessage(thrown)}`));
+        },
+        input(on) {
+          if (!holes.has(view) || hole.input === on) return;
+          hole.input = on;
+          request();
+        },
+        release() {
+          if (!holes.delete(view)) return;
+          if (claimed !== null) gone.push(view);
+          letInputGo();
+          letPointerGo();
+          resized.unobserve(element);
+          request();
+        },
+      };
+    },
+  };
+}
+
+/** Send `input` to `session`'s terminal: in the order sent, nothing awaited. */
+function send(session: SessionId, input: Input): void {
+  inputTerminal(session, input).catch((thrown: unknown) => log.warn("web:terminal", `input: ${errorMessage(thrown)}`));
+}
+
+/** Listeners on `target`, until they are all removed. */
+function listeners(target: HTMLElement) {
+  const removers: (() => void)[] = [];
+  return {
+    on<K extends keyof HTMLElementEventMap>(type: K, listener: (event: HTMLElementEventMap[K]) => void, options?: AddEventListenerOptions): void {
+      target.addEventListener(type, listener, options);
+      removers.push(() => target.removeEventListener(type, listener, options));
+    },
+    removeAll(): void {
+      for (const remove of removers.splice(0)) remove();
+    },
+  };
+}
+
+/** Put `view`'s selection on the clipboard, nothing awaited. */
+function copy(session: SessionId, view: ViewId): void {
+  copyTerminal(session, view).catch((thrown: unknown) => log.warn("web:terminal", `copy: ${errorMessage(thrown)}`));
+}
+
+/**
+ * Hand a hole's text input `textarea` to the terminal of `hole`, as
+ * `view`'s: until the answer is called. Its keys go as the classifier says,
+ * told whether the view selects: a copy chord copies the view's selection,
+ * select all selects in it — as a copy from the Edit menu copies the
+ * selection when there is one — and the find calls the hole's. A
+ * composition is sent as it changes, and once it ends — read after the
+ * browser has put its text in, as a composition's own end does not say it
+ * reliably — it is sent as none, then its text. Text typed outside a
+ * composition (dictation, the emoji picker) is sent as it comes; what any
+ * other input put in (an undo, a drop) is dropped. The input is emptied of
+ * whatever it is sent, so it only ever holds what is not sent yet. A paste
+ * reads the pasteboard in the terminal, and the input's focus is the view's
+ * — let go with the input.
+ */
+function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole): () => void {
+  const { session } = hole;
+  const classifier = createKeyClassifier();
+  let composing = false;
+  let ending: ReturnType<typeof setTimeout> | null = null;
+  let focused = false;
+
+  function focus(on: boolean): void {
+    focused = on;
+    send(session, { kind: "focus", view, on });
+  }
+
+  function cancel(event: Event): void {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  function carry(verdict: KeyVerdict, event: KeyboardEvent): void {
+    switch (verdict.kind) {
+      case "pass":
+      case "await":
+        return;
+      case "send":
+        if (verdict.cancel) cancel(event);
+        send(session, { kind: "key", view, press: verdict.press });
+        return;
+      case "copy":
+        cancel(event);
+        copy(session, view);
+        return;
+      case "selectAll":
+        cancel(event);
+        selectTerminal(session, view, "all").catch((thrown: unknown) => log.warn("web:terminal", `select: ${errorMessage(thrown)}`));
+        return;
+      case "find":
+        cancel(event);
+        hole.calls.find();
+        return;
+    }
+  }
+
+  function flush(): void {
+    const text = textarea.value;
+    textarea.value = "";
+    if (text !== "") send(session, { kind: "text", text, submit: false, by: "person", view });
+  }
+
+  function endComposition(): void {
+    if (ending !== null) clearTimeout(ending);
+    ending = null;
+    composing = false;
+    send(session, { kind: "compose", view, text: "" });
+    flush();
+  }
+
+  const { on, removeAll } = listeners(textarea);
+  on("keydown", (event) => carry(classifier.keydown(fieldsOf(event), hole.selects), event));
+  on("keypress", (event) => carry(classifier.keypress(fieldsOf(event)), event));
+  on("compositionstart", (event) => {
+    // A composition begun before the last one's text was read ends that
+    // one first.
+    if (ending !== null) endComposition();
+    composing = true;
+    send(session, { kind: "compose", view, text: event.data });
+  });
+  on("compositionupdate", (event) => send(session, { kind: "compose", view, text: event.data }));
+  on("compositionend", () => (ending = setTimeout(endComposition, 0)));
+  on("input", (event) => {
+    if (composing) return;
+    if (event instanceof InputEvent && typesText(event.inputType)) flush();
+    else textarea.value = "";
+  });
+  on("paste", (event) => {
+    event.preventDefault();
+    send(session, { kind: "pasteboard", view });
+  });
+  on("copy", (event) => {
+    if (!hole.selects) return;
+    event.preventDefault();
+    copy(session, view);
+  });
+  on("focus", () => focus(true));
+  on("blur", () => focus(false));
+  return () => {
+    if (ending !== null) clearTimeout(ending);
+    removeAll();
+    // A hole taken out while it holds the keyboard says no blur of its own.
+    if (focused) focus(false);
+  };
+}
+
+/**
+ * Hand the pointer and the wheel over `hole` to its terminal, as `view`'s:
+ * until the answer is called. A press focuses the hole's input and holds the
+ * pointer, so a drag out of the hole still moves, and leaves nothing to the
+ * page: no page selection begins in a hole. It is read off the mouse's own
+ * press, the one that counts the clicks in a row, and goes as the hole's
+ * pointer says: to the view, or to ask it for a link to open. Moves are
+ * sent at most one a frame, the last of them, and a press or a release
+ * sends the move before it first; the pointer leaving the hole — for what
+ * covers it too — moves it out at once, so the view shows no hover there.
+ * A press the page loses hold of —
+ * the pointer cancelled, its capture lost — is released there all the same.
+ * Each wheel event is the page's no
+ * more, and claims the window's scroll gesture for the view at most once a
+ * frame, at the pointer's last point.
+ */
+function takePointer(hole: HeldHole, view: ViewId): () => void {
+  const { element, session } = hole;
+  const pointer = createHolePointer();
+  let moved: PointerEvent | null = null;
+  let moving = 0;
+  let wheeled: CssPoint | null = null;
+  let wheeling = 0;
+
+  function at(event: MouseEvent): CssPoint {
+    const box = element.getBoundingClientRect();
+    return { x: event.clientX - box.left, y: event.clientY - box.top };
+  }
+
+  function fields(event: MouseEvent): PointerEventFields {
+    const { button, buttons, detail, shiftKey, altKey, ctrlKey, metaKey } = event;
+    return { at: at(event), button, buttons, detail, shiftKey, altKey, ctrlKey, metaKey };
+  }
+
+  function point(sent: Pointer | null): void {
+    if (sent !== null) send(session, { kind: "pointer", view, pointer: sent });
+  }
+
+  function move(): void {
+    cancelAnimationFrame(moving);
+    moving = 0;
+    if (moved === null) return;
+    const event = moved;
+    moved = null;
+    point(pointer.move(fields(event)));
+  }
+
+  function moveLater(event: PointerEvent): void {
+    moved = event;
+    if (moving === 0) moving = requestAnimationFrame(move);
+  }
+
+  function claim(): void {
+    wheeling = 0;
+    const last = wheeled;
+    wheeled = null;
+    if (last !== null) claimTerminalWheel(view, last).catch((thrown: unknown) => log.warn("web:terminal", `wheel: ${errorMessage(thrown)}`));
+  }
+
+  function open(at: CssPoint): void {
+    terminalLink(session, view, at).then(
+      (link) => {
+        if (link !== null) hole.calls.open(link, at);
+      },
+      (thrown: unknown) => log.warn("web:terminal", `link: ${errorMessage(thrown)}`),
+    );
+  }
+
+  const { on, removeAll } = listeners(element);
+  on("pointerdown", (event) => element.setPointerCapture(event.pointerId));
+  on("mousedown", (event) => {
+    event.preventDefault();
+    hole.textarea?.focus({ preventScroll: true });
+    move();
+    const verdict = pointer.down(fields(event), hole.link);
+    switch (verdict.kind) {
+      case "pass":
+        return;
+      case "send":
+        point(verdict.pointer);
+        if (verdict.hint) hole.calls.hint(verdict.pointer.at);
+        return;
+      case "link":
+        open(verdict.at);
+        return;
+    }
+  });
+  on("pointermove", moveLater);
+  on("pointerleave", (event) => {
+    move();
+    const { width, height } = element.getBoundingClientRect();
+    point(pointer.leave(fields(event), { width, height }));
+  });
+  on("pointerup", (event) => {
+    move();
+    point(pointer.up(fields(event)));
+  });
+  const lose = (event: PointerEvent): void => {
+    move();
+    point(pointer.lost(fields(event)));
+  };
+  on("pointercancel", lose);
+  on("lostpointercapture", lose);
+  on(
+    "wheel",
+    (event) => {
+      event.preventDefault();
+      wheeled = at(event);
+      if (wheeling === 0) wheeling = requestAnimationFrame(claim);
+    },
+    { passive: false },
+  );
+  return () => {
+    removeAll();
+    cancelAnimationFrame(moving);
+    cancelAnimationFrame(wheeling);
+  };
+}
+
+/** The fields of a keyboard event the classifier reads. */
+function fieldsOf(event: KeyboardEvent): KeyEventFields {
+  const { code, key, keyCode, charCode, shiftKey, altKey, ctrlKey, metaKey, isComposing } = event;
+  return { code, key, keyCode, charCode, shiftKey, altKey, ctrlKey, metaKey, isComposing };
+}

@@ -18,11 +18,12 @@ mod teardown;
 
 use crate::domain::command::{Cmd, Command, Outcome, Owner, Revision, Why};
 use crate::domain::dir::Dir;
-use crate::domain::ids::{AskId, AttemptId, CommandId, Counter, OpId, PaneId, PermitId, SessionId, TeamId, WorkspaceId};
+use crate::domain::ids::{AskId, AttemptId, CommandId, Counter, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use crate::domain::journal::{Entry, Step, Ticket};
 use crate::domain::model::{Answer, Intent, Refusal};
 use crate::domain::world::{DeckFacts, World};
 use keepdeck_fsm::{stay, to, Next, Owed, Work as Owe};
+use keepdeck_lifecycle_api::SessionId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -182,6 +183,14 @@ impl Op {
     pub fn send(&mut self, cmd: Cmd) -> usize {
         self.sent.push(Sent::new(cmd));
         self.sent.len() - 1
+    }
+
+    /// Send a command this operation has not sent yet: a step taken again
+    /// asks nothing twice.
+    pub fn send_once(&mut self, cmd: Cmd) {
+        if !self.sent.iter().any(|sent| sent.cmd == cmd) {
+            self.send(cmd);
+        }
     }
 
     pub fn all_settled(&self, saved: Option<Revision>) -> bool {

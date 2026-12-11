@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { TERMINAL_FONT_SIZE, TERMINAL_LOG_FONT_SIZE, TERMINAL_THEME } from "@keepdeck/terminal-kit";
+import { TERMINAL_FONT_SIZE, TERMINAL_THEME } from "@keepdeck/terminal-kit";
 import * as chart from "../domain/usage/chartPalette";
 import { readStyles, ruleBody, STYLES_DIR, stripComments } from "./testSupport";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -147,10 +147,9 @@ describe("the design tokens", () => {
     expect(TERMINAL_THEME.brightRed).toBe(declared(tokens, "--kd-err-strong"));
     expect(TERMINAL_THEME.brightGreen).toBe(declared(tokens, "--kd-ok-strong"));
     expect(TERMINAL_THEME.brightYellow).toBe(declared(tokens, "--kd-warn-strong"));
-    // The rest of the chrome's side of the terminal: the block cursor's ink
-    // is the tile it sits on, the ends of the ANSI ladder are the seam and
-    // the text, and a selection is the working hue over the tile.
-    expect(TERMINAL_THEME.cursorAccent).toBe(declared(tokens, "--kd-tile"));
+    // The rest of the chrome's side of the terminal: the ends of the ANSI
+    // ladder are the seam and the text, and a selection is the working hue
+    // over the tile.
     expect(TERMINAL_THEME.black).toBe(declared(tokens, "--kd-seam"));
     expect(TERMINAL_THEME.brightWhite).toBe(declared(tokens, "--kd-text"));
     const working = declared(tokens, "--kd-working");
@@ -180,7 +179,8 @@ describe("the design tokens", () => {
     // floating layers; the tiers split them, and this keeps them split.
     const surface = (file: string, selector: string) =>
       ruleBody(readStyles(file), selector)["background-color"];
-    expect(surface("dock.css", ".dock")).toBe("var(--kd-float)");
+    // The dock's surface is its floor's: the panel itself paints nothing.
+    expect(surface("dock.css", ".dock__floor")).toBe("var(--kd-float)");
     // The dialogs take it from the one float shell.
     // (ruleBody reads the group through its last selector.)
     expect(ruleBody(readStyles("float.css"), ".pane-drag-ghost")["background-color"]).toBe(
@@ -335,7 +335,6 @@ describe("the design tokens", () => {
     expect(literal).toEqual([]);
     expect(`${chart.CHART_TEXT_SIZE}px`).toBe(steps.small);
     expect(`${TERMINAL_FONT_SIZE}px`).toBe(steps.normal);
-    expect(`${TERMINAL_LOG_FONT_SIZE}px`).toBe(steps.small);
   });
 
   it("round everything from a radius step — circles and pills aside", () => {

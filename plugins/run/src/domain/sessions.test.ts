@@ -14,6 +14,7 @@ const session = (over: Partial<RunSession>): RunSession => ({
   command: "pnpm dev",
   worktree: "/wt/a",
   status: { kind: "running" },
+  terminal: null,
   ...over,
 });
 

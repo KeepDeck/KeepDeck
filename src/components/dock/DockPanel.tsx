@@ -23,13 +23,18 @@ export interface DockTabItem {
  * CONTROLLED by the caller — it's remembered per workspace in the deck, so
  * switching workspaces and back returns to the tab that workspace last looked
  * at. Hidden tabs stay MOUNTED, like the settings dialog's sections: the run
- * log's terminal must not re-mount (and replay) on every tab switch.
+ * log's terminal view must not re-mount on every tab switch — a view mounted
+ * anew starts over, its scroll and its selection gone.
+ *
+ * The panel paints its surface on a floor of its own, under the tabs and
+ * the bodies, which the terminal surface cuts where a terminal shows in the
+ * dock: the panel itself paints nothing over a terminal.
  *
  * `floating` is the same panel over the deck instead of beside it, and it is a
  * CLASS, not a branch: both geometries render the identical element in the
  * identical place, so switching between them moves nothing in the tree. That
- * is load-bearing — a tab's content is a plugin's own iframe or an xterm, and
- * either one re-mounted is a document reloaded and a scrollback lost.
+ * is load-bearing — a tab's content may be a plugin's own iframe, and an
+ * iframe re-mounted is a document reloaded.
  */
 export function DockPanel({
   tabs,
@@ -60,6 +65,7 @@ export function DockPanel({
       // Docked it covers nothing, and the marker would be a lie.
       {...(floating ? dropBlocker() : {})}
     >
+      <div className="dock__floor" aria-hidden />
       <div className="dock__tabs" role="tablist">
         {tabs.map((tab) => (
           <button

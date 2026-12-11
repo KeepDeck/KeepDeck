@@ -12,13 +12,9 @@ function luminance(hex: string): number {
 
 describe("the terminal theme", () => {
   const t = TERMINAL_THEME;
-const at = (key: keyof typeof t): string => {
-  const value = t[key];
-  if (typeof value !== "string") throw new Error(`expected theme ${key} to be a string`);
-  return value;
-};
+const at = (key: keyof typeof t): string => t[key];
 
-  it("keeps the ANSI greys in xterm's lightness order, so TUI chrome still reads", () => {
+  it("keeps the ANSI greys in the standard lightness order, so TUI chrome still reads", () => {
     const order = [at("background"), at("black"), at("brightBlack"), at("white"), at("brightWhite")].map(luminance);
     order.slice(1).forEach((l, i) => expect(l).toBeGreaterThan(order[i]));
   });

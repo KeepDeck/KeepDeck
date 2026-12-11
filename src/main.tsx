@@ -10,6 +10,8 @@ import { initUpdateNotifications } from "./app/notificationProducers";
 import { initWindowFocus } from "./app/windowFocus";
 import { createAppRuntime, type AppRuntime } from "./app/runtime";
 import { AppRuntimeProvider } from "./app/runtimeContext";
+import { startTerminalSurface } from "./app/terminalSurface";
+import { TerminalSurfaceProvider } from "./app/terminalSurfaceContext";
 import { initLogging, log } from "./ipc/log";
 import { bootRefusalWords } from "./presentation/bootWords";
 import { suppressNativeContextMenu } from "./ui/contextMenu";
@@ -52,13 +54,19 @@ function startApp(runtime: AppRuntime): void {
   // newly-found update version once.
   void initWindowFocus();
   initUpdateNotifications();
+  // The page's half of the window's terminals the runtime claimed at its
+  // start, once per page life: it keeps every terminal hole placed and hands
+  // each hole's input to its terminal.
+  const terminalSurface = startTerminalSurface(runtime.terminals);
 
   const rootElement = document.getElementById("root");
   if (!rootElement) throw new Error("index.html has no #root to render into");
   ReactDOM.createRoot(rootElement).render(
     <React.StrictMode>
       <AppRuntimeProvider runtime={runtime}>
-        <App runtime={runtime} />
+        <TerminalSurfaceProvider surface={terminalSurface}>
+          <App runtime={runtime} />
+        </TerminalSurfaceProvider>
       </AppRuntimeProvider>
     </React.StrictMode>,
   );

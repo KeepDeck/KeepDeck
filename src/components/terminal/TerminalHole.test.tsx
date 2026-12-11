@@ -1,0 +1,250 @@
+// @vitest-environment happy-dom
+import { act, createElement, createRef } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { present } from "@keepdeck/plugin-api/testing";
+import { AppRuntimeProvider } from "../../app/runtimeContext";
+import type { HoleCalls, TerminalSurface } from "../../app/terminalSurface";
+import { createFileOpenManager, TerminalSurfaceProvider } from "../../app/testing";
+import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
+import type { Findings } from "../../ipc/generated/terminal/Findings";
+import type { Search } from "../../ipc/generated/terminal/Search";
+import { TerminalHole, type HoleKeyboard } from "./TerminalHole";
+
+/** A surface that keeps what the holes did with it, in order, what each
+ * was handed to call on, what each searched, and what each was told of its
+ * input. */
+function recordingSurface() {
+  const said: string[] = [];
+  const holes: HTMLElement[] = [];
+  const calls: HoleCalls[] = [];
+  const searched: Search[] = [];
+  const inputs: string[] = [];
+  const surface: TerminalSurface = {
+    hole(element: HTMLElement, session: SessionId, handed: HoleCalls) {
+      holes.push(element);
+      calls.push(handed);
+      said.push(`hole ${String(session)}`);
+      return {
+        search: (search) => searched.push(search),
+        input: (on) => inputs.push(`${String(session)} ${String(on)}`),
+        release: () => said.push(`let go ${String(session)}`),
+      };
+    },
+  };
+  return { surface, said, holes, calls, searched, inputs };
+}
+
+// The app's openers: a URL's browser, and the file-open chain, whose one
+// in-app opener passes on every file, so the system's takes it.
+const openUrl = vi.fn(async (_url: string) => {});
+const systemOpen = vi.fn(async (_path: string) => {});
+const declines = { pluginId: "viewer", entry: { id: "preview", label: "Preview", open: async () => false } };
+const fileOpen = createFileOpenManager(() => [declines], systemOpen, () => {});
+
+/** The hole as drawn, over a surface that records — what is measured and
+ * shown through it is the surface's to decide; this pins only what the hole
+ * draws and that it hands its element to the surface while it is mounted. */
+describe("TerminalHole", () => {
+  let host: HTMLElement;
+  let root: Root;
+  let keyboard: HoleKeyboard;
+  let givenBack: number;
+
+  beforeEach(() => {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    givenBack = 0;
+    keyboard = { input: createRef<HTMLTextAreaElement>(), field: createRef<HTMLInputElement>(), giveBack: () => (givenBack += 1) };
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    document.body.innerHTML = "";
+  });
+
+  const render = (surface: TerminalSurface, session: SessionId, cwd: string | null = null, input = true) =>
+    act(() =>
+      root.render(
+        createElement(
+          AppRuntimeProvider,
+          { runtime: { fileOpen, shell: { openUrl, listApplications: async () => [] } } },
+          createElement(TerminalSurfaceProvider, { surface }, createElement(TerminalHole, { session, input, keyboard, cwd })),
+        ),
+      ),
+    );
+
+  it("draws an empty hole with its input inside, never seen and out of the tab order", () => {
+    render(recordingSurface().surface, 7);
+    const hole = host.querySelector(".terminal-hole");
+    expect(hole?.children.length).toBe(1);
+    const input = hole?.querySelector("textarea");
+    expect(input?.className).toBe("terminal-hole__input");
+    expect(input?.getAttribute("aria-hidden")).toBe("true");
+    expect(input?.tabIndex).toBe(-1);
+    expect(input?.getAttribute("autocapitalize")).toBe("off");
+    expect(input?.getAttribute("autocomplete")).toBe("off");
+    expect(input?.getAttribute("autocorrect")).toBe("off");
+    expect(input?.getAttribute("spellcheck")).toBe("false");
+  });
+
+  it("is the surface's hole for its terminal while mounted, and let go when it shows another or unmounts", () => {
+    const { surface, said, holes } = recordingSurface();
+    render(surface, 7);
+    expect(said).toEqual(["hole 7"]);
+    expect(holes).toEqual([host.querySelector(".terminal-hole")]);
+    render(surface, 8);
+    expect(said).toEqual(["hole 7", "let go 7", "hole 8"]);
+    act(() => root.unmount());
+    expect(said).toEqual(["hole 7", "let go 7", "hole 8", "let go 8"]);
+    root = createRoot(host);
+  });
+
+  it("tells its hole whether the person's input reaches the program, from the start and as it changes, in the same hole", () => {
+    const { surface, said, inputs } = recordingSurface();
+    render(surface, 7, null, false);
+    expect(inputs[0]).toBe("7 false");
+    render(surface, 7, null, true);
+    render(surface, 7, null, false);
+    // The hole of another terminal is told too, from its start.
+    render(surface, 8, null, false);
+    expect(inputs.filter((told, at) => told !== inputs[at - 1])).toEqual(["7 false", "7 true", "7 false", "8 false"]);
+    expect(said).toEqual(["hole 7", "let go 7", "hole 8"]);
+  });
+
+  it("opens its terminal's links — a path relative to its cwd — and shows over itself what comes of a click", async () => {
+    const { surface, said, calls } = recordingSurface();
+    render(surface, 7, "/wt");
+    const [handed] = calls;
+    act(() => handed?.open({ kind: "url", target: "https://a.b/c" }, { x: 1, y: 2 }));
+    expect(openUrl).toHaveBeenCalledWith("https://a.b/c");
+    await act(async () => handed?.open({ kind: "path", target: "src/a.ts" }, { x: 30, y: 40 }));
+    expect(systemOpen).toHaveBeenCalledWith("/wt/src/a.ts");
+    const hint = () => host.querySelector(".terminal-hole > .pane-hint")?.textContent;
+    expect(hint()).toBe("Opened externally");
+    act(() => handed?.hint({ x: 5, y: 6 }));
+    expect(hint()).toBe("⌘-click to open");
+    // A new cwd is read at the next click: the hole stays the one view.
+    render(surface, 7, "/other");
+    await act(async () => handed?.open({ kind: "path", target: "b.md" }, { x: 0, y: 0 }));
+    expect(systemOpen).toHaveBeenLastCalledWith("/other/b.md");
+    expect(said).toEqual(["hole 7"]);
+  });
+
+  describe("its find bar", () => {
+    const bar = () => host.querySelector(".find-bar");
+    const field = () => present(host.querySelector<HTMLInputElement>(".find-bar__input"), "the find field");
+    const counter = () => host.querySelector(".find-bar__counter")?.textContent ?? null;
+    /** Type `text` into the field as a person does: its value, then input. */
+    const type = (text: string) =>
+      act(() => {
+        const input = field();
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, text);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const press = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      act(() => void field().dispatchEvent(event));
+      return event;
+    };
+    const told = (calls: HoleCalls[], findings: Findings) => act(() => calls[0]?.found(findings));
+
+    it("opens beside the hole, out of it, on the hole's Cmd+F, focused, and searches the selection the view offers", () => {
+      const { surface, calls, searched } = recordingSurface();
+      render(surface, 7);
+      expect(bar()).toBeNull();
+      act(() => calls[0]?.find());
+      expect(bar()?.parentElement).toBe(host);
+      expect(bar()?.previousElementSibling?.className).toBe("terminal-hole");
+      expect(document.activeElement).toBe(field());
+      expect(searched).toEqual([{ kind: "find", query: "", options: { matchCase: false, regex: false, wholeWord: false }, offered: true, asked: 1 }]);
+      // The view searched the selection: the field shows it, selected.
+      told(calls, { kind: "counted", asked: 1, query: "файл", count: 2, current: 1, scanning: false, capped: false });
+      expect([field().value, field().selectionStart, field().selectionEnd]).toEqual(["файл", 0, 4]);
+      expect(counter()).toBe("1/2");
+    });
+
+    it("searches as the person types and toggles, steps on Enter and Shift+Enter, cancelled, and leaves other keys to the field", () => {
+      const { surface, calls, searched } = recordingSurface();
+      render(surface, 7);
+      act(() => calls[0]?.find());
+      type("ab");
+      act(() => present(host.querySelector<HTMLButtonElement>('.find-bar__toggle[title="Whole word"]'), "whole word").click());
+      expect(searched.slice(1)).toEqual([
+        { kind: "find", query: "ab", options: { matchCase: false, regex: false, wholeWord: false }, offered: false, asked: 2 },
+        { kind: "find", query: "ab", options: { matchCase: false, regex: false, wholeWord: true }, offered: false, asked: 3 },
+      ]);
+      expect(host.querySelector('.find-bar__toggle[title="Whole word"]')?.getAttribute("aria-pressed")).toBe("true");
+      told(calls, { kind: "counted", asked: 3, query: "ab", count: 5, current: 1, scanning: false, capped: false });
+      const older = press({ key: "Enter", code: "Enter", keyCode: 13 });
+      // The view moved to the older hit: the counter follows it.
+      told(calls, { kind: "counted", asked: 3, query: "ab", count: 5, current: 2, scanning: false, capped: false });
+      expect(counter()).toBe("2/5");
+      const newer = press({ key: "Enter", code: "Enter", keyCode: 13, shiftKey: true });
+      const alt = press({ key: "Enter", code: "Enter", keyCode: 13, altKey: true });
+      const letter = press({ key: "c", code: "KeyC", keyCode: 67 });
+      expect(searched.slice(3)).toEqual([{ kind: "older" }, { kind: "newer" }, { kind: "newer" }]);
+      expect([older.defaultPrevented, newer.defaultPrevented, alt.defaultPrevented, letter.defaultPrevented]).toEqual([true, true, true, false]);
+    });
+
+    it("on a button, closes on Escape and gives the pane its keyboard back, and leaves Enter to press the button", () => {
+      const { surface, calls, searched } = recordingSurface();
+      render(surface, 7);
+      act(() => calls[0]?.find());
+      type("ab");
+      const toggle = present(host.querySelector<HTMLButtonElement>(".find-bar__toggle"), "a toggle");
+      act(() => toggle.focus());
+      const enter = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true, cancelable: true });
+      act(() => void toggle.dispatchEvent(enter));
+      expect([enter.defaultPrevented, searched.length]).toEqual([false, 2]);
+      const escape = new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true });
+      act(() => void toggle.dispatchEvent(escape));
+      expect([bar(), escape.defaultPrevented, givenBack]).toEqual([null, true, 1]);
+      expect(searched[searched.length - 1]).toEqual({ kind: "end" });
+    });
+
+    it("keeps the keyboard where it is on a press on its buttons, and leaves a press in the field to the field", () => {
+      const { surface, calls } = recordingSurface();
+      render(surface, 7);
+      act(() => calls[0]?.find());
+      const press = (target: Element) => {
+        const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+        act(() => void target.dispatchEvent(event));
+        return event.defaultPrevented;
+      };
+      expect(press(present(host.querySelector(".find-bar__toggle"), "a toggle"))).toBe(true);
+      expect(press(present(host.querySelector(".find-bar .ui-close"), "the close"))).toBe(true);
+      expect(press(field())).toBe(false);
+    });
+
+    it("closes on Escape, ending the search and giving the pane its keyboard back, and keeps its query for the next opening", () => {
+      const { surface, calls, searched } = recordingSurface();
+      render(surface, 7);
+      act(() => calls[0]?.find());
+      type("x");
+      const escape = press({ key: "Escape", code: "Escape", keyCode: 27 });
+      expect([bar(), escape.defaultPrevented, givenBack]).toEqual([null, true, 1]);
+      expect(searched[searched.length - 1]).toEqual({ kind: "end" });
+      act(() => calls[0]?.find());
+      expect(field().value).toBe("x");
+      expect(searched[searched.length - 1]).toMatchObject({ kind: "find", query: "x", offered: true });
+    });
+
+    it("closes when its view ends the search, giving the keyboard back unless it is held elsewhere", () => {
+      const { surface, calls } = recordingSurface();
+      render(surface, 7);
+      act(() => calls[0]?.find());
+      told(calls, { kind: "counted", asked: 1, query: "", count: 0, current: null, scanning: false, capped: false });
+      told(calls, { kind: "ended", asked: 1 });
+      expect([bar(), givenBack]).toEqual([null, 1]);
+      act(() => calls[0]?.find());
+      told(calls, { kind: "counted", asked: 2, query: "", count: 0, current: null, scanning: false, capped: false });
+      const elsewhere = document.body.appendChild(document.createElement("input"));
+      act(() => elsewhere.focus());
+      told(calls, { kind: "ended", asked: 2 });
+      expect([bar(), givenBack, document.activeElement]).toEqual([null, 1, elsewhere]);
+      elsewhere.remove();
+    });
+  });
+});

@@ -9,14 +9,25 @@
 //! - out: `{"ready": true}` once the app's setup has run; `{"id", "ok"}` or
 //!   `{"id", "error"}` per command; `{"channel", "index", "message"}` per
 //!   message of any channel a command was handed; `{"event", "payload"}` per
-//!   watched event.
+//!   watched event; `{"display", …}` per call the window's terminal display
+//!   is told — a recording, attached at the page's first claim, which says
+//!   at attach that the page shows it through, at scale 2, with a cell of
+//!   16 × 32 and overlay scrollers: `{"display": "attached", "text"}`,
+//!   `{"display": "connect"}`, `{"display": "place", "epoch", "shown":
+//!   [{"view", "rect", "clip"}], "blur"}` (a hole's `clip` only when it is
+//!   clipped, `blur` only when the layout blurs), `{"display": "show",
+//!   "view", "text"}` (the Frame's rows as text), `{"display": "release",
+//!   "view"}`.
 //!
 //! Each request enters [`tauri::Webview::on_message`], the same entry a
 //! window's IPC takes, so the app's generated command wrappers run as they
 //! are — argument names, state, errors — and there is no second list of
-//! commands. When the pipe closes, the host stops its sessions and exits.
+//! commands. When the pipe closes, the host stops what the app started — its
+//! sessions, the plugins' rpc servers — and exits.
 
-use crate::session_machine::SessionMachine;
+use crate::terminal_core::recording::{text, RecordingWindow, Told};
+use crate::terminal_core::WindowDisplay;
+use keepdeck_terminal::domain::layout::CssRect;
 use serde::Serialize;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
@@ -24,7 +35,7 @@ use std::io::BufRead;
 use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponse, InvokeResponseBody};
 use tauri::test::{mock_builder, mock_context, noop_assets, INVOKE_KEY};
 use tauri::webview::InvokeRequest;
-use tauri::{Listener, Manager};
+use tauri::Listener;
 
 /// The host's own log, to stderr — where a test's tape picks it up.
 struct Stderr;
@@ -88,6 +99,41 @@ struct Heard<'a> {
     payload: Option<&'a RawValue>,
 }
 
+/// What the window's terminal display is told, on the pipe.
+fn displayed(told: Told) {
+    let rect = |rect: CssRect| json!({ "x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height });
+    say(match told {
+        Told::Attached(size) => {
+            let size = json!({ "size": size.size, "lineHeight": size.line_height });
+            json!({ "display": "attached", "text": size })
+        }
+        Told::Connect => json!({ "display": "connect" }),
+        Told::Place(layout) => {
+            let shown: Vec<Value> = layout
+                .shown
+                .iter()
+                .map(|placed| {
+                    let mut hole = json!({ "view": placed.view.0, "rect": rect(placed.rect) });
+                    if let Some(clip) = placed.clip {
+                        hole["clip"] = rect(clip);
+                    }
+                    hole
+                })
+                .collect();
+            let mut place = json!({ "display": "place", "epoch": layout.epoch.0, "shown": shown });
+            if let Some(blur) = layout.blurred() {
+                place["blur"] = json!(blur);
+            }
+            place
+        }
+        Told::Show(view, frame) => {
+            json!({ "display": "show", "view": view.0, "text": text(&frame) })
+        }
+        Told::Release(view) => json!({ "display": "release", "view": view.0 }),
+        Told::Forget(view) => json!({ "display": "forget", "view": view.0 }),
+    });
+}
+
 /// Serve the app over the pipe until it closes.
 pub fn serve() {
     // The app's home must be the test's: a host on a real one would read and
@@ -113,7 +159,10 @@ pub fn serve() {
     if log::set_logger(&LOG).is_ok() {
         log::set_max_level(log::LevelFilter::Info);
     }
-    let app = crate::compose(mock_builder(), |_| Ok(()), owned)
+    let window = |_: &tauri::AppHandle<_>| -> Box<dyn WindowDisplay> {
+        Box::new(RecordingWindow::new(displayed))
+    };
+    let app = crate::compose(mock_builder(), |_| Ok(()), owned, window)
         .channel_interceptor(|_webview, callback, index, message| {
             match body(message) {
                 Ok(message) => say(Message { channel: callback.0, index, message: &message }),
@@ -171,11 +220,12 @@ pub fn serve() {
                 }),
             );
         }
-        // The pipe closed: the test is over, and its agents go with it. The
-        // process ends itself — the test runtime has no exit to ask for —
-        // between two lines: a line another thread is saying holds stdout
-        // until it is whole, and none starts after.
-        handle.state::<SessionMachine>().table.shutdown(keepdeck_pty::STOP_GRACE);
+        // The pipe closed: the test is over, and what the app started goes
+        // with it, as at the app's exit. The process ends itself — the test
+        // runtime has no exit to ask for — between two lines: a line another
+        // thread is saying holds stdout until it is whole, and none starts
+        // after.
+        crate::stop_children(&handle);
         let _between_lines = std::io::stdout().lock();
         std::process::exit(0);
     });

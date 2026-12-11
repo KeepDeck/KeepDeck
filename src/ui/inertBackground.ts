@@ -50,12 +50,11 @@
  * a mouse-out still unmounts it. Rare enough to name rather than chase with
  * a MutationObserver.
  *
- * PLATFORM FLOOR: `inert` needs WebKit 15.5+, and the app's
- * `minimumSystemVersion` is lower. Where the attribute is unimplemented
- * setting it does nothing and the keyboard hand-over rests on `useEscape`
- * cancelling the press and on the pane's own release — weaker, but not
- * nothing. [`isBehindModalLayer`] is deliberately answered from the STACK
- * rather than from the attribute, so arbitration keeps working down there.
+ * `inert` needs WebKit 15.5+, and the app's `minimumSystemVersion` (macOS 14,
+ * WebKit 17) has it. The keyboard hand-over does not rest on the attribute
+ * alone: `useEscape` cancels the press and the pane releases on its own.
+ * [`isBehindModalLayer`] is deliberately answered from the STACK rather than
+ * from the attribute.
  */
 
 /** Live layers, oldest first. The last one is the interactive surface. */
@@ -105,9 +104,9 @@ export function inertBackground(layer: HTMLElement): () => void {
  * The question every light-dismiss surface has to ask before acting on a key:
  * a popover left open under a dialog must not answer the Escape that belongs
  * to the dialog. Answered from the stack, not by looking for the `inert`
- * attribute — which is this module's private mechanism, is absent below the
- * platform floor, and would make every caller depend on how the rule happens
- * to be enforced rather than on the rule.
+ * attribute — which is this module's private mechanism, and would make every
+ * caller depend on how the rule happens to be enforced rather than on the
+ * rule.
  */
 export function isBehindModalLayer(node: Node | null | undefined): boolean {
   const top = layers[layers.length - 1];

@@ -6,8 +6,9 @@ import type { PluginSpeech } from "./speech.ts";
 
 /**
  * Platform services. Every call is checked against the manifest's
- * capabilities before it runs (the CapabilityGate): `sessions.spawn` needs
- * an `exec` capability covering the command, `ports.allocate` needs `ports`.
+ * capabilities before it runs (the CapabilityGate): `sessions.spawn` and
+ * `sessions.spawnTerminal` need an `exec` capability covering the command,
+ * `ports.allocate` needs `ports`.
  */
 export interface PluginServices {
   readonly sessions: PluginSessions;
@@ -181,6 +182,15 @@ export interface PluginSessions {
     opts: PluginSpawnOptions,
     onEvent: (event: PluginSessionEvent) => void,
   ): Promise<PluginSessionHandle>;
+  /** A process in a terminal the host keeps and draws (`ui.TerminalView`).
+   * The plugin never sees its bytes, only its exit; the terminal and its
+   * history stay after the exit until the handle's `close`, or until the
+   * workspace it was started in closes. Built-in plugins only (absent in an
+   * iframe). Admitted as `spawn` is. */
+  spawnTerminal?(
+    opts: PluginSpawnOptions,
+    onExit: (code: number | null) => void,
+  ): Promise<PluginTerminalHandle>;
 }
 
 export interface PluginSpawnOptions {
@@ -201,6 +211,17 @@ export interface PluginSessionHandle {
   readonly id: string;
   write(data: string): Promise<void>;
   resize(cols: number, rows: number): Promise<void>;
+  close(): Promise<void>;
+}
+
+/** A terminal the host keeps for a plugin (`sessions.spawnTerminal`). */
+export interface PluginTerminalHandle {
+  /** The terminal's id: what a `TerminalView` is given. */
+  readonly id: string;
+  /** Signal the program's group. The terminal and its history stay. */
+  stop(): Promise<void>;
+  /** Stop it if it runs, then release the terminal and its history. Spent
+   * after: again is a no-op. */
   close(): Promise<void>;
 }
 

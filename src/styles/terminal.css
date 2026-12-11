@@ -1,29 +1,3 @@
-.terminal-pane {
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  position: relative;
-  background-color: var(--kd-tile);
-}
-
-.terminal-pane__host {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-}
-
-/* A terminal nobody can see — its workspace is in the background, or its
-   pane is off the grid — takes its renderer out of layout, and only its
-   renderer. The host keeps its box, so the terminal still fits the tile it
-   would show in and the PTY keeps the size its program draws for. Left laid
-   out (a background workspace is only `visibility: hidden`), every canvas
-   inside costs WebKit a second, compositing copy of its pixels, and xterm —
-   whose IntersectionObserver ignores visibility — keeps painting them. Out of
-   layout it pauses, and repaints in full when it is shown again. */
-.terminal-pane--offscreen .terminal-pane__host > .xterm {
-  display: none;
-}
-
 /* Launch overlay: covers the freshly-mounted (still blank) terminal from spawn
    until the program prints its first frame, so opening any pane animates — not
    only worktree creation. Opaque in the terminal's own background so the empty
@@ -77,9 +51,170 @@
   border-color: var(--kd-working);
 }
 
+/* The page seen through, down to the holes. Once the display says it shows
+   through (`data-terminals="below"` on the root, set by terminalSurface.ts),
+   every box from the root to a hole paints no background — one painted box
+   anywhere on that path would cover the terminals beneath the whole page.
+   What they painted is still there: the canvas is the window's own
+   background (tauri.conf.json, held to --kd-canvas by tokens.test.ts; the
+   webview gets that colour too, as its under-page colour, which the display
+   clears, or the webview would paint it over the holes), and everything
+   that is not a hole paints its own — the pane's header and rim, its cards,
+   the strip, the dock's floor, the dialogs. Without the attribute — no
+   display, or not heard from yet — the page stays opaque, as a WKWebView
+   that does not show through must be. The root's and the body's own
+   backgrounds (base.css, index.html) lose on specificity. */
+html[data-terminals="below"],
+html[data-terminals="below"] body,
+html[data-terminals="below"] #root,
+html[data-terminals="below"] .deck,
+html[data-terminals="below"] .deck__main,
+html[data-terminals="below"] .deck__body,
+html[data-terminals="below"] .deck__stage,
+html[data-terminals="below"] .deck__workspace,
+html[data-terminals="below"] .deck__gridwrap,
+html[data-terminals="below"] .deck__grid,
+html[data-terminals="below"] .pane,
+html[data-terminals="below"] .pane__body {
+  background: none;
+}
+
+/* The hole a native terminal shows through (TerminalHole.tsx). The page
+   draws nothing here: the display draws the terminal in a layer below the
+   page, at the rect the surface measures off this box. So the box is the
+   terminal's — an in-flow item that takes what the pane's body leaves, so
+   whatever that flow sets below it ends the terminal above itself rather
+   than covering its last lines — and it paints nothing. */
+.terminal-hole {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: transparent;
+}
+
+/* A terminal shown where a plugin renders it (TerminalView.tsx): it fills
+   the box it is put in, its hole the whole of it, and anchors its find bar
+   and the hint over it. It paints nothing, as the hole does. */
+.terminal-view {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The hole's input: where the keyboard and the IME are focused. Present, never
+   seen and never in the way — one pixel, out of the hole's flow, invisible,
+   and no target of the pointer: sized to the caret's cell, it would show its
+   own text cursor there over whatever cursor the view says. */
+.terminal-hole__input {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+  pointer-events: none;
+}
+
+/* A terminal's find bar (FindBar.tsx): it floats over the terminal's top
+   right, a sibling of the hole in the pane's body — outside the hole, so the
+   hole's pointer, wheel and focus never reach it, and out of the body's flow,
+   so it takes no rows: in flow, each opening and closing would resize the
+   terminal, and every program in it would redraw. Opaque, in the float
+   shell (float.css); the display's layer is below the page, so the bar
+   paints over the terminal and cuts nothing of it. */
+.find-bar {
+  position: absolute;
+  top: 10px;
+  right: 20px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  width: min(500px, calc(100% - 40px));
+  padding: 4px;
+  border-radius: var(--kd-radius-pop);
+}
+
+/* The field, with its toggles inside it at its end. */
+.find-bar__field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px 2px 1px 8px;
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-control);
+  background-color: var(--kd-tile);
+}
+
+.find-bar__field:focus-within {
+  border-color: var(--kd-seam-strong);
+}
+
+.find-bar__input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--kd-text);
+  font: inherit;
+  font-size: var(--kd-font-normal);
+}
+
+/* A toggle's glyph is its mark ("Aa", "ab", ".*"), in a box as wide for
+   each, so the three stand as one even row of marks inside the field. */
+.find-bar__toggle {
+  min-width: 22px;
+  line-height: 1;
+}
+
+/* The counter ticks as the history is read: tabular figures, so it does not
+   jitter sideways. */
+.find-bar__counter {
+  flex: none;
+  padding: 0 6px;
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.find-bar__counter--quiet {
+  color: var(--kd-text-3);
+}
+
+.find-bar__counter--refused {
+  color: var(--kd-err-strong);
+}
+
+/* The epoch marker (terminalSurface.ts): the box the display finds in the
+   page's committed layer tree to know which layout a frame shows. Its size is
+   the display's (the marker format, set inline), its offset the epoch, set as
+   a transform each layout — so it keeps a layer of its own at the viewport's
+   origin, and nothing under it notices it is there. */
+.terminal-marker {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
 /* Transient notice over a terminal surface ([F16]) — e.g. "File not found"
-   after a Cmd+click on a stale path. Shared by every xterm host (agent panes,
-   the Run log — PaneHint.tsx). Anchored next to the clicked link (left/top set
+   after a Cmd+click on a stale path. Shared by every terminal surface (agent
+   panes' holes, the Run log — PaneHint.tsx). Anchored next to the clicked link (left/top set
    from hintPosition.ts), auto-hides, and never intercepts clicks; long paths
    ellipsize. */
 .pane-hint {

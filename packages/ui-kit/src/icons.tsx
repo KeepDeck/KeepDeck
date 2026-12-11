@@ -159,6 +159,16 @@ export function ChevronDownIcon() {
   );
 }
 
+/** ChevronDownIcon's mirror — an up chevron: a step up, to what came
+ * before (the find bar's previous match). */
+export function ChevronUpIcon() {
+  return (
+    <svg {...iconProps}>
+      <polyline points="6 15 12 9 18 15" />
+    </svg>
+  );
+}
+
 /** Edit — the conventional pencil (Lucide `pencil`, ISC). */
 export function EditIcon() {
   return (

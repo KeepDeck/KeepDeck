@@ -9,7 +9,7 @@ export { ContextMenu, type ContextMenuProps } from "@keepdeck/ui-kit/ContextMenu
 // is unaffected by this.
 //
 // The listener is installed in the capture phase so it runs before any
-// component handler that might stop propagation (e.g. inside xterm).
+// component handler that might stop propagation (e.g. inside a terminal).
 export function suppressNativeContextMenu(
   target: EventTarget = document,
 ): () => void {

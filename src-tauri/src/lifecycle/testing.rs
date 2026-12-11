@@ -7,12 +7,13 @@ use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle::domain::command::{Outcome, Owner, Revision};
 use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::doors::Doors;
-use keepdeck_lifecycle::domain::ids::{AttemptId, PaneId, SessionId, TeamId, WorkspaceId};
+use keepdeck_lifecycle::domain::ids::{AttemptId, PaneId, TeamId, WorkspaceId};
 use keepdeck_lifecycle::domain::journal::Ticket;
 use keepdeck_lifecycle::domain::machine::snapshot::snapshot;
 use keepdeck_lifecycle::domain::machine::{Clean, Event, Load};
 use keepdeck_lifecycle::domain::model::Answer;
 use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
+use keepdeck_lifecycle_api::SessionId;
 use std::sync::Arc;
 use std::time::Duration;
 

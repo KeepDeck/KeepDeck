@@ -19,9 +19,12 @@ import { usePaneRunsYolo } from "../../app/usePaneRunsYolo";
 import { NOT_ASKED_YOLO, type PaneYoloStart } from "../../presentation/paneYolo";
 import { usePaneContextPct } from "../../app/usePaneContextPct";
 import { usePaneSessionState } from "../../app/usePaneSessionState";
-import { TerminalPane } from "../terminal/TerminalPane";
+import { AgentTerminal } from "./AgentTerminal";
 import { AgentPaneHeader } from "./AgentPaneHeader";
 import { paneHeaderView } from "../../presentation/paneHeaderView";
+import { paneExitView, type PaneExitAct } from "../../presentation/paneExitView";
+import { shownSession } from "../../presentation/terminal/paneTerminalView";
+import { PaneExitStrip } from "./PaneExitStrip";
 import type { AgentGlyphIcon } from "../../ui/AgentGlyph";
 import { ProvisioningBody } from "./bodies/ProvisioningBody";
 import { StoppedBody } from "./bodies/StoppedBody";
@@ -43,14 +46,8 @@ export interface AgentPaneProps {
   failureLabels?: Readonly<Record<string, string>>;
   /** Why the pane's agent runs without KeepDeck's setup, from its plan. */
   unconnected?: UnconnectedLaunch;
-  /** Program to run; omitted/null spawns the user's shell. */
-  command?: string | null;
-  /** Extra CLI args for the program (session identity / resume, [F7]/[F8]). */
-  args?: string[];
-  /** Extra environment for the program (reporter activation, [F7]/[F8]). */
-  env?: [string, string][];
-  envDefaults?: [string, string][];
-  /** Working directory for the session. */
+  /** The pane's working directory, which a path link in its terminal opens
+   * relative to. */
   cwd?: string | null;
   /** How the pane was launched and asked to run — with the agent's own word
    * on its mode, what decides the header's standing YOLO chip, so the
@@ -185,10 +182,6 @@ export function AgentPane({
   agentLabel,
   failureLabels,
   unconnected,
-  command,
-  args,
-  env,
-  envDefaults,
   cwd,
   yolo,
   team,
@@ -239,7 +232,6 @@ export function AgentPane({
   // Whether the header wears the YOLO chip — the agent's own word on its
   // mode once it said one, else its launch, settled by the presentation.
   const runsYolo = usePaneRunsYolo(paneId, yolo ?? NOT_ASKED_YOLO);
-  const canResume = !!resumeSessionId;
   // Asked, not re-derived: the deck asks the same question about the same
   // pane for the tray's marker, and the two must not be able to disagree.
   const stopped = idleReadsAsStopped(idle, !!blockedDir);
@@ -251,7 +243,7 @@ export function AgentPane({
   // Both terminal states, not just the clean one. A spawn that FAILED leaves
   // no process either, and the sweep will not re-acquire while the registry
   // holds any state for the pane — so with only `exited` handled, a pane whose
-  // program could not be launched at all had no card, no Restart and no way
+  // program could not be launched at all had no strip, no Restart and no way
   // back short of closing it.
   const ended =
     session.kind === "exited" || session.kind === "failed" ? session : null;
@@ -259,6 +251,27 @@ export function AgentPane({
   // both choices stay inert, and a pane that stops resets the machine —
   // see [`useRestart`], where those two rules live with their reasoning.
   const { restarting, restartFailed, refusal: restartRefusal, restart } = useRestart(onRestart, idle);
+  // The strip under the terminal once its program has ended — whether there
+  // is one, what it says and what it offers are the view's.
+  const exit = paneExitView({
+    ended,
+    occupied: occupied ?? null,
+    idle: !!idle,
+    unavailable: !!unavailableAgent,
+    canResume: !!resumeSessionId,
+    restart: onRestart ? { restarting, failed: restartFailed, refusal: restartRefusal } : null,
+    canLeave: !!onDismissOccupied,
+  });
+  const actOnExit = (act: PaneExitAct) => {
+    switch (act.kind) {
+      case "restart":
+        return restart(act.mode);
+      case "fork":
+        return onForkOccupied?.();
+      case "leave":
+        return onDismissOccupied?.();
+    }
+  };
   // The suspended card and the activity tooltip both date themselves, so the
   // clock has to move even when nothing else re-renders this pane: a quiet
   // deck would otherwise read "now" for as long as it stayed quiet. Either
@@ -361,16 +374,13 @@ export function AgentPane({
             <span className="pane__exit-title">Waking up…</span>
           </div>
         ) : body === "terminal" ? (
-          <TerminalPane
+          <AgentTerminal
             paneId={paneId}
-            command={command}
-            args={args}
-            env={env}
-            envDefaults={envDefaults}
+            session={shownSession(session)}
             cwd={cwd}
             visible={visible}
-            selected={selected}
-            keyboardFocusEnabled={keyboardFocusEnabled}
+            selected={selected === true}
+            keyboardFocusEnabled={keyboardFocusEnabled ?? true}
             onExit={(code, replayed) => {
               // A replay is attachPane re-announcing an old death to a
               // remounted view (plugin toggled off/on over a crashed pane) —
@@ -379,7 +389,7 @@ export function AgentPane({
               if (!replayed) onExited?.(code);
             }}
             onSpawnError={(message, replayed) => {
-              // Replays restore the inline error for a remounted view; the
+              // Replays restore the strip for a remounted view; the
               // once-per-failure notification hears only the live event.
               if (!replayed) onSpawnFailed?.(message);
             }}
@@ -403,90 +413,7 @@ export function AgentPane({
           // pane that must not have one.
           unreachableBody(body)
         )}
-        {occupied && ended && (
-          // The conversation this pane is bound to is ALIVE — held by an
-          // outside process. The binding stays; the person chooses. Same
-          // card shape as the ordinary exit (title, explanation, action
-          // buttons), a different reason and different choices.
-          <div className="pane__exit" role="status">
-            <span className="pane__exit-title">
-              {occupied.registry === "live"
-                ? "This conversation runs in the background"
-                : "This conversation may still run in the background"}
-            </span>
-            <span className="pane__exit-sub pane__exit-detail">
-              {occupied.registry === "live"
-                ? occupied.name
-                  ? `“${occupied.name}” is held by a live agent outside this pane.`
-                  : "It is held by a live agent outside this pane."
-                : "Its agent could not be reached to say either way — nothing was erased."}
-            </span>
-            <div className="pane__exit-actions">
-              <button
-                type="button"
-                className="pane__exit-action pane__exit-action--primary"
-                onClick={onForkOccupied}
-              >
-                Fork a copy
-              </button>
-              {onDismissOccupied && (
-                <button
-                  type="button"
-                  className="pane__exit-action pane__exit-action--secondary"
-                  onClick={onDismissOccupied}
-                >
-                  Leave it
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-        {!occupied && ended && !idle && !unavailableAgent && (
-          <div className="pane__exit" role="status">
-            <span className="pane__exit-title">
-              {ended.kind === "failed" ? "Agent didn't start" : "Agent exited"}
-            </span>
-            <span className="pane__exit-sub pane__exit-detail">
-              {ended.kind === "failed"
-                ? ended.message
-                : ended.code !== null
-                  ? `exit code ${ended.code}`
-                  : "terminated"}
-            </span>
-            {onRestart && (
-              <div className="pane__exit-actions">
-                <button
-                  type="button"
-                  className="pane__exit-action pane__exit-action--primary"
-                  disabled={restarting}
-                  onClick={() => restart(canResume ? "resume" : "fresh")}
-                >
-                  {restarting ? "Restarting…" : "Restart agent"}
-                </button>
-                {canResume && (
-                  <button
-                    type="button"
-                    className="pane__exit-action pane__exit-action--secondary"
-                    disabled={restarting}
-                    onClick={() => restart("fresh")}
-                  >
-                    Start new session
-                  </button>
-                )}
-                {restartFailed && (
-                  <span className="pane__exit-restart-error" role="alert">
-                    Restart failed
-                  </span>
-                )}
-                {restartRefusal !== null && (
-                  <span className="pane__exit-restart-error" role="alert">
-                    {restartRefusal}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+        {exit && <PaneExitStrip view={exit} onAct={actOnExit} />}
       </div>
     </section>
   );

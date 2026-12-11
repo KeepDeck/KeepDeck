@@ -162,7 +162,7 @@ describe("a rejected boot resume, on the host", () => {
       // Another CLI run inside the pane reports its own conversation, which
       // the deck refuses; then the resumed agent ends.
       expect(await d.report(paneId, { type: "session.bound", payload: { sessionId: "k-1", agent: "kimi" } }, "child")).toBe(204);
-      d.type(paneId, "exit 1");
+      await d.type(paneId, "exit 1");
       await rejected(d, paneId, launched + 1);
       await host().until("resumed again, up", () => d.launches(paneId).length === launched + 2 && d.slot(paneId) === "live", 15_000);
       expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));
@@ -171,7 +171,7 @@ describe("a rejected boot resume, on the host", () => {
     it("is its own conversation bound: a resume that reported, then ended, is not taken over as rejected", async () => {
       const { d, paneId, session, launched } = await resumedQuiet();
       expect(await d.report(paneId, { type: "session.bound", payload: { sessionId: session } })).toBe(204);
-      d.type(paneId, "exit 1");
+      await d.type(paneId, "exit 1");
       await host().until("it ended", () => d.slot(paneId) === "exited");
       expect(d.runtime.orchestrator.recoverRejectedResume(d.workspace().id, paneId, 1)).toBe(false);
       expect(d.launches(paneId)).toHaveLength(launched + 1);

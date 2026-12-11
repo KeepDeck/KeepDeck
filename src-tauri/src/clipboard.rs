@@ -23,7 +23,17 @@ const CREATE_ATTEMPTS: usize = 8;
 /// worker pool, not the main thread — a large image paste must not freeze the UI.
 #[tauri::command(async)]
 pub fn clipboard_image_to_temp<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Option<String> {
-    let image = app.clipboard().read_image().ok()?;
+    image_file(app.clipboard())
+}
+
+/// The image `clipboard` holds saved to a temp PNG of its own: its path;
+/// none when it holds no image, or it could not be saved. What a paste of
+/// the pasteboard pastes when it holds no text — the page's and the
+/// terminals'.
+pub(crate) fn image_file<R: tauri::Runtime>(
+    clipboard: &tauri_plugin_clipboard_manager::Clipboard<R>,
+) -> Option<String> {
+    let image = clipboard.read_image().ok()?;
     save_rgba_png(image.rgba(), image.width(), image.height())
 }
 

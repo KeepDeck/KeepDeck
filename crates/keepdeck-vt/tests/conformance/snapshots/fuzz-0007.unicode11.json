@@ -1,0 +1,20 @@
+{
+  "xterm": "xterm.js 5.5.0",
+  "reference": "unicode11",
+  "stream": "fuzz-0007",
+  "referenceError": null,
+  "widths": [[1538,0],[1807,0],[4096,1],[4098,1],[4153,0],[8205,0],[8218,1],[8403,0],[10084,1],[12487,2],[32866,2],[39734,2],[65039,0],[65533,1],[127471,1]],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""]
+  ],
+  "lines": [
+    [0,"",[],[[0,0]]],
+    [0,"*PW0Vg>p/1v!D%--HXREEEEEEEEEEEEEEE",[],[[0,0]]],
+    [0,"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",[],[[0,0]]]
+  ],
+  "points": [
+    {"step":0,"buffer":"normal","history":0,"held":[0,0,0,0],"cursor":[0,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":1,"buffer":"normal","history":0,"held":[0,0,0,0],"cursor":[0,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":5,"buffer":"normal","history":0,"held":[1,2,2,2],"cursor":[19,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

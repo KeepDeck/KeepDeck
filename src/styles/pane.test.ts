@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AgentPaneHeader } from "../components/agent/AgentPaneHeader";
+import { PaneExitStrip } from "../components/agent/PaneExitStrip";
 import { MinimizedItem } from "../components/deck/MinimizedItem";
 import { AppRuntimeProvider } from "../app/runtimeContext";
 import { createAgentStatusTracker } from "../app/agentStatusTracker";
@@ -13,7 +14,7 @@ import { instanceOf } from "../testing/values.test-support";
 
 /**
  * The pane's own wrappers, hand-written: mounting the real `AgentPane` costs
- * the module mocks its test file needs (xterm, the PTY registry), and this file
+ * the module mocks its test file needs (terminal, PTY registry), and this file
  * is about the cascade, not the component. The nesting below is not taken on
  * trust — `AgentPane.test.tsx` asserts that a stopped pane really renders
  * `.pane > .pane__body > .pane__card`, so this fixture cannot quietly outlive
@@ -157,17 +158,60 @@ describe("pane layout", () => {
     expect(line.whiteSpace).toBe("nowrap");
   });
 
+  it("lets a status card keep to the pane's height down the body's column", () => {
+    // The body is a column (the exit strip follows what fills it), so a
+    // card's automatic floor is now its content's HEIGHT: a card taller than
+    // a short pane would grow past the pane's foot instead of centring in it.
+    mountBody();
+
+    expect(Number.parseFloat(styleOf(".pane__card").minHeight)).toBe(0);
+  });
+
+  it("puts the exit strip under what fills the body, in its flow", () => {
+    // Under the terminal, not over it: the terminal ends above the strip, so
+    // its last output stays in view and scrollable.
+    act(() =>
+      root.render(
+        createElement(
+          "div",
+          { className: "pane__body" },
+          createElement("div", { className: "terminal-hole" }),
+          createElement(PaneExitStrip, {
+            view: {
+              title: "Agent exited",
+              detail: "exit code 1",
+              actions: [{ act: { kind: "restart", mode: "fresh" }, label: "Restart agent", tone: "primary", disabled: false }],
+              alerts: [],
+            },
+            onAct: () => {},
+          }),
+        ),
+      ),
+    );
+
+    expect(styleOf(".pane__body").flexDirection).toBe("column");
+    expect(styleOf(".terminal-hole").flexGrow).toBe("1");
+    const strip = styleOf(".pane__exit");
+    // Unset reads "" here: the strip is not lifted out of the body's flow.
+    expect(["", "static"]).toContain(strip.position);
+    expect(strip.flexShrink).toBe("0");
+    expect(strip.flexGrow).toBe("0");
+    // What ended it gives way, on one line, before the strip outgrows the pane.
+    const detail = styleOf(".pane__exit-detail");
+    expect([detail.minWidth, detail.whiteSpace, detail.textOverflow]).toEqual(["0", "nowrap", "ellipsis"]);
+  });
+
   it("stops a pane painting past its own edge, without making it scrollable", () => {
     // The floor behind the fix above rather than a restatement of it: sizing
     // decides what SHOULD fit, this decides what happens when something
-    // doesn't. It matters because the surface next door cannot defend itself —
-    // a docked `.dock` is a static in-flow sibling of a positioned
-    // `.deck__stage`, so the deck paints over it whenever it overflows.
+    // doesn't: a card that outsizes its pane would paint over the tile next
+    // door.
     //
     // `hidden` would satisfy the first half and break the terminal: it makes
-    // the pane a scroll container, and xterm keeps the textarea it focuses for
-    // keystrokes at `left: -9999em`, so every keypress could scroll the tile
-    // away from its own output. Only `clip` clips without scrolling.
+    // the pane a scroll container, and the hole's textarea, which takes the
+    // keystrokes, stands at the caret's cell, so focusing it at an edge could
+    // scroll the tile, and its terminal's hole with it. Only `clip` clips
+    // without scrolling.
     mountBody();
 
     expect(styleOf(".pane").overflow).toBe("clip");

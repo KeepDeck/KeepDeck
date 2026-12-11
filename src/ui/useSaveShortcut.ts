@@ -4,7 +4,7 @@ import { useEffect } from "react";
  * browser's save dialog is always suppressed). Matches the PHYSICAL key
  * (`e.code`), not the layout-mapped character — on a Cyrillic layout the S
  * key yields "ы" and a `key` match would never fire; borrowed from
- * `isCopyChord` (domain/terminal/clipboard.ts), physical-code half only:
+ * `isCopyChord` (presentation/terminal/keyClassifier.ts), physical-code half only:
  * extra modifiers (⇧/⌥) are deliberately NOT excluded here, a decorated
  * save chord just saves. Same shape as `useEscape`: the handler is
  * re-registered per render, so it never closes over stale state — do not

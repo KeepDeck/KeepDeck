@@ -254,7 +254,8 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
    * taken. A process replaced in place also re-mounts the pane's terminal for
    * the next one — the re-mount is what tells the pane's restart card that
    * the restart happened. The one tail of every way a process ends for good:
-   * the machine's stop, and a rejected resume's recovery.
+   * the machine's stop, its undo of a fork that did not finish, and a
+   * rejected resume's recovery.
    */
   async function letGo({ workspace, pane, replacedInPlace }: { workspace: string; pane: string; replacedInPlace: boolean }): Promise<void> {
     await sessions.close(pane);
@@ -443,6 +444,9 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
             cwd,
             secrets: planSecrets(current),
             ...SPAWN_PLACEHOLDER_SIZE,
+            // An agent's pane is a terminal in the window's core: it reads
+            // the program's bytes, draws the pane's views and takes its input.
+            mode: "pane",
           },
           { permit, owner },
         );

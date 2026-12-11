@@ -1,7 +1,6 @@
 // FIRST, before anything that reaches the mocked IPC — see testSupport.
-import { PERSON, resetCoreCommandTestState, setup, workspace } from "./testSupport";
+import { PERSON, paneTerminals, resetCoreCommandTestState, setup, workspace } from "./testSupport";
 import { beforeEach, describe, expect, it } from "vitest";
-import { registerPaneInput } from "../paneInput";
 import { intentOutcomeText } from "../../presentation/lifecycleWords";
 import { workspaceArchivedMessage } from "./targets";
 
@@ -133,25 +132,21 @@ describe("agent.focus / agent.close / pane.write", () => {
     expect(resumeAgent).not.toHaveBeenCalled();
   });
 
-  it("pastes text into the addressed pane; submit sends Enter as a separate raw write", async () => {
+  /** What `pane.write` sent to p2's terminal (session 2), the pane live. */
+  const sentToP2 = () => paneTerminals.sent.filter(({ session }) => session === 2).map(({ input }) => input);
+
+  it("pastes text into the addressed pane's terminal as the deck's; submit asks Enter after it", async () => {
     const { registry } = setup([twoPanes()]);
-    const pasted: string[] = [];
-    const written: string[] = [];
-    const off = registerPaneInput("p2", {
-      write: (t) => written.push(t),
-      paste: (t) => pasted.push(t),
-    });
+    paneTerminals.sessions.set("p2", 2);
     const result = await registry.execute(
       "pane.write",
       { agent: "reviewer", text: "hello", submit: true },
       PERSON,
     );
-    off();
     expect(result.ok).toBe(true);
-    expect(pasted).toEqual(["hello"]);
-    // Enter rides outside the paste — see deliverTask for why a "\r" inside the
-    // pasted payload would be content, not a submit.
-    expect(written).toEqual(["\r"]);
+    // Enter rides outside the paste — the terminal writes it on its own, as
+    // a "\r" inside the pasted payload would be content, not a submit.
+    expect(sentToP2()).toEqual([{ kind: "paste", text: "hello", submit: true, by: "deck" }]);
   });
 
   it("sends whitespace-only text through untouched", async () => {
@@ -161,59 +156,34 @@ describe("agent.focus / agent.close / pane.write", () => {
     // a space to dismiss a prompt. Trimming it or refusing it as blank would
     // silently edit what an agent wrote.
     const { registry } = setup([twoPanes()]);
-    const pasted: string[] = [];
-    const off = registerPaneInput("p2", {
-      write: () => true,
-      paste: (t) => pasted.push(t),
-    });
+    paneTerminals.sessions.set("p2", 2);
     const result = await registry.execute(
       "pane.write",
       { agent: "reviewer", text: "  " },
       PERSON,
     );
-    off();
     expect(result.ok).toBe(true);
-    expect(pasted).toEqual(["  "]);
+    expect(sentToP2()).toEqual([{ kind: "paste", text: "  ", submit: false, by: "deck" }]);
   });
 
-  it("mode:'type' writes raw keystrokes with LF newlines — no paste, so no collapse", async () => {
+  it("mode:'type' sends the text as typed — no paste, so no collapse", async () => {
     const { registry } = setup([twoPanes()]);
-    const pasted: string[] = [];
-    const written: string[] = [];
-    const off = registerPaneInput("p2", {
-      write: (t) => written.push(t),
-      paste: (t) => pasted.push(t),
-    });
+    paneTerminals.sessions.set("p2", 2);
     const result = await registry.execute(
       "pane.write",
       { agent: "reviewer", text: "line one\r\nline two\rthird", mode: "type", submit: true },
       PERSON,
     );
-    off();
     expect(result.ok).toBe(true);
-    // Raw TYPE channel only — no bracketed paste, so agents don't fold it into
-    // a [Pasted …] placeholder. CR is normalised to LF (a raw CR would submit).
-    expect(pasted).toEqual([]);
-    expect(written).toEqual(["line one\nline two\nthird", "\r"]);
-  });
-
-  it("mode:'type' works on a TYPE-only pane (no paste channel needed)", async () => {
-    const { registry } = setup([twoPanes()]);
-    const written: string[] = [];
-    const off = registerPaneInput("p2", { write: (t) => written.push(t) });
-    const result = await registry.execute(
-      "pane.write",
-      { agent: "reviewer", text: "hello", mode: "type" },
-      PERSON,
-    );
-    off();
-    expect(result.ok).toBe(true);
-    expect(written).toEqual(["hello"]);
+    // No bracketed paste, so agents don't fold it into a [Pasted …]
+    // placeholder. The text goes as given: its line ends are the terminal's
+    // to make LF, as a raw CR would submit.
+    expect(sentToP2()).toEqual([{ kind: "text", text: "line one\r\nline two\rthird", submit: true, by: "deck" }]);
   });
 
   it("can activate the exact pane after a successful write", async () => {
     const { registry, activatePane } = setup([twoPanes()]);
-    const off = registerPaneInput("p2", { write: () => {} });
+    paneTerminals.sessions.set("p2", 2);
 
     const result = await registry.execute(
       "pane.write",
@@ -226,29 +196,21 @@ describe("agent.focus / agent.close / pane.write", () => {
       },
       PERSON,
     );
-    off();
 
     expect(result.ok).toBe(true);
     expect(activatePane).toHaveBeenCalledWith("ws-1", "p2");
   });
 
-  it("explicit mode:'paste' routes through the paste channel (acceptance)", async () => {
+  it("explicit mode:'paste' is the paste", async () => {
     const { registry } = setup([twoPanes()]);
-    const pasted: string[] = [];
-    const written: string[] = [];
-    const off = registerPaneInput("p2", {
-      write: (t) => written.push(t),
-      paste: (t) => pasted.push(t),
-    });
+    paneTerminals.sessions.set("p2", 2);
     const result = await registry.execute(
       "pane.write",
       { agent: "reviewer", text: "hello", mode: "paste" },
       PERSON,
     );
-    off();
     expect(result.ok).toBe(true);
-    expect(pasted).toEqual(["hello"]);
-    expect(written).toEqual([]);
+    expect(sentToP2()).toEqual([{ kind: "paste", text: "hello", submit: false, by: "deck" }]);
   });
 
   it("rejects an unknown mode value instead of silently falling back to paste", async () => {
@@ -280,20 +242,17 @@ describe("agent.focus / agent.close / pane.write", () => {
       expect(unaddressed.error.message).toBe('no agent selected in workspace "web"');
   });
 
-  it("a live TYPE-only pane refuses paste with a distinct message", async () => {
-    const { registry } = setup([twoPanes()]);
-    // TYPE-only: live entry (paneInputReady true) but no paste channel. A live
-    // TerminalPane always registers both, so this models a future TYPE-only
-    // registrant — the error must name the real cause, not "no live session".
-    const off = registerPaneInput("p2", { write: () => {} });
+  it("fails when the pane's session has no terminal to take it, activating nothing", async () => {
+    const { registry, activatePane } = setup([twoPanes()]);
+    paneTerminals.sessions.set("p2", 2);
+    paneTerminals.took = "noTerminal";
     const result = await registry.execute(
       "pane.write",
-      { agent: "reviewer", text: "hello" },
+      { workspace: "ws-1", agent: "p2", text: "hello", focusInput: true },
       PERSON,
     );
-    off();
     expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error.message).toBe("the pane has no paste channel");
+    if (!result.ok) expect(result.error.message).toBe("the pane has no live session");
+    expect(activatePane).not.toHaveBeenCalled();
   });
 });

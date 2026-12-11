@@ -1,0 +1,29 @@
+{
+  "xterm": "xterm.js 5.5.0",
+  "reference": "today",
+  "stream": "rec-vim",
+  "referenceError": null,
+  "widths": [[9661,1]],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""],
+    [1,12,0,-1,0,0,0,""],
+    [0,-1,0,-1,1,0,0,""]
+  ],
+  "lines": [
+    [0,"first line",[],[[0,0]]],
+    [0,"second line",[],[[0,0]]],
+    [0,"~",[],[[0,1]]],
+    [0,"\"/tmp/kdeng-impl/s4/rec/file.txt\" 2L, 23B",[],[[0,0]]],
+    [0,"hello world",[],[[0,0]]],
+    [0,"-- INSERT --                                                                             ^[",[],[[0,2],[12,0]]],
+    [0,"first line, appended",[],[[0,0]]],
+    [0,"",[],[[0,0]]]
+  ],
+  "points": [
+    {"step":10,"buffer":"alt","history":0,"held":[0,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3],"cursor":[0,0,0],"modes":[1,1,"none",1,"DEFAULT"],"replies":"1b5b4f1b5b323b32521b5b333b31521b5b3e303b3237363b3063"},
+    {"step":14,"buffer":"alt","history":0,"held":[4,0,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,5],"cursor":[10,0,0],"modes":[1,1,"none",1,"DEFAULT"],"replies":""},
+    {"step":19,"buffer":"alt","history":0,"held":[4,6,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,5],"cursor":[19,1,0],"modes":[1,1,"none",1,"DEFAULT"],"replies":""},
+    {"step":23,"buffer":"alt","history":0,"held":[4,6,6,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,7],"cursor":[0,2,0],"modes":[1,1,"none",1,"DEFAULT"],"replies":""},
+    {"step":30,"buffer":"normal","history":0,"held":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"cursor":[0,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

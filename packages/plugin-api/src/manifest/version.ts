@@ -7,6 +7,9 @@
  * meeting it finds out why.
  *
  * Revisions a loadable plugin can target (older ones: this file's history):
+ *   88 — `sessions.spawnTerminal` and `ui.TerminalView`: a built-in plugin's
+ *        terminal, kept and drawn by the host (`PluginTerminalHandle`,
+ *        `TerminalViewProps`). Additive; absent in an iframe.
  *   87 — `UsageWindow.startsAt` (where a window's current period began, for a
  *        period that is not a fixed length back from its reset), the
  *        contract's `windowBounds`, `utcMonthBefore`, `PERIOD_MINUTES`, and
@@ -24,7 +27,7 @@
  * non-empty and is trimmed to a label's length, and one id holds one live
  * registration — refusals at registration, naming the contribution.
  */
-export const API_VERSION = 87;
+export const API_VERSION = 88;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 86;

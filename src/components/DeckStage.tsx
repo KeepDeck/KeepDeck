@@ -43,7 +43,7 @@ import type { IntentOutcome } from "../domain/lifecycle";
 const NO_ROLES: readonly { id: string; label: string }[] = [];
 
 /** The per-pane positioning the grid resolves to; the rest of a pane's props
- * (command, spec, cwd, badge) are the same everywhere. */
+ * (spec, badge) are the same everywhere. */
 interface PaneLayout {
   colSpan: number;
   visible: boolean;
@@ -422,17 +422,13 @@ export function DeckStage({
         // cannot see that — from where it stands, `lead` looks unique.
         const teamsHere = teamNamesIn(ws).length;
 
-        // Resolve one pane into a full AgentPane. The catalog / spec / cwd /
-        // badge resolution lives in ONE place; `layout` carries positioning.
+        // Resolve one pane into a full AgentPane. The catalog / spec / badge
+        // resolution lives in ONE place; `layout` carries positioning.
         const renderPane = (pane: Pane) => {
           const layout = layoutFor(pane);
           const agentType = pane.agentType;
           const agentInfo = agents.find((a) => a.id === agentType);
           const spec = specByPane[pane.id];
-          const command =
-            spec?.command !== undefined
-              ? spec.command
-              : (agentInfo?.command ?? agentType);
           const unavailableAgent: UnavailableAgent | null =
             agentsReady && !agentInfo
               ? (() => {
@@ -450,7 +446,6 @@ export function DeckStage({
             planFailed: failedPanes.has(pane.id),
           });
           const displayTitle = titleOf(pane);
-          const executionCwd = paneExecutionCwd(ws, pane);
           return (
             <AgentPane
               key={`${pane.id}#${restartEpochs[pane.id] ?? 0}`}
@@ -460,13 +455,9 @@ export function DeckStage({
               agentLabel={agentInfo?.label ?? agentType}
               failureLabels={agentInfo?.failureLabels}
               unconnected={spec?.unconnected}
-              command={command}
-              args={spec?.args}
-              env={spec?.env}
-              envDefaults={spec?.envDefaults}
+              cwd={paneExecutionCwd(ws, pane)}
               body={body}
               onRetryPlan={() => onRetryPlanBuild(pane.id)}
-              cwd={executionCwd}
               yolo={paneYoloStart(pane.yolo, spec)}
               team={teamOf(ws, pane)}
               showTeamName={teamsHere > 1}

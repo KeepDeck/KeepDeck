@@ -1,0 +1,112 @@
+//! Packing the history: a closed block's body compressed with LZ4 (the block
+//! format, its length first), on whatever thread the caller runs `pack` on,
+//! and the small cache of unpacked bodies that scrolling, search and copy
+//! read packed blocks through.
+//!
+//! A body never changes once its block closes, and a block's serial (`made`)
+//! is never given to another, so a result that comes back late is right for
+//! its block, or for no block at all.
+
+use std::sync::Arc;
+
+use super::block::{BlockView, Body, Builder};
+
+/// A closed block's body to pack, known by the block's serial. It is `Send`:
+/// the caller hands it to another thread.
+pub struct PackJob {
+    pub(super) made: u64,
+    pub(super) body: Arc<[u8]>,
+}
+
+/// A packed body, for the block it was made from.
+pub struct Packed {
+    pub(super) made: u64,
+    pub(super) bytes: Box<[u8]>,
+}
+
+/// Packs a job's body. Pure; any thread may run it.
+pub fn pack(job: &PackJob) -> Packed {
+    Packed {
+        made: job.made,
+        bytes: lz4_flex::block::compress_prepend_size(&job.body).into_boxed_slice(),
+    }
+}
+
+/// A packed body, unpacked.
+pub(super) fn unpack(bytes: &[u8]) -> Box<[u8]> {
+    lz4_flex::block::decompress_size_prepended(bytes)
+        .expect("a packed body is one the store packed")
+        .into_boxed_slice()
+}
+
+/// A block's bytes as a read takes them: in place — the open block's
+/// builder, a closed body, a body the cache holds — or unpacked for this read
+/// alone.
+pub(super) enum Unpacked<'a> {
+    Builder(&'a Builder),
+    Bytes(&'a [u8]),
+    Owned(Box<[u8]>),
+}
+
+impl Unpacked<'_> {
+    pub(super) fn view(&self) -> BlockView<'_> {
+        match self {
+            Unpacked::Builder(builder) => builder.view(),
+            Unpacked::Bytes(bytes) => BlockView::of(bytes),
+            Unpacked::Owned(bytes) => BlockView::of(bytes),
+        }
+    }
+}
+
+/// How many unpacked bodies the cache keeps.
+const CACHED: usize = 4;
+
+/// The unpacked bodies of the packed blocks read last, by their blocks'
+/// serials, the least recently used first.
+#[derive(Default)]
+pub(super) struct Cache {
+    bodies: Vec<(u64, Box<[u8]>)>,
+}
+
+impl Cache {
+    /// Block `made`'s bytes for a read that cannot fill the cache: a packed
+    /// body the cache does not hold is unpacked for this read.
+    pub(super) fn peek<'a>(&'a self, made: u64, body: &'a Body) -> Unpacked<'a> {
+        match body {
+            Body::Open(builder) => Unpacked::Builder(builder),
+            Body::Closed(bytes) => Unpacked::Bytes(bytes),
+            Body::Packed(packed) => match self.bodies.iter().find(|(at, _)| *at == made) {
+                Some((_, bytes)) => Unpacked::Bytes(bytes),
+                None => Unpacked::Owned(unpack(packed)),
+            },
+        }
+    }
+
+    /// Block `made`'s bytes, a packed body read through the cache: unpacked
+    /// into it when it is not there, the least recently used body leaving
+    /// past four.
+    pub(super) fn take<'a>(&'a mut self, made: u64, body: &'a Body) -> Unpacked<'a> {
+        let Body::Packed(packed) = body else {
+            return self.peek(made, body);
+        };
+        match self.bodies.iter().position(|(at, _)| *at == made) {
+            Some(at) => {
+                let entry = self.bodies.remove(at);
+                self.bodies.push(entry);
+            }
+            None => {
+                if self.bodies.len() == CACHED {
+                    self.bodies.remove(0);
+                }
+                self.bodies.push((made, unpack(packed)));
+            }
+        }
+        let (_, bytes) = self.bodies.last().expect("the body just cached");
+        Unpacked::Bytes(bytes)
+    }
+
+    /// Block `made` left the store: its body leaves the cache.
+    pub(super) fn forget(&mut self, made: u64) {
+        self.bodies.retain(|(at, _)| *at != made);
+    }
+}

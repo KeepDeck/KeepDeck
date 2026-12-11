@@ -1,0 +1,908 @@
+//! One terminal's feeder: the thread that owns its screen and runs its two
+//! machines — the terminal's ([`crate::domain::terminal`]) and its views'
+//! ([`crate::domain::views`]). Before each message of its inbox it steps
+//! every timer of theirs that has come due, so a backlog of output holds no
+//! timer back; with nothing waiting, it waits for the next message or the
+//! sooner of their next timers. Each message and each timer is handled
+//! inside a guard, so a panic takes down this screen alone; each piece of
+//! output is out of flight once handled, read or not.
+//!
+//! It hands the emulator's facts to the terminal's machine as read and
+//! carries out what each machine asks, in order. What one machine asks
+//! that is the other's to hear — the screen shown, a size the views chose,
+//! a wheel turn the screen says scrolls a view, a view drawn — goes to the
+//! other as its own event, on a queue stepped once the current effects are
+//! carried out: one machine is never stepped inside the other's step.
+//!
+//! After each piece of output it writes the screen's answers to the PTY,
+//! hands out what the program reported about itself and puts what it wrote
+//! for the clipboard there; input goes where the keys' route says — a
+//! view's, or the program's — and what goes to the program is written by
+//! the screen's modes when the terminal's machine says it may go: at once,
+//! in the inbox's order, so an answer and the input around it reach the
+//! program in the order they arose, or — the deck's, before its program
+//! reads input — kept until the machine says, then written in order. What
+//! the person wrote is handed out as it was written. A paste of the
+//! pasteboard reads it through the clipboard, and what it pastes comes back
+//! through the inbox, after what came meanwhile. Whether the terminal holds an
+//! update open is its machine's fact, handed to the views as their own
+//! event as it changes, before the effects of the step that changed it. A
+//! view is drawn only when the views machine asks: where it stands is
+//! seated against the history in that step, its Frame built at its size —
+//! the screen read at the view's width — and shown on the display while
+//! the view shows this terminal; what its views tell of a view — its caret,
+//! its selection, what the pointer shows over it, its search — is handed
+//! out while the view shows this terminal too; a view the page let go
+//! keeps none of the screen's rows from packing. A copy is
+//! asked of the terminal's machine in the inbox's order and waits, with
+//! any other, until the machine says to read the shown buffer to the
+//! clipboard. A new history limit is set on the screen at once and told to
+//! the terminal's machine, which says whether to show it. A view's search
+//! reads the screen's lines here as its views
+//! ask: a Find that offers the selection is given its text first; the
+//! live lines are read at once, what they hold told before anything else
+//! queued, so the change that asked draws it; a chunk of the history is
+//! read and what it found posted to this inbox, behind whatever waits
+//! there. It decides nothing.
+
+use std::collections::VecDeque;
+use std::ops::ControlFlow;
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use keepdeck_fsm::Next;
+use keepdeck_fsm_runtime::Timers;
+use keepdeck_lifecycle_api::SessionId;
+use keepdeck_vt::{MouseTracking, Packed, Setup, Toward, VtEmulator, Wheel};
+
+use super::shown::Shown;
+use super::{Common, Credit, Out, Outs};
+use crate::domain::clipboard::{self, Clipboard, Copied, PasteboardNext, PasteboardRead, Text};
+use crate::domain::frame::{self, Overlay, Viewport};
+use crate::domain::gesture::CssPoint;
+use crate::domain::keys::{self, Input, Route, Writer};
+use crate::domain::layout::ViewId;
+use crate::domain::links::Link;
+use crate::domain::pointer::{self, Hit, Pointer};
+use crate::domain::reports::{self, Report};
+use crate::domain::search::{self, History, Search};
+use crate::domain::selection::{self, Select};
+use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
+use crate::domain::theme::TerminalTheme;
+use crate::domain::views::{self, Draw, Views};
+use crate::infrastructure::packer::Packer;
+
+/// What reaches a feeder, in order.
+pub(super) enum Inbound {
+    /// The program's bytes.
+    Output(Vec<u8>),
+    /// An event for the terminal's machine from the world: a size, the
+    /// exit, the release.
+    Event(Event),
+    /// An event for its views from the world: the layout, the display's
+    /// cell, a new page life, the gesture.
+    View(views::Event),
+    /// Input for the program.
+    Input(Input),
+    /// A block of the history, packed.
+    Packed(Packed),
+    /// The history limit changed.
+    HistoryLimit(usize),
+    /// Copy the shown buffer, or a view's selection, to the clipboard, and
+    /// tell what was handed to it.
+    Copy(Copying, Answer),
+    /// Select all of a view's buffer.
+    Select { view: ViewId, select: Select },
+    /// The link a click at `point` of `view` opens, to `answer`.
+    Link {
+        view: ViewId,
+        point: CssPoint,
+        answer: LinkAnswer,
+    },
+    /// What the page asks of a view's search.
+    Search { view: ViewId, search: Search },
+    /// The app is closing: it wakes a feeder that waits, to end with
+    /// nothing released.
+    Stop,
+}
+
+/// What a copy reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Copying {
+    /// The whole shown buffer.
+    Buffer,
+    /// A view's selection.
+    Selection(ViewId),
+}
+
+/// Who waits to hear what a copy handed to the clipboard.
+pub(super) type Answer = Box<dyn FnOnce(Copied) + Send>;
+
+/// Who waits to hear the link a click opens.
+pub(super) type LinkAnswer = Box<dyn FnOnce(Option<Link>) + Send>;
+
+/// Whether the feeder goes on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Flow {
+    On,
+    End,
+}
+
+/// One step of the feeder's: an event for one of its machines, the
+/// history's packing, or its end.
+enum Step {
+    Terminal(Event),
+    Views(views::Event),
+    /// Every block of the history the emulator has to pack sent to the
+    /// packer, once the views drew what they show now: a block a view
+    /// shows is not one to pack.
+    Pack,
+    /// The terminal is freed and its views let go: the screen goes, its
+    /// last word is handed out, and the feeder ends.
+    Gone,
+}
+
+pub(super) struct Feeder {
+    session: SessionId,
+    /// None until it is built, and once a panic took it down.
+    screen: Option<VtEmulator>,
+    machine: Terminal,
+    timers: Timers<Event>,
+    views: Views,
+    view_timers: Timers<views::Event>,
+    /// Its PTY: the answers and the input, in order, and its size.
+    pty: Box<dyn PtyWriter>,
+    /// The title it handed out last.
+    title: Option<String>,
+    /// Its output in flight: each piece leaves it once handled, and the
+    /// feeder's end closes it.
+    credit: Arc<Credit>,
+    theme: TerminalTheme,
+    packer: Arc<Packer>,
+    /// Its own inbox, where the packer's replies come back. It keeps the
+    /// inbox open: the feeder ends on `Free` or as the app closes, never on
+    /// a closed inbox.
+    inbox: Sender<Inbound>,
+    out: Outs,
+    clipboard: Arc<dyn Clipboard>,
+    /// Where its views are shown.
+    shown: Arc<Shown>,
+    /// The copies asked and not read yet, in order: each hears once the
+    /// machine says to read. Dropped unheard as the feeder ends.
+    copies: VecDeque<(Copying, Answer)>,
+    /// The input for the program handed to the terminal's machine now:
+    /// what it says to write or keep.
+    handed: Option<Input>,
+    /// The input the machine said to keep, in order, until it says to
+    /// write it.
+    kept: VecDeque<Input>,
+    /// Set once the app closes: read before each message, so the end
+    /// overtakes a backlog.
+    closing: Arc<AtomicBool>,
+}
+
+impl Feeder {
+    /// A terminal of `grid`, its PTY `pty` at that size, and no view yet;
+    /// its screen is built on the feeder's own thread ([`Feeder::build`]).
+    pub fn new(
+        session: SessionId,
+        grid: Grid,
+        pty: Box<dyn PtyWriter>,
+        inbox: Sender<Inbound>,
+        credit: Arc<Credit>,
+        common: Common,
+    ) -> Feeder {
+        let Common {
+            theme,
+            packer,
+            out,
+            clipboard,
+            shown,
+            closing,
+        } = common;
+        Feeder {
+            session,
+            screen: None,
+            machine: Terminal::new(grid),
+            timers: Timers::default(),
+            views: Views::new(grid),
+            view_timers: Timers::default(),
+            pty,
+            title: None,
+            credit,
+            theme,
+            packer,
+            inbox,
+            out,
+            clipboard,
+            shown,
+            copies: VecDeque::new(),
+            handed: None,
+            kept: VecDeque::new(),
+            closing,
+        }
+    }
+
+    /// The screen `setup` makes built, then until the machine frees it or
+    /// the app closes: the timers due by now stepped, soonest first, then
+    /// the next message handled — waiting for it, or for the next timer,
+    /// when none waits.
+    pub fn run(mut self, setup: Setup, inbound: Receiver<Inbound>) {
+        self.build(setup);
+        // What the terminal's machine owes from its open.
+        self.timers
+            .owe(terminal::work(&self.machine), Instant::now());
+        loop {
+            if self.timers_due() == Flow::End {
+                return;
+            }
+            let next = [self.timers.next(), self.view_timers.next()]
+                .into_iter()
+                .flatten()
+                .min();
+            let message = match next {
+                Some(at) => {
+                    match inbound.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                        Ok(message) => message,
+                        Err(RecvTimeoutError::Timeout) => continue,
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+                None => match inbound.recv() {
+                    Ok(message) => message,
+                    Err(_) => return,
+                },
+            };
+            if self.closing.load(Ordering::Relaxed) {
+                return;
+            }
+            let output = match &message {
+                Inbound::Output(bytes) => Some(bytes.len()),
+                _ => None,
+            };
+            let flow = self.guarded(|feeder| feeder.handle(message));
+            if let Some(len) = output {
+                self.credit.read(len);
+            }
+            if flow == Flow::End {
+                return;
+            }
+        }
+    }
+
+    /// The screen `setup` makes, built under a guard as everything else the
+    /// emulator does is: one that panics while it is built leaves the
+    /// terminal fallen from the start.
+    fn build(&mut self, setup: Setup) {
+        match panic::catch_unwind(AssertUnwindSafe(|| VtEmulator::new(setup))) {
+            Ok(screen) => self.screen = Some(screen),
+            Err(_) => self.fell(),
+        }
+    }
+
+    /// Every timer due by now, of either machine, each stepped in its own
+    /// guard.
+    fn timers_due(&mut self) -> Flow {
+        loop {
+            let now = Instant::now();
+            let step = match self.timers.due(now) {
+                Some(event) => Step::Terminal(event),
+                None => match self.view_timers.due(now) {
+                    Some(event) => Step::Views(event),
+                    None => return Flow::On,
+                },
+            };
+            if self.guarded(|feeder| feeder.steps(step)) == Flow::End {
+                return Flow::End;
+            }
+        }
+    }
+
+    /// `work`, and the screen dropped if it panicked: its history is lost
+    /// and it may be half changed. [`Out::Fell`] is said once, when the
+    /// screen goes. Each machine was assigned before any effect of its ran,
+    /// so it stays whole and goes on.
+    fn guarded(&mut self, work: impl FnOnce(&mut Feeder) -> Flow) -> Flow {
+        match panic::catch_unwind(AssertUnwindSafe(|| work(self))) {
+            Ok(flow) => flow,
+            Err(_) => {
+                if self.screen.take().is_some() {
+                    self.fell();
+                }
+                Flow::On
+            }
+        }
+    }
+
+    /// [`Out::Fell`]: the screen is gone.
+    fn fell(&self) {
+        self.say(Out::Fell);
+    }
+
+    /// A word the feeder must get past whatever the outlet does: one that
+    /// panics loses only the word.
+    fn say(&self, word: Out) {
+        let (out, session) = (&self.out, self.session);
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| out(session, word)));
+    }
+
+    fn handle(&mut self, message: Inbound) -> Flow {
+        match message {
+            Inbound::Output(bytes) => self.output(&bytes),
+            Inbound::Event(event) => self.steps(Step::Terminal(event)),
+            Inbound::View(event) => self.steps(Step::Views(event)),
+            Inbound::Input(input) => self.input(input),
+            Inbound::Packed(packed) => {
+                // After a fall there is no history to keep it.
+                if let Some(screen) = &mut self.screen {
+                    screen.install_packed(packed);
+                }
+                Flow::On
+            }
+            Inbound::HistoryLimit(rows) => {
+                let Some(screen) = &mut self.screen else {
+                    return Flow::On;
+                };
+                screen.set_history_limit(rows);
+                self.steps(Step::Terminal(Event::Limited))
+            }
+            Inbound::Copy(copying, done) => {
+                self.copies.push_back((copying, done));
+                self.steps(Step::Terminal(Event::Copy))
+            }
+            Inbound::Select {
+                view,
+                select: Select::All,
+            } => {
+                let Some(screen) = &self.screen else {
+                    return Flow::On;
+                };
+                let screen = screen.view();
+                let held = screen.held();
+                let Some(last) = screen.rows(held.saturating_sub(1)..held).next() else {
+                    return Flow::On;
+                };
+                let all = views::Event::SelectAll {
+                    view,
+                    first: screen.first(),
+                    last: last.id.line,
+                };
+                self.steps(Step::Views(all))
+            }
+            Inbound::Link {
+                view,
+                point,
+                answer,
+            } => {
+                answer(self.link(view, point));
+                Flow::On
+            }
+            Inbound::Search { view, search } => {
+                // A Find that offers the selection searches its text.
+                let search = match &mut self.screen {
+                    Some(screen) => {
+                        search::offer(search, screen, views::selection(&self.views, view))
+                    }
+                    None => search,
+                };
+                self.steps(Step::Views(views::Event::Search { view, search }))
+            }
+            Inbound::Stop => Flow::End,
+        }
+    }
+
+    /// The pointer over `view` at `at`, as its views hear it: with what
+    /// lies under it where the view stands then, and whether the program
+    /// hears the mouse. None for a view with no row, or a fallen screen.
+    fn hit(&mut self, view: ViewId, pointer: Pointer, at: Duration) -> Option<views::Event> {
+        let (hit, tracking) = self.under(view, pointer, at)?;
+        Some(views::Event::Pointer {
+            view,
+            pointer,
+            hit,
+            tracking,
+            at,
+        })
+    }
+
+    /// What lies under `pointer` over `view` where the view stands at `at`,
+    /// and whether the program hears the mouse. None for a view with no
+    /// row, or a fallen screen.
+    fn under(&mut self, view: ViewId, pointer: Pointer, at: Duration) -> Option<(Box<Hit>, bool)> {
+        let (screen, draw, viewport) = self.stood(view, at)?;
+        let hit = match draw.metrics {
+            Some(metrics) => pointer::hit(
+                screen,
+                usize::from(draw.cols),
+                usize::from(draw.rows),
+                viewport,
+                metrics,
+                pointer.at,
+            ),
+            None => Hit {
+                text: None,
+                link: None,
+            },
+        };
+        let tracking = screen.modes().mouse.reported() != MouseTracking::Off;
+        Some((Box::new(hit), tracking))
+    }
+
+    /// The link a click at `point` of `view` opens, where the view stands
+    /// now; none for a view with no row, or a fallen screen.
+    fn link(&mut self, view: ViewId, point: CssPoint) -> Option<Link> {
+        let (screen, draw, viewport) = self.stood(view, crate::infrastructure::now())?;
+        pointer::link(
+            screen,
+            usize::from(draw.cols),
+            usize::from(draw.rows),
+            viewport,
+            draw.metrics?,
+            point,
+        )
+    }
+
+    /// The screen, how `view` would be drawn at `at` and the viewport it
+    /// shows through, seated on the screen at its width; none for a view
+    /// with no row, or a fallen screen.
+    fn stood(&mut self, view: ViewId, at: Duration) -> Option<(&mut VtEmulator, Draw, Viewport)> {
+        let screen = self.screen.as_mut()?;
+        let draw = views::stands(&self.views, view, at)?;
+        let wipes = screen.wipes();
+        let seated = views::seat(&screen.view_at(usize::from(draw.cols)), &draw, wipes);
+        Some((screen, draw, seated.viewport))
+    }
+
+    /// `input` where the keys' route says: what goes to the program handed
+    /// to the terminal's machine, which says whether it is written now or
+    /// kept; what a view hears to the views — the pointer with what lies
+    /// under it; a paste of the pasteboard read from it. What the person
+    /// wrote through a view the views say writes nothing is dropped
+    /// ([`views::writes`]).
+    fn input(&mut self, input: Input) -> Flow {
+        let at = crate::infrastructure::now();
+        match keys::route(input) {
+            Route::Program(input) if !views::writes(&self.views, input.view()) => Flow::On,
+            Route::Pasteboard { view } if !views::writes(&self.views, view) => Flow::On,
+            Route::Program(input) => {
+                let writer = input.writer();
+                self.handed = Some(input);
+                let flow = self.steps(Step::Terminal(Event::Input(writer)));
+                self.handed = None;
+                flow
+            }
+            Route::Page { view, toward } => {
+                self.steps(Step::Views(views::Event::Page { view, toward, at }))
+            }
+            Route::Compose { view, text } => {
+                self.steps(Step::Views(views::Event::Preedit { view, text }))
+            }
+            Route::Focus { view, on } => self.steps(Step::Views(views::Event::Focus { view, on })),
+            Route::Pasteboard { .. } => {
+                let (port, inbox) = (Arc::clone(&self.clipboard), self.inbox.clone());
+                self.clipboard.text(Box::new(move |text| {
+                    paste(port, inbox, PasteboardRead::Text(text));
+                }));
+                Flow::On
+            }
+            Route::Pointer { view, pointer } => match self.hit(view, pointer, at) {
+                Some(event) => self.steps(Step::Views(event)),
+                None => Flow::On,
+            },
+        }
+    }
+
+    /// `input` written by the screen's modes as they are now, and what it
+    /// entered handed out; the views told input went to the program,
+    /// and by whom — only when bytes went. A fallen screen has no modes to
+    /// write it by.
+    fn write(&mut self, input: &Input, queue: &mut VecDeque<Step>) {
+        let Some(screen) = &self.screen else {
+            return;
+        };
+        let writes = keys::writes(input, screen.modes());
+        if writes.is_empty() {
+            return;
+        }
+        let entry = keys::entry(input, &writes);
+        for bytes in writes {
+            self.pty.write(bytes);
+        }
+        queue.push_back(Step::Views(views::Event::Wrote(input.writer())));
+        if let Some(entry) = entry {
+            (self.out)(self.session, Out::Entered(entry));
+        }
+    }
+
+    /// What `copying` reads put on the clipboard: the text of the shown
+    /// buffer — the history and the screen, or the alternate screen alone —
+    /// from its first line held, as the domain's [`Text`] builds it, or the
+    /// text of a view's selection, as the domain's selection reads it at
+    /// the view's width; nothing for no text, or a fallen screen.
+    fn copy(&mut self, copying: Copying) -> Copied {
+        let Some(screen) = &mut self.screen else {
+            return Copied::Nothing;
+        };
+        let clip = match copying {
+            Copying::Buffer => {
+                let mut text = Text::default();
+                let first = screen.view().first();
+                screen.scan(first, Toward::Newer, |_, line| {
+                    text.push(line);
+                    ControlFlow::Continue(())
+                });
+                text.done()
+            }
+            Copying::Selection(view) => views::selection(&self.views, view)
+                .and_then(|(selection, width)| selection::copy(screen, &selection, width)),
+        };
+        let Some(clip) = clip else {
+            return Copied::Nothing;
+        };
+        let copied = clip.copied();
+        self.clipboard.write(clip.text);
+        copied
+    }
+
+    /// The program's bytes, read piece by piece: the emulator stops right
+    /// after a sequence that opens or closes a synchronized update. After
+    /// each piece its answers go to the PTY at once — an open update holds
+    /// only the Frames — and what the program reported is handed out, or
+    /// put on the clipboard, as the domain's reports say (a title only
+    /// when it changed); then the piece goes to the machine with its length
+    /// and the emulator's two facts as they are. A fallen screen drops the
+    /// bytes, so the program never waits on it.
+    fn output(&mut self, bytes: &[u8]) -> Flow {
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            let Some(screen) = &mut self.screen else {
+                break;
+            };
+            let stop = screen.process(rest);
+            let read = stop.unwrap_or(rest.len());
+            rest = &rest[read..];
+            let answers = screen.take_responses();
+            if !answers.is_empty() {
+                self.pty.write(answers);
+            }
+            for report in reports::told(&mut self.title, screen.take_facts()) {
+                match report {
+                    Report::Out(fact) => (self.out)(self.session, Out::Fact(fact)),
+                    Report::Clipboard(text) => self.clipboard.write(text),
+                }
+            }
+            let fed = Event::Fed {
+                read,
+                stopped: stop.is_some(),
+                held: screen.modes().synchronized_output,
+            };
+            if self.steps(Step::Terminal(fed)) == Flow::End {
+                return Flow::End;
+            }
+        }
+        Flow::On
+    }
+
+    /// `first` stepped, then every step its effects queue for the other
+    /// machine, in order, until none is left or the feeder ends.
+    fn steps(&mut self, first: Step) -> Flow {
+        let mut queue = VecDeque::from([first]);
+        while let Some(step) = queue.pop_front() {
+            match step {
+                Step::Terminal(event) => self.step(event, &mut queue),
+                Step::Views(event) => self.step_views(event, &mut queue),
+                Step::Pack => self.pack(),
+                Step::Gone => {
+                    self.shown.forget(self.session);
+                    self.screen = None;
+                    self.say(Out::Freed);
+                    return Flow::End;
+                }
+            }
+        }
+        Flow::On
+    }
+
+    /// `event` told to the terminal's machine: its state taken, the timers
+    /// it owes now armed, and what it asks carried out in order. The timers
+    /// are owed before the effects run, so an effect that panics leaves
+    /// none of them unarmed.
+    fn step(&mut self, event: Event, queue: &mut VecDeque<Step>) {
+        let Next { state, effects } = terminal::update(&self.machine, event);
+        let held = self.machine.holds();
+        if let Some(state) = state {
+            self.machine = state;
+        }
+        if self.machine.holds() != held {
+            queue.push_back(Step::Views(views::Event::Held(!held)));
+        }
+        self.timers
+            .owe(terminal::work(&self.machine), Instant::now());
+        for effect in effects {
+            self.carry_out(effect, queue);
+        }
+    }
+
+    /// What the terminal's machine asks. One that needs the screen does
+    /// nothing once it has fallen.
+    fn carry_out(&mut self, effect: Effect, queue: &mut VecDeque<Step>) {
+        match effect {
+            Effect::Show => self.show(queue),
+            Effect::EndUpdate => {
+                if let Some(screen) = &mut self.screen {
+                    screen.end_synchronized_update();
+                }
+            }
+            Effect::Resize(grid) => {
+                if let Some(screen) = &mut self.screen {
+                    screen.resize(grid.cols.into(), grid.rows.into());
+                }
+            }
+            Effect::PtySize(grid) => self.pty.resize(grid),
+            // Its views are let go first, while their routes still name it.
+            Effect::Free => queue.extend([Step::Views(views::Event::Free), Step::Gone]),
+            Effect::Copy => self.copied(),
+            Effect::Spoke => (self.out)(self.session, Out::Launched),
+            Effect::Write => {
+                if let Some(input) = self.handed.take() {
+                    self.write(&input, queue);
+                }
+            }
+            Effect::Hold => self.kept.extend(self.handed.take()),
+            Effect::WriteHeld => {
+                for input in std::mem::take(&mut self.kept) {
+                    self.write(&input, queue);
+                }
+            }
+        }
+    }
+
+    /// Every copy waiting told what it handed to the clipboard, in order.
+    fn copied(&mut self) {
+        for (copying, done) in std::mem::take(&mut self.copies) {
+            done(self.copy(copying));
+        }
+    }
+
+    /// The frame of output closed, the views told which buffer the screen
+    /// shows and what its history holds, and whether the program asks the
+    /// cursor to blink, then that the screen changed now, and the history
+    /// packed once they drew.
+    fn show(&mut self, queue: &mut VecDeque<Step>) {
+        let Some(screen) = &mut self.screen else {
+            return;
+        };
+        screen.close_frame();
+        let buffer = views::Event::Buffer {
+            alt: screen.modes().alt_screen,
+            history: History::of(screen),
+        };
+        let blinks = views::Event::Blinks(screen.view().cursor().blink);
+        let changed = views::Event::Changed {
+            at: crate::infrastructure::now(),
+        };
+        queue.extend([
+            Step::Views(buffer),
+            Step::Views(blinks),
+            Step::Views(changed),
+            Step::Pack,
+        ]);
+    }
+
+    /// Every block of the history the emulator has to pack sent to the
+    /// packer, each reply coming back through this inbox.
+    fn pack(&mut self) {
+        let Some(screen) = &mut self.screen else {
+            return;
+        };
+        while let Some(job) = screen.take_pack_job() {
+            let inbox = self.inbox.clone();
+            self.packer.pack(job, move |packed| {
+                let _ = inbox.send(Inbound::Packed(packed));
+            });
+        }
+    }
+
+    /// `event` told to the views' machine, as [`Feeder::step`] tells the
+    /// terminal's.
+    fn step_views(&mut self, event: views::Event, queue: &mut VecDeque<Step>) {
+        let Next { state, effects } = views::update(&self.views, event);
+        if let Some(state) = state {
+            self.views = state;
+        }
+        self.view_timers
+            .owe(views::work(&self.views), Instant::now());
+        for effect in effects {
+            self.carry_out_views(effect, queue);
+        }
+    }
+
+    /// What the views' machine asks.
+    fn carry_out_views(&mut self, effect: views::Effect, queue: &mut VecDeque<Step>) {
+        match effect {
+            views::Effect::Size(grid) => queue.push_back(Step::Terminal(Event::Resized(grid))),
+            views::Effect::Draw(draw) => self.draw(&draw, queue),
+            views::Effect::Turn {
+                view,
+                event,
+                lines,
+                by,
+                at,
+            } => {
+                let Some(screen) = &mut self.screen else {
+                    return;
+                };
+                match screen.wheel(&event, lines) {
+                    Wheel::Send(bytes) => self.pty.write(bytes),
+                    Wheel::ScrollView => {
+                        queue.push_back(Step::Views(views::Event::Scrolled { view, by, at }));
+                    }
+                    Wheel::Nothing => {}
+                }
+            }
+            views::Effect::Release(view) => self.shown.release(self.session, view),
+            views::Effect::Gone(view) => {
+                if let Some(screen) = &mut self.screen {
+                    screen.forget_view(view.0);
+                }
+            }
+            views::Effect::Focused(focused) => {
+                let Some(screen) = &mut self.screen else {
+                    return;
+                };
+                screen.set_focused(focused);
+                let answers = screen.take_responses();
+                if !answers.is_empty() {
+                    self.pty.write(answers);
+                }
+            }
+            views::Effect::Caret { view, caret } => self.tell(view, Out::Caret { view, caret }),
+            views::Effect::Report(event) => {
+                let Some(screen) = &mut self.screen else {
+                    return;
+                };
+                if let Some(bytes) = screen.report_mouse(&event) {
+                    self.pty.write(bytes);
+                }
+            }
+            views::Effect::Cursor(cell) => {
+                let Some(screen) = &self.screen else {
+                    return;
+                };
+                if let Some(bytes) = screen.move_to_cell(cell.col, cell.row) {
+                    self.pty.write(bytes);
+                    queue.push_back(Step::Views(views::Event::Wrote(Writer::Person)));
+                }
+            }
+            views::Effect::Hit { view, pointer } => {
+                let at = crate::infrastructure::now();
+                if let Some(event) = self.hit(view, pointer, at) {
+                    queue.push_back(Step::Views(event));
+                }
+            }
+            views::Effect::Under { view, pointer } => {
+                let at = crate::infrastructure::now();
+                if let Some((hit, tracking)) = self.under(view, pointer, at) {
+                    let under = views::Event::Under {
+                        view,
+                        pointer,
+                        hit,
+                        tracking,
+                    };
+                    queue.push_back(Step::Views(under));
+                }
+            }
+            views::Effect::Selected { view, has } => self.tell(view, Out::Selected { view, has }),
+            views::Effect::Hovered { view, hover } => self.tell(view, Out::Hovered { view, hover }),
+            views::Effect::Scan { view, chunk } => {
+                let Some(screen) = &mut self.screen else {
+                    return;
+                };
+                let scanned = views::Event::Scanned {
+                    view,
+                    attempt: chunk.attempt,
+                    scanned: chunk.read(screen),
+                };
+                // Behind what waits: output and input are read between two
+                // chunks.
+                let _ = self.inbox.send(Inbound::View(scanned));
+            }
+            views::Effect::Rescan { view, rescan } => {
+                let Some(screen) = &mut self.screen else {
+                    return;
+                };
+                let rescanned = views::Event::Rescanned {
+                    view,
+                    attempt: rescan.attempt,
+                    from: rescan.from,
+                    hits: rescan.read(screen).hits,
+                };
+                // Before the screen's change that asked it draws.
+                queue.push_front(Step::Views(rescanned));
+            }
+            views::Effect::Found { view, findings } => {
+                self.tell(view, Out::Found { view, findings })
+            }
+        }
+    }
+
+    /// `out`, a fact of `view`'s, handed out while `view` shows this
+    /// terminal: none once the page let it go, or a layout moved it.
+    fn tell(&self, view: ViewId, out: Out) {
+        let (outs, session) = (&self.out, self.session);
+        self.shown.tell(session, view, || outs(session, out));
+    }
+
+    /// `draw`'s view seated against the history, the rows it shows kept
+    /// unpacked as its own window, its Frame built and shown — all on the
+    /// screen as a view of its width reads it — and the view told where it
+    /// stands, before anything else queued, so no later draw of the view
+    /// starts from where it stood before. A fallen screen draws nothing.
+    fn draw(&mut self, draw: &Draw, queue: &mut VecDeque<Step>) {
+        let Some(screen) = &mut self.screen else {
+            return;
+        };
+        let wipes = screen.wipes();
+        let cols = usize::from(draw.cols);
+        let seated = views::seat(&screen.view_at(cols), draw, wipes);
+        let rows = usize::from(draw.rows);
+        let (top, count) = frame::window(&screen.view_at(cols), seated.viewport, rows);
+        screen.show(draw.view.0, cols, top, count);
+        let overlay = Overlay {
+            found: draw.found.as_deref(),
+            highlights: &draw.highlights,
+            cursor: draw.cursor,
+            preedit: draw.preedit.as_deref(),
+            bar: draw.bar,
+        };
+        let built = frame::build(
+            screen.view_at(cols),
+            seated.viewport,
+            rows,
+            &self.theme,
+            &overlay,
+        );
+        let thumb = built.frame.bar.thumb;
+        self.shown
+            .show(self.session, draw.view, Arc::new(built.frame));
+        queue.push_front(Step::Views(views::Event::Seated {
+            view: draw.view,
+            position: seated.position,
+            used: draw.by,
+            caret: built.caret,
+            thumb,
+        }));
+    }
+}
+
+/// A paste of the pasteboard carried on by what `read` found, as the
+/// domain says: the next read through `clipboard`, or the person's paste
+/// sent to the terminal's `inbox` — after whatever came there meanwhile.
+fn paste(clipboard: Arc<dyn Clipboard>, inbox: Sender<Inbound>, read: PasteboardRead) {
+    match clipboard::pasteboard(read) {
+        PasteboardNext::Paste(input) => {
+            let _ = inbox.send(Inbound::Input(input));
+        }
+        PasteboardNext::ReadImageFile => {
+            let port = Arc::clone(&clipboard);
+            port.image_file(Box::new(move |path| {
+                paste(clipboard, inbox, PasteboardRead::ImageFile(path));
+            }));
+        }
+        PasteboardNext::Nothing => {}
+    }
+}
+
+impl Drop for Feeder {
+    /// However the feeder ends — freed, the app closing, a panic — nothing
+    /// reads its terminal's output any more: an output waiting returns.
+    fn drop(&mut self) {
+        self.credit.close();
+    }
+}
+
+#[cfg(test)]
+mod tests;

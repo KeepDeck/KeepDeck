@@ -114,6 +114,7 @@ function fakeDeps() {
       list: vi.fn(async () => []),
     })),
     resources: vi.fn(() => ({ path: vi.fn(async () => null) })),
+    terminalView: vi.fn(() => () => null),
     ui: { setOverlayVisible: vi.fn(), setOverlayCovers: vi.fn() },
     notifications: vi.fn(() => vi.fn()),
     log: vi.fn(() => logger),

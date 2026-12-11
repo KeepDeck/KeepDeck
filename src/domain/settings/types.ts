@@ -151,6 +151,6 @@ export interface TasksListSettings {
 export type SettingsKey = keyof Settings;
 
 /** Scrollback bounds: below ~1k the terminal is useless with verbose agents;
- * above ~200k xterm's buffer memory (per pane, up to 16 panes) bites. */
+ * above ~200k a terminal's history memory (per pane, up to 16 panes) bites. */
 export const SCROLLBACK_MIN = 1_000;
 export const SCROLLBACK_MAX = 200_000;

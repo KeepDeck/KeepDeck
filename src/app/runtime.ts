@@ -95,11 +95,16 @@ import {
   acquirePane,
   closePane,
   isPaneLaunched,
+  paneLaunched,
+  paneOfSession,
   paneSessionState,
   subscribeSessions,
 } from "./ptyManager";
-import { subscribePaneKeys } from "./paneKeys";
-import { subscribePaneComposerTouched, subscribePaneInput } from "./paneInput";
+import { reportPaneEntry, subscribePaneComposerTouched, subscribePaneEntries } from "./paneKeys";
+import { TERMINAL_THEME } from "@keepdeck/terminal-kit";
+import { claimTerminals, setTerminalHistory } from "../ipc/terminal";
+import { TERMINAL_TEXT, terminalTheme } from "../presentation/terminal/terminalTheme";
+import { createTerminalWindow } from "./terminalWindow";
 import {
   nudgeBridgePane,
   replyToBridgeHook,
@@ -180,15 +185,18 @@ export function createAppRuntime(
 ) {
   const downloads = new DownloadManager(downloadBackend);
   // A plugin's own process belongs to the workspace on screen when it is
-  // started; the deck store is built below, and read only at a launch.
+  // started; the deck store is built below, and read only at a launch. A
+  // terminal a plugin keeps waits for the window's claim, built below too.
   const plugins = createPluginManager(
     downloads,
     {
       lease: askLease,
       workspace: () => {
         const { activeId, workspaces } = deckStore.getSnapshot();
-        return workspaces.some((ws) => ws.id === activeId) ? activeId : null;
+        const active = workspaces.find((ws) => ws.id === activeId);
+        return active ? { id: active.id, instance: active.instance } : null;
       },
+      claimed: () => terminals.claimed(),
     },
     registry,
     builtins,
@@ -199,6 +207,15 @@ export function createAppRuntime(
   const deckStore = createDeckStore(undefined, agentLabels);
   const deckActions = createDeckActions(deckStore);
   const paneInputFocus = createPaneInputFocusController();
+  // The window's terminals, claimed at the start: what they tell reaches
+  // the session registry and the panes' entry lane.
+  const terminals = createTerminalWindow({
+    claim: (onFact) => claimTerminals(terminalTheme(TERMINAL_THEME), TERMINAL_TEXT, onFact),
+    history: setTerminalHistory,
+    scrollback: { current: () => getSettings()?.scrollback ?? null, subscribe: subscribeSettings },
+    sessions: { launched: paneLaunched, paneOf: paneOfSession },
+    entered: reportPaneEntry,
+  });
   const paneViewActions = createPaneViewActions(deckStore, deckActions, paneInputFocus);
   // A deck command is durable only once a saved deck at or past its
   // revision is on disk: the machine hears every save — again after a
@@ -421,7 +438,7 @@ export function createAppRuntime(
         subscribe: statusTracker.subscribe,
         onContextRebuilt: statusTracker.onContextRebuilt,
       },
-      subscribeChannels: subscribePaneInput,
+      subscribeChannels: subscribeSessions,
       onSessionBegan: (listener) => {
         sessionsBegun.add(listener);
         return () => sessionsBegun.delete(listener);
@@ -517,7 +534,9 @@ export function createAppRuntime(
     },
     machine: {
       send: sendIntent,
-      lease: askLease,
+      // A pane's session opened before this page life's claim would have no
+      // screen for good: its launch waits for the claim's answer.
+      lease: (ask) => terminals.claimed().then(() => askLease(ask)),
       release: releaseLease,
       snapshot: lifecycleSnapshot.current,
       subscribe: lifecycleSnapshot.subscribe,
@@ -605,6 +624,7 @@ export function createAppRuntime(
     worktrees,
     skills,
     application,
+    terminals,
     paneInputFocus,
     paneViewActions,
     mcp: mcp.service,
@@ -624,6 +644,7 @@ export function createAppRuntime(
     windowPointer,
     start() {
       if (disposed) return;
+      void terminals.claim();
       // The binding lane first, and the usage channel over it: the tails lane
       // follows the bindings this one ACCEPTED rather than judging the same
       // event a second time. The verdict pins a generation to a process, so
@@ -669,7 +690,7 @@ export function createAppRuntime(
           canReport: (paneId) => planReports(peekPaneSpawnSpec(paneId)),
         },
         attribution,
-        { subscribe: subscribePaneKeys },
+        { subscribe: subscribePaneEntries },
         mail.answerAsk,
         mail.expectAsk,
       );
@@ -720,6 +741,7 @@ export function createAppRuntime(
       if (disposed) return;
       disposed = true;
       application.dispose();
+      terminals.dispose();
       sessionIndex.dispose();
       paneInputFocus.dispose();
       activityWitness.dispose();

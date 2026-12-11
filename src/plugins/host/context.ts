@@ -88,6 +88,20 @@ export function buildPluginContext(
     }
   }
 
+  /** What of the host's terminals this plugin's tier gets: a built-in is
+   * drawn in the host's own tree, so it may keep a terminal the host draws
+   * (`sessions.spawnTerminal`) and show it (`ui.TerminalView`); an external
+   * plugin gets neither, and its processes' bytes stay its own. The view is
+   * made once per activation: one made per render would remount its hole. */
+  const builtin = source === "builtin";
+  const terminalView = builtin ? deps.terminalView(pluginId) : null;
+
+  function ofTier(services: PluginContext["services"]): PluginContext["services"] {
+    if (builtin) return services;
+    const { sessions } = services;
+    return { ...services, sessions: { spawn: (opts, onEvent) => sessions.spawn(opts, onEvent) } };
+  }
+
   /**
    * `ctx.services` passes through as the gate built it, with one exception:
    * the two `watch` calls hand back a Disposable that owns an OS watcher, and
@@ -206,6 +220,7 @@ export function buildPluginContext(
         declared("overlays", id);
         deps.ui.setOverlayCovers(pluginId, id, covers);
       },
+      ...(terminalView !== null && { TerminalView: terminalView }),
     },
     openers: {
       register: (handler) =>
@@ -307,7 +322,7 @@ export function buildPluginContext(
       onPaneSelected: (cb) => track(deps.events.onPaneSelected(cb)),
       onDeckChanged: (cb) => track(deps.events.onDeckChanged(cb)),
     },
-    services: withTrackedWatches(deps.services(manifest, source)),
+    services: withTrackedWatches(ofTier(deps.services(manifest, source))),
     host: deps.hostFacts,
     log,
     notify: deps.notifications(manifest, source),

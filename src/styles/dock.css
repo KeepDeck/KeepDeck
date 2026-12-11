@@ -1,14 +1,30 @@
 /* The dock: the collapsible tool panel floating on the right. Tabs across
-   the top; each tab's body scrolls on its own. */
+   the top; each tab's body scrolls on its own.
+
+   The panel paints no surface of its own: its floor does, under the tabs and
+   the bodies, so the terminal surface can cut the floor where a terminal
+   shows in the dock (presentation/terminal/covers.ts) and nothing of the dock
+   paints over the terminal. */
 
 .dock {
+  position: relative;
   width: 340px;
   flex: none;
   display: flex;
   flex-direction: column;
   min-height: 0;
   border-left: 1px solid var(--kd-seam);
+}
+
+/* Absolute, first in the dock: the tabs and the bodies, positioned, paint
+   over it by tree order, with no z-index — none of them a stacking context
+   (see `.dock--floating`). It takes no pointer: a press goes to what lies
+   over it. */
+.dock__floor {
+  position: absolute;
+  inset: 0;
   background-color: var(--kd-float);
+  pointer-events: none;
 }
 
 /* The floating mode (settings → Dock): the same panel at the same edge and the
@@ -17,8 +33,8 @@
    a resize of every one of them.
 
    A modifier on the element the docked mode already renders, never a second
-   element or a portal: the tab bodies hold plugin iframes and xterm, and both
-   are destroyed by a re-parent. Absolute against `.deck__body`.
+   element or a portal: the tab bodies hold plugin iframes and terminal holes,
+   and both are destroyed by a re-parent. Absolute against `.deck__body`.
 
    Deliberately NO z-index. It paints over the deck by document order alone —
    it is the stage's later sibling — which works because `.deck__stage` isolates
@@ -36,6 +52,7 @@
 }
 
 .dock__tabs {
+  position: relative;
   display: flex;
   gap: 2px;
   padding: 8px 8px 0;
@@ -63,13 +80,17 @@
 }
 
 .dock__body {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   /* Tabs own their scrolling: one scroll container around the whole tab
-     let growing lists shove pinned areas (the run log) out of the panel. */
-  overflow: hidden;
+     let growing lists shove pinned areas (the run log) out of the panel.
+     Clipped, never a scroll container itself: a terminal's input in a tab
+     stands at its caret, and typing there past an edge would scroll the
+     body, moving the terminal's hole off the terminal drawn under it. */
+  overflow: clip;
   padding: 12px;
 }
 

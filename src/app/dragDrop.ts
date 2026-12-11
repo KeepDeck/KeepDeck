@@ -5,9 +5,9 @@ import {
   type Rect,
 } from "../domain/deck";
 import { DROP_BLOCKER_ATTR } from "@keepdeck/ui-kit/dropBlocker";
-import { formatDroppedPaths } from "../domain/terminal";
 import { log } from "../ipc/log";
-import { writeRawToPane } from "./paneInput";
+import { inputTerminal } from "../ipc/terminal";
+import { livePaneSession } from "./ptyManager";
 import { errorMessage } from "@keepdeck/plugin-api";
 
 /** Narrow a live element's box to the plain rect the hit-test works in. */
@@ -55,21 +55,25 @@ function collectDropSurface(doc: Document = document): DropSurface {
 }
 
 /**
- * Insert dropped paths into the target pane's PTY input. Returns false when
- * there is no target pane or nothing to insert.
+ * Insert dropped paths into the target pane's input: its terminal frames
+ * them — an image's path so the agent attaches it, others as typed. Returns
+ * false when there is no target pane, nothing to insert, or no live session
+ * behind the pane.
  *
  * Module-private, like the pane snapshot and for the same reason: it is the
  * write step alone, reachable without the blocker hit-test, the empty-path
  * filter or the image sniff. Exported, it would be the shortest way to type a
  * path into a pane — and the shortest way is the one the next surface takes.
  */
-function deliverDrop(
+async function deliverDrop(
   paneId: string | null,
   paths: string[],
   isImage: boolean[],
-): boolean {
-  if (!paneId || paths.length === 0) return false;
-  return writeRawToPane(paneId, formatDroppedPaths(paths, isImage));
+): Promise<boolean> {
+  const session = paneId ? livePaneSession(paneId) : null;
+  if (session === null || paths.length === 0) return false;
+  const dropped = paths.map((path, i) => ({ path, image: isImage[i] ?? false }));
+  return (await inputTerminal(session, { kind: "drop", paths: dropped })) === "taken";
 }
 
 /**
@@ -110,5 +114,5 @@ export async function deliverPathsToPoint(
     log.debug("web:dnd", `image sniff failed, treating drop as text: ${errorMessage(e)}`);
     return dropped.map(() => false);
   });
-  return deliverDrop(id, dropped, isImage) ? id : null;
+  return (await deliverDrop(id, dropped, isImage)) ? id : null;
 }

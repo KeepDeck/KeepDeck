@@ -1,0 +1,28 @@
+{
+  "xterm": "xterm.js 5.5.0",
+  "reference": "today",
+  "stream": "fuzz-0014",
+  "referenceError": null,
+  "widths": [[2193,1],[4128,1],[8205,0],[8223,1],[10081,1],[10084,1],[12459,2],[27916,2],[47994,2],[65039,0],[65409,1],[65438,1],[65533,1],[127462,1],[127482,1],[127485,1],[128293,1],[129256,1],[917981,0]],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""]
+  ],
+  "lines": [
+    [0,"",[],[[0,0]]],
+    [0,"57.\\n2l)2[Ek|N_<;OTxq=0irJ>F}vi.)IOjJZx jhv>i;m-zMrjVYzm8`6ahN,T\\Ny|@}@fo^z=k#FY~;nhTa}]!2I<",[],[[0,0]]],
+    [1,"omYlLa'D)[6.Yly/\\nrS;.2sb@\"JeX68]XOd=u8ZsyC7k(@'\\A03aono{ZGaEf%QwOlTp\\uFGr@J2i%{)h&)t4|a?Btt",[],[[0,0]]],
+    [1,"%a}",[],[[0,0]]],
+    [0,"Cb~v8x\"%N0f@vmM CH\\P_kU|=Sl/=c>QUx]ti&6zbL:l^W &85'!❡Yzm8`6ahN,T\\Ny|@}@fo^z=k#FY~;nhTa}]!2I<",[],[[0,0]]],
+    [0,"Cb~v8x\"%N0f@vmM CH\\P_kU|=Sl/=c>QUx]ti&6zbL:l^W &85'!❡D!%UF[D.+3[DV#E&c6,2^z=k#FY~;nhTa}]!2I<",[],[[0,0]]],
+    [1," 🣨ﾁ 🔥  🇽  ﾞဠ   /\\nrS;.2sb@\"JeX68]XOd=u8ZsyC7k(@'\\A03aono{ZGaEf%QwOlTp\\uFGr@J2i%{)h&)t4|a?Btt",[[0,[8223,917981],1],[3,[10084,65039,8205],1],[5,[47994],2],[6,[],0],[8,[12459],2],[9,[],0],[12,[10084,65039,8205],1],[13,[27916],2],[14,[],0]],[[0,0]]]
+  ],
+  "points": [
+    {"step":0,"buffer":"normal","history":0,"held":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"cursor":[0,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":3,"buffer":"normal","history":0,"held":[1,2,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"cursor":[0,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":5,"buffer":"normal","history":0,"held":[4,2,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"cursor":[53,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":7,"buffer":"normal","history":0,"held":[5,2,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"cursor":[73,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":"1b503024721b5c1b5031247236313b3122701b5c"},
+    {"step":9,"buffer":"normal","history":0,"held":[5,6,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"cursor":[15,1,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":10,"buffer":"normal","history":0,"held":[5,6,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"cursor":[15,1,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":11,"buffer":"normal","history":0,"held":[5,6,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"cursor":[15,1,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "xterm": "xterm.js 5.5.0",
+  "reference": "today",
+  "stream": "fuzz-0036",
+  "referenceError": null,
+  "widths": [],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""]
+  ],
+  "lines": [
+    [0,"",[],[[0,0]]]
+  ],
+  "points": [
+    {"step":1,"buffer":"normal","history":0,"held":[0,0,0,0,0],"cursor":[0,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

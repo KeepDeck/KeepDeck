@@ -37,6 +37,7 @@
 // Cues, one per line typed into its terminal:
 //   exit <code>    end with that code
 //   say <text>     print the text
+//   title <text>   name its terminal the text (OSC 2)
 //   fill <n> <c>   print the character c, n times over, as one line
 //   post <json>    send one envelope through the bridge, as a hook does:
 //                  {type, paneId?, token?, payload?, cue?}. What it leaves
@@ -54,10 +55,12 @@
 //   record <json>  write one record to the conversation's file, as a CLI
 //                  writes a line of its transcript; then print
 //                  `stub: recorded <type>`
-//   mcp <socket> <line>
+//   mcp <socket> <file> <line>
 //                  ask the deck's MCP socket one JSON-RPC line, greeting it
 //                  with the pane's secret as an injected shim does; then
-//                  print `stub: mcp <the one line that answers it>`
+//                  write the one line that answers it to <file> — whole, at
+//                  once: an answer can be longer than a terminal shows — and
+//                  print `stub: mcp answered`, or `stub: mcp failed: <why>`
 //   linger <socket> <file>
 //                  start a process that leaves this terminal's session, as
 //                  a daemon an agent starts does, and outlives the pane. It
@@ -256,6 +259,7 @@ cues.on("line", (line) => {
   const rest = words.join(" ");
   if (cue === "exit") process.exit(Number(words[0] ?? 0));
   if (cue === "say") print(rest);
+  if (cue === "title") process.stdout.write(`\u001b]2;${rest}\u0007`);
   if (cue === "fill") print(String(words[1] ?? "x").repeat(Number(words[0] ?? 0)));
   if (cue === "post") {
     void Promise.resolve()
@@ -268,11 +272,13 @@ cues.on("line", (line) => {
     spawn(process.execPath, shell, { detached: true, stdio: ["ignore", "inherit", "inherit"] }).unref();
   }
   if (cue === "mcp") {
-    const [socket = "", ...line] = words;
+    const [socket = "", file = "", ...line] = words;
     void openDeck(socket, bridge?.token)
       .then(async (deck) => {
         const answer = await deck.ask(line.join(" ")).finally(() => deck.close());
-        print(`stub: mcp ${answer}`);
+        writeFileSync(`${file}.part`, answer);
+        renameSync(`${file}.part`, file);
+        print("stub: mcp answered");
       })
       .catch((error) => print(`stub: mcp failed: ${String(error)}`));
   }

@@ -37,8 +37,9 @@ mod pointer;
 mod ports;
 mod project_fs;
 mod project_git;
+#[cfg(target_os = "macos")]
+mod quit_signal;
 mod session_tail;
-mod session;
 mod sessions;
 mod roles;
 mod rpc_child;
@@ -56,6 +57,7 @@ mod lifecycle;
 mod session_machine;
 mod single;
 mod state;
+mod terminal_core;
 mod jsonl_log;
 mod price_catalogue;
 mod usage_ledger;
@@ -133,6 +135,11 @@ pub fn run() {
         })
         .menu(menu::build)
         .on_menu_event(|app, event| menu::handle_event(app, event.id().as_ref()));
+    // The page's web content process dying ends its page life for the
+    // terminals too, and the page is loaded again — by this hook alone:
+    // without it the window would stay blank.
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(terminal_core::web_content_gone);
     compose(builder, move |app| {
         logging::install_panic_hook();
         logging::banner();
@@ -161,6 +168,19 @@ pub fn run() {
             log::info!("log gc: removed {collected} old file(s)");
         }
         open_files.log();
+        // A signal that ends the app is a quit: the first SIGTERM, SIGINT or
+        // SIGHUP asks Tauri's exit, which reaches the handler in `.run` below
+        // as ExitRequested and Exit — what it cleans up on for every quit.
+        #[cfg(target_os = "macos")]
+        {
+            let quitting = app.handle().clone();
+            if let Err(error) = quit_signal::route(move |signal| {
+                log::info!("quit: signal {signal} asks the app to quit");
+                quitting.exit(0);
+            }) {
+                log::warn!("quit signals: not routed, a signal ends the app without its quit: {error}");
+            }
+        }
         // Image pastes leave temp PNGs a pane's CLI reads asynchronously —
         // they can only be reaped at the NEXT startup, here.
         clipboard::sweep_stale_clipboard_files();
@@ -180,9 +200,14 @@ pub fn run() {
         // the catalogue once a day, off the main thread.
         price_catalogue::start(app.handle());
         Ok(())
-    }, home)
+    }, home, terminal_core::window_display)
     .build(context)
     .expect("error while building tauri application")
+    .run(on_run_event);
+}
+
+/// The windowed app's run events: on its way out, what it started goes too.
+fn on_run_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: tauri::RunEvent) {
     // The app is going — take the agents with it.
     //
     // Nothing ever did this. Dropping the window closes each PTY, which
@@ -192,30 +217,41 @@ pub fn run() {
     // writer" on the rollout it wants to resume — the writer being the
     // codex the last run left behind.
     //
-    // Both events, because either can be the last one this process sees:
-    // `ExitRequested` on the ordinary quit path, `Exit` when the run loop
-    // is torn down under us. `shutdown` empties the table, so whichever
-    // comes second finds nothing to do.
+    // Both events, because the ways out differ: `Exit` comes on every one,
+    // and is all the menu's Quit (NSApp terminate:) sends; `ExitRequested`
+    // comes first when the last window closes or the app asks its own exit
+    // — a SIGTERM, SIGINT or SIGHUP among them (`quit_signal`, routed in
+    // setup). Whichever comes second finds nothing to do ([`stop_children`]).
     //
     // A restart says first, in the settings folder's lock, that this copy is
     // leaving: Tauri starts the replacement before this process is gone, and
     // the replacement waits for a leaving copy where it would yield to a
     // running one.
-    .run(|app, event| {
-        if let tauri::RunEvent::ExitRequested { code, .. } = event {
-            if keepdeck_lifecycle::domain::single::exit_kind(code) == keepdeck_lifecycle::domain::single::ExitKind::Restart {
-                app.state::<lifecycle::Lifecycle>().leaving();
-            }
+    if let tauri::RunEvent::ExitRequested { code, .. } = event {
+        use keepdeck_lifecycle::domain::single::{exit_kind, ExitKind};
+        if exit_kind(code) == ExitKind::Restart {
+            app.state::<lifecycle::Lifecycle>().leaving();
         }
-        if matches!(
-            event,
-            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
-        ) {
-            app.state::<session_machine::SessionMachine>()
-                .table
-                .shutdown(keepdeck_pty::STOP_GRACE);
-        }
-    });
+    }
+    if matches!(
+        event,
+        tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+    ) {
+        stop_children(app);
+    }
+}
+
+/// The app is going: what it started goes with it — the agents its session
+/// table holds, and the plugins' rpc servers. Nothing else stops the servers:
+/// the app ends by `process::exit`, which runs no Drop, the pool's among them,
+/// and a server need not end as its stdin closes — codex app-server was seen
+/// alive after the app. Each stop is final and empties what it stops: asked
+/// again, it finds nothing to do.
+fn stop_children<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    app.state::<session_machine::SessionMachine>()
+        .table
+        .shutdown(keepdeck_pty_sessions::domain::sessions::STOP_GRACE);
+    app.state::<rpc_child::RpcChildPool>().shutdown();
 }
 
 /// The app's own composition: the state it manages, what its setup starts
@@ -225,11 +261,14 @@ pub fn run() {
 /// windowed app does — its banner and notifications, the updater, the legacy
 /// migrations, the price catalogue. `home` is the settings folder this copy
 /// owns — its claim and its lifecycle journal — taken before anything else
-/// ran ([`single`]): there is no app without it.
+/// ran ([`single`]): there is no app without it. `window` says how the
+/// window's terminal display is attached: below the page in the windowed
+/// app, a recording on the host harness's pipe.
 fn compose<R: tauri::Runtime>(
     builder: tauri::Builder<R>,
     shell: impl FnOnce(&mut tauri::App<R>) -> Result<(), Box<dyn std::error::Error>> + Send + 'static,
     home: single::Owned,
+    window: impl FnOnce(&tauri::AppHandle<R>) -> Box<dyn terminal_core::WindowDisplay> + Send + 'static,
 ) -> tauri::Builder<R> {
     builder
         .manage(history::HistoryIndex::default())
@@ -273,7 +312,7 @@ fn compose<R: tauri::Runtime>(
             // The sessions' watcher and the stores' commit gate hold the
             // machine's requester rather than look it up in the managed
             // state, so the order of `manage` calls cannot make either lose it.
-            sessions.link(lifecycle.requester());
+            session_machine::link(&sessions, lifecycle.requester());
             // The stores' commit gate answers from the machine's forgotten set.
             let forgetting = lifecycle::MachineForgetting::new(lifecycle.requester());
             let gate = forgotten::Gate::new(forgetting);
@@ -297,6 +336,15 @@ fn compose<R: tauri::Runtime>(
             app.manage(lifecycle);
             app.manage(gate);
             app.manage(tasks);
+            // The terminal core writes a Pane session's PTY through the
+            // sessions machine's doors, and the clipboard through its
+            // plugin; it attaches the window's display at the page's claim.
+            let clipboard = terminal_core::PluginClipboard::start(app.handle().clone())?;
+            app.manage(terminal_core::TerminalCore::new(
+                sessions.clone(),
+                std::sync::Arc::new(clipboard),
+                window(app.handle()),
+            ));
             app.manage(sessions);
             app.manage(roles);
             // The CLI bridge: agents report their session ids through this
@@ -355,6 +403,16 @@ fn compose<R: tauri::Runtime>(
             session_machine::pty_write,
             session_machine::pty_resize,
             session_machine::pty_stop,
+            terminal_core::term_claim,
+            terminal_core::term_layout,
+            terminal_core::term_input,
+            terminal_core::term_copy,
+            terminal_core::term_select,
+            terminal_core::term_search,
+            terminal_core::term_link,
+            terminal_core::term_wheel,
+            terminal_core::term_history_limit,
+            terminal_core::pty_release,
             apps::list_applications,
             clipboard::clipboard_image_to_temp,
             dnd::paths_are_images,
@@ -492,10 +550,135 @@ mod tests {
     #[test]
     fn the_app_composes_on_the_test_runtime() {
         let home = tempfile::tempdir().unwrap();
-        let crate::single::Admission::This(owned) = crate::single::enter(home.path()) else { panic!("a free home") };
-        compose(tauri::test::mock_builder(), |_| Ok(()), owned)
+        mock_app(home.path());
+    }
+
+    /// The app as `compose` builds it, on Tauri's test runtime, owning `home`.
+    fn mock_app(home: &Path) -> tauri::App<tauri::test::MockRuntime> {
+        let crate::single::Admission::This(owned) = crate::single::enter(home) else {
+            panic!("a free home")
+        };
+        let window = |_: &tauri::AppHandle<_>| -> Box<dyn terminal_core::WindowDisplay> {
+            Box::new(terminal_core::recording::RecordingWindow::new(|_| ()))
+        };
+        compose(tauri::test::mock_builder(), |_| Ok(()), owned, window)
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
-            .expect("the app builds on the test runtime");
+            .expect("the app builds on the test runtime")
+    }
+
+    /// The app's exit stops the plugins' rpc servers with the rest of what it
+    /// started: on the test runtime, whose last window closing brings
+    /// ExitRequested and then Exit, the run handler leaves the pool the app
+    /// manages stopped, so a server a plugin asks for after it is refused and
+    /// nothing starts. (The pool's own tests stop real children.)
+    #[test]
+    fn the_app_s_exit_stops_the_plugins_rpc_servers() {
+        let home = tempfile::tempdir().unwrap();
+        let app = mock_app(home.path());
+        let handle = app.handle().clone();
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("the window");
+
+        app.run(move |app, event| {
+            if let tauri::RunEvent::Ready = event {
+                // Its one window goes: the test runtime's way out.
+                window.destroy().expect("the window goes");
+            }
+            on_run_event(app, event);
+        });
+
+        let server = serde_json::from_value(serde_json::json!({
+            "id": "server",
+            "command": "keepdeck-no-such-server",
+            "args": [],
+            "methods": ["read"],
+        }))
+        .expect("a server as a manifest declares it");
+        let asked = rpc_child::plugin_rpc_request(
+            handle.state(),
+            "plugin".into(),
+            server,
+            "read".into(),
+            None,
+        );
+        let refused = tauri::async_runtime::block_on(asked).unwrap_err();
+        assert!(refused.contains("quitting"), "{refused}");
+    }
+
+    /// The host harness is the app as `compose` builds it, and must never
+    /// write this machine's pasteboard: the terminals' Clipboard port writes
+    /// through the clipboard plugin whenever the app has it, so the plugin
+    /// is registered in `run` alone — neither in `compose` nor by the
+    /// harness.
+    #[test]
+    fn the_harness_s_app_has_no_clipboard_plugin() {
+        let src = strip_test_mods(include_str!("lib.rs"));
+        let start = src.find("fn compose<").expect("compose");
+        let open = start + src[start..].find('{').expect("compose's body");
+        let mut depth = 0usize;
+        let mut end = open;
+        for (at, byte) in src.bytes().enumerate().skip(open) {
+            match byte {
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                _ => continue,
+            }
+            if depth == 0 {
+                end = at;
+                break;
+            }
+        }
+        let compose = &src[open..=end];
+        assert!(
+            compose.contains(".setup(") && compose.contains("PluginClipboard"),
+            "the scan of compose broke: {} bytes",
+            compose.len()
+        );
+        let run = &src[src.find("pub fn run()").expect("run")..];
+        assert!(
+            run.contains("tauri_plugin_clipboard_manager::init()"),
+            "run registers it"
+        );
+        for (name, body) in [
+            ("compose", compose),
+            ("harness.rs", include_str!("harness.rs")),
+        ] {
+            assert!(
+                !body.contains("tauri_plugin_clipboard_manager"),
+                "{name} names the clipboard plugin: the host harness would write this machine's pasteboard"
+            );
+        }
+    }
+
+    /// A signal that ends the app is a quit: `run` hands SIGTERM, SIGINT and
+    /// SIGHUP (`quit_signal`, whose tests send real ones) to Tauri's `exit`,
+    /// whose ExitRequested and Exit are the events `.run`'s handler cleans up
+    /// on, as for every quit — and nothing else ends the process there: an
+    /// exit of its own would end it before those events reach the handler.
+    /// Read from the source: the windowed app's own composition is the one
+    /// seam no test runs.
+    #[test]
+    fn a_quit_signal_asks_the_app_s_exit() {
+        let src = strip_test_mods(include_str!("lib.rs"));
+        let start = src.find("pub fn run()").expect("run");
+        let run = &src[start..src.find("fn compose<").expect("compose")];
+        let routed = run
+            .find("quit_signal::route(")
+            .expect("run routes the quit signals");
+        let quit = &run[routed..];
+        let quit =
+            &quit[quit.find('{').expect("the route's quit") + 1..quit.find("})").expect("its end")];
+        let does: Vec<&str> = quit
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("log::"))
+            .collect();
+        assert_eq!(
+            does,
+            ["quitting.exit(0);"],
+            "the quit signals end the app but by its exit:\n{quit}"
+        );
     }
 
     /// The names a command is invoked by in `src`: the string literal a call
@@ -622,6 +805,8 @@ mod tests {
         "Lifecycle",
         // `let sessions = … SessionMachine::start() …; app.manage(sessions);`
         "SessionMachine",
+        // `app.manage(terminal_core::TerminalCore::new(sessions.clone(), …));`
+        "TerminalCore",
         // `let gate = forgotten::Gate::new(forgetting); … app.manage(gate);`
         "Gate",
         // `let tasks = … tasks::TasksState::start(tasks_gate, states) …; app.manage(tasks);`

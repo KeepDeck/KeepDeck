@@ -11,12 +11,13 @@ use super::boundary::Boundary;
 use super::{answer_op, durable, finish, Clean, Effect, Event, Fx, Kind, Op, State, StepResult, Timer, Warning, HOOK_DEADLINE};
 use crate::domain::command::{Cmd, Member, Outcome, Revision, TeamPlace};
 use crate::domain::dir::Dir;
-use crate::domain::ids::{AttemptId, OpId, PaneId, SessionId, TeamId, WorkspaceId};
+use crate::domain::ids::{AttemptId, OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Discard, Step, Ticket, Work};
 use crate::domain::model::{Answer, Draft, Folder, Minted, Refusal, SessionKey, Site};
 use crate::domain::places::{self, Held};
 use crate::domain::world::{Pane, Team, TeamAt};
 use keepdeck_fsm::Owed;
+use keepdeck_lifecycle_api::SessionId;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1342,9 +1343,21 @@ fn hook_settled(op: &Op, fork: &Fork) -> bool {
     !fork.hook_sent || (fork.hook_ended && outcome_of(op, |cmd| matches!(cmd, Cmd::Fork { .. })).flatten().is_some())
 }
 
+/// The panes a fork taken back removes: its own, and — when the rows of the
+/// team made for it go — every member that team took while the fork ran,
+/// for the deck removes the team whole.
+fn undone_panes(state: &State, fork: &Fork, made_team: Option<&TeamId>) -> Vec<PaneId> {
+    let mut panes = vec![fork.pane];
+    if let Some(team) = made_team.filter(|_| fork.added) {
+        panes.extend(state.world.members(team).into_iter().filter(|&pane| pane != fork.pane));
+    }
+    panes
+}
+
 /// A fork that did not finish takes back all it made, once its hook has
 /// really ended and nothing of its launch runs: both discard lists, the
-/// worktree of the team made for it, its rows on the deck.
+/// worktree of the team made for it, its rows on the deck — and with the
+/// team made for it, every member that team took meanwhile.
 fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
     let saved = state.saved;
     take_to_boundary(state, id);
@@ -1366,31 +1379,45 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
         return;
     }
     let made_team = fork.create.as_ref().filter(|create| create.ticket.is_some() || fork.added).map(|create| create.team.clone());
-    // What the page holds of the pane ends with its launch, as every way a
-    // pane leaves retires it: the plan its hook built, what its process
-    // said. Keyed on the hook, not on the rows — a fork whose add was
-    // refused has none, and a plan all the same — and sent past the gate
-    // above, so no build still running can put the plan back.
+    // What the page holds of a pane ends with its launch, as every way a
+    // pane leaves retires it and lets it go: the plan its hook built, what
+    // its process said, and the slot its process held. Keyed on the hook —
+    // a fork restored at boot has panes of a past launch, nothing in this
+    // one holds them — and, for its own pane's plan, not on the rows: a fork
+    // whose add was refused has none, and a plan all the same. Sent past the
+    // gate above, so no build still running can put the plan back and no
+    // process of the pane runs in the slot let go of.
     if fork.hook_sent {
         let op = state.ops.get_mut(&id).expect("the op");
-        let retire = Cmd::Retire { workspace: workspace.clone(), pane: fork.pane };
-        if !op.sent.iter().any(|sent| sent.cmd == retire) {
-            op.send(retire);
-        }
+        op.send_once(Cmd::Retire { workspace: workspace.clone(), pane: fork.pane });
     }
-    // Its rows on the deck go.
+    // Its rows on the deck go: its pane's, or the team made for it whole.
+    let leaving = undone_panes(state, &fork, made_team.as_ref());
     if fork.added {
         let op = state.ops.get_mut(&id).expect("the op");
-        let cmd = match &made_team {
+        op.send_once(match &made_team {
             Some(team) => Cmd::RemoveTeam { workspace: workspace.clone(), team: team.clone() },
             None => Cmd::RemovePane { workspace: workspace.clone(), pane: fork.pane },
-        };
-        if !op.sent.iter().any(|sent| sent.cmd == cmd) {
-            op.send(cmd);
-        }
-        state.forgotten.panes.insert(fork.pane);
+        });
+        state.forgotten.panes.extend(leaving.iter().copied());
         if let Some(team) = &made_team {
             state.forgotten.teams.insert(team.clone());
+        }
+        // Each pane whose rows go is let go of — the page leases a pane only
+        // once its rows are on, and the pane leaves: nothing replaces its
+        // process — and a member is retired as the fork's own pane was
+        // above. Each once nothing of its launch runs: the fork's own pane
+        // past the gate above; a member once the stop that forgetting its
+        // team brings is over, a step later.
+        if fork.hook_sent {
+            for &pane in &leaving {
+                if fork_pane_busy(state, pane) {
+                    continue;
+                }
+                let op = state.ops.get_mut(&id).expect("the op");
+                op.send_once(Cmd::Retire { workspace: workspace.clone(), pane });
+                op.send_once(Cmd::Release { workspace: workspace.clone(), pane, in_place: false });
+            }
         }
     }
     let steps_done = undo_steps(&fork).iter().all(|step| fork.done.contains(step)) || fork.failed;
@@ -1398,14 +1425,19 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
     // start boundary is never bound, and a binding that comes late changes
     // nothing of a fork taken back.
     let settled = state.ops[&id].sent.iter().filter(|sent| !matches!(sent.cmd, Cmd::ReportBinding { .. })).all(|sent| sent.settled(saved));
-    if !steps_done || !settled {
+    // Nor does it end while a pane it removes still runs: that pane is let
+    // go of only once its launch is over.
+    let quiet = leaving.iter().all(|&pane| !fork_pane_busy(state, pane));
+    if !steps_done || !settled || !quiet {
         return;
     }
     if fork.failed {
         state.ops.get_mut(&id).expect("the op").owed = true;
         return;
     }
-    state.world.panes.remove(&fork.pane);
+    for pane in &leaving {
+        state.world.panes.remove(pane);
+    }
     if let Some(team) = made_team {
         state.world.teams.remove(&team);
     }

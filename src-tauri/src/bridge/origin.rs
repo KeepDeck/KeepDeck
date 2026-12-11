@@ -21,7 +21,7 @@
 //! outside every pane is refused whatever it names.
 
 use keepdeck_lifecycle::domain::ids::PaneId;
-use keepdeck_pty::sessions::{CallerRefusal, Named};
+use keepdeck_pty_sessions::domain::sessions::{CallerRefusal, Named};
 
 /// Why an envelope was refused, in words for the log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

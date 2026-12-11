@@ -4,7 +4,7 @@
  * Who the caller is was decided in Rust, on every line: the socket door asks
  * the sessions machine whether the process runs in a live pane's terminal
  * and that terminal's session holds the secret it named
- * (src-tauri/src/mcp/bridge.rs, keepdeck-pty's `judge_caller`). A caller that
+ * (src-tauri/src/mcp/bridge.rs, the PTY feature's `judge_caller`). A caller that
  * is no pane's never reaches the page. What is left here is the deck's half:
  * the pane as it reads now. A pane the deck no longer holds, because it left
  * while the request crossed, answers null, and the call is refused.

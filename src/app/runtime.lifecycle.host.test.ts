@@ -76,6 +76,70 @@ describe("the runtime and the lifecycle machine, on the host", () => {
     expect(answersTo(commandId(host(), "retire"))).toHaveLength(1);
   });
 
+  describe("letting a pane's terminal go, at the machine's word", () => {
+    /** What the core answers a release of a session opened in `mode`: only
+     * a Pane session has a terminal. */
+    const releasedFor = (mode: unknown) => (mode === "pane" ? "freed" : "nothing");
+
+    it("releases a restarted pane's terminal once its process has stopped, before the next one opens", async () => {
+      const d = await open();
+      const { ws, paneId } = await d.agentUp();
+      expect((await d.runtime.orchestrator.restart(ws.id, paneId, "fresh")).kind).toBe("accepted");
+      await host().until("restarted", () => opens(host(), paneId).length === 2 && d.slot(paneId) === "live", 15_000);
+      const [old, next] = opens(host(), paneId);
+      await host().until("its terminal is released", () => released(host(), old.session)?.answer !== undefined);
+      const release = released(host(), old.session);
+      expect(release?.answer).toBe(releasedFor(old.mode));
+      expect(exitOn(host(), old.channel)).toBeLessThan(release?.at ?? -1);
+      expect(release?.at).toBeLessThan(next.at);
+    });
+
+    it("releases a suspended pane's terminal once its process has stopped, and its resume opens a new one", async () => {
+      const d = await open();
+      const { ws, paneId } = await d.agentUp();
+      expect(await d.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });
+      await host().until("suspended", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none", 15_000);
+      const [old] = opens(host(), paneId);
+      await host().until("its terminal is released", () => released(host(), old.session)?.answer !== undefined);
+      expect(released(host(), old.session)?.answer).toBe(releasedFor(old.mode));
+      expect(exitOn(host(), old.channel)).toBeLessThan(released(host(), old.session)?.at ?? -1);
+      expect(await d.runtime.orchestrator.resume(ws.id, paneId)).toMatchObject({ kind: "resuming" });
+      await host().until("resumed", () => opens(host(), paneId).length === 2 && d.slot(paneId) === "live", 15_000);
+      expect(released(host(), old.session)?.at).toBeLessThan(opens(host(), paneId)[1].at);
+    });
+
+    it("keeps the terminal of a pane whose program exited until the pane closes", async () => {
+      const d = await open();
+      const { paneId } = await d.agentUp();
+      const [old] = opens(host(), paneId);
+      await d.type(paneId, "exit 0");
+      await host().until("its agent ended", () => d.slot(paneId) === "exited" && exitOn(host(), old.channel) >= 0);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(released(host(), old.session)).toBeNull();
+      await d.closeAgent(paneId);
+      await host().until("its terminal is released", () => released(host(), old.session)?.answer !== undefined);
+      expect(released(host(), old.session)?.answer).toBe(releasedFor(old.mode));
+    });
+
+    it("releases the terminal of a fork's agent that never took up the conversation, once the fork is taken back", async () => {
+      const d = await open();
+      const { ws, paneId, session } = await d.agentUp();
+      d.stub.rejectForks = true;
+      const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { role: "impl-1", team: d.pane(paneId).team.teamId });
+      if (forked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(forked)}`);
+      const fork = forked.minted.panes[0];
+      if (!fork) throw new Error("the fork minted no pane");
+      // Its agent was opened, and the fork is over: its pane leaves the
+      // machine's world only once the page has answered the release.
+      await host().until("the fork is taken back", () => opens(host(), fork).length === 1 && d.phase(fork) === null && d.settled(), 15_000);
+      const [old] = opens(host(), fork);
+      expect(d.slot(fork)).toBe("none");
+      expect(released(host(), old.session)?.answer).toBe(releasedFor(old.mode));
+      expect(exitOn(host(), old.channel)).toBeGreaterThanOrEqual(0);
+      expect(exitOn(host(), old.channel)).toBeLessThan(released(host(), old.session)?.at ?? -1);
+    });
+  });
+
   it("asks the machine to move a member whose folder is gone onto the root's team, writing nothing itself", async () => {
     let d = await open();
     const { ws } = await d.agentUp();
@@ -108,6 +172,56 @@ describe("the runtime and the lifecycle machine, on the host", () => {
     expect(d.workspace().teams?.map((team) => team.id)).toContain(own);
   });
 });
+
+type Tape = ReturnType<ReturnType<typeof useHost>>;
+
+/** The tape of the app's current launch, each line with its place. */
+function launched(host: Tape) {
+  return host.tape.map((entry, at) => ({ ...entry, at })).slice(host.launchedAt());
+}
+
+/** The host's answer to the page's call `id`, if it has answered. */
+function answer(host: Tape, id: unknown): { at: number; ok: unknown } | null {
+  const said = launched(host).find(({ way, line }) => way === "← host" && line.startsWith(`{"id":${String(id)},`));
+  if (!said) return null;
+  const reply: unknown = JSON.parse(said.line);
+  return { at: said.at, ok: typeof reply === "object" && reply !== null ? Reflect.get(reply, "ok") : undefined };
+}
+
+/** Each process the page opened for `paneId`, in order: where its open went
+ * out, the session the host answered, the channel its events come on and
+ * the mode it asked for. */
+function opens(host: Tape, paneId: string): { at: number; session: unknown; channel: string; mode: unknown }[] {
+  return launched(host).flatMap(({ way, line, at }) => {
+    if (way !== "page →" || !line.includes('"cmd":"pty_open"')) return [];
+    const call: unknown = JSON.parse(line);
+    if (typeof call !== "object" || call === null) return [];
+    const args: unknown = Reflect.get(call, "args");
+    if (typeof args !== "object" || args === null) return [];
+    const owner: unknown = Reflect.get(args, "owner");
+    if (typeof owner !== "object" || owner === null || Reflect.get(owner, "pane") !== paneId) return [];
+    const opened = answer(host, Reflect.get(call, "id"));
+    if (opened === null) return [];
+    const spec: unknown = Reflect.get(args, "spec");
+    const mode = typeof spec === "object" && spec !== null ? Reflect.get(spec, "mode") : undefined;
+    return [{ at, session: opened.ok, channel: String(Reflect.get(args, "onEvent")).replace("__CHANNEL__:", ""), mode }];
+  });
+}
+
+/** Where on the tape `channel` told the page its process exited; -1 before. */
+function exitOn(host: Tape, channel: string): number {
+  return launched(host).find(({ way, line }) => way === "← host" && line.startsWith(`{"channel":${channel},`) && line.includes('"type":"exit"'))?.at ?? -1;
+}
+
+/** Where on the tape the page released `session`, and the core's answer —
+ * undefined while it has not answered; null if the page never asked. */
+function released(host: Tape, session: unknown): { at: number; answer: unknown } | null {
+  const asked = launched(host).find(({ way, line }) => way === "page →" && line.includes('"cmd":"pty_release"') && line.includes(`"args":{"session":${JSON.stringify(session)}}`));
+  if (!asked) return null;
+  const call: unknown = JSON.parse(asked.line);
+  const id = typeof call === "object" && call !== null ? Reflect.get(call, "id") : null;
+  return { at: asked.at, answer: answer(host, id)?.ok };
+}
 
 /** The id of the first machine command of `kind` the page heard. */
 function commandId(host: ReturnType<ReturnType<typeof useHost>>, kind: string): string {

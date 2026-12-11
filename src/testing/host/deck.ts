@@ -16,11 +16,14 @@ import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { Consent } from "../../ipc/generated/lifecycle/Consent";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { Preview } from "../../ipc/generated/lifecycle/Preview";
+import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
+import type { Press } from "../../ipc/generated/terminal/Press";
 import type { PaneLaunch, PaneSessionState, PaneSpawnSpec, PtyManager } from "../../app/ptyManager";
 import type { AppRuntime } from "../../app/runtime";
 import { BRIDGE_ENV, type SpawnPlan } from "../../app/spawnSpecs/plans";
 import { callsOf, type Host } from "./host";
 import { STUB_AGENT, STUB_PLUGIN_ID, stubPlugin, type StubAgentControl } from "./stubPlugin";
+import { displayed } from "./terminals";
 
 /** One process the page started for a pane, as it asked the host for it. */
 export interface Launch {
@@ -60,20 +63,44 @@ export interface Envelope {
  * carried out with, or why it was not. */
 export type Answer = { ok: true; value: unknown } | { ok: false; error: { message: string } };
 
-/** The line of a pane's output that answers MCP call `id` — the stub prints
- * `stub: mcp <the answer>` — parsed; null while there is none. */
-function mcpReplyTo(output: string, id: number): Record<string, unknown> | null {
-  // The last piece may be a line still being written.
-  for (const line of output.split("\r\n").slice(0, -1)) {
-    const at = line.indexOf("stub: mcp ");
-    if (at < 0) continue;
-    const text = line.slice(at + "stub: mcp ".length);
-    if (text.startsWith("failed:")) throw new Error(`an MCP call ${text}`);
-    const reply: unknown = JSON.parse(text);
-    if (isJsonRecord(reply) && reply.id === id) return reply;
-  }
-  return null;
+/** The size, in cells, of the view the deck shows each pane's terminal in:
+ * wide and tall enough that a scenario's lines are all on screen. */
+const VIEW = { cols: 120, rows: 200 };
+
+/** A view's text with the rows a line wrapped onto joined back into it: a
+ * row as wide as the view went on in the next. */
+function unwrapped(text: string): string {
+  const rows = text.split("\n");
+  return rows.map((row, i) => (i < rows.length - 1 && Array.from(row).length !== VIEW.cols ? `${row}\n` : row)).join("");
 }
+
+/** Whether the page's channel heard, from `mark` on, that a person entered
+ * something in `session`'s terminal. */
+function enteredSince(host: Host, mark: number, session: SessionId): boolean {
+  return host.tape.slice(mark).some(({ way, line }) => {
+    if (way !== "← host" || !line.startsWith('{"channel"') || !line.includes('"entered"')) return false;
+    const said: unknown = JSON.parse(line);
+    const fact: unknown = isJsonRecord(said) ? said.message : null;
+    return isJsonRecord(fact) && fact.kind === "entered" && fact.session === session;
+  });
+}
+
+/** A key without its modifiers held. */
+const plain = { shift: false, alt: false, ctrl: false, meta: false };
+
+/** The keys a scenario presses, as a person's keyboard gives them to a
+ * terminal: Enter, the arrows and pages that only move, and a letter. */
+export const keys = {
+  enter: { key: "Enter", ...plain },
+  up: { key: "Up", ...plain },
+  pageUp: { key: "PageUp", ...plain },
+  /** Option+Left: a word back. */
+  wordLeft: { key: "Left", ...plain, alt: true },
+  /** The letter `letter`, lower case. */
+  letter(letter: string): Press {
+    return { key: "Char", code: "Letter", value: letter.toUpperCase().charCodeAt(0), char: letter, text: letter, ...plain };
+  },
+} satisfies Record<string, Press | ((letter: string) => Press)>;
 
 /** A tools/call reply as its caller reads it. An argument the registry
  * refused is an answer; a caller the door or the page refused is not. */
@@ -111,15 +138,20 @@ export interface Deck {
   settled(): boolean;
   /** The first workspace's phase as the page last heard the machine say it. */
   workspacePhase(): string | null;
-  /** Type a line into the pane's terminal — its process reads it. Bytes
-   * written, as a paste or `pane.write` writes them: no key a person pressed. */
-  type(paneId: string, line: string): void;
-  /** A key a person presses in the pane: told as theirs, as the terminal view
-   * tells it on xterm's key event (`reportPaneKey`), then written to the
-   * process — in that order, xterm's own. */
-  press(paneId: string, key: string): void;
-  /** Everything the pane's terminals printed, in order. */
+  /** Type a line into the pane's terminal, as a person's text — dictation,
+   * an input method — then Enter: its process reads it. No key a person
+   * pressed. Nothing, for a pane with no live session. */
+  type(paneId: string, line: string): Promise<void>;
+  /** A key a person presses in the pane, given to its terminal: done once
+   * the terminal has told the page what was entered. Nothing, for a pane
+   * with no live session — the key goes nowhere. */
+  press(paneId: string, press: Press): Promise<void>;
+  /** What the pane's terminals show, each in the view the deck lays it out
+   * in, oldest first: its lines, a line wrapped onto rows joined back. */
   output(paneId: string): string;
+  /** The session the pane's program runs in, or ran in while its terminal
+   * is kept. */
+  session(paneId: string): SessionId | null;
   /** Send one report for the pane through the bridge, and wait for the
    * bridge's answer — and, when the bridge took it, for the page to have
    * heard it. The answer's HTTP status. */
@@ -185,8 +217,9 @@ export interface Deck {
   /** A launch the machine leases now: one process the stub plugin runs in
    * the first workspace, held by no pane and in no folder of ours. */
   leaseLaunch(): Promise<PaneLaunch>;
-  /** The stub program as a plain process, in no folder: it says `stub:
-   * ready` at start — or nothing, `silent` — then what its typed cues ask. */
+  /** The stub program as a plain process, in no folder, its output the
+   * page's: it says `stub: ready` at start — or nothing, `silent` — then
+   * what its typed cues ask. */
   stubProcess(silent?: boolean): PaneSpawnSpec;
   /** A command as the agent in `paneId` calls it: a tools/call line through
    * the deck's MCP socket, from the stub agent running there and greeted
@@ -238,10 +271,9 @@ function isIntent(value: unknown): value is Intent {
   return typeof value === "object" && value !== null && typeof Reflect.get(value, "kind") === "string";
 }
 
-/** A process the page asked the host for: its launch, the channel its
- * terminal speaks on, and the bridge its plan armed, as its env holds it. */
+/** A process the page asked the host for: its launch, and the bridge its
+ * plan armed, as its env holds it. */
 interface Opened extends Launch {
-  channel: number | null;
   armed: string | null;
 }
 
@@ -259,18 +291,15 @@ function openedOf(line: string): Opened | null {
   if (typeof args !== "object" || args === null) return null;
   const owner: unknown = Reflect.get(args, "owner");
   const spec: unknown = Reflect.get(args, "spec");
-  const events: unknown = Reflect.get(args, "onEvent");
   const pane = typeof owner === "object" && owner !== null ? Reflect.get(owner, "pane") : null;
   const argv = typeof spec === "object" && spec !== null ? Reflect.get(spec, "args") : null;
   const cwd = typeof spec === "object" && spec !== null ? Reflect.get(spec, "cwd") : null;
   const env: unknown = typeof spec === "object" && spec !== null ? Reflect.get(spec, "env") : null;
   if (typeof pane !== "string" || !Array.isArray(argv)) return null;
-  const channel = typeof events === "string" ? Number(events.replace("__CHANNEL__:", "")) : NaN;
   return {
     pane,
     args: argv.map(String),
     cwd: typeof cwd === "string" ? cwd : null,
-    channel: Number.isInteger(channel) ? channel : null,
     armed: bridgeIn(env),
   };
 }
@@ -279,15 +308,6 @@ function openedOf(line: string): Opened | null {
 function bridgeIn(env: unknown): string | null {
   const armed: unknown = Array.isArray(env) ? env.find((pair) => Array.isArray(pair) && pair[0] === BRIDGE_ENV) : undefined;
   return Array.isArray(armed) && typeof armed[1] === "string" ? armed[1] : null;
-}
-
-/** The terminal output one channel message carries, if it carries any. */
-function outputOf(line: string, channel: number): string {
-  if (!line.startsWith(`{"channel":${channel},`)) return "";
-  const said: unknown = JSON.parse(line);
-  const message = typeof said === "object" && said !== null ? Reflect.get(said, "message") : null;
-  const data = typeof message === "object" && message !== null ? Reflect.get(message, "data") : null;
-  return typeof data === "string" ? Buffer.from(data, "base64").toString("utf8") : "";
 }
 
 /** The deck as the app saved it in `host`'s home, or "" before it has. */
@@ -349,9 +369,8 @@ export interface DeckStart {
 }
 
 /** The MCP calls the deck's agents were cued to make: each one's JSON-RPC
- * id, so its answer is told apart in the pane's output — counted across the
- * app's launches, since a pane's output keeps what its earlier launches
- * printed. */
+ * id, and the file its answer is written to — counted across the app's
+ * launches, so no call's answer is another's. */
 let mcpCalls = 0;
 
 /** Start the page's runtime on `host`, and wait for the machine to open and
@@ -364,8 +383,8 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
   const sessions = await import("../../app/ptyManager");
   const { askLease, previewIntent } = await import("../../ipc/lifecycle");
   const { openSession } = await import("../../ipc/session");
+  const { inputTerminal, layoutTerminals } = await import("../../ipc/terminal");
   const { pluginLaunch } = await import("../../app/plugins/pluginSessions");
-  const { reportPaneKey } = await import("../../app/paneKeys");
   const { peekPaneSpawnSpec } = await import("../../app/spawnSpecs");
   const settings = await import("../../app/settingsManager");
   const stub: StubAgentControl = {
@@ -403,7 +422,57 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
   // catalog is in.
   const { makeRuntimeOnRoles } = await import("../../app/appBoot");
   const runtime = await makeRuntimeOnRoles(() => createAppRuntime(undefined, registry, () => Promise.resolve([stubPlugin(stub)])));
+  // What the display shows from here on is this page life's.
+  const shownFrom = host.tape.length;
+  // As the app starts: the runtime claims the window's terminals.
   runtime.start();
+
+  /** The view each session of the deck's panes is shown in, from the
+   * moment it is seen; the views of each pane, oldest first. */
+  const viewOf = new Map<SessionId, number>();
+  const viewsOfPane = new Map<string, number[]>();
+  // None until a pane has a terminal: a scenario that lays out terminals
+  // of its own is not laid over.
+  let laidOut = "[]";
+  let epoch = 0;
+  /** Lay out every terminal of the deck's panes, each in a view of its own
+   * as large as `VIEW` — as the page's holes would show them — whenever
+   * that changes: the display shows what each prints. */
+  const layOut = () => {
+    const shown: [SessionId, number][] = [];
+    for (const { id } of runtime.deckStore.getSnapshot().workspaces.flatMap((ws) => ws.panes)) {
+      const state = sessions.paneSessionState(id);
+      const session = state.kind === "live" || state.kind === "exited" ? state.session : null;
+      if (session === null) continue;
+      let view = viewOf.get(session);
+      if (view === undefined) {
+        view = viewOf.size + 1;
+        viewOf.set(session, view);
+        viewsOfPane.set(id, [...(viewsOfPane.get(id) ?? []), view]);
+      }
+      shown.push([session, view]);
+    }
+    const key = JSON.stringify(shown);
+    if (key === laidOut) return;
+    laidOut = key;
+    epoch += 1;
+    const rects = shown.map(([, view], i) => ({ view, rect: { x: 0, y: i * 3200, width: 960, height: 3200 }, clip: null }));
+    void layoutTerminals({ epoch, shown: rects, ghost: null, blur: 0 }, shown.map(([session, view]) => ({ view, session, ...VIEW, input: true })));
+  };
+  const stopLayingOut = [sessions.subscribeSessions(layOut), runtime.deckStore.subscribe(layOut)];
+  /** The last text each view was shown, read off the tape as it grows. */
+  const shows = new Map<number, string>();
+  let shownTo = shownFrom;
+  const shownIn = (view: number): string => {
+    for (const call of displayed(host, shownTo)) if (call.display === "show") shows.set(call.view, call.text);
+    shownTo = host.tape.length;
+    return unwrapped(shows.get(view) ?? "");
+  };
+  /** A line typed into the pane's terminal as a person's text, Enter after. */
+  async function type(paneId: string, line: string): Promise<void> {
+    const session = sessions.livePaneSession(paneId);
+    if (session !== null) await inputTerminal(session, { kind: "text", text: line, submit: true, by: "person" });
+  }
   if (waitForOpen) await host.until("the machine opened its barrier", () => heardOpen(host), 15_000);
   // A page is up once its plugins are: a plan asked before the stub's
   // activation finds no agent to build it.
@@ -432,10 +501,7 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
       return open && open.pane === paneId ? [open] : [];
     });
   const launches = (paneId: string): Launch[] => opened(paneId).map(({ pane, args, cwd }) => ({ pane, args, cwd }));
-  const output = (paneId: string): string => {
-    const channels = opened(paneId).flatMap(({ channel }) => (channel === null ? [] : [channel]));
-    return host.tape.map(({ way, line }) => (way === "← host" ? channels.map((channel) => outputOf(line, channel)).join("") : "")).join("");
-  };
+  const output = (paneId: string): string => (viewsOfPane.get(paneId) ?? []).map(shownIn).join("\n");
   /** Cue a stub in the pane's terminal — its agent, the process the agent
    * started, or a hook or worker the agent starts detached — to send the
    * envelope; the bridge's answer. */
@@ -444,7 +510,7 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
     const sent = named === undefined ? envelope : { ...envelope, payload: { ...envelope.payload, reporter: named } };
     const said = JSON.stringify({ ...sent, cue });
     const line = { agent: `post ${said}`, unnamed: `post ${said}`, child: `child post ${said}`, hook: `hook ${said}`, worker: `hook ${said}` }[from];
-    sessions.writePane(paneId, `${line}\r`);
+    await type(paneId, line);
     let answer: number | null = null;
     await host.until(`${paneId}'s report ${cue} is answered`, () => (answer = answerTo(output(paneId), cue)) !== null);
     return answer ?? 0;
@@ -512,16 +578,21 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
     return { stops: preview.stops, folders: deleting ? preview.folders : [], tickets: deleting ? preview.creations : [] };
   }
   /** One MCP request from the stub agent in `paneId`, through the deck's
-   * socket greeted with its pane's secret, and the reply to it. */
+   * socket greeted with its pane's secret, and the reply to it — written to
+   * a file of the test's, whatever its length. */
   async function mcpAsk(paneId: string, method: string, params: Record<string, unknown>, what: string): Promise<Record<string, unknown>> {
     await host.until("the MCP socket is up", () => runtime.mcp.status().socket !== null, 15_000);
     const call = ++mcpCalls;
+    const answer = join(host.work, `mcp-${call}.json`);
     const line = JSON.stringify({ jsonrpc: "2.0", id: call, method, params });
-    sessions.writePane(paneId, `mcp ${runtime.mcp.status().socket ?? ""} ${line}\r`);
-    const heard: { reply: Record<string, unknown> | null } = { reply: null };
-    await host.until(`${paneId}'s ${what} is answered`, () => (heard.reply = mcpReplyTo(output(paneId), call)) !== null, 15_000);
-    if (heard.reply === null) throw new Error(`${what} was never answered`);
-    return heard.reply;
+    const failed = () => /stub: mcp failed: (.*)/.exec(output(paneId))?.[1];
+    await type(paneId, `mcp ${runtime.mcp.status().socket ?? ""} ${answer} ${line}`);
+    await host.until(`${paneId}'s ${what} is answered`, () => existsSync(answer) || failed() !== undefined, 15_000);
+    const why = failed();
+    if (why !== undefined) throw new Error(`an MCP call failed: ${why}`);
+    const reply: unknown = JSON.parse(readFileSync(answer, "utf8"));
+    if (!isJsonRecord(reply) || reply.id !== call) throw new Error(`${what} answered another call: ${JSON.stringify(reply)}`);
+    return reply;
   }
   async function addAgent({ endpoint, workspace: into, yolo, role, team, site }: AgentAsk): Promise<string> {
     const draft = { agentType: STUB_AGENT, ...(endpoint !== undefined && { location: { kind: "remote" as const, endpoint } }), yolo };
@@ -559,14 +630,21 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
       const phase = typeof phases === "object" && phases !== null ? Reflect.get(phases, workspace().id) : null;
       return typeof phase === "string" ? phase : null;
     },
-    type: (paneId, line) => sessions.writePane(paneId, `${line}\r`),
+    type,
     holdsPlan: (paneId) => peekPaneSpawnSpec(paneId) !== undefined,
     plan: (paneId) => peekPaneSpawnSpec(paneId),
-    press(paneId, key) {
-      reportPaneKey(paneId, key);
-      sessions.writePane(paneId, key);
+    async press(paneId, press) {
+      const session = sessions.livePaneSession(paneId);
+      if (session === null) return;
+      const mark = host.tape.length;
+      const took = await inputTerminal(session, { kind: "key", view: viewOf.get(session) ?? 0, press });
+      if (took === "taken") await host.until(`${paneId}'s key was entered`, () => enteredSince(host, mark, session));
     },
     output,
+    session(paneId) {
+      const state = sessions.paneSessionState(paneId);
+      return state.kind === "live" || state.kind === "exited" ? state.session : null;
+    },
     report,
     launches,
     workspace,
@@ -642,6 +720,8 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
       cwd: null,
       cols: 80,
       rows: 24,
+      // Its output comes to the page: the views attached hear it.
+      mode: "bytes",
     }),
     updateSettings: (patch) => settings.updateSettings(patch),
     async tasksOn() {
@@ -669,6 +749,7 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
     },
     dispose() {
       for (const child of outside.splice(0)) child.kill("SIGKILL");
+      for (const stop of stopLayingOut) stop();
       runtime.dispose();
       // A command the app refused for its arguments is the page and the app
       // disagreeing on the wire — whatever the scenario went on to check.

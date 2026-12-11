@@ -1,0 +1,17 @@
+[package]
+name = "keepdeck-lifecycle-api"
+version = "0.1.0"
+edition = "2021"
+description = "What the lifecycle offers other features: the ids of a session it launched, a pane and a launch attempt. Pure."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# The TS side of the id, written into the webview's source by `cargo test`
+# (TS_RS_EXPORT_DIR, .cargo/config.toml), as keepdeck-lifecycle does.
+ts-rs = "12"
+
+[dev-dependencies]
+# The crate held pure, read from its source.
+keepdeck-purity = { path = "../../keepdeck-purity" }
+# A pane id as the deck spells it on the wire.
+serde_json = "1"

@@ -121,7 +121,7 @@ describe("startup silence watch", () => {
   });
 
   it.each<[string, PaneSessionState]>([
-    ["exit", { kind: "exited", code: 0 }],
+    ["exit", { kind: "exited", code: 0, session: 1 }],
     ["a failed spawn", { kind: "failed", message: "no such command" }],
     ["a close", { kind: "none" }],
   ])("forgets the wait on %s", (_what, next) => {

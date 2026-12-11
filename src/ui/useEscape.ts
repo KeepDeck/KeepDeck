@@ -41,10 +41,11 @@ export function useEscape(
       // dialog is covering. WebKit raises a `keypress` for Escape, dispatched
       // to whatever holds focus by then — which is the pane's terminal again,
       // because closing the dialog hands the keyboard back inside this same
-      // event. xterm's keypress path forwards `String.fromCharCode(27)` to
-      // the PTY, and the agent reads a bare ESC as an interrupt (worse, the
-      // status channel reads one as the user ANSWERING an approval prompt).
-      // Cancelling the keydown removes the keypress, and with it the write.
+      // event. Written to the PTY as the character it carries
+      // (`String.fromCharCode(27)`), that keypress is a bare ESC, which the
+      // agent reads as an interrupt (worse, the status channel reads one as
+      // the user ANSWERING an approval prompt). Cancelling the keydown
+      // removes the keypress, and with it any write.
       e.preventDefault();
       handler();
     };

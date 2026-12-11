@@ -21,8 +21,8 @@ export function useDragDrop(onDropped: (paneId: string) => void) {
     // Kill the WKWebView's native "insert dropped text into the focused field"
     // behaviour. For OS file drops it doesn't surface as a DOM drop event, but
     // it DOES fire a beforeinput with inputType 'insertFromDrop' on the focused
-    // xterm textarea — that second copy landed in the focused pane. Cancel it
-    // (capture) so only our routed insertion remains.
+    // terminal's textarea — a second copy of the drop, into the focused pane.
+    // Cancel it (capture) so only our routed insertion remains.
     const blockDropInsert = (e: InputEvent) => {
       if (e.inputType === "insertFromDrop") {
         e.preventDefault();

@@ -37,7 +37,7 @@ describe("a companion in a pane's process, on the host", () => {
   async function record(d: Deck, paneId: string, line: Record<string, unknown>) {
     const written = () => (d.output(paneId).match(/stub: recorded /g) ?? []).length;
     const before = written();
-    d.type(paneId, `record ${JSON.stringify(line)}`);
+    await d.type(paneId, `record ${JSON.stringify(line)}`);
     await host().until("the record is written", () => written() > before);
   }
 

@@ -101,6 +101,25 @@ vi.mock("../settingsManager", () => ({
   getSettings: () => hoistedSettingsState.current,
 }));
 
+/** The panes' sessions as the registry knows them, and what was sent to
+ * their terminals: what a command that writes into a pane reads and where it
+ * writes. A pane with no session here has none live. */
+const hoistedPaneTerminals = vi.hoisted(() => ({
+  sessions: new Map<string, number>(),
+  sent: [] as { session: number; input: import("../../ipc/generated/terminal/Input").Input }[],
+  took: "taken" as import("../../ipc/generated/terminal/Took").Took,
+}));
+export const paneTerminals = hoistedPaneTerminals;
+vi.mock("../ptyManager", () => ({
+  livePaneSession: (paneId: string) => hoistedPaneTerminals.sessions.get(paneId) ?? null,
+}));
+vi.mock("../../ipc/terminal", () => ({
+  inputTerminal: (session: number, input: import("../../ipc/generated/terminal/Input").Input) => {
+    hoistedPaneTerminals.sent.push({ session, input });
+    return Promise.resolve(hoistedPaneTerminals.took);
+  },
+}));
+
 export const AGENTS: AgentInfo[] = [
   {
     id: "claude",
@@ -332,4 +351,7 @@ export function resetCoreCommandTestState() {
   repoMode.isRepo = false;
   repoMode.inspect = null;
   settingsState.current = null;
+  paneTerminals.sessions.clear();
+  paneTerminals.sent.splice(0);
+  paneTerminals.took = "taken";
 }

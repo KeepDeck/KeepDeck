@@ -1,0 +1,21 @@
+{
+  "xterm": "xterm.js 5.5.0",
+  "reference": "unicode11",
+  "stream": "alt-dch-after-narrow",
+  "referenceError": null,
+  "widths": [],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""]
+  ],
+  "lines": [
+    [0,"abcdefghijkl",[],[[0,0]]],
+    [0,"",[],[[0,0]]],
+    [0,"abcd",[],[[0,0]]],
+    [0,"cdef",[],[[0,0]]]
+  ],
+  "points": [
+    {"step":1,"buffer":"alt","history":0,"held":[0,1,1],"cursor":[12,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":3,"buffer":"alt","history":0,"held":[2,1,1],"cursor":[3,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":5,"buffer":"alt","history":0,"held":[3,1,1],"cursor":[0,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

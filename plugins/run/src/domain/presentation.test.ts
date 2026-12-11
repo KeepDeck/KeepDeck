@@ -1,40 +1,47 @@
 import { describe, expect, it } from "vitest";
-import { commandBanner, exitNote, openInTitle, spawnFailedNote } from "./presentation";
+import { logOf, openInTitle, spawnFailedText, takesInput } from "./presentation";
+import type { RunSession } from "./sessions";
 
-describe("commandBanner", () => {
-  it("wraps the command in a dim [run] echo terminated by CRLF", () => {
-    expect(commandBanner("pnpm dev")).toBe("\x1b[90m[run] pnpm dev\x1b[0m\r\n");
+const run = (over: Partial<RunSession> = {}): RunSession => ({
+  id: "rs-1",
+  workspace: { id: "ws-1", instance: "i-1" },
+  name: "Dev",
+  command: "pnpm dev",
+  worktree: "/wt",
+  status: { kind: "running" },
+  terminal: null,
+  ...over,
+});
+
+describe("logOf", () => {
+  it("shows the run's terminal while it has one — after its exit too", () => {
+    expect(logOf(run({ terminal: "12" }))).toEqual({ kind: "terminal", terminal: "12" });
+    expect(logOf(run({ terminal: "12", status: { kind: "exited", code: 1 } }))).toEqual({ kind: "terminal", terminal: "12" });
   });
 
-  it("normalizes bare and CRLF newlines to CRLF so lines don't stair-step", () => {
-    expect(commandBanner("a\nb\r\nc")).toBe("\x1b[90m[run] a\r\nb\r\nc\x1b[0m\r\n");
+  it("says why when the spawn failed, and shows nothing while it spawns", () => {
+    expect(logOf(run({ status: { kind: "failed", message: "No such file or directory" } }))).toEqual({
+      kind: "failed",
+      text: "spawn failed: No such file or directory",
+    });
+    expect(logOf(run())).toEqual({ kind: "starting" });
   });
 });
 
-describe("exitNote", () => {
-  it("says [stopped] when the user pulled the plug, ignoring the exit code", () => {
-    expect(exitNote({ stopped: true, code: 137 })).toBe("\r\n\x1b[90m[stopped]\x1b[0m\r\n");
-  });
-
-  it("reports the exit code when the process ended on its own", () => {
-    expect(exitNote({ stopped: false, code: 1 })).toBe(
-      "\r\n\x1b[90m[process exited (1)]\x1b[0m\r\n",
-    );
-  });
-
-  it("omits the code when there is none", () => {
-    expect(exitNote({ stopped: false, code: null })).toBe(
-      "\r\n\x1b[90m[process exited]\x1b[0m\r\n",
-    );
-    expect(exitNote({ stopped: false })).toBe("\r\n\x1b[90m[process exited]\x1b[0m\r\n");
+describe("spawnFailedText", () => {
+  it("names the failure and keeps the OS's reason", () => {
+    expect(spawnFailedText("no such file or directory")).toBe("spawn failed: no such file or directory");
   });
 });
 
-describe("spawnFailedNote", () => {
-  it("renders the OS error in red so the why is visible", () => {
-    expect(spawnFailedNote("no such file or directory")).toBe(
-      "\x1b[31mspawn failed: no such file or directory\x1b[0m\r\n",
-    );
+describe("takesInput", () => {
+  it("takes input only for the armed run, and only while it runs", () => {
+    expect(takesInput(run(), "rs-1")).toBe(true);
+    expect(takesInput(run(), null)).toBe(false);
+    expect(takesInput(run(), "rs-2")).toBe(false);
+    expect(takesInput(run({ status: { kind: "stopping" } }), "rs-1")).toBe(false);
+    expect(takesInput(run({ status: { kind: "exited", code: 0 } }), "rs-1")).toBe(false);
+    expect(takesInput(undefined, "rs-1")).toBe(false);
   });
 });
 

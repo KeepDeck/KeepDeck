@@ -1,0 +1,839 @@
+//! The sessions machine's doors with real processes: the spawn door's
+//! sessions, where each mode's output goes and the secrets they hold, who a
+//! caller speaks for and the waits for an early one, and the spawn line.
+
+use super::*;
+use crate::domain::screens::NoScreen;
+use crate::domain::sessions::Event as SessionsEvent;
+use crate::domain::wire::SpawnSecrets;
+use crate::infrastructure::test_support::{first_pid, pid_after, sleeper};
+use base64::Engine as _;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// Whose session a row is, in these tests: the pane it was opened for.
+type Tag = &'static str;
+
+/// What reached a screen, in order.
+#[derive(Debug, PartialEq, Eq)]
+enum Seen {
+    Opened(SessionId, u16, u16),
+    Output(Vec<u8>),
+    Exited(SessionId),
+}
+
+/// A screen for every Pane session, keeping what reaches it.
+#[derive(Default)]
+struct Recorder(Mutex<Vec<Seen>>);
+
+impl Screens for Recorder {
+    fn open(&self, session: SessionId, cols: u16, rows: u16) -> Result<(), NoScreen> {
+        self.0
+            .lock()
+            .unwrap()
+            .push(Seen::Opened(session, cols, rows));
+        Ok(())
+    }
+    fn output(&self, _session: SessionId, bytes: Vec<u8>) {
+        self.0.lock().unwrap().push(Seen::Output(bytes));
+    }
+    fn exited(&self, session: SessionId) {
+        self.0.lock().unwrap().push(Seen::Exited(session));
+    }
+}
+
+/// No screen for anyone; it notes the pid of the process it was asked for.
+struct Refusing {
+    sessions: SessionMachine<Tag>,
+    pid: Mutex<Option<u32>>,
+}
+
+impl Screens for Refusing {
+    fn open(&self, session: SessionId, _cols: u16, _rows: u16) -> Result<(), NoScreen> {
+        *self.pid.lock().unwrap() = self.sessions.table.get(session).and_then(|s| s.pid());
+        Err(NoScreen)
+    }
+    fn output(&self, _session: SessionId, _bytes: Vec<u8>) {
+        unreachable!("a refused session has no output to give")
+    }
+    fn exited(&self, _session: SessionId) {
+        unreachable!("a refused session has no end to tell")
+    }
+}
+
+/// `/bin/sh -c script` at 100×30 in `mode`.
+fn spec(script: &str, mode: SessionMode) -> SpawnSpec {
+    SpawnSpec {
+        command: Some("/bin/sh".into()),
+        args: vec!["-c".into(), script.into()],
+        env: Vec::new(),
+        env_defaults: Vec::new(),
+        cwd: None,
+        cols: 100,
+        rows: 30,
+        secrets: SpawnSecrets::default(),
+        mode,
+    }
+}
+
+/// A page that hears every event, decoded.
+fn page() -> (
+    impl FnMut(SessionEvent) -> bool + Send + 'static,
+    Receiver<SessionEvent>,
+) {
+    let (tell, heard) = channel();
+    (move |event| tell.send(event).is_ok(), heard)
+}
+
+/// What the page heard until the session's exit, the exit last.
+fn until_exit(heard: &Receiver<SessionEvent>) -> Vec<SessionEvent> {
+    let mut events = Vec::new();
+    loop {
+        let event = heard
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the exit");
+        let exit = matches!(event, SessionEvent::Exit { .. });
+        events.push(event);
+        if exit {
+            return events;
+        }
+    }
+}
+
+/// A Pane session's screen opens at the spec's size before any output, sees
+/// all of it in order and then the end; the page hears only the exit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pane_sessions_output_goes_to_its_screen_and_the_page_hears_only_the_exit() {
+    let sessions = SessionMachine::<Tag>::start();
+    let screen = Arc::new(Recorder::default());
+    let (page, heard) = page();
+    let pane = spec("echo one; echo two; exit 3", SessionMode::Pane);
+    let opened = sessions
+        .open(AttemptId(1), "pane", None, pane, page, screen.clone())
+        .await;
+    let id = opened.expect("started");
+
+    let events = until_exit(&heard);
+    assert_eq!(
+        events,
+        [SessionEvent::Exit {
+            success: false,
+            code: Some(3)
+        }]
+    );
+    let seen = std::mem::take(&mut *screen.0.lock().unwrap());
+    assert_eq!(
+        seen.first(),
+        Some(&Seen::Opened(id, 100, 30)),
+        "opened first: {seen:?}"
+    );
+    assert_eq!(
+        seen.last(),
+        Some(&Seen::Exited(id)),
+        "the end last: {seen:?}"
+    );
+    let output: Vec<u8> = seen[1..seen.len() - 1]
+        .iter()
+        .flat_map(|seen| match seen {
+            Seen::Output(bytes) => bytes.clone(),
+            other => panic!("only output between: {other:?}"),
+        })
+        .collect();
+    assert_eq!(output, b"one\r\ntwo\r\n");
+}
+
+/// A Pane session with no screen to open is not started: its process is
+/// stopped and reaped, and the machine never hears of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pane_session_with_no_screen_is_not_started_and_its_process_is_gone() {
+    let sessions = SessionMachine::<Tag>::start();
+    let refusing = Arc::new(Refusing {
+        sessions: sessions.clone(),
+        pid: Mutex::new(None),
+    });
+    let (page, heard) = page();
+    let pane = spec("echo never; sleep 30", SessionMode::Pane);
+    let opened = sessions
+        .open(
+            AttemptId(1),
+            "pane",
+            Some(PaneId(1)),
+            pane,
+            page,
+            refusing.clone(),
+        )
+        .await;
+
+    assert_eq!(opened, Err(NotStarted::NoScreen));
+    let pid = refusing
+        .pid
+        .lock()
+        .unwrap()
+        .expect("the process the screen was asked for");
+    // SAFETY: signal 0 only asks whether the process this test started exists.
+    let alive = unsafe { libc::kill(pid as i32, 0) } == 0;
+    assert!(!alive, "the process is gone");
+    assert!(
+        sessions.machine.state().borrow().value.rows.is_empty(),
+        "nothing registered"
+    );
+    assert!(
+        sessions.table.locate(pid) == CallerPlace::Outside,
+        "nothing in the table"
+    );
+    assert!(
+        heard.recv_timeout(Duration::from_millis(100)).is_err(),
+        "the page hears nothing"
+    );
+}
+
+/// A Bytes session's output goes to the page, then its exit; no screen is
+/// asked for anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bytes_sessions_output_goes_to_the_page_then_its_exit() {
+    let sessions = SessionMachine::<Tag>::start();
+    let screen = Arc::new(Recorder::default());
+    let (page, heard) = page();
+    let bytes = spec("echo one; exit 0", SessionMode::Bytes);
+    sessions
+        .open(AttemptId(1), "pane", None, bytes, page, screen.clone())
+        .await
+        .expect("started");
+
+    let events = until_exit(&heard);
+    let (exit, output) = events.split_last().expect("events");
+    assert_eq!(
+        exit,
+        &SessionEvent::Exit {
+            success: true,
+            code: Some(0)
+        }
+    );
+    let output: Vec<u8> = output
+        .iter()
+        .flat_map(|event| match event {
+            SessionEvent::Output { data } => base64::engine::general_purpose::STANDARD
+                .decode(data)
+                .unwrap(),
+            SessionEvent::Exit { .. } => unreachable!("the exit is last"),
+        })
+        .collect();
+    assert_eq!(output, b"one\r\n");
+    assert!(screen.0.lock().unwrap().is_empty(), "no screen is asked");
+}
+
+/// Waits, up to five seconds, until session `id`'s row is over.
+async fn over(sessions: &SessionMachine<Tag>, id: SessionId) {
+    let mut states = sessions.machine.state();
+    let over = states.wait_for(|at| at.value.rows.get(&id.0).is_some_and(|row| row.over()));
+    let within = tokio::time::timeout(Duration::from_secs(5), over).await;
+    assert!(matches!(within, Ok(Ok(_))), "session {} never ended", id.0);
+}
+
+/// A Bytes session whose page is gone is stopped: nobody else hears it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bytes_session_whose_page_is_gone_is_stopped() {
+    let sessions = SessionMachine::<Tag>::start();
+    let gone = |_event| false;
+    let bytes = spec("echo one; sleep 30", SessionMode::Bytes);
+    let id = sessions
+        .open(
+            AttemptId(1),
+            "pane",
+            None,
+            bytes,
+            gone,
+            Arc::new(Recorder::default()),
+        )
+        .await
+        .expect("started");
+    over(&sessions, id).await;
+}
+
+/// A Bytes session's program never waits on its page: with the page stuck on
+/// its first message, a program writing twice the queue's cap still
+/// finishes, and the page, once it moves again, is told what was dropped.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bytes_sessions_program_finishes_while_its_page_is_stuck() {
+    let sessions = SessionMachine::<Tag>::start();
+    let (open_gate, gate) = channel::<()>();
+    let (tell, heard) = channel();
+    let mut gate = Some(gate);
+    let stuck = move |event| {
+        if let Some(gate) = gate.take() {
+            let _ = gate.recv();
+        }
+        tell.send(event).is_ok()
+    };
+    let flood = format!("head -c {} /dev/zero | tr '\\0' 'x'", 2 * OUTPUT_CAP_BYTES);
+    let bytes = spec(&flood, SessionMode::Bytes);
+    let id = sessions
+        .open(
+            AttemptId(1),
+            "pane",
+            None,
+            bytes,
+            stuck,
+            Arc::new(Recorder::default()),
+        )
+        .await
+        .expect("started");
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let finished = || {
+        sessions
+            .table
+            .get(id)
+            .is_some_and(|session| session.has_exited())
+    };
+    while !finished() {
+        assert!(Instant::now() < deadline, "the program waits on its page");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    open_gate.send(()).unwrap();
+    let output: Vec<u8> = until_exit(&heard)
+        .iter()
+        .flat_map(|event| match event {
+            SessionEvent::Output { data } => base64::engine::general_purpose::STANDARD
+                .decode(data)
+                .unwrap(),
+            SessionEvent::Exit { .. } => Vec::new(),
+        })
+        .collect();
+    let marker = b"[keepdeck] dropped ";
+    assert!(
+        output.windows(marker.len()).any(|at| at == marker),
+        "the page is told of the gap"
+    );
+}
+
+/// A screen that answers its program's first bytes at once through the
+/// door, as the terminal core does, and tells whether the door took it.
+struct Answering {
+    sessions: SessionMachine<Tag>,
+    told: Mutex<Option<Sender<Result<(), NotDriven>>>>,
+}
+
+impl Screens for Answering {
+    fn open(&self, _session: SessionId, _cols: u16, _rows: u16) -> Result<(), NoScreen> {
+        Ok(())
+    }
+    fn output(&self, session: SessionId, _bytes: Vec<u8>) {
+        if let Some(tell) = self.told.lock().unwrap().take() {
+            let _ = tell.send(self.sessions.write(session, b"\x1b[?1;2c", Writer::Core));
+        }
+    }
+    fn exited(&self, _session: SessionId) {}
+}
+
+/// A program asks at once, and its screen answers the first bytes it reads:
+/// the door takes the answer. On one thread that never yields while the
+/// answer is awaited, so a session whose row the machine has not published
+/// yet would be refused.
+#[tokio::test]
+async fn a_pane_sessions_screen_answers_its_programs_first_bytes() {
+    let sessions = SessionMachine::<Tag>::start();
+    let (tell, told) = channel();
+    let screen = Arc::new(Answering {
+        sessions: sessions.clone(),
+        told: Mutex::new(Some(tell)),
+    });
+    let (page, _heard) = page();
+    let pane = spec(r"printf '\033[c'; sleep 30", SessionMode::Pane);
+    let id = sessions
+        .open(AttemptId(1), "pane", None, pane, page, screen)
+        .await
+        .expect("started");
+
+    let answered = told
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the screen read the program's first bytes");
+    assert_eq!(answered, Ok(()));
+    assert_eq!(sessions.stop_and_wait(id).await, Stopped::Exited);
+}
+
+/// A session takes its writer's input and size as soon as its id is out:
+/// the page's first resize comes right after the spawn's answer.
+#[tokio::test]
+async fn a_session_takes_its_writer_as_soon_as_its_id_is_out() {
+    let sessions = SessionMachine::<Tag>::start();
+    let (page, _heard) = page();
+    let bytes = spec("sleep 30", SessionMode::Bytes);
+    let id = sessions
+        .open(
+            AttemptId(1),
+            "pane",
+            None,
+            bytes,
+            page,
+            Arc::new(Recorder::default()),
+        )
+        .await
+        .expect("started");
+
+    assert_eq!(sessions.resize(id, 120, 40, Writer::Page), Ok(()));
+    assert_eq!(sessions.write(id, b"x", Writer::Page), Ok(()));
+    assert_eq!(sessions.stop_and_wait(id).await, Stopped::Exited);
+}
+
+/// A screen whose output panics; it keeps the rest of what reaches it.
+#[derive(Default)]
+struct Panicking(Recorder);
+
+impl Screens for Panicking {
+    fn open(&self, session: SessionId, cols: u16, rows: u16) -> Result<(), NoScreen> {
+        self.0.open(session, cols, rows)
+    }
+    fn output(&self, _session: SessionId, _bytes: Vec<u8>) {
+        panic!("a screen that falls on its first output");
+    }
+    fn exited(&self, session: SessionId) {
+        self.0.exited(session)
+    }
+}
+
+/// A panic in a Pane session's delivery leaves no session behind: once its
+/// program ends, its row is over, its screen hears the end and its page the
+/// exit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_in_a_sessions_delivery_still_ends_the_session() {
+    let sessions = SessionMachine::<Tag>::start();
+    let screen = Arc::new(Panicking::default());
+    let (page, heard) = page();
+    let pane = spec("echo one; sleep 1; exit 4", SessionMode::Pane);
+    let id = sessions
+        .open(AttemptId(1), "pane", None, pane, page, screen.clone())
+        .await
+        .expect("started");
+
+    over(&sessions, id).await;
+    assert_eq!(
+        until_exit(&heard),
+        [SessionEvent::Exit {
+            success: false,
+            code: Some(4)
+        }]
+    );
+    let seen = std::mem::take(&mut *screen.0 .0.lock().unwrap());
+    assert_eq!(seen, [Seen::Opened(id, 100, 30), Seen::Exited(id)]);
+    assert!(sessions.table.get(id).is_none(), "out of the table");
+}
+
+/// Pane `pane`'s process running `script`, opened through the spawn door as
+/// an attempt of its own with `secrets`; and the pid of each `NAME=<pid>` in
+/// `names` it prints, waited for.
+async fn open_printing(
+    sessions: &SessionMachine<Tag>,
+    pane: u64,
+    script: &str,
+    names: &[&str],
+    secrets: SpawnSecrets,
+) -> (SessionId, Vec<u32>) {
+    let (tell, heard) = std::sync::mpsc::channel::<String>();
+    let on_event = move |event| {
+        if let SessionEvent::Output { data } = event {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(data)
+                .unwrap_or_default();
+            let _ = tell.send(String::from_utf8_lossy(&bytes).into_owned());
+        }
+        true
+    };
+    let spec = SpawnSpec {
+        command: Some("/bin/sh".into()),
+        args: vec!["-c".into(), script.into()],
+        env: Vec::new(),
+        env_defaults: Vec::new(),
+        cwd: None,
+        cols: 80,
+        rows: 24,
+        secrets,
+        mode: SessionMode::Bytes,
+    };
+    let session = sessions
+        .open(
+            AttemptId(pane),
+            "pane",
+            Some(PaneId(pane)),
+            spec,
+            on_event,
+            Arc::new(Recorder::default()),
+        )
+        .await
+        .expect("started");
+    let mut seen = String::new();
+    loop {
+        if let Some(pids) = names.iter().map(|name| pid_after(&seen, name)).collect() {
+            return (session, pids);
+        }
+        seen.push_str(
+            &heard
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the pids"),
+        );
+    }
+}
+
+/// The secrets s-mcp and s-bridge, as a pane's plan mints them.
+fn both() -> SpawnSecrets {
+    SpawnSecrets {
+        mcp: Some("s-mcp".into()),
+        bridge: Some("s-bridge".into()),
+    }
+}
+
+/// A caller from a pane's live terminal speaks for it by a secret its plan
+/// handed `pty_open` that the door counts — either at the MCP door, only the
+/// bridge's at the bridge — naming no process or one of that terminal; and
+/// for nobody otherwise: another secret, none, a named process elsewhere, a
+/// process in no pane's terminal, or once the pane is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_caller_speaks_for_the_pane_whose_live_terminal_holds_a_secret_its_door_counts() {
+    use Door::{Bridge, Mcp};
+    let sessions = SessionMachine::start();
+    let (session, pids) =
+        open_printing(&sessions, 1, "echo PID=$$; sleep 30", &["PID"], both()).await;
+    let pid = pids[0];
+    let caller = |pid: Option<u32>, secret: Option<&'static str>, named: Named<u32>, door: Door| {
+        let sessions = sessions.clone();
+        async move {
+            sessions
+                .caller(pid, secret.map(Secret::new).as_ref(), named, door)
+                .await
+        }
+    };
+
+    for secret in ["s-mcp", "s-bridge"] {
+        assert_eq!(
+            caller(Some(pid), Some(secret), Named::None, Mcp).await,
+            Ok(PaneId(1)),
+            "{secret}"
+        );
+    }
+    assert_eq!(
+        caller(Some(pid), Some("s-bridge"), Named::None, Bridge).await,
+        Ok(PaneId(1))
+    );
+    assert_eq!(
+        caller(Some(pid), Some("s-mcp"), Named::None, Bridge).await,
+        Err(CallerRefusal::WrongSecret),
+        "the bridge counts its own"
+    );
+    // The process a caller names is located too.
+    assert_eq!(
+        caller(Some(pid), Some("s-bridge"), Named::Process(pid), Bridge).await,
+        Ok(PaneId(1))
+    );
+    let elsewhere = Named::Process(std::process::id());
+    assert_eq!(
+        caller(Some(pid), Some("s-bridge"), elsewhere, Bridge).await,
+        Err(CallerRefusal::NamedOutside)
+    );
+    assert_eq!(
+        caller(Some(pid), Some("s-bridge"), Named::NotAProcess, Bridge).await,
+        Err(CallerRefusal::NamedNotAProcess)
+    );
+    for door in [Mcp, Bridge] {
+        assert_eq!(
+            caller(Some(pid), Some("another"), Named::None, door).await,
+            Err(CallerRefusal::WrongSecret)
+        );
+        assert_eq!(
+            caller(Some(pid), None, Named::None, door).await,
+            Err(CallerRefusal::NoSecret)
+        );
+        let outside = caller(
+            Some(std::process::id()),
+            Some("s-bridge"),
+            Named::None,
+            door,
+        )
+        .await;
+        assert_eq!(
+            outside,
+            Err(CallerRefusal::OutsideTerminal),
+            "this test runs in no pane"
+        );
+        let unnamed = caller(None, Some("s-bridge"), Named::None, door).await;
+        assert_eq!(
+            unnamed,
+            Err(CallerRefusal::OutsideTerminal),
+            "a peer the kernel could not name"
+        );
+    }
+
+    assert_eq!(sessions.stop_and_wait(session).await, Stopped::Exited);
+    for door in [Mcp, Bridge] {
+        let closed = caller(Some(pid), Some("s-bridge"), Named::None, door).await;
+        assert_eq!(
+            closed,
+            Err(CallerRefusal::OutsideTerminal),
+            "a closed pane's secret"
+        );
+    }
+}
+
+/// An empty secret handed to a spawn is none: no door counts it, so a caller
+/// naming the empty string speaks for nobody. Decided here alone — the page
+/// hands its plan's secrets over as it holds them.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_secret_handed_to_a_spawn_opens_no_door() {
+    use Door::{Bridge, Mcp};
+    let sessions = SessionMachine::start();
+    let secrets = SpawnSecrets {
+        mcp: Some(String::new()),
+        bridge: Some(String::new()),
+    };
+    let (session, pids) =
+        open_printing(&sessions, 1, "echo PID=$$; sleep 30", &["PID"], secrets).await;
+    for door in [Mcp, Bridge] {
+        let caller = sessions
+            .caller(Some(pids[0]), Some(&Secret::new("")), Named::None, door)
+            .await;
+        assert_eq!(caller, Err(CallerRefusal::WrongSecret), "{door:?}");
+    }
+    assert_eq!(sessions.stop_and_wait(session).await, Stopped::Exited);
+}
+
+/// An agent runs its hooks detached, behind a shell that leads a session of
+/// its own, and a hook names its agent's group: the bridge takes its word
+/// from one session out, the MCP door does not. A daemon's worker stands
+/// where a hook does, and names itself: refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hook_reports_from_one_session_out_and_a_process_naming_itself_there_is_refused() {
+    use Door::{Bridge, Mcp};
+    let sessions = SessionMachine::start();
+    let script = "echo AGENT=$$; \
+        perl -e 'use POSIX; setsid(); print \"LEADER=$$\\n\"; \
+          if (fork()) { sleep 30; exit } print \"HOOK=$$\\n\"; sleep 30' & wait";
+    let (session, pids) =
+        open_printing(&sessions, 1, script, &["AGENT", "LEADER", "HOOK"], both()).await;
+    let (agent, leader, hook) = (pids[0], pids[1], pids[2]);
+    let caller = |named: Named<u32>, door: Door| {
+        let sessions = sessions.clone();
+        async move {
+            sessions
+                .caller(Some(hook), Some(&Secret::new("s-bridge")), named, door)
+                .await
+        }
+    };
+
+    assert_eq!(caller(Named::Process(agent), Bridge).await, Ok(PaneId(1)));
+    assert_eq!(
+        caller(Named::None, Bridge).await,
+        Ok(PaneId(1)),
+        "as one naming no process is today"
+    );
+    assert_eq!(
+        caller(Named::Process(hook), Bridge).await,
+        Err(CallerRefusal::NamedOutside)
+    );
+    assert_eq!(
+        caller(Named::None, Mcp).await,
+        Err(CallerRefusal::OutsideTerminal)
+    );
+
+    for pid in [hook, leader] {
+        // SAFETY: processes this test started; they left the terminal's
+        // group, so its stop would not reach them.
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    }
+    assert_eq!(sessions.stop_and_wait(session).await, Stopped::Exited);
+}
+
+/// The secrets of a pane whose plan minted only the MCP one, "s".
+fn mcp_only() -> PaneSecrets {
+    PaneSecrets {
+        mcp: Some(Secret::new("s")),
+        bridge: None,
+    }
+}
+
+/// The MCP door's word on `pid` naming `secret`, for the tests of the wait.
+async fn mcp_caller(
+    sessions: &SessionMachine<Tag>,
+    pid: u32,
+    secret: Option<&str>,
+) -> Result<PaneId, CallerRefusal> {
+    sessions
+        .caller(
+            Some(pid),
+            secret.map(Secret::new).as_ref(),
+            Named::None,
+            Door::Mcp,
+        )
+        .await
+}
+
+/// The spawn door puts a process in the table before the machine hears of
+/// it. A caller that early is waited for and admitted once the row lands. On
+/// the real machine runtime, so a borrow of its state held across the wait
+/// would stop the very row arriving: this test then hangs (checked).
+#[tokio::test(start_paused = true)]
+async fn a_caller_early_in_its_terminal_is_admitted_once_the_session_is_registered() {
+    let sessions = SessionMachine::start();
+    let (terminal, events) = sleeper("echo PID=$$; sleep 30");
+    let pid = first_pid(&events);
+    let id = sessions
+        .table
+        .insert(terminal, Some(PaneId(1)))
+        .ok()
+        .unwrap();
+    let late = sessions.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        late.machine.send(SessionsEvent::Registered {
+            id: id.0,
+            tag: "pane-1",
+            secrets: mcp_only(),
+            mode: SessionMode::Bytes,
+        });
+    });
+
+    assert_eq!(mcp_caller(&sessions, pid, Some("s")).await, Ok(PaneId(1)));
+    sessions.table.shutdown(Duration::from_millis(200));
+}
+
+/// A terminal the machine never registers is refused once the wait is spent,
+/// and not before.
+#[tokio::test(start_paused = true)]
+async fn a_terminal_never_registered_is_refused_once_the_wait_is_spent() {
+    let sessions = SessionMachine::start();
+    let (terminal, events) = sleeper("echo PID=$$; sleep 30");
+    let pid = first_pid(&events);
+    sessions
+        .table
+        .insert(terminal, Some(PaneId(1)))
+        .ok()
+        .unwrap();
+
+    let asked = tokio::time::Instant::now();
+    assert_eq!(
+        mcp_caller(&sessions, pid, Some("s")).await,
+        Err(CallerRefusal::NeverRegistered)
+    );
+    assert!(
+        asked.elapsed() >= CALLER_WAIT,
+        "refused after {:?}",
+        asked.elapsed()
+    );
+    // No secret is refused at once, unregistered terminal or not.
+    let asked = tokio::time::Instant::now();
+    assert_eq!(
+        mcp_caller(&sessions, pid, None).await,
+        Err(CallerRefusal::NoSecret)
+    );
+    assert_eq!(asked.elapsed(), Duration::ZERO);
+    sessions.table.shutdown(Duration::from_millis(200));
+}
+
+/// A process runs from the OS spawn on, before the spawn door hands it to the
+/// table. A caller that early is asked about again once the spawn is over,
+/// and admitted once its row lands.
+#[tokio::test(start_paused = true)]
+async fn a_caller_whose_terminal_is_not_in_the_table_yet_is_admitted_once_it_is() {
+    let sessions = SessionMachine::start();
+    let (terminal, events) = sleeper("echo PID=$$; sleep 30");
+    let pid = first_pid(&events);
+    let (begun, spawning) = tokio::sync::oneshot::channel();
+    let door = sessions.clone();
+    tokio::spawn(async move {
+        let opening = door.table.opening();
+        begun.send(()).unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let id = door.table.insert(terminal, Some(PaneId(1))).ok().unwrap();
+        drop(opening);
+        door.machine.send(SessionsEvent::Registered {
+            id: id.0,
+            tag: "pane-1",
+            secrets: mcp_only(),
+            mode: SessionMode::Bytes,
+        });
+    });
+    spawning.await.unwrap();
+
+    assert_eq!(mcp_caller(&sessions, pid, Some("s")).await, Ok(PaneId(1)));
+    sessions.table.shutdown(Duration::from_millis(200));
+}
+
+/// A terminal that ends while its row is awaited is not judged by what the
+/// table said before the wait: the row lands live, the terminal is gone, and
+/// the caller is refused.
+#[tokio::test(start_paused = true)]
+async fn a_terminal_that_ends_while_its_row_is_awaited_is_refused() {
+    let sessions = SessionMachine::start();
+    let (terminal, events) = sleeper("echo PID=$$; sleep 30");
+    let pid = first_pid(&events);
+    let id = sessions
+        .table
+        .insert(terminal, Some(PaneId(1)))
+        .ok()
+        .unwrap();
+    let handle = sessions.table.get(id).unwrap();
+    let late = sessions.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // The exit is seen by the table first; the machine hears of the
+        // registration before it hears of the exit.
+        late.table.remove(id);
+        late.machine.send(SessionsEvent::Registered {
+            id: id.0,
+            tag: "pane-1",
+            secrets: mcp_only(),
+            mode: SessionMode::Bytes,
+        });
+    });
+
+    assert_eq!(
+        mcp_caller(&sessions, pid, Some("s")).await,
+        Err(CallerRefusal::OutsideTerminal)
+    );
+    handle.force_stop();
+}
+
+/// The spawn line hides a pane's secrets wherever they stand, inside a JSON
+/// argument too, and prints no environment value.
+#[test]
+fn the_spawn_line_carries_no_secret_and_no_env_value() {
+    let given = PaneSecrets {
+        mcp: Some(Secret::new("5f3c-mcp")),
+        bridge: Some(Secret::new("9a1e-bridge")),
+    };
+    let secrets = [Secret::new("5f3c-mcp"), Secret::new("9a1e-bridge")];
+    let line = spawn_line(
+        "claude",
+        &[
+            "--mcp-config".into(),
+            r#"{"mcpServers":{"keepdeck":{"command":"/kd","args":["--mcp-shim","/s","--client","5f3c-mcp"]}}}"#.into(),
+        ],
+        &[("KEEPDECK_BRIDGE".into(), r#"{"token":"9a1e-bridge"}"#.into())],
+        Some("/repo"),
+        &given,
+    );
+    for secret in &secrets {
+        assert!(!line.contains(secret.expose()), "{line}");
+    }
+    assert!(
+        line.contains("KEEPDECK_BRIDGE")
+            && line.contains("<secret>")
+            && line.contains("--mcp-config"),
+        "{line}"
+    );
+
+    // Outside the arguments as well: in the command, and in the folder.
+    let line = spawn_line(
+        "/bin/5f3c-mcp",
+        &[],
+        &[],
+        Some("/tmp/9a1e-bridge/repo"),
+        &given,
+    );
+    for secret in &secrets {
+        assert!(!line.contains(secret.expose()), "{line}");
+    }
+    assert!(
+        line.contains("cmd=/bin/<secret>") && line.contains("/tmp/<secret>/repo"),
+        "{line}"
+    );
+}

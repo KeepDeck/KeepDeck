@@ -19,7 +19,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use keepdeck_pty::sessions::{Door, Secret};
+use keepdeck_pty_sessions::domain::sessions::{Door, Secret};
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::bridge::origin::{self, Refusal};
@@ -220,7 +220,7 @@ mod tests {
     use crate::bridge::wire::BRIDGE_PROTOCOL_VERSION;
     use crate::http::request::{HEAD_TIMEOUT, WRITE_TIMEOUT};
     use crate::unix_door::test_support::temp_sock;
-    use keepdeck_pty::sessions::CallerRefusal;
+    use keepdeck_pty_sessions::domain::sessions::CallerRefusal;
     use std::io::Read as _;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;

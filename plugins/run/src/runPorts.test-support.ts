@@ -1,4 +1,5 @@
-import type { PluginOpener } from "@keepdeck/plugin-api";
+import { createElement } from "react";
+import type { PluginOpener, TerminalViewProps } from "@keepdeck/plugin-api";
 import type { RunManager } from "./manager";
 import type { RunViewPorts } from "./runtime";
 
@@ -21,8 +22,14 @@ export function openerOf(fake: Partial<PluginOpener> = {}): PluginOpener {
   };
 }
 
+/** A terminal view that draws a marker of what it was asked to show. */
+export function TerminalViewOf({ terminal, input, cwd }: TerminalViewProps) {
+  return createElement("div", { className: "terminal-view-of", "data-terminal": terminal, "data-input": String(input), "data-cwd": cwd });
+}
+
 /** Ports that do nothing: an empty storage slot, events nobody fires, no
- * settings, an opener that refuses. Override the parts a test is about. */
+ * settings, an opener that refuses, a terminal view that marks what it shows.
+ * Override the parts a test is about. */
 export function inertViewPorts(over: Partial<RunViewPorts> = {}): RunViewPorts {
   return {
     storage: {
@@ -37,12 +44,8 @@ export function inertViewPorts(over: Partial<RunViewPorts> = {}): RunViewPorts {
       read: async () => ({}),
       onChange: () => ({ dispose: () => {} }),
     },
-    host: {
-      settings: async () => {
-        throw unfaked("host.settings");
-      },
-    },
     services: { opener: openerOf() },
+    ui: { TerminalView: TerminalViewOf },
     log: { info: () => {}, warn: () => {}, error: () => {} },
     ...over,
   };
@@ -61,9 +64,6 @@ export function managerOf(fake: Partial<RunManager> = {}): RunManager {
     removeDeadRunsFor: () => {},
     stopWorkspaceRuns: () => {},
     stopAll: () => {},
-    attachRun: () => () => {},
-    writeRun: () => {},
-    resizeRun: () => {},
     getSessions: () => [],
     subscribe: () => () => {},
     ...fake,

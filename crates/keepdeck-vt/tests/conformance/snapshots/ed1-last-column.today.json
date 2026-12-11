@@ -1,0 +1,41 @@
+{
+  "xterm": "xterm.js 5.5.0",
+  "reference": "today",
+  "stream": "ed1-last-column",
+  "referenceError": null,
+  "widths": [],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""]
+  ],
+  "lines": [
+    [0,"00wwwwwwwwww",[],[[0,0]]],
+    [1,"wwwwwwww",[],[[0,0]]],
+    [0,"01wwwwwwwwww",[],[[0,0]]],
+    [0,"02wwwwwwwwww",[],[[0,0]]],
+    [0,"03wwwwwwwwww",[],[[0,0]]],
+    [0,"04wwwwwwwwww",[],[[0,0]]],
+    [0,"05wwwwwwwwww",[],[[0,0]]],
+    [0,"06wwwwwwwwww",[],[[0,0]]],
+    [0,"07wwwwwwwwww",[],[[0,0]]],
+    [0,"08wwwwwwwwww",[],[[0,0]]],
+    [0,"09wwwwwwwwww",[],[[0,0]]],
+    [0,"tail",[],[[0,0]]],
+    [0,"wwwwwwww",[],[[0,0]]],
+    [0,"",[],[[0,0]]],
+    [0,"           0",[],[[0,0]]],
+    [1,"0vvvvvvvvvvv",[],[[0,0]]],
+    [1,"vvvvvvv01vvv",[],[[0,0]]],
+    [1,"vvvvvvvvvvvv",[],[[0,0]]],
+    [1,"vvv02vvvvvvv",[],[[0,0]]],
+    [1,"vvvvvvvvvvv0",[],[[0,0]]],
+    [1,"3vvvvvvvvvvv",[],[[0,0]]],
+    [1,"vvvvvvv",[],[[0,0]]]
+  ],
+  "points": [
+    {"step":2,"buffer":"normal","history":15,"held":[0,1,2,1,3,1,4,1,5,1,6,1,7,1,8,1,9,1,10,1,11],"cursor":[4,5,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":4,"buffer":"normal","history":15,"held":[0,1,2,12,3,1,4,1,5,1,6,1,7,1,8,13,13,13,10,1,11],"cursor":[11,2,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":6,"buffer":"normal","history":19,"held":[0,1,2,12,3,1,4,1,5,1,6,1,7,1,8,13,13,14,15,16,17,18,19,20,21],"cursor":[7,5,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":8,"buffer":"normal","history":19,"held":[0,1,2,12,3,1,4,1,5,1,6,1,7,1,8,13,13,14,15,13,13,13,13,13,13],"cursor":[11,5,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":10,"buffer":"normal","history":20,"held":[0,1,2,12,3,1,4,1,5,1,6,1,7,1,8,13,13,14,15,13,13,13,13,13,13,13],"cursor":[11,5,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

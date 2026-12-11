@@ -39,6 +39,10 @@ export { tasksEnableStatus } from "./tasks/enableStatus";
 export { armRefusals } from "./armRefusals";
 export { stagingTrims } from "./stagingTrims";
 
+// The provider a terminal hole reaches the page's surface through; a view
+// test hands it a surface that records the holes.
+export { TerminalSurfaceProvider } from "./terminalSurfaceContext";
+
 // Doubles.
 export { sharedOf } from "./browserShared.test-support";
 export { appliedAs, boardRig, boardsOff, exampleDetails, teamedWorkspaces } from "./tasks/testSupport";

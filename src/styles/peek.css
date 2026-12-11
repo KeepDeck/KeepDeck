@@ -12,8 +12,8 @@
      it as a dismissible overlay (backdrop click / Esc). */
   padding: 10px;
   background-color: var(--kd-scrim);
-  -webkit-backdrop-filter: blur(2px);
-  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(var(--kd-scrim-blur));
+  backdrop-filter: blur(var(--kd-scrim-blur));
   animation: peek-fade 120ms ease-out;
 }
 

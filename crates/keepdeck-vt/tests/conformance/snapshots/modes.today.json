@@ -1,0 +1,32 @@
+{
+  "xterm": "xterm.js 5.5.0",
+  "reference": "today",
+  "stream": "modes",
+  "referenceError": null,
+  "widths": [],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""]
+  ],
+  "lines": [
+    [0,"one",[],[[0,0]]],
+    [0,"two",[],[[0,0]]],
+    [0,"three",[],[[0,0]]],
+    [0,"four",[],[[0,0]]],
+    [0,"five",[],[[0,0]]],
+    [0,"    six",[],[[0,0]]],
+    [0,"",[],[[0,0]]],
+    [0,"abXYcdef Z",[],[[0,0]]],
+    [0,"LxxxxxxxxxxxxxxxxRxx",[],[[0,0]]],
+    [0,"next",[],[[0,0]]]
+  ],
+  "points": [
+    {"step":1,"buffer":"normal","history":0,"held":[0,1,2,3,4,5,6,6],"cursor":[0,6,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":3,"buffer":"normal","history":0,"held":[0,1,2,3,4,5,7,6],"cursor":[0,7,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":5,"buffer":"normal","history":1,"held":[0,1,2,3,4,5,7,8,9],"cursor":[0,7,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":7,"buffer":"normal","history":1,"held":[0,1,2,3,4,5,7,8,9],"cursor":[0,7,0],"modes":[1,1,"vt200",1,"SGR"],"replies":"1b5b4f"},
+    {"step":9,"buffer":"normal","history":1,"held":[0,1,2,3,4,5,7,8,9],"cursor":[0,7,0],"modes":[0,1,"drag",1,"SGR_PIXELS"],"replies":""},
+    {"step":11,"buffer":"normal","history":1,"held":[0,1,2,3,4,5,7,8,9],"cursor":[0,7,0],"modes":[0,0,"x10",0,"DEFAULT"],"replies":""},
+    {"step":13,"buffer":"normal","history":1,"held":[0,1,2,3,4,5,7,8,9],"cursor":[0,7,1],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":15,"buffer":"normal","history":0,"held":[6,6,6,6,6,6,6,6],"cursor":[0,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

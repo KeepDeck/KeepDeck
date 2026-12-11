@@ -285,7 +285,7 @@ describe("an agent's operations on the host", () => {
   it("leaves an agent that ended by itself on its exit card, starting nothing", async () => {
     const d = await open();
     const { paneId } = await d.agentUp();
-    d.type(paneId, "exit 3");
+    await d.type(paneId, "exit 3");
     await host().until("its process ended", () => d.slot(paneId) === "exited");
     // The control: a member raised after it ended goes through every step a
     // start of this one would have — the passes, its plan, its lease, its

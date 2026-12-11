@@ -2936,6 +2936,19 @@ fn forking() -> (Sim, AskId, OpId) {
     (sim, ask, op)
 }
 
+/// Run a fork into team-r up to its binding: its hook answered and ended,
+/// its pane added and saved. Its op and its pane.
+fn forked_up_to_its_binding() -> (Sim, OpId, PaneId) {
+    let (mut sim, ask, op) = forking();
+    sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
+    sim.send(Event::HookEnded { op });
+    sim.flush_journals();
+    sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
+    sim.save();
+    let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!("{:?}", sim.answer(ask)) };
+    (sim, op, minted.panes[0])
+}
+
 #[test]
 fn a_fork_is_finished_only_once_its_launch_is_bound() {
     let (mut sim, ask, op) = forking();
@@ -2961,14 +2974,7 @@ fn a_fork_is_finished_only_once_its_launch_is_bound() {
 
 #[test]
 fn a_fork_whose_session_ends_before_the_binding_is_rolled_back_whole() {
-    let (mut sim, ask, op) = forking();
-    sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
-    sim.send(Event::HookEnded { op });
-    sim.flush_journals();
-    sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
-    sim.save();
-    let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!() };
-    let pane = minted.panes[0];
+    let (mut sim, _, pane) = forked_up_to_its_binding();
     let session = sim.appear(LaunchOwner::Pane { pane }, None, Some("/repo"));
     sim.send(Event::SessionEnded { session });
     let discard = sim.owed().into_iter().find_map(|effect| match effect {
@@ -2995,14 +3001,7 @@ fn retired(sim: &Sim, pane: PaneId) -> usize {
 #[test]
 fn a_fork_turned_back_retires_its_pane_exactly_when_its_hook_was_called() {
     // Its pane added, then its session ending before the binding.
-    let (mut sim, ask, op) = forking();
-    sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
-    sim.send(Event::HookEnded { op });
-    sim.flush_journals();
-    sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
-    sim.save();
-    let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!() };
-    let pane = minted.panes[0];
+    let (mut sim, _, pane) = forked_up_to_its_binding();
     let session = sim.appear(LaunchOwner::Pane { pane }, None, Some("/repo"));
     sim.send(Event::SessionEnded { session });
     sim.apply(|cmd| matches!(cmd, Cmd::ReportBinding { .. }));
@@ -3011,6 +3010,30 @@ fn a_fork_turned_back_retires_its_pane_exactly_when_its_hook_was_called() {
     assert_eq!(retired(&sim, pane), 1, "added, then turned back");
 
     // Its add refused: no rows to remove, a plan all the same.
+    let (sim, pane) = a_fork_whose_add_was_refused();
+    assert_eq!(retired(&sim, pane), 1, "its add refused");
+
+    // Restored at boot: no hook of this launch was called, nothing was
+    // built in it.
+    let sim = a_fork_restored_at_boot();
+    assert_eq!(retired(&sim, PaneId(1)), 0, "restored at boot");
+
+    // Its hook past its deadline: not while the call still runs — a build
+    // still running would put the plan back — and once it has ended.
+    let (mut sim, _, op) = forking();
+    let pane = fork_pane(&sim, op);
+    sim.send(Event::Timer(Timer::Fork { op }));
+    sim.apply(|cmd| matches!(cmd, Cmd::DropBuild { .. } | Cmd::Fork { .. }));
+    assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::Retire { .. })).is_empty(), "the hook's call still runs");
+    sim.send(Event::HookEnded { op });
+    sim.drive();
+    assert!(sim.state.ops.is_empty(), "the fork has ended");
+    assert_eq!(retired(&sim, pane), 1, "its hook past its deadline");
+}
+
+/// A fork into team-r whose add the deck refused, run to its end: its
+/// hook was called, its pane got no rows. Its pane.
+fn a_fork_whose_add_was_refused() -> (Sim, PaneId) {
     let (mut sim, ask, op) = forking();
     let pane = fork_pane(&sim, op);
     sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
@@ -3020,10 +3043,12 @@ fn a_fork_turned_back_retires_its_pane_exactly_when_its_hook_was_called() {
     assert!(matches!(sim.answer(ask), Some(Answer::Refused { .. })));
     sim.drive();
     assert!(sim.disk.is_empty(), "the fork has ended");
-    assert_eq!(retired(&sim, pane), 1, "its add refused");
+    (sim, pane)
+}
 
-    // Restored at boot: no hook of this launch was called, nothing was
-    // built in it.
+/// A fork onto pane 1, open in the journal at boot, run to its end: its
+/// pane is on the deck, and no hook of this launch was called for it.
+fn a_fork_restored_at_boot() -> Sim {
     let entry = Entry {
         op: OpId(6),
         workspace: ws(),
@@ -3041,19 +3066,168 @@ fn a_fork_turned_back_retires_its_pane_exactly_when_its_hook_was_called() {
     let mut sim = Sim::booted_with(deck(), vec![entry]);
     sim.drive();
     assert!(sim.disk.is_empty(), "the fork has ended");
-    assert_eq!(retired(&sim, PaneId(1)), 0, "restored at boot");
+    sim
+}
 
-    // Its hook past its deadline: not while the call still runs — a build
-    // still running would put the plan back — and once it has ended.
-    let (mut sim, _, op) = forking();
-    let pane = fork_pane(&sim, op);
-    sim.send(Event::Timer(Timer::Fork { op }));
-    sim.apply(|cmd| matches!(cmd, Cmd::DropBuild { .. } | Cmd::Fork { .. }));
-    assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::Retire { .. })).is_empty(), "the hook's call still runs");
-    sim.send(Event::HookEnded { op });
+/// A fork turned back lets go of the pane whose rows it removes — the slot
+/// its process held — as a stop does: once nothing of its launch runs, not
+/// while a launch of the pane is admitted or its session lives; once; never
+/// in place, for the pane leaves. The fork ends only once the page has let
+/// go. A pane that never launched is let go of at once.
+#[test]
+fn a_fork_turned_back_lets_go_of_its_pane_once_nothing_of_its_launch_runs() {
+    let refuse_binding = |sim: &mut Sim| sim.reply(|cmd| matches!(cmd, Cmd::ReportBinding { .. }), Outcome::Rejected { why: why("unbound") });
+    let pending = |sim: &Sim| -> Vec<Cmd> { sim.pending().into_iter().map(|due| due.cmd).collect() };
+    let due = |sim: &Sim| -> Vec<Cmd> { pending(sim).into_iter().filter(|cmd| matches!(cmd, Cmd::Release { .. })).collect() };
+    let release = |pane| Cmd::Release { workspace: ws(), pane, in_place: false };
+
+    // Its launch admitted, then its binding refused.
+    let (mut sim, op, pane) = forked_up_to_its_binding();
+    let Answer::Leased { permit } = lease(&mut sim, pane.0, "/repo") else { panic!("not leased") };
+    let Answer::Admitted { attempt } = admit(&mut sim, permit, pane.0, "/repo") else { panic!("not admitted") };
+    refuse_binding(&mut sim);
+    assert!(matches!(&sim.state.ops[&op].kind, Kind::Fork(fork) if fork.stage == ForkStage::Undoing), "turned back");
+    assert_eq!(due(&sim), vec![], "not while a launch of its pane is admitted");
+    let session = sim.appear(LaunchOwner::Pane { pane }, Some(attempt), Some("/repo"));
+    assert_eq!(due(&sim), vec![], "not while its session lives");
+    sim.send(Event::SessionEnded { session });
+    assert_eq!(due(&sim), vec![release(pane)]);
+    sim.drive_leaving(&|cmd| matches!(cmd, Cmd::Release { .. }));
+    assert!(sim.state.ops.contains_key(&op), "it waits for the page to let go");
+    assert_eq!(pending(&sim), vec![release(pane)], "and for nothing else");
     sim.drive();
-    assert!(sim.state.ops.is_empty(), "the fork has ended");
-    assert_eq!(retired(&sim, pane), 1, "its hook past its deadline");
+    assert!(sim.state.ops.is_empty(), "and ends once it has: {:?}", sim.state.ops);
+    assert_eq!(released(&sim), vec![(pane, false)], "once");
+
+    // Never launched: nothing of its launch to wait for.
+    let (mut sim, op, pane) = forked_up_to_its_binding();
+    refuse_binding(&mut sim);
+    assert_eq!(due(&sim), vec![release(pane)], "at once");
+    sim.drive();
+    assert!(!sim.state.ops.contains_key(&op), "the fork has ended");
+    assert_eq!(released(&sim), vec![(pane, false)], "once");
+
+    // On a team made for it at the root, no checkout: its rows go with that
+    // team, its slot all the same.
+    let (mut sim, op, pane, _) = forked_onto_a_team_of_its_own(Site::Root);
+    refuse_binding(&mut sim);
+    assert_eq!(due(&sim), vec![release(pane)], "with its team");
+    sim.drive();
+    assert!(!sim.state.ops.contains_key(&op), "the fork has ended");
+    assert!(sim.carried.contains(&Cmd::RemoveTeam { workspace: ws(), team: team("f") }), "its team goes: {:?}", sim.carried);
+    assert_eq!(released(&sim), vec![(pane, false)], "once");
+}
+
+/// A fork turned back with the team made for it removes that team whole,
+/// and with it every member the team took while the fork ran. Each such
+/// pane is retired and let go of as the fork's own: once its launch — which
+/// its team's forgetting stops — is over; once; never in place. The fork
+/// ends only once every one is let go of, and their rows leave the world.
+#[test]
+fn a_fork_turned_back_lets_go_of_every_member_its_own_team_took_meanwhile() {
+    let releases = |sim: &Sim| -> Vec<PaneId> {
+        let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::Release { .. }));
+        due.into_iter()
+            .filter_map(|due| match due.cmd {
+                Cmd::Release { pane, in_place: false, .. } => Some(pane),
+                _ => None,
+            })
+            .collect()
+    };
+    let (mut sim, op, pane, _) = forked_onto_a_team_of_its_own(Site::Root);
+    // A member seated on the fork's team while it waits for its binding, and
+    // launched.
+    let ask = sim.intent(seat("f"));
+    sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
+    sim.save();
+    let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!("{:?}", sim.answer(ask)) };
+    let member = minted.panes[0];
+    let Answer::Leased { permit } = lease(&mut sim, member.0, "/repo") else { panic!("not leased") };
+    let Answer::Admitted { attempt } = admit(&mut sim, permit, member.0, "/repo") else { panic!("not admitted") };
+    let session = sim.appear(LaunchOwner::Pane { pane: member }, Some(attempt), Some("/repo"));
+
+    sim.reply(|cmd| matches!(cmd, Cmd::ReportBinding { .. }), Outcome::Rejected { why: why("unbound") });
+    assert_eq!(sim.pending_matching(|cmd| matches!(cmd, Cmd::RemoveTeam { .. })).len(), 1, "the team goes whole");
+    assert!(sim.owed().contains(&Effect::Stop { session }), "the member's process is stopped");
+    assert_eq!(releases(&sim), vec![pane], "not the member while its session lives");
+
+    // All else carried out but the member's stop: the fork waits for it.
+    for _ in 0..5 {
+        sim.flush_journals();
+        for effect in sim.owed() {
+            if let Effect::Clean { op, step, .. } = effect {
+                sim.send(Event::StepDone { op, step, result: Ok(()) });
+            }
+        }
+        sim.apply(|_| true);
+        sim.save();
+    }
+    assert_eq!(sim.owed(), vec![Effect::Stop { session }], "nothing else is left");
+    assert!(sim.state.ops.contains_key(&op), "the fork waits for the member's launch to be over");
+    assert_eq!(released(&sim), vec![(pane, false)]);
+
+    sim.send(Event::SessionEnded { session });
+    assert_eq!(releases(&sim), vec![member], "then the member is let go of");
+    sim.drive();
+    assert!(sim.state.ops.is_empty(), "{:?}", sim.state.ops);
+    assert_eq!(released(&sim), vec![(pane, false), (member, false)], "each once");
+    assert_eq!(retired(&sim, member), 1);
+    assert!(!sim.state.world.panes.contains_key(&member) && !sim.state.world.teams.contains_key(&team("f")), "its row leaves with the team");
+    assert!(sim.state.forgotten.panes.contains(&member), "and it stays forgotten");
+}
+
+/// A fork turned back lets go only of a pane it removes in this launch: one
+/// whose add was refused never had rows, so the page never leased it, and
+/// one restored at boot was a past launch's — nothing in this one holds it.
+#[test]
+fn a_fork_turned_back_lets_go_only_of_a_pane_it_removed_in_this_launch() {
+    let (sim, _) = a_fork_whose_add_was_refused();
+    assert_eq!(released(&sim), vec![], "its add refused");
+
+    let sim = a_fork_restored_at_boot();
+    assert!(sim.carried.contains(&Cmd::RemovePane { workspace: ws(), pane: PaneId(1) }), "its rows go: {:?}", sim.carried);
+    assert_eq!(released(&sim), vec![], "restored at boot");
+}
+
+/// A fork restored at boot whose team-1 was made for it takes that team's
+/// members only with its rows: its pane on the deck, the team goes whole,
+/// pane 2 seated meanwhile with it — forgotten, out of the world, and
+/// neither let go of nor retired, for nothing in this launch holds it. Its
+/// pane gone already, no rows go, and the members stay.
+#[test]
+fn a_fork_restored_at_boot_takes_the_members_of_its_team_only_with_its_rows_and_lets_go_of_none() {
+    let restored = |pane: u64| {
+        let ticket = Ticket { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-1"), branch: "kd/app/1".into(), base: None };
+        let entry = Entry {
+            op: OpId(6),
+            workspace: ws(),
+            work: Work::Fork {
+                pane: PaneId(pane),
+                source: SessionKey { agent: "claude".into(), session: "s".into() },
+                team: Some(team("1")),
+                ticket: Some(ticket),
+                discard: None,
+            },
+            joined: vec![],
+            commands: vec![],
+            done: vec![],
+        };
+        let mut sim = Sim::booted_with(deck(), vec![entry]);
+        sim.drive();
+        assert!(sim.disk.is_empty(), "the fork has ended");
+        sim
+    };
+    let member = PaneId(2);
+
+    let sim = restored(1);
+    assert!(sim.carried.contains(&Cmd::RemoveTeam { workspace: ws(), team: team("1") }), "its team goes whole: {:?}", sim.carried);
+    assert!(sim.state.forgotten.panes.contains(&member) && !sim.state.world.panes.contains_key(&member), "the member with it");
+    assert_eq!(released(&sim), vec![], "a past launch's panes");
+    assert_eq!(retired(&sim, member), 0);
+
+    let sim = restored(9);
+    assert!(!sim.carried.iter().any(|cmd| matches!(cmd, Cmd::RemoveTeam { .. } | Cmd::RemovePane { .. })), "no rows go: {:?}", sim.carried);
+    assert!(sim.state.world.panes.contains_key(&member) && !sim.state.forgotten.panes.contains(&member), "the member stays");
 }
 
 #[test]
@@ -3082,10 +3256,17 @@ fn a_fork_hook_past_its_deadline_drops_the_build_and_holds_the_rollback_until_th
 /// A fork into a team made for it, in a worktree of its own, run up to its
 /// binding: its op, its pane and its checkout.
 fn forked_into_its_own_worktree() -> (Sim, OpId, PaneId, Dir) {
+    let (sim, op, pane, checkout) = forked_onto_a_team_of_its_own(Site::New { place: None, base: None });
+    (sim, op, pane, checkout.expect("the fork's worktree"))
+}
+
+/// A fork onto team-f, made for it on `site`, run up to its binding: its
+/// op, its pane and the checkout made for it, if one was.
+fn forked_onto_a_team_of_its_own(site: Site) -> (Sim, OpId, PaneId, Option<Dir>) {
     let mut sim = Sim::booted();
     let ask = sim.intent(Intent::Continue {
         workspace: ws(),
-        landing: Landing::NewTeam { team: team("f"), site: Site::New { place: None, base: None }, draft: draft() },
+        landing: Landing::NewTeam { team: team("f"), site, draft: draft() },
         source: SessionKey { agent: "claude".into(), session: "s1".into() },
         how: Continuation::Fork,
         member: draft(),
@@ -3115,7 +3296,7 @@ fn forked_into_its_own_worktree() -> (Sim, OpId, PaneId, Dir) {
     let op = *sim.state.ops.keys().next().unwrap();
     let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!("{:?}", sim.answer(ask)) };
     assert!(matches!(&sim.state.ops[&op].kind, Kind::Fork(fork) if fork.stage == ForkStage::Binding), "{:#?}", sim.state.ops[&op]);
-    (sim, op, minted.panes[0], checkout.expect("the fork's worktree"))
+    (sim, op, minted.panes[0], checkout)
 }
 
 /// A restart of a fork's pane before its launch is up — none started yet,
@@ -3124,14 +3305,7 @@ fn forked_into_its_own_worktree() -> (Sim, OpId, PaneId, Dir) {
 /// binding. Nothing is left holding the pane.
 #[test]
 fn a_restart_over_an_unbound_forks_pane_ends_and_the_fork_finishes_on_the_relaunch() {
-    let (mut sim, ask, op) = forking();
-    sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
-    sim.send(Event::HookEnded { op });
-    sim.flush_journals();
-    sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
-    sim.save();
-    let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!() };
-    let pane = minted.panes[0];
+    let (mut sim, op, pane) = forked_up_to_its_binding();
 
     let restart = sim.intent(Intent::Restart { workspace: ws(), pane });
     sim.drive_leaving(&|cmd| matches!(cmd, Cmd::ReportBinding { .. }));
@@ -3159,26 +3333,25 @@ fn a_fork_taken_back_removes_its_checkout_and_then_its_branch() {
     let branch = at(&|clean| matches!(clean, Clean::Branch { name, .. } if name.starts_with("kd/app/"))).expect("its branch goes");
     assert!(branch > removed, "the branch once nothing checks it out: {:?}", sim.cleaned);
     assert!(sim.state.ops.is_empty());
+    assert_eq!(released(&sim), vec![(pane, false)], "its slot goes with its team");
 }
 
 /// A Close that takes a fork's pane before the binding came — its launch
 /// cancelled at the start boundary, so no session of it ever ends — ends the
 /// fork as one that did not finish, and waits for that end: nothing of the
-/// fork outlives it.
+/// fork outlives it. Both let go of the pane, the fork first: the Close's
+/// comes only once the fork has ended, and the page's answer ends it.
 #[test]
 fn a_fork_whose_pane_a_close_takes_before_its_binding_is_taken_back_and_the_close_waits_for_it() {
-    let (mut sim, ask, op) = forking();
-    sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
-    sim.send(Event::HookEnded { op });
-    sim.flush_journals();
-    sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
-    sim.save();
-    let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!() };
-    let pane = minted.panes[0];
+    let (mut sim, fork, pane) = forked_up_to_its_binding();
     assert_eq!(sim.pending_matching(|cmd| matches!(cmd, Cmd::ReportBinding { .. })).len(), 1);
 
     let close = sim.close(close_agent(pane.0));
+    sim.drive_leaving(&|cmd| matches!(cmd, Cmd::Release { .. }));
+    let releasing: Vec<OpId> = sim.pending_matching(|cmd| matches!(cmd, Cmd::Release { .. })).into_iter().map(|due| due.id.op).collect();
+    assert_eq!(releasing, vec![fork], "the fork's alone, the Close's after it");
     sim.drive();
+    assert_eq!(released(&sim), vec![(pane, false), (pane, false)], "the fork's, then the Close's");
     assert!(matches!(sim.answer(close), Some(Answer::Accepted { .. })));
     assert!(
         sim.cleaned.contains(&Clean::Discard { plugin: "claude".into(), paths: vec!["/c/scratch".into(), "/c/copy".into()] }),

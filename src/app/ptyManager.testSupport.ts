@@ -20,6 +20,7 @@ export interface DoorSession extends Session {
   write: ReturnType<typeof vi.fn<Session["write"]>>;
   resize: ReturnType<typeof vi.fn<Session["resize"]>>;
   stop: ReturnType<typeof vi.fn<Session["stop"]>>;
+  release: ReturnType<typeof vi.fn<Session["release"]>>;
 }
 
 /**
@@ -47,6 +48,7 @@ export function createSessionDoor() {
         write: vi.fn<Session["write"]>(() => Promise.resolve()),
         resize: vi.fn<Session["resize"]>(() => Promise.resolve()),
         stop: vi.fn<Session["stop"]>(() => Promise.resolve("exited")),
+        release: vi.fn<Session["release"]>(() => Promise.resolve("nothing")),
       };
     },
   };

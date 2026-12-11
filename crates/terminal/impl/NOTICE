@@ -1,0 +1,85 @@
+keepdeck-terminal
+
+src/infrastructure/paint is derived from ClaudeWrapper `crates/term_gpu`
+(github.com/arttttt/AnyClaude, commit b44ab96dccb2f308578e1a5173f818d88aeed35c),
+Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). Same author
+as KeepDeck. Each file derived from it names its origin and what changed in its
+first lines. What changed, file by file:
+
+- shaders/prim.wgsl, shaders/text.wgsl: everything is in the pane's physical
+  pixels, so the uniforms are the pane's size and scroll offset only (no scale
+  factor, no pads); the clip rect is gone, the target is the only clip. The
+  atlas sampling, the mono/colour switch and enhance_contrast are unchanged.
+  shaders/shadow.wgsl and shaders/roundrect.wgsl are not taken.
+- atlas.rs: the packer, the layers and the counter eviction are term_gpu's.
+  On wgpu 31 the texture binds as a 2D array whatever its layer count.
+  `size()` and the eviction generation have no reader yet and are gone;
+  `insert_raw` is private. `end_frame` is `end_tick`, counting the display
+  ticks that drew, and returns nothing: a glyph that finds no room is reported
+  where it is looked up (`AtlasFull`), so `Painter::draw` tells which pane was
+  drawn with glyphs missing. The packer's tests (tests/atlas.rs)
+  moved beside it, bodies unchanged.
+- aging.rs (new): the eviction the atlas and both tiers of the shape cache
+  had each written out — a tick count, a stamp per entry, the entries unused
+  for too many ticks dropped — written once.
+- instances.rs: instances are in physical pixels with no clip rect; their
+  bytes are bytemuck's instead of hand casts; the shadow, round-rect and
+  render-layer kinds are gone. `Instances` is new: a pane's buffer per kind,
+  kept across frames and grown only when a frame needs more.
+- pipeline.rs: on wgpu 31; the four copied pipeline descriptors are one
+  `instanced`; only the rect and glyph pipelines are kept; every pipeline draws
+  into the painter's one format.
+- renderer.rs: rewritten as mod.rs (`Painter`: one device, pipeline pair, glyph
+  atlas and text shaping per process; the clear colour is the Frame's),
+  pane.rs (`Pane`: a pane's uniforms and instance buffers, and its cell
+  measured from the face) and surface.rs (`PaneSurface`: a pane's surface over
+  its CAMetalLayer, configured opaque, sRGB, Fifo, three drawables; a frame is
+  acquire, draw, present instead of one call). No winit.
+- text.rs: the two-tier shape cache, the char fast path, face resolution and
+  rasterising are term_gpu's. The family is a name, not an enum; `shape` has
+  no wrap width and keeps a cluster's glyphs without cosmic-text's line;
+  `shape_char` reports no baseline; both glyph paths sit on the cell's
+  baseline, measured from the face's em metrics instead of term_gpu's
+  `FaceMetrics`, and a face with no advance for "M" is not resolved (no 0.6 em
+  guess); both tiers age through aging.rs; a subpixel mask folds through
+  `as_chunks`.
+- panel_render.rs: `mono_symbol_substitute` is taken verbatim (block.rs).
+  `populate_panel` is rewritten as populate.rs, reading a Frame where every
+  colour is already resolved — no palette and no colour constants.
+  `paint_block_char` is not taken: block.rs's `block_rects` is written from
+  the Unicode code chart. The native-glyph tests (tests/native_glyph.rs) are
+  ported to `block_rects` with the same cell and assertions.
+- selection.rs: `push_selection_rects` is replaced by drawing a Frame's
+  highlight spans; nothing else of it is taken.
+- label.rs, input.rs, paste.rs, scroll.rs, lib.rs and the examples are not
+  taken.
+
+The glyph atlas (packer, layers, frame-counter eviction) was adapted by
+ClaudeWrapper from warpdotdev/warp `crates/warpui` and `crates/warpui_core`,
+and `enhance_contrast` in shaders/text.wgsl comes from warpui's
+glyph_shader.wgsl, both under the MIT License:
+
+    MIT License
+
+    Copyright (C) 2020-2026 Denver Technologies, Inc.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the
+    "Software"), to deal in the Software without restriction, including
+    without limitation the rights to use, copy, modify, merge, publish,
+    distribute, sublicense, and/or sell copies of the Software, and to permit
+    persons to whom the Software is furnished to do so, subject to the
+    following conditions:
+
+    The above copyright notice and this permission notice shall be included
+    in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+    OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+    NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+    DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+    OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+    USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Nothing from Warp's AGPL-licensed crates (its `app/` among them) is copied.

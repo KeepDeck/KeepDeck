@@ -1,0 +1,208 @@
+keepdeck-vt
+
+Forked from ClaudeWrapper `crates/term_core` (github.com/arttttt/AnyClaude,
+commit b44ab96dccb2f308578e1a5173f818d88aeed35c), Apache License 2.0
+(https://www.apache.org/licenses/LICENSE-2.0). Same author as KeepDeck.
+
+The parser and the screen are ported from xterm.js 5.5.0
+(github.com/xtermjs/xterm.js), MIT License:
+
+  Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
+  Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com)
+  Copyright (c) 2012-2013, Christopher Jeffrey (https://github.com/chjj/)
+
+The width of a grapheme cluster follows the rules of string-width 8.3.0
+(github.com/sindresorhus/string-width), MIT License, Copyright (c) Sindre
+Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com).
+
+The sources were formatted with rustfmt. What changed in the fork, first while
+term_core's parsing and grid behaviour stood unchanged:
+
+- The package is `keepdeck-vt` (was `term_core`), with its own description;
+  the workspace-lints table and the `dump` example are gone.
+- The `TerminalEmulator` trait and `create_emulator` are removed: the trait had
+  one implementation, so its methods are `VtEmulator`'s own, with the same
+  names and bodies. `VtEmulator` no longer bumps a content sequence in
+  `process` and `resize`.
+- `RenderSnapshot` and `snapshot()` are removed (a deep clone only tests read);
+  the tests read `view()`. `cwd()` is added to `VtEmulator`, so the working
+  directory OSC 7 sets stays readable.
+- `grid()` and `grid_mut()` are removed. `Grid` is crate-private and no longer
+  re-exported; the methods that then had no caller are removed:
+  `Grid::cols`, `Grid::row`, `Grid::visible_iter`, `Grid::iter_all` and
+  `Grid::push_zerowidth`.
+- Public items that nothing but their own tests called are removed:
+  `Cell::push_zerowidth`, `CellExtra::push_zerowidth` with its byte cap,
+  `Cell::hyperlink`, `RenderView::visible_iter`, and `MouseProtocol`'s
+  `is_active`, `reports_motion`, `reports_bare_motion` and `is_sgr`. Each
+  comes back with the code that consumes it (the combining-mark producer, the
+  mouse encoder); the tests read the fields instead.
+- `Row::new`, `Row::blank`, `Row::resize`, `Row::clear_range`, `Cell::space`,
+  `Cell::blank`, `Cell::reset` and `CursorStyle::from_decscusr` are
+  crate-private: only `Grid` calls them. Where the screen starts in the rows
+  (`rows.len() - visible_rows`) is one function that `Grid` and `RenderView`
+  call, and `Grid::scrollback_len`, the same value, is gone.
+- The `parser` module is private, and `Parser`, `Action`, `SgrAction`,
+  `EraseMode`, `TabClear` and `PromptKind` are no longer re-exported.
+  `tests/parser_smoke.rs` moved beside the parser as `src/parser/tests.rs`.
+- `AnsiPalette` and `TermColor::to_rgba` are removed, and with them the theme
+  they held as colour literals. The xterm standard's part stays as
+  `xterm_256(index) -> Option<[u8; 3]>`: the 6×6×6 cube and the grey ramp.
+  The test of the palette is replaced by `tests/color.rs`.
+- `TermColor::Rgb(u8, u8, u8)` is `TermColor::Rgb { r, g, b }`. The unused
+  named indexes `TermColor::BLACK` … `TermColor::WHITE` are removed.
+- `Grid::scroll_offset_y` is removed (never read) and `content_seq()` with it.
+- `LineNo` is added in `src/lines/mod.rs`: a line of output's number.
+  `RenderView` carries its first row's, `first`, set by `view()` from the
+  lines evicted; `VtEmulator::lines_evicted()` is removed, the view's number
+  being the one way to read it.
+- Clippy findings are fixed where they stand: the DEC-mode loops in the parser
+  iterate the parameters, a manual `div_ceil` is `div_ceil`, a doc line no
+  longer reads as a list item, and a test loop iterates its cells.
+- Comments that named the removed items, ClaudeWrapper's renderer or its
+  design documents (a spec's or a research note's sections) are reworded to
+  the xterm or ECMA-48 behaviour they stand for.
+
+The parser and the screen were then rewritten to follow xterm.js 5.5.0:
+
+- The parser is a port of xterm's: the UTF-8 decoder (`Utf8ToUtf32`; a
+  malformed sequence is dropped, never U+FFFD), the VT500 transition table
+  over code points, params with sub-params, and OSC collection up to xterm's
+  payload limit. CSI and ESC dispatch by their exact prefix, intermediates
+  and final byte. One fix to xterm: continuation bytes held across chunks
+  are counted by number, so a sequence split after a `0x80` byte decodes.
+  DCS payloads are read and dropped.
+- `grid.rs` (with its rewrap) is replaced by a port of xterm's `Buffer`: the
+  line ring with its scrollback limit and evicted count, the cursor and its
+  pending wrap, the scroll region, tab stops, the saved cursor (DECSC), the
+  wrapped flags, erase, insert and delete, scroll, resize, and the reflow of
+  `BufferReflow.ts`. The main and alternate buffers switch as xterm's
+  `BufferSet` does, and both resize. Fixes to xterm: ED1 in the last
+  column clears the wrapped flag of the screen row below the cursor (xterm
+  clears that of held line `y + 1`, and throws on the last row); the
+  alternate buffer keeps no lines above its screen (xterm keeps the lines a
+  resize made it shorter by while hidden) and a resize cuts its lines to
+  the width; a row a cluster wider than two columns wrapped from gives its
+  cells but the empty ones the cluster left, and a narrowing reads the
+  rows as they were (xterm's reflow knows two columns at most).
+- Printing works by grapheme cluster as Ink counts it: UAX #29 cluster
+  boundaries (`unicode-segmentation`, a new dependency) and string-width's
+  widths, with the Unicode sets V8 knows generated into `src/width/sets.rs`
+  by a generator now only in git history. A cluster wider than two columns is
+  padded; one that widens or narrows moves the cursor; a default-ignorable
+  standing alone takes no cell; a cluster holds at most 32 code points. Fixes
+  to xterm's wide-character hygiene: inserting cells blanks a spacer left
+  without its head, a cut row blanks a wide head left without its spacer,
+  and the blanking of the cell after a run of prints is dropped (every
+  cluster is placed with its pair kept whole, so it could only break a pair
+  whose head still stands). A print run goes on across `process` calls and
+  across the switch between ASCII and the rest, and a resize ends it: xterm
+  begins one at each write, so its cells depend on where a write is cut.
+- The SGR pen carries the underline styles (4:0–4:5), the underline colour
+  (58/59), overline, protection and the hyperlink (OSC 8). REP, DECSC/DECRC
+  with the charsets, DECSTR, RIS, ED3, DECALN, DECSCA with DECSED/DECSEL,
+  LNM, the G0–G3 charsets with DEC graphics, IRM, origin mode, reverse
+  wraparound, and the DECRQM replies are xterm's. A fix to xterm: SGR 59
+  returns the underline to the text's colour, where xterm reads it back as
+  white.
+- `VtEmulator::new` takes a `Setup` (size, scrollback, base palette, LNM,
+  cursor blink); `process` returns how many bytes it consumed;
+  `take_changes` reports the changed lines. `RenderView` is opaque, with the
+  cursor shape and a `Colors` that resolves colour codes; `Cell` and `Row`
+  are read through methods. `xterm_256` is replaced by `Colors::indexed`.
+- The title, the working directory (OSC 7) and the prompt marks (OSC 133)
+  are read and dropped until the emulator reports them as facts.
+- The tests are one integration binary, `tests/vt.rs`, with shared helpers in
+  `tests/support`.
+
+Then the emulator learned the rest of what xterm.js 5.5.0 answers and
+reports, and the encoders of what the user does:
+
+- Replies follow xterm's handlers under KeepDeck's options: DA1 answers
+  `ESC[?1;2c` (was `ESC[?6c`), DA2 `ESC[>0;276;0c`, DECXCPR the cursor with
+  its `?`, DECRQM the whole private-mode table (2026 is unknown to xterm 5.5,
+  so it answers 0), DECRQSS (`DCS $ q`, the one DCS whose data is now
+  collected) each setting xterm reports; window operations (`CSI t`) answer
+  nothing. OSC 4/10/11/12 set the screen's colours, report them as the
+  browser terminal does (`rgb:rrrr/gggg/bbbb`, ended by `ESC \`), and OSC
+  104/110–112 restore them from the base palette; a set or a restore marks
+  every line changed.
+- The title and the icon name (OSC 0/1/2), the working directory (OSC 7),
+  the prompt marks (OSC 133, with their line and column) and the clipboard
+  requests (OSC 52, decoded as forgiving base64, a query never answered)
+  are `Fact`s the caller takes with `take_facts`, replacing the old title
+  and working-directory getters and the per-cell prompt marker.
+- `emit_focus` is replaced by `set_focused`: the emulator keeps the focus
+  (unfocused at first, kept by RIS) and reports a change while `?1004` is
+  on; each `?1004h` reports the focus as it stands, as the browser terminal
+  does. `tests/mouse_protocol.rs` became `tests/modes.rs`, with every mode
+  the caller reads.
+- Synchronized output (DEC 2026) is real: `process` stops right after the
+  sequence that closes an open update (`?2026l`, DECSTR or RIS) and returns
+  the bytes it read, and `end_synchronized_update` closes an update from
+  the caller.
+- The encoders of what the user does are new, each a port of xterm 5.5's
+  browser path on macOS with `macOptionIsMeta` off: `encode_key` (the
+  keydown's `evaluateKeyboardEvent` and the keypress that follows when the
+  keydown leaves it), `encode_paste` (`prepareTextForTerminal` and
+  `bracketTextForPaste`), `VtEmulator::report_mouse` (`CoreMouseService`),
+  `VtEmulator::wheel` (xterm's two wheel listeners: a report, arrow keys on
+  a screen without scrollback, or a view scroll) and
+  `VtEmulator::move_to_cell` (`moveToCellSequence`, for
+  Option+click). Two fixes to `moveToCellSequence`: a walk that would never
+  end sends nothing instead of hanging, and a row above the screen reads as
+  no line. A departure from `CoreMouseService` and the wheel listeners:
+  the mouse is reported in SGR only — a program that tracks it without
+  SGR (`?1006`, or `?1016`) hears none of it, its clicks and wheel the
+  terminal's as when it tracks nothing (`MouseProtocol::reported`), and
+  the DEFAULT encoding is gone.
+- The replies, the mouse, the paste, Option+click and the keys are checked
+  byte for byte against tables xterm 5.5 itself generated
+  (`tests/conformance/*.json`, written by generators since removed and
+  kept in git history); the mouse table's DEFAULT rows are read as the
+  program hearing nothing.
+- Printable ASCII takes a fast path: in ground, with no UTF-8 sequence
+  open, the parser hands a run of bytes 0x20–0x7E over as one `PrintAscii`,
+  and the screen writes it a row's part at a time, as printing it byte by
+  byte would (a charset that maps, or DECAWM off, prints it byte by byte;
+  the run's first byte joins a cluster that ends in a prepended mark).
+- `benches/vt.rs` measures the emulator on a pane's kinds of output; CI
+  runs it on every push, not gated.
+- `CellFlags::blink` and `CellFlags::overline` are removed: nothing outside
+  the crate reads them, and the crate reads the flags themselves.
+  `Cell::hyperlink` is back, for the pane's link handling; until that reads
+  it, the diff-run compares it with xterm's link.
+
+Then the history became a line store, in place of the ring's scrollback:
+
+- `src/lines/` keeps the main buffer's history as logical lines: a line that
+  leaves the screen whole is encoded once (UTF-8 text, style runs over a
+  palette its block shares, where its wide clusters fell, a header with its
+  width, the rows it arrived in and a hash) into blocks of 256 lines or
+  64 KiB of text, and laid out again at any width. The limit counts the
+  rows a line took at its arrival width and evicts whole lines; a line
+  still on the screen waits in the ring, a piece of 256 rows at a time when
+  it is longer. xterm keeps rows, evicts them one at a time and reflows its
+  whole history on a resize; here a resize lays the stored lines out anew
+  and pulls back only the lines the screen needs, keeping their numbers.
+- `LineNo` names a logical line, and the rows are `RowId`s (a line and a
+  row of it): the view yields `ShownRow`s, `RenderView::index_of` finds a
+  row by its id, `row()` gives a borrowed or laid-out row, and `first` is
+  the first held line. `Changes.lines` are logical lines, and a row whose
+  wrapped flag flips marks the lines whose numbers moved. `Fact::Prompt`
+  carries the cursor's line and its cell in that line.
+- ED3 and RIS no longer drop the history at once: they set it aside, and
+  `VtEmulator::close_frame` matches the lines printed since to it by their
+  hashes, so a program that clears and prints itself again keeps its line
+  numbers (older reprinted lines a cut history no longer held are skipped);
+  what was not printed again goes. `VtEmulator::set_history_limit` changes
+  the limit at once, and `VtEmulator::scan` reads the history's lines as
+  text, for search and selection.
+- A closed block of the history can be packed with LZ4 (`lz4_flex`):
+  `VtEmulator::take_pack_job` hands out the newest closed block the view
+  does not show (`VtEmulator::show`), `pack` runs on the caller's thread,
+  and `VtEmulator::install_packed` keeps the result if the block is still
+  there, unpacked and not shown. Packed blocks are read through a cache of
+  four unpacked bodies, which is why `scan` takes the emulator mutably.
+  `benches/history.rs` measures what packing saves and what it costs a
+  scroll, a search and a copy; it is run by hand.

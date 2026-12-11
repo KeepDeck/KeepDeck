@@ -53,13 +53,14 @@ mod tests {
     use super::*;
     use crate::domain::command::{Cmd, Outcome, Owner, Revision};
     use crate::domain::dir::Dir;
-    use crate::domain::ids::{AttemptId, PaneId, SessionId, TeamId, WorkspaceId};
+    use crate::domain::ids::{AttemptId, PaneId, TeamId, WorkspaceId};
     use crate::domain::journal::Ticket;
     use crate::domain::machine::snapshot::snapshot;
     use crate::domain::machine::{Clean, Event, Load};
     use crate::domain::model::{Answer, Consent, Draft, Intent, Place, Refusal, Site};
     use keepdeck_fsm_runtime::request::Response;
     use crate::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
+    use keepdeck_lifecycle_api::SessionId;
     use std::sync::Mutex;
     use std::time::Duration;
 

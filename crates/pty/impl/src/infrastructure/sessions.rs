@@ -1,0 +1,445 @@
+//! The sessions machine, running: its handler, the session table that owns
+//! the processes, the spawn door with the start boundary and the route of a
+//! session's output for its mode, and the doors that stop a session, write to
+//! it, resize it and ask who a caller speaks for.
+//! Its rules are [`crate::domain::sessions`]; a row's tag is the word of
+//! whoever builds the machine for whose session it is.
+
+use super::boundary::{Boundary, NotStarted};
+use super::delivery::{deliver, drain, end_after_fall, forward, DeliveryEnd};
+use super::output::{OutputQueue, OUTPUT_CAP_BYTES};
+use super::reader;
+use super::table::Table;
+use crate::domain::mode::{when_full, Refused, SessionMode, Writer};
+use crate::domain::screens::Screens;
+use crate::domain::sessions::{
+    self, CallerPlace, CallerRefusal, CallerVerdict, Door, Effect, Event, Named, Over, PaneSecrets,
+    Secret, Sessions, CALLER_WAIT, STOP_GRACE,
+};
+use crate::domain::wire::{resolve_command, SessionEvent, SpawnSpec, Stopped};
+use keepdeck_fsm_runtime::{supervised, Effects, Events, Runtime};
+use keepdeck_lifecycle_api::{AttemptId, PaneId, SessionId};
+use keepdeck_pty::{PtyOutput, PtySession, PtySpec, TermSize};
+use serde::Serialize;
+use std::io;
+use std::panic::{self, AssertUnwindSafe};
+use std::path::PathBuf;
+use std::sync::Arc;
+use ts_rs::TS;
+
+pub type Machine<T> = Runtime<Sessions<T>, Event<T>>;
+
+/// Why a write or a size did not reach a session's PTY: a code, for whoever
+/// words it.
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "pty/")]
+pub enum NotDriven {
+    /// The session takes nothing from this writer.
+    Refused { refusal: Refused },
+    /// The PTY did not take it: the system's error, as data.
+    Pty { error: String },
+}
+
+impl NotDriven {
+    fn pty(error: io::Error) -> NotDriven {
+        NotDriven::Pty {
+            error: error.to_string(),
+        }
+    }
+}
+
+/// The machine and what its handler and doors share.
+#[derive(Clone)]
+pub struct SessionMachine<T> {
+    pub machine: Machine<T>,
+    pub table: Arc<Table>,
+    pub boundary: Arc<Boundary>,
+}
+
+struct Handler {
+    table: Arc<Table>,
+}
+
+impl<T: Send + 'static> Effects<Effect, Event<T>> for Handler {
+    fn run(&mut self, effect: Effect, events: &Events<Event<T>>) {
+        match effect {
+            Effect::Term { id } => {
+                if let Some(session) = self.table.get(SessionId(id)) {
+                    let _ = session.signal_stop();
+                }
+            }
+            Effect::Kill { id } => {
+                let table = self.table.clone();
+                events.spawn(async move {
+                    // A handle already let go is a process already exited:
+                    // its exit is on its way, if it has not come.
+                    let sent = supervised(move || {
+                        if let Some(session) = table.get(SessionId(id)) {
+                            session.force_stop();
+                        }
+                        Ok(())
+                    })
+                    .await
+                    .is_ok();
+                    Some(Event::Killed { id, sent })
+                });
+            }
+        }
+    }
+}
+
+impl<T> SessionMachine<T>
+where
+    T: Clone + PartialEq + Send + Sync + 'static,
+{
+    /// Start the machine. Call where a tokio runtime is entered.
+    pub fn start() -> SessionMachine<T> {
+        let table = Arc::new(Table::default());
+        let machine = Runtime::start(
+            Sessions::default(),
+            sessions::update,
+            sessions::work,
+            Handler {
+                table: table.clone(),
+            },
+        );
+        SessionMachine {
+            machine,
+            table,
+            boundary: Arc::new(Boundary::default()),
+        }
+    }
+
+    fn alive(&self) -> bool {
+        self.machine.state().has_changed().is_ok()
+    }
+
+    /// Stop this exact session. Safe to ask again.
+    pub fn stop(&self, session: SessionId) {
+        self.machine.send(Event::Stop { id: session.0 });
+    }
+
+    /// The page that started the sessions is gone: every live one is
+    /// stopped, of either mode ([`Event::PageGone`]).
+    pub fn page_gone(&self) {
+        self.machine.send(Event::PageGone);
+    }
+
+    /// Stop this exact session and answer only once it is over — exited,
+    /// forced or unconfirmed.
+    pub async fn stop_and_wait(&self, session: SessionId) -> Stopped {
+        let mut states = self.machine.state();
+        if !states.borrow().value.rows.contains_key(&session.0) {
+            return Stopped::Unknown;
+        }
+        self.stop(session);
+        let over = states
+            .wait_for(|at| at.value.rows.get(&session.0).is_some_and(|row| row.over()))
+            .await
+            .map(|at| at.value.rows[&session.0].phase);
+        match over {
+            Ok(sessions::Phase::Over(Over::Exited)) => Stopped::Exited,
+            Ok(sessions::Phase::Over(Over::Forced)) => Stopped::Forced,
+            Ok(sessions::Phase::Over(Over::Unconfirmed { .. })) => Stopped::Unconfirmed,
+            _ => Stopped::Unknown,
+        }
+    }
+
+    /// Input from `writer`, for a session it may drive.
+    pub fn write(&self, session: SessionId, bytes: &[u8], writer: Writer) -> Result<(), NotDriven> {
+        self.driven(session, writer)?
+            .write(bytes)
+            .map_err(NotDriven::pty)
+    }
+
+    /// A new size from `writer`, for a session it may drive.
+    pub fn resize(
+        &self,
+        session: SessionId,
+        cols: u16,
+        rows: u16,
+        writer: Writer,
+    ) -> Result<(), NotDriven> {
+        self.driven(session, writer)?
+            .resize(cols, rows)
+            .map_err(NotDriven::pty)
+    }
+
+    /// The process `writer` may drive in `session`: a live one, and only by
+    /// its one writer ([`sessions::Sessions::accepts`]).
+    fn driven(&self, session: SessionId, writer: Writer) -> Result<Arc<PtySession>, NotDriven> {
+        let accepts = self
+            .machine
+            .state()
+            .borrow()
+            .value
+            .accepts(session.0, writer);
+        accepts.map_err(|refusal| NotDriven::Refused { refusal })?;
+        // A row live and a handle let go: its exit is being told.
+        self.table.get(session).ok_or(NotDriven::Refused {
+            refusal: Refused::NotLive,
+        })
+    }
+
+    /// The pane a caller at `door` speaks for: the one whose live terminal
+    /// process `peer` — as the kernel names it — stands in, when that
+    /// terminal's session holds `secret` and the process the caller `named`,
+    /// if any, belongs to that terminal too. Asked per request by whoever
+    /// lets a caller act for a pane.
+    ///
+    /// An early caller is waited for, up to [`CALLER_WAIT`] in all, because
+    /// one refused that early would stay refused: what the rule calls too
+    /// early to judge is waited for — the spawns under way, the terminal's
+    /// registration — and judged again, both processes located afresh,
+    /// since a terminal may have ended meanwhile. What the spent wait means
+    /// is the rule's ([`sessions::after_caller_wait`]).
+    pub async fn caller(
+        &self,
+        peer: Option<u32>,
+        secret: Option<&Secret>,
+        named: Named<u32>,
+        door: Door,
+    ) -> Result<PaneId, CallerRefusal> {
+        let deadline = tokio::time::Instant::now() + CALLER_WAIT;
+        let locate = || {
+            let place = peer.map_or(CallerPlace::Outside, |pid| self.table.locate(pid));
+            (place, named.map(|pid| self.table.locate(pid)))
+        };
+        let mut states = self.machine.state();
+        // A borrow of the state is a read lock the machine publishes under. So
+        // the processes are located first, the table's lock and the kernel
+        // asked with no borrow held, and each borrow ends with its statement:
+        // one held across the wait would stop the machine publishing the very
+        // row waited for.
+        let (place, named) = locate();
+        let mut verdict =
+            sessions::judge_caller(&states.borrow().value, &place, secret, &named, door);
+        if verdict == CallerVerdict::NotPlaced {
+            drop(tokio::time::timeout_at(deadline, self.table.opened()).await);
+            let (place, named) = locate();
+            verdict = sessions::judge_caller(&states.borrow().value, &place, secret, &named, door);
+        }
+        if let CallerVerdict::NotRegistered(id) = verdict {
+            let registered = states.wait_for(|at| at.value.rows.contains_key(&id));
+            drop(tokio::time::timeout_at(deadline, registered).await);
+            let (place, named) = locate();
+            verdict = sessions::judge_caller(&states.borrow().value, &place, secret, &named, door);
+        }
+        sessions::after_caller_wait(verdict)
+    }
+
+    /// The spawn door, for an attempt already admitted: the start boundary,
+    /// held across the OS spawn and the handle's transfer to the table; for a
+    /// Pane session its screen, opened at the spec's size before any output;
+    /// then the report to this machine, under `tag`, as the terminal of
+    /// `pane` when it is one. Until the session ends, a Bytes session's
+    /// output goes to `page`; a Pane session's to its screen, and the page
+    /// hears only its exit.
+    pub async fn open(
+        &self,
+        attempt: AttemptId,
+        tag: T,
+        pane: Option<PaneId>,
+        spec: SpawnSpec,
+        mut page: impl FnMut(SessionEvent) -> bool + Send + 'static,
+        screens: Arc<dyn Screens>,
+    ) -> Result<SessionId, NotStarted> {
+        let command = resolve_command(spec.command, std::env::var("SHELL").ok());
+        let secrets = spec.secrets.held();
+        log::info!(
+            "{}",
+            spawn_line(
+                &command,
+                &spec.args,
+                &spec.env,
+                spec.cwd.as_deref(),
+                &secrets
+            )
+        );
+        let (mode, cols, rows) = (spec.mode, spec.cols, spec.rows);
+        let pty = PtySpec {
+            command,
+            args: spec.args,
+            env: spec.env,
+            env_defaults: spec.env_defaults,
+            cwd: spec.cwd.map(PathBuf::from),
+            size: TermSize {
+                cols: spec.cols,
+                rows: spec.rows,
+            },
+        };
+        let this = self.clone();
+        let screen = screens.clone();
+        let crossed = supervised(move || {
+            let mut read: Option<PtyOutput> = None;
+            let crossed = this.boundary.cross(attempt, || {
+                // From the OS spawn until the handle is in the table, the
+                // process may run where no terminal places it: an early
+                // caller waits for this to end.
+                let _opening = this.table.opening();
+                let (session, output) = PtySession::spawn(pty).map_err(|e| e.to_string())?;
+                // No machine to own the session, or the app going: the door
+                // stops what it started itself, and reaps it.
+                if !this.alive() {
+                    session.force_stop();
+                    output.abandon(STOP_GRACE);
+                    return Err("the sessions machine is gone".into());
+                }
+                let id = match this.table.insert(session, pane) {
+                    Ok(id) => id,
+                    Err(refused) => {
+                        refused.force_stop();
+                        output.abandon(STOP_GRACE);
+                        return Err("the app is exiting".to_string());
+                    }
+                };
+                read = Some(output);
+                Ok(id)
+            });
+            Ok(match (crossed, read) {
+                (Ok(id), Some(output)) => this.screen(mode, id, cols, rows, output, &*screen),
+                (Err(why), _) => Err(why),
+                (Ok(_), None) => Err(NotStarted::Failed("the spawn did not finish".into())),
+            })
+        })
+        .await;
+        let (id, output) = match crossed {
+            Ok(opened) => opened?,
+            Err(_) => return Err(NotStarted::Failed("the spawn did not finish".into())),
+        };
+        let sent = self.machine.send(Event::Registered {
+            id: id.0,
+            tag,
+            secrets,
+            mode,
+        });
+        // The doors drive a session only once the machine has published its
+        // row: until then the screen's answer to the program's first bytes,
+        // or the page's first size, would be refused. So its output is read,
+        // and its id handed out, only once the row is there.
+        let mut states = self.machine.state();
+        let published = sent
+            && states
+                .wait_for(|at| at.value.rows.contains_key(&id.0))
+                .await
+                .is_ok();
+        if !published {
+            // No machine to own the session: the app is going.
+            self.unstart(mode, id, output, &*screens).await;
+            return Err(NotStarted::Failed("the sessions machine is gone".into()));
+        }
+        let (producer, events) = OutputQueue::new(OUTPUT_CAP_BYTES, when_full(mode)).split();
+        reader::start(output, producer, STOP_GRACE);
+        let this = self.clone();
+        std::thread::spawn(move || {
+            // A panic on the way — in the screen's glue, say — is caught, so
+            // the session still leaves the table and its end is still told.
+            let delivered = panic::catch_unwind(AssertUnwindSafe(|| match mode {
+                SessionMode::Bytes => deliver(&events, &format!("session {}", id.0), &mut page),
+                SessionMode::Pane => forward(&events, id, &*screens, &mut page),
+            }));
+            let end = delivered.unwrap_or(DeliveryEnd::Fell);
+            if matches!(end, DeliveryEnd::ChannelGone | DeliveryEnd::Fell) {
+                // Nobody hears it: what that means for the session is the
+                // machine's, by its mode, and its exit is still awaited here.
+                this.machine.send(Event::Unheard { id: id.0 });
+                let exited = drain(&events);
+                if end == DeliveryEnd::Fell {
+                    // One that panics again loses only the end it tells.
+                    let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+                        end_after_fall(mode, id, &*screens, exited, &mut page)
+                    }));
+                }
+            }
+            this.table.remove(id);
+            this.machine.send(Event::Exited { id: id.0 });
+        });
+        Ok(id)
+    }
+
+    /// A session started and never handed out: its process
+    /// let go, and a Pane session's screen — open already — told it ended.
+    async fn unstart(
+        &self,
+        mode: SessionMode,
+        id: SessionId,
+        output: PtyOutput,
+        screens: &dyn Screens,
+    ) {
+        let this = self.clone();
+        let _ = supervised(move || {
+            this.let_go(id, output);
+            Ok(())
+        })
+        .await;
+        if mode == SessionMode::Pane {
+            screens.exited(id);
+        }
+    }
+}
+
+impl<T> SessionMachine<T> {
+    /// A Pane session's screen, opened at its first size before any of its
+    /// output. Refused, the door stops what it started, reaps it and lets it
+    /// go: nothing is registered. A Bytes session has none.
+    fn screen(
+        &self,
+        mode: SessionMode,
+        id: SessionId,
+        cols: u16,
+        rows: u16,
+        output: PtyOutput,
+        screens: &dyn Screens,
+    ) -> Result<(SessionId, PtyOutput), NotStarted> {
+        if mode == SessionMode::Pane && screens.open(id, cols, rows).is_err() {
+            self.let_go(id, output);
+            return Err(NotStarted::NoScreen);
+        }
+        Ok((id, output))
+    }
+
+    /// A process the spawn door started and hands to nobody: stopped, out
+    /// of the table, reaped and let go. Blocks until it is.
+    fn let_go(&self, id: SessionId, output: PtyOutput) {
+        if let Some(session) = self.table.get(id) {
+            session.force_stop();
+        }
+        self.table.remove(id);
+        output.abandon(STOP_GRACE);
+    }
+}
+
+/// The one line that settles "which build / which args did this pane get"
+/// when a session-identity repro comes in. Env values stay private, the key
+/// names are what debugging needs. The pane's secrets are hidden by value
+/// wherever they stand: agents carry them inside arguments, as claude does in
+/// its `--mcp-config` JSON and codex in `-c mcp_servers…`, and nothing keeps
+/// one out of a command or a folder. So each argument is hidden as it is,
+/// before quoting could change how a secret reads, and then the whole line.
+fn spawn_line(
+    command: &str,
+    args: &[String],
+    env: &[(String, String)],
+    cwd: Option<&str>,
+    secrets: &PaneSecrets,
+) -> String {
+    let secrets = [&secrets.mcp, &secrets.bridge];
+    let hide = |text: &str| {
+        secrets
+            .iter()
+            .copied()
+            .flatten()
+            .fold(text.to_string(), |text, secret| {
+                text.replace(secret.expose(), "<secret>")
+            })
+    };
+    let args: Vec<String> = args.iter().map(|arg| hide(arg)).collect();
+    let keys: Vec<&str> = env.iter().map(|(key, _)| key.as_str()).collect();
+    hide(&format!(
+        "spawn: cmd={command} args={args:?} env={keys:?} cwd={cwd:?}"
+    ))
+}
+
+#[cfg(all(test, unix))]
+mod tests;

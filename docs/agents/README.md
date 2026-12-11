@@ -40,9 +40,9 @@ Shared cores in `packages/plugin-api` so far:
   after it detaches. So the secret alone proves nothing, and both doors —
   the MCP socket and the bridge's, unix sockets each — take the sender's
   process from the kernel and judge it by one rule (`judge_caller` in
-  `crates/keepdeck-pty/src/sessions.rs`): where it stands to a live pane's
-  terminal (`PtySession::standing`), and whether it names a secret that
-  door counts in that terminal's session.
+  `crates/pty/impl/src/domain/sessions.rs`): where it stands to a live pane's
+  terminal (`standing`, beside it in the crate's infrastructure), and
+  whether it names a secret that door counts in that terminal's session.
   - In the terminal's session, or started directly by a process that is
     (`ChildOfTerminal`): both doors. The parent clause admits agents that
     start their own helpers detached: kimi's MCP servers, and opencode

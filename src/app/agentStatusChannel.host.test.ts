@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
 import { useHost } from "../testing/host/host";
-import { startDeck, type Deck } from "../testing/host/deck";
+import { keys, startDeck, type Deck } from "../testing/host/deck";
 import { STUB_PLUGIN_ID, type StubAgentControl } from "../testing/host/stubPlugin";
 
 /**
@@ -52,7 +52,7 @@ describe("the status channel, on the host", () => {
       const { paneId } = await ready(d);
       expect(await d.report(paneId, status("turn-start"))).toBe(204);
       expect(stateOf(d, paneId)).toBe("working");
-      d.type(paneId, "exit 0");
+      await d.type(paneId, "exit 0");
       await until("its process exited", () => d.slot(paneId) === "exited");
       expect(activity(d, paneId)).toBeUndefined();
     });
@@ -63,7 +63,7 @@ describe("the status channel, on the host", () => {
       const other = await neighbour(d, paneId);
       expect(await d.report(paneId, status("turn-start"))).toBe(204);
       await waitsOn(d, other, "permission");
-      d.type(paneId, "exit 0");
+      await d.type(paneId, "exit 0");
       await until("the first exited, its activity gone", () => d.slot(paneId) === "exited" && activity(d, paneId) === undefined);
       expect(stateOf(d, other)).toBe("waiting");
     });
@@ -189,7 +189,7 @@ describe("the status channel, on the host", () => {
       const d = await open();
       const { paneId } = await ready(d);
       await waitsOn(d, paneId, "permission");
-      d.press(paneId, "\r");
+      await d.press(paneId, keys.enter);
       expect(stateOf(d, paneId)).toBe("working");
     });
 
@@ -198,7 +198,7 @@ describe("the status channel, on the host", () => {
       const { paneId } = await ready(d);
       await waitsOn(d, paneId, "question");
       // Enter last: the stub reads lines, and its next cue must start one.
-      for (const key of ["a", "\x1b[A", "\r"]) d.press(paneId, key);
+      for (const key of [keys.letter("a"), keys.up, keys.enter]) await d.press(paneId, key);
       expect(activity(d, paneId)).toMatchObject({ state: "waiting", reason: "question" });
       expect(await d.report(paneId, status("resumed", { reason: "question" }))).toBe(204);
       expect(stateOf(d, paneId)).toBe("working");
@@ -209,7 +209,7 @@ describe("the status channel, on the host", () => {
       const { paneId } = await ready(d);
       await waitsOn(d, paneId, "permission");
       // Scrolling back to see what is asked: an arrow, a page up, Alt+Left.
-      for (const key of ["\x1b[A", "\x1b[5~", "\x1bb"]) d.press(paneId, key);
+      for (const key of [keys.up, keys.pageUp, keys.wordLeft]) await d.press(paneId, key);
       expect(stateOf(d, paneId)).toBe("waiting");
     });
 
@@ -219,7 +219,7 @@ describe("the status channel, on the host", () => {
       const other = await neighbour(d, paneId);
       await waitsOn(d, paneId, "permission");
       await waitsOn(d, other, "permission");
-      d.press(other, "y");
+      await d.press(other, keys.letter("y"));
       expect(stateOf(d, paneId)).toBe("waiting");
       expect(stateOf(d, other)).toBe("working");
     });
@@ -227,8 +227,8 @@ describe("the status channel, on the host", () => {
     it("starts nothing where nothing waits: at an agent's prompt, or in a pane the deck has no agent for", async () => {
       const d = await open();
       const { paneId } = await ready(d);
-      d.press(paneId, "l");
-      d.press("shell-pane", "s");
+      await d.press(paneId, keys.letter("l"));
+      await d.press("shell-pane", keys.letter("s"));
       expect(stateOf(d, paneId)).toBe("ready");
       expect(activity(d, "shell-pane")).toBeUndefined();
     });
@@ -242,7 +242,7 @@ describe("the status channel, on the host", () => {
       // A hook beats the spawn's answer, and the pane waits while starting.
       await until("the pane waits", () => stateOf(d, paneId) === "waiting");
       expect(d.slot(paneId)).toBe("starting");
-      d.press(paneId, "\r");
+      await d.press(paneId, keys.enter);
       expect(stateOf(d, paneId)).toBe("waiting");
       spawned.release();
     });
@@ -256,7 +256,7 @@ describe("the status channel, on the host", () => {
       const tracker = d.runtime.statusTracker;
       d.dispose();
       deck = null;
-      d.press(paneId, "\r");
+      await d.press(paneId, keys.enter);
       expect(tracker.getSnapshot().panes.get(paneId)?.state).toBe("waiting");
     });
 
@@ -267,7 +267,7 @@ describe("the status channel, on the host", () => {
       const tracker = d.runtime.statusTracker;
       d.dispose();
       deck = null;
-      d.type(paneId, "exit 0");
+      await d.type(paneId, "exit 0");
       await aWhile();
       expect(tracker.getSnapshot().panes.get(paneId)?.state).toBe("working");
     });

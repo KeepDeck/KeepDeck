@@ -172,10 +172,10 @@ export interface MailManagerDeps {
    * prompt is precisely the event a held message waits for, and without
    * this the only thing that could notice would be the expiry timer. */
   subscribeActivity(listener: () => void): () => void;
-  /** Tell me when a pane's input channel appears. A terminal mounting emits
-   * no status, so this is the ONLY signal that a pane which reported
-   * nothing has become writable — and a pane that reports nothing is
-   * precisely the one waiting on this. */
+  /** Tell me when a pane's session changes — its program coming up among
+   * them. A session starting emits no status, so this is the ONLY signal
+   * that a pane which reported nothing has become writable — and a pane
+   * that reports nothing is precisely the one waiting on this. */
   subscribeChannels(listener: () => void): () => void;
   /** Nudge a pane into taking a turn WITHOUT handing it anything. The one
    * thing the terminal does: the turn fires the hook, and the hook is what

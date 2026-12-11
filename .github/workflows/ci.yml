@@ -94,6 +94,10 @@ jobs:
       - name: Clippy is clean
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # keepdeck-vt's speed on every run, not gated: a slowdown shows in the log.
+      - name: Emulator benchmarks
+        run: cargo bench -p keepdeck-vt --bench vt -- --quick --noplot
+
       # The host harness's binary (kd-host) is the app on Tauri's test
       # runtime, built only under its feature: linted under it too.
       - name: Clippy is clean with the host harness

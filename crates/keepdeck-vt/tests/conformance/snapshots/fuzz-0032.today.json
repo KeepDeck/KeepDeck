@@ -1,0 +1,30 @@
+{
+  "xterm": "xterm.js 5.5.0",
+  "reference": "today",
+  "stream": "fuzz-0032",
+  "referenceError": null,
+  "widths": [[65533,1]],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""]
+  ],
+  "lines": [
+    [0,"x#GX=u*vWE2%]D?DufI2.aQk\\Rv&>NTqY",[],[[0,0]]],
+    [1,"&QzYR3&t-Xs`rfFm^f(0.+7q{W(rZlL#|",[],[[0,0]]],
+    [1,"\"C\"E \\t}V..3[{,2Brm*L}NwA.SC+0ui=",[],[[0,0]]],
+    [1,"-}{{%#L3aKgH3>*>*v6d,;u4*Z$qES0)r",[],[[0,0]]],
+    [1,"djp\"if8a{(*980aywCy_l-m7~-eY5\\2zo",[],[[0,0]]],
+    [1,"~q1B;VgiK6RFJ#P,RC`lVv)psq0$QDv8#",[],[[0,0]]],
+    [1,"C5>f T0Hc7Cy^Ac-F&==`:mTI<4-d Pb!",[],[[0,0]]],
+    [1,"AA,FQHj#Xh*pP<+/m||%vVglSRVq+>rjU",[],[[0,0]]],
+    [1,"S#k=,U[?gWq:h8T< '7\"DJDercL8_>R #",[],[[0,0]]],
+    [1,"W+b/Fb7+yJ7pfg/#*d<Beu!xJ;f)>B&HS",[],[[0,0]]],
+    [1,"mczeae$SocWOeVPJ]{@W##%Gzd39[2lDo",[],[[0,0]]],
+    [1,"u'6:p&F UcS#'#zgDj9KTug(q0_BG[1T{",[],[[0,0]]],
+    [1,"-JC6*3*Rp?W0? 'Zav",[],[[0,0]]],
+    [0,"",[],[[0,0]]]
+  ],
+  "points": [
+    {"step":4,"buffer":"normal","history":0,"held":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,13,13,13,13,13,13,13,13],"cursor":[18,12,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":6,"buffer":"normal","history":0,"held":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,13,13,13,13,13,13,13,13],"cursor":[18,12,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

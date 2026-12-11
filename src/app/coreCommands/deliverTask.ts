@@ -1,4 +1,5 @@
-import { SETTLE_MS, paneInputReady, submitToPane } from "../paneInput";
+import { inputTerminal } from "../../ipc/terminal";
+import { livePaneSession } from "../ptyManager";
 
 /**
  * Delivering a spawn's initial task into its pane.
@@ -9,34 +10,30 @@ import { SETTLE_MS, paneInputReady, submitToPane } from "../paneInput";
  * in one sentence.
  */
 
-/** How long task delivery waits for the pane's PTY writer to APPEAR — a
- * worktree create plus a CLI start can take a while. Readiness = "the input
- * writer exists" is an MVP heuristic, replaced by a real CLI-ready signal
- * when one exists.
- *
- * How long to wait after that is not decided here: `SETTLE_MS` is the one
- * answer to "the writer exists, but is the CLI READING yet", and this module
- * had its own copy of the same 1500ms with a comment pointing at it. */
+/** How long task delivery waits for the pane's session to come up — a
+ * worktree create plus a CLI start can take a while. Whether its program
+ * reads yet is not decided here: the pane's terminal holds what the deck
+ * writes until its program has had the time to start, and writes it then,
+ * in order. */
 const TASK_POLL_MS = 200;
 const TASK_POLL_TRIES = 300;
 
-/** Deliver a spawn's initial task into the pane once its session is live.
- * Fire-and-forget from the spawn handler: the spawn's outcome is the pane,
- * not the task. Returns whether the text was written. */
+/** Deliver a spawn's initial task into the pane once its session is live:
+ * pasted, then sent, as the deck's. Fire-and-forget from the spawn handler:
+ * the spawn's outcome is the pane, not the task. Returns whether the pane's
+ * terminal took it. */
 export async function deliverTask(
   paneIdToWrite: string,
   text: string,
   wait: (ms: number) => Promise<void> = (ms) =>
     new Promise((resolve) => setTimeout(resolve, ms)),
 ): Promise<boolean> {
-  for (let i = 0; i < TASK_POLL_TRIES && !paneInputReady(paneIdToWrite); i++) {
+  for (let i = 0; i < TASK_POLL_TRIES && livePaneSession(paneIdToWrite) === null; i++) {
     await wait(TASK_POLL_MS);
   }
-  if (!paneInputReady(paneIdToWrite)) return false;
-  await wait(SETTLE_MS);
-  // The PASTE channel with a submit after it — one gesture, owned by
-  // `paneInput`. The raw TYPE channel (pane.write mode:"type") inserts
-  // printables + LF inline for editable input; it needs LF normalisation,
-  // which deliverTask has no reason to take on here.
-  return submitToPane(paneIdToWrite, text);
+  const session = livePaneSession(paneIdToWrite);
+  if (session === null) return false;
+  // One gesture, framed and ordered by the terminal: the text as a paste,
+  // then Enter as its own write — a CR inside the paste would be content.
+  return (await inputTerminal(session, { kind: "paste", text, submit: true, by: "deck" })) === "taken";
 }

@@ -1,0 +1,616 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { present } from "@keepdeck/plugin-api/testing";
+import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
+import type { CssPoint } from "../ipc/generated/terminal/CssPoint";
+import type { Findings } from "../ipc/generated/terminal/Findings";
+import type { Input } from "../ipc/generated/terminal/Input";
+import type { Layout } from "../ipc/generated/terminal/Layout";
+import type { Link } from "../ipc/generated/terminal/Link";
+import type { TerminalFact } from "../ipc/generated/terminal/TerminalFact";
+import type { ViewTerminal } from "../ipc/generated/terminal/ViewTerminal";
+import type { Claim } from "../ipc/terminal";
+import { heard, NO_FACTS } from "../presentation/terminal/surfaceFacts";
+
+// The terminal core's doors: what the surface sends each terminal, in order,
+// and what else it asks of them.
+const core = vi.hoisted(() => ({ sent: [] as { session: number; input: Input }[], asked: [] as unknown[][], layouts: [] as Layout[], laid: [] as ViewTerminal[][], link: null as Link | null }));
+vi.mock("../ipc/terminal", () => ({
+  inputTerminal: (session: number, input: Input) => {
+    core.sent.push({ session, input });
+    return Promise.resolve("taken");
+  },
+  layoutTerminals: (layout: Layout, terminals: ViewTerminal[]) => {
+    core.layouts.push(layout);
+    core.laid.push(terminals);
+    return Promise.resolve();
+  },
+  copyTerminal: (...args: unknown[]) => {
+    core.asked.push(["copy", ...args]);
+    return Promise.resolve({ kind: "text", lines: 1, bytes: 1 });
+  },
+  selectTerminal: (...args: unknown[]) => {
+    core.asked.push(["select", ...args]);
+    return Promise.resolve("taken");
+  },
+  claimTerminalWheel: (...args: unknown[]) => {
+    core.asked.push(["wheel", ...args]);
+    return Promise.resolve();
+  },
+  terminalLink: (...args: unknown[]) => {
+    core.asked.push(["link", ...args]);
+    return Promise.resolve(core.link);
+  },
+  searchTerminal: (...args: unknown[]) => {
+    core.asked.push(["search", ...args]);
+    return Promise.resolve("taken");
+  },
+}));
+
+import { startTerminalSurface, type Hole, type HoleCalls, type TerminalSurface } from "./terminalSurface";
+import type { TerminalWindow } from "./terminalWindow";
+
+/** A page life's terminals as the surface reads them, their facts told by
+ * the case — the claim's answer, unless a case gives one, never in, so the
+ * surface lays nothing out. */
+function windowTold(answer: Promise<Claim | null> = new Promise(() => {})) {
+  let facts = NO_FACTS;
+  const listeners = new Set<(fact: TerminalFact) => void>();
+  const terminals: TerminalWindow = {
+    claim: () => answer,
+    claimed: () => answer,
+    facts: () => facts,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    dispose() {},
+  };
+  return {
+    terminals,
+    tell(fact: TerminalFact) {
+      facts = heard(facts, fact);
+      for (const listener of [...listeners]) listener(fact);
+    },
+  };
+}
+
+/** What a hole calls on, none of which a case asks for. */
+const NO_CALLS: HoleCalls = { open() {}, hint() {}, find() {}, found() {} };
+
+/** A hole as TerminalHole renders it: its box, its text input in it. */
+function holeElement(): { element: HTMLElement; input: HTMLTextAreaElement } {
+  const element = document.body.appendChild(document.createElement("div"));
+  const input = element.appendChild(document.createElement("textarea"));
+  return { element, input };
+}
+
+const SESSION: SessionId = 7;
+const sent = () => core.sent.filter(({ session }) => session === SESSION).map(({ input }) => input);
+
+/** A composition event carrying `data`, as WebKit gives it: happy-dom's
+ * CompositionEvent takes no `data`. */
+function composition(type: string, data: string): Event {
+  return Object.defineProperty(new Event(type), "data", { value: data });
+}
+
+/** Put `data` into the input as a browser does: its value, then `input` of
+ * `inputType` — typing, unless said. */
+function typeInto(input: HTMLTextAreaElement, data: string, inputType = "insertText"): void {
+  input.value += data;
+  input.dispatchEvent(new InputEvent("input", { inputType, data }));
+}
+
+describe("the terminal surface's holes, their text input", () => {
+  let told: ReturnType<typeof windowTold>;
+  let hole: { element: HTMLElement; input: HTMLTextAreaElement };
+  let found: number;
+  let findings: Findings[];
+  let held: Hole;
+  let letGo: () => void;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    core.sent.splice(0);
+    core.asked.splice(0);
+    document.body.innerHTML = "";
+    told = windowTold();
+    hole = holeElement();
+    found = 0;
+    findings = [];
+    held = startTerminalSurface(told.terminals).hole(hole.element, SESSION, { ...NO_CALLS, find: () => (found += 1), found: (said) => findings.push(said) });
+    letGo = held.release;
+  });
+
+  afterEach(() => {
+    letGo();
+    vi.useRealTimers();
+  });
+
+  it("sends a composition as it changes, then none and its text once it has ended, the input left empty", () => {
+    hole.input.dispatchEvent(composition("compositionstart", ""));
+    hole.input.dispatchEvent(composition("compositionupdate", "ni"));
+    typeInto(hole.input, "ni");
+    hole.input.dispatchEvent(composition("compositionupdate", "你"));
+    hole.input.value = "你";
+    hole.input.dispatchEvent(composition("compositionend", "你"));
+    // Its end is read once the browser has put its text in.
+    expect(sent()).toEqual([
+      { kind: "compose", view: 1, text: "" },
+      { kind: "compose", view: 1, text: "ni" },
+      { kind: "compose", view: 1, text: "你" },
+    ]);
+    vi.runAllTimers();
+    expect(sent().slice(3)).toEqual([
+      { kind: "compose", view: 1, text: "" },
+      { kind: "text", text: "你", submit: false, by: "person", view: 1 },
+    ]);
+    expect(hole.input.value).toBe("");
+  });
+
+  it("sends text that arrives outside a composition as it comes — dictation, the emoji picker", () => {
+    typeInto(hole.input, "hello");
+    typeInto(hole.input, "😀");
+    typeInto(hole.input, "world", "insertReplacementText");
+    expect(sent()).toEqual([
+      { kind: "text", text: "hello", submit: false, by: "person", view: 1 },
+      { kind: "text", text: "😀", submit: false, by: "person", view: 1 },
+      { kind: "text", text: "world", submit: false, by: "person", view: 1 },
+    ]);
+    expect(hole.input.value).toBe("");
+  });
+
+  it("drops what an undo or a drop puts in the input, sending none of it", () => {
+    typeInto(hole.input, "你好", "historyUndo");
+    expect(hole.input.value).toBe("");
+    typeInto(hole.input, "/tmp/x", "insertFromDrop");
+    expect([sent(), hole.input.value]).toEqual([[], ""]);
+  });
+
+  it("sends the keys the classifier sends, held from the page when it says so", () => {
+    const enter = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, cancelable: true });
+    hole.input.dispatchEvent(enter);
+    // A modifier alone is the browser's.
+    const shift = new KeyboardEvent("keydown", { key: "Shift", keyCode: 16, cancelable: true });
+    hole.input.dispatchEvent(shift);
+    expect(sent()).toEqual([{ kind: "key", view: 1, press: { key: "Enter", shift: false, alt: false, ctrl: false, meta: false } }]);
+    expect([enter.defaultPrevented, shift.defaultPrevented]).toEqual([true, false]);
+  });
+
+  it("copies the view's selection on Cmd+C and a copy while the view says it selects, and selects all on Cmd+A", () => {
+    const key = (code: string, key: string) => new KeyboardEvent("keydown", { code, key, keyCode: key.toUpperCase().charCodeAt(0), metaKey: true, cancelable: true });
+    const copied = () => core.asked.filter(([door]) => door === "copy");
+    // Nothing selected: Cmd+C is any Cmd chord, and a copy is the page's.
+    const early = key("KeyC", "c");
+    hole.input.dispatchEvent(early);
+    const pageCopy = new Event("copy", { cancelable: true });
+    hole.input.dispatchEvent(pageCopy);
+    expect([early.defaultPrevented, pageCopy.defaultPrevented, copied()]).toEqual([false, false, []]);
+    expect(sent()).toHaveLength(1);
+
+    told.tell({ kind: "selected", view: 1, has: true });
+    // Another view's selection is not this one's.
+    told.tell({ kind: "selected", view: 2, has: false });
+    const chord = key("KeyC", "с");
+    hole.input.dispatchEvent(chord);
+    const menuCopy = new Event("copy", { cancelable: true });
+    hole.input.dispatchEvent(menuCopy);
+    expect(copied()).toEqual([
+      ["copy", SESSION, 1],
+      ["copy", SESSION, 1],
+    ]);
+    expect([chord.defaultPrevented, menuCopy.defaultPrevented]).toEqual([true, true]);
+    expect(sent()).toHaveLength(1);
+
+    told.tell({ kind: "selected", view: 1, has: false });
+    hole.input.dispatchEvent(new Event("copy", { cancelable: true }));
+    expect(copied()).toHaveLength(2);
+
+    const all = key("KeyA", "a");
+    hole.input.dispatchEvent(all);
+    expect(core.asked[core.asked.length - 1]).toEqual(["select", SESSION, 1, "all"]);
+    expect(all.defaultPrevented).toBe(true);
+  });
+
+  it("opens the hole's find on Cmd+F, by its physical key, sending the terminal nothing", () => {
+    const chord = (key: string, init: KeyboardEventInit = {}) => new KeyboardEvent("keydown", { code: "KeyF", key, keyCode: 70, metaKey: true, cancelable: true, ...init });
+    const find = chord("а");
+    hole.input.dispatchEvent(find);
+    expect([found, find.defaultPrevented, sent()]).toEqual([1, true, []]);
+    // ⌃⌘F is the system's full screen: sent, and left to it.
+    const fullScreen = chord("f", { ctrlKey: true });
+    hole.input.dispatchEvent(fullScreen);
+    expect([found, fullScreen.defaultPrevented, sent()]).toEqual([1, false, [{ kind: "key", view: 1, press: expect.objectContaining({ ctrl: true, meta: true }) }]]);
+  });
+
+  it("searches in the hole's view, in order, and nowhere once the hole is let go", () => {
+    held.search({ kind: "find", query: "файл", options: { matchCase: false, regex: false, wholeWord: true }, offered: true, asked: 1 });
+    held.search({ kind: "older" });
+    letGo();
+    held.search({ kind: "end" });
+    expect(core.asked).toEqual([
+      ["search", SESSION, 1, { kind: "find", query: "файл", options: { matchCase: false, regex: false, wholeWord: true }, offered: true, asked: 1 }],
+      ["search", SESSION, 1, { kind: "older" }],
+    ]);
+  });
+
+  it("hands what its view says its search finds to the hole, nothing of another view's, and nothing once let go", () => {
+    const counted: Findings = { kind: "counted", asked: 1, query: "файл", count: 2, current: 1, scanning: false, capped: false };
+    told.tell({ kind: "found", view: 1, findings: counted });
+    told.tell({ kind: "found", view: 2, findings: { kind: "ended", asked: 1 } });
+    letGo();
+    told.tell({ kind: "found", view: 1, findings: { kind: "ended", asked: 1 } });
+    expect(findings).toEqual([counted]);
+  });
+
+  it("reads a paste in the terminal, from the pasteboard, and not in the input", () => {
+    const paste = new Event("paste", { cancelable: true });
+    hole.input.dispatchEvent(paste);
+    expect(sent()).toEqual([{ kind: "pasteboard", view: 1 }]);
+    expect(paste.defaultPrevented).toBe(true);
+  });
+
+  it("gives the view its input's focus, and takes it back when the hole goes while it has it", () => {
+    hole.input.dispatchEvent(new FocusEvent("focus"));
+    hole.input.dispatchEvent(new FocusEvent("blur"));
+    hole.input.dispatchEvent(new FocusEvent("focus"));
+    letGo();
+    // Gone: its input is the terminal's no more.
+    typeInto(hole.input, "late");
+    expect(sent()).toEqual([
+      { kind: "focus", view: 1, on: true },
+      { kind: "focus", view: 1, on: false },
+      { kind: "focus", view: 1, on: true },
+      { kind: "focus", view: 1, on: false },
+    ]);
+  });
+
+  it("puts the input where the terminal says its caret stands, a cell in size", () => {
+    told.tell({ kind: "scale", scale: 2 });
+    told.tell({ kind: "cellMetrics", cell: { width: 16, height: 32 } });
+    told.tell({ kind: "caret", view: 1, col: 10, row: 3 });
+    expect([hole.input.style.left, hole.input.style.top, hole.input.style.width, hole.input.style.height]).toEqual(["80px", "48px", "8px", "16px"]);
+    // Another view's caret moves nothing here.
+    told.tell({ kind: "caret", view: 2, col: 0, row: 0 });
+    expect(hole.input.style.left).toBe("80px");
+  });
+});
+
+describe("the terminal surface's holes, the pointer and the wheel over them", () => {
+  let told: ReturnType<typeof windowTold>;
+  let hole: { element: HTMLElement; input: HTMLTextAreaElement };
+  let letGo: () => void;
+  let frames: Map<number, FrameRequestCallback>;
+  let captured: number[];
+  let opened: [Link, CssPoint][];
+  let hinted: CssPoint[];
+
+  /** Run the frames asked for so far. */
+  const frame = () => {
+    const due = [...frames.values()];
+    frames.clear();
+    for (const run of due) run(0);
+  };
+  const pointed = () => sent().flatMap((input) => (input.kind === "pointer" ? [input.pointer] : []));
+  const mouse = (type: string, init: MouseEventInit) => new MouseEvent(type, { cancelable: true, ...init });
+  const pointer = (type: string, init: PointerEventInit) => new PointerEvent(type, { pointerId: 1, ...init });
+  const NONE = { shift: false, alt: false, ctrl: false, meta: false };
+  /** A wheel event at a point, as WebKit gives it: happy-dom's WheelEvent
+   * is no MouseEvent and has no point. */
+  const wheel = (clientX: number, clientY: number) =>
+    Object.defineProperties(new WheelEvent("wheel", { deltaY: 4, cancelable: true }), { clientX: { value: clientX }, clientY: { value: clientY } });
+
+  beforeEach(() => {
+    core.sent.splice(0);
+    core.asked.splice(0);
+    document.body.innerHTML = "";
+    frames = new Map();
+    let next = 1;
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => {
+      frames.set(next, run);
+      return next++;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
+    told = windowTold();
+    hole = holeElement();
+    // The hole's box stands at (100, 50) on the page.
+    hole.element.getBoundingClientRect = () => DOMRect.fromRect({ x: 100, y: 50, width: 400, height: 200 });
+    captured = [];
+    hole.element.setPointerCapture = (id: number) => void captured.push(id);
+    opened = [];
+    hinted = [];
+    const calls: HoleCalls = { ...NO_CALLS, open: (link, at) => opened.push([link, at]), hint: (at) => hinted.push(at) };
+    core.link = null;
+    letGo = startTerminalSurface(told.terminals).hole(hole.element, SESSION, calls).release;
+  });
+
+  afterEach(() => {
+    letGo();
+    vi.unstubAllGlobals();
+  });
+
+  it("sends a press at once, from the hole's corner, with its clicks — the hole's input focused and nothing left to the page", () => {
+    hole.element.dispatchEvent(pointer("pointerdown", { clientX: 110, clientY: 70, button: 0, buttons: 1 }));
+    const press = mouse("mousedown", { clientX: 110, clientY: 70, button: 0, buttons: 1, detail: 2, shiftKey: true });
+    hole.element.dispatchEvent(press);
+    expect(pointed()).toEqual([{ at: { x: 10, y: 20 }, button: "left", action: "down", clicks: 2, mods: { ...NONE, shift: true } }]);
+    expect(press.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(hole.input);
+    expect(captured).toEqual([1]);
+  });
+
+  it("sends at most one move a frame, the last, out of the hole too, and the move before a release first", () => {
+    hole.element.dispatchEvent(mouse("mousedown", { clientX: 110, clientY: 70, button: 0, buttons: 1, detail: 1 }));
+    hole.element.dispatchEvent(pointer("pointermove", { clientX: 120, clientY: 70, buttons: 1 }));
+    hole.element.dispatchEvent(pointer("pointermove", { clientX: 130, clientY: 70, buttons: 1 }));
+    expect(pointed()).toHaveLength(1);
+    frame();
+    // Held, the pointer moves out of the hole and still reaches its view.
+    hole.element.dispatchEvent(pointer("pointermove", { clientX: 90, clientY: 300, buttons: 1 }));
+    hole.element.dispatchEvent(pointer("pointerup", { clientX: 90, clientY: 300, button: 0, buttons: 0 }));
+    expect(pointed().map(({ at, button, action }) => [action, button, at.x, at.y])).toEqual([
+      ["down", "left", 10, 20],
+      ["move", "left", 30, 20],
+      ["move", "left", -10, 250],
+      ["up", "left", -10, 250],
+    ]);
+    // The move sent with the release is owed no frame.
+    frame();
+    expect(pointed()).toHaveLength(4);
+  });
+
+  it("moves a hover, and moves the pointer out of the hole as it leaves, at once — onto what covers the hole too", () => {
+    hole.element.dispatchEvent(pointer("pointermove", { clientX: 150, clientY: 60 }));
+    frame();
+    hole.element.dispatchEvent(pointer("pointerleave", { clientX: 520, clientY: 60 }));
+    // Onto a bar over the hole's top right: its point is still in the box.
+    hole.element.dispatchEvent(pointer("pointermove", { clientX: 470, clientY: 100 }));
+    hole.element.dispatchEvent(pointer("pointerleave", { clientX: 480, clientY: 80 }));
+    expect(pointed().map(({ at, button, action }) => [action, button, at.x, at.y])).toEqual([
+      ["move", "none", 50, 10],
+      ["move", "none", 420, 10],
+      ["move", "none", 370, 50],
+      ["move", "none", 401, 30],
+    ]);
+    frame();
+    expect(pointed()).toHaveLength(4);
+  });
+
+  it("shows the cursor its view says the pointer shows there, text until it says one", () => {
+    expect(hole.element.style.cursor).toBe("text");
+    told.tell({ kind: "hover", view: 1, cursor: "pointer", link: true });
+    expect(hole.element.style.cursor).toBe("pointer");
+    told.tell({ kind: "hover", view: 2, cursor: "crosshair", link: false });
+    told.tell({ kind: "hover", view: 1, cursor: "text", link: false });
+    expect(hole.element.style.cursor).toBe("text");
+  });
+
+  it("opens the link its view finds under a Cmd-click, which the view hears nothing of", async () => {
+    core.link = { kind: "url", target: "https://a.b/c" };
+    told.tell({ kind: "hover", view: 1, cursor: "pointer", link: true });
+    hole.element.dispatchEvent(mouse("mousedown", { clientX: 130, clientY: 60, button: 0, buttons: 1, detail: 1, metaKey: true }));
+    hole.element.dispatchEvent(pointer("pointermove", { clientX: 140, clientY: 60, buttons: 1, metaKey: true }));
+    frame();
+    hole.element.dispatchEvent(pointer("pointerup", { clientX: 140, clientY: 60, button: 0, buttons: 0, metaKey: true }));
+    await vi.waitFor(() => expect(opened).toHaveLength(1));
+    expect(opened).toEqual([[{ kind: "url", target: "https://a.b/c" }, { x: 30, y: 10 }]]);
+    expect(core.asked).toEqual([["link", SESSION, 1, { x: 30, y: 10 }]]);
+    expect(pointed()).toEqual([]);
+    // Nothing there by the time it asks: nothing opens.
+    core.link = null;
+    hole.element.dispatchEvent(mouse("mousedown", { clientX: 300, clientY: 60, button: 0, buttons: 1, detail: 1, metaKey: true }));
+    await vi.waitFor(() => expect(core.asked).toHaveLength(2));
+    await Promise.resolve();
+    expect(opened).toHaveLength(1);
+  });
+
+  it("sends a Cmd-press where its view says no link is to the view, as any press", () => {
+    hole.element.dispatchEvent(mouse("mousedown", { clientX: 130, clientY: 60, button: 0, buttons: 1, detail: 1, metaKey: true }));
+    expect(pointed()).toEqual([{ at: { x: 30, y: 10 }, button: "left", action: "down", clicks: 1, mods: { ...NONE, meta: true } }]);
+    expect(core.asked).toEqual([]);
+  });
+
+  it("releases a press whose pointer was cancelled, or lost its capture, once", () => {
+    const actions = () => pointed().map(({ action, button }) => [action, button]);
+    for (const lost of ["pointercancel", "lostpointercapture"]) {
+      core.sent.splice(0);
+      hole.element.dispatchEvent(mouse("mousedown", { clientX: 110, clientY: 70, button: 0, buttons: 1, detail: 1 }));
+      hole.element.dispatchEvent(pointer(lost, { clientX: 120, clientY: 70, button: -1, buttons: 0 }));
+      expect(actions(), lost).toEqual([
+        ["down", "left"],
+        ["up", "left"],
+      ]);
+    }
+    // The capture a cancelled pointer loses after it releases nothing more.
+    hole.element.dispatchEvent(pointer("lostpointercapture", { clientX: 120, clientY: 70, button: -1, buttons: 0 }));
+    expect(pointed()).toHaveLength(2);
+    // Nor does the capture a release as usual loses after it.
+    hole.element.dispatchEvent(mouse("mousedown", { clientX: 110, clientY: 70, button: 0, buttons: 1, detail: 1 }));
+    hole.element.dispatchEvent(pointer("pointerup", { clientX: 110, clientY: 70, button: 0, buttons: 0 }));
+    hole.element.dispatchEvent(pointer("lostpointercapture", { clientX: 110, clientY: 70, button: -1, buttons: 0 }));
+    expect(pointed()).toHaveLength(4);
+  });
+
+  it("tells a plain click where its view says a link is how to open it, the press its view's all the same", () => {
+    hole.element.dispatchEvent(mouse("mousedown", { clientX: 130, clientY: 60, button: 0, buttons: 1, detail: 1 }));
+    told.tell({ kind: "hover", view: 1, cursor: "pointer", link: true });
+    hole.element.dispatchEvent(mouse("mousedown", { clientX: 135, clientY: 62, button: 0, buttons: 1, detail: 1 }));
+    expect(hinted).toEqual([{ x: 35, y: 12 }]);
+    expect(pointed().map(({ action }) => action)).toEqual(["down", "down"]);
+    told.tell({ kind: "hover", view: 1, cursor: "text", link: false });
+    hole.element.dispatchEvent(mouse("mousedown", { clientX: 135, clientY: 62, button: 0, buttons: 1, detail: 1 }));
+    expect(hinted).toHaveLength(1);
+  });
+
+  it("claims the window's scroll gesture for the view at most once a frame, at the pointer's last point, and keeps the wheel from the page", () => {
+    const first = wheel(110, 70);
+    hole.element.dispatchEvent(first);
+    hole.element.dispatchEvent(wheel(140, 90));
+    expect(core.asked).toEqual([]);
+    frame();
+    hole.element.dispatchEvent(wheel(150, 95));
+    frame();
+    expect(core.asked).toEqual([
+      ["wheel", 1, { x: 40, y: 40 }],
+      ["wheel", 1, { x: 50, y: 45 }],
+    ]);
+    expect(first.defaultPrevented).toBe(true);
+  });
+
+  it("sends nothing more once the hole is let go", () => {
+    hole.element.dispatchEvent(pointer("pointermove", { clientX: 150, clientY: 60 }));
+    hole.element.dispatchEvent(wheel(110, 70));
+    letGo();
+    frame();
+    hole.element.dispatchEvent(mouse("mousedown", { clientX: 110, clientY: 70, button: 0, detail: 1 }));
+    expect([pointed(), core.asked]).toEqual([[], []]);
+  });
+});
+
+describe("the terminal surface's frame", () => {
+  let told: ReturnType<typeof windowTold>;
+  let hole: { element: HTMLElement; input: HTMLTextAreaElement };
+  let surface: TerminalSurface;
+  let held: Hole;
+  let frames: FrameRequestCallback[];
+
+  /** Run the frames asked for so far. */
+  const frame = () => {
+    for (const run of frames.splice(0)) run(0);
+  };
+  /** Each layout sent, as the views it lists and whether each takes input. */
+  const laid = () => core.laid.map((terminals) => terminals.map(({ view, input }) => [view, input]));
+
+  beforeEach(async () => {
+    core.layouts.splice(0);
+    core.laid.splice(0);
+    document.body.innerHTML = "";
+    frames = [];
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => frames.push(run));
+    told = windowTold(Promise.resolve({ kind: "claimed", marker: { width: 4, height: 4, period: 8 } }));
+    told.tell({ kind: "scale", scale: 2 });
+    told.tell({ kind: "cellMetrics", cell: { width: 16, height: 32 } });
+    hole = holeElement();
+    // Shown, as WebKit computes it: happy-dom computes no visibility.
+    hole.element.style.visibility = "visible";
+    hole.element.getBoundingClientRect = () => DOMRect.fromRect({ x: 100, y: 50, width: 400, height: 200 });
+    surface = startTerminalSurface(told.terminals);
+    held = surface.hole(hole.element, SESSION, NO_CALLS);
+    // The claim's answer is in: the first frame lays the hole out.
+    await Promise.resolve();
+    frame();
+  });
+
+  afterEach(() => {
+    held.release();
+    vi.unstubAllGlobals();
+  });
+
+  it("lays its hole out taking input until it says otherwise, and anew each time it says, in the same view", () => {
+    held.input(false);
+    frame();
+    held.input(false);
+    frame();
+    held.input(true);
+    frame();
+    expect(laid()).toEqual([[[1, true]], [[1, false]], [[1, true]]]);
+  });
+
+  it("tells the core a hole let go once, in the next layout — shown or hidden — and never a hole only hidden", () => {
+    const gone = () => core.layouts.map((layout) => layout.gone);
+    /** Something on the page moved: the frame it asks for run. */
+    const moved = () => {
+      window.dispatchEvent(new Event("resize"));
+      frame();
+    };
+    const other = holeElement();
+    other.element.style.visibility = "visible";
+    other.element.getBoundingClientRect = () => DOMRect.fromRect({ x: 600, y: 50, width: 400, height: 200 });
+    const second = surface.hole(other.element, 8, NO_CALLS);
+    frame();
+    // Only hidden — a dock tab not shown: laid out no more, never let go.
+    other.element.style.visibility = "hidden";
+    moved();
+    // Let go while hidden: nothing on the page moves, and it is told all
+    // the same — once.
+    second.release();
+    second.release();
+    frame();
+    moved();
+    // The first hole, shown, let go.
+    held.release();
+    frame();
+    expect(laid()).toEqual([[[1, true]], [[1, true], [2, true]], [[1, true]], [[1, true]], []]);
+    expect(gone()).toEqual([[], [], [], [2], [1]]);
+  });
+
+  it("cuts the dock's floor where a terminal shows in the dock, in the frame that cuts the stage and lays them out", () => {
+    /** `element` measured at `box`. */
+    const at = (element: Element, box: { x: number; y: number; width: number; height: number }) => {
+      element.getBoundingClientRect = () => DOMRect.fromRect(box);
+    };
+    document.body.insertAdjacentHTML("beforeend", `<div class="deck__stage"></div><aside class="dock dock--floating"><div class="dock__floor"></div><div class="dock__body"></div></aside>`);
+    const [stage, dock, floor, body] = [".deck__stage", ".dock", ".dock__floor", ".dock__body"].map((selector) => present(document.querySelector<HTMLElement>(selector), selector));
+    at(stage, { x: 0, y: 0, width: 1000, height: 800 });
+    at(dock, { x: 660, y: 0, width: 340, height: 800 });
+    at(floor, { x: 661, y: 0, width: 339, height: 800 });
+    // A pane's hole on the stage, partly under the dock: the dock cuts it,
+    // and it cuts nothing of the floor.
+    stage.append(hole.element);
+    at(hole.element, { x: 560, y: 600, width: 200, height: 150 });
+    const docked = holeElement();
+    body.append(docked.element);
+    docked.element.style.visibility = "visible";
+    at(docked.element, { x: 673, y: 100, width: 315, height: 400 });
+    const second = surface.hole(docked.element, 8, NO_CALLS);
+    frame();
+    expect(stage.style.clipPath).toBe("inset(0px 340px 0px 0px)");
+    expect(floor.style.clipPath).toBe("polygon(evenodd, 0px 0px, 339px 0px, 339px 800px, 0px 800px, 0px 0px, 12px 100px, 327px 100px, 327px 500px, 12px 500px, 12px 100px, 0px 0px)");
+    expect(laid().slice(-1)[0]).toEqual([
+      [1, true],
+      [2, true],
+    ]);
+    // Its terminal gone, the floor is whole again.
+    second.release();
+    frame();
+    expect(floor.style.clipPath).toBe("");
+  });
+});
+
+describe("the terminal surface before its claim is answered", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("tells the core no hole let go before the claim answered: no layout listed it, and none will", async () => {
+    core.layouts.splice(0);
+    core.laid.splice(0);
+    document.body.innerHTML = "";
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => frames.push(run));
+    let answer: (claim: Claim) => void = () => {};
+    const told = windowTold(new Promise<Claim>((resolve) => (answer = resolve)));
+    told.tell({ kind: "scale", scale: 2 });
+    told.tell({ kind: "cellMetrics", cell: { width: 16, height: 32 } });
+    const surface = startTerminalSurface(told.terminals);
+    /** A hole shown at `x`. */
+    const shown = (x: number) => {
+      const { element } = holeElement();
+      element.style.visibility = "visible";
+      element.getBoundingClientRect = () => DOMRect.fromRect({ x, y: 50, width: 400, height: 200 });
+      return element;
+    };
+    // View 1, mounted and taken out again — as a page's first render may —
+    // before the claim answers; view 2 stays.
+    surface.hole(shown(100), SESSION, NO_CALLS).release();
+    const stays = surface.hole(shown(600), SESSION, NO_CALLS);
+    answer({ kind: "claimed", marker: { width: 4, height: 4, period: 8 } });
+    await Promise.resolve();
+    for (const run of frames.splice(0)) run(0);
+    expect(core.layouts.map((layout) => [layout.shown.map(({ view }) => view), layout.gone])).toEqual([[[2], []]]);
+    // Let go once claimed: told.
+    stays.release();
+    for (const run of frames.splice(0)) run(0);
+    expect(core.layouts.map((layout) => layout.gone)).toEqual([[], [2]]);
+  });
+});

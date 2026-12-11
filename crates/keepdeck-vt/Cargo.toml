@@ -1,0 +1,43 @@
+[package]
+name = "keepdeck-vt"
+version = "0.1.0"
+edition = "2021"
+description = "A VT emulator that follows xterm.js 5.5 — parser, screen and line numbers — forked from ClaudeWrapper's term_core: no IO, clock, threads or product rule."
+
+# The screen tests are one binary, so their shared helpers are one crate's.
+autotests = false
+
+[[test]]
+name = "vt"
+path = "tests/vt.rs"
+
+# Its speed on a pane's kinds of output (`cargo bench -p keepdeck-vt`).
+[[bench]]
+name = "vt"
+harness = false
+
+# What packing the history saves and what it costs a scroll and a search
+# (`cargo bench -p keepdeck-vt --bench history`), run by hand.
+[[bench]]
+name = "history"
+harness = false
+
+[dependencies]
+# How many cells a character takes (wide CJK and emoji take two).
+unicode-width = "0.2"
+# Where one grapheme cluster ends.
+unicode-segmentation = "1.13"
+# The history's closed blocks packed (LZ4's block format): pure Rust with no
+# `unsafe` in its safe modes, no frame format and no std.
+lz4_flex = { version = "0.14", default-features = false, features = ["alloc", "safe-encode", "safe-decode", "checked-decode"] }
+
+[dev-dependencies]
+# Its source read for IO, a clock, randomness and threads.
+keepdeck-purity = { path = "../keepdeck-purity" }
+# The tests read the conformance tables, generated from xterm.js 5.5 and V8
+# by generators since removed and kept in git history.
+serde_json = "1"
+# The benches.
+criterion = "0.8"
+# The fuzzing and the properties, with invariants after every step.
+proptest = { version = "1", default-features = false, features = ["std"] }

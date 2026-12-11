@@ -14,7 +14,9 @@ import type {
   PluginSettings,
   PluginStorage,
   PluginWorkspaces,
+  TerminalViewProps,
 } from "@keepdeck/plugin-api";
+import type { ComponentType } from "react";
 import type { PluginSource } from "../model/installed";
 
 /** One plugin's window onto the command registry, already bound to its
@@ -81,6 +83,10 @@ export interface PluginHostDeps {
     /** One of this plugin's overlays covers the window, or no longer does. */
     setOverlayCovers(pluginId: string, entryId: string, covers: boolean): void;
   };
+  /** The host's terminal view as this plugin is handed it
+   * (`ui.TerminalView`): it shows the plugin's own terminals only. Asked
+   * once per activation, of a built-in only. */
+  terminalView(pluginId: string): ComponentType<TerminalViewProps>;
   /** This plugin's `ctx.notify` — capability-checked (tier from `source`,
    * mirroring `services`), sanitized, rate-limited and attributed by the
    * host (see `createPluginNotifyPort`). */

@@ -2,7 +2,10 @@
 //! does IO, keeps time, draws randomness or starts a thread, and nothing of
 //! `infrastructure`. A feature's layers are modules of one crate, so its
 //! `Cargo.toml` cannot say that; a test of the crate reads its domain's
-//! source through [`read`] and does.
+//! source through [`read`] and does. A utility crate that claims the same of
+//! itself (keepdeck-vt) is read whole through [`read_utility`]: every module
+//! under its `src` is its own to name, and the rest below holds as for a
+//! domain.
 //!
 //! Every path in the domain's code is read by its root — a `use` line and a
 //! path written inline alike, `::std` too:
@@ -11,7 +14,8 @@
 //!   it climbs out of the domain, and none needs it; nor does
 //!   `domain/mod.rs` use `super`;
 //! - `std`, `core` and `alloc` only for borrowing, comparing, collections,
-//!   formatting, iterators, `mem` and slices, and of their other parts a span
+//!   formatting, iterators, `mem`, operators and ranges, slices and string
+//!   slices, and of their other parts a span
 //!   of time (`time::Duration`), shared ownership of a value (`sync::Arc`)
 //!   and a value computed once (`sync::LazyLock`, `sync::OnceLock`) — each
 //!   item named on its own path, so no lock or atomic comes in beside it;
@@ -30,6 +34,10 @@
 //! but a module is read as code: what it stands on cannot be told apart from
 //! what follows it.
 //!
+//! A module of an infrastructure that claims to know no platform (a render
+//! loop that names no AppKit type) is read alone through [`read_file`],
+//! against the paths its test refuses.
+//!
 //! Beyond a reading of the source, and left to review: what a macro expands
 //! to, what an allowed dependency does inside, and a crate renamed on the way
 //! in (`use std as s`).
@@ -39,7 +47,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// What the domain may take from the standard library.
-const STD: &[&str] = &["borrow", "cmp", "collections", "fmt", "iter", "mem", "slice"];
+const STD: &[&str] = &["borrow", "cmp", "collections", "fmt", "iter", "mem", "ops", "slice", "str"];
 
 /// The items the domain may take from parts of the standard library it may
 /// not take whole: none of them keeps time, does IO or holds state that
@@ -59,10 +67,10 @@ const KEYWORDS: &[&str] = &[
     "mod", "move", "mut", "pub", "ref", "return", "static", "struct", "trait", "type", "unsafe", "use", "where", "while", "yield",
 ];
 
-/// One crate's domain as it was read.
+/// What a reading of a crate's source found.
 #[derive(Debug)]
-pub struct Domain {
-    /// The domain's files that were read, test files left out.
+pub struct Reading {
+    /// The files that were read, test files left out.
     pub files: Vec<PathBuf>,
     /// The names the crate's own dependencies give, as Rust spells them.
     pub dependencies: BTreeSet<String>,
@@ -73,17 +81,53 @@ pub struct Domain {
 
 /// Read the domain of the crate at `crate_dir` — its `src/domain` — with
 /// `allowed` the crate's dependencies the domain may name.
-pub fn read(crate_dir: &Path, allowed: &[&str]) -> Domain {
+pub fn read(crate_dir: &Path, allowed: &[&str]) -> Reading {
+    read_source(crate_dir, Scope::Domain, allowed)
+}
+
+/// Read the whole source of the utility crate at `crate_dir` — its `src` —
+/// with `allowed` the dependencies it may name.
+pub fn read_utility(crate_dir: &Path, allowed: &[&str]) -> Reading {
+    read_source(crate_dir, Scope::Crate, allowed)
+}
+
+/// Read one file of the crate at `crate_dir` — `file`, its path from there —
+/// for the paths it must not name: each of `refused` is the start of a path
+/// by its segments, up to three (`objc2_quartz_core`, `std::thread`,
+/// `crate::infrastructure::macos`). A path that opens a group before the
+/// refused segments end is not caught.
+pub fn read_file(crate_dir: &Path, file: &str, refused: &[&str]) -> Reading {
+    let manifest = fs::read_to_string(crate_dir.join("Cargo.toml")).expect("Cargo.toml");
+    let path = crate_dir.join(file);
+    let source = fs::read_to_string(&path).expect("read the source file");
+    let breaches = refused_in(Path::new(file), &source, refused);
+    Reading { files: vec![path], dependencies: dependencies(&manifest), breaches }
+}
+
+/// What is read, and how far its code may reach within its crate.
+#[derive(Clone, Copy, PartialEq)]
+enum Scope {
+    /// `src/domain`: nothing of the crate beyond it.
+    Domain,
+    /// `src`: the whole crate.
+    Crate,
+}
+
+fn read_source(crate_dir: &Path, scope: Scope, allowed: &[&str]) -> Reading {
     let manifest = fs::read_to_string(crate_dir.join("Cargo.toml")).expect("Cargo.toml");
     let dependencies = dependencies(&manifest);
+    let root = match scope {
+        Scope::Domain => "src/domain",
+        Scope::Crate => "src",
+    };
     let mut files = Vec::new();
-    rust_files(&crate_dir.join("src/domain"), &mut files);
+    rust_files(&crate_dir.join(root), &mut files);
     let mut breaches = Vec::new();
     for file in &files {
-        let source = fs::read_to_string(file).expect("read a domain file");
-        breaches.extend(breaches_in(file.strip_prefix(crate_dir).unwrap_or(file), &source, &dependencies, allowed));
+        let source = fs::read_to_string(file).expect("read a source file");
+        breaches.extend(breaches_in(file.strip_prefix(crate_dir).unwrap_or(file), scope, &source, &dependencies, allowed));
     }
-    Domain { files, dependencies, breaches }
+    Reading { files, dependencies, breaches }
 }
 
 /// The names a manifest's dependencies give, as Rust spells them: every
@@ -108,7 +152,7 @@ fn dependencies(manifest: &str) -> BTreeSet<String> {
 }
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir).expect("read the domain").map(|entry| entry.expect("entry").path()).collect();
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir).expect("read the source").map(|entry| entry.expect("entry").path()).collect();
     entries.sort();
     for path in entries {
         if path.is_dir() {
@@ -119,17 +163,13 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Why each path or macro in one domain file, `file` its path from the
-/// crate's root, breaks the domain's purity.
-fn breaches_in(file: &Path, source: &str, dependencies: &BTreeSet<String>, allowed: &[&str]) -> Vec<String> {
+/// Why each path or macro in one file read in `scope`, `file` its path from
+/// the crate's root, breaks its purity.
+fn breaches_in(file: &Path, scope: Scope, source: &str, dependencies: &BTreeSet<String>, allowed: &[&str]) -> Vec<String> {
     let code = without_tests(&code_of(source));
+    let in_domain = scope == Scope::Domain;
     let is_domain_root = file.ends_with("src/domain/mod.rs");
     let tokens = tokens(&code);
-    let ident = |i: usize| match tokens.get(i) {
-        Some((_, Token::Ident(name))) => Some(name.as_str()),
-        _ => None,
-    };
-    let is_path = |i: usize| matches!(tokens.get(i), Some((_, Token::Path)));
     let mut found = Vec::new();
     for (i, (line, token)) in tokens.iter().enumerate() {
         let Token::Ident(root) = token else { continue };
@@ -142,29 +182,14 @@ fn breaches_in(file: &Path, source: &str, dependencies: &BTreeSet<String>, allow
             found.push(format!("{at}: `{root}` walks in an order drawn at random"));
             continue;
         }
-        // A segment after `::` is no root — unless that `::` leads the path:
-        // nothing named before it, or only a keyword (`use ::std`,
-        // `return ::std::…`).
-        let named_before = match tokens.get(i.wrapping_sub(2)) {
-            Some((_, Token::Ident(before))) => !KEYWORDS.contains(&before.as_str()),
-            // The end of a generic, `Vec::<u8>::new` — but not a return
-            // type's arrow, `-> ::std::…`.
-            Some((_, Token::Other('>'))) => !matches!(tokens.get(i.wrapping_sub(3)), Some((_, Token::Other('-')))),
-            _ => false,
-        };
-        let leads = i < 2 || !named_before;
-        if !is_path(i + 1) || (i > 0 && is_path(i - 1) && !leads) {
-            continue;
-        }
-        let next = ident(i + 2);
-        let then = if is_path(i + 3) { ident(i + 4) } else { None };
+        let Some((next, then)) = path_at(&tokens, i) else { continue };
         let path = format!("{root}::{}", next.unwrap_or("…"));
         match root.as_str() {
-            "crate" if next != Some("domain") => found.push(format!("{at}: `{path}` leaves the domain")),
-            "super" if next == Some("super") => found.push(format!("{at}: `super::super` climbs out of the domain")),
-            "super" if is_domain_root => found.push(format!("{at}: `super` from the domain's root is the crate's root")),
+            "crate" if in_domain && next != Some("domain") => found.push(format!("{at}: `{path}` leaves the domain")),
+            "super" if in_domain && next == Some("super") => found.push(format!("{at}: `super::super` climbs out of the domain")),
+            "super" if in_domain && is_domain_root => found.push(format!("{at}: `super` from the domain's root is the crate's root")),
             // `self::super…` is the same climb, spelled from here.
-            "self" if next == Some("super") && (then == Some("super") || is_domain_root) => {
+            "self" if in_domain && next == Some("super") && (then == Some("super") || is_domain_root) => {
                 found.push(format!("{at}: `self::super` climbs out of the domain"))
             }
             "std" | "core" | "alloc" => {
@@ -181,6 +206,52 @@ fn breaches_in(file: &Path, source: &str, dependencies: &BTreeSet<String>, allow
         }
     }
     found
+}
+
+/// Why each path in one file, `file` its path from the crate's root, that
+/// starts with one of `refused` must not be there.
+fn refused_in(file: &Path, source: &str, refused: &[&str]) -> Vec<String> {
+    let tokens = tokens(&without_tests(&code_of(source)));
+    let mut found = Vec::new();
+    for (i, (line, token)) in tokens.iter().enumerate() {
+        let Token::Ident(root) = token else { continue };
+        let Some((next, then)) = path_at(&tokens, i) else { continue };
+        let segments: Vec<&str> = [Some(root.as_str()), next, then].into_iter().map_while(|segment| segment).collect();
+        let starts = |path: &str| {
+            let wanted: Vec<&str> = path.split("::").collect();
+            segments.len() >= wanted.len() && segments.iter().zip(&wanted).all(|(segment, wanted)| segment == wanted)
+        };
+        if let Some(path) = refused.iter().find(|path| starts(path)) {
+            found.push(format!("{}:{line}: `{}` is refused here (`{path}`)", file.display(), segments.join("::")));
+        }
+    }
+    found
+}
+
+/// The two segments after `tokens[i]`, if a path starts there; each None
+/// where the path ends or opens a group.
+fn path_at(tokens: &[(usize, Token)], i: usize) -> Option<(Option<&str>, Option<&str>)> {
+    let ident = |i: usize| match tokens.get(i) {
+        Some((_, Token::Ident(name))) => Some(name.as_str()),
+        _ => None,
+    };
+    let is_path = |i: usize| matches!(tokens.get(i), Some((_, Token::Path)));
+    // A segment after `::` is no root — unless that `::` leads the path:
+    // nothing named before it, or only a keyword (`use ::std`,
+    // `return ::std::…`).
+    let named_before = match tokens.get(i.wrapping_sub(2)) {
+        Some((_, Token::Ident(before))) => !KEYWORDS.contains(&before.as_str()),
+        // The end of a generic, `Vec::<u8>::new` — but not a return
+        // type's arrow, `-> ::std::…`.
+        Some((_, Token::Other('>'))) => !matches!(tokens.get(i.wrapping_sub(3)), Some((_, Token::Other('-')))),
+        _ => false,
+    };
+    let leads = i < 2 || !named_before;
+    if !is_path(i + 1) || (i > 0 && is_path(i - 1) && !leads) {
+        return None;
+    }
+    let then = if is_path(i + 3) { ident(i + 4) } else { None };
+    Some((ident(i + 2), then))
 }
 
 /// The source with comments gone and every string and char literal emptied,
@@ -352,7 +423,13 @@ mod tests {
     /// What one file of a domain whose crate depends on serde, diesel, libc
     /// and ts-rs, and lets its domain name serde and ts-rs, breaks.
     fn breaches(file: &str, source: &str) -> Vec<String> {
-        breaches_in(Path::new(file), source, &dependencies(MANIFEST), &["serde", "ts_rs"])
+        breaches_in(Path::new(file), Scope::Domain, source, &dependencies(MANIFEST), &["serde", "ts_rs"])
+    }
+
+    /// What one file of a utility crate with the same dependencies, read
+    /// whole, breaks.
+    fn utility_breaches(source: &str) -> Vec<String> {
+        breaches_in(Path::new("src/grid.rs"), Scope::Crate, source, &dependencies(MANIFEST), &["serde", "ts_rs"])
     }
 
     fn breaches_of(source: &str) -> Vec<String> {
@@ -367,8 +444,17 @@ mod tests {
 
     #[test]
     fn the_pure_parts_of_the_standard_library_and_the_allowed_dependencies_pass() {
-        let source = "use std::collections::BTreeMap;\nuse std::borrow::Cow;\nuse std::cmp::Ordering;\nuse core::fmt;\nuse std::time::Duration;\nuse serde::Serialize;\nuse ts_rs::TS;\nuse crate::domain::model::Task;\nuse super::model;\n";
+        let source = "use std::collections::BTreeMap;\nuse std::borrow::Cow;\nuse std::cmp::Ordering;\nuse core::fmt;\nuse std::time::Duration;\nuse std::ops::Range;\nfn f(b: &[u8]) { let _ = std::str::from_utf8(b); }\nuse serde::Serialize;\nuse ts_rs::TS;\nuse crate::domain::model::Task;\nuse super::model;\n";
         assert_eq!(breaches_of(source), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_utility_names_its_own_modules_and_is_held_to_the_rest() {
+        assert_eq!(utility_breaches("use crate::grid::Row;\nuse super::super::parser;\nuse self::super::super::lines;\n"), Vec::<String>::new());
+        assert_eq!(utility_breaches("fn go() { std::thread::spawn(|| {}); }").len(), 1);
+        assert_eq!(utility_breaches("use std::time::Instant;").len(), 1);
+        assert_eq!(utility_breaches("use diesel::prelude::*;").len(), 1);
+        assert_eq!(utility_breaches("use std::collections::HashMap;").len(), 1);
     }
 
     #[test]
@@ -421,6 +507,24 @@ mod tests {
     #[test]
     fn a_test_attribute_on_anything_but_a_module_is_read_as_code() {
         assert_eq!(breaches_of("#[cfg(test)]\nfn helper() { std::fs::read(\"x\").ok(); }").len(), 1);
+    }
+
+    /// What a file read against the paths a platform-free module refuses
+    /// breaks.
+    fn refused_of(source: &str) -> Vec<String> {
+        refused_in(Path::new("src/infrastructure/render_loop.rs"), source, &["objc2_quartz_core", "std::thread", "crate::infrastructure::macos"])
+    }
+
+    #[test]
+    fn a_file_read_alone_names_none_of_the_paths_it_refuses() {
+        assert_eq!(
+            refused_of("use objc2_quartz_core::CALayer;"),
+            ["src/infrastructure/render_loop.rs:1: `objc2_quartz_core::CALayer` is refused here (`objc2_quartz_core`)"]
+        );
+        assert_eq!(refused_of("fn go() { ::std::thread::spawn(|| {}); }").len(), 1);
+        assert_eq!(refused_of("use crate::infrastructure::macos::fonts;").len(), 1);
+        assert!(refused_of("use std::sync::Mutex;\nuse crate::infrastructure::paint::Painter;\nuse wgpu::Device;\nuse objc2_quartz_core_extra::X;").is_empty());
+        assert!(refused_of("#[cfg(test)]\nmod tests { use objc2_quartz_core::CALayer; }").is_empty());
     }
 
     #[test]

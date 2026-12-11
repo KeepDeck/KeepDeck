@@ -1,0 +1,28 @@
+{
+  "xterm": "xterm.js 5.5.0",
+  "reference": "today",
+  "stream": "osc",
+  "referenceError": null,
+  "widths": [],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""],
+    [0,-1,0,-1,0,0,0,"https://e.com"],
+    [0,-1,0,-1,0,0,0,"file:///tmp/a b"],
+    [0,-1,0,-1,0,1,0,"https://e.com"],
+    [0,-1,0,-1,0,3,0,"https://e.com"]
+  ],
+  "lines": [
+    [0,"text",[],[[0,0]]],
+    [0,"",[],[[0,0]]],
+    [0,"one two three",[],[[0,1],[3,0],[8,2],[13,0]]],
+    [0,"linecurly",[],[[0,3],[4,4],[9,0]]]
+  ],
+  "points": [
+    {"step":1,"buffer":"normal","history":0,"held":[0,1,1,1,1,1],"cursor":[0,1,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":3,"buffer":"normal","history":0,"held":[0,1,1,1,1,1],"cursor":[0,1,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":"1b5d343b313b7267623a313031302f323032302f333033301b5c1b5d343b3230303b7267623a666666662f303030302f383038301b5c1b5d31303b7267623a616161612f626262622f636363631b5c"},
+    {"step":5,"buffer":"normal","history":0,"held":[0,1,1,1,1,1],"cursor":[0,1,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":"1b5d31313b7267623a313131312f323232322f333333331b5c1b5d31323b7267623a656365632f656365632f656665661b5c"},
+    {"step":7,"buffer":"normal","history":0,"held":[0,1,1,1,1,1],"cursor":[0,1,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":"1b5d343b313b7267623a656665662f366636662f366636661b5c1b5d31303b7267623a643464342f643464342f643864381b5c1b5d31313b7267623a313231322f313231322f313431341b5c1b5d31323b7267623a656365632f656365632f656665661b5c"},
+    {"step":9,"buffer":"normal","history":0,"held":[0,2,1,1,1,1],"cursor":[13,1,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":11,"buffer":"normal","history":0,"held":[0,2,3,1,1,1],"cursor":[9,2,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

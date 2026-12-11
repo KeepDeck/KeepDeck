@@ -1,0 +1,37 @@
+#![doc = include_str!("../README.md")]
+
+mod attrs;
+mod buffers;
+mod cell;
+mod changes;
+mod charset;
+mod color;
+#[cfg(test)]
+mod diff_run;
+mod emulator;
+mod encode;
+mod facts;
+mod lines;
+mod modes;
+mod parser;
+mod pen;
+#[cfg(test)]
+mod props;
+mod screen;
+mod view;
+mod width;
+
+pub use attrs::{CellFlags, UnderlineStyle};
+pub use cell::{Cell, Row};
+pub use changes::Changes;
+pub use color::{Colors, Palette, TermColor};
+pub use emulator::{Setup, VtEmulator};
+pub use encode::{
+    encode_key, encode_paste, CharKey, Key, KeyPress, Mods, MouseAction, MouseButton, MouseEvent,
+    Wheel,
+};
+pub use facts::{Clipboard, Fact, PromptMark};
+pub use lines::{pack, Cluster, LineNo, LineText, PackJob, Packed, RowId, Toward};
+pub use modes::{Modes, MouseEncoding, MouseProtocol, MouseTracking};
+pub use view::{CursorShape, CursorState, RenderView, ShownRow};
+pub use width::clusters;

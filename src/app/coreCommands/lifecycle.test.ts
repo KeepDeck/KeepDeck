@@ -1,8 +1,7 @@
 // FIRST, before anything that reaches the mocked IPC — see testSupport.
-import { PERSON, resetCoreCommandTestState, setup, workspace } from "./testSupport";
+import { PERSON, paneTerminals, resetCoreCommandTestState, setup, workspace } from "./testSupport";
 import { beforeEach, describe, expect, it } from "vitest";
 import { refusalText } from "../../presentation/lifecycleWords";
-import { registerPaneInput } from "../paneInput";
 import { rosterActivity } from "./workspaces";
 
 /**
@@ -30,15 +29,13 @@ describe("pane.write and the lifecycle", () => {
   it("refuses a pane the machine is taking down, in the presentation's words, and writes nothing", async () => {
     const { registry, reachOf } = setup([deck()]);
     reachOf.mockImplementation((paneId) => (paneId === "pane-2" ? { kind: "down", why: "leaving" } : { kind: "running" }));
-    const written: string[] = [];
-    const off = registerPaneInput("pane-2", { write: (t) => written.push(t), paste: (t) => written.push(t) });
+    paneTerminals.sessions.set("pane-2", 2);
 
     const result = await registry.execute("pane.write", { agent: "reviewer", text: "hello", submit: true }, PERSON);
-    off();
 
     expect(result.ok).toBe(false);
     expect(JSON.stringify(result)).toContain(refusalText({ kind: "targetLeaving" }));
-    expect(written).toEqual([]);
+    expect(paneTerminals.sent).toEqual([]);
   });
 
   it("says in the roster what the machine is doing to a pane, ahead of the turn status", () => {
@@ -52,13 +49,11 @@ describe("pane.write and the lifecycle", () => {
 
   it("writes into a live pane as before", async () => {
     const { registry } = setup([deck()]);
-    const pasted: string[] = [];
-    const off = registerPaneInput("pane-2", { write: () => true, paste: (t) => pasted.push(t) });
+    paneTerminals.sessions.set("pane-2", 2);
 
     const result = await registry.execute("pane.write", { agent: "reviewer", text: "hello" }, PERSON);
-    off();
 
     expect(result.ok).toBe(true);
-    expect(pasted).toEqual(["hello"]);
+    expect(paneTerminals.sent).toEqual([{ session: 2, input: { kind: "paste", text: "hello", submit: false, by: "deck" } }]);
   });
 });

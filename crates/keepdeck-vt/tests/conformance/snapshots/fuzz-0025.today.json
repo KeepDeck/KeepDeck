@@ -1,0 +1,17 @@
+{
+  "xterm": "xterm.js 5.5.0",
+  "reference": "today",
+  "stream": "fuzz-0025",
+  "referenceError": null,
+  "widths": [[156,0],[159,0],[2307,1],[2325,1],[2379,1],[2965,1],[3006,1],[9120,1],[12459,2],[46750,2],[65438,1]],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""]
+  ],
+  "lines": [
+    [0,"  {?=ylv9\"2FYWbg3+a9PsS~a",[],[[0,0]]],
+    [0,"",[],[[0,0]]]
+  ],
+  "points": [
+    {"step":4,"buffer":"alt","history":0,"held":[0,1,1,1,1,1,1,1,1,1],"cursor":[25,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

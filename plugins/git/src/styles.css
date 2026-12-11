@@ -475,9 +475,8 @@
    only the old number, adds only the new (DiffPeek renders it that way for
    this reason). Gutter mixes go over --kd-tile (the peek body they sit in), never transparent: a sticky
    gutter must stay opaque to cover the text scrolling under it. Each mix
-   rides on its pre-blended literal: color-mix needs WebKit 16.2 and the
-   bundle's floor is macOS 11, whose Safari ends at 16.1 — older engines
-   drop the mix line and keep the literal. */
+   follows its pre-blended literal, the line an engine without color-mix
+   (WebKit before 16.2) keeps. */
 .git__diffrow--add {
   background-color: rgba(79, 191, 122, 0.15);
   background-color: color-mix(in srgb, var(--kd-ok) 15%, transparent);

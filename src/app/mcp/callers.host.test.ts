@@ -73,11 +73,10 @@ describe("the deck's MCP callers, on the host", () => {
     const socket = await socketOf(d);
     const call = JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "workspace_list", arguments: {} } });
 
-    d.type(paneId, `mcp ${socket} ${call}`);
-    await host().until("the agent's call is answered", () => d.output(paneId).includes("stub: mcp "), 15_000);
-
-    const answer = d.output(paneId).split("stub: mcp ")[1]?.split("\r\n")[0] ?? "";
-    const reply = parsed(answer);
+    const answer = join(host().work, "workspace-list.json");
+    await d.type(paneId, `mcp ${socket} ${answer} ${call}`);
+    await host().until("the agent's call is answered", () => existsSync(answer), 15_000);
+    const reply = parsed(readFileSync(answer, "utf8"));
     expect(reply.id).toBe(7);
     expect(reasonOf(reply)).toBeNull();
     expect(isJsonRecord(reply.result) && reply.result.isError).toBe(false);
@@ -113,7 +112,7 @@ describe("the deck's MCP callers, on the host", () => {
     const socket = await socketOf(d);
     const answerTo = join(host().work, "lingered.json");
 
-    d.type(paneId, `linger ${socket} ${answerTo}`);
+    await d.type(paneId, `linger ${socket} ${answerTo}`);
     await host().until("the daemon is served while its pane lives", () => existsSync(`${answerTo}.held`), 15_000);
     const held = parsed(readFileSync(`${answerTo}.held`, "utf8"));
     expect(reasonOf(held)).toBeNull();

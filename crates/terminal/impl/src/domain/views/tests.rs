@@ -1,0 +1,2221 @@
+use keepdeck_fsm::Work;
+use keepdeck_vt::{LineNo, Palette, Setup, VtEmulator};
+
+use super::*;
+use crate::domain::pointer::{Action, Button};
+
+const SIZE: Grid = Grid { cols: 80, rows: 24 };
+const TALL: Grid = Grid { cols: 80, rows: 40 };
+const V: ViewId = ViewId(1);
+const W: ViewId = ViewId(2);
+const X: ViewId = ViewId(3);
+/// 10 px cells at 2×: a row of 5 points.
+const METRICS: Metrics = Metrics {
+    cell: CellMetrics {
+        width: 8,
+        height: 10,
+    },
+    scale: 2.0,
+};
+const ROW_PT: f64 = 5.0;
+const POINT: CssPoint = CssPoint { x: 9.0, y: 12.0 };
+
+fn ms(n: u64) -> Duration {
+    Duration::from_millis(n)
+}
+
+/// The screen changed, before any glide of a test's began.
+fn changed() -> Event {
+    Event::Changed { at: Duration::ZERO }
+}
+
+fn pinned(line: u64, into: f64) -> Position {
+    Position::Pinned {
+        top: RowId {
+            line: LineNo(line),
+            sub: 0,
+        },
+        into,
+        wipes: 0,
+        revealed: false,
+    }
+}
+
+/// The layout lists `listed`, each view at its size, taking input.
+fn laid(listed: Vec<(ViewId, Grid)>) -> Event {
+    Event::Laid(
+        listed
+            .into_iter()
+            .map(|(view, grid)| Listed {
+                view,
+                grid,
+                input: true,
+            })
+            .collect(),
+    )
+}
+
+/// `event` handled as the feeder handles it: the state moves on, and the
+/// effects asked for are returned.
+fn on(views: &mut Views, event: Event) -> Vec<Effect> {
+    let Next { state, effects } = update(views, event);
+    if let Some(state) = state {
+        *views = state;
+    }
+    effects
+}
+
+/// Every draw asked for answered at once, standing where it stood moved by
+/// what it owed, as if every point it owed were seated as it is.
+fn seated(views: &mut Views, effects: &[Effect], position: Position) {
+    for effect in effects {
+        if let Effect::Draw(draw) = effect {
+            on(
+                views,
+                Event::Seated {
+                    view: draw.view,
+                    position,
+                    used: draw.by,
+                    caret: None,
+                    thumb: None,
+                },
+            );
+        }
+    }
+}
+
+/// The views drawn, in order.
+fn drawn(effects: &[Effect]) -> Vec<ViewId> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Draw(draw) => Some(draw.view),
+            _ => None,
+        })
+        .collect()
+}
+
+fn draw_of(effects: &[Effect], view: ViewId) -> Draw {
+    effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Draw(draw) if draw.view == view => Some(draw.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{view:?} drawn: {effects:?}"))
+}
+
+/// A terminal of `SIZE` with `views` shown at its size, the display's
+/// metrics known, its scrollbars beside the grid: shown always, they owe
+/// no fade.
+fn showing(views: &[ViewId]) -> Views {
+    let mut state = Views::new(SIZE);
+    on(&mut state, Event::Metrics(METRICS));
+    on(&mut state, Event::Scroller(ScrollerStyle::Legacy));
+    on(
+        &mut state,
+        laid(views.iter().map(|&view| (view, SIZE)).collect()),
+    );
+    state
+}
+
+/// `V` shown, pinned at line 10.
+fn pinned_v() -> Views {
+    let mut views = showing(&[V]);
+    let effects = on(&mut views, changed());
+    seated(&mut views, &effects, pinned(10, 0.0));
+    views
+}
+
+/// A wheel turn of `by` points over `V` with `mods` held, at `at` ms.
+fn wheel(by: f64, mods: Mods, at: u64) -> Event {
+    Event::Wheel {
+        view: V,
+        by,
+        point: POINT,
+        mods,
+        at: ms(at),
+    }
+}
+
+/// `V` pinned at line 10, its last turn one the screen scrolled it by: a
+/// point, at 5 ms.
+fn scrolled_v() -> Views {
+    let mut views = pinned_v();
+    on(&mut views, wheel(1.0, Mods::default(), 5));
+    let effects = on(
+        &mut views,
+        Event::Scrolled {
+            view: V,
+            by: 1.0,
+            at: ms(5),
+        },
+    );
+    seated(&mut views, &effects, pinned(10, 0.0));
+    views
+}
+
+#[test]
+fn a_new_view_follows_the_newest_output() {
+    let mut views = Views::new(SIZE);
+    let effects = on(&mut views, laid(vec![(V, SIZE)]));
+    assert_eq!(
+        effects,
+        [Effect::Draw(Draw {
+            view: V,
+            position: Position::Follow,
+            by: 0.0,
+            cols: 80,
+            rows: 24,
+            metrics: None,
+            glide: None,
+            cursor: CursorLook::Unfocused,
+            preedit: None,
+            jump: None,
+            reveal: None,
+            found: None,
+            highlights: Vec::new(),
+            bar: Bar::default(),
+        })]
+    );
+}
+
+#[test]
+fn a_terminal_no_view_shows_draws_nothing() {
+    let mut views = Views::new(SIZE);
+    assert!(on(&mut views, changed()).is_empty(), "no view yet");
+    let mut views = showing(&[V]);
+    assert!(on(&mut views, laid(Vec::new())).is_empty());
+    assert!(on(&mut views, changed()).is_empty(), "V hidden: no Frame");
+    assert!(on(
+        &mut views,
+        Event::Metrics(Metrics {
+            scale: 1.0,
+            ..METRICS
+        })
+    )
+    .is_empty());
+    assert_eq!(
+        drawn(&on(&mut views, laid(vec![(V, SIZE)]))),
+        [V],
+        "shown again, drawn from the terminal"
+    );
+}
+
+#[test]
+fn every_shown_view_is_drawn_when_the_screen_changes_in_the_layout_s_order() {
+    let mut views = showing(&[W, V]);
+    assert_eq!(drawn(&on(&mut views, changed())), [W, V]);
+    on(&mut views, laid(vec![(V, SIZE)]));
+    assert_eq!(drawn(&on(&mut views, changed())), [V], "W hidden");
+}
+
+#[test]
+fn the_first_listed_view_sizes_the_terminal_and_the_resize_draws_the_views() {
+    let mut views = Views::new(SIZE);
+    let effects = on(&mut views, laid(vec![(V, TALL), (W, SIZE)]));
+    assert_eq!(
+        effects,
+        [Effect::Size(TALL)],
+        "the terminal's change draws them"
+    );
+    // The second listed sizes nothing.
+    let effects = on(&mut views, laid(vec![(V, TALL), (W, TALL)]));
+    assert_eq!(drawn(&effects), [W], "a new size: drawn, and nothing sized");
+    let effects = on(&mut views, laid(vec![(W, SIZE), (V, TALL)]));
+    assert_eq!(effects, [Effect::Size(SIZE)]);
+    // Hidden views never size it: with V and W hidden, X's size stands.
+    let effects = on(&mut views, laid(vec![(X, SIZE)]));
+    assert_eq!(drawn(&effects), [X]);
+}
+
+#[test]
+fn a_view_newly_shown_or_of_a_new_size_is_drawn_and_no_other() {
+    let mut views = showing(&[V]);
+    let effects = on(&mut views, laid(vec![(V, SIZE), (W, TALL)]));
+    assert_eq!(drawn(&effects), [W]);
+    assert_eq!(draw_of(&effects, W).rows, 40, "drawn at its own height");
+    let effects = on(&mut views, laid(vec![(V, SIZE), (W, SIZE)]));
+    assert_eq!(drawn(&effects), [W], "a new size");
+    assert!(on(&mut views, laid(vec![(V, SIZE), (W, SIZE)])).is_empty());
+}
+
+#[test]
+fn each_view_is_drawn_at_its_own_width() {
+    let first = Grid { cols: 20, rows: 5 };
+    let mut views = Views::new(first);
+    let effects = on(
+        &mut views,
+        laid(vec![(V, first), (W, Grid { cols: 8, rows: 3 })]),
+    );
+    assert_eq!(drawn(&effects), [V, W], "the terminal is V's size already");
+    assert_eq!(
+        (draw_of(&effects, V).cols, draw_of(&effects, W).cols),
+        (20, 8)
+    );
+    let effects = on(
+        &mut views,
+        laid(vec![(V, first), (W, Grid { cols: 12, rows: 3 })]),
+    );
+    assert_eq!(drawn(&effects), [W], "only the view of a new width");
+    assert_eq!(draw_of(&effects, W).cols, 12);
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Size(_))),
+        "the second listed sizes nothing"
+    );
+}
+
+#[test]
+fn new_metrics_draw_the_shown_views_and_the_same_draw_nothing() {
+    let mut views = Views::new(SIZE);
+    on(&mut views, laid(vec![(V, SIZE)]));
+    let effects = on(&mut views, Event::Metrics(METRICS));
+    assert_eq!(draw_of(&effects, V).metrics, Some(METRICS));
+    assert!(on(&mut views, Event::Metrics(METRICS)).is_empty());
+}
+
+#[test]
+fn a_hidden_view_keeps_its_place() {
+    let mut views = pinned_v();
+    on(&mut views, laid(Vec::new()));
+    let effects = on(&mut views, laid(vec![(V, SIZE)]));
+    assert_eq!(draw_of(&effects, V).position, pinned(10, 0.0));
+}
+
+#[test]
+fn a_scroll_is_owed_down_and_drawn() {
+    let mut views = showing(&[V]);
+    // Toward older output: up the history.
+    let effects = on(
+        &mut views,
+        Event::Scrolled {
+            view: V,
+            by: 12.0,
+            at: ms(5),
+        },
+    );
+    assert_eq!(draw_of(&effects, V).by, -12.0);
+    seated(&mut views, &effects, pinned(10, 0.0));
+    let effects = on(&mut views, changed());
+    let draw = draw_of(&effects, V);
+    assert_eq!((draw.position, draw.by), (pinned(10, 0.0), 0.0), "seated");
+}
+
+#[test]
+fn nothing_is_drawn_while_an_update_is_held_and_its_show_draws_where_views_stand() {
+    let (mut views, attempt) = gliding_v();
+    on(&mut views, laid(vec![(V, SIZE), (W, SIZE)]));
+    assert_eq!(on(&mut views, Event::Held(true)), []);
+    let held = [
+        Event::Scrolled {
+            view: V,
+            by: 2.0,
+            at: ms(20),
+        },
+        Event::Stopped { view: V, attempt },
+        Event::Wrote(Writer::Person),
+        laid(vec![(V, SIZE), (W, TALL)]),
+        Event::Metrics(Metrics {
+            scale: 1.0,
+            ..METRICS
+        }),
+    ];
+    for event in held {
+        let effects = on(&mut views, event.clone());
+        assert_eq!(drawn(&effects), [], "{event:?} draws nothing while held");
+    }
+    assert_eq!(on(&mut views, Event::Held(false)), [], "its show draws");
+    let effects = on(&mut views, changed());
+    assert_eq!(drawn(&effects), [V, W], "every shown view, as it stands");
+    assert_eq!(draw_of(&effects, V).position, Position::Follow);
+    assert_eq!(draw_of(&effects, W).rows, TALL.rows);
+}
+
+#[test]
+fn the_screen_s_change_draws_while_an_update_is_held() {
+    // What came before an update's opening, or what the limit cut it at.
+    let mut views = pinned_v();
+    on(&mut views, Event::Held(true));
+    let effects = on(&mut views, changed());
+    assert_eq!(drawn(&effects), [V]);
+    seated(&mut views, &effects, pinned(10, 0.0));
+    let scrolled = Event::Scrolled {
+        view: V,
+        by: 1.0,
+        at: ms(5),
+    };
+    assert_eq!(drawn(&on(&mut views, scrolled)), [], "and still held");
+}
+
+#[test]
+fn output_draws_a_pinned_view_where_it_stands() {
+    let mut views = pinned_v();
+    let effects = on(&mut views, changed());
+    let draw = draw_of(&effects, V);
+    assert_eq!((draw.position, draw.by), (pinned(10, 0.0), 0.0));
+}
+
+#[test]
+fn the_person_s_input_brings_every_view_down_the_deck_s_none() {
+    let mut views = showing(&[V, W]);
+    let effects = on(&mut views, changed());
+    seated(&mut views, &effects, pinned(10, 0.0));
+    on(&mut views, laid(vec![(V, SIZE)]));
+    assert!(on(&mut views, Event::Wrote(Writer::Deck)).is_empty());
+    let effects = on(&mut views, changed());
+    assert_eq!(
+        draw_of(&effects, V).position,
+        pinned(10, 0.0),
+        "still pinned"
+    );
+
+    let effects = on(&mut views, Event::Wrote(Writer::Person));
+    assert_eq!(drawn(&effects), [V], "W moved too, hidden");
+    assert_eq!(draw_of(&effects, V).position, Position::Follow);
+    let effects = on(&mut views, laid(vec![(V, SIZE), (W, SIZE)]));
+    assert_eq!(draw_of(&effects, W).position, Position::Follow);
+    assert!(
+        on(&mut views, Event::Wrote(Writer::Person)).is_empty(),
+        "at the bottom already: nothing to draw"
+    );
+}
+
+#[test]
+fn a_view_at_the_bottom_does_not_glide() {
+    let mut views = showing(&[V]);
+    let glided = Event::Glided {
+        view: V,
+        v: 1000.0,
+        at: ms(10),
+    };
+    assert!(on(&mut views, glided).is_empty());
+    assert_eq!(work(&views), Owed::nothing());
+}
+
+#[test]
+fn a_pinned_view_whose_turn_went_to_the_program_does_not_glide() {
+    let mut views = scrolled_v();
+    // The program takes the next turn: the screen says nothing back.
+    let effects = on(&mut views, wheel(3.0, Mods::default(), 8));
+    assert!(matches!(effects[..], [Effect::Turn { .. }]), "{effects:?}");
+    let glided = Event::Glided {
+        view: V,
+        v: 1000.0,
+        at: ms(10),
+    };
+    assert!(on(&mut views, glided).is_empty());
+    assert_eq!(work(&views), Owed::nothing());
+}
+
+#[test]
+fn a_pinned_view_glides_down_the_scroll_s_sign_turned_until_its_stop() {
+    let mut views = scrolled_v();
+    let effects = on(
+        &mut views,
+        Event::Glided {
+            view: V,
+            v: 1000.0,
+            at: ms(10),
+        },
+    );
+    let segment = Segment {
+        o0: 0.0,
+        v0: -1000.0,
+        t0: ms(10),
+    };
+    let draw = draw_of(&effects, V);
+    assert_eq!((draw.glide, draw.by), (Some(segment), 0.0));
+    let owed: Vec<_> = work(&views).into_iter().collect();
+    let Some(Event::Stopped { attempt, .. }) = owed.first().map(|work| match work {
+        Work::After(_, event) => event.clone(),
+        Work::Run(effect) => panic!("{effect:?}"),
+    }) else {
+        panic!("{owed:?}");
+    };
+    assert_eq!(
+        owed,
+        [Work::After(
+            stops_after(-1000.0),
+            Event::Stopped { view: V, attempt }
+        )]
+    );
+}
+
+/// `V` pinned at line 10 and gliding up at 1000 points a second from 10 ms;
+/// its timer's attempt.
+fn gliding_v() -> (Views, Attempt) {
+    let mut views = scrolled_v();
+    on(
+        &mut views,
+        Event::Glided {
+            view: V,
+            v: 1000.0,
+            at: ms(10),
+        },
+    );
+    let attempt = views.rows[&V].glide.expect("V glides").attempt;
+    (views, attempt)
+}
+
+#[test]
+fn a_glide_s_stop_adds_its_whole_distance_and_a_late_one_nothing() {
+    let (mut views, attempt) = gliding_v();
+    let distance = offset_at(
+        &Segment {
+            o0: 0.0,
+            v0: -1000.0,
+            t0: ms(10),
+        },
+        ms(10) + stops_after(1000.0),
+    );
+    let effects = on(&mut views, Event::Stopped { view: V, attempt });
+    let draw = draw_of(&effects, V);
+    assert_eq!((draw.glide, draw.by), (None, distance));
+    assert!(distance < -240.0, "{distance}");
+    assert_eq!(work(&views), Owed::nothing());
+
+    let (mut views, stale) = gliding_v();
+    on(
+        &mut views,
+        Event::Halted {
+            view: V,
+            at: ms(20),
+        },
+    );
+    on(
+        &mut views,
+        Event::Glided {
+            view: V,
+            v: 1000.0,
+            at: ms(30),
+        },
+    );
+    let before = views.clone();
+    assert!(on(
+        &mut views,
+        Event::Stopped {
+            view: V,
+            attempt: stale
+        }
+    )
+    .is_empty());
+    assert_eq!(views, before, "a timer of the halted glide");
+}
+
+#[test]
+fn a_hidden_view_s_glide_stops_undrawn_and_is_drawn_where_it_stopped() {
+    let (mut views, attempt) = gliding_v();
+    on(&mut views, laid(Vec::new()));
+    assert!(on(&mut views, Event::Stopped { view: V, attempt }).is_empty());
+    let effects = on(&mut views, laid(vec![(V, SIZE)]));
+    let draw = draw_of(&effects, V);
+    assert_eq!(draw.glide, None);
+    assert!(draw.by < -240.0, "the whole glide owed: {}", draw.by);
+}
+
+#[test]
+fn a_halt_adds_the_distance_gone_by_its_time() {
+    let (mut views, _) = gliding_v();
+    let effects = on(
+        &mut views,
+        Event::Halted {
+            view: V,
+            at: ms(110),
+        },
+    );
+    let segment = Segment {
+        o0: 0.0,
+        v0: -1000.0,
+        t0: ms(10),
+    };
+    let draw = draw_of(&effects, V);
+    assert_eq!((draw.glide, draw.by), (None, offset_at(&segment, ms(110))));
+    assert!(on(
+        &mut views,
+        Event::Halted {
+            view: V,
+            at: ms(120)
+        }
+    )
+    .is_empty());
+}
+
+#[test]
+fn a_scroll_during_a_glide_adds_both() {
+    let (mut views, _) = gliding_v();
+    let effects = on(
+        &mut views,
+        Event::Scrolled {
+            view: V,
+            by: 3.0,
+            at: ms(60),
+        },
+    );
+    let segment = Segment {
+        o0: 0.0,
+        v0: -1000.0,
+        t0: ms(10),
+    };
+    let draw = draw_of(&effects, V);
+    assert_eq!(
+        (draw.glide, draw.by),
+        (None, offset_at(&segment, ms(60)) - 3.0)
+    );
+}
+
+#[test]
+fn a_new_glide_adds_the_distance_the_one_before_went_by_its_start() {
+    let (mut views, _) = gliding_v();
+    // No halt came between: the glide gone so far is the view's.
+    let effects = on(
+        &mut views,
+        Event::Glided {
+            view: V,
+            v: 500.0,
+            at: ms(110),
+        },
+    );
+    let before = Segment {
+        o0: 0.0,
+        v0: -1000.0,
+        t0: ms(10),
+    };
+    let draw = draw_of(&effects, V);
+    assert_eq!(draw.by, offset_at(&before, ms(110)));
+    assert!(draw.by < -50.0, "{}", draw.by);
+    assert_eq!(
+        draw.glide,
+        Some(Segment {
+            o0: 0.0,
+            v0: -500.0,
+            t0: ms(110),
+        })
+    );
+}
+
+#[test]
+fn a_view_seated_at_the_bottom_glides_no_more() {
+    let (mut views, _) = gliding_v();
+    on(
+        &mut views,
+        Event::Seated {
+            view: V,
+            position: Position::Follow,
+            used: 0.0,
+            caret: None,
+            thumb: None,
+        },
+    );
+    assert_eq!(work(&views), Owed::nothing());
+    assert_eq!(draw_of(&on(&mut views, changed()), V).glide, None);
+}
+
+#[test]
+fn a_wheel_turn_counts_whole_lines_and_carries_the_rest() {
+    let mut views = showing(&[V]);
+    let turn = |views: &mut Views, by: f64| {
+        on(
+            views,
+            Event::Wheel {
+                view: V,
+                by,
+                point: POINT,
+                mods: Mods::default(),
+                at: ms(7),
+            },
+        )
+    };
+    let effects = turn(&mut views, 1.5 * ROW_PT);
+    let [Effect::Turn {
+        view,
+        event,
+        lines,
+        by,
+        at,
+    }] = effects[..]
+    else {
+        panic!("{effects:?}");
+    };
+    assert_eq!((view, lines, by, at), (V, 1, 1.5 * ROW_PT, ms(7)));
+    assert_eq!(
+        (event.button, event.action),
+        (MouseButton::Wheel, MouseAction::Up),
+        "toward older output"
+    );
+    // 9 CSS px at 2× on 8 px cells is column 2; 12 at 2× on 10 is row 2.
+    assert_eq!((event.col, event.row, event.x, event.y), (2, 2, 9, 12));
+    // The half line carried makes the next half a whole one.
+    assert!(matches!(
+        turn(&mut views, 0.5 * ROW_PT)[..],
+        [Effect::Turn { lines: 1, .. }]
+    ));
+    let effects = turn(&mut views, -0.5 * ROW_PT);
+    let [Effect::Turn {
+        event, lines: 0, ..
+    }] = effects[..]
+    else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(event.action, MouseAction::Down);
+}
+
+#[test]
+fn a_turn_with_shift_carries_no_part_of_a_line() {
+    let mut views = showing(&[V]);
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    let lines = |effects: Vec<Effect>| match effects[..] {
+        [Effect::Turn { lines, .. }] => lines,
+        _ => panic!("{effects:?}"),
+    };
+    assert_eq!(
+        lines(on(&mut views, wheel(0.5 * ROW_PT, Mods::default(), 1))),
+        0
+    );
+    assert_eq!(
+        lines(on(&mut views, wheel(0.75 * ROW_PT, shift, 2))),
+        0,
+        "the screen reads none of it"
+    );
+    assert_eq!(
+        lines(on(&mut views, wheel(0.5 * ROW_PT, Mods::default(), 3))),
+        1,
+        "the half line before it is still carried, and nothing of it"
+    );
+}
+
+#[test]
+fn a_wheel_over_a_hidden_view_or_with_no_metrics_turns_nothing() {
+    let wheel = Event::Wheel {
+        view: V,
+        by: 10.0,
+        point: POINT,
+        mods: Mods::default(),
+        at: ms(1),
+    };
+    let mut views = Views::new(SIZE);
+    on(&mut views, laid(vec![(V, SIZE)]));
+    assert!(on(&mut views, wheel.clone()).is_empty(), "no metrics");
+    let mut views = showing(&[V]);
+    on(&mut views, laid(Vec::new()));
+    assert!(on(&mut views, wheel).is_empty(), "hidden");
+}
+
+#[test]
+fn a_freed_terminal_releases_every_view_shown_or_hidden() {
+    let mut views = showing(&[W, V]);
+    on(&mut views, laid(vec![(W, SIZE)]));
+    let effects = on(&mut views, Event::Free);
+    assert_eq!(effects, [Effect::Release(V), Effect::Release(W)]);
+    assert!(on(&mut views, changed()).is_empty());
+}
+
+#[test]
+fn a_cell_under_the_pointer_is_clamped_to_the_screen() {
+    let grid = Grid { cols: 10, rows: 5 };
+    let at = |x, y| cell_at(CssPoint { x, y }, METRICS, grid);
+    assert_eq!(at(0.0, 0.0), GridPoint { col: 0, row: 0 });
+    assert_eq!(at(3.9, 4.9), GridPoint { col: 0, row: 0 });
+    assert_eq!(at(4.0, 5.0), GridPoint { col: 1, row: 1 });
+    assert_eq!(at(-7.0, f64::NAN), GridPoint { col: 0, row: 0 });
+    assert_eq!(at(1000.0, 1000.0), GridPoint { col: 9, row: 4 });
+}
+
+// ---- seat, on a real screen ----
+
+/// 4 columns × 2 rows, `limit` rows of history, LNM so a line feed also
+/// returns.
+fn emulator(limit: usize) -> VtEmulator {
+    VtEmulator::new(Setup {
+        cols: 4,
+        rows: 2,
+        scrollback: limit,
+        palette: Palette {
+            foreground: [255; 3],
+            background: [0; 3],
+            cursor: [255; 3],
+            ansi: [[128; 3]; 16],
+        },
+        new_line_mode: true,
+        cursor_blink: false,
+    })
+}
+
+/// Gives the emulator every byte, however many it takes a call.
+fn feed(em: &mut VtEmulator, mut bytes: &[u8]) {
+    while !bytes.is_empty() {
+        let taken = em.process(bytes).unwrap_or(bytes.len());
+        bytes = &bytes[taken..];
+    }
+}
+
+/// Lines `from..to`, each its own number, on their own lines.
+fn print(em: &mut VtEmulator, lines: std::ops::Range<u64>) {
+    for line in lines {
+        feed(em, format!("{line}\n").as_bytes());
+    }
+}
+
+/// An emulator with lines 0 to 19 printed (`n` on line `n`), the screen
+/// below them.
+fn twenty(limit: usize) -> VtEmulator {
+    let mut em = emulator(limit);
+    print(&mut em, 0..20);
+    em.close_frame();
+    em
+}
+
+/// A draw of a view as large as the screen, 4 × 2, at `position` owing
+/// `by` points.
+fn draw(position: Position, by: f64) -> Draw {
+    Draw {
+        view: V,
+        position,
+        by,
+        cols: 4,
+        rows: 2,
+        metrics: Some(METRICS),
+        glide: None,
+        cursor: CursorLook::Unfocused,
+        preedit: None,
+        jump: None,
+        reveal: None,
+        found: None,
+        highlights: Vec::new(),
+        bar: Bar::default(),
+    }
+}
+
+fn seat_on(em: &VtEmulator, draw: &Draw) -> Position {
+    seat(&em.view(), draw, em.wipes()).position
+}
+
+fn line_of(position: Position) -> Option<(u64, f64)> {
+    match position {
+        Position::Pinned { top, into, .. } => Some((top.line.0, into)),
+        Position::Follow => None,
+    }
+}
+
+#[test]
+fn a_following_view_owing_nothing_follows() {
+    let em = twenty(100);
+    let seated = seat(&em.view(), &draw(Position::Follow, 0.0), em.wipes());
+    assert_eq!(seated.position, Position::Follow);
+    assert_eq!(seated.viewport, Viewport::Bottom);
+}
+
+#[test]
+fn a_scroll_up_pins_and_one_down_to_the_bottom_follows_again() {
+    let em = twenty(100);
+    // 21 rows held (20 lines and the empty one the cursor is on); the
+    // bottom 2-row window starts at row 19.
+    let up = seat_on(&em, &draw(Position::Follow, -(3.0 * ROW_PT + 1.0)));
+    assert_eq!(line_of(up), Some((15, 4.0)));
+    let down = seat_on(&em, &draw(up, 2.0 * ROW_PT));
+    assert_eq!(line_of(down), Some((17, 4.0)));
+    assert_eq!(
+        seat_on(&em, &draw(down, 2.0 * ROW_PT - 4.0)),
+        Position::Follow
+    );
+    assert_eq!(seat_on(&em, &draw(up, 1000.0)), Position::Follow);
+    // Down from the bottom stays there.
+    assert_eq!(
+        seat_on(&em, &draw(Position::Follow, 10.0)),
+        Position::Follow
+    );
+}
+
+#[test]
+fn a_view_less_than_half_a_point_short_of_the_bottom_follows() {
+    let em = twenty(100);
+    // The bottom window's top is row 19: line 19, 0 points into it.
+    let short = |points: f64| seat_on(&em, &draw(pinned(18, ROW_PT - points), 0.0));
+    assert_eq!(short(0.3), Position::Follow);
+    assert_eq!(line_of(short(1.0)), Some((18, ROW_PT - 1.0)));
+}
+
+#[test]
+fn a_thumb_s_jump_stands_the_view_as_far_down_the_rows_owing_nothing() {
+    let em = twenty(100);
+    // Rows 0 to 19 the bottom window's top: 19 rows to go down.
+    let jump = |down: f64, by: f64| {
+        let mut draw = draw(pinned(3, 2.0), by);
+        draw.jump = Some(down);
+        seat_on(&em, &draw)
+    };
+    assert_eq!(line_of(jump(0.0, 7.0)), Some((0, 0.0)));
+    assert_eq!(line_of(jump(0.5, -7.0)), Some((10, 0.0)));
+    assert_eq!(jump(1.0, 0.0), Position::Follow);
+    assert_eq!(line_of(jump(-3.0, 0.0)), Some((0, 0.0)));
+}
+
+#[test]
+fn a_view_is_clamped_at_the_first_row_held() {
+    let em = twenty(100);
+    let top = seat_on(&em, &draw(pinned(3, 2.0), -1000.0));
+    assert_eq!(line_of(top), Some((0, 0.0)));
+}
+
+#[test]
+fn output_never_moves_a_pinned_view() {
+    let mut em = twenty(100);
+    let at = seat_on(&em, &draw(pinned(5, 2.0), 0.0));
+    print(&mut em, 20..40);
+    em.close_frame();
+    assert_eq!(seat_on(&em, &draw(at, 0.0)), at);
+    assert_eq!(line_of(at), Some((5, 2.0)));
+}
+
+#[test]
+fn eviction_keeps_the_line_read_until_it_goes_then_the_oldest_held() {
+    let mut em = twenty(30);
+    let at = seat_on(&em, &draw(pinned(12, 3.0), 0.0));
+    // Printed until the history evicts its first lines, but not 12.
+    let mut next = 20;
+    while em.view().first() == LineNo(0) {
+        print(&mut em, next..next + 1);
+        em.close_frame();
+        next += 1;
+    }
+    assert!(em.view().first() <= LineNo(12), "{:?}", em.view().first());
+    let kept = seat_on(&em, &draw(at, 0.0));
+    assert_eq!(line_of(kept), Some((12, 3.0)), "its line is still held");
+    // Printed until 12 goes too.
+    while em.view().first() <= LineNo(12) {
+        print(&mut em, next..next + 1);
+        em.close_frame();
+        next += 1;
+    }
+    let oldest = seat_on(&em, &draw(kept, 0.0));
+    assert_eq!(
+        line_of(oldest),
+        Some((em.view().first().0, 0.0)),
+        "the oldest line held"
+    );
+}
+
+#[test]
+fn a_gliding_view_is_seated_where_it_stands_when_the_screen_changes() {
+    const SMALL: Grid = Grid { cols: 4, rows: 2 };
+    let mut em = twenty(30);
+    let mut views = Views::new(SMALL);
+    on(&mut views, Event::Metrics(METRICS));
+    let effects = on(&mut views, laid(vec![(V, SMALL)]));
+    seated(&mut views, &effects, pinned(10, 0.0));
+    let effects = on(
+        &mut views,
+        Event::Scrolled {
+            view: V,
+            by: 0.0,
+            at: ms(5),
+        },
+    );
+    seated(&mut views, &effects, pinned(10, 0.0));
+    // Toward newer output, from line 10.
+    let effects = on(
+        &mut views,
+        Event::Glided {
+            view: V,
+            v: -400.0,
+            at: ms(10),
+        },
+    );
+    seated(&mut views, &effects, pinned(10, 0.0));
+    let glide = Segment {
+        o0: 0.0,
+        v0: 400.0,
+        t0: ms(10),
+    };
+    // The screen's change at 110 ms, V's draw answered as seated on `em`.
+    let changed_on = |views: &mut Views, em: &VtEmulator| {
+        let effects = on(views, Event::Changed { at: ms(110) });
+        let draw = draw_of(&effects, V);
+        let position = seat_on(em, &draw);
+        on(
+            views,
+            Event::Seated {
+                view: V,
+                position,
+                used: draw.by,
+                caret: None,
+                thumb: None,
+            },
+        );
+        (draw, position)
+    };
+
+    let (draw, shown) = changed_on(&mut views, &em);
+    assert_eq!(draw.by, offset_at(&glide, ms(110)), "the distance gone");
+    let again = draw.glide.expect("it glides on");
+    assert_eq!(again.t0, ms(110));
+    for at in [ms(300), ms(1000)] {
+        let along = draw.by + offset_at(&again, at);
+        assert!(
+            (along - offset_at(&glide, at)).abs() < 1e-9,
+            "the same glide at {at:?}"
+        );
+    }
+    assert!(again.stops_at().abs_diff(glide.stops_at()) < Duration::from_micros(1));
+    let Some((line, _)) = line_of(shown) else {
+        panic!("pinned: {shown:?}")
+    };
+    assert!(line > 12, "glided on to line {line}");
+
+    // Printed until the history evicts the line it began on, not the one
+    // it shows.
+    let mut next = 20;
+    while em.view().first() <= LineNo(10) {
+        print(&mut em, next..next + 1);
+        em.close_frame();
+        next += 1;
+    }
+    assert!(em.view().first() < LineNo(line));
+    let (_, kept) = changed_on(&mut views, &em);
+    assert_eq!(kept, shown, "the line it shows");
+}
+
+#[test]
+fn after_ed3_a_view_keeps_its_line_if_reprinted_else_follows() {
+    let mut em = emulator(100);
+    let output: Vec<u8> = (0..20)
+        .flat_map(|n| format!("line {n}\n").into_bytes())
+        .collect();
+    feed(&mut em, &output);
+    em.close_frame();
+    let at = seat_on(&em, &draw(pinned(6, 1.0), 0.0));
+    // A program that redraws its whole output: the reprint keeps the lines.
+    feed(&mut em, b"\x1b[2J\x1b[H\x1b[3J");
+    feed(&mut em, &output);
+    em.close_frame();
+    assert_eq!(em.wipes(), 1);
+    let kept = seat_on(&em, &draw(at, 0.0));
+    assert_eq!(line_of(kept), Some((6, 1.0)), "the line read is back");
+    let Position::Pinned { wipes, .. } = kept else {
+        unreachable!()
+    };
+    assert_eq!(wipes, 1, "seated as the history stands now");
+    // Wiped and not printed again: back to the bottom.
+    feed(&mut em, b"\x1b[2J\x1b[H\x1b[3Jother\n");
+    em.close_frame();
+    assert_eq!(seat_on(&em, &draw(kept, 0.0)), Position::Follow);
+}
+
+#[test]
+fn a_resize_keeps_the_line_read() {
+    let mut em = emulator(100);
+    // Line 5 is 12 cells: three rows at 4 columns.
+    let mut output = Vec::new();
+    for line in 0..20 {
+        let text = if line == 5 {
+            "abcdefghijkl".to_string()
+        } else {
+            line.to_string()
+        };
+        output.extend(format!("{text}\n").into_bytes());
+    }
+    feed(&mut em, &output);
+    em.close_frame();
+    let third = Position::Pinned {
+        top: RowId {
+            line: LineNo(5),
+            sub: 2,
+        },
+        into: 0.0,
+        wipes: 0,
+        revealed: false,
+    };
+    let at = seat_on(&em, &draw(third, 0.0));
+    assert_eq!(at, third);
+    // At 8 columns the line has two rows: its last stands for its third.
+    em.resize(8, 2);
+    let Position::Pinned { top, .. } = seat_on(&em, &draw(at, 0.0)) else {
+        panic!("still pinned");
+    };
+    assert_eq!(top.line, LineNo(5));
+    let view = em.view();
+    let index = view.index_of(top);
+    assert_eq!(
+        view.rows(index..index + 1).next().map(|row| row.start),
+        Some(8)
+    );
+}
+
+#[test]
+fn a_taller_view_follows_sooner() {
+    let em = twenty(100);
+    let pinned_at = pinned(16, 0.0);
+    assert_eq!(seat_on(&em, &draw(pinned_at, 0.0)), pinned_at);
+    let tall = Draw {
+        rows: 6,
+        ..draw(pinned_at, 0.0)
+    };
+    assert_eq!(
+        seat_on(&em, &tall),
+        Position::Follow,
+        "row 16 is in its bottom"
+    );
+}
+
+#[test]
+fn a_pinned_view_shows_its_row_and_its_glide_in_physical_px() {
+    let em = twenty(100);
+    let segment = Segment {
+        o0: 0.0,
+        v0: -100.0,
+        t0: ms(3),
+    };
+    let top = RowId {
+        line: LineNo(10),
+        sub: 0,
+    };
+    let still = seat(&em.view(), &draw(pinned(10, 1.5), 0.0), 0);
+    assert_eq!(
+        still.viewport,
+        Viewport::At {
+            top,
+            offset_px: 3.0
+        }
+    );
+    let gliding = Draw {
+        glide: Some(segment),
+        ..draw(pinned(10, 1.5), 0.0)
+    };
+    assert_eq!(
+        seat(&em.view(), &gliding, 0).viewport,
+        Viewport::Glide {
+            top,
+            offset_px: 3.0,
+            segment: Segment {
+                o0: 0.0,
+                v0: -200.0,
+                t0: ms(3),
+            },
+            stop: ms(3) + stops_after(100.0),
+            row_px: 10.0,
+        }
+    );
+    assert!(
+        stops_after(100.0) < stops_after(200.0),
+        "it stops where the glide in points does, sooner than its px would"
+    );
+    let following = Draw {
+        glide: Some(segment),
+        ..draw(Position::Follow, 0.0)
+    };
+    assert_eq!(
+        seat(&em.view(), &following, 0).viewport,
+        Viewport::Bottom,
+        "only a pinned view glides"
+    );
+}
+
+// ---- seat, at a view's own width ----
+
+/// Lines `lines`, each its number in four digits: one row at the screen's
+/// 4 columns, two at 2.
+fn print4(em: &mut VtEmulator, lines: std::ops::Range<u64>) {
+    for line in lines {
+        feed(em, format!("{line:04}\n").as_bytes());
+    }
+}
+
+/// Where `draw`'s view stands, seated on the screen as a view 2 columns
+/// wide reads it.
+fn seat_at_2(em: &mut VtEmulator, draw: &Draw) -> Position {
+    let wipes = em.wipes();
+    let draw = Draw {
+        cols: 2,
+        ..draw.clone()
+    };
+    seat(&em.view_at(2), &draw, wipes).position
+}
+
+/// Pinned on row `sub` of line `line`, `into` points down it.
+fn pinned_on(line: u64, sub: u32, into: f64) -> Position {
+    Position::Pinned {
+        top: RowId {
+            line: LineNo(line),
+            sub,
+        },
+        into,
+        wipes: 0,
+        revealed: false,
+    }
+}
+
+#[test]
+fn a_pinned_view_keeps_its_line_at_its_own_width() {
+    // The history keeps 300 rows as they arrived: its first block closed,
+    // line 280 in the next.
+    let mut em = emulator(300);
+    print4(&mut em, 0..300);
+    em.close_frame();
+    // A row down from line 280's top: its second row, at 2 columns.
+    let at = seat_at_2(&mut em, &draw(pinned(280, 1.0), ROW_PT));
+    assert_eq!(at, pinned_on(280, 1, 1.0));
+    // More output evicts the oldest lines and grows the newest block.
+    let first = em.view().first();
+    print4(&mut em, 300..350);
+    em.close_frame();
+    assert!(em.view().first() > first, "evicted");
+    assert_eq!(seat_at_2(&mut em, &draw(at, 0.0)), at, "on its row");
+    // Where it stands, among the rows the view walks from the top.
+    let view = em.view_at(2);
+    let ids: Vec<RowId> = view.rows(0..view.held()).map(|row| row.id).collect();
+    assert_eq!(ids.len(), view.held());
+    let Position::Pinned { top, .. } = at else {
+        unreachable!()
+    };
+    assert_eq!(ids[view.index_of(top)], top);
+}
+
+#[test]
+fn at_another_width_eviction_keeps_the_line_then_the_oldest_and_ed3_that_drops_it_follows() {
+    let mut em = emulator(30);
+    print4(&mut em, 0..20);
+    em.close_frame();
+    let at = seat_at_2(&mut em, &draw(pinned_on(12, 1, 3.0), 0.0));
+    assert_eq!(at, pinned_on(12, 1, 3.0));
+    // Printed until the history evicts its first lines, but not 12.
+    let mut next = 20;
+    while em.view().first() == LineNo(0) {
+        print4(&mut em, next..next + 1);
+        em.close_frame();
+        next += 1;
+    }
+    assert!(em.view().first() <= LineNo(12), "{:?}", em.view().first());
+    let kept = seat_at_2(&mut em, &draw(at, 0.0));
+    assert_eq!(kept, at, "its line is still held");
+    // Printed until 12 goes too.
+    while em.view().first() <= LineNo(12) {
+        print4(&mut em, next..next + 1);
+        em.close_frame();
+        next += 1;
+    }
+    let oldest = seat_at_2(&mut em, &draw(kept, 0.0));
+    assert_eq!(
+        oldest,
+        pinned_on(em.view().first().0, 0, 0.0),
+        "the oldest line held, at its top"
+    );
+
+    // Lines of 6 cells: three rows each at 2 columns.
+    let mut em = emulator(100);
+    let output: Vec<u8> = (0..20)
+        .flat_map(|n| format!("line{n:02}\n").into_bytes())
+        .collect();
+    feed(&mut em, &output);
+    em.close_frame();
+    let at = seat_at_2(&mut em, &draw(pinned_on(6, 2, 1.0), 0.0));
+    assert_eq!(at, pinned_on(6, 2, 1.0));
+    // A program that redraws its whole output: the reprint keeps the line.
+    feed(&mut em, b"\x1b[2J\x1b[H\x1b[3J");
+    feed(&mut em, &output);
+    em.close_frame();
+    let kept = seat_at_2(&mut em, &draw(at, 0.0));
+    let Position::Pinned {
+        top, into, wipes, ..
+    } = kept
+    else {
+        panic!("still pinned: {kept:?}")
+    };
+    assert_eq!((top.line, top.sub, into, wipes), (LineNo(6), 2, 1.0, 1));
+    // Wiped and not printed again: back to the bottom.
+    feed(&mut em, b"\x1b[2J\x1b[H\x1b[3Jother\n");
+    em.close_frame();
+    assert_eq!(seat_at_2(&mut em, &draw(kept, 0.0)), Position::Follow);
+}
+
+#[test]
+fn shift_page_keys_page_a_view_by_its_rows_less_one() {
+    let mut views = showing(&[V]);
+    let page = |toward| Event::Page {
+        view: V,
+        toward,
+        at: ms(1),
+    };
+    let effects = on(&mut views, page(Page::Up));
+    assert_eq!(
+        draw_of(&effects, V).by,
+        -23.0 * ROW_PT,
+        "toward older output"
+    );
+    seated(&mut views, &effects, pinned(10, 0.0));
+    let effects = on(&mut views, page(Page::Down));
+    assert_eq!(draw_of(&effects, V).by, 23.0 * ROW_PT);
+    // No cell known yet: no row to page by.
+    let mut views = Views::new(SIZE);
+    on(&mut views, laid(vec![(V, SIZE)]));
+    assert!(on(&mut views, page(Page::Up)).is_empty());
+}
+
+/// The blink's timer `work` owes, if it owes one.
+fn blink_timer(views: &Views) -> Option<Attempt> {
+    work(views).into_iter().find_map(|work| match work {
+        Work::After(delay, Event::Blinked(attempt)) => {
+            assert_eq!(delay, BLINK, "the cursor blinks every BLINK");
+            Some(attempt)
+        }
+        _ => None,
+    })
+}
+
+const SHOWN: CursorLook = CursorLook::Focused { on: true };
+const HIDDEN: CursorLook = CursorLook::Focused { on: false };
+
+#[test]
+fn the_view_with_the_focus_draws_the_cursor_blinking_and_every_other_hollow() {
+    let mut views = showing(&[V, W]);
+    assert_eq!(
+        draw_of(&on(&mut views, changed()), V).cursor,
+        CursorLook::Unfocused
+    );
+    assert_eq!(blink_timer(&views), None, "no view has the focus");
+    let effects = on(&mut views, Event::Focus { view: V, on: true });
+    assert_eq!(drawn(&effects), [V]);
+    assert_eq!(draw_of(&effects, V).cursor, SHOWN);
+    assert!(
+        effects.contains(&Effect::Focused(true)),
+        "the program hears"
+    );
+    let first = blink_timer(&views).expect("it blinks");
+    let effects = on(&mut views, Event::Blinked(first));
+    assert_eq!(draw_of(&effects, V).cursor, HIDDEN);
+    let second = blink_timer(&views).expect("on and on");
+    assert_ne!(second, first);
+    assert!(
+        on(&mut views, Event::Blinked(first)).is_empty(),
+        "a late timer"
+    );
+    let effects = on(&mut views, Event::Blinked(second));
+    assert_eq!(draw_of(&effects, V).cursor, SHOWN);
+    // The focus moves to W: both draw the cursor anew; the terminal still
+    // has it.
+    let effects = on(&mut views, Event::Focus { view: W, on: true });
+    assert_eq!(drawn(&effects), [V, W]);
+    assert_eq!(draw_of(&effects, V).cursor, CursorLook::Unfocused);
+    assert_eq!(draw_of(&effects, W).cursor, SHOWN);
+    assert!(!effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Focused(_))));
+    assert!(
+        on(&mut views, Event::Focus { view: V, on: false }).is_empty(),
+        "V had none"
+    );
+    let effects = on(&mut views, Event::Focus { view: W, on: false });
+    assert_eq!(draw_of(&effects, W).cursor, CursorLook::Unfocused);
+    assert!(effects.contains(&Effect::Focused(false)));
+    assert_eq!(blink_timer(&views), None);
+}
+
+#[test]
+fn the_cursor_shows_anew_as_the_person_writes_or_composes_and_not_for_the_deck() {
+    let mut views = showing(&[V]);
+    on(&mut views, Event::Focus { view: V, on: true });
+    let hide = |views: &mut Views| {
+        let blink = blink_timer(views).expect("it blinks");
+        on(views, Event::Blinked(blink));
+    };
+    hide(&mut views);
+    let before = blink_timer(&views);
+    assert!(on(&mut views, Event::Wrote(Writer::Deck)).is_empty());
+    assert_eq!(
+        blink_timer(&views),
+        before,
+        "the deck's text: the blink goes on"
+    );
+    let effects = on(&mut views, Event::Wrote(Writer::Person));
+    assert_eq!(draw_of(&effects, V).cursor, SHOWN);
+    assert_ne!(blink_timer(&views), before, "counted from now");
+    hide(&mut views);
+    let compose = Event::Preedit {
+        view: V,
+        text: "に".into(),
+    };
+    assert_eq!(draw_of(&on(&mut views, compose), V).cursor, SHOWN);
+}
+
+#[test]
+fn a_steady_cursor_the_program_asks_for_shows_in_the_view_with_the_focus_and_owes_no_timer() {
+    let mut views = showing(&[V, W]);
+    on(&mut views, Event::Focus { view: V, on: true });
+    let blink = blink_timer(&views).expect("it blinks");
+    on(&mut views, Event::Blinked(blink));
+    let late = blink_timer(&views).expect("hidden until its timer");
+    // Asked in the blink's hidden phase: shown as the screen changes.
+    assert!(
+        on(&mut views, Event::Blinks(false)).is_empty(),
+        "drawn by the screen's change"
+    );
+    assert_eq!(draw_of(&on(&mut views, changed()), V).cursor, SHOWN);
+    assert_eq!(blink_timer(&views), None, "a steady cursor owes no timer");
+    assert!(
+        on(&mut views, Event::Blinked(late)).is_empty(),
+        "a late timer"
+    );
+    assert!(on(&mut views, Event::Blinks(false)).is_empty());
+    // The person writes and composes, the focus moves: it stays steady.
+    let wrote = on(&mut views, Event::Wrote(Writer::Person));
+    assert_eq!(draw_of(&wrote, V).cursor, SHOWN);
+    let compose = Event::Preedit {
+        view: V,
+        text: "に".into(),
+    };
+    assert_eq!(draw_of(&on(&mut views, compose), V).cursor, SHOWN);
+    let effects = on(&mut views, Event::Focus { view: W, on: true });
+    assert_eq!(draw_of(&effects, V).cursor, CursorLook::Unfocused);
+    assert_eq!(draw_of(&effects, W).cursor, SHOWN);
+    assert_eq!(blink_timer(&views), None);
+}
+
+#[test]
+fn a_cursor_the_program_asks_to_blink_again_blinks_at_once_from_shown() {
+    let mut views = showing(&[V]);
+    on(&mut views, Event::Focus { view: V, on: true });
+    let before = blink_timer(&views).expect("it blinks");
+    on(&mut views, Event::Blinks(false));
+    on(&mut views, Event::Blinks(true));
+    let blink = blink_timer(&views).expect("it blinks again");
+    assert_ne!(blink, before, "counted from now");
+    assert!(
+        on(&mut views, Event::Blinked(before)).is_empty(),
+        "the timer of the blink before"
+    );
+    assert_eq!(draw_of(&on(&mut views, changed()), V).cursor, SHOWN);
+    assert_eq!(
+        draw_of(&on(&mut views, Event::Blinked(blink)), V).cursor,
+        HIDDEN
+    );
+}
+
+#[test]
+fn a_blinking_cursor_the_program_asks_to_blink_goes_on_as_it_was() {
+    let mut views = showing(&[V]);
+    on(&mut views, Event::Focus { view: V, on: true });
+    let blink = blink_timer(&views).expect("it blinks");
+    on(&mut views, Event::Blinked(blink));
+    let owed = blink_timer(&views);
+    // Every frame of output asks again: it restarts nothing.
+    assert!(on(&mut views, Event::Blinks(true)).is_empty());
+    assert_eq!(
+        blink_timer(&views),
+        owed,
+        "output does not restart the blink"
+    );
+    assert_eq!(draw_of(&on(&mut views, changed()), V).cursor, HIDDEN);
+}
+
+#[test]
+fn what_an_input_method_composes_is_drawn_in_its_view_until_it_is_empty() {
+    let mut views = showing(&[V, W]);
+    let compose = |view, text: &str| Event::Preedit {
+        view,
+        text: text.into(),
+    };
+    let effects = on(&mut views, compose(V, "にほ"));
+    assert_eq!(drawn(&effects), [V], "its view alone");
+    assert_eq!(draw_of(&effects, V).preedit.as_deref(), Some("にほ"));
+    assert_eq!(
+        draw_of(&on(&mut views, changed()), V).preedit.as_deref(),
+        Some("にほ")
+    );
+    assert_eq!(draw_of(&on(&mut views, compose(V, "")), V).preedit, None);
+}
+
+fn caret(row: u16, col: u16) -> Caret {
+    Caret { row, col }
+}
+
+/// `view` drawn at the bottom, its text input at `caret`.
+fn seated_at(view: ViewId, caret: Option<Caret>) -> Event {
+    Event::Seated {
+        view,
+        position: Position::Follow,
+        used: 0.0,
+        caret,
+        thumb: None,
+    }
+}
+
+#[test]
+fn where_the_text_input_stands_is_told_for_the_view_with_the_focus_as_it_moves() {
+    let mut views = showing(&[V, W]);
+    assert!(
+        on(&mut views, seated_at(V, Some(caret(0, 2)))).is_empty(),
+        "no focus"
+    );
+    on(&mut views, Event::Focus { view: V, on: true });
+    assert_eq!(
+        on(&mut views, seated_at(V, Some(caret(0, 2)))),
+        [Effect::Caret {
+            view: V,
+            caret: caret(0, 2)
+        }]
+    );
+    assert!(
+        on(&mut views, seated_at(V, Some(caret(0, 2)))).is_empty(),
+        "unmoved"
+    );
+    assert!(
+        on(&mut views, seated_at(V, None)).is_empty(),
+        "its line not shown"
+    );
+    assert!(
+        on(&mut views, seated_at(W, Some(caret(1, 1)))).is_empty(),
+        "W has no focus"
+    );
+    assert_eq!(
+        on(&mut views, seated_at(V, Some(caret(1, 0)))),
+        [Effect::Caret {
+            view: V,
+            caret: caret(1, 0)
+        }]
+    );
+    // The focus goes away and comes back: told anew.
+    on(&mut views, Event::Focus { view: W, on: true });
+    on(&mut views, Event::Focus { view: V, on: true });
+    assert_eq!(
+        on(&mut views, seated_at(V, Some(caret(1, 0)))),
+        [Effect::Caret {
+            view: V,
+            caret: caret(1, 0)
+        }]
+    );
+}
+
+// ---- the search ----
+
+const PLAIN: search::SearchOptions = search::SearchOptions {
+    match_case: false,
+    regex: false,
+    whole_word: false,
+};
+
+/// The page's `asked`th Find of `query` in `V`.
+fn find(query: &str, asked: u32) -> Event {
+    Event::Search {
+        view: V,
+        search: Search::Find {
+            query: query.into(),
+            options: PLAIN,
+            offered: false,
+            asked,
+        },
+    }
+}
+
+fn asked(search: Search) -> Event {
+    Event::Search { view: V, search }
+}
+
+/// The main screen holds lines from `first`, its top line `live`.
+fn main_screen(first: u64, live: u64) -> Event {
+    Event::Buffer {
+        alt: false,
+        history: History {
+            first: LineNo(first),
+            live: LineNo(live),
+            wipes: 0,
+        },
+    }
+}
+
+fn hit(line: u64, start: u32, end: u32) -> search::Hit {
+    search::Hit {
+        line: LineNo(line),
+        start,
+        end,
+    }
+}
+
+/// The rescans asked, in order.
+fn rescans(effects: &[Effect]) -> Vec<Rescan> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Rescan { rescan, .. } => Some(rescan.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The chunks asked, in order.
+fn chunks(effects: &[Effect]) -> Vec<Chunk> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Scan { chunk, .. } => Some(chunk.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The lines the rescans and the chunks asked start from.
+fn froms(effects: &[Effect]) -> (Vec<u64>, Vec<u64>) {
+    (
+        rescans(effects)
+            .iter()
+            .map(|rescan| rescan.from.0)
+            .collect(),
+        chunks(effects).iter().map(|chunk| chunk.from.0).collect(),
+    )
+}
+
+/// What the page was told of a search, in order.
+fn told(effects: &[Effect]) -> Vec<Findings> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Found { findings, .. } => Some(findings.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `rescan` answered: the live lines hold `hits`.
+fn rescanned(rescan: &Rescan, hits: &[search::Hit]) -> Event {
+    Event::Rescanned {
+        view: V,
+        attempt: rescan.attempt,
+        from: rescan.from,
+        hits: hits.to_vec(),
+    }
+}
+
+/// `chunk` answered: it found `hits`, and the next read starts at `next`.
+fn scanned(chunk: &Chunk, hits: &[search::Hit], next: Option<u64>) -> Event {
+    Event::Scanned {
+        view: V,
+        attempt: chunk.attempt,
+        scanned: Scanned {
+            hits: hits.to_vec(),
+            next: next.map(LineNo),
+        },
+    }
+}
+
+/// What the page is told of the first Find of `alpha`.
+fn counted(count: u32, current: Option<u32>, scanning: bool) -> Findings {
+    Findings::Counted {
+        asked: 1,
+        query: "alpha".into(),
+        count,
+        current,
+        scanning,
+        capped: false,
+    }
+}
+
+/// `V` shown, the screen's top line 100 of lines from 0, drawn.
+fn searchable() -> Views {
+    let mut views = showing(&[V]);
+    on(&mut views, main_screen(0, 100));
+    on(&mut views, changed());
+    views
+}
+
+/// [`searchable`], its Find of `alpha` answered with `hits` on the
+/// screen's lines; the chunk it asked.
+fn searching(hits: &[search::Hit]) -> (Views, Chunk) {
+    let mut views = searchable();
+    let effects = on(&mut views, find("alpha", 1));
+    on(&mut views, rescanned(&rescans(&effects)[0], hits));
+    (views, chunks(&effects)[0].clone())
+}
+
+#[test]
+fn a_find_reads_the_screen_s_lines_at_once_and_the_history_a_chunk_at_a_time() {
+    let mut views = searchable();
+    let effects = on(&mut views, find("alpha", 1));
+    assert_eq!(froms(&effects), (vec![100], vec![99]));
+    assert_eq!(drawn(&effects), [], "its rescan's answer draws it");
+    assert_eq!(told(&effects), [], "nothing told before the lines are read");
+
+    let effects = on(
+        &mut views,
+        rescanned(&rescans(&effects)[0], &[hit(100, 0, 5), hit(102, 0, 5)]),
+    );
+    let draw = draw_of(&effects, V);
+    assert_eq!(draw.found.map(|found| found.count()), Some(2));
+    assert_eq!(told(&effects), [counted(2, Some(1), true)]);
+
+    let (mut views, chunk) = searching(&[hit(100, 0, 5)]);
+    let effects = on(&mut views, scanned(&chunk, &[hit(60, 0, 5)], Some(40)));
+    assert_eq!(froms(&effects), (vec![], vec![40]), "on toward the oldest");
+    assert_eq!(drawn(&effects), [V]);
+    assert_eq!(told(&effects), [counted(2, Some(1), true)]);
+    let next = chunks(&effects)[0].clone();
+    let effects = on(&mut views, scanned(&next, &[], None));
+    assert_eq!(froms(&effects), (vec![], vec![]), "read to the oldest");
+    assert_eq!(drawn(&effects), [], "no hit more");
+    assert_eq!(told(&effects), [counted(2, Some(1), false)]);
+}
+
+#[test]
+fn no_chunk_is_read_while_an_update_is_held_and_the_screen_s_next_change_reads_on() {
+    let mut views = searchable();
+    on(&mut views, Event::Held(true));
+    let effects = on(&mut views, find("alpha", 1));
+    assert_eq!(froms(&effects), (vec![], vec![]), "nothing read");
+    on(&mut views, Event::Held(false));
+    let effects = on(&mut views, main_screen(0, 101));
+    assert_eq!(froms(&effects), (vec![100], vec![99]));
+
+    let (mut views, chunk) = searching(&[]);
+    on(&mut views, Event::Held(true));
+    let effects = on(&mut views, scanned(&chunk, &[], Some(50)));
+    assert_eq!(froms(&effects), (vec![], vec![]), "held: no next chunk");
+    let effects = on(&mut views, main_screen(0, 100));
+    assert_eq!(
+        froms(&effects),
+        (vec![100], vec![]),
+        "a change shown inside the update reads its lines, not the history"
+    );
+    on(&mut views, Event::Held(false));
+    let effects = on(&mut views, main_screen(0, 100));
+    assert_eq!(froms(&effects), (vec![100], vec![50]));
+}
+
+#[test]
+fn a_late_chunk_or_rescan_of_a_find_replaced_changes_nothing() {
+    let mut views = searchable();
+    let first = on(&mut views, find("alpha", 1));
+    on(&mut views, find("beta", 2));
+    let late = [
+        rescanned(&rescans(&first)[0], &[hit(100, 0, 5)]),
+        scanned(&chunks(&first)[0], &[hit(60, 0, 5)], None),
+    ];
+    for event in late {
+        assert_eq!(update(&views, event), stay());
+    }
+}
+
+#[test]
+fn before_each_change_of_the_screen_its_lines_are_read_again_from_the_older_top() {
+    let (mut views, _) = searching(&[hit(100, 0, 5)]);
+    let effects = on(&mut views, main_screen(0, 120));
+    assert_eq!(froms(&effects), (vec![100], vec![]), "a chunk is out");
+    let effects = on(
+        &mut views,
+        rescanned(&rescans(&effects)[0], &[hit(100, 0, 5), hit(121, 0, 5)]),
+    );
+    assert_eq!(drawn(&effects), [], "the screen's change draws it");
+    let effects = on(&mut views, changed());
+    assert_eq!(
+        draw_of(&effects, V).found.map(|found| found.count()),
+        Some(2)
+    );
+    // A taller view takes lines back from the history.
+    let effects = on(&mut views, main_screen(0, 90));
+    assert_eq!(froms(&effects), (vec![90], vec![]));
+}
+
+/// The screen switched to the alternate buffer, its lines from 100.
+fn alternate() -> Event {
+    Event::Buffer {
+        alt: true,
+        history: History {
+            first: LineNo(100),
+            live: LineNo(100),
+            wipes: 0,
+        },
+    }
+}
+
+#[test]
+fn a_switch_of_the_screens_ends_the_search_and_says_so() {
+    let (mut views, _) = searching(&[hit(100, 0, 5)]);
+    let effects = on(&mut views, alternate());
+    assert_eq!(froms(&effects), (vec![], vec![]));
+    assert_eq!(told(&effects), [Findings::Ended { asked: 1 }]);
+    let effects = on(&mut views, changed());
+    assert_eq!(draw_of(&effects, V).found, None);
+}
+
+#[test]
+fn a_search_ended_before_its_find_was_answered_says_so_too() {
+    // A Find while the program holds an update: nothing read, nothing told.
+    let mut views = searchable();
+    on(&mut views, Event::Held(true));
+    assert_eq!(told(&on(&mut views, find("alpha", 1))), []);
+    on(&mut views, Event::Held(false));
+    // The change that shows the update switched the screens.
+    let effects = on(&mut views, alternate());
+    assert_eq!(told(&effects), [Findings::Ended { asked: 1 }]);
+    // Ended by the page before its answer, it says so as well.
+    let mut views = searchable();
+    on(&mut views, Event::Held(true));
+    on(&mut views, find("alpha", 1));
+    let effects = on(&mut views, asked(Search::End));
+    assert_eq!(told(&effects), [Findings::Ended { asked: 1 }]);
+}
+
+#[test]
+fn the_page_hears_of_a_search_when_what_it_tells_changes() {
+    let (mut views, _) = searching(&[hit(100, 0, 5), hit(102, 0, 5)]);
+    // Output pushed a line into the history: the search changes, what it
+    // tells does not.
+    let effects = on(&mut views, main_screen(0, 101));
+    assert_eq!(told(&effects), []);
+    let effects = on(
+        &mut views,
+        rescanned(&rescans(&effects)[0], &[hit(100, 0, 5), hit(102, 0, 5)]),
+    );
+    assert_eq!(told(&effects), [], "the same hits");
+    let effects = on(&mut views, asked(Search::Older));
+    assert_eq!(told(&effects), [counted(2, Some(2), true)]);
+    let effects = on(&mut views, asked(Search::Newer));
+    assert_eq!(told(&effects), [counted(2, Some(1), true)]);
+    let effects = on(&mut views, asked(Search::End));
+    assert_eq!(told(&effects), [Findings::Ended { asked: 1 }]);
+    assert_eq!(draw_of(&effects, V).found, None, "drawn with no hits");
+    assert_eq!(update(&views, asked(Search::End)), stay());
+
+    // A query no needle reads is told at once.
+    let refused = Event::Search {
+        view: V,
+        search: Search::Find {
+            query: "a(".into(),
+            options: search::SearchOptions {
+                regex: true,
+                ..PLAIN
+            },
+            offered: false,
+            asked: 3,
+        },
+    };
+    assert_eq!(
+        told(&on(&mut views, refused)),
+        [Findings::Refused {
+            asked: 3,
+            query: "a(".into(),
+            refusal: search::Refusal::Syntax
+        }]
+    );
+}
+
+#[test]
+fn a_hit_moved_to_is_shown_once_and_stops_the_glide() {
+    let (mut views, _) = gliding_v();
+    on(&mut views, main_screen(0, 100));
+    on(&mut views, changed());
+    let effects = on(&mut views, find("alpha", 1));
+    let effects = on(
+        &mut views,
+        rescanned(&rescans(&effects)[0], &[hit(100, 3, 8)]),
+    );
+    let draw = draw_of(&effects, V);
+    let point = TextPoint {
+        line: LineNo(100),
+        col: 3,
+    };
+    assert_eq!(draw.reveal, Some(point), "the Find's first hit");
+    assert!(draw.glide.is_some(), "seat stops it");
+    seated(&mut views, &effects, pinned(97, 0.0));
+    let effects = on(&mut views, changed());
+    let draw = draw_of(&effects, V);
+    assert_eq!((draw.reveal, draw.glide), (None, None), "spent, stopped");
+    // A step reveals the hit it moves to.
+    let effects = on(&mut views, asked(Search::Older));
+    assert_eq!(draw_of(&effects, V).reveal, Some(point));
+    // The person's input takes a reveal not shown yet.
+    on(&mut views, Event::Held(true));
+    on(&mut views, asked(Search::Older));
+    on(&mut views, Event::Wrote(Writer::Person));
+    on(&mut views, Event::Held(false));
+    assert_eq!(draw_of(&on(&mut views, changed()), V).reveal, None);
+}
+
+// ---- a hit moved to, seated on a real screen ----
+
+/// Lines 0 to 59 printed, the screen below them: 61 rows held, so a view
+/// 12 rows tall stands at row 49 at the bottom.
+fn sixty() -> VtEmulator {
+    let mut em = emulator(1000);
+    print(&mut em, 0..60);
+    em.close_frame();
+    em
+}
+
+/// Where a view 12 rows tall at `position` stands to show the hit that
+/// starts on line `line`.
+fn revealing(em: &VtEmulator, position: Position, line: u64) -> Position {
+    let draw = Draw {
+        rows: 12,
+        reveal: Some(TextPoint {
+            line: LineNo(line),
+            col: 0,
+        }),
+        ..draw(position, 0.0)
+    };
+    seat_on(em, &draw)
+}
+
+#[test]
+fn a_hit_moved_to_stands_five_rows_inside_the_view_or_the_view_stays_pinned() {
+    let em = sixty();
+    let shows = |position, line| line_of(revealing(&em, position, line));
+    // Above: its row 5 rows from the bottom edge.
+    assert_eq!(shows(Position::Follow, 40), Some((34, 0.0)));
+    assert_eq!(shows(pinned(10, 2.0), 14), Some((8, 0.0)));
+    // Below: 5 rows from the top edge, never past the bottom's top.
+    assert_eq!(shows(pinned(10, 2.0), 30), Some((25, 0.0)));
+    assert_eq!(shows(pinned(10, 2.0), 58), Some((49, 0.0)));
+    // Five rows inside already: pinned where it stands, on a whole row.
+    assert_eq!(shows(pinned(10, 2.0), 15), Some((10, 0.0)));
+    assert_eq!(shows(pinned(10, 2.0), 16), Some((10, 0.0)));
+    assert_eq!(
+        shows(Position::Follow, 55),
+        Some((49, 0.0)),
+        "a following view too"
+    );
+    // A line not held moves nothing.
+    assert_eq!(shows(pinned(10, 2.0), 500), Some((10, 0.0)));
+}
+
+#[test]
+fn a_view_a_hit_moved_to_stays_there_at_the_bottom_too_until_the_person_moves_it() {
+    let mut em = sixty();
+    let tall = |position, by| Draw {
+        rows: 12,
+        ..draw(position, by)
+    };
+    let revealed = revealing(&em, Position::Follow, 58);
+    assert_eq!(line_of(revealed), Some((49, 0.0)), "the bottom's top");
+    // Drawn again with nothing between: it stays, where a view the person
+    // pinned there follows.
+    assert_eq!(seat_on(&em, &tall(revealed, 0.0)), revealed);
+    assert_eq!(seat_on(&em, &tall(pinned(49, 0.0), 0.0)), Position::Follow);
+    // Output takes the hit away no more than it moves any pinned view.
+    print(&mut em, 60..70);
+    em.close_frame();
+    assert_eq!(seat_on(&em, &tall(revealed, 0.0)), revealed);
+    // The person moves it as any view: a row down, then to the bottom.
+    let moved = seat_on(&em, &tall(revealed, ROW_PT));
+    assert_eq!(line_of(moved), Some((50, 0.0)));
+    assert!(matches!(
+        moved,
+        Position::Pinned {
+            revealed: false,
+            ..
+        }
+    ));
+    assert_eq!(
+        seat_on(&em, &tall(revealed, 20.0 * ROW_PT)),
+        Position::Follow
+    );
+}
+
+#[test]
+fn a_hit_moved_to_stops_the_glide_and_a_screen_with_no_history_follows() {
+    let em = sixty();
+    let gliding = Draw {
+        rows: 12,
+        glide: Some(Segment {
+            o0: 0.0,
+            v0: 100.0,
+            t0: ms(3),
+        }),
+        reveal: Some(TextPoint {
+            line: LineNo(30),
+            col: 0,
+        }),
+        ..draw(pinned(10, 0.0), 0.0)
+    };
+    let seated = seat(&em.view(), &gliding, em.wipes());
+    assert_eq!(
+        seated.viewport,
+        Viewport::At {
+            top: RowId {
+                line: LineNo(25),
+                sub: 0
+            },
+            offset_px: 0.0
+        }
+    );
+    let mut short = emulator(1000);
+    print(&mut short, 0..1);
+    short.close_frame();
+    assert_eq!(revealing(&short, Position::Follow, 0), Position::Follow);
+}
+
+/// The layout lists `shown` again at [`SIZE`], `without` taking no input
+/// and every other view taking it.
+fn without_input(views: &mut Views, shown: &[ViewId], without: ViewId) -> Vec<Effect> {
+    let listed = shown
+        .iter()
+        .map(|&view| Listed {
+            view,
+            grid: SIZE,
+            input: view != without,
+        })
+        .collect();
+    on(views, Event::Laid(listed))
+}
+
+fn turns(effects: &[Effect]) -> bool {
+    effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Turn { .. }))
+}
+
+#[test]
+fn the_wheel_over_a_view_without_input_scrolls_the_main_screen_and_never_turns() {
+    let mut views = showing(&[V]);
+    without_input(&mut views, &[V], V);
+    let effects = on(&mut views, wheel(12.0, Mods::default(), 5));
+    assert!(!turns(&effects), "never the program's: {effects:?}");
+    assert_eq!(draw_of(&effects, V).by, -12.0, "up the history");
+    seated(&mut views, &effects, pinned(10, 0.0));
+    let glided = Event::Glided {
+        view: V,
+        v: 1000.0,
+        at: ms(10),
+    };
+    assert_eq!(
+        drawn(&on(&mut views, glided)),
+        [V],
+        "it glides on, as a turn the screen scrolled"
+    );
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    assert!(
+        on(&mut views, wheel(12.0, shift, 20)).is_empty(),
+        "a turn the screen does not read"
+    );
+    on(&mut views, alternate());
+    assert!(
+        on(&mut views, wheel(12.0, Mods::default(), 30)).is_empty(),
+        "the alternate screen has no history to scroll"
+    );
+    // With input again, the turn is the screen's to place.
+    on(&mut views, laid(vec![(V, SIZE)]));
+    assert!(turns(&on(&mut views, wheel(12.0, Mods::default(), 40))));
+}
+
+#[test]
+fn the_program_hears_only_the_focus_of_a_view_that_takes_input() {
+    let mut views = showing(&[V, W]);
+    without_input(&mut views, &[V, W], V);
+    let effects = on(&mut views, Event::Focus { view: V, on: true });
+    assert_eq!(draw_of(&effects, V).cursor, SHOWN, "drawn focused");
+    assert!(
+        !effects.contains(&Effect::Focused(true)),
+        "the program hears nothing: {effects:?}"
+    );
+    // Its input on: the program hears the focus it has now, and off again,
+    // that it lost it.
+    let effects = on(&mut views, laid(vec![(V, SIZE), (W, SIZE)]));
+    assert_eq!(effects, [Effect::Focused(true)]);
+    let effects = without_input(&mut views, &[V, W], V);
+    assert_eq!(effects, [Effect::Focused(false)]);
+    // The focus moves to W, which takes input: the program hears it.
+    let effects = on(&mut views, Event::Focus { view: W, on: true });
+    assert!(effects.contains(&Effect::Focused(true)), "{effects:?}");
+    let effects = on(&mut views, Event::Focus { view: V, on: true });
+    assert!(effects.contains(&Effect::Focused(false)), "{effects:?}");
+}
+
+#[test]
+fn nothing_is_composed_in_a_view_without_input() {
+    let mut views = showing(&[V]);
+    let compose = |text: &str| Event::Preedit {
+        view: V,
+        text: text.into(),
+    };
+    on(&mut views, compose("に"));
+    // Its input goes: what it composed goes with it.
+    let effects = without_input(&mut views, &[V], V);
+    assert_eq!(draw_of(&effects, V).preedit, None);
+    assert!(on(&mut views, compose("ほ")).is_empty());
+    assert_eq!(draw_of(&on(&mut views, changed()), V).preedit, None);
+}
+
+#[test]
+fn what_the_person_writes_through_a_view_is_written_as_its_input_says() {
+    let mut views = showing(&[V, W]);
+    without_input(&mut views, &[V, W], V);
+    assert!(
+        writes(&views, None),
+        "through no view: the deck's, or a drop"
+    );
+    assert!(writes(&views, Some(X)), "a view not laid yet");
+    assert!(!writes(&views, Some(V)));
+    assert!(writes(&views, Some(W)));
+    // Hidden, it keeps what it was laid with.
+    on(&mut views, laid(vec![(W, SIZE)]));
+    assert!(!writes(&views, Some(V)));
+}
+
+/// `V` and `W` shown, `V` holding everything a view holds over time: pinned
+/// and gliding, its scrollbar over the content shown a while after its
+/// scroll, a search reading the history a chunk at a time and a selection;
+/// the chunk out, the glide's attempt and the fade's.
+fn holding_everything() -> (Views, Chunk, Attempt, Attempt) {
+    let mut views = showing(&[V, W]);
+    on(&mut views, Event::Scroller(ScrollerStyle::Overlay));
+    on(&mut views, main_screen(0, 100));
+    let effects = on(&mut views, changed());
+    seated(&mut views, &effects, pinned(10, 0.0));
+    on(&mut views, wheel(1.0, Mods::default(), 5));
+    let effects = on(
+        &mut views,
+        Event::Scrolled {
+            view: V,
+            by: 1.0,
+            at: ms(5),
+        },
+    );
+    seated(&mut views, &effects, pinned(10, 0.0));
+    on(
+        &mut views,
+        Event::Glided {
+            view: V,
+            v: 1000.0,
+            at: ms(10),
+        },
+    );
+    let found = on(&mut views, find("alpha", 1));
+    on(
+        &mut views,
+        rescanned(&rescans(&found)[0], &[hit(100, 0, 5)]),
+    );
+    on(
+        &mut views,
+        Event::SelectAll {
+            view: V,
+            first: LineNo(0),
+            last: LineNo(120),
+        },
+    );
+    let row = &views.rows[&V];
+    assert!(row.selects(), "it selects");
+    let glide = row.glide.expect("it glides").attempt;
+    let fade = row.fade.expect("its scrollbar shows");
+    (views, chunks(&found)[0].clone(), glide, fade)
+}
+
+#[test]
+fn a_view_let_go_is_forgotten_whole_and_nothing_that_names_it_after_changes_anything() {
+    let (mut views, chunk, glide, fade) = holding_everything();
+    assert_ne!(work(&views), Owed::nothing(), "its glide and its fade");
+    assert_eq!(
+        on(&mut views, Event::Gone(vec![V])),
+        [Effect::Gone(V)],
+        "the screen keeps nothing for it; nothing drawn, told or let go"
+    );
+    assert_eq!(work(&views), Owed::nothing(), "no timer of it");
+    assert_eq!(views.listed, [W]);
+    assert!(!views.rows.contains_key(&V));
+    let pointer = Pointer {
+        at: POINT,
+        button: Button::Left,
+        action: Action::Down,
+        clicks: 1,
+        mods: Mods::default(),
+    };
+    let late = [
+        Event::SelectAll {
+            view: V,
+            first: LineNo(0),
+            last: LineNo(120),
+        },
+        find("beta", 2),
+        scanned(&chunk, &[hit(60, 0, 5)], Some(40)),
+        Event::Stopped {
+            view: V,
+            attempt: glide,
+        },
+        Event::Faded {
+            view: V,
+            attempt: fade,
+        },
+        wheel(1.0, Mods::default(), 50),
+        Event::Pointer {
+            view: V,
+            pointer,
+            hit: Box::new(Hit {
+                text: None,
+                link: None,
+            }),
+            tracking: false,
+            at: ms(60),
+        },
+        Event::Gone(vec![V]),
+    ];
+    for event in late {
+        assert_eq!(update(&views, event.clone()), stay(), "{event:?}");
+    }
+}
+
+#[test]
+fn a_view_only_hidden_keeps_its_row_whole_when_another_is_let_go() {
+    let (mut views, _, _, _) = holding_everything();
+    // V hidden — a dock tab not shown: laid out no more, still the page's,
+    // pinned, gliding, selecting and searching.
+    on(&mut views, laid(vec![(W, SIZE)]));
+    let kept = views.rows[&V].clone();
+    let owed = work(&views);
+    assert_eq!(
+        on(&mut views, Event::Gone(vec![W])),
+        [Effect::Gone(W)],
+        "nothing of V"
+    );
+    assert_eq!(views.rows.get(&V), Some(&kept), "V's row as it was");
+    assert_eq!(work(&views), owed, "V's timers still owed");
+    assert_eq!(views.listed, []);
+}
+
+#[test]
+fn a_view_let_go_takes_the_focus_and_the_caret_and_the_program_hears_it_lost_if_it_heard_it() {
+    let mut views = showing(&[V, W]);
+    on(&mut views, Event::Focus { view: V, on: true });
+    on(&mut views, seated_at(V, Some(caret(2, 3))));
+    assert_eq!(views.caret, Some((V, caret(2, 3))));
+    assert_eq!(
+        on(&mut views, Event::Gone(vec![V])),
+        [Effect::Gone(V), Effect::Focused(false)]
+    );
+    assert_eq!((views.focused, views.caret), (None, None));
+    assert_eq!(blink_timer(&views), None);
+
+    // Through a view without input the program never heard the focus.
+    let mut views = showing(&[V, W]);
+    let without = Listed {
+        view: V,
+        grid: SIZE,
+        input: false,
+    };
+    on(&mut views, Event::Laid(vec![without]));
+    on(&mut views, Event::Focus { view: V, on: true });
+    assert_eq!(on(&mut views, Event::Gone(vec![V])), [Effect::Gone(V)]);
+    assert_eq!(views.focused, None);
+
+    // A view the terminal holds nothing of changes nothing; one focused
+    // before any layout listed it still takes the focus with it, and has no
+    // rows of the screen to give up.
+    let mut views = showing(&[W]);
+    on(&mut views, Event::Focus { view: X, on: true });
+    assert_eq!(update(&views, Event::Gone(vec![V])), stay());
+    assert_eq!(
+        on(&mut views, Event::Gone(vec![X])),
+        [Effect::Focused(false)]
+    );
+}
+
+#[test]
+fn a_freed_terminal_releases_only_the_views_not_let_go() {
+    let mut views = showing(&[W, V, X]);
+    on(&mut views, Event::Gone(vec![V]));
+    assert_eq!(
+        on(&mut views, Event::Free),
+        [Effect::Release(W), Effect::Release(X)]
+    );
+}

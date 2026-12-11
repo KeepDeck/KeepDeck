@@ -99,3 +99,18 @@ export const appCss = [
     readFileSync(join(STYLES_DIR, match[1].replace(/^\.\//, "")), "utf8"),
   )
   .join("\n");
+
+/** The page's own first paint (index.html's inline style), which the shipped
+ *  sheets have to beat on the body — mounted after them, so only specificity
+ *  can. */
+export const pageCss = (() => {
+  const inline = /<style>([\s\S]*?)<\/style>/.exec(readFileSync(join(STYLES_DIR, "..", "..", "index.html"), "utf8"));
+  if (!inline) throw new Error("index.html has no inline style");
+  return inline[1];
+})();
+
+/** Whether a box paints no background — as happy-dom spells it: an unset
+ *  colour reads "", a cleared one `none`. */
+export const paintsNothing = (style: CSSStyleDeclaration): boolean =>
+  ["", "none", "transparent"].includes(style.backgroundColor) &&
+  ["", "none", "initial"].includes(style.backgroundImage);

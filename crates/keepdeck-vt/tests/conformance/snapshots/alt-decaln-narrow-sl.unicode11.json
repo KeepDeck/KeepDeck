@@ -1,0 +1,18 @@
+{
+  "xterm": "xterm.js 5.5.0",
+  "reference": "unicode11",
+  "stream": "alt-decaln-narrow-sl",
+  "referenceError": null,
+  "widths": [],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""]
+  ],
+  "lines": [
+    [0,"EEEE",[],[[0,0]]],
+    [0,"EEEEEE",[],[[0,0]]]
+  ],
+  "points": [
+    {"step":3,"buffer":"alt","history":0,"held":[0,0,0],"cursor":[0,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":5,"buffer":"alt","history":0,"held":[1,1,1],"cursor":[0,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

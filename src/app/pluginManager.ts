@@ -89,6 +89,7 @@ import { allocatePorts } from "../ipc/ports";
 import { scanPlugins } from "../ipc/plugins";
 import { openSession } from "../ipc/session";
 import { createPluginSessions, type PluginSessionsDeps } from "./plugins/pluginSessions";
+import { pluginTerminalView } from "./plugins/pluginTerminalView";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import {
   getSettings,
@@ -329,6 +330,12 @@ export function createPluginManager(
   }
 
   const workspaceClosed = channel<{ workspace: PluginWorkspaceRef }>();
+  /** The plugins' own processes. A terminal a plugin keeps goes with the
+   * workspace it was started in, whatever the plugin does. */
+  const pluginSessions = createPluginSessions({ ...launches, open: openSession });
+  workspaceClosed.on(({ workspace }) => {
+    pluginSessions.workspaceClosed(workspace).catch((thrown: unknown) => log.warn("web:plugin", `releasing the terminals of ${workspace.id}: ${errorMessage(thrown)}`));
+  });
   const paneSelected = channel<{
     workspace: PluginWorkspaceRef;
     paneId: string | null;
@@ -422,7 +429,7 @@ export function createPluginManager(
         pluginRpcRequest(pluginId, server, method, params),
       stop: (pluginId) => pluginRpcStop(pluginId),
     },
-    sessions: createPluginSessions({ ...launches, open: openSession }),
+    sessions: pluginSessions,
     ports: { allocate: (key) => allocatePorts(key) },
     http: {
       get: (pluginId, request) => pluginHttpGet(pluginId, request),
@@ -589,6 +596,7 @@ export function createPluginManager(
           }).catch(() => null);
         },
       }),
+      terminalView: (pluginId) => pluginTerminalView(pluginId, pluginSessions.terminalOf),
       ui: {
         setOverlayVisible: (pluginId, entryId, visible) =>
           setOverlayVisibility(`${pluginId}:${entryId}`, visible),

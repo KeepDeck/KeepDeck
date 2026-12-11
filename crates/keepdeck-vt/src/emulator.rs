@@ -1,0 +1,384 @@
+//! The emulator: bytes in, the screen, the modes, the replies and the changed
+//! lines out. It reads the bytes as xterm 5.5 does and applies each action as
+//! xterm's `InputHandler` does (`apply`).
+
+pub(crate) mod apply;
+mod osc;
+
+#[cfg(test)]
+mod check;
+#[cfg(test)]
+mod tests;
+
+use crate::buffers::Buffers;
+use crate::charset::Charsets;
+use crate::encode::{self, MouseReports};
+use crate::modes::ScreenModes;
+use crate::parser::{Flow, Parser};
+use crate::pen::Pen;
+use std::ops::ControlFlow;
+
+use crate::{
+    Changes, Colors, CursorShape, CursorState, Fact, LineNo, LineText, Modes, MouseEvent, PackJob,
+    Packed, Palette, RenderView, RowId, Toward, Wheel,
+};
+
+/// What the emulator starts with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Setup {
+    /// Clamped to at least 2.
+    pub cols: usize,
+    /// Clamped to at least 1.
+    pub rows: usize,
+    /// How many rows of history the main screen keeps at first, counted at
+    /// the width each line arrived at (`set_history_limit` changes it).
+    pub scrollback: usize,
+    /// The base colours.
+    pub palette: Palette,
+    /// LNM's start value: a line feed also returns to column 0 (xterm's
+    /// `convertEol`).
+    pub new_line_mode: bool,
+    /// Whether the cursor starts blinking (xterm's `cursorBlink`).
+    pub cursor_blink: bool,
+}
+
+/// The smallest screen: xterm's `MINIMUM_COLS` and `MINIMUM_ROWS`.
+const MIN_COLS: usize = 2;
+const MIN_ROWS: usize = 1;
+
+pub struct VtEmulator {
+    parser: Parser,
+    state: State,
+}
+
+/// Everything the parser's actions change, apart from the parser so the two
+/// borrow separately.
+struct State {
+    buffers: Buffers,
+    pen: Pen,
+    charsets: Charsets,
+    modes: Modes,
+    screen_modes: ScreenModes,
+    /// LNM: survives RIS and DECSTR, as xterm's option does.
+    new_line_mode: bool,
+    cursor: Cursor,
+    /// Whether the terminal has the focus, as the caller last said; RIS
+    /// keeps it.
+    focused: bool,
+    /// The last mouse event reported, which a move to the same place does
+    /// not repeat.
+    mouse_reports: MouseReports,
+    /// The span of the last printed cluster, or 0 when nothing may join it
+    /// (xterm's `precedingJoinState`).
+    join: usize,
+    /// The last action printed: a print continues its run, which xterm
+    /// prints in one call however the input was cut, so it does not begin
+    /// one. A resize ends the run, as xterm's next write prints anew.
+    printing: bool,
+    responses: Vec<u8>,
+    facts: Vec<Fact>,
+    /// Treat every held line as changed at the next take.
+    all_changed: bool,
+    /// The base colours, which a restore (OSC 104, 110–112) goes back to.
+    palette: Palette,
+    colors: Colors,
+    /// The cluster REP repeats, copied out of its cell.
+    repeat: Vec<char>,
+    /// The action being applied set mode 2026 (`?2026h`), opening a
+    /// synchronized update or one already open: the read stops right after
+    /// it.
+    opened: bool,
+}
+
+/// How the cursor is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Cursor {
+    shape: CursorShape,
+    blink: bool,
+    hidden: bool,
+}
+
+impl VtEmulator {
+    pub fn new(setup: Setup) -> Self {
+        let cols = setup.cols.max(MIN_COLS);
+        let rows = setup.rows.max(MIN_ROWS);
+        Self {
+            parser: Parser::new(),
+            state: State {
+                buffers: Buffers::new(cols, rows, setup.scrollback),
+                pen: Pen::default(),
+                charsets: Charsets::default(),
+                modes: Modes::default(),
+                screen_modes: ScreenModes::default(),
+                new_line_mode: setup.new_line_mode,
+                cursor: Cursor {
+                    shape: CursorShape::Block,
+                    blink: setup.cursor_blink,
+                    hidden: false,
+                },
+                focused: false,
+                mouse_reports: MouseReports::default(),
+                join: 0,
+                printing: false,
+                responses: Vec::new(),
+                facts: Vec::new(),
+                all_changed: false,
+                palette: setup.palette,
+                colors: Colors::new(&setup.palette),
+                repeat: Vec::new(),
+                opened: false,
+            },
+        }
+    }
+
+    /// Reads the program's bytes. The read stops right after a sequence that
+    /// opens a synchronized update (`?2026h`, also while one is open) or
+    /// closes an open one (`?2026l`, DECSTR or RIS), so the caller can show
+    /// what stands before an update, and an update whole; it calls again
+    /// with the rest. After a stop, `modes().synchronized_output` tells an
+    /// opening (set) from a closing (clear).
+    ///
+    /// `Some(n)`: the read stopped after the first `n` bytes —
+    /// `Some(bytes.len())` when the sequence ends them. `None`: every byte
+    /// was read and nothing stopped it. The emulator holds no timer and no
+    /// rule about showing: it only reports where it stopped.
+    #[must_use]
+    pub fn process(&mut self, bytes: &[u8]) -> Option<usize> {
+        let state = &mut self.state;
+        let mut stopped = false;
+        let read = self.parser.advance(bytes, |action| {
+            let flow = state.apply(action);
+            stopped |= flow == Flow::Stop;
+            flow
+        });
+        stopped.then_some(read)
+    }
+
+    /// The report of a mouse event under the program's mouse protocol, in
+    /// SGR, or `None` when it reports nothing — no event without SGR
+    /// ([`crate::MouseProtocol::reported`]). The bytes are the caller's to
+    /// send; they never join the replies.
+    pub fn report_mouse(&mut self, event: &MouseEvent) -> Option<Vec<u8>> {
+        let state = &mut self.state;
+        let protocol = state.modes.mouse;
+        state
+            .mouse_reports
+            .report(event, protocol, state.buffers.active())
+    }
+
+    /// What a wheel turn of `lines` whole lines over `event`'s cell does
+    /// (`event.button` is the wheel; `Up` turns toward older output).
+    /// `lines` is xterm's `getLinesScrolled`: the turn's delta in rows, times
+    /// the fast-scroll factor while Option is held (`fastScrollModifier`
+    /// `alt`, `fastScrollSensitivity` 5), with whole lines taken after the
+    /// factor — the caller's, who knows the row height. A report or arrow
+    /// keys need a whole line; a scroll of the view does not: the caller
+    /// scrolls it by the turn's points, as xterm's viewport does. Shift held
+    /// does nothing, as in xterm.
+    pub fn wheel(&mut self, event: &MouseEvent, lines: u32) -> Wheel {
+        let state = &mut self.state;
+        let modes = state.modes;
+        state
+            .mouse_reports
+            .wheel(event, lines, modes, state.buffers.active())
+    }
+
+    /// The arrow keys that walk the shell's cursor to screen cell (`col`,
+    /// `row`) on an Option+click, as xterm sends them; `None` for none.
+    pub fn move_to_cell(&self, col: usize, row: usize) -> Option<Vec<u8>> {
+        let state = &self.state;
+        encode::move_to_cell(
+            state.buffers.active(),
+            col,
+            row,
+            state.modes.cursor_keys_app,
+        )
+    }
+
+    /// Closes an open synchronized update, as the caller does when the
+    /// program keeps one open too long. Nothing when none is open.
+    pub fn end_synchronized_update(&mut self) {
+        self.state.modes.synchronized_output = false;
+    }
+
+    /// Resizes the screen, clamped to at least 2×1. A request for the current
+    /// size does nothing.
+    pub fn resize(&mut self, cols: usize, rows: usize) {
+        let state = &mut self.state;
+        let screen = state.buffers.active();
+        if (cols, rows) == (screen.cols(), screen.rows()) {
+            return;
+        }
+        state.buffers.resize(cols.max(MIN_COLS), rows.max(MIN_ROWS));
+        state.all_changed = true;
+        state.printing = false;
+    }
+
+    /// The shown screen, borrowed: a view as wide as the screen.
+    pub fn view(&self) -> RenderView<'_> {
+        self.render(self.state.buffers.active().cols())
+    }
+
+    /// The shown screen as a view `width` columns wide (at least 1) reads
+    /// it: the history's lines laid out at `width`, as xterm's reflow lays
+    /// them, and the screen's rows — the newest line's above it with them —
+    /// cut to it or filled with empty cells, each keeping its id; the
+    /// screen stays the program's size. At the screen's width it is
+    /// [`view`](Self::view). The history's rows at `width` are counted
+    /// first, a block at a time, and kept while a block holds the same
+    /// lines; a block keeps one other width counted, so a view at a third
+    /// counts anew each time.
+    pub fn view_at(&mut self, width: usize) -> RenderView<'_> {
+        let width = width.max(1);
+        self.state.buffers.active_mut().count(width);
+        self.render(width)
+    }
+
+    /// The shown screen as a view `width` wide reads it.
+    fn render(&self, width: usize) -> RenderView<'_> {
+        let state = &self.state;
+        let screen = state.buffers.active();
+        let cursor = CursorState {
+            row: screen.y,
+            col: screen.x,
+            visible: !state.cursor.hidden,
+            shape: state.cursor.shape,
+            blink: state.cursor.blink,
+        };
+        RenderView::new(screen, width, cursor, &state.colors)
+    }
+
+    /// Ends a frame: the caller calls it when a batch of the program's
+    /// output is read. History that ED3 or RIS set aside is matched to the
+    /// lines printed since: lines printed again keep their numbers, a line
+    /// that changed keeps the number of the one it replaces, and what did
+    /// not come back goes. Every window `show` kept goes too: the caller
+    /// shows each view it draws after it again, and a view it no longer
+    /// draws keeps nothing unpacked. The emulator closes a frame itself
+    /// before a resize and before the next ED3 or RIS; those closes keep
+    /// the windows.
+    pub fn close_frame(&mut self) {
+        self.state.buffers.close_frame();
+    }
+
+    /// How many times ED3 or RIS wiped the main screen's history, counted as
+    /// each comes, so a caller tells a line a wipe took from one the limit
+    /// evicted. ED3 on the alternate screen wipes nothing, and eviction is
+    /// no wipe.
+    pub fn wipes(&self) -> u64 {
+        self.state.buffers.main().wipes()
+    }
+
+    /// How many rows of history the main screen keeps, counted at the width
+    /// each line arrived at. A lower limit evicts the oldest lines at once;
+    /// a higher one keeps everything.
+    pub fn set_history_limit(&mut self, rows: usize) {
+        self.state.buffers.main_mut().set_history_limit(rows);
+    }
+
+    /// Visits the shown buffer's held lines with their texts, from line
+    /// `from` (or the next held one that way) toward `toward`, until `visit`
+    /// breaks. A packed block of the history is unpacked into the history's
+    /// cache, which keeps the four read last.
+    pub fn scan(
+        &mut self,
+        from: LineNo,
+        toward: Toward,
+        mut visit: impl FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
+    ) {
+        self.state
+            .buffers
+            .active_mut()
+            .scan(from, toward, &mut visit);
+    }
+
+    /// View `view` — any number the caller keeps for it — `width` wide (as
+    /// [`view_at`](Self::view_at) reads it) shows `rows` held rows from
+    /// `top`; for the bottom of the output, the screen's first row. The
+    /// history's blocks holding them are unpacked into its cache (it keeps
+    /// four), so a view read after it finds them unpacked, and none of them
+    /// is packed while the window stands: one window a view, whatever its
+    /// width, which the view's next `show` replaces, until
+    /// [`close_frame`](Self::close_frame) forgets them all, or
+    /// [`forget_view`](Self::forget_view) the view's. Call it before
+    /// every frame built from the view, even when the view stands still:
+    /// `scan`, a resize and the frame's close read packed blocks through
+    /// the same cache and may push the shown ones out. The alternate
+    /// screen's rows are numbered from the main screen's, so its view holds
+    /// none of the history.
+    pub fn show(&mut self, view: u64, width: usize, top: RowId, rows: usize) {
+        self.state
+            .buffers
+            .main_mut()
+            .show(view, width.max(1), top, rows);
+    }
+
+    /// View `view` shows nothing any more, for good: the window its last
+    /// [`show`](Self::show) kept goes now, not at the frame's close, so a
+    /// screen that stays silent packs its blocks all the same. A view with
+    /// no window changes nothing.
+    pub fn forget_view(&mut self, view: u64) {
+        self.state.buffers.main_mut().forget_view(view);
+    }
+
+    /// A closed block of the history to pack: the newest one that is not
+    /// packed, not shown and not already out. `pack` it on any thread and
+    /// hand the result to `install_packed` of this emulator. The caller
+    /// installs the result of every job it takes: a block whose job never
+    /// comes back stays out, and is never offered or packed again — it is
+    /// read unpacked for as long as it is held.
+    pub fn take_pack_job(&mut self) -> Option<PackJob> {
+        self.state.buffers.main_mut().take_pack_job()
+    }
+
+    /// A packing comes back: the block it was made from keeps the packed
+    /// body from now on, if the history still has it unpacked and no
+    /// window shows it; a block a window shows is offered again once none
+    /// does, and a result for a block that is gone is dropped.
+    pub fn install_packed(&mut self, packed: Packed) {
+        self.state.buffers.main_mut().install_packed(packed);
+    }
+
+    /// The modes the caller encodes input and draws by.
+    pub fn modes(&self) -> Modes {
+        Modes {
+            alt_screen: self.state.buffers.alt_active(),
+            ..self.state.modes
+        }
+    }
+
+    /// The replies to the program, in order, since the last take.
+    pub fn take_responses(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.state.responses)
+    }
+
+    /// What the program reported about itself since the last take, in
+    /// order.
+    pub fn take_facts(&mut self) -> Vec<Fact> {
+        std::mem::take(&mut self.state.facts)
+    }
+
+    /// The lines that changed since the last take; the first take counts
+    /// every line as changed, and until it nothing is recorded.
+    pub fn take_changes(&mut self) -> Changes {
+        let mut lines = Vec::new();
+        let renumbered = self.state.buffers.take_changes(&mut lines);
+        Changes {
+            all: std::mem::take(&mut self.state.all_changed) | renumbered,
+            lines,
+        }
+    }
+
+    /// The terminal gained or lost the focus. A change is reported to a
+    /// program that asked for focus reports (`?1004`), as xterm's textarea
+    /// focus and blur do.
+    pub fn set_focused(&mut self, focused: bool) {
+        let state = &mut self.state;
+        if state.focused != focused {
+            state.focused = focused;
+            if state.modes.focus_reporting {
+                state.report_focus();
+            }
+        }
+    }
+}

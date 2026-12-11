@@ -1,16 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
-import { reportPaneKey, subscribePaneKeys } from "./paneKeys";
+import { reportPaneEntry, subscribePaneComposerTouched, subscribePaneEntries } from "./paneKeys";
 
 describe("paneKeys", () => {
-  it("hands every subscriber the pane and the bytes", () => {
+  it("hands every subscriber the pane and what was entered", () => {
     const first = vi.fn();
     const second = vi.fn();
-    const stopFirst = subscribePaneKeys(first);
-    const stopSecond = subscribePaneKeys(second);
+    const stopFirst = subscribePaneEntries(first);
+    const stopSecond = subscribePaneEntries(second);
     try {
-      reportPaneKey("pane-1", "\r");
-      expect(first).toHaveBeenCalledExactlyOnceWith("pane-1", "\r");
-      expect(second).toHaveBeenCalledExactlyOnceWith("pane-1", "\r");
+      reportPaneEntry("pane-1", { kind: "key", navigation: false });
+      reportPaneEntry("pane-1", { kind: "text" });
+      expect(first.mock.calls).toEqual([
+        ["pane-1", { kind: "key", navigation: false }],
+        ["pane-1", { kind: "text" }],
+      ]);
+      expect(second.mock.calls).toEqual(first.mock.calls);
     } finally {
       stopFirst();
       stopSecond();
@@ -20,10 +24,10 @@ describe("paneKeys", () => {
   it("stops at unsubscribe, and only for the one that left", () => {
     const staying = vi.fn();
     const leaving = vi.fn();
-    const stopStaying = subscribePaneKeys(staying);
-    subscribePaneKeys(leaving)();
+    const stopStaying = subscribePaneEntries(staying);
+    subscribePaneEntries(leaving)();
     try {
-      reportPaneKey("pane-1", "y");
+      reportPaneEntry("pane-1", { kind: "key", navigation: true });
       expect(leaving).not.toHaveBeenCalled();
       expect(staying).toHaveBeenCalledOnce();
     } finally {
@@ -38,15 +42,25 @@ describe("paneKeys", () => {
     const later = vi.fn();
     let stopEarly = () => {};
     const early = vi.fn(() => stopEarly());
-    stopEarly = subscribePaneKeys(early);
-    const stopLater = subscribePaneKeys(later);
+    stopEarly = subscribePaneEntries(early);
+    const stopLater = subscribePaneEntries(later);
     try {
-      reportPaneKey("pane-1", "n");
+      reportPaneEntry("pane-1", { kind: "text" });
       expect(later).toHaveBeenCalledOnce();
-      reportPaneKey("pane-1", "n");
+      reportPaneEntry("pane-1", { kind: "text" });
       expect(early).toHaveBeenCalledOnce();
     } finally {
       stopLater();
     }
+  });
+
+  it("says a composer was touched by any entry, a key or text", () => {
+    const touched: string[] = [];
+    const off = subscribePaneComposerTouched((paneId) => touched.push(paneId));
+    reportPaneEntry("pane-6", { kind: "key", navigation: true });
+    reportPaneEntry("pane-7", { kind: "text" });
+    off();
+    reportPaneEntry("pane-6", { kind: "text" });
+    expect(touched).toEqual(["pane-6", "pane-7"]);
   });
 });

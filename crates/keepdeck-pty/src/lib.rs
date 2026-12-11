@@ -1,22 +1,18 @@
 //! `keepdeck-pty` — the process layer for KeepDeck.
 //!
-//! A [`PtySession`] spawns a command in a pseudo-terminal and streams its output
-//! as [`PtyEvent`]s over a channel, while accepting input, resize, and kill. It
-//! is pure Rust over `portable-pty` with NO dependency on Tauri or any UI — the
-//! delivery layer (the Tauri app) forwards these events to the webview.
+//! [`PtySession::spawn`] starts a command in a pseudo-terminal and hands back
+//! its two halves: the [`PtySession`], which takes input, resize and the stop
+//! signals, and the [`PtyOutput`], the terminal's reading end together with
+//! the child. One thread owns the output: it reads it to the end and only then
+//! reaps the child, so every byte the child wrote is read before its exit is
+//! known. It is pure Rust over `portable-pty` with NO dependency on Tauri or
+//! any UI, and a POSIX utility with no rule of its own: who reads the output,
+//! what happens when its reader falls behind and when a session is stopped are
+//! the PTY feature's (`crates/pty/impl`).
 //!
 //! Adapted from AnyClaude's `ChildPty`, reimplemented and owned here: dropped the
 //! anyclaude debug-trace hook and the winit-shaped `drain()` polling model, and
-//! added child-exit signaling (needed for per-pane status). Output and the final
-//! `Exited` are emitted from the same reader thread, so all output is guaranteed
-//! to arrive before the exit event.
-
-mod output;
-pub mod sessions;
-
-pub use output::{parse_drop_marker, Consumer, OutputQueue, Producer, PushOutcome, OUTPUT_CAP_BYTES};
-
-use sessions::Standing;
+//! added child-exit signaling (needed for per-pane status).
 
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
@@ -28,14 +24,6 @@ use std::time::Duration;
 use portable_pty::{
     native_pty_system, Child, ChildKiller, CommandBuilder, MasterPty, PtySize,
 };
-
-/// How long a child gets between being asked to stop and being made to.
-///
-/// It has to cover the CLI's own shutdown, not just the shell's: an agent
-/// flushes its transcript and releases the lock it holds on its session file
-/// on the way out, and one killed before it can is exactly the state that
-/// refuses to resume afterwards.
-pub const STOP_GRACE: Duration = Duration::from_secs(3);
 
 /// Terminal size in character cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,20 +82,11 @@ pub struct ExitInfo {
     pub code: Option<u32>,
 }
 
-/// An ordered event from a running session.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PtyEvent {
-    /// A chunk of raw output bytes read from the PTY master.
-    Output(Vec<u8>),
-    /// The child exited; emitted after all `Output`, and is always last.
-    Exited(ExitInfo),
-}
-
 /// A live PTY-backed session.
 ///
-/// Dropping the handle leaves the child running until it exits on its own (the
-/// reader thread ends on EOF and emits [`PtyEvent::Exited`]); call [`kill`] to
-/// terminate it.
+/// Dropping the handle leaves the child running until it exits on its own
+/// (whoever owns its [`PtyOutput`] reads to the end and reaps it); call
+/// [`kill`] to terminate it.
 ///
 /// All methods take `&self` and each control surface guards only its own
 /// state: a `write_all` blocked on a full PTY input buffer (a child that
@@ -131,13 +110,10 @@ pub struct PtySession {
 }
 
 impl PtySession {
-    /// Spawn `spec` in a fresh PTY. Returns the session handle and the reading
-    /// end of its events: zero or more [`PtyEvent::Output`] chunks followed by
-    /// exactly one final [`PtyEvent::Exited`].
-    ///
-    /// Dropping the [`Consumer`] tells the reader thread nobody is listening,
-    /// and it stops and reaps the child rather than reading into a void.
-    pub fn spawn(spec: PtySpec) -> io::Result<(Self, Consumer)> {
+    /// Spawn `spec` in a fresh PTY. Returns the session handle and the
+    /// session's output, for one thread to read to the end and then reap the
+    /// child ([`PtyOutput`]).
+    pub fn spawn(spec: PtySpec) -> io::Result<(Self, PtyOutput)> {
         let pty = native_pty_system();
         let pair = pty
             .openpty(pty_size(spec.size.cols, spec.size.rows))
@@ -197,18 +173,19 @@ impl PtySession {
         };
 
         let exited = Arc::new(AtomicBool::new(false));
-        let (producer, consumer) = OutputQueue::new(OUTPUT_CAP_BYTES).split();
-        spawn_pump(reader, child, producer, exited.clone());
-
         Ok((
             Self {
                 master: Mutex::new(pair.master),
                 writer: Mutex::new(writer),
                 killer: Mutex::new(killer),
                 pid,
+                exited: exited.clone(),
+            },
+            PtyOutput {
+                reader,
+                child,
                 exited,
             },
-            consumer,
         ))
     }
 
@@ -231,65 +208,17 @@ impl PtySession {
 
     /// Whether the child has been reaped.
     ///
-    /// The reaper sets it in the same breath as the exit event, so this is
-    /// also the only safe guard on signalling: once a group empties, the
-    /// kernel may recycle its id, and a late signal would land on a stranger.
+    /// Its [`PtyOutput`] sets it as it reaps, so this is also the only safe
+    /// guard on signalling: once a group empties, the kernel may recycle its
+    /// id, and a late signal would land on a stranger.
     pub fn has_exited(&self) -> bool {
         self.exited.load(Ordering::Relaxed)
     }
 
-    /// How process `pid` stands to this terminal, or None when it does not
-    /// belong to it. Where it fits more than one standing, the strictest is
-    /// the answer.
-    ///
-    /// The spawn made the child a session leader, and everything it starts
-    /// stays in that session unless it leaves on purpose — a tool call, a
-    /// nested CLI all run in it: [`Standing::InTerminal`]. Some agents start
-    /// their own helpers detached all the same (kimi spawns every MCP server
-    /// with `setsid`, opencode 2.x runs its agent in a `serve` it starts
-    /// detached), and those are still the agent's: their PARENT runs here,
-    /// [`Standing::ChildOfTerminal`]. Each leads a session of its own as
-    /// well, which is why the strictest standing wins: read one step further
-    /// out, the MCP door would refuse them. The agents start their hooks
-    /// detached too, behind a shell that leads the new session (claude,
-    /// codex and kimi alike): such a hook's session was started from here,
-    /// [`Standing::SessionFromTerminal`].
-    ///
-    /// Nothing chains further. A process admitted through its parent is not
-    /// one whose children count, or a daemon started from here would bring
-    /// in every worker under it (task-376, verified live). The daemon some
-    /// agent started from here inherited this terminal's environment, secrets
-    /// included, then left the session; its workers are its children, so
-    /// neither they nor anything they start — their hooks' sessions included
-    /// — has a parent in this terminal (claude 2.1.303, verified live). None
-    /// too once the child has been reaped, because its id may already belong
-    /// to a stranger, and for a session whose leader is gone: a pid the
-    /// kernel no longer names is told by no parent.
-    ///
-    /// Non-Unix has no sessions to ask about, and answers in the terminal.
-    pub fn standing(&self, pid: u32) -> Option<Standing> {
-        #[cfg(unix)]
-        {
-            let leader = self.pid?;
-            if self.has_exited() {
-                return None;
-            }
-            let inside = |pid| session_of(pid) == Some(leader);
-            if inside(pid) {
-                Some(Standing::InTerminal)
-            } else if parent_of(pid).is_some_and(inside) {
-                Some(Standing::ChildOfTerminal)
-            } else if session_of(pid).and_then(parent_of).is_some_and(inside) {
-                Some(Standing::SessionFromTerminal)
-            } else {
-                None
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = pid;
-            Some(Standing::InTerminal)
-        }
+    /// The child's pid — the leader of the terminal's session and of the
+    /// process group every signal below is aimed at — when there is one.
+    pub fn pid(&self) -> Option<u32> {
+        self.pid
     }
 
     /// Ask the child's whole tree to stop, and return without waiting.
@@ -321,7 +250,7 @@ impl PtySession {
 
     /// End the child's whole tree outright. Nothing survives SIGKILL and
     /// nothing gets to clean up, so this is the last resort after
-    /// [`signal_stop`] and [`STOP_GRACE`] have gone by.
+    /// [`signal_stop`] and a grace have gone by.
     pub fn force_stop(&self) {
         #[cfg(unix)]
         if let Some(pid) = self.pid {
@@ -333,8 +262,8 @@ impl PtySession {
     }
 
     /// Terminate the child: [`signal_stop`] now, [`force_stop`] after
-    /// [`STOP_GRACE`] if it is still alive — so a well-behaved agent can clean
-    /// up, but a trap that swallows the signal can't survive a close.
+    /// `grace` if it is still alive — so a well-behaved agent can clean up,
+    /// but a trap that swallows the signal can't survive a close.
     ///
     /// Returns immediately; the escalation runs on its own thread, because the
     /// caller is a pane closing and must not sit through the grace period.
@@ -343,61 +272,47 @@ impl PtySession {
     ///
     /// [`signal_stop`]: Self::signal_stop
     /// [`force_stop`]: Self::force_stop
-    pub fn kill(&self) -> io::Result<()> {
+    pub fn kill(&self, grace: Duration) -> io::Result<()> {
         self.signal_stop()?;
         #[cfg(unix)]
         if let Some(pid) = self.pid {
-            force_stop_after_grace(pid as i32, self.exited.clone());
+            force_stop_after_grace(pid as i32, self.exited.clone(), grace);
         }
         Ok(())
     }
 }
 
-/// Reader + reaper thread: streams output, then waits for exit and emits it last.
-/// Owning `child` here (rather than a separate waiter thread) is what guarantees
-/// every `Output` precedes the `Exited` event.
+/// A session's output: the master's reading end, and the child.
 ///
-/// The loop never waits on the queue. That is the whole point of the queue: a
-/// master left unread stalls the child within a kilobyte, so anything that can
-/// pause this thread can freeze a live agent. Output lost to the queue's cap is
-/// marked in the stream and is not this thread's concern.
-fn spawn_pump(
-    mut reader: Box<dyn Read + Send>,
-    mut child: Box<dyn Child + Send + Sync>,
-    producer: Producer,
+/// One thread owns it, reads it to the end and only then reaps the child
+/// ([`wait`]) — owning the child here rather than in a separate waiter is
+/// what guarantees every output byte is read before the exit is known.
+///
+/// It must be read. A PTY master that stops being read fills its kernel
+/// buffer within about a kilobyte, and the child then blocks mid-write —
+/// alive, silent, and indistinguishable from a hang. A reader that will read
+/// no more lets the session go through [`abandon`].
+///
+/// [`wait`]: PtyOutput::wait
+/// [`abandon`]: PtyOutput::abandon
+pub struct PtyOutput {
+    reader: Box<dyn Read + Send>,
+    child: Box<dyn Child + Send + Sync>,
+    /// Shared with the [`PtySession`]: set once the child is reaped.
     exited: Arc<AtomicBool>,
-) {
-    thread::spawn(move || {
-        let mut buf = [0u8; 4096];
-        loop {
-            match reader.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    let outcome = producer.push(PtyEvent::Output(buf[..n].to_vec()));
-                    if outcome == PushOutcome::ConsumerGone {
-                        // Nobody is listening (webview gone). Stop the child's
-                        // whole tree — this crate already learned that
-                        // signalling the leader alone leaves a run command's
-                        // backgrounded children behind (`tests/kill_tree.rs`),
-                        // and one of those still holding the terminal open is
-                        // what would keep the drain below going. Then drain:
-                        // a child blocked writing into a full buffer does not
-                        // act on any signal until that write can complete, so
-                        // a reader that stops here leaves the very orphan it
-                        // was trying to avoid. The bytes go nowhere, on
-                        // purpose.
-                        stop_disowned(child.as_mut(), &exited);
-                        while matches!(reader.read(&mut buf), Ok(n) if n > 0) {}
-                        let _ = child.wait();
-                        exited.store(true, Ordering::Relaxed);
-                        return;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
+}
 
-        let info = match child.wait() {
+impl PtyOutput {
+    /// Read the next output into `buf`, waiting for some. `Ok(0)` once the
+    /// child, and everything that inherited its terminal, has closed it.
+    pub fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.reader.read(buf)
+    }
+
+    /// Reap the child — called once its output has been read to the end —
+    /// and say how it ended.
+    pub fn wait(mut self) -> ExitInfo {
+        let info = match self.child.wait() {
             Ok(status) => ExitInfo {
                 success: status.success(),
                 code: Some(status.exit_code()),
@@ -407,9 +322,28 @@ fn spawn_pump(
                 code: None,
             },
         };
-        exited.store(true, Ordering::Relaxed);
-        producer.push(PtyEvent::Exited(info));
-    });
+        self.exited.store(true, Ordering::Relaxed);
+        info
+    }
+
+    /// Let the session go unread: stop the child's whole tree — TERM now,
+    /// KILL once `grace` has gone by — drain the terminal to its end and reap
+    /// the child. The bytes go nowhere, on purpose.
+    ///
+    /// The whole tree, because signalling the leader alone leaves a run
+    /// command's backgrounded children behind (`tests/kill_tree.rs`), and one
+    /// of those still holding the terminal open is what would keep the drain
+    /// going. And the drain, because a child blocked writing into a full
+    /// buffer does not act on any signal until that write can complete: a
+    /// reader that just stopped would leave the very orphan it meant to
+    /// avoid.
+    pub fn abandon(mut self, grace: Duration) {
+        stop_disowned(self.child.as_mut(), &self.exited, grace);
+        let mut buf = [0u8; 4096];
+        while matches!(self.reader.read(&mut buf), Ok(n) if n > 0) {}
+        let _ = self.child.wait();
+        self.exited.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Stop a child nobody is listening to any more, tree and all.
@@ -419,24 +353,24 @@ fn spawn_pump(
 /// catchable signal, which is how a run command's backgrounded children used
 /// to outlive their pane. Here the stakes are the terminal itself — anything
 /// left holding it open keeps the drain that follows running.
-fn stop_disowned(child: &mut (dyn Child + Send + Sync), exited: &Arc<AtomicBool>) {
+fn stop_disowned(child: &mut (dyn Child + Send + Sync), exited: &Arc<AtomicBool>, grace: Duration) {
     #[cfg(unix)]
     if let Some(pid) = child.process_id() {
         signal_tree(pid as i32, libc::SIGTERM);
-        force_stop_after_grace(pid as i32, exited.clone());
+        force_stop_after_grace(pid as i32, exited.clone(), grace);
         return;
     }
     let _ = child.kill();
 }
 
-/// End the tree led by `pid` outright once [`STOP_GRACE`] has gone by, unless
-/// it left on its own first. On its own thread: both callers — a pane closing
-/// a session, and the reader thread disowning one — must return without
-/// sitting through the grace period.
+/// End the tree led by `pid` outright once `grace` has gone by, unless it
+/// left on its own first. On its own thread: both callers — a pane closing a
+/// session, and a reader letting one go — must return without sitting
+/// through the grace period.
 #[cfg(unix)]
-fn force_stop_after_grace(pid: i32, exited: Arc<AtomicBool>) {
+fn force_stop_after_grace(pid: i32, exited: Arc<AtomicBool>, grace: Duration) {
     thread::spawn(move || {
-        thread::sleep(STOP_GRACE);
+        thread::sleep(grace);
         if !exited.load(Ordering::Relaxed) {
             signal_tree(pid, libc::SIGKILL);
         }
@@ -458,7 +392,7 @@ fn signal_tree(pid: i32, sig: libc::c_int) {
 
 /// The session `pid` belongs to, or None when there is no such process.
 #[cfg(unix)]
-fn session_of(pid: u32) -> Option<u32> {
+pub fn session_of(pid: u32) -> Option<u32> {
     let pid = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 0)?;
     // SAFETY: getsid(2) only reads; an unknown pid is ESRCH, answered as None.
     let sid = unsafe { libc::getsid(pid) };
@@ -467,7 +401,7 @@ fn session_of(pid: u32) -> Option<u32> {
 
 /// The process that started `pid`, or None when it cannot be told.
 #[cfg(target_os = "macos")]
-fn parent_of(pid: u32) -> Option<u32> {
+pub fn parent_of(pid: u32) -> Option<u32> {
     let pid = libc::c_int::try_from(pid).ok().filter(|pid| *pid > 0)?;
     // SAFETY: zeroed is a valid proc_bsdinfo, and proc_pidinfo writes at most
     // the size it is given; a short or failed read is answered as None.
@@ -489,7 +423,7 @@ fn parent_of(pid: u32) -> Option<u32> {
 /// fourth field of `/proc/<pid>/stat`, read after the command name's closing
 /// parenthesis — the name itself may hold spaces and parentheses.
 #[cfg(all(unix, not(target_os = "macos")))]
-fn parent_of(pid: u32) -> Option<u32> {
+pub fn parent_of(pid: u32) -> Option<u32> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let after_name = &stat[stat.rfind(')')? + 1..];
     after_name.split_whitespace().nth(1)?.parse().ok().filter(|ppid| *ppid > 0)

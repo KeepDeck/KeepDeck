@@ -196,6 +196,7 @@ export type {
   PluginClipboard,
   PluginSessionEvent,
   PluginSessionHandle,
+  PluginTerminalHandle,
   PluginExec,
   PluginExecOutcome,
   PluginExecRequest,
@@ -300,5 +301,6 @@ export type {
   OverlayContribution,
   PaneActionContribution,
   PluginUi,
+  TerminalViewProps,
   TopBarActionContribution,
 } from "./ui.ts";

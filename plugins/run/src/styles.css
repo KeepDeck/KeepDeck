@@ -1,8 +1,8 @@
 /* The Run plugin's own stylesheet — imported by its entry, so it ships with
    the plugin (Vite injects it in dev; the lib build emits it as the bundle's
-   index.css — together with xterm's stylesheet, which the log renderer
-   imports — linked by the host in prod). Styles ONLY the plugin's `.run`
-   family; shared chrome vocabulary stays host-styled. One command — one row. */
+   index.css, linked by the host in prod). Styles ONLY the plugin's `.run`
+   family; shared chrome vocabulary — the host's terminal view in the log
+   included — stays host-styled. One command — one row. */
 
 /* Two zones: the config (target, commands) scrolls on its own; the log takes
    whatever remains and can never be squeezed out by growing lists — it only
@@ -323,19 +323,24 @@
   background-color: var(--kd-err);
 }
 
-/* ── The log: caption strip naming whose output this is, then xterm ─── */
+/* ── The log: caption strip naming whose output this is, then the run's
+   terminal ─────────────────────────────────────────────────────────────── */
 .run__logbox {
   flex: 1 1 160px;
   min-height: 160px;
   margin-top: 12px;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-  /* A tile in the dock's float, borderless — the 1px edge stays, transparent,
-     so the armed state below can light it. */
+  /* Clipped, never a scroll container: the terminal's input stands at its
+     caret, and typing there past an edge would scroll the box, moving the
+     terminal's hole off the terminal drawn under it. */
+  overflow: clip;
+  /* Borderless — the 1px edge stays, transparent, so the armed state below
+     can light it. It paints no background: the host draws the terminal
+     below the page, through the dock's floor it cuts there, and a box
+     painted here would cover it. The caption keeps the tile. */
   border: 1px solid transparent;
   border-radius: var(--kd-radius-tile);
-  background-color: var(--kd-tile);
 }
 
 .run__logcap {
@@ -356,25 +361,25 @@
   font-weight: 500;
 }
 
+/* Holds the host's terminal view, which fills it: no padding — the host
+   sizes the terminal to the view's box — nothing painted, and clipped
+   without scrolling, as the box around it is. */
 .run__log {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
-  /* Anchors the shared pane hint (PaneHint.tsx) next to a clicked link. */
-  position: relative;
-  /* Breathing room between the border and the text: on the OUTER box, so
-     FitAddon (which measures the inner host) sizes the grid to the space
-     that's actually available. */
-  padding: 6px 4px 6px 8px;
-  /* Selection comes from .kd-selectable on the element (RunLog.tsx); xterm's
-     own selection works inside. */
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
 }
 
-.run__log-host {
-  width: 100%;
-  height: 100%;
-  position: relative;
-  overflow: hidden;
+/* Why the run's spawn failed, where its log would be. */
+.run__logfail {
+  padding: 6px 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--kd-font-small);
+  color: var(--kd-err);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* The caption's controls — stop the shown session while it runs, and
