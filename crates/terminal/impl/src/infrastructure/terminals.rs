@@ -404,12 +404,15 @@ impl Terminals {
     /// The page's layout of its views, `layout` where they show and
     /// `listed` the terminal and size of each: each view routed to the
     /// terminal it is listed with first — none the page let go, in this
-    /// layout or before — the layout placed on the display, which lets go
-    /// of each view let go, and every terminal told which views are gone,
+    /// layout or before — the layout placed on the display, which forgets
+    /// each view let go, and every terminal told which views are gone,
     /// then which of its views are shown now, in order, at what size —
     /// none for a terminal no view shows; one opened after is told at its
-    /// opening. What size a terminal takes, which views are drawn and what
-    /// a terminal forgets of a view gone, is its views'; where the layout
+    /// opening. Every terminal hears of the views gone, not only the one
+    /// each was routed to: a terminal keeps the row of a view a later
+    /// layout moved to another, hidden, until it hears the view is gone.
+    /// What size a terminal takes, which views are drawn and what a
+    /// terminal forgets of a view gone, is its views'; where the layout
     /// shows, the display's.
     pub fn layout(&self, layout: Layout, listed: &[ViewTerminal]) {
         self.common.shown.lay(layout, listed, |mut laid, gone| {

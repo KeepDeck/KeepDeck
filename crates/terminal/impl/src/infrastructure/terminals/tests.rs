@@ -651,6 +651,47 @@ fn a_view_moved_to_another_terminal_is_shown_only_by_it() {
 }
 
 #[test]
+fn a_view_let_go_is_forgotten_by_the_terminal_it_was_moved_from_too() {
+    // View 3, heard as its own number, shows A first.
+    const C: SessionId = SessionId(3);
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    let on = |session| ViewTerminal {
+        view: ViewId(C.0),
+        ..view(session, GRID)
+    };
+    lay(&terminals, &[on(A)]);
+    let _ = ears.frame(C);
+    // A's program hears the focus, which view 3 takes.
+    terminals.output(A, bytes("\x1b[?1004h"));
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[O"));
+    let _ = ears.frame(C);
+    terminals.input(
+        A,
+        Input::Focus {
+            view: ViewId(C.0),
+            on: true,
+        },
+    );
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[I"));
+    assert!(matches!(ears.expect(A).said, Said::Out(Out::Caret { .. })));
+    let _ = ears.frame(C);
+    // View 3 moves to B: A keeps its row, hidden, and the focus with it.
+    lay(&terminals, &[on(B)]);
+    let _ = ears.frame(C);
+    ears.silent(A);
+    // The page lets view 3 go, routed to B: A forgets it too, and its
+    // program hears the focus lost.
+    let mut layout = holes(&[]);
+    layout.gone = vec![ViewId(C.0)];
+    terminals.layout(layout, &[]);
+    assert_eq!(ears.expect(C).said, Said::Forgot);
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[O"), "A forgot view 3");
+    ears.silent(B);
+}
+
+#[test]
 fn a_view_shows_the_terminal_at_its_own_height_and_the_first_listed_sizes_it() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
