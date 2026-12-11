@@ -68,11 +68,11 @@ fn scroll_region_at_top_with_bottom_above_last_row_pushes_top_into_history() {
 
 #[test]
 fn su_scrolls_as_line_feeds_at_the_region_s_bottom_do() {
-    let lines = |em: &mut VtEmulator| (held_lines(em), held_texts(em), cursor(em));
-    let mut su = screen(4, 3, 10, b"a\r\nb\r\nc\x1b[2S");
+    let lines = |em: &mut VtEmulator| (held_lines(em), held_texts(em));
+    let mut su = screen(4, 3, 10, b"a\r\nb\r\nc\x1b[2;2H\x1b[2S");
     let mut fed = screen(4, 3, 10, b"a\r\nb\r\nc\n\n");
     assert_eq!(held_texts(&su), ["a", "b", "c", "", ""]);
-    assert_eq!(cursor(&su), (2, 1), "the cursor stays");
+    assert_eq!(cursor(&su), (1, 1), "the cursor stays");
     assert_eq!(lines(&mut su), lines(&mut fed));
 }
 
