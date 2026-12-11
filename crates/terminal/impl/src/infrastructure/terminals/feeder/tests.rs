@@ -1,6 +1,7 @@
 //! A feeder handed its messages one by one on the test's thread, with a real
-//! emulator and the real packer: what it owes the history, and the bytes it
-//! tells the machine it read.
+//! emulator and the real packer: what it owes the history, the bytes it
+//! tells the machine it read, and the timers it arms for the machine, its
+//! own timer stepped by hand.
 
 use std::ops::ControlFlow;
 use std::sync::atomic::AtomicBool;
@@ -20,7 +21,7 @@ use crate::domain::views;
 use crate::infrastructure::packer::Packer;
 use crate::infrastructure::terminals::shown::Shown;
 use crate::infrastructure::terminals::tests::{
-    holes, lines, theme, Heard, Line, Pasteboard, Recorder, Said, A, GRID, OPEN, WAIT,
+    holes, lines, text, theme, Heard, Line, Pasteboard, Recorder, Said, A, GRID, OPEN, WAIT,
 };
 use crate::infrastructure::terminals::{Common, Credit};
 
@@ -152,6 +153,31 @@ fn an_update_ends_once_the_bytes_read_inside_it_reach_the_limit() {
         matches!(said(&heard)[..], [Said::Shown(_)]),
         "the limit ends it"
     );
+}
+
+#[test]
+fn a_second_opening_counts_the_timeout_anew_and_the_timeout_ends_the_update() {
+    let (mut feeder, _inbound, heard) = feeder();
+    feeder.handle(Inbound::Output(OPEN.as_bytes().to_vec()));
+    assert!(
+        matches!(said(&heard)[..], [Said::Shown(_)]),
+        "what stood before the opening"
+    );
+    let first = feeder.timers.next().expect("the update's timeout");
+    feeder.handle(Inbound::Output(format!("A{OPEN}").into_bytes()));
+    assert!(said(&heard).is_empty(), "still held");
+    let last = feeder.timers.next().expect("the update's timeout");
+    assert!(last > first, "counted from the last opening");
+    let over = feeder.timers.due(last).expect("its timeout, once it ends");
+    assert!(matches!(over, terminal::Event::HoldOver(_)));
+    feeder.handle(Inbound::Event(over));
+    let shown = said(&heard);
+    let [Said::Shown(frame)] = &shown[..] else {
+        panic!("one Frame, not {shown:?}");
+    };
+    assert_eq!(text(frame), "A", "the update shown");
+    let screen = feeder.screen.as_ref().expect("the screen");
+    assert!(!screen.modes().synchronized_output, "and ended");
 }
 
 #[test]

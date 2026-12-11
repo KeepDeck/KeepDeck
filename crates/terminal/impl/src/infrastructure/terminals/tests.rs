@@ -401,7 +401,7 @@ fn running_comes_to(terminals: &Terminals, count: usize) -> bool {
 }
 
 /// The text a Frame shows, its rows' trailing blanks dropped.
-fn text(frame: &Frame) -> String {
+pub(super) fn text(frame: &Frame) -> String {
     let rows: Vec<String> = frame
         .rows
         .iter()
@@ -1203,25 +1203,27 @@ fn a_copy_inside_an_open_update_waits_for_it_to_be_shown() {
     ears.silent(A);
 }
 
+/// An update the program never closes is shown at its timeout, by the
+/// terminals' own timer. That the timeout counts from the last opening and
+/// ends the update, the feeder's test holds with the timer in hand: here a
+/// second opening would have to come before the first one's timeout, which
+/// only the scheduler decides.
 #[test]
-fn the_timeout_counts_from_the_last_opening() {
+fn an_update_left_open_is_shown_at_its_timeout() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     laid_out(&terminals, &mut ears, &[A]);
+    let sent = Instant::now();
     terminals.output(A, bytes(&format!("{OPEN}A")));
     assert_eq!(text(&ears.frame(A).0), "", "what stood before the opening");
-    thread::sleep(Duration::from_millis(100));
-    // A second opening that ends its piece.
-    let again = Instant::now();
-    terminals.output(A, bytes(&format!("B{OPEN}")));
     let (shown, at) = ears.frame(A);
-    assert_eq!(text(&shown), "AB");
+    assert_eq!(text(&shown), "A", "the update, at its timeout");
+    assert!(at >= sent + HOLD, "held {:?}", at - sent);
     assert!(
-        at >= again + HOLD,
-        "held {:?} after the last opening",
-        at - again
+        at < sent + Duration::from_millis(500),
+        "and then shown, not {:?} after",
+        at - sent
     );
-    assert!(at < again + Duration::from_millis(500), "and then shown");
     ears.silent(A);
 }
 
