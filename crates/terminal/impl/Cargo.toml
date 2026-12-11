@@ -48,9 +48,9 @@ objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSDate", "NSDictionary", "NSEnumerator", "NSGeometry", "NSKeyValueCoding", "NSNotification", "NSNull", "NSObjCRuntime", "NSOperation", "NSRunLoop", "NSString", "NSThread", "NSValue"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-quartz-core", "block2", "NSColor", "NSControl", "NSEvent", "NSGraphics", "NSResponder", "NSRunningApplication", "NSScroller", "NSView", "NSWindow", "NSWorkspace"] }
-objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-graphics", "objc2-metal", "CABase", "CADisplayLink", "CALayer", "CAMetalLayer", "CATransaction"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-graphics", "CABase", "CADisplayLink", "CALayer", "CAMetalLayer", "CATransaction"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "CFCGTypes", "CFDate", "CFRunLoop"] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor", "CGColorSpace"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor"] }
 # The blur over the panes' canvas under the page's dialogs: Core Image's
 # Gaussian blur as a layer filter. Linking the framework makes the filter's
 # class there in any process, WebKit's or not.
