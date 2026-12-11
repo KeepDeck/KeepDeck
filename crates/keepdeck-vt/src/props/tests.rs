@@ -415,44 +415,67 @@ proptest! {
         } else {
             cols + width % (251 - cols)
         };
-        let mut stream: Vec<u8> = lines.iter().flat_map(|line| [line.concat(), b"\r\n".to_vec()].concat()).collect();
-        // The main buffer shown, whatever the lines left.
-        stream.extend_from_slice(b"\x1b[?47l");
-        let mut em = fed(setup_of(cols, rows, limit), &stream)?;
-        prop_assert!(!em.modes().alt_screen);
-        // The batch is read: history an ED3 or RIS set aside is settled.
-        em.close_frame();
-        // The resize takes the newest stored lines back into the ring.
-        let before = logical_lines(&em, true, pull_start(&em, rows));
-        let first = em.view().first();
-        em.resize(width, rows);
-        // xterm moves the cursor up for every row a widening removes, below
-        // it too: the lines after the reflow are read whole.
-        let after = logical_lines(&em, false, usize::MAX);
-        // Only rows the history limit drops lose lines, or the top line's
-        // start: each line takes a row at least, so no more lines than
-        // rows evicted. A cut start may fall inside a cluster's padding,
-        // which is left empty with its head gone.
-        // A line the limit cut leaves its rest first, continuing.
-        let evicted =
-            (em.view().first().0 - first.0) as usize + usize::from(em.view().row(0).wrapped());
-        let cut_start = after[0]
-            .iter()
-            .position(|cell| cell.has_content() || cell.is_spacer())
-            .unwrap_or(after[0].len());
-        let kept = (0..=before.len().min(evicted)).any(|dropped| {
-            let old = &before[dropped..];
-            let top = |line: &Vec<Cell>| if evicted > 0 { line.ends_with(&after[0][cut_start..]) } else { *line == after[0] };
-            old.is_empty()
-                || (after.len() >= old.len() && top(&old[0]) && old[1..] == after[1..old.len()])
-        });
-        prop_assert!(
-            kept,
-            "the lines above the cursor {:?} became {:?}",
-            before.iter().map(|line| text(line)).collect::<Vec<_>>(),
-            after.iter().map(|line| text(line)).collect::<Vec<_>>()
-        );
+        let stream: Vec<u8> = lines.iter().flat_map(|line| [line.concat(), b"\r\n".to_vec()].concat()).collect();
+        reflow_keeps_lines(setup_of(cols, rows, limit), &stream, width)?;
     }
+}
+
+/// The reflow property's check: `stream` fed to a screen of `setup`, a
+/// resize to `width` columns keeps the content of every logical line wholly
+/// above the cursor's, in order, but for the lines the history limit drops
+/// from the top.
+fn reflow_keeps_lines(setup: Setup, stream: &[u8], width: usize) -> Result<(), TestCaseError> {
+    // The main buffer shown, whatever the lines left.
+    let stream = [stream, b"\x1b[?47l".as_slice()].concat();
+    let mut em = fed(setup, &stream)?;
+    prop_assert!(!em.modes().alt_screen);
+    // The batch is read: history an ED3 or RIS set aside is settled.
+    em.close_frame();
+    let (cols, rows) = (em.view().cols(), em.view().visible_rows());
+    // The resize takes the newest stored lines back into the ring, where a
+    // continuing one joins the line above. A request for the current size
+    // does nothing (`VtEmulator::resize`): no line comes back.
+    let pulled = if width == cols {
+        usize::MAX
+    } else {
+        pull_start(&em, rows)
+    };
+    let before = logical_lines(&em, true, pulled);
+    let first = em.view().first();
+    em.resize(width, rows);
+    // xterm moves the cursor up for every row a widening removes, below
+    // it too: the lines after the reflow are read whole.
+    let after = logical_lines(&em, false, usize::MAX);
+    // Only rows the history limit drops lose lines, or the top line's
+    // start: each line takes a row at least, so no more lines than
+    // rows evicted. A cut start may fall inside a cluster's padding,
+    // which is left empty with its head gone.
+    // A line the limit cut leaves its rest first, continuing.
+    let evicted =
+        (em.view().first().0 - first.0) as usize + usize::from(em.view().row(0).wrapped());
+    let cut_start = after[0]
+        .iter()
+        .position(|cell| cell.has_content() || cell.is_spacer())
+        .unwrap_or(after[0].len());
+    let kept = (0..=before.len().min(evicted)).any(|dropped| {
+        let old = &before[dropped..];
+        let top = |line: &Vec<Cell>| {
+            if evicted > 0 {
+                line.ends_with(&after[0][cut_start..])
+            } else {
+                *line == after[0]
+            }
+        };
+        old.is_empty()
+            || (after.len() >= old.len() && top(&old[0]) && old[1..] == after[1..old.len()])
+    });
+    prop_assert!(
+        kept,
+        "the lines above the cursor {:?} became {:?}",
+        before.iter().map(|line| text(line)).collect::<Vec<_>>(),
+        after.iter().map(|line| text(line)).collect::<Vec<_>>()
+    );
+    Ok(())
 }
 
 /// The pieces the reflow property's lines are made of: words, spaces, wide
@@ -869,4 +892,16 @@ fn a_cluster_a_narrowing_cuts_compares_with_the_padding_it_was_written_with() {
     assert_eq!(before.len(), 1);
     assert_eq!(before[0].len(), 3);
     assert_eq!(after[0], before[0]);
+}
+
+#[test]
+fn the_reflow_check_joins_a_continuing_line_only_when_the_width_changes() {
+    // `x` goes to the history; the SU deletes `abcd`, the screen's first
+    // row, and leaves `ef`, which continued it, first in the ring: a line
+    // of its own, continuing `x`. A resize to another width takes `x` back
+    // into the ring and joins the two; one to the current size does
+    // nothing, and the two stay apart.
+    let stream = b"x\r\nabcdef\r\n\x1b[S";
+    reflow_keeps_lines(setup_of(4, 3, 10), stream, 5).expect("another width");
+    reflow_keeps_lines(setup_of(4, 3, 10), stream, 4).expect("the current size");
 }
