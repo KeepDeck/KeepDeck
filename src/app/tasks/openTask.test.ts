@@ -91,11 +91,19 @@ const heardAt = (life: number, version: number) =>
 
 describe("an open task's details (e)", () => {
   it("read where the view stands are carried on by every later Delta to the details the board gives then", async () => {
+    // Each task is opened where it comes onto the board in a life: from
+    // there every later Delta carries it on once. Opened at a later state,
+    // it would stand where the first opening was carried to, and hear the
+    // same Deltas again.
     let pairs = 0;
+    const onBoard = new Map<number, Set<string>>();
     for (let at = 0; at < heard.length; at++) {
       const reached = reaches(heard[at]);
       if (!reached) continue;
-      for (const { task } of details.filter((one) => one.life === reached.life && one.version === reached.version)) {
+      const here = details.filter((one) => one.life === reached.life && one.version === reached.version);
+      const was = onBoard.get(reached.life) ?? new Set<string>();
+      onBoard.set(reached.life, new Set(here.map((one) => one.task.uid)));
+      for (const { task } of here.filter((one) => !was.has(one.task.uid))) {
         const { open, send, of } = opened(heard.slice(0, at + 1), task.id);
         of("details")[0].answer(answered(reached.life, reached.version, task));
         await settle();
