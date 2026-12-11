@@ -107,7 +107,8 @@ interface HeldHole {
  * it, and the layout sent unawaited, in the same frame, so the display
  * places it, blurred and cut as the page is, in the commit that shows the
  * marker there. A hole let go — taken out of the page, not hidden — is told
- * the core once, in that layout, so the core forgets its view; a hidden
+ * the core once, in that layout, so the core forgets its view — unless it
+ * was let go before the claim answered, when no layout listed it; a hidden
  * hole is still registered, and keeps its view.
  *
  * Each hole's text input is the terminal's: its keys as the classifier
@@ -136,7 +137,8 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
   let nextView: ViewId = 1;
   let epoch = 0;
   let sent: string | null = null;
-  // The views of the holes let go since the layout sent last.
+  // The views of the holes let go since the layout sent last — none before
+  // the claim answered: no layout listed them, and none will.
   let gone: ViewId[] = [];
   let requested = false;
   // The clip-path the surface last cut each of the stage and the dock's
@@ -278,7 +280,7 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
         },
         release() {
           if (!holes.delete(view)) return;
-          gone.push(view);
+          if (claimed !== null) gone.push(view);
           letInputGo();
           letPointerGo();
           resized.unobserve(element);

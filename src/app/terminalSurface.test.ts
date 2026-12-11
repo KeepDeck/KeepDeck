@@ -576,3 +576,41 @@ describe("the terminal surface's frame", () => {
     expect(floor.style.clipPath).toBe("");
   });
 });
+
+describe("the terminal surface before its claim is answered", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("tells the core no hole let go before the claim answered: no layout listed it, and none will", async () => {
+    core.layouts.splice(0);
+    core.laid.splice(0);
+    document.body.innerHTML = "";
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => frames.push(run));
+    let answer: (claim: Claim) => void = () => {};
+    const told = windowTold(new Promise<Claim>((resolve) => (answer = resolve)));
+    told.tell({ kind: "scale", scale: 2 });
+    told.tell({ kind: "cellMetrics", cell: { width: 16, height: 32 } });
+    const surface = startTerminalSurface(told.terminals);
+    /** A hole shown at `x`. */
+    const shown = (x: number) => {
+      const { element } = holeElement();
+      element.style.visibility = "visible";
+      element.getBoundingClientRect = () => DOMRect.fromRect({ x, y: 50, width: 400, height: 200 });
+      return element;
+    };
+    // View 1, mounted and taken out again — as a page's first render may —
+    // before the claim answers; view 2 stays.
+    surface.hole(shown(100), SESSION, NO_CALLS).release();
+    const stays = surface.hole(shown(600), SESSION, NO_CALLS);
+    answer({ kind: "claimed", marker: { width: 4, height: 4, period: 8 } });
+    await Promise.resolve();
+    for (const run of frames.splice(0)) run(0);
+    expect(core.layouts.map((layout) => [layout.shown.map(({ view }) => view), layout.gone])).toEqual([[[2], []]]);
+    // Let go once claimed: told.
+    stays.release();
+    for (const run of frames.splice(0)) run(0);
+    expect(core.layouts.map((layout) => layout.gone)).toEqual([[], [2]]);
+  });
+});
