@@ -5,6 +5,7 @@ mod alt_screen;
 mod changes;
 mod charsets;
 mod color;
+mod continuation;
 mod emulator_smoke;
 mod facts;
 mod focus;

@@ -55,7 +55,7 @@ impl Screen {
         let history = self.ring.history();
         if self.top == 0 && self.store.is_some() {
             let row = self.ring.blank(self.cols, fill, wrapped);
-            self.ring.lines.insert(history + self.bottom + 1, row);
+            self.put_in(history + self.bottom + 1, row);
             self.settle(&[]);
         } else {
             self.rotate_up(history + self.top, history + self.bottom, fill, wrapped);
@@ -104,16 +104,45 @@ impl Screen {
 
     /// The line at `bottom` leaves and a blank in `fill` comes in at `at`.
     pub(super) fn rotate_down(&mut self, at: usize, bottom: usize, fill: &Cell) {
-        let mut row = self.ring.lines.remove(bottom).unwrap_or_default();
+        let mut row = self.take_out(bottom);
         row.reset(self.cols, fill, false);
-        self.ring.lines.insert(at, row);
+        self.put_in(at, row);
     }
 
     /// The line at `at` leaves and a blank in `fill`, continuing the row
     /// above when `wrapped`, comes in at `bottom`.
     pub(super) fn rotate_up(&mut self, at: usize, bottom: usize, fill: &Cell, wrapped: bool) {
-        let mut row = self.ring.lines.remove(at).unwrap_or_default();
+        let mut row = self.take_out(at);
         row.reset(self.cols, fill, wrapped);
-        self.ring.lines.insert(bottom, row);
+        self.put_in(bottom, row);
+    }
+
+    /// Takes ring row `at` out: the row that comes up into its place stands
+    /// under another row.
+    fn take_out(&mut self, at: usize) -> Row {
+        let row = self.ring.lines.remove(at).unwrap_or_default();
+        self.under_another(at);
+        row
+    }
+
+    /// Puts `row` in at ring index `at`: the row it pushes down stands under
+    /// it.
+    fn put_in(&mut self, at: usize, row: Row) {
+        self.ring.lines.insert(at, row);
+        self.under_another(at + 1);
+    }
+
+    /// Ring row `at`, when there is one, stands under another row than the
+    /// one it wrapped from: it no longer continues the row above, so no two
+    /// lines join where a row was taken out or put in. The main buffer's
+    /// first row stands under the history's last; nothing stands above the
+    /// alternate buffer's first row, which keeps continuing a row that left.
+    fn under_another(&mut self, at: usize) {
+        if at == 0 && self.store.is_none() {
+            return;
+        }
+        if let Some(row) = self.ring.lines.get_mut(at) {
+            row.set_wrapped(false);
+        }
     }
 }

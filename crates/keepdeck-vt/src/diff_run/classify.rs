@@ -57,6 +57,11 @@ pub(crate) enum Improvement {
     /// SU on the main buffer with its region at the top sends the rows it
     /// scrolls into the history, as a line feed does; xterm drops them.
     SuToHistory,
+    /// A row that comes to stand under another row than the one it wrapped
+    /// from (IL, DL, SD, RI, a scroll that keeps no history) no longer
+    /// continues the row above; xterm keeps its wrapped flag, reads the two
+    /// lines as one, and its reflow joins them.
+    ContinuationCut,
 }
 
 impl Class {
@@ -76,6 +81,7 @@ impl Class {
             }
             Self::Improvement(Improvement::AltKeepsNoHistory) => "improvement:alt-keeps-no-history",
             Self::Improvement(Improvement::SuToHistory) => "improvement:su-to-history",
+            Self::Improvement(Improvement::ContinuationCut) => "improvement:continuation-cut",
             Self::Unclassified => "unclassified",
         }
     }
@@ -250,6 +256,19 @@ pub(crate) fn classify(frame: &Frame<'_>, marks: &mut Marks) -> Vec<(Item, Class
             }
         }
     }
+    // A row ours parted from the row above, xterm's still continuing it:
+    // the rows, and after a width change what its reflow moved.
+    let open_cut = |found: &(Item, Class, String)| {
+        let row = matches!(found.0, Item::Row(_));
+        found.1 == Class::Unclassified && (row || (marks.moved_reflowed && movable(&found.0)))
+    };
+    if marks.parted() && found.iter().any(open_cut) && joined_apart(frame, &rules) {
+        for found in &mut found {
+            if open_cut(found) {
+                found.1 = Class::Improvement(Improvement::ContinuationCut);
+            }
+        }
+    }
     let unclassified = found.iter().any(|found| found.1 == Class::Unclassified);
     marks.ed1_shown = !unclassified
         && found
@@ -259,6 +278,8 @@ pub(crate) fn classify(frame: &Frame<'_>, marks: &mut Marks) -> Vec<(Item, Class
         marks.displaced = false;
         marks.written_moved.clear();
         marks.drift = 0;
+        marks.rows_moved = false;
+        marks.moved_reflowed = false;
     }
     found
 }
@@ -757,6 +778,39 @@ fn su_kept(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> bool {
         .iter()
         .rev()
         .all(|line| mine.any(|candidate| rules.explained(&candidate.cells, &line.cells)))
+}
+
+/// `continuation-cut`: xterm's logical lines, from the top, are ours, but
+/// that some of xterm's are two or more of ours in a row joined, each after
+/// the first following blanks (the rest of the row xterm joined it to), the
+/// last the same or apart in widths only — and one at least is.
+fn joined_apart(frame: &Frame<'_>, rules: &Rules<'_>) -> bool {
+    let ours = logical(&frame.ours.lines, Some(frame.ids));
+    let theirs = logical(&frame.theirs.lines, None);
+    let mut mine = ours.iter().map(|line| line.cells.as_slice());
+    let mut joined = false;
+    for line in &theirs {
+        let mut rest = line.cells.as_slice();
+        let Some(mut cells) = mine.next() else {
+            return false;
+        };
+        loop {
+            match rest.strip_prefix(cells) {
+                Some([]) => break,
+                // An empty line of ours is a row of blanks in xterm's.
+                Some(after) if !cells.is_empty() || after.first().is_some_and(is_plain_blank) => {
+                    let Some(next) = mine.next() else {
+                        return false;
+                    };
+                    (rest, cells) = (leading_blanks_cut(after), leading_blanks_cut(next));
+                    joined = true;
+                }
+                _ if rules.explained(cells, rest) => break,
+                _ => return false,
+            }
+        }
+    }
+    joined && mine.next().is_none()
 }
 
 /// Whether `shot`'s history holds all it can: the alternate buffer keeps

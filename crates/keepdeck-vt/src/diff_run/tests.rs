@@ -1375,27 +1375,28 @@ fn a_c1_control_places_nothing_apart() {
     assert_eq!(found, [(Item::Cursor, Class::Unclassified)]);
 }
 
-/// The classes `run` gives `stream`, its one quiet point last, when xterm's
-/// snapshot there is ours with `alter` applied.
+/// The classes `run` gives `stream`, a quiet point last, when xterm's
+/// snapshots are ours, the last with `alter` applied.
 fn altered(
     stream: &Stream,
     widths: BTreeMap<char, u8>,
     alter: impl FnOnce(&mut Shot),
 ) -> Vec<(Item, Class)> {
     let mut em = super::emulator(stream, palette());
-    for step in &stream.steps {
+    let mut points = Vec::new();
+    for (index, step) in stream.steps.iter().enumerate() {
         match step {
             Step::Bytes(bytes) => props::feed(&mut em, bytes).expect("process reads it all"),
             Step::Resize(cols, rows) => em.resize(*cols, *rows),
-            Step::Quiet => {}
+            Step::Quiet => points.push((index, super::shot(&mut em))),
         }
     }
-    let mut theirs = super::shot(&mut em);
-    alter(&mut theirs);
+    let (_, theirs) = points.last_mut().expect("a quiet point last");
+    alter(theirs);
     let reference = Reference {
         widths,
         error: None,
-        points: vec![(stream.steps.len() - 1, theirs)],
+        points,
     };
     run(stream, &reference, palette())
         .divergences
@@ -1943,5 +1944,146 @@ fn only_an_su_counts_rows_into_the_history() {
             found.iter().all(|(_, class)| *class == expected),
             "{bytes:?}: {found:?}"
         );
+    }
+}
+
+// --- continuation-cut ------------------------------------------------------
+
+const CUT: Class = Class::Improvement(Improvement::ContinuationCut);
+
+#[test]
+fn continuation_cut_needs_moved_rows_and_xterm_s_row_continuing() {
+    let ours = shot(
+        false,
+        vec![row(false, narrow("ab")), row(false, narrow("cd"))],
+        2,
+    );
+    let theirs = |wrapped: bool, text: &str| {
+        shot(
+            false,
+            vec![row(false, narrow("ab")), row(wrapped, narrow(text))],
+            2,
+        )
+    };
+    let moved = Marks {
+        rows_moved: true,
+        ..Marks::default()
+    };
+    let region = Marks {
+        region_set: true,
+        ..Marks::default()
+    };
+    for (theirs, marks, expected) in [
+        (theirs(true, "cd"), &moved, CUT),
+        (theirs(true, "cd"), &region, CUT),
+        (theirs(true, "cd"), &Marks::default(), Class::Unclassified),
+        (theirs(true, "ce"), &moved, Class::Unclassified),
+    ] {
+        let mut marks = Marks {
+            rows_moved: marks.rows_moved,
+            region_set: marks.region_set,
+            ..Marks::default()
+        };
+        assert_eq!(
+            classes(&ours, &theirs, &BTreeMap::new(), &mut marks),
+            [(Item::Row(0), expected)]
+        );
+    }
+    // Ours continuing where xterm's does not is no cut.
+    let mut marks = Marks {
+        rows_moved: true,
+        ..Marks::default()
+    };
+    assert_eq!(
+        classes(&theirs(true, "cd"), &ours, &BTreeMap::new(), &mut marks),
+        [(Item::Row(0), Class::Unclassified)]
+    );
+}
+
+#[test]
+fn a_width_change_after_a_cut_takes_what_xterm_s_join_moved() {
+    // `de` was parted from `abc` 3 columns wide; at 4 xterm joins them.
+    let mut ours = shot(
+        false,
+        vec![row(false, narrow("abc ")), row(false, narrow("de  "))],
+        2,
+    );
+    let mut theirs = shot(
+        false,
+        vec![row(false, narrow("abcd")), row(true, narrow("e   "))],
+        2,
+    );
+    ours.cursor = at(2, 1);
+    theirs.cursor = at(1, 1);
+    for (reflowed, cursor) in [(true, CUT), (false, Class::Unclassified)] {
+        let mut marks = Marks {
+            rows_moved: true,
+            moved_reflowed: reflowed,
+            ..Marks::default()
+        };
+        assert_eq!(
+            classes(&ours, &theirs, &BTreeMap::new(), &mut marks),
+            [
+                (Item::Row(1), CUT),
+                (Item::Row(0), CUT),
+                (Item::Cursor, cursor)
+            ],
+            "{reflowed}"
+        );
+    }
+}
+
+#[test]
+fn an_empty_line_joins_only_where_xterm_has_its_blanks() {
+    // Ours has a blank row above `cd`; xterm has `cd` above a blank row.
+    let ours = shot(
+        false,
+        vec![row(false, narrow("  ")), row(false, narrow("cd"))],
+        2,
+    );
+    let theirs = shot(
+        false,
+        vec![row(false, narrow("cd")), row(false, narrow("  "))],
+        2,
+    );
+    let mut marks = Marks {
+        rows_moved: true,
+        ..Marks::default()
+    };
+    assert_eq!(
+        classes(&ours, &theirs, &BTreeMap::new(), &mut marks),
+        [
+            (Item::Row(1), Class::Unclassified),
+            (Item::Row(0), Class::Unclassified)
+        ]
+    );
+}
+
+#[test]
+fn rows_move_by_line_edits_and_stay_parted_in_a_region_past_a_match() {
+    // `efgh` comes to stand under `x`; xterm's still continues.
+    let parted = |theirs: &mut Shot| theirs.lines[1].wrapped = true;
+    for (steps, expected) in [
+        (vec![bytes("x\r\nabcdefgh\x1b[2;1H\x1b[M")], CUT),
+        (vec![bytes("x\r\nefgh")], Class::Unclassified),
+        (
+            vec![
+                bytes("x\r\nabcdefgh\x1b[2;4r"),
+                Step::Quiet,
+                bytes("\x1b[4;1H\n"),
+            ],
+            CUT,
+        ),
+    ] {
+        let mut steps = steps;
+        steps.push(Step::Quiet);
+        let stream = Stream {
+            cols: 4,
+            rows: 4,
+            scrollback: 10,
+            steps,
+        };
+        let found = altered(&stream, BTreeMap::new(), parted);
+        assert_eq!(found, [(Item::Row(2), expected)], "{stream:?}");
     }
 }

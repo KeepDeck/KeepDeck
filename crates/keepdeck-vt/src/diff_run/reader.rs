@@ -4,7 +4,9 @@
 //! and the sequences after which the replay looks at the screen.
 
 use super::classify::Rules;
-use crate::emulator::apply::{count, DCH, DECDC, DECSED, DECSTR, ED, REP, RIS, SGR, SL, SU};
+use crate::emulator::apply::{
+    count, DCH, DECDC, DECSED, DECSTBM, DECSTR, DL, ED, IL, REP, RI, RIS, SD, SGR, SL, SU,
+};
 use crate::parser::{Action, Flow, Params, Parser};
 use crate::width;
 
@@ -46,6 +48,10 @@ pub(super) enum Marked {
     ShiftLeft(usize),
     /// SU: the region's rows scrolled up `count` times.
     ScrollUp(usize),
+    /// IL, DL, SD or RI: a row may come to stand under another.
+    RowsMoved,
+    /// DECSTBM: a scroll inside the region may stand a row under another.
+    Region,
 }
 
 impl Reader {
@@ -110,6 +116,8 @@ impl Reader {
                         DCH => marked = Some(Marked::DeleteChars(times())),
                         SL | DECDC => marked = Some(Marked::ShiftLeft(times())),
                         SU => marked = Some(Marked::ScrollUp(times())),
+                        IL | DL | SD => marked = Some(Marked::RowsMoved),
+                        DECSTBM => marked = Some(Marked::Region),
                         _ => {}
                     }
                     tail.clear();
@@ -117,8 +125,10 @@ impl Reader {
                 Action::Esc { ident } => {
                     *xterm_join = 0;
                     tail.clear();
-                    if ident == RIS {
-                        *sgr59 = false;
+                    match ident {
+                        RIS => *sgr59 = false,
+                        RI => marked = Some(Marked::RowsMoved),
+                        _ => {}
                     }
                 }
                 _ => {

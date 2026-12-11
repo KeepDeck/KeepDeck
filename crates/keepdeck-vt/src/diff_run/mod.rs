@@ -230,6 +230,17 @@ pub(crate) struct Marks {
     /// history, each SU's count at most the screen's rows (see
     /// `su-to-history`).
     pub(crate) su_rows: usize,
+    /// An IL, DL, SU, SD or RI ran since a point last matched fully: a row
+    /// may stand under another than the one it wrapped from (see
+    /// `continuation-cut`).
+    pub(crate) rows_moved: bool,
+    /// A DECSTBM ran: from then on a scroll inside its region may stand a
+    /// row under another.
+    pub(crate) region_set: bool,
+    /// Since a row may stand under another, a resize changed the width:
+    /// each side rewrapped the lines its own wrapped flags join; until a
+    /// point matches fully.
+    pub(crate) moved_reflowed: bool,
 }
 
 /// Replays `stream` and compares it with `reference` at every quiet point.
@@ -309,6 +320,7 @@ pub(crate) fn run(stream: &Stream, reference: &Reference, palette: Palette) -> O
                 let (before, line) = (em.view().cols(), cursor_line(&em));
                 em.resize(*cols, *rows);
                 width_changed |= em.view().cols() != before;
+                marks.moved_reflowed |= marks.parted() && em.view().cols() != before;
                 if alt_before && em.modes().alt_screen {
                     let moved = cursor_line(&em).line.0 as i64 - line.line.0 as i64;
                     marks.follow_alt_lines(em.view().first(), moved);
@@ -369,6 +381,12 @@ pub(crate) fn run(stream: &Stream, reference: &Reference, palette: Palette) -> O
 }
 
 impl Marks {
+    /// A row may stand under another than the one it wrapped from: rows
+    /// moved since a point last matched fully, or a region was set.
+    pub(crate) fn parted(&self) -> bool {
+        self.rows_moved || self.region_set
+    }
+
     /// The alternate buffer's lines are numbered by where they stand: a
     /// resize that moves the cursor's line `moved` numbers moves every
     /// line's marks with it, and drops those of lines above `first`.
@@ -493,8 +511,9 @@ fn track_xterm_alt(
 
 /// Feeds `bytes` to `em`, stopping after each sequence `reader` marks to
 /// note what it did: the lines an ED1 in the last column sets apart, how
-/// far DCH, SL and DECDC moved alternate lines left, and the rows SU may
-/// have sent into the history. Returns what the bytes printed.
+/// far DCH, SL and DECDC moved alternate lines left, the rows SU may have
+/// sent into the history, and that rows moved or a region was set. Returns
+/// what the bytes printed.
 fn feed(
     em: &mut VtEmulator,
     reader: &mut Reader,
@@ -516,9 +535,14 @@ fn feed(
                 *marks.alt_shifts.entry(cursor_line(em)).or_default() += count;
             }
             Some(Marked::ShiftLeft(count)) if alt => marks.alt_shift_all += count,
-            Some(Marked::ScrollUp(count)) if !alt => {
-                marks.su_rows += count.min(em.view().visible_rows());
+            Some(Marked::ScrollUp(count)) => {
+                if !alt {
+                    marks.su_rows += count.min(em.view().visible_rows());
+                }
+                marks.rows_moved = true;
             }
+            Some(Marked::RowsMoved) => marks.rows_moved = true,
+            Some(Marked::Region) => marks.region_set = true,
             _ => {}
         }
     }
