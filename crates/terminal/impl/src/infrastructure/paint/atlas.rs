@@ -304,8 +304,8 @@ impl GlyphAtlas {
         for kept in self.entries.values() {
             layer_live[kept.value().layer as usize] = true;
         }
-        for (layer, live) in layer_live.into_iter().enumerate() {
-            if !live && !self.packers[layer].is_empty() {
+        for layer in 0..MAX_LAYERS {
+            if !layer_live[layer] && !self.packers[layer].is_empty() {
                 self.packers[layer].reset();
                 let base = layer * layer_bytes();
                 self.cpu_data[base..base + layer_bytes()].fill(0);
