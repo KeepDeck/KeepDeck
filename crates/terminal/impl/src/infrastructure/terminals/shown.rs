@@ -5,9 +5,10 @@
 //! the route read and the display called under one lock, so no layout that
 //! moves the view and no new page life comes between the two; the page's
 //! layout is placed on the display under the same lock, as its routes are
-//! stepped, so place, connect, show and release reach the display in the
-//! order they were decided. It decides nothing: which view shows which
-//! terminal is the routes'.
+//! stepped — and a view the page let go is let go there in the same step —
+//! so place, connect, show and release reach the display in the order they
+//! were decided. It decides nothing: which view shows which terminal, and
+//! which is gone, is the routes'.
 
 use std::sync::{Arc, Mutex};
 
@@ -49,23 +50,41 @@ impl Shown {
         then();
     }
 
-    /// The page's views routed as `listed` lists them, `layout` placed on
-    /// the display — if one is attached — and `then` hands each terminal
-    /// its listed views, as the routes lay them out: all before any feeder
-    /// can show a Frame by the new routes, so the display has each layout
-    /// before a Frame it shows.
-    pub fn lay(&self, layout: Layout, listed: &[ViewTerminal], then: impl FnOnce(Laid)) {
+    /// The page's views routed as `listed` lists them and the views
+    /// `layout` lets go forgotten, `layout` placed on the display — if one
+    /// is attached — and the display letting go of each view let go that
+    /// was routed, then `then` hands each terminal its listed views, as the
+    /// routes lay them out, and the views let go: all before any feeder can
+    /// show a Frame by the new routes, so the display has each layout
+    /// before a Frame it shows, and no Frame of a view let go after.
+    pub fn lay(
+        &self,
+        layout: Layout,
+        listed: &[ViewTerminal],
+        then: impl FnOnce(Laid, Vec<ViewId>),
+    ) {
         let mut gate = lock(&self.0);
         let mut laid = Laid::new();
-        for effect in gate.step(Event::Laid(listed.to_vec())) {
+        let mut gone = Vec::new();
+        let mut released = Vec::new();
+        let event = Event::Laid {
+            listed: listed.to_vec(),
+            gone: layout.gone.clone(),
+        };
+        for effect in gate.step(event) {
             match effect {
                 Effect::Lay(each) => laid.extend(each),
+                Effect::Gone(views) => gone.extend(views),
+                Effect::Release(view) => released.push(view),
             }
         }
         if let Some(display) = &gate.display {
             display.place(layout);
+            for view in released {
+                display.release(view);
+            }
         }
-        then(laid);
+        then(laid, gone);
     }
 
     /// `session`'s terminal opens: `then` hands it its views as the last

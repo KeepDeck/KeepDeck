@@ -3,9 +3,10 @@
 //!
 //! - **Shown or hidden.** The page's layout lists the views that show the
 //!   terminal ([`Event::Laid`]); a view it no longer lists is hidden and
-//!   keeps its place until the terminal is freed. A view is drawn only
-//!   while it is shown, so a terminal no view shows hands out no Frame —
-//!   its program is still read and answered.
+//!   keeps its place until the page lets it go ([`Event::Gone`]) or the
+//!   terminal is freed. A view is drawn only while it is shown, so a
+//!   terminal no view shows hands out no Frame — its program is still read
+//!   and answered.
 //! - **An open update.** While the terminal holds an update open
 //!   ([`Event::Held`]) its screen is half built and its history may be set
 //!   aside: no view is drawn, nor seated against it. What moves a view
@@ -325,6 +326,9 @@ pub enum Event {
     /// The page's layout lists these views of the terminal, in its order,
     /// each at its size, taking input or not; every other view is hidden.
     Laid(Vec<Listed>),
+    /// The page let these views go: their holes left the page, and no
+    /// layout lists them again.
+    Gone(Vec<ViewId>),
     /// The display's cell and scale.
     Metrics(Metrics),
     /// The terminal's screen changed at `at` — shown whole, an update held
@@ -899,6 +903,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
 fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
     match event {
         Event::Laid(listed) => laid(state, &listed),
+        Event::Gone(views) => gone(state, &views),
         Event::Metrics(metrics) if state.metrics == Some(metrics) => stay(),
         Event::Metrics(metrics) => {
             let next = Views {
@@ -1355,6 +1360,29 @@ fn laid(state: &Views, listed: &[Listed]) -> Next<Views, Effect> {
         _ => next.drawn(fresh),
     };
     state.focus_told(sized)
+}
+
+/// The views `views` forgotten whole: each one's row — its place, its
+/// selection, its search, its glide and whatever the pointer holds in it —
+/// its place in the layout's order, and the focus and the caret, when it
+/// had them; the program hears the focus lost when it heard it. Nothing is
+/// drawn or told of them, and nothing let go on the display: the routes
+/// let it go. A view the terminal holds nothing of changes nothing; the
+/// terminal's size is the next layout's, which comes next.
+fn gone(state: &Views, views: &[ViewId]) -> Next<Views, Effect> {
+    let named = |view: ViewId| views.contains(&view);
+    let holds = state.rows.keys().any(|&view| named(view))
+        || state.focused.is_some_and(named)
+        || state.caret.is_some_and(|(view, _)| named(view));
+    if !holds {
+        return stay();
+    }
+    let mut next = state.clone();
+    next.rows.retain(|&view, _| !named(view));
+    next.listed.retain(|&view| !named(view));
+    next.focused = next.focused.filter(|&view| !named(view));
+    next.caret = next.caret.filter(|&(view, _)| !named(view));
+    state.focus_told(to(next))
 }
 
 /// What the page asks of `view`'s search: a Find replaces it — a new one,

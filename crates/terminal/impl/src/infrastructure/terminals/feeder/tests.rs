@@ -55,7 +55,7 @@ fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Heard>) {
     let (tell, heard) = mpsc::channel();
     let shown = Arc::new(Shown::default());
     shown.attach(Arc::new(Recorder(Line::to(tell))));
-    shown.lay(holes(&listed(A)), &listed(A), |_| ());
+    shown.lay(holes(&listed(A)), &listed(A), |_, _| ());
     let mut feeder = Feeder::new(
         A,
         GRID,
@@ -171,7 +171,7 @@ fn a_view_routed_away_is_shown_nothing_more_and_not_let_go() {
     // The layout moves the view to another terminal before A's views hear
     // of it.
     let moved = listed(SessionId(2));
-    feeder.shown.lay(holes(&moved), &moved, |_| ());
+    feeder.shown.lay(holes(&moved), &moved, |_, _| ());
     feeder.handle(Inbound::Output(b"late".to_vec()));
     feeder.handle(Inbound::Event(terminal::Event::Release));
     assert!(said(&heard).is_empty(), "the view is the other's");
@@ -217,7 +217,7 @@ fn a_second_view_keeps_the_first_s_window_from_packing(cols: u16) {
             input: true,
         },
     ];
-    feeder.shown.lay(holes(&both), &both, |_| ());
+    feeder.shown.lay(holes(&both), &both, |_, _| ());
     feeder.handle(Inbound::View(views::Event::Laid(
         both.iter().map(ViewTerminal::listed).collect(),
     )));

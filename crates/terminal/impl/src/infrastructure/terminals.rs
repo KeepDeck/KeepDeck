@@ -397,14 +397,21 @@ impl Terminals {
 
     /// The page's layout of its views, `layout` where they show and
     /// `listed` the terminal and size of each: each view routed to the
-    /// terminal it is listed with first, the layout placed on the display,
-    /// and every terminal told which of its views are shown now, in order,
-    /// at what size — none for a terminal no view shows; one opened after
-    /// is told at its opening. What size a terminal takes, and which views
-    /// are drawn, is its views'; where the layout shows, the display's.
+    /// terminal it is listed with first — none the page let go, in this
+    /// layout or before — the layout placed on the display, which lets go
+    /// of each view let go, and every terminal told which views are gone,
+    /// then which of its views are shown now, in order, at what size —
+    /// none for a terminal no view shows; one opened after is told at its
+    /// opening. What size a terminal takes, which views are drawn and what
+    /// a terminal forgets of a view gone, is its views'; where the layout
+    /// shows, the display's.
     pub fn layout(&self, layout: Layout, listed: &[ViewTerminal]) {
-        self.common.shown.lay(layout, listed, |mut laid| {
+        self.common.shown.lay(layout, listed, |mut laid, gone| {
             for (session, entry) in &lock(&self.table).feeders {
+                if !gone.is_empty() {
+                    let gone = views::Event::Gone(gone.clone());
+                    let _ = entry.inbox.send(Inbound::View(gone));
+                }
                 let views = laid.remove(session).unwrap_or_default();
                 let _ = entry.inbox.send(Inbound::View(views::Event::Laid(views)));
             }

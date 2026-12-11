@@ -362,6 +362,7 @@ pub(super) fn holes(listed: &[ViewTerminal]) -> Layout {
         shown,
         ghost: None,
         blur: 0.0,
+        gone: Vec::new(),
     }
 }
 
@@ -530,6 +531,85 @@ fn a_terminal_no_view_shows_answers_and_reports_and_shows_nothing() {
     lay(&terminals, &[]);
     terminals.output(A, bytes(" more"));
     ears.silent(A);
+}
+
+/// What the display is told, as a test reads its order: a layout placed
+/// with the views it lets go, a view's Frame shown, a view let go.
+#[derive(Debug, PartialEq)]
+enum Told {
+    Placed(Vec<ViewId>),
+    Shown(u64),
+    Released(u64),
+}
+
+#[test]
+fn a_view_let_go_is_let_go_on_the_display_in_its_layout_s_step_and_shows_nothing_after() {
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let (terminals, mut ears) = terminals_with({
+        let told = Arc::clone(&told);
+        move |session, said| {
+            let call = match said {
+                Said::Placed(layout) => Told::Placed(layout.gone.clone()),
+                Said::Shown(_) => Told::Shown(session.0),
+                Said::Released => Told::Released(session.0),
+                _ => return,
+            };
+            lock(&told).push(call);
+        }
+    });
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    // Views 1 and 2 both show A.
+    let second = ViewTerminal {
+        view: ViewId(2),
+        ..view(A, GRID)
+    };
+    lay(&terminals, &[view(A, GRID), second]);
+    let _ = ears.frame(A);
+    let _ = ears.frame(B);
+    // Its program hears the focus, which view 2 takes.
+    terminals.output(A, bytes("\x1b[?1004h"));
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[O"));
+    let _ = ears.frame(A);
+    let _ = ears.frame(B);
+    terminals.input(
+        A,
+        Input::Focus {
+            view: ViewId(2),
+            on: true,
+        },
+    );
+    let _ = ears.frame(B);
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[I"));
+    assert!(matches!(ears.expect(A).said, Said::Out(Out::Caret { .. })));
+    lock(&told).clear();
+    // The page lets view 2 go.
+    let listed = [view(A, GRID)];
+    let mut layout = holes(&listed);
+    layout.gone = vec![ViewId(2)];
+    terminals.layout(layout, &listed);
+    assert_eq!(ears.expect(B).said, Said::Released, "view 2 let go");
+    assert_eq!(
+        ears.expect(A).said,
+        wrote(b"\x1b[O"),
+        "A forgot view 2, and the focus with it"
+    );
+    terminals.output(A, bytes("more"));
+    assert_eq!(text(&ears.frame(A).0), "more", "view 1 still shows A");
+    ears.silent(B);
+    assert_eq!(
+        lock(&told)[..],
+        [
+            Told::Placed(vec![ViewId(2)]),
+            Told::Released(2),
+            Told::Shown(1)
+        ],
+        "let go right after its layout is placed, and nothing shown in it after"
+    );
+    // A released lets go of view 1 alone: view 2 is let go once.
+    terminals.release(A);
+    assert_eq!(ears.expect(A).said, Said::Released);
+    assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
+    ears.silent(B);
 }
 
 #[test]

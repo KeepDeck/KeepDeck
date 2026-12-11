@@ -2,6 +2,7 @@ use keepdeck_fsm::Work;
 use keepdeck_vt::{LineNo, Palette, Setup, VtEmulator};
 
 use super::*;
+use crate::domain::pointer::{Action, Button};
 
 const SIZE: Grid = Grid { cols: 80, rows: 24 };
 const TALL: Grid = Grid { cols: 80, rows: 40 };
@@ -2051,4 +2052,151 @@ fn what_the_person_writes_through_a_view_is_written_as_its_input_says() {
     // Hidden, it keeps what it was laid with.
     on(&mut views, laid(vec![(W, SIZE)]));
     assert!(!writes(&views, Some(V)));
+}
+
+/// `V` and `W` shown, `V` holding everything a view holds over time: pinned
+/// and gliding, its scrollbar over the content shown a while after its
+/// scroll, a search reading the history a chunk at a time and a selection;
+/// the chunk out, the glide's attempt and the fade's.
+fn holding_everything() -> (Views, Chunk, Attempt, Attempt) {
+    let mut views = showing(&[V, W]);
+    on(&mut views, Event::Scroller(ScrollerStyle::Overlay));
+    on(&mut views, main_screen(0, 100));
+    let effects = on(&mut views, changed());
+    seated(&mut views, &effects, pinned(10, 0.0));
+    on(&mut views, wheel(1.0, Mods::default(), 5));
+    let effects = on(
+        &mut views,
+        Event::Scrolled {
+            view: V,
+            by: 1.0,
+            at: ms(5),
+        },
+    );
+    seated(&mut views, &effects, pinned(10, 0.0));
+    on(
+        &mut views,
+        Event::Glided {
+            view: V,
+            v: 1000.0,
+            at: ms(10),
+        },
+    );
+    let found = on(&mut views, find("alpha", 1));
+    on(
+        &mut views,
+        rescanned(&rescans(&found)[0], &[hit(100, 0, 5)]),
+    );
+    on(
+        &mut views,
+        Event::SelectAll {
+            view: V,
+            first: LineNo(0),
+            last: LineNo(120),
+        },
+    );
+    let row = &views.rows[&V];
+    assert!(row.selects(), "it selects");
+    let glide = row.glide.expect("it glides").attempt;
+    let fade = row.fade.expect("its scrollbar shows");
+    (views, chunks(&found)[0].clone(), glide, fade)
+}
+
+#[test]
+fn a_view_let_go_is_forgotten_whole_and_nothing_that_names_it_after_changes_anything() {
+    let (mut views, chunk, glide, fade) = holding_everything();
+    assert_ne!(work(&views), Owed::nothing(), "its glide and its fade");
+    assert_eq!(
+        on(&mut views, Event::Gone(vec![V])),
+        [],
+        "nothing drawn, told or let go"
+    );
+    assert_eq!(work(&views), Owed::nothing(), "no timer of it");
+    assert_eq!(views.listed, [W]);
+    assert!(!views.rows.contains_key(&V));
+    let pointer = Pointer {
+        at: POINT,
+        button: Button::Left,
+        action: Action::Down,
+        clicks: 1,
+        mods: Mods::default(),
+    };
+    let late = [
+        Event::SelectAll {
+            view: V,
+            first: LineNo(0),
+            last: LineNo(120),
+        },
+        find("beta", 2),
+        scanned(&chunk, &[hit(60, 0, 5)], Some(40)),
+        Event::Stopped {
+            view: V,
+            attempt: glide,
+        },
+        Event::Faded {
+            view: V,
+            attempt: fade,
+        },
+        wheel(1.0, Mods::default(), 50),
+        Event::Pointer {
+            view: V,
+            pointer,
+            hit: Box::new(Hit {
+                text: None,
+                link: None,
+            }),
+            tracking: false,
+            at: ms(60),
+        },
+        Event::Gone(vec![V]),
+    ];
+    for event in late {
+        assert_eq!(update(&views, event.clone()), stay(), "{event:?}");
+    }
+}
+
+#[test]
+fn a_view_let_go_takes_the_focus_and_the_caret_and_the_program_hears_it_lost_if_it_heard_it() {
+    let mut views = showing(&[V, W]);
+    on(&mut views, Event::Focus { view: V, on: true });
+    on(&mut views, seated_at(V, Some(caret(2, 3))));
+    assert_eq!(views.caret, Some((V, caret(2, 3))));
+    assert_eq!(
+        on(&mut views, Event::Gone(vec![V])),
+        [Effect::Focused(false)]
+    );
+    assert_eq!((views.focused, views.caret), (None, None));
+    assert_eq!(blink_timer(&views), None);
+
+    // Through a view without input the program never heard the focus.
+    let mut views = showing(&[V, W]);
+    let without = Listed {
+        view: V,
+        grid: SIZE,
+        input: false,
+    };
+    on(&mut views, Event::Laid(vec![without]));
+    on(&mut views, Event::Focus { view: V, on: true });
+    assert_eq!(on(&mut views, Event::Gone(vec![V])), []);
+    assert_eq!(views.focused, None);
+
+    // A view the terminal holds nothing of changes nothing; one focused
+    // before any layout listed it still takes the focus with it.
+    let mut views = showing(&[W]);
+    on(&mut views, Event::Focus { view: X, on: true });
+    assert_eq!(update(&views, Event::Gone(vec![V])), stay());
+    assert_eq!(
+        on(&mut views, Event::Gone(vec![X])),
+        [Effect::Focused(false)]
+    );
+}
+
+#[test]
+fn a_freed_terminal_releases_only_the_views_not_let_go() {
+    let mut views = showing(&[W, V, X]);
+    on(&mut views, Event::Gone(vec![V]));
+    assert_eq!(
+        on(&mut views, Event::Free),
+        [Effect::Release(W), Effect::Release(X)]
+    );
 }

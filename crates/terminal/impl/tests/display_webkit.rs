@@ -378,6 +378,7 @@ body { margin: 0; }
             }],
             ghost: None,
             blur: 0.0,
+            gone: Vec::new(),
         });
         pump_until("the pane is placed", Duration::from_secs(1), || {
             visible(&webview).len() == 1
@@ -649,6 +650,7 @@ body { margin: 0; }
                 .collect(),
             ghost: None,
             blur: 0.0,
+            gone: Vec::new(),
         };
         let port = doors.port.borrow();
         let port = port.as_ref().expect("a display's port");

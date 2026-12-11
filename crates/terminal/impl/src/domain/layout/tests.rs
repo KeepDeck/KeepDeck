@@ -20,6 +20,7 @@ fn a_layout_the_page_wrote_reads() {
             }],
             ghost: None,
             blur: 0.0,
+            gone: Vec::new(),
         }
     );
 
@@ -57,6 +58,7 @@ fn a_view_listed_twice_is_placed_where_it_is_listed_first() {
         shown: vec![at(10.0), other.clone(), at(90.0)],
         ghost: None,
         blur: 0.0,
+        gone: Vec::new(),
     };
     assert_eq!(
         layout.shows(Slot::Hole(ViewId(3))),
@@ -75,6 +77,16 @@ fn a_layout_written_before_blur_and_the_ghost_still_reads() {
     let layout: Layout = serde_json::from_str(wire).expect("an older layout reads");
     assert_eq!(layout.blur, 0.0, "sharp");
     assert_eq!(layout.ghost, None, "nothing dragged");
+}
+
+#[test]
+fn a_layout_written_without_the_views_let_go_lets_none_go() {
+    let wire = r#"{"epoch":3,"shown":[],"ghost":null,"blur":0}"#;
+    let layout: Layout = serde_json::from_str(wire).expect("an older layout reads");
+    assert_eq!(layout.gone, [], "none let go");
+    let wire = r#"{"epoch":4,"shown":[],"ghost":null,"blur":0,"gone":[2,5]}"#;
+    let layout: Layout = serde_json::from_str(wire).expect("a layout letting views go reads");
+    assert_eq!(layout.gone, [ViewId(2), ViewId(5)]);
 }
 
 #[test]
@@ -108,6 +120,7 @@ fn only_a_blur_above_zero_blurs() {
         shown: Vec::new(),
         ghost: None,
         blur,
+        gone: Vec::new(),
     };
     assert_eq!(blurred(0.0).blurred(), None);
     assert_eq!(blurred(-1.0).blurred(), None);
@@ -141,6 +154,7 @@ fn a_layout_s_slots_are_its_holes_and_its_ghost_s() {
         shown: vec![placed(1), placed(2), placed(1)],
         ghost: Some(ghost(2)),
         blur: 0.0,
+        gone: Vec::new(),
     };
     assert_eq!(
         layout.slots(),

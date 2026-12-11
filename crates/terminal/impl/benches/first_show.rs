@@ -204,6 +204,7 @@ mod measure {
             shown: shown_at,
             ghost: None,
             blur: 0.0,
+            gone: Vec::new(),
         };
         terminals.layout(layout, &listed);
         for &session in &sessions {

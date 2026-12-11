@@ -82,7 +82,15 @@ in order, before Core Animation's commit.
 The page's layout says which view shows which terminal at what size in
 cells (`ViewTerminal`, in the domain's layout), and `Routes` keep which
 terminal each view shows: the one it is listed with first, still while it
-is hidden. Which Frame each view is shown, and when, is the views machine's
+is hidden. A hole that leaves the page — let go, not merely hidden — is
+said in the next layout (`Layout.gone`), and its view is gone for the rest
+of the page life: in that layout's step the routes forget its route and
+the display lets go of its Frame and its panes, every terminal's views
+machine forgets its row — its place, selection, search, glide, the focus
+and the caret, the program hearing the focus lost if it heard it — and no
+later layout routes it again. The routes keep the views gone as runs of
+ids, so a hole remounted on every switch costs nothing per switch. Which
+Frame each view is shown, and when, is the views machine's
 (`domain::views`), one per terminal:
 
 - A terminal is drawn only in the views that show it — one no view shows
@@ -175,7 +183,8 @@ the page's first claim, in the page's theme, each screen keeping
   the first is a new page life, and every terminal of the one before is
   freed (`page_gone`), as it is when the page goes; `term_layout` — which
   terminal each shown view shows, at what size, for the views to decide
-  what each terminal takes and draws; `term_input` — «paste and send»;
+  what each terminal takes and draws, and the views the page let go since
+  its layout before; `term_input` — «paste and send»;
   `term_copy` — the terminal's whole shown buffer copied from the core
   straight to the clipboard, answered with its lines and bytes once it is
   (`Copied`); `term_select` — a view's selection the page asks for: all of

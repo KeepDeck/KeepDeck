@@ -133,6 +133,7 @@ mod measure {
             shown: vec![hole],
             ghost: None,
             blur: 0.0,
+            gone: Vec::new(),
         };
         terminals.layout(
             layout,

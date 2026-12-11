@@ -25,6 +25,7 @@ fn l(epoch: u64) -> Layout {
         }],
         ghost: None,
         blur: 0.0,
+        gone: Vec::new(),
     }
 }
 

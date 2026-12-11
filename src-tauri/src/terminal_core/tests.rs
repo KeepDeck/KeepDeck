@@ -271,6 +271,7 @@ fn holes(views: &[ViewTerminal]) -> Layout {
         shown,
         ghost: None,
         blur: 0.0,
+        gone: Vec::new(),
     }
 }
 

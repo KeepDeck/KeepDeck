@@ -2,6 +2,7 @@
 import type { Epoch } from "./Epoch";
 import type { Ghost } from "./Ghost";
 import type { Placed } from "./Placed";
+import type { ViewId } from "./ViewId";
 
 /**
  * Every shown view at one epoch. A view not listed is hidden: visibility is
@@ -21,4 +22,10 @@ ghost: Ghost | null,
  * page; 0 is sharp. One radius for the layout: every scrim the page has
  * covers all of it. A layout written without it reads 0.
  */
-blur: number, };
+blur: number, 
+/**
+ * The views the page let go since its layout before: their holes left
+ * the page — not hidden — and a view let go is never named again in
+ * this page life. A layout written without it names none.
+ */
+gone?: Array<ViewId>, };

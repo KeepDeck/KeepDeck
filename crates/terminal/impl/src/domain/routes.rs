@@ -1,9 +1,18 @@
 //! Which terminal each view shows: the one the page's layout of its
 //! terminals listed it with — where a view listed twice is listed first —
 //! until a later layout lists it with another, its terminal is forgotten,
-//! or a new page life starts. A view no layout lists any more keeps its
-//! terminal: hidden, it is still that terminal's. Only the terminal a view
-//! is routed to shows anything in it, or lets it go ([`Routes::routes`]).
+//! the page lets it go, or a new page life starts. A view no layout lists
+//! any more keeps its terminal: hidden, it is still that terminal's. Only
+//! the terminal a view is routed to shows anything in it, or lets it go
+//! ([`Routes::routes`]).
+//!
+//! A view the page lets go — its hole left the page, not hidden — is gone
+//! for the rest of the page life ([`Routes::gone`]): its route goes in the
+//! layout that says so, every terminal hears it is gone, the display lets
+//! go of it if it was routed, and no later layout routes or lists it again.
+//! The page hands its views ids out ascending and never twice, so the gone
+//! ones are kept as runs of ids that follow one another: as many as the
+//! holes still on the page split them into, not one per view let go.
 //!
 //! Each layout is handed on as each terminal's listed views, none twice:
 //! the terminals take the list as given. The routes keep each terminal's
@@ -22,23 +31,31 @@ use keepdeck_lifecycle_api::SessionId;
 
 use super::layout::{Listed, ViewId, ViewTerminal};
 
-/// The terminal each routed view shows, and each terminal's views as the
-/// last layout listed them.
+/// The terminal each routed view shows, each terminal's views as the last
+/// layout listed them, and the views the page let go in this page life.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Routes {
     by_view: BTreeMap<ViewId, SessionId>,
     laid: Laid,
+    /// The views let go, as runs of ids that follow one another: each
+    /// run's first id and its last.
+    gone: BTreeMap<u64, u64>,
 }
 
 /// What reaches the routes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// The page's layout of its terminals: these views, in its order, each
-    /// with the terminal it shows, its size and whether it takes input.
-    Laid(Vec<ViewTerminal>),
+    /// The page's layout of its terminals: the views `listed`, in its
+    /// order, each with the terminal it shows, its size and whether it
+    /// takes input — and the views it let go since its layout before.
+    Laid {
+        listed: Vec<ViewTerminal>,
+        gone: Vec<ViewId>,
+    },
     /// `session`'s terminal is gone.
     Forgot(SessionId),
-    /// A new page life: its views are its own, and none is routed yet.
+    /// A new page life: its views are its own, none is routed yet, and none
+    /// is gone.
     NewLife,
 }
 
@@ -46,12 +63,18 @@ pub enum Event {
 /// to show, each taking input or not.
 pub type Laid = BTreeMap<SessionId, Vec<Listed>>;
 
-/// What the routes ask.
+/// What the routes ask, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     /// Tell each terminal its views as laid out now, none listed twice — a
     /// terminal not named lists none.
     Lay(Laid),
+    /// Tell every terminal these views are gone: each forgets whatever it
+    /// holds of them. Asked only when a layout lets a view go.
+    Gone(Vec<ViewId>),
+    /// The display lets go of this view: it was routed until the page let
+    /// it go.
+    Release(ViewId),
 }
 
 impl Routes {
@@ -71,21 +94,62 @@ impl Routes {
     pub fn listed(&self, session: SessionId) -> &[Listed] {
         self.laid.get(&session).map_or(&[], Vec::as_slice)
     }
+
+    /// Whether the page let `view` go in this page life.
+    pub fn gone(&self, view: ViewId) -> bool {
+        self.gone
+            .range(..=view.0)
+            .next_back()
+            .is_some_and(|(_, &last)| last >= view.0)
+    }
+
+    /// `view` kept as gone: a run it follows or precedes takes it, and two
+    /// runs it joins become one.
+    fn let_go(&mut self, view: ViewId) {
+        if self.gone(view) {
+            return;
+        }
+        let id = view.0;
+        let before = id.checked_sub(1).and_then(|last| {
+            let (&first, &end) = self.gone.range(..=last).next_back()?;
+            (end == last).then_some(first)
+        });
+        let after = id.checked_add(1).and_then(|next| self.gone.remove(&next));
+        let first = before.unwrap_or(id);
+        self.gone.insert(first, after.unwrap_or(id));
+    }
 }
 
 /// What `event` does to the routes, and the effects it asks for.
 pub fn update(state: &Routes, event: Event) -> Next<Routes, Effect> {
     match event {
-        Event::Laid(listed) => {
+        Event::Laid { listed, gone } => {
             let mut next = state.clone();
+            for &view in &gone {
+                next.let_go(view);
+            }
+            let released: Vec<ViewId> = gone
+                .iter()
+                .filter(|&&view| next.by_view.remove(&view).is_some())
+                .copied()
+                .collect();
             let mut laid = Laid::new();
             let mut seen = BTreeSet::new();
-            for view in listed.iter().filter(|view| seen.insert(view.view)) {
+            // A view let go is never routed again: the gone wins.
+            let shown: Vec<&ViewTerminal> = listed
+                .iter()
+                .filter(|view| !next.gone(view.view) && seen.insert(view.view))
+                .collect();
+            for view in shown {
                 next.by_view.insert(view.view, view.session);
                 laid.entry(view.session).or_default().push(view.listed());
             }
             next.laid = laid.clone();
-            to(next).run(Effect::Lay(laid))
+            let told = (!gone.is_empty()).then_some(Effect::Gone(gone));
+            let effects = told
+                .into_iter()
+                .chain(released.into_iter().map(Effect::Release));
+            effects.fold(to(next).run(Effect::Lay(laid)), Next::run)
         }
         Event::Forgot(session) => {
             let mut next = state.clone();

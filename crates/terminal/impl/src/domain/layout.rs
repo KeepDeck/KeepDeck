@@ -1,7 +1,7 @@
 //! Where the page shows terminals: the layout it sends whenever a terminal's
 //! hole moves, resizes, shows or hides, or the dragged pane moves — one whole
-//! snapshot per epoch — and the views it lists with their terminals, which
-//! the routes ([`super::routes`]) route.
+//! snapshot per epoch — the views it lists with their terminals, which
+//! the routes ([`super::routes`]) route, and the views it let go.
 
 use std::collections::BTreeSet;
 
@@ -73,6 +73,12 @@ pub struct Layout {
     /// covers all of it. A layout written without it reads 0.
     #[serde(default)]
     pub blur: f64,
+    /// The views the page let go since its layout before: their holes left
+    /// the page — not hidden — and a view let go is never named again in
+    /// this page life. A layout written without it names none.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub gone: Vec<ViewId>,
 }
 
 /// One shown view, as the page's layout sends it: the terminal it shows,
