@@ -7,8 +7,11 @@
 //! layout is placed on the display under the same lock, as its routes are
 //! stepped — and a view the page let go is let go there in the same step —
 //! so place, connect, show and release reach the display in the order they
-//! were decided. It decides nothing: which view shows which terminal, and
-//! which is gone, is the routes'.
+//! were decided. A call that names a view reaches its terminal only if the
+//! page has not let the view go, checked and sent under the same lock, and
+//! a feeder tells the page of a view only while the view is routed to its
+//! terminal. It decides nothing: which view shows which terminal, and which
+//! is gone, is the routes'.
 
 use std::sync::{Arc, Mutex};
 
@@ -99,6 +102,32 @@ impl Shown {
     /// The terminal `view` shows, if it is routed.
     pub fn route(&self, view: ViewId) -> Option<SessionId> {
         lock(&self.0).routes.route(view)
+    }
+
+    /// `then` run on `given` under the lock, unless the page let `view` go
+    /// — `given` handed back then: whatever `then` sends a terminal is in
+    /// its inbox before a layout that lets the view go can tell it so.
+    pub fn unless_gone<T, R>(
+        &self,
+        view: ViewId,
+        given: T,
+        then: impl FnOnce(T) -> R,
+    ) -> Result<R, T> {
+        let gate = lock(&self.0);
+        if gate.routes.gone(view) {
+            return Err(given);
+        }
+        Ok(then(given))
+    }
+
+    /// `then` run under the lock while `view` shows `session`'s terminal:
+    /// what that terminal tells of the view is told only while the view is
+    /// its — never once the page let the view go, or a layout moved it.
+    pub fn tell(&self, session: SessionId, view: ViewId, then: impl FnOnce()) {
+        let gate = lock(&self.0);
+        if gate.routes.routes(view, session) {
+            then();
+        }
     }
 
     /// `frame` is `view`'s latest, if `view` shows `session`'s terminal and

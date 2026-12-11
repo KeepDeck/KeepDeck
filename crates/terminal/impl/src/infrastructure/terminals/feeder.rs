@@ -30,7 +30,9 @@
 //! view is drawn only when the views machine asks: where it stands is
 //! seated against the history in that step, its Frame built at its size —
 //! the screen read at the view's width — and shown on the display while
-//! the view shows this terminal. A copy is
+//! the view shows this terminal; what its views tell of a view — its caret,
+//! its selection, what the pointer shows over it, its search — is handed
+//! out while the view shows this terminal too. A copy is
 //! asked of the terminal's machine in the inbox's order and waits, with
 //! any other, until the machine says to read the shown buffer to the
 //! clipboard. A new history limit is set on the screen at once and told to
@@ -751,9 +753,7 @@ impl Feeder {
                     self.pty.write(answers);
                 }
             }
-            views::Effect::Caret { view, caret } => {
-                (self.out)(self.session, Out::Caret { view, caret });
-            }
+            views::Effect::Caret { view, caret } => self.tell(view, Out::Caret { view, caret }),
             views::Effect::Report(event) => {
                 let Some(screen) = &mut self.screen else {
                     return;
@@ -789,12 +789,8 @@ impl Feeder {
                     queue.push_back(Step::Views(under));
                 }
             }
-            views::Effect::Selected { view, has } => {
-                (self.out)(self.session, Out::Selected { view, has });
-            }
-            views::Effect::Hovered { view, hover } => {
-                (self.out)(self.session, Out::Hovered { view, hover });
-            }
+            views::Effect::Selected { view, has } => self.tell(view, Out::Selected { view, has }),
+            views::Effect::Hovered { view, hover } => self.tell(view, Out::Hovered { view, hover }),
             views::Effect::Scan { view, chunk } => {
                 let Some(screen) = &mut self.screen else {
                     return;
@@ -822,9 +818,16 @@ impl Feeder {
                 queue.push_front(Step::Views(rescanned));
             }
             views::Effect::Found { view, findings } => {
-                (self.out)(self.session, Out::Found { view, findings });
+                self.tell(view, Out::Found { view, findings })
             }
         }
+    }
+
+    /// `out`, a fact of `view`'s, handed out while `view` shows this
+    /// terminal: none once the page let it go, or a layout moved it.
+    fn tell(&self, view: ViewId, out: Out) {
+        let (outs, session) = (&self.out, self.session);
+        self.shown.tell(session, view, || outs(session, out));
     }
 
     /// `draw`'s view seated against the history, the rows it shows kept

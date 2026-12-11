@@ -198,7 +198,14 @@ the page's first claim, in the page's theme, each screen keeping
   once; `pty_release` — the terminal and its history freed, answered
   `Freed` or `Nothing`. A release and the end of the page life the
   terminal was opened in are the two ways a history goes: a program's exit
-  frees nothing.
+  frees nothing. A door that names a view the page let go reaches no
+  terminal — checked and sent under the routes' lock, so nothing asked
+  before the layout that let it go comes after it: `term_input` (any input
+  the person gives through a hole), `term_select` and `term_search` answer
+  `ViewGone`, `term_copy` of its selection `Nothing` and `term_link` none,
+  at once, and `term_wheel` claims nothing. Input that names no view — the
+  deck's text and paste, a drop — and a view no layout listed yet go as
+  ever.
 - **The clipboard** is written through the app's clipboard plugin, by one
   thread, in order; an app built without the plugin — the host harness —
   writes nothing.
@@ -207,8 +214,9 @@ the page's first claim, in the page's theme, each screen keeping
   written to it; of a view, where its caret stands, whether it selects
   anything, what the pointer over it shows, and what its search finds
   (`Found`: its count, the hit it stands on, whether it still reads or is
-  capped, a query refused with that query, the end of the Find it names);
-  of the window's display, its cell, its scale, whether the page shows it
+  capped, a query refused with that query, the end of the Find it names)
+  — told only while the view shows that terminal, so none once the page let
+  it go; of the window's display, its cell, its scale, whether the page shows it
   through, and how the system shows scrollbars. A terminal's directory,
   its prompts' marks and its icon name have no reader yet.
 

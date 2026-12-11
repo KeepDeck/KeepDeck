@@ -218,3 +218,58 @@ fn a_lower_history_limit_drops_the_hits_of_the_lines_it_evicts_at_once() {
         "the evicted lines' hits went: {count}"
     );
 }
+
+#[test]
+fn a_view_let_go_while_its_find_reads_the_history_tells_nothing_more() {
+    // A's feeder waits at each title its program sets, until let on.
+    let (on, held) = mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let (terminals, mut ears) = terminals_with(move |session, said| {
+        if session == A && matches!(said, Said::Out(Out::Fact(Fact::Title(_)))) {
+            let _ = lock(&held).recv_timeout(WAIT);
+        }
+    });
+    terminals.set_history_limit(30_000);
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
+    for from in (0..20_000).step_by(2_000) {
+        terminals.output(A, lines(from..from + 2_000));
+    }
+    until(
+        &mut ears,
+        |said| matches!(said, Said::Shown(frame) if text(frame).contains("line 19999")),
+    );
+    // Held at a title, then the Find and a second title behind it: let on,
+    // the feeder reads the screen's lines and tells the first count, its
+    // first chunk of the history waiting behind the second title.
+    terminals.output(A, bytes("\x1b]2;one\x07"));
+    terminals.search(A, V, find("line", false));
+    terminals.output(A, bytes("\x1b]2;two\x07"));
+    on.send(()).expect("the first title");
+    let heard = until(&mut ears, |said| {
+        matches!(said, Said::Out(Out::Found { .. }))
+    });
+    assert_eq!(
+        heard.last(),
+        Some(&found(counted("line", 4, Some(1), true))),
+        "the screen's lines, the history still to read"
+    );
+    // The page lets V go while the feeder is held at the second title: its
+    // reading is still out.
+    let mut layout = holes(&[]);
+    layout.gone = vec![V];
+    terminals.layout(layout, &[]);
+    on.send(()).expect("the second title");
+    let heard = until(
+        &mut ears,
+        |said| matches!(said, Said::Out(Out::Fact(Fact::Title(title))) if title == "two"),
+    );
+    assert!(heard.contains(&Said::Released), "V let go: {heard:?}");
+    assert!(
+        !heard
+            .iter()
+            .any(|said| matches!(said, Said::Out(Out::Found { .. }))),
+        "{heard:?}"
+    );
+    ears.silent(A);
+}

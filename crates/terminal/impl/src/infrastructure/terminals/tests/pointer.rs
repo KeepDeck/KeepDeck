@@ -6,6 +6,7 @@ use super::*;
 use crate::domain::display::ScrollerStyle;
 use crate::domain::links::{Link, LinkKind};
 use crate::domain::pointer::{Action, Button, CursorKind, Hover, Pointer};
+use crate::domain::search::Search;
 use crate::domain::selection::Select;
 
 const V: ViewId = ViewId(A.0);
@@ -377,4 +378,85 @@ fn output_that_moves_the_text_under_a_still_pointer_takes_the_link_from_it() {
             hovered(CursorKind::Text, false),
         ]
     );
+}
+
+#[test]
+fn every_door_that_names_a_view_the_page_let_go_refuses_it_and_its_terminal_hears_nothing() {
+    let (terminals, mut ears) = shown(GRID);
+    terminals.output(A, bytes("hello https://a.b/c"));
+    let _ = ears.frame(A);
+    assert_eq!(terminals.select(A, V, Select::All), Took::Taken);
+    let _ = ears.frame(A);
+    assert_eq!(
+        copy_view(&terminals, V),
+        Copied::Text {
+            lines: 1,
+            bytes: 19
+        }
+    );
+    // The page lets V go: the display lets go of it.
+    let mut layout = holes(&[]);
+    layout.gone = vec![V];
+    terminals.layout(layout, &[]);
+    assert_eq!(ears.expect(A).said, Said::Released);
+    let none = Mods::default();
+    for input in [
+        key(A, PressKey::Enter),
+        Input::Text {
+            text: "x".into(),
+            submit: true,
+            by: Writer::Person,
+            view: Some(V),
+        },
+        Input::Compose {
+            view: V,
+            text: "x".into(),
+        },
+        Input::Focus { view: V, on: true },
+        Input::Pasteboard { view: Some(V) },
+        Input::Pointer {
+            view: V,
+            pointer: left(Action::Down, 1, none, 1.0, 2.0),
+        },
+    ] {
+        assert_eq!(
+            terminals.input(A, input.clone()),
+            Took::ViewGone,
+            "{input:?}"
+        );
+    }
+    assert_eq!(terminals.select(A, V, Select::All), Took::ViewGone);
+    assert_eq!(terminals.search(A, V, Search::End), Took::ViewGone);
+    // A copy of its selection and its link answer at once.
+    let (done, copied) = mpsc::channel();
+    terminals.copy_view(A, V, move |answer| {
+        let _ = done.send(answer);
+    });
+    assert_eq!(copied.try_recv(), Ok(Copied::Nothing));
+    let (done, linked) = mpsc::channel();
+    terminals.link(A, V, CssPoint { x: 60.0, y: 2.0 }, move |answer| {
+        let _ = done.send(answer);
+    });
+    assert_eq!(linked.try_recv(), Ok(None));
+    ears.silent(A);
+    assert_eq!(ears.pasteboard.texts(), ["hello https://a.b/c"]);
+    assert_eq!(
+        ears.pointed,
+        [Out::Selected { view: V, has: true }],
+        "nothing told of it since"
+    );
+    // Input that names no view still goes, and so does one through a view
+    // no layout listed yet.
+    assert_eq!(terminals.input(A, paste("z", false)), Took::Taken);
+    assert_eq!(ears.expect(A).said, wrote(b"z"));
+    assert_eq!(ears.expect(A).said, entered_text());
+    let Input::Key { press, .. } = key(A, PressKey::Enter) else {
+        unreachable!()
+    };
+    let fresh = Input::Key {
+        view: ViewId(9),
+        press,
+    };
+    assert_eq!(terminals.input(A, fresh), Took::Taken);
+    assert_eq!(ears.expect(A).said, wrote(b"\r"));
 }

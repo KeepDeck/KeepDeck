@@ -239,7 +239,8 @@ impl TerminalCore {
     }
 
     /// `input` for `session`'s terminal, in the order it comes: whether it
-    /// has one to take it — none before the first claim.
+    /// has one to take it — none before the first claim — or the view the
+    /// input names is gone.
     pub fn input(&self, session: SessionId, input: Input) -> Took {
         match self.terminals() {
             Some(terminals) => terminals.input(session, input),
@@ -262,8 +263,8 @@ impl TerminalCore {
     /// before and once an update its program holds open is shown: answers
     /// what was handed to the clipboard, once it is — not whether the
     /// system's clipboard took it. Nothing for a session with no terminal,
-    /// a view that selects nothing, and when the app closes or the terminal
-    /// is released first.
+    /// a view that selects nothing or is gone, and when the app closes or
+    /// the terminal is released first.
     pub async fn copy(&self, session: SessionId, view: Option<ViewId>) -> Copied {
         let (answer, answered) = oneshot::channel();
         let done = move |copied| {
@@ -278,7 +279,8 @@ impl TerminalCore {
     }
 
     /// `select` in `view` of `session`'s terminal, in the order its input
-    /// comes: whether it has one to take it — none before the first claim.
+    /// comes: whether it has one to take it — none before the first claim
+    /// — or `view` is gone.
     pub fn select(&self, session: SessionId, view: ViewId, select: Select) -> Took {
         match self.terminals() {
             Some(terminals) => terminals.select(session, view, select),
@@ -288,8 +290,8 @@ impl TerminalCore {
 
     /// `search` asked of `view`'s search in `session`'s terminal, in the
     /// order its input comes: whether it has one to take it — none before
-    /// the first claim. What the search finds comes back as the view's
-    /// [`TerminalFact::Found`].
+    /// the first claim — or `view` is gone. What the search finds comes
+    /// back as the view's [`TerminalFact::Found`].
     pub fn search(&self, session: SessionId, view: ViewId, search: Search) -> Took {
         match self.terminals() {
             Some(terminals) => terminals.search(session, view, search),
@@ -299,8 +301,8 @@ impl TerminalCore {
 
     /// The link a click at `point` of `view` of `session`'s terminal opens,
     /// once the terminal has read what was given it before: none for a
-    /// session with no terminal, and when the app closes or the terminal is
-    /// released first.
+    /// session with no terminal or a view gone, and when the app closes or
+    /// the terminal is released first.
     pub async fn link(&self, session: SessionId, view: ViewId, point: CssPoint) -> Option<Link> {
         let (answer, answered) = oneshot::channel();
         self.terminals()?.link(session, view, point, move |link| {
@@ -424,7 +426,7 @@ pub fn term_layout(
 /// Input for a terminal: a key, text, a paste, a composition, the focus,
 /// dropped paths, a paste of the pasteboard. A plain command: calls keep
 /// the order they come in. Answers whether the session has a terminal to
-/// take it.
+/// take it, or the view the input names is gone.
 #[tauri::command]
 pub fn term_input(core: tauri::State<'_, TerminalCore>, session: SessionId, input: Input) -> Took {
     core.input(session, input)
@@ -445,7 +447,7 @@ pub async fn term_copy(
 
 /// A selection the page asks of a terminal's view: all of it. A plain
 /// command, in the order of the terminal's input. Answers whether the
-/// session has a terminal to take it.
+/// session has a terminal to take it, or the view is gone.
 #[tauri::command]
 pub fn term_select(
     core: tauri::State<'_, TerminalCore>,
@@ -459,8 +461,8 @@ pub fn term_select(
 /// A search the page asks of a terminal's view: a Find, a step to an older
 /// or a newer hit, its end. A plain command, in the order of the terminal's
 /// input, as each edit of the query is a Find. Answers whether the session
-/// has a terminal to take it; what the search finds comes back on the
-/// window's facts channel.
+/// has a terminal to take it, or the view is gone; what the search finds
+/// comes back on the window's facts channel.
 #[tauri::command]
 pub fn term_search(
     core: tauri::State<'_, TerminalCore>,

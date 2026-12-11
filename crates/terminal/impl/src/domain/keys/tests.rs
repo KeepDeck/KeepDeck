@@ -497,6 +497,47 @@ fn input_names_the_view_the_person_wrote_it_through() {
 }
 
 #[test]
+fn input_names_every_view_the_person_gives_it_through() {
+    let typed = |view| Input::Text {
+        text: "x".into(),
+        submit: false,
+        by: Writer::Person,
+        view,
+    };
+    let pointer = Pointer {
+        at: CssPoint { x: 1.0, y: 1.0 },
+        button: Button::Left,
+        action: Action::Down,
+        clicks: 1,
+        mods: Mods::default(),
+    };
+    for through in [
+        Input::Key {
+            view: V,
+            press: press(PressKey::Enter, false),
+        },
+        typed(Some(V)),
+        Input::Compose {
+            view: V,
+            text: "x".into(),
+        },
+        Input::Focus { view: V, on: false },
+        Input::Pasteboard { view: Some(V) },
+        Input::Pointer { view: V, pointer },
+    ] {
+        assert_eq!(through.named(), Some(V), "{through:?}");
+    }
+    for through_none in [
+        paste("x", false),
+        dropped(&[("/a", false)]),
+        typed(None),
+        Input::Pasteboard { view: None },
+    ] {
+        assert_eq!(through_none.named(), None, "{through_none:?}");
+    }
+}
+
+#[test]
 fn text_and_a_paste_of_the_pasteboard_written_before_their_view_read() {
     let typed: Input =
         serde_json::from_str(r#"{"kind":"text","text":"ls","submit":false,"by":"deck"}"#)

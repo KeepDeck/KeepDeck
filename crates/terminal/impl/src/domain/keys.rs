@@ -260,6 +260,21 @@ impl Input {
         }
     }
 
+    /// The view it names, if it names one: every input the person gives
+    /// through a hole — a key, a composition, the focus, the pointer, and
+    /// typed text or a paste of the pasteboard when they name it — and none
+    /// for the deck's text and paste, or a drop.
+    pub fn named(&self) -> Option<ViewId> {
+        match self {
+            Input::Key { view, .. }
+            | Input::Compose { view, .. }
+            | Input::Focus { view, .. }
+            | Input::Pointer { view, .. } => Some(*view),
+            Input::Text { view, .. } | Input::Pasteboard { view } => *view,
+            Input::Paste { .. } | Input::Drop { .. } => None,
+        }
+    }
+
     /// The view the person wrote it through: a key's, typed text's or a
     /// paste of the pasteboard's, when it names one; none for the rest,
     /// which writes through no view.

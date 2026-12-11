@@ -59,7 +59,7 @@ use keepdeck_lifecycle_api::SessionId;
 
 pub use self::ordered_write::OrderedWrite;
 
-use self::feeder::{Answer, Copying, Feeder, Inbound};
+use self::feeder::{Answer, Copying, Feeder, Inbound, LinkAnswer};
 use self::gesture::Runner;
 use self::shown::Shown;
 use super::packer::Packer;
@@ -121,13 +121,15 @@ pub enum Out {
 }
 
 /// What became of an input: a terminal took it — written, or kept to be
-/// written in order — or the session has none.
+/// written in order — the session has none, or the view it names is gone:
+/// the page let it go, and nothing went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "terminal/")]
 pub enum Took {
     Taken,
     NoTerminal,
+    ViewGone,
 }
 
 /// Why a terminal was not opened.
@@ -367,9 +369,13 @@ impl Terminals {
     /// `input` for `session`'s terminal, in the order it comes: what goes
     /// to its program written by its screen's modes after the answers to
     /// what was read before it, or kept until its program reads input.
-    /// Whether the session has a terminal to take it.
+    /// Whether the session has a terminal to take it — and nothing for an
+    /// input that names a view the page let go.
     pub fn input(&self, session: SessionId, input: Input) -> Took {
-        self.take(session, Inbound::Input(input))
+        match input.named() {
+            Some(view) => self.take_unless_gone(session, view, Inbound::Input(input)),
+            None => self.take(session, Inbound::Input(input)),
+        }
     }
 
     /// The views are shown on `display` from now on: Frames before it went
@@ -427,10 +433,13 @@ impl Terminals {
     }
 
     /// The page claims the window's scroll gesture for `view`, the pointer
-    /// at `point` over it.
+    /// at `point` over it — none for a view the page let go.
     pub fn claim(&self, view: ViewId, point: CssPoint) {
-        self.gesture
-            .send(crate::domain::gesture::Event::Claim { view, point });
+        let claim = crate::domain::gesture::Event::Claim { view, point };
+        let _ = self
+            .common
+            .shown
+            .unless_gone(view, claim, |claim| self.gesture.send(claim));
     }
 
     /// The display's cell is `cell` at `scale`: every terminal's views
@@ -480,14 +489,18 @@ impl Terminals {
 
     /// `view`'s selection in `session`'s terminal copied to the clipboard,
     /// as [`Terminals::copy`] copies the buffer: [`Copied::Nothing`] when
-    /// the view selects nothing.
+    /// the view selects nothing — at once for a view the page let go.
     pub fn copy_view(
         &self,
         session: SessionId,
         view: ViewId,
         done: impl FnOnce(Copied) + Send + 'static,
     ) {
-        self.copying(session, Copying::Selection(view), Box::new(done));
+        let done: Answer = Box::new(done);
+        let copying = |done| self.copying(session, Copying::Selection(view), done);
+        if let Err(done) = self.common.shown.unless_gone(view, done, copying) {
+            done(Copied::Nothing);
+        }
     }
 
     fn copying(&self, session: SessionId, copying: Copying, done: Answer) {
@@ -499,22 +512,24 @@ impl Terminals {
         }
     }
 
-    /// `select` in `view` of `session`'s terminal.
+    /// `select` in `view` of `session`'s terminal — nothing for a view the
+    /// page let go.
     pub fn select(&self, session: SessionId, view: ViewId, select: Select) -> Took {
-        self.take(session, Inbound::Select { view, select })
+        self.take_unless_gone(session, view, Inbound::Select { view, select })
     }
 
     /// `search` asked of `view`'s search in `session`'s terminal, in the
     /// order it comes with the input; what the search tells the page comes
-    /// out as [`Out::Found`].
+    /// out as [`Out::Found`]. Nothing for a view the page let go.
     pub fn search(&self, session: SessionId, view: ViewId, search: Search) -> Took {
-        self.take(session, Inbound::Search { view, search })
+        self.take_unless_gone(session, view, Inbound::Search { view, search })
     }
 
     /// The link a click at `point` of `view` of `session`'s terminal
     /// opens, to `done` on its feeder's thread, after everything given it
-    /// before — none at once for a session not open; dropped unheard if
-    /// the app closes or the terminal is released first.
+    /// before — none at once for a session not open or a view the page let
+    /// go; dropped unheard if the app closes or the terminal is released
+    /// first.
     pub fn link(
         &self,
         session: SessionId,
@@ -522,12 +537,20 @@ impl Terminals {
         point: CssPoint,
         done: impl FnOnce(Option<Link>) + Send + 'static,
     ) {
+        let done: LinkAnswer = Box::new(done);
+        let linking = |done| self.linking(session, view, point, done);
+        if let Err(done) = self.common.shown.unless_gone(view, done, linking) {
+            done(None);
+        }
+    }
+
+    fn linking(&self, session: SessionId, view: ViewId, point: CssPoint, done: LinkAnswer) {
         match self.inbox(session) {
             Some(inbox) => {
                 let _ = inbox.send(Inbound::Link {
                     view,
                     point,
-                    answer: Box::new(done),
+                    answer: done,
                 });
             }
             None => done(None),
@@ -544,6 +567,18 @@ impl Terminals {
                 .inbox
                 .send(Inbound::View(views::Event::Scroller(style)));
         }
+    }
+
+    /// `message`, which names `view`, into `session`'s inbox as
+    /// [`Terminals::take`] puts it there — unless the page let `view` go:
+    /// checked and sent under one lock, so no layout that lets it go comes
+    /// between.
+    fn take_unless_gone(&self, session: SessionId, view: ViewId, message: Inbound) -> Took {
+        let taken = self
+            .common
+            .shown
+            .unless_gone(view, message, |message| self.take(session, message));
+        taken.unwrap_or(Took::ViewGone)
     }
 
     /// `message` into `session`'s inbox: whether the session has a

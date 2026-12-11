@@ -2,6 +2,7 @@
 
 /**
  * What became of an input: a terminal took it — written, or kept to be
- * written in order — or the session has none.
+ * written in order — the session has none, or the view it names is gone:
+ * the page let it go, and nothing went.
  */
-export type Took = "taken" | "noTerminal";
+export type Took = "taken" | "noTerminal" | "viewGone";
