@@ -1,7 +1,8 @@
 //! A row continues the row above only while that row is the one it wrapped
 //! from: DL, IL, SD, RI and a scroll that sends no row into the history end
 //! the continuation of a row they stand under another, so neither copy nor
-//! a resize joins two lines that never were one.
+//! a resize joins two lines that never were one. Rows they move as one
+//! block keep it.
 
 use keepdeck_vt::VtEmulator;
 
@@ -64,6 +65,29 @@ fn the_first_row_below_a_region_parts_from_the_row_that_comes_above_it() {
         2,
         &["x", "abcd", "efgh"],
     );
+}
+
+/// `bytes` after `x`, `y` and the line `abcdefgh` on a screen 4 columns wide
+/// and 5 high leave `efgh`, on screen row `row`, still continuing `abcd`, and
+/// the lines `expected`, before a resize to 8 columns and after it. The
+/// cursor goes home first: a resize rewraps no line the cursor is on.
+fn together(bytes: &[u8], row: usize, expected: &[&str]) {
+    let bytes = [&b"x\r\ny\r\nabcdefgh"[..], bytes, b"\x1b[H"].concat();
+    let mut em = screen(4, 5, 10, &bytes);
+    assert!(wrapped(&em, row), "{bytes:?}: row {row} parted");
+    assert_eq!(texts(&mut em), expected, "{bytes:?}: before the resize");
+    em.resize(8, 5);
+    assert_eq!(texts(&mut em), expected, "{bytes:?}: after the resize");
+}
+
+#[test]
+fn rows_moved_together_keep_their_continuation() {
+    together(b"\x1b[2;1H\x1b[M", 2, &["x", "abcdefgh"]);
+    together(b"\x1b[2;1H\x1b[L", 4, &["x", "y", "abcdefgh"]);
+    together(b"\x1b[2;5r\x1b[T", 4, &["x", "y", "abcdefgh"]);
+    together(b"\x1b[2;5r\x1b[2;1H\x1bM", 4, &["x", "y", "abcdefgh"]);
+    together(b"\x1b[2;5r\x1b[5;1H\n", 2, &["x", "abcdefgh"]);
+    together(b"\x1b[2;5r\x1b[S", 2, &["x", "abcdefgh"]);
 }
 
 #[test]
