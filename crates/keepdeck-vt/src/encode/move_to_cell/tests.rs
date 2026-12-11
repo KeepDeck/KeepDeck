@@ -109,15 +109,16 @@ fn a_walk_that_never_ends_sends_nothing() {
 }
 
 #[test]
-fn rows_above_the_screen_read_as_none() {
-    // The screen scrolled inside a wrapped line: row 0 is wrapped, so the
-    // walk starts from the row above the screen, which reads as nothing
-    // (xterm reads a row of a rotated ring there).
+fn a_line_whose_head_scrolled_off_starts_at_the_first_row() {
+    // The screen scrolled inside a wrapped line: its head left, and row 0,
+    // where its rest stands, starts a line of its own. The walk starts
+    // there, at the cursor's column, and reads no row above the screen.
     let em = emulator(10, 4, 0, &format!("{ALT}{}\r\nb", "a".repeat(35)));
     let view = em.view();
-    assert!(view.row(view.visible_start()).wrapped());
-    // One line up, then rows 0 (10 cells) and 1 (5 cells) forward.
-    assert_eq!(moves(&em, 5, 1), Some(format!("A{}", "C".repeat(15))));
+    assert!(!view.row(view.visible_start()).wrapped());
+    // One line up, then row 0 from column 1 (9 cells) and row 1 (5 cells)
+    // forward.
+    assert_eq!(moves(&em, 5, 1), Some(format!("A{}", "C".repeat(14))));
 }
 
 #[test]

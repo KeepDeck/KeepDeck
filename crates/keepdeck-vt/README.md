@@ -101,12 +101,14 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   - A row continues the row above only while that row is the one it
     wrapped from. IL, DL, SD, RI at the region's top and a scroll that
     keeps no history end the continuation of each row they stand under
-    another: the row moved up into a gap, the row pushed down below the
-    rows put in, and the first row below the region. Neither copy nor a
-    resize joins two lines that never were one; xterm keeps the flag and
-    joins them. Rows a scroll sends into the history keep their
-    continuation, blank rows come in continuing nothing, and the ring's
-    first row keeps its flag while no line is held above it.
+    another row or under none: the row moved up into a gap (the screen's
+    first row too, on the alternate buffer or with no line held above it:
+    its line's head is gone, and it starts a line of its own), the row
+    pushed down below the rows put in, and the first row below the
+    region. Neither copy nor a resize joins two lines that never were one;
+    xterm keeps the flag and joins them. Rows a scroll sends into the
+    history keep their continuation, and blank rows come in continuing
+    nothing.
 - The main buffer's history is a line store: a line that leaves the screen
   whole is kept once, as its UTF-8 text, its style runs over a palette its
   block shares, and where its wide clusters fell, and laid out again at any
@@ -176,7 +178,10 @@ The Rust tests (`tests/replies.rs`, `tests/mouse.rs`, `tests/paste.rs`,
 `tests/move_to_cell.rs`, `tests/keys.rs`) read the committed tables and
 hold the crate to them byte for byte — but for the mouse table's DEFAULT
 rows, which `tests/mouse.rs` reads as the program hearing nothing: no
-report, and the wheel turn its row with no tracking has.
+report, and the wheel turn its row with no tracking has; and for the
+Option+click rows with a `keepdeck` answer, where the alternate screen's
+first row, moved up by a scroll, starts a line of its own (the table's
+header says how the walk reads it).
 
 ### The diff-run
 

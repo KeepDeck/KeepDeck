@@ -16,8 +16,11 @@ fn move_to_cell_matches_xterm() {
         feed(&mut em, &unhex(text(&row["setup"])));
         let target = &row["target"];
         let sent = em.move_to_cell(number(&target[0]), number(&target[1]));
-        // A walk xterm never ends sends nothing here.
-        let expected = if row["xtermLoops"].as_bool() == Some(true) {
+        // An entry's `keepdeck` is KeepDeck's own answer (the header says
+        // where and why); a walk xterm never ends sends nothing here.
+        let expected = if let Some(own) = row.get("keepdeck") {
+            bytes(own)
+        } else if row["xtermLoops"].as_bool() == Some(true) {
             None
         } else {
             bytes(&row["bytes"])

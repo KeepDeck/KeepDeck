@@ -1,8 +1,8 @@
 //! A row continues the row above only while that row is the one it wrapped
 //! from: DL, IL, SD, RI and a scroll that sends no row into the history end
-//! the continuation of a row they stand under another, so neither copy nor
-//! a resize joins two lines that never were one. Rows they move as one
-//! block keep it.
+//! the continuation of a row they stand under another row or under none, so
+//! neither copy nor a resize joins two lines that never were one. Rows they
+//! move as one block keep it.
 
 use keepdeck_vt::VtEmulator;
 
@@ -91,13 +91,14 @@ fn rows_moved_together_keep_their_continuation() {
 }
 
 #[test]
-fn the_first_row_parts_only_from_a_line_held_above_it() {
-    // Nothing is held above the screen: the row DL moves up to its top
-    // stands under no other row.
-    let em = screen(4, 2, 10, b"abcdefgh\x1b[H\x1b[M");
-    assert!(wrapped(&em, 0));
-    // `x` went into the history and stands above it.
+fn the_first_row_parts_with_or_without_a_line_held_above_it() {
+    // The row DL moves up to the screen's top stands under the history's
+    // last line, `x`, or, with none held (the history empty, or none kept),
+    // under no row: either way it starts a line of its own.
     apart(2, b"x\r\nabcdefgh\x1b[H\x1b[M", 0, &["x", "efgh"]);
+    apart(2, b"abcdefgh\x1b[H\x1b[M", 0, &["efgh"]);
+    let em = screen(4, 2, 0, b"abcdefgh\x1b[H\x1b[M");
+    assert!(!wrapped(&em, 0));
 }
 
 #[test]
@@ -110,8 +111,15 @@ fn a_row_the_history_takes_is_still_continued() {
 }
 
 #[test]
-fn the_alternate_screen_s_first_row_keeps_continuing_what_scrolled_off() {
-    // No row stands above the alternate screen's first: none joins it.
-    let em = screen(4, 2, 10, b"\x1b[?1049habcdefgh\n");
-    assert!(wrapped(&em, 0));
+fn the_alternate_screen_s_first_row_starts_a_line_when_its_head_scrolls_off() {
+    // A line feed, a wrap and SU scroll `abcd` off the alternate screen:
+    // `efgh`, moved up to its top, stands under no row.
+    for bytes in [
+        &b"\x1b[?1049habcdefgh\n"[..],
+        b"\x1b[?1049habcdefghi",
+        b"\x1b[?1049habcdefgh\x1b[S",
+    ] {
+        let em = screen(4, 2, 10, bytes);
+        assert!(!wrapped(&em, 0), "{bytes:?}");
+    }
 }
