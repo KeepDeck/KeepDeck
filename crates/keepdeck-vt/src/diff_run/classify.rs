@@ -2,7 +2,7 @@
 //! something else, each with its own predicate. A divergence no predicate
 //! explains is unclassified, and a bug.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Item, Line, Marks, Shot, Shown, Style};
 use crate::width::{self, CLUSTER_CAP};
@@ -257,15 +257,26 @@ pub(crate) fn classify(frame: &Frame<'_>, marks: &mut Marks) -> Vec<(Item, Class
         }
     }
     // A row ours parted from the row above, xterm's still continuing it:
-    // the rows, and after a width change what its reflow moved.
-    let open_cut = |found: &(Item, Class, String)| {
-        let row = matches!(found.0, Item::Row(_));
-        found.1 == Class::Unclassified && (row || (marks.moved_reflowed && movable(&found.0)))
-    };
-    if marks.parted() && found.iter().any(open_cut) && joined_apart(frame, &rules) {
+    // the row alone, but for the flag the same as xterm's; after a width
+    // change, the lines xterm's join and ours keep apart, and what the join
+    // moved.
+    let cut = Class::Improvement(Improvement::ContinuationCut);
+    if marks.parted() && marks.moved_reflowed {
+        let open =
+            |found: &(Item, Class, String)| found.1 == Class::Unclassified && movable(&found.0);
+        if found.iter().any(open) && joined_apart(frame, &rules, marks) {
+            for found in &mut found {
+                if open(found) {
+                    found.1 = cut;
+                }
+            }
+        }
+    } else if marks.parted() {
         for found in &mut found {
-            if open_cut(found) {
-                found.1 = Class::Improvement(Improvement::ContinuationCut);
+            if let (Item::Row(from_end), Class::Unclassified) = (&found.0, found.1) {
+                if parted_row(frame, *from_end) {
+                    found.1 = cut;
+                }
             }
         }
     }
@@ -281,6 +292,11 @@ pub(crate) fn classify(frame: &Frame<'_>, marks: &mut Marks) -> Vec<(Item, Class
         marks.su_sent.clear();
         marks.rows_moved = false;
         marks.moved_reflowed = false;
+        marks.region_set = marks.region_bounded;
+        marks.parted_widths.clear();
+        if marks.region_set {
+            marks.parted_widths.insert(frame.cols);
+        }
     }
     found
 }
@@ -769,11 +785,7 @@ fn su_kept(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> bool {
         return false;
     }
     let held = logical(&ours.lines[..ours.history], Some(frame.ids));
-    let sent = |line: &Logical| {
-        line.numbers
-            .iter()
-            .any(|id| marks.su_sent.contains(&id.line))
-    };
+    let sent = |line: &Logical| su_sent(line, marks);
     let mine: Vec<&Logical> = held.iter().filter(|line| !sent(line)).collect();
     let xterm = logical(&theirs.lines[..theirs.history], None);
     if mine.len() == held.len() || mine.len() > xterm.len() {
@@ -794,6 +806,13 @@ fn su_kept(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> bool {
     paired && (above == 0 || at_limit(ours, frame.scrollback))
 }
 
+/// Whether an SU sent our logical line `line` into the history.
+fn su_sent(line: &Logical, marks: &Marks) -> bool {
+    line.numbers
+        .iter()
+        .any(|id| marks.su_sent.contains(&id.line))
+}
+
 /// Whether `shot`'s first held row continues a line: the line lost its
 /// start (scrolled off, erased by ED 3).
 fn lost_start(shot: &Shot) -> bool {
@@ -810,37 +829,90 @@ fn as_held(line: &[Shown], held: usize, lost_start: bool) -> &[Shown] {
     }
 }
 
-/// `continuation-cut`: xterm's logical lines, from the top, are ours, but
-/// that some of xterm's are two or more of ours in a row joined, each after
-/// the first following blanks (the rest of the row xterm joined it to), the
-/// last the same or apart in widths only — and one at least is.
-fn joined_apart(frame: &Frame<'_>, rules: &Rules<'_>) -> bool {
+/// `continuation-cut` before a width change: row `from_end` is the same on
+/// both sides but that xterm's continues the row above and ours does not.
+fn parted_row(frame: &Frame<'_>, from_end: usize) -> bool {
+    fn line(shot: &Shot, from_end: usize) -> Option<&Line> {
+        let at = shot.lines.len().checked_sub(from_end + 1)?;
+        Some(&shot.lines[at])
+    }
+    match (line(frame.ours, from_end), line(frame.theirs, from_end)) {
+        (Some(ours), Some(theirs)) => !ours.wrapped && theirs.wrapped && ours.cells == theirs.cells,
+        _ => false,
+    }
+}
+
+/// `continuation-cut` after a width change: xterm's logical lines, from the
+/// top, are ours (but the lines an SU sent, which xterm's drops), but that
+/// some of xterm's are two or more of ours in a row joined, one at least.
+/// Each of ours but the last is followed in xterm's by blanks to the end of
+/// a row at a width the screen had since rows could part (an empty line
+/// takes one row of blanks at least), then the next; the last is the same
+/// or apart in widths only.
+fn joined_apart(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> bool {
     let ours = logical(&frame.ours.lines, Some(frame.ids));
     let theirs = logical(&frame.theirs.lines, None);
-    let mut mine = ours.iter().map(|line| line.cells.as_slice());
+    let mut mine = ours
+        .iter()
+        .filter(|line| !su_sent(line, marks))
+        .map(|line| line.cells.as_slice())
+        .peekable();
     let mut joined = false;
     for line in &theirs {
-        let mut rest = line.cells.as_slice();
+        let whole = line.cells.as_slice();
         let Some(mut cells) = mine.next() else {
             return false;
         };
+        let mut at = 0;
         loop {
-            match rest.strip_prefix(cells) {
-                Some([]) => break,
-                // An empty line of ours is a row of blanks in xterm's.
-                Some(after) if !cells.is_empty() || after.first().is_some_and(is_plain_blank) => {
-                    let Some(next) = mine.next() else {
-                        return false;
-                    };
-                    (rest, cells) = (leading_blanks_cut(after), leading_blanks_cut(next));
+            let rest = &whole[at..];
+            if rest == cells {
+                break;
+            }
+            let next = rest
+                .starts_with(cells)
+                .then(|| mine.peek().copied())
+                .flatten()
+                .and_then(|next| {
+                    let end = at + cells.len();
+                    let start = row_end(whole, at, end, next, &marks.parted_widths)?;
+                    Some((start, next))
+                });
+            match next {
+                Some((start, next)) => {
+                    mine.next();
+                    (at, cells) = (start, next);
                     joined = true;
                 }
-                _ if rules.explained(cells, rest) => break,
-                _ => return false,
+                None if rules.explained(cells, rest) => break,
+                None => return false,
             }
         }
     }
     joined && mine.next().is_none()
+}
+
+/// Where `next`, the line after one of ours that runs `at..end` of xterm's
+/// joined line `whole`, starts in it: after the blanks that follow, at the
+/// end of a row at one of `widths`, the row not empty.
+fn row_end(
+    whole: &[Shown],
+    at: usize,
+    end: usize,
+    next: &[Shown],
+    widths: &BTreeSet<usize>,
+) -> Option<usize> {
+    let blanks = whole[end..].iter().take_while(|cell| is_plain_blank(cell));
+    let last = end + blanks.count();
+    let row_ends =
+        |start: &usize| *start > at && widths.iter().any(|&width| start.is_multiple_of(width));
+    if next.is_empty() {
+        return (end..=last).find(row_ends);
+    }
+    // `next`'s own leading blanks are its own.
+    let own = next.iter().take_while(|cell| is_plain_blank(cell)).count();
+    last.checked_sub(own)
+        .filter(|start| *start >= end && row_ends(start))
 }
 
 /// Whether `shot`'s history holds all it can: the alternate buffer keeps

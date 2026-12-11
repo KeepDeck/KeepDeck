@@ -2032,53 +2032,87 @@ fn an_su_below_a_top_margin_sends_no_line_into_the_history() {
 
 const CUT: Class = Class::Improvement(Improvement::ContinuationCut);
 
+/// Marks of rows parted, moved by line edits or in a region set, on a
+/// screen `widths` wide since, and of a width change since when
+/// `reflowed`.
+fn parted(moved: bool, region: bool, reflowed: bool, widths: &[usize]) -> Marks {
+    Marks {
+        rows_moved: moved,
+        region_set: region,
+        moved_reflowed: reflowed,
+        parted_widths: widths.iter().copied().collect(),
+        ..Marks::default()
+    }
+}
+
 #[test]
-fn continuation_cut_needs_moved_rows_and_xterm_s_row_continuing() {
-    let ours = shot(
-        false,
-        vec![row(false, narrow("ab")), row(false, narrow("cd"))],
-        2,
-    );
-    let theirs = |wrapped: bool, text: &str| {
+fn continuation_cut_needs_parted_rows_and_only_xterm_s_flag_apart() {
+    let ours = |text: &str| {
         shot(
             false,
-            vec![row(false, narrow("ab")), row(wrapped, narrow(text))],
+            vec![row(false, narrow("ab  ")), row(false, narrow(text))],
             2,
         )
     };
-    let moved = Marks {
-        rows_moved: true,
-        ..Marks::default()
+    let theirs = |wrapped: bool, text: &str| {
+        shot(
+            false,
+            vec![row(false, narrow("ab  ")), row(wrapped, narrow(text))],
+            2,
+        )
     };
-    let region = Marks {
-        region_set: true,
-        ..Marks::default()
-    };
-    for (theirs, marks, expected) in [
-        (theirs(true, "cd"), &moved, CUT),
-        (theirs(true, "cd"), &region, CUT),
-        (theirs(true, "cd"), &Marks::default(), Class::Unclassified),
-        (theirs(true, "ce"), &moved, Class::Unclassified),
+    for (ours, theirs, marks, expected) in [
+        (
+            ours("cd  "),
+            theirs(true, "cd  "),
+            parted(true, false, false, &[4]),
+            CUT,
+        ),
+        (
+            ours("cd  "),
+            theirs(true, "cd  "),
+            parted(false, true, false, &[4]),
+            CUT,
+        ),
+        (
+            ours("cd  "),
+            theirs(true, "cd  "),
+            Marks::default(),
+            Class::Unclassified,
+        ),
+        (
+            ours("cd  "),
+            theirs(true, "ce  "),
+            parted(true, false, false, &[4]),
+            Class::Unclassified,
+        ),
+        // Blanks moved the text along, on either side.
+        (
+            ours("cd  "),
+            theirs(true, "  cd"),
+            parted(true, false, false, &[4]),
+            Class::Unclassified,
+        ),
+        (
+            ours("  cd"),
+            theirs(true, "cd  "),
+            parted(true, false, false, &[4]),
+            Class::Unclassified,
+        ),
+        // Ours continuing where xterm's does not is no cut.
+        (
+            theirs(true, "cd  "),
+            ours("cd  "),
+            parted(true, false, false, &[4]),
+            Class::Unclassified,
+        ),
     ] {
-        let mut marks = Marks {
-            rows_moved: marks.rows_moved,
-            region_set: marks.region_set,
-            ..Marks::default()
-        };
+        let mut marks = marks;
         assert_eq!(
             classes(&ours, &theirs, &BTreeMap::new(), &mut marks),
             [(Item::Row(0), expected)]
         );
     }
-    // Ours continuing where xterm's does not is no cut.
-    let mut marks = Marks {
-        rows_moved: true,
-        ..Marks::default()
-    };
-    assert_eq!(
-        classes(&theirs(true, "cd"), &ours, &BTreeMap::new(), &mut marks),
-        [(Item::Row(0), Class::Unclassified)]
-    );
 }
 
 #[test]
@@ -2096,75 +2130,232 @@ fn a_width_change_after_a_cut_takes_what_xterm_s_join_moved() {
     );
     ours.cursor = at(2, 1);
     theirs.cursor = at(1, 1);
-    for (reflowed, cursor) in [(true, CUT), (false, Class::Unclassified)] {
-        let mut marks = Marks {
-            rows_moved: true,
-            moved_reflowed: reflowed,
-            ..Marks::default()
-        };
+    // Before the width change the rows differ in their cells; after it,
+    // `de` must start where a row 3 wide ends.
+    for (reflowed, widths, expected) in [
+        (true, &[3, 4][..], CUT),
+        (false, &[3], Class::Unclassified),
+        (true, &[2, 4], Class::Unclassified),
+    ] {
+        let mut marks = parted(true, false, reflowed, widths);
         assert_eq!(
             classes(&ours, &theirs, &BTreeMap::new(), &mut marks),
             [
-                (Item::Row(1), CUT),
-                (Item::Row(0), CUT),
-                (Item::Cursor, cursor)
+                (Item::Row(1), expected),
+                (Item::Row(0), expected),
+                (Item::Cursor, expected)
             ],
-            "{reflowed}"
+            "{reflowed} {widths:?}"
         );
     }
 }
 
 #[test]
-fn an_empty_line_joins_only_where_xterm_has_its_blanks() {
-    // Ours has a blank row above `cd`; xterm has `cd` above a blank row.
+fn a_join_takes_an_empty_line_as_a_row_of_blanks() {
+    // Ours holds `ab`, an empty line and `cd` apart, 2 columns wide; xterm
+    // joins them at 6, the empty line a row of blanks.
     let ours = shot(
         false,
-        vec![row(false, narrow("  ")), row(false, narrow("cd"))],
+        vec![
+            row(false, narrow("ab    ")),
+            row(false, narrow("      ")),
+            row(false, narrow("cd    ")),
+        ],
+        3,
+    );
+    let theirs = |rows: [&str; 3]| {
+        shot(
+            false,
+            rows.iter().map(|text| row(false, narrow(text))).collect(),
+            3,
+        )
+    };
+    for (theirs, expected) in [
+        (theirs(["ab  cd", "      ", "      "]), CUT),
+        // No row for the empty line.
+        (theirs(["abcd  ", "      ", "      "]), Class::Unclassified),
+        // `cd` above it.
+        (theirs(["ab    ", "cd    ", "      "]), Class::Unclassified),
+    ] {
+        let mut marks = parted(true, false, true, &[2, 6]);
+        let found = classes(&ours, &theirs, &BTreeMap::new(), &mut marks);
+        assert!(!found.is_empty());
+        assert!(
+            found.iter().all(|(_, class)| *class == expected),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_join_keeps_the_leading_blanks_of_the_line_it_joins() {
+    // `  cd` was parted from `ab` 4 columns wide; xterm joins them at 8.
+    let ours = shot(
+        false,
+        vec![
+            row(false, narrow("ab      ")),
+            row(false, narrow("  cd    ")),
+        ],
+        2,
+    );
+    let theirs = |joined: &str| {
+        shot(
+            false,
+            vec![row(false, narrow(joined)), row(false, narrow("        "))],
+            2,
+        )
+    };
+    for (theirs, expected) in [
+        (theirs("ab    cd"), CUT),
+        // The blanks of a row 4 wide, without `  cd`'s own.
+        (theirs("ab  cd  "), Class::Unclassified),
+    ] {
+        let mut marks = parted(true, false, true, &[4, 8]);
+        let found = classes(&ours, &theirs, &BTreeMap::new(), &mut marks);
+        assert_eq!(found, [(Item::Row(1), expected), (Item::Row(0), expected)]);
+    }
+}
+
+#[test]
+fn a_join_skips_the_lines_an_su_sent() {
+    // SU sent `s` into our history, which xterm's dropped; `cd` was parted
+    // from `ab` 2 columns wide, which xterm joins at 4.
+    let ours = shot(
+        false,
+        vec![
+            row(false, narrow("s   ")),
+            row(false, narrow("ab  ")),
+            row(false, narrow("cd  ")),
+        ],
         2,
     );
     let theirs = shot(
         false,
-        vec![row(false, narrow("cd")), row(false, narrow("  "))],
+        vec![row(false, narrow("abcd")), row(false, narrow("    "))],
         2,
     );
-    let mut marks = Marks {
-        rows_moved: true,
-        ..Marks::default()
-    };
-    assert_eq!(
-        classes(&ours, &theirs, &BTreeMap::new(), &mut marks),
-        [
-            (Item::Row(1), Class::Unclassified),
-            (Item::Row(0), Class::Unclassified)
+    let items = |history, screen| {
+        vec![
+            (Item::Row(2), history),
+            (Item::Row(1), screen),
+            (Item::Row(0), screen),
+            (Item::History, history),
         ]
-    );
+    };
+    for (sent, expected) in [
+        (&[0][..], items(SU, CUT)),
+        (&[], items(Class::Unclassified, Class::Unclassified)),
+    ] {
+        let mut marks = Marks {
+            su_sent: sent.iter().map(|&line| LineNo(line)).collect(),
+            ..parted(true, false, true, &[2, 4])
+        };
+        let found = classes(&ours, &theirs, &BTreeMap::new(), &mut marks);
+        assert_eq!(found, expected, "{sent:?}");
+    }
+}
+
+/// The classes `run` gives a stream 4 by 4 of `steps` and a quiet point,
+/// where xterm's last snapshot continues screen row 2 and is otherwise
+/// ours.
+fn row_2_continued(steps: Vec<Step>) -> Vec<(Item, Class)> {
+    let mut steps = steps;
+    steps.push(Step::Quiet);
+    let stream = Stream {
+        cols: 4,
+        rows: 4,
+        scrollback: 10,
+        steps,
+    };
+    altered(&stream, BTreeMap::new(), |theirs| {
+        let at = theirs.history + 2;
+        theirs.lines[at].wrapped = true;
+    })
 }
 
 #[test]
 fn rows_move_by_line_edits_and_stay_parted_in_a_region_past_a_match() {
-    // `efgh` comes to stand under `x`; xterm's still continues.
-    let parted = |theirs: &mut Shot| theirs.lines[1].wrapped = true;
     for (steps, expected) in [
-        (vec![bytes("x\r\nabcdefgh\x1b[2;1H\x1b[M")], CUT),
-        (vec![bytes("x\r\nefgh")], Class::Unclassified),
+        // `efgh` comes to stand under `y`; xterm's still continues.
+        (vec![bytes("x\r\ny\r\nabcdefgh\x1b[3;1H\x1b[M")], CUT),
+        (vec![bytes("x\r\ny\r\nefgh")], Class::Unclassified),
         (
             vec![
-                bytes("x\r\nabcdefgh\x1b[2;4r"),
+                bytes("x\r\ny\r\nabcdefgh\x1b[3;4r"),
                 Step::Quiet,
                 bytes("\x1b[4;1H\n"),
             ],
             CUT,
         ),
     ] {
-        let mut steps = steps;
-        steps.push(Step::Quiet);
-        let stream = Stream {
-            cols: 4,
-            rows: 4,
-            scrollback: 10,
-            steps,
+        assert_eq!(
+            row_2_continued(steps.clone()),
+            [(Item::Row(1), expected)],
+            "{steps:?}"
+        );
+    }
+}
+
+#[test]
+fn only_a_region_short_of_the_screen_parts_rows() {
+    // A row lost its continuation where nothing moved rows: a region the
+    // whole screen, or set back to it before a point matched.
+    let lost = "x\r\ny\r\ncd";
+    for (steps, expected) in [
+        (vec![bytes(&format!("{lost}\x1b[2;4r"))], CUT),
+        (vec![bytes(&format!("{lost}\x1b[1;3r"))], CUT),
+        (vec![bytes(&format!("{lost}\x1b[r"))], Class::Unclassified),
+        (
+            vec![bytes(&format!("{lost}\x1b[1;4r"))],
+            Class::Unclassified,
+        ),
+        (
+            vec![bytes(&format!("{lost}\x1b[0;9r"))],
+            Class::Unclassified,
+        ),
+    ] {
+        assert_eq!(
+            row_2_continued(steps.clone()),
+            [(Item::Row(1), expected)],
+            "{steps:?}"
+        );
+    }
+    // A region set back to the screen, a point matching since.
+    for back in [
+        vec![bytes("\x1b[r")],
+        vec![bytes("\x1b[!p")],
+        vec![bytes("\x1bc")],
+        vec![Step::Resize(4, 3), Step::Resize(4, 4)],
+        vec![],
+    ] {
+        let mut steps = vec![bytes("\x1b[2;4r"), Step::Quiet];
+        steps.extend(back.iter().cloned());
+        steps.extend([Step::Quiet, bytes(lost)]);
+        let expected = if back.is_empty() {
+            CUT
+        } else {
+            Class::Unclassified
         };
-        let found = altered(&stream, BTreeMap::new(), parted);
-        assert_eq!(found, [(Item::Row(2), expected)], "{stream:?}");
+        assert_eq!(
+            row_2_continued(steps.clone()),
+            [(Item::Row(1), expected)],
+            "{steps:?}"
+        );
+    }
+}
+
+#[test]
+fn ri_parts_rows_only_at_the_top_and_su_only_in_a_region() {
+    let lost = "x\r\ny\r\ncd";
+    for (bytes_, expected) in [
+        (format!("{lost}\x1b[H\x1bM"), CUT),
+        (format!("{lost}\x1b[3;1H\x1bM"), Class::Unclassified),
+        (format!("{lost}\x1b[S"), Class::Unclassified),
+    ] {
+        assert_eq!(
+            row_2_continued(vec![bytes(&bytes_)]),
+            [(Item::Row(1), expected)],
+            "{bytes_:?}"
+        );
     }
 }

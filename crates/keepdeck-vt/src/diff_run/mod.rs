@@ -230,13 +230,20 @@ pub(crate) struct Marks {
     /// a point last matched fully: xterm's SU drops them (see
     /// `su-to-history`).
     pub(crate) su_sent: BTreeSet<LineNo>,
-    /// An IL, DL, SU, SD or RI ran since a point last matched fully: a row
-    /// may stand under another than the one it wrapped from (see
-    /// `continuation-cut`).
+    /// An IL, DL or SD, or an RI that left the cursor on the screen's top
+    /// row, ran since a point last matched fully: a row may stand under
+    /// another than the one it wrapped from (see `continuation-cut`).
     pub(crate) rows_moved: bool,
-    /// A DECSTBM ran: from then on a scroll inside its region may stand a
-    /// row under another.
+    /// A DECSTBM set a region short of the screen: a scroll inside it may
+    /// stand a row under another; until a point matches fully with the
+    /// region the screen again.
     pub(crate) region_set: bool,
+    /// The region is short of the screen, as the last DECSTBM set it, until
+    /// a resize, DECSTR or RIS sets it back.
+    pub(crate) region_bounded: bool,
+    /// The widths the screen had since a row may stand under another: one
+    /// it stood under in xterm ends a row at one of them.
+    pub(crate) parted_widths: BTreeSet<usize>,
     /// Since a row may stand under another, a resize changed the width:
     /// each side rewrapped the lines its own wrapped flags join; until a
     /// point matches fully.
@@ -321,6 +328,12 @@ pub(crate) fn run(stream: &Stream, reference: &Reference, palette: Palette) -> O
                 em.resize(*cols, *rows);
                 width_changed |= em.view().cols() != before;
                 marks.moved_reflowed |= marks.parted() && em.view().cols() != before;
+                if marks.parted() {
+                    marks.parted_widths.insert(em.view().cols());
+                }
+                // A resize sets the region back to the screen.
+                let size = (em.view().cols(), em.view().visible_rows());
+                marks.region_bounded &= size == (before, rows_before);
                 if alt_before && em.modes().alt_screen {
                     let moved = cursor_line(&em).line.0 as i64 - line.line.0 as i64;
                     marks.follow_alt_lines(em.view().first(), moved);
@@ -382,9 +395,16 @@ pub(crate) fn run(stream: &Stream, reference: &Reference, palette: Palette) -> O
 
 impl Marks {
     /// A row may stand under another than the one it wrapped from: rows
-    /// moved since a point last matched fully, or a region was set.
+    /// moved since a point last matched fully, or a region short of the
+    /// screen was set.
     pub(crate) fn parted(&self) -> bool {
         self.rows_moved || self.region_set
+    }
+
+    /// Rows moved on a screen `cols` wide.
+    fn part_rows(&mut self, cols: usize) {
+        self.rows_moved = true;
+        self.parted_widths.insert(cols);
     }
 
     /// The alternate buffer's lines are numbered by where they stand: a
@@ -545,12 +565,24 @@ fn feed(
                 *marks.alt_shifts.entry(cursor_line(em)).or_default() += count;
             }
             Some(Marked::ShiftLeft(count)) if alt => marks.alt_shift_all += count,
-            Some(Marked::ScrollUp(_)) => {
-                mark_su_sent(em, &first_rows, &mut marks.su_sent);
-                marks.rows_moved = true;
+            // SU parts rows only inside a region short of the screen,
+            // which `region_set` follows.
+            Some(Marked::ScrollUp(_)) => mark_su_sent(em, &first_rows, &mut marks.su_sent),
+            Some(Marked::RowsMoved) => marks.part_rows(em.view().cols()),
+            // RI scrolls at the region's top: the screen's top row when the
+            // region is the screen; one short of it `region_set` follows.
+            Some(Marked::ReverseIndex) if em.view().cursor().row == 0 => {
+                marks.part_rows(em.view().cols());
             }
-            Some(Marked::RowsMoved) => marks.rows_moved = true,
-            Some(Marked::Region) => marks.region_set = true,
+            Some(Marked::Region { top, bottom }) => {
+                let rows = em.view().visible_rows() as i32;
+                marks.region_bounded =
+                    top > 1 || bottom.is_some_and(|bottom| bottom != 0 && bottom < rows);
+                if marks.region_bounded {
+                    marks.region_set = true;
+                    marks.parted_widths.insert(em.view().cols());
+                }
+            }
             _ => {}
         }
     }

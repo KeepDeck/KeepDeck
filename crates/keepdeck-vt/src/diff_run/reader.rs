@@ -48,10 +48,14 @@ pub(super) enum Marked {
     ShiftLeft(usize),
     /// SU: the region's rows scrolled up `count` times.
     ScrollUp(usize),
-    /// IL, DL, SD or RI: a row may come to stand under another.
+    /// IL, DL or SD: a row may come to stand under another.
     RowsMoved,
-    /// DECSTBM: a scroll inside the region may stand a row under another.
-    Region,
+    /// RI: at the region's top a row may come to stand under another.
+    ReverseIndex,
+    /// DECSTBM, its top and bottom as given: a region short of the screen
+    /// may stand a row under another as it scrolls. DECSTR and RIS set the
+    /// region back to the screen, as `CSI r` does.
+    Region { top: i32, bottom: Option<i32> },
 }
 
 impl Reader {
@@ -111,13 +115,24 @@ impl Reader {
                     let times = || count(params.get(0)) as usize;
                     match ident {
                         SGR => read_sgr(params, sgr59),
-                        DECSTR => *sgr59 = false,
+                        DECSTR => {
+                            *sgr59 = false;
+                            marked = Some(Marked::Region {
+                                top: 0,
+                                bottom: None,
+                            });
+                        }
                         ED | DECSED if params.get(0) == 1 => marked = Some(Marked::Ed1),
                         DCH => marked = Some(Marked::DeleteChars(times())),
                         SL | DECDC => marked = Some(Marked::ShiftLeft(times())),
                         SU => marked = Some(Marked::ScrollUp(times())),
                         IL | DL | SD => marked = Some(Marked::RowsMoved),
-                        DECSTBM => marked = Some(Marked::Region),
+                        DECSTBM => {
+                            marked = Some(Marked::Region {
+                                top: params.get(0),
+                                bottom: (params.len() >= 2).then(|| params.get(1)),
+                            });
+                        }
                         _ => {}
                     }
                     tail.clear();
@@ -126,8 +141,14 @@ impl Reader {
                     *xterm_join = 0;
                     tail.clear();
                     match ident {
-                        RIS => *sgr59 = false,
-                        RI => marked = Some(Marked::RowsMoved),
+                        RIS => {
+                            *sgr59 = false;
+                            marked = Some(Marked::Region {
+                                top: 0,
+                                bottom: None,
+                            });
+                        }
+                        RI => marked = Some(Marked::ReverseIndex),
                         _ => {}
                     }
                 }
