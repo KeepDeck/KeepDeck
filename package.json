@@ -53,7 +53,7 @@
     "eslint": "^9.39.5",
     "eslint-plugin-react-hooks": "^5.2.0",
     "globals": "^14.0.0",
-    "happy-dom": "^20.10.6",
+    "happy-dom": "^20.11.2",
     "smol-toml": "^1.9.1",
     "typescript": "~5.8.3",
     "vite": "^7.0.4",
