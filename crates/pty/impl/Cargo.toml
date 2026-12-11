@@ -32,6 +32,8 @@ keepdeck-purity = { path = "../../keepdeck-purity" }
 serde_json = "1"
 # The doors on tokio's own runtime, and their waits under paused time.
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
+# The file a flood test's program writes out, gone with the test.
+tempfile = "3"
 
 # The tests' signals to the processes they detach from a terminal, as
 # keepdeck-pty declares it.
