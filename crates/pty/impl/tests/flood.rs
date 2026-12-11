@@ -101,9 +101,10 @@ fn a_dropped_consumer_stops_a_child_with_a_backlog() {
 /// wrote has arrived, in order, and it ended well.
 #[test]
 fn a_pane_sessions_child_waits_for_its_screen_and_loses_nothing() {
-    // Numbers apart by spaces, with no line end: the terminal writes a line
-    // end as "\r\n", and as "\r\r\n" when its output ring has one byte
-    // left, so only bytes it passes as they are say what the queue kept.
+    // Numbers apart by spaces, with no line end: macOS's terminal driver
+    // writes a line end as "\r\n", and as "\r\r\n" when its output ring has
+    // one byte left, so only bytes it passes as they are say what the queue
+    // kept.
     let written: Vec<u8> = (1..=1_300_000)
         .flat_map(|n| format!("{n} ").into_bytes())
         .collect();
@@ -115,7 +116,7 @@ fn a_pane_sessions_child_waits_for_its_screen_and_loses_nothing() {
     let file = dir.path().join("numbers");
     std::fs::write(&file, &written).expect("the numbers are written");
     // `cat` writes the file in large pieces: not held, it is done in a
-    // fraction of the second nobody reads.
+    // fraction of the second nobody reads (about a tenth, on an M2 Pro).
     let (session, consumer) = spawn_sh(&format!("cat '{}'", file.display()), WhenFull::Wait);
     thread::sleep(Duration::from_secs(1));
     assert!(
@@ -137,7 +138,7 @@ fn a_pane_sessions_child_waits_for_its_screen_and_loses_nothing() {
             success: true,
             code: Some(0)
         },
-        "the program wrote it all"
+        "the program ended cleanly"
     );
     let apart = seen
         .iter()
