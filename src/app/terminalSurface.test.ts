@@ -5,6 +5,7 @@ import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
 import type { CssPoint } from "../ipc/generated/terminal/CssPoint";
 import type { Findings } from "../ipc/generated/terminal/Findings";
 import type { Input } from "../ipc/generated/terminal/Input";
+import type { Layout } from "../ipc/generated/terminal/Layout";
 import type { Link } from "../ipc/generated/terminal/Link";
 import type { TerminalFact } from "../ipc/generated/terminal/TerminalFact";
 import type { ViewTerminal } from "../ipc/generated/terminal/ViewTerminal";
@@ -13,13 +14,14 @@ import { heard, NO_FACTS } from "../presentation/terminal/surfaceFacts";
 
 // The terminal core's doors: what the surface sends each terminal, in order,
 // and what else it asks of them.
-const core = vi.hoisted(() => ({ sent: [] as { session: number; input: Input }[], asked: [] as unknown[][], laid: [] as ViewTerminal[][], link: null as Link | null }));
+const core = vi.hoisted(() => ({ sent: [] as { session: number; input: Input }[], asked: [] as unknown[][], layouts: [] as Layout[], laid: [] as ViewTerminal[][], link: null as Link | null }));
 vi.mock("../ipc/terminal", () => ({
   inputTerminal: (session: number, input: Input) => {
     core.sent.push({ session, input });
     return Promise.resolve("taken");
   },
-  layoutTerminals: (_layout: unknown, terminals: ViewTerminal[]) => {
+  layoutTerminals: (layout: Layout, terminals: ViewTerminal[]) => {
+    core.layouts.push(layout);
     core.laid.push(terminals);
     return Promise.resolve();
   },
@@ -480,6 +482,7 @@ describe("the terminal surface's frame", () => {
   const laid = () => core.laid.map((terminals) => terminals.map(({ view, input }) => [view, input]));
 
   beforeEach(async () => {
+    core.layouts.splice(0);
     core.laid.splice(0);
     document.body.innerHTML = "";
     frames = [];
@@ -511,6 +514,34 @@ describe("the terminal surface's frame", () => {
     held.input(true);
     frame();
     expect(laid()).toEqual([[[1, true]], [[1, false]], [[1, true]]]);
+  });
+
+  it("tells the core a hole let go once, in the next layout — shown or hidden — and never a hole only hidden", () => {
+    const gone = () => core.layouts.map((layout) => layout.gone);
+    /** Something on the page moved: the frame it asks for run. */
+    const moved = () => {
+      window.dispatchEvent(new Event("resize"));
+      frame();
+    };
+    const other = holeElement();
+    other.element.style.visibility = "visible";
+    other.element.getBoundingClientRect = () => DOMRect.fromRect({ x: 600, y: 50, width: 400, height: 200 });
+    const second = surface.hole(other.element, 8, NO_CALLS);
+    frame();
+    // Only hidden — a dock tab not shown: laid out no more, never let go.
+    other.element.style.visibility = "hidden";
+    moved();
+    // Let go while hidden: nothing on the page moves, and it is told all
+    // the same — once.
+    second.release();
+    second.release();
+    frame();
+    moved();
+    // The first hole, shown, let go.
+    held.release();
+    frame();
+    expect(laid()).toEqual([[[1, true]], [[1, true], [2, true]], [[1, true]], [[1, true]], []]);
+    expect(gone()).toEqual([[], [], [], [2], [1]]);
   });
 
   it("cuts the dock's floor where a terminal shows in the dock, in the frame that cuts the stage and lays them out", () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { stageCut } from "./covers";
 import { heard, NO_FACTS, type SurfaceFacts } from "./surfaceFacts";
-import { layoutOf, markerTransform, type Covers, type MeasuredHole } from "./surfaceLayout";
+import { layoutOf, markerTransform, sends, type Covers, type MeasuredHole } from "./surfaceLayout";
 
 /** The facts the window's display tells as it attaches, sizing every hole:
  * its scale, then the cell it measures at it. */
@@ -21,8 +21,8 @@ const hole = (view: number, over: Partial<MeasuredHole> = {}): MeasuredHole => (
 /** Nothing over the holes: no scrim, no stage. */
 const BARE: Covers = { blur: 0, cut: null };
 
-/** The layout of `holes` with nothing over them. */
-const bare = (holes: readonly MeasuredHole[], facts: SurfaceFacts) => layoutOf(holes, facts, BARE);
+/** The layout of `holes` with nothing over them, letting no view go. */
+const bare = (holes: readonly MeasuredHole[], facts: SurfaceFacts) => layoutOf(holes, facts, BARE, []);
 
 describe("layoutOf — the layout the page's holes make", () => {
   it("shows each visible hole at its box, its terminal sized in cells", () => {
@@ -95,11 +95,11 @@ describe("layoutOf — the layout the page's holes make", () => {
 
   it("carries the blur over every terminal, and a change of blur alone is a new layout", () => {
     const sharp = bare([hole(1)], SIZED);
-    const blurred = layoutOf([hole(1)], SIZED, { ...BARE, blur: 2 });
+    const blurred = layoutOf([hole(1)], SIZED, { ...BARE, blur: 2 }, []);
     expect([sharp.blur, blurred.blur]).toEqual([0, 2]);
     expect(blurred.shown).toEqual(sharp.shown);
     expect(blurred.key).not.toBe(sharp.key);
-    expect(layoutOf([hole(1)], SIZED, { ...BARE, blur: 2 }).key).toBe(blurred.key);
+    expect(layoutOf([hole(1)], SIZED, { ...BARE, blur: 2 }, []).key).toBe(blurred.key);
   });
 
   it("cuts the dock's floor under each hole shown in the dock, and under no other", () => {
@@ -118,7 +118,7 @@ describe("layoutOf — the layout the page's holes make", () => {
 
     it("shows the part of a hole on the stage the dock leaves, its terminal at the hole's size", () => {
       const across = hole(1, { rect: { x: 540, y: 40, width: 640, height: 352 }, staged: true });
-      const layout = layoutOf([across, hole(2, { staged: true })], SIZED, covers);
+      const layout = layoutOf([across, hole(2, { staged: true })], SIZED, covers, []);
       expect(layout.shown).toEqual([
         { view: 1, rect: across.rect, clip: { x: 540, y: 40, width: 320, height: 352 } },
         { view: 2, rect: hole(2).rect, clip: null },
@@ -131,20 +131,34 @@ describe("layoutOf — the layout the page's holes make", () => {
 
     it("does not show a hole on the stage wholly under the dock", () => {
       const under = hole(1, { rect: { x: 900, y: 40, width: 240, height: 160 }, staged: true });
-      const layout = layoutOf([under, hole(2, { staged: true })], SIZED, covers);
+      const layout = layoutOf([under, hole(2, { staged: true })], SIZED, covers, []);
       expect(layout.shown.map((placed) => placed.view)).toEqual([2]);
       expect(layout.terminals.map((terminal) => terminal.view)).toEqual([2]);
     });
 
     it("never cuts a hole off the stage", () => {
       const off = hole(1, { rect: { x: 900, y: 40, width: 240, height: 160 } });
-      expect(layoutOf([off], SIZED, covers).shown).toEqual([{ view: 1, rect: off.rect, clip: null }]);
+      expect(layoutOf([off], SIZED, covers, []).shown).toEqual([{ view: 1, rect: off.rect, clip: null }]);
     });
 
     it("cuts nothing while the page has no stage", () => {
       const under = hole(1, { rect: { x: 900, y: 40, width: 240, height: 160 }, staged: true });
-      expect(layoutOf([under], SIZED, BARE).shown).toEqual([{ view: 1, rect: under.rect, clip: null }]);
+      expect(layoutOf([under], SIZED, BARE, []).shown).toEqual([{ view: 1, rect: under.rect, clip: null }]);
     });
+  });
+});
+
+describe("sends — whether a frame's layout is sent", () => {
+  it("sends a layout that differs from the one sent last, or lets a view go though nothing moved", () => {
+    const layout = bare([hole(1)], SIZED);
+    expect(sends(layout, null)).toBe(true);
+    expect(sends(layout, layout.key)).toBe(false);
+    expect(sends(bare([hole(1), hole(2)], SIZED), layout.key)).toBe(true);
+    // A hole let go while hidden moves nothing: its layout's key is the
+    // last one's, and it is sent all the same — the key holds no view let go.
+    const letting = layoutOf([hole(1)], SIZED, BARE, [2]);
+    expect([letting.key, letting.gone]).toEqual([layout.key, [2]]);
+    expect(sends(letting, layout.key)).toBe(true);
   });
 });
 

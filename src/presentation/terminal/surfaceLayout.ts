@@ -35,19 +35,23 @@ export interface Covers {
 /** One frame's layout of the page's terminal views: each view shown at its
  * hole, the terminal each shows, its size in cells and whether it takes
  * input, the blur over them all — and `key`, the three as one value, the
- * same for the same layout — and the boxes of the holes shown in the dock,
- * where its floor is cut (`floorCut`). */
+ * same for the same layout — the views let go since the layout sent last,
+ * and the boxes of the holes shown in the dock, where its floor is cut
+ * (`floorCut`). */
 export interface SurfaceLayout {
   shown: Placed[];
   terminals: ViewTerminal[];
   blur: number;
   key: string;
+  gone: readonly ViewId[];
   docked: CssRect[];
 }
 
 /**
  * The layout the page's holes make, as `facts` size them and `covers`
- * covers them. A hole is shown only while it is visible — a hidden
+ * covers them, letting the views `gone` go: holes the page let go — taken
+ * out of it, not hidden — since the layout sent last. A hole is shown only
+ * while it is visible — a hidden
  * workspace keeps its holes' boxes — and only once the display's cell is
  * known and its box holds at least one cell beside its scrollbar's track:
  * a hole with no box (a pane not displayed) holds none. A hole is
@@ -61,7 +65,7 @@ export interface SurfaceLayout {
  * cuts the dock's floor at its box; one not shown cuts nothing, as its
  * terminal does not show there.
  */
-export function layoutOf(holes: readonly MeasuredHole[], facts: SurfaceFacts, covers: Covers): SurfaceLayout {
+export function layoutOf(holes: readonly MeasuredHole[], facts: SurfaceFacts, covers: Covers, gone: readonly ViewId[]): SurfaceLayout {
   const shown: Placed[] = [];
   const terminals: ViewTerminal[] = [];
   const docked: CssRect[] = [];
@@ -77,7 +81,15 @@ export function layoutOf(holes: readonly MeasuredHole[], facts: SurfaceFacts, co
     terminals.push({ view: hole.view, session: hole.session, cols: size.cols, rows: size.rows, input: hole.input });
     if (hole.docked) docked.push(hole.rect);
   }
-  return { shown, terminals, blur, key: JSON.stringify([shown, terminals, blur]), docked };
+  return { shown, terminals, blur, key: JSON.stringify([shown, terminals, blur]), gone, docked };
+}
+
+/** Whether `layout` is sent, the layout sent last keyed `sent`: when it
+ * differs from it — the first always does — or it lets a view go, which
+ * the core hears once, in the next layout sent, though nothing on the
+ * page moved (a hole let go while hidden). */
+export function sends(layout: SurfaceLayout, sent: string | null): boolean {
+  return layout.key !== sent || layout.gone.length > 0;
 }
 
 /** Where the epoch marker stands for `epoch`: moved right one marker width

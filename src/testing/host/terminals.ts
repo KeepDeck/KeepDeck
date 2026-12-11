@@ -7,12 +7,14 @@
 import type { PaneSpawnSpec } from "../../app/ptyManager";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { CssRect } from "../../ipc/generated/terminal/CssRect";
+import type { Layout } from "../../ipc/generated/terminal/Layout";
 import type { Rgba } from "../../ipc/generated/terminal/Rgba";
 import type { TerminalFact } from "../../ipc/generated/terminal/TerminalFact";
 import type { TerminalTheme } from "../../ipc/generated/terminal/TerminalTheme";
 import type { TextSize } from "../../ipc/generated/terminal/TextSize";
+import type { ViewTerminal } from "../../ipc/generated/terminal/ViewTerminal";
 import { claimTerminals as claim } from "../../ipc/terminal";
-import type { Host } from "./host";
+import { callsOf, type Host } from "./host";
 
 const rgb = (r: number, g: number, b: number): Rgba => ({ r, g, b, a: 255 });
 
@@ -98,6 +100,28 @@ export function displayed(host: Pick<Host, "tape">, mark = 0): Displayed[] {
     if (way !== "← host" || !line.includes('"display"')) return [];
     const said: unknown = JSON.parse(line);
     return isDisplayed(said) ? [said] : [];
+  });
+}
+
+/** One term_layout call as the page made it. */
+export interface Laid {
+  layout: Layout;
+  terminals: ViewTerminal[];
+}
+
+function isLaid(call: unknown): call is Laid {
+  return typeof call === "object" && call !== null && "layout" in call && "terminals" in call;
+}
+
+/** Every layout the page sent from `mark` on, in order. */
+export const laid = (host: Pick<Host, "tape">, mark = 0): Laid[] => callsOf(host, "term_layout", mark).filter(isLaid);
+
+/** What the page's channels heard from `mark` on the tape, in order. */
+export function heardFrom(host: Pick<Host, "tape">, mark = 0): unknown[] {
+  return host.tape.slice(mark).flatMap(({ way, line }) => {
+    if (way !== "← host" || !line.startsWith('{"channel"')) return [];
+    const said: unknown = JSON.parse(line);
+    return typeof said === "object" && said !== null && "message" in said ? [said.message] : [];
   });
 }
 

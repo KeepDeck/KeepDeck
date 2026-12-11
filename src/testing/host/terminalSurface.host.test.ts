@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { startTerminalSurface, type HoleCalls } from "../../app/terminalSurface";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { CssRect } from "../../ipc/generated/terminal/CssRect";
-import type { Layout } from "../../ipc/generated/terminal/Layout";
 import type { ViewTerminal } from "../../ipc/generated/terminal/ViewTerminal";
 import { openSession } from "../../ipc/session";
 import { markerTransform } from "../../presentation/terminal/surfaceLayout";
@@ -12,32 +11,10 @@ import { TERMINAL_TEXT, terminalTheme } from "../../presentation/terminal/termin
 import { appCss } from "../../styles/testSupport";
 import { startDeck, type Deck } from "./deck";
 import { callsOf, useHost, type Host } from "./host";
-import { displayed, paneShell, type Displayed } from "./terminals";
+import { displayed, heardFrom, laid, paneShell, type Displayed, type Laid } from "./terminals";
 
 /** Holes whose links go nowhere: no case here clicks one. */
 const NO_CALLS: HoleCalls = { open() {}, hint() {}, find() {}, found() {} };
-
-/** One term_layout call as the page made it. */
-interface Laid {
-  layout: Layout;
-  terminals: ViewTerminal[];
-}
-
-function isLaid(call: unknown): call is Laid {
-  return typeof call === "object" && call !== null && "layout" in call && "terminals" in call;
-}
-
-/** Every layout the page sent from `mark` on, in order. */
-const laid = (host: Host, mark: number): Laid[] => callsOf(host, "term_layout", mark).filter(isLaid);
-
-/** What the page's channel heard from `mark` on the tape, in order. */
-function heardFrom(host: Host, mark: number): unknown[] {
-  return host.tape.slice(mark).flatMap(({ way, line }) => {
-    if (way !== "← host" || !line.startsWith('{"channel"')) return [];
-    const said: unknown = JSON.parse(line);
-    return typeof said === "object" && said !== null && "message" in said ? [said.message] : [];
-  });
-}
 
 /** Each title `session`'s program set from `mark` on, as the page's channel
  * heard them — a title told again in a row once. Such a program says what it
@@ -149,7 +126,7 @@ describe("the page's terminal surface, on the app itself", () => {
       { display: "attached", text: TERMINAL_TEXT },
       { display: "place", epoch: 1, shown: [] },
     ]);
-    expect(laid(host(), start)).toEqual([{ layout: { epoch: 1, shown: [], ghost: null, blur: 0 }, terminals: [] }]);
+    expect(laid(host(), start)).toEqual([{ layout: { epoch: 1, shown: [], ghost: null, blur: 0, gone: [] }, terminals: [] }]);
     const marker = document.querySelector<HTMLElement>(".terminal-marker");
     expect([marker?.parentElement, marker?.style.width, marker?.style.height, marker?.style.transform]).toEqual([document.body, "3px", "5px", "translateX(3px)"]);
     // The display shows through: the root says so, for the chain to the holes.
@@ -187,7 +164,7 @@ while :; do sleep 0.05; done`),
     await until("its output shown in its view", () => displayed(host(), holed).some((call) => call.display === "show" && call.view === 1 && call.text.startsWith("hello")));
     expect(laid(host(), holed)).toEqual([
       {
-        layout: { epoch: 2, shown: [{ view: 1, rect, clip: null }], ghost: null, blur: 0 },
+        layout: { epoch: 2, shown: [{ view: 1, rect, clip: null }], ghost: null, blur: 0, gone: [] },
         terminals: [{ view: 1, session: session.id, cols: 100, rows: 30, input: true }],
       },
     ]);
@@ -195,11 +172,12 @@ while :; do sleep 0.05; done`),
     await until("its program heard its hole's size", () => titles().includes("size 30 100"));
     expect(titles()).toEqual(["ready", "size 30 100"]);
 
-    // Its workspace hidden: the next layout lists it no more.
+    // Its workspace hidden: the next layout lists it no more — and lets
+    // nothing go: the hole is still the page's.
     const hidden = host().tape.length;
     workspace.style.visibility = "hidden";
     await until("the hidden hole left the layout", () => laid(host(), hidden).length > 0);
-    expect(laid(host(), hidden).map(({ layout, terminals }) => [layout.shown, terminals])).toEqual([[[], []]]);
+    expect(laid(host(), hidden).map(({ layout, terminals }) => [layout.shown, terminals, layout.gone])).toEqual([[[], [], []]]);
 
     // Shown again: listed, and its terminal shown in its view anew.
     const shown = host().tape.length;
@@ -280,7 +258,8 @@ while :; do sleep 0.05; done`),
         letGoSecond = surface.hole(second, session.id, NO_CALLS).release;
       }),
     ).toEqual([...one(88, 24), { view: 2, session: session.id, cols: 40, rows: 10, input: true }]);
-    expect(await oneLayout("a let-go hole laid out", () => letGoSecond())).toEqual(one(88, 24));
+    const letGone = await oneLaid("a let-go hole laid out", () => letGoSecond());
+    expect([letGone.terminals, letGone.layout.gone]).toEqual([one(88, 24), [2]]);
     // A word on the page changed in place — as React rewrites a lone text —
     // and moved the hole: laid out in the same frame, not one late.
     expect(
@@ -301,7 +280,7 @@ while :; do sleep 0.05; done`),
     scrim.className = "modal-overlay";
     let mark = host().tape.length;
     const blurred = await oneLaid("blurred under a dialog's backdrop", () => document.body.append(scrim));
-    expect(blurred).toEqual({ layout: { epoch: blurred.layout.epoch, shown: [{ view: 1, rect, clip: null }], ghost: null, blur: 2 }, terminals: one(88, 20) });
+    expect(blurred).toEqual({ layout: { epoch: blurred.layout.epoch, shown: [{ view: 1, rect, clip: null }], ghost: null, blur: 2, gone: [] }, terminals: one(88, 20) });
     expect(placed(host(), mark, blurred.layout.epoch)).toEqual({ display: "place", epoch: blurred.layout.epoch, shown: [{ view: 1, rect }], blur: 2 });
     mark = host().tape.length;
     const sharp = await oneLaid("sharp once the backdrop goes", () => scrim.remove());
@@ -316,7 +295,7 @@ while :; do sleep 0.05; done`),
     const peek = document.createElement("div");
     peek.className = "peek";
     const peeked = await oneLaid("blurred under a peek", () => overlay.append(peek));
-    expect(peeked.layout).toEqual({ epoch: peeked.layout.epoch, shown: [{ view: 1, rect, clip: null }], ghost: null, blur: 2 });
+    expect(peeked.layout).toEqual({ epoch: peeked.layout.epoch, shown: [{ view: 1, rect, clip: null }], ghost: null, blur: 2, gone: [] });
     mark = host().tape.length;
     await settle(() => document.body.append(scrim));
     await settle(() => scrim.remove());
@@ -358,7 +337,7 @@ while :; do sleep 0.05; done`),
       stage.after(dock);
     });
     const clip = { x: 540, y: 40, width: 320, height: 320 };
-    expect(cut).toEqual({ layout: { epoch: cut.layout.epoch, shown: [{ view: 1, rect, clip }], ghost: null, blur: 0 }, terminals: one(80, 20) });
+    expect(cut).toEqual({ layout: { epoch: cut.layout.epoch, shown: [{ view: 1, rect, clip }], ghost: null, blur: 0, gone: [] }, terminals: one(80, 20) });
     expect(placed(host(), mark, cut.layout.epoch)).toEqual({ display: "place", epoch: cut.layout.epoch, shown: [{ view: 1, rect, clip }] });
     const claim = await d.runtime.terminals.claimed();
     if (claim?.kind !== "claimed") throw new Error("the surface lays out only on a claim");
@@ -409,7 +388,10 @@ while :; do sleep 0.05; done`),
     await settle(() => dock.remove());
     expect(stage.style.clipPath).toBe("");
     await oneLaid("the hole off the stage let go", () => letGoOffStage());
-    expect(laid(host(), mark).map(({ layout }) => layout.shown.map(({ view }) => view))).toEqual([[1, 3], [1]]);
+    expect(laid(host(), mark).map(({ layout }) => [layout.shown.map(({ view }) => view), layout.gone])).toEqual([
+      [[1, 3], []],
+      [[1], [3]],
+    ]);
     offStage.remove();
 
     // Let go and released: the page hears its last word.
@@ -417,11 +399,12 @@ while :; do sleep 0.05; done`),
     expect(await session.release()).toBe("freed");
     await until("its last word heard", () => heardFrom(host(), burst).some((fact) => JSON.stringify(fact) === JSON.stringify({ kind: "freed", session: session.id })));
 
-    // One epoch per layout sent, and a layout sent only when it changed.
+    // One epoch per layout sent, and a layout sent only when it changed —
+    // here each hole let go moved something too.
     const sent = laid(host(), start);
     expect(sent.map(({ layout }) => layout.epoch)).toEqual(sent.map((_, i) => i + 1));
     const keys = sent.map(({ layout, terminals }) => JSON.stringify([layout.shown, terminals, layout.blur]));
     keys.slice(1).forEach((key, i) => expect(key).not.toBe(keys[i]));
-    expect(sent[sent.length - 1]).toEqual({ layout: { epoch: sent.length, shown: [], ghost: null, blur: 0 }, terminals: [] });
+    expect(sent[sent.length - 1]).toEqual({ layout: { epoch: sent.length, shown: [], ghost: null, blur: 0, gone: [1] }, terminals: [] });
   });
 });

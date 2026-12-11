@@ -18,7 +18,7 @@ import { createHolePointer, type PointerEventFields } from "../presentation/term
 import { createKeyClassifier, typesText, type KeyEventFields, type KeyVerdict } from "../presentation/terminal/keyClassifier";
 import { pointerCursor } from "../presentation/terminal/pointerCursor";
 import { resizesHoles, rootSurface, type SurfaceFacts } from "../presentation/terminal/surfaceFacts";
-import { layoutOf, markerTransform, type MeasuredHole } from "../presentation/terminal/surfaceLayout";
+import { layoutOf, markerTransform, sends, type MeasuredHole } from "../presentation/terminal/surfaceLayout";
 import type { TerminalWindow } from "./terminalWindow";
 
 /** The page's half of the window's terminals: the holes they show through. */
@@ -103,9 +103,12 @@ interface HeldHole {
  * layout — the holes, each as the dock cuts it and taking input as it says,
  * and the blur the scrims put over them — differs from the last one sent —
  * the first always does, so the display's start check has a layout to wait
- * on — it is a new epoch: the marker moved to it, and the layout sent
- * unawaited, in the same frame, so the display places it, blurred and cut
- * as the page is, in the commit that shows the marker there.
+ * on — or a hole was let go since, it is a new epoch: the marker moved to
+ * it, and the layout sent unawaited, in the same frame, so the display
+ * places it, blurred and cut as the page is, in the commit that shows the
+ * marker there. A hole let go — taken out of the page, not hidden — is told
+ * the core once, in that layout, so the core forgets its view; a hidden
+ * hole is still registered, and keeps its view.
  *
  * Each hole's text input is the terminal's: its keys as the classifier
  * sorts them, a composition while it lasts and the text it ends in, text an
@@ -133,6 +136,8 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
   let nextView: ViewId = 1;
   let epoch = 0;
   let sent: string | null = null;
+  // The views of the holes let go since the layout sent last.
+  let gone: ViewId[] = [];
   let requested = false;
   // The clip-path the surface last cut each of the stage and the dock's
   // floor by. Only the surface cuts them: one it has not cut is whole.
@@ -174,13 +179,14 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
       staged = stageCut(rectOf(stage), floating === null ? null : rectOf(floating));
       cut(stage, staged.clipPath);
     }
-    const layout = layoutOf(measured, terminals.facts(), { blur, cut: staged });
+    const layout = layoutOf(measured, terminals.facts(), { blur, cut: staged }, gone);
     if (floor !== null) cut(floor, floorCut(rectOf(floor), layout.docked));
-    if (layout.key === sent) return;
+    if (!sends(layout, sent)) return;
     sent = layout.key;
+    gone = [];
     epoch += 1;
     claimed.marker.style.transform = markerTransform(epoch, claimed.format);
-    layoutTerminals({ epoch, shown: layout.shown, ghost: null, blur: layout.blur }, layout.terminals).catch((thrown: unknown) => log.warn("web:terminal", `layout: ${errorMessage(thrown)}`));
+    layoutTerminals({ epoch, shown: layout.shown, ghost: null, blur: layout.blur, gone: [...layout.gone] }, layout.terminals).catch((thrown: unknown) => log.warn("web:terminal", `layout: ${errorMessage(thrown)}`));
   }
 
   function showThrough(facts: SurfaceFacts): void {
@@ -272,6 +278,7 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
         },
         release() {
           if (!holes.delete(view)) return;
+          gone.push(view);
           letInputGo();
           letPointerGo();
           resized.unobserve(element);
