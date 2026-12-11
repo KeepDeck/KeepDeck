@@ -32,7 +32,8 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   line they took from one the limit evicted;
   `scan` the history's lines as text, from a line toward older or newer
   ones; `show` the rows a view of a width shows, so the history keeps them
-  unpacked — one window a view, until the frame closes; `take_pack_job`
+  unpacked — one window a view, until the frame closes or `forget_view`
+  says the view is gone for good; `take_pack_job`
   for a closed block of the history to `pack` on
   any thread, and `install_packed` for the result; `modes` to encode input
   and draw by

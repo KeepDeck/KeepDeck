@@ -463,6 +463,9 @@ pub enum Effect {
     },
     /// The view is gone with its terminal: let it go.
     Release(ViewId),
+    /// The page let the view go: the screen keeps none of the rows it
+    /// showed from packing any more, though no frame closes.
+    Gone(ViewId),
     /// Whether a view of the terminal that takes input has the focus
     /// changed: its program hears it.
     Focused(bool),
@@ -1364,14 +1367,21 @@ fn laid(state: &Views, listed: &[Listed]) -> Next<Views, Effect> {
 
 /// The views `views` forgotten whole: each one's row — its place, its
 /// selection, its search, its glide and whatever the pointer holds in it —
-/// its place in the layout's order, and the focus and the caret, when it
-/// had them; the program hears the focus lost when it heard it. Nothing is
-/// drawn or told of them, and nothing let go on the display: the routes
-/// let it go. A view the terminal holds nothing of changes nothing; the
-/// terminal's size is the next layout's, which comes next.
+/// and the screen's rows kept for it, its place in the layout's order, and
+/// the focus and the caret, when it had them; the program hears the focus
+/// lost when it heard it. Nothing is drawn or told of them, and nothing let
+/// go on the display: the routes let it go. A view the terminal holds
+/// nothing of changes nothing; the terminal's size is the next layout's,
+/// which comes next.
 fn gone(state: &Views, views: &[ViewId]) -> Next<Views, Effect> {
     let named = |view: ViewId| views.contains(&view);
-    let holds = state.rows.keys().any(|&view| named(view))
+    let rows: Vec<ViewId> = state
+        .rows
+        .keys()
+        .copied()
+        .filter(|&view| named(view))
+        .collect();
+    let holds = !rows.is_empty()
         || state.focused.is_some_and(named)
         || state.caret.is_some_and(|(view, _)| named(view));
     if !holds {
@@ -1382,7 +1392,8 @@ fn gone(state: &Views, views: &[ViewId]) -> Next<Views, Effect> {
     next.listed.retain(|&view| !named(view));
     next.focused = next.focused.filter(|&view| !named(view));
     next.caret = next.caret.filter(|&(view, _)| !named(view));
-    state.focus_told(to(next))
+    let unshown = rows.into_iter().map(Effect::Gone);
+    state.focus_told(unshown.fold(to(next), Next::run))
 }
 
 /// What the page asks of `view`'s search: a Find replaces it — a new one,

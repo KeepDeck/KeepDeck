@@ -194,18 +194,7 @@ fn a_second_view_keeps_the_first_s_window_from_packing(cols: u16) {
     let (mut feeder, inbound, _) = feeder();
     feeder.handle(Inbound::Output(lines(0..100)));
     // The first view, at A's 20 columns, scrolled up to line 0.
-    feeder.handle(Inbound::View(views::Event::Metrics(views::Metrics {
-        cell: CellMetrics {
-            width: 8,
-            height: 10,
-        },
-        scale: 2.0,
-    })));
-    feeder.handle(Inbound::View(views::Event::Scrolled {
-        view: VIEW,
-        by: 10_000.0,
-        at: Duration::ZERO,
-    }));
+    scrolled_up(&mut feeder);
     // The second view, drawn after it, at the bottom.
     let both = [
         listed(A)[0],
@@ -237,5 +226,45 @@ fn a_second_view_keeps_the_first_s_window_from_packing(cols: u16) {
     assert!(
         screen.take_pack_job().is_some(),
         "block 0, held back while shown"
+    );
+}
+
+/// The display's cell known, and [`VIEW`] scrolled up to the history's
+/// first line.
+fn scrolled_up(feeder: &mut Feeder) {
+    feeder.handle(Inbound::View(views::Event::Metrics(views::Metrics {
+        cell: CellMetrics {
+            width: 8,
+            height: 10,
+        },
+        scale: 2.0,
+    })));
+    feeder.handle(Inbound::View(views::Event::Scrolled {
+        view: VIEW,
+        by: 10_000.0,
+        at: Duration::ZERO,
+    }));
+}
+
+#[test]
+fn a_view_let_go_keeps_no_block_from_packing_while_its_screen_is_silent() {
+    let (mut feeder, inbound, _) = feeder();
+    feeder.handle(Inbound::Output(lines(0..100)));
+    scrolled_up(&mut feeder);
+    // Blocks 0 and 1 close while the view shows block 0: the packer gets
+    // block 1 alone.
+    feeder.handle(Inbound::Output(lines(100..600)));
+    reply(&mut feeder, &inbound);
+    let screen = feeder.screen.as_mut().expect("the screen");
+    assert!(screen.take_pack_job().is_none(), "block 0 is shown");
+    // The page lets the view go, and its program prints nothing more.
+    let mut layout = holes(&[]);
+    layout.gone = vec![VIEW];
+    feeder.shown.lay(layout, &[], |_, _| ());
+    feeder.handle(Inbound::View(views::Event::Gone(vec![VIEW])));
+    let screen = feeder.screen.as_mut().expect("the screen");
+    assert!(
+        screen.take_pack_job().is_some(),
+        "block 0, kept for the view no more"
     );
 }

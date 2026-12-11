@@ -649,3 +649,24 @@ fn a_frame_s_close_forgets_the_windows() {
     let jobs: Vec<_> = std::iter::from_fn(|| em.take_pack_job()).collect();
     assert_eq!(jobs.len(), 2, "both, once the frame closed");
 }
+
+#[test]
+fn a_view_forgotten_keeps_no_window_while_the_screen_is_silent() {
+    // Two closed blocks of 256 one-row lines, then the open one, above a
+    // screen of three rows.
+    let lines: Vec<String> = (0..2 * 256 + 20).map(|i| format!("l{i}")).collect();
+    let mut em = screen(8, 3, 10_000, &joined(&lines));
+    em.show(1, 8, row_id(5, 0), 3);
+    em.show(2, 3, row_id(300, 0), 3);
+    assert!(em.take_pack_job().is_none(), "each block a window shows");
+    // View 1 forgotten, no frame closed: its block is offered, view 2's
+    // still kept.
+    em.forget_view(1);
+    let job = em.take_pack_job().expect("the block view 1 showed");
+    assert!(em.take_pack_job().is_none(), "view 2 still shows its block");
+    em.install_packed(pack(&job));
+    // A view with no window changes nothing.
+    em.forget_view(1);
+    em.forget_view(7);
+    assert!(em.take_pack_job().is_none());
+}

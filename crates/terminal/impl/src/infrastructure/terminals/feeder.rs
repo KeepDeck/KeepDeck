@@ -32,7 +32,8 @@
 //! the screen read at the view's width — and shown on the display while
 //! the view shows this terminal; what its views tell of a view — its caret,
 //! its selection, what the pointer shows over it, its search — is handed
-//! out while the view shows this terminal too. A copy is
+//! out while the view shows this terminal too; a view the page let go
+//! keeps none of the screen's rows from packing. A copy is
 //! asked of the terminal's machine in the inbox's order and waits, with
 //! any other, until the machine says to read the shown buffer to the
 //! clipboard. A new history limit is set on the screen at once and told to
@@ -743,6 +744,11 @@ impl Feeder {
                 }
             }
             views::Effect::Release(view) => self.shown.release(self.session, view),
+            views::Effect::Gone(view) => {
+                if let Some(screen) = &mut self.screen {
+                    screen.forget_view(view.0);
+                }
+            }
             views::Effect::Focused(focused) => {
                 let Some(screen) = &mut self.screen else {
                     return;

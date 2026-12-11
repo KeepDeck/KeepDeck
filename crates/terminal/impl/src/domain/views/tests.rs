@@ -2108,8 +2108,8 @@ fn a_view_let_go_is_forgotten_whole_and_nothing_that_names_it_after_changes_anyt
     assert_ne!(work(&views), Owed::nothing(), "its glide and its fade");
     assert_eq!(
         on(&mut views, Event::Gone(vec![V])),
-        [],
-        "nothing drawn, told or let go"
+        [Effect::Gone(V)],
+        "the screen keeps nothing for it; nothing drawn, told or let go"
     );
     assert_eq!(work(&views), Owed::nothing(), "no timer of it");
     assert_eq!(views.listed, [W]);
@@ -2163,7 +2163,7 @@ fn a_view_let_go_takes_the_focus_and_the_caret_and_the_program_hears_it_lost_if_
     assert_eq!(views.caret, Some((V, caret(2, 3))));
     assert_eq!(
         on(&mut views, Event::Gone(vec![V])),
-        [Effect::Focused(false)]
+        [Effect::Gone(V), Effect::Focused(false)]
     );
     assert_eq!((views.focused, views.caret), (None, None));
     assert_eq!(blink_timer(&views), None);
@@ -2177,11 +2177,12 @@ fn a_view_let_go_takes_the_focus_and_the_caret_and_the_program_hears_it_lost_if_
     };
     on(&mut views, Event::Laid(vec![without]));
     on(&mut views, Event::Focus { view: V, on: true });
-    assert_eq!(on(&mut views, Event::Gone(vec![V])), []);
+    assert_eq!(on(&mut views, Event::Gone(vec![V])), [Effect::Gone(V)]);
     assert_eq!(views.focused, None);
 
     // A view the terminal holds nothing of changes nothing; one focused
-    // before any layout listed it still takes the focus with it.
+    // before any layout listed it still takes the focus with it, and has no
+    // rows of the screen to give up.
     let mut views = showing(&[W]);
     on(&mut views, Event::Focus { view: X, on: true });
     assert_eq!(update(&views, Event::Gone(vec![V])), stay());

@@ -467,10 +467,10 @@ impl LineStore {
     /// holding their lines are unpacked into the cache, and not handed out
     /// to be packed while the window stands. One window a view, whatever
     /// its width: it replaces the one the view showed before, and an empty
-    /// range removes it; the frame's close forgets them all
-    /// (`forget_windows`).
+    /// range removes it, as `forget_view` does; the frame's close forgets
+    /// them all (`forget_windows`).
     pub(crate) fn show(&mut self, view: u64, width: usize, rows: Range<u64>) {
-        self.windows.retain(|window| window.view != view);
+        self.forget_view(view);
         let end = rows.end.min(self.rows_at(width));
         if rows.start >= end {
             return;
@@ -486,6 +486,12 @@ impl LineStore {
         for block in blocks.range(first..=last) {
             cache.take(block.made, &block.body);
         }
+    }
+
+    /// View `view` shows nothing any more: its window goes, and the blocks
+    /// only it showed are handed out to be packed again.
+    pub(crate) fn forget_view(&mut self, view: u64) {
+        self.windows.retain(|window| window.view != view);
     }
 
     /// The frame closed: no window stands until a view is drawn again, so a

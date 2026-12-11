@@ -87,7 +87,8 @@ said in the next layout (`Layout.gone`), and its view is gone for the rest
 of the page life: in that layout's step the routes forget its route and
 the display lets go of its Frame and its panes, every terminal's views
 machine forgets its row — its place, selection, search, glide, the focus
-and the caret, the program hearing the focus lost if it heard it — and no
+and the caret, the program hearing the focus lost if it heard it — its
+screen keeps none of its rows from packing, though no frame closes, and no
 later layout routes it again. The routes keep the views gone as runs of
 ids, so a hole remounted on every switch costs nothing per switch. Which
 Frame each view is shown, and when, is the views machine's

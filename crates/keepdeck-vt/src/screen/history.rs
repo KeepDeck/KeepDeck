@@ -460,6 +460,13 @@ impl Screen {
         }
     }
 
+    /// View `view`'s window gone (`LineStore::forget_view`).
+    pub(crate) fn forget_view(&mut self, view: u64) {
+        if let Some(store) = &mut self.store {
+            store.forget_view(view);
+        }
+    }
+
     /// No window stands until a view is drawn again
     /// (`LineStore::forget_windows`).
     pub(crate) fn forget_windows(&mut self) {

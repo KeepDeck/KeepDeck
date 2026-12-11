@@ -299,7 +299,8 @@ impl VtEmulator {
     /// four), so a view read after it finds them unpacked, and none of them
     /// is packed while the window stands: one window a view, whatever its
     /// width, which the view's next `show` replaces, until
-    /// [`close_frame`](Self::close_frame) forgets them all. Call it before
+    /// [`close_frame`](Self::close_frame) forgets them all, or
+    /// [`forget_view`](Self::forget_view) the view's. Call it before
     /// every frame built from the view, even when the view stands still:
     /// `scan`, a resize and the frame's close read packed blocks through
     /// the same cache and may push the shown ones out. The alternate
@@ -310,6 +311,14 @@ impl VtEmulator {
             .buffers
             .main_mut()
             .show(view, width.max(1), top, rows);
+    }
+
+    /// View `view` shows nothing any more, for good: the window its last
+    /// [`show`](Self::show) kept goes now, not at the frame's close, so a
+    /// screen that stays silent packs its blocks all the same. A view with
+    /// no window changes nothing.
+    pub fn forget_view(&mut self, view: u64) {
+        self.state.buffers.main_mut().forget_view(view);
     }
 
     /// A closed block of the history to pack: the newest one that is not
