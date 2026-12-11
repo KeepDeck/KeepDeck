@@ -48,6 +48,9 @@ export interface HoleCalls {
 export interface Hole {
   search(search: Search): void;
   input(on: boolean): void;
+  /** The hole leaves the page: called once its element is taken out of
+   * it, never to hide it. The core then forgets its view — where it
+   * stands, its selection, its search — which a hole only hidden keeps. */
   release(): void;
 }
 

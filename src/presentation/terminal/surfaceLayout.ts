@@ -51,19 +51,18 @@ export interface SurfaceLayout {
  * The layout the page's holes make, as `facts` size them and `covers`
  * covers them, letting the views `gone` go: holes the page let go — taken
  * out of it, not hidden — since the layout sent last. A hole is shown only
- * while it is visible — a hidden
- * workspace keeps its holes' boxes — and only once the display's cell is
- * known and its box holds at least one cell beside its scrollbar's track:
- * a hole with no box (a pane not displayed) holds none. A hole is
- * counted in the cell and the scale it was measured at, never in the
- * scale told since: between a new scale and its cell, every size stays
- * what it was. A hole on the stage shows the part of it the floating dock
- * leaves, and none of it — not shown — under the dock; its terminal keeps
- * the hole's size. A hole off the stage is never cut. A view not shown is
- * hidden, so its layer and drawables go; listed again, it is drawn anew.
- * A change of blur alone is a new layout too. A hole shown in the dock
- * cuts the dock's floor at its box; one not shown cuts nothing, as its
- * terminal does not show there.
+ * while it is visible — a hidden workspace keeps its holes' boxes — and
+ * only once the display's cell is known and its box holds at least one
+ * cell beside its scrollbar's track: a hole with no box (a pane not
+ * displayed) holds none. A hole is counted in the cell and the scale it was
+ * measured at, never in the scale told since: between a new scale and its
+ * cell, every size stays what it was. A hole on the stage shows the part of
+ * it the floating dock leaves, and none of it — not shown — under the dock;
+ * its terminal keeps the hole's size. A hole off the stage is never cut. A
+ * view not shown is hidden, so its layer and drawables go; listed again, it
+ * is drawn anew. A change of blur alone is a new layout too. A hole shown in
+ * the dock cuts the dock's floor at its box; one not shown cuts nothing, as
+ * its terminal does not show there.
  */
 export function layoutOf(holes: readonly MeasuredHole[], facts: SurfaceFacts, covers: Covers, gone: readonly ViewId[]): SurfaceLayout {
   const shown: Placed[] = [];
