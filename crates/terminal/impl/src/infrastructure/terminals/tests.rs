@@ -401,7 +401,7 @@ fn running_comes_to(terminals: &Terminals, count: usize) -> bool {
 }
 
 /// The text a Frame shows, its rows' trailing blanks dropped.
-fn text(frame: &Frame) -> String {
+pub(super) fn text(frame: &Frame) -> String {
     let rows: Vec<String> = frame
         .rows
         .iter()
@@ -1203,10 +1203,11 @@ fn a_copy_inside_an_open_update_waits_for_it_to_be_shown() {
     ears.silent(A);
 }
 
-/// An update the program never closes is shown once its timeout ends it.
-/// That the timeout counts from the last opening is the terminal's rule,
-/// held by its own test: here a second opening would have to come before
-/// the first one's timeout, which only the scheduler decides.
+/// An update the program never closes is shown at its timeout, by the
+/// terminals' own timer. That the timeout counts from the last opening and
+/// ends the update, the feeder's test holds with the timer in hand: here a
+/// second opening would have to come before the first one's timeout, which
+/// only the scheduler decides.
 #[test]
 fn an_update_left_open_is_shown_at_its_timeout() {
     let (terminals, mut ears) = terminals();
@@ -1218,6 +1219,7 @@ fn an_update_left_open_is_shown_at_its_timeout() {
     let (shown, at) = ears.frame(A);
     assert_eq!(text(&shown), "A", "the update, at its timeout");
     assert!(at >= sent + HOLD, "held {:?}", at - sent);
+    assert!(at < sent + Duration::from_millis(500), "and then shown");
     ears.silent(A);
 }
 
