@@ -1219,7 +1219,11 @@ fn an_update_left_open_is_shown_at_its_timeout() {
     let (shown, at) = ears.frame(A);
     assert_eq!(text(&shown), "A", "the update, at its timeout");
     assert!(at >= sent + HOLD, "held {:?}", at - sent);
-    assert!(at < sent + Duration::from_millis(500), "and then shown");
+    assert!(
+        at < sent + Duration::from_millis(500),
+        "and then shown, not {:?} after",
+        at - sent
+    );
     ears.silent(A);
 }
 

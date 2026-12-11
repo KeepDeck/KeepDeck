@@ -1,6 +1,7 @@
 //! A feeder handed its messages one by one on the test's thread, with a real
-//! emulator and the real packer: what it owes the history, and the bytes it
-//! tells the machine it read.
+//! emulator and the real packer: what it owes the history, the bytes it
+//! tells the machine it read, and the timers it arms for the machine, its
+//! own timer stepped by hand.
 
 use std::ops::ControlFlow;
 use std::sync::atomic::AtomicBool;
