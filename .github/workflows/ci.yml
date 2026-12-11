@@ -85,8 +85,10 @@ jobs:
       - name: Build the frontend and plugins
         run: pnpm build
 
+      # Every test binary runs, whichever fails first: one run shows every
+      # failure, not only the first binary's.
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
 
       # Clippy's default lints, as errors: a warning is fixed at its cause,
       # never allowed inline (scripts/rustLintLevels.test.mjs). The lint set
