@@ -2384,3 +2384,65 @@ fn an_su_s_history_and_the_row_it_parts_are_both_improvements() {
         ])
     );
 }
+
+/// The classes `run` gives a stream 4 columns wide and `rows` high of
+/// `text` and a quiet point, where xterm's last snapshot is ours with
+/// `alter` applied to its screen row `row`.
+fn screen_row_altered(
+    rows: usize,
+    text: &str,
+    row: usize,
+    alter: impl FnOnce(&mut Line),
+) -> Vec<(Item, Class)> {
+    let stream = Stream {
+        cols: 4,
+        rows,
+        scrollback: 10,
+        steps: vec![bytes(text), Step::Quiet],
+    };
+    altered(&stream, BTreeMap::new(), |theirs| {
+        let at = theirs.history + row;
+        alter(&mut theirs.lines[at]);
+    })
+}
+
+#[test]
+fn the_alternate_screen_s_first_row_parts_from_a_row_that_scrolled_off() {
+    // A line feed, a wrap and SU scroll `abcd` off the alternate screen:
+    // `efgh`, moved up to its top, starts a line of its own where xterm's
+    // still continues the row that left. Only the flag may differ.
+    for scroll in ["\n", "i", "\x1b[S"] {
+        let text = format!("\x1b[?1049habcdefgh{scroll}");
+        let continued = screen_row_altered(2, &text, 0, |line| line.wrapped = true);
+        assert_eq!(continued, [(Item::Row(1), CUT)], "{scroll:?}");
+        let other = screen_row_altered(2, &text, 0, |line| {
+            line.wrapped = true;
+            line.cells[3] = cell("x", 1);
+        });
+        assert_eq!(other, [(Item::Row(1), Class::Unclassified)], "{scroll:?}");
+    }
+}
+
+#[test]
+fn a_flag_lost_off_the_alternate_screen_s_first_row_stays_unclassified() {
+    // xterm's row continues the row above where ours does not, and nothing
+    // parted rows: on the alternate screen's second row, and on the main
+    // screen's first, under no line or under one held in the history.
+    for (text, row, from_end) in [
+        ("\x1b[?1049hab\r\ncd", 1, 0),
+        ("ab\r\ncd", 0, 1),
+        ("x\r\nab\r\ncd", 0, 1),
+    ] {
+        assert_eq!(
+            screen_row_altered(2, text, row, |line| line.wrapped = true),
+            [(Item::Row(from_end), Class::Unclassified)],
+            "{text:?}"
+        );
+    }
+    // The alternate screen's only row continues the row a wrap scrolled
+    // off; xterm's does not.
+    assert_eq!(
+        screen_row_altered(1, "\x1b[?1049habcde", 0, |line| line.wrapped = false),
+        [(Item::Row(0), Class::Unclassified)]
+    );
+}

@@ -58,7 +58,8 @@ pub(crate) enum Improvement {
     /// scrolls into the history, as a line feed does; xterm drops them.
     SuToHistory,
     /// A row that comes to stand under another row than the one it wrapped
-    /// from (IL, DL, SD, RI, a scroll that keeps no history) no longer
+    /// from (IL, DL, SD, RI, a scroll that keeps no history), or under none
+    /// (the alternate screen's first row a scroll moves up), no longer
     /// continues the row above; xterm keeps its wrapped flag, reads the two
     /// lines as one, and its reflow joins them.
     ContinuationCut,
@@ -259,9 +260,10 @@ pub(crate) fn classify(frame: &Frame<'_>, marks: &mut Marks) -> Vec<(Item, Class
     // A row ours parted from the row above, xterm's still continuing it:
     // the row alone, but for the flag the same as xterm's; after a width
     // change, the lines xterm's join and ours keep apart, and what the join
-    // moved.
+    // moved. The alternate screen's first row parts wherever it stands.
     let cut = Class::Improvement(Improvement::ContinuationCut);
-    if marks.parted() && marks.moved_reflowed {
+    let reflowed = marks.parted() && marks.moved_reflowed;
+    if reflowed {
         let open =
             |found: &(Item, Class, String)| found.1 == Class::Unclassified && movable(&found.0);
         if found.iter().any(open) && joined_apart(frame, &rules, marks) {
@@ -271,12 +273,12 @@ pub(crate) fn classify(frame: &Frame<'_>, marks: &mut Marks) -> Vec<(Item, Class
                 }
             }
         }
-    } else if marks.parted() {
-        for found in &mut found {
-            if let (Item::Row(from_end), Class::Unclassified) = (&found.0, found.1) {
-                if parted_row(frame, *from_end) {
-                    found.1 = cut;
-                }
+    }
+    for found in &mut found {
+        if let (Item::Row(from_end), Class::Unclassified) = (&found.0, found.1) {
+            let may_part = (marks.parted() && !reflowed) || alt_first_row(frame, *from_end);
+            if may_part && parted_row(frame, *from_end) {
+                found.1 = cut;
             }
         }
     }
@@ -840,6 +842,13 @@ fn parted_row(frame: &Frame<'_>, from_end: usize) -> bool {
         (Some(ours), Some(theirs)) => !ours.wrapped && theirs.wrapped && ours.cells == theirs.cells,
         _ => false,
     }
+}
+
+/// Whether row `from_end` is the alternate screen's first, under no row of
+/// ours. xterm's continues a row there only after a scroll or a DL moved it
+/// up, the row it continued gone; ours starts a line there.
+fn alt_first_row(frame: &Frame<'_>, from_end: usize) -> bool {
+    frame.ours.alt && from_end + 1 == frame.ours.lines.len()
 }
 
 /// `continuation-cut` after a width change: xterm's logical lines, from the

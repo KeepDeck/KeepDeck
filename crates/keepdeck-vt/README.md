@@ -259,7 +259,9 @@ Every divergence falls in one class:
   the screen, until a point matches fully. Before a width change only the
   flag differs; after one, xterm's lines are keepdeck-vt's joined where
   blanks run to the end of a row at a width the screen had since, and
-  what that join moved).
+  what that join moved. The alternate screen's first row, which a scroll
+  or DL moved up under no row of keepdeck-vt's, takes the class at any
+  point where only xterm's flag sets it apart).
 
 One difference has no class and no committed stream: DECRC goes back to
 the place on the screen DECSC saved, as DEC defines them, where xterm goes
