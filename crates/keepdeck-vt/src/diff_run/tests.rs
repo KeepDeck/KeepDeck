@@ -2359,3 +2359,28 @@ fn ri_parts_rows_only_at_the_top_and_su_only_in_a_region() {
         );
     }
 }
+
+#[test]
+fn an_su_s_history_and_the_row_it_parts_are_both_improvements() {
+    // SU in a region over rows 0 and 1 sends `x` into our history, which
+    // xterm's drops, and parts `efgh`, which xterm's still continues.
+    let stream = Stream {
+        cols: 4,
+        rows: 4,
+        scrollback: 10,
+        steps: vec![bytes("x\r\nabcdefgh\x1b[1;2r\x1b[S"), Step::Quiet],
+    };
+    let found = altered(&stream, BTreeMap::new(), |theirs| {
+        theirs.lines.remove(0);
+        theirs.history -= 1;
+        theirs.lines[2].wrapped = true;
+    });
+    assert_eq!(
+        sorted(found),
+        sorted(vec![
+            (Item::Row(4), SU),
+            (Item::Row(1), CUT),
+            (Item::History, SU)
+        ])
+    );
+}
