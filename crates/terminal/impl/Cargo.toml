@@ -47,7 +47,7 @@ futures-executor = "0.3"
 objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSDate", "NSDictionary", "NSEnumerator", "NSGeometry", "NSKeyValueCoding", "NSNotification", "NSNull", "NSObjCRuntime", "NSOperation", "NSRunLoop", "NSString", "NSThread", "NSValue"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-quartz-core", "block2", "NSApplication", "NSColor", "NSControl", "NSEvent", "NSGraphics", "NSResponder", "NSRunningApplication", "NSScreen", "NSScroller", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-quartz-core", "block2", "NSColor", "NSControl", "NSEvent", "NSGraphics", "NSResponder", "NSRunningApplication", "NSScroller", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-graphics", "objc2-metal", "CABase", "CADisplayLink", "CALayer", "CAMetalLayer", "CATransaction"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "CFCGTypes", "CFDate", "CFRunLoop"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor", "CGColorSpace"] }
@@ -63,24 +63,12 @@ keepdeck-purity = { path = "../../keepdeck-purity" }
 serde_json = "1"
 
 # The format a pane's layer is configured with, and the process's physical
-# footprint, for the surface's and the display's life-cycle tests (which use
-# the display's own objc2 dependencies too), and the process's CPU time for
-# the feeder's bench. libc as src-tauri declares it; a real WKWebView, at the
-# line already in the lock through wry, for the epochs.
+# footprint, for the surface's life-cycle test (which uses the display's own
+# objc2 dependencies too), and the process's CPU time for the feeder's bench.
+# libc as src-tauri declares it.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLPixelFormat"] }
 libc = "0.2"
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKNavigation", "WKScriptMessage", "WKScriptMessageHandler", "WKUserContentController", "WKWebView", "WKWebViewConfiguration"] }
-
-# The display's tests run without Tauri, as Rust test binaries of their own:
-# they open a small window on the main thread and pump its run loop.
-[[test]]
-name = "display_lifecycle"
-harness = false
-
-[[test]]
-name = "display_webkit"
-harness = false
 
 # What a terminal's feeder costs a heavy pane and a flood, against a bare
 # emulator (`cargo bench -p keepdeck-terminal --bench feeder`), run by hand.

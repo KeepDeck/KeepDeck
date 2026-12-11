@@ -3181,7 +3181,6 @@ dependencies = [
  "objc2-foundation",
  "objc2-metal",
  "objc2-quartz-core",
- "objc2-web-kit",
  "regex",
  "rustc-hash 1.1.0",
  "serde",

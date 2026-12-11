@@ -217,7 +217,8 @@ describe("ci workflow", () => {
     // job must build the frontend before the workspace compiles.
     const rustRuns = stepsOf(ci.jobs.rust).map((s) => s.run).filter(Boolean);
     const frontend = rustRuns.indexOf("pnpm build");
-    const tests = rustRuns.indexOf("cargo test --workspace");
+    // Every test binary runs, so one run shows every failure.
+    const tests = rustRuns.indexOf("cargo test --workspace --no-fail-fast");
     // Clippy compiles the workspace too, and any warning fails the job.
     const clippy = rustRuns.indexOf("cargo clippy --workspace --all-targets -- -D warnings");
     expect(frontend).toBeGreaterThanOrEqual(0);
