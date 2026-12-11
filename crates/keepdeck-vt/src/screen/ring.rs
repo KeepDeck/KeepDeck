@@ -134,11 +134,13 @@ impl Screen {
 
     /// Ring row `at`, when there is one, stands under another row than the
     /// one it wrapped from: it no longer continues the row above, so no two
-    /// lines join where a row was taken out or put in. The main buffer's
-    /// first row stands under the history's last; nothing stands above the
-    /// alternate buffer's first row, which keeps continuing a row that left.
+    /// lines join where a row was taken out or put in. The ring's first row
+    /// stands under the store's last line while the store holds one; with
+    /// none held above it (the alternate buffer, an empty history), nothing
+    /// joins it, and it keeps continuing a row that left.
     fn under_another(&mut self, at: usize) {
-        if at == 0 && self.store.is_none() {
+        let held_above = at > 0 || self.store.as_ref().is_some_and(|store| store.lines() > 0);
+        if !held_above {
             return;
         }
         if let Some(row) = self.ring.lines.get_mut(at) {

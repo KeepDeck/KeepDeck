@@ -91,6 +91,16 @@ fn rows_moved_together_keep_their_continuation() {
 }
 
 #[test]
+fn the_first_row_parts_only_from_a_line_held_above_it() {
+    // Nothing is held above the screen: the row DL moves up to its top
+    // stands under no other row.
+    let em = screen(4, 2, 10, b"abcdefgh\x1b[H\x1b[M");
+    assert!(wrapped(&em, 0));
+    // `x` went into the history and stands above it.
+    apart(2, b"x\r\nabcdefgh\x1b[H\x1b[M", 0, &["x", "efgh"]);
+}
+
+#[test]
 fn a_row_the_history_takes_is_still_continued() {
     // `abcd` goes into the history by a line feed at the bottom, and the
     // row first on the screen still continues it.
