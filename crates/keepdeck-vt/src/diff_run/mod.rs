@@ -226,10 +226,10 @@ pub(crate) struct Marks {
     /// cluster with a drift was printed, and no point has matched fully
     /// since.
     pub(crate) displaced: bool,
-    /// The rows the SUs run on the main buffer may have sent into our
-    /// history, each SU's count at most the screen's rows (see
+    /// Our lines, by number, an SU sent into the main buffer's history since
+    /// a point last matched fully: xterm's SU drops them (see
     /// `su-to-history`).
-    pub(crate) su_rows: usize,
+    pub(crate) su_sent: BTreeSet<LineNo>,
     /// An IL, DL, SU, SD or RI ran since a point last matched fully: a row
     /// may stand under another than the one it wrapped from (see
     /// `continuation-cut`).
@@ -511,9 +511,9 @@ fn track_xterm_alt(
 
 /// Feeds `bytes` to `em`, stopping after each sequence `reader` marks to
 /// note what it did: the lines an ED1 in the last column sets apart, how
-/// far DCH, SL and DECDC moved alternate lines left, the rows SU may have
-/// sent into the history, and that rows moved or a region was set. Returns
-/// what the bytes printed.
+/// far DCH, SL and DECDC moved alternate lines left, the lines SU sent
+/// into the history, and that rows moved or a region was set. Returns what
+/// the bytes printed.
 fn feed(
     em: &mut VtEmulator,
     reader: &mut Reader,
@@ -526,8 +526,18 @@ fn feed(
     let mut at = 0;
     while at < bytes.len() {
         let (read, marked) = reader.read(&bytes[at..], rules, &mut printed);
-        props::feed(em, &bytes[at..at + read]).expect("process reads it all");
+        let mut chunk = &bytes[at..at + read];
         at += read;
+        // The rows an SU may send, read before it: up to its ESC, or before
+        // the step when it began in an earlier one.
+        let mut first_rows = Vec::new();
+        if let Some(Marked::ScrollUp(count)) = marked {
+            let start = chunk.iter().rposition(|&byte| byte == 0x1b).unwrap_or(0);
+            props::feed(em, &chunk[..start]).expect("process reads it all");
+            chunk = &chunk[start..];
+            first_rows = rows_su_may_send(em, count);
+        }
+        props::feed(em, chunk).expect("process reads it all");
         let alt = em.modes().alt_screen;
         match marked {
             Some(Marked::Ed1) => mark_ed1(em, scrollback, &mut marks.ed1),
@@ -535,10 +545,8 @@ fn feed(
                 *marks.alt_shifts.entry(cursor_line(em)).or_default() += count;
             }
             Some(Marked::ShiftLeft(count)) if alt => marks.alt_shift_all += count,
-            Some(Marked::ScrollUp(count)) => {
-                if !alt {
-                    marks.su_rows += count.min(em.view().visible_rows());
-                }
+            Some(Marked::ScrollUp(_)) => {
+                mark_su_sent(em, &first_rows, &mut marks.su_sent);
                 marks.rows_moved = true;
             }
             Some(Marked::RowsMoved) => marks.rows_moved = true,
@@ -547,6 +555,34 @@ fn feed(
         }
     }
     printed
+}
+
+/// The main buffer's first `count` screen rows, by id: those an SU of
+/// `count` sends into the history when its region is at the top. None on
+/// the alternate buffer, which keeps no history.
+fn rows_su_may_send(em: &VtEmulator, count: usize) -> Vec<RowId> {
+    if em.modes().alt_screen {
+        return Vec::new();
+    }
+    let view = em.view();
+    let start = view.visible_start();
+    let end = start + count.min(view.visible_rows());
+    view.rows(start..end).map(|row| row.id).collect()
+}
+
+/// After an SU: the lines of the rows `first_rows` (the screen's first
+/// before it) that stand in the history now, its newest rows, are the ones
+/// it sent. A region below a top margin sent none.
+fn mark_su_sent(em: &VtEmulator, first_rows: &[RowId], sent: &mut BTreeSet<LineNo>) {
+    let view = em.view();
+    let start = view.visible_start();
+    let newest = view.rows(start.saturating_sub(first_rows.len())..start);
+    sent.extend(
+        newest
+            .map(|row| row.id)
+            .filter(|id| first_rows.contains(id))
+            .map(|id| id.line),
+    );
 }
 
 /// After an ED1 (the cursor stays where it was): with the cursor in the

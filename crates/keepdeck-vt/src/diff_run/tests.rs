@@ -1887,8 +1887,23 @@ fn lines_of(texts: &[&str]) -> Shot {
 
 const SU: Class = Class::Improvement(Improvement::SuToHistory);
 
+/// Marks naming our lines `sent` (one row a line, as in `lines_of`) as
+/// sent into the history by an SU.
+fn su_sent(sent: &[u64]) -> Marks {
+    Marks {
+        su_sent: sent.iter().map(|&line| LineNo(line)).collect(),
+        ..Marks::default()
+    }
+}
+
+/// The classes `classify` gives, in the order of their items.
+fn sorted(mut found: Vec<(Item, Class)>) -> Vec<(Item, Class)> {
+    found.sort_by_key(|(item, _)| format!("{item:?}"));
+    found
+}
+
 #[test]
-fn su_class_takes_out_no_more_lines_than_the_sus_asked_for() {
+fn su_class_takes_out_only_the_lines_an_su_sent() {
     // Ours keeps `s` and `t`, scrolled off by SU; xterm's history is `a`.
     let ours = lines_of(&["a", "s", "t", "x", "y"]);
     let theirs = |history: &str, last: &str| lines_of(&[history, "x", last]);
@@ -1900,25 +1915,67 @@ fn su_class_takes_out_no_more_lines_than_the_sus_asked_for() {
             (Item::History, class),
         ]
     };
-    for (theirs, asked, expected) in [
-        (theirs("a", "y"), 2, all(SU)),
-        (theirs("a", "y"), 1, all(Class::Unclassified)),
-        (theirs("b", "y"), 2, all(Class::Unclassified)),
+    for (theirs, sent, expected) in [
+        (theirs("a", "y"), &[1, 2][..], all(SU)),
+        (theirs("a", "y"), &[1], all(Class::Unclassified)),
+        (theirs("a", "y"), &[], all(Class::Unclassified)),
+        (theirs("b", "y"), &[1, 2], all(Class::Unclassified)),
         (
             theirs("a", "z"),
-            2,
+            &[1, 2],
             [vec![(Item::Row(0), Class::Unclassified)], all(SU)].concat(),
         ),
     ] {
-        let mut marks = Marks {
-            su_rows: asked,
-            ..Marks::default()
-        };
-        let mut found = classes(&ours, &theirs, &BTreeMap::new(), &mut marks);
-        found.sort_by_key(|(item, _)| format!("{item:?}"));
-        let mut expected = expected;
-        expected.sort_by_key(|(item, _)| format!("{item:?}"));
-        assert_eq!(found, expected, "asked {asked}");
+        let found = classes(&ours, &theirs, &BTreeMap::new(), &mut su_sent(sent));
+        assert_eq!(sorted(found), sorted(expected), "sent {sent:?}");
+    }
+}
+
+#[test]
+fn su_class_pairs_every_line_no_su_sent() {
+    // `s` was sent by SU; above it ours has one `$` more than xterm, or `q`
+    // where xterm has a second `$`.
+    for (ours, theirs) in [
+        (["$", "$", "s", "x", "y"], vec!["$", "x", "y"]),
+        (["$", "q", "s", "x", "y"], vec!["$", "$", "x", "y"]),
+    ] {
+        let found = classes(
+            &lines_of(&ours),
+            &lines_of(&theirs),
+            &BTreeMap::new(),
+            &mut su_sent(&[2]),
+        );
+        assert!(
+            found.iter().all(|(_, class)| *class == Class::Unclassified),
+            "{ours:?}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn su_class_takes_xterm_s_older_lines_only_where_ours_is_at_its_limit() {
+    // xterm's history holds `0` and `1` above ours, whose SU sent `s` and
+    // `t`; the limit is 10 rows.
+    let with_screen = |history: &[&str]| lines_of(&[history, &["x", "y"]].concat());
+    let digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    let theirs = with_screen(&digits);
+    let full = with_screen(&[&digits[2..], &["s", "t"]].concat());
+    let theirs_short = with_screen(&digits[..9]);
+    let short = with_screen(&[&digits[2..9], &["s", "t"]].concat());
+    // No SU: ours lost `0` and `1` all the same.
+    let theirs_more = with_screen(&[&digits[..], &["s", "t"]].concat());
+    for (ours, theirs, sent, expected) in [
+        (&full, &theirs, &[8, 9][..], SU),
+        (&full, &theirs, &[], Class::Unclassified),
+        (&short, &theirs_short, &[7, 8], Class::Unclassified),
+        (&full, &theirs_more, &[], Class::Unclassified),
+    ] {
+        let found = classes(ours, theirs, &BTreeMap::new(), &mut su_sent(sent));
+        assert!(!found.is_empty());
+        assert!(
+            found.iter().all(|(_, class)| *class == expected),
+            "sent {sent:?}: {found:?}"
+        );
     }
 }
 
@@ -1945,6 +2002,30 @@ fn only_an_su_counts_rows_into_the_history() {
             "{bytes:?}: {found:?}"
         );
     }
+}
+
+#[test]
+fn an_su_below_a_top_margin_sends_no_line_into_the_history() {
+    // The SU drops `b`; then a line feed sends `a` into the history, which
+    // xterm's does not hold.
+    let stream = Stream {
+        cols: 3,
+        rows: 3,
+        scrollback: 10,
+        steps: vec![
+            bytes("a\r\nb\r\nc\x1b[2;3r\x1b[S\x1b[r\x1b[3;1H\n"),
+            Step::Quiet,
+        ],
+    };
+    let found = altered(&stream, BTreeMap::new(), |theirs| {
+        theirs.lines.remove(0);
+        theirs.history = 0;
+    });
+    assert!(!found.is_empty());
+    assert!(
+        found.iter().all(|(_, class)| *class == Class::Unclassified),
+        "{found:?}"
+    );
 }
 
 // --- continuation-cut ------------------------------------------------------

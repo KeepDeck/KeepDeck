@@ -278,6 +278,7 @@ pub(crate) fn classify(frame: &Frame<'_>, marks: &mut Marks) -> Vec<(Item, Class
         marks.displaced = false;
         marks.written_moved.clear();
         marks.drift = 0;
+        marks.su_sent.clear();
         marks.rows_moved = false;
         marks.moved_reflowed = false;
     }
@@ -706,10 +707,6 @@ pub(crate) fn displaced(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> 
     let ours = logical(&frame.ours.lines, Some(frame.ids));
     let theirs = logical(&frame.theirs.lines, None);
     let at_limit = |shot: &Shot| at_limit(shot, frame.scrollback);
-    // A side whose first held row continues a line lost that line's start
-    // (scrolled off, erased by ED 3): only as much as it still holds pairs,
-    // from the end.
-    let cut = |shot: &Shot| shot.lines.first().is_some_and(|line| line.wrapped);
     let pairs = |at_ours: usize, at_theirs: usize| {
         let (ours, theirs) = (&ours[at_ours], &theirs[at_theirs]);
         let split = ours
@@ -721,12 +718,14 @@ pub(crate) fn displaced(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> 
             .iter()
             .filter_map(|number| marks.written_moved.get(&(frame.ours.alt, *number)))
             .max();
+        // A side's first line that lost its start pairs only as much as it
+        // still holds, from the end.
         let (mut mine, mut xterm) = (&ours.cells[..], &theirs.cells[..]);
-        if at_theirs == 0 && xterm.len() < mine.len() && cut(frame.theirs) {
-            mine = &mine[mine.len() - xterm.len()..];
+        if at_theirs == 0 {
+            mine = as_held(mine, xterm.len(), lost_start(frame.theirs));
         }
-        if at_ours == 0 && mine.len() < xterm.len() && cut(frame.ours) {
-            xterm = &xterm[xterm.len() - mine.len()..];
+        if at_ours == 0 {
+            xterm = as_held(xterm, mine.len(), lost_start(frame.ours));
         }
         split
             || rules.explained(mine, xterm)
@@ -759,25 +758,56 @@ pub(crate) fn displaced(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> 
     }
 }
 
-/// `su-to-history`: our history holds more rows than xterm's, and xterm's
-/// history lines are ours in order (each the same, or apart in widths
-/// only) with lines taken out, no more than the rows the SUs asked for: a
-/// row SU sent is a line or a piece of one, which a reflow keeps.
+/// `su-to-history`: our history holds lines an SU sent, which xterm's SU
+/// drops, and with them taken out it is xterm's: line for line from the
+/// last, each the same or apart in widths only, xterm's holding more above
+/// only where ours is at its limit and evicted them. A row SU sent is a
+/// line or a piece of one, which a reflow keeps.
 fn su_kept(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> bool {
     let (ours, theirs) = (frame.ours, frame.theirs);
-    if ours.alt || ours.history <= theirs.history {
+    if ours.alt {
         return false;
     }
-    let mine = logical(&ours.lines[..ours.history], Some(frame.ids));
+    let held = logical(&ours.lines[..ours.history], Some(frame.ids));
+    let sent = |line: &Logical| {
+        line.numbers
+            .iter()
+            .any(|id| marks.su_sent.contains(&id.line))
+    };
+    let mine: Vec<&Logical> = held.iter().filter(|line| !sent(line)).collect();
     let xterm = logical(&theirs.lines[..theirs.history], None);
-    if mine.len() > xterm.len() + marks.su_rows {
+    if mine.len() == held.len() || mine.len() > xterm.len() {
         return false;
     }
-    let mut mine = mine.iter().rev();
-    xterm
-        .iter()
-        .rev()
-        .all(|line| mine.any(|candidate| rules.explained(&candidate.cells, &line.cells)))
+    let above = xterm.len() - mine.len();
+    let ours_first = held.first().is_some_and(|line| !sent(line));
+    let paired = mine.iter().enumerate().all(|(at, line)| {
+        let (mut mine, mut xterm) = (&line.cells[..], &xterm[above + at].cells[..]);
+        if above + at == 0 {
+            mine = as_held(mine, xterm.len(), lost_start(theirs));
+        }
+        if at == 0 && ours_first {
+            xterm = as_held(xterm, mine.len(), lost_start(ours));
+        }
+        rules.explained(mine, xterm)
+    });
+    paired && (above == 0 || at_limit(ours, frame.scrollback))
+}
+
+/// Whether `shot`'s first held row continues a line: the line lost its
+/// start (scrolled off, erased by ED 3).
+fn lost_start(shot: &Shot) -> bool {
+    shot.lines.first().is_some_and(|line| line.wrapped)
+}
+
+/// What a side whose first line lost its start, `held` cells long, holds
+/// of the other side's `line`: its last cells.
+fn as_held(line: &[Shown], held: usize, lost_start: bool) -> &[Shown] {
+    if lost_start && held < line.len() {
+        &line[line.len() - held..]
+    } else {
+        line
+    }
 }
 
 /// `continuation-cut`: xterm's logical lines, from the top, are ours, but
