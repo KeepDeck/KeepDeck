@@ -399,12 +399,12 @@ while :; do sleep 0.05; done`),
     expect(await session.release()).toBe("freed");
     await until("its last word heard", () => heardFrom(host(), burst).some((fact) => JSON.stringify(fact) === JSON.stringify({ kind: "freed", session: session.id })));
 
-    // One epoch per layout sent, and a layout sent only when it changed —
-    // here each hole let go moved something too.
+    // One epoch per layout sent, and a layout sent only when it changed or
+    // lets a hole go.
     const sent = laid(host(), start);
     expect(sent.map(({ layout }) => layout.epoch)).toEqual(sent.map((_, i) => i + 1));
     const keys = sent.map(({ layout, terminals }) => JSON.stringify([layout.shown, terminals, layout.blur]));
-    keys.slice(1).forEach((key, i) => expect(key).not.toBe(keys[i]));
+    sent.slice(1).forEach(({ layout }, i) => expect({ changed: keys[i + 1] !== keys[i], gone: layout.gone ?? [] }).not.toEqual({ changed: false, gone: [] }));
     expect(sent[sent.length - 1]).toEqual({ layout: { epoch: sent.length, shown: [], ghost: null, blur: 0, gone: [1] }, terminals: [] });
   });
 });
