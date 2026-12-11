@@ -622,6 +622,34 @@ fn a_view_let_go_is_forgotten_on_the_display_in_its_layout_s_step_and_shows_noth
 }
 
 #[test]
+fn a_claim_naming_a_view_let_go_leaves_the_gesture_to_the_next_claim() {
+    let (terminals, mut ears) = terminals();
+    terminals.metrics(CELL, SCALE);
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    terminals.output(A, lines(0..30));
+    laid_out(&terminals, &mut ears, &[A, B]);
+    // The page lets view 2 go.
+    let listed = [view(A, GRID)];
+    let mut layout = holes(&listed);
+    layout.gone = vec![ViewId(B.0)];
+    terminals.layout(layout, &listed);
+    assert_eq!(ears.expect(B).said, Said::Forgot, "view 2 forgotten");
+    // A gesture held for the page's claim; a late claim names view 2.
+    terminals.scroll(touch(0.0, Phase::Began, 1000));
+    terminals.scroll(touch(10.0, Phase::Changed, 1300));
+    terminals.claim(ViewId(B.0), CssPoint { x: 1.0, y: 1.0 });
+    ears.silent(B);
+    // The claim of the view still shown takes it.
+    terminals.claim(ViewId(A.0), CssPoint { x: 1.0, y: 1.0 });
+    assert_eq!(
+        text(&ears.frame(A).0).lines().next(),
+        Some("line 24"),
+        "two rows above the screen"
+    );
+}
+
+#[test]
 fn a_view_moved_to_another_terminal_is_shown_only_by_it() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
