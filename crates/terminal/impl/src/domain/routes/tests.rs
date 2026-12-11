@@ -214,6 +214,26 @@ fn a_view_let_go_loses_its_route_and_the_display_lets_go_of_it_if_it_had_one() {
 }
 
 #[test]
+fn a_view_only_hidden_keeps_its_route_when_another_is_let_go() {
+    let mut routes = Routes::default();
+    lay(&mut routes, &[shows(1, 10, 80, 24), shows(2, 10, 80, 24)]);
+    // View 2 hidden — a dock tab not shown: laid out no more.
+    lay(&mut routes, &[shows(1, 10, 80, 24)]);
+    let effects = on(&mut routes, laid_letting_go(&[], &[1]));
+    assert_eq!(
+        effects,
+        [
+            Effect::Lay(Laid::new()),
+            Effect::Gone(vec![ViewId(1)]),
+            Effect::Release(ViewId(1)),
+        ],
+        "nothing of view 2"
+    );
+    assert_eq!(routes.route(ViewId(2)), Some(SessionId(10)));
+    assert!(!routes.gone(ViewId(2)));
+}
+
+#[test]
 fn a_view_let_go_is_never_routed_or_listed_again() {
     let mut routes = Routes::default();
     lay(&mut routes, &[shows(1, 10, 80, 24)]);

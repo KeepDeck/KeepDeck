@@ -2156,6 +2156,24 @@ fn a_view_let_go_is_forgotten_whole_and_nothing_that_names_it_after_changes_anyt
 }
 
 #[test]
+fn a_view_only_hidden_keeps_its_row_whole_when_another_is_let_go() {
+    let (mut views, _, _, _) = holding_everything();
+    // V hidden — a dock tab not shown: laid out no more, still the page's,
+    // pinned, gliding, selecting and searching.
+    on(&mut views, laid(vec![(W, SIZE)]));
+    let kept = views.rows[&V].clone();
+    let owed = work(&views);
+    assert_eq!(
+        on(&mut views, Event::Gone(vec![W])),
+        [Effect::Gone(W)],
+        "nothing of V"
+    );
+    assert_eq!(views.rows.get(&V), Some(&kept), "V's row as it was");
+    assert_eq!(work(&views), owed, "V's timers still owed");
+    assert_eq!(views.listed, []);
+}
+
+#[test]
 fn a_view_let_go_takes_the_focus_and_the_caret_and_the_program_hears_it_lost_if_it_heard_it() {
     let mut views = showing(&[V, W]);
     on(&mut views, Event::Focus { view: V, on: true });
