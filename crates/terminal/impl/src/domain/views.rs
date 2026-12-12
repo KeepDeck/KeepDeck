@@ -1327,8 +1327,10 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
 /// one that takes none any more composes nothing, and the program is told
 /// of the focus anew when the focused view's input changes. The first
 /// sizes the terminal: at another size than the terminal's, the terminal
-/// takes it, and its screen's change draws every shown view. Else each
-/// view newly shown, of a new size or whose composition went is drawn.
+/// takes it once the size settles, and its screen's change draws every
+/// shown view then. Each view newly shown, of a new size or whose
+/// composition went is drawn now — with the screen as it stands, cut or
+/// with room to spare.
 fn laid(state: &Views, listed: &[Listed]) -> Next<Views, Effect> {
     let mut next = state.clone();
     let mut order = Vec::new();
@@ -1358,11 +1360,18 @@ fn laid(state: &Views, listed: &[Listed]) -> Next<Views, Effect> {
         Some(first) if first.grid != next.size => {
             let size = first.grid;
             next.size = size;
-            to(next).run(Effect::Size(size))
+            Some(Effect::Size(size))
         }
-        _ => next.drawn(fresh),
+        _ => None,
     };
-    state.focus_told(sized)
+    let Next {
+        state: moved,
+        effects,
+    } = next.drawn(fresh);
+    state.focus_told(Next {
+        state: moved,
+        effects: sized.into_iter().chain(effects).collect(),
+    })
 }
 
 /// The views `views` forgotten whole: each one's row — its place, its

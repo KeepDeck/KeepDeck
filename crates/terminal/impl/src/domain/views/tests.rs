@@ -211,19 +211,19 @@ fn every_shown_view_is_drawn_when_the_screen_changes_in_the_layout_s_order() {
 }
 
 #[test]
-fn the_first_listed_view_sizes_the_terminal_and_the_resize_draws_the_views() {
+fn the_first_listed_view_sizes_the_terminal_and_a_view_of_a_new_size_is_drawn_at_once() {
     let mut views = Views::new(SIZE);
     let effects = on(&mut views, laid(vec![(V, TALL), (W, SIZE)]));
-    assert_eq!(
-        effects,
-        [Effect::Size(TALL)],
-        "the terminal's change draws them"
-    );
+    assert_eq!(effects.first(), Some(&Effect::Size(TALL)), "V sizes it");
+    // The terminal takes the size once it settles: meanwhile each view is
+    // drawn with the screen as it stands.
+    assert_eq!(drawn(&effects), [V, W], "both newly shown");
     // The second listed sizes nothing.
     let effects = on(&mut views, laid(vec![(V, TALL), (W, TALL)]));
     assert_eq!(drawn(&effects), [W], "a new size: drawn, and nothing sized");
     let effects = on(&mut views, laid(vec![(W, SIZE), (V, TALL)]));
-    assert_eq!(effects, [Effect::Size(SIZE)]);
+    assert_eq!(effects.first(), Some(&Effect::Size(SIZE)), "W sizes it");
+    assert_eq!(drawn(&effects), [W], "W's new size; V's stands");
     // Hidden views never size it: with V and W hidden, X's size stands.
     let effects = on(&mut views, laid(vec![(X, SIZE)]));
     assert_eq!(drawn(&effects), [X]);
