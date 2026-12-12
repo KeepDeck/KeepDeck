@@ -46,8 +46,8 @@ Through that port the feeder carries out:
   write of its own after it. Input comes through the terminal's inbox, so
   an answer and the input around it reach the program in the order they
   arose. A fallen screen takes no input.
-- **Size.** The size the terminal's machine owes the program, after the
-  resize-end wait, goes to the PTY's resize.
+- **Size.** After the resize-end wait the terminal's machine gives the size
+  to the screen and the PTY together: the screen is resized, then the PTY.
 
 At most 256 KiB of a terminal's output (`OUTPUT_IN_FLIGHT`) is handed to
 its feeder and not read yet. `Terminals::output` waits past that, so a

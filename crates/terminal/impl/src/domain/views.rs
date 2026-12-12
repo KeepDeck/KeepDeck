@@ -13,9 +13,10 @@
 //!   meanwhile is kept in its row, and the screen's change that shows the
 //!   update ([`Event::Changed`]) draws every shown view as it stands then.
 //! - **The size.** The terminal takes the size of the view listed first: a
-//!   hidden view never sizes it, and it keeps one screen, of that size.
-//!   Every view is drawn at its own size: the history laid out at its
-//!   width, the screen cut to it.
+//!   hidden view never sizes it, and it keeps one screen, which takes that
+//!   size together with its program, once the size settles. Every view is
+//!   drawn at its own size: the history laid out at its width, the screen
+//!   cut to it or with room to spare.
 //! - **The place.** A view follows the newest output, or is pinned to a row
 //!   of the history and a part of a row below that row's top
 //!   ([`Position`]). Output never moves a pinned view; the person's own
@@ -189,7 +190,7 @@ pub struct Views {
     rows: BTreeMap<ViewId, Row>,
     /// The shown views, in the layout's order; the other rows are hidden.
     listed: Vec<ViewId>,
-    /// The terminal's size.
+    /// The size asked of the terminal: its screen's once the size settles.
     size: Grid,
     metrics: Option<Metrics>,
     /// The terminal holds an update open: nothing is drawn but by its
