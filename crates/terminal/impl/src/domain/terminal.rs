@@ -15,9 +15,14 @@
 //!   meanwhile, and a copy of its screen waits for the update to be shown —
 //!   it reads the screen right after that Show; a terminal released first
 //!   copies nothing.
-//! - **The resize-end wait.** The screen takes a new size at once; the
-//!   program hears it after [`SETTLE`] with no other resize, so a drag costs
-//!   it one redraw.
+//! - **The resize-end wait.** The screen and its program take a new size
+//!   together, after [`SETTLE`] with no other resize, so a drag costs the
+//!   program one redraw. A screen never stands at a size its program has not
+//!   heard: a row the program fills to its edge at the size it knows would
+//!   wrap its last cells into the next row's first columns, which the
+//!   program never writes again. Meanwhile the views show the screen at its
+//!   size, cut or with room to spare. A program that has exited hears
+//!   nothing, so its screen takes a size at once.
 //! - **Input readiness.** The deck's input — a task's delivery, mail, an
 //!   agent's `pane_write` — waits [`INPUT_SETTLE`] from the terminal's open,
 //!   so it lands once the program reads input, not in its boot screen; then
@@ -90,7 +95,8 @@ pub struct Hold {
     read: usize,
 }
 
-/// A size waiting for quiet: the size, and its timer's attempt.
+/// A size waiting for quiet: the size, never the one the terminal has, and
+/// its timer's attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settle {
     grid: Grid,
@@ -106,10 +112,11 @@ pub enum Terminal {
         exited: bool,
         /// The program holds an update open.
         hold: Option<Hold>,
-        /// A size waits for quiet before the PTY hears it.
+        /// A size waits for quiet before the screen and the PTY take it.
         settle: Option<Settle>,
-        /// The size the PTY has.
-        pty: Grid,
+        /// The size the screen has, and the PTY — the PTY's last while the
+        /// program ran.
+        size: Grid,
         /// The last attempt given.
         last: Attempt,
         /// A copy waits for the update held open to be shown.
@@ -182,14 +189,14 @@ pub enum Effect {
 }
 
 impl Terminal {
-    /// A terminal alive, nothing held, the PTY at the size it started with,
-    /// silent so far and not ready for the deck's input yet.
-    pub fn new(pty: Grid) -> Terminal {
+    /// A terminal alive, nothing held, its screen and PTY at the size it
+    /// started with, silent so far and not ready for the deck's input yet.
+    pub fn new(size: Grid) -> Terminal {
         Terminal::Running {
             exited: false,
             hold: None,
             settle: None,
-            pty,
+            size,
             last: Attempt::default(),
             copy: false,
             spoke: false,
@@ -240,7 +247,7 @@ pub fn update(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             exited,
             hold,
             settle,
-            pty,
+            size,
             last,
             copy: true,
             spoke,
@@ -250,7 +257,7 @@ pub fn update(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
                 exited,
                 hold,
                 settle,
-                pty,
+                size,
                 last,
                 copy: false,
                 spoke,
@@ -274,7 +281,7 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
         exited,
         hold,
         settle,
-        pty,
+        size,
         last,
         copy,
         spoke,
@@ -288,15 +295,23 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
     let next = last.next();
     // Output with bytes: the program has spoken.
     let spoke = spoke || matches!(event, Event::Fed { read, .. } if read > 0);
-    let running = |hold, settle, pty, last| Terminal::Running {
+    let running = |hold, settle, size, last| Terminal::Running {
         exited,
         hold,
         settle,
-        pty,
+        size,
         last,
         copy,
         spoke,
         ready,
+    };
+    // A screen changed is shown, unless an update is held: its Show does.
+    let shown = |moved: Next<Terminal, Effect>| {
+        if hold.is_some() {
+            moved
+        } else {
+            moved.run(Effect::Show)
+        }
     };
     match event {
         Event::Fed {
@@ -313,9 +328,9 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             match (hold, held) {
                 // Output with no update open, or the update it closed: shown,
                 // the closed one whole.
-                (_, false) => to(running(None, settle, pty, last)).run(Effect::Show),
+                (_, false) => to(running(None, settle, size, last)).run(Effect::Show),
                 (None, true) => {
-                    let holding = to(running(Some(opened), settle, pty, next));
+                    let holding = to(running(Some(opened), settle, size, next));
                     if stopped {
                         // The piece ended with `?2026h`: what came before it
                         // is shown, then the update is held.
@@ -329,14 +344,14 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
                     let read = open.read.saturating_add(read);
                     match (read >= HOLD_BYTES, stopped) {
                         // The limit ends the update, as its timeout does.
-                        (true, false) => to(running(None, settle, pty, last))
+                        (true, false) => to(running(None, settle, size, last))
                             .run(Effect::EndUpdate)
                             .run(Effect::Show),
                         // The limit came before the `?2026h` that ends the
                         // piece, and that one opens a new update: what stands
                         // is shown, and held anew; the mode stays set.
                         (true, true) => {
-                            to(running(Some(opened), settle, pty, next)).run(Effect::Show)
+                            to(running(Some(opened), settle, size, next)).run(Effect::Show)
                         }
                         // A second `?2026h`: the timeout counts from it; the
                         // count goes on from the opening.
@@ -345,7 +360,7 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
                                 attempt: next,
                                 read,
                             };
-                            to(running(Some(rearmed), settle, pty, next))
+                            to(running(Some(rearmed), settle, size, next))
                         }
                         // Output inside the update: its timeout runs on.
                         (false, false) => {
@@ -353,62 +368,74 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
                                 attempt: open.attempt,
                                 read,
                             };
-                            to(running(Some(grown), settle, pty, last))
+                            to(running(Some(grown), settle, size, last))
                         }
                     }
                 }
             }
         }
         Event::HoldOver(attempt) => match hold {
-            Some(open) if open.attempt == attempt => to(running(None, settle, pty, last))
+            Some(open) if open.attempt == attempt => to(running(None, settle, size, last))
                 .run(Effect::EndUpdate)
                 .run(Effect::Show),
             // A late timer of a hold re-armed or ended.
             _ => stay(),
         },
-        Event::Resized(grid) => {
-            let resized = if exited {
-                // No PTY to tell: nothing to wait for.
+        // No PTY to tell: the screen takes the size at once.
+        Event::Resized(grid) if exited => {
+            if grid == size {
                 stay()
             } else {
-                // Each resize restarts the wait.
-                let waiting = Settle {
-                    grid,
-                    attempt: next,
-                };
-                to(running(hold, Some(waiting), pty, next))
-            }
-            .run(Effect::Resize(grid));
-            if hold.is_some() {
-                resized
-            } else {
-                resized.run(Effect::Show)
+                shown(to(running(hold, None, grid, last)).run(Effect::Resize(grid)))
             }
         }
+        // Back to the size the terminal has: nothing waits any more.
+        Event::Resized(grid) if grid == size => match settle {
+            Some(_) => to(running(hold, None, size, last)),
+            None => stay(),
+        },
+        // Each resize restarts the wait; the screen keeps its size meanwhile.
+        Event::Resized(grid) => {
+            let waiting = Settle {
+                grid,
+                attempt: next,
+            };
+            to(running(hold, Some(waiting), size, next))
+        }
+        // Quiet: the screen and the PTY take the size together.
         Event::Settled(attempt) => match settle {
             Some(waited) if waited.attempt == attempt => {
-                if waited.grid == pty {
-                    to(running(hold, None, pty, last))
-                } else {
-                    to(running(hold, None, waited.grid, last)).run(Effect::PtySize(waited.grid))
-                }
+                let grid = waited.grid;
+                shown(
+                    to(running(hold, None, grid, last))
+                        .run(Effect::Resize(grid))
+                        .run(Effect::PtySize(grid)),
+                )
             }
             // A late timer of a wait restarted or dropped.
             _ => stay(),
         },
         Event::Exited if exited => stay(),
-        // No PTY to tell any more; an open update still ends by its timeout
-        // or the limit.
-        Event::Exited => to(Terminal::Running {
-            exited: true,
-            hold,
-            settle: None,
-            pty,
-            last,
-            copy,
-            spoke,
-            ready,
-        }),
+        // No PTY to tell any more: a size still waiting is the screen's at
+        // once. An open update still ends by its timeout or the limit.
+        Event::Exited => {
+            let ended = |size| {
+                to(Terminal::Running {
+                    exited: true,
+                    hold,
+                    settle: None,
+                    size,
+                    last,
+                    copy,
+                    spoke,
+                    ready,
+                })
+            };
+            match settle {
+                Some(waited) => shown(ended(waited.grid).run(Effect::Resize(waited.grid))),
+                None => ended(size),
+            }
+        }
         // The two ways out — the lifecycle's command, or the end of the
         // page life it was opened in; an exit frees nothing.
         Event::Release | Event::PageGone => to(Terminal::Released).run(Effect::Free),
@@ -417,7 +444,7 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             exited,
             hold,
             settle,
-            pty,
+            size,
             last,
             copy: true,
             spoke,
@@ -433,7 +460,7 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             exited,
             hold,
             settle,
-            pty,
+            size,
             last,
             copy,
             spoke,

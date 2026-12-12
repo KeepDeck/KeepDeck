@@ -732,13 +732,10 @@ fn a_view_shows_the_terminal_at_its_own_height_and_the_first_listed_sizes_it() {
         ..view(A, short)
     };
     lay(&terminals, &[view(A, tall), second]);
+    // Each view is drawn at once, the screen as it stands under its history.
     let (first, _) = ears.frame(A);
     assert_eq!(first.rows.len(), 8, "A's 8 rows");
-    assert_eq!(
-        text(&first).lines().next(),
-        Some("line 2"),
-        "grown, the screen took back lines of its history"
-    );
+    assert_eq!(text(&first).lines().next(), Some("line 2"));
     let cut = text(&ears.frame(B).0);
     assert_eq!(
         cut, "line 7\nline 8",
@@ -750,6 +747,15 @@ fn a_view_shows_the_terminal_at_its_own_height_and_the_first_listed_sizes_it() {
         Said::Sized(tall),
         "the program hears the first's size"
     );
+    // The screen takes it with the program, and both views are drawn again.
+    let (grown, _) = ears.frame(A);
+    assert_eq!(grown.rows.len(), 8);
+    assert_eq!(
+        text(&grown).lines().next(),
+        Some("line 2"),
+        "grown, the screen took back lines of its history"
+    );
+    assert_eq!(text(&ears.frame(B).0), cut);
     ears.silent(A);
     ears.silent(B);
 }
@@ -1228,7 +1234,7 @@ fn an_update_left_open_is_shown_at_its_timeout() {
 }
 
 #[test]
-fn the_screen_resizes_at_once_and_the_pty_hears_the_last_size_after_quiet() {
+fn a_view_is_drawn_at_once_and_the_screen_and_the_pty_take_the_last_size_after_quiet() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     let sizes = [
@@ -1240,10 +1246,13 @@ fn the_screen_resizes_at_once_and_the_pty_hears_the_last_size_after_quiet() {
     lay(&terminals, &[view(A, sizes[1])]);
     let last = Instant::now();
     lay(&terminals, &[view(A, sizes[2])]);
-    for grid in sizes {
+    for _ in sizes {
         let (frame, at) = ears.frame(A);
-        assert_eq!(frame.rows.len(), usize::from(grid.rows));
-        assert_eq!(frame.rows[0].cells.len(), usize::from(grid.cols));
+        assert_eq!(
+            frame.rows.len(),
+            usize::from(GRID.rows),
+            "the screen as it stands"
+        );
         assert!(at < last + SETTLE, "at once");
     }
     let heard = ears.expect(A);
@@ -1253,6 +1262,44 @@ fn the_screen_resizes_at_once_and_the_pty_hears_the_last_size_after_quiet() {
         "after {:?} of quiet",
         heard.at - last
     );
+    let (frame, _) = ears.frame(A);
+    assert_eq!(
+        frame.rows.len(),
+        usize::from(sizes[2].rows),
+        "the screen took it"
+    );
+    assert_eq!(frame.rows[0].cells.len(), usize::from(sizes[2].cols));
+    ears.silent(A);
+}
+
+#[test]
+fn a_row_the_program_fills_while_a_size_waits_wraps_nothing_into_the_next() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
+    // A full-screen program: the alternate screen is cut to a new width,
+    // never laid out anew.
+    terminals.output(A, bytes("\x1b[?1049h"));
+    let _ = ears.frame(A);
+    // The view narrows by two columns and comes back before quiet. The
+    // program hears neither, and fills a row at the width it knows.
+    let narrow = Grid {
+        cols: GRID.cols - 2,
+        ..GRID
+    };
+    lay(&terminals, &[view(A, narrow)]);
+    let _ = ears.frame(A);
+    let row = "0123456789".repeat(2);
+    terminals.output(A, bytes(&format!("\x1b[3;1H{row}")));
+    let _ = ears.frame(A);
+    lay(&terminals, &[view(A, GRID)]);
+    let (frame, _) = ears.frame(A);
+    assert_eq!(
+        text(&frame),
+        format!("\n\n{row}"),
+        "the row whole, nothing wrapped into the next"
+    );
+    // Its screen never stood at a size it did not hear: nothing to tell.
     ears.silent(A);
 }
 
@@ -1362,10 +1409,13 @@ fn an_exited_terminal_still_shows_and_a_released_one_shows_nothing() {
     assert_eq!(text(&ears.frame(A).0), "done");
     terminals.exited(A);
     let grid = Grid { cols: 30, rows: 6 };
+    let sent = Instant::now();
     lay(&terminals, &[view(A, grid)]);
-    let (frame, _) = ears.frame(A);
+    assert_eq!(text(&ears.frame(A).0), "done", "its view drawn at once");
+    let (frame, at) = ears.frame(A);
     assert_eq!(frame.rows.len(), usize::from(grid.rows), "it still shows");
     assert_eq!(text(&frame), "done");
+    assert!(at < sent + SETTLE, "at once: no PTY to wait for");
     ears.silent(A);
     terminals.release(A);
     assert_eq!(ears.expect(A).said, Said::Released, "its view let go");

@@ -268,20 +268,13 @@ fn a_late_timeout_changes_nothing() {
 }
 
 #[test]
-fn a_resize_resizes_the_screen_at_once_and_waits_for_quiet() {
+fn a_resize_waits_for_quiet_and_the_screen_keeps_its_size_meanwhile() {
     let mut terminal = Terminal::new(START);
-    assert_eq!(
-        on(&mut terminal, Event::Resized(WIDE)),
-        [Effect::Resize(WIDE), Effect::Show]
-    );
-    assert!(settle_timer(&terminal).is_some(), "the PTY waits");
+    assert_eq!(on(&mut terminal, Event::Resized(WIDE)), []);
+    assert!(settle_timer(&terminal).is_some(), "the size waits");
 
-    // While an update is held, the screen resizes and nothing is shown.
     let mut terminal = held();
-    assert_eq!(
-        on(&mut terminal, Event::Resized(WIDE)),
-        [Effect::Resize(WIDE)]
-    );
+    assert_eq!(on(&mut terminal, Event::Resized(WIDE)), []);
     assert!(settle_timer(&terminal).is_some());
     assert!(hold(&terminal).is_some(), "the hold stays");
 }
@@ -296,27 +289,52 @@ fn each_resize_restarts_the_wait() {
     assert_ne!(second, first, "a new wait, counted from now");
     assert_eq!(
         on(&mut terminal, Event::Settled(second)),
-        [Effect::PtySize(NARROW)],
+        [
+            Effect::Resize(NARROW),
+            Effect::PtySize(NARROW),
+            Effect::Show
+        ],
         "the last size"
     );
 }
 
 #[test]
-fn quiet_tells_the_pty_a_size_it_does_not_have() {
+fn quiet_gives_the_screen_and_the_pty_the_size_together() {
     let mut terminal = Terminal::new(START);
     on(&mut terminal, Event::Resized(WIDE));
     let attempt = settle_timer(&terminal).expect("a wait runs");
     assert_eq!(
         on(&mut terminal, Event::Settled(attempt)),
-        [Effect::PtySize(WIDE)]
+        [Effect::Resize(WIDE), Effect::PtySize(WIDE), Effect::Show]
     );
     assert_eq!(settle_timer(&terminal), None, "the wait is over");
 
-    // Back to the size the PTY has: nothing to tell.
-    on(&mut terminal, Event::Resized(NARROW));
+    // While an update is held, nothing is shown: its Show does.
+    let mut terminal = held();
     on(&mut terminal, Event::Resized(WIDE));
     let attempt = settle_timer(&terminal).expect("a wait runs");
-    assert_eq!(on(&mut terminal, Event::Settled(attempt)), []);
+    assert_eq!(
+        on(&mut terminal, Event::Settled(attempt)),
+        [Effect::Resize(WIDE), Effect::PtySize(WIDE)]
+    );
+    assert!(hold(&terminal).is_some(), "the hold stays");
+}
+
+#[test]
+fn a_size_back_before_quiet_leaves_the_screen_and_the_pty_as_they_are() {
+    // The screen never stood at a size its program did not hear: rows the
+    // program fills at its width have nothing to wrap into the next row.
+    let mut terminal = Terminal::new(START);
+    on(&mut terminal, Event::Resized(NARROW));
+    let first = settle_timer(&terminal).expect("a wait runs");
+    assert_eq!(on(&mut terminal, Event::Resized(START)), []);
+    assert_eq!(settle_timer(&terminal), None, "nothing waits");
+    assert_eq!(on(&mut terminal, Event::Settled(first)), [], "a late wait");
+    assert_eq!(
+        on(&mut terminal, Event::Resized(START)),
+        [],
+        "no wait for it"
+    );
     assert_eq!(settle_timer(&terminal), None);
 }
 
@@ -332,18 +350,28 @@ fn a_late_wait_changes_nothing() {
 }
 
 #[test]
-fn an_exit_drops_the_wait_and_keeps_the_hold() {
+fn an_exit_gives_the_screen_the_size_waiting_and_keeps_the_hold() {
     let mut terminal = held();
     on(&mut terminal, Event::Resized(WIDE));
     let open = hold(&terminal);
     assert_eq!(
         on(&mut terminal, Event::Exited),
-        [],
-        "an exit frees nothing"
+        [Effect::Resize(WIDE)],
+        "no PTY to wait for; an exit frees nothing"
     );
     assert_eq!(settle_timer(&terminal), None, "no PTY to tell");
     assert_eq!(hold(&terminal), open, "its timeout or the limit ends it");
     assert!(matches!(terminal, Terminal::Running { exited: true, .. }));
+
+    let mut terminal = started();
+    on(&mut terminal, Event::Resized(WIDE));
+    assert_eq!(
+        on(&mut terminal, Event::Exited),
+        [Effect::Resize(WIDE), Effect::Show]
+    );
+
+    let mut terminal = started();
+    assert_eq!(on(&mut terminal, Event::Exited), [], "no size waiting");
 }
 
 #[test]
@@ -355,6 +383,11 @@ fn after_an_exit_a_resize_shows_and_waits_for_nothing() {
         [Effect::Resize(WIDE), Effect::Show]
     );
     assert_eq!(settle_timer(&terminal), None);
+    assert_eq!(
+        on(&mut terminal, Event::Resized(WIDE)),
+        [],
+        "the size it has"
+    );
 
     let mut terminal = held();
     on(&mut terminal, Event::Exited);
@@ -436,10 +469,7 @@ fn a_copy_waits_for_the_held_update_to_be_shown() {
     assert_eq!(on(&mut terminal, Event::Copy), [], "never half an update");
     assert_eq!(on(&mut terminal, Event::Copy), [], "one read for both");
     assert_eq!(on(&mut terminal, inside(100)), []);
-    assert_eq!(
-        on(&mut terminal, Event::Resized(WIDE)),
-        [Effect::Resize(WIDE)]
-    );
+    assert_eq!(on(&mut terminal, Event::Resized(WIDE)), []);
     assert_eq!(
         on(&mut terminal, closing(10)),
         [Effect::Show, Effect::Copy],
