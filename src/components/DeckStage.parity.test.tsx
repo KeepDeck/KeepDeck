@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { teamActsIn, teamedWorkspace } from "../domain/deck/reducer.testSupport";
 import { boardsOff, createAgentStatusTracker, createUsageManager } from "../app/testing";
 import { AppRuntimeProvider } from "../app/runtimeContext";
-import { appCss, pageCss } from "../styles/testSupport";
+import { appCss, pageCss, readStyles, ruleBody } from "../styles/testSupport";
 
 vi.mock("./agent/AgentTerminal", () => ({
   AgentTerminal: vi.fn(() => null),
@@ -26,8 +26,10 @@ import { present } from "@keepdeck/plugin-api/testing";
  * happy-dom lays nothing out, so the boxes come from a model of CSS grid
  * placement over equal `1fr` tracks: the browser's part, not the product's —
  * the rule that picks the tracks and spans is DeckStage's and `layout.ts`'s,
- * and is only ever read here. The file it writes is the reference the even
- * arrangement that replaces this grid must reproduce.
+ * and is only ever read here. What the model takes for granted of the boxes
+ * between the stage's corner and a tile is asserted on the same cascade. The
+ * file it writes is the reference the even arrangement that replaces this
+ * grid must reproduce.
  */
 
 /** The stage boxes (`.deck__workspace`), dock closed: a window of 800×500
@@ -72,6 +74,33 @@ function tracks(template: string): number {
   const match = /^repeat\((\d+), 1fr\)$/.exec(template);
   if (!match) throw new Error(`the model knows only equal 1fr tracks, got "${template}"`);
   return Number(match[1]);
+}
+
+/** The values a box property may hold for the model to stand. happy-dom
+ * reports only what the cascade declares, so "" is a property left at its
+ * initial value. */
+const HOLDS = {
+  zero: ["", "0", "0px"],
+  auto: ["", "auto"],
+  none: ["", "none"],
+  stretch: ["", "auto", "normal", "stretch"],
+} as const;
+
+/** The four sides of a property: `margin-*` → `margin-top` … `margin-left`. */
+const sides = (pattern: string) =>
+  ["top", "right", "bottom", "left"].map((side) => pattern.replace("*", side));
+
+const each = (properties: string[], values: readonly string[]) =>
+  Object.fromEntries(properties.map((property) => [property, values]));
+
+/** What one box breaks of what the model takes for granted: each property
+ * whose computed value is none of those it may hold. */
+function broken(box: Element, holds: Record<string, readonly string[]>): string[] {
+  const style = getComputedStyle(box);
+  return Object.entries(holds).flatMap(([property, values]) => {
+    const value = style.getPropertyValue(property);
+    return values.includes(value) ? [] : [`.${box.classList[0]} ${property}: "${value}"`];
+  });
 }
 
 /** A tile's column span: `span s`, or 1 with no placement of its own. */
@@ -230,7 +259,15 @@ describe("DeckStage — the even grid's parity reference", () => {
     act(() => root.render(stageWith(n, tray)));
     try {
       const grid = present(document.querySelector<HTMLElement>(".deck__workspace .deck__grid"), "the grid");
-      expect(document.querySelector(".deck__tray") !== null).toBe(tray);
+      const gridwrap = present(grid.parentElement, "the grid's wrap");
+      const workspace = present(gridwrap.parentElement, "the stage box");
+      // The stage box's column: the grid's wrap, then the tray when it
+      // shows — nothing else takes a share of its height.
+      expect([...workspace.children].map((child) => child.className)).toEqual(
+        tray ? ["deck__gridwrap", "deck__tray"] : ["deck__gridwrap"],
+      );
+      // Every item the grid places is a tile: anything else would take a cell.
+      expect([...grid.children].filter((child) => !child.matches("section.pane"))).toEqual([]);
 
       const style = getComputedStyle(grid);
       const chrome: Chrome = {
@@ -245,14 +282,46 @@ describe("DeckStage — the even grid's parity reference", () => {
       };
 
       const shown = [...grid.children].filter(
-        (el): el is HTMLElement =>
-          el instanceof HTMLElement && el.matches("section.pane") && getComputedStyle(el).display !== "none",
+        (el): el is HTMLElement => el instanceof HTMLElement && getComputedStyle(el).display !== "none",
       );
-      // Equal `1fr` tracks: no tile holds its track open by a size of its own.
-      for (const tile of shown) {
-        const tileStyle = getComputedStyle(tile);
-        expect([length(tileStyle.minWidth), length(tileStyle.minHeight)]).toEqual([0, 0]);
-      }
+      // The model's boxes, from the stage's corner to each tile's edges.
+      expect([
+        // The stage box is the workspace's own: its column starts at its corner.
+        ...broken(workspace, {
+          display: ["flex"],
+          "flex-direction": ["column"],
+          ...each([...sides("padding-*"), ...sides("border-*-width"), "gap", "row-gap"], HOLDS.zero),
+        }),
+        // The wrap takes all the column but the tray's row, and is the
+        // grid's containing block.
+        ...broken(gridwrap, {
+          position: ["relative"],
+          "flex-grow": ["1"],
+          ...each([...sides("margin-*"), ...sides("border-*-width")], HOLDS.zero),
+        }),
+        // The grid fills the wrap (its `inset`, which happy-dom drops, is
+        // read from the sheet below), one gap both ways, placed row by row.
+        ...broken(grid, {
+          position: ["absolute"],
+          display: ["grid"],
+          ...each([...sides("*"), ...sides("margin-*"), ...sides("border-*-width")], HOLDS.zero),
+          ...each(["width", "height"], HOLDS.auto),
+          ...each(["max-width", "max-height"], HOLDS.none),
+          ...each(["row-gap", "column-gap"], ["", style.gap]),
+          "grid-auto-flow": ["", "row"],
+        }),
+        // Each tile fills its area, and none holds its `1fr` track open by a
+        // size of its own: the tracks are equal.
+        ...shown.flatMap((tile) =>
+          broken(tile, {
+            ...each(sides("margin-*"), HOLDS.zero),
+            ...each(["align-self", "justify-self"], HOLDS.stretch),
+            ...each(["width", "height"], HOLDS.auto),
+            ...each(["max-width", "max-height"], HOLDS.none),
+            ...each(["min-width", "min-height"], ["0", "0px"]),
+          }),
+        ),
+      ]).toEqual([]);
 
       const tiles = lay(
         stage,
@@ -269,6 +338,8 @@ describe("DeckStage — the even grid's parity reference", () => {
   }
 
   it("lays out n = 1..16 agents on each stage, with and without the tray's row, as the reference holds", async () => {
+    // The grid fills its wrap: happy-dom drops `inset`, so the sheet says it.
+    expect(ruleBody(readStyles("deck.css"), ".deck__grid").inset).toBe("0");
     let chrome: Chrome | null = null;
     const cases: string[] = [];
     for (const stage of STAGES) {
