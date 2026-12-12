@@ -115,6 +115,16 @@ fn decrqm_2026_is_not_recognized_as_in_xterm() {
 }
 
 #[test]
+fn decrqm_2027_is_permanently_set_whatever_the_program_says() {
+    // The screen lays text out by grapheme cluster: a program that asks
+    // measures its rows as the screen does.
+    assert_eq!(
+        answer(b"\x1b[?2027$p\x1b[?2027l\x1b[?2027$p\x1b[?2027h\x1b[?2027$p"),
+        "\x1b[?2027;3$y".repeat(3)
+    );
+}
+
+#[test]
 fn xtwinops_answers_nothing() {
     for query in [
         &b"\x1b[18t"[..],

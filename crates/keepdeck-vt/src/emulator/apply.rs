@@ -507,7 +507,8 @@ impl State {
     }
 
     /// DECRQM's answer for a DEC private mode (`requestMode`): 0 for one
-    /// xterm 5.5 does not know, 2026 included.
+    /// xterm 5.5 does not know, 2026 included — but 2027, which this screen
+    /// keeps whatever it is told.
     fn private_mode_state(&self, mode: i32) -> u8 {
         let mouse = self.modes.mouse;
         let on = match mode {
@@ -515,6 +516,13 @@ impl State {
             6 => self.screen_modes.origin,
             7 => self.screen_modes.wraparound,
             8 => return PERMANENTLY_SET,
+            // Grapheme clusters: the screen always lays text out a cluster
+            // to a cell, as wide as `width` measures it. A program that asks
+            // measures its rows the same way; told the mode is unknown, one
+            // measures each code point on its own — an emoji with VS16 a
+            // column narrower than here — and its full rows overflow into
+            // the next row's first columns.
+            2027 => return PERMANENTLY_SET,
             9 => mouse.tracking == MouseTracking::X10,
             12 => self.cursor.blink,
             25 => !self.cursor.hidden,
