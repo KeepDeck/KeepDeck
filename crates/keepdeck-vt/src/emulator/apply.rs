@@ -517,10 +517,11 @@ impl State {
             7 => self.screen_modes.wraparound,
             8 => return PERMANENTLY_SET,
             // Grapheme clusters: the screen always lays text out a cluster
-            // to a cell, as wide as `width` measures it. A program that asks
-            // measures its rows the same way; told the mode is unknown, one
-            // measures each code point on its own — an emoji with VS16 a
-            // column narrower than here — and its full rows overflow into
+            // to a cell, as wide as `width` measures it. A program told so
+            // measures its rows by cluster too — by its own widths, which
+            // may still differ on rare clusters. Told the mode is unknown,
+            // one measures each code point on its own — an emoji with VS16
+            // a column narrower than here — and its full rows overflow into
             // the next row's first columns.
             2027 => return PERMANENTLY_SET,
             9 => mouse.tracking == MouseTracking::X10,

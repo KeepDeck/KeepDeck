@@ -1,6 +1,6 @@
 //! Replies to the program's queries, as xterm 5.5 answers them under
-//! KeepDeck's options (and as the browser terminal answers a colour query):
-//! the edges a reader looks for.
+//! KeepDeck's options (and as the browser terminal answers a colour query) —
+//! but DECRQM 2027, which the screen keeps set: the edges a reader looks for.
 
 use keepdeck_vt::{CursorShape, Palette, Setup, VtEmulator};
 
@@ -116,8 +116,8 @@ fn decrqm_2026_is_not_recognized_as_in_xterm() {
 
 #[test]
 fn decrqm_2027_is_permanently_set_whatever_the_program_says() {
-    // The screen lays text out by grapheme cluster: a program that asks
-    // measures its rows as the screen does.
+    // Not xterm's answer: the screen lays text out by grapheme cluster,
+    // whatever it is told, so a program that asks measures by cluster too.
     assert_eq!(
         answer(b"\x1b[?2027$p\x1b[?2027l\x1b[?2027$p\x1b[?2027h\x1b[?2027$p"),
         "\x1b[?2027;3$y".repeat(3)
