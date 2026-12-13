@@ -33,6 +33,7 @@ export const deckStageCallbacks = () => ({
   onDisbandTeam: vi.fn(),
   onResumeTeam: vi.fn(),
   onSuspendTeam: vi.fn(),
+  onShapeTeam: vi.fn(),
   onPaneTitle: vi.fn(),
   onStartFresh: vi.fn(),
   onResumeAgent: vi.fn(),
@@ -114,6 +115,7 @@ export const deckStageProps = <Case extends DeckStageCase>(
   restartEpochs: {},
   frameOf,
   teamActsOf: teamActsIn(stageCase.workspaces),
+  arrangement: null,
   ...callbacks,
   ...stageCase,
 });

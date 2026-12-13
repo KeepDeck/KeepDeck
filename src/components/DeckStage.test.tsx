@@ -106,6 +106,8 @@ import { AgentTerminal } from "./agent/AgentTerminal";
 import { AgentPane } from "./agent/AgentPane";
 import type * as AgentPaneModule from "./agent/AgentPane";
 import { NO_TEAMS_WORD } from "../presentation/stageView";
+import { SHAPE_WORDS } from "../presentation/arrangementWords";
+import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 import { present } from "@keepdeck/plugin-api/testing";
 import { statusEdge } from "../testing/values.test-support";
 import type { SessionHandle } from "../domain/journal";
@@ -696,12 +698,16 @@ describe("DeckStage — the teams level", () => {
     // No "Open" line: the whole card is the way in. Opening the menu is not
     // entering the team either.
     // Every line is there; one that cannot act says why under it.
+    // The team's shape follows its acts; not heard yet, its lines wait.
     expect(menuItems()).toEqual([
       "Add member",
       "Rename",
       "Resume teamNo agent on this team is stopped.",
       "Suspend team",
       "Disband",
+      `Even grid${SHAPE_WORDS.notReady}`,
+      `Lead + others${SHAPE_WORDS.notReady}`,
+      `Undo${SHAPE_WORDS.notReady}`,
     ]);
     expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
     act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][4].click());
@@ -715,6 +721,9 @@ describe("DeckStage — the teams level", () => {
       "Suspend teamThis team has no agents.",
       "Disband",
       "Retry the worktree",
+      `Even grid${SHAPE_WORDS.notReady}`,
+      `Lead + others${SHAPE_WORDS.notReady}`,
+      `Undo${SHAPE_WORDS.notReady}`,
     ]);
     act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][5].click());
     expect(callbacks.onRetryProvision).toHaveBeenCalledWith("ws-1", "team-2");
@@ -722,6 +731,36 @@ describe("DeckStage — the teams level", () => {
     menuOf("team-2");
     act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][0].click());
     expect(callbacks.onAddTeamMember).toHaveBeenCalledWith("ws-1", "team-2");
+    expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
+  });
+
+  it("asks a team's arrangement for the shape a line of its card's ⋯ names, as the snapshot offers it — without opening the team itself", () => {
+    const arrangement: Snapshot = {
+      seen: 1,
+      read: true,
+      teams: [
+        {
+          team: "team-1",
+          custom: false,
+          places: ["pane-1", "pane-2"],
+          lead: "pane-1",
+          offers: { even: { kind: "refused", refusal: { kind: "alreadyEven" } }, leadOthers: { kind: "open" }, undo: { kind: "refused", refusal: { kind: "nothingToUndo" } } },
+          undo: null,
+        },
+      ],
+    };
+    render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } }, arrangement });
+    const open = () => act(() => present(card("team-1").querySelector<HTMLButtonElement>("button[aria-label='Team api actions']"), "the api menu").click());
+    open();
+    const items = () => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")];
+    // The lead by its name on the stage; a rule before the shape's lines.
+    expect(menuItems().slice(-3)).toEqual(["Even gridAlready an even grid", "Codex 1 + others", "UndoNothing to undo"]);
+    expect(document.querySelectorAll("[role='separator']")).toHaveLength(1);
+    act(() => items()[items().length - 3].click());
+    expect(callbacks.onShapeTeam).not.toHaveBeenCalled();
+    act(() => items()[items().length - 2].click());
+    expect(callbacks.onShapeTeam).toHaveBeenCalledWith("ws-1", "team-1", { kind: "leadOthers" });
+    // The outcome opens the team, not the card's own click.
     expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
   });
 

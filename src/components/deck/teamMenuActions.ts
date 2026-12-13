@@ -3,7 +3,8 @@
  * mapping, for the card's ⋯ and the team crumb's alike, so the two menus
  * cannot perform a line differently.
  */
-import type { TeamMenuItem } from "../../presentation/teamMenuView";
+import type { Intent } from "../../ipc/generated/arrangement/Intent";
+import { SHAPE_INTENTS, type TeamMenuItem } from "../../presentation/teamMenuView";
 import type { MenuAction } from "../../ui/MenuButton";
 
 export interface TeamMenuActs {
@@ -13,6 +14,8 @@ export interface TeamMenuActs {
   suspend(): void;
   disband(): void;
   retry(): void;
+  /** Ask the team's arrangement `intent` — a line of its shape. */
+  shape(intent: Intent): void;
 }
 
 export function teamMenuActions(items: readonly TeamMenuItem[], acts: TeamMenuActs): MenuAction[] {
@@ -21,6 +24,7 @@ export function teamMenuActions(items: readonly TeamMenuItem[], acts: TeamMenuAc
     label: item.label,
     disabled: item.refusal !== null,
     refusal: item.refusal ?? undefined,
+    separatorBefore: item.separatorBefore,
     onSelect: () => {
       switch (item.action) {
         case "add-member":
@@ -35,6 +39,10 @@ export function teamMenuActions(items: readonly TeamMenuItem[], acts: TeamMenuAc
           return acts.disband();
         case "retry":
           return acts.retry();
+        case "even-grid":
+        case "lead-others":
+        case "undo":
+          return acts.shape(SHAPE_INTENTS[item.action]);
       }
     },
   }));

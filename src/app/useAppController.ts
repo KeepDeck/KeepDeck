@@ -8,6 +8,7 @@ import {
 import { useAgentDialog } from "./useAgentDialog";
 import { useAgentRunView } from "./useAgentRunView";
 import { useAgents } from "./useAgents";
+import { useArrangementSnapshot } from "./useArrangementSnapshot";
 import type { AppRuntime } from "./runtime";
 import { useAppCloseFlow, useApplicationUiBinding } from "./useApplicationUi";
 import { useContributions, useInstalledPlugins, unavailableAgentReasons } from "../plugins";
@@ -45,6 +46,7 @@ import {
   paneHotkeyTarget,
   openTeamOf,
   paneInFront,
+  paneTitleIn,
   resolveSelectedPaneId,
   stagePanes,
   visibleWorkspaces,
@@ -69,7 +71,8 @@ import type { WorkspaceCrumbView } from "../presentation/workspaceCrumbView";
 import { stripView } from "../presentation/stripView";
 import { needsYouRows, type NeedsYouRow } from "../presentation/needsYouView";
 import { teamBranchOf, teamHead } from "../presentation/teamCardView";
-import { teamMenuView } from "../presentation/teamMenuView";
+import { teamMenuView, teamShapeOf } from "../presentation/teamMenuView";
+import type { Intent } from "../ipc/generated/arrangement/Intent";
 import { pickFolder } from "../ipc/dialogs";
 import { useWelcomeFlow } from "./useWelcomeFlow";
 import { useArchiveFlow } from "./useArchiveFlow";
@@ -95,6 +98,9 @@ export function useAppController(runtime: AppRuntime) {
       });
   }, []);
   const deck = useDeck(runtime.deckStore);
+  // The arrangement machine's last snapshot: each team's shape, which a
+  // team's ⋯ offers the shape's lines by.
+  const arrangement = useArrangementSnapshot(runtime.arrangementFeed);
   const paneViewActions = runtime.paneViewActions;
   const { agents, loading: agentsLoading } = useAgents();
   const installedPlugins = useInstalledPlugins(pluginHost);
@@ -432,6 +438,8 @@ export function useAppController(runtime: AppRuntime) {
   if (restoring || !spawnCtx || !settings) {
     return { ready: false as const };
   }
+  /** The open team's shape, as the arrangement's snapshot says it. */
+  const openShape = openTeam ? teamShapeOf(arrangement, openTeam.id) : null;
   /** The bar's level, composed HERE like every other door: whether a
    * control exists is a policy about the app's state, and the bar's whole
    * say in it is a null check. */
@@ -448,12 +456,20 @@ export function useAppController(runtime: AppRuntime) {
             if (canAddMember) void agentFlow.openFor(active, { kind: "member", teamId: openTeam.id });
           },
           // The card's very lines, through the same doors the card's take.
-          menu: teamMenuView(active, openTeam, orchestrator.teamActs(active.id, openTeam.id), "crumb"),
+          menu: teamMenuView(
+            active,
+            openTeam,
+            orchestrator.teamActs(active.id, openTeam.id),
+            "crumb",
+            openShape,
+            (paneId) => paneTitleIn(active, paneId, runtime.deckStore.titleAgents()),
+          ),
           onRename: (name: string) => deck.renameTeam(active.id, openTeam.id, name),
           onResume: () => runtime.application.resumeTeam(active.id, openTeam.id),
           onSuspend: () => teamSuspendFlow.request(active.id, openTeam.id),
           onDisband: () => closeFlow.requestDisbandTeam(active.id, openTeam.id),
           onRetry: () => runtime.application.retryProvisioning(active.id, openTeam.id),
+          onShape: (intent: Intent) => void runtime.stageActions.shape(active.id, openTeam.id, intent, "crumb"),
         }
       : {
           kind: "teams",
@@ -469,6 +485,7 @@ export function useAppController(runtime: AppRuntime) {
     agents,
     agentsLoading,
     alertSeq,
+    arrangement,
     barLevel,
     canOpenDialog,
     closeFlow,

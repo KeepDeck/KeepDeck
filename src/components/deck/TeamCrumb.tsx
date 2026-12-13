@@ -25,6 +25,7 @@ export function TeamCrumb({
   onSuspend,
   onDisband,
   onRetry,
+  onShape,
 }: Extract<BarLevel, { kind: "team" }>) {
   // One crumb, one team: the key is constant, the caller keys the crumb.
   const rename = useInlineRename((_key, next) => onRename(next));
@@ -35,6 +36,7 @@ export function TeamCrumb({
     suspend: onSuspend,
     disband: onDisband,
     retry: onRetry,
+    shape: onShape,
   });
   return (
     <>

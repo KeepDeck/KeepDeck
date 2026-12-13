@@ -80,6 +80,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     agents,
     agentsLoading,
     alertSeq,
+    arrangement,
     barLevel,
     canOpenDialog,
     canCloseDialog,
@@ -240,6 +241,8 @@ function App({ runtime }: { runtime: AppRuntime }) {
               teamActsOf={orchestrator.teamActs}
               onResumeTeam={runtime.application.resumeTeam}
               onSuspendTeam={teamSuspendFlow.request}
+              arrangement={arrangement}
+              onShapeTeam={(wsId, teamId, intent) => void runtime.stageActions.shape(wsId, teamId, intent, "card")}
               onPaneTitle={deck.setPaneAutoTitle}
               idleBlocked={runView.blocked}
               wakeFailed={runView.wakeFailed}

@@ -37,6 +37,7 @@ import {
   type Workspace,
 } from "../domain/deck";
 import { foldFrame, type PaneActivity } from "../domain/status";
+import type { TeamShape } from "../ipc/generated/arrangement/TeamShape";
 import type { HeldBoard } from "./tasks/boardView";
 import { countsLine } from "./tasks/teamCardTasksLine";
 import { teamMenuView, type TeamMenuItem } from "./teamMenuView";
@@ -89,8 +90,9 @@ export interface TeamCardView {
   /** The card's classes: its dot's tone, and the pending rim. */
   className: string;
   /** The ⋯ menu's lines, each with why it is refused right now. Opening is
-   * not one: the whole card is the way in. Empty for a team the
-   * orchestrator no longer holds. */
+   * not one: the whole card is the way in — though a line of the team's
+   * shape opens the team, once its arrangement answered, so the shape is
+   * seen. Empty for a team the orchestrator no longer holds. */
   menu: readonly TeamMenuItem[];
 }
 
@@ -145,6 +147,11 @@ export function teamCardsViewOn(
   /** Whom each team's Suspend and Resume would take — the orchestrator's
    * answer, the one its doors act on. */
   actsOf: (teamId: string) => TeamActs | null,
+  /** Each team's shape — the arrangement's answer its menu offers the
+   * shape's lines by — or null while it is not heard. */
+  shapeOf: (teamId: string) => TeamShape | null,
+  /** A pane's name, by its id; null for none. */
+  nameOf: (paneId: string) => string | null,
 ): TeamCardView[] {
   return teamsOf(ws).map((team) =>
     teamCardView(
@@ -154,6 +161,8 @@ export function teamCardsViewOn(
       actsOf(team.id),
       teamHead(team, heads),
       board ? countsLine(board.teams[team.id]?.counts) : null,
+      shapeOf(team.id),
+      nameOf,
     ),
   );
 }
@@ -169,6 +178,9 @@ function teamCardView(
   /** The card's line about its board, or null while the board is not read
    * or the team has no tasks. */
   tasksLine: string | null,
+  /** The team's shape, or null while it is not heard. */
+  shape: TeamShape | null,
+  nameOf: (paneId: string) => string | null,
 ): TeamCardView {
   const creating = team.location.kind === "provisioning";
   const dot = teamDot(team, activities);
@@ -183,6 +195,6 @@ function teamCardView(
     dir: baseName(cwd),
     tasksLine,
     className: `team-card team-card--${dot}${creating ? " team-card--pending" : ""}`,
-    menu: teamMenuView(ws, team, acts, "card"),
+    menu: teamMenuView(ws, team, acts, "card", shape, nameOf),
   };
 }

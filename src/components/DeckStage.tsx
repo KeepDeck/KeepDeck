@@ -36,6 +36,8 @@ import { useRoleCatalog } from "../app/useRoleCatalog";
 import { paneYoloStart } from "../presentation/paneYolo";
 import { TeamSessions } from "./deck/TeamSessions";
 import type { IntentOutcome } from "../domain/lifecycle";
+import type { Intent } from "../ipc/generated/arrangement/Intent";
+import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 
 /** No catalog yet: no labels to give. */
 const NO_ROLES: readonly { id: string; label: string }[] = [];
@@ -106,6 +108,12 @@ interface DeckStageProps {
   onResumeTeam(wsId: string, teamId: string): void;
   /** Ask to stop a team's running agents — through its confirm. */
   onSuspendTeam(wsId: string, teamId: string): void;
+  /** The arrangement's last snapshot — each team's shape, which a card's
+   * menu offers the shape's lines by — or null before the first. */
+  arrangement: Snapshot | null;
+  /** Ask a team's arrangement `intent` from its card — a line of its
+   * shape. */
+  onShapeTeam(wsId: string, teamId: string, intent: Intent): void;
   /** Terminal title changed (OSC) — feeds auto-naming ([F11]). */
   onPaneTitle(wsId: string, paneId: string, title: string): void;
   /** Idle panes blocked from waking: paneId → the missing directory
@@ -216,6 +224,8 @@ export function DeckStage({
   teamActsOf,
   onResumeTeam,
   onSuspendTeam,
+  arrangement,
+  onShapeTeam,
   onPaneTitle,
   idleBlocked,
   wakeFailed,
@@ -493,6 +503,8 @@ export function DeckStage({
                   activities={activities}
                   gitHeads={gitHeads}
                   actsOf={(teamId) => teamActsOf(ws.id, teamId)}
+                  arrangement={arrangement}
+                  agents={agents}
                   keyboardFocusEnabled={keyboardFocusEnabled && isActive}
                   onEnter={(teamId) => onEnterTeam(ws.id, teamId)}
                   onAddMember={(teamId) => onAddTeamMember(ws.id, teamId)}
@@ -501,6 +513,7 @@ export function DeckStage({
                   onRetry={(teamId) => onRetryProvision(ws.id, teamId)}
                   onResume={(teamId) => onResumeTeam(ws.id, teamId)}
                   onSuspend={(teamId) => onSuspendTeam(ws.id, teamId)}
+                  onShapeTeam={(teamId, intent) => onShapeTeam(ws.id, teamId, intent)}
                 />
               )}
             </div>

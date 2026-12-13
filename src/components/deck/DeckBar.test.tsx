@@ -33,17 +33,21 @@ const TEAM: Extract<BarLevel, { kind: "team" }> = {
   onAddMember: () => {},
   // The crumb's lines as `teamMenuView` describes them for a running team.
   menu: [
-    { action: "resume", label: "Resume team", refusal: "No agent on this team is stopped." },
-    { action: "suspend", label: "Suspend team", refusal: null },
-    { action: "add-member", label: "Add member", refusal: null },
-    { action: "rename", label: "Rename", refusal: null },
-    { action: "disband", label: "Disband", refusal: null },
+    { action: "resume", label: "Resume team", refusal: "No agent on this team is stopped.", separatorBefore: false },
+    { action: "suspend", label: "Suspend team", refusal: null, separatorBefore: false },
+    { action: "add-member", label: "Add member", refusal: null, separatorBefore: false },
+    { action: "rename", label: "Rename", refusal: null, separatorBefore: false },
+    { action: "disband", label: "Disband", refusal: null, separatorBefore: false },
+    { action: "even-grid", label: "Even grid", refusal: "Already an even grid", separatorBefore: true },
+    { action: "lead-others", label: "Claude 1 + others", refusal: null, separatorBefore: false },
+    { action: "undo", label: "Undo", refusal: "Nothing to undo", separatorBefore: false },
   ],
   onRename: () => {},
   onResume: () => {},
   onSuspend: () => {},
   onDisband: () => {},
   onRetry: () => {},
+  onShape: () => {},
 };
 
 const WORKSPACE: NonNullable<DeckBarProps["workspace"]> = {
@@ -422,11 +426,14 @@ describe("DeckBar", () => {
       "Add member",
       "Rename",
       "Disband",
+      "Even gridAlready an even grid",
+      "Claude 1 + others",
+      "UndoNothing to undo",
     ]);
     // A refused line says why and does nothing — the menu stays open on it.
     act(() => items()[0].click());
     expect(calls).toEqual([]);
-    expect(items()).toHaveLength(5);
+    expect(items()).toHaveLength(8);
     act(() => items()[1].click());
     open();
     act(() => items()[2].click());
@@ -442,6 +449,38 @@ describe("DeckBar", () => {
     });
     act(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     expect(calls).toEqual([["suspend"], ["add-member"], ["disband"], ["rename", "platform"]]);
+  });
+
+  it("asks the team's arrangement for the shape a line of its crumb's ⋯ names — a refused line, grey with why, asks nothing", () => {
+    const asked: unknown[] = [];
+    render({ level: { ...TEAM, onShape: (intent) => asked.push(intent) } });
+    const items = () => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")];
+    const open = () => act(() => present(byLabel("Team api actions"), "the team crumb's menu").click());
+    open();
+    // The shape's lines stand apart from the team's acts, behind one rule.
+    const separators = [...document.querySelectorAll("[role='separator']")];
+    expect(separators).toHaveLength(1);
+    expect(separators[0].nextElementSibling?.textContent).toBe("Even gridAlready an even grid");
+    for (const at of [5, 7]) {
+      expect(items()[at].getAttribute("aria-disabled")).toBe("true");
+      act(() => items()[at].click());
+    }
+    expect(asked).toEqual([]);
+    act(() => items()[6].click());
+    expect(asked).toEqual([{ kind: "leadOthers" }]);
+    // Each line asks its own intent.
+    render({
+      level: {
+        ...TEAM,
+        menu: TEAM.menu.map((item) => ({ ...item, refusal: null })),
+        onShape: (intent) => asked.push(intent),
+      },
+    });
+    open();
+    act(() => items()[5].click());
+    open();
+    act(() => items()[7].click());
+    expect(asked).toEqual([{ kind: "leadOthers" }, { kind: "evenGrid" }, { kind: "undo" }]);
   });
 
   it("drops a team rename left open when another team comes on screen", () => {

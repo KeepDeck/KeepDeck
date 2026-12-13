@@ -1,3 +1,4 @@
+import type { Intent } from "../ipc/generated/arrangement/Intent";
 import type { TeamMenuItem } from "./teamMenuView";
 
 /**
@@ -31,6 +32,8 @@ export type BarLevel =
       onSuspend(): void;
       onDisband(): void;
       onRetry(): void;
+      /** Ask the team's arrangement `intent` — a line of its shape. */
+      onShape(intent: Intent): void;
     };
 
 /** The bar's words for its level controls. */
