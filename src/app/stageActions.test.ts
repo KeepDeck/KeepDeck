@@ -221,7 +221,8 @@ describe("a team's shape, from the stage's writer", () => {
     expect(shownFrame(deck)).not.toBe(laid);
     expect(await deck.frames.prepare(before, { team: "team-1", rev: 2 })).toEqual({ kind: "ready" });
     expect(deck.door.calls).toHaveLength(asked + 1);
-    expect(deck.hints.current()).toBeNull();
+    // The plaque: what Undo takes back, of the team the shape was asked of.
+    expect(deck.hints.current()).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "leadOthers", lead: "pane-1" } });
   });
 
   it("writes the view after the outcome once the frame of the new shape is in: the maximize ended, its frame of the shape's state asked before the write", async () => {
@@ -231,7 +232,13 @@ describe("a team's shape, from the stage's writer", () => {
     expect(await deck.stage.flipMaximized("ws-1", "pane-1")).toEqual(DONE);
     const asked = deck.door.calls.length;
     const atWrite: unknown[] = [];
-    disposals.push(deck.store.subscribe(() => atWrite.push(deck.door.calls.slice(asked))));
+    const hintAtWrite: unknown[] = [];
+    disposals.push(
+      deck.store.subscribe(() => {
+        atWrite.push(deck.door.calls.slice(asked));
+        hintAtWrite.push(deck.hints.current());
+      }),
+    );
     deck.answer(2, { kind: "applied", step: { kind: "evenGrid" } });
 
     expect(await deck.stage.shape("ws-1", "team-1", { kind: "evenGrid" }, "crumb")).toEqual({
@@ -244,6 +251,9 @@ describe("a team's shape, from the stage's writer", () => {
     // the shape's state.
     expect(atWrite).toEqual([[[expect.objectContaining({ team: "team-1", view: { hidden: [], maximized: null } })]]]);
     expect(deck.unframed).toEqual([]);
+    // The plaque goes up after the write, not before it.
+    expect(hintAtWrite).toEqual([null]);
+    expect(deck.hints.current()).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "evenGrid" } });
   });
 
   it("writes the view after an unchanged shape and after an Undo too, and opens the team its card asked for", async () => {
@@ -251,20 +261,24 @@ describe("a team's shape, from the stage's writer", () => {
     deck.answer(1, { kind: "unchanged" });
     expect(await deck.stage.shape("ws-1", "team-1", { kind: "leadOthers" }, "crumb")).toEqual({ kind: "done", outcome: { kind: "unchanged" } });
     expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1" });
+    // Nothing changed, nothing to undo: no plaque.
+    expect(deck.hints.current()).toBeNull();
 
     expect(await deck.stage.flipMinimized("ws-1", "pane-1")).toEqual(DONE);
     deck.answer(2, { kind: "undone", unhide: ["pane-1"] });
     expect(await deck.stage.shape("ws-1", "team-1", { kind: "undo" }, "crumb")).toEqual({ kind: "done", outcome: { kind: "undone", unhide: ["pane-1"] } });
     expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1" });
+    // Taken back: no plaque.
+    expect(deck.hints.current()).toBeNull();
 
     deck.answer(3, { kind: "applied", step: { kind: "evenGrid" } });
     expect((await deck.stage.shape("ws-1", "team-2", { kind: "evenGrid" }, "card")).kind).toBe("done");
     expect(viewOf(deck.store)?.teamOpen).toBe("team-2");
     expect(deck.unframed).toEqual([]);
-    expect(deck.hints.current()).toBeNull();
+    expect(deck.hints.current()).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-2", step: { kind: "evenGrid" } });
   });
 
-  it("writes nothing the machine refused: its code answered, the view and its frames as they were", async () => {
+  it("writes nothing the machine refused: its code answered and said in the hint channel, the view and its frames as they were", async () => {
     const deck = await rig(deckWith({ focus: ["pane-1"] }));
     const before = deck.store.getSnapshot();
     const write = vi.spyOn(deck.writes, "write");
@@ -276,10 +290,10 @@ describe("a team's shape, from the stage's writer", () => {
     expect(write).not.toHaveBeenCalled();
     expect(deck.store.getSnapshot()).toBe(before);
     expect(deck.door.calls).toHaveLength(asked);
-    expect(deck.hints.current()).toBeNull();
+    expect(deck.hints.current()).toEqual({ kind: "shapeRefused", refusal: { kind: "nothingToUndo" } });
   });
 
-  it("writes nothing when its ask got no answer: the action failed, logged", async () => {
+  it("writes nothing when its ask got no answer: the action failed, logged, and no answer said in the hint channel", async () => {
     const warn = vi.spyOn(log, "warn");
     const deck = await rig(deckWith({ focus: ["pane-1"] }));
     const before = deck.store.getSnapshot();
@@ -290,6 +304,7 @@ describe("a team's shape, from the stage's writer", () => {
     expect(write).not.toHaveBeenCalled();
     expect(deck.store.getSnapshot()).toBe(before);
     expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining("evenGrid of team-1"));
+    expect(deck.hints.current()).toEqual({ kind: "shapeUnanswered" });
   });
 
   it("writes nothing on the frames' fault: the view as it was, the action failed, its code logged and said in the hint channel", async () => {

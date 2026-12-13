@@ -72,6 +72,7 @@ import { stripView } from "../presentation/stripView";
 import { needsYouRows, type NeedsYouRow } from "../presentation/needsYouView";
 import { teamBranchOf, teamHead } from "../presentation/teamCardView";
 import { teamMenuView, teamShapeOf } from "../presentation/teamMenuView";
+import type { Hint } from "../presentation/hints";
 import type { Intent } from "../ipc/generated/arrangement/Intent";
 import { pickFolder } from "../ipc/dialogs";
 import { useWelcomeFlow } from "./useWelcomeFlow";
@@ -492,6 +493,21 @@ export function useAppController(runtime: AppRuntime) {
     closeFlow,
     archiveFlow,
     teamSuspendFlow,
+    /** The hint over the deck: a pane of a workspace named as the deck
+     * names it — none for one it does not have — and the plaque's Undo: the
+     * plaque down at once, then its team's change taken back, asked from
+     * the plaque. */
+    hintHost: {
+      nameOf: (workspaceId: string, paneId: string) => {
+        const ws = findWorkspace(deck.workspaces, workspaceId);
+        return ws ? paneTitleIn(ws, paneId, runtime.deckStore.titleAgents()) : null;
+      },
+      onUndo: (hint: Hint) => {
+        runtime.hints.dismiss(hint);
+        // The plaque is the one hint with an Undo (hintView): its team's.
+        if (hint.kind === "shaped") void runtime.stageActions.shape(hint.workspaceId, hint.team, { kind: "undo" }, "plaque");
+      },
+    },
     /** A mark's right-click menu: the crumb's acts, for any workspace in
      * the strip — a rename goes to the crumb, where the name is. */
     markActs: {

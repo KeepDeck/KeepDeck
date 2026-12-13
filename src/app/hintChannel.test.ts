@@ -4,6 +4,8 @@ import { createHintChannel, type HintChannel } from "./hintChannel";
 
 const REFUSED: Hint = { kind: "stageFailed", fault: { kind: "refused", why: { kind: "noChrome" } } };
 const UNREACHABLE: Hint = { kind: "stageFailed", fault: { kind: "unreachable" } };
+/** The plaque: a team's shape changed, with its Undo. */
+const PLAQUE: Hint = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "evenGrid" } };
 
 let channel: HintChannel;
 beforeEach(() => {
@@ -68,6 +70,26 @@ describe("the hint channel", () => {
     channel.show(REFUSED);
     vi.advanceTimersByTime(HINT_SHOWN_MS);
     expect(heard).not.toHaveBeenCalled();
+  });
+
+  it("dismisses the hint asked, while it is the one shown, its timer with it — and no other", () => {
+    const heard = vi.fn();
+    channel.subscribe(heard);
+    channel.show(PLAQUE);
+    // An equal hint is not the one shown: a plaque shown again is another.
+    channel.dismiss({ ...PLAQUE });
+    channel.dismiss(REFUSED);
+    expect(channel.current()).toBe(PLAQUE);
+    expect(heard).toHaveBeenCalledOnce();
+
+    channel.dismiss(PLAQUE);
+    expect(channel.current()).toBeNull();
+    expect(heard).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+
+    channel.show(REFUSED);
+    channel.dismiss(PLAQUE);
+    expect(channel.current()).toBe(REFUSED);
   });
 
   it("goes for good once disposed: the hint down, its timer gone, a hint shown after it nothing", () => {

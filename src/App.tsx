@@ -87,6 +87,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     closeFlow,
     archiveFlow,
     teamSuspendFlow,
+    hintHost,
     markActs,
     workspacesWindow,
     deck,
@@ -548,7 +549,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
             mode={dock}
           />
         )}
-        <HintHost channel={runtime.hints} />
+        <HintHost channel={runtime.hints} nameOf={hintHost.nameOf} onUndo={hintHost.onUndo} />
       </div>
       </div>
       <PluginOverlays />

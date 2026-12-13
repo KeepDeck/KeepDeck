@@ -17,15 +17,17 @@
  * outcome it did not refuse writes the view after it (`afterShapeOn`). That
  * write renews the team at the state the outcome was answered in, so the
  * frame of the new shape is in before the view is written — and before the
- * action is answered even when the view stays as it was.
+ * action is answered even when the view stays as it was. Once it ended, the
+ * hint its end shows (`hintOfShape`) — the plaque with its Undo, the
+ * machine's refusal, no answer — goes up in the hint channel, after the
+ * write.
  */
-import type { arrangementAsk, AskFault, FrameFault } from "../ipc/arrangement";
+import type { arrangementAsk, FrameFault } from "../ipc/arrangement";
 import type { Intent } from "../ipc/generated/arrangement/Intent";
-import type { Outcome } from "../ipc/generated/arrangement/Outcome";
-import type { Refusal } from "../ipc/generated/arrangement/Refusal";
 import { log } from "../ipc/log";
+import { hintOfShape } from "../presentation/hints";
 import { revealOn, showOn, type PaneSelectionPort, type RevealSteps } from "../presentation/paneViewActions";
-import { afterShapeOn, type ShapeAsker } from "../presentation/stage/afterShape";
+import { afterShapeOn, type ShapeAsker, type ShapeResult } from "../presentation/stage/afterShape";
 import type { DeckDraft, DeckWrites } from "./deckWrites";
 import type { HintChannel } from "./hintChannel";
 import { logFrameFault, type Renew } from "./stageFrames";
@@ -33,16 +35,6 @@ import { logFrameFault, type Renew } from "./stageFrames";
 /** How an action of the stage ended: written, or kept back by the frames'
  * fault, or outlived by the runtime — nothing written. */
 export type StageOutcome = { kind: "done" } | { kind: "failed"; fault: FrameFault } | { kind: "gone" };
-
-/** How an item of a team's shape ended: the machine's outcome, its view
- * written with the frame of the new shape in; refused by the machine, with
- * why, nothing written; failed — no answer to the ask, or the frames' fault
- * kept the view back; or outlived by the runtime. */
-export type ShapeResult =
-  | { kind: "done"; outcome: Exclude<Outcome, { kind: "refused" }> }
-  | { kind: "refused"; refusal: Refusal }
-  | { kind: "failed"; fault: FrameFault | AskFault }
-  | { kind: "gone" };
 
 export interface StageActions {
   /** Open `team` on the workspace's stage. */
@@ -64,7 +56,8 @@ export interface StageActions {
    * up — as one write. */
   reveal(workspaceId: string, paneId: string): Promise<StageOutcome>;
   /** Ask `team`'s arrangement `intent`, chosen from `asker`, and write the
-   * view after the outcome — once the frame of the shape it made is in. */
+   * view after the outcome — once the frame of the shape it made is in —
+   * then show the hint its end shows. */
   shape(workspaceId: string, team: string, intent: Intent, asker: ShapeAsker): Promise<ShapeResult>;
 }
 
@@ -101,6 +94,21 @@ export function createStageActions(
     return { kind: "failed", fault: done.fault };
   }
 
+  /** `team`'s arrangement asked `intent`, and the view after its outcome
+   * written as one write — with the team renewed at the state the outcome
+   * was answered in. */
+  async function shaped(workspaceId: string, team: string, intent: Intent, asker: ShapeAsker): Promise<ShapeResult> {
+    const answer = await arrangement.ask(team, intent);
+    if (answer.kind === "fault") {
+      log.warn("web:stage", `the layout's ask got no answer: ${intent.kind} of ${team}`);
+      return { kind: "failed", fault: answer.fault };
+    }
+    const { rev, outcome } = answer.answered;
+    if (outcome.kind === "refused") return { kind: "refused", refusal: outcome.refusal };
+    const wrote = await written((draft) => afterShapeOn(stageSteps(draft), workspaceId, team, outcome, asker), { team, rev });
+    return wrote.kind === "done" ? { kind: "done", outcome } : wrote;
+  }
+
   return {
     enterTeam: (workspaceId, team) => written((draft) => draft.openTeam(workspaceId, team)),
     leaveTeam: (workspaceId) => written((draft) => draft.closeTeam(workspaceId)),
@@ -110,15 +118,10 @@ export function createStageActions(
     show: (workspaceId, paneId) => written((draft) => showOn(stageSteps(draft), workspaceId, paneId)),
     reveal: (workspaceId, paneId) => written((draft) => revealOn(stageSteps(draft), workspaceId, paneId)),
     async shape(workspaceId, team, intent, asker) {
-      const answer = await arrangement.ask(team, intent);
-      if (answer.kind === "fault") {
-        log.warn("web:stage", `the layout's ask got no answer: ${intent.kind} of ${team}`);
-        return { kind: "failed", fault: answer.fault };
-      }
-      const { rev, outcome } = answer.answered;
-      if (outcome.kind === "refused") return { kind: "refused", refusal: outcome.refusal };
-      const wrote = await written((draft) => afterShapeOn(stageSteps(draft), workspaceId, team, outcome, asker), { team, rev });
-      return wrote.kind === "done" ? { kind: "done", outcome } : wrote;
+      const result = await shaped(workspaceId, team, intent, asker);
+      const hint = hintOfShape(workspaceId, team, result);
+      if (hint !== null) hints.show(hint);
+      return result;
     },
   };
 }

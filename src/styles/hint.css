@@ -25,11 +25,24 @@
    against the deck's body (deck.css) — after the dock in the document, so
    over a floating one with no z-index; a modal, portalled into the body,
    stays over it. Always there, empty while no hint is shown, as a live
-   region a screen reader hears. Clicks go through it. */
+   region a screen reader hears. Clicks go through it, but for the plaque's
+   Undo (below). */
 .hint-host {
   position: absolute;
   top: 6px;
   left: 6px;
   max-width: min(420px, calc(100% - 12px));
   pointer-events: none;
+}
+
+/* The plaque — a hint with an Undo — says "<change> · Undo": the middot is
+   generated after the change only when the Undo follows it, so a hint
+   without one ends in its words. The Undo is the one part of a hint that
+   takes a click; the rest of it still lets clicks through. */
+.hint-host__text:not(:last-child)::after {
+  content: " ·";
+}
+
+.hint-host__undo {
+  pointer-events: auto;
 }

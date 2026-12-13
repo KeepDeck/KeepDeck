@@ -1,12 +1,65 @@
 import { describe, expect, it } from "vitest";
-import { frameFaultText, type FrameFaultCode } from "./arrangementWords";
-import { hintText } from "./hints";
+import type { Refusal } from "../ipc/generated/arrangement/Refusal";
+import { frameFaultText, NO_ANSWER, REFUSED_SHAPE, type FrameFaultCode } from "./arrangementWords";
+import { hintOfShape, hintView, type Hint } from "./hints";
+
+/** The names a workspace's panes go by, as the deck names them: none for a
+ * pane it does not have. */
+const NAMES: Record<string, Record<string, string>> = { "ws-1": { "pane-1": "lead", "pane-2": "impl-1" } };
+const nameOf = (workspaceId: string, paneId: string) => NAMES[workspaceId]?.[paneId] ?? null;
+
+const PLAQUE: Hint = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "evenGrid" } };
+const REFUSED: Hint = { kind: "shapeRefused", refusal: { kind: "nothingToUndo" } };
+const UNANSWERED: Hint = { kind: "shapeUnanswered" };
 
 describe("a hint's words", () => {
-  it("say a view's action the frames kept back as the layout's words for its fault", () => {
+  it("say a view's action the frames kept back as the layout's words for its fault, with no Undo", () => {
     const faults: FrameFaultCode[] = [{ kind: "refused", why: { kind: "noChrome" } }, { kind: "unreachable" }];
     for (const fault of faults) {
-      expect(hintText({ kind: "stageFailed", fault })).toBe(frameFaultText(fault));
+      expect(hintView({ kind: "stageFailed", fault }, nameOf)).toEqual({ text: frameFaultText(fault), undo: null });
     }
+  });
+
+  it("say the plaque as the change its Undo takes back — the lead by the name its workspace gives it — with an Undo", () => {
+    const shaped = (workspaceId: string, lead: string): Hint => ({ kind: "shaped", workspaceId, team: "team-1", step: { kind: "leadOthers", lead } });
+    expect(hintView(shaped("ws-1", "pane-1"), nameOf)).toEqual({ text: "lead + others", undo: "Undo" });
+    // The name is the plaque's workspace's: the same pane id elsewhere is
+    // none, and a lead with no name is the lead.
+    expect(hintView(shaped("ws-2", "pane-1"), nameOf)).toEqual({ text: "Lead + others", undo: "Undo" });
+    expect(hintView(PLAQUE, nameOf)).toEqual({ text: "Even grid", undo: "Undo" });
+  });
+
+  it("say an item the machine refused in its code's words, and one with no answer as no answer, neither with an Undo", () => {
+    const refusals: Refusal[] = [{ kind: "alreadyEven" }, { kind: "nothingToUndo" }, { kind: "noLead" }, { kind: "tooFew" }, { kind: "tooMany" }];
+    for (const refusal of refusals) {
+      expect(hintView({ kind: "shapeRefused", refusal }, nameOf)).toEqual({ text: REFUSED_SHAPE[refusal.kind], undo: null });
+    }
+    expect(hintView(UNANSWERED, nameOf)).toEqual({ text: NO_ANSWER, undo: null });
+  });
+});
+
+describe("the hint an item of a team's shape ends in", () => {
+  it("is the plaque of the team for a shape applied, with what its Undo takes back", () => {
+    expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "applied", step: { kind: "leadOthers", lead: "pane-1" } } })).toEqual({
+      kind: "shaped",
+      workspaceId: "ws-1",
+      team: "team-1",
+      step: { kind: "leadOthers", lead: "pane-1" },
+    });
+  });
+
+  it("is the machine's refusal for one it refused", () => {
+    expect(hintOfShape("ws-1", "team-1", { kind: "refused", refusal: { kind: "nothingToUndo" } })).toEqual(REFUSED);
+  });
+
+  it("is no answer for one that got none, and nothing for the frame door's refusal, which the stage said already", () => {
+    expect(hintOfShape("ws-1", "team-1", { kind: "failed", fault: { kind: "unreachable" } })).toEqual(UNANSWERED);
+    expect(hintOfShape("ws-1", "team-1", { kind: "failed", fault: { kind: "refused", why: { kind: "noChrome" } } })).toBeNull();
+  });
+
+  it("is nothing for a shape unchanged or undone, or once the runtime is gone", () => {
+    expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "unchanged" } })).toBeNull();
+    expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "undone", unhide: ["pane-2"] } })).toBeNull();
+    expect(hintOfShape("ws-1", "team-1", { kind: "gone" })).toBeNull();
   });
 });

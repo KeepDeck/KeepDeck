@@ -7,12 +7,25 @@
  * the stage's writer takes the steps.
  */
 import type { Outcome } from "../../ipc/generated/arrangement/Outcome";
+import type { Refusal } from "../../ipc/generated/arrangement/Refusal";
+import type { FrameFaultCode } from "../arrangementWords";
 import type { RevealSteps } from "../paneViewActions";
 import { endMaximizeOn, unhideOn, type UnhideSteps } from "./unhide";
 
 /** Where a shape's item was chosen: a team card's ⋯ (the team is not
  * open), the crumb's ⋯, or the plaque's Undo. */
 export type ShapeAsker = "card" | "crumb" | "plaque";
+
+/** How an item of a team's shape ended, as the stage's writer answers it
+ * (app/stageActions.ts): the machine's outcome, its view written with the
+ * frame of the new shape in; refused by the machine, with why, nothing
+ * written; failed — no answer to the ask, or the frames' fault kept the
+ * view back; or outlived by the runtime. */
+export type ShapeResult =
+  | { kind: "done"; outcome: Exclude<Outcome, { kind: "refused" }> }
+  | { kind: "refused"; refusal: Refusal }
+  | { kind: "failed"; fault: FrameFaultCode }
+  | { kind: "gone" };
 
 /** The steps the view after a shape is taken by: a pane brought back, and
  * the team opened. */
