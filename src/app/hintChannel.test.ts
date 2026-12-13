@@ -30,11 +30,11 @@ describe("the hint channel", () => {
     expect(channel.current()).toBe(channel.current());
   });
 
-  it("keeps a hint for HINT_SHOWN_MS, then takes it down and tells its listeners", () => {
+  it("keeps a hint for eight seconds, then takes it down and tells its listeners", () => {
     const heard = vi.fn();
     channel.subscribe(heard);
     channel.show(REFUSED);
-    vi.advanceTimersByTime(HINT_SHOWN_MS - 1);
+    vi.advanceTimersByTime(7_999);
     expect(channel.current()).toBe(REFUSED);
     expect(heard).toHaveBeenCalledOnce();
     vi.advanceTimersByTime(1);
