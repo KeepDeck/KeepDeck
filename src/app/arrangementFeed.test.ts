@@ -154,6 +154,30 @@ describe("createArrangementFeed", () => {
     warn.mockRestore();
   });
 
+  it("subscribes again a second after a subscription that failed, and opens taken() on what the new one hears", async () => {
+    const warn = vi.spyOn(log, "warn");
+    const machine = doors(async () => 3);
+    machine.doors.subscribe.mockRejectedValueOnce(new Error("no app"));
+    const feed = createArrangementFeed(machine.doors);
+    feed.start();
+    const taken = settled(feed.taken());
+    feed.chrome(CHROME);
+    await flush();
+    expect(machine.doors.subscribe).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("web:arrangement", expect.stringContaining("no app"));
+
+    await vi.advanceTimersByTimeAsync(FEED_RETRY_MS - 1);
+    expect(machine.doors.subscribe).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(machine.doors.subscribe).toHaveBeenCalledTimes(2);
+
+    machine.hear(3);
+    await flush();
+    expect(taken()).toBe(true);
+    feed.dispose();
+    warn.mockRestore();
+  });
+
   it("sends nothing more once disposed", async () => {
     const feeds = vi.fn<typeof arrangementFeed>().mockRejectedValue(new Error("no app"));
     const machine = doors(feeds);
@@ -164,5 +188,16 @@ describe("createArrangementFeed", () => {
     feed.dispose();
     await vi.advanceTimersByTimeAsync(FEED_RETRY_MS * 3);
     expect(machine.doors.feed).toHaveBeenCalledTimes(1);
+  });
+
+  it("subscribes no more once disposed", async () => {
+    const machine = doors(async () => 3);
+    machine.doors.subscribe.mockRejectedValue(new Error("no app"));
+    const feed = createArrangementFeed(machine.doors);
+    feed.start();
+    await flush();
+    feed.dispose();
+    await vi.advanceTimersByTimeAsync(FEED_RETRY_MS * 3);
+    expect(machine.doors.subscribe).toHaveBeenCalledTimes(1);
   });
 });

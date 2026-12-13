@@ -14,7 +14,8 @@ import type { Chrome } from "../ipc/generated/arrangement/Chrome";
 import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 import { log } from "../ipc/log";
 
-/** How long a feed that failed waits before it is sent again. */
+/** How long a feed or a subscription that failed waits before it is made
+ *  again. */
 export const FEED_RETRY_MS = 1_000;
 
 /** The arrangement's doors the feed speaks through. */
@@ -24,7 +25,8 @@ export interface ArrangementDoors {
 }
 
 export interface ArrangementFeed {
-  /** Listen to the machine's snapshots, from now on. */
+  /** Listen to the machine's snapshots, from now on; a subscription that
+   *  fails is made again. */
   start(): void;
   /** Feed the machine this page's chrome; a feed that fails is sent again. */
   chrome(chrome: Chrome): void;
@@ -47,6 +49,7 @@ export function createArrangementFeed(doors: ArrangementDoors): ArrangementFeed 
     open = resolve;
   });
   let retry: ReturnType<typeof setTimeout> | null = null;
+  let relisten: ReturnType<typeof setTimeout> | null = null;
   let started = false;
   let disposed = false;
 
@@ -81,13 +84,25 @@ export function createArrangementFeed(doors: ArrangementDoors): ArrangementFeed 
     );
   };
 
+  /** Subscribe to the snapshot: the gate opens on what it hears, so one
+   *  that failed is made again, as a feed that failed is sent again. */
+  const listen = () => {
+    if (disposed) return;
+    doors.subscribe(heard).catch((error: unknown) => {
+      log.warn("web:arrangement", `subscribing to the snapshot failed: ${String(error)}`);
+      if (disposed) return;
+      relisten = setTimeout(() => {
+        relisten = null;
+        listen();
+      }, FEED_RETRY_MS);
+    });
+  };
+
   return {
     start() {
       if (started || disposed) return;
       started = true;
-      doors.subscribe(heard).catch((error: unknown) => {
-        log.warn("web:arrangement", `subscribing to the snapshot failed: ${String(error)}`);
-      });
+      listen();
     },
     chrome: send,
     taken: () => taken,
@@ -99,8 +114,9 @@ export function createArrangementFeed(doors: ArrangementDoors): ArrangementFeed 
     },
     dispose() {
       disposed = true;
-      if (retry !== null) clearTimeout(retry);
+      for (const timer of [retry, relisten]) if (timer !== null) clearTimeout(timer);
       retry = null;
+      relisten = null;
       listeners.clear();
     },
   };
