@@ -425,12 +425,15 @@ export type Lay = "rects" | "tiles";
  * settled window's view, the stage measured in it, the machine has opened
  * and its plugins are active; a test of the page before the machine or its
  * plugins asks for it at once. The stage the page measures is the one the
- * window's view holds, unless `stage` says another; its panes' terminals are
- * laid out in rects, unless `lay` says otherwise. */
+ * window's view holds, unless `stage` says another; a test of the page
+ * before its stage is measured asks for none (`measured: false`) and
+ * measures it itself, through the runtime's own measure. Its panes'
+ * terminals are laid out in rects, unless `lay` says otherwise. */
 export interface DeckStart {
   waitForOpen?: boolean;
   waitForPlugins?: boolean;
   stage?: StageArea;
+  measured?: boolean;
   lay?: Lay;
 }
 
@@ -447,7 +450,7 @@ let mcpCalls = 0;
 export async function startDeck(
   host: Host,
   told: Partial<StubAgentControl> = {},
-  { waitForOpen = true, waitForPlugins = true, stage, lay = "rects" }: DeckStart = {},
+  { waitForOpen = true, waitForPlugins = true, stage, measured = true, lay = "rects" }: DeckStart = {},
 ): Promise<Deck> {
   vi.resetModules();
   const { createAppRuntime } = await import("../../app/runtime");
@@ -504,13 +507,13 @@ export async function startDeck(
   // The stage is measured as the page's surface measures it in each frame:
   // its area — the window's view's, unless the scenario names another — and
   // the settled window the shell stands in the view of, as the phase's own
-  // fact says it then.
+  // fact says it then — unless the scenario measures it itself.
   const page = styledDocument();
   const measureStage = () => {
     const view = runtime.windowPhase.phase()?.view ?? null;
     if (view === null) return;
     sizeViewport(page, view);
-    runtime.stageMeasure.set({ area: stage ?? stageIn(view), n: runtime.windowPhase.inView(), dock: false });
+    if (measured) runtime.stageMeasure.set({ area: stage ?? stageIn(view), n: runtime.windowPhase.inView(), dock: false });
   };
   const stopMeasuring = runtime.windowPhase.subscribe(measureStage);
   // As the app starts: the runtime hears the window's phase, claims the
@@ -620,12 +623,13 @@ export async function startDeck(
     if (session !== null) await inputTerminal(session, { kind: "text", text: line, submit: true, by: "person" });
   }
   // The page's own word: the window it heard is settled, the shell stands in
-  // that window's view, and the stage is measured there.
+  // that window's view, and the stage is measured there — if the harness
+  // measures it.
   await host.until(
     "the shell stands in the settled window's view, the stage measured in it",
     () => {
       const phase = runtime.windowPhase.phase();
-      return phase?.settled === true && runtime.windowPhase.inView() === phase.n && runtime.stageMeasure.current()?.n === phase.n;
+      return phase?.settled === true && runtime.windowPhase.inView() === phase.n && (!measured || runtime.stageMeasure.current()?.n === phase.n);
     },
     15_000,
   );
