@@ -11,7 +11,6 @@ import {
   percentWindow,
   reportedLimits,
   utcMonthBefore,
-  type AccountUsage,
   type CallTokens,
   type CarriedRecord,
   type LimitsNormalizer,
@@ -27,9 +26,8 @@ import {
 /**
  * Codex usage normalizer — this plugin owns the rollout-record schema, both
  * halves of it: which records carry the numbers (declared below) and what
- * they mean. A `token_count` brings the account's windows and the pane's
- * context; a `token_usage_record` is one call, run on the model the latest
- * `turn_context` names.
+ * they mean. A `token_count` brings the pane's context. A
+ * `token_usage_record` is one call on the latest `turn_context` model.
  */
 
 /**
@@ -79,21 +77,10 @@ export const codexUsageWatches: readonly TailWatch[] = [
       { key: "type", equals: "event_msg" },
       { key: "payload.type", equals: "token_count" },
     ],
-    keep: ["payload"],
+    keep: ["payload.type", "payload.info.model_context_window", "payload.info.last_token_usage.total_tokens"],
     lane: "usage",
   },
 ];
-
-/** One rate_limits window ({used_percent, window_minutes, resets_at
- * seconds}) → normalized, or null when the shape is off. */
-function window(value: unknown): UsageWindow | null {
-  if (!isJsonRecord(value)) return null;
-  return percentWindow({
-    usedPct: value.used_percent,
-    resetsAtSeconds: value.resets_at,
-    windowMinutes: asFiniteNumber(value.window_minutes) ?? null,
-  });
-}
 
 const CODEX_BUCKET = "codex";
 
@@ -105,13 +92,8 @@ function appServerSnapshot(response: Record<string, unknown>): Record<string, un
   const snapshot = buckets == null ? response.rateLimits : buckets[CODEX_BUCKET];
   if (!isJsonRecord(snapshot)) return null;
   const id = snapshot.limitId;
-  if (id != null && (typeof id !== "string" || bucketId(id) !== CODEX_BUCKET)) return null;
+  if (id != null && (typeof id !== "string" || id.trim().toLowerCase() !== CODEX_BUCKET)) return null;
   return snapshot;
-}
-
-/** An unnamed bucket is Codex's own, as on older servers. */
-function bucketId(value: unknown): string {
-  return asNonEmptyString(value)?.trim().toLowerCase() || CODEX_BUCKET;
 }
 
 /** A null field explicitly states there is no bar. An unreadable field
@@ -288,12 +270,8 @@ function contextUsedPct(inContext: number, contextWindow: number): number {
   return clampPercent(100 - remainingPct);
 }
 
-/**
- * Windows come from primary/secondary WITHOUT positional meaning: on some
- * plans primary IS the weekly window and secondary is null (verified live)
- * — labels derive from window_minutes downstream. No `unavailable` claim
- * here: a signed-out codex simply produces no rollout events.
- */
+/** A session can repeat the previous plan's limits after a plan change.
+ * Only account/rateLimits/read states the account's current windows. */
 export const normalizeCodexRollout: UsageNormalizer = (payload, at) => {
   const carried = carriedRecord(payload);
   if (!carried) return null;
@@ -309,35 +287,11 @@ export const normalizeCodexRollout: UsageNormalizer = (payload, at) => {
   if (spawned) {
     return { account: null, pane: null, links: [spawned] };
   }
-  const event = isJsonRecord(record.payload) ? record.payload : undefined;
-  if (!event || event.type !== "token_count") return null;
+  if (record["payload.type"] !== "token_count") return null;
 
-  let account: AccountUsage | null = null;
-  // Another bucket's limits are not codex's own: filed as them, a model
-  // metered apart would take turns with codex's 5h in one window.
-  const limits = isJsonRecord(event.rate_limits) && bucketId(event.rate_limits.limit_id) === CODEX_BUCKET ? event.rate_limits : undefined;
-  if (limits) {
-    const windows = [metered(window(limits.primary), "primary"), metered(window(limits.secondary), "secondary")].filter(
-      (w): w is UsageWindow => w !== null,
-    );
-    // Partial: these events carry what the response headers carry — the
-    // rolling windows — and never the monthly allowance, which only the
-    // account read has (codex itself keeps the last one across such sparse
-    // snapshots). A claim of the windows alone would erase it until the
-    // next poll.
-    if (windows.length > 0) {
-      account = reportedLimits(windows, at, { partial: true });
-    }
-  }
-
-  const info = isJsonRecord(event.info) ? event.info : undefined;
-  const windowTokens = info ? asFiniteNumber(info.model_context_window) : undefined;
-  // last_token_usage.total_tokens is the raw occupancy. Codex's own UI
-  // removes its fixed baseline before presenting the user-controlled share.
-  const inContext =
-    info && isJsonRecord(info.last_token_usage)
-      ? asFiniteNumber(info.last_token_usage.total_tokens)
-      : undefined;
+  const windowTokens = asFiniteNumber(record["payload.info.model_context_window"]);
+  // Only the last call measures occupancy. A fork inherits the running totals.
+  const inContext = asFiniteNumber(record["payload.info.last_token_usage.total_tokens"]);
   const pane: PaneUsage = {
     agent: "codex",
     ...(inContext !== undefined && windowTokens !== undefined && windowTokens > 0
@@ -351,5 +305,5 @@ export const normalizeCodexRollout: UsageNormalizer = (payload, at) => {
     reportedAt: at,
   };
 
-  return { account, pane };
+  return { account: null, pane };
 };

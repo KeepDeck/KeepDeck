@@ -57,8 +57,8 @@ export function rolloutName(name: string): RolloutName | null {
 /**
  * Every rollout file in the store, NEWEST FIRST: a partition's files, then
  * its sub-partitions in reverse — the day partitions sort lexically, so
- * reverse reaches today before last month. The one walk over this tree, for
- * the history browser, the live tail's lookup and the boot catch-up alike.
+ * reverse reaches today before last month. History and the live tail's
+ * lookup share this walk.
  *
  * The ROOT's refusal is thrown: the history contract reads that as "no store"
  * or "unreadable store" itself. A partition that will not read is reported
@@ -173,36 +173,4 @@ export async function findRollout(
  * stands. One rule for the tail's lookup and the history's listing. */
 export function newerOf(held: FsEntry | null | undefined, entry: FsEntry): FsEntry {
   return !held || (entry.mtime ?? 0) > (held.mtime ?? 0) ? entry : held;
-}
-
-/**
- * The newest rollouts on disk, newest first — the boot catch-up's candidates.
- *
- * Codex runs outside KeepDeck too, so its own files can know fresher account
- * limits than anything this deck persisted. A just-launched session writes
- * its rollout before any turn, though, so the newest file often carries no
- * limits at all and the real last word is one or two files back — hence a
- * LIST rather than an answer, read in order until one says something.
- * Plain files only: a compressed rollout is a week old at least, and not
- * readable as text.
- */
-export async function newestRollouts(
-  ctx: StorePorts,
-  limit: number,
-): Promise<string[]> {
-  const found: { path: string; mtime: number }[] = [];
-  try {
-    await walkRollouts(ctx, {
-      file: (entry, name) => {
-        if (!name.compressed) found.push({ path: entry.path, mtime: entry.mtime ?? 0 });
-      },
-      stop: () => found.length >= limit,
-    });
-  } catch {
-    return [];
-  }
-  return found
-    .sort((a, b) => b.mtime - a.mtime)
-    .slice(0, limit)
-    .map((entry) => entry.path);
 }

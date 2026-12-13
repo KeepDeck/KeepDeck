@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type {
-  AgentContribution,
   PluginRpc,
   SpawnArmOutput,
   SpawnPlanInput,
@@ -8,41 +7,10 @@ import type {
 } from "@keepdeck/plugin-api";
 import { readManifest } from "@keepdeck/plugin-api";
 import manifestJson from "../manifest.json";
-import { registerCodex } from "./index";
+import { activateCodex as activate } from "./index.testSupport";
 import { renderCodexMail, CODEX_MAIL_CHANNELS } from "./status";
 import { codexUsageWatches } from "./usage";
 import { present } from "@keepdeck/plugin-api/testing";
-
-/** Register against typed fake ports; returns the registered agent. A
- * service a test does not fake rejects, the way a missing capability does.
- *
- * `scriptPath` stands for the resources DIRECTORY and every name resolves
- * inside it. It used to answer ONE path for every name, which made the two
- * reporters indistinguishable: swapping which script armed the turn events,
- * or misspelling a resource name, left every test green while production
- * lost all status and all mail. Null means nothing resolves, as on a broken
- * install. */
-function activate(scriptPath: string | null, rpc?: PluginRpc): AgentContribution {
-  let agent: AgentContribution | undefined;
-  const absent = (what: string) => async (): Promise<never> => {
-    throw new Error(`${what} is not available here`);
-  };
-  registerCodex({
-    agents: { register: (a: AgentContribution) => ((agent = a), { dispose() {} }) },
-    resources: {
-      path: async (name: string) =>
-        scriptPath === null ? null : scriptPath.replace(/[^/]+$/, name),
-    },
-    log: { info() {}, warn() {}, error() {} },
-    services: {
-      fs: { readDir: absent("fs") },
-      sessionStore: { read: absent("sessionStore") },
-      rpc: rpc ?? { request: absent("rpc") },
-    },
-  });
-  if (!agent) throw new Error("plugin registered no agent");
-  return agent;
-}
 
 const output = (): SpawnPlanOutput => ({
   command: "codex",
@@ -515,12 +483,11 @@ describe("codex plugin identity", () => {
     expect(agent.icon?.paths[0].fillRule).toBe("evenodd");
   });
 
-  it("declares its usage watches, a boot sweep and its own limits read", () => {
+  it("reads account limits from the app-server and only tails files for session data", () => {
     const agent = activate(null);
     expect(agent.usage?.tail?.watches).toEqual(codexUsageWatches);
-    // A rollout records the ACCOUNT's limits, so codex asks to be swept at
-    // boot — it is also run outside the deck, where quota is spent unseen.
-    expect(agent.usage?.tail?.sweep).toBeTypeOf("function");
+    expect(agent.usage?.tail?.locate).toBeTypeOf("function");
+    expect(agent.usage?.tail?.sweep).toBeUndefined();
     expect(agent.usage?.limits?.read).toBeTypeOf("function");
   });
 

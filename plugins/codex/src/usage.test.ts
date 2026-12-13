@@ -73,8 +73,7 @@ const TURN_CONTEXT = {
   payload: { model: "gpt-6.1-terra", effort: "xhigh", cwd: "/x" },
 };
 
-/** The live 0.144.5 sample: plan "plus" — primary IS the weekly window,
- * secondary is null. Labels must derive from window_minutes downstream. */
+/** A real 0.144.5 record carrying both pane context and a weekly limit. */
 const TOKEN_COUNT = {
   type: "event_msg",
   payload: {
@@ -106,33 +105,15 @@ const TOKEN_COUNT = {
 };
 
 describe("normalizeCodexRollout", () => {
-  it("reads limits from codex's own bucket only — another's would take turns with it", () => {
-    const of = (limitId: unknown) => {
-      const event = structuredClone(TOKEN_COUNT);
-      Reflect.set(event.payload.rate_limits, "limit_id", limitId);
-      return normalizeCodexRollout(tailed(event), AT)?.account ?? null;
-    };
-    expect(of("codex")).toMatchObject({ windows: [{ meter: "codex/primary" }] });
-    // As codex compares bucket ids; and an unnamed one is codex's own.
-    expect(of(" Codex ")).toMatchObject({ windows: [{ meter: "codex/primary" }] });
-    expect(of(undefined)).toMatchObject({ windows: [{ meter: "codex/primary" }] });
-    expect(of("codex_bengalfox")).toBeNull();
-  });
-
-  it("maps a weekly-primary plan without inventing a 5h window", () => {
-    const result = normalizeCodexRollout(tailed(TOKEN_COUNT), AT);
-    // Partial: a session's events carry the rolling windows alone, so the
-    // monthly allowance the account read found must outlive them.
-    expect(result?.account).toEqual({
-      kind: "reported",
-      reportedAt: AT,
-      sourcePaneId: "",
-      partial: true,
-      windows: [
-        // A weekly-only plan's week is its primary: a role names no length.
-        { usedPct: 75, resetsAt: 1_784_834_810_000, windowMinutes: 10_080, meter: "codex/primary" },
-      ],
+  it("carries only context from token_count even when a session still reports account limits", () => {
+    const carried = tailed(TOKEN_COUNT);
+    expect(carried.event.record).toEqual({
+      "payload.type": "token_count",
+      "payload.info.model_context_window": 258_400,
+      "payload.info.last_token_usage.total_tokens": 171_847,
     });
+    const result = normalizeCodexRollout(carried, AT);
+    expect(result?.account).toBeNull();
     // The pane's live state only: its running totals are no spend — a fork
     // copies them, an overflow resets them.
     expect(result?.pane).toEqual({
@@ -215,28 +196,10 @@ describe("normalizeCodexRollout", () => {
     expect(reportAt(300_000)).toBe(100);
   });
 
-  it("keeps both windows when a plan has them", () => {
-    const both = {
-      ...TOKEN_COUNT,
-      payload: {
-        ...TOKEN_COUNT.payload,
-        rate_limits: {
-          limit_id: "codex",
-          primary: { used_percent: 20, window_minutes: 300, resets_at: 1_784_000_000 },
-          secondary: { used_percent: 60, window_minutes: 10_080, resets_at: 1_784_834_810 },
-          plan_type: "pro",
-        },
-      },
-    };
-    expect(normalizeCodexRollout(tailed(both), AT)?.account).toMatchObject({
-      windows: [{ windowMinutes: 300 }, { windowMinutes: 10_080 }],
-    });
-  });
-
-  it("survives a null info (early/exec sessions) with limits intact", () => {
+  it("reports the pane alone when an early token count has no context yet", () => {
     const early = { ...TOKEN_COUNT, payload: { ...TOKEN_COUNT.payload, info: null } };
     const result = normalizeCodexRollout(tailed(early), AT);
-    expect(result?.account).not.toBeNull();
+    expect(result?.account).toBeNull();
     expect(result?.pane).toEqual({ agent: "codex", reportedAt: AT });
   });
 
