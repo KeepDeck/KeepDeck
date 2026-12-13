@@ -27,6 +27,8 @@
  * words: the page says it — and nothing of the pane is written. A new team
  * lands with its first members whole or not at all. What the person sees of
  * a new member is written in the step that seats it, by who asked for it;
+ * a fork's arrival right after the member it names is declared in that
+ * step too, so the queue tells the arrangement before the deck is written;
  * that it was seated is told once the step's write has landed — its asker
  * waits for its process, whichever workspace is on screen.
  */
@@ -209,7 +211,9 @@ export function createDeckCommands(
    * same draft, so the view is written in the same step as the members, and
    * the frame of the deck the step makes, prepared before the deck is
    * written, is the frame of that view: a member's first size is read off
-   * it. Whether all landed. */
+   * it. And each fork's arrival after the member its landing names,
+   * declared on the draft: the queue tells the arrangement of it before
+   * the frames are prepared. Whether all landed. */
   function seat(deck: DeckDraft, wsId: string, teamId: string, members: readonly Member[]): boolean {
     const before = deck.getSnapshot();
     const written: string[] = [];
@@ -226,6 +230,10 @@ export function createDeckCommands(
       if (landed?.team.teamId !== teamId) return takeBack();
     }
     landOn(stageSteps(deck), wsId, before, members);
+    for (const member of members) {
+      const after = member.landing?.after;
+      if (after !== undefined) deck.arrive({ team: teamId, pane: member.pane, after });
+    }
     return true;
   }
 
