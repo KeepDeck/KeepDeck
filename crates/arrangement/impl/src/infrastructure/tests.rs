@@ -21,7 +21,7 @@ use crate::domain::lead::lead_others;
 use crate::domain::machine::store::{Doc, NotWritten, Read, ShapeStore};
 use crate::domain::machine::{
     Answered, Arrival, Feed, Intent, Member, Outcome, Refusal, Roster, SaveFault, State, Store,
-    UndoKind, Unsaved, SAVE_RETRY,
+    UndoKind, Unsaved,
 };
 use crate::domain::shape::tests::{leaf, split};
 use crate::domain::shape::{Axis, Shape};
@@ -171,6 +171,15 @@ async fn answered<A>(asked: impl std::future::Future<Output = A>) -> A {
         .expect("answered in time")
 }
 
+/// Every task the runtime has ready run — the machine's and the
+/// handler's — with no time passing: what a moment of the clock woke has
+/// happened by the end.
+async fn ready_run() {
+    for _ in 0..64 {
+        tokio::task::yield_now().await;
+    }
+}
+
 /// The machine's state once `fact` holds of it.
 async fn until(arrangement: &Arrangement, fact: impl Fn(&State) -> bool) -> State {
     let mut states = arrangement.state();
@@ -199,7 +208,10 @@ async fn a_write_with_no_answer_tells_the_fork_it_is_retried_by_the_limit_and_is
         .await
         .map(|_| ())
         .expect("the write is asked");
-    tokio::time::advance(STEP_LIMIT - SECOND).await;
+    // The limit and the pause in figures, so the rules hold their own length:
+    // thirty seconds for a write, three before it is tried again.
+    tokio::time::advance(Duration::from_secs(29)).await;
+    ready_run().await;
     assert!(!forking.is_finished(), "no answer before the limit");
     tokio::time::advance(SECOND).await;
     assert_eq!(
@@ -211,10 +223,11 @@ async fn a_write_with_no_answer_tells_the_fork_it_is_retried_by_the_limit_and_is
         })
     );
 
-    tokio::time::advance(SAVE_RETRY - SECOND).await;
+    tokio::time::advance(Duration::from_secs(2)).await;
+    ready_run().await;
     assert_eq!(
-        *asked.borrow(),
-        1,
+        arrangement.state().borrow().value.attempt,
+        0,
         "no write again before the pause is over"
     );
     tokio::time::advance(SECOND).await;
