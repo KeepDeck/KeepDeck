@@ -1,67 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  deckReducer,
-  hiddenBy,
-  initialDeckState,
-  paneOnScreen,
-  stagePanes,
-  type DeckAction,
-  type DeckState,
-  type HideReason,
-  type Team,
-  type WorkspaceView,
-} from "../domain/deck";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
-import { createPaneActivation, createPaneViewActions, revealOn, type RevealSteps, type StageStep } from "./paneViewActions";
-
-const team = (id: string): Team => ({ id, name: id, location: { kind: "attached", cwd: "/repo" } });
-
-/** Two panes on team-1, which is open — or, `apart`, pane-2 on a team of
- * its own, team-2, with team-1 still the open one. */
-const deckWith = (view: WorkspaceView = {}, apart = false) => {
-  let state: DeckState = {
-    ...initialDeckState,
-    workspaces: [
-      {
-        id: "ws-1",
-        instance: createWorkspaceInstance(),
-        name: "Workspace",
-        cwd: "/repo",
-        worktreeBaseDir: null,
-        teams: apart ? [team("team-1"), team("team-2")] : [team("team-1")],
-        panes: [
-          { id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
-          { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: apart ? "team-2" : "team-1", role: apart ? "lead" : "impl-1" } },
-        ],
-      },
-    ],
-    activeId: "ws-1",
-    viewByWs: { "ws-1": { teamOpen: "team-1", ...view } },
-  };
-  return {
-    getSnapshot: () => state,
-    dispatch(action: DeckAction) {
-      state = deckReducer(state, action);
-      return state;
-    },
-  };
-};
-
-/** The steps of a reveal, each its deck transition on `deck`. */
-const stepsOn = (deck: ReturnType<typeof deckWith>): RevealSteps => ({
-  getSnapshot: deck.getSnapshot,
-  open: (wsId, teamId) => deck.dispatch({ type: "openTeam", wsId, teamId }),
-  unminimize: (wsId, paneId) => deck.dispatch({ type: "toggleMinimize", wsId, paneId }),
-  unsuspend: (wsId, paneId) => deck.dispatch({ type: "restoreSuspendedPane", wsId, paneId }),
-  spotlight: (wsId, paneId) => deck.dispatch({ type: "toggleFocus", wsId, paneId }),
-});
+import { hiddenBy, paneOnScreen, stagePanes, type HideReason, type WorkspaceView } from "../domain/deck";
+import { deckWith, stepsOn, type ReducedDeck } from "./deckSteps.test-support";
+import { createPaneActivation, createPaneViewActions, revealOn, type StageStep } from "./paneViewActions";
 
 /** Reveal `paneId` on `deck`. */
-const reveal = (deck: ReturnType<typeof deckWith>, paneId: string) => revealOn(stepsOn(deck), "ws-1", paneId);
+const reveal = (deck: ReducedDeck, paneId: string) => revealOn(stepsOn(deck), "ws-1", paneId);
 
 /** The stage's maximize: written on `deck` and done — or, `failing`, not
  * written and failed. */
-const stageOn = (deck: ReturnType<typeof deckWith>, failing = false) => ({
+const stageOn = (deck: ReducedDeck, failing = false) => ({
   flipMaximized: async (wsId: string, paneId: string): Promise<StageStep> => {
     if (failing) return { kind: "failed" };
     deck.dispatch({ type: "toggleFocus", wsId, paneId });
