@@ -535,16 +535,18 @@ describe("a member's landing, in the step that seats it", () => {
     expect(viewOf(deck)).toEqual({ activeId: "ws-a", viewByWs: { "ws-a": { teamOpen: "team-n", select: "pane-2" } } });
   });
 
-  it("lands nothing of first members the deck takes back", async () => {
+  it("lands nothing of first members the deck takes back, and takes back none of the panes it held", async () => {
     const deck = rig();
     await teamBehind(deck, false);
     const before = viewOf(deck);
+    const held = deck.ws()?.panes;
     // The one way the deck does not take a member: a pane id the workspace
     // already holds, on another team.
     const refused = await deck.carry(team([member("pane-7", "lead", PERSON), member("pane-2", "impl-1", PERSON)], "team-m", 2));
     expect(refused).toEqual({ kind: "rejected", why: { kind: "notTaken", what: "agent" } });
     const after = deck.ws();
     expect(after && findTeam(after, "team-m")).toBeUndefined();
+    expect(after?.panes).toEqual(held);
     expect(viewOf(deck)).toEqual(before);
   });
 });
@@ -582,6 +584,7 @@ describe("the members a step seated, told once its write landed", () => {
     vi.spyOn(log, "warn");
     const deck = rig();
     await onStage(deck);
+    const held = deck.ws()?.panes;
     deck.seated.mockClear();
     deck.roster.admit.mockResolvedValueOnce(judged(refusal("taken", "lead")));
     expect((await deck.carry(seat("pane-2", "lead"))).kind).toBe("rejected");
@@ -596,6 +599,7 @@ describe("the members a step seated, told once its write landed", () => {
       why: { kind: "notTaken", what: "agent" },
     });
     expect(deck.seated).not.toHaveBeenCalled();
+    expect(deck.ws()?.panes).toEqual(held);
   });
 });
 

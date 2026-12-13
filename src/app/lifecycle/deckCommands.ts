@@ -202,23 +202,28 @@ export function createDeckCommands(
   }
 
   /** Write `members` onto the team, on `deck`; if it refuses any of them,
-   * take back every one this call wrote. Once every one landed, what the
-   * person sees of them, by who asked for each (stage/landing), over the
-   * deck as it stood before them — on the same draft, so the view is
-   * written in the same step as the members, and the frame of the deck the
-   * step makes, prepared before the deck is written, is the frame of that
-   * view: a member's first size is read off it. Whether all landed. */
+   * or the workspace holds a pane under one's id already — another's, never
+   * written over — take back every one this call wrote, and only those.
+   * Once every one landed, what the person sees of them, by who asked for
+   * each (stage/landing), over the deck as it stood before them — on the
+   * same draft, so the view is written in the same step as the members, and
+   * the frame of the deck the step makes, prepared before the deck is
+   * written, is the frame of that view: a member's first size is read off
+   * it. Whether all landed. */
   function seat(deck: DeckDraft, wsId: string, teamId: string, members: readonly Member[]): boolean {
     const before = deck.getSnapshot();
-    const seated: string[] = [];
+    const written: string[] = [];
+    const takeBack = (): false => {
+      for (const pane of written) deck.closeAgent(wsId, pane);
+      return false;
+    };
     for (const member of members) {
+      const ws = workspace(wsId, deck);
+      if (!ws || ws.panes.some((pane) => pane.id === member.pane)) return takeBack();
       deck.addAgentPane(wsId, paneOf(member, teamId));
+      written.push(member.pane);
       const landed = workspace(wsId, deck)?.panes.find((pane) => pane.id === member.pane);
-      if (landed?.team.teamId !== teamId) {
-        for (const pane of [...seated, member.pane]) deck.closeAgent(wsId, pane);
-        return false;
-      }
-      seated.push(member.pane);
+      if (landed?.team.teamId !== teamId) return takeBack();
     }
     landOn(stageSteps(deck), wsId, before, members);
     return true;
