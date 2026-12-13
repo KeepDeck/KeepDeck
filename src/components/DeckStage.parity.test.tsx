@@ -2,7 +2,6 @@
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { teamedWorkspace } from "../domain/deck/reducer.testSupport";
-import { readStyles, ruleBody } from "../styles/testSupport";
 
 vi.mock("./agent/AgentTerminal", () => ({
   AgentTerminal: vi.fn(() => null),
@@ -152,9 +151,10 @@ function trayRowOf(tray: Element): number {
   return length(style.paddingTop) + tallest + length(style.paddingBottom);
 }
 
-/** A tile's column span: `span s`, or 1 with no placement of its own. */
+/** A tile's column span as the cascade places it — DeckStage's own `span s`
+ * or a sheet's — or 1 with no placement at all. */
 function spanOf(tile: HTMLElement): number {
-  const placement = tile.style.gridColumn;
+  const placement = getComputedStyle(tile).gridColumn;
   if (placement === "") return 1;
   const match = /^span (\d+)$/.exec(placement);
   if (!match) throw new Error(`the model knows only "span s" placement, got "${placement}"`);
@@ -264,11 +264,13 @@ describe("DeckStage — the even grid's parity reference", () => {
           "flex-grow": ["1"],
           ...each([...sides("margin-*"), ...sides("border-*-width")], HOLDS.zero),
         }),
-        // The grid fills the wrap (its `inset`, which happy-dom drops, is
-        // read from the sheet below), one gap both ways, placed row by row.
+        // The grid fills the wrap, one gap both ways, placed row by row.
+        // happy-dom keeps `inset` whole and the sides as declared, so both
+        // are held: a later rule or a longhand shows in one of them.
         ...broken(grid, {
           position: ["absolute"],
           display: ["grid"],
+          inset: ["0", "0px"],
           ...each([...sides("*"), ...sides("margin-*"), ...sides("border-*-width")], HOLDS.zero),
           ...each(["width", "height"], HOLDS.auto),
           ...each(["max-width", "max-height"], HOLDS.none),
@@ -276,9 +278,15 @@ describe("DeckStage — the even grid's parity reference", () => {
           "grid-auto-flow": ["", "row"],
         }),
         // Each tile fills its area, and none holds its `1fr` track open by a
-        // size of its own: the tracks are equal.
+        // size of its own: the tracks are equal. No sheet places a tile
+        // beyond the span read below: auto-placement row by row is the
+        // model's.
         ...shown.flatMap((tile) =>
           broken(tile, {
+            ...each(
+              ["grid-row", "grid-area", "grid-row-start", "grid-row-end", "grid-column-start", "grid-column-end"],
+              HOLDS.auto,
+            ),
             ...each(sides("margin-*"), HOLDS.zero),
             ...each(["align-self", "justify-self"], HOLDS.stretch),
             ...each(["width", "height"], HOLDS.auto),
@@ -302,8 +310,6 @@ describe("DeckStage — the even grid's parity reference", () => {
   }
 
   it("lays out n = 1..16 agents on each stage, with and without the tray's row, as the reference holds", async () => {
-    // The grid fills its wrap: happy-dom drops `inset`, so the sheet says it.
-    expect(ruleBody(readStyles("deck.css"), ".deck__grid").inset).toBe("0");
     let grid: GridChrome | null = null;
     let trayRow: number | null = null;
     const cases: string[] = [];
