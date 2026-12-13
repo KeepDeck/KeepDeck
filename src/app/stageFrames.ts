@@ -22,19 +22,11 @@
  */
 import type { DeckState, Workspace, WorkspaceView } from "../domain/deck";
 import type { arrangementFrame, FrameFault } from "../ipc/arrangement";
-import type { Frame } from "../ipc/generated/arrangement/Frame";
-import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
 import type { Framed } from "../ipc/generated/arrangement/Framed";
 import { log } from "../ipc/log";
-import { askOf, frameKey, stageAsks, type StageAsk } from "../presentation/stage/frameKey";
+import { askOf, frameKey, stageAsks, type StageAsk, type StageFrame } from "../presentation/stage/frameKey";
 import type { ArrangementFeed } from "./arrangementFeed";
 import type { DeckWatch } from "./deckStore";
-
-/** A frame and the ask it answers. */
-export interface StageFrame {
-  ask: FrameAsk;
-  frame: Frame;
-}
 
 /** Whether the frames of a deck are in: every one, or the door's fault. */
 export type Prepared = { kind: "ready" } | { kind: "failed"; fault: FrameFault };

@@ -19,6 +19,7 @@ import {
   type Workspace,
   type WorkspaceView,
 } from "../../domain/deck";
+import type { Frame } from "../../ipc/generated/arrangement/Frame";
 import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
 
 /** The ask of the open team of a workspace on the stage, and its key. */
@@ -26,6 +27,19 @@ export interface StageAsk {
   workspaceId: string;
   ask: FrameAsk;
   key: string;
+}
+
+/** A frame and the ask it answers. */
+export interface StageFrame {
+  ask: FrameAsk;
+  frame: Frame;
+}
+
+/** How many members `ask` keeps on the grid: every one not hidden. A
+ * maximized one is shown alone, but the others stay on the grid behind it. */
+export function onGrid(ask: FrameAsk): number {
+  const hidden = new Set(ask.view.hidden);
+  return ask.members.filter((member) => !hidden.has(member)).length;
 }
 
 /**
