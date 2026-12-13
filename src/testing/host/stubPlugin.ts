@@ -85,6 +85,9 @@ export interface StubAgentControl {
    * it is at its prompt — from its terminal, as an agent's hook can before
    * the spawn's answer reaches the page. */
   startsWaiting: boolean;
+  /** The agent names its terminal by its size, at start and on each
+   * resize: how the page hears the size its terminal was given. */
+  sizes: boolean;
   /** The agent can resume a recorded conversation: its manifest says so,
    * and its plugin has the hook. Read once, at activation. */
   resumes: boolean;
@@ -314,7 +317,7 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
   const run = (output: SpawnPlanOutput, args: string[]) => {
     // A program gone from where the plan names it: the spawn finds nothing.
     output.command = control.programGone ? join(control.storeDir, "gone", "node") : process.execPath;
-    output.args = [program, ...args, ...(control.keepsStore ? ["--store", control.storeDir] : []), ...(control.deaf ? ["--deaf"] : []), ...(control.unbound ? ["--unbound"] : []), ...(control.startsWaiting ? ["--waiting"] : [])];
+    output.args = [program, ...args, ...(control.keepsStore ? ["--store", control.storeDir] : []), ...(control.deaf ? ["--deaf"] : []), ...(control.unbound ? ["--unbound"] : []), ...(control.startsWaiting ? ["--waiting"] : []), ...(control.sizes ? ["--sizes"] : [])];
   };
   /** The stub's search of its own store for a conversation's file — what a
    * CLI's rollout search is — for a pane's own conversation and for one its

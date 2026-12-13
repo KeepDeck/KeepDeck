@@ -19,6 +19,7 @@ import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { Preview } from "../../ipc/generated/lifecycle/Preview";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { CssRect } from "../../ipc/generated/terminal/CssRect";
+import type { Grid } from "../../ipc/generated/terminal/Grid";
 import type { HoleForm } from "../../ipc/generated/terminal/HoleForm";
 import type { Press } from "../../ipc/generated/terminal/Press";
 import type { StageArea } from "../../ipc/generated/terminal/StageArea";
@@ -112,6 +113,17 @@ function sizeViewport(page: Document, size: Size): void {
   view.happyDOM.setViewport({ width: size.width, height: size.height });
 }
 
+/** What a stub agent told `sizes` names its terminal: `size <resized>
+ * <rows> <cols>`. */
+const SIZE_TITLE = /^size (\d+) (\d+) (\d+)$/;
+
+/** A pane's program's own word on its terminal's size: its grid, and how
+ * many times it heard it change since it started. */
+export interface PtySaid {
+  grid: Grid;
+  resized: number;
+}
+
 /** Whether the page's channel heard, from `mark` on, that a person entered
  * something in `session`'s terminal. */
 function enteredSince(host: Host, mark: number, session: SessionId): boolean {
@@ -190,6 +202,9 @@ export interface Deck {
   /** The session the pane's program runs in, or ran in while its terminal
    * is kept. */
   session(paneId: string): SessionId | null;
+  /** What the program of the pane's session last said of its terminal's
+   * size — its stub agent told `sizes` — or null before it said any. */
+  ptySize(paneId: string): PtySaid | null;
   /** Send one report for the pane through the bridge, and wait for the
    * bridge's answer — and, when the bridge took it, for the page to have
    * heard it. The answer's HTTP status. */
@@ -452,6 +467,7 @@ export async function startDeck(
     deaf: false,
     unbound: false,
     startsWaiting: false,
+    sizes: false,
     resumes: true,
     storeDir: join(host.home, "stub-store"),
     sessions: null,
@@ -576,7 +592,14 @@ export async function startDeck(
       views.map(({ view, session, form }) => ({ view, session, form, input: true })),
     );
   };
+  /** The last title each session's program gave its terminal, as the
+   * window's terminals told the page. */
+  const titles = new Map<SessionId, string>();
+  const stopHearingTitles = runtime.terminals.subscribe((fact) => {
+    if (fact.kind === "title") titles.set(fact.session, fact.title);
+  });
   const stopLayingOut = [
+    stopHearingTitles,
     stopMeasuring,
     sessions.subscribeSessions(layOut),
     runtime.deckStore.subscribe(layOut),
@@ -775,6 +798,11 @@ export async function startDeck(
     },
     output,
     session: sessionOf,
+    ptySize(paneId) {
+      const session = sessionOf(paneId);
+      const said = session === null ? null : SIZE_TITLE.exec(titles.get(session) ?? "");
+      return said ? { grid: { cols: Number(said[3]), rows: Number(said[2]) }, resized: Number(said[1]) } : null;
+    },
     report,
     launches,
     workspace,
