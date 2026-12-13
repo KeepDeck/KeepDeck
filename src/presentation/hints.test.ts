@@ -60,9 +60,10 @@ describe("the hint an item of a team's shape ends in", () => {
     expect(hintOfShape("ws-1", "team-1", { kind: "refused", refusal: { kind: "nothingToUndo" } })).toEqual(REFUSED);
   });
 
-  it("is no answer for one that got none, and nothing for the frame door's refusal, which the stage said already", () => {
-    expect(hintOfShape("ws-1", "team-1", { kind: "failed", fault: { kind: "unreachable" } })).toEqual(UNANSWERED);
+  it("is no answer for one whose ask got none, and nothing for the frames' fault — a refusal or no answer — which the stage said already", () => {
+    expect(hintOfShape("ws-1", "team-1", { kind: "unanswered" })).toEqual(UNANSWERED);
     expect(hintOfShape("ws-1", "team-1", { kind: "failed", fault: { kind: "refused", why: { kind: "noChrome" } } })).toBeNull();
+    expect(hintOfShape("ws-1", "team-1", { kind: "failed", fault: { kind: "unreachable" } })).toBeNull();
   });
 
   it("is nothing for a shape unchanged or undone, or once the runtime is gone", () => {

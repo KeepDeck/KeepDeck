@@ -48,9 +48,8 @@ export function hintView(hint: Hint, nameOf: (workspaceId: string, paneId: strin
 
 /** The hint an item of `workspaceId`'s `team`'s shape ends in, or none: the
  * plaque for a shape applied; the refusal for one the machine refused after
- * its item was offered; no answer for one that got none — from its ask, or
- * from the frame door, whose no answer reads the same. The frame door's
- * refusal the stage's writer has said already, as for any of its actions;
+ * its item was offered; no answer for one whose ask got none. The frames'
+ * fault the stage's writer has said already, as for any of its actions;
  * the shape unchanged or undone, and the runtime gone, say nothing. */
 export function hintOfShape(workspaceId: string, team: string, answer: ShapeResult): Hint | null {
   switch (answer.kind) {
@@ -58,8 +57,9 @@ export function hintOfShape(workspaceId: string, team: string, answer: ShapeResu
       return answer.outcome.kind === "applied" ? { kind: "shaped", workspaceId, team, step: answer.outcome.step } : null;
     case "refused":
       return { kind: "shapeRefused", refusal: answer.refusal };
+    case "unanswered":
+      return { kind: "shapeUnanswered" };
     case "failed":
-      return answer.fault.kind === "unreachable" ? { kind: "shapeUnanswered" } : null;
     case "gone":
       return null;
   }

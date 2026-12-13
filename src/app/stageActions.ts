@@ -101,7 +101,7 @@ export function createStageActions(
     const answer = await arrangement.ask(team, intent);
     if (answer.kind === "fault") {
       log.warn("web:stage", `the layout's ask got no answer: ${intent.kind} of ${team}`);
-      return { kind: "failed", fault: answer.fault };
+      return { kind: "unanswered" };
     }
     const { rev, outcome } = answer.answered;
     if (outcome.kind === "refused") return { kind: "refused", refusal: outcome.refusal };

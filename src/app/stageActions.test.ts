@@ -299,12 +299,23 @@ describe("a team's shape, from the stage's writer", () => {
     const before = deck.store.getSnapshot();
     const write = vi.spyOn(deck.writes, "write");
 
-    expect(await deck.stage.shape("ws-1", "team-1", { kind: "evenGrid" }, "crumb")).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
+    expect(await deck.stage.shape("ws-1", "team-1", { kind: "evenGrid" }, "crumb")).toEqual({ kind: "unanswered" });
 
     expect(write).not.toHaveBeenCalled();
     expect(deck.store.getSnapshot()).toBe(before);
     expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining("evenGrid of team-1"));
     expect(deck.hints.current()).toEqual({ kind: "shapeUnanswered" });
+  });
+
+  it("says the frames' no answer once, as it says it for any action — not again as an ask with no answer", async () => {
+    const deck = await rig(deckWith({ focus: ["pane-1"] }));
+    const show = vi.spyOn(deck.hints, "show");
+    deck.door.fail({ kind: "unreachable" });
+    deck.answer(2, { kind: "applied", step: { kind: "evenGrid" } });
+
+    expect(await deck.stage.shape("ws-1", "team-1", { kind: "evenGrid" }, "crumb")).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
+
+    expect(show.mock.calls).toEqual([[{ kind: "stageFailed", fault: { kind: "unreachable" } }]]);
   });
 
   it("writes nothing on the frames' fault: the view as it was, the action failed, its code logged and said in the hint channel", async () => {

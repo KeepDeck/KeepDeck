@@ -19,11 +19,13 @@ export type ShapeAsker = "card" | "crumb" | "plaque";
 /** How an item of a team's shape ended, as the stage's writer answers it
  * (app/stageActions.ts): the machine's outcome, its view written with the
  * frame of the new shape in; refused by the machine, with why, nothing
- * written; failed — no answer to the ask, or the frames' fault kept the
- * view back; or outlived by the runtime. */
+ * written; no answer to its ask, nothing written; failed — the frames'
+ * fault kept the view back, as it keeps any action of the stage's; or
+ * outlived by the runtime. */
 export type ShapeResult =
   | { kind: "done"; outcome: Exclude<Outcome, { kind: "refused" }> }
   | { kind: "refused"; refusal: Refusal }
+  | { kind: "unanswered" }
   | { kind: "failed"; fault: FrameFaultCode }
   | { kind: "gone" };
 
