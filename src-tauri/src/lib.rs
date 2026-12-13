@@ -310,7 +310,7 @@ fn compose<R: tauri::Runtime>(
             // it builds the window once setup is over.
             window_frame::start(app, screens)?;
             // The arrangement's machine, with the window's least frame as
-            // its reference.
+            // its reference: the page feeds it and asks it for frames.
             arrangement::start(app);
             let gate_app = app.handle().clone();
             app.manage(skills::GateRegistry::new(move || {
@@ -381,6 +381,9 @@ fn compose<R: tauri::Runtime>(
             app_updater::app_update_check,
             app_updater::app_update_install,
             app_updater::app_update_discard,
+            arrangement::arrangement_feed,
+            arrangement::arrangement_subscribe,
+            arrangement::arrangement_frame,
             agents::agents_detect,
             agents::agents_probe_version,
             artifacts::artifacts_enable,
