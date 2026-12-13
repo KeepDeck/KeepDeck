@@ -430,9 +430,12 @@ export function createAppRuntime(
   // change an agent asks run in its one queue, each judged by the role
   // catalog before it writes, and writes through the deck's one queue of
   // writes. The orchestrator is built below; the tray question is asked per
-  // suspend, so the forward reference is never read early.
+  // suspend, and the members a step seats are told it as a command is
+  // carried, which is only once this runtime is whole — so the forward
+  // reference is never read early.
   const deckOwner = createDeckCommands(deckStore, deckWrites, rosterDoors, {
     suspendedToTray: (paneId) => getSettings()?.suspendedAgentPlacement === "tray" && !orchestrator.puttingBack(paneId),
+    seated: (paneIds) => orchestrator.seated(paneIds),
   });
   const mail = createMailService(
     {

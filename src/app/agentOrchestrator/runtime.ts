@@ -647,6 +647,10 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     subscribe: runView.subscribe,
     puttingBack: (paneId) => puttingBack.has(paneId),
     reachOf,
+    seated(paneIds) {
+      for (const paneId of paneIds) startOwed.add(paneId);
+      schedule();
+    },
     ...doors,
     recoverRejectedResume: recovery.recoverRejectedResume,
     retryPlanBuild: recovery.retryPlanBuild,

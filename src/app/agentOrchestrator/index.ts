@@ -45,6 +45,10 @@ export interface AgentOrchestrator {
   /** Make a team that holds a place — with its first member, or nobody yet
    * for the "+ Team" door. */
   createTeam(request: CreateTeamRequest): Promise<IntentOutcome>;
+  /** Members an add seated, the write that seats them landed: each is a
+   * process whoever asked for it waits for, so its first start is owed —
+   * whichever workspace is on screen. */
+  seated(paneIds: readonly string[]): void;
   /** Make a workspace, born empty. */
   createWorkspace(config: SpawnConfig): Promise<IntentOutcome>;
   /** Ask again for a team's worktree whose creation failed. */

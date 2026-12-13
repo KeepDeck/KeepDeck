@@ -47,7 +47,8 @@ const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /** The real deck, the actions written past the owner's queue — a session
  * bound, a rename — the deck's one queue of writes over the real frames
- * through a test frame door, and the owner over them. */
+ * through a test frame door, and the owner over them; `seated` hears the
+ * members each step told as seated. */
 function rig(toTray = false) {
   const store = createDeckStore();
   const roster = doors();
@@ -55,10 +56,11 @@ function rig(toTray = false) {
   const door = frameDoor();
   const queue = deckQueue(store, door);
   disposals.push(queue.dispose);
-  const owner = createDeckCommands(store, queue.writes, roster, { suspendedToTray: () => toTray });
+  const seated = vi.fn<(paneIds: readonly string[]) => void>();
+  const owner = createDeckCommands(store, queue.writes, roster, { suspendedToTray: () => toTray, seated });
   const carry = (cmd: Cmd): Promise<Outcome> => owner.carry({ id: { op: 1, index: 0 }, owner: "deck", cmd });
   const ws = () => findWorkspace(store.getSnapshot().workspaces, "ws-a");
-  return { store, actions, roster, owner, carry, ws, door, queue };
+  return { store, actions, roster, owner, carry, ws, door, queue, seated };
 }
 
 /** A workspace, its team holding `pane-1`, and the team open on the stage —
@@ -525,6 +527,56 @@ describe("a member's landing, in the step that seats it", () => {
     const after = deck.ws();
     expect(after && findTeam(after, "team-m")).toBeUndefined();
     expect(viewOf(deck)).toEqual(before);
+  });
+});
+
+describe("the members a step seated, told once its write landed", () => {
+  it("tells a new team's first members, a seated pane, and the ones a team asked again was missing — none a repeat finds there", async () => {
+    const deck = rig();
+    await deck.carry(workspace);
+    await deck.carry(team([member("pane-1", "lead"), member("pane-2", "impl-1")]));
+    expect(deck.seated.mock.calls).toEqual([[["pane-1", "pane-2"]]]);
+    await deck.carry(seat("pane-3", "impl-2"));
+    expect(deck.seated).toHaveBeenLastCalledWith(["pane-3"]);
+    expect((await deck.carry(seat("pane-3", "impl-2"))).kind).toBe("unchanged");
+    // A deck that kept a team with only part of its first members.
+    await deck.carry(team([member("pane-4", "lead")], "team-m", 2));
+    expect((await deck.carry(team([member("pane-4", "lead"), member("pane-5", "impl-1")], "team-m", 2))).kind).toBe("applied");
+    expect((await deck.carry(team([member("pane-4", "lead"), member("pane-5", "impl-1")], "team-m", 2))).kind).toBe("unchanged");
+    expect(deck.seated.mock.calls).toEqual([[["pane-1", "pane-2"]], [["pane-3"]], [["pane-4"]], [["pane-5"]]]);
+  });
+
+  it("tells them only once the write is in: not while its frame is asked", async () => {
+    const deck = rig();
+    await onStage(deck);
+    deck.seated.mockClear();
+    deck.door.hold();
+    const seating = deck.carry(seat("pane-2", "impl-1"));
+    await flush();
+    expect(deck.seated).not.toHaveBeenCalled();
+    deck.door.release();
+    expect((await seating).kind).toBe("applied");
+    expect(deck.seated.mock.calls).toEqual([[["pane-2"]]]);
+  });
+
+  it("tells none of a step the catalog refuses, the frames fail, or the deck takes back", async () => {
+    vi.spyOn(log, "warn");
+    const deck = rig();
+    await onStage(deck);
+    deck.seated.mockClear();
+    deck.roster.admit.mockResolvedValueOnce(judged(refusal("taken", "lead")));
+    expect((await deck.carry(seat("pane-2", "lead"))).kind).toBe("rejected");
+    deck.roster.admit.mockResolvedValueOnce(judged(refusal("taken", "lead")));
+    expect((await deck.carry(team([member("pane-3", "lead")], "team-m", 2))).kind).toBe("rejected");
+    deck.door.fail({ kind: "refused", why: { kind: "noChrome" } });
+    expect(await deck.carry(seat("pane-2", "impl-1"))).toEqual({ kind: "rejected", why: { kind: "failed" } });
+    // The one way the deck does not take a member: a pane id the workspace
+    // already holds, on another team.
+    expect(await deck.carry(team([member("pane-7", "lead"), member("pane-1", "impl-1")], "team-m", 2))).toEqual({
+      kind: "rejected",
+      why: { kind: "notTaken", what: "agent" },
+    });
+    expect(deck.seated).not.toHaveBeenCalled();
   });
 });
 

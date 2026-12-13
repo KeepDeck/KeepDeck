@@ -26,7 +26,9 @@
  * outside this queue. A refusal is answered as that rule's kind — never
  * words: the page says it — and nothing of the pane is written. A new team
  * lands with its first members whole or not at all. What the person sees of
- * a new member is written in the step that seats it, by who asked for it.
+ * a new member is written in the step that seats it, by who asked for it;
+ * that it was seated is told once the step's write has landed — its asker
+ * waits for its process, whichever workspace is on screen.
  */
 import {
   findTeam,
@@ -103,10 +105,17 @@ export function createDeckCommands(
   /** The deck's one queue of writes: every write of a step goes through it. */
   writes: DeckWrites,
   doors: RosterDoors,
-  /** Whether this pane's suspension goes to the tray: where the person keeps
-   * suspended agents, read at each suspend — and never for a pane put back
-   * after a wake that failed, which stays where it rose, with its card. */
-  placement: { suspendedToTray(paneId: string): boolean } = { suspendedToTray: () => false },
+  ports: {
+    /** Whether this pane's suspension goes to the tray: where the person
+     * keeps suspended agents, read at each suspend — and never for a pane
+     * put back after a wake that failed, which stays where it rose, with its
+     * card. */
+    suspendedToTray(paneId: string): boolean;
+    /** The members an add seated, told once the write that seats them has
+     * landed — never for one refused, failed or taken back: each is a
+     * process whoever asked for it waits for. */
+    seated(paneIds: readonly string[]): void;
+  },
 ): DeckOwner {
   const answer = (kind: "applied" | "unchanged"): Outcome => ({ kind, revision: store.revision() });
   const rejected = ownerRefused;
@@ -221,6 +230,15 @@ export function createDeckCommands(
     return seat(deck, wsId, teamId, members) ? null : { kind: "notTaken", what: "agent" };
   }
 
+  /** The write of a step that seats `members` through `plan`: once it has
+   * landed, they are told as seated — after the write, never in its plan,
+   * which may be judged again on a deck written past the queue. */
+  async function seatWritten(members: readonly Member[], plan: (deck: DeckDraft) => OwnerRefusal | null): Promise<Outcome> {
+    const outcome = await written(plan);
+    if (outcome.kind === "applied") ports.seated(members.map((member) => member.pane));
+    return outcome;
+  }
+
   async function addTeam(cmd: Extract<Cmd, { kind: "addTeam" }>): Promise<Outcome> {
     const ws = workspace(cmd.workspace);
     if (!ws) return rejected({ kind: "gone", what: "workspace" });
@@ -238,14 +256,14 @@ export function createDeckCommands(
       if (missing.length === 0) return answer("unchanged");
       if (!teamTakes(ws, cmd.team, missing.length)) return rejected({ kind: "teamFull" });
       const seated = await seating(seatsOnTeam(ws, cmd.team), missing);
-      return written((deck) => seatSettled(deck, cmd.workspace, cmd.team, missing, seated));
+      return seatWritten(missing, (deck) => seatSettled(deck, cmd.workspace, cmd.team, missing, seated));
     }
     const team = teamDraftOf(cmd.draft);
     if (!team) return rejected({ kind: "unreadable", what: "team" });
     // Judged before the team is drawn: it holds nobody yet.
     if (!teamTakes({ panes: [] }, cmd.team, members.length)) return rejected({ kind: "teamFull" });
     const seated = await seating([], members);
-    return written((deck) => {
+    return seatWritten(members, (deck) => {
       const refusal = settled(deck, cmd.workspace, cmd.team, members, seated);
       if (refusal !== null) return refusal;
       const now = workspace(cmd.workspace, deck);
@@ -271,7 +289,7 @@ export function createDeckCommands(
     if (teamFull(ws, cmd.team)) return rejected({ kind: "teamFull" });
     const member: Member = { pane: cmd.pane, draft, roleId: null, landing: landingOf(cmd.draft) };
     const seated = await seating(seatsOnTeam(ws, cmd.team), [member]);
-    return written((deck) => seatSettled(deck, cmd.workspace, cmd.team, [member], seated));
+    return seatWritten([member], (deck) => seatSettled(deck, cmd.workspace, cmd.team, [member], seated));
   }
 
   /** A member to the workspace's root team — the team made here under the
@@ -373,7 +391,7 @@ export function createDeckCommands(
         // landed.
         return through((deck) => {
           deck.suspendPanes(cmd.workspace, [cmd.pane]);
-          if (placement.suspendedToTray(cmd.pane)) deck.moveSuspendedToTray(cmd.workspace, cmd.pane);
+          if (ports.suspendedToTray(cmd.pane)) deck.moveSuspendedToTray(cmd.workspace, cmd.pane);
         });
       case "clearSuspended":
         return through((deck) => deck.requestPanesWake(cmd.workspace, [cmd.pane]));
