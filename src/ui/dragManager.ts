@@ -31,7 +31,9 @@ export type CancelReason =
   | "lost-window"
   | "prestart-move"
   | "replaced"
-  | "resize";
+  | "resize"
+  /** The deck changed what the drag stands on. */
+  | "deck";
 
 interface PointerDragSession<T> {
   source: T;
@@ -56,6 +58,9 @@ export interface PointerDragOptions<T> {
 /** One press a consumer hands the manager: what it carries and its drag. */
 export interface PointerDrag<T> extends PointerDragOptions<T> {
   source: T;
+  /** The stage tiles the drag holds, by pane id: a change of the deck that
+   * takes one of them off the stage ends it. */
+  tiles?: readonly string[];
 }
 
 /** The page's pointer drags: one session for the whole app. It owns the
@@ -70,6 +75,9 @@ export interface DragManager {
   start<T>(event: PointerEvent, drag: PointerDrag<T>): () => void;
   /** End the session for `reason`; with none, nothing. */
   cancel(reason: CancelReason): void;
+  /** The session now, as a change of the deck is weighed against it: the
+   * tiles it holds. `null` with none. */
+  current(): { tiles: readonly string[] } | null;
 }
 
 /** The app's one owner of pointer drags. While a session lives it listens
@@ -81,7 +89,7 @@ export interface DragManager {
  * on. A started gesture cancelled while its button is held leaves that
  * press's release no click. */
 export function createDragManager(): DragManager {
-  let session: { cancel(reason: CancelReason): void } | null = null;
+  let session: { cancel(reason: CancelReason): void; tiles: readonly string[] } | null = null;
 
   function start<T>(event: PointerEvent, drag: PointerDrag<T>): () => void {
     if (event.button !== 0) return () => {};
@@ -171,7 +179,7 @@ export function createDragManager(): DragManager {
       if (document.visibilityState === "hidden") cancel("lost-window");
     };
 
-    const live = { cancel };
+    const live = { cancel, tiles: drag.tiles ?? [] };
     session = live;
     document.addEventListener("visibilitychange", onVisibilityChange, true);
     const listening = [
@@ -200,6 +208,7 @@ export function createDragManager(): DragManager {
   return {
     start,
     cancel: (reason) => session?.cancel(reason),
+    current: () => (session ? { tiles: session.tiles } : null),
   };
 }
 

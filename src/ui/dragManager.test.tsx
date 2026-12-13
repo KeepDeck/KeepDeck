@@ -210,16 +210,30 @@ describe("usePointerDrag", () => {
 
   it("ends the gesture when told from outside, and does nothing with none", () => {
     render("only");
-    act(() => drags.cancel("lost-window"));
+    act(() => drags.cancel("deck"));
     expect(events).toEqual([]);
     startGesture();
-    act(() => drags.cancel("lost-window"));
-    expect(events).toEqual(["start:only", "cancel:only:lost-window"]);
+    act(() => drags.cancel("deck"));
+    expect(events).toEqual(["start:only", "cancel:only:deck"]);
     // Ended for good: nothing hears the pointer's release or Escape now.
     act(() => void window.dispatchEvent(pointerEvent("pointerup")));
     escape();
-    expect(events).toEqual(["start:only", "cancel:only:lost-window"]);
+    expect(events).toEqual(["start:only", "cancel:only:deck"]);
     expect(heard).toBe(1);
+  });
+
+  it("tells the session it runs and the tiles it holds, and nothing with none", () => {
+    expect(drags.current()).toBeNull();
+    const end = drags.start(pointerEvent("pointerdown"), { source: "tile", tiles: ["pane-1"] });
+    expect(drags.current()).toEqual({ tiles: ["pane-1"] });
+    end();
+    expect(drags.current()).toBeNull();
+
+    render("only");
+    startGesture();
+    expect(drags.current()).toEqual({ tiles: [] });
+    act(() => drags.cancel("deck"));
+    expect(drags.current()).toBeNull();
   });
 
   it("ends a view's gesture quietly when the view goes, and stops listening", () => {
