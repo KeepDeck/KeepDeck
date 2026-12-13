@@ -411,10 +411,10 @@ export function createAppRuntime(
       .find(({ entry }) => entry.id === agentId)?.entry;
   // The deck's owner: every lifecycle command it carries and the one roster
   // change an agent asks run in its one queue, each judged by the role
-  // catalog before it writes. The orchestrator is built below; the tray
-  // question is asked per suspend, so the forward reference is never read
-  // early.
-  const deckOwner = createDeckCommands(deckStore, deckActions, rosterDoors, {
+  // catalog before it writes, and writes through the deck's one queue of
+  // writes. The orchestrator is built below; the tray question is asked per
+  // suspend, so the forward reference is never read early.
+  const deckOwner = createDeckCommands(deckStore, deckWrites, rosterDoors, {
     suspendedToTray: (paneId) => getSettings()?.suspendedAgentPlacement === "tray" && !orchestrator.puttingBack(paneId),
   });
   const mail = createMailService(
