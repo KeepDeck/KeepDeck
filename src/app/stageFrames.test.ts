@@ -234,6 +234,22 @@ describe("prepare", () => {
     for (const wsId of ["ws-1", "ws-2", "ws-3"]) expect(deck.frameIn(next, wsId)).not.toBeNull();
   });
 
+  it("asks the door nothing before the machine took this page's chrome: a deck prepared before then is asked after", async () => {
+    const door = frameDoor();
+    const deck = rig(ONE, door.door);
+    await flush();
+    const next = after(ONE, MINIMIZE_2);
+    const prepared = settled<Prepared>(deck.frames.prepare(next));
+    await flush();
+    expect(door.calls).toEqual([]);
+    expect(prepared()).toBeUndefined();
+
+    deck.hear(HANDSHAKE);
+    await flush();
+    expect(door.calls).toEqual([[askIn(ONE, "ws-1")], [askIn(next, "ws-1")]]);
+    expect(prepared()).toEqual({ kind: "ready" });
+  });
+
   it("answers the door's fault, and the frames stay as they were", async () => {
     const door = frameDoor();
     const deck = await filled(ONE, door.door);
