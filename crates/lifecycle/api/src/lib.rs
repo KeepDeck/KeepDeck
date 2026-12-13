@@ -59,6 +59,25 @@ pub struct AttemptId(pub u64);
 #[ts(export, export_to = "lifecycle/")]
 pub struct TeamId(pub String);
 
+/// How the deck loaded, as TS says at the handshake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum Load {
+    /// Loaded, or there was none: normal running and reconciliation.
+    Loaded,
+    /// It was damaged and put aside, and work began on an empty deck: work
+    /// goes on, but nothing is removed — by an operation or by absence —
+    /// until a deck loads normally.
+    Quarantined,
+    /// Written by a newer build: KeepDeck only shows.
+    Newer,
+    /// Reading it failed for now: only shows.
+    ReadFailed,
+    /// Putting a damaged deck aside failed: only shows.
+    QuarantineFailed,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

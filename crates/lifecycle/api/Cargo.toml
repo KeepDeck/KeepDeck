@@ -2,7 +2,7 @@
 name = "keepdeck-lifecycle-api"
 version = "0.1.0"
 edition = "2021"
-description = "What the lifecycle offers other features: the ids of a session it launched, a pane, a launch attempt and a team. Pure."
+description = "What the lifecycle offers other features: the ids of a session it launched, a pane, a launch attempt and a team, and how the deck loaded. Pure."
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
