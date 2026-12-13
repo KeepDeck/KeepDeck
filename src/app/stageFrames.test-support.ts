@@ -3,6 +3,7 @@ import type { Edge } from "../ipc/generated/arrangement/Edge";
 import type { Frame } from "../ipc/generated/arrangement/Frame";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
 import type { Line } from "../ipc/generated/arrangement/Line";
+import type { HoleForm } from "../ipc/generated/terminal/HoleForm";
 
 /** An axis's own two lines: the box's start, then its end. */
 const box = (): Line[] => [
@@ -11,12 +12,15 @@ const box = (): Line[] => [
 ];
 const start = (): Edge => ({ line: 0, px: 0 });
 const end = (): Edge => ({ line: 1, px: 0 });
+/** A hole of the stage's whole area. */
+const whole = (): HoleForm => ({ widthOf: 1, widthPx: 0, heightOf: 1, heightPx: 0 });
 
 /**
  * The frame the test door answers `ask` with: a tile for each member the
  * stage shows — the maximized member alone, else the members not hidden, in
- * the deck's order — every edge on the box's own lines. A maximized pane
- * that is no member shows nothing alone, as the crate has it.
+ * the deck's order — every edge on the box's own lines, its hole the
+ * stage's whole area. A maximized pane that is no member shows nothing
+ * alone, as the crate has it.
  *
  * Where a tile lies is the arrangement crate's to say, and its tests hold it
  * there (crates/arrangement/impl); this double says only who is on a tile.
@@ -30,7 +34,7 @@ export function shownFrame(ask: FrameAsk): Frame {
   return {
     across: box(),
     down: box(),
-    tiles: shown.map((pane) => ({ pane, left: start(), right: end(), top: start(), bottom: end() })),
+    tiles: shown.map((pane) => ({ pane, left: start(), right: end(), top: start(), bottom: end(), hole: whole() })),
   };
 }
 

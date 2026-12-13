@@ -29,6 +29,46 @@ pub(super) fn boxes(frame: &Frame, width: f64, height: f64) -> Vec<[f64; 4]> {
         .collect()
 }
 
+/// Each tile's hole of `frame` as `[width, height]` at the stage's area of
+/// `width` by `height`: its form resolved as the terminal counts it.
+fn holes(frame: &Frame, width: f64, height: f64) -> Vec<[f64; 2]> {
+    frame
+        .tiles
+        .iter()
+        .map(|tile| {
+            let hole = tile.hole;
+            [
+                hole.width_of * width + hole.width_px,
+                hole.height_of * height + hole.height_px,
+            ]
+        })
+        .collect()
+}
+
+/// Each tile of `frame` as `[width, height]` inside `chrome`'s border on
+/// each side and under its header, the grid's box `width` by `height` less
+/// the tray's row `tray` under it — where the page shows its terminal.
+fn insides(frame: &Frame, chrome: &Chrome, width: f64, height: f64, tray: f64) -> Vec<[f64; 2]> {
+    boxes(frame, width, height - tray)
+        .iter()
+        .map(|&[_, _, w, h]| {
+            [
+                w - 2.0 * chrome.border,
+                h - 2.0 * chrome.border - chrome.header,
+            ]
+        })
+        .collect()
+}
+
+fn assert_near_holes(got: &[[f64; 2]], want: &[[f64; 2]]) {
+    assert_eq!(got.len(), want.len(), "{got:?} against {want:?}");
+    for (got, want) in got.iter().zip(want) {
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() <= EPSILON, "{got:?} against {want:?}");
+        }
+    }
+}
+
 fn chrome(gap: f64, top: f64, right: f64, bottom: f64, left: f64) -> Chrome {
     Chrome {
         gap,
@@ -134,6 +174,50 @@ fn rows_of_one_length_share_their_lines_and_a_shorter_last_row_has_its_own() {
 }
 
 #[test]
+fn a_hole_is_its_tile_less_the_border_on_each_side_and_the_header() {
+    // One member on the whole box: 992 by 591 inside the padding, less a
+    // border of 1 on each side and the header of 28.
+    let one = frame(&uneven(), &ask(&[1], &[], None));
+    assert_near_holes(&holes(&one, 1000.0, 600.0), &[[990.0, 561.0]]);
+    // Every tile of three, in a box of another size: the same rule.
+    let three = frame(&uneven(), &ask(&[1, 2, 3], &[], None));
+    assert_near_holes(
+        &holes(&three, 1382.0, 870.0),
+        &insides(&three, &uneven(), 1382.0, 870.0, 0.0),
+    );
+}
+
+#[test]
+fn the_tray_s_row_is_in_the_holes_while_a_member_is_off_the_tiles() {
+    let chrome = uneven();
+    let row = chrome.tray_row;
+    // A member hidden: the tray shows, and the box gives its row up.
+    let hidden = frame(&chrome, &ask(&[1, 2, 3], &[2], None));
+    assert_near_holes(
+        &holes(&hidden, 1000.0, 600.0),
+        &insides(&hidden, &chrome, 1000.0, 600.0, row),
+    );
+    // One of several shown alone: the others are on the shelf.
+    let alone = frame(&chrome, &ask(&[1, 2, 3], &[], Some(2)));
+    assert_near_holes(
+        &holes(&alone, 1000.0, 600.0),
+        &[[990.0, 600.0 - row - 2.0 - 7.0 - 2.0 - 28.0]],
+    );
+}
+
+#[test]
+fn no_tray_s_row_is_in_the_holes_while_every_member_is_on_a_tile() {
+    let chrome = uneven();
+    for every in [ask(&[1, 2, 3], &[], None), ask(&[1], &[], Some(1))] {
+        let laid = frame(&chrome, &every);
+        assert_near_holes(
+            &holes(&laid, 1000.0, 600.0),
+            &insides(&laid, &chrome, 1000.0, 600.0, 0.0),
+        );
+    }
+}
+
+#[test]
 fn no_chrome_no_frames() {
     assert_eq!(
         framed(None, 3, &[ask(&[1], &[], None)]),
@@ -213,6 +297,36 @@ proptest! {
         }
         if let Some(last) = above {
             prop_assert!(near(last[1] + last[3], height - bottom), "the last row ends off the padding: {:?}", last);
+        }
+    }
+
+    /// Whatever the team, its view, the stage's area and the chrome: each
+    /// hole at the area is its tile, laid in the box the stage leaves over
+    /// the tray's row while a member is off the tiles, inside the border and
+    /// under the header.
+    #[test]
+    fn every_hole_at_the_stage_s_area_is_its_tile_inside_its_chrome(
+        hidden in vec(any::<bool>(), 0..=20),
+        maximized in proptest::option::of(0usize..24),
+        width in 200.0f64..4000.0,
+        height in 150.0f64..3000.0,
+        gap in 0.0f64..=24.0,
+        pad in 0.0f64..=24.0,
+        header in 0.0f64..=40.0,
+        border in 0.0f64..=3.0,
+        tray_row in 0.0f64..=40.0,
+    ) {
+        let members: Vec<u64> = (1..=hidden.len() as u64).collect();
+        let hiding: Vec<u64> = members.iter().zip(&hidden).filter(|(_, hide)| **hide).map(|(id, _)| *id).collect();
+        let maximized = maximized.map(|i| i as u64 + 1);
+        let chrome = Chrome { header, border, tray_row, ..chrome(gap, pad, pad + 1.0, pad + 2.0, pad + 3.0) };
+        let laid = frame(&chrome, &ask(&members, &hiding, maximized));
+        let tray = if laid.tiles.len() < members.len() { tray_row } else { 0.0 };
+        let want = insides(&laid, &chrome, width, height, tray);
+        for (got, want) in holes(&laid, width, height).iter().zip(&want) {
+            for (g, w) in got.iter().zip(want) {
+                prop_assert!((g - w).abs() <= EPSILON, "{:?} against {:?}", got, want);
+            }
         }
     }
 }

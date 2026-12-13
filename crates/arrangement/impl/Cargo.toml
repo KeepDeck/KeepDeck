@@ -9,7 +9,8 @@ description = "How a team's panes are laid out on the stage: the even grid and t
 keepdeck-fsm = { path = "../../keepdeck-fsm" }
 # The pane and team ids a frame is asked for.
 keepdeck-lifecycle-api = { path = "../../lifecycle/api" }
-# The cell the window's display measures, which the machine holds.
+# The cell the window's display measures, which the machine holds, and the
+# form of a tile's hole, which its terminal's cells are counted in.
 keepdeck-terminal-api = { path = "../../terminal/api" }
 serde = { version = "1", features = ["derive"] }
 # The TS side of the types that cross IPC, written into the webview's source

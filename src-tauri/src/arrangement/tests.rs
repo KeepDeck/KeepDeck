@@ -1,9 +1,10 @@
 //! The arrangement in the glue, on the app as `compose` builds it on Tauri's
 //! test runtime: the machine its setup starts judges in the window's least
 //! frame, the chrome the page feeds through the feed door is what the frame
-//! door lays frames with, and what the window's display says a hole's cells
-//! are counted with reaches the machine in the call the display says it in.
-//! The rules themselves are the crate's tests'.
+//! door lays frames with, what the window's display says a hole's cells are
+//! counted with reaches the machine in the call the display says it in, and
+//! a tile's hole comes back from the page to the bit. The rules themselves
+//! are the crate's tests'.
 
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
@@ -17,7 +18,7 @@ use keepdeck_lifecycle_api::{PaneId, TeamId};
 use keepdeck_terminal::domain::display::{cell_facts, DisplayFact, ScrollerStyle, TerminalDisplay};
 use keepdeck_terminal::domain::metrics::{CellMetrics, TextSize};
 use keepdeck_terminal::infrastructure::terminals::Terminals;
-use keepdeck_terminal_api::CellFacts;
+use keepdeck_terminal_api::{CellFacts, HoleForm};
 use keepdeck_window::domain::frame::MIN_FRAME;
 use tauri::ipc::Channel;
 use tauri::test::MockRuntime;
@@ -296,4 +297,53 @@ fn the_page_hears_the_machine_take_the_cell() {
         (true, true),
         "the snapshot as it stands, then one when the machine took the cell"
     );
+}
+
+/// A tile's hole, as the frame door's answer says it to the page and the
+/// page says it back as its terminal's form: JSON both ways, read with the
+/// app's own JSON. Every number comes back to the bit — the page carries the
+/// form as it is — so the terminal counts its cells at the very form the
+/// frame laid.
+#[test]
+fn a_tile_s_hole_comes_back_from_the_page_to_the_bit() {
+    // A chrome in decimal CSS px, as a cascade sized in rem computes it: its
+    // holes' numbers run to every digit an f64 has.
+    let decimal = Chrome {
+        gap: 7.2,
+        padding: Padding {
+            top: 1.3,
+            right: 5.7,
+            bottom: 6.9,
+            left: 3.1,
+        },
+        header: 26.4,
+        border: 1.0,
+        tray_row: 33.6,
+        dock: 341.0,
+    };
+    let bits = |form: HoleForm| {
+        [form.width_of, form.width_px, form.height_of, form.height_px].map(f64::to_bits)
+    };
+    let mut holes = 0;
+    for chrome in [CHROME, decimal] {
+        for n in 1..=16 {
+            for hidden in [Vec::new(), vec![PaneId(n)]] {
+                let ask = FrameAsk {
+                    team: TeamId("team-1".into()),
+                    members: (1..=n).map(PaneId).collect(),
+                    view: StageView {
+                        hidden,
+                        maximized: None,
+                    },
+                };
+                for tile in frame(&chrome, &ask).tiles {
+                    let said = serde_json::to_string(&tile.hole).expect("a hole is said");
+                    let back: HoleForm = serde_json::from_str(&said).expect("the form reads");
+                    assert_eq!(bits(back), bits(tile.hole), "{said}");
+                    holes += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(holes, 2 * (136 + 120), "every tile's hole is read back");
 }

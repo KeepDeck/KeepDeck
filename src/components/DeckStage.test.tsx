@@ -474,7 +474,8 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
   };
 
   /** Two tiles side by side, as the arrangement lays them under a gap of 6
-   * and a padding of 0/6/6/6: one boundary, at half the width less 3. */
+   * and a padding of 0/6/6/6: one boundary, at half the width less 3. Each
+   * hole is its tile inside a border of 1 and under a header of 28. */
   const sideBySide = (left: string, right: string): Frame => ({
     across: [
       { of: 0, px: 0 },
@@ -486,8 +487,22 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
       { of: 1, px: 0 },
     ],
     tiles: [
-      { pane: left, left: { line: 0, px: 6 }, right: { line: 2, px: 0 }, top: { line: 0, px: 0 }, bottom: { line: 1, px: -6 } },
-      { pane: right, left: { line: 2, px: 6 }, right: { line: 1, px: -6 }, top: { line: 0, px: 0 }, bottom: { line: 1, px: -6 } },
+      {
+        pane: left,
+        left: { line: 0, px: 6 },
+        right: { line: 2, px: 0 },
+        top: { line: 0, px: 0 },
+        bottom: { line: 1, px: -6 },
+        hole: { widthOf: 0.5, widthPx: -11, heightOf: 1, heightPx: -36 },
+      },
+      {
+        pane: right,
+        left: { line: 2, px: 6 },
+        right: { line: 1, px: -6 },
+        top: { line: 0, px: 0 },
+        bottom: { line: 1, px: -6 },
+        hole: { widthOf: 0.5, widthPx: -11, heightOf: 1, heightPx: -36 },
+      },
     ],
   });
   /** The stage over the frame `frame` gives each open team. */

@@ -1,7 +1,8 @@
 //! The frame against the grid the stage laid out before it: `parity.json`,
 //! the reference taken of that grid as it stood, case by case — n = 1..16
 //! members on three stages, with and without the tray's row. The tiles stand
-//! where they stood, within the reference's tolerance.
+//! where they stood, within the reference's tolerance, and each hole at the
+//! stage's area is its tile's size there, the tray's row given up.
 
 use keepdeck_lifecycle_api::{PaneId, TeamId};
 use serde::Deserialize;
@@ -66,11 +67,14 @@ fn the_frame_lays_every_tile_where_the_grid_before_it_did() {
         dock: 0.0,
     };
     for case in &reference.cases {
+        // The tray showed while a member was off the grid: one more member,
+        // hidden, which takes no place on it.
+        let off = u64::from(case.tray);
         let ask = FrameAsk {
             team: TeamId("team-1".into()),
-            members: (1..=case.n).map(PaneId).collect(),
+            members: (1..=case.n + off).map(PaneId).collect(),
             view: StageView {
-                hidden: Vec::new(),
+                hidden: (case.n + 1..=case.n + off).map(PaneId).collect(),
                 maximized: None,
             },
         };
@@ -78,13 +82,14 @@ fn the_frame_lays_every_tile_where_the_grid_before_it_did() {
         // while it shows, is the stage's bottom.
         let tray = if case.tray { grid.tray_row } else { 0.0 };
         let (width, height) = (case.stage.width, case.stage.height - tray);
-        let laid = boxes(&frame(&chrome, &ask), width, height);
+        let laid = frame(&chrome, &ask);
         let at = format!(
             "{width}×{} with tray {}, n = {}",
             case.stage.height, case.tray, case.n
         );
-        assert_eq!(laid.len(), case.tiles.len(), "{at}");
-        for (i, (got, want)) in laid.iter().zip(&case.tiles).enumerate() {
+        let tiles = boxes(&laid, width, height);
+        assert_eq!(tiles.len(), case.tiles.len(), "{at}");
+        for (i, (got, want)) in tiles.iter().zip(&case.tiles).enumerate() {
             let off = got
                 .iter()
                 .zip(want)
@@ -93,6 +98,20 @@ fn the_frame_lays_every_tile_where_the_grid_before_it_did() {
             assert!(
                 off <= reference.tolerance_px,
                 "{at}, tile {i}: {got:?} against {want:?}"
+            );
+        }
+        // No border and no header in the reference's chrome: a hole at the
+        // stage's area is its tile's size.
+        for (i, (tile, want)) in laid.tiles.iter().zip(&case.tiles).enumerate() {
+            let hole = tile.hole;
+            let got = [
+                hole.width_of * case.stage.width + hole.width_px,
+                hole.height_of * case.stage.height + hole.height_px,
+            ];
+            let off = (got[0] - want[2]).abs().max((got[1] - want[3]).abs());
+            assert!(
+                off <= reference.tolerance_px,
+                "{at}, hole {i}: {got:?} against {want:?}"
             );
         }
     }

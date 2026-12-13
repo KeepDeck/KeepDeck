@@ -1,9 +1,12 @@
 //! The frame of a team on the stage: which of its members stand on tiles,
 //! and where. Every edge is a form of the grid's box, `of·size + px`, so the
 //! page's CSS resolves it against the box it has: no window's numbers are in
-//! a frame, and a box that changes size needs no new one.
+//! a frame, and a box that changes size needs no new one. Each tile's hole,
+//! where its terminal shows, is a form of the stage's area the same way, so
+//! the terminal counts its cells at whatever area the stage has.
 
 use keepdeck_lifecycle_api::{PaneId, TeamId};
+use keepdeck_terminal_api::HoleForm;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -52,7 +55,9 @@ pub struct Edge {
 }
 
 /// A member's tile: its `left` and `right` edges on the lines across the
-/// box, its `top` and `bottom` on the lines down.
+/// box, its `top` and `bottom` on the lines down, and the `hole` its
+/// terminal shows through — the tile inside its border and under its
+/// header — as a form of the stage's area.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, TS)]
 #[ts(export, export_to = "arrangement/")]
 pub struct Tile {
@@ -61,6 +66,7 @@ pub struct Tile {
     pub right: Edge,
     pub top: Edge,
     pub bottom: Edge,
+    pub hole: HoleForm,
 }
 
 /// A team's frame: the lines `across` the box's width and `down` its height
@@ -95,9 +101,18 @@ pub enum FrameRefusal {
 }
 
 /// The frame of the team `ask` names, laid with `chrome`'s gap and padding:
-/// the members it shows in the even grid, row by row in the deck's order.
+/// the members it shows in the even grid, row by row in the deck's order,
+/// each tile's hole inside `chrome`'s border and header.
 pub fn frame(chrome: &Chrome, ask: &FrameAsk) -> Frame {
     let shown = shown(ask);
+    // The tray shows while a member is off the tiles — hidden, or behind the
+    // one shown alone: the shelf the page lays under the grid's box, which
+    // gives the shelf's row up from the stage's height.
+    let tray = if shown.len() < ask.members.len() {
+        chrome.tray_row
+    } else {
+        0.0
+    };
     let rows = even::rows(shown.len());
     let padding = chrome.padding;
     let mut across = Axis::new(padding.left, padding.right, chrome.gap);
@@ -107,13 +122,16 @@ pub fn frame(chrome: &Chrome, ask: &FrameAsk) -> Frame {
     for (&k, (top, bottom)) in rows.iter().zip(down.split(rows.len())) {
         let (row, after) = rest.split_at(k);
         rest = after;
+        let height = span(&down.lines, top, bottom);
         for (&pane, (left, right)) in row.iter().zip(across.split(k)) {
+            let width = span(&across.lines, left, right);
             tiles.push(Tile {
                 pane,
                 left,
                 right,
                 top,
                 bottom,
+                hole: hole(chrome, tray, width, height),
             });
         }
     }
@@ -151,6 +169,31 @@ fn shown(ask: &FrameAsk) -> Vec<PaneId> {
             .copied()
             .filter(|pane| !view.hidden.contains(pane))
             .collect(),
+    }
+}
+
+/// The span from the edge `start` to the edge `end` on an axis laid with
+/// `lines`, as a form of the box: the end's line and px less the start's.
+fn span(lines: &[Line], start: Edge, end: Edge) -> Line {
+    let (from, to) = (lines[start.line as usize], lines[end.line as usize]);
+    Line {
+        of: to.of - from.of,
+        px: (to.px + end.px) - (from.px + start.px),
+    }
+}
+
+/// The hole of a tile `width` by `height` of the box, as a form of the
+/// stage's area: the tile less `chrome`'s border on each side, and its
+/// header above. The box is the stage's width, and the stage's height less
+/// the `tray`'s row: a share of the box's height is that share of the
+/// stage's less as much of the row. Every hole is made here, in this order,
+/// so a hole asked twice is the same to the bit.
+fn hole(chrome: &Chrome, tray: f64, width: Line, height: Line) -> HoleForm {
+    HoleForm {
+        width_of: width.of,
+        width_px: width.px - 2.0 * chrome.border,
+        height_of: height.of,
+        height_px: height.px - height.of * tray - 2.0 * chrome.border - chrome.header,
     }
 }
 

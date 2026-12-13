@@ -9,7 +9,8 @@ import { boundaryStyle, OFF_GRID, placesOf, tileStyle } from "./stageCss";
  * gap of 6 and a padding of 0/6/6/6: one boundary across the first row, at
  * half the width less 3, and one down, at half the height less 6. In a box
  * of 742×470 the tiles are [6,0,362,229], [374,0,362,229] and
- * [6,235,730,229].
+ * [6,235,730,229]. Each hole is its tile inside a border of 1 and under a
+ * header of 28.
  */
 const three: Frame = {
   across: [
@@ -23,14 +24,36 @@ const three: Frame = {
     { of: 0.5, px: -6 },
   ],
   tiles: [
-    { pane: "pane-1", left: { line: 0, px: 6 }, right: { line: 2, px: 0 }, top: { line: 0, px: 0 }, bottom: { line: 2, px: 0 } },
-    { pane: "pane-2", left: { line: 2, px: 6 }, right: { line: 1, px: -6 }, top: { line: 0, px: 0 }, bottom: { line: 2, px: 0 } },
-    { pane: "pane-3", left: { line: 0, px: 6 }, right: { line: 1, px: -6 }, top: { line: 2, px: 6 }, bottom: { line: 1, px: -6 } },
+    {
+      pane: "pane-1",
+      left: { line: 0, px: 6 },
+      right: { line: 2, px: 0 },
+      top: { line: 0, px: 0 },
+      bottom: { line: 2, px: 0 },
+      hole: { widthOf: 0.5, widthPx: -11, heightOf: 0.5, heightPx: -36 },
+    },
+    {
+      pane: "pane-2",
+      left: { line: 2, px: 6 },
+      right: { line: 1, px: -6 },
+      top: { line: 0, px: 0 },
+      bottom: { line: 2, px: 0 },
+      hole: { widthOf: 0.5, widthPx: -11, heightOf: 0.5, heightPx: -36 },
+    },
+    {
+      pane: "pane-3",
+      left: { line: 0, px: 6 },
+      right: { line: 1, px: -6 },
+      top: { line: 2, px: 6 },
+      bottom: { line: 1, px: -6 },
+      hole: { widthOf: 1, widthPx: -14, heightOf: 0.5, heightPx: -36 },
+    },
   ],
 };
 
-/** A frame giving `panes` a tile each, every edge on the box's own lines —
- * who is on a tile is all a place reads of it. */
+/** A frame giving `panes` a tile each, every edge on the box's own lines
+ * and every hole the stage's whole area — who is on a tile is all a place
+ * reads of it. */
 const tiled = (panes: readonly string[]): Frame => ({
   across: three.across.slice(0, 2),
   down: three.down.slice(0, 2),
@@ -40,6 +63,7 @@ const tiled = (panes: readonly string[]): Frame => ({
     right: { line: 1, px: 0 },
     top: { line: 0, px: 0 },
     bottom: { line: 1, px: 0 },
+    hole: { widthOf: 1, widthPx: 0, heightOf: 1, heightPx: 0 },
   })),
 });
 
