@@ -1,37 +1,17 @@
 // @vitest-environment happy-dom
-import { act, createElement, type ReactElement } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentStatusEvent } from "@keepdeck/plugin-api";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
-import type { Workspace } from "../domain/deck";
-import { teamActsIn } from "../domain/deck/reducer.testSupport";
-import {
-  boardsOff,
-  createAgentStatusTracker,
-  createUsageManager,
-} from "../app/testing";
-import { AppRuntimeProvider } from "../app/runtimeContext";
+import { createAgentStatusTracker } from "../app/testing";
 
-/** The runtime slice the panes under DeckStage read (activity + ctx%). The
- * tracker is a mutable binding so the frames describe can report live
- * activity; that describe takes a fresh instance in its beforeEach AND
- * restores a clean one in afterEach, so the frame-agnostic describes never
- * observe reported edges whatever order they run in. */
+/** The tracker the panes under DeckStage read activity from. A mutable
+ * binding so the frames describe can report live activity; that describe
+ * takes a fresh instance in its beforeEach AND restores a clean one in
+ * afterEach, so the frame-agnostic describes never observe reported edges
+ * whatever order they run in. */
 let statusTracker = createAgentStatusTracker();
-const withRuntime = (el: ReactElement) =>
-  createElement(
-    AppRuntimeProvider,
-    {
-      runtime: {
-        statusTracker,
-        usageManager: createUsageManager(),
-        // The team cards read the boards' feed; off here, so no board.
-        tasks: boardsOff(),
-      },
-    },
-    el,
-  );
 
 vi.mock("./agent/AgentTerminal", () => ({
   AgentTerminal: vi.fn(() => null),
@@ -116,12 +96,18 @@ vi.mock("../app/useRoleCatalog", async () => {
 });
 
 import { AgentTerminal } from "./agent/AgentTerminal";
-import { DeckStage } from "./DeckStage";
 import { NO_TEAMS_WORD } from "../presentation/stageView";
 import { present } from "@keepdeck/plugin-api/testing";
 import { statusEdge } from "../testing/values.test-support";
 import type { SessionHandle } from "../domain/journal";
-import { appCss, pageCss, paintsNothing } from "../styles/testSupport";
+import { paintsNothing } from "../styles/testSupport";
+import {
+  deckStageCallbacks,
+  deckStageProps,
+  mountStage,
+  stageElement,
+  type DeckStageOverrides,
+} from "./DeckStage.testSupport";
 
 /** A team on the workspace root: what every fixture pane is on, since the
  * stage lays out the OPEN team's members and nothing else. */
@@ -184,87 +170,18 @@ const openView = (viewByWs: Record<string, Record<string, unknown>> = {}) =>
     ]),
   );
 
-const callbacks = {
-  onContinueSession: vi.fn(),
-  onSelectPane: vi.fn(),
-  onToggleFocus: vi.fn(),
-  onToggleMinimize: vi.fn(),
-  onRestoreSuspendedPane: vi.fn(),
-  onCloseAgent: vi.fn(),
-  onRenamePane: vi.fn(),
-  onEnterTeam: vi.fn(),
-  onAddTeamMember: vi.fn(),
-  onRenameTeam: vi.fn(),
-  onDisbandTeam: vi.fn(),
-  onResumeTeam: vi.fn(),
-  onSuspendTeam: vi.fn(),
-  onPaneTitle: vi.fn(),
-  onStartFresh: vi.fn(),
-  onResumeAgent: vi.fn(),
-  onRetryProvision: vi.fn(),
-  onRetryPlanBuild: vi.fn(),
-  onAgentExited: vi.fn(),
-  onAgentSpawnFailed: vi.fn(),
-  onRestartAgent: vi.fn(async () => ({ kind: "accepted" as const, op: 1, minted: { workspace: null, team: null, panes: [] } })),
-};
+const callbacks = deckStageCallbacks();
 
-const browser = {
-  scanning: false,
-  revision: 1,
-  invalidated: new Set<string>(),
-  enrichment: {
-    entries: new Map(),
-    pending: false,
-    declare: vi.fn(),
-  },
-  ensureFresh: vi.fn(),
-  transcript: vi.fn(() => Promise.resolve({ entries: [] })),
-};
-
-interface DeckPropsOverrides extends Record<string, unknown> {
-  viewByWs?: Record<string, Record<string, unknown>>;
-  workspaces?: Workspace[];
-}
-
-const props = (overrides: DeckPropsOverrides = {}) => ({
-  journal: {},
-  browserShared: browser,
-  workspaces,
-  activeId: "ws-1",
-  selectedPaneId: null,
-  keyboardFocusEnabled: true,
-  agents: [
-    {
-      id: "codex",
-      label: "Codex",
-      command: "codex",
-      features: [],
-      installed: true,
-      path: null,
+const props = (overrides: DeckStageOverrides = {}) =>
+  deckStageProps(callbacks, {
+    workspaces,
+    specByPane: {
+      "pane-1": { command: "codex", args: [], env: [] },
+      "pane-2": { command: "codex", args: [], env: [] },
     },
-  ],
-  agentsReady: true,
-  unavailableAgentReasons: new Map(),
-  gitHeads: new Map(),
-  activities: new Map(),
-  idleBlocked: {},
-  wakeFailed: {},
-  occupiedPanes: {},
-  onForkOccupied: () => {},
-  startupPanes: {},
-  onForkStalled: () => {},
-  onDismissOccupied: () => {},
-  specByPane: {
-    "pane-1": { command: "codex", args: [], env: [] },
-    "pane-2": { command: "codex", args: [], env: [] },
-  },
-  failedPanes: new Set<string>(),
-  restartEpochs: {},
-  teamActsOf: teamActsIn(overrides.workspaces ?? workspaces),
-  ...callbacks,
-  ...overrides,
-  viewByWs: openView(overrides.viewByWs),
-});
+    ...overrides,
+    viewByWs: openView(overrides.viewByWs),
+  });
 
 function terminalProps(paneId: string) {
   const call = [...vi.mocked(AgentTerminal).mock.calls]
@@ -292,7 +209,7 @@ describe("DeckStage — exited agents across layouts", () => {
   });
 
   const render = (overrides: Record<string, unknown> = {}) =>
-    act(() => root.render(withRuntime(createElement(DeckStage, props(overrides)))));
+    act(() => root.render(stageElement(props(overrides), statusTracker)));
 
   it("forwards global keyboard-focus eligibility to terminal panes", () => {
     render({ keyboardFocusEnabled: false, selectedPaneId: "pane-1" });
@@ -403,7 +320,7 @@ describe("DeckStage — the open team's slice", () => {
   });
 
   const render = (overrides: Record<string, unknown> = {}) =>
-    act(() => root.render(withRuntime(createElement(DeckStage, props(overrides)))));
+    act(() => root.render(stageElement(props(overrides), statusTracker)));
 
   const paneEl = (paneId: string) =>
     present(document.querySelector<HTMLElement>(`[data-pane-id='${paneId}']`), "the element matching `[data-pane-id='${paneId}']`");
@@ -513,7 +430,7 @@ describe("DeckStage — the teams level", () => {
   });
 
   const render = (overrides: Record<string, unknown> = {}) =>
-    act(() => root.render(withRuntime(createElement(DeckStage, props(overrides)))));
+    act(() => root.render(stageElement(props(overrides), statusTracker)));
 
   const card = (teamId: string) =>
     present(document.querySelector<HTMLElement>(`[data-team-id='${teamId}']`), "the element matching `[data-team-id='${teamId}']`");
@@ -765,7 +682,7 @@ describe("DeckStage — agent identity on the pane header", () => {
   });
 
   const render = (overrides: Record<string, unknown> = {}) =>
-    act(() => root.render(withRuntime(createElement(DeckStage, props(overrides)))));
+    act(() => root.render(stageElement(props(overrides), statusTracker)));
 
   it("draws the catalog's brand mark with the agent label as tooltip", () => {
     const mark = { viewBox: "0 0 24 24", paths: [{ d: "M0 0h24v24H0z" }] };
@@ -926,7 +843,7 @@ describe("DeckStage — a maximized pane minimizes the rest", () => {
   });
 
   const render = (overrides: Record<string, unknown> = {}) =>
-    act(() => root.render(withRuntime(createElement(DeckStage, props(overrides)))));
+    act(() => root.render(stageElement(props(overrides), statusTracker)));
 
   // happy-dom reports zero widths, so every tray chip lands in the +N
   // popover — the click target for a restore is the popover item.
@@ -1032,7 +949,7 @@ describe("DeckStage — status frames across layouts", () => {
   });
 
   const render = (overrides: Record<string, unknown> = {}) =>
-    act(() => root.render(withRuntime(createElement(DeckStage, props(overrides)))));
+    act(() => root.render(stageElement(props(overrides), statusTracker)));
 
   const paneEl = (paneId: string) =>
     present(document.querySelector<HTMLElement>(`[data-pane-id='${paneId}']`), "the element matching `[data-pane-id='${paneId}']`");
@@ -1066,35 +983,21 @@ describe("DeckStage — status frames across layouts", () => {
 });
 
 describe("DeckStage — the page over the terminals", () => {
-  let sheets: HTMLStyleElement[];
-  let root: Root;
+  let stage: ReturnType<typeof mountStage>;
 
-  // The shipped sheets and index.html's own first paint, and the shell
-  // App.tsx mounts the stage in — App itself has no rig: its controller
-  // needs the whole runtime. Everything from the stage down is the tree.
   beforeEach(() => {
-    sheets = [appCss, pageCss].map((css) => {
-      const sheet = document.createElement("style");
-      sheet.textContent = css;
-      document.head.append(sheet);
-      return sheet;
-    });
-    document.body.innerHTML = `
-      <div id="root"><div class="deck"><div class="deck__main"><div class="deck__body"><div class="deck__stage"></div></div></div></div></div>
-    `;
-    root = createRoot(present(document.querySelector<HTMLElement>(".deck__stage"), "the stage"));
+    stage = mountStage();
   });
 
   afterEach(() => {
-    act(() => root.unmount());
-    for (const sheet of sheets) sheet.remove();
+    stage.unmount();
     delete document.documentElement.dataset.terminals;
   });
 
   it("paints nothing from a pane's body up to the root once the terminals show below the page", () => {
     // One box painted anywhere on that path covers the terminals beneath
     // every pane: a wrapper the stage or a pane gains is caught here.
-    act(() => root.render(withRuntime(createElement(DeckStage, props({ selectedPaneId: "pane-1" })))));
+    act(() => stage.root.render(stageElement(props({ selectedPaneId: "pane-1" }), statusTracker)));
     document.documentElement.dataset.terminals = "below";
     const bodies = [...document.querySelectorAll<HTMLElement>(".pane__body")];
     expect(bodies).toHaveLength(2);

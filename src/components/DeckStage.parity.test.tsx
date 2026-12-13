@@ -1,11 +1,8 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { teamActsIn, teamedWorkspace } from "../domain/deck/reducer.testSupport";
-import { boardsOff, createAgentStatusTracker, createUsageManager } from "../app/testing";
-import { AppRuntimeProvider } from "../app/runtimeContext";
-import { appCss, pageCss, readStyles, ruleBody } from "../styles/testSupport";
+import { act } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { teamedWorkspace } from "../domain/deck/reducer.testSupport";
+import { readStyles, ruleBody } from "../styles/testSupport";
 
 vi.mock("./agent/AgentTerminal", () => ({
   AgentTerminal: vi.fn(() => null),
@@ -15,8 +12,8 @@ vi.mock("../app/usePaneSessionState", () => ({
   usePaneSessionState: () => sessions.none,
 }));
 
-import { DeckStage } from "./DeckStage";
 import { present } from "@keepdeck/plugin-api/testing";
+import { deckStageCallbacks, deckStageProps, mountStage, stageElement } from "./DeckStage.testSupport";
 
 /**
  * The parity reference: today's even grid, tile by tile, as the stage's CSS
@@ -153,110 +150,28 @@ function lay(
   });
 }
 
-const AGENTS = [
-  { id: "claude", label: "Claude", command: "claude", features: [], installed: true, path: null },
-];
-
-const browser = {
-  scanning: false,
-  revision: 1,
-  invalidated: new Set<string>(),
-  enrichment: { entries: new Map(), pending: false, declare: () => {} },
-  ensureFresh: () => {},
-  transcript: () => Promise.resolve({ entries: [] }),
-};
+const callbacks = deckStageCallbacks();
 
 /** The stage with `live` agents on the open team's grid and, with `tray`,
  * one more minimized below it. */
 function stageWith(live: number, tray: boolean) {
   const ids = Array.from({ length: live + (tray ? 1 : 0) }, (_, i) => `pane-${i + 1}`);
-  const workspaces = [teamedWorkspace("ws-1", ids)];
-  const none = () => {};
-  return createElement(
-    AppRuntimeProvider,
-    {
-      runtime: {
-        statusTracker: createAgentStatusTracker(),
-        usageManager: createUsageManager(),
-        tasks: boardsOff(),
-      },
-    },
-    createElement(DeckStage, {
-      workspaces,
-      activeId: "ws-1",
+  return stageElement(
+    deckStageProps(callbacks, {
+      workspaces: [teamedWorkspace("ws-1", ids)],
       viewByWs: { "ws-1": { teamOpen: "team-1", ...(tray && { minimized: [ids[live]] }) } },
-      selectedPaneId: null,
-      keyboardFocusEnabled: true,
-      agents: AGENTS,
-      agentsReady: true,
-      unavailableAgentReasons: new Map(),
-      gitHeads: new Map(),
-      activities: new Map(),
-      journal: {},
-      onContinueSession: none,
-      browserShared: browser,
-      onSelectPane: none,
-      onToggleFocus: none,
-      onToggleMinimize: none,
-      onRestoreSuspendedPane: none,
-      onCloseAgent: none,
-      onRenamePane: none,
-      onEnterTeam: none,
-      onAddTeamMember: none,
-      onRenameTeam: none,
-      onDisbandTeam: none,
-      teamActsOf: teamActsIn(workspaces),
-      onResumeTeam: none,
-      onSuspendTeam: none,
-      onPaneTitle: none,
-      idleBlocked: {},
-      wakeFailed: {},
-      occupiedPanes: {},
-      onForkOccupied: none,
-      startupPanes: {},
-      onForkStalled: none,
-      onDismissOccupied: none,
+      agents: [{ id: "claude", label: "Claude", command: "claude", features: [], installed: true, path: null }],
       specByPane: Object.fromEntries(ids.map((id) => [id, { command: "claude", args: [], env: [] }])),
-      failedPanes: new Set<string>(),
-      onStartFresh: none,
-      onResumeAgent: none,
-      onRetryProvision: none,
-      onAgentExited: none,
-      onAgentSpawnFailed: none,
-      onRestartAgent: () =>
-        Promise.resolve({ kind: "accepted" as const, op: 1, minted: { workspace: null, team: null, panes: [] } }),
-      restartEpochs: {},
-      onRetryPlanBuild: none,
     }),
   );
 }
 
 describe("DeckStage — the even grid's parity reference", () => {
-  let sheets: HTMLStyleElement[];
-
-  // The shipped sheets and index.html's own first paint; each case mounts
-  // the shell App.tsx puts the stage in.
-  beforeEach(() => {
-    sheets = [appCss, pageCss].map((css) => {
-      const sheet = document.createElement("style");
-      sheet.textContent = css;
-      document.head.append(sheet);
-      return sheet;
-    });
-  });
-
-  afterEach(() => {
-    for (const sheet of sheets) sheet.remove();
-    document.body.innerHTML = "";
-  });
-
-  /** One case: the stage rendered, what it hands the grid read, the boxes laid. */
+  /** One case: the stage rendered where the app puts it, what it hands the
+   * grid read, the boxes laid. */
   function measure(stage: { width: number; height: number }, tray: boolean, n: number) {
-    document.body.innerHTML = `
-      <div id="root"><div class="deck"><div class="deck__main"><div class="deck__body"><div class="deck__stage"></div></div></div></div></div>
-    `;
-    const root: Root = createRoot(present(document.querySelector<HTMLElement>(".deck__stage"), "the stage"));
-    act(() => root.render(stageWith(n, tray)));
+    const mounted = mountStage();
+    act(() => mounted.root.render(stageWith(n, tray)));
     try {
       const grid = present(document.querySelector<HTMLElement>(".deck__workspace .deck__grid"), "the grid");
       const gridwrap = present(grid.parentElement, "the grid's wrap");
@@ -333,7 +248,7 @@ describe("DeckStage — the even grid's parity reference", () => {
       );
       return { chrome, tiles };
     } finally {
-      act(() => root.unmount());
+      mounted.unmount();
     }
   }
 

@@ -1,0 +1,154 @@
+import { act, createElement, type ComponentProps } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { vi } from "vitest";
+import { present } from "@keepdeck/plugin-api/testing";
+import type { Workspace } from "../domain/deck";
+import { teamActsIn } from "../domain/deck/reducer.testSupport";
+import {
+  boardsOff,
+  createAgentStatusTracker,
+  createUsageManager,
+  sharedOf,
+  type AgentStatusTracker,
+} from "../app/testing";
+import { AppRuntimeProvider } from "../app/runtimeContext";
+import { appCss, pageCss } from "../styles/testSupport";
+import { DeckStage } from "./DeckStage";
+
+/** Every intent the stage emits, each recording its calls — one set per
+ * suite, cleared by the suite between its cases. */
+export const deckStageCallbacks = () => ({
+  onContinueSession: vi.fn(),
+  onSelectPane: vi.fn(),
+  onToggleFocus: vi.fn(),
+  onToggleMinimize: vi.fn(),
+  onRestoreSuspendedPane: vi.fn(),
+  onCloseAgent: vi.fn(),
+  onRenamePane: vi.fn(),
+  onEnterTeam: vi.fn(),
+  onAddTeamMember: vi.fn(),
+  onRenameTeam: vi.fn(),
+  onDisbandTeam: vi.fn(),
+  onResumeTeam: vi.fn(),
+  onSuspendTeam: vi.fn(),
+  onPaneTitle: vi.fn(),
+  onStartFresh: vi.fn(),
+  onResumeAgent: vi.fn(),
+  onRetryProvision: vi.fn(),
+  onRetryPlanBuild: vi.fn(),
+  onAgentExited: vi.fn(),
+  onAgentSpawnFailed: vi.fn(),
+  onRestartAgent: vi.fn(async () => ({
+    kind: "accepted" as const,
+    op: 1,
+    minted: { workspace: null, team: null, panes: [] },
+  })),
+});
+
+export type DeckStageCallbacks = ReturnType<typeof deckStageCallbacks>;
+
+/** What a case says of the stage: its workspaces — with the view and the
+ * spawn plans over them, which the stage cannot do without — and whatever
+ * else it sets, a selection, a catalog. */
+export interface DeckStageCase extends Record<string, unknown> {
+  workspaces: Workspace[];
+}
+
+/** A suite's own props on top of its fixture: the case's view comes in per
+ * workspace, before the suite opens its teams under it. */
+export interface DeckStageOverrides extends Record<string, unknown> {
+  viewByWs?: Record<string, Record<string, unknown>>;
+  workspaces?: Workspace[];
+}
+
+/** One browser seam for the suite: the stage hands the same one down on
+ * every render, as the app's controller does. */
+const browser = sharedOf();
+
+/**
+ * The stage's props for one case: ws-1 active, nothing selected, Codex in
+ * the catalog and the catalog booted, nothing known of any pane yet. The
+ * case's own props win; the acts each team offers follow its workspaces.
+ */
+export const deckStageProps = <Case extends DeckStageCase>(
+  callbacks: DeckStageCallbacks,
+  stageCase: Case,
+) => ({
+  journal: {},
+  browserShared: browser,
+  activeId: "ws-1",
+  selectedPaneId: null,
+  keyboardFocusEnabled: true,
+  agents: [
+    {
+      id: "codex",
+      label: "Codex",
+      command: "codex",
+      features: [],
+      installed: true,
+      path: null,
+    },
+  ],
+  agentsReady: true,
+  unavailableAgentReasons: new Map(),
+  gitHeads: new Map(),
+  activities: new Map(),
+  idleBlocked: {},
+  wakeFailed: {},
+  occupiedPanes: {},
+  onForkOccupied: () => {},
+  startupPanes: {},
+  onForkStalled: () => {},
+  onDismissOccupied: () => {},
+  failedPanes: new Set<string>(),
+  restartEpochs: {},
+  teamActsOf: teamActsIn(stageCase.workspaces),
+  ...callbacks,
+  ...stageCase,
+});
+
+/** The stage under the runtime slice its panes read — activity and ctx%;
+ * the team cards read the boards' feed, off here, so no board. */
+export const stageElement = (
+  props: ComponentProps<typeof DeckStage>,
+  statusTracker: AgentStatusTracker = createAgentStatusTracker(),
+) =>
+  createElement(
+    AppRuntimeProvider,
+    {
+      runtime: {
+        statusTracker,
+        usageManager: createUsageManager(),
+        tasks: boardsOff(),
+      },
+    },
+    createElement(DeckStage, props),
+  );
+
+/**
+ * The stage where the app puts it: under the shipped sheets and index.html's
+ * own first paint, in the shell App.tsx mounts it in — App itself has no rig,
+ * its controller needs the whole runtime, so its boxes down to the stage are
+ * written out here, once. Everything from the stage down is the tree.
+ * `unmount` takes the root, the sheets and the shell away again.
+ */
+export function mountStage(): { root: Root; unmount(): void } {
+  const sheets = [appCss, pageCss].map((css) => {
+    const sheet = document.createElement("style");
+    sheet.textContent = css;
+    document.head.append(sheet);
+    return sheet;
+  });
+  document.body.innerHTML = `
+    <div id="root"><div class="deck"><div class="deck__main"><div class="deck__body"><div class="deck__stage"></div></div></div></div></div>
+  `;
+  const root = createRoot(present(document.querySelector<HTMLElement>(".deck__stage"), "the stage"));
+  return {
+    root,
+    unmount() {
+      act(() => root.unmount());
+      for (const sheet of sheets) sheet.remove();
+      document.body.innerHTML = "";
+    },
+  };
+}

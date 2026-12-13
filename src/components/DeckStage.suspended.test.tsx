@@ -1,31 +1,8 @@
 // @vitest-environment happy-dom
-import { act, createElement, type ReactElement } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
-import type { Workspace } from "../domain/deck";
-import { teamActsIn } from "../domain/deck/reducer.testSupport";
-import {
-  boardsOff,
-  createAgentStatusTracker,
-  createUsageManager,
-} from "../app/testing";
-import { AppRuntimeProvider } from "../app/runtimeContext";
-
-/** The runtime slice the panes under DeckStage read (activity + ctx%). */
-const withRuntime = (el: ReactElement) =>
-  createElement(
-    AppRuntimeProvider,
-    {
-      runtime: {
-        statusTracker: createAgentStatusTracker(),
-        usageManager: createUsageManager(),
-        // The team cards read the boards' feed; off here, so no board.
-        tasks: boardsOff(),
-      },
-    },
-    el,
-  );
 
 vi.mock("./agent/AgentTerminal", () => ({
   AgentTerminal: vi.fn(() => null),
@@ -36,8 +13,13 @@ vi.mock("../app/usePaneSessionState", () => ({
 }));
 
 import { AgentTerminal } from "./agent/AgentTerminal";
-import { DeckStage } from "./DeckStage";
 import { present } from "@keepdeck/plugin-api/testing";
+import {
+  deckStageCallbacks,
+  deckStageProps,
+  stageElement,
+  type DeckStageOverrides,
+} from "./DeckStage.testSupport";
 
 // Every pane on the workspace's one team, which the view below keeps open:
 // the stage lays out the open team's members and nothing else.
@@ -66,87 +48,18 @@ const openView = (viewByWs: Record<string, Record<string, unknown>> = {}) => ({
   "ws-1": { teamOpen: "team-1", ...viewByWs["ws-1"] },
 });
 
-const callbacks = {
-  onEnterTeam: vi.fn(),
-  onAddTeamMember: vi.fn(),
-  onRenameTeam: vi.fn(),
-  onDisbandTeam: vi.fn(),
-  onResumeTeam: vi.fn(),
-  onSuspendTeam: vi.fn(),
-  onContinueSession: vi.fn(),
-  onSelectPane: vi.fn(),
-  onToggleFocus: vi.fn(),
-  onToggleMinimize: vi.fn(),
-  onRestoreSuspendedPane: vi.fn(),
-  onCloseAgent: vi.fn(),
-  onRenamePane: vi.fn(),
-  onPaneTitle: vi.fn(),
-  onStartFresh: vi.fn(),
-  onResumeAgent: vi.fn(),
-  onRetryProvision: vi.fn(),
-  onRetryPlanBuild: vi.fn(),
-  onAgentExited: vi.fn(),
-  onAgentSpawnFailed: vi.fn(),
-  onRestartAgent: vi.fn(async () => ({ kind: "accepted" as const, op: 1, minted: { workspace: null, team: null, panes: [] } })),
-};
+const callbacks = deckStageCallbacks();
 
-const browser = {
-  scanning: false,
-  revision: 1,
-  invalidated: new Set<string>(),
-  enrichment: {
-    entries: new Map(),
-    pending: false,
-    declare: vi.fn(),
-  },
-  ensureFresh: vi.fn(),
-  transcript: vi.fn(() => Promise.resolve({ entries: [] })),
-};
-
-interface DeckPropsOverrides extends Record<string, unknown> {
-  viewByWs?: Record<string, Record<string, unknown>>;
-  workspaces?: Workspace[];
-}
-
-const props = (overrides: DeckPropsOverrides = {}) => ({
-  journal: {},
-  browserShared: browser,
-  workspaces,
-  activeId: "ws-1",
-  selectedPaneId: null,
-  keyboardFocusEnabled: true,
-  agents: [
-    {
-      id: "codex",
-      label: "Codex",
-      command: "codex",
-      features: [],
-      installed: true,
-      path: null,
+const props = (overrides: DeckStageOverrides = {}) =>
+  deckStageProps(callbacks, {
+    workspaces,
+    specByPane: {
+      "pane-1": { command: "codex", args: [], env: [] },
+      "pane-2": { command: "codex", args: [], env: [] },
     },
-  ],
-  agentsReady: true,
-  unavailableAgentReasons: new Map(),
-  gitHeads: new Map(),
-  activities: new Map(),
-  idleBlocked: {},
-  wakeFailed: {},
-  occupiedPanes: {},
-  onForkOccupied: () => {},
-  startupPanes: {},
-  onForkStalled: () => {},
-  onDismissOccupied: () => {},
-  specByPane: {
-    "pane-1": { command: "codex", args: [], env: [] },
-    "pane-2": { command: "codex", args: [], env: [] },
-  },
-  failedPanes: new Set<string>(),
-  restartEpochs: {},
-  teamActsOf: teamActsIn(overrides.workspaces ?? workspaces),
-  ...callbacks,
-  ...overrides,
-  viewByWs: openView(overrides.viewByWs),
-});
+    ...overrides,
+    viewByWs: openView(overrides.viewByWs),
+  });
 
 describe("DeckStage — suspended agents", () => {
   let root: Root;
@@ -175,7 +88,7 @@ describe("DeckStage — suspended agents", () => {
   });
 
   const render = (overrides: Record<string, unknown> = {}) =>
-    act(() => root.render(withRuntime(createElement(DeckStage, props(overrides)))));
+    act(() => root.render(stageElement(props(overrides))));
 
   const openOnlyTrayEntry = () => {
     act(() =>
