@@ -2,9 +2,11 @@
 name = "keepdeck-arrangement"
 version = "0.1.0"
 edition = "2021"
-description = "How a team's panes are laid out on the stage: the even grid and the frame of a team — its tiles and the lines they stand on, as forms of the box's size the page's CSS resolves."
+description = "How a team's panes are laid out on the stage: the even grid and the frame of a team — its tiles and the lines they stand on, as forms of the box's size the page's CSS resolves — and the app's one arrangement machine on keepdeck-fsm, holding the chrome the page fed it and the reference window."
 
 [dependencies]
+# The arrangement's machine is written against it.
+keepdeck-fsm = { path = "../../keepdeck-fsm" }
 # The pane and team ids a frame is asked for.
 keepdeck-lifecycle-api = { path = "../../lifecycle/api" }
 serde = { version = "1", features = ["derive"] }

@@ -3025,6 +3025,7 @@ dependencies = [
 name = "keepdeck-arrangement"
 version = "0.1.0"
 dependencies = [
+ "keepdeck-fsm",
  "keepdeck-lifecycle-api",
  "keepdeck-purity",
  "proptest",

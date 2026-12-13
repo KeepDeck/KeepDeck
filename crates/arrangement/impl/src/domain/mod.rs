@@ -5,8 +5,11 @@
 //!   the reference window;
 //! - [`even`] — the even grid: how many tiles stand in each row;
 //! - [`frame`] — the frame of a team: its tiles, and the lines they stand on
-//!   as forms of the box's size.
+//!   as forms of the box's size;
+//! - [`machine`] — the one arrangement of the app: the chrome the page fed
+//!   it, the reference window, and the number of the last message it took.
 
 pub mod chrome;
 pub mod even;
 pub mod frame;
+pub mod machine;
