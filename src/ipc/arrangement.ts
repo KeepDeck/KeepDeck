@@ -1,21 +1,26 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { errorMessage } from "@keepdeck/plugin-api";
 import { taggedAs } from "./codes";
+import type { Answered } from "./generated/arrangement/Answered";
 import type { Fed } from "./generated/arrangement/Fed";
 import type { Feed } from "./generated/arrangement/Feed";
 import type { FirstSize } from "./generated/arrangement/FirstSize";
 import type { FrameAsk } from "./generated/arrangement/FrameAsk";
 import type { FrameRefusal } from "./generated/arrangement/FrameRefusal";
 import type { Framed } from "./generated/arrangement/Framed";
+import type { Intent } from "./generated/arrangement/Intent";
 import type { Snapshot } from "./generated/arrangement/Snapshot";
 import type { TileAsk } from "./generated/arrangement/TileAsk";
 import type { TileRefusal } from "./generated/arrangement/TileRefusal";
+import type { TeamId } from "./generated/lifecycle/TeamId";
+import { log } from "./log";
 
 /**
  * The arrangement's Rust surface (keepdeck-arrangement): the one machine of
- * the app, fed what only the page knows, heard as its snapshot, and asked
- * for the frames the stage lays its teams in and for the size a tile's
- * terminal starts at. Its wire types are generated from the Rust structs
- * (./generated/arrangement).
+ * the app, fed what only the page knows, heard as its snapshot, asked the
+ * person's intents for a team's shape, and asked for the frames the stage
+ * lays its teams in and for the size a tile's terminal starts at. Its wire
+ * types are generated from the Rust structs (./generated/arrangement).
  */
 
 /** Why the feed door gave no answer: none at all — the machine gave none,
@@ -34,6 +39,30 @@ export async function arrangementFeed(feed: Feed): Promise<FeedAnswer> {
     const fed = await invoke<Fed>("arrangement_feed", { message: feed });
     return { kind: "answered", fed };
   } catch {
+    return { kind: "fault", fault: { kind: "unreachable" } };
+  }
+}
+
+/** Why the ask door gave no answer: none at all — the machine gave none,
+ * or the door was not reached. */
+export type AskFault = { kind: "unreachable" };
+
+/** The ask door's answer — the intent's outcome and the version of the
+ * machine's state it was answered in — or why none came. */
+export type AskAnswer = { kind: "answered"; answered: Answered } | { kind: "fault"; fault: AskFault };
+
+/** Ask `intent` of `team`'s arrangement: answered with its outcome, a
+ * refusal with its code included, and the version of the machine's state it
+ * was answered in — the scale `arrangementFrame`'s `rev` is said on, so a
+ * frame of that version or a newer one shows what the outcome made. Never
+ * thrown: the door has no refusal of its own, so whatever a failed call
+ * threw is no answer, and the log says what it was. */
+export async function arrangementAsk(team: TeamId, intent: Intent): Promise<AskAnswer> {
+  try {
+    const answered = await invoke<Answered>("arrangement_ask", { team, intent });
+    return { kind: "answered", answered };
+  } catch (thrown) {
+    log.warn("web:arrangement", `asking ${intent.kind} of ${team} got no answer: ${errorMessage(thrown)}`);
     return { kind: "fault", fault: { kind: "unreachable" } };
   }
 }

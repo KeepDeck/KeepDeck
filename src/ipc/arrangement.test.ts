@@ -2,15 +2,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke, Channel: class {} }));
+const log = vi.hoisted(() => ({ warn: vi.fn() }));
+vi.mock("./log", () => ({ log }));
 
-import { arrangementFeed, arrangementFrame, arrangementTile } from "./arrangement";
+import { arrangementAsk, arrangementFeed, arrangementFrame, arrangementTile } from "./arrangement";
 import type { TileAsk } from "./generated/arrangement/TileAsk";
 
 /** Pins the wire contract with src-tauri/src/arrangement/doors.rs: the
  * command names it registers, what each is asked with, and how a door's
  * coded refusal is told from no answer at all. */
 describe("arrangement ipc", () => {
-  beforeEach(() => invoke.mockReset());
+  beforeEach(() => {
+    invoke.mockReset();
+    log.warn.mockReset();
+  });
 
   const ask: TileAsk = {
     team: "team-1",
@@ -72,6 +77,31 @@ describe("arrangement ipc", () => {
         fault: { kind: "unreachable" },
       });
     }
+  });
+
+  it("arrangementAsk invokes arrangement_ask with the team and the intent and passes the outcome through with the version it was answered in", async () => {
+    const answered = { rev: 7, outcome: { kind: "applied", step: { kind: "leadOthers", lead: "pane-1" } } };
+    invoke.mockResolvedValueOnce(answered);
+    await expect(arrangementAsk("team-1", { kind: "leadOthers" })).resolves.toEqual({ kind: "answered", answered });
+    expect(invoke).toHaveBeenCalledWith("arrangement_ask", { team: "team-1", intent: { kind: "leadOthers" } });
+    const refused = { rev: 7, outcome: { kind: "refused", refusal: { kind: "nothingToUndo" } } };
+    invoke.mockResolvedValueOnce(refused);
+    await expect(arrangementAsk("team-1", { kind: "undo" })).resolves.toEqual({ kind: "answered", answered: refused });
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  it("arrangementAsk tells anything thrown as no answer, never throws, and logs what was thrown", async () => {
+    // The door's no answer crosses as null; a door not reached throws a sentence.
+    for (const thrown of [null, { kind: "nothingToUndo" }, "no app", new Error("no app"), undefined]) {
+      invoke.mockRejectedValueOnce(thrown);
+      await expect(arrangementAsk("team-1", { kind: "undo" })).resolves.toEqual({
+        kind: "fault",
+        fault: { kind: "unreachable" },
+      });
+    }
+    expect(log.warn).toHaveBeenCalledTimes(5);
+    expect(log.warn).toHaveBeenLastCalledWith("web:arrangement", expect.stringContaining("undo of team-1"));
+    expect(log.warn).toHaveBeenNthCalledWith(4, "web:arrangement", expect.stringContaining("no app"));
   });
 
   it("arrangementFrame tells its refusal by its code, and anything else thrown as no answer", async () => {
