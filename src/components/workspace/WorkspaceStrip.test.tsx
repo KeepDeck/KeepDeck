@@ -13,6 +13,7 @@ import {
 } from "../../presentation/stripReveal";
 import { present } from "@keepdeck/plugin-api/testing";
 import { instanceOf } from "../../testing/values.test-support";
+import { pointerEvent } from "../../ui/dragManager.test-support";
 
 // Where the OS says the pointer is — in the window unless a test moves it.
 // `answer`, when set, is the one the next ask gets — a test holds it to
@@ -196,21 +197,6 @@ describe("WorkspaceStrip", () => {
     expect(host.querySelector(".strip__foot")).toBeNull();
   });
 });
-
-function pointerEvent(
-  type: string,
-  init: { clientY?: number; button?: number } = {},
-): PointerEvent {
-  const event = new PointerEvent(type, { bubbles: true, cancelable: true });
-  Object.defineProperties(event, {
-    button: { value: init.button ?? 0 },
-    clientX: { value: 10 },
-    clientY: { value: init.clientY ?? 0 },
-    isPrimary: { value: true },
-    pointerId: { value: 1 },
-  });
-  return event;
-}
 
 const MARK_HEIGHT = 50;
 

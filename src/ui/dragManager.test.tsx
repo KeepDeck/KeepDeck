@@ -3,22 +3,8 @@ import { act, createElement, type PointerEvent as ReactPointerEvent } from "reac
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePointerDrag } from "./dragManager";
+import { pointerEvent } from "./dragManager.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
-
-function pointerEvent(
-  type: string,
-  init: { pointerId?: number; clientX?: number; clientY?: number; button?: number } = {},
-): PointerEvent {
-  const event = new PointerEvent(type, { bubbles: true, cancelable: true });
-  Object.defineProperties(event, {
-    button: { value: init.button ?? 0 },
-    clientX: { value: init.clientX ?? 0 },
-    clientY: { value: init.clientY ?? 0 },
-    isPrimary: { value: true },
-    pointerId: { value: init.pointerId ?? 1 },
-  });
-  return event;
-}
 
 describe("usePointerDrag", () => {
   let host: HTMLDivElement;
