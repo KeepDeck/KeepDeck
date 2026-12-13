@@ -31,20 +31,13 @@ import { deckStageCallbacks, deckStageProps, mountStage, stageElement } from "./
  * grid must reproduce.
  */
 
-/** The stage boxes (`.deck__workspace`) the reference is laid on. Inputs,
- * as the tray's row is: which window each one stands for is nothing this
- * test reads or holds. */
+/** The stage boxes (`.deck__workspace`) the reference is laid on. Inputs:
+ * which window each one stands for is nothing this test reads or holds. */
 const STAGES = [
   { width: 742, height: 470 },
   { width: 1382, height: 870 },
   { width: 2502, height: 1410 },
 ] as const;
-
-/** The tray's row, taken off the grid's height when the tray shows. Its
- * height is its content's — the 24 px chips and the tray's 6 px bottom
- * padding (minimize.css) — so no one declaration states it: 30 is an input
- * here, not a value read. */
-const TRAY_ROW = 30;
 
 const ABOUT =
   "Today's even grid as an exact model of the stage's CSS grid lays it out, in f64 with no rounding " +
@@ -54,9 +47,15 @@ const ABOUT =
   "from what DeckStage hands the grid and the cascade's gap and padding; the even arrangement " +
   "that replaces this grid must give the same boxes within tolerancePx.";
 
-interface Chrome {
+/** What the cascade gives the grid: one gap both ways, and its padding. */
+interface GridChrome {
   gap: number;
   padding: { top: number; right: number; bottom: number; left: number };
+}
+
+/** The reference's chrome: the grid's, and the tray's row, which the grid
+ * gives up when the tray shows. */
+interface Chrome extends GridChrome {
   trayRow: number;
 }
 
@@ -93,6 +92,9 @@ const HOLDS = {
 const sides = (pattern: string) =>
   ["top", "right", "bottom", "left"].map((side) => pattern.replace("*", side));
 
+/** The two sides a row's height reads: `margin-*` → `margin-top`, `margin-bottom`. */
+const vertical = (pattern: string) => ["top", "bottom"].map((side) => pattern.replace("*", side));
+
 const each = (properties: string[], values: readonly string[]) =>
   Object.fromEntries(properties.map((property) => [property, values]));
 
@@ -104,6 +106,50 @@ function broken(box: Element, holds: Record<string, readonly string[]>): string[
     const value = style.getPropertyValue(property);
     return values.includes(value) ? [] : [`.${box.classList[0]} ${property}: "${value}"`];
   });
+}
+
+/**
+ * The tray's row: its tallest item — a chip, or the overflow trigger — inside
+ * the tray's own padding, all on one line. What that takes for granted of the
+ * tray's boxes is asserted here; the one thing happy-dom cannot hold is the
+ * label's line, which the sheet keeps below the chips with its small font.
+ */
+function trayRowOf(tray: Element): number {
+  const items = present(tray.querySelector(".deck__tray-items"), "the tray's items");
+  const label = present(tray.querySelector(".deck__tray-label"), "the tray's label");
+  const row = [...tray.querySelectorAll(".minimized--chip, .minimized-overflow__trigger")];
+  expect(row, "the tray's chips").not.toEqual([]);
+  const oneLine = { "flex-direction": ["", "row"], "flex-wrap": ["", "nowrap"] };
+  const ownHeight = {
+    height: HOLDS.auto,
+    "min-height": [...HOLDS.zero, "auto"],
+    "max-height": HOLDS.none,
+  };
+  expect([
+    ...broken(tray, {
+      display: ["flex"],
+      ...oneLine,
+      ...ownHeight,
+      ...each(vertical("border-*-width"), HOLDS.zero),
+    }),
+    ...broken(items, {
+      display: ["flex"],
+      ...oneLine,
+      ...ownHeight,
+      ...each([...vertical("margin-*"), ...vertical("padding-*"), ...vertical("border-*-width")], HOLDS.zero),
+    }),
+    ...broken(label, {
+      ...ownHeight,
+      ...each([...vertical("margin-*"), ...vertical("padding-*"), ...vertical("border-*-width")], HOLDS.zero),
+    }),
+    // A chip's height is its whole box: border and padding inside it.
+    ...row.flatMap((item) =>
+      broken(item, { "box-sizing": ["border-box"], ...each(vertical("margin-*"), HOLDS.zero) }),
+    ),
+  ]).toEqual([]);
+  const style = getComputedStyle(tray);
+  const tallest = Math.max(...row.map((item) => length(getComputedStyle(item).height)));
+  return length(style.paddingTop) + tallest + length(style.paddingBottom);
 }
 
 /** A tile's column span: `span s`, or 1 with no placement of its own. */
@@ -123,17 +169,15 @@ function spanOf(tile: HTMLElement): number {
  * model is used).
  */
 function lay(
-  stage: { width: number; height: number },
-  tray: boolean,
-  chrome: Chrome,
+  grid: { width: number; height: number },
+  chrome: GridChrome,
   columns: number,
   rows: number,
   spans: readonly number[],
 ): Tile[] {
   const { gap, padding } = chrome;
-  const gridHeight = stage.height - (tray ? chrome.trayRow : 0);
-  const contentWidth = stage.width - padding.left - padding.right;
-  const contentHeight = gridHeight - padding.top - padding.bottom;
+  const contentWidth = grid.width - padding.left - padding.right;
+  const contentHeight = grid.height - padding.top - padding.bottom;
   const trackWidth = (contentWidth - gap * (columns - 1)) / columns;
   const trackHeight = (contentHeight - gap * (rows - 1)) / rows;
   let row = 0;
@@ -191,7 +235,7 @@ describe("DeckStage — the even grid's parity reference", () => {
       expect([...grid.children].filter((child) => !child.matches("section.pane"))).toEqual([]);
 
       const style = getComputedStyle(grid);
-      const chrome: Chrome = {
+      const chrome: GridChrome = {
         gap: length(style.gap),
         padding: {
           top: length(style.paddingTop),
@@ -199,8 +243,8 @@ describe("DeckStage — the even grid's parity reference", () => {
           bottom: length(style.paddingBottom),
           left: length(style.paddingLeft),
         },
-        trayRow: TRAY_ROW,
       };
+      const trayRow = tray ? trayRowOf(present(workspace.querySelector(".deck__tray"), "the tray")) : null;
 
       const shown = [...grid.children].filter(
         (el): el is HTMLElement => el instanceof HTMLElement && getComputedStyle(el).display !== "none",
@@ -245,14 +289,13 @@ describe("DeckStage — the even grid's parity reference", () => {
       ]).toEqual([]);
 
       const tiles = lay(
-        stage,
-        tray,
+        { width: stage.width, height: stage.height - (trayRow ?? 0) },
         chrome,
         tracks(grid.style.gridTemplateColumns),
         tracks(grid.style.gridTemplateRows),
         shown.map(spanOf),
       );
-      return { chrome, tiles };
+      return { chrome, trayRow, tiles };
     } finally {
       mounted.unmount();
     }
@@ -261,19 +304,25 @@ describe("DeckStage — the even grid's parity reference", () => {
   it("lays out n = 1..16 agents on each stage, with and without the tray's row, as the reference holds", async () => {
     // The grid fills its wrap: happy-dom drops `inset`, so the sheet says it.
     expect(ruleBody(readStyles("deck.css"), ".deck__grid").inset).toBe("0");
-    let chrome: Chrome | null = null;
+    let grid: GridChrome | null = null;
+    let trayRow: number | null = null;
     const cases: string[] = [];
     for (const stage of STAGES) {
       for (const tray of [false, true]) {
         for (let n = 1; n <= 16; n += 1) {
           const laid = measure(stage, tray, n);
-          if (chrome === null) chrome = laid.chrome;
           // One chrome for every case: it is the reference's input as much as the stage.
-          expect(laid.chrome).toEqual(chrome);
+          grid ??= laid.chrome;
+          expect(laid.chrome).toEqual(grid);
+          if (laid.trayRow !== null) {
+            trayRow ??= laid.trayRow;
+            expect(laid.trayRow).toEqual(trayRow);
+          }
           cases.push(JSON.stringify({ stage, tray, n, tiles: laid.tiles }));
         }
       }
     }
+    const chrome: Chrome = { ...present(grid, "the grid's chrome"), trayRow: present(trayRow, "the tray's row") };
     const reference = [
       "{",
       `  "about": ${JSON.stringify(ABOUT)},`,
