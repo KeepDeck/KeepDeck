@@ -53,7 +53,8 @@ export async function claimTerminals(theme: TerminalTheme, text: TextSize, onFac
 }
 
 /** The page's layout of its terminal views at one epoch, and the terminal
- * and size in cells of each view it shows. The core answers nothing. */
+ * of each view it shows — with its hole's form, for a tile's view: the
+ * views count their cells themselves. The core answers nothing. */
 export function layoutTerminals(layout: Layout, terminals: ViewTerminal[]): Promise<void> {
   return invoke("term_layout", { layout, terminals });
 }

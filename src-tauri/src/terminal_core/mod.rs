@@ -451,9 +451,10 @@ pub fn term_claim(
     )
 }
 
-/// The page's layout of the terminal views, and each view's terminal and
-/// size in cells. A sync command: layouts reach the display in the order
-/// the page sends them.
+/// The page's layout of the terminal views, and each view's terminal and,
+/// for a tile's view, its hole's form — counted at the layout's stage area
+/// by the views themselves. A sync command: layouts reach the display in
+/// the order the page sends them.
 #[tauri::command]
 pub fn term_layout(
     core: tauri::State<'_, TerminalCore>,
