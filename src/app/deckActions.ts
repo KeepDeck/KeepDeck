@@ -21,7 +21,11 @@ import type { DeckStore } from "./deckStore";
 import { mintWorkspaceId } from "./ids";
 
 /**
- * Every transition the app can ask of the deck, bound to one store.
+ * Every transition the app can ask of the deck, bound to one store — but
+ * those that move the key of a team's frame on the stage (FrameKeyAction):
+ * the deck is written with those only through its one queue of writes
+ * (deckWrites), by its two writers — the owner of the lifecycle's commands
+ * and the stage's writer.
  *
  * Plain functions over `dispatch`, deliberately outside React: they carry no
  * view state and nothing about them needs a render, while the code that drives
@@ -34,7 +38,7 @@ import { mintWorkspaceId } from "./ids";
  * hook), and the moment an action carries per-instance state — a debounce, a
  * batching buffer — two sets would silently be two behaviours.
  */
-export type DeckActions = AllDeckActions;
+export type DeckActions = Omit<AllDeckActions, FrameKeyAction>;
 
 /** Every transition of the deck, the ones that move a frame's key included:
  * the set a draft of the deck's one queue of writes is given (`deckWrites`). */

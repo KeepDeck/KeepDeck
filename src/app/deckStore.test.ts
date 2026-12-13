@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import type { Workspace } from "../domain/deck";
-import { createDeckActions } from "./deckActions";
+import { createDeckActions, draftActions } from "./deckActions";
 import { createDeckStore } from "./deckStore";
 
 const workspace = (id: string): Workspace => ({
@@ -17,7 +17,7 @@ describe("the sealed journal title", () => {
   /** A deck with one bound pane whose terminal title is decorated. */
   function boundDeck(titleAgents: () => { id: string; label: string; titleGlyphs?: string[] }[]) {
     const store = createDeckStore(undefined, titleAgents);
-    const actions = createDeckActions(store);
+    const actions = draftActions(store);
     store.dispatch({
       type: "createWorkspace",
       workspace: {
@@ -154,7 +154,7 @@ describe("updateWorkspace", () => {
       teams: [{ id: "team-1", name: "web", location: { kind: "attached", cwd: "/repo" } }],
     };
     actions.createWorkspace(ws);
-    actions.addAgentPane(ws.id, { id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } });
+    draftActions(store).addAgentPane(ws.id, { id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } });
     const listener = vi.fn();
     store.subscribe(listener);
     const before = store.getSnapshot();

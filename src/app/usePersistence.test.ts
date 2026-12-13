@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import type { Deck } from "./useDeck";
 import { useDeck } from "./useDeck";
+import { draftActions, type AllDeckActions } from "./deckActions";
 import { createDeckStore } from "./deckStore";
 import {
   createDeckPersistence,
@@ -52,6 +53,9 @@ const STORED = JSON.stringify({
 const NEW_AGENT = { id: "pane-9", agentType: "codex", team: { roleId: null, teamId: "team-1", role: "impl-1" } };
 
 let deck: Deck;
+/** Every transition of the deck over the probe's store — those that move
+ * a frame's key included, which the app writes through its two writers. */
+let transitions: AllDeckActions;
 let persistence: DeckPersistence;
 let restoring: boolean;
 let frozen: ReturnType<typeof usePersistence>["frozen"];
@@ -64,6 +68,7 @@ function Probe() {
   const { store } = owners;
   persistence = owners.persistence;
   deck = useDeck(store);
+  transitions = draftActions(store);
   ({ restoring, frozen } = usePersistence(persistence));
   return null;
 }
@@ -189,7 +194,7 @@ describe("usePersistence", () => {
     ipc.saveDeckState.mockClear(); // drop the boot save
 
     act(() =>
-      deck.addAgentPane("ws-1", NEW_AGENT),
+      transitions.addAgentPane("ws-1", NEW_AGENT),
     );
     // No timer advance: the save must not wait for any debounce.
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
@@ -228,7 +233,7 @@ describe("usePersistence", () => {
     await act(async () => vi.runOnlyPendingTimers());
     ipc.saveDeckState.mockClear();
 
-    act(() => deck.requestPanesWake("ws-1", ["pane-1"]));
+    act(() => transitions.requestPanesWake("ws-1", ["pane-1"]));
 
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
     expect(ipc.saveDeckState.mock.calls[0][0]).not.toContain("suspended");
@@ -345,7 +350,7 @@ describe("usePersistence", () => {
 
     ipc.saveDeckState.mockRejectedValueOnce(new Error("disk full"));
     act(() =>
-      deck.addAgentPane("ws-1", NEW_AGENT),
+      transitions.addAgentPane("ws-1", NEW_AGENT),
     );
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1); // the failed attempt
     await act(async () => {}); // let the rejection settle → retry scheduled
@@ -376,7 +381,7 @@ describe("usePersistence", () => {
       }),
     );
     act(() =>
-      deck.addAgentPane("ws-1", NEW_AGENT),
+      transitions.addAgentPane("ws-1", NEW_AGENT),
     );
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1); // in flight
 
@@ -509,7 +514,7 @@ describe("usePersistence", () => {
     ipc.loadDeckState.mockResolvedValue(STORED.replace('"version":11,"minVersion":11', '"version":99,"minVersion":16'));
     await mount();
     await act(async () => vi.runOnlyPendingTimers());
-    act(() => deck.addAgentPane("ws-1", NEW_AGENT));
+    act(() => transitions.addAgentPane("ws-1", NEW_AGENT));
     await act(async () => vi.runOnlyPendingTimers());
     const first: string = ipc.saveDeckState.mock.calls[ipc.saveDeckState.mock.calls.length - 1][0];
     expect(JSON.parse(first)).toMatchObject({ version: 16, minVersion: 16, newer: { version: 99, minVersion: 16 } });
@@ -520,7 +525,7 @@ describe("usePersistence", () => {
     root = createRoot(present(document.getElementById("host"), "the host element"));
     await mount();
     await act(async () => vi.runOnlyPendingTimers());
-    act(() => deck.addAgentPane("ws-1", { ...NEW_AGENT, id: "pane-10" }));
+    act(() => transitions.addAgentPane("ws-1", { ...NEW_AGENT, id: "pane-10" }));
     await act(async () => vi.runOnlyPendingTimers());
     const second = JSON.parse(ipc.saveDeckState.mock.calls[ipc.saveDeckState.mock.calls.length - 1][0]);
     expect(second.workspaces[0].panes).toHaveLength(3);

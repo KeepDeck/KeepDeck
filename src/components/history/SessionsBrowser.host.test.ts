@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { act, createElement } from "react";
+import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { repliedTo, callsOf, useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
-import { mountInPage, renderInPage } from "../../testing/host/page";
+import { renderInPage } from "../../testing/host/page";
 import type { StubAgentControl } from "../../testing/host/stubPlugin";
 
 /**
@@ -50,10 +50,8 @@ describe("a team's sessions, on the host", () => {
     const { stageContent } = await import("../../presentation/stageView");
     const { TeamSessions } = await import("../deck/TeamSessions");
     const wsId = d.workspace().id;
-    // Opened as a person opens it: the deck's own action.
-    const deckView = await mountInPage(d, () => useDeck(d.runtime.deckStore));
-    act(() => deckView.current().openTeam(wsId, teamId));
-    deckView.unmount();
+    // Opened as a person opens it: the stage's writer.
+    expect(await d.runtime.stageActions.enterTeam(wsId, teamId)).toEqual({ kind: "done" });
     unmount = await renderInPage(d, function Stage() {
       const shown = useDeck(d.runtime.deckStore);
       const { agents, loading } = useAgentsFrom(d.runtime.plugins);

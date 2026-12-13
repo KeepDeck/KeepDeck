@@ -9,6 +9,7 @@ import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import type { WorktreeHead } from "../ipc/worktree";
 import type { Deck } from "./useDeck";
 import { useDeck } from "./useDeck";
+import { draftActions, type AllDeckActions } from "./deckActions";
 import { createDeckStore } from "./deckStore";
 import { useGitHead } from "./useGitHead";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -25,12 +26,16 @@ vi.mock("../ipc/worktree", () => ({
 }));
 
 let deck: Deck;
+/** Every transition of the deck over the probe's store — those that move
+ * a frame's key included, which the app writes through its two writers. */
+let transitions: AllDeckActions;
 let heads: ReadonlyMap<string, GitPosition>;
 
 function Probe() {
   // Fresh per mount (a bare call would rebuild it on every render).
   const [store] = useState(createDeckStore);
   deck = useDeck(store);
+  transitions = draftActions(store);
   heads = useGitHead(deck);
   return null;
 }
@@ -129,7 +134,7 @@ describe("useGitHead", () => {
     act(() => emit({ path: "/wt/one", branch: "feature/x", head: null }));
     expect(heads.has("/wt/one")).toBe(true);
 
-    act(() => deck.closeAgent("ws-1", "pane-1"));
+    act(() => transitions.closeAgent("ws-1", "pane-1"));
     await settle();
     expect(ipc.unwatchWorktree).toHaveBeenCalledWith("/wt/one");
     expect(heads.has("/wt/one")).toBe(false);

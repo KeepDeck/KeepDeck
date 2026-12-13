@@ -10,6 +10,7 @@ import type { Preview } from "../ipc/generated/lifecycle/Preview";
 import { intentOutcomeText, refusalText } from "../presentation/lifecycleWords";
 import type { Deck } from "./useDeck";
 import { useDeck } from "./useDeck";
+import { draftActions, type AllDeckActions } from "./deckActions";
 import { createDeckStore } from "./deckStore";
 import { useCloseFlow } from "./useCloseFlow";
 import type { CloseRequest } from "./agentOrchestrator";
@@ -102,6 +103,9 @@ function deferredCarriers() {
 const requested = () => closeAgents.mock.calls[0][0];
 
 let deck: Deck;
+/** Every transition of the deck over the probe's store — those that move
+ * a frame's key included, which the app writes through its two writers. */
+let transitions: AllDeckActions;
 let flow: ReturnType<typeof useCloseFlow>;
 const suspendAgent = vi.fn(async (_wsId: string, _paneId: string): Promise<SuspendResult> => ({ kind: "suspending" }));
 
@@ -129,6 +133,7 @@ function Probe() {
   // Fresh per mount (a bare call would rebuild it on every render).
   const [store] = useState(createDeckStore);
   deck = useDeck(store);
+  transitions = draftActions(store);
   flow = useCloseFlow(deck, {
     onError: (message) => errors.push(message),
     onSuspendRefused: (message) => refusals.push(message),
@@ -368,7 +373,7 @@ describe("useCloseFlow", () => {
     // No binding, no conversation to be carried: the ask is skipped, not
     // defaulted — and the sentence stays the plain one.
     const wsId = seed();
-    act(() => deck.addAgentPane("ws-1", { id: "pane-3", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-2" } }));
+    act(() => transitions.addAgentPane("ws-1", { id: "pane-3", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-2" } }));
     await act(async () => flow.requestCloseAgent(wsId, "pane-3", "Agent 3"));
     expect(backgroundCarriers).not.toHaveBeenCalled();
     expect(flow.closeMessage).not.toContain("background");
@@ -418,7 +423,7 @@ describe("useCloseFlow", () => {
 
     it("on the workspace root has no worktree to offer, and still speaks both verbs", async () => {
       const wsId = seed();
-      act(() => deck.closeAgent(wsId, "pane-0"));
+      act(() => transitions.closeAgent(wsId, "pane-0"));
       await act(async () => flow.requestCloseAgent(wsId, "pane-1", "Agent 1"));
       expect(flow.canCloseAgentOnly).toBe(true);
       expect(lastOffer().folders).toEqual([]);
@@ -542,7 +547,7 @@ describe("useCloseFlow", () => {
     await act(async () => flow.requestDisbandTeam(wsId, "team-1"));
     expect(flow.closing).toMatchObject({ kind: "team", count: 2 });
     // While the dialog stood, an agent was seated on the team.
-    act(() => deck.addAgentPane(wsId, { id: "pane-7", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-2" } }));
+    act(() => transitions.addAgentPane(wsId, { id: "pane-7", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-2" } }));
     closeAgents.mockResolvedValueOnce({ kind: "refused", refusal: { kind: "changed" } });
     preview.mockClear();
 
@@ -731,7 +736,7 @@ describe("closing a pane that is already stopped", () => {
     // seconds from a live terminal, which is every pane just after launch.
     const wsId = seed();
     act(() => deck.suspendPanes(wsId, ["pane-1"]));
-    act(() => deck.requestPanesWake(wsId, ["pane-1"]));
+    act(() => transitions.requestPanesWake(wsId, ["pane-1"]));
     await act(async () => flow.requestCloseAgent(wsId, "pane-1", "Agent 1"));
 
     expect(agentSnapshot().stopped).toBe(false);
@@ -764,7 +769,7 @@ describe("closing a pane that is already stopped", () => {
     // The state the sweep actually leaves behind: still marked as rising,
     // because only the runtime block says it will never get there.
     act(() => deck.suspendPanes(wsId, ["pane-1"]));
-    act(() => deck.requestPanesWake(wsId, ["pane-1"]));
+    act(() => transitions.requestPanesWake(wsId, ["pane-1"]));
     await act(async () => flow.requestCloseAgent(wsId, "pane-1", "Agent 1"));
 
     expect(agentSnapshot().stopped).toBe(true);
@@ -819,7 +824,7 @@ describe("what the dialog promises is what confirming does", () => {
     // Seeded through the deck rather than mutated in place: reading a pane
     // object the reducer never produced would pass here and mean nothing.
     act(() =>
-      deck.addAgentPane("ws-1", {
+      transitions.addAgentPane("ws-1", {
         id: "pane-remote",
         agentType: "claude",
         team: { roleId: null, teamId: "team-1", role: "remote" },
@@ -840,7 +845,7 @@ describe("what the dialog promises is what confirming does", () => {
     // A pane on its way up: suspendable, and the one state a mid-dialog
     // probe result can flip.
     act(() => deck.suspendPanes(wsId, ["pane-1"]));
-    act(() => deck.requestPanesWake(wsId, ["pane-1"]));
+    act(() => transitions.requestPanesWake(wsId, ["pane-1"]));
     await act(async () => flow.requestCloseAgent(wsId, "pane-1", "Agent 1"));
     expect(flow.canSuspendInstead).toBe(true);
 
@@ -865,7 +870,7 @@ describe("what the dialog promises is what confirming does", () => {
     // rule would give.
     const wsId = seed();
     act(() => deck.suspendPanes(wsId, ["pane-1"]));
-    act(() => deck.requestPanesWake(wsId, ["pane-1"]));
+    act(() => transitions.requestPanesWake(wsId, ["pane-1"]));
     await act(async () => flow.requestCloseAgent(wsId, "pane-1", "Agent 1"));
     const opened = flow.closeMessage;
     expect(opened).toContain("It is starting up; closing removes the pane.");
@@ -904,7 +909,7 @@ describe("what the dialog promises is what confirming does", () => {
     const wsId = seed();
     for (const paneId of ["pane-1", "pane-0", "pane-2"]) {
       act(() => deck.suspendPanes(wsId, [paneId]));
-      act(() => deck.requestPanesWake(wsId, [paneId]));
+      act(() => transitions.requestPanesWake(wsId, [paneId]));
     }
 
     await act(async () => flow.requestCloseWorkspace(wsId));
@@ -952,7 +957,7 @@ describe("what the dialog promises is what confirming does", () => {
 
     const wsId = seed();
     act(() => deck.suspendPanes(wsId, ["pane-1"]));
-    act(() => deck.requestPanesWake(wsId, ["pane-1"]));
+    act(() => transitions.requestPanesWake(wsId, ["pane-1"]));
     await act(async () => flow.requestCloseAgent(wsId, "pane-1", "Agent 1"));
     expect(flow.closeMessage).toContain("It is starting up");
     expect(flow.closeMessage).not.toContain("will be ended");
