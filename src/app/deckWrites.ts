@@ -24,6 +24,12 @@
  * A step planned again tells it again; the machine answers one it holds
  * at once.
  *
+ * A step that renews a team — its writer changed the team's shape at the
+ * arrangement's state `rev` — prepares the frames of the draft's deck laid
+ * on that state or a newer one, the team's older frames stale from then on
+ * (stageFrames): even when its plan changes nothing, so the frame of the new
+ * shape is in before the step is answered, and before any deck it writes.
+ *
  * A door's fault — the frames', or no answer to an arrival — writes
  * nothing: the deck and its frames stay as they were, and the queue goes
  * on. Neither does a step once the runtime is gone: it answers gone — at
@@ -35,7 +41,7 @@ import type { FrameFault } from "../ipc/arrangement";
 import type { ArrangementFeed, ForkArrival } from "./arrangementFeed";
 import { draftActions, type AllDeckActions } from "./deckActions";
 import { createDeckStore, type DeckStore } from "./deckStore";
-import type { StageFrames } from "./stageFrames";
+import type { Renew, StageFrames } from "./stageFrames";
 
 /** What a write is planned on: every transition of the deck, over a draft,
  * the draft's deck as it stands, and the forks the write seats. */
@@ -57,11 +63,13 @@ export type Written<T> =
 export interface DeckWrites {
   /** Plan a write on a draft of the deck, and write it once every step
    * before it is done, the forks it seats are answered by the arrangement,
-   * and the frames of the deck it makes are in. The plan
+   * and the frames of the deck it makes are in — with `renew`, those of the
+   * renewed team laid on its `rev` or a newer state, even when the plan
+   * changes nothing. The plan
    * is synchronous, reads and writes only the draft, and may be run more
    * than once; what it returns is answered with the write. A plan that
    * throws answers its own caller, and the queue goes on. */
-  write<T>(plan: (draft: DeckDraft) => T): Promise<Written<T>>;
+  write<T>(plan: (draft: DeckDraft) => T, renew?: Renew): Promise<Written<T>>;
   /** The runtime is going: a step still waiting for its frames writes
    * nothing, and no step runs after — each answers gone. */
   dispose(): void;
@@ -106,30 +114,31 @@ export function createDeckWrites(
   });
   let tail: Promise<unknown> = Promise.resolve();
 
-  async function step<T>(plan: (draft: DeckDraft) => T): Promise<Written<T>> {
+  async function step<T>(plan: (draft: DeckDraft) => T, renew: Renew | undefined): Promise<Written<T>> {
     for (;;) {
       if (disposed) return GONE;
       const before = store.revision();
       const { draft, kept, arrivals } = draftOf(store);
       const value = plan(draft);
-      if (kept.length === 0) return { kind: "written", value, changed: false, revision: before };
+      if (kept.length === 0 && renew === undefined) return { kind: "written", value, changed: false, revision: before };
       for (const arrival of arrivals) {
         const told = await Promise.race([feed.arrived(arrival), gone]);
         if (disposed || told.kind === "gone") return GONE;
         if (told.kind === "fault") return { kind: "failed", fault: told.fault };
       }
-      const prepared = await Promise.race([frames.prepare(draft.getSnapshot()), gone]);
+      const prepared = await Promise.race([frames.prepare(draft.getSnapshot(), renew), gone]);
       if (disposed || prepared.kind === "gone") return GONE;
       if (prepared.kind === "failed") return { kind: "failed", fault: prepared.fault };
       if (store.revision() !== before) continue;
+      if (kept.length === 0) return { kind: "written", value, changed: false, revision: before };
       store.dispatchAll(kept);
       return { kind: "written", value, changed: true, revision: store.revision() };
     }
   }
 
   return {
-    write(plan) {
-      const run = tail.then(() => step(plan));
+    write(plan, renew) {
+      const run = tail.then(() => step(plan, renew));
       tail = run.catch(() => undefined);
       return run;
     },

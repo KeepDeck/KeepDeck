@@ -52,6 +52,9 @@ export interface FrameDoor {
   hold(): void;
   /** Give the held answers, in the order asked, and hold no more. */
   release(): void;
+  /** Give the held answers, in the order asked, and go on holding: a call
+   * asked after waits for the next give, never answered on its own. */
+  give(): void;
   /** Answer the next call with `fault`, once. */
   fail(fault: FrameFault): void;
 }
@@ -84,6 +87,11 @@ export function frameDoor(): FrameDoor {
     release: () => {
       const queue = held ?? [];
       held = null;
+      for (const give of queue) give();
+    },
+    give: () => {
+      const queue = held ?? [];
+      held = [];
       for (const give of queue) give();
     },
     fail: (next) => {

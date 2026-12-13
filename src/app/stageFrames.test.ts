@@ -351,3 +351,173 @@ describe("an answer", () => {
     expect(deck.frameIn(ONE, "ws-1")).toBeNull();
   });
 });
+
+/** team-1's shape changed at the machine's state `rev`. */
+const renewed = (rev: number) => ({ team: "team-1", rev });
+
+describe("a shape's revision", () => {
+  it("makes a frame of the same key laid on an older state lack for a prepare: the door is asked again, and the prepare is ready once one of that state is in", async () => {
+    const door = frameDoor();
+    const deck = await filled(ONE, door.door);
+    door.hold();
+    // A renewal at the state the frame was laid on asks nothing.
+    const atOne = settled(deck.frames.prepare(ONE, renewed(1)));
+    await Promise.resolve();
+    expect(atOne()).toEqual({ kind: "ready" });
+    expect(door.calls).toEqual([[askIn(ONE, "ws-1")]]);
+
+    door.rev = 2;
+    const prepared = settled<Prepared>(deck.frames.prepare(ONE, renewed(2)));
+    await flush();
+    expect(door.calls).toEqual([[askIn(ONE, "ws-1")], [askIn(ONE, "ws-1")]]);
+    expect(prepared()).toBeUndefined();
+
+    door.give();
+    await flush();
+    expect(prepared()).toEqual({ kind: "ready" });
+    expect(door.calls).toHaveLength(2);
+  });
+
+  it("shows the frame held until the new one is laid by the same key: no hole", async () => {
+    const door = frameDoor();
+    const deck = await filled(ONE, door.door);
+    const held = deck.frameIn(ONE, "ws-1");
+    expect(held).not.toBeNull();
+    const told = vi.fn();
+    deck.frames.subscribe(told);
+
+    door.hold();
+    door.rev = 2;
+    void deck.frames.prepare(ONE, renewed(2));
+    await flush();
+    expect(deck.frameIn(ONE, "ws-1")).toBe(held);
+    expect(told).not.toHaveBeenCalled();
+
+    door.give();
+    await flush();
+    const laid = deck.frameIn(ONE, "ws-1");
+    expect(laid).not.toBeNull();
+    expect(laid).not.toBe(held);
+    expect(told).toHaveBeenCalled();
+  });
+
+  it("asks a key again when its answer came below the floor, and is not ready until one of the floor's state is in", async () => {
+    const door = frameDoor();
+    const deck = await filled(ONE, door.door);
+    // The door answers this call at state 1: below the floor.
+    door.hold();
+    const prepared = settled<Prepared>(deck.frames.prepare(ONE, renewed(2)));
+    await flush();
+    expect(door.calls).toHaveLength(2);
+
+    door.rev = 2;
+    door.give();
+    await flush();
+    expect(door.calls).toEqual([[askIn(ONE, "ws-1")], [askIn(ONE, "ws-1")], [askIn(ONE, "ws-1")]]);
+    expect(prepared()).toBeUndefined();
+
+    door.give();
+    await flush();
+    expect(prepared()).toEqual({ kind: "ready" });
+    expect(door.calls).toHaveLength(3);
+  });
+
+  it("lays no late answer of an older state over the new one, nor takes it for the key being in", async () => {
+    // A slow door, held, at the machine's state 1, and a fast one at 2.
+    const slow = frameDoor();
+    slow.hold();
+    slow.rev = 1;
+    const fast = frameDoor();
+    fast.rev = 2;
+    let route = slow;
+    const deck = await filled(ONE, (asks) => route.door(asks));
+    expect(slow.calls).toEqual([[askIn(ONE, "ws-1")]]);
+    route = fast;
+
+    // The key leaves and comes back while the slow call is out: asked
+    // again, answered at once, at state 2.
+    deck.store.dispatch(MINIMIZE_2);
+    await flush();
+    expect(await deck.frames.prepare(deck.store.getSnapshot())).toEqual({ kind: "ready" });
+    deck.store.dispatch(MINIMIZE_2);
+    await flush();
+    expect(fast.calls).toHaveLength(2);
+    const newer = deck.frameIn(ONE, "ws-1");
+    expect(newer).not.toBeNull();
+
+    // The team's shape changes at state 3: the frame of state 2 is stale,
+    // and asked again.
+    fast.hold();
+    fast.rev = 3;
+    const prepared = settled<Prepared>(deck.frames.prepare(ONE, renewed(3)));
+    await flush();
+    expect(fast.calls).toHaveLength(3);
+
+    slow.release();
+    await flush();
+    expect(deck.frameIn(ONE, "ws-1")).toBe(newer);
+    expect(prepared()).toBeUndefined();
+
+    fast.give();
+    await flush();
+    expect(prepared()).toEqual({ kind: "ready" });
+    expect(deck.frameIn(ONE, "ws-1")).not.toBe(newer);
+  });
+
+  it("leaves the keys of every other team as they are", async () => {
+    const door = frameDoor();
+    const deck = await filled(DECK, door.door);
+    door.hold();
+    door.rev = 2;
+    const prepared = settled<Prepared>(deck.frames.prepare(DECK, renewed(2)));
+    await flush();
+    expect(door.calls).toEqual([[askIn(DECK, "ws-1"), askIn(DECK, "ws-2")], [askIn(DECK, "ws-1")]]);
+
+    door.give();
+    await flush();
+    expect(prepared()).toEqual({ kind: "ready" });
+    expect(door.calls).toHaveLength(2);
+  });
+
+  it("only rises: a renewal at an older state leaves a frame stale", async () => {
+    const door = frameDoor();
+    const deck = await filled(ONE, door.door);
+    door.fail({ kind: "unreachable" });
+    door.rev = 3;
+    expect(await deck.frames.prepare(ONE, renewed(3))).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
+
+    door.hold();
+    const prepared = settled<Prepared>(deck.frames.prepare(ONE, renewed(1)));
+    await flush();
+    expect(door.calls).toHaveLength(3);
+    expect(prepared()).toBeUndefined();
+
+    door.give();
+    await flush();
+    expect(prepared()).toEqual({ kind: "ready" });
+  });
+
+  it("is filled on the next snapshot after a prepare the door failed: the stale key is asked again, the frame held shown meanwhile", async () => {
+    const door = frameDoor();
+    const deck = await filled(ONE, door.door);
+    const held = deck.frameIn(ONE, "ws-1");
+    door.fail({ kind: "unreachable" });
+    door.rev = 2;
+    expect(await deck.frames.prepare(ONE, renewed(2))).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
+    expect(deck.frameIn(ONE, "ws-1")).toBe(held);
+    expect(door.calls).toHaveLength(2);
+
+    door.hold();
+    deck.hear(HANDSHAKE + 1);
+    await flush();
+    expect(door.calls).toEqual([[askIn(ONE, "ws-1")], [askIn(ONE, "ws-1")], [askIn(ONE, "ws-1")]]);
+
+    door.give();
+    await flush();
+    expect(deck.frameIn(ONE, "ws-1")).not.toBe(held);
+    const prepared = settled(deck.frames.prepare(ONE, renewed(2)));
+    await Promise.resolve();
+    expect(prepared()).toEqual({ kind: "ready" });
+    expect(door.calls).toHaveLength(3);
+  });
+});

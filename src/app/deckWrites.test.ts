@@ -309,3 +309,68 @@ describe("a step that seats a fork", () => {
     expect(deck.door.calls).toHaveLength(asked);
   });
 });
+
+/** team-1's shape changed at the machine's state 2. */
+const RENEW = { team: "team-1", rev: 2 };
+
+describe("a step that renews a team", () => {
+  // The door holds every answer here, given only by `give`: a step that
+  // asked again is seen waiting, never answered on its own.
+  it("waits, even when its plan changes nothing, for the team's frame of the new state, and answers written, unchanged", async () => {
+    const deck = await rig();
+    const asked = deck.door.calls.length;
+    deck.door.hold();
+    deck.door.rev = 2;
+    const written = settled(deck.writes.write((draft) => draft.hasPane("ws-1", "pane-2"), RENEW));
+    await flush();
+    expect(deck.door.calls.slice(asked)).toEqual([
+      [expect.objectContaining({ team: "team-1", members: ["pane-1", "pane-2", "pane-3"] })],
+    ]);
+    expect(written()).toBeUndefined();
+
+    deck.door.give();
+    await flush();
+    expect(written()).toEqual({ kind: "written", value: true, changed: false, revision: 0 });
+    expect(deck.store.revision()).toBe(0);
+    expect(deck.door.calls).toHaveLength(asked + 1);
+  });
+
+  it("answers the door's fault: failed, nothing written, and the queue goes on", async () => {
+    const deck = await rig();
+    deck.door.hold();
+    deck.door.fail({ kind: "unreachable" });
+    deck.door.rev = 2;
+    const failed = settled(deck.writes.write(() => undefined, RENEW));
+    const next = settled(deck.writes.write((draft) => draft.toggleMinimize("ws-1", "pane-2")));
+    await flush();
+    deck.door.give();
+    await flush();
+    expect(failed()).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
+    expect(deck.store.revision()).toBe(0);
+
+    deck.door.give();
+    await flush();
+    expect(next()).toMatchObject({ kind: "written", changed: true, revision: 1 });
+    expect(minimizedIn(deck.store.getSnapshot())).toEqual(["pane-2"]);
+  });
+
+  it("is planned again on a deck written past it while it waited, though its plan changed nothing", async () => {
+    const deck = await rig();
+    deck.door.hold();
+    deck.door.rev = 2;
+    const selected: (string | undefined)[] = [];
+    const written = settled(
+      deck.writes.write((draft) => {
+        selected.push(draft.getSnapshot().viewByWs["ws-1"]?.select);
+        return selected.length;
+      }, RENEW),
+    );
+    await flush();
+
+    deck.store.dispatch({ type: "selectPane", wsId: "ws-1", paneId: "pane-3" });
+    deck.door.give();
+    await flush();
+    expect(written()).toEqual({ kind: "written", value: 2, changed: false, revision: 1 });
+    expect(selected).toEqual([undefined, "pane-3"]);
+  });
+});
