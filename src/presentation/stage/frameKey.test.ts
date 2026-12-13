@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Workspace, WorkspaceView } from "../../domain/deck";
 import { deckState, team, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
-import { askOf, frameKey, stageAsks } from "./frameKey";
+import { askOf, frameKey, stageAsks, teamAsk, tileAskOf } from "./frameKey";
 
 /** `ws-1` with two teams: team-1 holds pane-1, pane-3 and pane-4, team-2
  * holds pane-2 — interleaved in the deck, as joins and forks leave them. */
@@ -56,6 +56,41 @@ describe("askOf", () => {
     expect(askOf(mixed(), undefined)).toBeNull();
     expect(askOf(mixed(), {})).toBeNull();
     expect(askOf(mixed(), { teamOpen: "team-9" })).toBeNull();
+  });
+});
+
+describe("teamAsk", () => {
+  it("asks for a team the stage does not have open as the stage would show it: its members, those off the grid", () => {
+    // team-2 is not open; team-1 is.
+    expect(teamAsk(mixed(), open(), "team-2")).toEqual({ team: "team-2", members: ["pane-2"], view: { hidden: [], maximized: null } });
+    expect(teamAsk(mixed(), { minimized: ["pane-4"], suspendedTray: ["pane-1"] }, "team-1")).toEqual({
+      team: "team-1",
+      members: ["pane-1", "pane-3", "pane-4"],
+      view: { hidden: ["pane-1", "pane-4"], maximized: null },
+    });
+  });
+
+  it("shows alone only a member of its own team: another team's spotlight is not its", () => {
+    expect(teamAsk(mixed(), { focus: ["pane-2"] }, "team-1").view.maximized).toBeNull();
+    expect(teamAsk(mixed(), { focus: ["pane-2", "pane-3"] }, "team-1").view.maximized).toBe("pane-3");
+  });
+
+  it("is what the stage asks for its open team", () => {
+    const view = open({ minimized: ["pane-4"], focus: ["pane-3"] });
+    expect(askOf(mixed(), view)).toEqual(teamAsk(mixed(), view, "team-1"));
+  });
+});
+
+describe("tileAskOf", () => {
+  const measure = { area: { width: 800, height: 500 }, n: 3, dock: true };
+
+  it("asks for the pane's tile in its own team's frame, open or not, with the stage as measured and the dock's column as it stands", () => {
+    const ws = mixed();
+    const pane = ws.panes.find(({ id }) => id === "pane-2");
+    if (!pane) throw new Error("no pane-2");
+    // team-1 is open; pane-2 is on team-2.
+    expect(tileAskOf(ws, open(), pane, measure, false)).toEqual({ ...teamAsk(ws, open(), "team-2"), pane: "pane-2", stage: measure, dock: false });
+    expect(tileAskOf(ws, open(), pane, null, true)).toMatchObject({ team: "team-2", stage: null, dock: true });
   });
 });
 
