@@ -40,11 +40,13 @@ export type AgentDraft = Omit<PaneDraft, "role" | "session">;
  * reads no wire). */
 export type MemberAsker = "user" | "agent";
 
-/** How a member lands, beyond its row: who asked for it. It rides the
- * member's draft through the machine's journal to the step that seats it,
- * and is never written on the pane. */
+/** How a member lands, beyond its row: who asked for it, and — for a fork
+ * only — the member of its team it stands right after: the one holding the
+ * conversation it forks. It rides the member's draft through the machine's
+ * journal to the step that seats it, and is never written on the pane. */
 export interface MemberLanding {
   asker: MemberAsker;
+  after?: string;
 }
 
 /** The member a door asks the machine for: the pane's row, and its landing. */
@@ -52,11 +54,12 @@ export type MemberDraft = PaneDraft & { landing: MemberLanding };
 
 /**
  * The member a door asks the machine for — what lands on the pane as it is,
- * and who asked for it. Producers hand on what they know (a name as typed,
- * a YOLO that may be an explicit false); this is where it is written the
- * way a pane is kept: trimmed, a blank name none, YOLO only when on.
+ * who asked for it, and the member it stands after, when one is given.
+ * Producers hand on what they know (a name as typed, a YOLO that may be an
+ * explicit false); this is where it is written the way a pane is kept:
+ * trimmed, a blank name none, YOLO only when on.
  */
-export function memberDraft(agent: AgentDraft, role: string, asker: MemberAsker, session?: string): MemberDraft {
+export function memberDraft(agent: AgentDraft, role: string, asker: MemberAsker, session?: string, after?: string): MemberDraft {
   const name = agent.name?.trim();
   return {
     agentType: agent.agentType,
@@ -65,7 +68,7 @@ export function memberDraft(agent: AgentDraft, role: string, asker: MemberAsker,
     ...(agent.yolo && { yolo: true }),
     ...(agent.location && { location: agent.location }),
     ...(session !== undefined && { session: { id: session } }),
-    landing: { asker },
+    landing: { asker, ...(after !== undefined && { after }) },
   };
 }
 

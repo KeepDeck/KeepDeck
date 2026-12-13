@@ -33,6 +33,13 @@ describe("the member a door asks for", () => {
     expect(row(other)).toEqual(row(person));
   });
 
+  it("carries the member it stands after in its landing only when one is given", () => {
+    const fork = memberDraft({ agentType: "claude" }, "impl-2", "user", undefined, "pane-1");
+    expect(fork.landing).toEqual({ asker: "user", after: "pane-1" });
+    expect(row(fork)).toEqual({ agentType: "claude", role: "impl-2" });
+    expect(memberDraft({ agentType: "claude" }, "impl-2", "user", "s-1").landing).not.toHaveProperty("after");
+  });
+
   it("lands nothing of its landing on the pane: the row read back from the machine has none", () => {
     const location = { kind: "remote" as const, endpoint: "wss://vps" };
     const draft = memberDraft({ agentType: "claude", name: "api", yolo: true, location }, "lead", "user", "s-1");
