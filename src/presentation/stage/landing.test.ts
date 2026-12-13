@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { teamedWorkspace } from "../../domain/deck/reducer.testSupport";
 import type { MemberLanding } from "../../domain/lifecycle";
 import { deckWith, stepsOn, type ReducedDeck } from "../deckSteps.test-support";
-import { landOn, personAsked, shownNewcomer, type Newcomer } from "./landing";
+import { landOn, personAsked, type Newcomer } from "./landing";
 
 const PERSON: MemberLanding = { asker: "user" };
 const AGENT: MemberLanding = { asker: "agent" };
@@ -84,13 +84,16 @@ describe("landOn — what the person sees of a newcomer, by who asked for it", (
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
   });
-});
 
-describe("shownNewcomer", () => {
-  it("names the first the person asked for, in seating order — none for no newcomer, or none the person asked for", () => {
-    expect(shownNewcomer([])).toBeNull();
-    expect(shownNewcomer([newcomer("pane-1", AGENT), newcomer("pane-2", null)])).toBeNull();
-    expect(shownNewcomer([newcomer("pane-1", null), newcomer("pane-2", PERSON), newcomer("pane-3", PERSON)])).toBe("pane-2");
+  it("changes nothing of the deck for no newcomer, nor for several none of which the person asked for", () => {
+    for (const newcomers of [[], [newcomer("pane-2", AGENT), newcomer("pane-3", null)]]) {
+      const deck = deckWith({ select: "pane-1" });
+      const before = deck.getSnapshot();
+
+      land(deck, ...newcomers);
+
+      expect(deck.getSnapshot(), String(newcomers.length)).toBe(before);
+    }
   });
 });
 

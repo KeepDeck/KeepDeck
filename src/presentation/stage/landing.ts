@@ -15,7 +15,7 @@ export function personAsked(asker: MemberAsker | null | undefined): boolean {
 
 /** The newcomer the person sees: the first, in seating order, the person
  * asked for — or none. */
-export function shownNewcomer(newcomers: readonly Newcomer[]): string | null {
+function shownNewcomer(newcomers: readonly Newcomer[]): string | null {
   return newcomers.find((newcomer) => personAsked(newcomer.landing?.asker))?.pane ?? null;
 }
 
