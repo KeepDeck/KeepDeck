@@ -11,7 +11,15 @@ keepdeck-fsm = { path = "../../keepdeck-fsm" }
 # source by `cargo test` (TS_RS_EXPORT_DIR, .cargo/config.toml), as
 # keepdeck-roles does.
 ts-rs = "12"
+# The infrastructure only — the domain names none of these, and a test holds
+# it to that: the frame's file, written atomically, its form on disk, and
+# what the log is told of a file this build does not read.
+keepdeck-fs = { path = "../../keepdeck-fs" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
 
 [dev-dependencies]
 # The domain held pure, read from its source.
 keepdeck-purity = { path = "../../keepdeck-purity" }
+tempfile = "3"
