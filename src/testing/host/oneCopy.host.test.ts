@@ -41,12 +41,14 @@ describe("one copy per settings folder, on the host", () => {
   }
 
   /** The tree under `root` once the first copy's own boot writes have landed
-   * — some come after it is up, the role catalog's fingerprint among them:
-   * the same twice, a beat apart. */
+   * — some come after it is up, the role catalog's fingerprint among them,
+   * and the window's frame, kept once the window has been quiet for its
+   * machine's 500 ms: the same twice, a beat apart, the beat longer than
+   * that quiet, so a frame still owed lands between the two. */
   async function settled(root: string): Promise<Record<string, string>> {
     let last = tree(root);
     await host().until("the first copy's boot writes land", async () => {
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await new Promise((resolve) => setTimeout(resolve, 700));
       const now = tree(root);
       const same = JSON.stringify(now) === JSON.stringify(last);
       last = now;
