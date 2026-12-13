@@ -44,7 +44,9 @@ describe("one copy per settings folder, on the host", () => {
    * — some come after it is up, the role catalog's fingerprint among them,
    * and the window's frame, kept once the window has been quiet for its
    * machine's 500 ms: the same twice, a beat apart, the beat longer than
-   * that quiet, so a frame still owed lands between the two. */
+   * that quiet, so a frame still owed lands between the two. A pause, not a
+   * word: the window's machine says none when it keeps its frame, so the
+   * beat is tied to its QUIET (crates/window/impl, domain/machine) by name. */
   async function settled(root: string): Promise<Record<string, string>> {
     let last = tree(root);
     await host().until("the first copy's boot writes land", async () => {

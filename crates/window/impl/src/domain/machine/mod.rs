@@ -35,6 +35,10 @@ use super::frame::{Frame, Seen};
 use super::phase::WindowPhase;
 
 /// How long a window stays unchanged before it is settled.
+///
+/// The one-copy host scenario (`src/testing/host/oneCopy.host.test.ts`)
+/// waits a beat longer than this for the window's frame to be kept: the
+/// machine says no word when it keeps one. Lengthen this, lengthen that.
 pub const QUIET: Duration = Duration::from_millis(500);
 
 /// How long after a display change a change of the window is the system's.
