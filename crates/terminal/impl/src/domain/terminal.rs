@@ -66,12 +66,9 @@ pub const INPUT_SETTLE: Duration = Duration::from_millis(1500);
 /// otherwise.
 pub const HISTORY_ROWS: usize = 10_000;
 
-/// A terminal's size in cells.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Grid {
-    pub cols: u16,
-    pub rows: u16,
-}
+/// A terminal's size in cells: the terminal's api holds it, as other
+/// features count it too.
+pub use keepdeck_terminal_api::Grid;
 
 /// A terminal's PTY, as the terminal writes to it. Bytes go to the program
 /// in the order given, each buffer whole, never interleaved with another,

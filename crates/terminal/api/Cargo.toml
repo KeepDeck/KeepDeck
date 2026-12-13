@@ -1,0 +1,15 @@
+[package]
+name = "keepdeck-terminal-api"
+version = "0.1.0"
+edition = "2021"
+description = "What the terminal offers other features: a terminal's size in cells, the cell it is counted in, the measure of a tile's hole, and the one rule that counts a hole's cells. Pure."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# The TS side of the models, written into the webview's source by `cargo
+# test` (TS_RS_EXPORT_DIR, .cargo/config.toml), as keepdeck-terminal does.
+ts-rs = "12"
+
+[dev-dependencies]
+# The crate held pure, read from its source.
+keepdeck-purity = { path = "../../keepdeck-purity" }

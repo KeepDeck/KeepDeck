@@ -3188,6 +3188,7 @@ dependencies = [
  "keepdeck-fsm-runtime",
  "keepdeck-lifecycle-api",
  "keepdeck-purity",
+ "keepdeck-terminal-api",
  "keepdeck-vt",
  "libc",
  "objc2",
@@ -3203,6 +3204,15 @@ dependencies = [
  "serde_json",
  "ts-rs",
  "wgpu",
+]
+
+[[package]]
+name = "keepdeck-terminal-api"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-purity",
+ "serde",
+ "ts-rs",
 ]
 
 [[package]]
