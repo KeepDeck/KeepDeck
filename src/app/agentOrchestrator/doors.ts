@@ -17,6 +17,7 @@ import {
   nextAutoTeamName,
   paneResumeBlock,
   paneSuspendRefusal,
+  sessionClaimant,
   teamIdsOf,
   teamWorkingIn,
   workspaceName,
@@ -150,8 +151,16 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     return ask({ kind: "createTeam", workspace: ws.id, team: newTeamId(), site: request.site, draft: { name }, members });
   }
 
+  /** The member of `team` in `ws` holding the conversation `record` is —
+   * the one a fork of it stands right after — or none: a conversation no
+   * member of that team holds. The arrangement checks the member again. */
+  function holderOn(ws: Workspace, team: string, record: SessionHandle): string | undefined {
+    const holder = sessionClaimant([ws], { agent: record.agent, sessionId: record.sessionId }, () => false);
+    return holder?.pane.team.teamId === team ? holder.pane.id : undefined;
+  }
+
   /** A journal session continued into a new pane of `wsId`, on the team
-   * it names. */
+   * it names — a fork right after the member of that team holding it. */
   async function continueSession(wsId: string, record: SessionHandle, how: "resume" | "fork", opts: ContinueOptions): Promise<IntentOutcome> {
     const ws = findWorkspace(workspaces(), wsId);
     if (!ws) return GONE;
@@ -161,6 +170,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       opts.role,
       opts.asker,
       how === "resume" ? record.sessionId : undefined,
+      how === "fork" ? holderOn(ws, opts.team, record) : undefined,
     );
     const transcriptPath = how === "fork" ? await forkTranscriptOf(record, deps.transcripts.locateTranscript) : undefined;
     const source = { agent: record.agent, session: record.sessionId };
