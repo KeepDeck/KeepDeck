@@ -1,0 +1,575 @@
+use std::collections::BTreeMap;
+
+use keepdeck_lifecycle_api::{PaneId, TeamId};
+use keepdeck_terminal_api::Grid;
+use proptest::collection::vec;
+use proptest::prelude::*;
+
+use super::{reconcile, Member};
+use crate::domain::chrome::Reference;
+use crate::domain::frame::tests::boxes;
+use crate::domain::frame::{frame, FrameAsk, StageView};
+use crate::domain::shape::tests::{leaf, split, tree_of, Seeded};
+use crate::domain::shape::{Axis, Kept, Shape, Tree};
+use crate::domain::tile::tests::AT;
+use crate::domain::tile::{grids_at_reference, Reference3};
+
+/// Far below a pixel, far above f64's noise on a stage of a few hundred.
+const EPSILON: f64 = 1e-9;
+
+/// The members `ids`, in this order, `lead` at the head.
+fn members(ids: &[u64], lead: Option<u64>) -> Vec<Member> {
+    ids.iter()
+        .map(|&id| Member {
+            pane: PaneId(id),
+            lead: Some(id) == lead,
+        })
+        .collect()
+}
+
+fn no_arrivals() -> BTreeMap<PaneId, PaneId> {
+    BTreeMap::new()
+}
+
+/// The fork `pane` arrived after `source`.
+fn arrived(pane: u64, source: u64) -> BTreeMap<PaneId, PaneId> {
+    BTreeMap::from([(PaneId(pane), PaneId(source))])
+}
+
+/// A column down of `parts`, each `(weight, id)`.
+fn column(parts: &[(f64, u64)]) -> Tree {
+    split(
+        Axis::Down,
+        parts
+            .iter()
+            .map(|&(weight, id)| (weight, leaf(id)))
+            .collect(),
+    )
+}
+
+/// The lead on the left at 3 to 2, the `others` in a column on the right,
+/// each weighing 1.
+fn lead_and(others: &[u64]) -> Tree {
+    let others: Vec<(f64, u64)> = others.iter().map(|&id| (1.0, id)).collect();
+    split(Axis::Across, vec![(3.0, leaf(1)), (2.0, column(&others))])
+}
+
+/// `shape` reconciled with the team `ids`, the lead first, at the
+/// reference [`AT`].
+fn with(shape: Tree, ids: &[u64], arrivals: &BTreeMap<PaneId, PaneId>) -> Shape {
+    reconcile(
+        &Shape::Custom(shape),
+        &members(ids, Some(1)),
+        arrivals,
+        Some(&AT),
+    )
+}
+
+#[test]
+fn the_even_grid_and_a_row_this_build_cannot_read_stay_as_they_are() {
+    let kept = Shape::Unreadable(Kept("{\"v\":9}".into()));
+    for shape in [Shape::Even, kept] {
+        for ids in [&[1, 2, 3][..], &[1], &[], &[4, 5, 6, 7]] {
+            let got = reconcile(&shape, &members(ids, Some(1)), &arrived(7, 4), Some(&AT));
+            assert_eq!(got, shape, "{ids:?}");
+        }
+    }
+}
+
+#[test]
+fn who_left_goes_and_its_group_closes_up_by_the_weights_that_stay() {
+    let tree = split(
+        Axis::Across,
+        vec![
+            (3.0, leaf(1)),
+            (2.0, column(&[(1.0, 2), (2.0, 3), (1.0, 4)])),
+        ],
+    );
+    assert_eq!(
+        with(tree, &[1, 2, 4], &no_arrivals()),
+        Shape::Custom(split(
+            Axis::Across,
+            vec![(3.0, leaf(1)), (2.0, column(&[(1.0, 2), (1.0, 4)]))],
+        ))
+    );
+}
+
+#[test]
+fn fewer_than_two_places_left_is_the_even_grid() {
+    let tree = split(Axis::Across, vec![(3.0, leaf(1)), (2.0, leaf(2))]);
+    for ids in [&[1][..], &[2], &[], &[1, 5], &[5, 6]] {
+        assert_eq!(
+            with(tree.clone(), ids, &no_arrivals()),
+            Shape::Even,
+            "{ids:?}"
+        );
+    }
+}
+
+#[test]
+fn a_shape_that_is_the_even_grid_again_is_the_even_grid() {
+    // Four leaves the second row: a row of two over the third, the even
+    // grid of three.
+    let tree = split(
+        Axis::Down,
+        vec![
+            (
+                1.0,
+                split(Axis::Across, vec![(1.0, leaf(1)), (1.0, leaf(2))]),
+            ),
+            (
+                1.0,
+                split(Axis::Across, vec![(2.0, leaf(3)), (1.0, leaf(4))]),
+            ),
+        ],
+    );
+    assert_eq!(with(tree, &[1, 2, 3], &no_arrivals()), Shape::Even);
+    // A newcomer halving the fourth makes the even grid of five.
+    let tree = split(
+        Axis::Down,
+        vec![
+            (
+                1.0,
+                split(
+                    Axis::Across,
+                    vec![(1.0, leaf(1)), (1.0, leaf(2)), (1.0, leaf(3))],
+                ),
+            ),
+            (1.0, leaf(4)),
+        ],
+    );
+    assert_eq!(with(tree, &[1, 2, 3, 4, 5], &no_arrivals()), Shape::Even);
+}
+
+#[test]
+fn the_even_grid_once_left_holds_whoever_comes_next() {
+    // Four leaves: the even grid of three, which the newcomer joins — not a
+    // column under the third, as it would stand in an arrangement.
+    let tree = split(
+        Axis::Down,
+        vec![
+            (
+                1.0,
+                split(Axis::Across, vec![(1.0, leaf(1)), (1.0, leaf(2))]),
+            ),
+            (
+                1.0,
+                split(Axis::Across, vec![(2.0, leaf(3)), (1.0, leaf(4))]),
+            ),
+        ],
+    );
+    let got = reconcile(
+        &Shape::Custom(tree),
+        &members(&[1, 2, 3, 5], None),
+        &no_arrivals(),
+        Some(&AT),
+    );
+    assert_eq!(got, Shape::Even);
+}
+
+#[test]
+fn a_newcomer_halves_the_newest_s_tile_when_the_lead_is_in_its_group() {
+    let tree = split(Axis::Across, vec![(3.0, leaf(1)), (2.0, leaf(2))]);
+    assert_eq!(
+        with(tree, &[1, 2, 3], &no_arrivals()),
+        Shape::Custom(split(
+            Axis::Across,
+            vec![(3.0, leaf(1)), (2.0, column(&[(1.0, 2), (1.0, 3)]))],
+        ))
+    );
+}
+
+#[test]
+fn a_newcomer_halves_the_newest_s_tile_when_the_lead_is_deeper_in_its_group() {
+    // The newest, 3, is a part of the split down; the lead stands in that
+    // split's row above it.
+    let tree = split(
+        Axis::Down,
+        vec![
+            (
+                2.0,
+                split(Axis::Across, vec![(1.0, leaf(1)), (1.0, leaf(2))]),
+            ),
+            (1.0, leaf(3)),
+        ],
+    );
+    assert_eq!(
+        with(tree, &[1, 2, 3, 4], &no_arrivals()),
+        Shape::Custom(split(
+            Axis::Down,
+            vec![
+                (
+                    2.0,
+                    split(Axis::Across, vec![(1.0, leaf(1)), (1.0, leaf(2))])
+                ),
+                (
+                    1.0,
+                    split(Axis::Across, vec![(1.0, leaf(3)), (1.0, leaf(4))])
+                ),
+            ],
+        ))
+    );
+}
+
+#[test]
+fn a_newcomer_stands_after_the_newest_in_its_group_when_the_lead_is_not_in_it() {
+    // Lead and others: the fifth observer joins the column — five of
+    // 67 × 8 in a window of 1440 × 900, the lead as it was.
+    let got = with(lead_and(&[2, 3, 4, 5]), &[1, 2, 3, 4, 5, 6], &no_arrivals());
+    assert_eq!(got, Shape::Custom(lead_and(&[2, 3, 4, 5, 6])));
+    let wide = Reference3 {
+        reference: Reference {
+            width: 1440.0,
+            height: 900.0,
+        },
+        ..AT
+    };
+    let grids = grids_at_reference(&wide, &got, &[1, 2, 3, 4, 5, 6].map(PaneId));
+    assert_eq!(
+        grids[&PaneId(1)],
+        Grid {
+            cols: 102,
+            rows: 52
+        }
+    );
+    for id in 2..=6 {
+        assert_eq!(grids[&PaneId(id)], Grid { cols: 67, rows: 8 }, "pane {id}");
+    }
+}
+
+#[test]
+fn a_newcomer_weighs_as_the_newest_it_stands_after() {
+    let tree = split(
+        Axis::Across,
+        vec![(3.0, leaf(1)), (2.0, column(&[(1.0, 2), (2.5, 3)]))],
+    );
+    assert_eq!(
+        with(tree, &[1, 2, 3, 4], &no_arrivals()),
+        Shape::Custom(split(
+            Axis::Across,
+            vec![
+                (3.0, leaf(1)),
+                (2.0, column(&[(1.0, 2), (2.5, 3), (2.5, 4)])),
+            ],
+        ))
+    );
+}
+
+#[test]
+fn the_newest_is_the_greatest_pane_not_the_last_place() {
+    let got = with(lead_and(&[5, 2]), &[1, 5, 2, 6], &no_arrivals());
+    assert_eq!(got, Shape::Custom(lead_and(&[5, 6, 2])));
+}
+
+#[test]
+fn newcomers_stand_one_at_a_time_in_the_deck_s_order() {
+    // 7 comes before 6 in the deck: it stands first, after 4, and 6 then
+    // stands after the newest, 7.
+    let got = with(lead_and(&[2, 3, 4]), &[1, 2, 3, 4, 7, 6], &no_arrivals());
+    assert_eq!(got, Shape::Custom(lead_and(&[2, 3, 4, 7, 6])));
+    let first = with(lead_and(&[2, 3, 4]), &[1, 2, 3, 4, 7], &no_arrivals());
+    let Shape::Custom(first) = first else {
+        panic!("still the person's: {first:?}");
+    };
+    assert_eq!(with(first, &[1, 2, 3, 4, 7, 6], &no_arrivals()), got);
+}
+
+#[test]
+fn a_fork_stands_right_after_its_source() {
+    let got = with(lead_and(&[2, 3, 4]), &[1, 2, 3, 4, 5], &arrived(5, 2));
+    assert_eq!(got, Shape::Custom(lead_and(&[2, 5, 3, 4])));
+    // Its source in the lead's group: it halves the source's tile.
+    let tree = split(Axis::Across, vec![(3.0, leaf(1)), (2.0, leaf(2))]);
+    assert_eq!(
+        with(tree, &[1, 2, 5], &arrived(5, 2)),
+        Shape::Custom(split(
+            Axis::Across,
+            vec![(3.0, leaf(1)), (2.0, column(&[(1.0, 2), (1.0, 5)]))],
+        ))
+    );
+}
+
+#[test]
+fn a_fork_of_the_lead_stands_by_the_general_rule() {
+    let got = with(lead_and(&[2, 3, 4]), &[1, 2, 3, 4, 5], &arrived(5, 1));
+    assert_eq!(got, Shape::Custom(lead_and(&[2, 3, 4, 5])));
+}
+
+#[test]
+fn a_fork_whose_source_has_no_place_stands_by_the_general_rule() {
+    for source in [9, 5] {
+        let got = with(lead_and(&[2, 3, 4]), &[1, 2, 3, 4, 5], &arrived(5, source));
+        assert_eq!(
+            got,
+            Shape::Custom(lead_and(&[2, 3, 4, 5])),
+            "source {source}"
+        );
+    }
+}
+
+#[test]
+fn a_newcomer_that_would_make_a_tile_too_small_halves_the_largest_but_the_lead_s() {
+    // Six observers hold 35 × 2 at 800 × 500; a seventh in the column would
+    // leave them a row each. The first of the equals is halved instead.
+    let six = [2, 3, 4, 5, 6, 7];
+    let got = with(lead_and(&six), &[1, 2, 3, 4, 5, 6, 7, 8], &no_arrivals());
+    let halved = split(Axis::Across, vec![(1.0, leaf(2)), (1.0, leaf(8))]);
+    let column = split(
+        Axis::Down,
+        std::iter::once((1.0, halved))
+            .chain([3, 4, 5, 6, 7].map(|id| (1.0, leaf(id))))
+            .collect(),
+    );
+    assert_eq!(
+        got,
+        Shape::Custom(split(Axis::Across, vec![(3.0, leaf(1)), (2.0, column)]))
+    );
+}
+
+#[test]
+fn a_newcomer_that_would_make_tiles_too_narrow_halves_the_largest_but_the_lead_s() {
+    // The lead over a row of four of 22 columns at 800 × 500; a fifth in
+    // the row would leave them 17. The first of the equals is halved, down.
+    let row = |ids: &[u64]| {
+        split(
+            Axis::Across,
+            ids.iter().map(|&id| (1.0, leaf(id))).collect(),
+        )
+    };
+    let tree = split(Axis::Down, vec![(1.0, leaf(1)), (1.0, row(&[2, 3, 4, 5]))]);
+    let got = with(tree, &[1, 2, 3, 4, 5, 6], &no_arrivals());
+    let halved = split(Axis::Down, vec![(1.0, leaf(2)), (1.0, leaf(6))]);
+    let row = split(
+        Axis::Across,
+        std::iter::once((1.0, halved))
+            .chain([3, 4, 5].map(|id| (1.0, leaf(id))))
+            .collect(),
+    );
+    assert_eq!(
+        got,
+        Shape::Custom(split(Axis::Down, vec![(1.0, leaf(1)), (1.0, row)]))
+    );
+}
+
+#[test]
+fn a_newcomer_too_small_anyway_halves_the_largest_tile_not_the_first() {
+    // The third observer weighs three: the largest but the lead's.
+    let tree = split(
+        Axis::Across,
+        vec![
+            (3.0, leaf(1)),
+            (
+                2.0,
+                column(&[(1.0, 2), (3.0, 3), (1.0, 4), (1.0, 5), (1.0, 6), (1.0, 7)]),
+            ),
+        ],
+    );
+    let got = with(tree, &[1, 2, 3, 4, 5, 6, 7, 8], &no_arrivals());
+    let Shape::Custom(got) = got else {
+        panic!("still the person's: {got:?}");
+    };
+    assert_eq!(got.places(), [1, 2, 3, 8, 4, 5, 6, 7].map(PaneId));
+    assert_eq!(
+        got.group_of(PaneId(8)),
+        Some(&split(Axis::Across, vec![(1.0, leaf(3)), (1.0, leaf(8))]))
+    );
+}
+
+#[test]
+fn a_fork_stays_by_its_source_though_tiles_get_too_small() {
+    let six = [2, 3, 4, 5, 6, 7];
+    let got = with(lead_and(&six), &[1, 2, 3, 4, 5, 6, 7, 8], &arrived(8, 4));
+    assert_eq!(got, Shape::Custom(lead_and(&[2, 3, 4, 8, 5, 6, 7])));
+}
+
+#[test]
+fn with_no_cell_or_chrome_to_judge_by_a_newcomer_stands_by_the_general_rule() {
+    let six = [2, 3, 4, 5, 6, 7];
+    let got = reconcile(
+        &Shape::Custom(lead_and(&six)),
+        &members(&[1, 2, 3, 4, 5, 6, 7, 8], Some(1)),
+        &no_arrivals(),
+        None,
+    );
+    assert_eq!(got, Shape::Custom(lead_and(&[2, 3, 4, 5, 6, 7, 8])));
+}
+
+/// A team drawn: a tree over `n` panes, a lead among them or none, those
+/// who leave, newcomers numbered past them standing in the deck where drawn,
+/// and forks among the newcomers after a source drawn.
+struct Team {
+    tree: Tree,
+    /// Who stays, in the deck's order.
+    stays: Vec<Member>,
+    /// Who stays and who came, in the deck's order.
+    members: Vec<Member>,
+    arrivals: BTreeMap<PaneId, PaneId>,
+}
+
+fn team(n: u64, seed: u64, leaves: &[bool], newcomers: u64) -> Team {
+    let mut seeded = Seeded(seed);
+    let places: Vec<PaneId> = seeded.shuffled(&(1..=n).map(PaneId).collect::<Vec<_>>());
+    let tree = tree_of(&places, &mut seeded);
+    let lead = (seeded.below(4) != 0).then(|| places[seeded.below(places.len())]);
+    let member = |pane: PaneId| Member {
+        pane,
+        lead: Some(pane) == lead,
+    };
+    let staying: Vec<PaneId> = places
+        .iter()
+        .zip(leaves.iter().chain(std::iter::repeat(&false)))
+        .filter(|(_, leaves)| !**leaves)
+        .map(|(pane, _)| *pane)
+        .collect();
+    let deck = seeded.shuffled(&staying);
+    let stays: Vec<Member> = deck.iter().copied().map(member).collect();
+    let mut members = stays.clone();
+    let mut arrivals = BTreeMap::new();
+    for id in (n + 1..=n + newcomers).map(PaneId) {
+        let at = seeded.below(members.len() + 1);
+        members.insert(at, member(id));
+        if seeded.below(2) == 0 {
+            let sources: Vec<PaneId> = places
+                .iter()
+                .copied()
+                .chain((n + 1..id.0).map(PaneId))
+                .collect();
+            arrivals.insert(id, sources[seeded.below(sources.len())]);
+        }
+    }
+    Team {
+        tree,
+        stays,
+        members,
+        arrivals,
+    }
+}
+
+/// Where `pane`'s tile stands at the reference stage, in the frame of the
+/// team of `members` in `shape`, every member on a tile.
+fn spot_at_reference(shape: &Shape, members: &[Member], pane: PaneId) -> Option<[f64; 4]> {
+    let ask = FrameAsk {
+        team: TeamId("team-1".into()),
+        members: members.iter().map(|member| member.pane).collect(),
+        view: StageView {
+            hidden: Vec::new(),
+            maximized: None,
+        },
+    };
+    let laid = frame(&AT.chrome, &ask, shape);
+    let stage = AT.stage();
+    let at = laid.tiles.iter().position(|tile| tile.pane == pane)?;
+    Some(boxes(&laid, stage.width, stage.height)[at])
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// Reconciled again with the same members, a shape stays as it is, to
+    /// the bit: weights are copied, never computed.
+    #[test]
+    fn reconciling_twice_is_reconciling_once(
+        n in 2u64..=8,
+        seed in any::<u64>(),
+        leaves in vec(any::<bool>(), 8),
+        newcomers in 0u64..=4,
+        judged in any::<bool>(),
+    ) {
+        let team = team(n, seed, &leaves, newcomers);
+        let at = judged.then_some(&AT);
+        let once = reconcile(&Shape::Custom(team.tree), &team.members, &team.arrivals, at);
+        let twice = reconcile(&once, &team.members, &team.arrivals, at);
+        prop_assert_eq!(twice, once);
+    }
+
+    /// Newcomers reconciled in two batches stand where they stand
+    /// reconciled at once: the first batch those first in the deck.
+    #[test]
+    fn a_batch_of_newcomers_stands_as_one_by_one(
+        n in 2u64..=8,
+        seed in any::<u64>(),
+        leaves in vec(any::<bool>(), 8),
+        newcomers in 1u64..=4,
+        first in 0usize..=4,
+        judged in any::<bool>(),
+    ) {
+        let team = team(n, seed, &leaves, newcomers);
+        let at = judged.then_some(&AT);
+        let came: Vec<PaneId> = team
+            .members
+            .iter()
+            .map(|member| member.pane)
+            .filter(|pane| pane.0 > n)
+            .collect();
+        let later = &came[first.min(came.len())..];
+        let early: Vec<Member> = team
+            .members
+            .iter()
+            .copied()
+            .filter(|member| !later.contains(&member.pane))
+            .collect();
+        let shape = Shape::Custom(team.tree);
+        let in_two = reconcile(
+            &reconcile(&shape, &early, &team.arrivals, at),
+            &team.members,
+            &team.arrivals,
+            at,
+        );
+        prop_assert_eq!(in_two, reconcile(&shape, &team.members, &team.arrivals, at));
+    }
+
+    /// No newcomer moves the lead's tile at the reference: each, standing
+    /// in the person's arrangement, leaves the lead where it stood.
+    #[test]
+    fn no_newcomer_moves_the_lead(
+        n in 2u64..=8,
+        seed in any::<u64>(),
+        leaves in vec(any::<bool>(), 8),
+        newcomers in 1u64..=4,
+        judged in any::<bool>(),
+    ) {
+        let mut team = team(n, seed, &leaves, newcomers);
+        let at = judged.then_some(&AT);
+        prop_assume!(!team.stays.is_empty());
+        // A lead among those who stay: the one drawn, or the first in the
+        // deck.
+        let lead = match team.stays.iter().find(|member| member.lead) {
+            Some(member) => member.pane,
+            None => team.stays[0].pane,
+        };
+        for member in team.stays.iter_mut().chain(team.members.iter_mut()) {
+            member.lead = member.pane == lead;
+        }
+        let shape = Shape::Custom(team.tree);
+        let came: Vec<PaneId> = team
+            .members
+            .iter()
+            .map(|member| member.pane)
+            .filter(|pane| pane.0 > n)
+            .collect();
+        // The team with the first `k` newcomers in the deck come, and its
+        // shape: newcomers stand one at a time.
+        let with_first = |k: usize| {
+            let members: Vec<Member> = team
+                .members
+                .iter()
+                .copied()
+                .filter(|member| !came[k..].contains(&member.pane))
+                .collect();
+            let shape = reconcile(&shape, &members, &team.arrivals, at);
+            (members, shape)
+        };
+        for k in 0..came.len() {
+            let (before, was) = with_first(k);
+            if !matches!(was, Shape::Custom(_)) {
+                continue;
+            }
+            let (after, is) = with_first(k + 1);
+            let stood = spot_at_reference(&was, &before, lead).expect("the lead stays");
+            let stands = spot_at_reference(&is, &after, lead).expect("the lead stays");
+            for (b, a) in stood.iter().zip(&stands) {
+                prop_assert!((b - a).abs() <= EPSILON, "{:?} against {:?}: {:?} then {:?}", stood, stands, was, is);
+            }
+        }
+    }
+}

@@ -12,6 +12,8 @@
 //!   stage's area;
 //! - [`machine`] — the one arrangement of the app: the chrome the page fed
 //!   it, the reference window, and the number of the last message it took;
+//! - [`reconcile`] — a team's shape reconciled with its members: who left
+//!   goes, each newcomer stands where its rule puts it;
 //! - [`shape`] — a team's shape: the even grid, the tree of splits the
 //!   person made, or a row this build cannot read;
 //! - [`tile`] — a tile's first size: the cells of its hole, where it is
@@ -22,5 +24,6 @@ pub mod even;
 pub mod fix;
 pub mod frame;
 pub mod machine;
+pub mod reconcile;
 pub mod shape;
 pub mod tile;

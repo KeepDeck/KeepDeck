@@ -17,6 +17,62 @@ pub(crate) fn split(axis: Axis, parts: Vec<(f64, Tree)>) -> Tree {
     }
 }
 
+/// Numbers drawn from a seed (splitmix64): the trees and orders a
+/// property is checked over, the same for the same seed.
+pub(crate) struct Seeded(pub(crate) u64);
+
+impl Seeded {
+    pub(crate) fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// A number in `0..n`; `n` is not 0.
+    pub(crate) fn below(&mut self, n: usize) -> usize {
+        usize::try_from(self.next() % n as u64).expect("below n, which is a usize")
+    }
+
+    /// `items` in an order drawn.
+    pub(crate) fn shuffled<T: Copy>(&mut self, items: &[T]) -> Vec<T> {
+        let mut items = items.to_vec();
+        for i in (1..items.len()).rev() {
+            items.swap(i, self.below(i + 1));
+        }
+        items
+    }
+}
+
+/// A valid tree over `panes`, in their order: each split of two to four
+/// runs of them along an axis drawn, each part weighing 0.5 to 4.
+pub(crate) fn tree_of(panes: &[PaneId], seeded: &mut Seeded) -> Tree {
+    if let [pane] = panes {
+        return Tree::Leaf { pane: *pane };
+    }
+    let k = 2 + seeded.below((panes.len() - 1).min(3));
+    let mut cuts = seeded.shuffled(&(1..panes.len()).collect::<Vec<_>>());
+    cuts.truncate(k - 1);
+    cuts.sort_unstable();
+    let axis = if seeded.below(2) == 0 {
+        Axis::Across
+    } else {
+        Axis::Down
+    };
+    let mut parts = Vec::with_capacity(k);
+    let mut from = 0;
+    for to in cuts.into_iter().chain([panes.len()]) {
+        let weight = 0.5 * (1 + seeded.below(8)) as f64;
+        parts.push(Part {
+            weight,
+            tree: tree_of(&panes[from..to], seeded),
+        });
+        from = to;
+    }
+    Tree::Split { axis, parts }
+}
+
 fn panes(ids: &[u64]) -> Vec<PaneId> {
     ids.iter().copied().map(PaneId).collect()
 }
@@ -234,4 +290,79 @@ fn a_pane_stood_beside_no_place_leaves_the_tree_as_it_is() {
     let mut tree = lead_and_two();
     tree.stand_beside(PaneId(9), PaneId(7), Side::After);
     assert_eq!(tree, lead_and_two());
+}
+
+#[test]
+fn a_tree_drawn_is_valid_and_holds_every_pane_in_order() {
+    for seed in 0..64 {
+        let ids: Vec<u64> = (1..=8).collect();
+        for n in 1..=8 {
+            let tree = tree_of(&panes(&ids[..n]), &mut Seeded(seed));
+            assert!(tree.valid(), "seed {seed}, n {n}: {tree:?}");
+            assert_eq!(tree.places(), panes(&ids[..n]), "seed {seed}");
+        }
+    }
+}
+
+#[test]
+fn a_halved_tile_splits_the_other_way_from_its_group_at_its_weight() {
+    let mut tree = lead_and_two();
+    tree.halve(PaneId(3), PaneId(7));
+    assert_eq!(
+        tree,
+        split(
+            Axis::Across,
+            vec![
+                (3.0, leaf(1)),
+                (
+                    2.0,
+                    split(
+                        Axis::Down,
+                        vec![
+                            (1.0, leaf(2)),
+                            (
+                                1.0,
+                                split(Axis::Across, vec![(1.0, leaf(3)), (1.0, leaf(7))])
+                            ),
+                        ],
+                    ),
+                ),
+            ],
+        )
+    );
+    let mut lead = lead_and_two();
+    lead.halve(PaneId(1), PaneId(7));
+    let Tree::Split { parts, .. } = &lead else {
+        panic!("a split: {lead:?}");
+    };
+    assert_eq!(parts[0].weight, 3.0);
+    assert_eq!(
+        parts[0].tree,
+        split(Axis::Down, vec![(1.0, leaf(1)), (1.0, leaf(7))])
+    );
+}
+
+#[test]
+fn a_lone_leaf_halved_stands_across_and_no_place_halved_leaves_the_tree() {
+    let mut lone = leaf(1);
+    lone.halve(PaneId(1), PaneId(2));
+    assert_eq!(
+        lone,
+        split(Axis::Across, vec![(1.0, leaf(1)), (1.0, leaf(2))])
+    );
+    let mut tree = lead_and_two();
+    tree.halve(PaneId(9), PaneId(7));
+    assert_eq!(tree, lead_and_two());
+}
+
+#[test]
+fn a_pane_s_group_is_the_split_its_leaf_is_a_part_of() {
+    let tree = lead_and_two();
+    assert_eq!(tree.group_of(PaneId(1)), Some(&tree));
+    let Tree::Split { parts, .. } = &tree else {
+        panic!("a split");
+    };
+    assert_eq!(tree.group_of(PaneId(3)), Some(&parts[1].tree));
+    assert_eq!(tree.group_of(PaneId(9)), None);
+    assert_eq!(leaf(1).group_of(PaneId(1)), None);
 }

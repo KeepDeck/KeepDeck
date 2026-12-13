@@ -28,6 +28,16 @@ pub enum Axis {
     Down,
 }
 
+impl Axis {
+    /// The other way: the one a tile halved in its group is split along.
+    pub fn other(self) -> Axis {
+        match self {
+            Axis::Across => Axis::Down,
+            Axis::Down => Axis::Across,
+        }
+    }
+}
+
 /// A team's arrangement: a pane's tile (`Leaf`), or its space split along
 /// `axis` into `parts`, each its share by its weight.
 #[derive(Clone, Debug, PartialEq)]
@@ -145,6 +155,45 @@ impl Tree {
                         parts: kept,
                     }),
                 }
+            }
+        }
+    }
+
+    /// The split `pane`'s leaf is a part of — its group — or none: no leaf
+    /// holds it, or it is the whole tree.
+    pub(crate) fn group_of(&self, pane: PaneId) -> Option<&Tree> {
+        let Tree::Split { parts, .. } = self else {
+            return None;
+        };
+        if parts.iter().any(|part| part.tree.is_leaf_of(pane)) {
+            return Some(self);
+        }
+        parts.iter().find_map(|part| part.tree.group_of(pane))
+    }
+
+    /// Halve `target`'s tile with `pane`: its leaf becomes a split the
+    /// other way from its group's — `target` first, the two equal — at the
+    /// weight `target` had. A tree that is `target`'s leaf alone becomes the
+    /// two side by side, as the even grid lays two. No leaf holds `target`:
+    /// the tree stays as it is.
+    pub(crate) fn halve(&mut self, target: PaneId, pane: PaneId) {
+        // A lone leaf's halves stand across, as if its group went down.
+        self.halve_in(target, pane, Axis::Down);
+    }
+
+    /// Whether `target`, a part of a split along `group`, was halved.
+    fn halve_in(&mut self, target: PaneId, pane: PaneId, group: Axis) -> bool {
+        match self {
+            Tree::Leaf { pane: here } if *here == target => {
+                *self = pair(group.other(), target, pane);
+                true
+            }
+            Tree::Leaf { .. } => false,
+            Tree::Split { axis, parts } => {
+                let axis = *axis;
+                parts
+                    .iter_mut()
+                    .any(|part| part.tree.halve_in(target, pane, axis))
             }
         }
     }

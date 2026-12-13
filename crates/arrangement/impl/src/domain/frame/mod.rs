@@ -30,7 +30,7 @@ use super::shape::{self, Shape, Tree};
 #[cfg(test)]
 mod parity;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// What a frame is asked for: a `team`, its `members` in the deck's order,
 /// and the `view` the stage shows them in.

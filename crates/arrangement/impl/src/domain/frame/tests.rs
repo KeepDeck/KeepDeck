@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use keepdeck_lifecycle_api::{PaneId, TeamId};
 use proptest::collection::vec;
 use proptest::prelude::*;
@@ -5,7 +7,8 @@ use proptest::prelude::*;
 use super::{frame, framed, Frame, FrameAsk, FrameRefusal, Line, StageView};
 use crate::domain::chrome::{Chrome, Padding};
 use crate::domain::even;
-use crate::domain::shape::tests::{leaf, split};
+use crate::domain::reconcile::{reconcile, Member};
+use crate::domain::shape::tests::{leaf, split, tree_of, Seeded};
 use crate::domain::shape::{Axis, Kept, Shape, Tree};
 
 /// Far below a pixel, far above f64's noise on a box of a few thousand.
@@ -13,7 +16,7 @@ const EPSILON: f64 = 1e-9;
 
 /// Each tile of `frame` as `[x, y, width, height]` in a box of `width` by
 /// `height`: its edges' forms resolved as the page's CSS resolves them.
-pub(super) fn boxes(frame: &Frame, width: f64, height: f64) -> Vec<[f64; 4]> {
+pub(crate) fn boxes(frame: &Frame, width: f64, height: f64) -> Vec<[f64; 4]> {
     let at = |lines: &[Line], line: u32, px: f64, size: f64| {
         let line = lines[line as usize];
         line.of * size + line.px + px
@@ -580,5 +583,121 @@ proptest! {
                 prop_assert!((g - w).abs() <= EPSILON, "{:?} against {:?}", got, want);
             }
         }
+    }
+}
+
+/// What is wrong with `tiles` (`[x, y, width, height]`) as a cover of the
+/// box `width` by `height` but for `chrome`'s padding and gaps — none when
+/// they cover it: each edge lies on the padding or a gap from a
+/// neighbour's, and the tiles grown by the padding at the box's edges and by
+/// half a gap elsewhere overlap nowhere and add up to the box.
+fn uncovered(tiles: &[[f64; 4]], width: f64, height: f64, chrome: &Chrome) -> Option<String> {
+    let near = |a: f64, b: f64| (a - b).abs() <= EPSILON;
+    let (pad, half) = (chrome.padding, chrome.gap / 2.0);
+    // Whether a tile other than `i` ends at `at` — its far edge on `far` —
+    // over a stretch of `from..to` on the other axis (`along`).
+    let neighbour = |i: usize, far: usize, at: f64, along: usize, from: f64, to: f64| {
+        tiles.iter().enumerate().any(|(j, other)| {
+            let edge = if far >= 2 {
+                other[far - 2] + other[far]
+            } else {
+                other[far]
+            };
+            let (lo, hi) = (other[along], other[along] + other[along + 2]);
+            j != i && near(edge, at) && hi.min(to) - lo.max(from) > EPSILON
+        })
+    };
+    let mut grown = Vec::with_capacity(tiles.len());
+    for (i, &[x, y, w, h]) in tiles.iter().enumerate() {
+        let (right, bottom) = (x + w, y + h);
+        let left_edge = near(x, pad.left) || neighbour(i, 2, x - chrome.gap, 1, y, bottom);
+        let right_edge =
+            near(right, width - pad.right) || neighbour(i, 0, right + chrome.gap, 1, y, bottom);
+        let top_edge = near(y, pad.top) || neighbour(i, 3, y - chrome.gap, 0, x, right);
+        let bottom_edge =
+            near(bottom, height - pad.bottom) || neighbour(i, 1, bottom + chrome.gap, 0, x, right);
+        if !(left_edge && right_edge && top_edge && bottom_edge) {
+            return Some(format!(
+                "tile {i} has an edge on neither the padding nor a gap: {tiles:?}"
+            ));
+        }
+        grown.push([
+            if near(x, pad.left) { 0.0 } else { x - half },
+            if near(y, pad.top) { 0.0 } else { y - half },
+            if near(right, width - pad.right) {
+                width
+            } else {
+                right + half
+            },
+            if near(bottom, height - pad.bottom) {
+                height
+            } else {
+                bottom + half
+            },
+        ]);
+    }
+    for (i, a) in grown.iter().enumerate() {
+        for b in &grown[i + 1..] {
+            let across = a[2].min(b[2]) - a[0].max(b[0]);
+            let down = a[3].min(b[3]) - a[1].max(b[1]);
+            if across > EPSILON && down > EPSILON {
+                return Some(format!("tiles overlap: {a:?} and {b:?} of {tiles:?}"));
+            }
+        }
+    }
+    let area: f64 = grown.iter().map(|g| (g[2] - g[0]) * (g[3] - g[1])).sum();
+    (!tiles.is_empty() && (area - width * height).abs() > EPSILON * width * height)
+        .then(|| format!("the tiles cover {area} of {}: {tiles:?}", width * height))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// After any leaving, whatever the person's arrangement, the view, the
+    /// box at least the reference stage and the chrome: a tile for each
+    /// member shown, in the deck's order, and the tiles cover the box but
+    /// for the padding and the gaps — no place is left empty.
+    #[test]
+    fn after_any_leaving_the_tiles_shown_cover_the_stage(
+        n in 2u64..=8,
+        seed in any::<u64>(),
+        leaves in vec(any::<bool>(), 8),
+        hidden in vec(any::<bool>(), 8),
+        maximized in proptest::option::of(0usize..10),
+        width in 742.0f64..4000.0,
+        height in 470.0f64..3000.0,
+        gap in 0.0f64..=24.0,
+        top in 0.0f64..=24.0,
+        right in 0.0f64..=24.0,
+        bottom in 0.0f64..=24.0,
+        left in 0.0f64..=24.0,
+    ) {
+        let mut seeded = Seeded(seed);
+        let places: Vec<u64> = seeded.shuffled(&(1..=n).collect::<Vec<_>>());
+        let tree = tree_of(&places.iter().copied().map(PaneId).collect::<Vec<_>>(), &mut seeded);
+        // Every tile has room at the least box with the widest chrome: none
+        // gets narrower for those who leave, a box larger, a chrome thinner.
+        let widest = chrome(24.0, 24.0, 24.0, 24.0, 24.0);
+        let full = arranged(&widest, &ask(&places, &[], None), tree.clone());
+        prop_assume!(boxes(&full, 742.0, 470.0).iter().all(|tile| tile[2] > 1.0 && tile[3] > 1.0));
+
+        let stays: Vec<u64> = seeded.shuffled(
+            &places.iter().zip(&leaves).filter(|(_, leaves)| !**leaves).map(|(id, _)| *id).collect::<Vec<_>>(),
+        );
+        let members: Vec<Member> = stays.iter().map(|&id| Member { pane: PaneId(id), lead: false }).collect();
+        let shape = reconcile(&Shape::Custom(tree), &members, &BTreeMap::new(), None);
+        let hiding: Vec<u64> = stays.iter().zip(&hidden).filter(|(_, hide)| **hide).map(|(id, _)| *id).collect();
+        let maximized = maximized.and_then(|i| stays.get(i)).copied();
+        let chrome = chrome(gap, top, right, bottom, left);
+        let laid = frame(&chrome, &ask(&stays, &hiding, maximized), &shape);
+
+        let shown: Vec<PaneId> = match maximized {
+            Some(id) => vec![PaneId(id)],
+            None => stays.iter().filter(|id| !hiding.contains(id)).copied().map(PaneId).collect(),
+        };
+        prop_assert_eq!(panes(&laid), shown);
+        let tiles = boxes(&laid, width, height);
+        let wrong = uncovered(&tiles, width, height, &chrome);
+        prop_assert!(wrong.is_none(), "{}", wrong.unwrap_or_default());
     }
 }
