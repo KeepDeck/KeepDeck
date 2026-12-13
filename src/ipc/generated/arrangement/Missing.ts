@@ -3,4 +3,4 @@
 /**
  * The fact a first size is not yet known without.
  */
-export type Missing = { "kind": "window" } | { "kind": "area" } | { "kind": "cell" } | { "kind": "chrome" };
+export type Missing = { "kind": "window" } | { "kind": "area" } | { "kind": "cell" } | { "kind": "shapes" } | { "kind": "chrome" };

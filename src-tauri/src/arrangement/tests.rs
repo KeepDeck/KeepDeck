@@ -206,7 +206,7 @@ fn cell_by_now(app: &AppHandle<MockRuntime>) -> Option<CellFacts> {
 }
 
 /// Once the machine has read the teams' shapes' file, which it does as it
-/// starts.
+/// starts: the tile door says `NotYet(Shapes)` until it has.
 fn read_by_now(app: &AppHandle<MockRuntime>) {
     let mut states = app.state::<Arrangement>().state();
     tauri::async_runtime::block_on(async move {
@@ -458,6 +458,7 @@ fn the_tile_door_sizes_only_a_stage_measured_in_the_window_settled_now() {
         in_the_app_saying(attached(ScrollerStyle::Overlay), told, |app| {
             claim(app);
             cell_by_now(app).expect("the display told the cell");
+            read_by_now(app);
             let tile = |n| arrangement_tile(app.state(), app.state(), tile_ask(n));
             let n = window_once(app, |state| state.phase().settled).1.n;
             let settled = [tile(Some(n)), tile(None)];
@@ -524,6 +525,7 @@ fn a_terminal_opened_at_its_tile_s_first_size_hears_no_size_from_its_first_layou
         core.claim(theme(), TEXT, facts)
             .expect("the terminals start");
         cell_by_now(app).expect("the display told the cell");
+        read_by_now(app);
         let n = window_once(app, |state| state.phase().settled).1.n;
         let first = arrangement_tile(app.state(), app.state(), tile_ask(Some(n)));
         let Ok(FirstSize::Ready { grid }) = first else {

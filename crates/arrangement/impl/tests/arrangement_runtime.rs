@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use keepdeck_arrangement::domain::chrome::{Chrome, Padding, Reference};
 use keepdeck_arrangement::domain::frame::{frame, FrameAsk, FrameRefusal, StageView};
-use keepdeck_arrangement::domain::machine::{Feed, Member, Roster, State};
+use keepdeck_arrangement::domain::machine::{Feed, Member, Roster, State, Store};
 use keepdeck_arrangement::domain::shape::Shape;
 use keepdeck_arrangement::domain::tile::{first_size, FirstSize, Missing, StageMeasure, TileAsk};
 use keepdeck_arrangement::infrastructure::Arrangement;
@@ -197,15 +197,21 @@ async fn a_tile_s_first_size_is_counted_with_the_chrome_and_the_cell_published()
     assert_eq!(arrangement.tile(&tile, Some(1)), not_yet(Missing::Cell));
 
     arrangement.cell(CELL);
-    until(&arrangement, |state| state.cell.is_some()).await;
+    until(&arrangement, |state| state.cell.is_some() && state.read()).await;
     assert_eq!(arrangement.tile(&tile, Some(1)), not_yet(Missing::Chrome));
 
     arrangement.feed(message(6.0));
     until(&arrangement, |state| state.seen == 1).await;
     let ready = arrangement.tile(&tile, Some(1));
+    let published = State {
+        chrome: Some(chrome(6.0)),
+        cell: Some(CELL),
+        store: Store::Read { writable: true },
+        ..State::new(REFERENCE)
+    };
     assert_eq!(
         ready,
-        first_size(&tile, Some(1), Some(&chrome(6.0)), Some(&CELL)),
+        first_size(&tile, Some(1), &published),
         "with the chrome and the cell published"
     );
     assert!(matches!(ready, Ok(FirstSize::Ready { .. })), "{ready:?}");

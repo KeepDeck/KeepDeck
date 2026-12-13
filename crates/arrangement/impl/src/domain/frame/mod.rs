@@ -25,6 +25,7 @@ use ts_rs::TS;
 
 use super::chrome::Chrome;
 use super::even;
+use super::machine::State;
 use super::shape::{self, Shape, Tree};
 
 #[cfg(test)]
@@ -124,19 +125,17 @@ pub fn frame(chrome: &Chrome, ask: &FrameAsk, shape: &Shape) -> Frame {
     lay(chrome, &ask.members, &ask.view, shape)
 }
 
-/// The frames of `asks`, in their order, as of the arrangement's state
-/// `rev` — none while there is no `chrome` to lay them with.
-pub fn framed(
-    chrome: Option<&Chrome>,
-    rev: u64,
-    asks: &[FrameAsk],
-) -> Result<Framed, FrameRefusal> {
-    let chrome = chrome.ok_or(FrameRefusal::NoChrome)?;
+/// The frames of `asks`, in their order, as of the arrangement's `state`
+/// of version `rev`: each team in its shape as `state` reconciles it with
+/// the members asked, laid with its chrome — none while there is no chrome
+/// to lay them with.
+pub fn framed(state: &State, rev: u64, asks: &[FrameAsk]) -> Result<Framed, FrameRefusal> {
+    let chrome = state.chrome.as_ref().ok_or(FrameRefusal::NoChrome)?;
     Ok(Framed {
         rev,
         frames: asks
             .iter()
-            .map(|ask| frame(chrome, ask, &Shape::Even))
+            .map(|ask| frame(chrome, ask, &state.shape_of(&ask.team, &ask.members)))
             .collect(),
     })
 }

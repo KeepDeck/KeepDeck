@@ -109,28 +109,28 @@ impl Arrangement {
         self.machine.state()
     }
 
-    /// The frames of `asks`, laid with the chrome of the state last
-    /// published, under its version. Answered at once: the machine is not
-    /// waited for.
+    /// The frames of `asks`, laid from the state last published — its
+    /// chrome, and each team's shape reconciled with the members asked —
+    /// under its version. Answered at once: the machine is not waited for.
     pub fn frame(&self, asks: &[FrameAsk]) -> Result<Framed, FrameRefusal> {
-        let (chrome, version) = {
-            let states = self.machine.state();
-            let at = states.borrow();
-            (at.value.chrome, at.version)
-        };
-        framed(chrome.as_ref(), version, asks)
+        let (state, version) = self.published();
+        framed(&state, version, asks)
     }
 
-    /// The first size of the tile `ask` names, with the chrome and the cell
-    /// of the state last published, the window settled for the
-    /// `settled`-th time, if it is. Answered at once: the machine is not
-    /// waited for.
+    /// The first size of the tile `ask` names, from the state last
+    /// published — its chrome, its cell and the team's shape — the window
+    /// settled for the `settled`-th time, if it is. Answered at once: the
+    /// machine is not waited for.
     pub fn tile(&self, ask: &TileAsk, settled: Option<u32>) -> Result<FirstSize, TileRefusal> {
-        let (chrome, cell) = {
-            let states = self.machine.state();
-            let at = states.borrow();
-            (at.value.chrome, at.value.cell)
-        };
-        first_size(ask, settled, chrome.as_ref(), cell.as_ref())
+        let (state, _) = self.published();
+        first_size(ask, settled, &state)
+    }
+
+    /// The state last published, with its version: copied out at once, as
+    /// the machine publishes under the borrow.
+    fn published(&self) -> (State, u64) {
+        let states = self.machine.state();
+        let at = states.borrow();
+        (at.value.clone(), at.version)
     }
 }

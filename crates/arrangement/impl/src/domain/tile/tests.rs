@@ -7,6 +7,7 @@ use super::{
 };
 use crate::domain::chrome::{Chrome, Padding, Reference};
 use crate::domain::frame::{frame, FrameAsk, StageView};
+use crate::domain::machine::{Member, Row, State, Store};
 use crate::domain::shape::tests::{leaf, split};
 use crate::domain::shape::{Axis, Shape};
 
@@ -81,10 +82,31 @@ fn ask(pane: u64, members: &[u64], view: StageView) -> TileAsk {
     }
 }
 
+/// The arrangement holding `cell` and `chrome`, if any, the teams' shapes
+/// `read` or not, and no team arranged.
+fn holding(cell: Option<CellFacts>, read: bool, chrome: Option<Chrome>) -> State {
+    State {
+        cell,
+        chrome,
+        store: if read {
+            Store::Read { writable: true }
+        } else {
+            Store::Unread
+        },
+        ..State::new(AT.reference)
+    }
+}
+
+/// The arrangement holding every fact a first size waits for: [`CELL`],
+/// the teams' shapes and [`CHROME`].
+fn facts() -> State {
+    holding(Some(CELL), true, Some(CHROME))
+}
+
 /// The first size of `ask` with every fact in: the window settled the
-/// [`N`]th time, [`CHROME`] and [`CELL`].
+/// [`N`]th time, and [`facts`].
 fn sized(ask: &TileAsk) -> Result<FirstSize, TileRefusal> {
-    first_size(ask, Some(N), Some(&CHROME), Some(&CELL))
+    first_size(ask, Some(N), &facts())
 }
 
 /// The grid `ask` is ready with, every fact in.
@@ -156,33 +178,36 @@ fn each_fact_missing_is_told_by_its_code_in_order() {
         ..ask(1, &[1, 2], view(&[], None))
     };
     let (now, before) = (Some(measured(Some(N))), Some(measured(Some(N - 1))));
-    let (chrome, cell) = (Some(&CHROME), Some(&CELL));
-    for (settled, stage, cell, chrome, told) in [
+    let (chrome, cell) = (Some(CHROME), Some(CELL));
+    for (settled, stage, cell, read, chrome, told) in [
         // Nothing in: the window first.
-        (None, None, None, None, Missing::Window),
-        (None, now, cell, chrome, Missing::Window),
+        (None, None, None, false, None, Missing::Window),
+        (None, now, cell, true, chrome, Missing::Window),
         // The window settled: the stage's measure.
-        (Some(N), None, None, None, Missing::Area),
-        (Some(N), None, cell, chrome, Missing::Area),
+        (Some(N), None, None, false, None, Missing::Area),
+        (Some(N), None, cell, true, chrome, Missing::Area),
         // Measured in a window settled before: the window.
-        (Some(N), before, None, None, Missing::Window),
-        (Some(N), before, cell, chrome, Missing::Window),
+        (Some(N), before, None, false, None, Missing::Window),
+        (Some(N), before, cell, true, chrome, Missing::Window),
         // Measured in this one: the cell.
-        (Some(N), now, None, None, Missing::Cell),
-        (Some(N), now, None, chrome, Missing::Cell),
-        // The cell told: the chrome.
-        (Some(N), now, cell, None, Missing::Chrome),
+        (Some(N), now, None, false, None, Missing::Cell),
+        (Some(N), now, None, true, chrome, Missing::Cell),
+        // The cell told: the shapes.
+        (Some(N), now, cell, false, None, Missing::Shapes),
+        (Some(N), now, cell, false, chrome, Missing::Shapes),
+        // The shapes read: the chrome.
+        (Some(N), now, cell, true, None, Missing::Chrome),
     ] {
         assert_eq!(
-            first_size(&team(stage), settled, chrome, cell),
+            first_size(&team(stage), settled, &holding(cell, read, chrome)),
             not_yet(told),
-            "settled {settled:?}, stage {stage:?}, cell {}, chrome {}",
+            "settled {settled:?}, stage {stage:?}, cell {}, read {read}, chrome {}",
             cell.is_some(),
             chrome.is_some()
         );
     }
     assert_eq!(
-        first_size(&team(now), Some(N), chrome, cell),
+        first_size(&team(now), Some(N), &holding(cell, true, chrome)),
         Ok(FirstSize::Ready {
             grid: Grid { cols: 61, rows: 35 }
         }),
@@ -350,9 +375,68 @@ fn a_pane_of_no_member_is_refused_whatever_the_facts() {
     let stranger = ask(9, &[1, 2], view(&[], None));
     assert_eq!(sized(&stranger), Err(TileRefusal::NotAMember));
     assert_eq!(
-        first_size(&stranger, None, None, None),
+        first_size(&stranger, None, &holding(None, false, None)),
         Err(TileRefusal::NotAMember)
     );
+}
+
+#[test]
+fn a_tile_s_first_size_is_counted_in_its_team_s_shape_as_the_arrangement_reconciles_it() {
+    // Lead 1 on the left at 3 to 2, 2 and 3 in a column; the fork 4 arrives
+    // after 2, not yet stood.
+    let column = |ids: &[u64]| split(Axis::Down, ids.iter().map(|&id| (1.0, leaf(id))).collect());
+    let team = TeamId("team-1".into());
+    let mut state = facts();
+    state.rosters.insert(
+        team.clone(),
+        [(1, true), (2, false), (3, false)]
+            .into_iter()
+            .map(|(pane, lead)| Member {
+                pane: PaneId(pane),
+                lead,
+            })
+            .collect(),
+    );
+    state.rows.insert(
+        team.clone(),
+        Row {
+            shape: Shape::Custom(split(
+                Axis::Across,
+                vec![(3.0, leaf(1)), (2.0, column(&[2, 3]))],
+            )),
+            undo: None,
+        },
+    );
+    state
+        .arrivals
+        .insert(team.clone(), [(PaneId(4), PaneId(2))].into_iter().collect());
+    let asked = ask(4, &[1, 2, 3, 4], view(&[], None));
+    let stood = Shape::Custom(split(
+        Axis::Across,
+        vec![(3.0, leaf(1)), (2.0, column(&[2, 4, 3]))],
+    ));
+    let laid = frame(
+        &CHROME,
+        &FrameAsk {
+            team,
+            members: panes(&[1, 2, 3, 4]),
+            view: view(&[], None),
+        },
+        &stood,
+    );
+    let hole = laid
+        .tiles
+        .iter()
+        .find(|tile| tile.pane == PaneId(4))
+        .expect("the fork is on a tile")
+        .hole;
+    let grid = cells_in(&hole, &AREA, &CELL).grid;
+    assert_eq!(
+        first_size(&asked, Some(N), &state),
+        Ok(FirstSize::Ready { grid }),
+        "its tile right after its source"
+    );
+    assert_ne!(grid, ready(&asked), "not the even grid's");
 }
 
 /// The reference the arrangement is judged in: the least window, 800 × 500,

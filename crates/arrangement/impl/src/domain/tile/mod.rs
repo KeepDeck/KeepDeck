@@ -8,8 +8,11 @@
 //!
 //! - THE FIRST SIZE WAITS FOR ITS FACTS. A window not settled, no stage
 //!   measured, a measure taken in another window than the one settled now,
-//!   no cell, no chrome: each is a fact the size is not yet known without,
-//!   told as its code, in that order. None is ever guessed.
+//!   no cell, the teams' shapes not read, no chrome: each is a fact the size
+//!   is not yet known without, told as its code, in that order. None is
+//!   ever guessed.
+//! - THE TILE IS COUNTED IN ITS TEAM'S SHAPE, as the arrangement reconciles
+//!   it with the members asked — the frame the page lays it in.
 //! - THE MEASURE IS THE SETTLED WINDOW'S. The stage's area counts only as
 //!   measured while the page's shell stood in the view of the window settled
 //!   now (its `n`): measured in another, or in none, the area may still
@@ -44,6 +47,7 @@ use ts_rs::TS;
 
 use super::chrome::{Chrome, Reference};
 use super::frame::{lay, shown, StageView};
+use super::machine::State;
 use super::shape::Shape;
 
 /// The stage as the page measured it: its `area`, the settled window the
@@ -85,6 +89,8 @@ pub enum Missing {
     Area,
     /// The display has not told the cell.
     Cell,
+    /// The arrangement has not read the teams' shapes.
+    Shapes,
     /// The page has not fed its chrome.
     Chrome,
 }
@@ -109,14 +115,14 @@ pub enum TileRefusal {
 }
 
 /// The first size of the tile `ask` names, with the window settled for the
-/// `settled`-th time, if it is, and the arrangement's `chrome` and `cell`,
-/// if it holds them: the cells of its hole, as the frame of the view it is
-/// first shown in lays it, at the stage's area of its workspace.
+/// `settled`-th time, if it is, and the arrangement's `state` — its chrome,
+/// its cell and the team's shape, once it holds them: the cells of its hole,
+/// as the frame of the view it is first shown in lays it in the team's
+/// shape, at the stage's area of its workspace.
 pub fn first_size(
     ask: &TileAsk,
     settled: Option<u32>,
-    chrome: Option<&Chrome>,
-    cell: Option<&CellFacts>,
+    state: &State,
 ) -> Result<FirstSize, TileRefusal> {
     if !ask.members.contains(&ask.pane) {
         return Err(TileRefusal::NotAMember);
@@ -131,16 +137,20 @@ pub fn first_size(
     if measure.n != Some(n) {
         return not_yet(Missing::Window);
     }
-    let Some(cell) = cell else {
+    let Some(cell) = &state.cell else {
         return not_yet(Missing::Cell);
     };
-    let Some(chrome) = chrome else {
+    if !state.read() {
+        return not_yet(Missing::Shapes);
+    }
+    let Some(chrome) = &state.chrome else {
         return not_yet(Missing::Chrome);
     };
     let first = first_view(&ask.members, &ask.view, ask.pane);
     let area = stage_of(measure, ask.dock, chrome);
+    let shape = state.shape_of(&ask.team, &ask.members);
     // A member stands on the frame of the view it is first shown in.
-    grids(chrome, &ask.members, &first, &Shape::Even, &area, cell)
+    grids(chrome, &ask.members, &first, &shape, &area, cell)
         .into_iter()
         .find(|(pane, _)| *pane == ask.pane)
         .map(|(_, grid)| FirstSize::Ready { grid })

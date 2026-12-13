@@ -5,8 +5,9 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 
 use super::{frame, framed, Frame, FrameAsk, FrameRefusal, Line, StageView};
-use crate::domain::chrome::{Chrome, Padding};
+use crate::domain::chrome::{Chrome, Padding, Reference};
 use crate::domain::even;
+use crate::domain::machine::{Row, State};
 use crate::domain::reconcile::{reconcile, Member};
 use crate::domain::shape::tests::{leaf, split, tree_of, Seeded};
 use crate::domain::shape::{Axis, Kept, Shape, Tree};
@@ -246,10 +247,24 @@ fn no_tray_stands_and_no_row_is_in_the_holes_while_every_member_is_on_a_tile() {
     }
 }
 
+/// The least window the app is made.
+const REFERENCE: Reference = Reference {
+    width: 800.0,
+    height: 500.0,
+};
+
+/// The arrangement holding `chrome`, if any, and no team's shape.
+fn holding(chrome: Option<Chrome>) -> State {
+    State {
+        chrome,
+        ..State::new(REFERENCE)
+    }
+}
+
 #[test]
 fn no_chrome_no_frames() {
     assert_eq!(
-        framed(None, 3, &[ask(&[1], &[], None)]),
+        framed(&holding(None), 3, &[ask(&[1], &[], None)]),
         Err(FrameRefusal::NoChrome)
     );
 }
@@ -261,10 +276,58 @@ fn frames_answer_their_asks_in_order_as_of_the_rev() {
         ask(&[4], &[], None),
         ask(&[5, 6], &[6], None),
     ];
-    let answer = framed(Some(&uneven()), 7, &asks).expect("a chrome lays frames");
+    let answer = framed(&holding(Some(uneven())), 7, &asks).expect("a chrome lays frames");
     assert_eq!(answer.rev, 7);
     let each: Vec<Frame> = asks.iter().map(|ask| evenly(&uneven(), ask)).collect();
     assert_eq!(answer.frames, each);
+}
+
+#[test]
+fn frames_are_laid_in_each_team_s_shape_as_the_arrangement_reconciles_it() {
+    // Team 1: lead 1 on the left at 3 to 2, 2 and 3 in a column; its fork 4
+    // arrives after 2, not yet stood.
+    let column = |ids: &[u64]| split(Axis::Down, ids.iter().map(|&id| (1.0, leaf(id))).collect());
+    let mut state = holding(Some(uneven()));
+    let team = TeamId("team-1".into());
+    let member = |pane, lead| Member {
+        pane: PaneId(pane),
+        lead,
+    };
+    state.rosters.insert(
+        team.clone(),
+        vec![member(1, true), member(2, false), member(3, false)],
+    );
+    state.rows.insert(
+        team.clone(),
+        Row {
+            shape: Shape::Custom(split(
+                Axis::Across,
+                vec![(3.0, leaf(1)), (2.0, column(&[2, 3]))],
+            )),
+            undo: None,
+        },
+    );
+    state
+        .arrivals
+        .insert(team, BTreeMap::from([(PaneId(4), PaneId(2))]));
+    let asks = [ask(&[1, 2, 3, 4], &[], None), {
+        let mut other = ask(&[5, 6], &[], None);
+        other.team = TeamId("team-2".into());
+        other
+    }];
+    let answer = framed(&state, 2, &asks).expect("a chrome lays frames");
+    let stood = split(
+        Axis::Across,
+        vec![(3.0, leaf(1)), (2.0, column(&[2, 4, 3]))],
+    );
+    assert_eq!(
+        answer.frames,
+        [
+            frame(&uneven(), &asks[0], &Shape::Custom(stood)),
+            evenly(&uneven(), &asks[1]),
+        ],
+        "the fork after its source; a team with no row in the even grid"
+    );
 }
 
 /// Lead on the left at 3 against 2, a column of three on the right, its
