@@ -18,6 +18,7 @@ import {
   type TeamActs,
   type Workspace,
 } from "../../domain/deck";
+import type { TileAnswer } from "../../ipc/arrangement";
 import type { LaunchOwner } from "../../ipc/generated/lifecycle/LaunchOwner";
 import type { PanePhase } from "../../ipc/generated/lifecycle/PanePhase";
 import type { Grid } from "../../ipc/generated/terminal/Grid";
@@ -416,10 +417,18 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   /** The grid `pane`'s tile in `ws` gives its terminal as the facts stand
    * now — or null: the size is not yet known, the door refused or did not
    * answer, said in the log by its code, and the pane waits until a fact
-   * the size waits on moves. */
+   * the size waits on moves. An ask that failed is a door that did not
+   * answer: asked again at once, it would spin as fast as the failure
+   * comes back. */
   async function firstSizeOf(ws: Workspace, pane: Pane): Promise<Grid | null> {
     const asked = factsGeneration;
-    const answer = await firstSize.ask(ws, pane);
+    let answer: TileAnswer;
+    try {
+      answer = await firstSize.ask(ws, pane);
+    } catch (e) {
+      log.warn("web:orchestrator", `${pane.id}: first size ask failed — ${errorMessage(e)}`);
+      answer = { kind: "fault", fault: { kind: "unreachable" } };
+    }
     let why: string;
     if (answer.kind === "fault") why = answer.fault.kind === "refused" ? answer.fault.why.kind : answer.fault.kind;
     else if (answer.size.kind === "notYet") why = answer.size.missing.kind;
