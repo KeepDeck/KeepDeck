@@ -18,13 +18,12 @@ describe("agent.focus / agent.close / pane.write", () => {
     });
 
   it("focuses a pane by name in the active workspace", async () => {
-    const { registry, deck, revealPane } = setup([twoPanes()]);
+    const { registry, revealPane } = setup([twoPanes()]);
     const result = await registry.execute("agent.focus", { agent: "reviewer" }, PERSON);
     expect(result).toEqual({
       ok: true,
       value: { workspaceId: "ws-1", paneId: "p2" },
     });
-    expect(deck.selectPane).toHaveBeenCalledWith("ws-1", "p2");
     expect(revealPane).toHaveBeenCalledWith("ws-1", "p2");
   });
 

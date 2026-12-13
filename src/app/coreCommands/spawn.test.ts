@@ -52,7 +52,6 @@ describe("a new agent, as a door starts it", () => {
     expect(ws.panes[0]).toMatchObject({ agentType: "codex", name: "helper" });
     expect(ws.panes[0].id).toBe(stringOf(value.paneId, "pane id"));
     expect(deck.selectWorkspace).not.toHaveBeenCalled();
-    expect(deck.selectPane).not.toHaveBeenCalled();
   });
 
   it("says who asked for the agent it lands: the person for a plugin, the agent in the pane that called", async () => {

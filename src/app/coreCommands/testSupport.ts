@@ -163,7 +163,6 @@ function fakeDeck(workspaces: Workspace[]) {
     activeId: workspaces[0]?.id ?? "",
     viewOf: vi.fn<CommandDeck["viewOf"]>(() => ({})),
     selectWorkspace: vi.fn<CommandDeck["selectWorkspace"]>(),
-    selectPane: vi.fn<CommandDeck["selectPane"]>(),
     renameTeam: vi.fn<CommandDeck["renameTeam"]>(),
   } satisfies CommandDeck;
   return deck;
@@ -184,10 +183,7 @@ export function setup(workspaces: Workspace[]) {
   const deck = fakeDeck(workspaces);
   const updateWorkspace = editDoor(deck);
   const requestCloseAgent = vi.fn();
-  const revealPane = vi.fn((wsId: string, paneId: string) => {
-    deck.selectWorkspace(wsId);
-    deck.selectPane(wsId, paneId);
-  });
+  const revealPane = vi.fn<CoreCommandDeps["revealPane"]>();
   const activateTeam = vi.fn();
   const requestDisbandTeam = vi.fn();
   const retryProvisioning = vi.fn(
