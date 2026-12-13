@@ -1,0 +1,53 @@
+/**
+ * The view after a team's shape changed, or was asked to: what the person
+ * sees once the arrangement answered an item of the team's ⋯ or the
+ * plaque's Undo — the team opened when its card asked, the members the
+ * outcome brings back shown, and the team's maximize ended, so the shape is
+ * seen. The machine decides the shape; this decides the view around it, and
+ * the stage's writer takes the steps.
+ */
+import type { Outcome } from "../../ipc/generated/arrangement/Outcome";
+import type { RevealSteps } from "../paneViewActions";
+import { endMaximizeOn, unhideOn, type UnhideSteps } from "./unhide";
+
+/** Where a shape's item was chosen: a team card's ⋯ (the team is not
+ * open), the crumb's ⋯, or the plaque's Undo. */
+export type ShapeAsker = "card" | "crumb" | "plaque";
+
+/** The steps the view after a shape is taken by: a pane brought back, and
+ * the team opened. */
+export type ShapeSteps = UnhideSteps & Pick<RevealSteps, "open">;
+
+/** The view after an outcome the machine did not refuse: the team opened
+ * when its card asked; the members it brings back shown without the
+ * keyboard — the lead of lead + others, those Undo unhides; the team's
+ * maximize ended, so the shape is seen. */
+export function afterShapeOn(
+  steps: ShapeSteps,
+  workspaceId: string,
+  team: string,
+  outcome: Exclude<Outcome, { kind: "refused" }>,
+  asker: ShapeAsker,
+): void {
+  // The team first, as a show opens it: a team keeps its own maximize, and
+  // the one it is opened with is ended below; the selection the opening
+  // repairs lands on the team then in view.
+  if (asker === "card") steps.open(workspaceId, team);
+  for (const paneId of shownBy(outcome)) unhideOn(steps, workspaceId, paneId, "leave");
+  // Every outcome, unchanged too: each item ends the maximize, so what it
+  // made — or kept — is seen.
+  endMaximizeOn(steps, workspaceId, team);
+}
+
+/** The members `outcome` brings back onto the grid: the lead lead + others
+ * stands around, the members Undo unhides — no one else. */
+function shownBy(outcome: Exclude<Outcome, { kind: "refused" }>): readonly string[] {
+  switch (outcome.kind) {
+    case "applied":
+      return outcome.step.kind === "leadOthers" ? [outcome.step.lead] : [];
+    case "undone":
+      return outcome.unhide;
+    case "unchanged":
+      return [];
+  }
+}
