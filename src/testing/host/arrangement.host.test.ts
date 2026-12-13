@@ -1,13 +1,15 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
 import { isJsonRecord } from "@keepdeck/plugin-api";
+import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import { arrangementTile } from "../../ipc/arrangement";
 import type { StageMeasure } from "../../ipc/generated/arrangement/StageMeasure";
 import type { Grid } from "../../ipc/generated/terminal/Grid";
+import type { StageArea } from "../../ipc/generated/terminal/StageArea";
 import { tileAskOf } from "../../presentation/stage/frameKey";
-import { startDeck, type Deck } from "./deck";
+import { deckOnDisk, startDeck, type Deck } from "./deck";
 import { answersTo, callsOf, repliedTo, useHost } from "./host";
-import { laid } from "./terminals";
+import { displayed, laid } from "./terminals";
 
 /**
  * A tile's size, end to end on the app itself, with the page laid out as the
@@ -41,21 +43,104 @@ describe("a tile's size, on the host", () => {
     );
 
   /** The grid the tile door gives `paneId`'s tile now, as the page asks it:
-   *  in its team's frame, at the stage as last measured. */
-  async function doorGrid(d: Deck, paneId: string): Promise<Grid> {
-    const ws = d.workspace();
-    const view = d.runtime.deckStore.getSnapshot().viewByWs[ws.id];
-    const answer = await arrangementTile(tileAskOf(ws, view, d.pane(paneId), d.runtime.stageMeasure.current(), false));
+   *  in its team's frame, at the stage as last measured — the docked dock's
+   *  column standing in its workspace, with `dock`. */
+  async function doorGrid(d: Deck, paneId: string, dock = false): Promise<Grid> {
+    const { workspaces, viewByWs } = d.runtime.deckStore.getSnapshot();
+    const ws = workspaces.find((candidate) => candidate.panes.some((pane) => pane.id === paneId));
+    if (!ws) throw new Error(`no workspace holds ${paneId}`);
+    const answer = await arrangementTile(tileAskOf(ws, viewByWs[ws.id], d.pane(paneId), d.runtime.stageMeasure.current(), dock));
     if (answer.kind !== "answered" || answer.size.kind !== "ready") throw new Error(`the tile door gave no size: ${JSON.stringify(answer)}`);
     return answer.size.grid;
   }
 
   /** Wait for `paneId`'s program to say the size it started in, and check it
    *  is its tile's, never resized since. */
-  async function startedInItsTile(d: Deck, paneId: string): Promise<void> {
-    const grid = await doorGrid(d, paneId);
+  async function startedInItsTile(d: Deck, paneId: string, dock = false): Promise<void> {
+    const grid = await doorGrid(d, paneId, dock);
     await host().until(`${paneId}'s program said the size it started in`, () => d.ptySize(paneId) !== null, 15_000);
     expect(d.ptySize(paneId)).toEqual({ grid, resized: 0 });
+  }
+
+  /** How much a program prints to fill more rows than any view of it
+   *  holds. */
+  const FILL = 20_000;
+  /** What it prints after that: a line no echo of what was typed holds. */
+  const FILLED = "Q".repeat(12);
+
+  /** The view the page laid `paneId`'s terminal in last. */
+  function viewOf(d: Deck, paneId: string): number | null {
+    const session = d.session(paneId);
+    const views = laid(host()).flatMap(({ terminals }) => terminals.filter((terminal) => terminal.session === session).map(({ view }) => view));
+    return views.length > 0 ? views[views.length - 1] : null;
+  }
+
+  /** The grid the window's display draws `paneId`'s view at — its view's —
+   *  once its program printed more rows than any view of it holds, so the
+   *  view is drawn whole: what its view counts its tile in. A Frame holds
+   *  no more rows than its terminal does: one drawn before is shorter. */
+  async function viewGrid(d: Deck, paneId: string): Promise<Grid> {
+    const mark = host().tape.length;
+    await d.type(paneId, `fill ${FILL} x`);
+    await d.type(paneId, `fill ${FILLED.length} ${FILLED[0]}`);
+    let grid: Grid | null = null;
+    await host().until(
+      `${paneId}'s view showed what its program printed`,
+      () => {
+        const view = viewOf(d, paneId);
+        const shown = displayed(host(), mark).flatMap((call) => (call.display === "show" && call.view === view && call.text.includes(FILLED) ? [call.grid] : []));
+        grid = shown.length > 0 ? shown[shown.length - 1] : null;
+        return grid !== null;
+      },
+      15_000,
+    );
+    if (grid === null) throw new Error(`${paneId}'s view was never shown`);
+    return grid;
+  }
+
+  /** Check that `paneId`'s view, its tile laid, is drawn at the grid its
+   *  program started in — the tile door's — and that the program heard no
+   *  other size: the view sizes its terminal as it is, so nothing waits to
+   *  reach the PTY. */
+  async function shownInItsTile(d: Deck, paneId: string, dock = false): Promise<void> {
+    const grid = await doorGrid(d, paneId, dock);
+    expect(await viewGrid(d, paneId)).toEqual(grid);
+    expect(d.ptySize(paneId)).toEqual({ grid, resized: 0 });
+  }
+
+  /** The roles a team's members take after its lead, in the order the
+   *  catalog opens them. */
+  const MEMBERS = [1, 2, 3, 4].flatMap((k) => ["impl", "reviewer", "tester", "analyst"].map((role) => `${role}-${k}`));
+
+  /** A team of `count` stub agents — its lead first, then its members — in
+   *  the deck's first workspace, or in `workspace`; each asked for, not yet
+   *  up. */
+  async function teamOf(d: Deck, count: number, workspace?: WorkspaceRef): Promise<string[]> {
+    const lead = await d.addAgent({ role: "lead", workspace });
+    const team = d.pane(lead).team.teamId;
+    const members = [lead];
+    for (const role of MEMBERS.slice(0, count - 1)) members.push(await d.addAgent({ role, team, workspace }));
+    return members;
+  }
+
+  /** The team `paneId` is on, opened on the stage of its workspace `ws`. */
+  async function enterTeamOf(d: Deck, ws: WorkspaceRef, paneId: string): Promise<void> {
+    expect(await d.runtime.stageActions.enterTeam(ws.id, d.pane(paneId).team.teamId)).toEqual({ kind: "done" });
+  }
+
+  /** The stage measured at `area`, as `measured` measures it. */
+  const measure = (d: Deck, area: StageArea) => d.runtime.stageMeasure.set({ ...measured(d), area });
+
+  /** Quit the app once the deck on disk holds every one of `panes` bound
+   *  to its conversation and their team open, and launch it again on the
+   *  same home. */
+  async function quitWhenSaved(d: Deck, panes: readonly string[]): Promise<void> {
+    const sessions = await Promise.all(panes.map((paneId) => d.upAndBound(paneId)));
+    const team = d.pane(panes[0]).team.teamId;
+    await host().until("the deck is on disk, its team open", () => sessions.every((id) => deckOnDisk(host()).includes(id)) && deckOnDisk(host()).includes(`"teamOpen":"${team}"`), 15_000);
+    d.dispose();
+    deck = null;
+    await host().relaunch("quit");
   }
 
   it("measures the stage marked by the settled window the shell stands in, and shows a tile's terminal in its hole's form at it — counted as the tile door counts it", async () => {
@@ -152,5 +237,151 @@ describe("a tile's size, on the host", () => {
     // The shell stands in the settled window's view again.
     d.runtime.stageMeasure.set(measured(d));
     await startedInItsTile(d, lead);
+  });
+
+  it("starts an agent resumed before the display said its cell in its tile's size once it has, and its program hears no other size", async () => {
+    const before = (deck = await startDeck(host(), {}, { stage: STAGE, lay: "tiles" }));
+    const ws = await before.workspaceUp();
+    const lead = await before.addAgent({ role: "lead" });
+    await enterTeamOf(before, ws, lead);
+    await before.upAndBound(lead);
+    // The launches the home keeps, its first life's.
+    const launched = before.launches(lead).length;
+    await quitWhenSaved(before, [lead]);
+
+    // As the app starts: the boot resumes the lead before the display says
+    // its cell — the window's terminals are not claimed yet.
+    const claiming = host().hold({ request: "term_claim" });
+    const mark = host().tape.length;
+    const d = (deck = await startDeck(host(), { sizes: true }, { stage: STAGE, lay: "tiles" }));
+    // The door's word, once the stage is measured: the size waits for the
+    // cell. No size was given, and nothing started.
+    const waitsForCell = { kind: "notYet", missing: { kind: "cell" } };
+    await host().until("the tile door said the lead's size waits for the cell", () => answersTo(host(), "arrangement_tile", mark).some((answer) => JSON.stringify(answer) === JSON.stringify(waitsForCell)), 15_000);
+    expect(answersTo(host(), "arrangement_tile", mark).filter((answer) => isJsonRecord(answer) && answer.kind === "ready")).toEqual([]);
+    expect([d.slot(lead), d.launches(lead).length]).toEqual(["none", launched]);
+
+    claiming.release();
+    await startedInItsTile(d, lead);
+    await shownInItsTile(d, lead);
+  });
+
+  it.each([
+    { what: "one tile on the stage", stage: STAGE, count: 1 },
+    { what: "three columns, each a third of the stage", stage: { width: 1000, height: 640 }, count: 9 },
+  ])("starts each new agent in its tile's size — $what — and its program hears no other size once its tile is laid", async ({ stage, count }) => {
+    const d = (deck = await startDeck(host(), { sizes: true }, { measured: false, lay: "tiles" }));
+    const ws = await d.workspaceUp();
+    // Asked for before the stage is measured: each starts once it is, its
+    // team on no tile yet.
+    const panes = await teamOf(d, count);
+    measure(d, stage);
+    for (const paneId of panes) await startedInItsTile(d, paneId);
+    expect(laid(host())).toEqual([]);
+
+    // Its tile laid: the first layout gives each terminal the size it
+    // started in.
+    await enterTeamOf(d, ws, panes[0]);
+    for (const paneId of panes) await shownInItsTile(d, paneId);
+  });
+
+  it("starts an agent again in its tile's size after a quit, in the same window, and its program hears no other size", async () => {
+    // Three columns, the last row's one tile across the stage.
+    const stage = { width: 1000, height: 640 };
+    const before = (deck = await startDeck(host(), {}, { stage, lay: "tiles" }));
+    const ws = await before.workspaceUp();
+    const panes = await teamOf(before, 7);
+    await enterTeamOf(before, ws, panes[0]);
+    await quitWhenSaved(before, panes);
+
+    const d = (deck = await startDeck(host(), { sizes: true }, { stage, lay: "tiles" }));
+    for (const paneId of panes) await startedInItsTile(d, paneId);
+    for (const paneId of panes) await shownInItsTile(d, paneId);
+  });
+
+  it("starts sixteen agents on an 800 × 500 stage, none waiting for ever, each in its tile's size", async () => {
+    const d = (deck = await startDeck(host(), { sizes: true }, { measured: false, lay: "tiles" }));
+    const ws = await d.workspaceUp();
+    const panes = await teamOf(d, 16);
+    const mark = host().tape.length;
+    measure(d, STAGE);
+    for (const paneId of panes) await startedInItsTile(d, paneId);
+    // Once the stage is measured, the door gives every tile its size.
+    const answers = answersTo(host(), "arrangement_tile", mark);
+    expect(answers.filter((answer) => !isJsonRecord(answer) || answer.kind !== "ready")).toEqual([]);
+
+    await enterTeamOf(d, ws, panes[0]);
+    for (const paneId of panes) await shownInItsTile(d, paneId);
+  });
+
+  it("starts sixteen agents on tiles that hold no whole cell at the floor of one cell, shows none of their views, and resizes each once its tile holds one", async () => {
+    // 400 × 160: each of the sixteen holes is 90.5 × 4 px — eleven columns,
+    // and no whole row.
+    const tiny = { width: 400, height: 160 };
+    const d = (deck = await startDeck(host(), { sizes: true }, { measured: false, lay: "tiles" }));
+    const ws = await d.workspaceUp();
+    const panes = await teamOf(d, 16);
+    measure(d, tiny);
+    for (const paneId of panes) await startedInItsTile(d, paneId);
+    for (const paneId of panes) expect(d.ptySize(paneId)?.grid).toEqual({ cols: 11, rows: 1 });
+
+    // Laid on their tiles, none holds a whole cell: no view is shown, and no
+    // terminal is resized. Once the stage holds a whole one, each view is
+    // shown — first at its tile's grid — and its terminal takes that grid:
+    // the one resize its program hears.
+    const mark = host().tape.length;
+    await enterTeamOf(d, ws, panes[0]);
+    await host().until("their tiles are laid", () => laid(host(), mark).some(({ terminals }) => terminals.length === panes.length), 15_000);
+    const views = panes.map((paneId) => viewOf(d, paneId));
+    measure(d, STAGE);
+    for (const paneId of panes) {
+      const grid = await doorGrid(d, paneId);
+      await host().until(`${paneId}'s program heard its tile's size`, () => d.ptySize(paneId)?.grid.cols === grid.cols && d.ptySize(paneId)?.grid.rows === grid.rows, 15_000);
+      expect(d.ptySize(paneId)).toEqual({ grid, resized: 1 });
+      // Each Frame its view was drawn since its tile was laid is its tile's:
+      // as wide as its grid, and no taller — none drawn while its tile held
+      // no whole cell.
+      const view = viewOf(d, paneId);
+      const shown = displayed(host(), mark).flatMap((call) => (call.display === "show" && call.view === view ? [call.grid] : []));
+      expect(shown.filter((drawn) => drawn.cols !== grid.cols || drawn.rows > grid.rows)).toEqual([]);
+      expect(await viewGrid(d, paneId)).toEqual(grid);
+    }
+    expect(panes.map((paneId) => viewOf(d, paneId))).toEqual(views);
+  });
+
+  it("starts an agent of a workspace not on screen beside its own workspace's dock column, and its program hears no other size once its workspace is shown", async () => {
+    const d = (deck = await startDeck(host(), { sizes: true, dockTab: true }, { stage: STAGE, lay: "tiles" }));
+    const one = await d.workspaceUp();
+    const two = await d.anotherWorkspace("two", host().trees);
+    /** `ws` put on screen, and the stage measured there: beside its dock's
+     *  column, with `dock`. */
+    const onScreen = async (ws: WorkspaceRef, dock: boolean) => {
+      d.runtime.deckStore.dispatch({ type: "selectWorkspace", id: ws.id });
+      await host().until(`${ws.id} is on screen, its stage measured`, () => d.runtime.deckStore.getSnapshot().activeId === ws.id && d.runtime.stageMeasure.current()?.dock === dock);
+    };
+    // The lead of the second workspace up and stopped while no dock stands
+    // there.
+    await onScreen(two, false);
+    const [lead] = await teamOf(d, 1, two);
+    await enterTeamOf(d, two, lead);
+    await d.upAndBound(lead);
+    const first = d.session(lead);
+    expect(await d.runtime.orchestrator.suspend(two.id, lead)).toMatchObject({ kind: "suspending" });
+    await host().until("the lead is suspended", () => d.phase(lead) === "suspended" && d.settled(), 15_000);
+    // Its dock opened: its column stands beside the stage there.
+    d.runtime.deckStore.dispatch({ type: "toggleDock", wsId: two.id });
+    await host().until("the stage is measured beside the dock", () => d.runtime.stageMeasure.current()?.dock === true);
+
+    // On screen now: the first workspace, with no dock. The lead asked back
+    // starts in its tile's size in its own workspace — beside its dock.
+    await onScreen(one, false);
+    expect(await d.runtime.orchestrator.resume(two.id, lead)).toMatchObject({ kind: "resuming" });
+    await host().until("the lead runs again", () => d.session(lead) !== null && d.session(lead) !== first, 15_000);
+    await startedInItsTile(d, lead, true);
+
+    // Its workspace shown: the first layout gives its terminal the size it
+    // started in.
+    await onScreen(two, true);
+    await shownInItsTile(d, lead, true);
   });
 });
