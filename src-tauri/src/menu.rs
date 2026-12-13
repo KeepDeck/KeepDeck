@@ -6,62 +6,102 @@
 //! maximize, and ⌘, opens Settings. The default menu binds ⌘W to "Close
 //! Window", and macOS resolves menu accelerators before the webview ever
 //! sees the key — so the deck can only own these chords by owning the menu.
-//! The custom items don't act here: each emits an event the webview handles,
-//! where the React side knows what's open, selected, or at cap.
+//! The custom items don't act here: each is told to the webview as the one
+//! menu event, its action the payload, and the React side — which knows
+//! what's open, selected, or at cap — acts on it.
 
+use serde::Serialize;
 use tauri::menu::{Menu, MenuItemBuilder, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, Runtime};
+use ts_rs::TS;
 
-/// Menu item id for "File → New Workspace…" (⌘N).
-const NEW_WORKSPACE_ID: &str = "new-workspace";
-/// Webview event for [`NEW_WORKSPACE_ID`]; mirrored in `src/ipc/menu.ts`.
-pub const NEW_WORKSPACE_EVENT: &str = "deck://menu/new-workspace";
-/// Menu item id for "File → New Agent…" (⌘T).
-const NEW_AGENT_ID: &str = "new-agent";
-/// Webview event for [`NEW_AGENT_ID`]; mirrored in `src/ipc/menu.ts`.
-pub const NEW_AGENT_EVENT: &str = "deck://menu/new-agent";
-/// Menu item id for "File → Close Agent" (⌘W).
-const CLOSE_AGENT_ID: &str = "close-agent";
-/// Webview event for [`CLOSE_AGENT_ID`]; mirrored in `src/ipc/menu.ts`.
-pub const CLOSE_AGENT_EVENT: &str = "deck://menu/close-agent";
-/// Menu item id for "File → Suspend Agent" (⇧⌘W).
-const SUSPEND_AGENT_ID: &str = "suspend-agent";
-/// Webview event for [`SUSPEND_AGENT_ID`]; mirrored in `src/ipc/menu.ts`.
-pub const SUSPEND_AGENT_EVENT: &str = "deck://menu/suspend-agent";
-/// Menu item id for "View → Toggle Maximize Agent" (⇧⌘M).
-const TOGGLE_MAXIMIZE_ID: &str = "toggle-maximize";
-/// Webview event for [`TOGGLE_MAXIMIZE_ID`]; mirrored in `src/ipc/menu.ts`.
-pub const TOGGLE_MAXIMIZE_EVENT: &str = "deck://menu/toggle-maximize";
-/// Menu item id for "Settings…" (⌘,) — the app submenu on macOS, File elsewhere.
-const SETTINGS_ID: &str = "settings";
-/// Webview event for [`SETTINGS_ID`]; mirrored in `src/ipc/menu.ts`.
-pub const SETTINGS_EVENT: &str = "deck://menu/settings";
+/// What an item of ours asks the page to do: the payload of the one menu
+/// event, read on the page as the generated `MenuAction`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "menu/")]
+pub enum MenuAction {
+    /// File → New Workspace… (⌘N).
+    NewWorkspace,
+    /// File → New Agent… (⌘T).
+    NewAgent,
+    /// File → Close Agent (⌘W).
+    CloseAgent,
+    /// File → Suspend Agent (⇧⌘W).
+    SuspendAgent,
+    /// View → Toggle Maximize Agent (⇧⌘M).
+    ToggleMaximize,
+    /// Settings… (⌘,) — the app submenu on macOS, File elsewhere.
+    OpenSettings,
+}
+
+/// The one webview event every item of ours is told by, its action the
+/// payload; mirrored in `src/ipc/menu.ts`.
+pub const MENU_EVENT: &str = "deck://menu";
+
+impl MenuAction {
+    /// Every action — a new one fails the match below to compile until it is
+    /// listed here, so no item of ours goes unheard.
+    const ALL: [MenuAction; 6] = [
+        MenuAction::NewWorkspace,
+        MenuAction::NewAgent,
+        MenuAction::CloseAgent,
+        MenuAction::SuspendAgent,
+        MenuAction::ToggleMaximize,
+        MenuAction::OpenSettings,
+    ];
+
+    /// The id its item is built with.
+    fn id(self) -> &'static str {
+        match self {
+            MenuAction::NewWorkspace => "new-workspace",
+            MenuAction::NewAgent => "new-agent",
+            MenuAction::CloseAgent => "close-agent",
+            MenuAction::SuspendAgent => "suspend-agent",
+            MenuAction::ToggleMaximize => "toggle-maximize",
+            MenuAction::OpenSettings => "settings",
+        }
+    }
+}
+
+/// The reminder `ALL` relies on: a new action fails this match to compile
+/// until it is listed here, beside the list it belongs in. A check the
+/// compiler runs, so nothing calls it — and an unnamed const is not dead.
+const _: fn(MenuAction) = |action| match action {
+    MenuAction::NewWorkspace
+    | MenuAction::NewAgent
+    | MenuAction::CloseAgent
+    | MenuAction::SuspendAgent
+    | MenuAction::ToggleMaximize
+    | MenuAction::OpenSettings => {}
+};
 
 /// Build the app menu: our File items plus the standard roles. Edit keeps the
 /// predefined clipboard items — macOS routes ⌘C/⌘V through the menu, so
 /// dropping them would break copy/paste inside the webview. No "Close Window"
 /// anywhere: its default ⌘W accelerator would collide with Close Agent.
 pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    let new_workspace = MenuItemBuilder::with_id(NEW_WORKSPACE_ID, "New Workspace…")
+    let new_workspace = MenuItemBuilder::with_id(MenuAction::NewWorkspace.id(), "New Workspace…")
         .accelerator("CmdOrCtrl+N")
         .build(app)?;
-    let new_agent = MenuItemBuilder::with_id(NEW_AGENT_ID, "New Agent…")
+    let new_agent = MenuItemBuilder::with_id(MenuAction::NewAgent.id(), "New Agent…")
         .accelerator("CmdOrCtrl+T")
         .build(app)?;
-    let close_agent = MenuItemBuilder::with_id(CLOSE_AGENT_ID, "Close Agent")
+    let close_agent = MenuItemBuilder::with_id(MenuAction::CloseAgent.id(), "Close Agent")
         .accelerator("CmdOrCtrl+W")
         .build(app)?;
     // One modifier away from Close Agent, and next to it in the menu: same
     // object, softer verb. No window role claims ⇧⌘W here (the Window submenu
     // registers only minimize/maximize), and this app is
     // single-window and already owns ⌘W for a pane rather than the window.
-    let suspend_agent = MenuItemBuilder::with_id(SUSPEND_AGENT_ID, "Suspend Agent")
+    let suspend_agent = MenuItemBuilder::with_id(MenuAction::SuspendAgent.id(), "Suspend Agent")
         .accelerator("CmdOrCtrl+Shift+W")
         .build(app)?;
-    let toggle_maximize = MenuItemBuilder::with_id(TOGGLE_MAXIMIZE_ID, "Toggle Maximize Agent")
-        .accelerator("CmdOrCtrl+Shift+M")
-        .build(app)?;
-    let settings = MenuItemBuilder::with_id(SETTINGS_ID, "Settings…")
+    let toggle_maximize =
+        MenuItemBuilder::with_id(MenuAction::ToggleMaximize.id(), "Toggle Maximize Agent")
+            .accelerator("CmdOrCtrl+Shift+M")
+            .build(app)?;
+    let settings = MenuItemBuilder::with_id(MenuAction::OpenSettings.id(), "Settings…")
         .accelerator("CmdOrCtrl+,")
         .build(app)?;
 
@@ -125,25 +165,18 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     Ok(menu)
 }
 
-/// The webview event a menu item id maps to, when the item is one of ours.
-fn event_for(id: &str) -> Option<&'static str> {
-    match id {
-        NEW_WORKSPACE_ID => Some(NEW_WORKSPACE_EVENT),
-        NEW_AGENT_ID => Some(NEW_AGENT_EVENT),
-        CLOSE_AGENT_ID => Some(CLOSE_AGENT_EVENT),
-        SUSPEND_AGENT_ID => Some(SUSPEND_AGENT_EVENT),
-        TOGGLE_MAXIMIZE_ID => Some(TOGGLE_MAXIMIZE_EVENT),
-        SETTINGS_ID => Some(SETTINGS_EVENT),
-        _ => None,
-    }
+/// The action an item id names, when the item is one of ours.
+fn event_for(id: &str) -> Option<MenuAction> {
+    MenuAction::ALL.into_iter().find(|action| action.id() == id)
 }
 
-/// Forward a triggered menu item to the webview as its deck event. Predefined
-/// items (copy, quit, …) act natively and never reach this map.
+/// Forward a triggered item of ours to the webview as the one menu event,
+/// its action the payload. Predefined items (copy, quit, …) act natively and
+/// never reach it.
 pub fn handle_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
-    if let Some(event) = event_for(id) {
-        if let Err(e) = app.emit(event, ()) {
-            log::warn!("menu: emitting {event} failed: {e}");
+    if let Some(action) = event_for(id) {
+        if let Err(e) = app.emit(MENU_EVENT, action) {
+            log::warn!("menu: emitting {action:?} failed: {e}");
         }
     }
 }
@@ -151,20 +184,49 @@ pub fn handle_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+    use tauri::Listener;
 
     #[test]
-    fn every_item_of_ours_maps_to_its_own_event() {
-        let pairs = [
-            (NEW_WORKSPACE_ID, NEW_WORKSPACE_EVENT),
-            (NEW_AGENT_ID, NEW_AGENT_EVENT),
-            (CLOSE_AGENT_ID, CLOSE_AGENT_EVENT),
-            (SUSPEND_AGENT_ID, SUSPEND_AGENT_EVENT),
-            (TOGGLE_MAXIMIZE_ID, TOGGLE_MAXIMIZE_EVENT),
-            (SETTINGS_ID, SETTINGS_EVENT),
-        ];
-        for (id, event) in pairs {
-            assert_eq!(event_for(id), Some(event), "{id}");
+    fn every_action_of_ours_is_told_from_its_own_item() {
+        for action in MenuAction::ALL {
+            assert_eq!(event_for(action.id()), Some(action), "{action:?}");
         }
+        let ids: std::collections::HashSet<_> =
+            MenuAction::ALL.into_iter().map(MenuAction::id).collect();
+        assert_eq!(
+            ids.len(),
+            MenuAction::ALL.len(),
+            "two actions share an item id"
+        );
         assert_eq!(event_for("copy"), None);
+    }
+
+    #[test]
+    fn an_item_of_ours_is_told_as_the_one_menu_event_with_its_action() {
+        let app = tauri::test::mock_app();
+        let (heard, told) = mpsc::channel::<String>();
+        app.listen_any(MENU_EVENT, move |event| {
+            let _ = heard.send(event.payload().to_owned());
+        });
+        let next = || {
+            told.recv_timeout(Duration::from_secs(5))
+                .expect("the menu event was heard")
+        };
+        for action in MenuAction::ALL {
+            handle_event(app.handle(), action.id());
+            assert_eq!(
+                next(),
+                serde_json::to_string(&action).unwrap(),
+                "{action:?}"
+            );
+        }
+        // An item not ours is told nothing: the next event heard is the
+        // next item of ours.
+        handle_event(app.handle(), "copy");
+        handle_event(app.handle(), MenuAction::NewAgent.id());
+        assert_eq!(next(), "\"newAgent\"");
+        assert!(told.try_recv().is_err(), "one item told once");
     }
 }

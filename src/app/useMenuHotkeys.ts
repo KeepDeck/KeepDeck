@@ -1,14 +1,7 @@
 import { useEffect, useRef } from "react";
 import { log } from "../ipc/log";
-import {
-  CLOSE_AGENT_EVENT,
-  NEW_AGENT_EVENT,
-  NEW_WORKSPACE_EVENT,
-  SETTINGS_EVENT,
-  SUSPEND_AGENT_EVENT,
-  TOGGLE_MAXIMIZE_EVENT,
-  onMenuEvent,
-} from "../ipc/menu";
+import type { MenuAction } from "../ipc/generated/menu/MenuAction";
+import { onMenuAction } from "../ipc/menu";
 import { errorMessage } from "@keepdeck/plugin-api";
 
 export interface MenuActions {
@@ -26,37 +19,51 @@ export interface MenuActions {
   openSettings(): void;
 }
 
+/** Do what the menu's `action` asks. Every action has its case: a new one
+ * the menu tells does not compile here until it is given one. */
+function perform(action: MenuAction, actions: MenuActions): void {
+  switch (action) {
+    case "newWorkspace":
+      return actions.newWorkspace();
+    case "newAgent":
+      return actions.newAgent();
+    case "closeAgent":
+      return actions.closeAgent();
+    case "suspendAgent":
+      return actions.suspendAgent();
+    case "toggleMaximize":
+      return actions.toggleMaximize();
+    case "openSettings":
+      return actions.openSettings();
+    default: {
+      const unknown: never = action;
+      log.warn("web:menu", `a menu action the page does not know: ${JSON.stringify(unknown)}`);
+    }
+  }
+}
+
 /**
- * Bind the native menu's hotkey events to the given actions. The menu owns the
- * accelerators (macOS resolves them before the webview sees the key), so these
- * arrive as deck events. The subscription mounts once; a ref keeps it calling
- * the latest actions, whose guards close over fresh render state.
+ * Bind the native menu's items to the given actions. The menu owns the
+ * accelerators (macOS resolves them before the webview sees the key), so an
+ * item arrives as the one menu event, its action the payload. The
+ * subscription mounts once; a ref keeps it calling the latest actions, whose
+ * guards close over fresh render state.
  */
 export function useMenuHotkeys(actions: MenuActions) {
   const ref = useRef(actions);
   ref.current = actions;
   useEffect(() => {
     let cancelled = false;
-    const unlisteners: Array<() => void> = [];
-    const subscribe = (event: string, action: keyof MenuActions) => {
-      onMenuEvent(event, () => ref.current[action]())
-        .then((un) => {
-          if (cancelled) un();
-          else unlisteners.push(un);
-        })
-        .catch((e) =>
-          log.warn("web:menu", `subscribing ${event} failed: ${errorMessage(e)}`),
-        );
-    };
-    subscribe(NEW_WORKSPACE_EVENT, "newWorkspace");
-    subscribe(NEW_AGENT_EVENT, "newAgent");
-    subscribe(CLOSE_AGENT_EVENT, "closeAgent");
-    subscribe(SUSPEND_AGENT_EVENT, "suspendAgent");
-    subscribe(TOGGLE_MAXIMIZE_EVENT, "toggleMaximize");
-    subscribe(SETTINGS_EVENT, "openSettings");
+    let unlisten: (() => void) | null = null;
+    onMenuAction((action) => perform(action, ref.current))
+      .then((un) => {
+        if (cancelled) un();
+        else unlisten = un;
+      })
+      .catch((e) => log.warn("web:menu", `subscribing to the menu failed: ${errorMessage(e)}`));
     return () => {
       cancelled = true;
-      unlisteners.forEach((un) => un());
+      unlisten?.();
     };
   }, []);
 }
