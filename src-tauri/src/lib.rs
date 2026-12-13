@@ -843,6 +843,8 @@ mod tests {
         "TasksState",
         // `let roles = … roles::RolesState::start() …; app.manage(roles);`
         "RolesState",
+        // `arrangement::start(app)`: `app.manage(… Arrangement::start(reference()) …)`
+        "Arrangement",
     ];
 
     /// The final path segment of a type expression: `crate::artifacts::
