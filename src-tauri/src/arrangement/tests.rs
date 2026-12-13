@@ -202,8 +202,12 @@ fn cell_by_now(app: &AppHandle<MockRuntime>) -> Option<CellFacts> {
     })
 }
 
+/// The cell is sent inside the claim, so the machine holds it by the page's
+/// next message. Sent, not taken: the machine may take it after the claim
+/// answers, and the tile door says `NotYet(Cell)` until it has — the
+/// snapshot it publishes then is what asks the launch again.
 #[test]
-fn the_cell_the_display_says_inside_the_claim_is_the_machine_s_before_the_claim_answers() {
+fn the_cell_the_display_says_inside_the_claim_is_sent_to_the_machine_before_the_claim_answers() {
     let (told, _) = channel();
     let cell = in_the_app_saying(attached(ScrollerStyle::Legacy), told, |app| {
         let before = app.state::<Arrangement>().state().borrow().value.cell;
