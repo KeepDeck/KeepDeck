@@ -272,6 +272,7 @@ describe("normalizeCodexRateLimits", () => {
             windowDurationMins: 300,
             resetsAt: null,
           },
+          individualLimit: null,
         },
         rateLimitsByLimitId: null,
         rateLimitResetCredits: null,
@@ -294,11 +295,12 @@ describe("normalizeCodexRateLimits", () => {
     });
   });
 
-  it("reports codex's own bucket alone, as a session's events do", () => {
+  it("uses the Codex bucket and rejects conflicts with its declared identity", () => {
     const bucket = (limitId: string | undefined, usedPercent: number) => ({
       ...(limitId === undefined ? {} : { limitId }),
       primary: { usedPercent, windowDurationMins: 300 },
       secondary: null,
+      individualLimit: null,
     });
     const usedOf = (body: unknown) => {
       const result = normalizeCodexRateLimits(JSON.stringify(body), AT);
@@ -310,6 +312,12 @@ describe("normalizeCodexRateLimits", () => {
     ]);
     // An older answer names no bucket: codex's own.
     expect(usedOf({ rateLimits: bucket(undefined, 4) })).toEqual([["codex/primary", 4]]);
+    expect(usedOf({ rateLimits: bucket(" Codex ", 4) })).toEqual([["codex/primary", 4]]);
+    // A named map must agree with the bucket it carries. The compatibility
+    // view cannot repair a missing or damaged map entry.
+    for (const map of [{ other: bucket("other", 2) }, { codex: bucket("other", 2) }, { codex: null }, "bad"]) {
+      expect(usedOf({ rateLimitsByLimitId: map, rateLimits: bucket("codex", 1) })).toBeNull();
+    }
     // Another bucket alone is no claim on codex's limits.
     expect(usedOf({ rateLimits: bucket("codex_bengalfox", 5) })).toBeNull();
     expect(usedOf({ rateLimitsByLimitId: { codex_bengalfox: bucket("codex_bengalfox", 6) } })).toBeNull();
@@ -327,6 +335,7 @@ describe("normalizeCodexRateLimits", () => {
               resetsAt: 1_785_000_000,
             },
             secondary: null,
+            individualLimit: null,
           },
         },
       }),
@@ -337,6 +346,48 @@ describe("normalizeCodexRateLimits", () => {
     expect(result.windows).toEqual([
       { usedPct: 100, windowMinutes: 300, resetsAt: 1_785_000_000_000, meter: "codex/primary" },
     ]);
+  });
+
+  it("reads a pre-spend-control snapshot with the complete rolling pair", () => {
+    // The 0.136 schema has no individualLimit, even on a full read.
+    const snapshot = {
+      limitId: "codex", limitName: null, credits: null, planType: "plus", rateLimitReachedType: null,
+      primary: { usedPercent: 20, windowDurationMins: 10_080 }, secondary: null,
+    };
+    const response = { rateLimits: snapshot, rateLimitsByLimitId: { codex: snapshot } };
+    expect(normalizeCodexRateLimits(JSON.stringify(response), AT)).toEqual({
+      kind: "reported", reportedAt: AT, sourcePaneId: "",
+      windows: [{ meter: "codex/primary", usedPct: 20, windowMinutes: 10_080, resetsAt: null }],
+    });
+    // Once the envelope declares reset credits it also declares spend controls.
+    expect(normalizeCodexRateLimits(JSON.stringify({ ...response, rateLimitResetCredits: null }), AT)).toBeNull();
+  });
+
+  it("rejects the entire snapshot when a sibling of a valid window is missing or unreadable", () => {
+    const week = { usedPercent: 2, windowDurationMins: 10_080 };
+    const snapshot = { primary: week, secondary: null, individualLimit: null };
+    for (const fields of [
+      { primary: undefined, secondary: week }, { secondary: undefined }, { individualLimit: undefined },
+      { primary: { usedPercent: "51" }, secondary: week },
+      { secondary: { usedPercent: 30, windowDurationMins: "hour" } },
+      { secondary: { usedPercent: 30, resetsAt: "yesterday" } },
+      { secondary: { usedPercent: 30, windowDurationMins: 0 } },
+      { individualLimit: { limit: "oops", remainingPercent: 50 } },
+      { individualLimit: { limit: "100", used: "oops", remainingPercent: 50 } },
+      { individualLimit: { limit: "100", used: "55", resetsAt: "yesterday" } },
+      { individualLimit: { limit: "-1" } }, { individualLimit: {} }, { limitId: 123 },
+    ]) {
+      const body = JSON.stringify({ rateLimits: { ...snapshot, ...fields } });
+      expect(normalizeCodexRateLimits(body, AT), body).toBeNull();
+    }
+  });
+
+  it("keeps both weekly meters when the account reports them together", () => {
+    const primary = { usedPercent: 2, windowDurationMins: 10_080, resetsAt: 1_785_004_593 };
+    const body = JSON.stringify({ rateLimits: { primary, secondary: { ...primary, usedPercent: 35 }, individualLimit: null } });
+    expect(normalizeCodexRateLimits(body, AT)).toMatchObject({
+      windows: [{ meter: "codex/primary", usedPct: 2 }, { meter: "codex/secondary", usedPct: 35 }],
+    });
   });
 
   it("quietly rejects unsupported, malformed and windowless responses", () => {
@@ -501,21 +552,13 @@ describe("normalizeCodexRateLimits", () => {
     });
   });
 
-  it("a present-but-zero limit is no quota, not a percentage of nothing", () => {
-    // kimi reads the same shape as null; falling through to remainingPercent
-    // here would paint a plausible-looking chip for an account that reports
-    // no usable allowance at all.
-    expect(
-      normalizeCodexRateLimits(
-        JSON.stringify({
-          rateLimits: {
-            primary: null,
-            secondary: null,
-            individualLimit: { limit: "0", remainingPercent: 65, resetsAt: 1 },
-          },
-        }),
-        AT,
-      ),
-    ).toBeNull();
+  it("accepts a zero cap without inventing a percentage or holding the previous budget", () => {
+    const individualLimit = { limit: "0.00", used: "12", remainingPercent: 0 };
+    const read = (primary: unknown) =>
+      normalizeCodexRateLimits(JSON.stringify({ rateLimits: { primary, secondary: null, individualLimit } }), AT);
+    expect(read(null)).toEqual({ kind: "reported", reportedAt: AT, sourcePaneId: "", windows: [] });
+    expect(read({ usedPercent: 5, windowDurationMins: 10_080 })).toMatchObject({
+      windows: [{ meter: "codex/primary", usedPct: 5 }],
+    });
   });
 });
