@@ -11,7 +11,7 @@ mod tests;
 
 use std::sync::{Arc, OnceLock};
 
-use keepdeck_window::domain::frame::{Frame, Placement, Point, Rect, Screen, Seen, Size};
+use keepdeck_window::domain::frame::{Frame, Point, Rect, Screen, Seen, Size};
 use keepdeck_window::domain::port::WindowControl;
 use keepdeck_window::infrastructure::WindowFrame;
 use tauri::utils::config::WindowConfig;
@@ -131,7 +131,7 @@ impl<R: Runtime> WindowControl for TauriWindow<R> {
 /// `Built` — the machine is managed in setup, which is over before this
 /// runs. A window not built ends the app: there is no app without it.
 fn built<R: Runtime>(app: &AppHandle<R>, frame: Frame, screens: &[Screen], slot: &MainWindow<R>) {
-    let Some(window) = build(app, &frame.placement(screens)) else {
+    let Some(window) = build(app, &frame, screens) else {
         return app.exit(1);
     };
     // Set once: the machine asks for one build, and Tauri builds no
@@ -144,9 +144,13 @@ fn built<R: Runtime>(app: &AppHandle<R>, frame: Frame, screens: &[Screen], slot:
     }
 }
 
-/// The app's window, built at `placement` from the entry tauri.conf.json
-/// declares for it — or none, the code why in the log.
-fn build<R: Runtime>(app: &AppHandle<R>, placement: &Placement) -> Option<WebviewWindow<R>> {
+/// The app's window, built from `frame` among `screens` from the entry
+/// tauri.conf.json declares for it — or none, the code why in the log.
+fn build<R: Runtime>(
+    app: &AppHandle<R>,
+    frame: &Frame,
+    screens: &[Screen],
+) -> Option<WebviewWindow<R>> {
     let Some(entry) = app
         .config()
         .app
@@ -157,16 +161,17 @@ fn build<R: Runtime>(app: &AppHandle<R>, placement: &Placement) -> Option<Webvie
         warn(Fault::NoEntry);
         return None;
     };
-    WebviewWindowBuilder::from_config(app, &window_config(entry, placement))
+    WebviewWindowBuilder::from_config(app, &window_config(entry, frame, screens))
         .and_then(WebviewWindowBuilder::build)
         .map_err(|error| warn_of(Fault::NotBuilt, error))
         .ok()
 }
 
-/// The window `entry` declares — its title, its background — at
-/// `placement`: where, unless the system picks, its size, and the least it
-/// may be made.
-fn window_config(entry: &WindowConfig, placement: &Placement) -> WindowConfig {
+/// The window `entry` declares — its title, its background — where the
+/// window's domain places `frame` among `screens`: where, unless the system
+/// picks, its size, and the least it may be made.
+fn window_config(entry: &WindowConfig, frame: &Frame, screens: &[Screen]) -> WindowConfig {
+    let placement = frame.placement(screens);
     WindowConfig {
         x: placement.at.map(|at| at.x),
         y: placement.at.map(|at| at.y),

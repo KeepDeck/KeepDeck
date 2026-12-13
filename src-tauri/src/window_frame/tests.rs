@@ -11,9 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use keepdeck_window::domain::frame::{
-    Frame, Placement, Point, Rect, Screen, Seen, Size, DEFAULT_SIZE, MIN_FRAME,
-};
+use keepdeck_window::domain::frame::{Frame, Point, Rect, Screen, Seen, Size, DEFAULT_SIZE};
 use keepdeck_window::domain::machine::State;
 use keepdeck_window::infrastructure::file::WINDOW_FILE;
 use keepdeck_window::infrastructure::WindowFrame;
@@ -30,19 +28,60 @@ fn entry() -> tauri::utils::config::WindowConfig {
     windows[0].clone()
 }
 
-#[test]
-fn a_window_is_asked_for_at_its_placement() {
-    let placement = Placement {
-        at: Some(Point { x: 10.0, y: -20.5 }),
-        size: Size {
+/// The laptop's screen, the main one, in points.
+const LAPTOP: Screen = Screen {
+    frame: Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1512.0,
+        height: 982.0,
+    },
+    main: true,
+};
+
+/// A monitor left of the laptop, not the main one.
+const LEFT: Screen = Screen {
+    frame: Rect {
+        x: -1920.0,
+        y: 0.0,
+        width: 1920.0,
+        height: 1080.0,
+    },
+    main: false,
+};
+
+fn kept(x: f64, y: f64) -> Frame {
+    Frame {
+        rect: Some(Rect {
+            x,
+            y,
             width: 1000.0,
             height: 700.25,
-        },
-        min: MIN_FRAME,
-    };
-    let config = window_config(&entry(), &placement);
-    assert_eq!((config.x, config.y), (Some(10.0), Some(-20.5)));
+        }),
+        fullscreen: false,
+    }
+}
+
+#[test]
+fn a_window_kept_on_a_screen_is_asked_for_in_its_frame() {
+    // Most of it on the monitor left of the laptop.
+    let config = window_config(&entry(), &kept(-900.0, -20.5), &[LAPTOP, LEFT]);
+    assert_eq!((config.x, config.y), (Some(-900.0), Some(-20.5)));
     assert_eq!((config.width, config.height), (1000.0, 700.25));
+    assert_eq!(
+        (config.min_width, config.min_height),
+        (Some(800.0), Some(500.0))
+    );
+}
+
+/// The hook builds the window where the domain places it among the screens
+/// it read: a frame kept on a monitor no longer connected opens at the
+/// default size in the middle of the main screen, not out of sight.
+#[test]
+fn a_window_kept_off_every_screen_is_asked_for_in_the_middle_of_the_main_one() {
+    let config = window_config(&entry(), &kept(9000.0, 9000.0), &[LEFT, LAPTOP]);
+    assert_eq!((config.x, config.y), (Some(116.0), Some(91.0)));
+    assert_eq!((config.width, config.height), (1280.0, 800.0));
     assert_eq!(
         (config.min_width, config.min_height),
         (Some(800.0), Some(500.0))
@@ -51,7 +90,7 @@ fn a_window_is_asked_for_at_its_placement() {
 
 #[test]
 fn a_window_with_no_frame_kept_is_placed_by_the_system_at_the_default_size() {
-    let config = window_config(&entry(), &Frame::default().placement(&[]));
+    let config = window_config(&entry(), &Frame::default(), &[LAPTOP]);
     assert_eq!((config.x, config.y), (None, None));
     assert_eq!((config.width, config.height), (1280.0, 800.0));
     assert_eq!(
@@ -70,7 +109,7 @@ fn a_window_with_no_frame_kept_is_placed_by_the_system_at_the_default_size() {
 #[test]
 fn a_window_looks_as_tauri_conf_json_declares_it() {
     let entry = entry();
-    let config = window_config(&entry, &Frame::default().placement(&[]));
+    let config = window_config(&entry, &Frame::default(), &[]);
     assert_eq!(entry.label, MAIN);
     assert_eq!(config.label, MAIN);
     assert_eq!(config.title, "KeepDeck");
