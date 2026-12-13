@@ -1,9 +1,13 @@
 /* The window: the left strip down its whole height, and beside it a column
    of the bar over the stage. The bar stands over the stage alone, so what
-   it names — the team, its branch — sits in the stage's own column. */
+   it names — the team, its branch — sits in the stage's own column.
+   While the window is settled, its view's size stands on the root
+   (src/app/windowPhase.ts) and the shell takes it to the fraction; without
+   it, the shell follows the viewport. */
 .deck {
   display: flex;
-  height: 100vh;
+  width: var(--kd-shell-width, auto);
+  height: var(--kd-shell-height, 100vh);
   background-color: var(--kd-canvas);
 }
 

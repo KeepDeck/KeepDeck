@@ -6,7 +6,7 @@ import { log } from "../ipc/log";
 import { pendingIpcCallbacks } from "../ipc/ipcCallbacks";
 import { ensureNotificationPermission, notificationPermissionGranted } from "../ipc/notify";
 import { rolesResolve, rolesSpawn, rosterDoors } from "../ipc/roles";
-import { pointerInWindow, pointerOnWindow } from "../ipc/window";
+import { pointerInWindow, pointerOnWindow, windowSubscribe } from "../ipc/window";
 import { probeWorktree } from "../ipc/worktree";
 import {
   loadNotifiedAchievements,
@@ -51,6 +51,7 @@ import { artifactsDisable, artifactsEnable } from "../ipc/artifacts";
 import { arrangementFeed as feedArrangement, arrangementFrame, arrangementSubscribe } from "../ipc/arrangement";
 import { createArrangementFeed, probeChrome } from "./arrangementFeed";
 import { createStageFrames } from "./stageFrames";
+import { createWindowPhase } from "./windowPhase";
 import { createDeckWrites } from "./deckWrites";
 import { createStageActions } from "./stageActions";
 import {
@@ -219,6 +220,9 @@ export function createAppRuntime(
     sessions: { launched: paneLaunched, paneOf: paneOfSession },
     entered: reportPaneEntry,
   });
+  // The window's phase, heard from the start on, and the page's shell laid
+  // by it, with the fact of the settled window the shell stands in.
+  const windowPhase = createWindowPhase({ subscribe: windowSubscribe });
   // The page's half of the arrangement's machine: the stage's chrome fed to
   // it once per page life, and its snapshot heard from the start on.
   const arrangementFeed = createArrangementFeed({ feed: feedArrangement, subscribe: arrangementSubscribe });
@@ -647,6 +651,7 @@ export function createAppRuntime(
     paneInputFocus,
     stageActions,
     paneViewActions,
+    windowPhase,
     arrangementFeed,
     stageFrames,
     mcp: mcp.service,
@@ -665,9 +670,10 @@ export function createAppRuntime(
     directoryProbe,
     windowPointer,
     /** Start the runtime on `page`: the document whose cascade holds the
-     *  stage's chrome. */
+     *  stage's chrome, and whose shell the window's phase lays. */
     start(page: Document) {
       if (disposed) return;
+      windowPhase.start(page);
       void terminals.claim();
       arrangementFeed.start();
       // The stage's chrome, as the page's styles hold it, measured once per
@@ -775,6 +781,7 @@ export function createAppRuntime(
       deckWrites.dispose();
       stageFrames.dispose();
       arrangementFeed.dispose();
+      windowPhase.dispose();
       sessionIndex.dispose();
       paneInputFocus.dispose();
       activityWitness.dispose();

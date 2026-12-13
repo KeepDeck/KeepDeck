@@ -1,5 +1,6 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { WindowPhase } from "./generated/window/WindowPhase";
 
 /** Subscribe to the main window gaining/losing OS focus. Resolves to the
  * unlisten fn. */
@@ -40,4 +41,13 @@ export interface PointerOnWindow {
  * the OS cannot say. */
 export function pointerOnWindow(): Promise<PointerOnWindow | null> {
   return invoke<PointerOnWindow | null>("pointer_on_window");
+}
+
+/** The window's phase, as its machine (keepdeck-window) publishes it — Rust
+ * `window_subscribe` — on one channel from now: as it stands, then each
+ * change of it. Once per page life. */
+export async function windowSubscribe(onPhase: (phase: WindowPhase) => void): Promise<void> {
+  const channel = new Channel<WindowPhase>();
+  channel.onmessage = onPhase;
+  await invoke("window_subscribe", { onPhase: channel });
 }

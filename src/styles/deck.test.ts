@@ -1,9 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { px, readStyles, ruleBody } from "./testSupport";
 import { STRIP_MOTION_MS } from "../ui/stripTeamsMotion";
+import { SHELL_HEIGHT, SHELL_WIDTH } from "../app/windowPhase";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const deck = readStyles("deck.css");
+
+describe("the shell", () => {
+  it("stands in the size the window's phase sets on the root, and follows the viewport without it", () => {
+    // Without the variables, as before them: the width of the page, the
+    // height of the viewport.
+    expect(ruleBody(deck, ".deck")).toMatchObject({
+      width: `var(${SHELL_WIDTH}, auto)`,
+      height: `var(${SHELL_HEIGHT}, 100vh)`,
+    });
+  });
+});
 
 describe("the bar's team", () => {
   it("sheds the branch before the name when the window narrows", () => {
