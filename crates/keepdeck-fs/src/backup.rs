@@ -16,15 +16,15 @@ use std::path::{Path, PathBuf};
 /// deletes the quarantine first — guaranteed, not merely likely — which is the
 /// opposite of what either lane is for.
 #[derive(Clone, Copy)]
-pub struct BackupLane {
+struct BackupLane {
     /// Inserted between the file name and the stamp: `settings.json.bak.<ms>`.
-    pub suffix: &'static str,
-    pub keep: usize,
+    suffix: &'static str,
+    keep: usize,
 }
 
 /// Rejected documents. One slot proved too few: the second quarantine silently
 /// destroyed the evidence of the first.
-pub const QUARANTINE: BackupLane = BackupLane {
+const QUARANTINE: BackupLane = BackupLane {
     suffix: "bak",
     keep: 5,
 };
@@ -32,7 +32,7 @@ pub const QUARANTINE: BackupLane = BackupLane {
 /// Copies taken before an app update. Two is enough to answer "did the update
 /// change my settings" for the current and the previous update; more would only
 /// crowd the directory the user is meant to be able to read.
-pub const PRE_UPDATE: BackupLane = BackupLane {
+const PRE_UPDATE: BackupLane = BackupLane {
     suffix: "pre-update",
     keep: 2,
 };

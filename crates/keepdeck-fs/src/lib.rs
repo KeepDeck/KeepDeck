@@ -11,7 +11,7 @@
 
 mod backup;
 
-pub use backup::{quarantine, snapshot, BackupLane, PRE_UPDATE, QUARANTINE};
+pub use backup::{quarantine, snapshot};
 
 use std::fmt;
 use std::fs;
