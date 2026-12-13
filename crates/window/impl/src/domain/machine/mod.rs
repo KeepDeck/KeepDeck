@@ -7,7 +7,9 @@
 //!
 //! - ONE FRAME. What is kept is one frame for every launch, or none — then
 //!   the default; the window is built in it, and full screen is entered
-//!   once the window is shown, when the frame kept says so.
+//!   once the window is shown, when the frame kept says so. A window asked
+//!   into full screen is in it, as the window itself says from the moment
+//!   it is asked, until a reading says otherwise.
 //! - THE FIRST READING SHOWS THE WINDOW. The window built is shown by its
 //!   first reading, whichever way it comes: the one taken as it is built,
 //!   or, when that one could not be taken, the first after it changed.
@@ -97,10 +99,17 @@ impl State {
     }
 
     /// The window built, shown as first read, `seen`: it is moving, and
-    /// asked into full screen when the frame kept says so.
+    /// asked into full screen when the frame kept says so. Asked into it,
+    /// it is read as in it from now on — the window's own word from the
+    /// moment it is asked, which no event brings until the window changes
+    /// — so a quiet before its first reading in full screen keeps the flag,
+    /// not the frame it was built in.
     fn shown(mut self, seen: Seen) -> Next<State, Effect> {
         let fullscreen = self.saved.fullscreen;
-        self.moved(seen);
+        self.moved(Seen {
+            fullscreen: seen.fullscreen || fullscreen,
+            ..seen
+        });
         let shown = to(self);
         if fullscreen {
             shown.run(Effect::EnterFullscreen)

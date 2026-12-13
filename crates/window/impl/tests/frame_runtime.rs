@@ -308,3 +308,32 @@ async fn a_window_kept_in_full_screen_is_built_in_its_frame_and_turned_to_full_s
         "full screen entered once"
     );
 }
+
+/// Full screen is asked of the window once it is shown, and the window
+/// tells of it only as it changes: with no reading in full screen within
+/// the quiet, the file still keeps the flag.
+#[tokio::test(start_paused = true)]
+async fn a_window_kept_in_full_screen_keeps_the_flag_before_it_reads_in_full_screen() {
+    let run = Run::start(Some(FULL_SCREEN));
+    run.until(building).await;
+    run.frame.built(seen(KEPT));
+    run.until(settled(1)).await;
+    assert_eq!(
+        run.window.calls(),
+        [
+            Call::Build(Frame {
+                rect: Some(KEPT),
+                fullscreen: true
+            }),
+            Call::EnterFullscreen
+        ]
+    );
+    assert_eq!(
+        run.kept().await,
+        Some(Frame {
+            rect: Some(KEPT),
+            fullscreen: true
+        }),
+        "the flag is kept"
+    );
+}

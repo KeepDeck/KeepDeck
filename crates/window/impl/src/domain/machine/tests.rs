@@ -169,6 +169,22 @@ fn full_screen_kept_is_entered_once_after_the_window_is_shown() {
     assert!(!effects.contains(&Effect::EnterFullscreen), "{effects:?}");
 }
 
+/// Asked into full screen, the window says so from that moment, while no
+/// event comes until it changes: a quiet before its first reading in full
+/// screen keeps the flag, not the frame it was built in. A reading out of
+/// full screen after it — the window left it, or never got there — is kept.
+#[test]
+fn a_window_asked_into_full_screen_is_in_it_until_a_reading_says_otherwise() {
+    let (state, _) = step(&building(Some(kept(true))), Event::Built(as_kept()));
+    let (state, effects) = settle(&state);
+    assert_eq!(effects, [], "the flag is kept already");
+    assert_eq!(state.saved, kept(true));
+    assert_eq!(state.phase().view, Some(as_kept().view), "the view as read");
+    let (state, _) = step(&state, Event::Changed(as_kept()));
+    let (_, effects) = settle(&state);
+    assert_eq!(effects, [Effect::Save(kept(false))]);
+}
+
 #[test]
 fn a_window_kept_out_of_full_screen_enters_none() {
     let (_, effects) = step(&building(Some(kept(false))), Event::Built(as_kept()));
