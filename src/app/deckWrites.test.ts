@@ -1,0 +1,177 @@
+import { afterEach, describe, expect, it } from "vitest";
+import type { DeckState } from "../domain/deck";
+import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
+import type { ArrangementFeed } from "./arrangementFeed";
+import { createDeckStore } from "./deckStore";
+import { createDeckWrites } from "./deckWrites";
+import { createStageFrames } from "./stageFrames";
+import { frameDoor, type FrameDoor } from "./stageFrames.test-support";
+
+/** One workspace, its team of three open. */
+const DECK = deckState({
+  workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2", "pane-3"], "team-1")],
+  activeId: "ws-1",
+  viewByWs: { "ws-1": { teamOpen: "team-1" } },
+});
+
+/** The feed's gate, open: the machine took this page's chrome. */
+const TAKEN: Pick<ArrangementFeed, "taken" | "subscribe"> = {
+  taken: () => Promise.resolve(),
+  subscribe: () => () => {},
+};
+
+/** Past every promise and timer queued so far. */
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+/** What `promise` settled to by now — undefined while it has not. */
+function settled<T>(promise: Promise<T>): () => T | undefined {
+  let value: T | undefined;
+  void promise.then((given) => {
+    value = given;
+  });
+  return () => value;
+}
+
+const minimizedIn = (state: DeckState) => state.viewByWs["ws-1"]?.minimized;
+
+const disposals: (() => void)[] = [];
+afterEach(() => {
+  for (const dispose of disposals.splice(0)) dispose();
+});
+
+/**
+ * The queue over the real deck store and the real frames, through `door`;
+ * the frames started, as the runtime starts them, and the first fill given
+ * its turn. `unframed` is a listener of the store's: on every change of the
+ * deck it notes the revision, should a frame of that deck not be in.
+ */
+async function rig(door: FrameDoor = frameDoor()) {
+  const store = createDeckStore(DECK);
+  const frames = createStageFrames({ deck: store, door: door.door, feed: TAKEN });
+  frames.start();
+  const writes = createDeckWrites(store, frames);
+  const unframed: number[] = [];
+  const stop = store.subscribe(() => {
+    if (!frames.filled()) unframed.push(store.revision());
+  });
+  disposals.push(() => {
+    stop();
+    writes.dispose();
+    frames.dispose();
+  });
+  await flush();
+  return { store, writes, door, unframed };
+}
+
+describe("the queue", () => {
+  it("writes a write that came while another writer waited for its frame after that one", async () => {
+    const deck = await rig();
+    deck.door.hold();
+    const first = deck.writes.write((draft) => draft.toggleMinimize("ws-1", "pane-2"));
+    const planned: (readonly string[] | undefined)[] = [];
+    const second = deck.writes.write((draft) => {
+      planned.push(minimizedIn(draft.getSnapshot()));
+      draft.toggleMinimize("ws-1", "pane-3");
+    });
+    await flush();
+    expect(planned).toEqual([]);
+    expect(deck.store.revision()).toBe(0);
+
+    deck.door.release();
+    expect(await first).toMatchObject({ kind: "written", changed: true, revision: 1 });
+    expect(await second).toMatchObject({ kind: "written", changed: true, revision: 2 });
+    expect(planned).toEqual([["pane-2"]]);
+    expect(minimizedIn(deck.store.getSnapshot())).toEqual(["pane-2", "pane-3"]);
+    expect(deck.unframed).toEqual([]);
+  });
+
+  it("writes each deck only with its frame already in: a listener of the store finds it on every change", async () => {
+    const deck = await rig();
+    const writes = await Promise.all([
+      deck.writes.write((draft) => draft.toggleMinimize("ws-1", "pane-2")),
+      deck.writes.write((draft) => draft.toggleFocus("ws-1", "pane-1")),
+      deck.writes.write((draft) => draft.toggleFocus("ws-1", "pane-1")),
+      deck.writes.write((draft) => draft.closeTeam("ws-1")),
+      deck.writes.write((draft) => draft.openTeam("ws-1", "team-1")),
+      deck.writes.write((draft) => draft.closeAgent("ws-1", "pane-3")),
+    ]);
+    expect(writes.map((written) => written.kind === "written" && written.revision)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(deck.store.revision()).toBe(6);
+    expect(deck.unframed).toEqual([]);
+  });
+
+  it("plans a step again on the deck written past it while it waited, and the repeat's frame is already in", async () => {
+    const deck = await rig();
+    deck.door.hold();
+    const selected: (string | undefined)[] = [];
+    const written = deck.writes.write((draft) => {
+      selected.push(draft.getSnapshot().viewByWs["ws-1"]?.select);
+      draft.toggleMinimize("ws-1", "pane-2");
+      return selected.length;
+    });
+    await flush();
+    expect(deck.door.calls).toHaveLength(2);
+
+    deck.store.dispatch({ type: "selectPane", wsId: "ws-1", paneId: "pane-3" });
+    deck.door.release();
+    expect(await written).toEqual({ kind: "written", value: 2, changed: true, revision: 2 });
+    expect(selected).toEqual([undefined, "pane-3"]);
+    expect(deck.door.calls).toHaveLength(2);
+    expect(deck.store.getSnapshot().viewByWs["ws-1"]).toMatchObject({ select: "pane-3", minimized: ["pane-2"] });
+    expect(deck.unframed).toEqual([]);
+  });
+
+  it("writes nothing on the door's fault, answers it, and goes on to the next step", async () => {
+    const deck = await rig();
+    deck.door.hold();
+    deck.door.fail({ kind: "unreachable" });
+    const failed = deck.writes.write((draft) => draft.toggleMinimize("ws-1", "pane-2"));
+    const next = deck.writes.write((draft) => draft.toggleMinimize("ws-1", "pane-3"));
+
+    deck.door.release();
+    expect(await failed).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
+    expect(await next).toMatchObject({ kind: "written", changed: true, revision: 1 });
+    expect(minimizedIn(deck.store.getSnapshot())).toEqual(["pane-3"]);
+    expect(deck.unframed).toEqual([]);
+  });
+
+  it("answers a plan that changes nothing at once, without the door", async () => {
+    // The first fill held: the frame of the deck as it stands is not in.
+    const door = frameDoor();
+    door.hold();
+    const deck = await rig(door);
+    const answer = settled(
+      deck.writes.write((draft) => {
+        draft.toggleFocus("ws-9", "pane-1");
+        return draft.hasPane("ws-1", "pane-2");
+      }),
+    );
+    await flush();
+    expect(answer()).toEqual({ kind: "written", value: true, changed: false, revision: 0 });
+    expect(door.calls).toHaveLength(1);
+    door.release();
+  });
+
+  it("answers a plan that throws to its own caller, and goes on to the next step", async () => {
+    const deck = await rig();
+    const thrown = deck.writes.write(() => {
+      throw new Error("no plan");
+    });
+    const next = deck.writes.write((draft) => draft.toggleMinimize("ws-1", "pane-2"));
+    await expect(thrown).rejects.toThrow("no plan");
+    expect(await next).toMatchObject({ kind: "written", changed: true, revision: 1 });
+  });
+
+  it("writes nothing once the runtime is gone: neither the step waiting for its frame nor one after it", async () => {
+    const deck = await rig();
+    deck.door.hold();
+    const waiting = deck.writes.write((draft) => draft.toggleMinimize("ws-1", "pane-2"));
+    const queued = deck.writes.write((draft) => draft.toggleMinimize("ws-1", "pane-3"));
+    await flush();
+    deck.writes.dispose();
+    deck.door.release();
+    await expect(waiting).rejects.toThrow("the deck's writes are gone");
+    await expect(queued).rejects.toThrow("the deck's writes are gone");
+    expect(deck.store.revision()).toBe(0);
+  });
+});
