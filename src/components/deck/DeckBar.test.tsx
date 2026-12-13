@@ -27,6 +27,7 @@ const TEAM: Extract<BarLevel, { kind: "team" }> = {
   kind: "team",
   teamId: "team-1",
   name: "api",
+  mark: null,
   branch: "kd/api",
   canAddMember: true,
   addMemberTitle: "Add a member",
@@ -297,6 +298,30 @@ describe("DeckBar", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("marks the team's name while the person's own layout stands, the mark telling what it is — and not on the even grid", () => {
+    render({ level: { ...TEAM, mark: { glyph: "◧", tip: "Custom layout" } } });
+    const mark = present(host.querySelector(".deck__team-mark"), "the layout's mark");
+    expect(mark.textContent).toBe("◧");
+    expect(mark.getAttribute("aria-label")).toBe("Custom layout");
+    // Right after the name.
+    expect(present(host.querySelector(".deck__team-name"), "the team's name").closest(".kd-tip__anchor")?.nextElementSibling).toBe(
+      mark.closest(".kd-tip__anchor"),
+    );
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        present(mark.closest(".kd-tip__anchor"), "the mark's anchor").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      });
+      act(() => void vi.advanceTimersByTime(BAR_TIP_DELAY_MS));
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Custom layout");
+    } finally {
+      vi.useRealTimers();
+    }
+
+    render({ level: { ...TEAM, mark: null } });
+    expect(host.querySelector(".deck__team-mark")).toBeNull();
   });
 
   it("carries the update control's own words and its own action", () => {

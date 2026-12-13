@@ -67,7 +67,7 @@ import { pluginCrashes, subscribePluginCrashes } from "./pluginHealth";
 import { usePluginSurfaces } from "./usePluginSurfaces";
 import { addTeamDoorOpen, bellDoorOpen, dockDoorOpen, memberDoor } from "./doors";
 import { BAR_WORDS, type BarLevel } from "../presentation/barView";
-import type { WorkspaceCrumbView } from "../presentation/workspaceCrumbView";
+import { layoutMark, type WorkspaceCrumbView } from "../presentation/workspaceCrumbView";
 import { stripView } from "../presentation/stripView";
 import { needsYouRows, type NeedsYouRow } from "../presentation/needsYouView";
 import { teamBranchOf, teamHead } from "../presentation/teamCardView";
@@ -449,6 +449,7 @@ export function useAppController(runtime: AppRuntime) {
           kind: "team",
           teamId: openTeam.id,
           name: openTeam.name,
+          mark: layoutMark(openShape),
           branch: teamBranchOf(openTeam, teamHead(openTeam, gitHeads)),
           canAddMember,
           addMemberTitle: barMemberDoor?.refusal ?? BAR_WORDS.addMemberLabel,

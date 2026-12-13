@@ -154,6 +154,12 @@ button.deck__ws-name--up:hover {
   white-space: nowrap;
 }
 
+/* The mark of the person's own layout, beside the team's name: quieter
+   than the name it follows. */
+.deck__team-mark {
+  color: var(--kd-text-3);
+}
+
 .deck__team-branch {
   max-width: 200px;
 }
