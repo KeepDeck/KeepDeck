@@ -1,0 +1,181 @@
+/**
+ * The page's half of the arrangement's machine: what only the page knows,
+ * fed to it, and the machine's snapshot, heard.
+ *
+ * The stage's chrome — its gap and padding, a pane's header and border, the
+ * tray's row, the dock's column — is the cascade's: the numbers stay in the
+ * CSS, and the page measures them once per life and feeds them to the
+ * machine, which lays every frame from them. Whether the machine took this
+ * page's chrome is its own word: the number the door answered the chrome
+ * with, reached by the snapshot's `seen`.
+ */
+import type { arrangementFeed, arrangementSubscribe } from "../ipc/arrangement";
+import type { Chrome } from "../ipc/generated/arrangement/Chrome";
+import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
+import { log } from "../ipc/log";
+
+/** How long a feed that failed waits before it is sent again. */
+export const FEED_RETRY_MS = 1_000;
+
+/** The arrangement's doors the feed speaks through. */
+export interface ArrangementDoors {
+  feed: typeof arrangementFeed;
+  subscribe: typeof arrangementSubscribe;
+}
+
+export interface ArrangementFeed {
+  /** Listen to the machine's snapshots, from now on. */
+  start(): void;
+  /** Feed the machine this page's chrome; a feed that fails is sent again. */
+  chrome(chrome: Chrome): void;
+  /** Settles once a snapshot says the machine took this page's chrome:
+   *  `seen` at or past the number the door answered it with. */
+  taken(): Promise<void>;
+  /** Be told of each snapshot heard. */
+  subscribe(listener: () => void): () => void;
+  dispose(): void;
+}
+
+export function createArrangementFeed(doors: ArrangementDoors): ArrangementFeed {
+  /** The number the door answered this page's chrome with, once it has. */
+  let fed: number | null = null;
+  /** The `seen` of the newest snapshot heard. */
+  let seen: number | null = null;
+  const listeners = new Set<() => void>();
+  let open: () => void = () => {};
+  const taken = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  let retry: ReturnType<typeof setTimeout> | null = null;
+  let started = false;
+  let disposed = false;
+
+  /** The gate: the machine took the chrome once it has seen its number. */
+  const settle = () => {
+    if (fed !== null && seen !== null && seen >= fed) open();
+  };
+
+  const heard = (snapshot: Snapshot) => {
+    if (disposed) return;
+    seen = snapshot.seen;
+    settle();
+    for (const listener of [...listeners]) listener();
+  };
+
+  const send = (chrome: Chrome) => {
+    if (disposed) return;
+    doors.feed({ kind: "chrome", chrome }).then(
+      (number) => {
+        if (disposed) return;
+        fed = number;
+        settle();
+      },
+      (error: unknown) => {
+        log.warn("web:arrangement", `feeding the chrome failed: ${String(error)}`);
+        if (disposed || retry !== null) return;
+        retry = setTimeout(() => {
+          retry = null;
+          send(chrome);
+        }, FEED_RETRY_MS);
+      },
+    );
+  };
+
+  return {
+    start() {
+      if (started || disposed) return;
+      started = true;
+      doors.subscribe(heard).catch((error: unknown) => {
+        log.warn("web:arrangement", `subscribing to the snapshot failed: ${String(error)}`);
+      });
+    },
+    chrome: send,
+    taken: () => taken,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    dispose() {
+      disposed = true;
+      if (retry !== null) clearTimeout(retry);
+      retry = null;
+      listeners.clear();
+    },
+  };
+}
+
+/** A length the cascade resolved — `6px`, or a bare `0` — one length,
+ *  whole; null for anything else. */
+function length(value: string): number | null {
+  const match = /^(?:(\d+(?:\.\d+)?)px|0)$/.exec(value.trim());
+  return match ? Number(match[1] ?? 0) : null;
+}
+
+/**
+ * The stage's chrome as the cascade of `doc` holds it, or null — the field
+ * that was not read named in the log — when a number does not read.
+ *
+ * Measured on a probe of its own, built with the real classes, read and
+ * taken down at once: the tray and the dock need not be on screen for their
+ * numbers to be the stage's.
+ * - `gap` and `padding` — the grid's (`.deck__grid`);
+ * - `border` — a pane's top border (`.pane`); `header` — its bar's height
+ *   (`.pane__bar`);
+ * - `trayRow` — the tray's top padding, a chip's height and the tray's
+ *   bottom padding (`.deck__tray`, `.minimized--chip`);
+ * - `dock` — the dock's width and its left border (`.dock`).
+ */
+export function probeChrome(doc: Document): Chrome | null {
+  const box = (tag: string, className: string, ...children: HTMLElement[]) => {
+    const element = doc.createElement(tag);
+    element.className = className;
+    element.append(...children);
+    return element;
+  };
+  const grid = box("div", "deck__grid");
+  const bar = box("header", "pane__bar");
+  const pane = box("section", "pane", bar);
+  const chip = box("button", "minimized minimized--chip");
+  const tray = box("div", "deck__tray", box("div", "deck__tray-items", chip));
+  const dock = box("aside", "dock");
+  const probe = box("div", "", grid, pane, tray, dock);
+  probe.setAttribute("aria-hidden", "true");
+  probe.style.position = "absolute";
+  probe.style.visibility = "hidden";
+  probe.style.pointerEvents = "none";
+  doc.body.append(probe);
+  try {
+    const view = doc.defaultView;
+    const [gridStyle, paneStyle, barStyle, trayStyle, chipStyle, dockStyle] = [grid, pane, bar, tray, chip, dock].map(
+      (element) => view?.getComputedStyle(element),
+    );
+    const unread: string[] = [];
+    /** The sum of `lengths`, as `field` reads; a part that does not read
+     *  leaves the field unread. */
+    const read = (field: string, ...lengths: (string | undefined)[]): number => {
+      const parts = lengths.map((value) => length(value ?? ""));
+      if (parts.some((part) => part === null)) unread.push(field);
+      return parts.reduce<number>((sum, part) => sum + (part ?? 0), 0);
+    };
+    const chrome: Chrome = {
+      gap: read("gap", gridStyle?.gap),
+      padding: {
+        top: read("padding.top", gridStyle?.paddingTop),
+        right: read("padding.right", gridStyle?.paddingRight),
+        bottom: read("padding.bottom", gridStyle?.paddingBottom),
+        left: read("padding.left", gridStyle?.paddingLeft),
+      },
+      header: read("header", barStyle?.height),
+      border: read("border", paneStyle?.borderTopWidth),
+      trayRow: read("trayRow", trayStyle?.paddingTop, chipStyle?.height, trayStyle?.paddingBottom),
+      dock: read("dock", dockStyle?.width, dockStyle?.borderLeftWidth),
+    };
+    if (unread.length === 0) return chrome;
+    log.warn("web:arrangement", `chrome unread: ${unread.join(", ")}`);
+    return null;
+  } finally {
+    probe.remove();
+  }
+}

@@ -288,7 +288,10 @@ button.deck__ws-name--up:hover {
 /* Tiles on the canvas: the panes are separated by space, not drawn lines —
    each tile carries its own rim when it has something to say. No space on
    top: the bar above is already canvas, and a gap there only reads as a
-   taller bar whose contents sit high in it. */
+   taller bar whose contents sit high in it.
+   The gap and the padding are the stage's chrome: the page reads them here
+   once per life (probeChrome, app/arrangementFeed.ts) and the arrangement
+   lays every frame from them — a change to them moves the frames. */
 .deck__grid {
   position: absolute;
   inset: 0;

@@ -1,0 +1,168 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { arrangementFeed, arrangementSubscribe } from "../ipc/arrangement";
+import type { Chrome } from "../ipc/generated/arrangement/Chrome";
+import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
+import { log } from "../ipc/log";
+import { styledDocument } from "../styles/testSupport";
+import { createArrangementFeed, FEED_RETRY_MS, probeChrome } from "./arrangementFeed";
+
+/** The chrome the stage of step 0 was laid in — its fixture's, which the
+ *  arrangement crate holds its frames to. */
+const fixture = join(__dirname, "../../crates/arrangement/impl/src/domain/frame/parity.json");
+function fixtureChrome(): unknown {
+  const parsed: unknown = JSON.parse(readFileSync(fixture, "utf8"));
+  return typeof parsed === "object" && parsed !== null ? Reflect.get(parsed, "chrome") : null;
+}
+
+const CHROME: Chrome = {
+  gap: 6,
+  padding: { top: 0, right: 6, bottom: 6, left: 6 },
+  header: 28,
+  border: 1,
+  trayRow: 30,
+  dock: 341,
+};
+
+/** Settles the promises queued so far. */
+const flush = () => vi.advanceTimersByTimeAsync(0);
+
+/** The doors as the feed holds them, and the snapshot channel it opened. */
+function doors(feed: typeof arrangementFeed) {
+  let onSnapshot: ((snapshot: Snapshot) => void) | null = null;
+  const subscribe = vi.fn<typeof arrangementSubscribe>(async (listener) => {
+    onSnapshot = listener;
+  });
+  return {
+    doors: { feed: vi.fn(feed), subscribe },
+    hear(seen: number) {
+      if (onSnapshot === null) throw new Error("nothing subscribed to the snapshot");
+      onSnapshot({ seen });
+    },
+  };
+}
+
+/** Whether `promise` has settled, as of now. */
+function settled(promise: Promise<void>): () => boolean {
+  let done = false;
+  void promise.then(() => {
+    done = true;
+  });
+  return () => done;
+}
+
+describe("probeChrome", () => {
+  it("reads the stage's chrome off the app's styles: the fixture's grid and tray row, a pane's header and border, the dock", () => {
+    const chrome = probeChrome(styledDocument());
+    expect(chrome).toEqual(CHROME);
+    expect({ gap: chrome?.gap, padding: chrome?.padding, trayRow: chrome?.trayRow }).toEqual(fixtureChrome());
+  });
+
+  it("takes its probe down once read", () => {
+    const doc = styledDocument();
+    const before = doc.body.innerHTML;
+    probeChrome(doc);
+    expect(doc.body.innerHTML).toBe(before);
+  });
+
+  it("reads nothing, and names what it could not read, when a class it needs is not in the cascade", () => {
+    const warn = vi.spyOn(log, "warn");
+    const doc = styledDocument();
+    for (const sheet of doc.querySelectorAll("style")) {
+      sheet.textContent = (sheet.textContent ?? "").replace(/^\.dock \{/m, ".dock-gone {");
+    }
+    expect(probeChrome(doc)).toBeNull();
+    expect(warn).toHaveBeenCalledWith("web:arrangement", "chrome unread: dock");
+    warn.mockRestore();
+  });
+});
+
+describe("createArrangementFeed", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("opens taken() only on a snapshot that has seen the number the chrome was answered with", async () => {
+    const machine = doors(async () => 3);
+    const feed = createArrangementFeed(machine.doors);
+    const heard = vi.fn();
+    feed.subscribe(heard);
+    feed.start();
+    const taken = settled(feed.taken());
+    feed.chrome(CHROME);
+    await flush();
+    expect(machine.doors.feed).toHaveBeenCalledWith({ kind: "chrome", chrome: CHROME });
+
+    machine.hear(2);
+    await flush();
+    expect(taken(), "a snapshot short of the chrome's number").toBe(false);
+
+    machine.hear(3);
+    await flush();
+    expect(taken()).toBe(true);
+    expect(heard).toHaveBeenCalledTimes(2);
+    feed.dispose();
+  });
+
+  it("opens taken() when the snapshot that has seen the chrome came before the door's answer", async () => {
+    let answer: (number: number) => void = () => {};
+    const machine = doors(() => new Promise<number>((resolve) => (answer = resolve)));
+    const feed = createArrangementFeed(machine.doors);
+    feed.start();
+    const taken = settled(feed.taken());
+    feed.chrome(CHROME);
+    await flush();
+    machine.hear(4);
+    await flush();
+    expect(taken(), "no number to have seen yet").toBe(false);
+
+    answer(4);
+    await flush();
+    expect(taken()).toBe(true);
+    feed.dispose();
+  });
+
+  it("sends the chrome again a second after a feed that failed, and holds the number of the one that got through", async () => {
+    const warn = vi.spyOn(log, "warn");
+    const feeds = vi.fn<typeof arrangementFeed>().mockRejectedValueOnce(new Error("no app")).mockResolvedValue(7);
+    const machine = doors(feeds);
+    const feed = createArrangementFeed(machine.doors);
+    feed.start();
+    const taken = settled(feed.taken());
+    feed.chrome(CHROME);
+    await flush();
+    expect(machine.doors.feed).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("web:arrangement", expect.stringContaining("no app"));
+
+    await vi.advanceTimersByTimeAsync(FEED_RETRY_MS - 1);
+    expect(machine.doors.feed).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(machine.doors.feed).toHaveBeenCalledTimes(2);
+    expect(machine.doors.feed).toHaveBeenLastCalledWith({ kind: "chrome", chrome: CHROME });
+
+    machine.hear(6);
+    await flush();
+    expect(taken()).toBe(false);
+    machine.hear(7);
+    await flush();
+    expect(taken()).toBe(true);
+    feed.dispose();
+    warn.mockRestore();
+  });
+
+  it("sends nothing more once disposed", async () => {
+    const feeds = vi.fn<typeof arrangementFeed>().mockRejectedValue(new Error("no app"));
+    const machine = doors(feeds);
+    const feed = createArrangementFeed(machine.doors);
+    feed.start();
+    feed.chrome(CHROME);
+    await flush();
+    feed.dispose();
+    await vi.advanceTimersByTimeAsync(FEED_RETRY_MS * 3);
+    expect(machine.doors.feed).toHaveBeenCalledTimes(1);
+  });
+});
