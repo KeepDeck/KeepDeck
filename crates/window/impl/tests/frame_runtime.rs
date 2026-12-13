@@ -16,7 +16,6 @@ use std::time::Duration;
 use keepdeck_window::domain::frame::{Frame, Point, Seen, Size};
 use keepdeck_window::domain::machine::{State, QUIET};
 use keepdeck_window::domain::port::{FrameStore, NotSaved, WindowControl};
-use keepdeck_window::infrastructure::handler::LOAD_LIMIT;
 use keepdeck_window::infrastructure::WindowFrame;
 use support::*;
 use tokio::time::{sleep, Instant};
@@ -109,8 +108,9 @@ async fn a_read_with_no_answer_builds_the_window_at_the_default_once_its_limit_p
         }),
     );
     read.recv().await.expect("the frame is read");
-    // Paused time does not move by itself while the read blocks: moved here.
-    tokio::time::advance(LOAD_LIMIT - Duration::from_millis(1)).await;
+    // Paused time does not move by itself while the read blocks: moved here,
+    // by the clock and not by the limit, so the limit itself is held: 5 s.
+    tokio::time::advance(Duration::from_millis(4999)).await;
     for _ in 0..8 {
         tokio::task::yield_now().await;
     }

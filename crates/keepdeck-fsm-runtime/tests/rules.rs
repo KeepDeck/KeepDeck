@@ -543,13 +543,12 @@ fn writes_that_come_in_the_order_asked_all_run() {
 #[tokio::test(start_paused = true)]
 async fn work_past_its_limit_has_no_answer_and_work_within_it_has_its_own() {
     let limit = Duration::from_secs(5);
+    let started = tokio::time::Instant::now();
     let stuck = within(limit, std::future::pending::<Result<u8, String>>());
-    let stuck = tokio::time::timeout(limit * 2, stuck).await;
-    assert_eq!(
-        stuck,
-        Ok(Err("not done within 5 s".to_string())),
-        "ended by its own limit"
-    );
+    // Only a guard against a hang: the limit is held by the moment it ends.
+    let stuck = tokio::time::timeout(limit * 10, stuck).await;
+    assert_eq!(stuck, Ok(Err("not done within 5 s".to_string())));
+    assert_eq!(started.elapsed(), limit, "ended at its own limit");
     let late = within(limit, async {
         tokio::time::sleep(limit - Duration::from_millis(1)).await;
         Ok(7)
