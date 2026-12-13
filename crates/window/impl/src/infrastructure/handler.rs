@@ -17,8 +17,6 @@ pub struct Handler {
     /// The frame's saves, latest-asked-last: unordered, a frame saved
     /// earlier could land after a later one and be the one kept.
     saves: Arc<Latest>,
-    /// The saves asked for so far — each one's number in [`Latest`].
-    saves_asked: u64,
 }
 
 impl Handler {
@@ -27,7 +25,6 @@ impl Handler {
             control,
             store,
             saves: Arc::default(),
-            saves_asked: 0,
         }
     }
 }
@@ -52,11 +49,10 @@ impl Effects<Effect, Event> for Handler {
             // A frame that did not land costs only the next launch its
             // place: the machine has nothing to decide by it.
             Effect::Save(frame) => {
-                self.saves_asked += 1;
                 let (store, saves, asked) = (
                     Arc::clone(&self.store),
                     Arc::clone(&self.saves),
-                    self.saves_asked,
+                    self.saves.ask(),
                 );
                 events.spawn(async move {
                     let saved = supervised(move || {

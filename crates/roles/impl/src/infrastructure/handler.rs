@@ -30,13 +30,11 @@ pub struct Handler {
     /// earlier could land after a later one and store a fingerprint the
     /// teams were briefed past.
     saves: Arc<Latest>,
-    /// The saves asked for so far — each one's number in [`Latest`].
-    saves_asked: u64,
 }
 
 impl Handler {
     pub fn new(folder: Arc<dyn RoleFolder>, briefed: Arc<dyn BriefedStore>, replies: PendingReplies) -> Handler {
-        Handler { folder, briefed, replies, saves: Arc::default(), saves_asked: 0 }
+        Handler { folder, briefed, replies, saves: Arc::default() }
     }
 }
 
@@ -104,8 +102,11 @@ impl Effects<Effect, Event> for Handler {
             // A fingerprint that did not land costs one brief at the next
             // launch, missed or sent twice; nothing waits on it.
             Effect::SaveBriefed { fingerprint } => {
-                self.saves_asked += 1;
-                let (briefed, saves, asked) = (Arc::clone(&self.briefed), Arc::clone(&self.saves), self.saves_asked);
+                let (briefed, saves, asked) = (
+                    Arc::clone(&self.briefed),
+                    Arc::clone(&self.saves),
+                    self.saves.ask(),
+                );
                 events.spawn(async move {
                     let saved = supervised(move || {
                         let mut saved = Ok(());

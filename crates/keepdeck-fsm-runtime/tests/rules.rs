@@ -522,18 +522,20 @@ async fn supervised_work_ends_in_an_outcome_a_panic_included() {
 #[test]
 fn a_write_asked_earlier_that_comes_after_a_later_one_does_not_run() {
     let latest = Latest::default();
+    let (first, second) = (latest.ask(), latest.ask());
     let ran = Mutex::new(Vec::new());
-    latest.run(2, || ran.lock().unwrap().push(2));
-    latest.run(1, || ran.lock().unwrap().push(1));
+    latest.run(second, || ran.lock().unwrap().push(2));
+    latest.run(first, || ran.lock().unwrap().push(1));
     assert_eq!(*ran.lock().unwrap(), [2], "the earlier write came last");
 }
 
 #[test]
 fn writes_that_come_in_the_order_asked_all_run() {
     let latest = Latest::default();
+    let asked = [latest.ask(), latest.ask(), latest.ask()];
     let ran = Mutex::new(Vec::new());
-    latest.run(1, || ran.lock().unwrap().push(1));
-    latest.run(2, || ran.lock().unwrap().push(2));
-    latest.run(3, || ran.lock().unwrap().push(3));
+    for (n, at) in asked.into_iter().enumerate() {
+        latest.run(at, || ran.lock().unwrap().push(n + 1));
+    }
     assert_eq!(*ran.lock().unwrap(), [1, 2, 3]);
 }

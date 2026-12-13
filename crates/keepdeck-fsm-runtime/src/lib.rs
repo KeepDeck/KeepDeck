@@ -2,6 +2,7 @@
 
 use keepdeck_fsm::{Next, Owed, Work};
 use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 pub mod request;
@@ -72,24 +73,37 @@ pub async fn supervised<T: Send + 'static>(work: impl FnOnce() -> Result<T, Stri
     }
 }
 
-/// Writes that land latest-asked-last. A handler numbers each write as it
-/// is asked, and each runs as blocking work of its own — so two of them
-/// start in no set order: unordered, a write asked earlier could land after
-/// a later one and store what the later one replaced.
+/// Writes that land latest-asked-last. Each write is numbered as it is
+/// asked, and each runs as blocking work of its own — so two of them start
+/// in no set order: unordered, a write asked earlier could land after a
+/// later one and store what the later one replaced.
 #[derive(Default)]
 pub struct Latest {
+    /// The number of the last write asked.
+    asked: AtomicU64,
     /// The number of the last write that ran.
     ran: Mutex<u64>,
 }
 
+/// A write's place in the order writes were asked; only [`Latest::ask`]
+/// gives one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Asked(u64);
+
 impl Latest {
-    /// Run `write`, numbered `asked`, unless a later one ran already; one at
+    /// The next write's place. Asked where the write is — on the handler,
+    /// as its effect comes — and run later, wherever the work goes.
+    pub fn ask(&self) -> Asked {
+        Asked(self.asked.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+
+    /// Run `write`, asked at `asked`, unless a later one ran already; one at
     /// a time.
-    pub fn run(&self, asked: u64, write: impl FnOnce()) {
+    pub fn run(&self, asked: Asked, write: impl FnOnce()) {
         let mut ran = self.ran.lock().unwrap_or_else(PoisonError::into_inner);
-        if asked > *ran {
+        if asked.0 > *ran {
             write();
-            *ran = asked;
+            *ran = asked.0;
         }
     }
 }
