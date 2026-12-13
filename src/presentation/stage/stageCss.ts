@@ -15,6 +15,7 @@ import type { Edge } from "../../ipc/generated/arrangement/Edge";
 import type { Frame } from "../../ipc/generated/arrangement/Frame";
 import type { Line } from "../../ipc/generated/arrangement/Line";
 import type { Tile } from "../../ipc/generated/arrangement/Tile";
+import type { HoleForm } from "../../ipc/generated/terminal/HoleForm";
 import { onGrid, type StageFrame } from "./frameKey";
 
 /** The axis a line lies on: `x` across the box's width, `y` down its
@@ -74,6 +75,9 @@ export function tileStyle(tile: Tile): TileStyle {
 export interface Place {
   /** Its tile's box; null when the frame gives it no tile. */
   style: TileStyle | null;
+  /** Its tile's hole as a form of the stage's area, as the frame gives it;
+   * null when the frame gives it no tile. */
+  form: HoleForm | null;
   /** On screen: it has a tile, on the workspace shown. */
   visible: boolean;
   /** Mounted but not drawn (display:none): it has no tile — minimized,
@@ -91,6 +95,7 @@ export interface Place {
  * workspace with no frame. */
 export const OFF_GRID: Place = {
   style: null,
+  form: null,
   visible: false,
   hidden: true,
   focused: false,
@@ -100,9 +105,10 @@ export const OFF_GRID: Place = {
 
 /**
  * The place of each member of the team `shown` frames, on a workspace that
- * is the one on screen when `active`: a member with a tile stands on it, one
- * without is hidden. A pane not in the map — another team's — is OFF_GRID,
- * and so is every pane of a workspace with no frame (`shown` null).
+ * is the one on screen when `active`: a member with a tile stands on it,
+ * its terminal counted by the tile's hole's form, and one without is
+ * hidden. A pane not in the map — another team's — is OFF_GRID, and so is
+ * every pane of a workspace with no frame (`shown` null).
  */
 export function placesOf(shown: StageFrame | null, active: boolean): ReadonlyMap<string, Place> {
   const places = new Map<string, Place>();
@@ -117,7 +123,7 @@ export function placesOf(shown: StageFrame | null, active: boolean): ReadonlyMap
       continue;
     }
     const focused = member === ask.view.maximized;
-    places.set(member, { style: tileStyle(tile), visible: active, hidden: false, focused, solo, fullBleed: focused || solo });
+    places.set(member, { style: tileStyle(tile), form: tile.hole, visible: active, hidden: false, focused, solo, fullBleed: focused || solo });
   }
   return places;
 }

@@ -537,6 +537,22 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
     expect(terminalProps("pane-2").paneId).toBe("pane-2");
   });
 
+  it("hands each member on a tile its tile's hole's form, the frame's own, down to its terminal, and one off the grid none", () => {
+    const frame = sideBySide("pane-1", "pane-3");
+    render({
+      workspaces: three,
+      specByPane: specs,
+      viewByWs: { "ws-1": { minimized: ["pane-2"] } },
+      frameOf: framedBy(() => frame),
+    });
+    for (const tile of frame.tiles) {
+      expect(paneProps(tile.pane).form).toBe(tile.hole);
+      expect(terminalProps(tile.pane).form).toBe(tile.hole);
+    }
+    expect(paneProps("pane-2").form).toBeNull();
+    expect(terminalProps("pane-2").form).toBeNull();
+  });
+
   it("styles a tile only by the frame's lines, and the lines only by the box's share and px", () => {
     render({ workspaces: three, specByPane: specs, frameOf: framedBy(() => sideBySide("pane-1", "pane-2")) });
     const lines = grid().style;

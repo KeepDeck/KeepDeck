@@ -62,6 +62,7 @@ describe("an agent's terminal, on the app itself", () => {
     const pane = createElement(AgentTerminal, {
       paneId,
       session,
+      form: null,
       visible: true,
       selected: false,
       keyboardFocusEnabled: true,

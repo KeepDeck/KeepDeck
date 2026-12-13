@@ -57,6 +57,17 @@ describe("layoutOf — the layout the page's holes make", () => {
     expect(layout.terminals[0].form).toBe(FORM);
   });
 
+  it("lists a tile's terminal with its frame's form to the bit, and sends it so", () => {
+    // A tile's hole as the frame door answers it, laid under a chrome in
+    // decimal px: its numbers run to every digit an f64 has.
+    const framed: HoleForm = { widthOf: 0.33333333333333337, widthPx: -9.733333333333333, heightOf: 0.5, heightPx: -52.9 };
+    const layout = bare([hole(1, { form: framed })]);
+    expect(layout.terminals[0].form).toBe(framed);
+    // What the layout sends, read back as the terminal reads it.
+    const sent: unknown = JSON.parse(JSON.stringify(layout.terminals));
+    expect(sent).toEqual([{ view: 1, session: 10, form: { widthOf: 0.33333333333333337, widthPx: -9.733333333333333, heightOf: 0.5, heightPx: -52.9 }, input: true }]);
+  });
+
   it("does not show a hole that is not visible: a hidden workspace keeps its holes' boxes", () => {
     const layout = bare([hole(1, { visibility: "hidden" }), hole(2, { visibility: "collapse" }), hole(3)]);
     expect(layout.shown.map((placed) => placed.view)).toEqual([3]);

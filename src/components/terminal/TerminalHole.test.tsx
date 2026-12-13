@@ -67,13 +67,13 @@ describe("TerminalHole", () => {
     document.body.innerHTML = "";
   });
 
-  const render = (surface: TerminalSurface, session: SessionId, cwd: string | null = null, input = true) =>
+  const render = (surface: TerminalSurface, session: SessionId, cwd: string | null = null, input = true, form: HoleForm | null = null) =>
     act(() =>
       root.render(
         createElement(
           AppRuntimeProvider,
           { runtime: { fileOpen, shell: { openUrl, listApplications: async () => [] } } },
-          createElement(TerminalSurfaceProvider, { surface }, createElement(TerminalHole, { session, input, keyboard, cwd })),
+          createElement(TerminalSurfaceProvider, { surface }, createElement(TerminalHole, { session, input, form, keyboard, cwd })),
         ),
       ),
     );
@@ -116,11 +116,16 @@ describe("TerminalHole", () => {
     expect(said).toEqual(["hole 7", "let go 7", "hole 8"]);
   });
 
-  it("tells its hole it is of no form: no hole is a tile's yet, each counted by its box", () => {
-    const { surface, forms } = recordingSurface();
-    render(surface, 7, null, true);
-    expect(forms.length).toBeGreaterThan(0);
-    expect([...new Set(forms)]).toEqual([null]);
+  it("tells its hole the form its terminal is counted by, from the start and as it changes, in the same hole", () => {
+    const { surface, said, forms } = recordingSurface();
+    const tile: HoleForm = { widthOf: 0.5, widthPx: -11, heightOf: 1, heightPx: -36 };
+    render(surface, 7, null, true, tile);
+    expect(forms[0]).toBe(tile);
+    // Its box, then the tile's form again: the same hole is told each.
+    render(surface, 7, null, true, null);
+    render(surface, 7, null, true, tile);
+    expect(forms.filter((told, at) => told !== forms[at - 1])).toEqual([tile, null, tile]);
+    expect(said).toEqual(["hole 7"]);
   });
 
   it("opens its terminal's links — a path relative to its cwd — and shows over itself what comes of a click", async () => {

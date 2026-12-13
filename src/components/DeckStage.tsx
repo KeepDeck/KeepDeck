@@ -435,6 +435,7 @@ export function DeckStage({
               provisioning={paneProvisioning(ws, pane)}
               unavailableAgent={unavailableAgent}
               place={place.style}
+              form={place.form}
               onSelect={() => onSelectPane(ws.id, pane.id)}
               onToggleFocus={() => onToggleFocus(ws.id, pane.id)}
               onMinimize={minimizable ? () => onToggleMinimize(ws.id, pane.id) : undefined}

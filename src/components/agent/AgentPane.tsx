@@ -13,6 +13,8 @@ import {
   type PaneFramePlace,
 } from "../../domain/status";
 import { activityBadge } from "../../presentation/activityBadge";
+import type { HoleForm } from "../../ipc/generated/terminal/HoleForm";
+import { holeForm } from "../../presentation/stage/holeForm";
 import type { TileStyle } from "../../presentation/stage/stageCss";
 import { useWallClock } from "../../ui/useWallClock";
 import { usePaneActivity } from "../../app/usePaneActivity";
@@ -127,6 +129,9 @@ export interface AgentPaneProps {
   /** Where the pane's tile lies on the grid — its sides read off the lines
    * of the stage's frame; null for a pane with no tile, which is hidden. */
   place: TileStyle | null;
+  /** The pane's tile's hole as a form of the stage's area, as the frame
+   * gives it; null for a pane with no tile. */
+  form: HoleForm | null;
   onSelect(): void;
   onToggleFocus(): void;
   /** Minimize this agent out of the grid; the button shows only when set (the
@@ -203,6 +208,7 @@ export function AgentPane({
   body,
   onRetryPlan,
   place,
+  form,
   onSelect,
   onToggleFocus,
   onMinimize,
@@ -264,6 +270,9 @@ export function AgentPane({
     restart: onRestart ? { restarting, failed: restartFailed, refusal: restartRefusal } : null,
     canLeave: !!onDismissOccupied,
   });
+  // What its terminal is counted in cells by: its tile's form, or its
+  // hole's box while the strip stands under it.
+  const terminalForm = holeForm(form, exit);
   const actOnExit = (act: PaneExitAct) => {
     switch (act.kind) {
       case "restart":
@@ -380,6 +389,7 @@ export function AgentPane({
             paneId={paneId}
             session={shownSession(session)}
             cwd={cwd}
+            form={terminalForm}
             visible={visible}
             selected={selected === true}
             keyboardFocusEnabled={keyboardFocusEnabled ?? true}

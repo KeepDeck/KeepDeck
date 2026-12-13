@@ -163,6 +163,7 @@ describe("placesOf", () => {
     const places = placesOf({ ask: ask(["pane-1", "pane-2", "pane-3"], ["pane-2"]), frame: tiled(["pane-1", "pane-3"]) }, true);
     expect(places.get("pane-1")).toEqual({
       style: tileStyle(tiled(["pane-1"]).tiles[0]),
+      form: tiled(["pane-1"]).tiles[0].hole,
       visible: true,
       hidden: false,
       focused: false,
@@ -171,7 +172,13 @@ describe("placesOf", () => {
     });
     expect(places.get("pane-3")?.visible).toBe(true);
     expect(places.get("pane-2")).toEqual(OFF_GRID);
-    expect(OFF_GRID).toMatchObject({ style: null, visible: false, hidden: true });
+    expect(OFF_GRID).toMatchObject({ style: null, form: null, visible: false, hidden: true });
+  });
+
+  it("gives each member on a tile its tile's hole's form, the very one the frame gives, and one off the grid none", () => {
+    const places = placesOf({ ask: ask(["pane-1", "pane-2", "pane-3", "pane-4"], ["pane-4"]), frame: three }, true);
+    three.tiles.forEach((tile) => expect(places.get(tile.pane)?.form).toBe(tile.hole));
+    expect(places.get("pane-4")?.form).toBeNull();
   });
 
   it("keeps a background workspace's tiles in place, not on screen", () => {

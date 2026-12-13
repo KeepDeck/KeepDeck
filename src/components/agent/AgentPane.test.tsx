@@ -79,6 +79,7 @@ const baseProps = {
   solo: false,
   framePlace: { selected: false, fullBleed: false },
   place: null,
+  form: null,
   onSelect: () => {},
   onToggleFocus: () => {},
   onClose: () => {},
@@ -907,6 +908,21 @@ describe("AgentPane — manual restart after exit", () => {
       // Back to the stand-in's own nothing for the cases after this one.
       vi.mocked(AgentTerminal).mockReset();
     }
+  });
+
+  it("counts its terminal by its tile's form, and by its box while the exit strip stands under it", () => {
+    const form = { widthOf: 0.5, widthPx: -11, heightOf: 1, heightPx: -36 };
+    const lastForm = () => {
+      const calls = vi.mocked(AgentTerminal).mock.calls;
+      return calls[calls.length - 1][0].form;
+    };
+    mount({ onRestart: vi.fn(), form });
+    expect(lastForm()).toBe(form);
+    // The strip takes a row the tile's form does not know: counted by the
+    // form, the last lines would go under it.
+    reportExit(0);
+    expect(document.querySelector(".pane__exit")).not.toBeNull();
+    expect(lastForm()).toBeNull();
   });
 
   it("offers a way back from a spawn that FAILED, not just one that exited", () => {
