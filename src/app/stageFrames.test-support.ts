@@ -14,15 +14,19 @@ const end = (): Edge => ({ line: 1, px: 0 });
 
 /**
  * The frame the test door answers `ask` with: a tile for each member the
- * stage shows — the maximized one alone, else the members not hidden, in the
- * deck's order — every edge on the box's own lines.
+ * stage shows — the maximized member alone, else the members not hidden, in
+ * the deck's order — every edge on the box's own lines. A maximized pane
+ * that is no member shows nothing alone, as the crate has it.
  *
  * Where a tile lies is the arrangement crate's to say, and its tests hold it
  * there (crates/arrangement/impl); this double says only who is on a tile.
  */
 export function shownFrame(ask: FrameAsk): Frame {
   const { hidden, maximized } = ask.view;
-  const shown = maximized === null ? ask.members.filter((pane) => !hidden.includes(pane)) : [maximized];
+  const shown =
+    maximized !== null && ask.members.includes(maximized)
+      ? [maximized]
+      : ask.members.filter((pane) => !hidden.includes(pane));
   return {
     across: box(),
     down: box(),
