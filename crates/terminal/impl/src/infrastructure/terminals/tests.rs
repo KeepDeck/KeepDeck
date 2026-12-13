@@ -1424,6 +1424,54 @@ fn a_frozen_size_reaches_no_pty_and_the_lift_brings_the_last_one_after_quiet() {
 }
 
 #[test]
+fn a_layout_a_gesture_holds_sizes_no_pty_and_the_one_that_lets_go_sizes_each_once_after_quiet() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
+    let lay_held = |listed: &[Hole], held: bool| {
+        let layout = Layout {
+            held,
+            ..holes(listed)
+        };
+        terminals.layout(layout, &terminals_of(listed));
+    };
+    // Each size stands past the wait: unheld, each would reach the PTY.
+    lay_held(&[view(A, Grid { cols: 30, rows: 6 })], true);
+    let (frame, _) = ears.frame(A);
+    assert_eq!(
+        frame.rows.len(),
+        usize::from(GRID.rows),
+        "the screen as it stands"
+    );
+    ears.silent(A);
+    // A terminal opened while the gesture holds holds too.
+    let b = Grid { cols: 24, rows: 7 };
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    lay_held(&[view(A, Grid { cols: 25, rows: 8 }), view(B, b)], true);
+    let _ = ears.frame(A);
+    let _ = ears.frame(B);
+    ears.silent(A);
+    ears.silent(B);
+    let last = Grid { cols: 40, rows: 10 };
+    let lifted = Instant::now();
+    // A drawn at its new size at once; B, laid out as it was, not.
+    lay_held(&[view(A, last), view(B, b)], false);
+    let _ = ears.frame(A);
+    for (session, grid) in [(A, last), (B, b)] {
+        let heard = ears.expect(session);
+        assert_eq!(heard.said, Said::Sized(grid), "only the last size");
+        assert!(
+            heard.at >= lifted + SETTLE,
+            "after quiet from the lift, not {:?}",
+            heard.at - lifted
+        );
+        let (frame, _) = ears.frame(session);
+        assert_eq!(frame.rows.len(), usize::from(grid.rows), "took it");
+        ears.silent(session);
+    }
+}
+
+#[test]
 fn a_terminal_opened_while_the_size_is_frozen_holds_too() {
     let (terminals, mut ears) = terminals();
     terminals.freeze(FreezeBy::Window, true);

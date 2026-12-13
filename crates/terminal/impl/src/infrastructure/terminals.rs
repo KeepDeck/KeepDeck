@@ -408,21 +408,35 @@ impl Terminals {
     }
 
     /// The page's layout of its views, `layout` where they show and
-    /// `listed` the terminal and size of each: each view routed to the
-    /// terminal it is listed with first — none the page let go, in this
-    /// layout or before — the layout placed on the display, which forgets
-    /// each view let go, and every terminal told which views are gone,
-    /// then which of its views are shown now, in order, at what size —
-    /// none for a terminal no view shows; one opened after is told at its
-    /// opening. Every terminal hears of the views gone, not only the one
-    /// each was routed to: a terminal keeps the row of a view a later
-    /// layout moved to another, hidden, until it hears the view is gone.
-    /// What size a terminal takes, which views are drawn and what a
-    /// terminal forgets of a view gone, is its views'; where the layout
-    /// shows, the display's.
+    /// `listed` the terminal of each and its hole's form: each view routed
+    /// to the terminal it is listed with first — none the page let go, in
+    /// this layout or before — the layout placed on the display, which
+    /// forgets each view let go, and every terminal told, when the
+    /// person's gesture over the deck's layout took or let go its hold,
+    /// that it freezes the size or no longer, then which views are gone,
+    /// then which of its views are listed now, in order, with what their
+    /// cells are counted from — none for a terminal no view shows; one
+    /// opened after is told at its opening, the gesture's hold among what
+    /// freezes its size. Every terminal hears of the views gone, not only
+    /// the one each was routed to: a terminal keeps the row of a view a
+    /// later layout moved to another, hidden, until it hears the view is
+    /// gone. What size a terminal takes, which views are drawn and what a
+    /// terminal forgets of a view gone, is its views'; what a frozen size
+    /// means, its machine's; where the layout shows, the display's.
     pub fn layout(&self, layout: Layout, listed: &[ViewTerminal]) {
+        let held = layout.held;
         self.common.shown.lay(layout, listed, |mut laid, gone| {
-            for (session, entry) in &lock(&self.table).feeders {
+            let mut table = lock(&self.table);
+            let frozen = table.frozen.with(FreezeBy::Gesture, held);
+            let hold = (frozen != table.frozen).then_some(Event::Freeze {
+                by: FreezeBy::Gesture,
+                on: held,
+            });
+            table.frozen = frozen;
+            for (session, entry) in &table.feeders {
+                if let Some(hold) = hold {
+                    let _ = entry.inbox.send(Inbound::Event(hold));
+                }
                 if !gone.is_empty() {
                     let gone = views::Event::Gone(gone.clone());
                     let _ = entry.inbox.send(Inbound::View(gone));
