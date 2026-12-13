@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { taggedAs } from "./codes";
+import type { Fed } from "./generated/arrangement/Fed";
 import type { Feed } from "./generated/arrangement/Feed";
 import type { FirstSize } from "./generated/arrangement/FirstSize";
 import type { FrameAsk } from "./generated/arrangement/FrameAsk";
@@ -17,10 +18,24 @@ import type { TileRefusal } from "./generated/arrangement/TileRefusal";
  * (./generated/arrangement).
  */
 
-/** Feed the machine `feed`: answered with the message's number, which the
- * machine's snapshot `seen` reaches once it took it. */
-export async function arrangementFeed(feed: Feed): Promise<number> {
-  return await invoke<number>("arrangement_feed", { message: feed });
+/** Why the feed door gave no answer: none at all — the machine gave none,
+ * or the door was not reached. */
+export type FeedFault = { kind: "unreachable" };
+
+/** The feed door's answer, or why none came. */
+export type FeedAnswer = { kind: "answered"; fed: Fed } | { kind: "fault"; fault: FeedFault };
+
+/** Feed the machine `feed`: a message answered with its number, which the
+ * machine's snapshot `seen` reaches once it took it; a fork's arrival
+ * answered once it is on disk, or at once with why not. Never thrown:
+ * whatever a failed call threw is no answer. */
+export async function arrangementFeed(feed: Feed): Promise<FeedAnswer> {
+  try {
+    const fed = await invoke<Fed>("arrangement_feed", { message: feed });
+    return { kind: "answered", fed };
+  } catch {
+    return { kind: "fault", fault: { kind: "unreachable" } };
+  }
 }
 
 /** The machine's snapshot, on one channel from now: as it stands, then each

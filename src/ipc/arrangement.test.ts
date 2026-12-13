@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke, Channel: class {} }));
 
-import { arrangementFrame, arrangementTile } from "./arrangement";
+import { arrangementFeed, arrangementFrame, arrangementTile } from "./arrangement";
 import type { TileAsk } from "./generated/arrangement/TileAsk";
 
 /** Pins the wire contract with src-tauri/src/arrangement/doors.rs: the
@@ -45,6 +45,32 @@ describe("arrangement ipc", () => {
     for (const thrown of [{ kind: "noChrome" }, "notAMember", new Error("notAMember"), undefined]) {
       invoke.mockRejectedValueOnce(thrown);
       await expect(arrangementTile(ask)).resolves.toEqual({ kind: "fault", fault: { kind: "unreachable" } });
+    }
+  });
+
+  it("arrangementFeed invokes arrangement_feed with the message and passes the door's answer through: a number, or how an arrival went", async () => {
+    invoke.mockResolvedValueOnce({ kind: "numbered", n: 3 });
+    await expect(arrangementFeed({ kind: "roster", team: "team-1", members: [{ pane: "pane-1", seat: { address: "lead", roleId: null } }] })).resolves.toEqual({
+      kind: "answered",
+      fed: { kind: "numbered", n: 3 },
+    });
+    expect(invoke).toHaveBeenCalledWith("arrangement_feed", {
+      message: { kind: "roster", team: "team-1", members: [{ pane: "pane-1", seat: { address: "lead", roleId: null } }] },
+    });
+    invoke.mockResolvedValueOnce({ kind: "arrived", arrival: { kind: "notSaved", unsaved: { kind: "off" } } });
+    await expect(arrangementFeed({ kind: "arrived", team: "team-1", pane: "pane-4", after: "pane-2" })).resolves.toEqual({
+      kind: "answered",
+      fed: { kind: "arrived", arrival: { kind: "notSaved", unsaved: { kind: "off" } } },
+    });
+  });
+
+  it("arrangementFeed tells anything thrown as no answer: the door has no refusal of its own", async () => {
+    for (const thrown of [null, { kind: "noChrome" }, "no app", new Error("no app"), undefined]) {
+      invoke.mockRejectedValueOnce(thrown);
+      await expect(arrangementFeed({ kind: "arrived", team: "team-1", pane: "pane-4", after: "pane-2" })).resolves.toEqual({
+        kind: "fault",
+        fault: { kind: "unreachable" },
+      });
     }
   });
 

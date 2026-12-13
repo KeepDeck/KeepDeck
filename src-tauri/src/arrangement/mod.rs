@@ -1,15 +1,17 @@
 //! The arrangement in the glue: its machine, started once in setup with the
 //! window's least frame as its reference and the teams' shapes kept in
-//! KeepDeck's home, and its doors for the page; setup links the terminal
-//! core to it, which tells it what the window's display says a hole's cells
-//! are counted with. It decides nothing: the even grid, the frame of a team,
-//! a tile's first size, the chrome a frame is laid with, the cell it holds,
-//! the teams' shapes and how far the page was heard are
+//! KeepDeck's home, and its doors for the page, whose messages it reads
+//! into the machine's ([`feed`]); setup links the terminal core to it,
+//! which tells it what the window's display says a hole's cells are counted
+//! with. It decides nothing: the even grid, the frame of a team, a tile's
+//! first size, the chrome a frame is laid with, the cell it holds, the
+//! teams' shapes and how far the page was heard are
 //! `keepdeck-arrangement`'s; the least a window is made and whether it is
-//! settled are `keepdeck-window`'s, and the cell the terminal's, handed over
-//! as they are.
+//! settled are `keepdeck-window`'s, the cell the terminal's, and who leads a
+//! team the roles', handed over as they are.
 
 mod doors;
+mod feed;
 #[cfg(test)]
 mod tests;
 

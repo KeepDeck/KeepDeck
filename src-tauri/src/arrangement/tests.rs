@@ -5,20 +5,30 @@
 //! counted with reaches the machine in the call the display says it in, a
 //! tile's hole comes back from the page to the bit, the tile door gives a
 //! first size only for a stage measured in the window settled now, and a
-//! terminal opened at it hears no size from its first layout. The rules
-//! themselves are the crate's tests'.
+//! terminal opened at it hears no size from its first layout. And on the
+//! machine alone, started as setup starts it on the test's home: the feed
+//! door numbers the page's messages and answers a fork's arrival once it is
+//! in the shapes' file, which the machine started again stands the fork by;
+//! the member the page seats at the head's place is the lead; and the frame
+//! door lays a team in the shape kept for it. The rules themselves are the
+//! crate's tests'.
 
+use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use keepdeck_arrangement::domain::chrome::{Chrome, Padding, Reference};
 use keepdeck_arrangement::domain::frame::{frame, FrameAsk, FrameRefusal, StageView};
-use keepdeck_arrangement::domain::machine::Feed;
-use keepdeck_arrangement::domain::shape::Shape;
+use keepdeck_arrangement::domain::machine::store::{Doc, Read, ShapeStore};
+use keepdeck_arrangement::domain::machine::{Arrival, Snapshot, State, TeamShape};
+use keepdeck_arrangement::domain::shape::{Axis, Part, Shape, Tree};
 use keepdeck_arrangement::domain::tile::{FirstSize, Missing, StageMeasure, TileAsk};
+use keepdeck_arrangement::infrastructure::store::FileShapeStore;
 use keepdeck_arrangement::infrastructure::Arrangement;
-use keepdeck_lifecycle_api::{PaneId, TeamId};
+use keepdeck_lifecycle_api::{Load, PaneId, TeamId};
+use keepdeck_roles::domain::roster::Seat;
 use keepdeck_terminal::domain::display::{cell_facts, DisplayFact, ScrollerStyle, TerminalDisplay};
 use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
 use keepdeck_terminal::domain::metrics::{CellMetrics, TextSize};
@@ -31,6 +41,7 @@ use tauri::ipc::Channel;
 use tauri::test::MockRuntime;
 use tauri::{AppHandle, Manager};
 
+use super::feed::{Fed, Feed, PageMember, PageRoster};
 use super::{arrangement_feed, arrangement_frame, arrangement_subscribe, arrangement_tile};
 use crate::session_machine::SessionMachine;
 use crate::terminal_core::recording::{RecordingWindow, Told, CELL, SCALE};
@@ -128,21 +139,13 @@ fn the_machine_the_app_starts_judges_in_the_window_s_least_frame() {
 
 #[test]
 fn the_chrome_fed_through_the_door_is_what_the_frame_door_lays_with() {
-    let (unfed, took, fed) = in_the_app(|app| {
+    let (unfed, fed) = in_the_app(|app| {
         let unfed = arrangement_frame(app.state(), vec![ask()]);
-        let n = arrangement_feed(app.state(), Feed::Chrome { chrome: CHROME });
-        let mut states = app.state::<Arrangement>().state();
-        let took = tauri::async_runtime::block_on(async move {
-            let took = states.wait_for(|at| at.value.seen >= n);
-            tokio::time::timeout(PATIENCE, took)
-                .await
-                .is_ok_and(|took| took.is_ok())
-        });
-        (unfed, took, arrangement_frame(app.state(), vec![ask()]))
+        took(app, numbered(app, Feed::Chrome { chrome: CHROME }));
+        (unfed, arrangement_frame(app.state(), vec![ask()]))
     });
 
     assert_eq!(unfed, Err(FrameRefusal::NoChrome), "nothing fed yet");
-    assert!(took, "the machine never said it took the page's chrome");
     let fed = fed.expect("a frame, the chrome in");
     assert_eq!(
         fed.frames,
@@ -191,18 +194,37 @@ fn claim(app: &AppHandle<MockRuntime>) {
     term_claim(app.state(), theme(), TEXT, Channel::new(|_| Ok(()))).expect("the terminals start");
 }
 
-/// The cell the machine holds once it took a message of the page's fed now —
-/// so once it took every event sent it before.
-fn cell_by_now(app: &AppHandle<MockRuntime>) -> Option<CellFacts> {
-    let n = arrangement_feed(app.state(), Feed::Chrome { chrome: CHROME });
+/// What the feed door answers the page's `message` with.
+fn feed(app: &AppHandle<MockRuntime>, message: Feed) -> Fed {
+    let fed = tauri::async_runtime::block_on(arrangement_feed(app.state(), message));
+    fed.expect("the machine answered")
+}
+
+/// The number the feed door answers the page's `message` with.
+fn numbered(app: &AppHandle<MockRuntime>, message: Feed) -> u64 {
+    match feed(app, message) {
+        Fed::Numbered { n } => n,
+        fed => panic!("no number: {fed:?}"),
+    }
+}
+
+/// The machine's state once it took the page's message numbered `n` — so
+/// once it took every event sent it before.
+fn took(app: &AppHandle<MockRuntime>, n: u64) -> State {
     let mut states = app.state::<Arrangement>().state();
     tauri::async_runtime::block_on(async move {
         let took = tokio::time::timeout(PATIENCE, states.wait_for(|at| at.value.seen >= n)).await;
         let at = took
             .expect("the machine never said it took the page's message")
             .expect("the machine");
-        at.value.cell
+        at.value.clone()
     })
+}
+
+/// The cell the machine holds once it took a message of the page's fed now —
+/// so once it took every event sent it before.
+fn cell_by_now(app: &AppHandle<MockRuntime>) -> Option<CellFacts> {
+    took(app, numbered(app, Feed::Chrome { chrome: CHROME })).cell
 }
 
 /// Once the machine has read the teams' shapes' file, which it does as it
@@ -589,4 +611,254 @@ fn a_terminal_opened_at_its_tile_s_first_size_hears_no_size_from_its_first_layou
         (0, format!("{} {}", first.rows, first.cols)),
         "no size heard: the one it opened at"
     );
+}
+
+/// The arrangement's machine alone, started as the app's setup starts it —
+/// on the shapes kept in the test's home — on Tauri's test runtime, its
+/// doors called with what it manages.
+fn started() -> tauri::App<MockRuntime> {
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("the app builds on the test runtime");
+    super::start(&app).expect("the test's home");
+    app
+}
+
+/// The home the machine keeps its shapes in: the test's own.
+fn home() -> std::path::PathBuf {
+    crate::paths::keepdeck_home().expect("the test's home")
+}
+
+/// The shapes' file in `home`, keeping `team`'s shape as `tree` and no
+/// arrival, as the machine wrote it before.
+fn kept_in(home: &Path, tree: Tree) {
+    let doc = Doc {
+        teams: BTreeMap::from([(team(), Shape::Custom(tree))]),
+        arrivals: BTreeMap::new(),
+    };
+    FileShapeStore::at_home(home)
+        .save(1, &doc)
+        .expect("the shapes' file written");
+}
+
+/// The team the page's messages are about.
+fn team() -> TeamId {
+    TeamId("team-1".into())
+}
+
+/// A member at `pane`, sitting at `address`.
+fn member(pane: u64, address: &str) -> PageMember {
+    PageMember {
+        pane: PaneId(pane),
+        seat: Seat::at(address),
+    }
+}
+
+/// The deck as it loaded whole, [`team`] its one team of `members`.
+fn deck(members: Vec<PageMember>) -> Feed {
+    Feed::Deck {
+        loaded: Load::Loaded,
+        rosters: vec![PageRoster {
+            team: team(),
+            members,
+        }],
+    }
+}
+
+/// `pane`'s tile.
+fn leaf(pane: u64) -> Tree {
+    Tree::Leaf { pane: PaneId(pane) }
+}
+
+/// A split along `axis` of `parts`, each its weight and its tree.
+fn split(axis: Axis, parts: Vec<(f64, Tree)>) -> Tree {
+    Tree::Split {
+        axis,
+        parts: parts
+            .into_iter()
+            .map(|(weight, tree)| Part { weight, tree })
+            .collect(),
+    }
+}
+
+/// The person's arrangement of a lead and two: the lead alone on the left,
+/// three fifths of the width; panes 2 and 3 over each other on the right.
+fn arranged() -> Tree {
+    split(
+        Axis::Across,
+        vec![
+            (3.0, leaf(1)),
+            (2.0, split(Axis::Down, vec![(1.0, leaf(2)), (1.0, leaf(3))])),
+        ],
+    )
+}
+
+#[test]
+fn the_feed_door_numbers_the_page_s_messages_in_order_and_answers_an_arrival_with_how_it_went() {
+    let app = started();
+    let app = app.handle();
+    read_by_now(app);
+    let lead_and_one = vec![member(1, "lead"), member(2, "impl-1")];
+    let mut three = lead_and_one.clone();
+    three.push(member(3, "impl-2"));
+    let answers = [
+        feed(app, Feed::Chrome { chrome: CHROME }),
+        feed(app, deck(lead_and_one)),
+        feed(
+            app,
+            Feed::Roster(PageRoster {
+                team: team(),
+                members: three,
+            }),
+        ),
+        feed(
+            app,
+            Feed::Arrived {
+                team: team(),
+                pane: PaneId(4),
+                after: PaneId(2),
+            },
+        ),
+        feed(
+            app,
+            Feed::Roster(PageRoster {
+                team: team(),
+                members: Vec::new(),
+            }),
+        ),
+    ];
+
+    assert_eq!(
+        answers,
+        [
+            Fed::Numbered { n: 1 },
+            Fed::Numbered { n: 2 },
+            Fed::Numbered { n: 3 },
+            Fed::Arrived {
+                arrival: Arrival::Saved
+            },
+            Fed::Numbered { n: 4 },
+        ],
+        "each message numbered after the last, an arrival answered with how it went and numbered not"
+    );
+}
+
+/// A fork heard landing is in the shapes' file by the time its arrival is
+/// answered `Saved`: a crash after it leaves the deck holding the fork and
+/// the file its source, and the machine started again on that file stands
+/// the fork right after its source.
+#[test]
+fn a_fork_heard_is_on_disk_by_its_answer_and_stands_after_its_source_once_the_machine_starts_again()
+{
+    let home = home();
+    kept_in(&home, arranged());
+    let three = vec![member(1, "lead"), member(2, "impl-1"), member(3, "impl-2")];
+    let mut forked = three.clone();
+    forked.push(member(4, "impl-3"));
+
+    let app = started();
+    read_by_now(app.handle());
+    numbered(app.handle(), deck(three));
+    let arrived = feed(
+        app.handle(),
+        Feed::Arrived {
+            team: team(),
+            pane: PaneId(4),
+            after: PaneId(2),
+        },
+    );
+    let on_disk = FileShapeStore::at_home(&home).load();
+    drop(app);
+
+    assert_eq!(
+        arrived,
+        Fed::Arrived {
+            arrival: Arrival::Saved
+        }
+    );
+    assert_eq!(
+        on_disk,
+        Read::Stored(Doc {
+            teams: BTreeMap::from([(team(), Shape::Custom(arranged()))]),
+            arrivals: BTreeMap::from([(team(), BTreeMap::from([(PaneId(4), PaneId(2))]))]),
+        }),
+        "the arrival is in the file, the fork's place not yet"
+    );
+
+    let app = started();
+    read_by_now(app.handle());
+    let n = numbered(app.handle(), deck(forked));
+    let snapshot = Snapshot::of(&took(app.handle(), n));
+
+    assert_eq!(
+        snapshot.teams,
+        [TeamShape {
+            team: team(),
+            custom: true,
+            places: vec![PaneId(1), PaneId(2), PaneId(4), PaneId(3)],
+        }],
+        "the fork right after its source, the deck's order notwithstanding"
+    );
+}
+
+/// Who leads is the roles' word on the seat the page tells: a newcomer
+/// beside the lead's group halves the newest member's tile, where without
+/// a lead it would stand in the group beside it.
+#[test]
+fn the_member_the_page_seats_at_the_head_s_place_is_the_lead_a_newcomer_stands_by() {
+    kept_in(
+        &home(),
+        split(Axis::Across, vec![(3.0, leaf(1)), (2.0, leaf(2))]),
+    );
+    let app = started();
+    let app = app.handle();
+    read_by_now(app);
+    numbered(app, deck(vec![member(1, "lead"), member(2, "impl-1")]));
+    let n = numbered(
+        app,
+        Feed::Roster(PageRoster {
+            team: team(),
+            members: vec![member(1, "lead"), member(2, "impl-1"), member(3, "impl-2")],
+        }),
+    );
+    let state = took(app, n);
+
+    assert_eq!(
+        state.rows.get(&team()).map(|row| &row.shape),
+        Some(&Shape::Custom(arranged())),
+        "the lead in the newest's group: the newcomer halves the newest's tile"
+    );
+}
+
+/// The frame door lays a team in the shape the machine keeps for it, not
+/// in the even grid.
+#[test]
+fn the_frame_door_lays_a_team_in_the_shape_kept_for_it() {
+    kept_in(&home(), arranged());
+    let app = started();
+    let app = app.handle();
+    read_by_now(app);
+    numbered(app, Feed::Chrome { chrome: CHROME });
+    let n = numbered(
+        app,
+        deck(vec![
+            member(1, "lead"),
+            member(2, "impl-1"),
+            member(3, "impl-2"),
+        ]),
+    );
+    took(app, n);
+    let ask = FrameAsk {
+        team: team(),
+        members: vec![PaneId(1), PaneId(2), PaneId(3)],
+        view: StageView {
+            hidden: Vec::new(),
+            maximized: None,
+        },
+    };
+    let framed = arrangement_frame(app.state(), vec![ask.clone()]).expect("the chrome is in");
+
+    let arranged = frame(&CHROME, &ask, &Shape::Custom(arranged()));
+    assert_ne!(arranged, frame(&CHROME, &ask, &Shape::Even));
+    assert_eq!(framed.frames, [arranged]);
 }

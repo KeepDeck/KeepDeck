@@ -27,6 +27,12 @@ describe("the stage's frames, on the host", () => {
     deck = null;
   });
 
+  /** The number the feed door answered a message with, as the tape says
+   * it — null for an answer that is no number. */
+  function numberOf(answer: unknown): number | null {
+    return isJsonRecord(answer) && answer.kind === "numbered" && typeof answer.n === "number" ? answer.n : null;
+  }
+
   /** What a page heard of the arrangement, read off the tape from `mark`,
    * where the page started: the number the door answered its chrome with,
    * the place on the tape of the first snapshot on its own channel that
@@ -34,7 +40,7 @@ describe("the stage's frames, on the host", () => {
    * where on the tape it called the frame door. */
   function arrangementSince(mark: number) {
     const h = host();
-    const fed = answersTo(h, "arrangement_feed", mark).find((number): number is number => typeof number === "number") ?? null;
+    const fed = answersTo(h, "arrangement_feed", mark).map(numberOf).find((number) => number !== null) ?? null;
     const asked = callsOf(h, "arrangement_subscribe", mark)[0];
     const channel = isJsonRecord(asked) && typeof asked.onSnapshot === "string" ? Number(asked.onSnapshot.replace("__CHANNEL__:", "")) : null;
     const snapshots: { at: number; seen: number }[] = [];

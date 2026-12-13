@@ -1,20 +1,54 @@
 //! The arrangement's doors for the page, thin: each decodes, calls the
-//! arrangement and encodes its answer — no rule in their bodies. Sync, as
-//! the page's messages must reach the machine in the order it sends them.
+//! arrangement and encodes its answer — no rule in their bodies. The feed
+//! waits for the machine's answer to an arrival, so it is async: an async
+//! door decodes its call on a task of its own, and two calls may reach the
+//! machine in either order — the page sends each message of its feed once
+//! the last was answered, so they reach it in the order sent.
 
 use keepdeck_arrangement::domain::frame::{FrameAsk, FrameRefusal, Framed};
-use keepdeck_arrangement::domain::machine::{Feed, Snapshot};
+use keepdeck_arrangement::domain::machine::Snapshot;
 use keepdeck_arrangement::domain::tile::{FirstSize, TileAsk, TileRefusal};
 use keepdeck_arrangement::infrastructure::Arrangement;
+use keepdeck_fsm_runtime::request::Response;
 use keepdeck_window::infrastructure::WindowFrame;
+use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::State;
 
-/// The page's `message` fed to the machine, answered with its number: the
-/// machine took it once its snapshot's `seen` reaches that number.
+use super::feed::{Fed, Feed, Message};
+
+/// The machine gave no answer: it never heard the call, or went without
+/// answering it. The page reads any failed call as no answer, so this says
+/// nothing more.
+#[derive(Debug, Serialize)]
+pub struct NoAnswer;
+
+/// The machine's answer to a call, or [`NoAnswer`].
+fn answered<A>(response: Response<A>) -> Result<A, NoAnswer> {
+    match response {
+        Response::Replied(answer) => Ok(answer),
+        Response::NotSent | Response::Unanswered => Err(NoAnswer),
+    }
+}
+
+/// The page's `message`: one fed to the machine, answered with its number
+/// — the machine took it once its snapshot's `seen` reaches that number —
+/// or a fork's arrival, answered once it is on disk, or at once with why
+/// not.
 #[tauri::command]
-pub fn arrangement_feed(arrangement: State<'_, Arrangement>, message: Feed) -> u64 {
-    arrangement.feed(message)
+pub async fn arrangement_feed(
+    arrangement: State<'_, Arrangement>,
+    message: Feed,
+) -> Result<Fed, NoAnswer> {
+    match message.message() {
+        Message::Fed(feed) => Ok(Fed::Numbered {
+            n: arrangement.feed(feed),
+        }),
+        Message::Arrived { team, pane, after } => {
+            let arrival = answered(arrangement.arrive(team, pane, after).await)?;
+            Ok(Fed::Arrived { arrival })
+        }
+    }
 }
 
 /// The page's channel for the machine's snapshot: told it as it stands, then

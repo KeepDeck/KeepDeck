@@ -241,8 +241,7 @@ impl State {
 }
 
 /// A team's members, in the deck's order, as the page tells them.
-#[derive(Clone, Debug, PartialEq, Deserialize, TS)]
-#[ts(export, export_to = "arrangement/")]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Roster {
     pub team: TeamId,
     pub members: Vec<Member>,
@@ -642,10 +641,9 @@ fn undo(state: &State, ask: AskId, team: &TeamId) -> Next<State, Effect> {
     settle(state, next, &doc_of(state), vec![answer])
 }
 
-/// A message the page feeds the machine.
-#[derive(Clone, Debug, PartialEq, Deserialize, TS)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-#[ts(export, export_to = "arrangement/")]
+/// A message the page feeds the machine, each member told whether it is
+/// the lead.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Feed {
     /// The page's chrome, as its cascade holds it.
     Chrome { chrome: Chrome },

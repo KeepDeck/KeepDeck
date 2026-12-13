@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deckReducer, type DeckAction, type DeckState, type Workspace } from "../domain/deck";
 import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
-import type { arrangementFrame } from "../ipc/arrangement";
+import type { arrangementFrame, FeedAnswer } from "../ipc/arrangement";
 import type { Chrome } from "../ipc/generated/arrangement/Chrome";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
 import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
@@ -25,6 +25,11 @@ const CHROME: Chrome = {
 
 /** The number the feed door answers this page's chrome with. */
 const HANDSHAKE = 5;
+
+/** The feed door's answer to a message it numbered `n`. */
+function fedAs(n: number): FeedAnswer {
+  return { kind: "answered", fed: { kind: "numbered", n } };
+}
 
 const archived = (ws: Workspace): Workspace => ({ ...ws, archived: { at: "2026-01-01T00:00:00Z", phase: "archived" } });
 
@@ -92,7 +97,7 @@ function rig(initial: DeckState, door: typeof arrangementFrame) {
   const store = createDeckStore(initial);
   let onSnapshot: ((snapshot: Snapshot) => void) | null = null;
   const feed = createArrangementFeed({
-    feed: () => Promise.resolve(HANDSHAKE),
+    feed: () => Promise.resolve(fedAs(HANDSHAKE)),
     subscribe: (listener) => {
       onSnapshot = listener;
       return Promise.resolve();
@@ -270,7 +275,7 @@ describe("a page whose chrome did not read", () => {
   it("waits for no gate: the frames are asked of the door, and a prepare answers its refusal — no write waits for good", async () => {
     const door = frameDoor();
     const store = createDeckStore(ONE);
-    const fed = vi.fn(() => Promise.resolve(HANDSHAKE));
+    const fed = vi.fn(() => Promise.resolve(fedAs(HANDSHAKE)));
     const feed = createArrangementFeed({ feed: fed, subscribe: () => Promise.resolve() });
     const frames = createStageFrames({ deck: store, door: door.door, feed });
     feed.start();

@@ -72,21 +72,20 @@ export function createArrangementFeed(doors: ArrangementDoors): ArrangementFeed 
 
   const send = (chrome: Chrome) => {
     if (disposed) return;
-    doors.feed({ kind: "chrome", chrome }).then(
-      (number) => {
-        if (disposed) return;
-        fed = number;
+    void doors.feed({ kind: "chrome", chrome }).then((answer) => {
+      if (disposed) return;
+      if (answer.kind === "answered" && answer.fed.kind === "numbered") {
+        fed = answer.fed.n;
         settle();
-      },
-      (error: unknown) => {
-        log.warn("web:arrangement", `feeding the chrome failed: ${String(error)}`);
-        if (disposed || retry !== null) return;
-        retry = setTimeout(() => {
-          retry = null;
-          send(chrome);
-        }, FEED_RETRY_MS);
-      },
-    );
+        return;
+      }
+      log.warn("web:arrangement", "feeding the chrome got no number");
+      if (retry !== null) return;
+      retry = setTimeout(() => {
+        retry = null;
+        send(chrome);
+      }, FEED_RETRY_MS);
+    });
   };
 
   return {

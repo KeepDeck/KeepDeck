@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { arrangementFeed, arrangementSubscribe } from "../ipc/arrangement";
+import type { arrangementFeed, arrangementSubscribe, FeedAnswer } from "../ipc/arrangement";
 import type { Chrome } from "../ipc/generated/arrangement/Chrome";
 import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 import { log } from "../ipc/log";
@@ -30,6 +30,14 @@ const CHROME: Chrome = {
 
 /** Settles the promises queued so far. */
 const flush = () => vi.advanceTimersByTimeAsync(0);
+
+/** The feed door's answer to a message it numbered `n`. */
+function numbered(n: number): FeedAnswer {
+  return { kind: "answered", fed: { kind: "numbered", n } };
+}
+
+/** No answer from the feed door. */
+const UNREACHABLE: FeedAnswer = { kind: "fault", fault: { kind: "unreachable" } };
 
 /** The doors as the feed holds them, and the snapshot channel it opened. */
 function doors(feed: typeof arrangementFeed) {
@@ -100,7 +108,7 @@ describe("createArrangementFeed", () => {
   });
 
   it("opens taken() only on a snapshot that has seen the number the chrome was answered with", async () => {
-    const machine = doors(async () => 3);
+    const machine = doors(async () => numbered(3));
     const feed = createArrangementFeed(machine.doors);
     const heard = vi.fn();
     feed.subscribe(heard);
@@ -122,8 +130,8 @@ describe("createArrangementFeed", () => {
   });
 
   it("opens taken() when the snapshot that has seen the chrome came before the door's answer", async () => {
-    let answer: (number: number) => void = () => {};
-    const machine = doors(() => new Promise<number>((resolve) => (answer = resolve)));
+    let answer: (answer: FeedAnswer) => void = () => {};
+    const machine = doors(() => new Promise<FeedAnswer>((resolve) => (answer = resolve)));
     const feed = createArrangementFeed(machine.doors);
     feed.start();
     const taken = settled(feed.taken());
@@ -133,15 +141,15 @@ describe("createArrangementFeed", () => {
     await flush();
     expect(taken(), "no number to have seen yet").toBe(false);
 
-    answer(4);
+    answer(numbered(4));
     await flush();
     expect(taken()).toBe(true);
     feed.dispose();
   });
 
-  it("sends the chrome again a second after a feed that failed, and holds the number of the one that got through", async () => {
+  it("sends the chrome again a second after a feed that got no answer, and holds the number of the one that got through", async () => {
     const warn = vi.spyOn(log, "warn");
-    const feeds = vi.fn<typeof arrangementFeed>().mockRejectedValueOnce(new Error("no app")).mockResolvedValue(7);
+    const feeds = vi.fn<typeof arrangementFeed>().mockResolvedValueOnce(UNREACHABLE).mockResolvedValue(numbered(7));
     const machine = doors(feeds);
     const feed = createArrangementFeed(machine.doors);
     feed.start();
@@ -149,7 +157,7 @@ describe("createArrangementFeed", () => {
     feed.chrome(CHROME);
     await flush();
     expect(machine.doors.feed).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith("web:arrangement", expect.stringContaining("no app"));
+    expect(warn).toHaveBeenCalledWith("web:arrangement", "feeding the chrome got no number");
 
     // A second: not a millisecond sooner.
     await vi.advanceTimersByTimeAsync(999);
@@ -170,7 +178,7 @@ describe("createArrangementFeed", () => {
 
   it("subscribes again a second after a subscription that failed, and opens taken() on what the new one hears", async () => {
     const warn = vi.spyOn(log, "warn");
-    const machine = doors(async () => 3);
+    const machine = doors(async () => numbered(3));
     machine.doors.subscribe.mockRejectedValueOnce(new Error("no app"));
     const feed = createArrangementFeed(machine.doors);
     feed.start();
@@ -194,7 +202,7 @@ describe("createArrangementFeed", () => {
   });
 
   it("opens taken() at once on a page whose chrome did not read, feeding nothing: there is nothing to wait for", async () => {
-    const machine = doors(async () => 3);
+    const machine = doors(async () => numbered(3));
     const feed = createArrangementFeed(machine.doors);
     feed.start();
     const taken = settled(feed.taken());
@@ -206,7 +214,7 @@ describe("createArrangementFeed", () => {
   });
 
   it("sends nothing more once disposed", async () => {
-    const feeds = vi.fn<typeof arrangementFeed>().mockRejectedValue(new Error("no app"));
+    const feeds = vi.fn<typeof arrangementFeed>().mockResolvedValue(UNREACHABLE);
     const machine = doors(feeds);
     const feed = createArrangementFeed(machine.doors);
     feed.start();
@@ -218,7 +226,7 @@ describe("createArrangementFeed", () => {
   });
 
   it("subscribes no more once disposed", async () => {
-    const machine = doors(async () => 3);
+    const machine = doors(async () => numbered(3));
     machine.doors.subscribe.mockRejectedValue(new Error("no app"));
     const feed = createArrangementFeed(machine.doors);
     feed.start();
