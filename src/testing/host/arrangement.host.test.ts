@@ -369,6 +369,9 @@ describe("a tile's size, on the host", () => {
     await startedInItsTile(d, member);
     expect(d.ptySize(member)?.grid).toEqual(stageGrid);
     expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]).toMatchObject({ focus: [member], select: member });
+    // Laid in the maximize, its view is drawn at that size: its program
+    // hears no other.
+    await shownInItsTile(d, member);
   });
 
   it("starts an agent of a workspace not on screen beside its own workspace's dock column, and its program hears no other size once its workspace is shown", async () => {
