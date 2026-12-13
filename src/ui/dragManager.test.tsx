@@ -278,6 +278,27 @@ describe("usePointerDrag", () => {
     expect(drags.current()).toBeNull();
   });
 
+  it("lets a starter end only its own session", () => {
+    const first = drags.start(pointerEvent("pointerdown"), { source: "first", tiles: ["pane-1"] });
+    const second = drags.start(pointerEvent("pointerdown"), { source: "second", tiles: ["pane-2"] });
+    first?.();
+    expect(drags.current()).toEqual({ tiles: ["pane-2"] });
+    second?.();
+    expect(drags.current()).toBeNull();
+  });
+
+  it("follows only its own pointer: another's moves and release leave the gesture as it was", () => {
+    render("only");
+    startGesture();
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointermove", { pointerId: 2, buttons: 1 }));
+      window.dispatchEvent(pointerEvent("pointerup", { pointerId: 2 }));
+    });
+    expect(events).toEqual(["start:only"]);
+    act(() => void window.dispatchEvent(pointerEvent("pointerup")));
+    expect(events).toEqual(["start:only", "drop:only"]);
+  });
+
   it("still ends a view's own gesture when it goes after a press the manager refused", () => {
     render("only");
     startGesture();
