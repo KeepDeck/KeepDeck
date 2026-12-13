@@ -145,6 +145,27 @@ describe("usePointerDrag", () => {
     expect(typed.defaultPrevented).toBe(true);
   });
 
+  it("stops a gesture's Escape before the document's capture and the window's later listeners", () => {
+    let elsewhere = 0;
+    const hear = () => {
+      elsewhere += 1;
+    };
+    // A page listener on the document in capture, as a popover's, set
+    // before the gesture; one on the window in capture, set during it.
+    document.addEventListener("keydown", hear, true);
+    try {
+      render("only");
+      startGesture();
+      window.addEventListener("keydown", hear, true);
+      escape();
+      expect(events).toEqual(["start:only", "cancel:only:escape"]);
+      expect(elsewhere).toBe(0);
+    } finally {
+      document.removeEventListener("keydown", hear, true);
+      window.removeEventListener("keydown", hear, true);
+    }
+  });
+
   it("leaves Escape alone when no drag is under way", () => {
     render("only");
     const typed = escape();
