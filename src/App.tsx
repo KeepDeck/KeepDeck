@@ -89,7 +89,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     workspacesWindow,
     deck,
     dismissAlert,
-    dockMode,
+    dock,
     dockTabs,
     error,
     failedPanes,
@@ -535,13 +535,13 @@ function App({ runtime }: { runtime: AppRuntime }) {
             </ConfirmDialog>
           )}
         </div>
-        {dockTabs.length > 0 && active && (
+        {dock !== null && active && (
           <DockPanel
             key={active.instance}
             tabs={dockTabs}
             activeTab={activeView.dockTab ?? null}
             onSelectTab={(id) => deck.setDockTab(active.id, id)}
-            mode={dockMode}
+            mode={dock}
           />
         )}
       </div>

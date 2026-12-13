@@ -58,6 +58,7 @@ import type { AppInfo } from "../ipc/app";
 import { previewIntent } from "../ipc/lifecycle";
 import { readAppInfo } from "./appInfo";
 import { layering, statsDeepLinkOnScreen, tasksBoardOnScreen } from "../presentation/layering";
+import { dockShown } from "../presentation/stage/dockColumn";
 import { anyOverlayCovers, subscribeOverlayCover } from "./overlayCover";
 import { log } from "../ipc/log";
 import { pluginCrashes, subscribePluginCrashes } from "./pluginHealth";
@@ -229,6 +230,9 @@ export function useAppController(runtime: AppRuntime) {
     selectedPaneId,
     open: dockOpen,
   });
+  // How the active workspace's dock is drawn — beside the stage, over it, or
+  // not at all — for the render and for `layering` alike.
+  const dock = dockShown({ open: dockOpen, tabs: dockTabs.length, mode: dockMode });
   const activeCount = active?.panes.length ?? 0;
   // The team in front of the person, or none at the team cards.
   const openTeam = active ? openTeamOf(active, activeView) : undefined;
@@ -241,9 +245,7 @@ export function useAppController(runtime: AppRuntime) {
     statsOpen: modal.statsOpen,
     statsTab: modal.statsTab,
     tasksOpen: modal.tasksOpen,
-    dockMode,
-    dockTabs: dockTabs.length,
-    hasActive: !!active,
+    dock,
     overlayCovers,
   });
   // The one door to another member, for the bar, ⌘T and the cards alike.
@@ -528,7 +530,7 @@ export function useAppController(runtime: AppRuntime) {
     },
     deck,
     dismissAlert,
-    dockMode,
+    dock,
     dockOpen,
     dockTabs,
     error,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { layering, statsDeepLinkOnScreen, tasksBoardOnScreen, type LayeringInput } from "./layering";
 
-/** Nothing up: one workspace, no form, no dialog, a docked dock with no tabs. */
+/** Nothing up: one workspace, no form, no dialog, no dock drawn. */
 const quiet: LayeringInput = {
   formOpen: false,
   dialogOpen: false,
@@ -9,9 +9,7 @@ const quiet: LayeringInput = {
   statsOpen: false,
   statsTab: null,
   tasksOpen: false,
-  dockMode: "docked",
-  dockTabs: 0,
-  hasActive: true,
+  dock: null,
   overlayCovers: false,
 };
 const at = (over: Partial<LayeringInput>) => layering({ ...quiet, ...over });
@@ -45,11 +43,10 @@ describe("layering", () => {
     expect(create.panesInteractive).toBe(false);
   });
 
-  it("(в) a floating dock covers the panes only with tabs and a workspace", () => {
-    expect(at({ dockMode: "floating", dockTabs: 2 }).dockCovers).toBe(true);
-    expect(at({ dockMode: "floating", dockTabs: 0 }).dockCovers).toBe(false);
-    expect(at({ dockMode: "docked", dockTabs: 2 }).dockCovers).toBe(false);
-    expect(at({ dockMode: "floating", dockTabs: 2, hasActive: false }).dockCovers).toBe(false);
+  it("(в) the dock covers the panes only while it is drawn floating", () => {
+    expect(at({ dock: "floating" }).dockCovers).toBe(true);
+    expect(at({ dock: "docked" }).dockCovers).toBe(false);
+    expect(at({ dock: null }).dockCovers).toBe(false);
   });
 
   it("(г) the stats dialog is not covered by being open, nor by a router dialog — only by a transaction or the CREATE form", () => {
@@ -67,8 +64,8 @@ describe("layering", () => {
   it("(д) the panes lose keyboard focus to a modal and to a covering dock, separately", () => {
     expect(at({ dialogOpen: true }).panesInteractive).toBe(false);
     expect(at({ anyDialogOpen: true }).panesInteractive).toBe(false);
-    expect(at({ dockMode: "floating", dockTabs: 1 }).panesInteractive).toBe(false);
-    expect(at({ dockMode: "floating", dockTabs: 1 }).modal).toBe(false);
+    expect(at({ dock: "floating" }).panesInteractive).toBe(false);
+    expect(at({ dock: "floating" }).modal).toBe(false);
   });
 
   it("(е) carries the stats tab through as it is, for the probe to match", () => {
