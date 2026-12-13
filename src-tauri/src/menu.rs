@@ -40,8 +40,9 @@ pub enum MenuAction {
 pub const MENU_EVENT: &str = "deck://menu";
 
 impl MenuAction {
-    /// Every action — a new one fails the match below to compile until it is
-    /// listed here, so no item of ours goes unheard.
+    /// Every action: the list an item is heard by (`event_for`). A test holds
+    /// it to the page's generated `MenuAction`, which names every variant, so
+    /// an action left out of it fails that test rather than going unheard.
     const ALL: [MenuAction; 6] = [
         MenuAction::NewWorkspace,
         MenuAction::NewAgent,
@@ -63,18 +64,6 @@ impl MenuAction {
         }
     }
 }
-
-/// The reminder `ALL` relies on: a new action fails this match to compile
-/// until it is listed here, beside the list it belongs in. A check the
-/// compiler runs, so nothing calls it — and an unnamed const is not dead.
-const _: fn(MenuAction) = |action| match action {
-    MenuAction::NewWorkspace
-    | MenuAction::NewAgent
-    | MenuAction::CloseAgent
-    | MenuAction::SuspendAgent
-    | MenuAction::ToggleMaximize
-    | MenuAction::OpenSettings => {}
-};
 
 /// Build the app menu: our File items plus the standard roles. Edit keeps the
 /// predefined clipboard items — macOS routes ⌘C/⌘V through the menu, so
@@ -201,6 +190,21 @@ mod tests {
             "two actions share an item id"
         );
         assert_eq!(event_for("copy"), None);
+    }
+
+    #[test]
+    fn every_action_the_page_hears_is_listed_in_all() {
+        // The page's `MenuAction` is generated from this enum, so its union
+        // names every variant, as its payload reads on the wire.
+        let wire = <MenuAction as TS>::inline(&ts_rs::Config::default());
+        let mut named: Vec<&str> = wire.split(" | ").collect();
+        let mut listed: Vec<String> = MenuAction::ALL
+            .into_iter()
+            .map(|action| serde_json::to_string(&action).unwrap())
+            .collect();
+        named.sort_unstable();
+        listed.sort_unstable();
+        assert_eq!(named, listed, "ALL names every action the page hears, once");
     }
 
     #[test]
