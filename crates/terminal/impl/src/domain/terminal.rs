@@ -23,6 +23,14 @@
 //!   program never writes again. Meanwhile the views show the screen at its
 //!   size, cut or with room to spare. A program that has exited hears
 //!   nothing, so its screen takes a size at once.
+//! - **A frozen size.** While anything freezes the size ([`FreezeBy`]: the
+//!   person's gesture, the window not settled), the screen keeps its size,
+//!   whether its program runs or has exited: a new size is only
+//!   remembered, and nothing waits for quiet. Once the last reason is
+//!   lifted, the size remembered waits for quiet anew and the screen and
+//!   the program take it once — an exited one's screen at once. A gesture
+//!   or a window that moves costs the program one redraw, and its screen's
+//!   history is laid out anew once.
 //! - **Input readiness.** The deck's input — a task's delivery, mail, an
 //!   agent's `pane_write` — waits [`INPUT_SETTLE`] from the terminal's open,
 //!   so it lands once the program reads input, not in its boot screen; then
@@ -100,6 +108,40 @@ pub struct Settle {
     attempt: Attempt,
 }
 
+/// What freezes a terminal's size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FreezeBy {
+    /// The person's gesture over the deck's layout.
+    Gesture,
+    /// The window is not settled.
+    Window,
+}
+
+/// The reasons a terminal's size is frozen now: none, one or both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Frozen {
+    gesture: bool,
+    window: bool,
+}
+
+impl Frozen {
+    /// These reasons, with `by` among them or not, as `on` says.
+    pub fn with(self, by: FreezeBy, on: bool) -> Frozen {
+        match by {
+            FreezeBy::Gesture => Frozen {
+                gesture: on,
+                ..self
+            },
+            FreezeBy::Window => Frozen { window: on, ..self },
+        }
+    }
+
+    /// Whether any reason freezes the size.
+    pub fn any(self) -> bool {
+        self.gesture || self.window
+    }
+}
+
 /// One terminal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Terminal {
@@ -109,8 +151,12 @@ pub enum Terminal {
         exited: bool,
         /// The program holds an update open.
         hold: Option<Hold>,
-        /// A size waits for quiet before the screen and the PTY take it.
+        /// A size waits for quiet before the screen and the PTY take it;
+        /// while the size is frozen — an exited terminal's too — the size
+        /// remembered until the last reason is lifted.
         settle: Option<Settle>,
+        /// What freezes the size now.
+        frozen: Frozen,
         /// The size the screen has, and the PTY — the PTY's last while the
         /// program ran.
         size: Grid,
@@ -144,6 +190,9 @@ pub enum Event {
     Resized(Grid),
     /// A wait's timer.
     Settled(Attempt),
+    /// `by` freezes the terminal's size from now, or no longer, as `on`
+    /// says.
+    Freeze { by: FreezeBy, on: bool },
     /// The program ended.
     Exited,
     /// The lifecycle's command for the terminal is done.
@@ -186,13 +235,15 @@ pub enum Effect {
 }
 
 impl Terminal {
-    /// A terminal alive, nothing held, its screen and PTY at the size it
-    /// started with, silent so far and not ready for the deck's input yet.
+    /// A terminal alive, nothing held or frozen, its screen and PTY at the
+    /// size it started with, silent so far and not ready for the deck's
+    /// input yet.
     pub fn new(size: Grid) -> Terminal {
         Terminal::Running {
             exited: false,
             hold: None,
             settle: None,
+            frozen: Frozen::default(),
             size,
             last: Attempt::default(),
             copy: false,
@@ -244,6 +295,7 @@ pub fn update(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             exited,
             hold,
             settle,
+            frozen,
             size,
             last,
             copy: true,
@@ -254,6 +306,7 @@ pub fn update(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
                 exited,
                 hold,
                 settle,
+                frozen,
                 size,
                 last,
                 copy: false,
@@ -278,6 +331,7 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
         exited,
         hold,
         settle,
+        frozen,
         size,
         last,
         copy,
@@ -296,6 +350,7 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
         exited,
         hold,
         settle,
+        frozen,
         size,
         last,
         copy,
@@ -378,20 +433,19 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             // A late timer of a hold re-armed or ended.
             _ => stay(),
         },
-        // No PTY to tell: the screen takes the size at once.
-        Event::Resized(grid) if exited => {
-            if grid == size {
-                stay()
-            } else {
-                shown(to(running(hold, None, grid, last)).run(Effect::Resize(grid)))
-            }
-        }
-        // Back to the size the terminal has: nothing waits any more.
+        // Back to the size the terminal has: nothing waits, and nothing is
+        // remembered, any more.
         Event::Resized(grid) if grid == size => match settle {
             Some(_) => to(running(hold, None, size, last)),
             None => stay(),
         },
-        // Each resize restarts the wait; the screen keeps its size meanwhile.
+        // No PTY to tell: the screen takes the size at once — unless the
+        // size is frozen.
+        Event::Resized(grid) if exited && !frozen.any() => {
+            shown(to(running(hold, None, grid, last)).run(Effect::Resize(grid)))
+        }
+        // Each resize restarts the wait — while the size is frozen, it is
+        // only remembered; the screen keeps its size meanwhile.
         Event::Resized(grid) => {
             let waiting = Settle {
                 grid,
@@ -399,6 +453,9 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             };
             to(running(hold, Some(waiting), size, next))
         }
+        // Frozen: a wait's timer that fires anyway changes nothing; the
+        // lift starts a wait of its own.
+        Event::Settled(_) if frozen.any() => stay(),
         // Quiet: the screen and the PTY take the size together.
         Event::Settled(attempt) => match settle {
             Some(waited) if waited.attempt == attempt => {
@@ -412,15 +469,53 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             // A late timer of a wait restarted or dropped.
             _ => stay(),
         },
+        Event::Freeze { by, on } => {
+            let now = frozen.with(by, on);
+            let reasons = |settle, size, last| Terminal::Running {
+                exited,
+                hold,
+                settle,
+                frozen: now,
+                size,
+                last,
+                copy,
+                spoke,
+                ready,
+            };
+            match settle {
+                // The same reason again, or one not given lifted.
+                _ if now == frozen => stay(),
+                // The last reason lifted, no PTY to tell: the screen takes
+                // the size remembered at once.
+                Some(waited) if !now.any() && exited => {
+                    let grid = waited.grid;
+                    shown(to(reasons(None, grid, last)).run(Effect::Resize(grid)))
+                }
+                // The last reason lifted: the size remembered waits for
+                // quiet anew, then the screen and the PTY take it together.
+                Some(waited) if !now.any() => {
+                    let waiting = Settle {
+                        grid: waited.grid,
+                        attempt: next,
+                    };
+                    to(reasons(Some(waiting), size, next))
+                }
+                // Still frozen, or no size remembered: only the reasons
+                // change.
+                _ => to(reasons(settle, size, last)),
+            }
+        }
         Event::Exited if exited => stay(),
         // No PTY to tell any more: a size still waiting is the screen's at
-        // once. An open update still ends by its timeout or the limit.
+        // once — while the size is frozen, it stays remembered until the
+        // lift. An open update still ends by its timeout or the limit.
         Event::Exited => {
-            let ended = |size| {
+            let ended = |settle, size| {
                 to(Terminal::Running {
                     exited: true,
                     hold,
-                    settle: None,
+                    settle,
+                    frozen,
                     size,
                     last,
                     copy,
@@ -429,8 +524,9 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
                 })
             };
             match settle {
-                Some(waited) => shown(ended(waited.grid).run(Effect::Resize(waited.grid))),
-                None => ended(size),
+                Some(_) if frozen.any() => ended(settle, size),
+                Some(waited) => shown(ended(None, waited.grid).run(Effect::Resize(waited.grid))),
+                None => ended(None, size),
             }
         }
         // The two ways out — the lifecycle's command, or the end of the
@@ -441,6 +537,7 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             exited,
             hold,
             settle,
+            frozen,
             size,
             last,
             copy: true,
@@ -457,6 +554,7 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             exited,
             hold,
             settle,
+            frozen,
             size,
             last,
             copy,
@@ -471,14 +569,15 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
 }
 
 /// The timers a terminal's state needs: an open update's timeout, the
-/// wait while a size waits for quiet — each names its attempt, so a late
-/// one changes nothing — and the deck's input's wait from the terminal's
-/// open, owed until it is over.
+/// wait while a size waits for quiet and nothing freezes it — each names
+/// its attempt, so a late one changes nothing — and the deck's input's wait
+/// from the terminal's open, owed until it is over.
 pub fn work(state: &Terminal) -> Owed<Effect, Event> {
     match state {
         Terminal::Running {
             hold,
             settle,
+            frozen,
             ready,
             ..
         } => {
@@ -489,7 +588,8 @@ pub fn work(state: &Terminal) -> Owed<Effect, Event> {
             if let Some(open) = hold {
                 owed = owed.after(HOLD, Event::HoldOver(open.attempt));
             }
-            if let Some(waited) = settle {
+            // A frozen size waits for no quiet: it is only remembered.
+            if let Some(waited) = settle.filter(|_| !frozen.any()) {
                 owed = owed.after(SETTLE, Event::Settled(waited.attempt));
             }
             owed
