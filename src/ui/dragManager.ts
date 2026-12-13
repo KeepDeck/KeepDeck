@@ -30,7 +30,8 @@ export type CancelReason =
   | "escape"
   | "lost-window"
   | "prestart-move"
-  | "replaced";
+  | "replaced"
+  | "resize";
 
 interface PointerDragSession<T> {
   source: T;
@@ -73,10 +74,11 @@ export interface DragManager {
 
 /** The app's one owner of pointer drags. While a session lives it listens
  * on the window: the pointer's moves and release, its loss (`pointercancel`,
- * the window's blur, the tab hidden), a context menu and Escape end it. An
- * Escape that ends a started gesture is the gesture's own: stopped on the
- * window in capture, it reaches nothing past it — an agent's terminal
- * included. One that ends a press not yet a gesture goes on. */
+ * the window's blur, the tab hidden), a context menu, the window's resize
+ * and Escape end it. An Escape that ends a started gesture is the gesture's
+ * own: stopped on the window in capture, it reaches nothing past it — an
+ * agent's terminal included. One that ends a press not yet a gesture goes
+ * on. */
 export function createDragManager(): DragManager {
   let session: { cancel(reason: CancelReason): void } | null = null;
 
@@ -176,6 +178,7 @@ export function createDragManager(): DragManager {
       onWindow("pointercancel", () => cancel("lost-window"), true),
       onWindow("blur", () => cancel("lost-window")),
       onWindow("contextmenu", () => cancel("contextmenu"), true),
+      onWindow("resize", () => cancel("resize")),
       // The earliest place on an event's path: only a window capture
       // listener set before the session hears a gesture's Escape first.
       onWindow("keydown", onKeyDown, true),
