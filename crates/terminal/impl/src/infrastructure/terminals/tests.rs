@@ -23,7 +23,7 @@ use crate::domain::gesture::{CssPoint, Phase, ScrollInput};
 use crate::domain::keys::{Dropped, Entry, Input, Press, PressKey, Writer};
 use crate::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
 use crate::domain::metrics::CellMetrics;
-use crate::domain::terminal::{Grid, PtyWriter, HOLD, INPUT_SETTLE, SETTLE};
+use crate::domain::terminal::{FreezeBy, Grid, PtyWriter, HOLD, INPUT_SETTLE, SETTLE};
 use crate::domain::theme::{Rgba, TerminalTheme};
 use crate::domain::views::BLINK;
 use crate::infrastructure::render_loop::lock;
@@ -1300,6 +1300,71 @@ fn a_row_the_program_fills_while_a_size_waits_wraps_nothing_into_the_next() {
         "the row whole, nothing wrapped into the next"
     );
     // Its screen never stood at a size it did not hear: nothing to tell.
+    ears.silent(A);
+}
+
+#[test]
+fn a_frozen_size_reaches_no_pty_and_the_lift_brings_the_last_one_after_quiet() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
+    terminals.freeze(FreezeBy::Window, true);
+    let sizes = [
+        Grid { cols: 30, rows: 6 },
+        Grid { cols: 25, rows: 8 },
+        Grid { cols: 40, rows: 10 },
+    ];
+    // Each size stands past the wait: unfrozen, each would reach the PTY.
+    for grid in sizes {
+        lay(&terminals, &[view(A, grid)]);
+        let (frame, _) = ears.frame(A);
+        assert_eq!(
+            frame.rows.len(),
+            usize::from(GRID.rows),
+            "the screen as it stands"
+        );
+        ears.silent(A);
+    }
+    let lifted = Instant::now();
+    terminals.freeze(FreezeBy::Window, false);
+    let heard = ears.expect(A);
+    assert_eq!(heard.said, Said::Sized(sizes[2]), "only the last size");
+    assert!(
+        heard.at >= lifted + SETTLE,
+        "after quiet from the lift, not {:?}",
+        heard.at - lifted
+    );
+    let (frame, _) = ears.frame(A);
+    assert_eq!(
+        frame.rows.len(),
+        usize::from(sizes[2].rows),
+        "the screen took it"
+    );
+    ears.silent(A);
+}
+
+#[test]
+fn a_terminal_opened_while_the_size_is_frozen_holds_too() {
+    let (terminals, mut ears) = terminals();
+    terminals.freeze(FreezeBy::Window, true);
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    let grid = Grid { cols: 30, rows: 6 };
+    lay(&terminals, &[view(A, grid)]);
+    let (frame, _) = ears.frame(A);
+    assert_eq!(
+        frame.rows.len(),
+        usize::from(GRID.rows),
+        "the size it opened at"
+    );
+    ears.silent(A);
+    terminals.freeze(FreezeBy::Window, false);
+    assert_eq!(ears.expect(A).said, Said::Sized(grid));
+    let (frame, _) = ears.frame(A);
+    assert_eq!(
+        frame.rows.len(),
+        usize::from(grid.rows),
+        "the screen took it"
+    );
     ears.silent(A);
 }
 

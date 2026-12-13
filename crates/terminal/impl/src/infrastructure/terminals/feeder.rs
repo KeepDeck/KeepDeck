@@ -79,8 +79,8 @@ use crate::infrastructure::packer::Packer;
 pub(super) enum Inbound {
     /// The program's bytes.
     Output(Vec<u8>),
-    /// An event for the terminal's machine from the world: a size, the
-    /// exit, the release.
+    /// An event for the terminal's machine from the world: a size, what
+    /// freezes it, the exit, the release.
     Event(Event),
     /// An event for its views from the world: the layout, the display's
     /// cell, a new page life, the gesture.

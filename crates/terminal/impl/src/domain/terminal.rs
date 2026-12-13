@@ -140,6 +140,16 @@ impl Frozen {
     pub fn any(self) -> bool {
         self.gesture || self.window
     }
+
+    /// Each reason that freezes the size.
+    pub fn reasons(self) -> impl Iterator<Item = FreezeBy> {
+        [
+            (FreezeBy::Gesture, self.gesture),
+            (FreezeBy::Window, self.window),
+        ]
+        .into_iter()
+        .filter_map(|(by, on)| on.then_some(by))
+    }
 }
 
 /// One terminal.

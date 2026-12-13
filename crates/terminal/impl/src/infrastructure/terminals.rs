@@ -4,7 +4,7 @@
 //! [`crate::domain::views`]) directly, fed through one ordered inbox: the
 //! program's output, its exit, the input for its program and the pointer
 //! over its views, its views' layout and the display's cell, and its
-//! release, in the order they came. Every
+//! release, and what freezes its size, in the order they came. Every
 //! piece of output is read and decided as it comes, with no wait for more,
 //! and each Frame is built on that thread — for a view that shows the
 //! terminal, when its views ask: a terminal no view shows hands out no
@@ -75,7 +75,7 @@ use crate::domain::metrics::CellMetrics;
 use crate::domain::pointer::Hover;
 use crate::domain::search::{Findings, Search};
 use crate::domain::selection::Select;
-use crate::domain::terminal::{self, Event, Grid, PtyWriter};
+use crate::domain::terminal::{self, Event, FreezeBy, Frozen, Grid, PtyWriter};
 use crate::domain::theme::TerminalTheme;
 use crate::domain::views::{self, Metrics};
 use serde::Serialize;
@@ -171,15 +171,16 @@ struct Common {
 }
 
 /// The feeders by session, those released and still reading what came
-/// before, the history limit a new screen starts with and the display's
-/// cell a new terminal's views start with — under one lock, so a feeder
-/// opened while either changes misses neither.
+/// before, the history limit a new screen starts with, the display's cell
+/// a new terminal's views start with and what freezes a new terminal's
+/// size — under one lock, so a feeder opened while any changes misses none.
 struct Table {
     feeders: BTreeMap<SessionId, Entry>,
     released: Vec<Entry>,
     history: usize,
     metrics: Option<Metrics>,
     style: Option<ScrollerStyle>,
+    frozen: Frozen,
 }
 
 impl Table {
@@ -271,6 +272,7 @@ impl Terminals {
             history,
             metrics: None,
             style: None,
+            frozen: Frozen::default(),
         }));
         let shown: Arc<Shown> = Arc::default();
         let gesture = Runner::start({
@@ -300,8 +302,9 @@ impl Terminals {
 
     /// Opens `session`'s terminal: a screen of `grid`, alive, its PTY `pty`
     /// at that size, and its feeder started — the screen is built there.
-    /// Its views are those the last layout listed it with, if it listed
-    /// any: no later layout is waited for to show it.
+    /// Its size is frozen by what freezes every terminal's now. Its views
+    /// are those the last layout listed it with, if it listed any: no later
+    /// layout is waited for to show it.
     pub fn open(
         &self,
         session: SessionId,
@@ -328,6 +331,9 @@ impl Terminals {
                 .name("keepdeck-terminal-feeder".into())
                 .spawn(move || feeder.run(setup, inbound))
                 .map_err(|_| OpenError::NoThread)?;
+            for by in table.frozen.reasons() {
+                let _ = inbox.send(Inbound::Event(Event::Freeze { by, on: true }));
+            }
             if let Some(metrics) = table.metrics {
                 let _ = inbox.send(Inbound::View(views::Event::Metrics(metrics)));
             }
@@ -455,6 +461,17 @@ impl Terminals {
             let _ = entry
                 .inbox
                 .send(Inbound::View(views::Event::Metrics(metrics)));
+        }
+    }
+
+    /// `by` freezes every terminal's size from now, or no longer, as `on`
+    /// says — each one opened after's too, while it holds. What a frozen
+    /// size means is the terminal's machine's.
+    pub fn freeze(&self, by: FreezeBy, on: bool) {
+        let mut table = lock(&self.table);
+        table.frozen = table.frozen.with(by, on);
+        for entry in table.feeders.values() {
+            let _ = entry.inbox.send(Inbound::Event(Event::Freeze { by, on }));
         }
     }
 
