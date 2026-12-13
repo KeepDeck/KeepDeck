@@ -47,6 +47,7 @@ describe("deckCancelsDrag — which change of the deck ends a pointer drag", () 
     ["an agent joins the open team", { type: "addAgentPane", id: "ws-1", pane: member("p3", "team-ws-1") }],
     ["an agent whose tile it does not hold leaves", { type: "closeAgent", wsId: "ws-1", paneId: "p2", at: AT }],
     ["another pane is highlighted", { type: "selectPane", wsId: "ws-1", paneId: "p2" }],
+    ["another tile is minimized", { type: "toggleMinimize", wsId: "ws-1", paneId: "p2" }],
     ["the dock opens", { type: "toggleDock", wsId: "ws-1" }],
     ["the dock shows another tab", { type: "setDockTab", wsId: "ws-1", tabId: "files" }],
   ])("keeps a drag holding p1 when %s", (_change, action) => {
@@ -75,5 +76,17 @@ describe("deckCancelsDrag — which change of the deck ends a pointer drag", () 
     const closed = after({ type: "closeAgent", wsId: "ws-1", paneId: "p1", at: AT });
     expect(deckCancelsDrag(deck, closed, ["p1"])).toBe(true);
     expect(deckCancelsDrag(deck, closed, ["p2"])).toBe(false);
+  });
+
+  it("ends a drag whose tile is minimized off the grid", () => {
+    const minimized = after({ type: "toggleMinimize", wsId: "ws-1", paneId: "p1" });
+    expect(deckCancelsDrag(deck, minimized, ["p1"])).toBe(true);
+  });
+
+  it("ends a drag whose tile a suspend puts in the tray, not before", () => {
+    const asleep = after({ type: "suspendPanes", wsId: "ws-1", paneIds: ["p1"], at: AT });
+    expect(deckCancelsDrag(deck, asleep, ["p1"])).toBe(false);
+    const shelved = after({ type: "moveSuspendedToTray", wsId: "ws-1", paneId: "p1" }, asleep);
+    expect(deckCancelsDrag(asleep, shelved, ["p1"])).toBe(true);
   });
 });
