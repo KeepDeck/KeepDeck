@@ -72,6 +72,51 @@ describe("the hint channel", () => {
     expect(heard).not.toHaveBeenCalled();
   });
 
+  it("takes the plaque down at once on a key the agent gets, or text, telling its listeners — never on a Cmd chord", () => {
+    const heard = vi.fn();
+    channel.subscribe(heard);
+    channel.show(PLAQUE);
+    channel.heard({ kind: "key", meta: true });
+    expect(channel.current()).toBe(PLAQUE);
+    expect(heard).toHaveBeenCalledOnce();
+    channel.heard({ kind: "key", meta: false });
+    expect(channel.current()).toBeNull();
+    expect(heard).toHaveBeenCalledTimes(2);
+
+    channel.show(PLAQUE);
+    channel.heard({ kind: "text" });
+    expect(channel.current()).toBeNull();
+    expect(heard).toHaveBeenCalledTimes(4);
+    // Nothing shown: the input tells no one.
+    channel.heard({ kind: "key", meta: false });
+    expect(heard).toHaveBeenCalledTimes(4);
+  });
+
+  it("leaves a hint the person's input does not take down for its time", () => {
+    const heard = vi.fn();
+    channel.subscribe(heard);
+    channel.show(REFUSED);
+    channel.heard({ kind: "key", meta: false });
+    channel.heard({ kind: "text" });
+    expect(channel.current()).toBe(REFUSED);
+    expect(heard).toHaveBeenCalledOnce();
+  });
+
+  it("takes its timer down with a hint input took down: nothing goes off later, and the next hint stays its whole time", () => {
+    const heard = vi.fn();
+    channel.subscribe(heard);
+    channel.show(PLAQUE);
+    vi.advanceTimersByTime(5_000);
+    channel.heard({ kind: "text" });
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(HINT_SHOWN_MS);
+    expect(heard).toHaveBeenCalledTimes(2);
+
+    channel.show(REFUSED);
+    vi.advanceTimersByTime(HINT_SHOWN_MS - 1);
+    expect(channel.current()).toBe(REFUSED);
+  });
+
   it("dismisses the hint asked, while it is the one shown, its timer with it — and no other", () => {
     const heard = vi.fn();
     channel.subscribe(heard);

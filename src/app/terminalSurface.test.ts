@@ -12,6 +12,7 @@ import type { TerminalFact } from "../ipc/generated/terminal/TerminalFact";
 import type { ViewTerminal } from "../ipc/generated/terminal/ViewTerminal";
 import type { WindowPhase } from "../ipc/generated/window/WindowPhase";
 import type { Claim } from "../ipc/terminal";
+import type { PersonInput } from "../presentation/hints";
 import { heard, NO_FACTS } from "../presentation/terminal/surfaceFacts";
 
 // The terminal core's doors: what the surface sends each terminal, in order,
@@ -50,7 +51,7 @@ vi.mock("../ipc/terminal", () => ({
 }));
 
 import { createStageMeasure, type StageMeasures } from "./stageMeasure";
-import { startTerminalSurface, type Hole, type HoleCalls, type StageMeasuring, type TerminalSurface } from "./terminalSurface";
+import { startTerminalSurface, type Hole, type HoleCalls, type PersonHeard, type StageMeasuring, type TerminalSurface } from "./terminalSurface";
 import { NO_CALLS } from "./terminalSurface.test-support";
 import type { TerminalWindow } from "./terminalWindow";
 import { createWindowPhase, SHELL_HEIGHT, SHELL_WIDTH, type WindowPhaseOnPage } from "./windowPhase";
@@ -87,6 +88,9 @@ function stageOf(): StageMeasuring {
   return { phase: createWindowPhase({ subscribe: () => Promise.resolve() }), measure: createStageMeasure() };
 }
 
+/** Told of no input a hole hands its agent: for a case that reads none. */
+const NOBODY: PersonHeard = { heard() {} };
+
 /** A hole as TerminalHole renders it: its box, its text input in it. */
 function holeElement(): { element: HTMLElement; input: HTMLTextAreaElement } {
   const element = document.body.appendChild(document.createElement("div"));
@@ -103,6 +107,12 @@ function composition(type: string, data: string): Event {
   return Object.defineProperty(new Event(type), "data", { value: data });
 }
 
+/** A key event of `type`, as WebKit gives it — a keypress with the
+ * `charCode` it types: happy-dom's KeyboardEvent takes no `charCode`. */
+function keyed(type: "keydown" | "keypress", init: KeyboardEventInit, charCode = 0): KeyboardEvent {
+  return Object.defineProperty(new KeyboardEvent(type, { cancelable: true, ...init }), "charCode", { value: charCode });
+}
+
 /** Put `data` into the input as a browser does: its value, then `input` of
  * `inputType` — typing, unless said. */
 function typeInto(input: HTMLTextAreaElement, data: string, inputType = "insertText"): void {
@@ -117,6 +127,8 @@ describe("the terminal surface's holes, their text input", () => {
   let findings: Findings[];
   let held: Hole;
   let letGo: () => void;
+  /** The input the surface told it handed the agent, in order. */
+  let person: PersonInput[];
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -127,7 +139,8 @@ describe("the terminal surface's holes, their text input", () => {
     hole = holeElement();
     found = 0;
     findings = [];
-    held = startTerminalSurface(told.terminals, stageOf()).hole(hole.element, SESSION, { ...NO_CALLS, find: () => (found += 1), found: (said) => findings.push(said) });
+    person = [];
+    held = startTerminalSurface(told.terminals, stageOf(), { heard: (input) => person.push(input) }).hole(hole.element, SESSION, { ...NO_CALLS, find: () => (found += 1), found: (said) => findings.push(said) });
     letGo = held.release;
   });
 
@@ -283,6 +296,70 @@ describe("the terminal surface's holes, their text input", () => {
     told.tell({ kind: "caret", view: 2, col: 0, row: 0 });
     expect(hole.input.style.left).toBe("80px");
   });
+
+  it("tells each key it sends the agent, Cmd held or not, and sends it all the same", () => {
+    // A letter: its keydown waits, its keypress carries it — told once.
+    const down = keyed("keydown", { code: "KeyA", key: "a", keyCode: 65 });
+    hole.input.dispatchEvent(down);
+    expect(person).toEqual([]);
+    const press = keyed("keypress", { code: "KeyA", key: "a", keyCode: 97 }, 97);
+    hole.input.dispatchEvent(press);
+    expect(person).toEqual([{ kind: "key", meta: false }]);
+    expect(sent()).toEqual([{ kind: "key", view: 1, press: expect.objectContaining({ text: "a", meta: false }) }]);
+    expect(press.defaultPrevented).toBe(true);
+
+    // A named key, Enter and an arrow, and one with Cmd held.
+    for (const [key, keyCode] of [
+      ["Enter", 13],
+      ["ArrowUp", 38],
+    ] as const) {
+      hole.input.dispatchEvent(keyed("keydown", { key, keyCode }));
+    }
+    hole.input.dispatchEvent(keyed("keydown", { key: "ArrowLeft", keyCode: 37, metaKey: true }));
+    // A Cmd chord the classifier sends and leaves to the app.
+    const chord = keyed("keydown", { code: "KeyK", key: "k", keyCode: 75, metaKey: true });
+    hole.input.dispatchEvent(chord);
+    expect(person.slice(1)).toEqual([
+      { kind: "key", meta: false },
+      { kind: "key", meta: false },
+      { kind: "key", meta: true },
+      { kind: "key", meta: true },
+    ]);
+    expect(sent().slice(1).map((input) => (input.kind === "key" ? [input.press.key, input.press.meta] : input.kind))).toEqual([
+      ["Enter", false],
+      ["Up", false],
+      ["Left", true],
+      [expect.anything(), true],
+    ]);
+    expect(chord.defaultPrevented).toBe(false);
+  });
+
+  it("tells the text it sends the agent, and a composition as it begins", () => {
+    typeInto(hole.input, "hello");
+    expect(person).toEqual([{ kind: "text" }]);
+    hole.input.dispatchEvent(composition("compositionstart", ""));
+    expect(person).toEqual([{ kind: "text" }, { kind: "text" }]);
+    hole.input.value = "你";
+    hole.input.dispatchEvent(composition("compositionend", "你"));
+    vi.runAllTimers();
+    expect(person).toEqual([{ kind: "text" }, { kind: "text" }, { kind: "text" }]);
+    // What an undo puts in is sent nowhere, and told no one.
+    typeInto(hole.input, "x", "historyUndo");
+    expect(person).toHaveLength(3);
+  });
+
+  it("tells nothing of what gives the agent no key: a copy, a select all, a find, a paste, a modifier alone", () => {
+    told.tell({ kind: "selected", view: 1, has: true });
+    hole.input.dispatchEvent(keyed("keydown", { code: "KeyC", key: "c", keyCode: 67, metaKey: true }));
+    hole.input.dispatchEvent(new Event("copy", { cancelable: true }));
+    hole.input.dispatchEvent(keyed("keydown", { code: "KeyA", key: "a", keyCode: 65, metaKey: true }));
+    hole.input.dispatchEvent(keyed("keydown", { code: "KeyF", key: "f", keyCode: 70, metaKey: true }));
+    hole.input.dispatchEvent(new Event("paste", { cancelable: true }));
+    hole.input.dispatchEvent(keyed("keydown", { key: "Shift", keyCode: 16 }));
+    expect(person).toEqual([]);
+    expect(found).toBe(1);
+    expect(sent()).toEqual([{ kind: "pasteboard", view: 1 }]);
+  });
 });
 
 describe("the terminal surface's holes, the pointer and the wheel over them", () => {
@@ -330,7 +407,7 @@ describe("the terminal surface's holes, the pointer and the wheel over them", ()
     hinted = [];
     const calls: HoleCalls = { ...NO_CALLS, open: (link, at) => opened.push([link, at]), hint: (at) => hinted.push(at) };
     core.link = null;
-    letGo = startTerminalSurface(told.terminals, stageOf()).hole(hole.element, SESSION, calls).release;
+    letGo = startTerminalSurface(told.terminals, stageOf(), NOBODY).hole(hole.element, SESSION, calls).release;
   });
 
   afterEach(() => {
@@ -503,7 +580,7 @@ describe("the terminal surface's frame", () => {
     // Shown, as WebKit computes it: happy-dom computes no visibility.
     hole.element.style.visibility = "visible";
     hole.element.getBoundingClientRect = () => DOMRect.fromRect({ x: 100, y: 50, width: 400, height: 200 });
-    surface = startTerminalSurface(told.terminals, stageOf());
+    surface = startTerminalSurface(told.terminals, stageOf(), NOBODY);
     held = surface.hole(hole.element, SESSION, NO_CALLS);
     // The claim's answer is in: the first frame lays the hole out.
     await Promise.resolve();
@@ -612,7 +689,7 @@ describe("the terminal surface before its claim is answered", () => {
     const told = windowTold(new Promise<Claim>((resolve) => (answer = resolve)));
     told.tell({ kind: "scale", scale: 2 });
     told.tell({ kind: "cellMetrics", cell: { width: 16, height: 32 } });
-    const surface = startTerminalSurface(told.terminals, stageOf());
+    const surface = startTerminalSurface(told.terminals, stageOf(), NOBODY);
     /** A hole shown at `x`. */
     const shown = (x: number) => {
       const { element } = holeElement();
@@ -713,7 +790,7 @@ describe("the terminal surface's measure of the stage", () => {
     stage = document.body.appendChild(document.createElement("div"));
     stage.className = "deck__stage";
     at(stage, { x: 0, y: 40, width: 1000, height: 700 });
-    startTerminalSurface(told.terminals, { phase, measure: measures });
+    startTerminalSurface(told.terminals, { phase, measure: measures }, NOBODY);
     // The claim's answer is in: the first frame measures the stage.
     await Promise.resolve();
     frame();

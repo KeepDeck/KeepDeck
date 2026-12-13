@@ -1,8 +1,9 @@
 /**
  * The hints the page shows for a while over the deck: what one is about, as
- * codes, what it says, which hint an outcome of a team's shape shows, and
- * how long one stays. The one hint shown and its timer are the hint
- * channel's (app/hintChannel.ts); HintHost draws it.
+ * codes, what it says, which hint an outcome of a team's shape shows, what
+ * of the person's input takes one down, and how long one stays. The one
+ * hint shown and its timer are the hint channel's (app/hintChannel.ts);
+ * HintHost draws it.
  */
 import type { Refusal } from "../ipc/generated/arrangement/Refusal";
 import type { UndoKind } from "../ipc/generated/arrangement/UndoKind";
@@ -61,5 +62,23 @@ export function hintOfShape(workspaceId: string, team: string, answer: ShapeResu
       return answer.fault.kind === "unreachable" ? { kind: "shapeUnanswered" } : null;
     case "gone":
       return null;
+  }
+}
+
+/** The person's input a hole hands its agent: a key, Cmd held or not, or
+ * text — typed outside a composition, or a composition begun. */
+export type PersonInput = { kind: "key"; meta: boolean } | { kind: "text" };
+
+/** Whether `input` reaching an agent takes `hint` down: the plaque goes with
+ * any key or text the agent gets but a Cmd chord; no other hint goes with
+ * input. */
+export function takenDownBy(hint: Hint, input: PersonInput): boolean {
+  switch (hint.kind) {
+    case "shaped":
+      return input.kind === "text" || !input.meta;
+    case "stageFailed":
+    case "shapeRefused":
+    case "shapeUnanswered":
+      return false;
   }
 }

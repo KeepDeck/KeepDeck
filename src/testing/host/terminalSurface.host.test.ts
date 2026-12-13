@@ -114,7 +114,7 @@ describe("the page's terminal surface, on the app itself", () => {
     // The first layout — with no hole, empty — comes once the surface
     // starts on the claim, the marker at epoch 1.
     const watched = watchers();
-    const surface = startTerminalSurface(d.runtime.terminals, { phase: d.runtime.windowPhase, measure: d.runtime.stageMeasure });
+    const surface = startTerminalSurface(d.runtime.terminals, { phase: d.runtime.windowPhase, measure: d.runtime.stageMeasure }, d.runtime.hints);
     await until("the first layout was placed", () => displayed(host(), start).some((call) => call.display === "place"));
     expect(displayed(host(), start)).toEqual([
       { display: "attached", text: TERMINAL_TEXT },

@@ -14,6 +14,7 @@ import type { ViewId } from "../ipc/generated/terminal/ViewId";
 import { log } from "../ipc/log";
 import { claimTerminalWheel, copyTerminal, inputTerminal, layoutTerminals, searchTerminal, selectTerminal, terminalLink } from "../ipc/terminal";
 import { cellBox } from "../presentation/arrangement/geometry";
+import type { PersonInput } from "../presentation/hints";
 import { blurOf, DOCKED, FLOATING, FLOOR, floorCut, SCRIM_FILTERS, SCRIMS, STAGE, stageCut, type MeasuredScrim, type StageCut } from "../presentation/terminal/covers";
 import { createHolePointer, type PointerEventFields } from "../presentation/terminal/holePointer";
 import { createKeyClassifier, typesText, type KeyEventFields, type KeyVerdict } from "../presentation/terminal/keyClassifier";
@@ -65,6 +66,13 @@ export interface Hole {
 export interface StageMeasuring {
   phase: Pick<WindowPhaseOnPage, "inView" | "subscribe">;
   measure: Pick<StageMeasures, "set">;
+}
+
+/** Who is told of the person's input a hole hands its agent — a key sent,
+ * Cmd held or not, text typed, a composition begun — as it goes: told,
+ * never asked, so nothing it does holds the input back. */
+export interface PersonHeard {
+  heard(input: PersonInput): void;
 }
 
 /** The root's attribute that says how the page sits over the display
@@ -145,7 +153,10 @@ interface HeldHole {
  * method's candidates show at the cursor. While its view says it selects,
  * the copy chord and a copy copy the selection. Its Cmd+F calls its find;
  * its searches go to its view in the order of its input, and what its view
- * says its search finds goes to its `found`.
+ * says its search finds goes to its `found`. Each key it sends its agent,
+ * each text it types and each composition begun is told `person` as it
+ * goes; a copy, a select all, a find and a paste give the agent no key, and
+ * are not.
  *
  * The pointer over each hole is its view's too: a press, the moves of a
  * drag — inside the hole or out of it — and of a hover, at most one a
@@ -155,7 +166,7 @@ interface HeldHole {
  * window's scroll gesture for its view, at most once a frame, at the
  * pointer's point.
  */
-export function startTerminalSurface(terminals: TerminalWindow, { phase, measure }: StageMeasuring): TerminalSurface {
+export function startTerminalSurface(terminals: TerminalWindow, { phase, measure }: StageMeasuring, person: PersonHeard): TerminalSurface {
   const holes = new Map<ViewId, HeldHole>();
   let claimed: Claimed | null = null;
   let nextView: ViewId = 1;
@@ -307,7 +318,7 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
       const hole: HeldHole = { element, session, textarea, input: true, form: null, calls, selects: false, link: false };
       holes.set(view, hole);
       resized.observe(element);
-      const letInputGo = textarea ? takeInput(textarea, view, hole) : () => {};
+      const letInputGo = textarea ? takeInput(textarea, view, hole, person) : () => {};
       // A view's pointer shows text until the view says otherwise.
       element.style.cursor = pointerCursor("text");
       const letPointerGo = takePointer(hole, view);
@@ -376,9 +387,10 @@ function copy(session: SessionId, view: ViewId): void {
  * other input put in (an undo, a drop) is dropped. The input is emptied of
  * whatever it is sent, so it only ever holds what is not sent yet. A paste
  * reads the pasteboard in the terminal, and the input's focus is the view's
- * — let go with the input.
+ * — let go with the input. Each key sent, Cmd held or not, each text sent
+ * and each composition begun is told `person` beside what it sends.
  */
-function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole): () => void {
+function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole, person: PersonHeard): () => void {
   const { session } = hole;
   const classifier = createKeyClassifier();
   let composing = false;
@@ -403,6 +415,7 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole):
       case "send":
         if (verdict.cancel) cancel(event);
         send(session, { kind: "key", view, press: verdict.press });
+        person.heard({ kind: "key", meta: verdict.press.meta });
         return;
       case "copy":
         cancel(event);
@@ -422,7 +435,9 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole):
   function flush(): void {
     const text = textarea.value;
     textarea.value = "";
-    if (text !== "") send(session, { kind: "text", text, submit: false, by: "person", view });
+    if (text === "") return;
+    send(session, { kind: "text", text, submit: false, by: "person", view });
+    person.heard({ kind: "text" });
   }
 
   function endComposition(): void {
@@ -442,6 +457,7 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole):
     if (ending !== null) endComposition();
     composing = true;
     send(session, { kind: "compose", view, text: event.data });
+    person.heard({ kind: "text" });
   });
   on("compositionupdate", (event) => send(session, { kind: "compose", view, text: event.data }));
   on("compositionend", () => (ending = setTimeout(endComposition, 0)));

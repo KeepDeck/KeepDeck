@@ -1,17 +1,22 @@
 /**
  * The page's one hint over the deck, as it holds it: the hint shown now and
- * the timer that takes it down — or the hint's own button, before its time.
- * What a hint is, what it says and how long it stays are presentation's
+ * the timer that takes it down — or the person's input reaching an agent,
+ * or the hint's own button, before its time. What a hint is, what it says,
+ * what input takes it down and how long it stays are presentation's
  * (presentation/hints.ts); HintHost draws it. The runtime holds the one
- * channel; whoever has something to hint at shows it here.
+ * channel; whoever has something to hint at shows it here, and the
+ * terminals' surface tells it of the input it hands an agent.
  */
-import { HINT_SHOWN_MS, type Hint } from "../presentation/hints";
+import { HINT_SHOWN_MS, takenDownBy, type Hint, type PersonInput } from "../presentation/hints";
 
 export interface HintChannel {
   /** Show `hint` now, in place of the one shown, for HINT_SHOWN_MS from now. */
   show(hint: Hint): void;
   /** The hint shown now — the same object until it changes; null with none. */
   current(): Hint | null;
+  /** The person's `input` reached an agent: the hint shown down now, when
+   * that input takes it down (`takenDownBy`). */
+  heard(input: PersonInput): void;
   /** Take `hint` down now — only while it is the one shown. */
   dismiss(hint: Hint): void;
   /** Be told of each change of the hint shown. */
@@ -52,6 +57,9 @@ export function createHintChannel(): HintChannel {
       notify();
     },
     current: () => shown,
+    heard(input) {
+      if (shown !== null && takenDownBy(shown, input)) takeDown();
+    },
     dismiss(hint) {
       if (shown === hint) takeDown();
     },

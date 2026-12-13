@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Refusal } from "../ipc/generated/arrangement/Refusal";
 import { frameFaultText, NO_ANSWER, REFUSED_SHAPE, type FrameFaultCode } from "./arrangementWords";
-import { hintOfShape, hintView, type Hint } from "./hints";
+import { hintOfShape, hintView, takenDownBy, type Hint, type PersonInput } from "./hints";
 
 /** The names a workspace's panes go by, as the deck names them: none for a
  * pane it does not have. */
@@ -9,6 +9,7 @@ const NAMES: Record<string, Record<string, string>> = { "ws-1": { "pane-1": "lea
 const nameOf = (workspaceId: string, paneId: string) => NAMES[workspaceId]?.[paneId] ?? null;
 
 const PLAQUE: Hint = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "evenGrid" } };
+const STAGE_FAILED: Hint = { kind: "stageFailed", fault: { kind: "unreachable" } };
 const REFUSED: Hint = { kind: "shapeRefused", refusal: { kind: "nothingToUndo" } };
 const UNANSWERED: Hint = { kind: "shapeUnanswered" };
 
@@ -61,5 +62,21 @@ describe("the hint an item of a team's shape ends in", () => {
     expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "unchanged" } })).toBeNull();
     expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "undone", unhide: ["pane-2"] } })).toBeNull();
     expect(hintOfShape("ws-1", "team-1", { kind: "gone" })).toBeNull();
+  });
+});
+
+describe("what of the person's input takes a hint down", () => {
+  const KEY: PersonInput = { kind: "key", meta: false };
+  const CMD_KEY: PersonInput = { kind: "key", meta: true };
+  const TEXT: PersonInput = { kind: "text" };
+
+  it("takes the plaque down with any key the agent gets but a Cmd chord, and with text", () => {
+    expect([KEY, TEXT, CMD_KEY].map((input) => takenDownBy(PLAQUE, input))).toEqual([true, true, false]);
+  });
+
+  it("takes no other hint down", () => {
+    for (const hint of [STAGE_FAILED, REFUSED, UNANSWERED]) {
+      expect([KEY, TEXT, CMD_KEY].map((input) => takenDownBy(hint, input)), hint.kind).toEqual([false, false, false]);
+    }
   });
 });
