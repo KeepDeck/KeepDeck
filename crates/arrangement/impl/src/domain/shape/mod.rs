@@ -1,0 +1,144 @@
+//! A team's shape: the even grid, which is kept as nothing; the arrangement
+//! the person made, a tree of splits whose leaves are the team's panes; or a
+//! row another build wrote that this one cannot read, kept as it was.
+//!
+//! The rules it holds:
+//!
+//! - A SPLIT HAS TWO PARTS OR MORE. A split of one part is that part: the
+//!   normal form drops it, and the weight the split had among its siblings
+//!   is the part's there. No other arithmetic is done over the weights.
+//! - A WEIGHT IS A SHARE AGAINST ITS SIBLINGS, NOT A FRACTION: positive and
+//!   finite, any size.
+//! - A PANE STANDS IN ONE PLACE. A tree that names a pane twice, holds a
+//!   split of fewer than two parts, or a weight that is no positive finite
+//!   number is no shape: whoever reads one takes it as unreadable.
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeSet;
+
+use keepdeck_lifecycle_api::PaneId;
+
+/// How a split lays its parts: `Across` — left to right, side by side;
+/// `Down` — top to bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    Across,
+    Down,
+}
+
+/// A team's arrangement: a pane's tile (`Leaf`), or its space split along
+/// `axis` into `parts`, each its share by its weight.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tree {
+    Leaf { pane: PaneId },
+    Split { axis: Axis, parts: Vec<Part> },
+}
+
+/// One part of a split: its `tree`, and its `weight` — its share of the
+/// split against its siblings'.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    pub weight: f64,
+    pub tree: Tree,
+}
+
+/// A team's row another build wrote, which this one cannot read: its text
+/// as it was, so it is written back as it was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept(pub String);
+
+/// A team's shape: the even grid (`Even`); the arrangement the person made
+/// (`Custom`); or a row this build cannot read (`Unreadable`), which lays
+/// as the even grid and is kept.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shape {
+    Even,
+    Custom(Tree),
+    Unreadable(Kept),
+}
+
+/// What Undo takes back: a team's `Shape` before a change, or the members a
+/// gesture `Minimized`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    Shape(Shape),
+    Minimized(Vec<PaneId>),
+}
+
+impl Tree {
+    /// The panes on the tree's leaves, in the order it is walked: each
+    /// split's parts in their order, depth first.
+    pub fn places(&self) -> Vec<PaneId> {
+        let mut places = Vec::new();
+        self.walk(&mut places);
+        places
+    }
+
+    fn walk(&self, places: &mut Vec<PaneId>) {
+        match self {
+            Tree::Leaf { pane } => places.push(*pane),
+            Tree::Split { parts, .. } => {
+                for part in parts {
+                    part.tree.walk(places);
+                }
+            }
+        }
+    }
+
+    /// Whether the tree is a shape: every split of two parts or more, every
+    /// weight positive and finite, no pane in two places.
+    pub fn valid(&self) -> bool {
+        let mut seen = BTreeSet::new();
+        self.well_formed() && self.places().into_iter().all(|pane| seen.insert(pane))
+    }
+
+    fn well_formed(&self) -> bool {
+        match self {
+            Tree::Leaf { .. } => true,
+            Tree::Split { parts, .. } => {
+                parts.len() >= 2
+                    && parts.iter().all(|part| {
+                        part.weight.is_finite() && part.weight > 0.0 && part.tree.well_formed()
+                    })
+            }
+        }
+    }
+
+    /// The tree in its normal form: a split of one part is that part, a
+    /// split of none is nothing — none when nothing is left.
+    pub fn normal(&self) -> Option<Tree> {
+        self.keep(&|_| true)
+    }
+
+    /// The tree with only the leaves of the panes `keeps` holds to, in its
+    /// normal form: a group a leaf leaves closes up by the weights of the
+    /// parts that stay, the leaf's own weight thrown away; a part with no
+    /// leaf left goes; a split left with one part is that part. None when
+    /// no leaf stays.
+    pub fn keep<F: Fn(PaneId) -> bool>(&self, keeps: &F) -> Option<Tree> {
+        match self {
+            Tree::Leaf { pane } => keeps(*pane).then(|| self.clone()),
+            Tree::Split { axis, parts } => {
+                let mut kept: Vec<Part> = parts
+                    .iter()
+                    .filter_map(|part| {
+                        part.tree.keep(keeps).map(|tree| Part {
+                            weight: part.weight,
+                            tree,
+                        })
+                    })
+                    .collect();
+                match kept.len() {
+                    0 => None,
+                    1 => kept.pop().map(|part| part.tree),
+                    _ => Some(Tree::Split {
+                        axis: *axis,
+                        parts: kept,
+                    }),
+                }
+            }
+        }
+    }
+}

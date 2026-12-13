@@ -9,6 +9,8 @@
 //!   stage's area;
 //! - [`machine`] — the one arrangement of the app: the chrome the page fed
 //!   it, the reference window, and the number of the last message it took;
+//! - [`shape`] — a team's shape: the even grid, the tree of splits the
+//!   person made, or a row this build cannot read;
 //! - [`tile`] — a tile's first size: the cells of its hole, where it is
 //!   first shown, at the stage's area of its workspace.
 
@@ -16,4 +18,5 @@ pub mod chrome;
 pub mod even;
 pub mod frame;
 pub mod machine;
+pub mod shape;
 pub mod tile;
