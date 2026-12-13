@@ -171,9 +171,12 @@ describe("usePaneDrag — a file row dragged onto a pane, through the app's drag
     expect(clicks).toBe(0);
   });
 
-  it("ends the drag when the window loses focus: the label goes, the release drops nothing", async () => {
+  it.each<[string, () => void]>([
+    ["the window loses focus", () => window.dispatchEvent(new FocusEvent("blur"))],
+    ["the pointer is cancelled", () => pane.dispatchEvent(pointerEvent("pointercancel", OVER_PANE))],
+  ])("ends the drag when %s: the label goes, the release drops nothing", async (_how, lose) => {
     press(10);
-    window.dispatchEvent(new FocusEvent("blur"));
+    lose();
     expect(ghost()).toBeNull();
     await release();
     expect(panes.sent).toEqual([]);

@@ -186,7 +186,7 @@ describe("usePointerDrag", () => {
     expect(events).toEqual([]);
   });
 
-  it("ends a gesture when the window loses the pointer, resizes, hides or opens a context menu", () => {
+  it("ends a gesture when the pointer is cancelled, the window loses it, resizes, hides or opens a context menu", () => {
     render("only");
     const hidden = () => {
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
@@ -197,6 +197,7 @@ describe("usePointerDrag", () => {
       }
     };
     const ends: [string, () => void][] = [
+      ["pointercancel", () => source().dispatchEvent(pointerEvent("pointercancel"))],
       ["blur", () => window.dispatchEvent(new FocusEvent("blur"))],
       ["resize", () => window.dispatchEvent(new UIEvent("resize"))],
       ["hidden", hidden],
@@ -207,6 +208,7 @@ describe("usePointerDrag", () => {
       act(end);
     }
     expect(events.filter((e) => e.startsWith("cancel:"))).toEqual([
+      "cancel:only:lost-window",
       "cancel:only:lost-window",
       "cancel:only:resize",
       "cancel:only:lost-window",
