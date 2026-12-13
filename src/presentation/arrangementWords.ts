@@ -6,10 +6,11 @@
  */
 import type { FrameRefusal } from "../ipc/generated/arrangement/FrameRefusal";
 
-/** Why no frames came, as these words read it: the frame door's refusal, by
- * its code, or no answer from the door at all — the fault the page's frame
- * door hands over (ipc/arrangement.ts), which presentation does not import. */
-export type FrameFault = { kind: "refused"; why: FrameRefusal } | { kind: "unreachable" };
+/** Why no frames came, as the code these words read: the frame door's
+ * refusal, by its code, or no answer from the door at all. Presentation does
+ * not import the door's own FrameFault (ipc/arrangement.ts); the app hands
+ * that over as this, and the compiler holds it to this shape there. */
+export type FrameFaultCode = { kind: "refused"; why: FrameRefusal } | { kind: "unreachable" };
 
 /** The door's refusals, each in its own words — keyed by every code the door
  * has, so a new code from Rust does not compile until it is worded. */
@@ -20,7 +21,7 @@ const REFUSED: Record<FrameRefusal["kind"], string> = {
 /** What the stage's layout says when its frames do not come — one sentence
  * per way: the door's refusal, by its code, and no answer at all. The code
  * itself goes to the log, so no answer points there. */
-export function frameFaultText(fault: FrameFault): string {
+export function frameFaultText(fault: FrameFaultCode): string {
   switch (fault.kind) {
     case "refused":
       return REFUSED[fault.why.kind];

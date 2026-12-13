@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { frameFaultText, type FrameFault } from "./arrangementWords";
+import { frameFaultText, type FrameFaultCode } from "./arrangementWords";
 
-const refused: FrameFault = { kind: "refused", why: { kind: "noChrome" } };
-const unreachable: FrameFault = { kind: "unreachable" };
+const refused: FrameFaultCode = { kind: "refused", why: { kind: "noChrome" } };
+const unreachable: FrameFaultCode = { kind: "unreachable" };
 
 describe("the stage's layout words", () => {
   it("say each way the frames do not come in a sentence of its own", () => {
