@@ -172,6 +172,8 @@ describe("which agents rise, and when, on the host", () => {
       const team = await d.teamUp("api", { kind: "existing", cwd: folder });
       const paneId = await d.addAgent({ role: "lead", team });
       const session = await d.upAndBound(paneId);
+      // The launch holds the pane until the deck that binds it is saved.
+      await d.deckSaved();
       expect(await d.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });
       await host().until("suspended", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none", 15_000);
       return { ws, team, paneId, session, folder, suspended: d.pane(paneId).idle, launched: d.launches(paneId).length };
@@ -288,6 +290,8 @@ describe("which agents rise, and when, on the host", () => {
           const team = d.pane(running).team.teamId;
           const suspended = await d.addAgent({ role: "impl-1", team });
           await d.upAndBound(suspended);
+          // The launch holds the pane until the deck that binds it is saved.
+          await d.deckSaved();
           expect(await d.runtime.orchestrator.suspend(one.id, suspended)).toEqual({ kind: "suspending" });
           await host().until("suspended", () => d.phase(suspended) === "suspended" && d.settled() && d.slot(suspended) === "none", 15_000);
           const lost = await d.addAgent({ role: "reviewer-1", team });
