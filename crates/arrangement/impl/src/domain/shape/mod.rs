@@ -67,6 +67,13 @@ pub enum Step {
     Minimized(Vec<PaneId>),
 }
 
+/// Which side of a pane in its group another stands on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Side {
+    Before,
+    After,
+}
+
 impl Tree {
     /// The panes on the tree's leaves, in the order it is walked: each
     /// split's parts in their order, depth first.
@@ -140,5 +147,57 @@ impl Tree {
                 }
             }
         }
+    }
+
+    /// Stand `pane` in `anchor`'s group, on `side` of it, weighing as
+    /// `anchor` does. A tree that is `anchor`'s leaf alone becomes the two
+    /// side by side, as the even grid lays two. No leaf holds `anchor`: the
+    /// tree stays as it is.
+    pub(crate) fn stand_beside(&mut self, anchor: PaneId, pane: PaneId, side: Side) {
+        if self.is_leaf_of(anchor) {
+            let (first, second) = match side {
+                Side::Before => (pane, anchor),
+                Side::After => (anchor, pane),
+            };
+            *self = pair(Axis::Across, first, second);
+            return;
+        }
+        self.beside_in(anchor, pane, side);
+    }
+
+    /// Whether `pane` was stood beside `anchor` in a split of this tree.
+    fn beside_in(&mut self, anchor: PaneId, pane: PaneId, side: Side) -> bool {
+        let Tree::Split { parts, .. } = self else {
+            return false;
+        };
+        if let Some(at) = parts.iter().position(|part| part.tree.is_leaf_of(anchor)) {
+            let weight = parts[at].weight;
+            let at = match side {
+                Side::Before => at,
+                Side::After => at + 1,
+            };
+            let tree = Tree::Leaf { pane };
+            parts.insert(at, Part { weight, tree });
+            return true;
+        }
+        parts
+            .iter_mut()
+            .any(|part| part.tree.beside_in(anchor, pane, side))
+    }
+
+    fn is_leaf_of(&self, pane: PaneId) -> bool {
+        matches!(self, Tree::Leaf { pane: here } if *here == pane)
+    }
+}
+
+/// The split along `axis` of `first` and `second`, equal.
+fn pair(axis: Axis, first: PaneId, second: PaneId) -> Tree {
+    let part = |pane| Part {
+        weight: 1.0,
+        tree: Tree::Leaf { pane },
+    };
+    Tree::Split {
+        axis,
+        parts: vec![part(first), part(second)],
     }
 }

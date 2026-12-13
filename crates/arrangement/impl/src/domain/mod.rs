@@ -3,7 +3,10 @@
 //!
 //! - [`chrome`] — the numbers of the page's chrome a frame is laid in, and
 //!   the reference window;
-//! - [`even`] — the even grid: how many tiles stand in each row;
+//! - [`even`] — the even grid: how many tiles stand in each row, its tree,
+//!   and whether a shape is it;
+//! - [`fix`] — a team's first arrangement: the picture the person sees,
+//!   fixed as a tree, the members hidden kept a place;
 //! - [`frame`] — the frame of a team: its tiles, and the lines they stand on
 //!   as forms of the box's size, and each tile's hole as a form of the
 //!   stage's area;
@@ -16,6 +19,7 @@
 
 pub mod chrome;
 pub mod even;
+pub mod fix;
 pub mod frame;
 pub mod machine;
 pub mod shape;

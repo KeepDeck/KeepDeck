@@ -1,6 +1,6 @@
 use keepdeck_lifecycle_api::PaneId;
 
-use super::{Axis, Part, Tree};
+use super::{Axis, Part, Side, Tree};
 
 pub(crate) fn leaf(pane: u64) -> Tree {
     Tree::Leaf { pane: PaneId(pane) }
@@ -181,4 +181,57 @@ fn a_group_with_no_leaf_left_goes_whole() {
         Some(leaf(1))
     );
     assert_eq!(lead_and_two().keep(&|_| false), None);
+}
+
+#[test]
+fn a_pane_stood_beside_another_joins_its_group_weighing_as_it_does() {
+    let mut after = lead_and_two();
+    after.stand_beside(PaneId(2), PaneId(7), Side::After);
+    let mut before = lead_and_two();
+    before.stand_beside(PaneId(2), PaneId(7), Side::Before);
+    let column = |ids: [u64; 3]| {
+        split(
+            Axis::Across,
+            vec![
+                (3.0, leaf(1)),
+                (
+                    2.0,
+                    split(Axis::Down, ids.map(|id| (1.0, leaf(id))).to_vec()),
+                ),
+            ],
+        )
+    };
+    assert_eq!(after, column([2, 7, 3]));
+    assert_eq!(before, column([7, 2, 3]));
+    // Beside the lead, at the lead's weight.
+    let mut tree = lead_and_two();
+    tree.stand_beside(PaneId(1), PaneId(7), Side::After);
+    assert_eq!(tree.places(), panes(&[1, 7, 2, 3]));
+    let Tree::Split { parts, .. } = &tree else {
+        panic!("a split: {tree:?}");
+    };
+    assert_eq!(parts[1].weight, 3.0);
+}
+
+#[test]
+fn a_pane_stood_beside_a_lone_leaf_stands_across_with_it() {
+    let mut after = leaf(1);
+    after.stand_beside(PaneId(1), PaneId(2), Side::After);
+    assert_eq!(
+        after,
+        split(Axis::Across, vec![(1.0, leaf(1)), (1.0, leaf(2))])
+    );
+    let mut before = leaf(1);
+    before.stand_beside(PaneId(1), PaneId(2), Side::Before);
+    assert_eq!(
+        before,
+        split(Axis::Across, vec![(1.0, leaf(2)), (1.0, leaf(1))])
+    );
+}
+
+#[test]
+fn a_pane_stood_beside_no_place_leaves_the_tree_as_it_is() {
+    let mut tree = lead_and_two();
+    tree.stand_beside(PaneId(9), PaneId(7), Side::After);
+    assert_eq!(tree, lead_and_two());
 }

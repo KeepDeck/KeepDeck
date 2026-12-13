@@ -11,7 +11,7 @@ use crate::domain::shape::tests::{leaf, split};
 use crate::domain::shape::{Axis, Shape};
 
 /// The page's chrome, as its cascade holds it.
-const CHROME: Chrome = Chrome {
+pub(crate) const CHROME: Chrome = Chrome {
     gap: 6.0,
     padding: Padding {
         top: 0.0,
@@ -28,7 +28,7 @@ const CHROME: Chrome = Chrome {
 };
 
 /// A cell of 16 × 32 physical px at 2×: 8 × 16 CSS px, overlay scrollbars.
-const CELL: CellFacts = CellFacts {
+pub(crate) const CELL: CellFacts = CellFacts {
     cell: CellMetrics {
         width: 16,
         height: 32,
@@ -357,7 +357,7 @@ fn a_pane_of_no_member_is_refused_whatever_the_facts() {
 
 /// The reference the arrangement is judged in: the least window, 800 × 500,
 /// with [`CHROME`] and [`CELL`].
-const AT: Reference3 = Reference3 {
+pub(crate) const AT: Reference3 = Reference3 {
     reference: Reference {
         width: 800.0,
         height: 500.0,
