@@ -27,6 +27,7 @@
 /* After status.css: the team cards' dots ride the ladder's tokens. */
 @import "./teamCards.css";
 @import "./terminal.css";
+@import "./hint.css";
 @import "./history.css";
 @import "./overlay.css";
 @import "./tooltip.css";

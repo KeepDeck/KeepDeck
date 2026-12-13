@@ -57,6 +57,7 @@ import { tileAskOf } from "../presentation/stage/frameKey";
 import { dockColumn, dockFactsOf } from "../presentation/stage/dockColumn";
 import { createDeckWrites } from "./deckWrites";
 import { createStageActions } from "./stageActions";
+import { createHintChannel } from "./hintChannel";
 import {
   askLease,
   bootHandshake,
@@ -240,6 +241,9 @@ export function createAppRuntime(
   // The deck's one queue of writes: its writers write through it one step at
   // a time, each step only once the frames of the deck it makes are in.
   const deckWrites = createDeckWrites(deckStore, stageFrames);
+  // The page's one hint over the deck: the hint shown now and the timer that
+  // takes it down; HintHost draws it.
+  const hints = createHintChannel();
   // The stage's writer: the view's actions that move a frame's key — a team
   // entered or left, a pane minimized, back from the tray, maximized, woken,
   // revealed — each one write of that queue.
@@ -675,6 +679,7 @@ export function createAppRuntime(
     terminals,
     paneInputFocus,
     stageActions,
+    hints,
     paneViewActions,
     windowPhase,
     stageMeasure,
@@ -805,6 +810,7 @@ export function createAppRuntime(
       application.dispose();
       terminals.dispose();
       deckWrites.dispose();
+      hints.dispose();
       stageFrames.dispose();
       arrangementFeed.dispose();
       windowPhase.dispose();

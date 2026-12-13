@@ -10,6 +10,7 @@ import type { AppRuntime } from "./app/runtime";
 import { DeckBar } from "./components/deck/DeckBar";
 import { DeckStage } from "./components/DeckStage";
 import { DockPanel } from "./components/dock/DockPanel";
+import { HintHost } from "./components/HintHost";
 import { notificationCenter } from "./app/notificationCenter";
 import { PluginOverlays } from "./components/PluginOverlays";
 import { SettingsDialog } from "./components/settings/SettingsDialog";
@@ -544,6 +545,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
             mode={dock}
           />
         )}
+        <HintHost channel={runtime.hints} />
       </div>
       </div>
       <PluginOverlays />

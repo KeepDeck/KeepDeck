@@ -23,6 +23,7 @@ export { createAgentStatusTracker, type AgentStatusTracker } from "./agentStatus
 export { createUsageManager, type UsageManager } from "./usageManager";
 export { createFileOpenManager, type FileOpenManager } from "./fileOpenManager";
 export { createNotificationCenter, type NotificationCenter, type NotifyInput } from "./notificationCenter";
+export { createHintChannel, type HintChannel } from "./hintChannel";
 export {
   createSessionIndexManager,
   type SessionIndexManager,

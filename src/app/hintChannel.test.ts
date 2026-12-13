@@ -1,0 +1,82 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HINT_SHOWN_MS, type Hint } from "../presentation/hints";
+import { createHintChannel, type HintChannel } from "./hintChannel";
+
+const REFUSED: Hint = { kind: "stageFailed", fault: { kind: "refused", why: { kind: "noChrome" } } };
+const UNREACHABLE: Hint = { kind: "stageFailed", fault: { kind: "unreachable" } };
+
+let channel: HintChannel;
+beforeEach(() => {
+  vi.useFakeTimers();
+  channel = createHintChannel();
+});
+afterEach(() => {
+  channel.dispose();
+  vi.useRealTimers();
+});
+
+describe("the hint channel", () => {
+  it("shows nothing until a hint is shown", () => {
+    expect(channel.current()).toBeNull();
+  });
+
+  it("shows a hint at once, telling its listeners, and the same hint until it changes", () => {
+    const heard = vi.fn();
+    channel.subscribe(heard);
+    channel.show(REFUSED);
+    expect(channel.current()).toBe(REFUSED);
+    expect(heard).toHaveBeenCalledOnce();
+    // A stable snapshot: what a reader of the store compares.
+    expect(channel.current()).toBe(channel.current());
+  });
+
+  it("keeps a hint for HINT_SHOWN_MS, then takes it down and tells its listeners", () => {
+    const heard = vi.fn();
+    channel.subscribe(heard);
+    channel.show(REFUSED);
+    vi.advanceTimersByTime(HINT_SHOWN_MS - 1);
+    expect(channel.current()).toBe(REFUSED);
+    expect(heard).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(1);
+    expect(channel.current()).toBeNull();
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows a second hint in place of the first, for its own HINT_SHOWN_MS", () => {
+    channel.show(REFUSED);
+    vi.advanceTimersByTime(5_000);
+    channel.show(UNREACHABLE);
+    expect(channel.current()).toBe(UNREACHABLE);
+    // Where the first would have gone, the second stays.
+    vi.advanceTimersByTime(HINT_SHOWN_MS - 5_000);
+    expect(channel.current()).toBe(UNREACHABLE);
+    vi.advanceTimersByTime(5_000 - 1);
+    expect(channel.current()).toBe(UNREACHABLE);
+    vi.advanceTimersByTime(1);
+    expect(channel.current()).toBeNull();
+  });
+
+  it("stops being told: a listener that left hears nothing more", () => {
+    const heard = vi.fn();
+    const leave = channel.subscribe(heard);
+    leave();
+    channel.show(REFUSED);
+    vi.advanceTimersByTime(HINT_SHOWN_MS);
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it("goes for good once disposed: the hint down, its timer gone, a hint shown after it nothing", () => {
+    const heard = vi.fn();
+    channel.subscribe(heard);
+    channel.show(REFUSED);
+    heard.mockClear();
+    channel.dispose();
+    expect(channel.current()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+    channel.show(UNREACHABLE);
+    expect(channel.current()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(HINT_SHOWN_MS);
+    expect(heard).not.toHaveBeenCalled();
+  });
+});
