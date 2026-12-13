@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 /** No answer from the arrangement's ask door. */
-const UNANSWERED: AskAnswer = { kind: "fault", fault: { kind: "unreachable" } };
+const UNANSWERED: AskAnswer = { kind: "fault", fault: { kind: "unreachable", error: "no app" } };
 
 /** The arrangement's ask door, as a test of the stage's writer holds it:
  * the asks, in the order asked, each answered with the next answer set —
@@ -303,7 +303,7 @@ describe("a team's shape, from the stage's writer", () => {
 
     expect(write).not.toHaveBeenCalled();
     expect(deck.store.getSnapshot()).toBe(before);
-    expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining("evenGrid of team-1"));
+    expect(warn).toHaveBeenCalledExactlyOnceWith("web:stage", expect.stringMatching(/evenGrid of team-1: no app$/));
     expect(deck.hints.current()).toEqual({ kind: "shapeUnanswered" });
   });
 

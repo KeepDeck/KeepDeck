@@ -13,7 +13,6 @@ import type { Snapshot } from "./generated/arrangement/Snapshot";
 import type { TileAsk } from "./generated/arrangement/TileAsk";
 import type { TileRefusal } from "./generated/arrangement/TileRefusal";
 import type { TeamId } from "./generated/lifecycle/TeamId";
-import { log } from "./log";
 
 /**
  * The arrangement's Rust surface (keepdeck-arrangement): the one machine of
@@ -44,8 +43,9 @@ export async function arrangementFeed(feed: Feed): Promise<FeedAnswer> {
 }
 
 /** Why the ask door gave no answer: none at all — the machine gave none,
- * or the door was not reached. */
-export type AskFault = { kind: "unreachable" };
+ * or the door was not reached — with what the failed call threw, as text
+ * for the log of whoever asked. */
+export type AskFault = { kind: "unreachable"; error: string };
 
 /** The ask door's answer — the intent's outcome and the version of the
  * machine's state it was answered in — or why none came. */
@@ -56,14 +56,13 @@ export type AskAnswer = { kind: "answered"; answered: Answered } | { kind: "faul
  * was answered in — the scale `arrangementFrame`'s `rev` is said on, so a
  * frame of that version or a newer one shows what the outcome made. Never
  * thrown: the door has no refusal of its own, so whatever a failed call
- * threw is no answer, and the log says what it was. */
+ * threw is no answer, and what it was goes with the fault. */
 export async function arrangementAsk(team: TeamId, intent: Intent): Promise<AskAnswer> {
   try {
     const answered = await invoke<Answered>("arrangement_ask", { team, intent });
     return { kind: "answered", answered };
   } catch (thrown) {
-    log.warn("web:arrangement", `asking ${intent.kind} of ${team} got no answer: ${errorMessage(thrown)}`);
-    return { kind: "fault", fault: { kind: "unreachable" } };
+    return { kind: "fault", fault: { kind: "unreachable", error: errorMessage(thrown) } };
   }
 }
 

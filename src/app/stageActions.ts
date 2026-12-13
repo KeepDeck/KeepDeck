@@ -100,7 +100,7 @@ export function createStageActions(
   async function shaped(workspaceId: string, team: string, intent: Intent, asker: ShapeAsker): Promise<ShapeResult> {
     const answer = await arrangement.ask(team, intent);
     if (answer.kind === "fault") {
-      log.warn("web:stage", `the layout's ask got no answer: ${intent.kind} of ${team}`);
+      log.warn("web:stage", `the layout's ask got no answer: ${intent.kind} of ${team}: ${answer.fault.error}`);
       return { kind: "unanswered" };
     }
     const { rev, outcome } = answer.answered;

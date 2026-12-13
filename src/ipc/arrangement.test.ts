@@ -90,18 +90,21 @@ describe("arrangement ipc", () => {
     expect(log.warn).not.toHaveBeenCalled();
   });
 
-  it("arrangementAsk tells anything thrown as no answer, never throws, and logs what was thrown", async () => {
+  it("arrangementAsk tells anything thrown as no answer, never throws, and hands what was thrown on with the fault, logging nothing itself", async () => {
     // The door's no answer crosses as null; a door not reached throws a sentence.
-    for (const thrown of [null, { kind: "nothingToUndo" }, "no app", new Error("no app"), undefined]) {
+    for (const thrown of [null, { kind: "nothingToUndo" }, "no app", undefined]) {
       invoke.mockRejectedValueOnce(thrown);
       await expect(arrangementAsk("team-1", { kind: "undo" })).resolves.toEqual({
         kind: "fault",
-        fault: { kind: "unreachable" },
+        fault: { kind: "unreachable", error: expect.any(String) },
       });
     }
-    expect(log.warn).toHaveBeenCalledTimes(5);
-    expect(log.warn).toHaveBeenLastCalledWith("web:arrangement", expect.stringContaining("undo of team-1"));
-    expect(log.warn).toHaveBeenNthCalledWith(4, "web:arrangement", expect.stringContaining("no app"));
+    invoke.mockRejectedValueOnce(new Error("no app"));
+    await expect(arrangementAsk("team-1", { kind: "undo" })).resolves.toEqual({
+      kind: "fault",
+      fault: { kind: "unreachable", error: "no app" },
+    });
+    expect(log.warn).not.toHaveBeenCalled();
   });
 
   it("arrangementFrame tells its refusal by its code, and anything else thrown as no answer", async () => {
