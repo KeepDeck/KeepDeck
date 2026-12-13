@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { workspaceMenuView } from "./workspaceCrumbView";
+import type { TeamShape } from "../ipc/generated/arrangement/TeamShape";
+import { layoutMark, workspaceMenuView } from "./workspaceCrumbView";
 
 const TARGET = { moveUp: null, moveDown: { after: "b" } };
 const summary = (surface: "mark" | "crumb") =>
@@ -41,5 +42,25 @@ describe("workspaceMenuView", () => {
       "Archive",
       "| Close workspace",
     ]);
+  });
+});
+
+describe("layoutMark", () => {
+  const shape = (custom: boolean): TeamShape => ({
+    team: "team-1",
+    custom,
+    places: ["pane-1", "pane-2"],
+    lead: "pane-1",
+    offers: { even: { kind: "open" }, leadOthers: { kind: "open" }, undo: { kind: "refused", refusal: { kind: "nothingToUndo" } } },
+    undo: null,
+  });
+
+  it("marks a team the person laid out themselves, and says so in its tip", () => {
+    expect(layoutMark(shape(true))).toEqual({ glyph: "◧", tip: "Custom layout" });
+  });
+
+  it("marks neither the even grid nor a shape not heard yet", () => {
+    expect(layoutMark(shape(false))).toBeNull();
+    expect(layoutMark(null)).toBeNull();
   });
 });

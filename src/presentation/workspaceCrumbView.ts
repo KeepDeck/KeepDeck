@@ -6,6 +6,8 @@
  */
 
 import type { WorkspacePlace } from "../domain/deck";
+import type { TeamShape } from "../ipc/generated/arrangement/TeamShape";
+import { SHAPE_WORDS } from "./arrangementWords";
 
 /** The workspace on screen, as the bar's crumb names it and its menu acts
  * on it. */
@@ -111,4 +113,17 @@ export function workspaceMenuView(
   return ORDER[surface].flatMap((group, g) =>
     group.flatMap((kind) => lines[kind]).map((line, i) => ({ ...line, separatorBefore: g > 0 && i === 0 })),
   );
+}
+
+/** The mark a team's crumb wears beside its name while the person's own
+ * layout stands: the glyph, and the tip that says it. */
+export interface LayoutMark {
+  glyph: string;
+  tip: string;
+}
+
+/** The custom-layout mark of a team whose shape is `shape` — its own layout
+ * — or null for the even grid, or a shape not heard yet. */
+export function layoutMark(shape: TeamShape | null): LayoutMark | null {
+  return shape?.custom ? { glyph: SHAPE_WORDS.mark.glyph, tip: SHAPE_WORDS.mark.tip } : null;
 }
