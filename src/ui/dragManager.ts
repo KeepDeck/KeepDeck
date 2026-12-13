@@ -78,7 +78,8 @@ export interface DragManager {
  * and Escape end it. An Escape that ends a started gesture is the gesture's
  * own: stopped on the window in capture, it reaches nothing past it — an
  * agent's terminal included. One that ends a press not yet a gesture goes
- * on. */
+ * on. A started gesture cancelled while its button is held leaves that
+ * press's release no click. */
 export function createDragManager(): DragManager {
   let session: { cancel(reason: CancelReason): void } | null = null;
 
@@ -112,6 +113,7 @@ export function createDragManager(): DragManager {
       end();
       if (!own.dragging) return;
       drag.onCancel?.(frame, reason);
+      if (reason !== "replaced") swallowReleaseOf(own.pointerId);
     };
 
     const beginDrag = (ev: PointerEvent | null) => {
@@ -434,6 +436,28 @@ function onWindow<K extends keyof WindowEventMap>(
 ): () => void {
   window.addEventListener(type, listener, capture);
   return () => window.removeEventListener(type, listener, capture);
+}
+
+/** A started gesture was cancelled with its button still held: the release
+ * of that same press clicks nothing — the press was the gesture's. A new
+ * press first means that one was released out of the page's sight, and the
+ * new one's click is its own. */
+function swallowReleaseOf(pointerId: number): void {
+  const forget = () => {
+    for (const off of watching) off();
+  };
+  const watching = [
+    onWindow(
+      "pointerup",
+      (event) => {
+        if (event.pointerId !== pointerId) return;
+        forget();
+        suppressNextClick();
+      },
+      true,
+    ),
+    onWindow("pointerdown", forget, true),
+  ];
 }
 
 function suppressNextClick(): void {

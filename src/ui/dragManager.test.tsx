@@ -85,6 +85,12 @@ describe("usePointerDrag", () => {
     act(() => void field.dispatchEvent(event));
     return event;
   };
+  /** The press released, and the click the browser makes of it. */
+  const release = () =>
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointerup"));
+      source().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
 
   it("arms a long-press drag at 300ms and uses the latest callbacks", () => {
     render("old");
@@ -224,6 +230,34 @@ describe("usePointerDrag", () => {
     const typed = escape();
     expect(heard).toBe(1);
     expect(typed.defaultPrevented).toBe(false);
+  });
+
+  it("gives a press whose gesture Escape cancelled no click on its release", () => {
+    render("only");
+    startGesture();
+    escape();
+    release();
+    expect(clicks).toBe(0);
+  });
+
+  it("still clicks a press that Escape ended before it became a gesture", () => {
+    render("only");
+    act(() => {
+      source().dispatchEvent(pointerEvent("pointerdown"));
+      vi.advanceTimersByTime(100);
+    });
+    escape();
+    release();
+    expect(clicks).toBe(1);
+  });
+
+  it("clicks the next press as its own when a cancelled gesture was released out of sight", () => {
+    render("only");
+    startGesture();
+    act(() => void window.dispatchEvent(new FocusEvent("blur")));
+    act(() => void source().dispatchEvent(pointerEvent("pointerdown")));
+    release();
+    expect(clicks).toBe(1);
   });
 
   it("refuses a view outside the manager's provider", () => {
