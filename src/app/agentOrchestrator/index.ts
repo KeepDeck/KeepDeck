@@ -1,7 +1,7 @@
 import type { AgentRestartMode } from "../../domain/agents";
 import type { CwdArmAsk, McpAccessAsk, SpawnPlan } from "../spawnSpecs";
 import type { AgentReach, Pane, SpawnConfig, TeamActs, UnheldRemovalRequest, Workspace, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
-import type { AgentDraft, Consent, IntentOutcome, MemberAnswer, ResumeOutcome, Site, SuspendResult } from "../../domain/lifecycle";
+import type { AgentDraft, Consent, IntentOutcome, MemberAnswer, MemberAsker, ResumeOutcome, Site, SuspendResult } from "../../domain/lifecycle";
 import type { SessionHandle } from "../../domain/journal";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { TileAnswer } from "../../ipc/arrangement";
@@ -168,6 +168,8 @@ export interface CreatePaneRequest {
   role: string;
   /** The team it joins, by id. */
   team: string;
+  /** Who asked for it: what the person sees of it once seated is theirs. */
+  asker: MemberAsker;
 }
 
 /** A team born with its place: with its first member — the team lands with
@@ -178,8 +180,8 @@ export interface CreateTeamRequest {
   /** What the team is called; blank takes the deck's auto name. */
   name: string;
   site: Site;
-  /** The first member, under the role it asks for. */
-  member?: { pane: AgentDraft; role: string };
+  /** The first member, under the role it asks for, and who asked for it. */
+  member?: { pane: AgentDraft; role: string; asker: MemberAsker };
 }
 
 /** How a continued session lands: its name, mode and role in the new pane,
@@ -191,6 +193,8 @@ export interface ContinueOptions {
   /** The team it lands on, by id — the team whose directory the record was
    * made in, or the one it is forked into. */
   team: string;
+  /** Who asked for it: what the person sees of it once seated is theirs. */
+  asker: MemberAsker;
 }
 
 /**

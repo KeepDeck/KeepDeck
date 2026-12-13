@@ -348,7 +348,7 @@ describe("the agent dialog, on the host", () => {
       mkdirSync(elsewhere);
       const two = await d.anotherWorkspace("two", elsewhere);
       const there = await d.teamUp("there", { kind: "existing", cwd: host().work }, two);
-      const resumed = await d.runtime.orchestrator.resumeSession(two.id, { agent: STUB_AGENT, sessionId: twice, cwd: host().work }, { team: there, role: "lead", yolo: true });
+      const resumed = await d.runtime.orchestrator.resumeSession(two.id, { agent: STUB_AGENT, sessionId: twice, cwd: host().work }, { team: there, role: "lead", yolo: true, asker: "agent" });
       expect(resumed.kind).toBe("accepted");
       await until("it ran there in YOLO", () => (d.runtime.deckStore.getSnapshot().journal.records[two.id] ?? []).some((record) => record.sessionId === twice && record.yolo === true));
       // One the agent's store holds that never ran on this deck.
@@ -550,7 +550,8 @@ describe("the agent dialog, on the host", () => {
         flow().confirm({ agentType: "stub", name: "", location: { kind: "main" }, yolo: false, role: "impl-1" });
       });
       await until("it is seated", () => d.intents().length > asked);
-      expect(d.intents().slice(asked)).toEqual([expect.objectContaining({ kind: "seat", team: teamId, member: expect.objectContaining({ role: "impl-1" }) })]);
+      // The person asked for it, and the member's draft says so.
+      expect(d.intents().slice(asked)).toEqual([expect.objectContaining({ kind: "seat", team: teamId, member: expect.objectContaining({ role: "impl-1", landing: { asker: "user" } }) })]);
       // Joining a team is not entering it.
       expect(teamOpen(d)).toBe(stage);
     });

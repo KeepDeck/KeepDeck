@@ -8,6 +8,7 @@ import { spawnRefusalWords } from "../../presentation/rosterWords";
 import { commandAsker } from "../asker";
 import { sharedDirectoryRefusal } from "../sharedDirectoryMessage";
 import { teamBirthBlock } from "../teamBirth";
+import type { Asker } from "../../ipc/generated/shell/Asker";
 import { log } from "../../ipc/log";
 import { inspectRepo } from "../../ipc/worktree";
 import { nextAgentType, nextYolo } from "../newAgentDefaults";
@@ -56,13 +57,15 @@ export function registerSpawnCommands(
    * refusal, in its words. Asked before anything of the machine, so a
    * refused ask leaves nothing behind: by the role on the caller's seat,
    * read in Rust, beside the team's seats as they stand. A plugin acts for
-   * the person; an outside call no pane holds starts nothing.
+   * the person; an outside call no pane holds starts nothing. Whoever was
+   * judged is who asked: the member's draft carries it to its landing.
    */
-  async function judged(source: CommandSource, onto: string | null, held: readonly TeamSeat[], role: string): Promise<void> {
+  async function judged(source: CommandSource, onto: string | null, held: readonly TeamSeat[], role: string): Promise<Asker> {
     const asker = commandAsker(source, deps.deck().workspaces);
     if (asker === null) throw new Error(NOT_A_PANE);
     const refusal = await deps.judgeSpawn(asker, onto, held, role);
     if (refusal !== null) throw new Error(spawnRefusalWords(refusal));
+    return asker;
   }
 
   /**
@@ -208,7 +211,7 @@ export function registerSpawnCommands(
         const directory = str(args, "directory");
         const role = requiredStr(args, "role");
         // A new team holds nobody.
-        await judged(source, null, [], role);
+        const asker = await judged(source, null, [], role);
         const answer = await recruit(args, str(args, "paneName"), async ({ current, workspace, pane, live }) => {
           // Where a team goes when nobody names a folder is the host's
           // rule, the dialog's defaults: a new worktree where one can be
@@ -227,7 +230,7 @@ export function registerSpawnCommands(
           // both teams work in the one directory, deliberately.
           if (block?.kind === "shared" && args.shared !== true) throw new Error(sharedDirectoryRefusal(block.holder));
           live();
-          return { landed: await deps.createTeam({ workspace, name: name ?? "", site, member: { pane, role } }) };
+          return { landed: await deps.createTeam({ workspace, name: name ?? "", site, member: { pane, role, asker: asker.kind } }) };
         });
         // Read back rather than echoed: the name may be the auto one.
         const ws = deps.deck().workspaces.find((candidate) => candidate.id === answer.workspaceId);
@@ -267,9 +270,9 @@ export function registerSpawnCommands(
         const role = requiredStr(args, "role");
         const ws = targetWorkspace(deps.deck(), requiredStr(args, "workspace"));
         const team = targetTeam(ws, requiredStr(args, "team")).id;
-        await judged(source, team, seatsOnTeam(ws, team), role);
+        const asker = await judged(source, team, seatsOnTeam(ws, team), role);
         return recruit(args, str(args, "name"), async ({ workspace, pane }) => ({
-          landed: await deps.createPane({ workspace, pane, team, role }),
+          landed: await deps.createPane({ workspace, pane, team, role, asker: asker.kind }),
           joined: team,
         }));
       },

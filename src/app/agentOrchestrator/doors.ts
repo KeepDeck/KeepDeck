@@ -139,14 +139,14 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
   async function createPane(request: CreatePaneRequest): Promise<IntentOutcome> {
     const ws = lifetime(request.workspace);
     if (!ws) return GONE;
-    return ask({ kind: "seat", workspace: ws.id, team: request.team, member: memberDraft(request.pane, request.role) });
+    return ask({ kind: "seat", workspace: ws.id, team: request.team, member: memberDraft(request.pane, request.role, request.asker) });
   }
 
   async function createTeam(request: CreateTeamRequest): Promise<IntentOutcome> {
     const ws = lifetime(request.workspace);
     if (!ws) return GONE;
     const name = request.name.trim() || nextAutoTeamName(ws);
-    const members = request.member ? [memberDraft(request.member.pane, request.member.role)] : [];
+    const members = request.member ? [memberDraft(request.member.pane, request.member.role, request.member.asker)] : [];
     return ask({ kind: "createTeam", workspace: ws.id, team: newTeamId(), site: request.site, draft: { name }, members });
   }
 
@@ -159,6 +159,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     const member = memberDraft(
       { agentType: record.agent, name: opts.name, yolo },
       opts.role,
+      opts.asker,
       how === "resume" ? record.sessionId : undefined,
     );
     const transcriptPath = how === "fork" ? await forkTranscriptOf(record, deps.transcripts.locateTranscript) : undefined;

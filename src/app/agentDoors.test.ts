@@ -143,7 +143,7 @@ describe("agent doors — a new team", () => {
 });
 
 describe("agent doors — a member", () => {
-  it("seats a fresh member on the team by id, under the role picked, choosing no site", async () => {
+  it("seats a fresh member on the team by id, under the role picked, choosing no site — asked for by the person", async () => {
     const h = setup();
     expect(await h.member({ role: "impl-1", name: " Docs ", yolo: true })).toEqual({ kind: "done" });
     // What the person typed, as typed: the member's draft at the
@@ -153,9 +153,11 @@ describe("agent doors — a member", () => {
       pane: { agentType: "claude", name: " Docs ", yolo: true },
       team: "team-1",
       role: "impl-1",
+      asker: "user",
     });
     expect(h.createTeam).not.toHaveBeenCalled();
-    // Joining a team is not entering it: the stage stays where it was.
+    // The door enters nothing itself: what the person sees of the member
+    // is its landing's.
     expect(h.enterTeam).not.toHaveBeenCalled();
   });
 
@@ -165,15 +167,15 @@ describe("agent doors — a member", () => {
     expect(await h.member({ role: "impl-1" })).toEqual({ kind: "refused", door: "member", message: TEAM_FULL_MESSAGE });
   });
 
-  it("resumes a picked session in place, with the name, mode and role chosen", async () => {
+  it("resumes a picked session in place, with the name, mode and role chosen — asked for by the person", async () => {
     const h = setup();
     const outcome = await h.member({ name: " Lead ", yolo: true, role: "impl-1", session: { mode: "resume", handle } });
     expect(outcome).toEqual({ kind: "done" });
-    expect(h.resumeSession).toHaveBeenCalledWith("ws-1", handle, { team: "team-1", name: " Lead ", yolo: true, role: "impl-1" });
+    expect(h.resumeSession).toHaveBeenCalledWith("ws-1", handle, { team: "team-1", name: " Lead ", yolo: true, role: "impl-1", asker: "user" });
     expect(h.createPane).not.toHaveBeenCalled();
   });
 
-  it("forks a picked session INTO the team's directory, and refuses while that directory is still being created", async () => {
+  it("forks a picked session INTO the team's directory, asked for by the person, and refuses while that directory is still being created", async () => {
     const h = setup();
     expect(await h.member({ role: "impl-1", session: { mode: "fork", handle } })).toEqual({ kind: "done" });
     expect(h.forkSession).toHaveBeenCalledWith("ws-1", handle, {
@@ -181,6 +183,7 @@ describe("agent doors — a member", () => {
       yolo: false,
       role: "impl-1",
       team: "team-1",
+      asker: "user",
     });
 
     expect(await h.member({ role: "impl-1", session: { mode: "fork", handle } }, null)).toEqual({
@@ -239,16 +242,16 @@ describe("agent doors — an empty team's sessions list", () => {
   const continued = (h: ReturnType<typeof setup>, teamId: string, mode: "resume" | "fork") =>
     h.doors.continueSession({ workspace: h.ref, teamId, session: { mode, handle }, role: "lead" });
 
-  it("resumes onto THIS team, by id, under the role picked", async () => {
+  it("resumes onto THIS team, by id, under the role picked — asked for by the person", async () => {
     const h = setup(empty());
     expect(await continued(h, "team-1", "resume")).toEqual({ kind: "done" });
-    expect(h.resumeSession).toHaveBeenCalledWith("ws-1", handle, { team: "team-1", role: "lead" });
+    expect(h.resumeSession).toHaveBeenCalledWith("ws-1", handle, { team: "team-1", role: "lead", asker: "user" });
   });
 
-  it("forks INTO the team's directory, on the team by id", async () => {
+  it("forks INTO the team's directory, on the team by id — asked for by the person", async () => {
     const h = setup(empty());
     expect(await continued(h, "team-1", "fork")).toEqual({ kind: "done" });
-    expect(h.forkSession).toHaveBeenCalledWith("ws-1", handle, { team: "team-1", role: "lead" });
+    expect(h.forkSession).toHaveBeenCalledWith("ws-1", handle, { team: "team-1", role: "lead", asker: "user" });
   });
 
   it("refuses a fork while the team's directory is being made, and a team that is gone", async () => {

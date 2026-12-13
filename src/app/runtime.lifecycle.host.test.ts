@@ -125,7 +125,7 @@ describe("the runtime and the lifecycle machine, on the host", () => {
       const d = await open();
       const { ws, paneId, session } = await d.agentUp();
       d.stub.rejectForks = true;
-      const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { role: "impl-1", team: d.pane(paneId).team.teamId });
+      const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { role: "impl-1", team: d.pane(paneId).team.teamId, asker: "agent" });
       if (forked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(forked)}`);
       const fork = forked.minted.panes[0];
       if (!fork) throw new Error("the fork minted no pane");

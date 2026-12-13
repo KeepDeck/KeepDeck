@@ -11,7 +11,7 @@ import { isJsonRecord } from "@keepdeck/plugin-api";
 import type { JournalEntry, RawArgs } from "../../domain/commands";
 import { INVALID_PARAMS, toolNameOf } from "../../domain/mcp";
 import type { Pane, Workspace } from "../../domain/deck";
-import type { Site } from "../../domain/lifecycle";
+import type { MemberAsker, Site } from "../../domain/lifecycle";
 import type { Settings } from "../../domain/settings/types";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { Consent } from "../../ipc/generated/lifecycle/Consent";
@@ -57,6 +57,10 @@ export interface AgentAsk {
   workspace?: WorkspaceRef;
   /** It runs with its permission prompts off. */
   yolo?: boolean;
+  /** Who asked for it. Absent: an agent — it lands quietly, and the view
+   * stays as the scenario set it; a scenario of the person's door says
+   * `user`. */
+  asker?: MemberAsker;
 }
 
 /** One envelope a pane's reporter sends through the bridge: what it leaves
@@ -803,15 +807,15 @@ export async function startDeck(
     if (!isJsonRecord(reply) || reply.id !== call) throw new Error(`${what} answered another call: ${JSON.stringify(reply)}`);
     return reply;
   }
-  async function addAgent({ endpoint, workspace: into, yolo, role, team, site }: AgentAsk): Promise<string> {
+  async function addAgent({ endpoint, workspace: into, yolo, role, team, site, asker = "agent" }: AgentAsk): Promise<string> {
     const draft = { agentType: STUB_AGENT, ...(endpoint !== undefined && { location: { kind: "remote" as const, endpoint } }), yolo };
     const ref = into ?? (await workspaceUp());
     // As the app does it: onto the team named, or as a new team's first
     // agent, where `team.create` puts one.
     const added =
       team !== undefined
-        ? await runtime.orchestrator.createPane({ workspace: ref, pane: draft, team, role })
-        : await runtime.orchestrator.createTeam({ workspace: ref, name: "", site: site ?? { kind: "root" }, member: { pane: draft, role } });
+        ? await runtime.orchestrator.createPane({ workspace: ref, pane: draft, team, role, asker })
+        : await runtime.orchestrator.createTeam({ workspace: ref, name: "", site: site ?? { kind: "root" }, member: { pane: draft, role, asker } });
     if (added.kind !== "accepted") throw new Error(`no agent: ${JSON.stringify(added)}`);
     const paneId = added.minted.panes[0];
     if (!paneId) throw new Error("the machine minted no pane");

@@ -6,6 +6,7 @@ import {
   type DeckFacts,
   type DeckLoad,
   type Forgotten,
+  type MemberAsker,
   type Minted,
   type NoAnswer,
   type PanePhase,
@@ -25,6 +26,7 @@ import type { Forgotten as WireForgotten } from "../ipc/generated/lifecycle/Forg
 import type { Load } from "../ipc/generated/lifecycle/Load";
 import type { Refusal as WireRefusal } from "../ipc/generated/lifecycle/Refusal";
 import type { Reply } from "../ipc/generated/lifecycle/Reply";
+import type { Asker } from "../ipc/generated/shell/Asker";
 import { noAnswerText, refusalText } from "../presentation/lifecycleWords";
 
 /**
@@ -46,6 +48,9 @@ describe("the lifecycle's wire, as the page takes it", () => {
     expectTypeOf<PanePhase>().toEqualTypeOf<WirePanePhase>();
     expectTypeOf<Claim>().toEqualTypeOf<WireClaim>();
     expectTypeOf<TeamGates>().toEqualTypeOf<WireTeamGates>();
+    // Who asked for a member, as its draft carries it: the code a door
+    // names its caller by.
+    expectTypeOf<MemberAsker>().toEqualTypeOf<Asker["kind"]>();
   });
 
   it("calls a source forgotten exactly when Rust does", () => {
