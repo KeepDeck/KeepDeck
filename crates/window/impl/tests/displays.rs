@@ -33,7 +33,7 @@ fn displays_change() {
 /// first change after them is kept.
 #[tokio::test(start_paused = true)]
 async fn a_change_within_2_s_of_a_display_change_is_not_kept_and_the_next_one_is() {
-    let run = Run::start(Some(WINDOWED));
+    let (run, _window) = Run::start(Some(WINDOWED));
     run.until(building).await;
     run.frame.built(seen(KEPT));
     run.until(settled(1)).await;
@@ -78,7 +78,7 @@ async fn a_change_within_2_s_of_a_display_change_is_not_kept_and_the_next_one_is
 /// frame: dropped, the machine ends, though the displays may change again.
 #[tokio::test(start_paused = true)]
 async fn a_window_s_frame_dropped_hears_the_displays_no_more_and_its_machine_ends() {
-    let run = Run::start(None);
+    let (run, _window) = Run::start(None);
     run.until(building).await;
     let mut states = run.frame.state();
     drop(run);

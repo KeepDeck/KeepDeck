@@ -1,8 +1,8 @@
 //! What the window's scenarios on the runtime share: the window's machine
 //! started the way the app starts it, on a real `window.json` in a home of
 //! its own, against a window that only says what it was asked; and the
-//! facts they wait for. Each scenario file uses a part of it.
-#![allow(dead_code)]
+//! facts they wait for. Every scenario file uses all of it: what only one
+//! reads lives in that file.
 
 use std::fs;
 use std::sync::{Arc, Mutex};
@@ -42,13 +42,7 @@ pub enum Call {
 /// A window that only says what it was asked.
 #[derive(Default)]
 pub struct Window {
-    calls: Mutex<Vec<Call>>,
-}
-
-impl Window {
-    pub fn calls(&self) -> Vec<Call> {
-        self.calls.lock().unwrap().clone()
-    }
+    pub calls: Mutex<Vec<Call>>,
 }
 
 impl WindowControl for Window {
@@ -65,12 +59,12 @@ impl WindowControl for Window {
 /// it is given.
 pub struct Run {
     pub home: tempfile::TempDir,
-    pub window: Arc<Window>,
     pub frame: WindowFrame,
 }
 
 impl Run {
-    pub fn start(window_json: Option<&str>) -> Run {
+    /// The machine started, and the window it asks things of.
+    pub fn start(window_json: Option<&str>) -> (Run, Arc<Window>) {
         let home = tempfile::tempdir().unwrap();
         if let Some(text) = window_json {
             fs::write(home.path().join(WINDOW_FILE), text).unwrap();
@@ -78,19 +72,11 @@ impl Run {
         let window = Arc::new(Window::default());
         let frame =
             WindowFrame::start_at(home.path(), Arc::clone(&window) as Arc<dyn WindowControl>);
-        Run {
-            home,
-            window,
-            frame,
-        }
+        (Run { home, frame }, window)
     }
 
     pub async fn until(&self, fact: impl Fn(&State) -> bool) -> State {
         until(&self.frame, fact).await
-    }
-
-    pub fn now(&self) -> State {
-        self.frame.state().borrow().value.clone()
     }
 
     /// The frame in the home's `window.json`, once the saves under way have
