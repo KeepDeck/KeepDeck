@@ -12,7 +12,7 @@ import {
   type WorkspaceView,
 } from "../domain/deck";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
-import { createPaneViewActions, revealOn, type RevealSteps, type StageStep } from "./paneViewActions";
+import { createPaneActivation, createPaneViewActions, revealOn, type RevealSteps, type StageStep } from "./paneViewActions";
 
 const team = (id: string): Team => ({ id, name: id, location: { kind: "attached", cwd: "/repo" } });
 
@@ -186,5 +186,47 @@ describe("PaneViewActions", () => {
 
     expect(deck.getSnapshot().viewByWs["ws-1"]?.focus).toBeUndefined();
     expect(requestFocus).not.toHaveBeenCalled();
+  });
+});
+
+describe("PaneActivation", () => {
+  /** Each step of an activation, in the order taken. */
+  function rig(step: StageStep["kind"]) {
+    const taken: string[] = [];
+    const written = (name: string) => async (wsId: string, id: string): Promise<StageStep> => {
+      taken.push(`${name} ${wsId} ${id}`);
+      return { kind: step };
+    };
+    const activation = createPaneActivation(
+      { enterTeam: written("enter"), reveal: written("reveal") },
+      {
+        selectWorkspace: (wsId) => taken.push(`workspace ${wsId}`),
+        selectPane: (wsId, paneId) => taken.push(`select ${wsId} ${paneId}`),
+      },
+      { requestFocus: (paneId) => taken.push(`keyboard ${paneId}`) },
+    );
+    return { activation, taken };
+  }
+
+  it("opens the team first, and brings its workspace forward once it is written open", async () => {
+    const { activation, taken } = rig("done");
+    await activation.activateTeam("ws-2", "team-2");
+    expect(taken).toEqual(["enter ws-2 team-2", "workspace ws-2"]);
+  });
+
+  it("selects the pane and gives it the keyboard only once its reveal is written", async () => {
+    const { activation, taken } = rig("done");
+    await activation.activatePane("ws-2", "pane-3");
+    expect(taken).toEqual(["workspace ws-2", "reveal ws-2 pane-3", "select ws-2 pane-3", "keyboard pane-3"]);
+  });
+
+  it.each(["failed", "gone"] as const)("goes no further than the stage wrote: %s", async (step) => {
+    const team = rig(step);
+    await team.activation.activateTeam("ws-2", "team-2");
+    expect(team.taken).toEqual(["enter ws-2 team-2"]);
+
+    const pane = rig(step);
+    await pane.activation.activatePane("ws-2", "pane-3");
+    expect(pane.taken).toEqual(["workspace ws-2", "reveal ws-2 pane-3"]);
   });
 });

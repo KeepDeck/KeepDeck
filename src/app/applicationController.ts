@@ -21,6 +21,7 @@ import {
 } from "./notificationNavigation";
 import type { AgentOrchestrator } from "./agentOrchestrator";
 import type { PaneInputFocusPort } from "../presentation/paneInputFocusController";
+import { createPaneActivation } from "../presentation/paneViewActions";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
 import { askForTeamBack } from "./resumeOutcome";
 import type { StageActions } from "./stageActions";
@@ -158,26 +159,12 @@ export function createApplicationController({
     ui?.setCreating(false);
   };
 
-  // The team opens FIRST, then its workspace comes forward: `enterTeam`
-  // names the workspace it acts on, so the right team is already open when
-  // the stage appears and no frame shows another on the way through.
-  const activateTeam = (wsId: string, teamId: string) => {
-    void stage.enterTeam(wsId, teamId).then((entered) => {
-      if (entered.kind === "done") selectWorkspace(wsId);
-    });
-  };
-
-  // The workspace comes forward at once — its frame is in; the pane is
-  // revealed in one write, and selected and given the keyboard only once it
-  // is in view.
-  const activatePane = (wsId: string, paneId: string) => {
-    selectWorkspace(wsId);
-    void stage.reveal(wsId, paneId).then((revealed) => {
-      if (revealed.kind !== "done") return;
-      actions.selectPane(wsId, paneId);
-      paneInputFocus.requestFocus(paneId);
-    });
-  };
+  // The order a team or a pane comes in front of the person in is the
+  // presentation's; this owner only gives it the stage and what is in
+  // front of the person.
+  const activation = createPaneActivation(stage, { selectWorkspace, selectPane: actions.selectPane }, paneInputFocus);
+  const activateTeam = (wsId: string, teamId: string) => void activation.activateTeam(wsId, teamId);
+  const activatePane = (wsId: string, paneId: string) => void activation.activatePane(wsId, paneId);
 
   return {
     start() {

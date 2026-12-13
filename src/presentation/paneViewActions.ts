@@ -84,3 +84,54 @@ export function createPaneViewActions(
     },
   };
 }
+
+/** The stage's writer, as bringing a team or a pane in front of the person
+ * needs it. */
+export interface PaneActivationStagePort {
+  /** Open a team on its workspace's stage. */
+  enterTeam(workspaceId: string, teamId: string): Promise<StageStep>;
+  /** Bring a pane into view on its workspace's stage. */
+  reveal(workspaceId: string, paneId: string): Promise<StageStep>;
+}
+
+/** What is in front of the person: the workspace on screen, and the pane
+ * selected on it. */
+export interface PaneSelectionPort {
+  selectWorkspace(workspaceId: string): void;
+  selectPane(workspaceId: string, paneId: string): void;
+}
+
+export interface PaneActivation {
+  /** Put the person inside a team: the team open on its workspace's stage,
+   * then the workspace on screen — once the team is written open, so no
+   * frame shows another on the way through. A team the stage did not open
+   * brings nothing forward. */
+  activateTeam(workspaceId: string, teamId: string): Promise<void>;
+  /** Bring one agent in front of the person: its workspace on screen, the
+   * pane revealed, then selected and taking the keyboard — once the reveal
+   * is written; a reveal the stage did not write goes no further. */
+  activatePane(workspaceId: string, paneId: string): Promise<void>;
+}
+
+/** The order a team or a pane is brought in front of the person in — each
+ * step after the stage's write only once that write is done: the policy of
+ * a navigation, whoever asks for it (a notification, a command, a card). */
+export function createPaneActivation(
+  stage: PaneActivationStagePort,
+  selection: PaneSelectionPort,
+  paneInputFocus: PaneInputFocusPort,
+): PaneActivation {
+  return {
+    async activateTeam(workspaceId, teamId) {
+      const entered = await stage.enterTeam(workspaceId, teamId);
+      if (entered.kind === "done") selection.selectWorkspace(workspaceId);
+    },
+    async activatePane(workspaceId, paneId) {
+      selection.selectWorkspace(workspaceId);
+      const revealed = await stage.reveal(workspaceId, paneId);
+      if (revealed.kind !== "done") return;
+      selection.selectPane(workspaceId, paneId);
+      paneInputFocus.requestFocus(paneId);
+    },
+  };
+}
