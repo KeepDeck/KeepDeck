@@ -1,6 +1,7 @@
 import type { PaneInputFocusPort } from "./paneInputFocusController";
-import { findPane, findWorkspace, hiddenBy, spotlightOn, type DeckState } from "../domain/deck";
+import { findPane, findWorkspace, spotlightOn, type DeckState } from "../domain/deck";
 import { teamAsk } from "./stage/frameKey";
+import { unhideOn, type UnhideSteps } from "./stage/unhide";
 
 /** The steps a pane is brought into view by, over the deck they are taken
  * on: its team opened, each reason it is hidden taken off, the spotlight
@@ -13,31 +14,9 @@ export interface RevealSteps {
   spotlight(workspaceId: string, paneId: string): void;
 }
 
-/** Every reason `paneId` is off the grid taken off, each by that reason's
- * own step. */
-function unhide(steps: RevealSteps, workspaceId: string, paneId: string): void {
-  // A pane can carry both after a suspend from the grid — and the switch is
-  // exhaustive, so a reason the layout learns to honour cannot be one a
-  // show or a reveal forgets.
-  for (const reason of hiddenBy(steps.getSnapshot().viewByWs[workspaceId], paneId)) {
-    switch (reason) {
-      case "minimized":
-        steps.unminimize(workspaceId, paneId);
-        break;
-      case "suspendedTray":
-        steps.unsuspend(workspaceId, paneId);
-        break;
-      default: {
-        const unhandled: never = reason;
-        throw new Error(`unhandled hide reason: ${String(unhandled)}`);
-      }
-    }
-  }
-}
-
 /** Bring an addressed pane into view, step by step over `steps`: the policy
  * of a reveal — an agent's ask — whoever writes it. */
-export function revealOn(steps: RevealSteps, workspaceId: string, paneId: string): void {
+export function revealOn(steps: RevealSteps & UnhideSteps, workspaceId: string, paneId: string): void {
   // The pane's team first: a pane is only ever in front of the person
   // inside its own team, so the level moves before any marker comes
   // off — the restore below highlights the pane, and a highlight has
@@ -45,10 +24,10 @@ export function revealOn(steps: RevealSteps, workspaceId: string, paneId: string
   const team = findPane(steps.getSnapshot().workspaces, workspaceId, paneId)?.team;
   if (team) steps.open(workspaceId, team.teamId);
 
-  unhide(steps, workspaceId, paneId);
+  unhideOn(steps, workspaceId, paneId, "take");
 
-  // Read again: restoring from either placement drops the maximize in the
-  // reducer, and a spotlight decided from the earlier snapshot would bring
+  // Read again: bringing the pane back (`unhideOn`) ends its grid's
+  // maximize, and a spotlight decided from the earlier snapshot would bring
   // back a focus that was meant to go.
   const now = steps.getSnapshot();
   const ws = findWorkspace(now.workspaces, workspaceId);
@@ -74,16 +53,17 @@ export function maximizedOn(state: DeckState, workspaceId: string, teamId: strin
  * into the maximize; else it stands in its place. The policy of the
  * person's "show", whoever writes it.
  */
-export function showOn(steps: RevealSteps, workspaceId: string, paneId: string): void {
+export function showOn(steps: RevealSteps & UnhideSteps, workspaceId: string, paneId: string): void {
   const pane = findPane(steps.getSnapshot().workspaces, workspaceId, paneId);
   if (!pane) return;
   // The team first, as a reveal opens it: the restore below highlights the
   // pane, and a highlight has to land on the slice that is then in view.
   steps.open(workspaceId, pane.team.teamId);
-  // Read BEFORE any reason comes off: taking one off drops the maximize in
-  // the reducer, and the person's maximize is what the pane comes into.
+  // Read BEFORE any reason comes off: bringing the pane back (`unhideOn`)
+  // ends its grid's maximize, and the person's maximize is what the pane
+  // comes into.
   const up = maximizedOn(steps.getSnapshot(), workspaceId, pane.team.teamId);
-  unhide(steps, workspaceId, paneId);
+  unhideOn(steps, workspaceId, paneId, "take");
   if (up !== null && up !== paneId) steps.spotlight(workspaceId, paneId);
 }
 

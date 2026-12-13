@@ -21,9 +21,9 @@ export type HideReason = "minimized" | "suspendedTray";
 /** Every reason, in the order they are reported — and removed. Exhaustive by
  * construction: a reason added to the union without an entry here fails to
  * compile, where a plain array would have let the layout go on showing the
- * pane the new list hides. Minimized first on purpose: the tray restore drops
- * the maximize only for a pane that is no longer minimized, so a reveal that
- * walks this order leaves no stale spotlight for its re-read to find. */
+ * pane the new list hides. Minimized first on purpose: a pane carrying both is
+ * shelved for the last one reported — the tray restore, the transition that
+ * knows how to wake it (`trayView`). */
 const HIDE_REASONS = { minimized: true, suspendedTray: true } satisfies Record<HideReason, true>;
 const REASONS_IN_ORDER: readonly HideReason[] = keyList<typeof HIDE_REASONS>()(["minimized", "suspendedTray"]);
 

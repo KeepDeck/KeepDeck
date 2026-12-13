@@ -207,8 +207,10 @@ describe("deckReducer restore actions ([F7])", () => {
       wsId: "ws-1",
       paneId: "pane-2",
     });
+    // Only the tray placement comes off: selecting the pane is the "back"
+    // of presentation's, when it takes the keyboard.
     expect(restored.viewByWs).toEqual({
-      "ws-1": open({ select: "pane-2" }),
+      "ws-1": open({ select: "pane-1" }),
     });
     expect(restored.workspaces[0].panes[1].idle).toEqual({
       reason: "suspended",

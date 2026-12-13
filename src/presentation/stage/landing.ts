@@ -1,6 +1,7 @@
 import { findPane, type DeckState } from "../../domain/deck";
 import type { MemberAsker, MemberLanding } from "../../domain/lifecycle";
 import { maximizedOn, showOn, type PaneSelectionPort, type RevealSteps } from "../paneViewActions";
+import { endMaximizeOn } from "./unhide";
 
 /** A member just seated, and its landing — null: its draft carries none. */
 export interface Newcomer {
@@ -29,8 +30,7 @@ function dropMasked(steps: RevealSteps, workspaceId: string, before: DeckState, 
   const first = newcomers[0];
   const team = first && findPane(steps.getSnapshot().workspaces, workspaceId, first.pane)?.team.teamId;
   if (!team || maximizedOn(before, workspaceId, team) !== null) return;
-  const sprung = maximizedOn(steps.getSnapshot(), workspaceId, team);
-  if (sprung !== null) steps.spotlight(workspaceId, sprung);
+  endMaximizeOn(steps, workspaceId, team);
 }
 
 /**

@@ -190,7 +190,8 @@ describe("deckReducer openTeam / closeTeam", () => {
     expect(deckReducer(start, { type: "toggleFocus", wsId: "a", paneId: "a-9" })).toBe(start);
   });
 
-  it("restoring a minimized pane exits its own team's maximize only", () => {
+  it("restoring a minimized pane only takes it off the list: no team's spotlight is touched", () => {
+    // Ending its grid's maximize is the "back" of presentation's.
     const next = deckReducer(
       state({
         workspaces: [twoTeams()],
@@ -199,7 +200,7 @@ describe("deckReducer openTeam / closeTeam", () => {
       }),
       { type: "toggleMinimize", wsId: "a", paneId: "a-3" },
     );
-    expect(next.viewByWs).toEqual({ a: { teamOpen: "team-2", focus: ["a-1"], select: "a-3" } });
+    expect(next.viewByWs).toEqual({ a: { teamOpen: "team-2", focus: ["a-1", "a-2"] } });
   });
 
   it("closing a member drops the spotlight of a team left with one pane, and keeps another team's", () => {
@@ -547,7 +548,7 @@ describe("deckReducer toggleMinimize", () => {
     expect(next.viewByWs).toEqual({ a: { select: "a-1", minimized: ["a-2"] } });
   });
 
-  it("restores a minimized pane and highlights it where it reappears", () => {
+  it("restores a minimized pane by taking it off the set, the selection where it was", () => {
     const next = deckReducer(
       state({
         workspaces: [ws("a", ["a-1", "a-2", "a-3"])],
@@ -556,8 +557,9 @@ describe("deckReducer toggleMinimize", () => {
       }),
       { type: "toggleMinimize", wsId: "a", paneId: "a-2" },
     );
-    // a-2 leaves the set and becomes the selection; a-3 stays minimized.
-    expect(next.viewByWs).toEqual({ a: { select: "a-2", minimized: ["a-3"] } });
+    // a-2 leaves the set; a-3 stays minimized. Selecting it is the "back"
+    // of presentation's, when it takes the keyboard.
+    expect(next.viewByWs).toEqual({ a: { select: "a-1", minimized: ["a-3"] } });
   });
 
   it("prunes the whole view when the last minimized pane is restored", () => {
@@ -569,9 +571,8 @@ describe("deckReducer toggleMinimize", () => {
       }),
       { type: "toggleMinimize", wsId: "a", paneId: "a-2" },
     );
-    // minimized empties → undefined; select is set to the restored pane, so the
-    // view is { select: "a-2" }, not pruned to {}.
-    expect(next.viewByWs).toEqual({ a: { select: "a-2" } });
+    // minimized empties → undefined, and nothing else is left in the view.
+    expect(next.viewByWs).toEqual({});
   });
 
   it("drops a maximize when the maximized pane is itself minimized", () => {
@@ -617,10 +618,9 @@ describe("deckReducer toggleMinimize", () => {
     expect(next.viewByWs).toEqual({ a: open({ select: "a-1", minimized: ["a-2"] }) });
   });
 
-  it("restore exits a maximize on ANOTHER pane so the restored one is visible", () => {
-    // Minimize C, maximize A, restore C: without clearing the focus, C's chip
-    // disappears while C itself stays hidden behind A's maximize — the agent
-    // just vanishes.
+  it("restore leaves a maximize on ANOTHER pane as it is", () => {
+    // Minimize C, maximize A, restore C: the maximize ends in the "back" of
+    // presentation's (`stage/unhide.ts`), not in the list's write.
     const next = deckReducer(
       state({
         workspaces: [tws("a", ["a-1", "a-2", "a-3"])],
@@ -629,7 +629,7 @@ describe("deckReducer toggleMinimize", () => {
       }),
       { type: "toggleMinimize", wsId: "a", paneId: "a-3" },
     );
-    expect(next.viewByWs).toEqual({ a: { select: "a-3" } });
+    expect(next.viewByWs).toEqual({ a: { focus: ["a-1"], select: "a-1" } });
   });
 
   it("closeAgent drops the closed pane from the minimized set", () => {
