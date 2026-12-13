@@ -1100,6 +1100,29 @@ fn another_attempt_s_outcome_changes_nothing() {
 }
 
 #[test]
+fn a_late_write_of_a_revision_older_than_one_written_changes_nothing() {
+    let state = State {
+        rev: 6,
+        saved: 5,
+        waiting: vec![Waiter {
+            ask: AskId(1),
+            rev: 6,
+        }],
+        ..world()
+    };
+    for rev in [4, 5] {
+        let next = update(
+            &state,
+            Event::Saved {
+                rev,
+                attempt: state.attempt,
+            },
+        );
+        assert_eq!((next.state, next.effects), (None, vec![]), "rev {rev}");
+    }
+}
+
+#[test]
 fn a_failed_write_of_a_revision_written_already_changes_nothing() {
     let state = State {
         rev: 6,
