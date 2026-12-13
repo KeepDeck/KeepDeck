@@ -49,6 +49,8 @@ import { artifactChanges } from "./artifacts/changes";
 import { artifactsEnableStatus } from "./artifacts/enableStatus";
 import { announceArtifact } from "./artifacts/producers";
 import { artifactsDisable, artifactsEnable } from "../ipc/artifacts";
+import { arrangementFeed as feedArrangement, arrangementSubscribe } from "../ipc/arrangement";
+import { createArrangementFeed } from "./arrangementFeed";
 import {
   askLease,
   bootHandshake,
@@ -217,6 +219,9 @@ export function createAppRuntime(
     entered: reportPaneEntry,
   });
   const paneViewActions = createPaneViewActions(deckStore, deckActions, paneInputFocus);
+  // The page's half of the arrangement's machine: the stage's chrome fed to
+  // it once per page life, and its snapshot heard from the start on.
+  const arrangementFeed = createArrangementFeed({ feed: feedArrangement, subscribe: arrangementSubscribe });
   // A deck command is durable only once a saved deck at or past its
   // revision is on disk: the machine hears every save — again after a
   // report that failed, and again whenever it starts over.
@@ -627,6 +632,7 @@ export function createAppRuntime(
     terminals,
     paneInputFocus,
     paneViewActions,
+    arrangementFeed,
     mcp: mcp.service,
     mcpLibrary: mcp.library,
     mail,
@@ -645,6 +651,7 @@ export function createAppRuntime(
     start() {
       if (disposed) return;
       void terminals.claim();
+      arrangementFeed.start();
       // The binding lane first, and the usage channel over it: the tails lane
       // follows the bindings this one ACCEPTED rather than judging the same
       // event a second time. The verdict pins a generation to a process, so
@@ -742,6 +749,7 @@ export function createAppRuntime(
       disposed = true;
       application.dispose();
       terminals.dispose();
+      arrangementFeed.dispose();
       sessionIndex.dispose();
       paneInputFocus.dispose();
       activityWitness.dispose();

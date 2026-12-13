@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { makeRuntimeOnRoles } from "./app/appBoot";
+import { probeChrome } from "./app/arrangementFeed";
 import { initSettings } from "./app/settingsManager";
 import { initUsagePersistence } from "./app/usagePersistence";
 import { initUsageHistory } from "./app/usageHistoryManager";
@@ -50,6 +51,11 @@ function startApp(runtime: AppRuntime): void {
   initUsagePersistence(runtime.usageManager);
   runtime.start();
   window.addEventListener("beforeunload", () => runtime.dispose(), { once: true });
+  // The stage's chrome, as the app's styles hold it, measured once per page
+  // life: the arrangement lays every frame from it. Unread, the log says
+  // which number, and nothing is fed.
+  const chrome = probeChrome(document);
+  if (chrome) runtime.arrangementFeed.chrome(chrome);
   void initUpdates(runtime.downloads);
   // Notifications: track OS window focus for the banner rule, and announce a
   // newly-found update version once.

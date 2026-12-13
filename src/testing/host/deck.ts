@@ -21,6 +21,7 @@ import type { Press } from "../../ipc/generated/terminal/Press";
 import type { PaneLaunch, PaneSessionState, PaneSpawnSpec, PtyManager } from "../../app/ptyManager";
 import type { AppRuntime } from "../../app/runtime";
 import { BRIDGE_ENV, type SpawnPlan } from "../../app/spawnSpecs/plans";
+import { styledDocument } from "../../styles/testSupport";
 import { callsOf, type Host } from "./host";
 import { STUB_AGENT, STUB_PLUGIN_ID, stubPlugin, type StubAgentControl } from "./stubPlugin";
 import { displayed } from "./terminals";
@@ -421,11 +422,16 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
   // As the app boots (appBoot): what reads roles is made once the first
   // catalog is in.
   const { makeRuntimeOnRoles } = await import("../../app/appBoot");
+  const { probeChrome } = await import("../../app/arrangementFeed");
   const runtime = await makeRuntimeOnRoles(() => createAppRuntime(undefined, registry, () => Promise.resolve([stubPlugin(stub)])));
   // What the display shows from here on is this page life's.
   const shownFrom = host.tape.length;
-  // As the app starts: the runtime claims the window's terminals.
+  // As the app starts: the runtime claims the window's terminals, and the
+  // stage's chrome is fed to the arrangement — read off the app's styles in
+  // a document of their own: the host's page loads none of them.
   runtime.start();
+  const chrome = probeChrome(styledDocument());
+  if (chrome) runtime.arrangementFeed.chrome(chrome);
 
   /** The view each session of the deck's panes is shown in, from the
    * moment it is seen; the views of each pane, oldest first. */
