@@ -11,7 +11,7 @@ use crate::domain::shape::{Shape, Step};
 
 /// What of `state` goes to disk: each team's shape that is not the even
 /// grid, and the arrivals.
-pub fn doc_of(state: &State) -> Doc {
+pub(super) fn doc_of(state: &State) -> Doc {
     Doc {
         teams: state
             .rows

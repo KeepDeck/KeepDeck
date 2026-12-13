@@ -79,7 +79,7 @@ use super::chrome::{Chrome, Reference};
 use super::reconcile::reconcile;
 use super::shape::{Shape, Step};
 use super::tile::Reference3;
-pub use rows::doc_of;
+use rows::doc_of;
 use store::{Doc, Read};
 
 /// The pause before a write that failed is tried again.

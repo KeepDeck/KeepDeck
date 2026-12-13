@@ -6,7 +6,7 @@
 //! and the teams' shapes on disk, [`store`].
 
 mod handler;
-pub mod store;
+mod store;
 #[cfg(test)]
 mod tests;
 

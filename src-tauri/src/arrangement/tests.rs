@@ -14,7 +14,6 @@
 //! intent with the machine's outcome. The rules themselves are the crate's
 //! tests'.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -22,13 +21,11 @@ use std::time::Duration;
 
 use keepdeck_arrangement::domain::chrome::{Chrome, Padding, Reference};
 use keepdeck_arrangement::domain::frame::{frame, FrameAsk, FrameRefusal, StageView};
-use keepdeck_arrangement::domain::machine::store::{Doc, Read, ShapeStore};
 use keepdeck_arrangement::domain::machine::{
     Arrival, Intent, Outcome, Refusal, Snapshot, State, TeamShape,
 };
 use keepdeck_arrangement::domain::shape::{Axis, Part, Shape, Tree};
 use keepdeck_arrangement::domain::tile::{FirstSize, Missing, StageMeasure, TileAsk};
-use keepdeck_arrangement::infrastructure::store::FileShapeStore;
 use keepdeck_arrangement::infrastructure::Arrangement;
 use keepdeck_lifecycle_api::{Load, PaneId, TeamId};
 use keepdeck_roles::domain::roster::Seat;
@@ -40,6 +37,7 @@ use keepdeck_terminal_api::{CellFacts, Grid, HoleForm, StageArea};
 use keepdeck_window::domain::frame::{Point, Seen, Size, MIN_FRAME};
 use keepdeck_window::domain::machine::State as WindowState;
 use keepdeck_window::infrastructure::WindowFrame;
+use serde_json::{json, Value};
 use tauri::ipc::Channel;
 use tauri::test::MockRuntime;
 use tauri::{AppHandle, Manager};
@@ -634,16 +632,26 @@ fn home() -> std::path::PathBuf {
     crate::paths::keepdeck_home().expect("the test's home")
 }
 
-/// The shapes' file in `home`, keeping `team`'s shape as `tree` and no
-/// arrival, as the machine wrote it before.
-fn kept_in(home: &Path, tree: Tree) {
-    let doc = Doc {
-        teams: BTreeMap::from([(team(), Shape::Custom(tree))]),
-        arrivals: BTreeMap::new(),
-    };
-    FileShapeStore::at_home(home)
-        .save(1, &doc)
-        .expect("the shapes' file written");
+/// The shapes' file in `home`, as a build writes it.
+fn shapes_file(home: &Path) -> std::path::PathBuf {
+    home.join("arrangements.json")
+}
+
+/// The shapes' file in `home`, keeping [`team`]'s shape as `tree`, said in
+/// the file's form, and no arrival — as the machine wrote it before.
+fn kept_in(home: &Path, tree: Value) {
+    let file = json!({
+        "version": 1,
+        "teams": {"team-1": {"v": 1, "shape": tree}},
+        "arrivals": {},
+    });
+    std::fs::write(shapes_file(home), file.to_string()).expect("the shapes' file written");
+}
+
+/// What the shapes' file in `home` holds, read as JSON.
+fn on_disk(home: &Path) -> Value {
+    let text = std::fs::read_to_string(shapes_file(home)).expect("the shapes' file");
+    serde_json::from_str(&text).expect("the shapes' file is JSON")
 }
 
 /// The team the page's messages are about.
@@ -696,6 +704,17 @@ fn arranged() -> Tree {
             (2.0, split(Axis::Down, vec![(1.0, leaf(2)), (1.0, leaf(3))])),
         ],
     )
+}
+
+/// [`arranged`], in the shapes' file's form.
+fn arranged_on_disk() -> Value {
+    json!({"kind": "split", "axis": "across", "parts": [
+        {"weight": 3.0, "tree": {"kind": "leaf", "pane": "pane-1"}},
+        {"weight": 2.0, "tree": {"kind": "split", "axis": "down", "parts": [
+            {"weight": 1.0, "tree": {"kind": "leaf", "pane": "pane-2"}},
+            {"weight": 1.0, "tree": {"kind": "leaf", "pane": "pane-3"}},
+        ]}},
+    ]})
 }
 
 #[test]
@@ -756,7 +775,7 @@ fn the_feed_door_numbers_the_page_s_messages_in_order_and_answers_an_arrival_wit
 fn a_fork_heard_is_on_disk_by_its_answer_and_stands_after_its_source_once_the_machine_starts_again()
 {
     let home = home();
-    kept_in(&home, arranged());
+    kept_in(&home, arranged_on_disk());
     let three = vec![member(1, "lead"), member(2, "impl-1"), member(3, "impl-2")];
     let mut forked = three.clone();
     forked.push(member(4, "impl-3"));
@@ -772,7 +791,7 @@ fn a_fork_heard_is_on_disk_by_its_answer_and_stands_after_its_source_once_the_ma
             after: PaneId(2),
         },
     );
-    let on_disk = FileShapeStore::at_home(&home).load();
+    let kept = on_disk(&home);
     drop(app);
 
     assert_eq!(
@@ -782,10 +801,11 @@ fn a_fork_heard_is_on_disk_by_its_answer_and_stands_after_its_source_once_the_ma
         }
     );
     assert_eq!(
-        on_disk,
-        Read::Stored(Doc {
-            teams: BTreeMap::from([(team(), Shape::Custom(arranged()))]),
-            arrivals: BTreeMap::from([(team(), BTreeMap::from([(PaneId(4), PaneId(2))]))]),
+        kept,
+        json!({
+            "version": 1,
+            "teams": {"team-1": {"v": 1, "shape": arranged_on_disk()}},
+            "arrivals": {"team-1": {"pane-4": "pane-2"}},
         }),
         "the arrival is in the file, the fork's place not yet"
     );
@@ -813,7 +833,10 @@ fn a_fork_heard_is_on_disk_by_its_answer_and_stands_after_its_source_once_the_ma
 fn the_member_the_page_seats_at_the_head_s_place_is_the_lead_a_newcomer_stands_by() {
     kept_in(
         &home(),
-        split(Axis::Across, vec![(3.0, leaf(1)), (2.0, leaf(2))]),
+        json!({"kind": "split", "axis": "across", "parts": [
+            {"weight": 3.0, "tree": {"kind": "leaf", "pane": "pane-1"}},
+            {"weight": 2.0, "tree": {"kind": "leaf", "pane": "pane-2"}},
+        ]}),
     );
     let app = started();
     let app = app.handle();
@@ -839,7 +862,7 @@ fn the_member_the_page_seats_at_the_head_s_place_is_the_lead_a_newcomer_stands_b
 /// in the even grid.
 #[test]
 fn the_frame_door_lays_a_team_in_the_shape_kept_for_it() {
-    kept_in(&home(), arranged());
+    kept_in(&home(), arranged_on_disk());
     let app = started();
     let app = app.handle();
     read_by_now(app);
