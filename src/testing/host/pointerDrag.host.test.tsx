@@ -2,15 +2,15 @@
 import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { isJsonRecord } from "@keepdeck/plugin-api";
-import { startTerminalSurface } from "../app/terminalSurface";
-import { NO_CALLS } from "../app/terminalSurface.test-support";
-import type { TerminalFact } from "../ipc/generated/terminal/TerminalFact";
-import { openSession } from "../ipc/session";
-import { startDeck, type Deck } from "../testing/host/deck";
-import { callsOf, useHost } from "../testing/host/host";
-import { renderInPage } from "../testing/host/page";
-import { hex, laid, paneShell } from "../testing/host/terminals";
-import { pointerEvent } from "./dragManager.test-support";
+import { startTerminalSurface } from "../../app/terminalSurface";
+import { NO_CALLS } from "../../app/terminalSurface.test-support";
+import type { TerminalFact } from "../../ipc/generated/terminal/TerminalFact";
+import { openSession } from "../../ipc/session";
+import { pointerEvent } from "../../ui/dragManager.test-support";
+import { startDeck, type Deck } from "./deck";
+import { callsOf, useHost } from "./host";
+import { renderInPage } from "./page";
+import { hex, laid, paneShell } from "./terminals";
 
 /**
  * A pointer drag's Escape, on the app itself: a Pane program says through
@@ -82,8 +82,8 @@ describe("a pointer drag's Escape, on the app itself", () => {
 
     // A file row dragged through the app's one drag manager: the row's
     // hook mounted under it in the deck's page, as the app mounts it.
-    const { createDragManager, DragManagerProvider } = await import("./dragManager");
-    const { usePaneDrag } = await import("../app/usePaneDrag");
+    const { createDragManager, DragManagerProvider } = await import("../../ui/dragManager");
+    const { usePaneDrag } = await import("../../app/usePaneDrag");
     const drags = createDragManager();
     function Rows() {
       usePaneDrag(() => {});
