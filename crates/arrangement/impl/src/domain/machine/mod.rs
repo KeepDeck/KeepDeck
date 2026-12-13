@@ -301,7 +301,7 @@ pub enum Event {
     /// What the window's display says a hole's cells are counted with.
     Cell(CellFacts),
     /// The page's deck as it `loaded`: every team's members, in the message
-    /// numbered `n`.
+    /// numbered `n`; a team with none is gone, as a roster of none tells.
     Deck {
         n: u64,
         loaded: Load,
@@ -382,13 +382,9 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             let mut next = state.clone();
             next.seen = n;
             next.deck = Some(loaded);
-            next.rosters = rosters
-                .into_iter()
-                .map(|roster| (roster.team, roster.members))
-                .collect();
-            let teams: Vec<TeamId> = next.rosters.keys().cloned().collect();
-            for team in &teams {
-                rows::reconcile_team(&mut next, team);
+            next.rosters = BTreeMap::new();
+            for roster in rosters {
+                rows::told(&mut next, roster);
             }
             if loaded == Load::Loaded && next.read() {
                 rows::forget(&mut next, |_, _| false);
@@ -401,13 +397,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             }
             let mut next = state.clone();
             next.seen = n;
-            let team = roster.team;
-            if roster.members.is_empty() {
-                next.rosters.remove(&team);
-            } else {
-                next.rosters.insert(team.clone(), roster.members);
-            }
-            rows::reconcile_team(&mut next, &team);
+            rows::told(&mut next, roster);
             settle(state, next, &doc_of(state), Vec::new())
         }
         Event::Arrived {

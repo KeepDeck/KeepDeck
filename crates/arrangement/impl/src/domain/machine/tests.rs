@@ -476,6 +476,29 @@ fn a_team_gone_takes_its_row_and_its_members() {
 }
 
 #[test]
+fn a_team_of_no_member_on_a_deck_is_gone_as_a_roster_of_none_tells() {
+    let before = world();
+    let deck = after(
+        &before,
+        deck(2, Load::Loaded, &[roster(A, &[]), roster(B, &[5, 6, 7])]),
+    );
+    let gone = after(
+        &before,
+        Event::Roster {
+            n: 2,
+            roster: roster(A, &[]),
+        },
+    );
+    assert_eq!(deck.rosters.get(&team(A)), None);
+    assert_eq!(deck.rows.get(&team(A)), None);
+    assert_eq!(
+        Snapshot::of(&deck).teams,
+        Snapshot::of(&gone).teams,
+        "the page hears the team gone either way"
+    );
+}
+
+#[test]
 fn a_fork_stands_after_its_source_and_its_arrival_goes_in_one_revision() {
     let before = world();
     let state = after(

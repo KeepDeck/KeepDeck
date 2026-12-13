@@ -1,11 +1,12 @@
-//! The teams' rows and the forks' arrivals, as the machine changes them:
-//! reconciled with a team's members, joined with what the file keeps,
-//! forgotten with a deck that loaded whole — and what of them goes to disk.
+//! The teams' members, rows and forks' arrivals, as the machine changes
+//! them: a team's members told, and its row and arrivals reconciled with
+//! them; joined with what the file keeps; forgotten with a deck that loaded
+//! whole — and what of them goes to disk.
 
 use keepdeck_lifecycle_api::{PaneId, TeamId};
 
 use super::store::Doc;
-use super::{Row, State};
+use super::{Roster, Row, State};
 use crate::domain::shape::{Shape, Step};
 
 /// What of `state` goes to disk: each team's shape that is not the even
@@ -25,6 +26,18 @@ pub fn doc_of(state: &State) -> Doc {
             .map(|(team, panes)| (team.clone(), panes.clone()))
             .collect(),
     }
+}
+
+/// `roster` told: its team's members now, held — none, the team is gone,
+/// and held no more — and its row reconciled with them.
+pub(super) fn told(state: &mut State, roster: Roster) {
+    let Roster { team, members } = roster;
+    if members.is_empty() {
+        state.rosters.remove(&team);
+    } else {
+        state.rosters.insert(team.clone(), members);
+    }
+    reconcile_team(state, &team);
 }
 
 /// `team`'s row reconciled with its members as `state` holds them — its
