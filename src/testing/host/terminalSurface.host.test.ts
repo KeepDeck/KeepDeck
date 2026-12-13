@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { TERMINAL_THEME } from "@keepdeck/terminal-kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { startTerminalSurface, type HoleCalls } from "../../app/terminalSurface";
+import { startTerminalSurface } from "../../app/terminalSurface";
+import { NO_CALLS } from "../../app/terminalSurface.test-support";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { CssRect } from "../../ipc/generated/terminal/CssRect";
 import type { ViewTerminal } from "../../ipc/generated/terminal/ViewTerminal";
@@ -12,9 +13,6 @@ import { appCss } from "../../styles/testSupport";
 import { startDeck, type Deck } from "./deck";
 import { callsOf, useHost, type Host } from "./host";
 import { displayed, heardFrom, laid, paneShell, type Displayed, type Laid } from "./terminals";
-
-/** Holes whose links go nowhere: no case here clicks one. */
-const NO_CALLS: HoleCalls = { open() {}, hint() {}, find() {}, found() {} };
 
 /** Each title `session`'s program set from `mark` on, as the page's channel
  * heard them — a title told again in a row once. Such a program says what it

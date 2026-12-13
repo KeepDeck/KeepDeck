@@ -1,15 +1,13 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
-import { startTerminalSurface, type HoleCalls } from "../../app/terminalSurface";
+import { startTerminalSurface } from "../../app/terminalSurface";
+import { NO_CALLS } from "../../app/terminalSurface.test-support";
 import type { ViewId } from "../../ipc/generated/terminal/ViewId";
 import { openSession } from "../../ipc/session";
 import { copyTerminal, inputTerminal, searchTerminal, selectTerminal, terminalLink } from "../../ipc/terminal";
 import { startDeck, type Deck } from "./deck";
 import { useHost } from "./host";
 import { displayed, heardFrom, laid, paneShell } from "./terminals";
-
-/** Holes whose links go nowhere: no case here clicks one. */
-const NO_CALLS: HoleCalls = { open() {}, hint() {}, find() {}, found() {} };
 
 /** Whether a fact the page's channel heard names `view`. */
 const names = (fact: unknown, view: ViewId): boolean => typeof fact === "object" && fact !== null && "view" in fact && fact.view === view;

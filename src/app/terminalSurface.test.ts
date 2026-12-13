@@ -48,6 +48,7 @@ vi.mock("../ipc/terminal", () => ({
 }));
 
 import { startTerminalSurface, type Hole, type HoleCalls, type TerminalSurface } from "./terminalSurface";
+import { NO_CALLS } from "./terminalSurface.test-support";
 import type { TerminalWindow } from "./terminalWindow";
 
 /** A page life's terminals as the surface reads them, their facts told by
@@ -74,9 +75,6 @@ function windowTold(answer: Promise<Claim | null> = new Promise(() => {})) {
     },
   };
 }
-
-/** What a hole calls on, none of which a case asks for. */
-const NO_CALLS: HoleCalls = { open() {}, hint() {}, find() {}, found() {} };
 
 /** A hole as TerminalHole renders it: its box, its text input in it. */
 function holeElement(): { element: HTMLElement; input: HTMLTextAreaElement } {
