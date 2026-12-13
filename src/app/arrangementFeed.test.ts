@@ -338,8 +338,9 @@ describe("createArrangementFeed", () => {
     await flush();
     expect(warn).toHaveBeenCalledWith("web:arrangement", "feeding the chrome got no number");
 
-    // A second: not a millisecond sooner, and the deck's members wait.
-    await vi.advanceTimersByTimeAsync(FEED_RETRY_MS - 1);
+    // A second: not a millisecond sooner, and the deck's members wait. The
+    // second in figures, so the rule holds its own length.
+    await vi.advanceTimersByTimeAsync(999);
     expect(machine.kinds()).toEqual(["chrome"]);
     await vi.advanceTimersByTimeAsync(1);
     expect(machine.kinds()).toEqual(["chrome", "chrome"]);
