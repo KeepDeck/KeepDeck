@@ -657,7 +657,9 @@ describe("a team's shape, on the host", () => {
     expect(await shapeMovedFrom(d, team, arranged)).toEqual(even);
 
     // Undo again: nothing to undo, and nothing written — the deck and the
-    // frame as they were.
+    // frame as they were. The deck's own journal first: its flush answered
+    // later is a revision of its own, not the item's.
+    await host().until("the deck's journal is flushed", () => d.runtime.deckStore.getSnapshot().journal.tail.length === 0, 15_000);
     const revision = d.runtime.deckStore.revision();
     const again = await d.runtime.stageActions.shape(ws.id, team, { intent: { kind: "undo" }, asker: "crumb" });
     expect(again).toEqual({ kind: "refused", refusal: { kind: "nothingToUndo" } });
