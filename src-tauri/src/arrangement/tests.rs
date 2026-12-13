@@ -2,32 +2,41 @@
 //! test runtime: the machine its setup starts judges in the window's least
 //! frame, the chrome the page feeds through the feed door is what the frame
 //! door lays frames with, what the window's display says a hole's cells are
-//! counted with reaches the machine in the call the display says it in, and
-//! a tile's hole comes back from the page to the bit. The rules themselves
-//! are the crate's tests'.
+//! counted with reaches the machine in the call the display says it in, a
+//! tile's hole comes back from the page to the bit, the tile door gives a
+//! first size only for a stage measured in the window settled now, and a
+//! terminal opened at it hears no size from its first layout. The rules
+//! themselves are the crate's tests'.
 
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use keepdeck_arrangement::domain::chrome::{Chrome, Padding, Reference};
 use keepdeck_arrangement::domain::frame::{frame, FrameAsk, FrameRefusal, StageView};
 use keepdeck_arrangement::domain::machine::Feed;
+use keepdeck_arrangement::domain::tile::{FirstSize, Missing, StageMeasure, TileAsk};
 use keepdeck_arrangement::infrastructure::Arrangement;
 use keepdeck_lifecycle_api::{PaneId, TeamId};
 use keepdeck_terminal::domain::display::{cell_facts, DisplayFact, ScrollerStyle, TerminalDisplay};
+use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
 use keepdeck_terminal::domain::metrics::{CellMetrics, TextSize};
 use keepdeck_terminal::infrastructure::terminals::Terminals;
-use keepdeck_terminal_api::{CellFacts, HoleForm};
-use keepdeck_window::domain::frame::MIN_FRAME;
+use keepdeck_terminal_api::{CellFacts, Grid, HoleForm, StageArea};
+use keepdeck_window::domain::frame::{Point, Seen, Size, MIN_FRAME};
+use keepdeck_window::domain::machine::State as WindowState;
+use keepdeck_window::infrastructure::WindowFrame;
 use tauri::ipc::Channel;
 use tauri::test::MockRuntime;
 use tauri::{AppHandle, Manager};
 
-use super::{arrangement_feed, arrangement_frame, arrangement_subscribe};
-use crate::terminal_core::recording::{CELL, SCALE};
-use crate::terminal_core::tests::{theme, TEXT};
-use crate::terminal_core::{term_claim, WindowDisplay, WindowFacts};
+use super::{arrangement_feed, arrangement_frame, arrangement_subscribe, arrangement_tile};
+use crate::session_machine::SessionMachine;
+use crate::terminal_core::recording::{RecordingWindow, Told, CELL, SCALE};
+use crate::terminal_core::tests::{
+    enter, hear, next_heard, shell_at, sink, theme, title, QUIET, SAYS_SIZES, TEXT,
+};
+use crate::terminal_core::{term_claim, TerminalCore, TerminalFact, WindowDisplay, WindowFacts};
 use crate::test_app;
 
 /// How long the machine may take to say it took a message before the wait
@@ -346,4 +355,214 @@ fn a_tile_s_hole_comes_back_from_the_page_to_the_bit() {
         }
     }
     assert_eq!(holes, 2 * (136 + 120), "every tile's hole is read back");
+}
+
+/// The stage's area as the page measured it.
+const AREA: StageArea = StageArea {
+    width: 1000.0,
+    height: 600.0,
+};
+
+/// The first size of pane 2's tile in the team of [`ask`], the stage
+/// measured at [`AREA`] in the view of the settled window `n`, if any, and
+/// no dock's column on either side.
+fn tile_ask(n: Option<u32>) -> TileAsk {
+    let team = ask();
+    TileAsk {
+        team: team.team,
+        pane: PaneId(2),
+        members: team.members,
+        view: team.view,
+        stage: Some(StageMeasure {
+            area: AREA,
+            n,
+            dock: false,
+        }),
+        dock: false,
+    }
+}
+
+/// The window's machine's state, with its version, once it says `fact` of
+/// it.
+fn window_once(
+    app: &AppHandle<MockRuntime>,
+    fact: impl Fn(&WindowState) -> bool,
+) -> (u64, WindowState) {
+    let mut states = app.state::<WindowFrame>().state();
+    tauri::async_runtime::block_on(async move {
+        let said = tokio::time::timeout(PATIENCE, states.wait_for(|at| fact(&at.value))).await;
+        // Let go at once: the machine publishes under it.
+        let at = said
+            .expect("the window's machine never said so")
+            .expect("the window's machine");
+        (at.version, at.value.clone())
+    })
+}
+
+/// What `call` answers while the window moves: the window moved, and `call`
+/// made again until the window's machine was moving all through it — the
+/// window settles of itself once quiet.
+fn while_moving<T>(app: &AppHandle<MockRuntime>, call: impl Fn() -> T) -> T {
+    let window = app.state::<WindowFrame>();
+    for x in 1..=10 {
+        window.changed(Seen {
+            at: Point {
+                x: f64::from(x),
+                y: 0.0,
+            },
+            view: Size {
+                width: 900.0,
+                height: 600.0,
+            },
+            fullscreen: false,
+        });
+        let (moving, _) = window_once(app, |state| !state.phase().settled);
+        let answer = call();
+        if window.state().borrow().version == moving {
+            return answer;
+        }
+    }
+    panic!("the window never stayed moving through a call");
+}
+
+/// A first size is the settled window's: while the window's machine runs,
+/// the tile door gives one for a stage measured in the view of the window
+/// settled now, and none — the window's code — for one measured in no view
+/// or in the window settled before, nor while the window moves.
+#[test]
+fn the_tile_door_sizes_only_a_stage_measured_in_the_window_settled_now() {
+    let (told, _) = channel();
+    let (settled, moving, anew) =
+        in_the_app_saying(attached(ScrollerStyle::Overlay), told, |app| {
+            claim(app);
+            cell_by_now(app).expect("the display told the cell");
+            let tile = |n| arrangement_tile(app.state(), app.state(), tile_ask(n));
+            let n = window_once(app, |state| state.phase().settled).1.n;
+            let settled = [tile(Some(n)), tile(None)];
+            let moving = while_moving(app, || tile(Some(n)));
+            let (_, again) = window_once(app, |state| state.phase().settled && state.n > n);
+            let anew = [tile(Some(again.n)), tile(Some(n)), tile(None)];
+            (settled, moving, anew)
+        });
+
+    let window = Ok(FirstSize::NotYet {
+        missing: Missing::Window,
+    });
+    let ready = |answer: &Result<_, _>| matches!(answer, Ok(FirstSize::Ready { .. }));
+    assert!(ready(&settled[0]), "measured in it: {:?}", settled[0]);
+    assert_eq!(settled[1], window, "measured in no view");
+    assert_eq!(moving, window, "the window moving, measured in it before");
+    assert!(
+        ready(&anew[0]),
+        "settled anew, measured in it: {:?}",
+        anew[0]
+    );
+    assert_eq!(anew[1], window, "measured in the window settled before");
+    assert_eq!(anew[2], window, "measured in no view");
+}
+
+/// The one view the terminal's test lays out.
+const VIEW: ViewId = ViewId(1);
+
+/// The grid `view` is first drawn at: its Frame's rows and their cells.
+fn first_drawn(told: &Receiver<Told>, view: ViewId) -> Grid {
+    loop {
+        match told.recv_timeout(PATIENCE) {
+            Ok(Told::Show(shown, frame)) if shown == view => {
+                let cols = frame.rows.first().map_or(0, |row| row.cells.len());
+                return Grid {
+                    cols: u16::try_from(cols).expect("a row's cells"),
+                    rows: u16::try_from(frame.rows.len()).expect("a frame's rows"),
+                };
+            }
+            Ok(_) => {}
+            Err(_) => panic!("{view:?} was never drawn"),
+        }
+    }
+}
+
+/// The door and the views count a tile from the same form, area and cell:
+/// a terminal opened at the tile door's first size, laid out by the page
+/// with its hole's form from the frame door and the stage's area, is drawn
+/// at that size, and its program hears no size.
+#[test]
+fn a_terminal_opened_at_its_tile_s_first_size_hears_no_size_from_its_first_layout() {
+    let (tell, told) = channel();
+    let home = tempfile::tempdir().unwrap();
+    let window = move |_: &AppHandle<MockRuntime>| -> Box<dyn WindowDisplay> {
+        Box::new(RecordingWindow::new(move |told| {
+            let _ = tell.send(told);
+        }))
+    };
+    let app = crate::tests::mock_app_showing(home.path(), window, test_app::screens);
+    let (first, drawn, heard) = meet(app, move |app| {
+        let core = app.state::<TerminalCore>().inner().clone();
+        let sessions = app.state::<SessionMachine>().inner().clone();
+        let (facts, heard) = sink();
+        core.claim(theme(), TEXT, facts)
+            .expect("the terminals start");
+        cell_by_now(app).expect("the display told the cell");
+        let n = window_once(app, |state| state.phase().settled).1.n;
+        let first = arrangement_tile(app.state(), app.state(), tile_ask(Some(n)));
+        let Ok(FirstSize::Ready { grid }) = first else {
+            panic!("no first size: {first:?}");
+        };
+        let framed = arrangement_frame(app.state(), vec![ask()]).expect("the chrome is in");
+        let hole = framed.frames[0]
+            .tiles
+            .iter()
+            .find(|tile| tile.pane == PaneId(2))
+            .expect("pane 2 is on a tile")
+            .hole;
+        tauri::async_runtime::block_on(async move {
+            let (id, _page) = shell_at(&sessions, &core, 2, grid, SAYS_SIZES).await;
+            hear(&heard, &title(id, "ready"));
+            hear(&heard, &TerminalFact::Launched { session: id });
+            // Its hole where the display places it: the view is counted by
+            // its form at the stage's area, not by this box.
+            let placed = Placed {
+                view: VIEW,
+                rect: CssRect {
+                    x: 6.0,
+                    y: 0.0,
+                    width: 480.0,
+                    height: 560.0,
+                },
+                clip: None,
+            };
+            let layout = Layout {
+                epoch: Epoch(1),
+                shown: vec![placed],
+                ghost: None,
+                blur: 0.0,
+                gone: Vec::new(),
+                held: false,
+                stage: Some(AREA),
+            };
+            let view = ViewTerminal {
+                view: VIEW,
+                session: id,
+                form: Some(hole),
+                input: true,
+            };
+            core.layout(layout, &[view]);
+            let drawn = first_drawn(&told, VIEW);
+            // Past the wait a size settles in: none came.
+            std::thread::sleep(QUIET);
+            core.input(id, enter());
+            let said = next_heard(&heard, id);
+            sessions.stop_and_wait(id).await;
+            (grid, drawn, said)
+        })
+    });
+
+    // Pane 2 of two, side by side at 1000 × 600: (1000 − 12 − 6) / 2 − 2 =
+    // 489 px across at 8 a cell, 600 − 6 − 2 − 28 = 564 px down at 16.
+    assert_eq!(first, Grid { cols: 61, rows: 35 }, "the tile's first size");
+    assert_eq!(drawn, first, "the views count the door's grid");
+    assert_eq!(
+        heard,
+        (0, format!("{} {}", first.rows, first.cols)),
+        "no size heard: the one it opened at"
+    );
 }

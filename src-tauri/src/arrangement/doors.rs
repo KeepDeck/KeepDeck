@@ -4,7 +4,9 @@
 
 use keepdeck_arrangement::domain::frame::{FrameAsk, FrameRefusal, Framed};
 use keepdeck_arrangement::domain::machine::{Feed, Snapshot};
+use keepdeck_arrangement::domain::tile::{FirstSize, TileAsk, TileRefusal};
 use keepdeck_arrangement::infrastructure::Arrangement;
+use keepdeck_window::infrastructure::WindowFrame;
 use tauri::ipc::Channel;
 use tauri::State;
 
@@ -40,4 +42,19 @@ pub fn arrangement_frame(
     asks: Vec<FrameAsk>,
 ) -> Result<Framed, FrameRefusal> {
     arrangement.frame(&asks)
+}
+
+/// The first size of the tile `ask` names, from the state the machine last
+/// published and the window's phase as its machine publishes it now: the
+/// settled window's number while it is settled — or the code why none is
+/// given.
+#[tauri::command]
+pub fn arrangement_tile(
+    arrangement: State<'_, Arrangement>,
+    window: State<'_, WindowFrame>,
+    ask: TileAsk,
+) -> Result<FirstSize, TileRefusal> {
+    // Read and let go at once: the machine publishes under it.
+    let phase = window.state().borrow().value.phase();
+    arrangement.tile(&ask, phase.settled.then_some(phase.n))
 }
