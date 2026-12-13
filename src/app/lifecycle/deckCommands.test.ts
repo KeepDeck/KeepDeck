@@ -58,7 +58,7 @@ function rig(toTray = false) {
   const owner = createDeckCommands(store, queue.writes, roster, { suspendedToTray: () => toTray });
   const carry = (cmd: Cmd): Promise<Outcome> => owner.carry({ id: { op: 1, index: 0 }, owner: "deck", cmd });
   const ws = () => findWorkspace(store.getSnapshot().workspaces, "ws-a");
-  return { store, actions, roster, owner, carry, ws, door };
+  return { store, actions, roster, owner, carry, ws, door, queue };
 }
 
 /** A workspace, its team holding `pane-1`, and the team open on the stage —
@@ -453,6 +453,17 @@ describe("the owner's one queue", () => {
     await expect(seating).rejects.toThrow("gone");
     await expect(carry({ kind: "removeTeam", workspace: "ws-a", team: "team-n" })).rejects.toThrow("gone");
     expect(ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1"]);
+  });
+
+  it("ends a step as gone when the deck's queue goes while its write waits for the frame", async () => {
+    const deck = rig();
+    await onStage(deck);
+    deck.door.hold();
+    const seating = deck.carry(seat("pane-2", "impl-1"));
+    await flush();
+    deck.queue.writes.dispose();
+    await expect(seating).rejects.toThrow("gone");
+    expect(deck.ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1"]);
   });
 
   it("writes nothing for a move or a new role still asking when the runtime goes", async () => {
