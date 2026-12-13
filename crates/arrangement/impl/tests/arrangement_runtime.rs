@@ -1,0 +1,116 @@
+//! The arrangement at work on the runtime, started the way the app starts
+//! it: the messages fed numbered in order, the machine's word that it took
+//! them, and the frames the door lays from the state it published. The
+//! rules themselves are tested on plain `update` and `work`.
+//!
+//! Time is paused only so that a wait for a state that never comes fails at
+//! once.
+
+use std::time::Duration;
+
+use keepdeck_arrangement::domain::chrome::{Chrome, Padding, Reference};
+use keepdeck_arrangement::domain::frame::{frame, FrameAsk, FrameRefusal, StageView};
+use keepdeck_arrangement::domain::machine::{Feed, State};
+use keepdeck_arrangement::infrastructure::Arrangement;
+use keepdeck_lifecycle_api::{PaneId, TeamId};
+
+/// The least window the app is made.
+const REFERENCE: Reference = Reference {
+    width: 800.0,
+    height: 500.0,
+};
+
+/// How long a wait for the machine's word lasts.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// A chrome told apart from another by its `gap`.
+fn chrome(gap: f64) -> Chrome {
+    Chrome {
+        gap,
+        padding: Padding {
+            top: 0.0,
+            right: 6.0,
+            bottom: 6.0,
+            left: 6.0,
+        },
+        header: 28.0,
+        border: 1.0,
+        tray_row: 30.0,
+        dock: 341.0,
+    }
+}
+
+/// The page's message with [`chrome`] of `gap`.
+fn message(gap: f64) -> Feed {
+    Feed::Chrome {
+        chrome: chrome(gap),
+    }
+}
+
+fn ask(team: &str, members: &[u64]) -> FrameAsk {
+    FrameAsk {
+        team: TeamId(team.into()),
+        members: members.iter().copied().map(PaneId).collect(),
+        view: StageView {
+            hidden: Vec::new(),
+            maximized: None,
+        },
+    }
+}
+
+/// The machine's state, with its version, once `fact` holds of it.
+async fn until(arrangement: &Arrangement, fact: impl Fn(&State) -> bool) -> (u64, State) {
+    let mut states = arrangement.state();
+    let said = tokio::time::timeout(PATIENCE, states.wait_for(|at| fact(&at.value))).await;
+    let at = said
+        .expect("the machine said so in time")
+        .expect("the machine");
+    (at.version, at.value.clone())
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_frame_door_refuses_until_the_page_fed_its_chrome() {
+    let arrangement = Arrangement::start(REFERENCE);
+    assert_eq!(
+        arrangement.frame(&[ask("team-1", &[1, 2])]),
+        Err(FrameRefusal::NoChrome)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_messages_fed_are_numbered_in_order_and_the_machine_says_it_took_them() {
+    let arrangement = Arrangement::start(REFERENCE);
+    assert_eq!(arrangement.feed(message(6.0)), 1);
+    assert_eq!(arrangement.feed(message(8.0)), 2);
+    let (_, state) = until(&arrangement, |state| state.seen == 2).await;
+    assert_eq!(state.chrome, Some(chrome(8.0)), "the last one fed");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_frames_come_in_the_order_asked_as_of_the_state_published() {
+    let arrangement = Arrangement::start(REFERENCE);
+    arrangement.feed(message(6.0));
+    arrangement.feed(message(8.0));
+    let (version, _) = until(&arrangement, |state| state.seen == 2).await;
+    assert_eq!(version, 2, "a state for each chrome taken");
+
+    let asks = [ask("team-2", &[4, 5, 6]), ask("team-1", &[1])];
+    let framed = arrangement
+        .frame(&asks)
+        .expect("frames, once the chrome is in");
+    assert_eq!(
+        framed.rev, version,
+        "the version of the state the frames were laid from"
+    );
+    let laid: Vec<_> = asks.iter().map(|ask| frame(&chrome(8.0), ask)).collect();
+    assert_eq!(
+        framed.frames, laid,
+        "in the order asked, with the chrome published"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_reference_it_was_started_with_is_in_its_state() {
+    let arrangement = Arrangement::start(REFERENCE);
+    assert_eq!(arrangement.state().borrow().value.reference, REFERENCE);
+}

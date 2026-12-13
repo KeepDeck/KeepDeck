@@ -14,6 +14,10 @@ serde = { version = "1", features = ["derive"] }
 # by `cargo test` (TS_RS_EXPORT_DIR, .cargo/config.toml), as keepdeck-window
 # does.
 ts-rs = "12"
+# The infrastructure only — the domain names neither, and a test holds it
+# to that: the machine run with its handler, and the stream of its states.
+keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
+tokio = { version = "1", features = ["sync"] }
 
 [dev-dependencies]
 # The domain held pure, read from its source.
@@ -22,3 +26,6 @@ keepdeck-purity = { path = "../../keepdeck-purity" }
 serde_json = "1"
 # The frame's property: no holes, whatever the box, the chrome and the view.
 proptest = { version = "1", default-features = false, features = ["std"] }
+# The machine run on the runtime; time paused, so a state that never comes
+# fails the wait for it at once.
+tokio = { version = "1", features = ["macros", "rt", "test-util"] }

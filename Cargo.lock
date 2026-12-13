@@ -3026,11 +3026,13 @@ name = "keepdeck-arrangement"
 version = "0.1.0"
 dependencies = [
  "keepdeck-fsm",
+ "keepdeck-fsm-runtime",
  "keepdeck-lifecycle-api",
  "keepdeck-purity",
  "proptest",
  "serde",
  "serde_json",
+ "tokio",
  "ts-rs",
 ]
 
