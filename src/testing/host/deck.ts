@@ -14,6 +14,8 @@ import type { Pane, Workspace } from "../../domain/deck";
 import type { MemberAsker, Site } from "../../domain/lifecycle";
 import type { Settings } from "../../domain/settings/types";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { Snapshot as Arrangement } from "../../ipc/generated/arrangement/Snapshot";
+import type { TeamShape } from "../../ipc/generated/arrangement/TeamShape";
 import type { Consent } from "../../ipc/generated/lifecycle/Consent";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { Preview } from "../../ipc/generated/lifecycle/Preview";
@@ -275,6 +277,11 @@ export interface Deck {
   /** Wait until the page has told the machine that the deck as it stands
    * now is on disk. */
   deckSaved(): Promise<void>;
+  /** Wait until the arrangement's machine has read its shapes' file and
+   * taken everything the page fed it, from its deck's members on, as of
+   * the call — the page's own gate, opened by the machine's snapshot — and
+   * the machine's snapshot the page heard last, on its own channel. */
+  arrangement(): Promise<Arrangement>;
   /** A stub agent run outside the deck, holding `sessionId` as a CLI's own
    * interactive run would — in its registry while it runs; ended by the
    * answer. */
@@ -321,6 +328,44 @@ function lastSnapshot(host: Host): object | null {
     const versioned = typeof message === "object" && message !== null ? Reflect.get(message, "versioned") : null;
     const snapshot = typeof versioned === "object" && versioned !== null ? Reflect.get(versioned, "snapshot") : null;
     if (typeof snapshot === "object" && snapshot !== null) return snapshot;
+  }
+  return null;
+}
+
+/** Whether `value` reads as a team's shape, as the arrangement's snapshot
+ * says it. */
+function isTeamShape(value: unknown): value is TeamShape {
+  if (!isJsonRecord(value)) return false;
+  const places: unknown = value.places;
+  return (
+    typeof value.team === "string" &&
+    typeof value.custom === "boolean" &&
+    Array.isArray(places) &&
+    places.every((place: unknown) => typeof place === "string")
+  );
+}
+
+/** Whether `value` reads as the arrangement's snapshot. */
+function isArrangement(value: unknown): value is Arrangement {
+  if (!isJsonRecord(value)) return false;
+  const teams: unknown = value.teams;
+  return typeof value.seen === "number" && typeof value.read === "boolean" && Array.isArray(teams) && teams.every(isTeamShape);
+}
+
+/** The arrangement's last snapshot the page started at `from` on the tape
+ * heard on its own channels — those it subscribed with from there: a page
+ * before it, gone, is still told on its own — or null before any. */
+function lastArrangement(host: Host, from: number): Arrangement | null {
+  const channels = callsOf(host, "arrangement_subscribe", from).flatMap((args) => {
+    const channel = isJsonRecord(args) ? args.onSnapshot : null;
+    return typeof channel === "string" ? [Number(channel.replace("__CHANNEL__:", ""))] : [];
+  });
+  for (let at = host.tape.length - 1; at >= from; at -= 1) {
+    const { way, line } = host.tape[at];
+    if (way !== "← host" || !line.startsWith('{"channel"')) continue;
+    const said: unknown = JSON.parse(line);
+    if (!isJsonRecord(said) || typeof said.channel !== "number" || !channels.includes(said.channel)) continue;
+    if (isArrangement(said.message)) return said.message;
   }
   return null;
 }
@@ -948,6 +993,14 @@ export async function startDeck(
     async deckSaved() {
       const revision = runtime.deckStore.revision();
       await host.until(`the deck at revision ${revision} is saved`, () => savedRevision(host) >= revision, 15_000);
+    },
+    async arrangement() {
+      let taken = false;
+      void runtime.arrangementFeed.taken().then(() => (taken = true));
+      await host.until("the arrangement's machine read its shapes and took what the page fed it", () => taken, 15_000);
+      const heard = lastArrangement(host, shownFrom);
+      if (heard === null) throw new Error("the page heard no snapshot of the arrangement");
+      return heard;
     },
     async ask(paneId, id, args) {
       return answerOf(await mcpAsk(paneId, "tools/call", { name: toolNameOf(id), arguments: args }, id), id);

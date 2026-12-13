@@ -19,11 +19,12 @@ export interface TapeLine {
   line: string;
 }
 
-/** What to hold: a request by its command before it reaches the host; the
- * host's reply to a command before it reaches the page; or the first
- * message on a channel that carries `heard` — and, the channel delivering in
- * order, every later one on it with it. */
-export type Hold = { request: string } | { reply: string } | { heard: string };
+/** What to hold: a request by its command before it reaches the host — of
+ * those whose line carries `carrying`, with it; the host's reply to a
+ * command before it reaches the page; or the first message on a channel
+ * that carries `heard` — and, the channel delivering in order, every later
+ * one on it with it. */
+export type Hold = { request: string; carrying?: string } | { reply: string } | { heard: string };
 
 /** Messages held until released, in their order. */
 export interface Held {
@@ -311,7 +312,7 @@ export async function startHost(): Promise<Host> {
       // JSON.stringify writes a Channel as "__CHANNEL__:<id>", as Tauri's IPC does.
       const line = JSON.stringify({ id, cmd, args: payload });
       through(
-        (what) => "request" in what && what.request === cmd,
+        (what) => "request" in what && what.request === cmd && line.includes(what.carrying ?? ""),
         () => {
           note("page →", line);
           // An app that is down answers nothing: said as the failure it is.
