@@ -5,7 +5,7 @@ use keepdeck_terminal_api::Grid;
 use proptest::collection::vec;
 use proptest::prelude::*;
 
-use super::{reconcile, Member};
+use super::{is_small, reconcile, Member};
 use crate::domain::chrome::Reference;
 use crate::domain::frame::tests::boxes;
 use crate::domain::frame::{frame, FrameAsk, StageView};
@@ -328,6 +328,15 @@ fn a_fork_whose_source_has_no_place_stands_by_the_general_rule() {
             "source {source}"
         );
     }
+}
+
+#[test]
+fn a_tile_is_too_small_under_twenty_columns_or_two_rows() {
+    let grid = |cols, rows| Grid { cols, rows };
+    assert!(!is_small(grid(20, 2)), "twenty by two is not too small");
+    assert!(is_small(grid(19, 2)), "nineteen columns is too small");
+    assert!(is_small(grid(20, 1)), "one row is too small");
+    assert!(!is_small(grid(21, 3)));
 }
 
 #[test]

@@ -164,9 +164,14 @@ fn too_small(at: &Reference3, before: &BTreeMap<PaneId, Grid>, stood: &Tree, pan
         let shrank = before
             .get(place)
             .is_some_and(|was| grid.cols < was.cols || grid.rows < was.rows);
-        let small = grid.cols < SMALLEST.cols || grid.rows < SMALLEST.rows;
-        (*place == pane || shrank) && small
+        (*place == pane || shrank) && is_small(*grid)
     })
+}
+
+/// Whether a tile of `grid` at the reference is smaller than [`SMALLEST`]
+/// in its columns or its rows.
+fn is_small(grid: Grid) -> bool {
+    grid.cols < SMALLEST.cols || grid.rows < SMALLEST.rows
 }
 
 /// The largest tile of `places` but the lead's, by its cells in `grids` —
