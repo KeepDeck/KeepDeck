@@ -507,6 +507,25 @@ describe("a member's landing, in the step that seats it", () => {
     expect(viewOf(deck)).toEqual(before);
   });
 
+  it("takes off a maximize the stage did not show on the grid a member is seated on, whoever asked: the person's stands in its place", async () => {
+    for (const [who, extra] of [
+      ["an agent", AGENT],
+      ["the person", PERSON],
+    ] as const) {
+      const deck = rig();
+      await teamBehind(deck);
+      // pane-2 minimized: the grid shows pane-1 alone, its maximize masked.
+      await deck.queue.writes.write((draft) => draft.toggleMinimize("ws-a", "pane-2"));
+      expect(viewOf(deck), who).toEqual({ activeId: "ws-b", viewByWs: { "ws-a": { teamOpen: "team-n", select: "pane-1", focus: ["pane-1"], minimized: ["pane-2"] } } });
+      expect((await deck.carry(seat("pane-3", "impl-2", extra))).kind, who).toBe("applied");
+      expect(viewOf(deck), who).toEqual(
+        extra === PERSON
+          ? { activeId: "ws-a", viewByWs: { "ws-a": { teamOpen: "team-n", select: "pane-3", minimized: ["pane-2"] } } }
+          : { activeId: "ws-b", viewByWs: { "ws-a": { teamOpen: "team-n", select: "pane-1", minimized: ["pane-2"] } } },
+      );
+    }
+  });
+
   it("shows the first of a new team's first members the person asked for", async () => {
     const deck = rig();
     await deck.carry(workspace);

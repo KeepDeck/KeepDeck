@@ -203,12 +203,13 @@ export function createDeckCommands(
 
   /** Write `members` onto the team, on `deck`; if it refuses any of them,
    * take back every one this call wrote. Once every one landed, what the
-   * person sees of them, by who asked for each (stage/landing) — on the same
-   * draft, so the view is written in the same step as the members, and the
-   * frame of the deck the step makes, prepared before the deck is written,
-   * is the frame of that view: a member's first size is read off it.
-   * Whether all landed. */
+   * person sees of them, by who asked for each (stage/landing), over the
+   * deck as it stood before them — on the same draft, so the view is
+   * written in the same step as the members, and the frame of the deck the
+   * step makes, prepared before the deck is written, is the frame of that
+   * view: a member's first size is read off it. Whether all landed. */
   function seat(deck: DeckDraft, wsId: string, teamId: string, members: readonly Member[]): boolean {
+    const before = deck.getSnapshot();
     const seated: string[] = [];
     for (const member of members) {
       deck.addAgentPane(wsId, paneOf(member, teamId));
@@ -219,7 +220,7 @@ export function createDeckCommands(
       }
       seated.push(member.pane);
     }
-    landOn(stageSteps(deck), wsId, members);
+    landOn(stageSteps(deck), wsId, before, members);
     return true;
   }
 

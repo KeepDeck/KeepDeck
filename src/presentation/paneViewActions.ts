@@ -62,7 +62,7 @@ export function revealOn(steps: RevealSteps, workspaceId: string, paneId: string
 
 /** The pane maximized on `teamId`'s grid as the stage shows it — the
  * frame's own reading (`teamAsk`): a grid of one shows none — or null. */
-function maximizedOn(state: DeckState, workspaceId: string, teamId: string): string | null {
+export function maximizedOn(state: DeckState, workspaceId: string, teamId: string): string | null {
   const ws = findWorkspace(state.workspaces, workspaceId);
   return ws ? teamAsk(ws, state.viewByWs[workspaceId], teamId).view.maximized : null;
 }

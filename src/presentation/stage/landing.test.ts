@@ -10,8 +10,21 @@ const AGENT: MemberLanding = { asker: "agent" };
 /** `pane` just seated, landing as `landing` says. */
 const newcomer = (pane: string, landing: MemberLanding | null): Newcomer => ({ pane, landing });
 
-/** Land `newcomers` on ws-1 of `deck`. */
-const land = (deck: ReducedDeck, ...newcomers: Newcomer[]) => landOn(stepsOn(deck), "ws-1", newcomers);
+/** Land `newcomers` on ws-1 of `deck`, which holds them already: the deck
+ * before them is the deck as it stands. */
+const land = (deck: ReducedDeck, ...newcomers: Newcomer[]) => landOn(stepsOn(deck), "ws-1", deck.getSnapshot(), newcomers);
+
+/** Seat pane-4 on team-1 of `deck`, then land it as `landing` says — over
+ * the deck as it stood before it was seated. */
+function seatAndLand(deck: ReducedDeck, landing: MemberLanding | null): void {
+  const before = deck.getSnapshot();
+  deck.dispatch({ type: "addAgentPane", id: "ws-1", pane: { id: "pane-4", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-3" } } });
+  landOn(stepsOn(deck), "ws-1", before, [newcomer("pane-4", landing)]);
+}
+
+/** team-1's grid showing pane-1 alone — pane-2 and pane-3 minimized — its
+ * maximize key left on pane-1: masked, the stage shows no maximize. */
+const masked = () => deckWith({ select: "pane-1", focus: ["pane-1"], minimized: ["pane-2", "pane-3"] });
 
 /** Another workspace, ws-2, on screen in front of ws-1. */
 function elsewhere(deck: ReducedDeck): ReducedDeck {
@@ -83,6 +96,26 @@ describe("landOn — what the person sees of a newcomer, by who asked for it", (
     land(deck, newcomer("pane-2", AGENT), newcomer("pane-3", PERSON));
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
+  });
+
+  it("takes off a maximize the stage did not show for a newcomer an agent asked for, or one with no landing — it stands beside the one shown — and keeps one the stage showed", () => {
+    for (const landing of [AGENT, null]) {
+      const deck = masked();
+      seatAndLand(deck, landing);
+      expect(deck.getSnapshot().viewByWs["ws-1"], String(landing?.asker)).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-2", "pane-3"] });
+
+      const shown = deckWith({ select: "pane-1", focus: ["pane-1"] });
+      seatAndLand(shown, landing);
+      expect(shown.getSnapshot().viewByWs["ws-1"], String(landing?.asker)).toEqual({ teamOpen: "team-1", select: "pane-1", focus: ["pane-1"] });
+    }
+  });
+
+  it("stands a newcomer the person asked for in its place, not in a maximize the stage did not show", () => {
+    const deck = masked();
+
+    seatAndLand(deck, PERSON);
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-4", minimized: ["pane-2", "pane-3"] });
   });
 
   it("changes nothing of the deck for no newcomer, nor for several none of which the person asked for", () => {
