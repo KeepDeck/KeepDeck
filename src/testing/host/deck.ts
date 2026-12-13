@@ -492,6 +492,7 @@ export async function startDeck(
     resumes: true,
     storeDir: join(host.home, "stub-store"),
     sessions: null,
+    commands: null,
     spawnPlanFails: null,
     programGone: false,
     voiceless: false,

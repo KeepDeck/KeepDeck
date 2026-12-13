@@ -33,6 +33,7 @@ import {
   type ForkPlanInput,
   type KeepDeckPlugin,
   type NormalizedUsage,
+  type PluginCommands,
   type PluginManifest,
   type PluginSessions,
   type ResumePlanInput,
@@ -99,6 +100,10 @@ export interface StubAgentControl {
   /** The process door the stub plugin was handed at activation — the app's
    * own, for a plugin's processes — once it is active. */
   sessions: PluginSessions | null;
+  /** The command door the stub plugin was handed at activation — a plugin
+   * calls the deck's commands through it for the person, as the voice
+   * does — once it is active. */
+  commands: PluginCommands | null;
   /** A spawn's plan cannot be built: its hook throws this, and the pane is
    * launched bare — the agent's bin, with no bridge to report through. */
   spawnPlanFails: string | null;
@@ -294,9 +299,14 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
     description: "The agent of the page's tests on the host harness.",
     // An agent's bin is run only under an exec capability that names it — and
     // the user's shell, which a plugin's own run (the Run plugin's) goes
-    // through; a history reads its store under a read capability, as a CLI's
-    // does.
-    capabilities: [{ kind: "exec", commands: ["node", "$SHELL"] }, ...(control.history ? [{ kind: "fs" as const, scope: "everywhere" as const }] : [])],
+    // through; a deck's command it calls for the person, under a commands
+    // capability that covers it, as the voice's; a history reads its store
+    // under a read capability, as a CLI's does.
+    capabilities: [
+      { kind: "exec", commands: ["node", "$SHELL"] },
+      { kind: "commands", execute: ["agent.focus"] },
+      ...(control.history ? [{ kind: "fs" as const, scope: "everywhere" as const }] : []),
+    ],
     contributes: {
       commands: [{ id: STUB_COMMAND, label: "Ping" }],
       ...(control.dockTab && { dockTabs: [{ id: STUB_DOCK_TAB, label: "Stub" }] }),
@@ -347,6 +357,7 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
   const plugin: KeepDeckPlugin = {
     activate(ctx) {
       control.sessions = ctx.services.sessions;
+      control.commands = ctx.commands;
       // A command of its own, as a plugin registers one: the person's.
       ctx.commands.register({ id: STUB_COMMAND, title: "Answer pong", args: [], run: () => "pong" });
       // Its dock tab, when it contributes one: a page of its own bundle.
