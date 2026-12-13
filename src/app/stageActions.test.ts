@@ -6,6 +6,7 @@ import { log } from "../ipc/log";
 import type { AskAnswer } from "../ipc/arrangement";
 import type { Intent } from "../ipc/generated/arrangement/Intent";
 import type { Outcome } from "../ipc/generated/arrangement/Outcome";
+import type { Plaque } from "../presentation/hints";
 import { createDeckStore, type DeckStore } from "./deckStore";
 import { deckQueue } from "./deckWrites.test-support";
 import { createHintChannel } from "./hintChannel";
@@ -276,6 +277,22 @@ describe("a team's shape, from the stage's writer", () => {
     expect(viewOf(deck.store)?.teamOpen).toBe("team-2");
     expect(deck.unframed).toEqual([]);
     expect(deck.hints.current()).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-2", step: { kind: "evenGrid" } });
+  });
+
+  it("takes the plaque's change back from its Undo: the plaque down at once, then Undo of its team asked as the plaque asks it, opening nothing", async () => {
+    // The plaque of team-2, while team-1 is the open one.
+    const deck = await rig(deckWith());
+    const plaque: Plaque = { kind: "shaped", workspaceId: "ws-1", team: "team-2", step: { kind: "evenGrid" } };
+    deck.hints.show(plaque);
+    deck.answer(2, { kind: "undone", unhide: [] });
+
+    const undone = deck.stage.undoPlaque(plaque);
+    expect(deck.hints.current()).toBeNull();
+
+    expect(await undone).toEqual({ kind: "done", outcome: { kind: "undone", unhide: [] } });
+    expect(deck.asked).toEqual([["team-2", { kind: "undo" }]]);
+    expect(viewOf(deck.store)?.teamOpen).toBe("team-1");
+    expect(deck.hints.current()).toBeNull();
   });
 
   it("writes nothing the machine refused: its code answered and said in the hint channel, the view and its frames as they were", async () => {

@@ -8,7 +8,7 @@
 import type { Refusal } from "../ipc/generated/arrangement/Refusal";
 import type { UndoKind } from "../ipc/generated/arrangement/UndoKind";
 import { changeText, frameFaultText, NO_ANSWER, SHAPE_WORDS, shapeRefusalText, type FrameFaultCode } from "./arrangementWords";
-import type { ShapeResult } from "./stage/afterShape";
+import type { ShapeAsk, ShapeResult } from "./stage/afterShape";
 
 /** A hint the page shows for a while over the deck: what it is about, as
  * codes — a view's action the frames kept back; a team's shape changed,
@@ -20,25 +20,35 @@ export type Hint =
   | { kind: "shapeRefused"; refusal: Refusal }
   | { kind: "shapeUnanswered" };
 
+/** The plaque: a team's shape changed, with what its Undo takes back. */
+export type Plaque = Extract<Hint, { kind: "shaped" }>;
+
+/** What the plaque's Undo asks of its team's arrangement: Undo, asked from
+ * the plaque. */
+export const PLAQUE_UNDO: ShapeAsk = { intent: { kind: "undo" }, asker: "plaque" };
+
 /** How long a hint stays, unless another takes its place first. */
 export const HINT_SHOWN_MS = 8_000;
 
-/** What a hint says, and the label of its Undo when it has one — the
- * plaque's. */
+/** What a hint says, and its Undo when it has one: its label, and the
+ * plaque it takes back. */
 export interface HintView {
   text: string;
-  undo: string | null;
+  undo: { label: string; plaque: Plaque } | null;
 }
 
 /** What `hint` says: the plaque its change, by the names `nameOf` gives a
  * pane of a workspace — null for none — with its Undo; any other its words,
- * with no Undo. */
+ * with no Undo. The plaque is the one hint with an Undo. */
 export function hintView(hint: Hint, nameOf: (workspaceId: string, paneId: string) => string | null): HintView {
   switch (hint.kind) {
     case "stageFailed":
       return { text: frameFaultText(hint.fault), undo: null };
     case "shaped":
-      return { text: SHAPE_WORDS.plaque(changeText(hint.step, (paneId) => nameOf(hint.workspaceId, paneId))), undo: SHAPE_WORDS.plaqueUndo };
+      return {
+        text: SHAPE_WORDS.plaque(changeText(hint.step, (paneId) => nameOf(hint.workspaceId, paneId))),
+        undo: { label: SHAPE_WORDS.plaqueUndo, plaque: hint },
+      };
     case "shapeRefused":
       return { text: shapeRefusalText(hint.refusal), undo: null };
     case "shapeUnanswered":

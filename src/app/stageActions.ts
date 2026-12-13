@@ -20,11 +20,12 @@
  * action is answered even when the view stays as it was. Once it ended, the
  * hint its end shows (`hintOfShape`) — the plaque with its Undo, the
  * machine's refusal, no answer — goes up in the hint channel, after the
- * write.
+ * write. The plaque's Undo takes the plaque down at once, and is such an
+ * item of its team's.
  */
 import type { arrangementAsk, FrameFault } from "../ipc/arrangement";
 import { log } from "../ipc/log";
-import { hintOfShape } from "../presentation/hints";
+import { hintOfShape, PLAQUE_UNDO, type Plaque } from "../presentation/hints";
 import { revealOn, showOn, type PaneSelectionPort, type RevealSteps } from "../presentation/paneViewActions";
 import { afterShapeOn, type ShapeAsk, type ShapeResult } from "../presentation/stage/afterShape";
 import type { DeckDraft, DeckWrites } from "./deckWrites";
@@ -59,6 +60,9 @@ export interface StageActions {
    * the frame of the shape it made is in; then show the hint its end
    * shows. */
   shape(workspaceId: string, team: string, ask: ShapeAsk): Promise<ShapeResult>;
+  /** The plaque's Undo: the plaque down at once, then its team's change
+   * taken back as an item of its shape asks it (`PLAQUE_UNDO`). */
+  undoPlaque(plaque: Plaque): Promise<ShapeResult>;
 }
 
 /** The steps a show, a reveal and a landing take, each its transition on
@@ -79,7 +83,7 @@ const DONE: StageOutcome = { kind: "done" };
 
 export function createStageActions(
   writes: DeckWrites,
-  hints: Pick<HintChannel, "show">,
+  hints: Pick<HintChannel, "show" | "dismiss">,
   /** The arrangement's door a team's shape is asked through. */
   arrangement: { ask: typeof arrangementAsk },
 ): StageActions {
@@ -109,6 +113,15 @@ export function createStageActions(
     return wrote.kind === "done" ? { kind: "done", outcome } : wrote;
   }
 
+  /** `team`'s shape asked `ask`, the view written after it, and the hint
+   * its end shows shown. */
+  async function shape(workspaceId: string, team: string, ask: ShapeAsk): Promise<ShapeResult> {
+    const result = await shaped(workspaceId, team, ask);
+    const hint = hintOfShape(workspaceId, team, result);
+    if (hint !== null) hints.show(hint);
+    return result;
+  }
+
   return {
     enterTeam: (workspaceId, team) => written((draft) => draft.openTeam(workspaceId, team)),
     leaveTeam: (workspaceId) => written((draft) => draft.closeTeam(workspaceId)),
@@ -117,11 +130,10 @@ export function createStageActions(
     wakePanes: (workspaceId, paneIds) => written((draft) => draft.requestPanesWake(workspaceId, paneIds)),
     show: (workspaceId, paneId) => written((draft) => showOn(stageSteps(draft), workspaceId, paneId)),
     reveal: (workspaceId, paneId) => written((draft) => revealOn(stageSteps(draft), workspaceId, paneId)),
-    async shape(workspaceId, team, ask) {
-      const result = await shaped(workspaceId, team, ask);
-      const hint = hintOfShape(workspaceId, team, result);
-      if (hint !== null) hints.show(hint);
-      return result;
+    shape,
+    undoPlaque(plaque) {
+      hints.dismiss(plaque);
+      return shape(plaque.workspaceId, plaque.team, PLAQUE_UNDO);
     },
   };
 }

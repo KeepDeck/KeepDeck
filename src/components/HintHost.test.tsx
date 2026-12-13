@@ -3,23 +3,23 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHintChannel, type HintChannel } from "../app/testing";
-import { HINT_SHOWN_MS, hintView, type Hint } from "../presentation/hints";
+import { HINT_SHOWN_MS, hintView, type Hint, type Plaque } from "../presentation/hints";
 import { HintHost } from "./HintHost";
 
 const HINT: Hint = { kind: "stageFailed", fault: { kind: "unreachable" } };
 /** The plaque of a lead + others around pane-1, which the deck names. */
-const PLAQUE: Hint = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "leadOthers", lead: "pane-1" } };
+const PLAQUE: Plaque = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "leadOthers", lead: "pane-1" } };
 const nameOf = (workspaceId: string, paneId: string) => (workspaceId === "ws-1" && paneId === "pane-1" ? "lead" : null);
 
 describe("HintHost", () => {
   let root: Root;
   let channel: HintChannel;
-  let onUndo: ReturnType<typeof vi.fn<(hint: Hint) => void>>;
+  let onUndo: ReturnType<typeof vi.fn<(plaque: Plaque) => void>>;
   beforeEach(() => {
     vi.useFakeTimers();
     document.body.innerHTML = "";
     channel = createHintChannel();
-    onUndo = vi.fn<(hint: Hint) => void>();
+    onUndo = vi.fn<(plaque: Plaque) => void>();
     root = createRoot(document.body.appendChild(document.createElement("div")));
     act(() => root.render(createElement(HintHost, { channel, nameOf, onUndo })));
   });
