@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { DeckState } from "../domain/deck";
 import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
 import { createDeckStore } from "./deckStore";
+import { createDeckWrites } from "./deckWrites";
 import { deckQueue } from "./deckWrites.test-support";
+import { createStageFrames } from "./stageFrames";
 import { frameDoor, type FrameDoor } from "./stageFrames.test-support";
 
 /** One workspace, its team of three open. */
@@ -172,5 +174,31 @@ describe("the queue", () => {
     expect(await waiting).toEqual({ kind: "gone" });
     expect(await queued).toEqual({ kind: "gone" });
     expect(deck.store.revision()).toBe(0);
+  });
+
+  it("answers gone at once when the runtime goes before the machine took the chrome: the waiting step and the one after it", async () => {
+    const store = createDeckStore(DECK);
+    const door = frameDoor();
+    // The gate never opens: the runtime goes before the machine took this
+    // page's chrome.
+    const frames = createStageFrames({
+      deck: store,
+      door: door.door,
+      feed: { taken: () => new Promise<void>(() => {}), subscribe: () => () => {} },
+    });
+    frames.start();
+    const writes = createDeckWrites(store, frames);
+    disposals.push(frames.dispose);
+    const waiting = settled(writes.write((draft) => draft.toggleMinimize("ws-1", "pane-2")));
+    const queued = settled(writes.write((draft) => draft.toggleMinimize("ws-1", "pane-3")));
+    await flush();
+    expect(waiting()).toBeUndefined();
+
+    writes.dispose();
+    await flush();
+    expect(waiting()).toEqual({ kind: "gone" });
+    expect(queued()).toEqual({ kind: "gone" });
+    expect(store.revision()).toBe(0);
+    expect(door.calls).toHaveLength(0);
   });
 });

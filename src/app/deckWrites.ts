@@ -17,7 +17,8 @@
  *
  * The door's fault writes nothing: the deck and its frames stay as they
  * were, and the queue goes on. Neither does a step once the runtime is
- * gone: it answers gone.
+ * gone: it answers gone — at once, even while its frames are still owed by
+ * a door or a gate that will never answer now.
  */
 import type { DeckAction, DeckState } from "../domain/deck";
 import type { FrameFault } from "../ipc/arrangement";
@@ -71,6 +72,12 @@ function draftOf(store: DeckStore): { draft: DeckDraft; kept: DeckAction[] } {
 
 export function createDeckWrites(store: DeckStore, frames: Pick<StageFrames, "prepare">): DeckWrites {
   let disposed = false;
+  let leave: () => void = () => {};
+  /** Settles to gone once the runtime goes: a step waiting for its frames
+   * waits for this too. */
+  const gone = new Promise<typeof GONE>((resolve) => {
+    leave = () => resolve(GONE);
+  });
   let tail: Promise<unknown> = Promise.resolve();
 
   async function step<T>(plan: (draft: DeckDraft) => T): Promise<Written<T>> {
@@ -80,8 +87,8 @@ export function createDeckWrites(store: DeckStore, frames: Pick<StageFrames, "pr
       const { draft, kept } = draftOf(store);
       const value = plan(draft);
       if (kept.length === 0) return { kind: "written", value, changed: false, revision: before };
-      const prepared = await frames.prepare(draft.getSnapshot());
-      if (disposed) return GONE;
+      const prepared = await Promise.race([frames.prepare(draft.getSnapshot()), gone]);
+      if (disposed || prepared.kind === "gone") return GONE;
       if (prepared.kind === "failed") return { kind: "failed", fault: prepared.fault };
       if (store.revision() !== before) continue;
       store.dispatchAll(kept);
@@ -97,6 +104,7 @@ export function createDeckWrites(store: DeckStore, frames: Pick<StageFrames, "pr
     },
     dispose() {
       disposed = true;
+      leave();
     },
   };
 }
