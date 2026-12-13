@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCommandRegistry } from "../domain/commands";
 import {
   initialDeckState,
@@ -10,19 +10,18 @@ import type { Notification } from "../domain/notifications";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
 import { resumeOutcomeText } from "../presentation/resumeWords";
 import { createDeckStore } from "./deckStore";
-import { createDeckActions } from "./deckActions";
+import { deckQueue } from "./deckWrites.test-support";
 import {
   createApplicationController,
   type ApplicationOrchestrator,
   type ApplicationPlugins,
 } from "./applicationController";
 import type { PaneInputFocusPort } from "../presentation/paneInputFocusController";
-import type { PaneViewPort } from "../presentation/paneViewActions";
 import { shipped } from "../ipc/generated/roles/catalogExamples";
 import type { RoleCommandPort } from "./coreCommands/roles";
 import { fakeMcpLibrary } from "./mcpLibrary.fake";
 import { fakeSkillsLibrary } from "./skillsLibrary.fake";
-import { createPaneViewActions } from "../presentation/paneViewActions";
+import { createStageActions, type StageActions, type StageOutcome } from "./stageActions";
 
 const workspace = (): Workspace => ({
   id: "ws-1",
@@ -75,9 +74,28 @@ function paneInputFocus(): PaneInputFocusPort {
   return { requestFocus: vi.fn() };
 }
 
-function paneView(): PaneViewPort {
-  return { revealPane: vi.fn() };
+const DONE: StageOutcome = { kind: "done" };
+
+/** The stage's writer as a conduit: every action written. */
+function stage(): Pick<StageActions, "enterTeam" | "reveal"> {
+  return { enterTeam: vi.fn(async () => DONE), reveal: vi.fn(async () => DONE) };
 }
+
+const disposals: (() => void)[] = [];
+afterEach(() => {
+  for (const dispose of disposals.splice(0)) dispose();
+});
+
+/** The real stage's writer over `deck`, through the deck's one queue of
+ * writes and a test frame door. */
+function stageOver(deck: ReturnType<typeof createDeckStore>) {
+  const queue = deckQueue(deck);
+  disposals.push(queue.dispose);
+  return { stage: createStageActions(queue.writes), door: queue.door };
+}
+
+/** Past every promise and timer queued so far. */
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /** These cases are about registration and lifetime, not about either library
  * — each is a conduit here, and the `skills.*` / `mcp.*` sets have their own
@@ -97,7 +115,7 @@ describe("application controller", () => {
       plugins,
       orchestrator,
       paneInputFocus: paneInputFocus(),
-      paneView: paneView(),
+      stage: stage(),
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry,
@@ -144,13 +162,13 @@ describe("application controller", () => {
     const registry = createCommandRegistry();
     const { plugins, orchestrator } = dependencies();
     const focus = paneInputFocus();
-    const paneView = createPaneViewActions(deck, createDeckActions(deck), focus);
+    const { stage } = stageOver(deck);
     const controller = createApplicationController({
       deck,
       plugins,
       orchestrator,
       paneInputFocus: focus,
-      paneView,
+      stage,
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry,
@@ -171,6 +189,7 @@ describe("application controller", () => {
       ok: true,
       value: { workspaceId: "ws-1", paneId: "pane-2" },
     });
+    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalled());
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
       teamOpen: "team-1",
       select: "pane-2",
@@ -179,7 +198,7 @@ describe("application controller", () => {
     expect(focus.requestFocus).toHaveBeenCalledWith("pane-2");
   });
 
-  it("applies pane-notification navigation in one ordered policy operation", () => {
+  it("applies pane-notification navigation in one ordered policy operation", async () => {
     const target = workspace();
     const deck = createDeckStore({
       ...initialDeckState,
@@ -195,14 +214,14 @@ describe("application controller", () => {
     });
     const { plugins, orchestrator } = dependencies();
     const focus = paneInputFocus();
-    const paneView = createPaneViewActions(deck, createDeckActions(deck), focus);
-    const revealPane = vi.spyOn(paneView, "revealPane");
+    const { stage } = stageOver(deck);
+    const reveal = vi.spyOn(stage, "reveal");
     const controller = createApplicationController({
       deck,
       plugins,
       orchestrator,
       paneInputFocus: focus,
-      paneView,
+      stage,
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
@@ -225,15 +244,59 @@ describe("application controller", () => {
     };
 
     controller.openNotification(notification);
+    expect(view.setCreating).toHaveBeenCalledWith(false);
+    expect(reveal).toHaveBeenCalledWith("ws-1", "pane-2");
+    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-2"));
 
     // The pane is on a team: reaching it opens that team's grid.
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
       select: "pane-2",
       teamOpen: "team-1",
     });
-    expect(view.setCreating).toHaveBeenCalledWith(false);
-    expect(revealPane).toHaveBeenCalledWith("ws-1", "pane-2");
-    expect(focus.requestFocus).toHaveBeenCalledWith("pane-2");
+  });
+
+  it("goes no further than the stage wrote: a team or a reveal it kept back neither brings the workspace forward nor selects and focuses the pane", async () => {
+    const target = workspace();
+    const other: Workspace = { ...workspace(), id: "ws-2", instance: createWorkspaceInstance(), panes: [] };
+    const deck = createDeckStore({
+      ...initialDeckState,
+      workspaces: [other, target],
+      activeId: "ws-2",
+      viewByWs: { "ws-1": { select: "pane-1", minimized: ["pane-2"] } },
+    });
+    const { plugins, orchestrator } = dependencies();
+    const focus = paneInputFocus();
+    const { stage, door } = stageOver(deck);
+    const controller = createApplicationController({
+      deck,
+      plugins,
+      orchestrator,
+      paneInputFocus: focus,
+      stage,
+      skills: noSkills(),
+      mcpLibrary: noMcp(),
+      registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
+      roles: noRoles,
+      teamsIn: async () => [],
+    });
+    controller.bindUi(ui());
+    await flush();
+
+    door.fail({ kind: "unreachable" });
+    controller.activateTeam("ws-1", "team-1");
+    await flush();
+    expect(deck.getSnapshot().activeId).toBe("ws-2");
+    expect(deck.getSnapshot().viewByWs["ws-1"]?.teamOpen).toBeUndefined();
+
+    door.fail({ kind: "unreachable" });
+    controller.activatePane("ws-1", "pane-2");
+    await flush();
+    // The workspace came forward at once; the pane, kept hidden, is neither
+    // selected nor given the keyboard.
+    expect(deck.getSnapshot().activeId).toBe("ws-1");
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ select: "pane-1", minimized: ["pane-2"] });
+    expect(focus.requestFocus).not.toHaveBeenCalled();
   });
 
   it("routes a tasks notification to its workspace and opens the dialog on the task — silently when the workspace is gone", () => {
@@ -250,7 +313,7 @@ describe("application controller", () => {
       plugins,
       orchestrator,
       paneInputFocus: paneInputFocus(),
-      paneView: paneView(),
+      stage: stage(),
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
@@ -298,7 +361,7 @@ describe("application controller", () => {
       plugins,
       orchestrator,
       paneInputFocus: paneInputFocus(),
-      paneView: paneView(),
+      stage: stage(),
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
@@ -322,7 +385,7 @@ describe("application controller", () => {
       plugins,
       orchestrator,
       paneInputFocus: paneInputFocus(),
-      paneView: paneView(),
+      stage: stage(),
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
@@ -355,7 +418,7 @@ describe("application controller", () => {
       plugins,
       orchestrator,
       paneInputFocus: paneInputFocus(),
-      paneView: paneView(),
+      stage: stage(),
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
@@ -385,7 +448,7 @@ describe("application controller", () => {
       plugins,
       orchestrator,
       paneInputFocus: paneInputFocus(),
-      paneView: paneView(),
+      stage: stage(),
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
@@ -425,7 +488,7 @@ describe("application controller", () => {
       plugins,
       orchestrator,
       paneInputFocus: paneInputFocus(),
-      paneView: paneView(),
+      stage: stage(),
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),

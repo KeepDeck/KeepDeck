@@ -220,11 +220,11 @@ function App({ runtime }: { runtime: AppRuntime }) {
             browserShared={browserShared}
             onSelectPane={deck.selectPane}
             onToggleFocus={paneViewActions.toggleMaximize}
-            onToggleMinimize={deck.toggleMinimize}
-            onRestoreSuspendedPane={deck.restoreSuspendedPane}
+            onToggleMinimize={runtime.stageActions.flipMinimized}
+            onRestoreSuspendedPane={runtime.stageActions.restoreFromTray}
             onCloseAgent={closeFlow.requestCloseAgent}
             onRenamePane={deck.renamePane}
-            onEnterTeam={deck.openTeam}
+            onEnterTeam={runtime.stageActions.enterTeam}
             onAddTeamMember={addTeamMember}
             onRenameTeam={deck.renameTeam}
             onDisbandTeam={closeFlow.requestDisbandTeam}

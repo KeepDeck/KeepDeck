@@ -35,6 +35,7 @@ import type { DeckStore } from "../deckStore";
 import { mintTeamId, mintWorkspaceId } from "../ids";
 import type { ContinuationPlans } from "../lifecycle/continuationPlans";
 import { intentOutcomeOf } from "../lifecycle/outcome";
+import type { StageActions } from "../stageActions";
 import { log } from "../../ipc/log";
 import { intentOutcomeText } from "../../presentation/lifecycleWords";
 import type {
@@ -48,6 +49,8 @@ import type {
 export interface LifecycleDoorsDeps {
   deck: DeckStore;
   actions: DeckActions;
+  /** The stage's writer: a wake by the page's own ask goes through it. */
+  stage: Pick<StageActions, "wakePanes">;
   send(intent: Intent): Promise<Reply>;
   /** Settles once the machine has opened its barrier: an edit made before
    * that is told it then, instead of being refused and lost for the launch. */
@@ -182,7 +185,8 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
    * is the machine's to bring back: the suspension is its flag, and a wake
    * past it would leave the machine calling a running agent suspended. One
    * parked by the launch policy, or whose wake failed, rises by the page's
-   * own ask, as wake and park always were. The machine's refusal, or null. */
+   * own ask, as wake and park always were — written by the stage, whose
+   * fault is logged there. The machine's refusal, or null. */
   async function askBack(wsId: string, paneId: string): Promise<Exclude<IntentOutcome, { kind: "accepted" }> | null> {
     // The old notes go and a start is owed BEFORE the pane can rise: the
     // machine's command may reach the deck, and the funnel act on it, before
@@ -194,7 +198,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       const outcome = await ask({ kind: "resume", workspace: wsId, pane: paneId });
       return outcome.kind === "accepted" ? null : outcome;
     }
-    deps.actions.requestPanesWake(wsId, [paneId]);
+    await deps.stage.wakePanes(wsId, [paneId]);
     return null;
   }
 

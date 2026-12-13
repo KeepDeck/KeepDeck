@@ -17,6 +17,7 @@ import { agentDraftFromRequest, siteFromAgentRequest, type IntentOutcome, type S
 import type { WorkspaceRef } from "../domain/workspaceInstance";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
 import type { AgentOrchestrator } from "./agentOrchestrator";
+import type { StageActions } from "./stageActions";
 import { teamBirthBlock } from "./teamBirth";
 
 /** A confirmed dialog: what it was opened for, and what the person chose. */
@@ -58,9 +59,10 @@ export interface AgentDoorsDeps {
   orchestrator: Pick<AgentOrchestrator, "createTeam" | "createPane" | "resumeSession" | "forkSession">;
   deck: {
     workspaces(): Workspace[];
-    /** Enter the team just made — where the person's attention is. */
-    openTeam(workspaceId: string, teamId: string): void;
   };
+  /** The stage's writer: the team just made is entered — where the
+   * person's attention is. */
+  stage: Pick<StageActions, "enterTeam">;
   /** The teams the lifecycle machine says work in a folder. */
   teamsIn(path: string): Promise<string[]>;
 }
@@ -75,13 +77,13 @@ function answered(door: DoorName, outcome: IntentOutcome): DoorOutcome {
 }
 
 export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
-  const { orchestrator, deck } = deps;
+  const { orchestrator, deck, stage } = deps;
 
   /** The "+ Team" door: a team and nothing else — no agent lands here. */
   async function makeTeam(ws: Workspace, workspace: WorkspaceRef, name: string, site: Site): Promise<DoorOutcome> {
     const make = async (): Promise<DoorOutcome> => {
       const made = await orchestrator.createTeam({ workspace, name, site });
-      if (made.kind === "accepted" && made.minted.team !== null) deck.openTeam(workspace.id, made.minted.team);
+      if (made.kind === "accepted" && made.minted.team !== null) void stage.enterTeam(workspace.id, made.minted.team);
       return answered("team", made);
     };
     const block = await teamBirthBlock({ ws, workspaces: deck.workspaces(), name, site, teamsIn: deps.teamsIn });

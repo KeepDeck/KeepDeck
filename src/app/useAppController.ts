@@ -421,7 +421,7 @@ export function useAppController(runtime: AppRuntime) {
     renameAsked: renameAsk === shownWs.id,
     onRenameAsked: () => setRenameAsk(null),
     // Inside a team the name is the way back up to the cards.
-    onUp: openTeam ? () => deck.closeTeam(shownWs.id) : null,
+    onUp: openTeam ? () => void runtime.stageActions.leaveTeam(shownWs.id) : null,
   };
 
   if (restoring || !spawnCtx || !settings) {
@@ -512,14 +512,13 @@ export function useAppController(runtime: AppRuntime) {
         deck.selectWorkspace(ws.id);
         void agentFlow.openFor(ws, { kind: "new-team" });
       },
-      /** A worktree's team, from its row: its workspace on screen, the team
-       * open, the window let go. */
+      /** A worktree's team, from its row: the window let go, the team
+       * open, its workspace on screen — as any team is activated. */
       onOpenTeam: (wsId: string, teamId: string) => {
         const ws = findWorkspace(deck.workspaces, wsId);
         if (!ws || ws.archived) return;
         modal.closeWorkspaces();
-        deck.selectWorkspace(wsId);
-        deck.openTeam(wsId, teamId);
+        runtime.application.activateTeam(wsId, teamId);
       },
       onUpdate: (wsId: string, patch: WorkspacePatch): WorkspaceUpdateResult => {
         const ws = findWorkspace(deck.workspaces, wsId);

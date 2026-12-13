@@ -14,6 +14,7 @@ import type { PaneRunState } from "../lifecycle/paneRunState";
 import type { PaneLaunch, PaneSessionState, PaneSpawnSpec } from "../ptyManager";
 import type { SpawnContextSource } from "../spawnContextSource";
 import type { SpawnPluginAccess } from "../spawnSpecs";
+import type { StageActions } from "../stageActions";
 import type { StagedSkills } from "../worktrees";
 import { createAgentOrchestratorRuntime } from "./runtime";
 
@@ -275,6 +276,9 @@ export interface BindingsPort {
 
 export interface AgentOrchestratorDeps {
   deck: DeckStore;
+  /** The stage's writer: a pane asked back by the page's own ask wakes
+   * through it — a wake moves the frame of the pane's team. */
+  stage: Pick<StageActions, "wakePanes">;
   spawnContext: SpawnContextSource;
   agents: AgentCatalogPort;
   launchPolicy: LaunchPolicyPort;

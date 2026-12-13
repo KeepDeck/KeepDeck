@@ -25,7 +25,6 @@ import {
 import { createAgentStatusChannel } from "./agentStatusChannel";
 import { createApplicationController } from "./applicationController";
 import { createAgentDoors } from "./agentDoors";
-import { createDeckActions } from "./deckActions";
 import { createDeckPersistence } from "./deckPersistence";
 import { createDeckStore } from "./deckStore";
 import { titleAgentOf } from "./titleAgent";
@@ -53,6 +52,7 @@ import { arrangementFeed as feedArrangement, arrangementFrame, arrangementSubscr
 import { createArrangementFeed } from "./arrangementFeed";
 import { createStageFrames } from "./stageFrames";
 import { createDeckWrites } from "./deckWrites";
+import { createStageActions } from "./stageActions";
 import {
   askLease,
   bootHandshake,
@@ -209,7 +209,6 @@ export function createAppRuntime(
    * plugin can be installed or removed while the deck is up. */
   const agentLabels = () => plugins.pluginRegistries.agents.list().map(({ entry }) => titleAgentOf(entry));
   const deckStore = createDeckStore(undefined, agentLabels);
-  const deckActions = createDeckActions(deckStore);
   const paneInputFocus = createPaneInputFocusController();
   // The window's terminals, claimed at the start: what they tell reaches
   // the session registry and the panes' entry lane.
@@ -220,7 +219,6 @@ export function createAppRuntime(
     sessions: { launched: paneLaunched, paneOf: paneOfSession },
     entered: reportPaneEntry,
   });
-  const paneViewActions = createPaneViewActions(deckStore, deckActions, paneInputFocus);
   // The page's half of the arrangement's machine: the stage's chrome fed to
   // it once per page life, and its snapshot heard from the start on.
   const arrangementFeed = createArrangementFeed({ feed: feedArrangement, subscribe: arrangementSubscribe });
@@ -232,6 +230,11 @@ export function createAppRuntime(
   // The deck's one queue of writes: its writers write through it one step at
   // a time, each step only once the frames of the deck it makes are in.
   const deckWrites = createDeckWrites(deckStore, stageFrames);
+  // The stage's writer: the view's actions that move a frame's key — a team
+  // entered or left, a pane minimized, back from the tray, maximized, woken,
+  // revealed — each one write of that queue.
+  const stageActions = createStageActions(deckWrites);
+  const paneViewActions = createPaneViewActions(stageActions, paneInputFocus);
   // A deck command is durable only once a saved deck at or past its
   // revision is on disk: the machine hears every save — again after a
   // report that failed, and again whenever it starts over.
@@ -521,6 +524,7 @@ export function createAppRuntime(
   const spawnPlugins = spawnPluginAccess(plugins);
   const orchestrator = createAgentOrchestrator({
     deck: deckStore,
+    stage: stageActions,
     spawnContext,
     agents: agentCatalogPort(plugins),
     launchPolicy: {
@@ -597,7 +601,7 @@ export function createAppRuntime(
     plugins,
     orchestrator,
     paneInputFocus,
-    paneView: paneViewActions,
+    stage: stageActions,
     skills,
     mcpLibrary: mcp.library,
     activityOf: (paneId) => statusTracker.getSnapshot().panes.get(paneId),
@@ -641,6 +645,7 @@ export function createAppRuntime(
     application,
     terminals,
     paneInputFocus,
+    stageActions,
     paneViewActions,
     arrangementFeed,
     stageFrames,
@@ -808,8 +813,8 @@ export function createAppRuntime(
       orchestrator,
       deck: {
         workspaces: () => deckStore.getSnapshot().workspaces,
-        openTeam: deckActions.openTeam,
       },
+      stage: stageActions,
       teamsIn,
     }),
     fileOpen: createFileOpenManager(

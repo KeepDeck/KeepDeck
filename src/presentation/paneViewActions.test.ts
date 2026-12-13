@@ -12,8 +12,7 @@ import {
   type WorkspaceView,
 } from "../domain/deck";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
-import { createPaneViewActions } from "./paneViewActions";
-import type { PaneInputFocusPort } from "./paneInputFocusController";
+import { createPaneViewActions, revealOn, type RevealSteps, type StageStep } from "./paneViewActions";
 
 const team = (id: string): Team => ({ id, name: id, location: { kind: "attached", cwd: "/repo" } });
 
@@ -48,15 +47,29 @@ const deckWith = (view: WorkspaceView = {}, apart = false) => {
   };
 };
 
-const viewActions = (deck: ReturnType<typeof deckWith>, focus: PaneInputFocusPort) =>
-  createPaneViewActions(deck, {
-    openTeam: (wsId, teamId) => { deck.dispatch({ type: "openTeam", wsId, teamId }); },
-    toggleMinimize: (wsId, paneId) => { deck.dispatch({ type: "toggleMinimize", wsId, paneId }); },
-    restoreSuspendedPane: (wsId, paneId) => { deck.dispatch({ type: "restoreSuspendedPane", wsId, paneId }); },
-    toggleFocus: (wsId, paneId) => { deck.dispatch({ type: "toggleFocus", wsId, paneId }); },
-  }, focus);
+/** The steps of a reveal, each its deck transition on `deck`. */
+const stepsOn = (deck: ReturnType<typeof deckWith>): RevealSteps => ({
+  getSnapshot: deck.getSnapshot,
+  open: (wsId, teamId) => deck.dispatch({ type: "openTeam", wsId, teamId }),
+  unminimize: (wsId, paneId) => deck.dispatch({ type: "toggleMinimize", wsId, paneId }),
+  unsuspend: (wsId, paneId) => deck.dispatch({ type: "restoreSuspendedPane", wsId, paneId }),
+  spotlight: (wsId, paneId) => deck.dispatch({ type: "toggleFocus", wsId, paneId }),
+});
 
-describe("PaneViewActions", () => {
+/** Reveal `paneId` on `deck`. */
+const reveal = (deck: ReturnType<typeof deckWith>, paneId: string) => revealOn(stepsOn(deck), "ws-1", paneId);
+
+/** The stage's maximize: written on `deck` and done — or, `failing`, not
+ * written and failed. */
+const stageOn = (deck: ReturnType<typeof deckWith>, failing = false) => ({
+  flipMaximized: async (wsId: string, paneId: string): Promise<StageStep> => {
+    if (failing) return { kind: "failed" };
+    deck.dispatch({ type: "toggleFocus", wsId, paneId });
+    return { kind: "done" };
+  },
+});
+
+describe("revealOn", () => {
   it("opens the pane's team before any marker comes off — a reveal into another team lands there", () => {
     // A notification about a pane of a team that is not open: the click has
     // to end with that pane in front of the person, which means its team
@@ -64,36 +77,18 @@ describe("PaneViewActions", () => {
     // that is then in view, and a marker removed on a closed team's pane
     // would reveal nothing.
     const deck = deckWith({ select: "pane-1", minimized: ["pane-2"] }, true);
-    const actions = viewActions(deck, { requestFocus: vi.fn() });
 
-    actions.revealPane("ws-1", "pane-2");
+    reveal(deck, "pane-2");
 
     const after = deck.getSnapshot();
     expect(after.viewByWs["ws-1"]).toEqual({ teamOpen: "team-2", select: "pane-2" });
     expect(paneOnScreen(stagePanes(after.workspaces[0], after.viewByWs["ws-1"]), after.viewByWs["ws-1"], "pane-2")).toBe(true);
   });
 
-  it("requests terminal focus after every maximize transition", () => {
-    const deck = deckWith({ select: "pane-1" });
-    const observedLayouts: Array<readonly string[] | undefined> = [];
-    const requestFocus = vi.fn(() =>
-      observedLayouts.push(deck.getSnapshot().viewByWs["ws-1"]?.focus),
-    );
-    const actions = viewActions(deck, { requestFocus });
-
-    actions.toggleMaximize("ws-1", "pane-1");
-    actions.toggleMaximize("ws-1", "pane-1");
-
-    expect(requestFocus).toHaveBeenCalledTimes(2);
-    expect(requestFocus).toHaveBeenLastCalledWith("pane-1");
-    expect(observedLayouts).toEqual([["pane-1"], undefined]);
-  });
-
   it("switches maximize spotlight to an addressed hidden pane", () => {
     const deck = deckWith({ select: "pane-1", focus: ["pane-1"] });
-    const actions = viewActions(deck, { requestFocus: vi.fn() });
 
-    actions.revealPane("ws-1", "pane-2");
+    reveal(deck, "pane-2");
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
       teamOpen: "team-1",
@@ -106,9 +101,8 @@ describe("PaneViewActions", () => {
     // pane-1 is team-1's spotlight, which says nothing about team-2's grid:
     // pane-2 is revealed plain, and team-1 is still maximized to come back to.
     const deck = deckWith({ select: "pane-1", focus: ["pane-1"] }, true);
-    const actions = viewActions(deck, { requestFocus: vi.fn() });
 
-    actions.revealPane("ws-1", "pane-2");
+    reveal(deck, "pane-2");
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
       teamOpen: "team-2",
@@ -130,9 +124,8 @@ describe("PaneViewActions", () => {
     "reveals a pane hidden by %s, and it is on screen afterwards",
     (reason) => {
       const deck = deckWith(hiddenViews[reason]);
-      const actions = viewActions(deck, { requestFocus: vi.fn() });
 
-      actions.revealPane("ws-1", "pane-2");
+      reveal(deck, "pane-2");
 
       const after = deck.getSnapshot();
       // The RAW marker is gone — checked on the list itself, not through the
@@ -157,13 +150,41 @@ describe("PaneViewActions", () => {
       minimized: ["pane-2"],
       suspendedTray: ["pane-2"],
     });
-    const actions = viewActions(deck, { requestFocus: vi.fn() });
 
-    actions.revealPane("ws-1", "pane-2");
+    reveal(deck, "pane-2");
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
       teamOpen: "team-1",
       select: "pane-2",
     });
+  });
+});
+
+describe("PaneViewActions", () => {
+  it("requests terminal focus after every maximize transition", async () => {
+    const deck = deckWith({ select: "pane-1" });
+    const observedLayouts: Array<readonly string[] | undefined> = [];
+    const requestFocus = vi.fn(() =>
+      observedLayouts.push(deck.getSnapshot().viewByWs["ws-1"]?.focus),
+    );
+    const actions = createPaneViewActions(stageOn(deck), { requestFocus });
+
+    await actions.toggleMaximize("ws-1", "pane-1");
+    await actions.toggleMaximize("ws-1", "pane-1");
+
+    expect(requestFocus).toHaveBeenCalledTimes(2);
+    expect(requestFocus).toHaveBeenLastCalledWith("pane-1");
+    expect(observedLayouts).toEqual([["pane-1"], undefined]);
+  });
+
+  it("requests no focus for a maximize the stage did not write", async () => {
+    const deck = deckWith({ select: "pane-1" });
+    const requestFocus = vi.fn();
+    const actions = createPaneViewActions(stageOn(deck, true), { requestFocus });
+
+    await actions.toggleMaximize("ws-1", "pane-1");
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]?.focus).toBeUndefined();
+    expect(requestFocus).not.toHaveBeenCalled();
   });
 });

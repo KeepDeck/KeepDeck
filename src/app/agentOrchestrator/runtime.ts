@@ -293,6 +293,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   const doors = createLifecycleDoors({
     deck,
     actions,
+    stage: deps.stage,
     send: machine.send,
     opened: () => opened,
     continuations,

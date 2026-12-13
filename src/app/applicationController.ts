@@ -21,9 +21,9 @@ import {
 } from "./notificationNavigation";
 import type { AgentOrchestrator } from "./agentOrchestrator";
 import type { PaneInputFocusPort } from "../presentation/paneInputFocusController";
-import type { PaneViewPort } from "../presentation/paneViewActions";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
 import { askForTeamBack } from "./resumeOutcome";
+import type { StageActions } from "./stageActions";
 
 /** The plugin side the controller drives: the one bootstrap at start, and
  * a plugin's dock tab revealed for its notification. */
@@ -67,10 +67,12 @@ export interface ApplicationController {
   /** Put the person inside a team: its workspace on screen, the team open
    * on the stage. One named operation rather than two calls from a view —
    * the `activatePane` precedent — because the order is policy, not
-   * rendering. */
+   * rendering. The workspace comes forward once the team is open; a team
+   * the stage did not open brings nothing forward. */
   activateTeam(wsId: string, teamId: string): void;
   /** Bring one agent in front of the person: its workspace on screen, the
-   * pane revealed, selected and taking the keyboard. */
+   * pane revealed, then selected and taking the keyboard — once the reveal
+   * is written; a reveal the stage did not write goes no further. */
   activatePane(wsId: string, paneId: string): void;
   openNotification(notification: Notification): void;
   createWorkspace(config: SpawnConfig): void;
@@ -100,7 +102,8 @@ export interface ApplicationControllerDeps {
   plugins: ApplicationPlugins;
   orchestrator: ApplicationOrchestrator;
   paneInputFocus: PaneInputFocusPort;
-  paneView: PaneViewPort;
+  /** The stage's writer: a team entered, a pane revealed. */
+  stage: Pick<StageActions, "enterTeam" | "reveal">;
   skills: SkillsLibrary;
   mcpLibrary: McpLibrary;
   /** The registry to contribute the core command set to; the process-wide one
@@ -123,7 +126,7 @@ export function createApplicationController({
   plugins,
   orchestrator,
   paneInputFocus,
-  paneView,
+  stage,
   skills,
   mcpLibrary,
   registry = commands,
@@ -155,19 +158,25 @@ export function createApplicationController({
     ui?.setCreating(false);
   };
 
-  // The team opens FIRST, then its workspace comes forward: `openTeam`
+  // The team opens FIRST, then its workspace comes forward: `enterTeam`
   // names the workspace it acts on, so the right team is already open when
   // the stage appears and no frame shows another on the way through.
   const activateTeam = (wsId: string, teamId: string) => {
-    actions.openTeam(wsId, teamId);
-    selectWorkspace(wsId);
+    void stage.enterTeam(wsId, teamId).then((entered) => {
+      if (entered.kind === "done") selectWorkspace(wsId);
+    });
   };
 
+  // The workspace comes forward at once — its frame is in; the pane is
+  // revealed in one write, and selected and given the keyboard only once it
+  // is in view.
   const activatePane = (wsId: string, paneId: string) => {
     selectWorkspace(wsId);
-    paneView.revealPane(wsId, paneId);
-    actions.selectPane(wsId, paneId);
-    paneInputFocus.requestFocus(paneId);
+    void stage.reveal(wsId, paneId).then((revealed) => {
+      if (revealed.kind !== "done") return;
+      actions.selectPane(wsId, paneId);
+      paneInputFocus.requestFocus(paneId);
+    });
   };
 
   return {

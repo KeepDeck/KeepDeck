@@ -38,10 +38,11 @@ function setup(ws: Workspace = workspace(), teamsAt: Record<string, string[]> = 
   const resumeSession = vi.fn(async () => accepted());
   const forkSession = vi.fn(async () => accepted());
   const teamsIn = vi.fn(async (path: string) => teamsAt[path] ?? []);
-  const openTeam = vi.fn();
+  const enterTeam = vi.fn(async () => ({ kind: "done" as const }));
   const doors = createAgentDoors({
     orchestrator: { createPane, createTeam, resumeSession, forkSession },
-    deck: { workspaces: () => [ws], openTeam },
+    deck: { workspaces: () => [ws] },
+    stage: { enterTeam },
     teamsIn,
   });
   const ref = { id: ws.id, instance: ws.instance };
@@ -53,7 +54,7 @@ function setup(ws: Workspace = workspace(), teamsAt: Record<string, string[]> = 
       target: { kind: "member", teamId: "team-1", teamName: "api", cwd },
       result: { ...fresh(), ...result },
     });
-  return { doors, ref, createPane, createTeam, resumeSession, forkSession, teamsIn, openTeam, team, member };
+  return { doors, ref, createPane, createTeam, resumeSession, forkSession, teamsIn, enterTeam, team, member };
 }
 
 describe("agent doors — a new team", () => {
@@ -72,7 +73,7 @@ describe("agent doors — a new team", () => {
     // A new worktree's place is the machine's to refuse: nothing asks who
     // works there.
     expect(h.teamsIn).not.toHaveBeenCalled();
-    expect(h.openTeam).toHaveBeenCalledWith("ws-1", "team-2");
+    expect(h.enterTeam).toHaveBeenCalledWith("ws-1", "team-2");
     expect(h.createPane).not.toHaveBeenCalled();
   });
 
@@ -97,7 +98,7 @@ describe("agent doors — a new team", () => {
       message: expect.stringContaining("“api” already exists"),
     });
     expect(h.createTeam).toHaveBeenCalledTimes(1);
-    expect(h.openTeam).not.toHaveBeenCalled();
+    expect(h.enterTeam).not.toHaveBeenCalled();
   });
 
   it("asks instead of refusing when the directory is another team's, and issues the SAME create on the answer", async () => {
@@ -109,7 +110,7 @@ describe("agent doors — a new team", () => {
 
     expect(await asked.anyway()).toEqual({ kind: "done" });
     expect(h.createTeam).toHaveBeenCalledExactlyOnceWith({ workspace: h.ref, name: "docs", site: { kind: "root" } });
-    expect(h.openTeam).toHaveBeenCalledWith("ws-1", "team-2");
+    expect(h.enterTeam).toHaveBeenCalledWith("ws-1", "team-2");
   });
 
   it("answers the create's refusal like any other — the workspace can go while the question stands", async () => {
@@ -119,7 +120,7 @@ describe("agent doors — a new team", () => {
     const gone: IntentOutcome = { kind: "refused", refusal: { kind: "notFound" } };
     h.createTeam.mockResolvedValueOnce(gone);
     expect(await asked.anyway()).toEqual({ kind: "refused", door: "team", message: intentOutcomeText(gone) });
-    expect(h.openTeam).not.toHaveBeenCalled();
+    expect(h.enterTeam).not.toHaveBeenCalled();
   });
 
   it("refuses a workspace that is gone before the team door is even asked", async () => {
@@ -155,7 +156,7 @@ describe("agent doors — a member", () => {
     });
     expect(h.createTeam).not.toHaveBeenCalled();
     // Joining a team is not entering it: the stage stays where it was.
-    expect(h.openTeam).not.toHaveBeenCalled();
+    expect(h.enterTeam).not.toHaveBeenCalled();
   });
 
   it("says the landing's refusal in the one spelling every door uses", async () => {
