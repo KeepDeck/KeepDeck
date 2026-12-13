@@ -51,10 +51,10 @@ import type { PowerRefusal } from "../../ipc/generated/roles/PowerRefusal";
 import type { RoleRefusal } from "../../ipc/generated/roles/RoleRefusal";
 import type { Seat } from "../../ipc/generated/roles/Seat";
 import type { Seating } from "../../ipc/generated/roles/Seating";
-import { log } from "../../ipc/log";
 import type { RosterDoors } from "../../ipc/roles";
 import type { DeckStore } from "../deckStore";
 import type { DeckDraft, DeckWrites } from "../deckWrites";
+import { logFrameFault } from "../stageFrames";
 import { ownerRefused, type CommandOwner } from "../lifecycleSnapshot";
 
 /** A member being seated: its pane, its draft — whose role is the ask until
@@ -142,7 +142,7 @@ export function createDeckCommands(
     const done = await writes.write(plan);
     if (done.kind === "gone") throw new Disposed();
     if (done.kind === "failed") {
-      log.warn("web:stage", `the deck's owner wrote nothing, the frames failed: ${JSON.stringify(done.fault)}`);
+      logFrameFault("the deck's owner wrote nothing", done.fault);
       return rejected({ kind: "failed" });
     }
     if (done.value !== null) return rejected(done.value);
@@ -409,7 +409,7 @@ export function createDeckCommands(
     });
     if (done.kind === "written") return done.value;
     if (done.kind === "gone") throw new Disposed();
-    log.warn("web:stage", `the deck's owner wrote no role, the frames failed: ${JSON.stringify(done.fault)}`);
+    logFrameFault("the deck's owner wrote no role", done.fault);
     return { ok: false, refusal: { kind: "notTaken" } };
   }
 

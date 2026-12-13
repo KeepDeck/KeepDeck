@@ -28,6 +28,12 @@ import { askOf, frameKey, stageAsks, type StageAsk, type StageFrame } from "../p
 import type { ArrangementFeed } from "./arrangementFeed";
 import type { DeckWatch } from "./deckStore";
 
+/** Log that `what` was not done because the frames failed, with the
+ *  door's code — one line, the same for every asker of the frames. */
+export function logFrameFault(what: string, fault: FrameFault): void {
+  log.warn("web:stage", `${what}, the frames failed: ${JSON.stringify(fault)}`);
+}
+
 /** Whether the frames of a deck are in: every one, or the door's fault. */
 export type Prepared = { kind: "ready" } | { kind: "failed"; fault: FrameFault };
 
@@ -152,7 +158,7 @@ export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageF
     const fresh = absentFrom(cache, stageAsks(deck.getSnapshot())).filter(({ key }) => !asking.has(key));
     if (fresh.length === 0) return;
     void ask(fresh).then((fault) => {
-      if (fault !== null) log.warn("web:stage", `filling the frames failed: ${JSON.stringify(fault)}`);
+      if (fault !== null) logFrameFault("the stage's frames were not filled", fault);
     });
   };
 

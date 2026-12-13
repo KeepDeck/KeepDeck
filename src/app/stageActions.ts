@@ -13,9 +13,9 @@
  * and answers gone.
  */
 import type { FrameFault } from "../ipc/arrangement";
-import { log } from "../ipc/log";
 import { revealOn } from "../presentation/paneViewActions";
 import type { DeckDraft, DeckWrites } from "./deckWrites";
+import { logFrameFault } from "./stageFrames";
 
 /** How an action of the stage ended: written, or kept back by the frames'
  * fault, or outlived by the runtime — nothing written. */
@@ -47,7 +47,7 @@ export function createStageActions(writes: DeckWrites): StageActions {
     const done = await writes.write(plan);
     if (done.kind === "written") return DONE;
     if (done.kind === "gone") return done;
-    log.warn("web:stage", `the stage wrote nothing, the frames failed: ${JSON.stringify(done.fault)}`);
+    logFrameFault("the stage wrote nothing", done.fault);
     return { kind: "failed", fault: done.fault };
   }
 

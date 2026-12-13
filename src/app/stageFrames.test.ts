@@ -161,7 +161,10 @@ describe("the first fill", () => {
     door.fail({ kind: "refused", why: { kind: "noChrome" } });
     const deck = await filled(DECK, door.door);
     expect(door.calls).toHaveLength(1);
-    expect(warn).toHaveBeenCalledWith("web:stage", 'filling the frames failed: {"kind":"refused","why":{"kind":"noChrome"}}');
+    expect(warn).toHaveBeenCalledWith(
+      "web:stage",
+      'the stage\'s frames were not filled, the frames failed: {"kind":"refused","why":{"kind":"noChrome"}}',
+    );
     expect(deck.frames.filled()).toBe(false);
     await flush();
     expect(door.calls).toHaveLength(1);
