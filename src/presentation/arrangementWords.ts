@@ -1,10 +1,14 @@
 /**
- * What the stage's layout says when it does not do what was asked: one
- * sentence per way. The arrangement's machine and the page's doors to it hand
- * over codes, never English; every surface that tells a person of one says
- * these words.
+ * What the stage's layout says: when it does not do what was asked, one
+ * sentence per way; and a team's shape — the items of its ⋯, why one is
+ * not offered, what its Undo takes back, its custom-layout mark. The
+ * arrangement's machine and the page's doors to it hand over codes, never
+ * English; every surface that tells a person of one says these words.
  */
 import type { FrameRefusal } from "../ipc/generated/arrangement/FrameRefusal";
+import type { Refusal } from "../ipc/generated/arrangement/Refusal";
+import type { UndoKind } from "../ipc/generated/arrangement/UndoKind";
+import { counted } from "./countWords";
 
 /** Why no frames came, as the code these words read: the frame door's
  * refusal, by its code, or no answer from the door at all. Presentation does
@@ -18,14 +22,61 @@ const REFUSED: Record<FrameRefusal["kind"], string> = {
   noChrome: "Nothing changed — the layout is not ready yet. Try again in a moment.",
 };
 
+/** What the layout says when a door of it did not answer — its frames, or
+ * an item of a team's ⋯. The code itself goes to the log, so it points
+ * there. */
+export const NO_ANSWER = "Nothing changed — the layout did not answer. KeepDeck's log says why.";
+
 /** What the stage's layout says when its frames do not come — one sentence
- * per way: the door's refusal, by its code, and no answer at all. The code
- * itself goes to the log, so no answer points there. */
+ * per way: the door's refusal, by its code, and no answer at all. */
 export function frameFaultText(fault: FrameFaultCode): string {
   switch (fault.kind) {
     case "refused":
       return REFUSED[fault.why.kind];
     case "unreachable":
-      return "Nothing changed — the layout did not answer. KeepDeck's log says why.";
+      return NO_ANSWER;
+  }
+}
+
+/** Why an item of a team's ⋯ is not offered, or was refused — keyed by
+ * every code the machine has, so a new code from Rust does not compile
+ * until it is worded. */
+export const REFUSED_SHAPE: Record<Refusal["kind"], string> = {
+  alreadyEven: "Already an even grid",
+  nothingToUndo: "Nothing to undo",
+  noLead: "This team has no lead.",
+  tooFew: "Needs two agents or more.",
+  tooMany: "Works for up to 7 agents.",
+};
+
+/** A team's shape, in words: the items of its ⋯, the plaque's Undo, and the
+ * mark a custom layout wears on its crumb. */
+export const SHAPE_WORDS = {
+  evenGrid: "Even grid",
+  leadOthers: (name: string) => `${name} + others`,
+  undo: "Undo",
+  undoOf: (change: string) => `Undo ${change}`,
+  /** The lead lead + others is named by when its pane has no name to give —
+   * it left the team. */
+  noLeadName: "Lead",
+  /** Why the shape's items wait: the team's shape is not heard yet. */
+  notReady: "The layout is not ready yet.",
+  mark: { glyph: "◧", tip: "Custom layout" },
+  plaqueUndo: "Undo",
+} as const;
+
+/** What a team's Undo takes back, in words — one line for its ⋯'s
+ * "Undo <change>" and for the plaque's "<change> · Undo". A pane is named
+ * by `nameOf`, or null when there is none to give. */
+export function changeText(kind: UndoKind, nameOf: (paneId: string) => string | null): string {
+  switch (kind.kind) {
+    case "evenGrid":
+      return SHAPE_WORDS.evenGrid;
+    case "leadOthers":
+      return SHAPE_WORDS.leadOthers(nameOf(kind.lead) ?? SHAPE_WORDS.noLeadName);
+    case "minimized": {
+      const name = kind.panes.length === 1 ? nameOf(kind.panes[0]) : null;
+      return `Minimized ${name ?? counted(kind.panes.length, "agent")}`;
+    }
   }
 }

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { frameFaultText, type FrameFaultCode } from "./arrangementWords";
+import type { Refusal } from "../ipc/generated/arrangement/Refusal";
+import {
+  changeText,
+  frameFaultText,
+  NO_ANSWER,
+  REFUSED_SHAPE,
+  SHAPE_WORDS,
+  type FrameFaultCode,
+} from "./arrangementWords";
 
 const refused: FrameFaultCode = { kind: "refused", why: { kind: "noChrome" } };
 const unreachable: FrameFaultCode = { kind: "unreachable" };
@@ -16,5 +24,60 @@ describe("the stage's layout words", () => {
       expect(frameFaultText(fault)).not.toMatch(/noChrome|unreachable|refused|undefined/);
     }
     expect(frameFaultText(unreachable)).toMatch(/log/);
+  });
+
+  it("say no answer from the frames in the one sentence every door of the layout says it in", () => {
+    expect(frameFaultText(unreachable)).toBe(NO_ANSWER);
+  });
+});
+
+/** Every code the machine refuses a shape's item with — keyed by its kind,
+ * so a new code does not compile here until it is listed. */
+const EVERY_REFUSAL: { [K in Refusal["kind"]]: Extract<Refusal, { kind: K }> } = {
+  alreadyEven: { kind: "alreadyEven" },
+  nothingToUndo: { kind: "nothingToUndo" },
+  noLead: { kind: "noLead" },
+  tooFew: { kind: "tooFew" },
+  tooMany: { kind: "tooMany" },
+};
+
+describe("a team's shape words", () => {
+  it("say why each item is refused, by its code", () => {
+    const said = Object.values(EVERY_REFUSAL).map((refusal) => REFUSED_SHAPE[refusal.kind]);
+    expect(said).toEqual([
+      "Already an even grid",
+      "Nothing to undo",
+      "This team has no lead.",
+      "Needs two agents or more.",
+      "Works for up to 7 agents.",
+    ]);
+    expect(new Set(said).size).toBe(said.length);
+  });
+
+  it("name the items of a team's ⋯", () => {
+    expect(SHAPE_WORDS.evenGrid).toBe("Even grid");
+    expect(SHAPE_WORDS.leadOthers("lead")).toBe("lead + others");
+    expect(SHAPE_WORDS.undo).toBe("Undo");
+    expect(SHAPE_WORDS.undoOf("Even grid")).toBe("Undo Even grid");
+  });
+
+  describe("changeText", () => {
+    const names: Record<string, string> = { "pane-1": "lead", "pane-2": "impl-1" };
+    const nameOf = (paneId: string): string | null => names[paneId] ?? null;
+
+    it("says the even grid as its item says it", () => {
+      expect(changeText({ kind: "evenGrid" }, nameOf)).toBe("Even grid");
+    });
+
+    it("says lead + others by its lead's name, or as Lead + others once the lead has none to give", () => {
+      expect(changeText({ kind: "leadOthers", lead: "pane-1" }, nameOf)).toBe("lead + others");
+      expect(changeText({ kind: "leadOthers", lead: "pane-9" }, nameOf)).toBe("Lead + others");
+    });
+
+    it("says a minimize by the one agent's name, else by how many", () => {
+      expect(changeText({ kind: "minimized", panes: ["pane-2"] }, nameOf)).toBe("Minimized impl-1");
+      expect(changeText({ kind: "minimized", panes: ["pane-1", "pane-2"] }, nameOf)).toBe("Minimized 2 agents");
+      expect(changeText({ kind: "minimized", panes: ["pane-9"] }, nameOf)).toBe("Minimized 1 agent");
+    });
   });
 });
