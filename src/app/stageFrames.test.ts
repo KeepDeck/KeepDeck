@@ -464,6 +464,41 @@ describe("a shape's revision", () => {
     expect(deck.frameIn(ONE, "ws-1")).not.toBe(newer);
   });
 
+  it("lays no answer below its team's floor: a shape taken back before its frame came in never shows, the frame held stays until one of the floor's state is in", async () => {
+    const door = frameDoor();
+    const deck = await filled(ONE, door.door);
+    const held = deck.frameIn(ONE, "ws-1");
+    // A shape at state 2 whose frame the door did not give; the next
+    // snapshot asks for it again, and its answer is out a while.
+    door.fail({ kind: "unreachable" });
+    door.rev = 2;
+    expect(await deck.frames.prepare(ONE, renewed(2))).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
+    door.hold();
+    deck.hear(HANDSHAKE + 1);
+    await flush();
+    expect(door.calls).toHaveLength(3);
+
+    // Taken back at state 3 before that answer came in.
+    door.rev = 3;
+    const prepared = settled<Prepared>(deck.frames.prepare(ONE, renewed(3)));
+    await flush();
+    const told = vi.fn();
+    deck.frames.subscribe(told);
+
+    door.give();
+    await flush();
+    expect(deck.frameIn(ONE, "ws-1")).toBe(held);
+    expect(told).not.toHaveBeenCalled();
+    expect(prepared()).toBeUndefined();
+    expect(door.calls).toHaveLength(4);
+
+    door.give();
+    await flush();
+    expect(prepared()).toEqual({ kind: "ready" });
+    expect(deck.frameIn(ONE, "ws-1")).not.toBe(held);
+    expect(told).toHaveBeenCalled();
+  });
+
   it("leaves the keys of every other team as they are", async () => {
     const door = frameDoor();
     const deck = await filled(DECK, door.door);

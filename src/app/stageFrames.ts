@@ -127,12 +127,15 @@ export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageF
 
   /** Lay in `framed` — the answer to `asks`, a frame per ask in their
    *  order — by their keys: a key no longer waited for is passed over, and
-   *  so is a frame of an older state than the one held. */
+   *  so is a frame of an older state than the one held, or than its team's
+   *  floor — a shape since taken back would show between two of the
+   *  frames that stand. */
   const lay = (asks: readonly StageAsk[], framed: Framed) => {
     let changed = false;
     asks.forEach(({ key, ask }, at) => {
       const frame = framed.frames[at];
       if (frame === undefined || !kept.has(key)) return;
+      if (framed.rev < (floors.get(ask.team) ?? 0)) return;
       const held = cache.get(key);
       if (held !== undefined && held.rev > framed.rev) return;
       cache.set(key, { rev: framed.rev, shown: { ask, frame } });
