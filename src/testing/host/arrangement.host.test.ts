@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { isJsonRecord } from "@keepdeck/plugin-api";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
@@ -7,8 +9,9 @@ import type { StageMeasure } from "../../ipc/generated/arrangement/StageMeasure"
 import type { Grid } from "../../ipc/generated/terminal/Grid";
 import type { StageArea } from "../../ipc/generated/terminal/StageArea";
 import { tileAskOf } from "../../presentation/stage/frameKey";
-import { deckOnDisk, startDeck, type Deck } from "./deck";
+import { deckOnDisk, quitAfter, startDeck, type Deck } from "./deck";
 import { answersTo, callsOf, repliedTo, useHost } from "./host";
+import { STUB_AGENT } from "./stubPlugin";
 import { displayed, laid } from "./terminals";
 
 /**
@@ -434,5 +437,167 @@ describe("a tile's size, on the host", () => {
     // started in.
     await onScreen(two, true);
     await shownInItsTile(d, lead, true);
+  });
+});
+
+/**
+ * A team's shape, end to end on the app itself: the person's shape of a
+ * team, kept in the shapes' file the arrangement's machine reads as the app
+ * starts; and a fork, told to the machine in the step that seats it, which
+ * stands right after its source even when the machine first hears it among
+ * the members of a page that reloaded — or of the app launched again after
+ * a crash between the deck's write and the shape's. What is waited for is
+ * the program's own word: the machine's snapshot as the page hears it, once
+ * the machine read its file and took the page's deck, and the revision of
+ * the deck the page told the machine is on disk.
+ */
+describe("a team's shape, on the host", () => {
+  const host = useHost();
+  let deck: Deck | null = null;
+
+  afterEach(() => {
+    deck?.dispose();
+    deck = null;
+  });
+
+  /** The shapes' file in the app's home. */
+  const shapesPath = () => join(host().home, "arrangements.json");
+
+  /** A team of three: its lead, then two more, in the deck's order. */
+  interface Team {
+    team: string;
+    lead: string;
+    top: string;
+    bottom: string;
+  }
+
+  /** The shapes' file as a build of its first format writes it, keeping
+   *  the person's shape of `team`: the lead alone at the left, three fifths
+   *  of the width, and the other two at the right, one over the other,
+   *  evenly — `[lead | (top / bottom)]`. */
+  function shapesFile({ team, lead, top, bottom }: Team): string {
+    const leaf = (pane: string) => ({ kind: "leaf", pane });
+    const right = { kind: "split", axis: "down", parts: [{ weight: 1, tree: leaf(top) }, { weight: 1, tree: leaf(bottom) }] };
+    const shape = { kind: "split", axis: "across", parts: [{ weight: 3, tree: leaf(lead) }, { weight: 2, tree: right }] };
+    return JSON.stringify({ version: 1, teams: { [team]: { v: 1, shape } }, arrivals: {} });
+  }
+
+  /** The places `team`'s row in the shapes' file `file` keeps, in its
+   *  tree's order. */
+  function placesOnDisk(file: unknown, team: string): unknown[] {
+    const leaves = (tree: unknown): unknown[] => {
+      if (!isJsonRecord(tree)) return [];
+      if (tree.kind === "leaf") return [tree.pane];
+      const parts: unknown = tree.parts;
+      return Array.isArray(parts) ? parts.flatMap((part: unknown) => (isJsonRecord(part) ? leaves(part.tree) : [])) : [];
+    };
+    const teams = isJsonRecord(file) ? file.teams : null;
+    const row = isJsonRecord(teams) ? teams[team] : null;
+    return isJsonRecord(row) ? leaves(row.shape) : [];
+  }
+
+  /** `team`'s shape as the machine's snapshot says it, heard by `d`'s page
+   *  once the machine read its file and took the page's deck. */
+  async function shapeOf(d: Deck, team: string) {
+    const snapshot = await d.arrangement();
+    return snapshot.teams.find((shape) => shape.team === team) ?? null;
+  }
+
+  /** A team of three stub agents up and bound; the app quit once the deck
+   *  on disk holds them, and launched again with the shapes' file keeping
+   *  the person's shape of the team — put there as a build writes it: the
+   *  page offers no way to make one yet. The deck started on it, and the
+   *  team. */
+  async function arrangedTeam(): Promise<{ d: Deck; team: Team }> {
+    const { team, lead, top, bottom } = await quitAfter(
+      host(),
+      async (d) => {
+        await d.workspaceUp();
+        const lead = await d.addAgent({ role: "lead" });
+        const teamId = d.pane(lead).team.teamId;
+        const top = await d.addAgent({ role: "impl-1", team: teamId });
+        const bottom = await d.addAgent({ role: "impl-2", team: teamId });
+        const bound = await Promise.all([lead, top, bottom].map((paneId) => d.upAndBound(paneId)));
+        return { team: teamId, lead, top, bottom, sessions: bound };
+      },
+      (onDisk, made) => made.sessions.every((session) => onDisk.includes(session)),
+      (made) => writeFileSync(shapesPath(), shapesFile(made)),
+    );
+    const d = (deck = await startDeck(host()));
+    return { d, team: { team, lead, top, bottom } };
+  }
+
+  /** The conversation of `team`'s `top` forked onto the team, as an agent
+   *  asks for it, while every message of the team's members is held before
+   *  it reaches the app: the fork's pane, once it is up and bound, its
+   *  operation over, and the page told the lifecycle that the deck holding
+   *  it is on disk — the arrangement told of its arrival in the step that
+   *  seated it, and nothing of the team's members since. */
+  async function forked(d: Deck, { team, top }: Team): Promise<string> {
+    const sessionId = await d.upAndBound(top);
+    const mark = host().tape.length;
+    const rosters = host().hold({ request: "arrangement_feed", carrying: '"kind":"roster"' });
+    let rosterHeld = false;
+    void rosters.caught.then(() => (rosterHeld = true));
+    const asked = await d.runtime.orchestrator.forkSession(d.workspace().id, { agent: STUB_AGENT, sessionId, cwd: host().work }, { role: "impl-3", team, asker: "agent" });
+    if (asked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(asked)}`);
+    const fork = asked.minted.panes[0];
+    if (!fork) throw new Error("the fork minted no pane");
+    await host().until("the team's members with the fork were sent, and held", () => rosterHeld, 15_000);
+    await d.upAndBound(fork);
+    // The fork is over, nothing of it owed: a launch after a crash finds it
+    // done, and takes nothing of it back.
+    await host().until("the fork is over, nothing of it owed", () => d.settled() && host().journalEmpty(), 15_000);
+    await d.deckSaved();
+    // The step that seated it told the machine the fork stands after its
+    // source, and the machine answered once that was on disk.
+    expect(callsOf(host(), "arrangement_feed", mark)).toContainEqual({ message: { kind: "arrived", team, pane: fork, after: top } });
+    expect(answersTo(host(), "arrangement_feed", mark)).toContainEqual({ kind: "arrived", arrival: { kind: "saved" } });
+    return fork;
+  }
+
+  it("keeps the person's shape of a team through the app's launches: read from the shapes' file as the app starts, and again after a quit", async () => {
+    const { d, team } = await arrangedTeam();
+    const arranged = { team: team.team, custom: true, places: [team.lead, team.top, team.bottom] };
+    expect(await shapeOf(d, team.team)).toEqual(arranged);
+
+    d.dispose();
+    deck = null;
+    await host().relaunch("quit");
+    const again = (deck = await startDeck(host()));
+    expect(await shapeOf(again, team.team)).toEqual(arranged);
+  });
+
+  it("stands a fork right after its source when the page reloads before the machine heard the fork among the team's members", async () => {
+    const { d, team } = await arrangedTeam();
+    const fork = await forked(d, team);
+
+    // The page reloads over the same app: the machine first hears the
+    // fork among the members of the new page's deck.
+    d.dispose();
+    deck = null;
+    const reloaded = (deck = await startDeck(host()));
+    expect(await shapeOf(reloaded, team.team)).toEqual({ team: team.team, custom: true, places: [team.lead, team.top, fork, team.bottom] });
+  });
+
+  it("stands a fork right after its source when the app crashed once the deck holding the fork was on disk, before the machine heard the fork among the team's members", async () => {
+    const { d, team } = await arrangedTeam();
+    const fork = await forked(d, team);
+
+    d.dispose();
+    deck = null;
+    let left = { deck: "", shapes: "" };
+    await host().relaunch("crash", () => {
+      left = { deck: deckOnDisk(host()), shapes: readFileSync(shapesPath(), "utf8") };
+    });
+    // What the crash left on disk: the deck holds the fork; the shapes'
+    // file its arrival, and not its place.
+    expect(left.deck).toContain(`"id":"${fork}"`);
+    const shapes: unknown = JSON.parse(left.shapes);
+    expect(placesOnDisk(shapes, team.team)).toEqual([team.lead, team.top, team.bottom]);
+    expect(isJsonRecord(shapes) ? shapes.arrivals : null).toEqual({ [team.team]: { [fork]: team.top } });
+
+    const again = (deck = await startDeck(host()));
+    expect(await shapeOf(again, team.team)).toEqual({ team: team.team, custom: true, places: [team.lead, team.top, fork, team.bottom] });
   });
 });
