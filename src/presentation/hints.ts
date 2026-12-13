@@ -13,12 +13,14 @@ import type { ShapeAsk, ShapeResult } from "./stage/afterShape";
 /** A hint the page shows for a while over the deck: what it is about, as
  * codes — a view's action the frames kept back; a team's shape changed,
  * with what its Undo takes back (the plaque); an item of a team's shape the
- * machine refused, with why; or one its ask got no answer to. */
+ * machine refused, with why; one its ask got no answer to; or one whose
+ * shape stood while the frames kept its view back. */
 export type Hint =
   | { kind: "stageFailed"; fault: FrameFaultCode }
   | { kind: "shaped"; workspaceId: string; team: string; step: UndoKind }
   | { kind: "shapeRefused"; refusal: Refusal }
-  | { kind: "shapeUnanswered" };
+  | { kind: "shapeUnanswered" }
+  | { kind: "shapeUnshown" };
 
 /** The plaque: a team's shape changed, with what its Undo takes back. */
 export type Plaque = Extract<Hint, { kind: "shaped" }>;
@@ -53,14 +55,18 @@ export function hintView(hint: Hint, nameOf: (workspaceId: string, paneId: strin
       return { text: shapeRefusalText(hint.refusal), undo: null };
     case "shapeUnanswered":
       return { text: NO_ANSWER, undo: null };
+    case "shapeUnshown":
+      return { text: SHAPE_WORDS.unshown, undo: null };
   }
 }
 
 /** The hint an item of `workspaceId`'s `team`'s shape ends in, or none: the
  * plaque for a shape applied; the refusal for one the machine refused after
  * its item was offered; no answer for one whose ask got none. The frames'
- * fault the stage's writer has said already, as for any of its actions;
- * the shape unchanged or undone, and the runtime gone, say nothing. */
+ * fault after a shape applied or taken back says the shape changed but is
+ * not shown — "nothing changed" would be untrue of it; after a shape
+ * unchanged, it says nothing changed, as for any action of the stage's.
+ * The shape unchanged or undone, and the runtime gone, say nothing. */
 export function hintOfShape(workspaceId: string, team: string, answer: ShapeResult): Hint | null {
   switch (answer.kind) {
     case "done":
@@ -70,6 +76,7 @@ export function hintOfShape(workspaceId: string, team: string, answer: ShapeResu
     case "unanswered":
       return { kind: "shapeUnanswered" };
     case "failed":
+      return answer.outcome.kind === "unchanged" ? { kind: "stageFailed", fault: answer.fault } : { kind: "shapeUnshown" };
     case "gone":
       return null;
   }
@@ -89,6 +96,7 @@ export function takenDownBy(hint: Hint, input: PersonInput): boolean {
     case "stageFailed":
     case "shapeRefused":
     case "shapeUnanswered":
+    case "shapeUnshown":
       return false;
   }
 }

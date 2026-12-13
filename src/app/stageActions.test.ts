@@ -324,18 +324,37 @@ describe("a team's shape, from the stage's writer", () => {
     expect(deck.hints.current()).toEqual({ kind: "shapeUnanswered" });
   });
 
-  it("says the frames' no answer once, as it says it for any action — not again as an ask with no answer", async () => {
+  it("says the frames' no answer once — that the shape changed but is not shown, not again as an ask with no answer", async () => {
     const deck = await rig(deckWith({ focus: ["pane-1"] }));
     const show = vi.spyOn(deck.hints, "show");
     deck.door.fail({ kind: "unreachable" });
     deck.answer(2, { kind: "applied", step: { kind: "evenGrid" } });
 
-    expect(await deck.stage.shape("ws-1", "team-1", { intent: { kind: "evenGrid" }, asker: "crumb" })).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
+    expect(await deck.stage.shape("ws-1", "team-1", { intent: { kind: "evenGrid" }, asker: "crumb" })).toEqual({
+      kind: "failed",
+      fault: { kind: "unreachable" },
+      outcome: { kind: "applied", step: { kind: "evenGrid" } },
+    });
+
+    expect(show.mock.calls).toEqual([[{ kind: "shapeUnshown" }]]);
+  });
+
+  it("says nothing changed on the frames' fault after a shape unchanged, as for any action", async () => {
+    const deck = await rig(deckWith({ focus: ["pane-1"] }));
+    const show = vi.spyOn(deck.hints, "show");
+    deck.door.fail({ kind: "unreachable" });
+    deck.answer(2, { kind: "unchanged" });
+
+    expect(await deck.stage.shape("ws-1", "team-1", { intent: { kind: "leadOthers" }, asker: "crumb" })).toEqual({
+      kind: "failed",
+      fault: { kind: "unreachable" },
+      outcome: { kind: "unchanged" },
+    });
 
     expect(show.mock.calls).toEqual([[{ kind: "stageFailed", fault: { kind: "unreachable" } }]]);
   });
 
-  it("writes nothing on the frames' fault: the view as it was, the action failed, its code logged and said in the hint channel", async () => {
+  it("writes nothing on the frames' fault: the view as it was, the action failed, its code logged, and the shape said changed but not shown", async () => {
     const warn = vi.spyOn(log, "warn");
     const deck = await rig(deckWith({ focus: ["pane-1"] }));
     const before = deck.store.getSnapshot();
@@ -345,10 +364,11 @@ describe("a team's shape, from the stage's writer", () => {
     expect(await deck.stage.shape("ws-1", "team-1", { intent: { kind: "evenGrid" }, asker: "crumb" })).toEqual({
       kind: "failed",
       fault: { kind: "refused", why: { kind: "noChrome" } },
+      outcome: { kind: "applied", step: { kind: "evenGrid" } },
     });
 
     expect(deck.store.getSnapshot()).toBe(before);
     expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining('"noChrome"'));
-    expect(deck.hints.current()).toEqual({ kind: "stageFailed", fault: { kind: "refused", why: { kind: "noChrome" } } });
+    expect(deck.hints.current()).toEqual({ kind: "shapeUnshown" });
   });
 });

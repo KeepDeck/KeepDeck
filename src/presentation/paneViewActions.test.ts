@@ -41,7 +41,7 @@ const stageOn = (deck: ReducedDeck, failing = false) => ({
    * it — the team opened, and its selection with it — or the stage's
    * answer `failing`. */
   shape: async (wsId: string, teamId: string, ask: ShapeAsk): Promise<ShapeResult> => {
-    if (failing) return { kind: "failed", fault: { kind: "unreachable" } };
+    if (failing) return { kind: "failed", fault: { kind: "unreachable" }, outcome: { kind: "unchanged" } };
     if (ask.asker === "card") deck.dispatch({ type: "openTeam", wsId, teamId });
     return { kind: "done", outcome: { kind: "applied", step: { kind: "evenGrid" } } };
   },

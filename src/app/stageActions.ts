@@ -88,14 +88,22 @@ export function createStageActions(
   arrangement: { ask: typeof arrangementAsk },
 ): StageActions {
   /** One write of the queue, planned by `plan` on its draft — with
-   * `renew`, once the frames of the renewed team are of its state. */
-  async function written(plan: (draft: DeckDraft) => void, renew?: Renew): Promise<StageOutcome> {
+   * `renew`, once the frames of the renewed team are of its state; the
+   * frames' fault logged. */
+  async function wrote(plan: (draft: DeckDraft) => void, renew?: Renew): Promise<StageOutcome> {
     const done = await writes.write(plan, renew);
     if (done.kind === "written") return DONE;
     if (done.kind === "gone") return done;
     logFrameFault("the stage wrote nothing", done.fault);
-    hints.show({ kind: "stageFailed", fault: done.fault });
     return { kind: "failed", fault: done.fault };
+  }
+
+  /** One write of the queue (`wrote`), the frames' fault said in the hint
+   * channel. */
+  async function written(plan: (draft: DeckDraft) => void): Promise<StageOutcome> {
+    const outcome = await wrote(plan);
+    if (outcome.kind === "failed") hints.show({ kind: "stageFailed", fault: outcome.fault });
+    return outcome;
   }
 
   /** `team`'s arrangement asked `intent`, and the view after its outcome
@@ -109,8 +117,15 @@ export function createStageActions(
     }
     const { rev, outcome } = answer.answered;
     if (outcome.kind === "refused") return { kind: "refused", refusal: outcome.refusal };
-    const wrote = await written((draft) => afterShapeOn(stageSteps(draft), workspaceId, team, outcome, asker), { team, rev });
-    return wrote.kind === "done" ? { kind: "done", outcome } : wrote;
+    const view = await wrote((draft) => afterShapeOn(stageSteps(draft), workspaceId, team, outcome, asker), { team, rev });
+    switch (view.kind) {
+      case "done":
+        return { kind: "done", outcome };
+      case "failed":
+        return { kind: "failed", fault: view.fault, outcome };
+      case "gone":
+        return view;
+    }
   }
 
   /** `team`'s shape asked `ask`, the view written after it, and the hint

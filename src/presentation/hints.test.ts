@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Refusal } from "../ipc/generated/arrangement/Refusal";
-import { frameFaultText, NO_ANSWER, shapeRefusalText, type FrameFaultCode } from "./arrangementWords";
+import { frameFaultText, NO_ANSWER, SHAPE_WORDS, shapeRefusalText, type FrameFaultCode } from "./arrangementWords";
 import { hintOfShape, hintView, takenDownBy, type Hint, type PersonInput } from "./hints";
 
 /** The names a workspace's panes go by, as the deck names them: none for a
@@ -62,10 +62,21 @@ describe("the hint an item of a team's shape ends in", () => {
     expect(hintOfShape("ws-1", "team-1", { kind: "refused", refusal: { kind: "nothingToUndo" } })).toEqual(REFUSED);
   });
 
-  it("is no answer for one whose ask got none, and nothing for the frames' fault — a refusal or no answer — which the stage said already", () => {
+  it("is no answer for one whose ask got none", () => {
     expect(hintOfShape("ws-1", "team-1", { kind: "unanswered" })).toEqual(UNANSWERED);
-    expect(hintOfShape("ws-1", "team-1", { kind: "failed", fault: { kind: "refused", why: { kind: "noChrome" } } })).toBeNull();
-    expect(hintOfShape("ws-1", "team-1", { kind: "failed", fault: { kind: "unreachable" } })).toBeNull();
+  });
+
+  it("is, on the frames' fault, the shape changed but not shown after a shape applied or taken back — and nothing changed after one unchanged", () => {
+    const fault = { kind: "refused", why: { kind: "noChrome" } } as const;
+    const applied = { kind: "applied", step: { kind: "evenGrid" } } as const;
+    expect(hintOfShape("ws-1", "team-1", { kind: "failed", fault, outcome: applied })).toEqual({ kind: "shapeUnshown" });
+    expect(hintOfShape("ws-1", "team-1", { kind: "failed", fault, outcome: { kind: "undone", unhide: [] } })).toEqual({ kind: "shapeUnshown" });
+    expect(hintOfShape("ws-1", "team-1", { kind: "failed", fault: { kind: "unreachable" }, outcome: { kind: "unchanged" } })).toEqual({
+      kind: "stageFailed",
+      fault: { kind: "unreachable" },
+    });
+    expect(hintView({ kind: "shapeUnshown" }, () => null)).toEqual({ text: SHAPE_WORDS.unshown, undo: null });
+    expect(takenDownBy({ kind: "shapeUnshown" }, { kind: "key", meta: false })).toBe(false);
   });
 
   it("is nothing for a shape unchanged or undone, or once the runtime is gone", () => {
