@@ -71,9 +71,10 @@ export interface ApplicationController {
    * rendering. The workspace comes forward once the team is open; a team
    * the stage did not open brings nothing forward. */
   activateTeam(wsId: string, teamId: string): void;
-  /** Bring one agent in front of the person: its workspace on screen, the
-   * pane revealed, then selected and taking the keyboard — once the reveal
-   * is written; a reveal the stage did not write goes no further. */
+  /** Bring one agent in front of the person: the pane revealed, then its
+   * workspace on screen and the pane selected and taking the keyboard —
+   * once the reveal is written; a reveal the stage did not write goes no
+   * further. */
   activatePane(wsId: string, paneId: string): void;
   openNotification(notification: Notification): void;
   createWorkspace(config: SpawnConfig): void;

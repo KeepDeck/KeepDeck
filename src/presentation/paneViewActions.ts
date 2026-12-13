@@ -107,9 +107,12 @@ export interface PaneActivation {
    * frame shows another on the way through. A team the stage did not open
    * brings nothing forward. */
   activateTeam(workspaceId: string, teamId: string): Promise<void>;
-  /** Bring one agent in front of the person: its workspace on screen, the
-   * pane revealed, then selected and taking the keyboard — once the reveal
-   * is written; a reveal the stage did not write goes no further. */
+  /** Bring one agent in front of the person: the pane revealed on its
+   * workspace's stage, then the workspace on screen and the pane selected
+   * and taking the keyboard — once the reveal is written, so the workspace
+   * comes forward with the pane already in view, and no frame shows it at
+   * its earlier level on the way through. A reveal the stage did not write
+   * goes no further. */
   activatePane(workspaceId: string, paneId: string): Promise<void>;
 }
 
@@ -127,9 +130,9 @@ export function createPaneActivation(
       if (entered.kind === "done") selection.selectWorkspace(workspaceId);
     },
     async activatePane(workspaceId, paneId) {
-      selection.selectWorkspace(workspaceId);
       const revealed = await stage.reveal(workspaceId, paneId);
       if (revealed.kind !== "done") return;
+      selection.selectWorkspace(workspaceId);
       selection.selectPane(workspaceId, paneId);
       paneInputFocus.requestFocus(paneId);
     },

@@ -244,9 +244,9 @@ describe("application controller", () => {
     };
 
     controller.openNotification(notification);
-    expect(view.setCreating).toHaveBeenCalledWith(false);
     expect(reveal).toHaveBeenCalledWith("ws-1", "pane-2");
     await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-2"));
+    expect(view.setCreating).toHaveBeenCalledWith(false);
 
     // The pane is on a team: reaching it opens that team's grid.
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
@@ -292,9 +292,9 @@ describe("application controller", () => {
     door.fail({ kind: "unreachable" });
     controller.activatePane("ws-1", "pane-2");
     await flush();
-    // The workspace came forward at once; the pane, kept hidden, is neither
-    // selected nor given the keyboard.
-    expect(deck.getSnapshot().activeId).toBe("ws-1");
+    // The pane, kept hidden, neither brings its workspace forward nor is
+    // selected and given the keyboard.
+    expect(deck.getSnapshot().activeId).toBe("ws-2");
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ select: "pane-1", minimized: ["pane-2"] });
     expect(focus.requestFocus).not.toHaveBeenCalled();
   });

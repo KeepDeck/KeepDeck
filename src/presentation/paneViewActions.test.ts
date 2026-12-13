@@ -214,10 +214,10 @@ describe("PaneActivation", () => {
     expect(taken).toEqual(["enter ws-2 team-2", "workspace ws-2"]);
   });
 
-  it("selects the pane and gives it the keyboard only once its reveal is written", async () => {
+  it("reveals the pane first, and brings its workspace forward, selects it and gives it the keyboard once the reveal is written", async () => {
     const { activation, taken } = rig("done");
     await activation.activatePane("ws-2", "pane-3");
-    expect(taken).toEqual(["workspace ws-2", "reveal ws-2 pane-3", "select ws-2 pane-3", "keyboard pane-3"]);
+    expect(taken).toEqual(["reveal ws-2 pane-3", "workspace ws-2", "select ws-2 pane-3", "keyboard pane-3"]);
   });
 
   it.each(["failed", "gone"] as const)("goes no further than the stage wrote: %s", async (step) => {
@@ -227,6 +227,6 @@ describe("PaneActivation", () => {
 
     const pane = rig(step);
     await pane.activation.activatePane("ws-2", "pane-3");
-    expect(pane.taken).toEqual(["workspace ws-2", "reveal ws-2 pane-3"]);
+    expect(pane.taken).toEqual(["reveal ws-2 pane-3"]);
   });
 });
