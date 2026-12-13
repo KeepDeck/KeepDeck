@@ -16,13 +16,16 @@ use tokio::sync::watch;
 use super::handler::STEP_LIMIT;
 use super::Arrangement;
 use crate::domain::chrome::Reference;
+use crate::domain::frame::{frame, FrameAsk, StageView};
+use crate::domain::lead::lead_others;
 use crate::domain::machine::store::{Doc, NotWritten, Read, ShapeStore};
 use crate::domain::machine::{
-    Arrival, Feed, Intent, Member, Outcome, Refusal, Roster, SaveFault, State, Store, Unsaved,
-    SAVE_RETRY,
+    Answered, Arrival, Feed, Intent, Member, Outcome, Refusal, Roster, SaveFault, State, Store,
+    UndoKind, Unsaved, SAVE_RETRY,
 };
 use crate::domain::shape::tests::{leaf, split};
 use crate::domain::shape::{Axis, Shape};
+use crate::domain::tile::tests::CHROME;
 
 const REFERENCE: Reference = Reference {
     width: 800.0,
@@ -122,21 +125,37 @@ fn team() -> TeamId {
     TeamId("team-a".into())
 }
 
-/// The deck, loaded whole: team A — lead 1, then 2 and 3.
-fn deck() -> Feed {
-    let members = [(1, true), (2, false), (3, false)]
+/// Team A's members: lead 1, then 2 and 3.
+fn members() -> Vec<Member> {
+    [(1, true), (2, false), (3, false)]
         .into_iter()
         .map(|(pane, lead)| Member {
             pane: PaneId(pane),
             lead,
         })
-        .collect();
+        .collect()
+}
+
+/// The deck, loaded whole: team A of [`members`].
+fn deck() -> Feed {
     Feed::Deck {
         loaded: Load::Loaded,
         rosters: vec![Roster {
             team: team(),
-            members,
+            members: members(),
         }],
+    }
+}
+
+/// Team A's frame asked for: its three members, all shown.
+fn team_asked() -> FrameAsk {
+    FrameAsk {
+        team: team(),
+        members: vec![PaneId(1), PaneId(2), PaneId(3)],
+        view: StageView {
+            hidden: Vec::new(),
+            maximized: None,
+        },
     }
 }
 
@@ -325,10 +344,65 @@ async fn a_move_aside_with_no_answer_leaves_nothing_written_this_run() {
 async fn an_intent_is_answered_with_its_outcome() {
     let double = Double::new(said(Read::Missing), said(true), None);
     let arrangement = Arrangement::start(double, REFERENCE);
+    match answered(arrangement.ask(team(), Intent::Undo)).await {
+        Response::Replied(Answered { outcome, .. }) => assert_eq!(
+            outcome,
+            Outcome::Refused {
+                refusal: Refusal::NothingToUndo
+            }
+        ),
+        heard => panic!("no answer: {heard:?}"),
+    }
+}
+
+/// The version an intent is answered in is that of the state its change
+/// was published in, or a later one — never one before it: a frame of it
+/// shows what the outcome made.
+#[tokio::test(start_paused = true)]
+async fn an_intent_is_answered_in_the_version_its_change_is_framed_in() {
+    let double = Double::new(said(Read::Missing), said(true), None);
+    let arrangement = Arrangement::start(double, REFERENCE);
+    arrangement.feed(Feed::Chrome { chrome: CHROME });
+    let n = arrangement.feed(deck());
+    until(&arrangement, |state| {
+        state.read() && state.seen >= n && state.saved == state.rev
+    })
+    .await;
+    let before = arrangement.state().borrow().version;
+
+    let heard = answered(arrangement.ask(team(), Intent::LeadOthers)).await;
+    let framed = arrangement
+        .frame(&[team_asked()])
+        .expect("the chrome is in");
+
+    let Response::Replied(answer) = heard else {
+        panic!("no answer: {heard:?}");
+    };
     assert_eq!(
-        answered(arrangement.ask(team(), Intent::Undo)).await,
-        Response::Replied(Outcome::Refused {
-            refusal: Refusal::NothingToUndo
-        })
+        answer.outcome,
+        Outcome::Applied {
+            step: UndoKind::LeadOthers { lead: PaneId(1) }
+        }
+    );
+    assert!(
+        answer.rev > before,
+        "the version of the change, not of the state it was asked in: {} after {before}",
+        answer.rev
+    );
+    assert!(
+        framed.rev >= answer.rev,
+        "a frame of the answer's version or a newer one: {} before {}",
+        framed.rev,
+        answer.rev
+    );
+    let led = Shape::Custom(lead_others(PaneId(1), &members()));
+    assert_ne!(
+        frame(&CHROME, &team_asked(), &led),
+        frame(&CHROME, &team_asked(), &Shape::Even)
+    );
+    assert_eq!(
+        framed.frames,
+        [frame(&CHROME, &team_asked(), &led)],
+        "laid lead + others"
     );
 }

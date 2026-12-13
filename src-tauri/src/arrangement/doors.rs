@@ -6,7 +6,7 @@
 //! the last was answered, so they reach it in the order sent.
 
 use keepdeck_arrangement::domain::frame::{FrameAsk, FrameRefusal, Framed};
-use keepdeck_arrangement::domain::machine::{Intent, Outcome, Snapshot};
+use keepdeck_arrangement::domain::machine::{Answered, Intent, Snapshot};
 use keepdeck_arrangement::domain::tile::{FirstSize, TileAsk, TileRefusal};
 use keepdeck_arrangement::infrastructure::Arrangement;
 use keepdeck_fsm_runtime::request::Response;
@@ -53,13 +53,14 @@ pub async fn arrangement_feed(
 }
 
 /// The page asks `intent` of `team`'s arrangement: answered with its
-/// outcome, a refusal with its code included.
+/// outcome, a refusal with its code included, and the version of the state
+/// it was answered in — the one the frame door's `rev` is said on.
 #[tauri::command]
 pub async fn arrangement_ask(
     arrangement: State<'_, Arrangement>,
     team: TeamId,
     intent: Intent,
-) -> Result<Outcome, NoAnswer> {
+) -> Result<Answered, NoAnswer> {
     answered(arrangement.ask(team, intent).await)
 }
 

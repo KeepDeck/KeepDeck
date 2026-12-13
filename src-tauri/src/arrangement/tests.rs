@@ -11,8 +11,9 @@
 //! in the shapes' file, which the machine started again stands the fork by;
 //! the member the page seats at the head's place is the lead; the frame
 //! door lays a team in the shape kept for it; and the ask door answers an
-//! intent with the machine's outcome. The rules themselves are the crate's
-//! tests'.
+//! intent with the machine's outcome and the version of the state it was
+//! answered in, the frame door laying the team as the outcome made it
+//! after. The rules themselves are the crate's tests'.
 
 use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -21,8 +22,9 @@ use std::time::Duration;
 
 use keepdeck_arrangement::domain::chrome::{Chrome, Padding, Reference};
 use keepdeck_arrangement::domain::frame::{frame, FrameAsk, FrameRefusal, StageView};
+use keepdeck_arrangement::domain::lead::lead_others;
 use keepdeck_arrangement::domain::machine::{
-    Arrival, Intent, Outcome, Refusal, Snapshot, State, TeamShape,
+    Answered, Arrival, Intent, Member, Outcome, Refusal, Snapshot, State, TeamShape, UndoKind,
 };
 use keepdeck_arrangement::domain::offers::{Offer, Offers};
 use keepdeck_arrangement::domain::shape::{Axis, Part, Shape, Tree};
@@ -950,15 +952,92 @@ fn the_frame_door_lays_a_team_in_the_shape_kept_for_it() {
     assert_eq!(framed.frames, [arranged]);
 }
 
+/// What the ask door answers `intent` of [`team`] with.
+fn asked(app: &AppHandle<MockRuntime>, intent: Intent) -> Answered {
+    let answered = tauri::async_runtime::block_on(arrangement_ask(app.state(), team(), intent));
+    answered.expect("the machine answered")
+}
+
 /// The ask door answers with the machine's outcome, a refusal with its code:
 /// a team with nothing done to it has nothing to undo.
 #[test]
 fn the_ask_door_answers_undo_on_a_fresh_machine_with_nothing_to_undo() {
     let app = started();
-    let undone = tauri::async_runtime::block_on(arrangement_ask(app.state(), team(), Intent::Undo));
 
     assert_eq!(
-        undone.expect("the machine answered"),
+        asked(app.handle(), Intent::Undo).outcome,
+        Outcome::Refused {
+            refusal: Refusal::NothingToUndo
+        }
+    );
+}
+
+/// The ask door answers an intent with the version of the state it was
+/// answered in: the frame door, asked after it, lays the team as the
+/// outcome made it, of that version or a newer one — lead + others, then
+/// the even grid once Undo took it back; and then there is nothing to undo.
+#[test]
+fn the_frame_door_asked_after_the_ask_door_lays_the_team_as_its_answer_made_it() {
+    let app = started();
+    let app = app.handle();
+    read_by_now(app);
+    numbered(app, Feed::Chrome { chrome: CHROME });
+    let n = numbered(
+        app,
+        deck(vec![
+            member(1, "lead"),
+            member(2, "impl-1"),
+            member(3, "impl-2"),
+        ]),
+    );
+    took(app, n);
+    let ask = FrameAsk {
+        team: team(),
+        members: vec![PaneId(1), PaneId(2), PaneId(3)],
+        view: StageView {
+            hidden: Vec::new(),
+            maximized: None,
+        },
+    };
+    let framed = || arrangement_frame(app.state(), vec![ask.clone()]).expect("the chrome is in");
+
+    let led = asked(app, Intent::LeadOthers);
+    let laid = framed();
+    let undone = asked(app, Intent::Undo);
+    let even = framed();
+    let again = asked(app, Intent::Undo);
+
+    let members: Vec<Member> = [(1, true), (2, false), (3, false)]
+        .into_iter()
+        .map(|(pane, lead)| Member {
+            pane: PaneId(pane),
+            lead,
+        })
+        .collect();
+    let lead_and_others = frame(
+        &CHROME,
+        &ask,
+        &Shape::Custom(lead_others(PaneId(1), &members)),
+    );
+    assert_ne!(lead_and_others, frame(&CHROME, &ask, &Shape::Even));
+    assert_eq!(
+        led.outcome,
+        Outcome::Applied {
+            step: UndoKind::LeadOthers { lead: PaneId(1) }
+        }
+    );
+    assert!(laid.rev >= led.rev, "{} before {}", laid.rev, led.rev);
+    assert_eq!(laid.frames, [lead_and_others], "lead + others");
+    assert_eq!(undone.outcome, Outcome::Undone { unhide: Vec::new() });
+    assert!(undone.rev > led.rev, "taken back in a later state");
+    assert!(even.rev >= undone.rev, "{} before {}", even.rev, undone.rev);
+    assert_eq!(
+        even.frames,
+        [frame(&CHROME, &ask, &Shape::Even)],
+        "the even grid again"
+    );
+    assert_eq!(
+        again.outcome,
         Outcome::Refused {
             refusal: Refusal::NothingToUndo
         }

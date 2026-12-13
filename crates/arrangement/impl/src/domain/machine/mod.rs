@@ -284,6 +284,17 @@ pub enum Outcome {
     Refused { refusal: Refusal },
 }
 
+/// An intent's outcome, and the version of the arrangement's state it was
+/// answered in: a frame laid of that version or a newer one shows what the
+/// outcome made.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "arrangement/")]
+pub struct Answered {
+    #[ts(type = "number")]
+    pub rev: u64,
+    pub outcome: Outcome,
+}
+
 /// Why an intent was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]

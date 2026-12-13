@@ -22,7 +22,9 @@ use tokio::sync::watch;
 use crate::domain::chrome::Reference;
 use crate::domain::frame::{framed, FrameAsk, FrameRefusal, Framed};
 use crate::domain::machine::store::ShapeStore;
-use crate::domain::machine::{update, work, Arrival, AskId, Event, Feed, Intent, Outcome, State};
+use crate::domain::machine::{
+    update, work, Answered, Arrival, AskId, Event, Feed, Intent, Outcome, State,
+};
 use crate::domain::tile::{first_size, FirstSize, TileAsk, TileRefusal};
 use handler::Handler;
 use store::FileShapeStore;
@@ -106,11 +108,25 @@ impl Arrangement {
             .await
     }
 
-    /// Ask `intent` of `team`'s arrangement: answered with its outcome.
-    pub async fn ask(&self, team: TeamId, intent: Intent) -> Response<Outcome> {
-        self.intents
-            .request(|ask| Event::Asked { ask, team, intent })
-            .await
+    /// Ask `intent` of `team`'s arrangement: answered with its outcome and
+    /// the version of the state published once it came. The runtime
+    /// publishes the state an event moves to before it carries out that
+    /// event's effects — the answer among them — so that version is the
+    /// change's or a later one: the scale [`Arrangement::frame`] says its
+    /// `rev` on, and a frame of that version shows what the outcome made.
+    pub async fn ask(&self, team: TeamId, intent: Intent) -> Response<Answered> {
+        let asked = self
+            .intents
+            .request(|ask| Event::Asked { ask, team, intent });
+        match asked.await {
+            Response::Replied(outcome) => Response::Replied(Answered {
+                // Read and let go at once: the machine publishes under it.
+                rev: self.machine.state().borrow().version,
+                outcome,
+            }),
+            Response::NotSent => Response::NotSent,
+            Response::Unanswered => Response::Unanswered,
+        }
     }
 
     /// The stream of the machine's states: the latest, then each change.
