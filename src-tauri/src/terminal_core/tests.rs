@@ -3,10 +3,11 @@
 //! needs the page's claim, the first claim attaches the display, a
 //! program's title reaches the page that claimed last, a later claim is a
 //! new page life that hears the display as it stands and frees the
-//! terminals of the one before, the layout reaches
-//! the display and its sizes the program, a release answers what it did
-//! and a released terminal's last word is the page's last of it — and a
-//! flood reaches the screen whole and in order.
+//! terminals of the one before, the layout reaches the display and its
+//! sizes the program — none while the window's machine says the window is
+//! not settled, then the last once — a release answers what it did and a
+//! released terminal's last word is the page's last of it — and a flood
+//! reaches the screen whole and in order.
 
 use super::recording::{self, RecordingWindow, Told, CELL, SCALE};
 use super::*;
@@ -776,6 +777,111 @@ async fn the_layouts_size_reaches_the_terminals_program() {
             "the layout's size never reached the program"
         );
     }
+    sessions.stop_and_wait(id).await;
+}
+
+/// A window its machine asks nothing of that a test sees: the test tells
+/// the machine of it.
+struct Unbuilt;
+
+impl keepdeck_window::domain::port::WindowControl for Unbuilt {
+    fn build(&self, _: keepdeck_window::domain::frame::Frame) {}
+
+    fn enter_fullscreen(&self) {}
+}
+
+/// What `session`'s program says next of what it heard — how many sizes,
+/// and the size it has — in a title after the number of its answer.
+fn next_heard(facts: &Receiver<TerminalFact>, session: SessionId) -> (u32, String) {
+    let title = next_title(facts, session);
+    let mut words = title.splitn(3, ' ');
+    let (Some(_), Some(sizes), Some(size)) = (words.next(), words.next(), words.next()) else {
+        panic!("not a numbered count and size: {title:?}");
+    };
+    (sizes.parse().expect("a count"), size.to_string())
+}
+
+/// Waits until the window's machine says `fact` of its state.
+async fn window_says(
+    frame: &keepdeck_window::infrastructure::WindowFrame,
+    fact: impl Fn(&keepdeck_window::domain::machine::State) -> bool,
+) {
+    let mut states = frame.state();
+    let said = tokio::time::timeout(WAIT, states.wait_for(|at| fact(&at.value))).await;
+    // The machine's state let go at once: it publishes under it.
+    let said = said.map(|said| said.map(|_| ()));
+    assert!(
+        matches!(said, Ok(Ok(()))),
+        "the window's machine never said so"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn while_the_window_is_not_settled_its_program_hears_no_size_and_then_one() {
+    use keepdeck_window::domain::frame::{Point, Seen, Size};
+    use keepdeck_window::domain::machine::Phase;
+    use keepdeck_window::infrastructure::WindowFrame;
+
+    let home = tempfile::tempdir().unwrap();
+    let frame = WindowFrame::start_at(home.path(), Arc::new(Unbuilt));
+    let sessions = SessionMachine::start();
+    let (core, _told, _) = recorded(&sessions);
+    // Linked as the app's setup links them: before the page's claim.
+    crate::window_frame::freeze_terminals(&frame, core.clone());
+    let (facts, heard) = sink();
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
+    // Each answer numbered after the count of the sizes it heard.
+    let script = r#"n=0; w=0; trap 'w=$((w+1))' WINCH; printf '\033]2;ready\007'; while read line; do n=$((n+1)); printf '\033]2;%s %s %s\007' "$n" "$w" "$(stty size)"; done"#;
+    let (id, _page) = shell(&sessions, &core, 1, script).await;
+    hear(&heard, &title(id, "ready"));
+    hear(&heard, &TerminalFact::Launched { session: id });
+    let view = |cols, rows| ViewTerminal {
+        view: ViewId(1),
+        session: id,
+        cols,
+        rows,
+        input: true,
+    };
+
+    // The window is not built yet, so not settled: each size stands past
+    // the wait, and the program hears none.
+    for (cols, rows) in [(100, 30), (90, 28), (110, 32)] {
+        lay(&core, &[view(cols, rows)]);
+        std::thread::sleep(QUIET);
+        core.input(id, enter());
+        assert_eq!(next_heard(&heard, id), (0, "24 80".into()));
+    }
+    // Built, it is moving, and still not settled.
+    window_says(&frame, |state| state.phase == Phase::Building).await;
+    frame.built(Seen {
+        at: Point { x: 0.0, y: 0.0 },
+        view: Size {
+            width: 1000.0,
+            height: 700.0,
+        },
+        fullscreen: false,
+    });
+    window_says(&frame, |state| matches!(state.phase, Phase::Moving { .. })).await;
+    core.input(id, enter());
+    assert_eq!(next_heard(&heard, id), (0, "24 80".into()), "moving");
+
+    // Settled: the program hears the last size, once.
+    window_says(&frame, |state| state.phase().settled).await;
+    let deadline = Instant::now() + WAIT;
+    loop {
+        core.input(id, enter());
+        match next_heard(&heard, id) {
+            (1, size) if size == "32 110" => break,
+            // The size may be read before the program's trap counts it.
+            (0, size) if size == "24 80" || size == "32 110" => {}
+            other => panic!("not the old size or the last: {other:?}"),
+        }
+        assert!(Instant::now() < deadline, "the last size never came");
+    }
+    std::thread::sleep(QUIET);
+    core.input(id, enter());
+    assert_eq!(next_heard(&heard, id), (1, "32 110".into()), "and no other");
     sessions.stop_and_wait(id).await;
 }
 

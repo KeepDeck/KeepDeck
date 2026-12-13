@@ -359,11 +359,16 @@ fn compose<R: tauri::Runtime>(
             // sessions machine's doors, and the clipboard through its
             // plugin; it attaches the window's display at the page's claim.
             let clipboard = terminal_core::PluginClipboard::start(app.handle().clone())?;
-            app.manage(terminal_core::TerminalCore::new(
+            let core = terminal_core::TerminalCore::new(
                 sessions.clone(),
                 std::sync::Arc::new(clipboard),
                 window(app.handle()),
-            ));
+            );
+            // While the window is not settled, the terminals keep their
+            // sizes: told at once, before the page's first claim.
+            let frame = app.state::<keepdeck_window::infrastructure::WindowFrame>();
+            window_frame::freeze_terminals(&frame, core.clone());
+            app.manage(core);
             app.manage(sessions);
             app.manage(roles);
             // The CLI bridge: agents report their session ids through this
@@ -835,7 +840,7 @@ mod tests {
         "Lifecycle",
         // `let sessions = … SessionMachine::start() …; app.manage(sessions);`
         "SessionMachine",
-        // `app.manage(terminal_core::TerminalCore::new(sessions.clone(), …));`
+        // `let core = terminal_core::TerminalCore::new(sessions.clone(), …); … app.manage(core);`
         "TerminalCore",
         // `let gate = forgotten::Gate::new(forgetting); … app.manage(gate);`
         "Gate",

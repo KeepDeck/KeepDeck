@@ -1,8 +1,9 @@
 //! The app's terminal core: the window's terminals, which a Pane session's
 //! output is read into, the window's display they are shown on, and its
 //! doors for the page — the claim of a page life, the layout, the input,
-//! the copy, a view's search, the history's limit, the release. One for the app, managed;
-//! the spawn door hands it to the PTY feature as its `Screens`
+//! the copy, a view's search, the history's limit, the release — and what
+//! freezes the terminals' sizes, for the links that tell it. One for the
+//! app, managed; the spawn door hands it to the PTY feature as its `Screens`
 //! (`screens.rs`), the terminals write the clipboard through the clipboard
 //! plugin (`clipboard.rs`), and the display is attached below the window's
 //! page (`window.rs`; on macOS, `macos.rs`).
@@ -44,7 +45,7 @@ use keepdeck_terminal::domain::metrics::{CellMetrics, TextSize};
 use keepdeck_terminal::domain::pointer::CursorKind;
 use keepdeck_terminal::domain::search::{Findings, Search};
 use keepdeck_terminal::domain::selection::Select;
-use keepdeck_terminal::domain::terminal::HISTORY_ROWS;
+use keepdeck_terminal::domain::terminal::{FreezeBy, Frozen, HISTORY_ROWS};
 use keepdeck_terminal::domain::theme::TerminalTheme;
 use keepdeck_terminal::infrastructure::terminals::{Out, Terminals, Took};
 use keepdeck_vt::Fact;
@@ -139,6 +140,9 @@ pub struct TerminalCore {
     display: Arc<dyn WindowDisplay>,
     /// The window's terminals, once a page has claimed them.
     window: Arc<Mutex<Option<Window>>>,
+    /// What freezes the terminals' sizes, kept for the terminals the first
+    /// claim builds. Taken under the window's lock, after it.
+    frozen: Arc<Mutex<Frozen>>,
 }
 
 /// The window's terminals, where their facts go, and what the window's
@@ -163,13 +167,15 @@ impl TerminalCore {
             clipboard,
             display: Arc::from(display),
             window: Arc::default(),
+            frozen: Arc::default(),
         }
     }
 
     /// A page life claims the window's terminals, and every claim makes
     /// `facts` the window's one facts channel. The first claim builds them
-    /// in `theme`'s colours, with the default history, and attaches the
-    /// window's display to them at `text` — before it answers, so before
+    /// in `theme`'s colours, with the default history, frozen by what
+    /// freezes their sizes so far ([`TerminalCore::freeze`]), and attaches
+    /// the window's display to them at `text` — before it answers, so before
     /// the page's first layout; what the display says of itself as it
     /// attaches goes to `facts`. Its failure is logged, and final: the
     /// terminals run with no display. Every claim after it is a new page
@@ -203,6 +209,9 @@ impl TerminalCore {
                     outlet(Arc::clone(&facts)),
                 )
                 .map_err(|_| Unclaimed::NoThread)?;
+                for by in lock(&self.frozen).reasons() {
+                    terminals.freeze(by, true);
+                }
                 let terminals = Arc::new(terminals);
                 let told = WindowFacts::new(Arc::clone(&facts), Arc::clone(&terminals));
                 if let Some(port) = self.display.attach(text, told.clone(), &terminals) {
@@ -225,6 +234,19 @@ impl TerminalCore {
     pub fn layout(&self, layout: Layout, views: &[ViewTerminal]) {
         if let Some(terminals) = self.terminals() {
             terminals.layout(layout, views);
+        }
+    }
+
+    /// `by` freezes the terminals' sizes from now, or no longer, as `on`
+    /// says: the window's terminals hear it once a page has claimed them,
+    /// and those the first claim builds start with every reason told
+    /// before it. What a frozen size means is the terminal feature's.
+    pub fn freeze(&self, by: FreezeBy, on: bool) {
+        let window = lock(&self.window);
+        let mut frozen = lock(&self.frozen);
+        *frozen = frozen.with(by, on);
+        if let Some(window) = &*window {
+            window.terminals.freeze(by, on);
         }
     }
 

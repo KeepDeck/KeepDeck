@@ -1,16 +1,19 @@
 //! The app's window in the glue: built by code, on the main thread, from the
 //! frame its machine keeps (`keepdeck-window`); its changes told to the
-//! machine; and the hook that hands the window over once it is built — to
-//! the machine, as its `Built`, and to whoever takes it from the
-//! [`MainWindow`] slot. It decides nothing: where the window is built is the
+//! machine; the hook that hands the window over once it is built — to the
+//! machine, as its `Built`, and to whoever takes it from the [`MainWindow`]
+//! slot; and the link that freezes the terminals' sizes while the window is
+//! not settled. It decides nothing: where the window is built is the
 //! window's domain's placement of the frame among the screens it is given,
-//! and what is kept of the window, and when, is the machine's.
+//! what is kept of the window, and when, and whether it is settled, are the
+//! machine's, and what a frozen size means is the terminal feature's.
 
 #[cfg(test)]
 mod tests;
 
 use std::sync::{Arc, OnceLock};
 
+use keepdeck_terminal::domain::terminal::FreezeBy;
 use keepdeck_window::domain::frame::{Frame, Point, Rect, Screen, Seen, Size};
 use keepdeck_window::domain::port::WindowControl;
 use keepdeck_window::infrastructure::WindowFrame;
@@ -19,6 +22,8 @@ use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, Webview, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
+
+use crate::terminal_core::TerminalCore;
 
 /// The label of the app's one window: the one Tauri gives a window
 /// tauri.conf.json does not name, and capabilities/default.json grants.
@@ -303,4 +308,24 @@ pub fn start<R: Runtime>(
         tauri::async_runtime::block_on(async move { WindowFrame::start_at(&home, control) });
     app.manage(machine);
     Ok(())
+}
+
+/// The window's machine linked to the terminals: whether the window is
+/// settled, as its machine publishes it, told to `core` before this returns
+/// and at each change — while it is not, [`FreezeBy::Window`] freezes every
+/// terminal's size. Ends with the machine.
+pub fn freeze_terminals(frame: &WindowFrame, core: TerminalCore) {
+    let mut states = frame.state();
+    // Read and let go at once: the machine publishes under it.
+    let mut told = states.borrow_and_update().value.phase().settled;
+    core.freeze(FreezeBy::Window, !told);
+    tauri::async_runtime::spawn(async move {
+        while states.changed().await.is_ok() {
+            let settled = states.borrow_and_update().value.phase().settled;
+            if settled != told {
+                core.freeze(FreezeBy::Window, !settled);
+                told = settled;
+            }
+        }
+    });
 }
