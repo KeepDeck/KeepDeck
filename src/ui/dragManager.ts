@@ -74,8 +74,8 @@ export interface DragManager {
 /** The app's one owner of pointer drags. While a session lives it listens
  * on the window: the pointer's moves and release, its loss (`pointercancel`,
  * the window's blur, the tab hidden), a context menu and Escape end it. An
- * Escape that ends a started gesture is the gesture's own: it is swallowed
- * before anything else on the page hears it — an agent's terminal
+ * Escape that ends a started gesture is the gesture's own: stopped on the
+ * window in capture, it reaches nothing past it — an agent's terminal
  * included. One that ends a press not yet a gesture goes on. */
 export function createDragManager(): DragManager {
   let session: { cancel(reason: CancelReason): void } | null = null;
@@ -176,8 +176,8 @@ export function createDragManager(): DragManager {
       onWindow("pointercancel", () => cancel("lost-window"), true),
       onWindow("blur", () => cancel("lost-window")),
       onWindow("contextmenu", () => cancel("contextmenu"), true),
-      // The earliest place on an event's path: nothing on the page hears a
-      // gesture's Escape before it.
+      // The earliest place on an event's path: only a window capture
+      // listener set before the session hears a gesture's Escape first.
       onWindow("keydown", onKeyDown, true),
       () => document.removeEventListener("visibilitychange", onVisibilityChange, true),
     ];
