@@ -68,6 +68,12 @@ export interface PaneViewActions {
   toggleMaximize(workspaceId: string, paneId: string): Promise<void>;
 }
 
+/** Go on with `then` once the stage's write is done: a step the stage did
+ * not write — its frames failed, or the runtime is gone — goes no further. */
+async function onceWritten(step: Promise<StageStep>, then: () => void): Promise<void> {
+  if ((await step).kind === "done") then();
+}
+
 /** Presentation policy shared by the pane's chrome and the menu hotkey. */
 export function createPaneViewActions(
   stage: PaneViewStagePort,
@@ -75,12 +81,11 @@ export function createPaneViewActions(
 ): PaneViewActions {
   return {
     async toggleMaximize(workspaceId, paneId) {
-      const written = await stage.flipMaximized(workspaceId, paneId);
       // The chrome button receives browser focus before its click. Selection
       // may already be unchanged, so an explicit request must follow layout
       // — once it is written: a maximize the stage did not write asks for
       // nothing.
-      if (written.kind === "done") paneInputFocus.requestFocus(paneId);
+      await onceWritten(stage.flipMaximized(workspaceId, paneId), () => paneInputFocus.requestFocus(paneId));
     },
   };
 }
@@ -126,15 +131,14 @@ export function createPaneActivation(
 ): PaneActivation {
   return {
     async activateTeam(workspaceId, teamId) {
-      const entered = await stage.enterTeam(workspaceId, teamId);
-      if (entered.kind === "done") selection.selectWorkspace(workspaceId);
+      await onceWritten(stage.enterTeam(workspaceId, teamId), () => selection.selectWorkspace(workspaceId));
     },
     async activatePane(workspaceId, paneId) {
-      const revealed = await stage.reveal(workspaceId, paneId);
-      if (revealed.kind !== "done") return;
-      selection.selectWorkspace(workspaceId);
-      selection.selectPane(workspaceId, paneId);
-      paneInputFocus.requestFocus(paneId);
+      await onceWritten(stage.reveal(workspaceId, paneId), () => {
+        selection.selectWorkspace(workspaceId);
+        selection.selectPane(workspaceId, paneId);
+        paneInputFocus.requestFocus(paneId);
+      });
     },
   };
 }
