@@ -28,6 +28,7 @@ use keepdeck_terminal::domain::pointer::{Action, Button, Pointer};
 use keepdeck_terminal::domain::search::SearchOptions;
 use keepdeck_terminal::domain::theme::Rgba;
 use keepdeck_terminal::infrastructure::terminals::{Terminals, Took};
+use keepdeck_terminal_api::Grid;
 use keepdeck_vt::{LineNo, Mods, PromptMark};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Condvar;
@@ -36,7 +37,7 @@ use std::time::{Duration, Instant};
 /// How long something a program is to do may take.
 const WAIT: Duration = Duration::from_secs(5);
 /// How long to listen for what must not come.
-const QUIET: Duration = Duration::from_millis(300);
+pub(crate) const QUIET: Duration = Duration::from_millis(300);
 
 /// The text the tests' pages claim the terminals at.
 pub(crate) const TEXT: TextSize = TextSize {
@@ -209,7 +210,7 @@ fn attached_facts() -> Vec<TerminalFact> {
 }
 
 /// A facts channel, and what it hears.
-fn sink() -> (FactSink, Receiver<TerminalFact>) {
+pub(crate) fn sink() -> (FactSink, Receiver<TerminalFact>) {
     let (tell, heard) = channel();
     (
         Box::new(move |fact| {
@@ -219,7 +220,7 @@ fn sink() -> (FactSink, Receiver<TerminalFact>) {
     )
 }
 
-fn title(session: SessionId, title: &str) -> TerminalFact {
+pub(crate) fn title(session: SessionId, title: &str) -> TerminalFact {
     TerminalFact::Title {
         session,
         title: title.into(),
@@ -227,7 +228,7 @@ fn title(session: SessionId, title: &str) -> TerminalFact {
 }
 
 /// Waits for `fact` on `facts`, passing over the others.
-fn hear(facts: &Receiver<TerminalFact>, fact: &TerminalFact) {
+pub(crate) fn hear(facts: &Receiver<TerminalFact>, fact: &TerminalFact) {
     let deadline = Instant::now() + WAIT;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
@@ -320,7 +321,7 @@ fn lay(core: &TerminalCore, views: &[Hole]) {
 }
 
 /// Enter, pressed as the page sends it: an empty «paste and send».
-fn enter() -> Input {
+pub(crate) fn enter() -> Input {
     Input::Paste {
         text: String::new(),
         submit: true,
@@ -328,12 +329,16 @@ fn enter() -> Input {
     }
 }
 
-/// `command args` in a Pane session at 80×24, opened through the PTY
+/// The size a test's session opens at when the test names none.
+const OPENED: Grid = Grid { cols: 80, rows: 24 };
+
+/// `command args` in a Pane session of `size`, opened through the PTY
 /// feature's door with the core as its screens; the page's channel heard.
 async fn open(
     sessions: &SessionMachine,
     core: &TerminalCore,
     n: u64,
+    size: Grid,
     command: &str,
     args: &[&str],
 ) -> (Result<SessionId, NotStarted>, Receiver<SessionEvent>) {
@@ -343,8 +348,8 @@ async fn open(
         env: Vec::new(),
         env_defaults: Vec::new(),
         cwd: None,
-        cols: 80,
-        rows: 24,
+        cols: size.cols,
+        rows: size.rows,
         secrets: SpawnSecrets::default(),
         mode: SessionMode::Pane,
     };
@@ -361,14 +366,25 @@ async fn open(
     (opened, heard)
 }
 
-/// `script` under `/bin/sh` in a Pane session, opened.
+/// `script` under `/bin/sh` in a Pane session at 80×24, opened.
 async fn shell(
     sessions: &SessionMachine,
     core: &TerminalCore,
     n: u64,
     script: &str,
 ) -> (SessionId, Receiver<SessionEvent>) {
-    let (opened, page) = open(sessions, core, n, "/bin/sh", &["-c", script]).await;
+    shell_at(sessions, core, n, OPENED, script).await
+}
+
+/// `script` under `/bin/sh` in a Pane session of `size`, opened.
+pub(crate) async fn shell_at(
+    sessions: &SessionMachine,
+    core: &TerminalCore,
+    n: u64,
+    size: Grid,
+    script: &str,
+) -> (SessionId, Receiver<SessionEvent>) {
+    let (opened, page) = open(sessions, core, n, size, "/bin/sh", &["-c", script]).await;
     (opened.expect("the session starts"), page)
 }
 
@@ -384,7 +400,7 @@ fn exit(page: &Receiver<SessionEvent>, within: Duration) -> SessionEvent {
 async fn a_pane_session_before_any_claim_is_not_started() {
     let sessions = SessionMachine::start();
     let (core, told, _) = recorded(&sessions);
-    let (opened, _page) = open(&sessions, &core, 1, "/bin/sh", &["-c", "sleep 30"]).await;
+    let (opened, _page) = open(&sessions, &core, 1, OPENED, "/bin/sh", &["-c", "sleep 30"]).await;
     assert_eq!(opened, Err(NotStarted::NoScreen));
     assert!(
         sessions.machine.state().borrow().value.rows.is_empty(),
@@ -806,9 +822,14 @@ impl keepdeck_window::domain::port::WindowControl for Unbuilt {
     fn enter_fullscreen(&self) {}
 }
 
+/// A program that says, on each line it reads, what it heard — how many
+/// sizes, and the size it has — in a title after the number of its answer;
+/// "ready" first.
+pub(crate) const SAYS_SIZES: &str = r#"n=0; w=0; trap 'w=$((w+1))' WINCH; printf '\033]2;ready\007'; while read line; do n=$((n+1)); printf '\033]2;%s %s %s\007' "$n" "$w" "$(stty size)"; done"#;
+
 /// What `session`'s program says next of what it heard — how many sizes,
 /// and the size it has — in a title after the number of its answer.
-fn next_heard(facts: &Receiver<TerminalFact>, session: SessionId) -> (u32, String) {
+pub(crate) fn next_heard(facts: &Receiver<TerminalFact>, session: SessionId) -> (u32, String) {
     let title = next_title(facts, session);
     let mut words = title.splitn(3, ' ');
     let (Some(_), Some(sizes), Some(size)) = (words.next(), words.next(), words.next()) else {
@@ -847,9 +868,7 @@ async fn while_the_window_is_not_settled_its_program_hears_no_size_and_then_one(
     let (facts, heard) = sink();
     core.claim(theme(), TEXT, facts)
         .expect("the terminals start");
-    // Each answer numbered after the count of the sizes it heard.
-    let script = r#"n=0; w=0; trap 'w=$((w+1))' WINCH; printf '\033]2;ready\007'; while read line; do n=$((n+1)); printf '\033]2;%s %s %s\007' "$n" "$w" "$(stty size)"; done"#;
-    let (id, _page) = shell(&sessions, &core, 1, script).await;
+    let (id, _page) = shell(&sessions, &core, 1, SAYS_SIZES).await;
     hear(&heard, &title(id, "ready"));
     hear(&heard, &TerminalFact::Launched { session: id });
     let view = |cols, rows| hole(id, cols, rows);
@@ -1107,7 +1126,15 @@ async fn cat_flood(bytes: usize) -> Duration {
     core.claim(theme(), TEXT, Box::new(move |fact| facts.fact(fact)))
         .expect("the terminals start");
     let started = Instant::now();
-    let (opened, page) = open(&sessions, &core, 1, "/bin/cat", &[&path.to_string_lossy()]).await;
+    let (opened, page) = open(
+        &sessions,
+        &core,
+        1,
+        OPENED,
+        "/bin/cat",
+        &[&path.to_string_lossy()],
+    )
+    .await;
     let id = opened.expect("cat starts");
     one_view(&core, id);
     let within = Duration::from_secs(300);
