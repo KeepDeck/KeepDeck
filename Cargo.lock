@@ -2971,6 +2971,7 @@ dependencies = [
  "flate2",
  "image",
  "infer",
+ "keepdeck-arrangement",
  "keepdeck-env",
  "keepdeck-fs",
  "keepdeck-fsm-runtime",

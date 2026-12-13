@@ -59,6 +59,9 @@ keepdeck-roles = { path = "../crates/roles/impl" }
 # The app's window: the frame it keeps and its machine, whose build the
 # glue carries out on the main thread (window_frame.rs).
 keepdeck-window = { path = "../crates/window/impl" }
+# How a team's panes are laid out: the arrangement's machine, built with the
+# window's least frame as its reference (arrangement/).
+keepdeck-arrangement = { path = "../crates/arrangement/impl" }
 keepdeck-usage = { path = "../crates/keepdeck-usage" }
 keepdeck-env = { path = "../crates/keepdeck-env" }
 keepdeck-fs = { path = "../crates/keepdeck-fs" }

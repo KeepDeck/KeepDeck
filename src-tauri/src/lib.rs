@@ -1,5 +1,6 @@
 mod agents;
 mod apps;
+mod arrangement;
 mod asker;
 mod app_updater;
 mod artifacts;
@@ -308,6 +309,9 @@ fn compose<R: tauri::Runtime>(
             // The window's machine, before anything that needs the window:
             // it builds the window once setup is over.
             window_frame::start(app, screens)?;
+            // The arrangement's machine, with the window's least frame as
+            // its reference.
+            arrangement::start(app);
             let gate_app = app.handle().clone();
             app.manage(skills::GateRegistry::new(move || {
                 gate_app
