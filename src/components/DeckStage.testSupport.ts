@@ -125,12 +125,16 @@ export const stageElement = (
     createElement(DeckStage, props),
   );
 
+/** The boxes App.tsx mounts DeckStage in, outermost first. App itself has
+ * no rig — its controller needs the whole runtime — so they are written out
+ * here, once, and DeckStage.testSupport.test.ts holds them to App.tsx. */
+export const STAGE_SHELL = ["deck", "deck__main", "deck__body", "deck__stage"] as const;
+
 /**
  * The stage where the app puts it: under the shipped sheets and index.html's
- * own first paint, in the shell App.tsx mounts it in — App itself has no rig,
- * its controller needs the whole runtime, so its boxes down to the stage are
- * written out here, once. Everything from the stage down is the tree.
- * `unmount` takes the root, the sheets and the shell away again.
+ * own first paint, in App's shell (STAGE_SHELL). Everything from the stage
+ * down is the tree. `unmount` takes the root, the sheets and the shell away
+ * again.
  */
 export function mountStage(): { root: Root; unmount(): void } {
   const sheets = [appCss, pageCss].map((css) => {
@@ -139,10 +143,9 @@ export function mountStage(): { root: Root; unmount(): void } {
     document.head.append(sheet);
     return sheet;
   });
-  document.body.innerHTML = `
-    <div id="root"><div class="deck"><div class="deck__main"><div class="deck__body"><div class="deck__stage"></div></div></div></div></div>
-  `;
-  const root = createRoot(present(document.querySelector<HTMLElement>(".deck__stage"), "the stage"));
+  const shell = STAGE_SHELL.map((box) => `<div class="${box}">`).join("") + "</div>".repeat(STAGE_SHELL.length);
+  document.body.innerHTML = `<div id="root">${shell}</div>`;
+  const root = createRoot(present(document.querySelector<HTMLElement>(`.${STAGE_SHELL.at(-1)}`), "the stage"));
   return {
     root,
     unmount() {
