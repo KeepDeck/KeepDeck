@@ -24,6 +24,7 @@ import type { Offer } from "../ipc/generated/arrangement/Offer";
 import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 import type { TeamShape } from "../ipc/generated/arrangement/TeamShape";
 import { changeText, SHAPE_WORDS, shapeRefusalText } from "./arrangementWords";
+import type { ShapeAsk } from "./stage/afterShape";
 import { refusalText } from "./lifecycleWords";
 import { teamResumeOffer, teamResumeRefusalText, type TeamResumeRefusal } from "./resumeWords";
 import { teamSuspendRefusalText } from "./suspendWords";
@@ -35,17 +36,23 @@ export type TeamMenuAction = "add-member" | "rename" | "resume" | "suspend" | "d
 
 /** Which ⋯ the lines are for. The card leads with what the team is — its
  * members, its name; the crumb is already inside the team, and leads with
- * what its agents are doing. */
+ * what its agents are doing. A line of the team's shape is asked from the
+ * ⋯ it is on. */
 export type TeamMenuSurface = "card" | "crumb";
 
-export interface TeamMenuItem {
-  action: TeamMenuAction;
+interface MenuLine {
   label: string;
   /** Why the line cannot act right now; null when it can. */
   refusal: string | null;
   /** A rule above the line: it starts the next group. */
   separatorBefore: boolean;
 }
+
+/** A line of a team's ⋯: one of the team's acts, or one of its shape's,
+ * with what it asks the team's arrangement (`ask`). */
+export type TeamMenuItem =
+  | (MenuLine & { action: Exclude<TeamMenuAction, ShapeMenuAction> })
+  | (MenuLine & { action: ShapeMenuAction; ask: ShapeAsk });
 
 /** The team's shape, after its acts on either surface, in the order its
  * items were named: the even grid, lead + others, Undo. */
@@ -60,7 +67,7 @@ const ORDER: Record<TeamMenuSurface, readonly (readonly TeamMenuAction[])[]> = {
 };
 
 /** The intent each line of a team's shape asks its arrangement. */
-export const SHAPE_INTENTS: Record<ShapeMenuAction, Intent> = {
+const SHAPE_INTENTS: Record<ShapeMenuAction, Intent> = {
   "even-grid": { kind: "evenGrid" },
   "lead-others": { kind: "leadOthers" },
   undo: { kind: "undo" },
@@ -185,7 +192,8 @@ function shapeLine(
 /** The lines of a team's ⋯ on `surface`, each with its refusal — none
  * for a team the orchestrator no longer holds (`acts` null). The lines of
  * its shape follow its acts, over `shape` — the arrangement's, or null
- * while it is not heard — naming a pane by `nameOf`. */
+ * while it is not heard — naming a pane by `nameOf`, each asking its
+ * intent from `surface`. */
 export function teamMenuView(
   ws: Workspace,
   team: Pick<Team, "id" | "location">,
@@ -195,27 +203,27 @@ export function teamMenuView(
   nameOf: (paneId: string) => string | null,
 ): TeamMenuItem[] {
   if (!acts) return [];
-  const line = (action: TeamMenuAction): Pick<TeamMenuItem, "action" | "label" | "refusal"> => {
+  const line = (action: TeamMenuAction, separatorBefore: boolean): TeamMenuItem => {
     switch (action) {
       case "resume":
-        return { action, ...resumeLine(acts.resume) };
+        return { action, ...resumeLine(acts.resume), separatorBefore };
       case "suspend":
-        return { action, label: TEAM_MENU_WORDS.label.suspend, refusal: suspendRefusal(acts.suspend) };
+        return { action, label: TEAM_MENU_WORDS.label.suspend, refusal: suspendRefusal(acts.suspend), separatorBefore };
       case "add-member":
-        return { action, label: TEAM_MENU_WORDS.label[action], refusal: addMemberRefusal(ws, team.id, acts.gates) };
+        return { action, label: TEAM_MENU_WORDS.label[action], refusal: addMemberRefusal(ws, team.id, acts.gates), separatorBefore };
       case "disband":
-        return { action, label: TEAM_MENU_WORDS.label[action], refusal: gateRefusal(acts.gates?.close) };
+        return { action, label: TEAM_MENU_WORDS.label[action], refusal: gateRefusal(acts.gates?.close), separatorBefore };
       case "retry":
-        return { action, label: TEAM_MENU_WORDS.label[action], refusal: gateRefusal(acts.gates?.retry) };
+        return { action, label: TEAM_MENU_WORDS.label[action], refusal: gateRefusal(acts.gates?.retry), separatorBefore };
       case "rename":
-        return { action, label: TEAM_MENU_WORDS.label[action], refusal: null };
+        return { action, label: TEAM_MENU_WORDS.label[action], refusal: null, separatorBefore };
       case "even-grid":
       case "lead-others":
       case "undo":
-        return { action, ...shapeLine(action, shape, nameOf) };
+        return { action, ...shapeLine(action, shape, nameOf), separatorBefore, ask: { intent: SHAPE_INTENTS[action], asker: surface } };
     }
   };
   const [teamActs, ...rest] = ORDER[surface];
   const groups = createFailed(team.location) ? [[...teamActs, "retry" as const], ...rest] : ORDER[surface];
-  return groups.flatMap((group, g) => group.map((action, i) => ({ ...line(action), separatorBefore: g > 0 && i === 0 })));
+  return groups.flatMap((group, g) => group.map((action, i) => line(action, g > 0 && i === 0)));
 }

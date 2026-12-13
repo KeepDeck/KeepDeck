@@ -759,7 +759,7 @@ describe("DeckStage — the teams level", () => {
     act(() => items()[items().length - 3].click());
     expect(callbacks.onShapeTeam).not.toHaveBeenCalled();
     act(() => items()[items().length - 2].click());
-    expect(callbacks.onShapeTeam).toHaveBeenCalledWith("ws-1", "team-1", { kind: "leadOthers" });
+    expect(callbacks.onShapeTeam).toHaveBeenCalledWith("ws-1", "team-1", { intent: { kind: "leadOthers" }, asker: "card" });
     // The outcome opens the team, not the card's own click.
     expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
   });

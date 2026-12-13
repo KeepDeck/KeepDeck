@@ -39,9 +39,9 @@ const TEAM: Extract<BarLevel, { kind: "team" }> = {
     { action: "add-member", label: "Add member", refusal: null, separatorBefore: false },
     { action: "rename", label: "Rename", refusal: null, separatorBefore: false },
     { action: "disband", label: "Disband", refusal: null, separatorBefore: false },
-    { action: "even-grid", label: "Even grid", refusal: "Already an even grid", separatorBefore: true },
-    { action: "lead-others", label: "Claude 1 + others", refusal: null, separatorBefore: false },
-    { action: "undo", label: "Undo", refusal: "Nothing to undo", separatorBefore: false },
+    { action: "even-grid", label: "Even grid", refusal: "Already an even grid", separatorBefore: true, ask: { intent: { kind: "evenGrid" }, asker: "crumb" } },
+    { action: "lead-others", label: "Claude 1 + others", refusal: null, separatorBefore: false, ask: { intent: { kind: "leadOthers" }, asker: "crumb" } },
+    { action: "undo", label: "Undo", refusal: "Nothing to undo", separatorBefore: false, ask: { intent: { kind: "undo" }, asker: "crumb" } },
   ],
   onRename: () => {},
   onResume: () => {},
@@ -476,9 +476,9 @@ describe("DeckBar", () => {
     expect(calls).toEqual([["suspend"], ["add-member"], ["disband"], ["rename", "platform"]]);
   });
 
-  it("asks the team's arrangement for the shape a line of its crumb's ⋯ names — a refused line, grey with why, asks nothing", () => {
+  it("asks the team's arrangement what a line of its crumb's ⋯ asks — a refused line, grey with why, asks nothing", () => {
     const asked: unknown[] = [];
-    render({ level: { ...TEAM, onShape: (intent) => asked.push(intent) } });
+    render({ level: { ...TEAM, onShape: (ask) => asked.push(ask) } });
     const items = () => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")];
     const open = () => act(() => present(byLabel("Team api actions"), "the team crumb's menu").click());
     open();
@@ -492,20 +492,24 @@ describe("DeckBar", () => {
     }
     expect(asked).toEqual([]);
     act(() => items()[6].click());
-    expect(asked).toEqual([{ kind: "leadOthers" }]);
-    // Each line asks its own intent.
+    expect(asked).toEqual([{ intent: { kind: "leadOthers" }, asker: "crumb" }]);
+    // Each line asks its own.
     render({
       level: {
         ...TEAM,
         menu: TEAM.menu.map((item) => ({ ...item, refusal: null })),
-        onShape: (intent) => asked.push(intent),
+        onShape: (ask) => asked.push(ask),
       },
     });
     open();
     act(() => items()[5].click());
     open();
     act(() => items()[7].click());
-    expect(asked).toEqual([{ kind: "leadOthers" }, { kind: "evenGrid" }, { kind: "undo" }]);
+    expect(asked).toEqual([
+      { intent: { kind: "leadOthers" }, asker: "crumb" },
+      { intent: { kind: "evenGrid" }, asker: "crumb" },
+      { intent: { kind: "undo" }, asker: "crumb" },
+    ]);
   });
 
   it("drops a team rename left open when another team comes on screen", () => {

@@ -23,11 +23,10 @@
  * write.
  */
 import type { arrangementAsk, FrameFault } from "../ipc/arrangement";
-import type { Intent } from "../ipc/generated/arrangement/Intent";
 import { log } from "../ipc/log";
 import { hintOfShape } from "../presentation/hints";
 import { revealOn, showOn, type PaneSelectionPort, type RevealSteps } from "../presentation/paneViewActions";
-import { afterShapeOn, type ShapeAsker, type ShapeResult } from "../presentation/stage/afterShape";
+import { afterShapeOn, type ShapeAsk, type ShapeResult } from "../presentation/stage/afterShape";
 import type { DeckDraft, DeckWrites } from "./deckWrites";
 import type { HintChannel } from "./hintChannel";
 import { logFrameFault, type Renew } from "./stageFrames";
@@ -55,10 +54,11 @@ export interface StageActions {
    * open, every reason it is hidden off, the spotlight on it when one is
    * up — as one write. */
   reveal(workspaceId: string, paneId: string): Promise<StageOutcome>;
-  /** Ask `team`'s arrangement `intent`, chosen from `asker`, and write the
-   * view after the outcome — once the frame of the shape it made is in —
-   * then show the hint its end shows. */
-  shape(workspaceId: string, team: string, intent: Intent, asker: ShapeAsker): Promise<ShapeResult>;
+  /** Ask `team`'s arrangement what an item of its shape asks — its intent,
+   * from where it was chosen — and write the view after the outcome, once
+   * the frame of the shape it made is in; then show the hint its end
+   * shows. */
+  shape(workspaceId: string, team: string, ask: ShapeAsk): Promise<ShapeResult>;
 }
 
 /** The steps a show, a reveal and a landing take, each its transition on
@@ -97,7 +97,7 @@ export function createStageActions(
   /** `team`'s arrangement asked `intent`, and the view after its outcome
    * written as one write — with the team renewed at the state the outcome
    * was answered in. */
-  async function shaped(workspaceId: string, team: string, intent: Intent, asker: ShapeAsker): Promise<ShapeResult> {
+  async function shaped(workspaceId: string, team: string, { intent, asker }: ShapeAsk): Promise<ShapeResult> {
     const answer = await arrangement.ask(team, intent);
     if (answer.kind === "fault") {
       log.warn("web:stage", `the layout's ask got no answer: ${intent.kind} of ${team}: ${answer.fault.error}`);
@@ -117,8 +117,8 @@ export function createStageActions(
     wakePanes: (workspaceId, paneIds) => written((draft) => draft.requestPanesWake(workspaceId, paneIds)),
     show: (workspaceId, paneId) => written((draft) => showOn(stageSteps(draft), workspaceId, paneId)),
     reveal: (workspaceId, paneId) => written((draft) => revealOn(stageSteps(draft), workspaceId, paneId)),
-    async shape(workspaceId, team, intent, asker) {
-      const result = await shaped(workspaceId, team, intent, asker);
+    async shape(workspaceId, team, ask) {
+      const result = await shaped(workspaceId, team, ask);
       const hint = hintOfShape(workspaceId, team, result);
       if (hint !== null) hints.show(hint);
       return result;

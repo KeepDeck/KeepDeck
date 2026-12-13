@@ -3,8 +3,8 @@
  * mapping, for the card's ⋯ and the team crumb's alike, so the two menus
  * cannot perform a line differently.
  */
-import type { Intent } from "../../ipc/generated/arrangement/Intent";
-import { SHAPE_INTENTS, type TeamMenuItem } from "../../presentation/teamMenuView";
+import type { ShapeAsk } from "../../presentation/stage/afterShape";
+import type { TeamMenuItem } from "../../presentation/teamMenuView";
 import type { MenuAction } from "../../ui/MenuButton";
 
 export interface TeamMenuActs {
@@ -14,8 +14,8 @@ export interface TeamMenuActs {
   suspend(): void;
   disband(): void;
   retry(): void;
-  /** Ask the team's arrangement `intent` — a line of its shape. */
-  shape(intent: Intent): void;
+  /** Ask the team's arrangement what a line of its shape asks. */
+  shape(ask: ShapeAsk): void;
 }
 
 export function teamMenuActions(items: readonly TeamMenuItem[], acts: TeamMenuActs): MenuAction[] {
@@ -42,7 +42,7 @@ export function teamMenuActions(items: readonly TeamMenuItem[], acts: TeamMenuAc
         case "even-grid":
         case "lead-others":
         case "undo":
-          return acts.shape(SHAPE_INTENTS[item.action]);
+          return acts.shape(item.ask);
       }
     },
   }));

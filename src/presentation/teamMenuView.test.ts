@@ -270,10 +270,23 @@ describe("the lines of a team's shape", () => {
 
   it("are all refused as not ready while the team's shape is not heard", () => {
     expect(teamMenuViewOf(ws(), attached, live, "crumb", null, names).slice(-3)).toEqual([
-      { action: "even-grid", label: "Even grid", refusal: SHAPE_WORDS.notReady, separatorBefore: true },
-      { action: "lead-others", label: "Lead + others", refusal: SHAPE_WORDS.notReady, separatorBefore: false },
-      { action: "undo", label: "Undo", refusal: SHAPE_WORDS.notReady, separatorBefore: false },
+      { action: "even-grid", label: "Even grid", refusal: SHAPE_WORDS.notReady, separatorBefore: true, ask: { intent: { kind: "evenGrid" }, asker: "crumb" } },
+      { action: "lead-others", label: "Lead + others", refusal: SHAPE_WORDS.notReady, separatorBefore: false, ask: { intent: { kind: "leadOthers" }, asker: "crumb" } },
+      { action: "undo", label: "Undo", refusal: SHAPE_WORDS.notReady, separatorBefore: false, ask: { intent: { kind: "undo" }, asker: "crumb" } },
     ]);
+  });
+
+  it("each ask its own intent, from the ⋯ they are on — the card's opens the team by it", () => {
+    for (const surface of ["card", "crumb"] as const) {
+      const asks = teamMenuViewOf(ws(), attached, live, surface, shape(), names)
+        .slice(-3)
+        .map((item) => ("ask" in item ? item.ask : null));
+      expect(asks, surface).toEqual([
+        { intent: { kind: "evenGrid" }, asker: surface },
+        { intent: { kind: "leadOthers" }, asker: surface },
+        { intent: { kind: "undo" }, asker: surface },
+      ]);
+    }
   });
 
   it("are not offered for a team the orchestrator no longer holds, its shape heard or not", () => {

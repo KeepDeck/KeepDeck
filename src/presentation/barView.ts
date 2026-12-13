@@ -1,4 +1,4 @@
-import type { Intent } from "../ipc/generated/arrangement/Intent";
+import type { ShapeAsk } from "./stage/afterShape";
 import type { TeamMenuItem } from "./teamMenuView";
 import type { LayoutMark } from "./workspaceCrumbView";
 
@@ -36,8 +36,8 @@ export type BarLevel =
       onSuspend(): void;
       onDisband(): void;
       onRetry(): void;
-      /** Ask the team's arrangement `intent` — a line of its shape. */
-      onShape(intent: Intent): void;
+      /** Ask the team's arrangement what a line of its shape asks. */
+      onShape(ask: ShapeAsk): void;
     };
 
 /** The bar's words for its level controls. */

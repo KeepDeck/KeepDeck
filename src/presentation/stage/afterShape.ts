@@ -6,6 +6,7 @@
  * seen. The machine decides the shape; this decides the view around it, and
  * the stage's writer takes the steps.
  */
+import type { Intent } from "../../ipc/generated/arrangement/Intent";
 import type { Outcome } from "../../ipc/generated/arrangement/Outcome";
 import type { Refusal } from "../../ipc/generated/arrangement/Refusal";
 import type { FrameFaultCode } from "../arrangementWords";
@@ -15,6 +16,13 @@ import { endMaximizeOn, unhideOn, type UnhideSteps } from "./unhide";
 /** Where a shape's item was chosen: a team card's ⋯ (the team is not
  * open), the crumb's ⋯, or the plaque's Undo. */
 export type ShapeAsker = "card" | "crumb" | "plaque";
+
+/** What an item of a team's shape asks: its `intent`, and where it was
+ * chosen. */
+export interface ShapeAsk {
+  intent: Intent;
+  asker: ShapeAsker;
+}
 
 /** How an item of a team's shape ended, as the stage's writer answers it
  * (app/stageActions.ts): the machine's outcome, its view written with the

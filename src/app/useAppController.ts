@@ -60,6 +60,7 @@ import type { AppInfo } from "../ipc/app";
 import { previewIntent } from "../ipc/lifecycle";
 import { readAppInfo } from "./appInfo";
 import { layering, statsDeepLinkOnScreen, tasksBoardOnScreen } from "../presentation/layering";
+import type { ShapeAsk } from "../presentation/stage/afterShape";
 import { dockFactsOf, dockShown } from "../presentation/stage/dockColumn";
 import { anyOverlayCovers, subscribeOverlayCover } from "./overlayCover";
 import { log } from "../ipc/log";
@@ -73,7 +74,6 @@ import { needsYouRows, type NeedsYouRow } from "../presentation/needsYouView";
 import { teamBranchOf, teamHead } from "../presentation/teamCardView";
 import { teamMenuView, teamShapeOf } from "../presentation/teamMenuView";
 import type { Hint } from "../presentation/hints";
-import type { Intent } from "../ipc/generated/arrangement/Intent";
 import { pickFolder } from "../ipc/dialogs";
 import { useWelcomeFlow } from "./useWelcomeFlow";
 import { useArchiveFlow } from "./useArchiveFlow";
@@ -471,7 +471,7 @@ export function useAppController(runtime: AppRuntime) {
           onSuspend: () => teamSuspendFlow.request(active.id, openTeam.id),
           onDisband: () => closeFlow.requestDisbandTeam(active.id, openTeam.id),
           onRetry: () => runtime.application.retryProvisioning(active.id, openTeam.id),
-          onShape: (intent: Intent) => void runtime.stageActions.shape(active.id, openTeam.id, intent, "crumb"),
+          onShape: (ask: ShapeAsk) => void runtime.stageActions.shape(active.id, openTeam.id, ask),
         }
       : {
           kind: "teams",
@@ -505,7 +505,7 @@ export function useAppController(runtime: AppRuntime) {
       onUndo: (hint: Hint) => {
         runtime.hints.dismiss(hint);
         // The plaque is the one hint with an Undo (hintView): its team's.
-        if (hint.kind === "shaped") void runtime.stageActions.shape(hint.workspaceId, hint.team, { kind: "undo" }, "plaque");
+        if (hint.kind === "shaped") void runtime.stageActions.shape(hint.workspaceId, hint.team, { intent: { kind: "undo" }, asker: "plaque" });
       },
     },
     /** A mark's right-click menu: the crumb's acts, for any workspace in

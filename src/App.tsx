@@ -243,7 +243,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onResumeTeam={runtime.application.resumeTeam}
               onSuspendTeam={teamSuspendFlow.request}
               arrangement={arrangement}
-              onShapeTeam={(wsId, teamId, intent) => void runtime.stageActions.shape(wsId, teamId, intent, "card")}
+              onShapeTeam={runtime.stageActions.shape}
               onPaneTitle={deck.setPaneAutoTitle}
               idleBlocked={runView.blocked}
               wakeFailed={runView.wakeFailed}

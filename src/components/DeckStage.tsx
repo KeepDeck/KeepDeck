@@ -27,6 +27,7 @@ import { trayEntryLabel, trayView } from "../presentation/trayView";
 import type { JournalRecords, SessionHandle } from "../domain/journal";
 import type { BrowserSharedSeam } from "../app/useSessionsBrowser";
 import { stageContent } from "../presentation/stageView";
+import type { ShapeAsk } from "../presentation/stage/afterShape";
 import type { StageFrame } from "../presentation/stage/frameKey";
 import { canMinimize } from "../presentation/stage/minimize";
 import { boundaryStyle, OFF_GRID, placesOf } from "../presentation/stage/stageCss";
@@ -36,7 +37,6 @@ import { useRoleCatalog } from "../app/useRoleCatalog";
 import { paneYoloStart } from "../presentation/paneYolo";
 import { TeamSessions } from "./deck/TeamSessions";
 import type { IntentOutcome } from "../domain/lifecycle";
-import type { Intent } from "../ipc/generated/arrangement/Intent";
 import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 
 /** No catalog yet: no labels to give. */
@@ -111,9 +111,8 @@ interface DeckStageProps {
   /** The arrangement's last snapshot — each team's shape, which a card's
    * menu offers the shape's lines by — or null before the first. */
   arrangement: Snapshot | null;
-  /** Ask a team's arrangement `intent` from its card — a line of its
-   * shape. */
-  onShapeTeam(wsId: string, teamId: string, intent: Intent): void;
+  /** Ask a team's arrangement what a line of its card's shape asks. */
+  onShapeTeam(wsId: string, teamId: string, ask: ShapeAsk): void;
   /** Terminal title changed (OSC) — feeds auto-naming ([F11]). */
   onPaneTitle(wsId: string, paneId: string, title: string): void;
   /** Idle panes blocked from waking: paneId → the missing directory
@@ -513,7 +512,7 @@ export function DeckStage({
                   onRetry={(teamId) => onRetryProvision(ws.id, teamId)}
                   onResume={(teamId) => onResumeTeam(ws.id, teamId)}
                   onSuspend={(teamId) => onSuspendTeam(ws.id, teamId)}
-                  onShapeTeam={(teamId, intent) => onShapeTeam(ws.id, teamId, intent)}
+                  onShapeTeam={(teamId, ask) => onShapeTeam(ws.id, teamId, ask)}
                 />
               )}
             </div>

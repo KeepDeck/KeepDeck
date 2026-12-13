@@ -207,7 +207,7 @@ describe("a team's shape, from the stage's writer", () => {
     // The machine's state moves on with the shape: its frames are laid on it.
     deck.answer(2, { kind: "applied", step: { kind: "leadOthers", lead: "pane-1" } });
 
-    expect(await deck.stage.shape("ws-1", "team-1", { kind: "leadOthers" }, "crumb")).toEqual({
+    expect(await deck.stage.shape("ws-1", "team-1", { intent: { kind: "leadOthers" }, asker: "crumb" })).toEqual({
       kind: "done",
       outcome: { kind: "applied", step: { kind: "leadOthers", lead: "pane-1" } },
     });
@@ -241,7 +241,7 @@ describe("a team's shape, from the stage's writer", () => {
     );
     deck.answer(2, { kind: "applied", step: { kind: "evenGrid" } });
 
-    expect(await deck.stage.shape("ws-1", "team-1", { kind: "evenGrid" }, "crumb")).toEqual({
+    expect(await deck.stage.shape("ws-1", "team-1", { intent: { kind: "evenGrid" }, asker: "crumb" })).toEqual({
       kind: "done",
       outcome: { kind: "applied", step: { kind: "evenGrid" } },
     });
@@ -259,20 +259,20 @@ describe("a team's shape, from the stage's writer", () => {
   it("writes the view after an unchanged shape and after an Undo too, and opens the team its card asked for", async () => {
     const deck = await rig(deckWith({ focus: ["pane-2"] }));
     deck.answer(1, { kind: "unchanged" });
-    expect(await deck.stage.shape("ws-1", "team-1", { kind: "leadOthers" }, "crumb")).toEqual({ kind: "done", outcome: { kind: "unchanged" } });
+    expect(await deck.stage.shape("ws-1", "team-1", { intent: { kind: "leadOthers" }, asker: "crumb" })).toEqual({ kind: "done", outcome: { kind: "unchanged" } });
     expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1" });
     // Nothing changed, nothing to undo: no plaque.
     expect(deck.hints.current()).toBeNull();
 
     expect(await deck.stage.flipMinimized("ws-1", "pane-1")).toEqual(DONE);
     deck.answer(2, { kind: "undone", unhide: ["pane-1"] });
-    expect(await deck.stage.shape("ws-1", "team-1", { kind: "undo" }, "crumb")).toEqual({ kind: "done", outcome: { kind: "undone", unhide: ["pane-1"] } });
+    expect(await deck.stage.shape("ws-1", "team-1", { intent: { kind: "undo" }, asker: "crumb" })).toEqual({ kind: "done", outcome: { kind: "undone", unhide: ["pane-1"] } });
     expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1" });
     // Taken back: no plaque.
     expect(deck.hints.current()).toBeNull();
 
     deck.answer(3, { kind: "applied", step: { kind: "evenGrid" } });
-    expect((await deck.stage.shape("ws-1", "team-2", { kind: "evenGrid" }, "card")).kind).toBe("done");
+    expect((await deck.stage.shape("ws-1", "team-2", { intent: { kind: "evenGrid" }, asker: "card" })).kind).toBe("done");
     expect(viewOf(deck.store)?.teamOpen).toBe("team-2");
     expect(deck.unframed).toEqual([]);
     expect(deck.hints.current()).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-2", step: { kind: "evenGrid" } });
@@ -285,7 +285,7 @@ describe("a team's shape, from the stage's writer", () => {
     const asked = deck.door.calls.length;
     deck.answer(2, { kind: "refused", refusal: { kind: "nothingToUndo" } });
 
-    expect(await deck.stage.shape("ws-1", "team-1", { kind: "undo" }, "card")).toEqual({ kind: "refused", refusal: { kind: "nothingToUndo" } });
+    expect(await deck.stage.shape("ws-1", "team-1", { intent: { kind: "undo" }, asker: "card" })).toEqual({ kind: "refused", refusal: { kind: "nothingToUndo" } });
 
     expect(write).not.toHaveBeenCalled();
     expect(deck.store.getSnapshot()).toBe(before);
@@ -299,7 +299,7 @@ describe("a team's shape, from the stage's writer", () => {
     const before = deck.store.getSnapshot();
     const write = vi.spyOn(deck.writes, "write");
 
-    expect(await deck.stage.shape("ws-1", "team-1", { kind: "evenGrid" }, "crumb")).toEqual({ kind: "unanswered" });
+    expect(await deck.stage.shape("ws-1", "team-1", { intent: { kind: "evenGrid" }, asker: "crumb" })).toEqual({ kind: "unanswered" });
 
     expect(write).not.toHaveBeenCalled();
     expect(deck.store.getSnapshot()).toBe(before);
@@ -313,7 +313,7 @@ describe("a team's shape, from the stage's writer", () => {
     deck.door.fail({ kind: "unreachable" });
     deck.answer(2, { kind: "applied", step: { kind: "evenGrid" } });
 
-    expect(await deck.stage.shape("ws-1", "team-1", { kind: "evenGrid" }, "crumb")).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
+    expect(await deck.stage.shape("ws-1", "team-1", { intent: { kind: "evenGrid" }, asker: "crumb" })).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
 
     expect(show.mock.calls).toEqual([[{ kind: "stageFailed", fault: { kind: "unreachable" } }]]);
   });
@@ -325,7 +325,7 @@ describe("a team's shape, from the stage's writer", () => {
     deck.door.fail({ kind: "refused", why: { kind: "noChrome" } });
     deck.answer(2, { kind: "applied", step: { kind: "evenGrid" } });
 
-    expect(await deck.stage.shape("ws-1", "team-1", { kind: "evenGrid" }, "crumb")).toEqual({
+    expect(await deck.stage.shape("ws-1", "team-1", { intent: { kind: "evenGrid" }, asker: "crumb" })).toEqual({
       kind: "failed",
       fault: { kind: "refused", why: { kind: "noChrome" } },
     });

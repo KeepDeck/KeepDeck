@@ -633,7 +633,7 @@ describe("a team's shape, on the host", () => {
 
     // Lead + others from the crumb's ⋯. The view stays as it was — the
     // same key — and the frame of the new shape is in by the item's end.
-    const leadOthers = await d.runtime.stageActions.shape(ws.id, team, { kind: "leadOthers" }, "crumb");
+    const leadOthers = await d.runtime.stageActions.shape(ws.id, team, { intent: { kind: "leadOthers" }, asker: "crumb" });
     const laidOut = shownNow(d);
     expect(leadOthers).toEqual({ kind: "done", outcome: { kind: "applied", step: { kind: "leadOthers", lead } } });
     expect(laidOut?.ask).toEqual(evenFrame.ask);
@@ -649,7 +649,7 @@ describe("a team's shape, on the host", () => {
     // the even grid again, in the frame the team was shown in at first.
     expect(await d.runtime.stageActions.flipMaximized(ws.id, lead)).toEqual(DONE);
     expect(shownNow(d)?.ask.view.maximized).toBe(lead);
-    const undone = await d.runtime.stageActions.shape(ws.id, team, { kind: "undo" }, "crumb");
+    const undone = await d.runtime.stageActions.shape(ws.id, team, { intent: { kind: "undo" }, asker: "crumb" });
     const takenBack = shownNow(d);
     expect(undone).toEqual({ kind: "done", outcome: { kind: "undone", unhide: [] } });
     expect(takenBack?.ask.view.maximized).toBeNull();
@@ -659,7 +659,7 @@ describe("a team's shape, on the host", () => {
     // Undo again: nothing to undo, and nothing written — the deck and the
     // frame as they were.
     const revision = d.runtime.deckStore.revision();
-    const again = await d.runtime.stageActions.shape(ws.id, team, { kind: "undo" }, "crumb");
+    const again = await d.runtime.stageActions.shape(ws.id, team, { intent: { kind: "undo" }, asker: "crumb" });
     expect(again).toEqual({ kind: "refused", refusal: { kind: "nothingToUndo" } });
     expect(d.runtime.deckStore.revision()).toBe(revision);
     expect(shownNow(d)).toBe(takenBack);

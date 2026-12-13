@@ -20,8 +20,8 @@ import { useRuntimePart } from "../../app/runtimeContext";
 import { useHeldBoard } from "../../app/tasks/useHeldBoard";
 import { paneTitleIn, type GitPosition, type TeamActs, type TitleAgent, type Workspace } from "../../domain/deck";
 import type { PaneActivity } from "../../domain/status";
-import type { Intent } from "../../ipc/generated/arrangement/Intent";
 import type { Snapshot } from "../../ipc/generated/arrangement/Snapshot";
+import type { ShapeAsk } from "../../presentation/stage/afterShape";
 import { TEAM_CARD_WORDS, teamCardsViewOn, type TeamCardView } from "../../presentation/teamCardView";
 import { TEAM_MENU_WORDS, teamShapeOf } from "../../presentation/teamMenuView";
 import { BranchBadge } from "../../ui/badges";
@@ -58,8 +58,8 @@ export interface TeamCardsProps {
   onResume(teamId: string): void;
   /** Ask to stop the team's running agents — its confirm decides. */
   onSuspend(teamId: string): void;
-  /** Ask the team's arrangement `intent` — a line of its shape. */
-  onShapeTeam(teamId: string, intent: Intent): void;
+  /** Ask the team's arrangement what a line of its shape asks. */
+  onShapeTeam(teamId: string, ask: ShapeAsk): void;
 }
 
 export function TeamCards({
@@ -132,7 +132,7 @@ function TeamCard({
   onRetry(teamId: string): void;
   onResume(teamId: string): void;
   onSuspend(teamId: string): void;
-  onShape(teamId: string, intent: Intent): void;
+  onShape(teamId: string, ask: ShapeAsk): void;
 }) {
   const actions = teamMenuActions(card.menu, {
     addMember: () => onAddMember(card.id),
@@ -141,7 +141,7 @@ function TeamCard({
     suspend: () => onSuspend(card.id),
     disband: () => onDisband(card.id),
     retry: () => onRetry(card.id),
-    shape: (intent) => onShape(card.id, intent),
+    shape: (ask) => onShape(card.id, ask),
   });
   const editing = rename.editing === card.id;
   return (
