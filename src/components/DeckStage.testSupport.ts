@@ -145,7 +145,7 @@ export function mountStage(): { root: Root; unmount(): void } {
   });
   const shell = STAGE_SHELL.map((box) => `<div class="${box}">`).join("") + "</div>".repeat(STAGE_SHELL.length);
   document.body.innerHTML = `<div id="root">${shell}</div>`;
-  const root = createRoot(present(document.querySelector<HTMLElement>(`.${STAGE_SHELL.at(-1)}`), "the stage"));
+  const root = createRoot(present(document.querySelector<HTMLElement>(`.${STAGE_SHELL[STAGE_SHELL.length - 1]}`), "the stage"));
   return {
     root,
     unmount() {
