@@ -5,7 +5,7 @@ import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import type { Offer } from "../ipc/generated/arrangement/Offer";
 import type { Refusal } from "../ipc/generated/arrangement/Refusal";
 import type { TeamShape } from "../ipc/generated/arrangement/TeamShape";
-import { REFUSED_SHAPE, SHAPE_WORDS } from "./arrangementWords";
+import { SHAPE_WORDS, shapeRefusalText } from "./arrangementWords";
 import { refusalText } from "./lifecycleWords";
 import { teamMenuView as teamMenuViewOf, teamShapeOf, type TeamMenuItem, type TeamMenuSurface } from "./teamMenuView";
 
@@ -44,7 +44,7 @@ const acts = (
 const line = (items: TeamMenuItem[], action: TeamMenuItem["action"]) => items.find((item) => item.action === action);
 
 const OPEN: Offer = { kind: "open" };
-const refused = (kind: Refusal["kind"]): Offer => ({ kind: "refused", refusal: { kind } });
+const refused = (refusal: Refusal): Offer => ({ kind: "refused", refusal });
 
 /** team-1's shape as the arrangement's snapshot says it: the even grid of
  * p1, its lead, and p2 — nothing to undo — unless `over` says otherwise. */
@@ -53,7 +53,7 @@ const shape = (over: Partial<TeamShape> = {}): TeamShape => ({
   custom: false,
   places: ["p1", "p2"],
   lead: "p1",
-  offers: { even: refused("alreadyEven"), leadOthers: OPEN, undo: refused("nothingToUndo") },
+  offers: { even: refused({ kind: "alreadyEven" }), leadOthers: OPEN, undo: refused({ kind: "nothingToUndo" }) },
   undo: null,
   ...over,
 });
@@ -244,19 +244,26 @@ describe("the lines of a team's shape", () => {
   it("say why each is refused in the words of the machine's code, and nothing for one it offers", () => {
     const refusals = (offers: TeamShape["offers"]) =>
       teamMenuViewOf(ws(), attached, live, "card", shape({ offers }), names).slice(-3).map((item) => item.refusal);
-    const codes: Refusal["kind"][] = ["alreadyEven", "noLead", "tooFew", "tooMany", "nothingToUndo"];
-    for (const kind of codes) {
-      expect(refusals({ even: refused(kind), leadOthers: refused(kind), undo: refused(kind) }), kind).toEqual([
-        REFUSED_SHAPE[kind],
-        REFUSED_SHAPE[kind],
-        REFUSED_SHAPE[kind],
+    const codes: Refusal[] = [
+      { kind: "alreadyEven" },
+      { kind: "noLead" },
+      { kind: "tooFew", least: 2 },
+      { kind: "tooMany", most: 7 },
+      { kind: "nothingToUndo" },
+    ];
+    for (const code of codes) {
+      expect(refusals({ even: refused(code), leadOthers: refused(code), undo: refused(code) }), code.kind).toEqual([
+        shapeRefusalText(code),
+        shapeRefusalText(code),
+        shapeRefusalText(code),
       ]);
     }
-    expect(refusals({ even: OPEN, leadOthers: refused("tooMany"), undo: OPEN })).toEqual([null, REFUSED_SHAPE.tooMany, null]);
-    expect(refusals({ even: refused("alreadyEven"), leadOthers: OPEN, undo: refused("nothingToUndo") })).toEqual([
-      REFUSED_SHAPE.alreadyEven,
+    const tooMany: Refusal = { kind: "tooMany", most: 7 };
+    expect(refusals({ even: OPEN, leadOthers: refused(tooMany), undo: OPEN })).toEqual([null, shapeRefusalText(tooMany), null]);
+    expect(refusals({ even: refused({ kind: "alreadyEven" }), leadOthers: OPEN, undo: refused({ kind: "nothingToUndo" }) })).toEqual([
+      shapeRefusalText({ kind: "alreadyEven" }),
       null,
-      REFUSED_SHAPE.nothingToUndo,
+      shapeRefusalText({ kind: "nothingToUndo" }),
     ]);
   });
 

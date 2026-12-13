@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Refusal } from "../ipc/generated/arrangement/Refusal";
-import { frameFaultText, NO_ANSWER, REFUSED_SHAPE, type FrameFaultCode } from "./arrangementWords";
+import { frameFaultText, NO_ANSWER, shapeRefusalText, type FrameFaultCode } from "./arrangementWords";
 import { hintOfShape, hintView, takenDownBy, type Hint, type PersonInput } from "./hints";
 
 /** The names a workspace's panes go by, as the deck names them: none for a
@@ -31,9 +31,15 @@ describe("a hint's words", () => {
   });
 
   it("say an item the machine refused in its code's words, and one with no answer as no answer, neither with an Undo", () => {
-    const refusals: Refusal[] = [{ kind: "alreadyEven" }, { kind: "nothingToUndo" }, { kind: "noLead" }, { kind: "tooFew" }, { kind: "tooMany" }];
+    const refusals: Refusal[] = [
+      { kind: "alreadyEven" },
+      { kind: "nothingToUndo" },
+      { kind: "noLead" },
+      { kind: "tooFew", least: 2 },
+      { kind: "tooMany", most: 7 },
+    ];
     for (const refusal of refusals) {
-      expect(hintView({ kind: "shapeRefused", refusal }, nameOf)).toEqual({ text: REFUSED_SHAPE[refusal.kind], undo: null });
+      expect(hintView({ kind: "shapeRefused", refusal }, nameOf)).toEqual({ text: shapeRefusalText(refusal), undo: null });
     }
     expect(hintView(UNANSWERED, nameOf)).toEqual({ text: NO_ANSWER, undo: null });
   });

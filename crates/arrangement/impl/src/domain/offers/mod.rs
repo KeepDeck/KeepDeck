@@ -9,8 +9,9 @@
 //!   refused `AlreadyEven`.
 //! - LEAD + OTHERS LAYS `LEAD_OTHERS` MEMBERS AROUND A LEAD. Every member is
 //!   counted, the hidden ones too: the shape holds their places. Fewer is
-//!   `TooFew`, more is `TooMany`, and then a team with no lead is `NoLead`
-//!   — in that order.
+//!   `TooFew`, more is `TooMany` — each with the bound it missed, so what
+//!   says it names the bound this rule holds — and then a team with no lead
+//!   is `NoLead`, in that order.
 //! - UNDO IS OFFERED WHILE THE TEAM HAS A STEP. With none, `NothingToUndo`.
 
 #[cfg(test)]
@@ -73,11 +74,12 @@ pub fn even_grid(shape: &Shape) -> Result<(), Refusal> {
 /// The lead lead + others lays the team of `members` around, or why it lays
 /// none.
 pub fn lead_around(members: &[Member]) -> Result<PaneId, Refusal> {
-    if members.len() < *LEAD_OTHERS.start() {
-        return Err(Refusal::TooFew);
+    let (least, most) = (*LEAD_OTHERS.start(), *LEAD_OTHERS.end());
+    if members.len() < least {
+        return Err(Refusal::TooFew { least });
     }
-    if members.len() > *LEAD_OTHERS.end() {
-        return Err(Refusal::TooMany);
+    if members.len() > most {
+        return Err(Refusal::TooMany { most });
     }
     lead_of(members).ok_or(Refusal::NoLead)
 }

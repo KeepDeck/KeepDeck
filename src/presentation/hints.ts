@@ -7,7 +7,7 @@
  */
 import type { Refusal } from "../ipc/generated/arrangement/Refusal";
 import type { UndoKind } from "../ipc/generated/arrangement/UndoKind";
-import { changeText, frameFaultText, NO_ANSWER, REFUSED_SHAPE, SHAPE_WORDS, type FrameFaultCode } from "./arrangementWords";
+import { changeText, frameFaultText, NO_ANSWER, SHAPE_WORDS, shapeRefusalText, type FrameFaultCode } from "./arrangementWords";
 import type { ShapeResult } from "./stage/afterShape";
 
 /** A hint the page shows for a while over the deck: what it is about, as
@@ -40,7 +40,7 @@ export function hintView(hint: Hint, nameOf: (workspaceId: string, paneId: strin
     case "shaped":
       return { text: changeText(hint.step, (paneId) => nameOf(hint.workspaceId, paneId)), undo: SHAPE_WORDS.plaqueUndo };
     case "shapeRefused":
-      return { text: REFUSED_SHAPE[hint.refusal.kind], undo: null };
+      return { text: shapeRefusalText(hint.refusal), undo: null };
     case "shapeUnanswered":
       return { text: NO_ANSWER, undo: null };
   }

@@ -1528,8 +1528,11 @@ fn lead_others_for_too_few_too_many_or_no_lead_is_refused_and_changes_nothing() 
     let mut leaderless = members(&[9, 10, 11]);
     leaderless[0].lead = false;
     for (members, code) in [
-        (members(&[9]), Refusal::TooFew),
-        (members(&[9, 10, 11, 12, 13, 14, 15, 16]), Refusal::TooMany),
+        (members(&[9]), Refusal::TooFew { least: 2 }),
+        (
+            members(&[9, 10, 11, 12, 13, 14, 15, 16]),
+            Refusal::TooMany { most: 7 },
+        ),
         (leaderless, Refusal::NoLead),
     ] {
         let mut before = world();

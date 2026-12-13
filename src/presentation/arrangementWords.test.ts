@@ -4,8 +4,8 @@ import {
   changeText,
   frameFaultText,
   NO_ANSWER,
-  REFUSED_SHAPE,
   SHAPE_WORDS,
+  shapeRefusalText,
   type FrameFaultCode,
 } from "./arrangementWords";
 
@@ -37,21 +37,26 @@ const EVERY_REFUSAL: { [K in Refusal["kind"]]: Extract<Refusal, { kind: K }> } =
   alreadyEven: { kind: "alreadyEven" },
   nothingToUndo: { kind: "nothingToUndo" },
   noLead: { kind: "noLead" },
-  tooFew: { kind: "tooFew" },
-  tooMany: { kind: "tooMany" },
+  tooFew: { kind: "tooFew", least: 2 },
+  tooMany: { kind: "tooMany", most: 7 },
 };
 
 describe("a team's shape words", () => {
   it("say why each item is refused, by its code", () => {
-    const said = Object.values(EVERY_REFUSAL).map((refusal) => REFUSED_SHAPE[refusal.kind]);
+    const said = Object.values(EVERY_REFUSAL).map(shapeRefusalText);
     expect(said).toEqual([
       "Already an even grid",
       "Nothing to undo",
       "This team has no lead.",
-      "Needs two agents or more.",
+      "Needs 2 agents or more.",
       "Works for up to 7 agents.",
     ]);
     expect(new Set(said).size).toBe(said.length);
+  });
+
+  it("name the bound lead + others holds as the machine's code carries it, never one of their own", () => {
+    expect(shapeRefusalText({ kind: "tooFew", least: 3 })).toBe("Needs 3 agents or more.");
+    expect(shapeRefusalText({ kind: "tooMany", most: 9 })).toBe("Works for up to 9 agents.");
   });
 
   it("name the items of a team's ⋯", () => {

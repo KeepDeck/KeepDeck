@@ -38,16 +38,24 @@ export function frameFaultText(fault: FrameFaultCode): string {
   }
 }
 
-/** Why an item of a team's ⋯ is not offered, or was refused — keyed by
- * every code the machine has, so a new code from Rust does not compile
- * until it is worded. */
-export const REFUSED_SHAPE: Record<Refusal["kind"], string> = {
-  alreadyEven: "Already an even grid",
-  nothingToUndo: "Nothing to undo",
-  noLead: "This team has no lead.",
-  tooFew: "Needs two agents or more.",
-  tooMany: "Works for up to 7 agents.",
-};
+/** Why an item of a team's ⋯ is not offered, or was refused, by the
+ * machine's code — every code it has, so a new one from Rust does not
+ * compile until it is worded. A bound lead + others holds is the one the
+ * code carries: the words name no number of their own. */
+export function shapeRefusalText(refusal: Refusal): string {
+  switch (refusal.kind) {
+    case "alreadyEven":
+      return "Already an even grid";
+    case "nothingToUndo":
+      return "Nothing to undo";
+    case "noLead":
+      return "This team has no lead.";
+    case "tooFew":
+      return `Needs ${counted(refusal.least, "agent")} or more.`;
+    case "tooMany":
+      return `Works for up to ${counted(refusal.most, "agent")}.`;
+  }
+}
 
 /** A team's shape, in words: the items of its ⋯, the plaque's Undo, and the
  * mark a custom layout wears on its crumb. */

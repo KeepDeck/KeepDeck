@@ -23,7 +23,7 @@ import type { Intent } from "../ipc/generated/arrangement/Intent";
 import type { Offer } from "../ipc/generated/arrangement/Offer";
 import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 import type { TeamShape } from "../ipc/generated/arrangement/TeamShape";
-import { changeText, REFUSED_SHAPE, SHAPE_WORDS } from "./arrangementWords";
+import { changeText, SHAPE_WORDS, shapeRefusalText } from "./arrangementWords";
 import { refusalText } from "./lifecycleWords";
 import { teamResumeOffer, teamResumeRefusalText, type TeamResumeRefusal } from "./resumeWords";
 import { teamSuspendRefusalText } from "./suspendWords";
@@ -156,7 +156,7 @@ export function teamShapeOf(snapshot: Snapshot | null, team: string): TeamShape 
  * words; while the shape is not heard, that it is not ready. */
 function offerRefusal(offer: Offer | null): string | null {
   if (offer === null) return SHAPE_WORDS.notReady;
-  return offer.kind === "refused" ? REFUSED_SHAPE[offer.refusal.kind] : null;
+  return offer.kind === "refused" ? shapeRefusalText(offer.refusal) : null;
 }
 
 /** A line of the team's shape: its label — lead + others names the lead,

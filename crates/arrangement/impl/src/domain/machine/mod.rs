@@ -306,10 +306,18 @@ pub enum Refusal {
     AlreadyEven,
     /// No member of the team is its lead.
     NoLead,
-    /// The team has fewer members than lead + others lays.
-    TooFew,
-    /// The team has more members than lead + others lays.
-    TooMany,
+    /// The team has fewer members than lead + others lays: it lays `least`
+    /// or more.
+    TooFew {
+        #[ts(type = "number")]
+        least: usize,
+    },
+    /// The team has more members than lead + others lays: it lays `most` at
+    /// most.
+    TooMany {
+        #[ts(type = "number")]
+        most: usize,
+    },
 }
 
 /// What a team's Undo takes back: the even grid chosen, lead + others
