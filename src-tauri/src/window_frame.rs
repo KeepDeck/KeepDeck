@@ -139,6 +139,7 @@ fn built<R: Runtime>(app: &AppHandle<R>, frame: Frame, screens: &[Screen], slot:
     let _ = slot.0.set(window.clone());
     match seen(&window) {
         Ok(seen) => app.state::<WindowFrame>().built(seen),
+        // The window's first change is read for it, and shows it then.
         Err(error) => warn_of(Fault::NotRead, error),
     }
 }

@@ -83,6 +83,10 @@ fn shown(frame: Option<Frame>, seen: Seen) -> State {
     step(&building(frame), Event::Built(seen)).0
 }
 
+fn moving(state: &State) -> bool {
+    matches!(state.phase, Phase::Moving { .. })
+}
+
 /// The quiet the moving window waits for.
 fn quiet_of(state: &State) -> Event {
     let Phase::Moving { quiet } = state.phase else {
@@ -261,9 +265,28 @@ fn a_quiet_of_another_attempt_changes_nothing() {
 }
 
 #[test]
-fn a_reading_before_the_window_is_built_is_not_taken() {
+fn a_reading_before_the_window_is_asked_for_is_not_taken() {
     stays(&State::default(), Event::Changed(as_kept()));
-    stays(&building(None), Event::Changed(as_kept()));
+}
+
+/// The reading taken as the window was built did not come: the first one
+/// after the window changed shows it, as `Built` would have — or the
+/// machine would wait in building for good, with no view.
+#[test]
+fn the_first_reading_of_the_built_window_shows_it_whichever_way_it_comes() {
+    for frame in [None, Some(kept(false)), Some(kept(true))] {
+        let state = building(frame);
+        let first = windowed(5.0, 5.0, 900.0, 600.0);
+        let built = update(&state, Event::Built(first));
+        let changed = update(&state, Event::Changed(first));
+        assert_eq!(changed, built, "{frame:?}");
+    }
+    let (state, effects) = step(&building(Some(kept(true))), Event::Changed(as_kept()));
+    assert!(moving(&state), "{state:?}");
+    assert_eq!(state.phase().view, Some(as_kept().view));
+    assert_eq!(effects, [Effect::EnterFullscreen]);
+    // Shown once: a reading taken as it was built, come late, is no second.
+    stays(&state, Event::Built(as_kept()));
 }
 
 #[test]

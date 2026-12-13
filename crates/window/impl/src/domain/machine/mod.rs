@@ -8,6 +8,9 @@
 //! - ONE FRAME. What is kept is one frame for every launch, or none — then
 //!   the default; the window is built in it, and full screen is entered
 //!   once the window is shown, when the frame kept says so.
+//! - THE FIRST READING SHOWS THE WINDOW. The window built is shown by its
+//!   first reading, whichever way it comes: the one taken as it is built,
+//!   or, when that one could not be taken, the first after it changed.
 //! - QUIET SETTLES, AND QUIET SAVES. A window that changes is moving; once
 //!   it has not changed for [`QUIET`], it is settled, its number goes up,
 //!   and what is kept of it is saved — in full screen, only the flag. A
@@ -92,6 +95,19 @@ impl State {
             quiet: self.attempt(),
         };
     }
+
+    /// The window built, shown as first read, `seen`: it is moving, and
+    /// asked into full screen when the frame kept says so.
+    fn shown(mut self, seen: Seen) -> Next<State, Effect> {
+        let fullscreen = self.saved.fullscreen;
+        self.moved(seen);
+        let shown = to(self);
+        if fullscreen {
+            shown.run(Effect::EnterFullscreen)
+        } else {
+            shown
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -100,7 +116,8 @@ pub enum Event {
     Loaded(Option<Frame>),
     /// The window is built and shown, as first read.
     Built(Seen),
-    /// The window, read after it changed.
+    /// The window, read after it changed. While the window is being built,
+    /// the first reading of it: the one taken as it was built did not come.
     Changed(Seen),
     /// The system changed the displays connected.
     DisplaysChanged,
@@ -137,22 +154,19 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             if state.phase != Phase::Building {
                 return stay();
             }
-            next.moved(seen);
-            let built = to(next);
-            if state.saved.fullscreen {
-                built.run(Effect::EnterFullscreen)
-            } else {
-                built
-            }
+            next.shown(seen)
         }
-        Event::Changed(seen) => {
-            let shown = matches!(state.phase, Phase::Moving { .. } | Phase::Settled);
-            if !shown || state.seen == Some(seen) {
-                return stay();
+        Event::Changed(seen) => match state.phase {
+            Phase::Loading => stay(),
+            Phase::Building => next.shown(seen),
+            Phase::Moving { .. } | Phase::Settled => {
+                if state.seen == Some(seen) {
+                    return stay();
+                }
+                next.moved(seen);
+                to(next)
             }
-            next.moved(seen);
-            to(next)
-        }
+        },
         Event::Quiet(quiet) => {
             let (Phase::Moving { quiet: awaited }, Some(seen)) = (state.phase, state.seen) else {
                 return stay();
