@@ -13,15 +13,14 @@ use keepdeck_fsm_runtime::{supervised, within, Effects, Events};
 use crate::domain::machine::store::{NotWritten, Read, ShapeStore};
 use crate::domain::machine::{Arrival, AskId, Effect, Event, Outcome, SaveFault};
 
+use super::LOG;
+
 /// How long a read, a move aside or a write may take before its outcome is
 /// counted as not had. The work itself is not stopped — blocking work
 /// cannot be — and what it still does lands under the store's lock like
 /// any call: a write so counted is tried again, and the store takes no
 /// revision older than one it wrote.
 pub(super) const STEP_LIMIT: Duration = Duration::from_secs(30);
-
-/// Where the log says why the shapes' store gave no answer, or refused.
-const LOG: &str = "arrangement";
 
 pub(super) struct Handler {
     store: Arc<dyn ShapeStore>,

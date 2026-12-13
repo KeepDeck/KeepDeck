@@ -27,6 +27,10 @@ use crate::domain::tile::{first_size, FirstSize, TileAsk, TileRefusal};
 use handler::Handler;
 use store::FileShapeStore;
 
+/// Where the log says why the shapes' store gave no answer, or refused, and
+/// which row of the shapes' file it dropped.
+const LOG: &str = "arrangement";
+
 /// The arrangement of this run: its machine, the number of the last message
 /// fed to it, and the askers of its answers.
 pub struct Arrangement {

@@ -19,10 +19,12 @@
 //! - A file that is not a JSON object, holds no `teams` object or no whole
 //!   number for its `version` is unreadable; a `version` above 1 is a newer
 //!   build's.
-//! - A team's row is its shape when it is `{v: 1, shape}` and its tree is a
-//!   shape (`Tree::valid`). Any other row — another `v`, another form, a
-//!   tree that is no shape — is kept as its text and written back byte for
-//!   byte.
+//! - A team's row of another `v` than 1 — a newer build's — or of no `v`
+//!   is kept as its text and written back byte for byte.
+//! - A team's row of `v` 1 is its shape when it is `{v: 1, shape}` and its
+//!   tree is a shape (`Tree::valid`). One that is not is dropped, and why
+//!   said in the log: the team stands in the even grid, and the next write
+//!   leaves the row out.
 //! - A file written before `arrivals` reads with none; an arrival that does
 //!   not decode is dropped, and the rest read.
 
@@ -40,6 +42,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::Value;
 
+use super::LOG;
 use crate::domain::machine::store::{Doc, NotWritten, Read, ShapeStore};
 use crate::domain::shape::{Axis, Kept, Part, Shape, Tree};
 
@@ -118,7 +121,10 @@ fn decode(bytes: &[u8]) -> Read {
     Read::Stored(Doc {
         teams: teams
             .into_iter()
-            .map(|(team, row)| (team, shape_of(&row)))
+            .filter_map(|(team, row)| {
+                let shape = shape_of(&team, &row)?;
+                Some((team, shape))
+            })
             .collect(),
         arrivals: file
             .get("arrivals")
@@ -127,16 +133,24 @@ fn decode(bytes: &[u8]) -> Read {
     })
 }
 
-/// The shape a team's `row` keeps: its tree, when the row is a shape of
-/// this build's; else the row as its text.
-fn shape_of(row: &RawValue) -> Shape {
-    if let Ok(RowOnDisk { v: ROW, shape }) = serde_json::from_str(row.get()) {
-        let tree = Tree::from(shape);
-        if tree.valid() {
-            return Shape::Custom(tree);
-        }
+/// The shape `team`'s `row` keeps: the row as its text, when it is not of
+/// this build's `v`; its tree, when it is and reads as a shape; none — the
+/// row dropped, and why said in the log — when it is and does not.
+fn shape_of(team: &TeamId, row: &RawValue) -> Option<Shape> {
+    if !matches!(serde_json::from_str(row.get()), Ok(RowVersion { v: ROW })) {
+        return Some(Shape::Unreadable(Kept(row.get().to_owned())));
     }
-    Shape::Unreadable(Kept(row.get().to_owned()))
+    match serde_json::from_str::<RowOnDisk>(row.get()) {
+        Ok(RowOnDisk { shape, .. }) => {
+            let tree = Tree::from(shape);
+            if tree.valid() {
+                return Some(Shape::Custom(tree));
+            }
+            log::warn!(target: LOG, "{}'s row is dropped: its tree is no shape", team.0);
+        }
+        Err(error) => log::warn!(target: LOG, "{}'s row is dropped: {error}", team.0),
+    }
+    None
 }
 
 /// The arrivals `raw` keeps, by team: each newcomer and its source that
@@ -198,6 +212,12 @@ struct FileOnDisk<'a> {
 enum Row {
     Shape(RowOnDisk),
     Kept(Box<RawValue>),
+}
+
+/// The `v` of a team's row, whatever else it holds.
+#[derive(Deserialize)]
+struct RowVersion {
+    v: u64,
 }
 
 #[derive(Serialize, Deserialize)]

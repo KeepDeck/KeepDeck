@@ -22,7 +22,8 @@ ts-rs = "12"
 keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
 tokio = { version = "1", features = ["sync"] }
 # The infrastructure only, as the two above: why the shapes' store gave no
-# answer, or refused a write, said in the app's log.
+# answer, refused a write, or dropped a row of the file, said in the app's
+# log.
 log = "0.4"
 # The infrastructure only, as the two above: the shapes' file in KeepDeck's
 # home, written atomically and moved aside into the quarantine lane when it

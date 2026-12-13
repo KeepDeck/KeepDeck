@@ -325,25 +325,16 @@ fn an_arrival_that_does_not_decode_is_dropped_and_the_rest_read() {
 }
 
 #[test]
-fn a_row_this_build_cannot_read_is_kept_and_written_back_byte_for_byte() {
+fn a_row_of_another_build_is_kept_and_written_back_byte_for_byte() {
     let rows = [
         (
             "team-new",
             r#"{"v": 2,  "shape": {"kind":"spiral", "turns": [1, 2.50]}}"#,
         ),
         ("team-text", r#""любое значение""#),
-        ("team-form", r#"{"v": 1, "shape": {"kind": "leaf"}}"#),
         (
-            "team-one",
-            r#"{"v":1,"shape":{"kind":"split","axis":"across","parts":[{"weight":1,"tree":{"kind":"leaf","pane":"pane-1"}}]}}"#,
-        ),
-        (
-            "team-twice",
-            r#"{"v":1,"shape":{"kind":"split","axis":"down","parts":[{"weight":1,"tree":{"kind":"leaf","pane":"pane-1"}},{"weight":1,"tree":{"kind":"leaf","pane":"pane-1"}}]}}"#,
-        ),
-        (
-            "team-naught",
-            r#"{"v":1,"shape":{"kind":"split","axis":"down","parts":[{"weight":0,"tree":{"kind":"leaf","pane":"pane-1"}},{"weight":1,"tree":{"kind":"leaf","pane":"pane-2"}}]}}"#,
+            "team-bare",
+            r#"{"shape": {"kind": "leaf", "pane": "pane-1"}}"#,
         ),
     ];
     let teams: Vec<String> = rows
@@ -374,4 +365,46 @@ fn a_row_this_build_cannot_read_is_kept_and_written_back_byte_for_byte() {
         expected,
         "and it reads again as it did"
     );
+}
+
+#[test]
+fn a_row_of_this_build_that_is_no_shape_is_dropped_and_the_rest_read() {
+    let rows = [
+        ("team-form", r#"{"v": 1, "shape": {"kind": "leaf"}}"#),
+        ("team-none", r#"{"v": 1}"#),
+        (
+            "team-one",
+            r#"{"v":1,"shape":{"kind":"split","axis":"across","parts":[{"weight":1,"tree":{"kind":"leaf","pane":"pane-1"}}]}}"#,
+        ),
+        (
+            "team-twice",
+            r#"{"v":1,"shape":{"kind":"split","axis":"down","parts":[{"weight":1,"tree":{"kind":"leaf","pane":"pane-1"}},{"weight":1,"tree":{"kind":"leaf","pane":"pane-1"}}]}}"#,
+        ),
+        (
+            "team-naught",
+            r#"{"v":1,"shape":{"kind":"split","axis":"down","parts":[{"weight":0,"tree":{"kind":"leaf","pane":"pane-1"}},{"weight":1,"tree":{"kind":"leaf","pane":"pane-2"}}]}}"#,
+        ),
+    ];
+    let teams: Vec<String> = rows
+        .iter()
+        .map(|(id, row)| format!("{id:?}: {row}"))
+        .collect();
+    let text = format!(
+        r#"{{"version": 1, "teams": {{{}, "team-ok": {{"v": 1, "shape": {{"kind": "leaf", "pane": "pane-4"}}}}}},
+            "arrivals": {{"team-ok": {{"pane-7": "pane-4"}}}}}}"#,
+        teams.join(", ")
+    );
+    let (home, store) = holding(&text);
+    let expected = doc(
+        vec![("team-ok", Shape::Custom(leaf(4)))],
+        arrivals(&[("team-ok", &[(7, 4)])]),
+    );
+    let read = stored(store.load());
+    assert_eq!(read, expected, "each team but team-ok in the even grid");
+
+    store.save(1, &read).unwrap();
+    let written = fs::read_to_string(home.path().join(FILE)).unwrap();
+    for (id, _) in rows {
+        assert!(!written.contains(id), "{id}'s row left out of:\n{written}");
+    }
 }
