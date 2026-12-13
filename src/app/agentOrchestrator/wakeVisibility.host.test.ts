@@ -328,7 +328,7 @@ describe("which agents rise, and when, on the host", () => {
   describe("an archive", () => {
     it("starts nothing in an archived workspace — not even a resume asked for by name", async () => {
       const d = await open();
-      const { two, there } = await oneOpen(d);
+      const { two, here, there } = await oneOpen(d);
       // Asked for, it is up — and its seat over — before the archive is
       // asked for; the archive stops it.
       await d.upAndBound(there);
@@ -340,7 +340,7 @@ describe("which agents rise, and when, on the host", () => {
       expect(await d.runtime.orchestrator.resume(two.id, there)).toEqual({ kind: "blocked", why: "archived" });
       expect(d.pane(there).idle).toEqual(idle);
       expect(reach(d, there)).toEqual({ kind: "down", why: "workspace-archived" });
-      await aWhile();
+      await raisedBeside(d, here);
       expect(d.launches(there)).toHaveLength(launched);
       // No plan is built there again: a plan's delivery arms the folder.
       expect(view(d).specs[there]).toBeUndefined();
