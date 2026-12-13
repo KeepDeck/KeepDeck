@@ -475,8 +475,9 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
 
   /** Two tiles side by side, as the arrangement lays them under a gap of 6
    * and a padding of 0/6/6/6: one boundary, at half the width less 3. Each
-   * hole is its tile inside a border of 1 and under a header of 28. */
-  const sideBySide = (left: string, right: string): Frame => ({
+   * hole is its tile inside a border of 1 and under a header of 28, and the
+   * tray stands under them as `tray` says. */
+  const sideBySide = (left: string, right: string, tray: boolean): Frame => ({
     across: [
       { of: 0, px: 0 },
       { of: 1, px: 0 },
@@ -504,6 +505,7 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
         hole: { widthOf: 0.5, widthPx: -11, heightOf: 1, heightPx: -36 },
       },
     ],
+    tray,
   });
   /** The stage over the frame `frame` gives each open team. */
   const framedBy = (frame: (ws: Workspace) => Frame) => (ws: Workspace, view: WorkspaceView | undefined) => {
@@ -522,7 +524,7 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
       workspaces: three,
       specByPane: specs,
       viewByWs: { "ws-1": { minimized: ["pane-2"] } },
-      frameOf: framedBy(() => sideBySide("pane-1", "pane-3")),
+      frameOf: framedBy(() => sideBySide("pane-1", "pane-3", true)),
     });
     expect(grid().style.getPropertyValue("--kd-x2")).toBe("calc(0.5 * 100% + -3px)");
     expect(paneEl("pane-1").classList.contains("pane--hidden")).toBe(false);
@@ -538,7 +540,7 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
   });
 
   it("hands each member on a tile its tile's hole's form, the frame's own, down to its terminal, and one off the grid none", () => {
-    const frame = sideBySide("pane-1", "pane-3");
+    const frame = sideBySide("pane-1", "pane-3", true);
     render({
       workspaces: three,
       specByPane: specs,
@@ -553,8 +555,18 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
     expect(terminalProps("pane-2").form).toBeNull();
   });
 
+  it("stands the tray's shelf where the frame says it stands, and nowhere else", () => {
+    // pane-2 minimized has its entry; whether a shelf stands under the
+    // grid is the frame's word all the same — the row its holes gave up.
+    const minimized = { "ws-1": { minimized: ["pane-2"] } };
+    render({ workspaces: three, specByPane: specs, viewByWs: minimized, frameOf: framedBy(() => sideBySide("pane-1", "pane-3", false)) });
+    expect(document.querySelector(".deck__tray")).toBeNull();
+    render({ workspaces: three, specByPane: specs, viewByWs: minimized, frameOf: framedBy(() => sideBySide("pane-1", "pane-3", true)) });
+    expect(present(document.querySelector(".deck__tray-label"), "the .deck__tray-label element").textContent).toBe("Minimized · 1");
+  });
+
   it("styles a tile only by the frame's lines, and the lines only by the box's share and px", () => {
-    render({ workspaces: three, specByPane: specs, frameOf: framedBy(() => sideBySide("pane-1", "pane-2")) });
+    render({ workspaces: three, specByPane: specs, frameOf: framedBy(() => sideBySide("pane-1", "pane-2", false)) });
     const lines = grid().style;
     const names = Array.from({ length: lines.length }, (_, at) => lines.item(at));
     expect(names.sort()).toEqual(["--kd-x0", "--kd-x1", "--kd-x2", "--kd-y0", "--kd-y1"]);

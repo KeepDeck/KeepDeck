@@ -302,10 +302,13 @@ export function DeckStage({
         const minimizable = shown !== null && canMinimize(shown.ask);
 
         // ── Tray entries. ─────────────────────────────────────────────────
-        // Who is on the shelf and why is the projection's answer; what each
-        // reason DOES is this component's, because it owns the callbacks. The
-        // switch is exhaustive: a reason the shelf learns to report cannot be
-        // one the stage forgets to honour.
+        // Whether the shelf stands is the frame's word (`frame.tray`): its
+        // row is what every tile's hole gave up, so the shelf is drawn
+        // exactly where the holes left it room. Who is on the shelf and why
+        // is the projection's answer; what each reason DOES is this
+        // component's, because it owns the callbacks. The switch is
+        // exhaustive: a reason the shelf learns to report cannot be one the
+        // stage forgets to honour.
         const shelf = trayView(panes, view, maximized);
         const restoreFor = (entry: ShelfEntry): (() => void) => {
           switch (entry.reason) {
@@ -521,7 +524,7 @@ export function DeckStage({
                 />
               )}
             </div>
-            {trayEntries.length > 0 && (
+            {shown?.frame.tray && (
               <MinimizedTray
                 active={isActive}
                 entries={trayEntries}

@@ -71,13 +71,17 @@ pub struct Tile {
 
 /// A team's frame: the lines `across` the box's width and `down` its height
 /// — the box's own start and end first, then the boundaries between tiles —
-/// and the `tiles` of the members it shows, in the deck's order.
+/// the `tiles` of the members it shows, in the deck's order, and whether the
+/// `tray` stands under the box: while a member is off the tiles — hidden, or
+/// behind the one shown alone. The page draws the tray's shelf by it, and
+/// the box gives the shelf's row up from the stage's height, in every hole.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
 #[ts(export, export_to = "arrangement/")]
 pub struct Frame {
     pub across: Vec<Line>,
     pub down: Vec<Line>,
     pub tiles: Vec<Tile>,
+    pub tray: bool,
 }
 
 /// The `frames` asked for, in the order asked, as of the arrangement's state
@@ -105,14 +109,8 @@ pub enum FrameRefusal {
 /// each tile's hole inside `chrome`'s border and header.
 pub fn frame(chrome: &Chrome, ask: &FrameAsk) -> Frame {
     let shown = shown(ask);
-    // The tray shows while a member is off the tiles — hidden, or behind the
-    // one shown alone: the shelf the page lays under the grid's box, which
-    // gives the shelf's row up from the stage's height.
-    let tray = if shown.len() < ask.members.len() {
-        chrome.tray_row
-    } else {
-        0.0
-    };
+    let tray = shown.len() < ask.members.len();
+    let shelf = if tray { chrome.tray_row } else { 0.0 };
     let rows = even::rows(shown.len());
     let padding = chrome.padding;
     let mut across = Axis::new(padding.left, padding.right, chrome.gap);
@@ -131,7 +129,7 @@ pub fn frame(chrome: &Chrome, ask: &FrameAsk) -> Frame {
                 right,
                 top,
                 bottom,
-                hole: hole(chrome, tray, width, height),
+                hole: hole(chrome, shelf, width, height),
             });
         }
     }
@@ -139,6 +137,7 @@ pub fn frame(chrome: &Chrome, ask: &FrameAsk) -> Frame {
         across: across.lines,
         down: down.lines,
         tiles,
+        tray,
     }
 }
 
@@ -185,15 +184,16 @@ fn span(lines: &[Line], start: Edge, end: Edge) -> Line {
 /// The hole of a tile `width` by `height` of the box, as a form of the
 /// stage's area: the tile less `chrome`'s border on each side, and its
 /// header above. The box is the stage's width, and the stage's height less
-/// the `tray`'s row: a share of the box's height is that share of the
-/// stage's less as much of the row. Every hole is made here, in this order,
-/// so a hole asked twice is the same to the bit.
-fn hole(chrome: &Chrome, tray: f64, width: Line, height: Line) -> HoleForm {
+/// the tray's row, its `shelf` — none while no tray stands: a share of the
+/// box's height is that share of the stage's less as much of the shelf.
+/// Every hole is made here, in this order, so a hole asked twice is the same
+/// to the bit.
+fn hole(chrome: &Chrome, shelf: f64, width: Line, height: Line) -> HoleForm {
     HoleForm {
         width_of: width.of,
         width_px: width.px - 2.0 * chrome.border,
         height_of: height.of,
-        height_px: height.px - height.of * tray - 2.0 * chrome.border - chrome.header,
+        height_px: height.px - height.of * shelf - 2.0 * chrome.border - chrome.header,
     }
 }
 

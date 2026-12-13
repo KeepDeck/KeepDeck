@@ -5,6 +5,9 @@ import type { Tile } from "./Tile";
 /**
  * A team's frame: the lines `across` the box's width and `down` its height
  * — the box's own start and end first, then the boundaries between tiles —
- * and the `tiles` of the members it shows, in the deck's order.
+ * the `tiles` of the members it shows, in the deck's order, and whether the
+ * `tray` stands under the box: while a member is off the tiles — hidden, or
+ * behind the one shown alone. The page draws the tray's shelf by it, and
+ * the box gives the shelf's row up from the stage's height, in every hole.
  */
-export type Frame = { across: Array<Line>, down: Array<Line>, tiles: Array<Tile>, };
+export type Frame = { across: Array<Line>, down: Array<Line>, tiles: Array<Tile>, tray: boolean, };

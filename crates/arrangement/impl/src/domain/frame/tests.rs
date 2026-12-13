@@ -188,17 +188,19 @@ fn a_hole_is_its_tile_less_the_border_on_each_side_and_the_header() {
 }
 
 #[test]
-fn the_tray_s_row_is_in_the_holes_while_a_member_is_off_the_tiles() {
+fn the_tray_stands_and_its_row_is_in_the_holes_while_a_member_is_off_the_tiles() {
     let chrome = uneven();
     let row = chrome.tray_row;
-    // A member hidden: the tray shows, and the box gives its row up.
+    // A member hidden: the tray stands, and the box gives its row up.
     let hidden = frame(&chrome, &ask(&[1, 2, 3], &[2], None));
+    assert!(hidden.tray, "a member hidden is on the shelf");
     assert_near_holes(
         &holes(&hidden, 1000.0, 600.0),
         &insides(&hidden, &chrome, 1000.0, 600.0, row),
     );
     // One of several shown alone: the others are on the shelf.
     let alone = frame(&chrome, &ask(&[1, 2, 3], &[], Some(2)));
+    assert!(alone.tray, "the ones behind it are on the shelf");
     assert_near_holes(
         &holes(&alone, 1000.0, 600.0),
         &[[990.0, 600.0 - row - 2.0 - 7.0 - 2.0 - 28.0]],
@@ -206,10 +208,18 @@ fn the_tray_s_row_is_in_the_holes_while_a_member_is_off_the_tiles() {
 }
 
 #[test]
-fn no_tray_s_row_is_in_the_holes_while_every_member_is_on_a_tile() {
+fn no_tray_stands_and_no_row_is_in_the_holes_while_every_member_is_on_a_tile() {
     let chrome = uneven();
-    for every in [ask(&[1, 2, 3], &[], None), ask(&[1], &[], Some(1))] {
+    // Every member on a tile — the one member shown alone, and the one
+    // member shown alone though hidden, too.
+    let every = [
+        ask(&[1, 2, 3], &[], None),
+        ask(&[1], &[], Some(1)),
+        ask(&[1], &[1], Some(1)),
+    ];
+    for every in every {
         let laid = frame(&chrome, &every);
+        assert!(!laid.tray, "nobody is on the shelf: {every:?}");
         assert_near_holes(
             &holes(&laid, 1000.0, 600.0),
             &insides(&laid, &chrome, 1000.0, 600.0, 0.0),
@@ -321,7 +331,9 @@ proptest! {
         let maximized = maximized.map(|i| i as u64 + 1);
         let chrome = Chrome { header, border, tray_row, ..chrome(gap, pad, pad + 1.0, pad + 2.0, pad + 3.0) };
         let laid = frame(&chrome, &ask(&members, &hiding, maximized));
-        let tray = if laid.tiles.len() < members.len() { tray_row } else { 0.0 };
+        let off = laid.tiles.len() < members.len();
+        prop_assert_eq!(laid.tray, off, "the tray stands exactly while a member is off the tiles");
+        let tray = if off { tray_row } else { 0.0 };
         let want = insides(&laid, &chrome, width, height, tray);
         for (got, want) in holes(&laid, width, height).iter().zip(&want) {
             for (g, w) in got.iter().zip(want) {

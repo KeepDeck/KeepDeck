@@ -49,6 +49,7 @@ const three: Frame = {
       hole: { widthOf: 1, widthPx: -14, heightOf: 0.5, heightPx: -36 },
     },
   ],
+  tray: false,
 };
 
 /** A frame giving `panes` a tile each, every edge on the box's own lines
@@ -65,6 +66,7 @@ const tiled = (panes: readonly string[]): Frame => ({
     bottom: { line: 1, px: 0 },
     hole: { widthOf: 1, widthPx: 0, heightOf: 1, heightPx: 0 },
   })),
+  tray: false,
 });
 
 const ask = (members: string[], hidden: string[] = [], maximized: string | null = null): FrameAsk => ({
