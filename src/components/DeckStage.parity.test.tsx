@@ -16,8 +16,10 @@ import { present } from "@keepdeck/plugin-api/testing";
 import { deckStageCallbacks, deckStageProps, mountStage, stageElement } from "./DeckStage.testSupport";
 
 /**
- * The parity reference: today's even grid, tile by tile, as the stage's CSS
- * grid lays it out. The stage is rendered as it ships — DeckStage under the
+ * The parity reference: today's even grid, tile by tile, as an exact model of
+ * the stage's CSS grid lays it out — in f64, with none of the browser's
+ * rounding to its 1/64 px layout unit, so a live tile may sit a fraction of a
+ * pixel off it. The stage is rendered as it ships — DeckStage under the
  * app's sheets — and what it hands the grid (the track counts, each tile's
  * span, which tiles show, the cascade's gap and padding) is read off the DOM.
  * happy-dom lays nothing out, so the boxes come from a model of CSS grid
@@ -29,22 +31,24 @@ import { deckStageCallbacks, deckStageProps, mountStage, stageElement } from "./
  * grid must reproduce.
  */
 
-/** The stage boxes (`.deck__workspace`), dock closed: a window of 800×500
- * (the smallest one), 1440×900 and 2560×1440, less the strip's 58 px and the
- * bar's 30. */
+/** The stage boxes (`.deck__workspace`) the reference is laid on. Inputs,
+ * as the tray's row is: which window each one stands for is nothing this
+ * test reads or holds. */
 const STAGES = [
   { width: 742, height: 470 },
   { width: 1382, height: 870 },
   { width: 2502, height: 1410 },
 ] as const;
 
-/** The tray's row, taken off the grid's height when the tray shows. The
- * row's height is its content's — chips, a label, an overflow button — so
- * no sheet states it: an input, the plan's profile. */
+/** The tray's row, taken off the grid's height when the tray shows. Its
+ * height is its content's — the 24 px chips and the tray's 6 px bottom
+ * padding (minimize.css) — so no one declaration states it: 30 is an input
+ * here, not a value read. */
 const TRAY_ROW = 30;
 
 const ABOUT =
-  "Today's even grid as the stage's CSS grid lays it out: for each stage box (.deck__workspace), " +
+  "Today's even grid as an exact model of the stage's CSS grid lays it out, in f64 with no rounding " +
+  "to the browser's 1/64 px layout unit: for each stage box (.deck__workspace), " +
   "with and without the tray's row, n = 1..16 visible agents, every tile as [x, y, width, height] " +
   "in CSS px from the stage's top-left, in placement order. Written by DeckStage.parity.test.tsx " +
   "from what DeckStage hands the grid and the cascade's gap and padding; the even arrangement " +
@@ -58,7 +62,9 @@ interface Chrome {
 
 type Tile = [x: number, y: number, width: number, height: number];
 
-/** A length the cascade resolved: `6px`, or a bare `0`. */
+/** A length the cascade resolved: `6px`, or a bare `0` — one length, whole.
+ * Not `px()` from styles/testSupport: that one takes a declaration's leading
+ * number, so it would read `6px 7px` as 6, and a bare `0` not at all. */
 function length(value: string): number {
   const match = /^(?:(\d+(?:\.\d+)?)px|0)$/.exec(value);
   if (!match) throw new Error(`not a px length: "${value}"`);
@@ -280,6 +286,10 @@ describe("DeckStage — the even grid's parity reference", () => {
       "}",
       "",
     ].join("\n");
+    // The file holds the model's f64 values to the last digit, so a change
+    // that leaves every box the same but moves a value by f64 noise — the
+    // same operations in another order — fails here too. Such a diff moves
+    // only the last digits, well within tolerancePx, and `-u` takes it.
     await expect(reference).toMatchFileSnapshot("./DeckStage.parity.json");
   }, 60_000);
 });
