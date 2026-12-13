@@ -4,7 +4,10 @@
  * the lifecycle's commands and the stage's writer — through its one queue of
  * writes, so the frame of every deck is in before the deck is. A third
  * caller anywhere on the page is red here, named by its file and line; the
- * types hold the same line (DeckActions has none of them).
+ * types hold the same line (DeckActions has none of them). The full set of
+ * transitions is reached only through the queue — a draft's — and the queue
+ * only by the two writers and the runtime that builds it: a third caller
+ * that unpacks one from the full set, which no `.name` shows, is red too.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -32,12 +35,21 @@ const NAMES = Object.keys(FRAME_KEY).join("|");
 
 /** The two writers: the only files that reach one of them. */
 const WRITERS = ["app/lifecycle/deckCommands.ts", "app/stageActions.ts"];
+/** Where the full set of transitions is made, and the queue whose drafts
+ * are the only ones handed it. */
+const FULL_SET = ["app/deckActions.ts", "app/deckWrites.ts"];
+/** Who reaches the queue: its two writers, and the runtime that builds it. */
+const QUEUE_HOLDERS = [...WRITERS, "app/runtime.ts"];
 /** Where a transition is made: the only files that spell its action. */
 const MAKERS = (file: string) => file === "app/deckActions.ts" || file.startsWith("domain/deck/");
 
 /** A reach for one of them — a call, or a function handed on — and the
  * identifier it is reached on. */
 const REACH = new RegExp(`([\\w$]*)\\??\\.(${NAMES})\\b`, "g");
+/** The full set of transitions made. */
+const FULL = /\bdraftActions\(/g;
+/** The queue reached: its module imported. */
+const QUEUE = /from\s+["'](?:\.{1,2}\/)+(?:app\/)?deckWrites["']/g;
 /** An action of one of them spelled out. */
 const SPELLED = new RegExp(`type:\\s*["'](${NAMES})["']`, "g");
 /** A receiver named as a constant — a table of words, a setting — holds
@@ -67,6 +79,8 @@ function hits(file: string, pattern: RegExp, counts: (match: RegExpMatchArray) =
 
 const reaches = (file: string) => hits(file, REACH, (match) => !CONSTANT.test(match[1]));
 const spells = (file: string) => hits(file, SPELLED);
+const full = (file: string) => hits(file, FULL);
+const queued = (file: string) => hits(file, QUEUE);
 
 describe("the transitions that move a frame's key", () => {
   const files = production(SRC);
@@ -77,6 +91,15 @@ describe("the transitions that move a frame's key", () => {
     for (const writer of WRITERS) expect(reaches(writer), writer).not.toEqual([]);
     const others = files.filter((file) => !WRITERS.includes(file)).flatMap(reaches);
     expect(others, `only ${WRITERS.join(" and ")} may reach these — write through them:\n${others.join("\n")}`).toEqual([]);
+  });
+
+  it("are reached in full only on a draft of the deck's one queue, and the queue only by its two writers", () => {
+    expect(full("app/deckWrites.ts")).not.toEqual([]);
+    const making = files.filter((file) => !FULL_SET.includes(file)).flatMap(full);
+    expect(making, `only the deck's queue may make the full set of its transitions:\n${making.join("\n")}`).toEqual([]);
+    for (const holder of QUEUE_HOLDERS) expect(queued(holder), holder).not.toEqual([]);
+    const reaching = files.filter((file) => !QUEUE_HOLDERS.includes(file)).flatMap(queued);
+    expect(reaching, `only ${QUEUE_HOLDERS.join(", ")} may reach the deck's queue:\n${reaching.join("\n")}`).toEqual([]);
   });
 
   it("are spelled as actions only where the deck's transitions are made", () => {
