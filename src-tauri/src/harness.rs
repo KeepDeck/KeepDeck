@@ -17,8 +17,8 @@
 //!   `{"display": "connect"}`, `{"display": "place", "epoch", "shown":
 //!   [{"view", "rect", "clip"}], "blur"}` (a hole's `clip` only when it is
 //!   clipped, `blur` only when the layout blurs), `{"display": "show",
-//!   "view", "text"}` (the Frame's rows as text), `{"display": "release",
-//!   "view"}`.
+//!   "view", "text", "grid"}` (the Frame's rows as text, and the grid it is
+//!   drawn at: its view's), `{"display": "release", "view"}`.
 //!
 //! Each request enters [`tauri::Webview::on_message`], the same entry a
 //! window's IPC takes, so the app's generated command wrappers run as they
@@ -128,7 +128,7 @@ fn displayed(told: Told) {
             place
         }
         Told::Show(view, frame) => {
-            json!({ "display": "show", "view": view.0, "text": text(&frame) })
+            json!({ "display": "show", "view": view.0, "text": text(&frame), "grid": frame.grid() })
         }
         Told::Release(view) => json!({ "display": "release", "view": view.0 }),
         Told::Forget(view) => json!({ "display": "forget", "view": view.0 }),

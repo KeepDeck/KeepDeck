@@ -50,6 +50,8 @@ export const STUB_PLUGIN_ID = "keepdeck.test-stub";
 /** The command the stub plugin registers, by its entry id: the registry
  * holds it as `<plugin id>.ping`. */
 export const STUB_COMMAND = "ping";
+/** The dock tab the stub plugin contributes, when told to. */
+const STUB_DOCK_TAB = "stub-tab";
 
 /** One plan a hook of the stub plugin was asked for, as the page asked it —
  * and whether the folder it is for stood when it was asked. */
@@ -139,6 +141,10 @@ export interface StubAgentControl {
   /** The agent declares its history: the conversations its store holds,
    * which the deck's index reads. Read when the plugin is installed. */
   history: boolean;
+  /** The plugin contributes a tab of its own to the dock, as a plugin
+   * contributes one: the dock has something to show, docked beside the
+   * stage or floating over it. Read when the plugin is installed. */
+  dockTab: boolean;
 }
 
 /** What a stub's status report or record says: an edge by its own name and,
@@ -293,6 +299,7 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
     capabilities: [{ kind: "exec", commands: ["node", "$SHELL"] }, ...(control.history ? [{ kind: "fs" as const, scope: "everywhere" as const }] : [])],
     contributes: {
       commands: [{ id: STUB_COMMAND, label: "Ping" }],
+      ...(control.dockTab && { dockTabs: [{ id: STUB_DOCK_TAB, label: "Stub" }] }),
       agents: [
         {
           id: STUB_AGENT,
@@ -342,6 +349,8 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
       control.sessions = ctx.services.sessions;
       // A command of its own, as a plugin registers one: the person's.
       ctx.commands.register({ id: STUB_COMMAND, title: "Answer pong", args: [], run: () => "pong" });
+      // Its dock tab, when it contributes one: a page of its own bundle.
+      if (control.dockTab) ctx.ui.registerDockTab({ id: STUB_DOCK_TAB, label: "Stub", iframe: "dock.html" });
       // What this activation says a turn starts with, and whether it speaks
       // of its turns at all: read once, as a plugin's version is.
       const turnStart = control.turnStartWord;
