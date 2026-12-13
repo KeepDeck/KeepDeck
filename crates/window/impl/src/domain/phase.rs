@@ -1,13 +1,14 @@
-//! The window's phase as the page will read it, in the machine's own terms:
+//! The window's phase as the page reads it, in the machine's own terms:
 //! whether the window is settled, which settled window it is, and the size
 //! of its web view.
 
+use serde::Serialize;
 use ts_rs::TS;
 
 use super::frame::Size;
 
 /// The window's phase.
-#[derive(Clone, Copy, Debug, PartialEq, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, TS)]
 #[ts(export, export_to = "window/")]
 pub struct WindowPhase {
     /// The window has been quiet since it last changed.

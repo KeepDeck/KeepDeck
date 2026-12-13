@@ -6,7 +6,7 @@
 //! - [`machine`] — the one owner of the window's frame: loaded before the
 //!   window is built, saved once the window is quiet, and never moved by
 //!   KeepDeck after;
-//! - [`phase`] — the window's phase as the page will read it;
+//! - [`phase`] — the window's phase as the page reads it;
 //! - [`port`] — what the window needs from the world.
 
 pub mod frame;

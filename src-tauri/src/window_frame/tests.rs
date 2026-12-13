@@ -3,10 +3,11 @@
 //! to the machine, and the app on Tauri's test runtime — composed as the
 //! host harness composes it — whose window is the one its machine built,
 //! from the frame kept in the home, and whose changes are read anew for the
-//! machine. The test runtime keeps no window's place or size, so where the
-//! window stands is the domain's tests' and the real window's
-//! (scripts/smoke-window.sh).
+//! machine, and whose phase the page hears through its door. The test
+//! runtime keeps no window's place or size, so where the window stands is
+//! the domain's tests' and the real window's (scripts/smoke-window.sh).
 
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -15,10 +16,12 @@ use keepdeck_window::domain::frame::{Frame, Point, Rect, Screen, Seen, Size, DEF
 use keepdeck_window::domain::machine::State;
 use keepdeck_window::infrastructure::file::WINDOW_FILE;
 use keepdeck_window::infrastructure::WindowFrame;
+use serde_json::{json, Value};
+use tauri::ipc::Channel;
 use tauri::test::MockRuntime;
 use tauri::{Manager, PhysicalPosition, PhysicalSize, WindowEvent};
 
-use super::{built, on_window_event, screen, window_config, MainWindow, MAIN};
+use super::{built, on_window_event, screen, window_config, window_subscribe, MainWindow, MAIN};
 use crate::test_app;
 
 /// The window tauri.conf.json declares, as Tauri reads it.
@@ -320,6 +323,89 @@ fn the_build_done_again_builds_no_second_window() {
     assert_eq!(slotted.as_deref(), Some(MAIN));
 }
 
+/// How long the machine, or the door, may take to say something before the
+/// wait for it fails rather than hang.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// The machine's state once it says `fact` of it.
+fn once(machine: &WindowFrame, fact: impl Fn(&State) -> bool) -> State {
+    let mut states = machine.state();
+    let said = tauri::async_runtime::block_on(async move {
+        let said = states.wait_for(|at| fact(&at.value));
+        let said = tokio::time::timeout(PATIENCE, said).await;
+        // Let go at once: the machine publishes under it.
+        said.map(|at| at.map(|at| at.value.clone()))
+    });
+    said.expect("the machine never said so")
+        .expect("the machine runs")
+}
+
+/// The next phase the page hears, as JSON.
+fn next(phases: &Receiver<Value>) -> Value {
+    phases
+        .recv_timeout(PATIENCE)
+        .expect("the door told no phase")
+}
+
+/// The page hears the window's phase as it stands, then each change of it,
+/// in the form its TS type reads; a change of the machine's that leaves the
+/// phase as it was is not told again.
+#[test]
+fn the_page_hears_the_window_s_phase_as_it_stands_and_each_change_of_it() {
+    let journal = tempfile::tempdir().unwrap();
+    let app = crate::tests::mock_app(journal.path(), test_app::screens);
+    let heard = Arc::new(Mutex::new(None));
+    let hearing = Arc::clone(&heard);
+    test_app::run_with_main_window(
+        app,
+        move |app, _| {
+            let machine = app.state::<WindowFrame>();
+            let n = once(&machine, |state| state.phase().settled).n;
+            let (tell, phases) = channel();
+            let tell = Mutex::new(tell);
+            window_subscribe(
+                app.state(),
+                Channel::new(move |phase| {
+                    let phase: Value = phase.deserialize().expect("a phase is JSON");
+                    let _ = tell.lock().unwrap().send(phase);
+                    Ok(())
+                }),
+            );
+            let as_it_stands = next(&phases);
+            // Moved, its view another size: no longer settled.
+            let at = |x| Seen {
+                at: Point { x, y: x },
+                view: Size {
+                    width: 900.5,
+                    height: 600.0,
+                },
+                fullscreen: false,
+            };
+            machine.changed(at(5.0));
+            let moving = next(&phases);
+            // Moved again, its view the same: the machine's state changes,
+            // its phase does not.
+            machine.changed(at(6.0));
+            once(&machine, |state| state.seen == Some(at(6.0)));
+            let settled = next(&phases);
+            *hearing.lock().unwrap() = Some((n, [as_it_stands, moving, settled]));
+        },
+        |_, _| (),
+    );
+
+    let (n, heard) = heard.lock().unwrap().take().expect("the window came");
+    let view = json!({ "width": 900.5, "height": 600.0 });
+    assert_eq!(
+        heard,
+        [
+            json!({ "settled": true, "n": n, "view": { "width": 0.0, "height": 0.0 } }),
+            json!({ "settled": false, "n": n, "view": view }),
+            json!({ "settled": true, "n": n + 1, "view": view }),
+        ],
+        "as it stands, moving once, settled anew"
+    );
+}
+
 /// The machine's state once it has taken every event told it before:
 /// macOS's word that the displays changed, posted after them as AppKit posts
 /// it — the machine's observer tells it on this thread — and waited for, is
@@ -339,7 +425,7 @@ fn after_all(machine: &WindowFrame) -> State {
     }
     let taken = tauri::async_runtime::block_on(async move {
         let taken = states.wait_for(|at| at.value.grace != grace);
-        let taken = tokio::time::timeout(Duration::from_secs(30), taken).await;
+        let taken = tokio::time::timeout(PATIENCE, taken).await;
         taken.map(|at| at.map(|at| at.value.clone()))
     });
     taken

@@ -1,5 +1,5 @@
 //! The domain is pure, as `keepdeck-purity` reads a domain's source: it
-//! names only the machine framework and the derive that describes its phase
+//! names only the machine framework and the derives that describe its phase
 //! on the wire — none of what the infrastructure runs on.
 
 use std::path::Path;
@@ -8,7 +8,7 @@ use std::path::Path;
 fn the_domain_names_nothing_that_does_io_and_nothing_of_the_infrastructure() {
     let domain = keepdeck_purity::read(
         Path::new(env!("CARGO_MANIFEST_DIR")),
-        &["keepdeck_fsm", "ts_rs"],
+        &["keepdeck_fsm", "serde", "ts_rs"],
     );
     assert!(
         domain.dependencies.contains("keepdeck_fs"),

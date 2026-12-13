@@ -397,6 +397,7 @@ fn compose<R: tauri::Runtime>(
             arrangement::arrangement_feed,
             arrangement::arrangement_subscribe,
             arrangement::arrangement_frame,
+            window_frame::window_subscribe,
             agents::agents_detect,
             agents::agents_probe_version,
             artifacts::artifacts_enable,
@@ -878,6 +879,8 @@ mod tests {
         "RolesState",
         // `arrangement::start(app)`: `app.manage(… Arrangement::start(reference()) …)`
         "Arrangement",
+        // `window_frame::start(app, screens)?`: `app.manage(machine)` of `WindowFrame::start_at(&home, control)`
+        "WindowFrame",
     ];
 
     /// The final path segment of a type expression: `crate::artifacts::

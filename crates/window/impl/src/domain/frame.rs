@@ -3,6 +3,7 @@
 //! window is built from the frame kept, and what is kept of a window once it
 //! is quiet.
 
+use serde::Serialize;
 use ts_rs::TS;
 
 /// A point, in logical points.
@@ -13,7 +14,7 @@ pub struct Point {
 }
 
 /// A size, in logical points.
-#[derive(Clone, Copy, Debug, PartialEq, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, TS)]
 #[ts(export, export_to = "window/")]
 pub struct Size {
     pub width: f64,

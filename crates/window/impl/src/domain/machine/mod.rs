@@ -76,7 +76,7 @@ pub struct State {
 }
 
 impl State {
-    /// The window's phase, as the page will read it.
+    /// The window's phase, as the page reads it.
     pub fn phase(&self) -> WindowPhase {
         WindowPhase {
             settled: self.phase == Phase::Settled,

@@ -2,11 +2,12 @@
 //! frame its machine keeps (`keepdeck-window`); its changes told to the
 //! machine; the hook that hands the window over once it is built — to the
 //! machine, as its `Built`, and to whoever takes it from the [`MainWindow`]
-//! slot; and the link that freezes the terminals' sizes while the window is
-//! not settled. It decides nothing: where the window is built is the
-//! window's domain's placement of the frame among the screens it is given,
-//! what is kept of the window, and when, and whether it is settled, are the
-//! machine's, and what a frozen size means is the terminal feature's.
+//! slot; the link that freezes the terminals' sizes while the window is not
+//! settled; and the door the page hears the window's phase through. It
+//! decides nothing: where the window is built is the window's domain's
+//! placement of the frame among the screens it is given, what is kept of the
+//! window, and when, and whether it is settled, are the machine's, and what
+//! a frozen size means is the terminal feature's.
 
 #[cfg(test)]
 mod tests;
@@ -15,11 +16,13 @@ use std::sync::{Arc, OnceLock};
 
 use keepdeck_terminal::domain::terminal::FreezeBy;
 use keepdeck_window::domain::frame::{Frame, Point, Rect, Screen, Seen, Size};
+use keepdeck_window::domain::phase::WindowPhase;
 use keepdeck_window::domain::port::WindowControl;
 use keepdeck_window::infrastructure::WindowFrame;
+use tauri::ipc::Channel;
 use tauri::utils::config::WindowConfig;
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, Webview, WebviewWindow,
+    AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, State, Webview, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
 
@@ -325,6 +328,31 @@ pub fn freeze_terminals(frame: &WindowFrame, core: TerminalCore) {
             if settled != told {
                 core.freeze(FreezeBy::Window, !settled);
                 told = settled;
+            }
+        }
+    });
+}
+
+/// The page's channel for the window's phase: told it as it stands, then
+/// each change of it — a change of the machine's that leaves the phase as it
+/// was is not told again. A page gone is no failure: the telling stops, and
+/// the next page subscribes anew.
+#[tauri::command]
+pub fn window_subscribe(frame: State<'_, WindowFrame>, on_phase: Channel<WindowPhase>) {
+    let mut states = frame.state();
+    tauri::async_runtime::spawn(async move {
+        let mut told = None;
+        loop {
+            // Read and let go at once: the machine publishes under it.
+            let phase = states.borrow_and_update().value.phase();
+            if told != Some(phase) {
+                if on_phase.send(phase).is_err() {
+                    return;
+                }
+                told = Some(phase);
+            }
+            if states.changed().await.is_err() {
+                return;
             }
         }
     });
