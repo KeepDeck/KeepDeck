@@ -43,15 +43,19 @@ const QUEUE_HOLDERS = [...WRITERS, "app/runtime.ts"];
 /** Where a transition is made: the only files that spell its action. */
 const MAKERS = (file: string) => file === "app/deckActions.ts" || file.startsWith("domain/deck/");
 
-/** A reach for one of them — a call, or a function handed on — and the
- * identifier it is reached on. */
-const REACH = new RegExp(`([\\w$]*)\\??\\.(${NAMES})\\b`, "g");
+/** A reach for one of them — a call, or a function handed on, by its name
+ * or by its key in brackets — and the identifier it is reached on (the
+ * first group, or the third for brackets). */
+const REACH = new RegExp(
+  `([\\w$]*)\\??\\.(${NAMES})\\b|([\\w$\\])]+)(?:\\?\\.)?\\[\\s*["'\`](${NAMES})["'\`]\\s*\\]`,
+  "g",
+);
 /** The full set of transitions made. */
 const FULL = /\bdraftActions\(/g;
 /** The queue reached: its module imported. */
-const QUEUE = /from\s+["'](?:\.{1,2}\/)+(?:app\/)?deckWrites["']/g;
+const QUEUE = /from\s+["'](?:\.{1,2}\/)+(?:app\/)?deckWrites(?:\.[jt]s)?["']/g;
 /** An action of one of them spelled out. */
-const SPELLED = new RegExp(`type:\\s*["'](${NAMES})["']`, "g");
+const SPELLED = new RegExp(`type:\\s*["'\`](${NAMES})["'\`]`, "g");
 /** A receiver named as a constant — a table of words, a setting — holds
  * none of the deck's transitions: `WORKTREE_WORDS.openTeam` is a label. */
 const CONSTANT = /^[A-Z][A-Z0-9_]*$/;
@@ -77,7 +81,7 @@ function hits(file: string, pattern: RegExp, counts: (match: RegExpMatchArray) =
     .flatMap((line, at) => ([...line.matchAll(pattern)].some(counts) ? [`${file}:${at + 1}: ${line.trim()}`] : []));
 }
 
-const reaches = (file: string) => hits(file, REACH, (match) => !CONSTANT.test(match[1]));
+const reaches = (file: string) => hits(file, REACH, (match) => !CONSTANT.test(match[1] ?? match[3] ?? ""));
 const spells = (file: string) => hits(file, SPELLED);
 const full = (file: string) => hits(file, FULL);
 const queued = (file: string) => hits(file, QUEUE);
