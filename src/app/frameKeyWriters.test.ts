@@ -60,14 +60,14 @@ const SPELLED = new RegExp(`type:\\s*["'\`](${NAMES})["'\`]`, "g");
  * none of the deck's transitions: `WORKTREE_WORDS.openTeam` is a label. */
 const CONSTANT = /^[A-Z][A-Z0-9_]*$/;
 
-/** The page's own code: every .ts and .tsx under src/ but tests and what
+/** The page's own code: every .ts, .tsx, .js and .jsx under src/ but tests and what
  * only tests use. */
 function production(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
     const file = relative(SRC, path).split("\\").join("/");
     if (entry.isDirectory()) return file === "testing" ? [] : production(path);
-    if (!/\.tsx?$/.test(entry.name) || file === "app/testing.ts") return [];
+    if (!/\.[jt]sx?$/.test(entry.name) || file === "app/testing.ts") return [];
     if (/\.test\.|\.test-support\.|testSupport|\.fake\./i.test(entry.name)) return [];
     return [file];
   });
