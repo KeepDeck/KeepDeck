@@ -271,7 +271,8 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEven
 /// anything that needs the window: the slot the hook fills, managed, and
 /// the machine, managed, reading the frame kept in the home at once and
 /// asking for the window built from it — which the main thread builds once
-/// setup is over. `screens` reads the screens connected as it is built.
+/// setup is over. `screens` reads the screens connected as it is built. On
+/// macOS, each change of the displays connected is told to the machine.
 pub fn start<R: Runtime>(
     app: &tauri::App<R>,
     screens: impl Fn(&AppHandle<R>) -> Vec<Screen> + Send + Sync + 'static,
@@ -287,5 +288,39 @@ pub fn start<R: Runtime>(
     let machine =
         tauri::async_runtime::block_on(async move { WindowFrame::start_at(&home, control) });
     app.manage(machine);
+    #[cfg(target_os = "macos")]
+    follow_displays(app.handle().clone());
     Ok(())
+}
+
+/// Each change macOS makes to the displays connected — one plugged in or
+/// out, a resolution or an arrangement changed — told to the window's
+/// machine, managed in `app`, for the app's life, as it happens. Tauri's
+/// window events name no display, and a change of scale comes only with
+/// another scale: read from them, a display change would be known only at
+/// the window's next change, perhaps one made by hand.
+#[cfg(target_os = "macos")]
+fn follow_displays<R: Runtime>(app: AppHandle<R>) {
+    use block2::RcBlock;
+    use objc2_app_kit::NSApplicationDidChangeScreenParametersNotification;
+    use objc2_foundation::{NSNotification, NSNotificationCenter};
+    use std::ptr::NonNull;
+
+    let block = RcBlock::new(move |_: NonNull<NSNotification>| {
+        app.state::<WindowFrame>().displays_changed();
+    });
+    // SAFETY: AppKit's constant, set before any code runs; the block takes
+    // the notification as declared, and runs on the thread that posts it —
+    // AppKit's main thread.
+    let observer = unsafe {
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(NSApplicationDidChangeScreenParametersNotification),
+            None,
+            None,
+            &block,
+        )
+    };
+    // The center holds the block for as long as the observer is not
+    // removed, and it never is: the app has its one window for its life.
+    std::mem::forget(observer);
 }

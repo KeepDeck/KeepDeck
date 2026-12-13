@@ -7,7 +7,7 @@
 //! window stands is the domain's tests' and the real window's
 //! (scripts/smoke-window.sh).
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -207,6 +207,11 @@ fn the_app_s_window_is_built_by_its_machine_from_the_frame_kept() {
     assert_eq!(windows, [MAIN], "the app's one window is the machine's");
 }
 
+/// Held by the tests that read the machine's grace after a display change:
+/// the notification center is the process's, so a change of the displays
+/// one test posts reaches the machine of every app the tests run.
+static DISPLAYS: Mutex<()> = Mutex::new(());
+
 /// The machine's state once it has taken every event told it before: a
 /// display change told after them, and waited for, is taken after them.
 fn after_all(machine: &WindowFrame) -> State {
@@ -228,6 +233,7 @@ fn after_all(machine: &WindowFrame) -> State {
 /// made outside Tauri.)
 #[test]
 fn the_window_s_changes_are_read_anew_and_told_to_its_machine() {
+    let _alone = DISPLAYS.lock().unwrap_or_else(PoisonError::into_inner);
     let journal = tempfile::tempdir().unwrap();
     let app = crate::tests::mock_app(journal.path(), test_app::screens);
     // Not the test runtime's window, which reads as nothing at the origin.
@@ -271,5 +277,53 @@ fn the_window_s_changes_are_read_anew_and_told_to_its_machine() {
         *told.lock().unwrap(),
         [Some(away), Some(read), Some(read)],
         "Focused, Resized, Moved"
+    );
+}
+
+/// macOS's word that the displays connected changed reaches the window's
+/// machine: its grace after a display change begins.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_change_of_the_displays_is_told_to_the_window_s_machine() {
+    use objc2_app_kit::NSApplicationDidChangeScreenParametersNotification;
+    use objc2_foundation::NSNotificationCenter;
+
+    let _alone = DISPLAYS.lock().unwrap_or_else(PoisonError::into_inner);
+    let journal = tempfile::tempdir().unwrap();
+    let app = crate::tests::mock_app(journal.path(), test_app::screens);
+    let graces = Arc::new(Mutex::new(Vec::new()));
+    let gracing = Arc::clone(&graces);
+    test_app::run_with_main_window(
+        app,
+        move |app, _| {
+            let mut states = app.state::<WindowFrame>().state();
+            let before = states.borrow().value.grace;
+            // SAFETY: AppKit's constant; posted with no object, which is
+            // how the observer takes AppKit's own.
+            unsafe {
+                NSNotificationCenter::defaultCenter().postNotificationName_object(
+                    NSApplicationDidChangeScreenParametersNotification,
+                    None,
+                );
+            }
+            let after = tauri::async_runtime::block_on(async move {
+                let graced = states.wait_for(|at| at.value.grace.is_some());
+                let graced = tokio::time::timeout(Duration::from_secs(10), graced).await;
+                graced
+                    .ok()
+                    .and_then(Result::ok)
+                    .and_then(|at| at.value.grace)
+            });
+            gracing.lock().unwrap().extend([before, after]);
+        },
+        |_, _| (),
+    );
+
+    let graces = graces.lock().unwrap().clone();
+    assert_eq!(graces.len(), 2, "the window came");
+    assert_eq!(graces[0], None, "no grace before the displays changed");
+    assert!(
+        graces[1].is_some(),
+        "the machine was told the displays changed"
     );
 }
