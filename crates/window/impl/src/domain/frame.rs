@@ -97,8 +97,10 @@ impl Frame {
     ///   main screen, or of the first when none is main: a window is never
     ///   opened out of sight.
     ///
-    /// Never smaller than [`MIN_FRAME`]. The full-screen flag does not move
-    /// the window: it is entered once the window is shown.
+    /// Never smaller than [`MIN_FRAME`]: a frame kept smaller — a file
+    /// edited by hand — is built at the least, from its own corner. The
+    /// full-screen flag does not move the window: it is entered once the
+    /// window is shown.
     pub fn placement(&self, screens: &[Screen]) -> Placement {
         let Some(rect) = self.rect else {
             return Placement {
@@ -113,8 +115,8 @@ impl Frame {
                 y: rect.y,
             }),
             size: Size {
-                width: rect.width,
-                height: rect.height,
+                width: rect.width.max(MIN_FRAME.width),
+                height: rect.height.max(MIN_FRAME.height),
             },
             min: MIN_FRAME,
         };
@@ -227,6 +229,48 @@ mod tests {
             Size {
                 width: 800.0,
                 height: 500.0
+            }
+        );
+    }
+
+    #[test]
+    fn a_frame_kept_smaller_than_the_least_is_built_at_the_least_from_its_corner() {
+        let laptop = screen(0.0, 0.0, 1512.0, 982.0, true);
+        let narrow = Frame {
+            rect: Some(Rect {
+                width: 600.0,
+                ..KEPT
+            }),
+            fullscreen: false,
+        };
+        let short = Frame {
+            rect: Some(Rect {
+                height: 300.0,
+                ..KEPT
+            }),
+            fullscreen: false,
+        };
+        let at = Some(Point { x: 100.0, y: 50.0 });
+        assert_eq!(
+            narrow.placement(&[laptop]),
+            Placement {
+                at,
+                size: Size {
+                    width: MIN_FRAME.width,
+                    height: 700.0
+                },
+                min: MIN_FRAME,
+            }
+        );
+        assert_eq!(
+            short.placement(&[]),
+            Placement {
+                at,
+                size: Size {
+                    width: 1000.0,
+                    height: MIN_FRAME.height
+                },
+                min: MIN_FRAME,
             }
         );
     }
