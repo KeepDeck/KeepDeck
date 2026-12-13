@@ -57,9 +57,10 @@ function startApp(runtime: AppRuntime): void {
   void initWindowFocus();
   initUpdateNotifications();
   // The page's half of the window's terminals the runtime claimed at its
-  // start, once per page life: it keeps every terminal hole placed and hands
-  // each hole's input to its terminal.
-  const terminalSurface = startTerminalSurface(runtime.terminals);
+  // start, once per page life: it keeps every terminal hole placed, hands
+  // each hole's input to its terminal, and measures the stage in the shell
+  // the window's phase lays.
+  const terminalSurface = startTerminalSurface(runtime.terminals, { phase: runtime.windowPhase, measure: runtime.stageMeasure });
   // The page life's one owner of pointer drags: one session for the whole
   // app, whichever view starts it.
   const drags = createDragManager();

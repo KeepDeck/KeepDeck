@@ -68,7 +68,7 @@ describe("a file row's pointer drag, on the app itself", () => {
     const heard: TerminalFact[] = [];
     d.runtime.terminals.subscribe((fact) => heard.push(fact));
     await d.runtime.terminals.claimed();
-    const surface = startTerminalSurface(d.runtime.terminals);
+    const surface = startTerminalSurface(d.runtime.terminals, { phase: d.runtime.windowPhase, measure: d.runtime.stageMeasure });
     // The deck's own modules: loaded after it started.
     const { acquirePane, livePaneSession } = await import("../../app/ptyManager");
     const { createDragManager, DragManagerProvider } = await import("../../ui/dragManager");

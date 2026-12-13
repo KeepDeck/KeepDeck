@@ -14,6 +14,10 @@ export const STAGE = ".deck__stage";
 /** The dock while it floats over the stage. */
 export const FLOATING = ".dock--floating";
 
+/** The dock while it stands docked: a column beside the stage, which takes
+ * its width from the stage. */
+export const DOCKED = `.dock:not(${FLOATING})`;
+
 /** The dock's floor: the layer that paints the dock's surface under what
  * the dock holds. */
 export const FLOOR = ".dock__floor";

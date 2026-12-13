@@ -10,6 +10,7 @@ import type { Layout } from "../ipc/generated/terminal/Layout";
 import type { Link } from "../ipc/generated/terminal/Link";
 import type { TerminalFact } from "../ipc/generated/terminal/TerminalFact";
 import type { ViewTerminal } from "../ipc/generated/terminal/ViewTerminal";
+import type { WindowPhase } from "../ipc/generated/window/WindowPhase";
 import type { Claim } from "../ipc/terminal";
 import { heard, NO_FACTS } from "../presentation/terminal/surfaceFacts";
 
@@ -48,9 +49,11 @@ vi.mock("../ipc/terminal", () => ({
   },
 }));
 
-import { startTerminalSurface, type Hole, type HoleCalls, type TerminalSurface } from "./terminalSurface";
+import { createStageMeasure, type StageMeasures } from "./stageMeasure";
+import { startTerminalSurface, type Hole, type HoleCalls, type StageMeasuring, type TerminalSurface } from "./terminalSurface";
 import { NO_CALLS } from "./terminalSurface.test-support";
 import type { TerminalWindow } from "./terminalWindow";
+import { createWindowPhase, SHELL_HEIGHT, SHELL_WIDTH, type WindowPhaseOnPage } from "./windowPhase";
 
 /** A page life's terminals as the surface reads them, their facts told by
  * the case — the claim's answer, unless a case gives one, never in, so the
@@ -75,6 +78,13 @@ function windowTold(answer: Promise<Claim | null> = new Promise(() => {})) {
       for (const listener of [...listeners]) listener(fact);
     },
   };
+}
+
+/** What the surface measures the stage by and for, as the runtime makes
+ * them: the window's phase on the page — never started, so it says no
+ * settled window — and the stage's measure. */
+function stageOf(): StageMeasuring {
+  return { phase: createWindowPhase({ subscribe: () => Promise.resolve() }), measure: createStageMeasure() };
 }
 
 /** A hole as TerminalHole renders it: its box, its text input in it. */
@@ -117,7 +127,7 @@ describe("the terminal surface's holes, their text input", () => {
     hole = holeElement();
     found = 0;
     findings = [];
-    held = startTerminalSurface(told.terminals).hole(hole.element, SESSION, { ...NO_CALLS, find: () => (found += 1), found: (said) => findings.push(said) });
+    held = startTerminalSurface(told.terminals, stageOf()).hole(hole.element, SESSION, { ...NO_CALLS, find: () => (found += 1), found: (said) => findings.push(said) });
     letGo = held.release;
   });
 
@@ -320,7 +330,7 @@ describe("the terminal surface's holes, the pointer and the wheel over them", ()
     hinted = [];
     const calls: HoleCalls = { ...NO_CALLS, open: (link, at) => opened.push([link, at]), hint: (at) => hinted.push(at) };
     core.link = null;
-    letGo = startTerminalSurface(told.terminals).hole(hole.element, SESSION, calls).release;
+    letGo = startTerminalSurface(told.terminals, stageOf()).hole(hole.element, SESSION, calls).release;
   });
 
   afterEach(() => {
@@ -493,7 +503,7 @@ describe("the terminal surface's frame", () => {
     // Shown, as WebKit computes it: happy-dom computes no visibility.
     hole.element.style.visibility = "visible";
     hole.element.getBoundingClientRect = () => DOMRect.fromRect({ x: 100, y: 50, width: 400, height: 200 });
-    surface = startTerminalSurface(told.terminals);
+    surface = startTerminalSurface(told.terminals, stageOf());
     held = surface.hole(hole.element, SESSION, NO_CALLS);
     // The claim's answer is in: the first frame lays the hole out.
     await Promise.resolve();
@@ -602,7 +612,7 @@ describe("the terminal surface before its claim is answered", () => {
     const told = windowTold(new Promise<Claim>((resolve) => (answer = resolve)));
     told.tell({ kind: "scale", scale: 2 });
     told.tell({ kind: "cellMetrics", cell: { width: 16, height: 32 } });
-    const surface = startTerminalSurface(told.terminals);
+    const surface = startTerminalSurface(told.terminals, stageOf());
     /** A hole shown at `x`. */
     const shown = (x: number) => {
       const { element } = holeElement();
@@ -622,5 +632,201 @@ describe("the terminal surface before its claim is answered", () => {
     stays.release();
     for (const run of frames.splice(0)) run(0);
     expect(core.layouts.map((layout) => layout.gone)).toEqual([[], [2]]);
+  });
+});
+
+describe("the terminal surface's measure of the stage", () => {
+  let told: ReturnType<typeof windowTold>;
+  let phase: WindowPhaseOnPage;
+  let tell: (said: WindowPhase) => void;
+  let measures: StageMeasures;
+  let stage: HTMLElement;
+  let frames: FrameRequestCallback[];
+  let observers: WatchingObserver[];
+
+  /** A resize observer that tells what it is told to: the elements it
+   * watches, and its callback, for the case to call. */
+  class WatchingObserver {
+    readonly watched = new Set<Element>();
+    readonly told: ResizeObserverCallback;
+    constructor(told: ResizeObserverCallback) {
+      this.told = told;
+      observers.push(this);
+    }
+    observe(element: Element): void {
+      this.watched.add(element);
+    }
+    unobserve(element: Element): void {
+      this.watched.delete(element);
+    }
+    disconnect(): void {
+      this.watched.clear();
+    }
+  }
+
+  /** Run the frames asked for so far. */
+  const frame = () => {
+    for (const run of frames.splice(0)) run(0);
+  };
+  /** The page's viewport read as `width` × `height`, no resize told yet. */
+  const viewport = (width: number, height: number) => {
+    Object.defineProperties(window, {
+      innerWidth: { configurable: true, value: width },
+      innerHeight: { configurable: true, value: height },
+    });
+  };
+  /** `element` measured at `box`. */
+  const at = (element: Element, box: { x: number; y: number; width: number; height: number }) => {
+    element.getBoundingClientRect = () => DOMRect.fromRect(box);
+  };
+  /** `element` resized, as the observers watching it are told. */
+  const resized = (element: Element) => {
+    for (const observer of observers) if (observer.watched.has(element)) observer.told([], observer);
+  };
+  /** The settled window `n`, its view `width` × `height`. */
+  const settled = (n: number, width: number, height: number): WindowPhase => ({ settled: true, n, view: { width, height } });
+  /** The stage measured `width` × `height`, in the view of the settled
+   * window `n`, the docked column beside it or not. */
+  const measured = (width: number, height: number, n: number | null, dock: boolean) => ({ area: { width, height }, n, dock });
+
+  beforeEach(async () => {
+    core.layouts.splice(0);
+    core.laid.splice(0);
+    document.body.innerHTML = "";
+    frames = [];
+    observers = [];
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => frames.push(run));
+    vi.stubGlobal("ResizeObserver", WatchingObserver);
+    viewport(1280, 800);
+    told = windowTold(Promise.resolve({ kind: "claimed", marker: { width: 4, height: 4, period: 8 } }));
+    tell = () => {
+      throw new Error("the window's phase never subscribed");
+    };
+    phase = createWindowPhase({
+      subscribe: (onPhase) => {
+        tell = onPhase;
+        return Promise.resolve();
+      },
+    });
+    phase.start(document);
+    measures = createStageMeasure();
+    stage = document.body.appendChild(document.createElement("div"));
+    stage.className = "deck__stage";
+    at(stage, { x: 0, y: 40, width: 1000, height: 700 });
+    startTerminalSurface(told.terminals, { phase, measure: measures });
+    // The claim's answer is in: the first frame measures the stage.
+    await Promise.resolve();
+    frame();
+  });
+
+  afterEach(() => {
+    phase.dispose();
+    document.documentElement.style.removeProperty(SHELL_WIDTH);
+    document.documentElement.style.removeProperty(SHELL_HEIGHT);
+    vi.unstubAllGlobals();
+  });
+
+  it("marks the measure with the settled window the phase's fact names as it measures, and none without the fact", () => {
+    expect(measures.current(), "no phase heard: no fact").toEqual(measured(1000, 700, null, false));
+
+    tell(settled(3, 1280, 800));
+    frame();
+    expect(measures.current()).toEqual(measured(1000, 700, 3, false));
+
+    tell({ settled: false, n: 3, view: { width: 1280, height: 800 } });
+    frame();
+    expect(measures.current()).toEqual(measured(1000, 700, null, false));
+
+    // The fact as it stands when the frame measures, not as it stood when
+    // the frame was asked for.
+    tell(settled(4, 1280, 800));
+    tell({ settled: false, n: 4, view: { width: 1280, height: 800 } });
+    frame();
+    expect(measures.current()).toEqual(measured(1000, 700, null, false));
+    tell(settled(5, 1280, 800));
+    frame();
+    expect(measures.current()).toEqual(measured(1000, 700, 5, false));
+  });
+
+  it("gives no mark for a viewport that came to the view while the phase's fact says none: it never compares them itself", () => {
+    viewport(1279, 800);
+    window.dispatchEvent(new Event("resize"));
+    // Settled a px away from the viewport: the shell follows the viewport.
+    tell(settled(6, 1280, 800));
+    frame();
+    expect(measures.current()).toEqual(measured(1000, 700, null, false));
+
+    // The viewport reads the view now, but the phase has not laid the shell
+    // anew: the stage measured in this frame stands in no settled window.
+    viewport(1280, 800);
+    at(stage, { x: 0, y: 40, width: 1001, height: 700 });
+    resized(stage);
+    frame();
+    expect(measures.current()).toEqual(measured(1001, 700, null, false));
+
+    // The resize told, the phase lays the shell in the view: the fact, and
+    // the mark with it.
+    window.dispatchEvent(new Event("resize"));
+    frame();
+    expect(measures.current()).toEqual(measured(1001, 700, 6, false));
+  });
+
+  it("says whether the docked dock's column stands in the page in the frame it measures", () => {
+    const dock = document.body.appendChild(document.createElement("aside"));
+    dock.className = "dock";
+    dock.appendChild(document.createElement("div")).className = "dock__floor";
+    at(stage, { x: 0, y: 40, width: 660, height: 700 });
+    resized(stage);
+    frame();
+    expect(measures.current()).toEqual(measured(660, 700, null, true));
+
+    // Floating, it stands over the stage: no column.
+    dock.className = "dock dock--floating";
+    at(stage, { x: 0, y: 40, width: 1000, height: 700 });
+    resized(stage);
+    frame();
+    expect(measures.current()).toEqual(measured(1000, 700, null, false));
+
+    dock.className = "dock";
+    resized(stage);
+    frame();
+    expect(measures.current()).toEqual(measured(1000, 700, null, true));
+    dock.remove();
+    resized(stage);
+    frame();
+    expect(measures.current()).toEqual(measured(1000, 700, null, false));
+  });
+
+  it("asks a frame when the stage resizes — the stage the page holds now — and lays out the area it measured", () => {
+    core.layouts.splice(0);
+    at(stage, { x: 0, y: 40, width: 900, height: 650 });
+    resized(stage);
+    frame();
+    expect(measures.current()).toEqual(measured(900, 650, null, false));
+    expect(core.layouts.map((layout) => layout.stage)).toEqual([{ width: 900, height: 650 }]);
+
+    // The stage made anew: the frame that finds it watches it, and lets
+    // the one gone go.
+    stage.remove();
+    const next = document.body.appendChild(document.createElement("div"));
+    next.className = "deck__stage";
+    at(next, { x: 0, y: 40, width: 800, height: 600 });
+    window.dispatchEvent(new Event("resize"));
+    frame();
+    expect(measures.current()).toEqual(measured(800, 600, null, false));
+    at(next, { x: 0, y: 40, width: 820, height: 600 });
+    resized(stage);
+    frame();
+    expect(measures.current(), "the stage gone asks no frame").toEqual(measured(800, 600, null, false));
+    resized(next);
+    frame();
+    expect(measures.current()).toEqual(measured(820, 600, null, false));
+  });
+
+  it("asks a frame each time the window's phase lays the shell anew", () => {
+    tell(settled(7, 1280, 800));
+    expect(frames.length, "the phase heard asks a frame").toBeGreaterThan(0);
+    frame();
+    expect(measures.current()).toEqual(measured(1000, 700, 7, false));
   });
 });

@@ -14,13 +14,15 @@ import type { ViewId } from "../ipc/generated/terminal/ViewId";
 import { log } from "../ipc/log";
 import { claimTerminalWheel, copyTerminal, inputTerminal, layoutTerminals, searchTerminal, selectTerminal, terminalLink } from "../ipc/terminal";
 import { cellBox } from "../presentation/arrangement/geometry";
-import { blurOf, FLOATING, FLOOR, floorCut, SCRIM_FILTERS, SCRIMS, STAGE, stageCut, type MeasuredScrim, type StageCut } from "../presentation/terminal/covers";
+import { blurOf, DOCKED, FLOATING, FLOOR, floorCut, SCRIM_FILTERS, SCRIMS, STAGE, stageCut, type MeasuredScrim, type StageCut } from "../presentation/terminal/covers";
 import { createHolePointer, type PointerEventFields } from "../presentation/terminal/holePointer";
 import { createKeyClassifier, typesText, type KeyEventFields, type KeyVerdict } from "../presentation/terminal/keyClassifier";
 import { pointerCursor } from "../presentation/terminal/pointerCursor";
 import { rootSurface, type SurfaceFacts } from "../presentation/terminal/surfaceFacts";
 import { layoutOf, markerTransform, sends, type MeasuredHole } from "../presentation/terminal/surfaceLayout";
+import type { StageMeasures } from "./stageMeasure";
 import type { TerminalWindow } from "./terminalWindow";
+import type { WindowPhaseOnPage } from "./windowPhase";
 
 /** The page's half of the window's terminals: the holes they show through. */
 export interface TerminalSurface {
@@ -55,6 +57,14 @@ export interface Hole {
    * it, never to hide it. The core then forgets its view — where it
    * stands, its selection, its search — which a hole only hidden keeps. */
   release(): void;
+}
+
+/** What the surface measures the stage by and for: the window's phase on
+ * the page, whose fact names the settled window the shell stands in the view
+ * of, and the owner of the stage's last measure. */
+export interface StageMeasuring {
+  phase: Pick<WindowPhaseOnPage, "inView" | "subscribe">;
+  measure: Pick<StageMeasures, "set">;
 }
 
 /** The root's attribute that says how the page sits over the display
@@ -104,10 +114,15 @@ interface HeldHole {
  * the display placing each view under its hole. Whatever may have moved a
  * hole (a hole registered or let go, a hole resized, the window resized,
  * the screen's resolution, anything on the page that changed) asks for one
- * frame. That frame measures every hole, the scrims shown — a dialog's
- * backdrop, a peek — the stage and the dock floating over it, and the
- * dock's floor, and cuts the stage where the dock covers it and the floor
- * where a terminal shows in the dock; when the layout — the holes, each as
+ * frame; so does the stage resized, and each time the window's phase lays
+ * the shell anew. That frame measures every hole, the scrims shown — a
+ * dialog's backdrop, a peek — the stage and the dock floating over it, and
+ * the dock's floor, and cuts the stage where the dock covers it and the floor
+ * where a terminal shows in the dock. It hands `measure` the stage's
+ * measure: its area, the settled window the shell stands in the view of as
+ * `phase` says it then — none while it says none; the viewport is never
+ * compared with the view here — and whether the docked dock's column stands
+ * in the page that frame. When the layout — the holes, each as
  * the dock cuts it, taking input and of the form it says, the blur the
  * scrims put over them and the stage's area — differs from the last one
  * sent —
@@ -140,7 +155,7 @@ interface HeldHole {
  * window's scroll gesture for its view, at most once a frame, at the
  * pointer's point.
  */
-export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface {
+export function startTerminalSurface(terminals: TerminalWindow, { phase, measure }: StageMeasuring): TerminalSurface {
   const holes = new Map<ViewId, HeldHole>();
   let claimed: Claimed | null = null;
   let nextView: ViewId = 1;
@@ -153,6 +168,8 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
   // The clip-path the surface last cut each of the stage and the dock's
   // floor by. Only the surface cuts them: one it has not cut is whole.
   const cuts = new WeakMap<HTMLElement, string>();
+  // The stage whose resizes ask for a frame: the one the last frame found.
+  let watched: HTMLElement | null = null;
 
   function request(): void {
     if (claimed === null || requested) return;
@@ -168,10 +185,20 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
     cuts.set(element, clipPath);
   }
 
+  /** Watch `stage` resize from now on, and no other: the stage a frame
+   * found, a new one or none. */
+  function watch(stage: HTMLElement | null): void {
+    if (stage === watched) return;
+    if (watched !== null) resized.unobserve(watched);
+    if (stage !== null) resized.observe(stage);
+    watched = stage;
+  }
+
   function frame(): void {
     requested = false;
     if (claimed === null) return;
     const stage = document.querySelector<HTMLElement>(STAGE);
+    watch(stage);
     const floor = document.querySelector<HTMLElement>(FLOOR);
     const dock = floor?.parentElement ?? null;
     const measured: MeasuredHole[] = Array.from(holes, ([view, { element, session, input, form }]) => ({
@@ -187,14 +214,17 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
     const blur = blurOf(measureScrims());
     let box: CssRect | null = null;
     let staged: StageCut | null = null;
+    let inView: number | null = null;
     if (stage !== null) {
       box = rectOf(stage);
+      inView = phase.inView();
       const floating = document.querySelector(FLOATING);
       staged = stageCut(box, floating === null ? null : rectOf(floating));
       cut(stage, staged.clipPath);
     }
     // No gesture over the deck's layout holds the terminals' sizes yet.
     const layout = layoutOf(measured, { blur, cut: staged }, { box, held: false }, gone);
+    if (layout.stage !== null) measure.set({ area: layout.stage, n: inView, dock: document.querySelector(DOCKED) !== null });
     if (floor !== null) cut(floor, floorCut(rectOf(floor), layout.docked));
     if (!sends(layout, sent)) return;
     sent = layout.key;
@@ -243,6 +273,7 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
     if (records.some((record) => record.target !== claimed?.marker)) request();
   }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
   window.addEventListener("resize", request);
+  phase.subscribe(request);
   // The ratio only arms the query: what a hole holds in cells is sized by
   // the display's own Scale fact.
   const watchResolution = (): void => {

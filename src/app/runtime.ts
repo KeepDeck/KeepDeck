@@ -52,6 +52,7 @@ import { arrangementFeed as feedArrangement, arrangementFrame, arrangementSubscr
 import { createArrangementFeed, probeChrome } from "./arrangementFeed";
 import { createStageFrames } from "./stageFrames";
 import { createWindowPhase } from "./windowPhase";
+import { createStageMeasure } from "./stageMeasure";
 import { createDeckWrites } from "./deckWrites";
 import { createStageActions } from "./stageActions";
 import {
@@ -223,6 +224,9 @@ export function createAppRuntime(
   // The window's phase, heard from the start on, and the page's shell laid
   // by it, with the fact of the settled window the shell stands in.
   const windowPhase = createWindowPhase({ subscribe: windowSubscribe });
+  // The stage as the page last measured it, in the shell the window's phase
+  // lays: the terminal surface measures it in each frame.
+  const stageMeasure = createStageMeasure();
   // The page's half of the arrangement's machine: the stage's chrome fed to
   // it once per page life, and its snapshot heard from the start on.
   const arrangementFeed = createArrangementFeed({ feed: feedArrangement, subscribe: arrangementSubscribe });
@@ -652,6 +656,7 @@ export function createAppRuntime(
     stageActions,
     paneViewActions,
     windowPhase,
+    stageMeasure,
     arrangementFeed,
     stageFrames,
     mcp: mcp.service,
