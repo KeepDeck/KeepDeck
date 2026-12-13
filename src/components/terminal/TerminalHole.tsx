@@ -33,7 +33,8 @@ export function TerminalHole({ session, input, keyboard, cwd }: { session: Sessi
   const { links, hint } = useHoleLinks(cwd);
   // The hole and its bar call on each other: the hole's Cmd+F and its
   // view's findings go to the bar, the bar's searches to the hole's view.
-  const hole = useTerminalHole(session, input, { ...links, find: () => bar.find(), found: (findings) => bar.found(findings) });
+  // No hole is a tile's form yet: each is counted by its box.
+  const hole = useTerminalHole(session, input, null, { ...links, find: () => bar.find(), found: (findings) => bar.found(findings) });
   const bar = useFindBar(hole.search, keyboard.field, keyboard.giveBack);
   return (
     <>

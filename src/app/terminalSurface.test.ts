@@ -4,6 +4,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
 import type { CssPoint } from "../ipc/generated/terminal/CssPoint";
 import type { Findings } from "../ipc/generated/terminal/Findings";
+import type { HoleForm } from "../ipc/generated/terminal/HoleForm";
 import type { Input } from "../ipc/generated/terminal/Input";
 import type { Layout } from "../ipc/generated/terminal/Layout";
 import type { Link } from "../ipc/generated/terminal/Link";
@@ -512,6 +513,17 @@ describe("the terminal surface's frame", () => {
     held.input(true);
     frame();
     expect(laid()).toEqual([[[1, true]], [[1, false]], [[1, true]]]);
+  });
+
+  it("lays its hole out of no form until it says one, and anew each time it says another, in the same view", () => {
+    const half: HoleForm = { widthOf: 0.5, widthPx: -6, heightOf: 1, heightPx: -34 };
+    held.form(half);
+    frame();
+    held.form(half);
+    frame();
+    held.form(null);
+    frame();
+    expect(core.laid.map((terminals) => terminals.map(({ view, form }) => [view, form]))).toEqual([[[1, null]], [[1, half]], [[1, null]]]);
   });
 
   it("tells the core a hole let go once, in the next layout — shown or hidden — and never a hole only hidden", () => {

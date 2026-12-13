@@ -3,6 +3,7 @@ import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
 import type { CssPoint } from "../ipc/generated/terminal/CssPoint";
 import type { CssRect } from "../ipc/generated/terminal/CssRect";
 import type { Findings } from "../ipc/generated/terminal/Findings";
+import type { HoleForm } from "../ipc/generated/terminal/HoleForm";
 import type { Input } from "../ipc/generated/terminal/Input";
 import type { Link } from "../ipc/generated/terminal/Link";
 import type { MarkerFormat } from "../ipc/generated/terminal/MarkerFormat";
@@ -43,11 +44,13 @@ export interface HoleCalls {
 }
 
 /** A hole as its view's: `search` in it, whether the person's input
- * through it reaches its program — every hole's does until it says — until
- * `release` lets it go. */
+ * through it reaches its program — every hole's does until it says — its
+ * form when it is a tile's — none until it says one — until `release` lets
+ * it go. */
 export interface Hole {
   search(search: Search): void;
   input(on: boolean): void;
+  form(form: HoleForm | null): void;
   /** The hole leaves the page: called once its element is taken out of
    * it, never to hide it. The core then forgets its view — where it
    * stands, its selection, its search — which a hole only hidden keeps. */
@@ -81,13 +84,15 @@ function measureScrims(): MeasuredScrim[] {
 
 /** A hole as the surface holds it: its box, the terminal it shows, its
  * text input, if it has one, whether the person's input through it reaches
- * the program, what it calls on, and whether its view selects anything and
- * has a link under the pointer, as the view last said. */
+ * the program, its form when it is a tile's, what it calls on, and whether
+ * its view selects anything and has a link under the pointer, as the view
+ * last said. */
 interface HeldHole {
   element: HTMLElement;
   session: SessionId;
   textarea: HTMLTextAreaElement | null;
   input: boolean;
+  form: HoleForm | null;
   calls: HoleCalls;
   selects: boolean;
   link: boolean;
@@ -103,8 +108,9 @@ interface HeldHole {
  * backdrop, a peek — the stage and the dock floating over it, and the
  * dock's floor, and cuts the stage where the dock covers it and the floor
  * where a terminal shows in the dock; when the layout — the holes, each as
- * the dock cuts it and taking input as it says, the blur the scrims put
- * over them and the stage's area — differs from the last one sent —
+ * the dock cuts it, taking input and of the form it says, the blur the
+ * scrims put over them and the stage's area — differs from the last one
+ * sent —
  * the first always does, so the display's start check has a layout to wait
  * on — or a hole was let go since, it is a new epoch: the marker moved to
  * it, and the layout sent unawaited, in the same frame, so the display
@@ -168,10 +174,10 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
     const stage = document.querySelector<HTMLElement>(STAGE);
     const floor = document.querySelector<HTMLElement>(FLOOR);
     const dock = floor?.parentElement ?? null;
-    const measured: MeasuredHole[] = Array.from(holes, ([view, { element, session, input }]) => ({
+    const measured: MeasuredHole[] = Array.from(holes, ([view, { element, session, input, form }]) => ({
       view,
       session,
-      form: null,
+      form,
       input,
       rect: rectOf(element),
       visibility: getComputedStyle(element).visibility,
@@ -267,7 +273,7 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
     hole(element, session, calls) {
       const view = nextView++;
       const textarea = element.querySelector("textarea");
-      const hole: HeldHole = { element, session, textarea, input: true, calls, selects: false, link: false };
+      const hole: HeldHole = { element, session, textarea, input: true, form: null, calls, selects: false, link: false };
       holes.set(view, hole);
       resized.observe(element);
       const letInputGo = textarea ? takeInput(textarea, view, hole) : () => {};
@@ -282,6 +288,11 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
         input(on) {
           if (!holes.has(view) || hole.input === on) return;
           hole.input = on;
+          request();
+        },
+        form(form) {
+          if (!holes.has(view) || hole.form === form) return;
+          hole.form = form;
           request();
         },
         release() {

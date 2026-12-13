@@ -17,7 +17,7 @@ describe("pluginTerminalView", () => {
   const surface: TerminalSurface = {
     hole(_element, session) {
       shown.push(session);
-      return { search: () => {}, input: () => {}, release: () => {} };
+      return { search: () => {}, input: () => {}, form: () => {}, release: () => {} };
     },
   };
   const fileOpen = createFileOpenManager(() => [], async () => {}, () => {});

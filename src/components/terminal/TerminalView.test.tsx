@@ -19,7 +19,7 @@ function recordingSurface() {
     hole(element: HTMLElement, _session: SessionId, handed: HoleCalls) {
       holes.push(element);
       calls.push(handed);
-      return { search: () => {}, input: (on) => inputs.push(on), release: () => {} };
+      return { search: () => {}, input: (on) => inputs.push(on), form: () => {}, release: () => {} };
     },
   };
   return { surface, holes, calls, inputs };

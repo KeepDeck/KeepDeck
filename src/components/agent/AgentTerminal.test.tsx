@@ -45,7 +45,7 @@ const surface: TerminalSurface = {
   hole: (_element, session, handed) => {
     holes.push(session);
     calls.push(handed);
-    return { search() {}, input() {}, release() {} };
+    return { search() {}, input() {}, form() {}, release() {} };
   },
 };
 const paneInputFocus = createPaneInputFocusController();
