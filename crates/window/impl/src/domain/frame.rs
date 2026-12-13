@@ -76,10 +76,16 @@ pub struct Screen {
 }
 
 /// The least a window is made.
-pub const MIN_FRAME: Size = Size { width: 800.0, height: 500.0 };
+pub const MIN_FRAME: Size = Size {
+    width: 800.0,
+    height: 500.0,
+};
 
 /// The size of a window with no frame kept, or none it can be built in.
-pub const DEFAULT_SIZE: Size = Size { width: 1280.0, height: 800.0 };
+pub const DEFAULT_SIZE: Size = Size {
+    width: 1280.0,
+    height: 800.0,
+};
 
 impl Frame {
     /// Where a window is built from this frame, with `screens` the screens
@@ -95,20 +101,42 @@ impl Frame {
     /// the window: it is entered once the window is shown.
     pub fn placement(&self, screens: &[Screen]) -> Placement {
         let Some(rect) = self.rect else {
-            return Placement { at: None, size: DEFAULT_SIZE, min: MIN_FRAME };
+            return Placement {
+                at: None,
+                size: DEFAULT_SIZE,
+                min: MIN_FRAME,
+            };
         };
-        let kept = Placement { at: Some(Point { x: rect.x, y: rect.y }), size: Size { width: rect.width, height: rect.height }, min: MIN_FRAME };
+        let kept = Placement {
+            at: Some(Point {
+                x: rect.x,
+                y: rect.y,
+            }),
+            size: Size {
+                width: rect.width,
+                height: rect.height,
+            },
+            min: MIN_FRAME,
+        };
         if screens.iter().any(|screen| screen.frame.overlaps(&rect)) {
             return kept;
         }
-        let Some(screen) = screens.iter().find(|screen| screen.main).or(screens.first()) else {
+        let Some(screen) = screens
+            .iter()
+            .find(|screen| screen.main)
+            .or(screens.first())
+        else {
             return kept;
         };
         let middle = Point {
             x: screen.frame.x + (screen.frame.width - DEFAULT_SIZE.width) / 2.0,
             y: screen.frame.y + (screen.frame.height - DEFAULT_SIZE.height) / 2.0,
         };
-        Placement { at: Some(middle), size: DEFAULT_SIZE, min: MIN_FRAME }
+        Placement {
+            at: Some(middle),
+            size: DEFAULT_SIZE,
+            min: MIN_FRAME,
+        }
     }
 
     /// What is kept once the window is quiet, as `seen`: in full screen, only
@@ -116,10 +144,21 @@ impl Frame {
     /// the frame read.
     pub fn after(&self, seen: &Seen) -> Frame {
         if seen.fullscreen {
-            return Frame { rect: self.rect, fullscreen: true };
+            return Frame {
+                rect: self.rect,
+                fullscreen: true,
+            };
         }
-        let rect = Rect { x: seen.at.x, y: seen.at.y, width: seen.view.width, height: seen.view.height };
-        Frame { rect: Some(rect), fullscreen: false }
+        let rect = Rect {
+            x: seen.at.x,
+            y: seen.at.y,
+            width: seen.view.width,
+            height: seen.view.height,
+        };
+        Frame {
+            rect: Some(rect),
+            fullscreen: false,
+        }
     }
 }
 
@@ -127,27 +166,69 @@ impl Frame {
 mod tests {
     use super::*;
 
-    const KEPT: Rect = Rect { x: 100.0, y: 50.0, width: 1000.0, height: 700.0 };
+    const KEPT: Rect = Rect {
+        x: 100.0,
+        y: 50.0,
+        width: 1000.0,
+        height: 700.0,
+    };
 
     fn kept() -> Frame {
-        Frame { rect: Some(KEPT), fullscreen: false }
+        Frame {
+            rect: Some(KEPT),
+            fullscreen: false,
+        }
     }
 
     fn screen(x: f64, y: f64, width: f64, height: f64, main: bool) -> Screen {
-        Screen { frame: Rect { x, y, width, height }, main }
+        Screen {
+            frame: Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+            main,
+        }
     }
 
     fn as_kept() -> Placement {
-        Placement { at: Some(Point { x: 100.0, y: 50.0 }), size: Size { width: 1000.0, height: 700.0 }, min: MIN_FRAME }
+        Placement {
+            at: Some(Point { x: 100.0, y: 50.0 }),
+            size: Size {
+                width: 1000.0,
+                height: 700.0,
+            },
+            min: MIN_FRAME,
+        }
     }
 
     #[test]
     fn with_no_frame_kept_the_system_places_the_window_at_the_default_size() {
-        let default = Placement { at: None, size: DEFAULT_SIZE, min: MIN_FRAME };
+        let default = Placement {
+            at: None,
+            size: DEFAULT_SIZE,
+            min: MIN_FRAME,
+        };
         assert_eq!(Frame::default().placement(&[]), default);
-        assert_eq!(Frame::default().placement(&[screen(0.0, 0.0, 1512.0, 982.0, true)]), default);
-        assert_eq!(DEFAULT_SIZE, Size { width: 1280.0, height: 800.0 });
-        assert_eq!(MIN_FRAME, Size { width: 800.0, height: 500.0 });
+        assert_eq!(
+            Frame::default().placement(&[screen(0.0, 0.0, 1512.0, 982.0, true)]),
+            default
+        );
+        assert_eq!(
+            DEFAULT_SIZE,
+            Size {
+                width: 1280.0,
+                height: 800.0
+            }
+        );
+        assert_eq!(
+            MIN_FRAME,
+            Size {
+                width: 800.0,
+                height: 500.0
+            }
+        );
     }
 
     #[test]
@@ -156,13 +237,41 @@ mod tests {
         assert_eq!(kept().placement(&[laptop]), as_kept());
         // Most of it on a screen that is not the main one, left of the main.
         let left = screen(-1920.0, 0.0, 1920.0, 1080.0, false);
-        let partly = Frame { rect: Some(Rect { x: -1500.0, ..KEPT }), fullscreen: false };
+        let partly = Frame {
+            rect: Some(Rect { x: -1500.0, ..KEPT }),
+            fullscreen: false,
+        };
         let built = partly.placement(&[laptop, left]);
-        assert_eq!(built.at, Some(Point { x: -1500.0, y: 50.0 }));
-        assert_eq!(built.size, Size { width: 1000.0, height: 700.0 });
+        assert_eq!(
+            built.at,
+            Some(Point {
+                x: -1500.0,
+                y: 50.0
+            })
+        );
+        assert_eq!(
+            built.size,
+            Size {
+                width: 1000.0,
+                height: 700.0
+            }
+        );
         // A corner on the main screen is enough.
-        let corner = Frame { rect: Some(Rect { x: 1500.0, y: 970.0, ..KEPT }), fullscreen: false };
-        assert_eq!(corner.placement(&[laptop]).at, Some(Point { x: 1500.0, y: 970.0 }));
+        let corner = Frame {
+            rect: Some(Rect {
+                x: 1500.0,
+                y: 970.0,
+                ..KEPT
+            }),
+            fullscreen: false,
+        };
+        assert_eq!(
+            corner.placement(&[laptop]).at,
+            Some(Point {
+                x: 1500.0,
+                y: 970.0
+            })
+        );
     }
 
     #[test]
@@ -170,52 +279,156 @@ mod tests {
         let side = screen(-1920.0, 0.0, 1920.0, 1080.0, false);
         let main = screen(0.0, 0.0, 1512.0, 982.0, true);
         // Kept on a monitor no longer connected, right of the laptop.
-        let gone = Frame { rect: Some(Rect { x: 2000.0, y: 100.0, ..KEPT }), fullscreen: false };
-        let middle = Placement { at: Some(Point { x: 116.0, y: 91.0 }), size: DEFAULT_SIZE, min: MIN_FRAME };
+        let gone = Frame {
+            rect: Some(Rect {
+                x: 2000.0,
+                y: 100.0,
+                ..KEPT
+            }),
+            fullscreen: false,
+        };
+        let middle = Placement {
+            at: Some(Point { x: 116.0, y: 91.0 }),
+            size: DEFAULT_SIZE,
+            min: MIN_FRAME,
+        };
         assert_eq!(gone.placement(&[side, main]), middle);
     }
 
     #[test]
     fn a_frame_that_only_touches_a_screen_is_off_it() {
         let main = screen(0.0, 0.0, 1512.0, 982.0, true);
-        let touching = Frame { rect: Some(Rect { x: 1512.0, y: 0.0, ..KEPT }), fullscreen: false };
-        assert_eq!(touching.placement(&[main]).size, DEFAULT_SIZE, "an edge in common is no area");
+        let touching = Frame {
+            rect: Some(Rect {
+                x: 1512.0,
+                y: 0.0,
+                ..KEPT
+            }),
+            fullscreen: false,
+        };
+        assert_eq!(
+            touching.placement(&[main]).size,
+            DEFAULT_SIZE,
+            "an edge in common is no area"
+        );
     }
 
     #[test]
     fn with_no_main_screen_the_first_one_takes_the_window() {
         let first = screen(0.0, 0.0, 1600.0, 1000.0, false);
         let second = screen(1600.0, 0.0, 1920.0, 1080.0, false);
-        let gone = Frame { rect: Some(Rect { x: 5000.0, y: 5000.0, ..KEPT }), fullscreen: false };
-        assert_eq!(gone.placement(&[first, second]).at, Some(Point { x: 160.0, y: 100.0 }));
+        let gone = Frame {
+            rect: Some(Rect {
+                x: 5000.0,
+                y: 5000.0,
+                ..KEPT
+            }),
+            fullscreen: false,
+        };
+        assert_eq!(
+            gone.placement(&[first, second]).at,
+            Some(Point { x: 160.0, y: 100.0 })
+        );
     }
 
     #[test]
     fn with_no_screen_known_the_frame_is_built_as_kept() {
-        let gone = Frame { rect: Some(Rect { x: 5000.0, y: 5000.0, ..KEPT }), fullscreen: true };
-        assert_eq!(gone.placement(&[]).at, Some(Point { x: 5000.0, y: 5000.0 }));
-        assert_eq!(gone.placement(&[]).size, Size { width: 1000.0, height: 700.0 });
+        let gone = Frame {
+            rect: Some(Rect {
+                x: 5000.0,
+                y: 5000.0,
+                ..KEPT
+            }),
+            fullscreen: true,
+        };
+        assert_eq!(
+            gone.placement(&[]).at,
+            Some(Point {
+                x: 5000.0,
+                y: 5000.0
+            })
+        );
+        assert_eq!(
+            gone.placement(&[]).size,
+            Size {
+                width: 1000.0,
+                height: 700.0
+            }
+        );
     }
 
     #[test]
     fn full_screen_does_not_move_where_the_window_is_built() {
-        let full = Frame { fullscreen: true, ..kept() };
-        assert_eq!(full.placement(&[screen(0.0, 0.0, 1512.0, 982.0, true)]), as_kept());
+        let full = Frame {
+            fullscreen: true,
+            ..kept()
+        };
+        assert_eq!(
+            full.placement(&[screen(0.0, 0.0, 1512.0, 982.0, true)]),
+            as_kept()
+        );
     }
 
     #[test]
     fn a_window_quiet_out_of_full_screen_keeps_the_frame_read() {
-        let seen = Seen { at: Point { x: 10.0, y: 20.0 }, view: Size { width: 900.5, height: 600.25 }, fullscreen: false };
-        let rect = Rect { x: 10.0, y: 20.0, width: 900.5, height: 600.25 };
-        assert_eq!(kept().after(&seen), Frame { rect: Some(rect), fullscreen: false });
+        let seen = Seen {
+            at: Point { x: 10.0, y: 20.0 },
+            view: Size {
+                width: 900.5,
+                height: 600.25,
+            },
+            fullscreen: false,
+        };
+        let rect = Rect {
+            x: 10.0,
+            y: 20.0,
+            width: 900.5,
+            height: 600.25,
+        };
+        assert_eq!(
+            kept().after(&seen),
+            Frame {
+                rect: Some(rect),
+                fullscreen: false
+            }
+        );
         // Out of full screen again: the flag goes, the frame read comes back.
-        assert_eq!(Frame { fullscreen: true, ..kept() }.after(&seen), Frame { rect: Some(rect), fullscreen: false });
+        assert_eq!(
+            Frame {
+                fullscreen: true,
+                ..kept()
+            }
+            .after(&seen),
+            Frame {
+                rect: Some(rect),
+                fullscreen: false
+            }
+        );
     }
 
     #[test]
     fn a_window_quiet_in_full_screen_keeps_only_the_flag() {
-        let seen = Seen { at: Point { x: 0.0, y: 0.0 }, view: Size { width: 1512.0, height: 982.0 }, fullscreen: true };
-        assert_eq!(kept().after(&seen), Frame { rect: Some(KEPT), fullscreen: true });
-        assert_eq!(Frame::default().after(&seen), Frame { rect: None, fullscreen: true });
+        let seen = Seen {
+            at: Point { x: 0.0, y: 0.0 },
+            view: Size {
+                width: 1512.0,
+                height: 982.0,
+            },
+            fullscreen: true,
+        };
+        assert_eq!(
+            kept().after(&seen),
+            Frame {
+                rect: Some(KEPT),
+                fullscreen: true
+            }
+        );
+        assert_eq!(
+            Frame::default().after(&seen),
+            Frame {
+                rect: None,
+                fullscreen: true
+            }
+        );
     }
 }

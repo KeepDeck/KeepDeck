@@ -70,7 +70,11 @@ pub struct State {
 impl State {
     /// The window's phase, as the page will read it.
     pub fn phase(&self) -> WindowPhase {
-        WindowPhase { settled: self.phase == Phase::Settled, n: self.n, view: self.seen.map(|seen| seen.view) }
+        WindowPhase {
+            settled: self.phase == Phase::Settled,
+            n: self.n,
+            view: self.seen.map(|seen| seen.view),
+        }
     }
 
     /// A new attempt, for a quiet or a grace.
@@ -84,7 +88,9 @@ impl State {
     fn moved(&mut self, seen: Seen) {
         self.seen = Some(seen);
         self.by_system = self.grace.is_some();
-        self.phase = Phase::Moving { quiet: self.attempt() };
+        self.phase = Phase::Moving {
+            quiet: self.attempt(),
+        };
     }
 }
 
