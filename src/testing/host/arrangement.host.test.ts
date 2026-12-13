@@ -352,6 +352,25 @@ describe("a tile's size, on the host", () => {
     expect(panes.map((paneId) => viewOf(d, paneId))).toEqual(views);
   });
 
+  it("starts a member the person adds while another is maximized in the maximize, at the stage's size, and its program hears no other size", async () => {
+    const d = (deck = await startDeck(host(), { sizes: true }, { stage: STAGE, lay: "tiles" }));
+    const ws = await d.workspaceUp();
+    const [lead, impl] = await teamOf(d, 2);
+    await d.upAndBound(lead);
+    await d.upAndBound(impl);
+    await enterTeamOf(d, ws, lead);
+    expect(await d.runtime.stageActions.flipMaximized(ws.id, lead)).toEqual({ kind: "done" });
+    // The size of the stage, as the maximize gives it.
+    const stageGrid = await doorGrid(d, lead);
+
+    const member = await d.addAgent({ role: "impl-2", team: d.pane(lead).team.teamId, asker: "user" });
+    // Its first size is read off the view it lands in — itself in the
+    // maximize — written with it in one step: the stage's.
+    await startedInItsTile(d, member);
+    expect(d.ptySize(member)?.grid).toEqual(stageGrid);
+    expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]).toMatchObject({ focus: [member], select: member });
+  });
+
   it("starts an agent of a workspace not on screen beside its own workspace's dock column, and its program hears no other size once its workspace is shown", async () => {
     const d = (deck = await startDeck(host(), { sizes: true, dockTab: true }, { stage: STAGE, lay: "tiles" }));
     const one = await d.workspaceUp();

@@ -525,13 +525,14 @@ describe("the agent dialog, on the host", () => {
       expect(opensOn()).toBe(false);
     });
 
-    it("opens for a member with nothing to ask about where, lands it on the team under the role picked, and does not enter the team", async () => {
+    it("opens for a member with nothing to ask about where, lands it on the team under the role picked, and shows it", async () => {
       const d = await open();
-      await d.agentUp();
+      const { ws } = await d.agentUp();
       const teamId = teamOf(d);
       const teamName = d.workspace().teams?.[0]?.name;
       const { flow } = await dialogOn(d);
-      const stage = teamOpen(d);
+      const before = d.workspace().panes.map((pane) => pane.id);
+      expect(teamOpen(d)).not.toBe(teamId);
       const from = host().tape.length;
       const asked = d.intents().length;
       await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId }));
@@ -549,11 +550,16 @@ describe("the agent dialog, on the host", () => {
       await act(async () => {
         flow().confirm({ agentType: "stub", name: "", location: { kind: "main" }, yolo: false, role: "impl-1" });
       });
-      await until("it is seated", () => d.intents().length > asked);
+      await until("it is seated", () => newPanes(d, before).length > 0);
       // The person asked for it, and the member's draft says so.
       expect(d.intents().slice(asked)).toEqual([expect.objectContaining({ kind: "seat", team: teamId, member: expect.objectContaining({ role: "impl-1", landing: { asker: "user" } }) })]);
-      // Joining a team is not entering it.
-      expect(teamOpen(d)).toBe(stage);
+      // So it lands shown, in the write that seats it: its team open, its
+      // workspace on screen, and it selected.
+      const [member] = newPanes(d, before);
+      const { activeId, viewByWs } = d.runtime.deckStore.getSnapshot();
+      expect(activeId).toBe(ws.id);
+      expect(teamOpen(d)).toBe(teamId);
+      expect(viewByWs[ws.id]?.select).toBe(member.id);
     });
 
     it("opens no dialog for a member of a team that is gone, and offers no directory for one still being made", async () => {
