@@ -116,7 +116,7 @@ function besideDock(area: StageArea, dock: number | null): StageArea {
 
 /** The box of a tile's hole of `form` at the stage's `area`, as the page's
  * styles lay it: its share of each side of the area, plus its pixels. */
-function boxOf(form: HoleForm, area: StageArea): Size {
+export function boxOf(form: HoleForm, area: StageArea): Size {
   return { width: form.widthOf * area.width + form.widthPx, height: form.heightOf * area.height + form.heightPx };
 }
 
