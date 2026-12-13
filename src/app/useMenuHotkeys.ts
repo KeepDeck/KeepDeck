@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { log } from "../ipc/log";
 import type { MenuAction } from "../ipc/generated/menu/MenuAction";
 import { onMenuAction } from "../ipc/menu";
+import { useDragManager } from "../ui/dragManager";
 import { errorMessage } from "@keepdeck/plugin-api";
 
 export interface MenuActions {
@@ -45,17 +46,22 @@ function perform(action: MenuAction, actions: MenuActions): void {
 /**
  * Bind the native menu's items to the given actions. The menu owns the
  * accelerators (macOS resolves them before the webview sees the key), so an
- * item arrives as the one menu event, its action the payload. The
- * subscription mounts once; a ref keeps it calling the latest actions, whose
- * guards close over fresh render state.
+ * item arrives as the one menu event, its action the payload. An item
+ * chosen first ends the pointer drag under way, if one is, and is done
+ * after. The subscription mounts once; a ref keeps it calling the latest
+ * actions, whose guards close over fresh render state.
  */
 export function useMenuHotkeys(actions: MenuActions) {
+  const drags = useDragManager();
   const ref = useRef(actions);
   ref.current = actions;
   useEffect(() => {
     let cancelled = false;
     let unlisten: (() => void) | null = null;
-    onMenuAction((action) => perform(action, ref.current))
+    onMenuAction((action) => {
+      drags.cancel("menu");
+      perform(action, ref.current);
+    })
       .then((un) => {
         if (cancelled) un();
         else unlisten = un;
@@ -65,5 +71,5 @@ export function useMenuHotkeys(actions: MenuActions) {
       cancelled = true;
       unlisten?.();
     };
-  }, []);
+  }, [drags]);
 }

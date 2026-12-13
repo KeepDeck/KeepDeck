@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { MENU_EVENT } from "../ipc/menu";
 import { useHost } from "../testing/host/host";
+import { createDragManager, DragManagerProvider } from "../ui/dragManager";
 import { useMenuHotkeys, type MenuActions } from "./useMenuHotkeys";
 
 /**
@@ -44,7 +45,7 @@ describe("the native menu, on the host", () => {
     }
     const at = createRoot(document.body.appendChild(document.createElement("div")));
     root = at;
-    await act(async () => at.render(createElement(Probe)));
+    await act(async () => at.render(createElement(DragManagerProvider, { manager: createDragManager() }, createElement(Probe))));
     await host().until("the page listens to the menu", listening);
 
     const items: [string, keyof MenuActions][] = [

@@ -33,7 +33,9 @@ export type CancelReason =
   | "replaced"
   | "resize"
   /** The deck changed what the drag stands on. */
-  | "deck";
+  | "deck"
+  /** An item of the native menu was chosen. */
+  | "menu";
 
 interface PointerDragSession<T> {
   source: T;

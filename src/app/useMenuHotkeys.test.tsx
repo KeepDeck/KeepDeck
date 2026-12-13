@@ -3,6 +3,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MenuAction } from "../ipc/generated/menu/MenuAction";
+import { createDragManager, DragManagerProvider, type DragManager } from "../ui/dragManager";
+import { pointerEvent } from "../ui/dragManager.test-support";
 import { useMenuHotkeys, type MenuActions } from "./useMenuHotkeys";
 
 /** The handlers listening to the menu now, as the page subscribed them. */
@@ -25,13 +27,18 @@ const tell = (action: MenuAction) => {
 describe("useMenuHotkeys", () => {
   let root: Root | null = null;
   let calls: string[];
+  let drags: DragManager;
 
   beforeEach(() => {
     calls = [];
+    drags = createDragManager();
   });
 
   afterEach(() => {
     unmount();
+    // The press let go: the rest a cancelled gesture keeps is spent, and no
+    // test inherits it.
+    window.dispatchEvent(pointerEvent("pointerup"));
     document.body.innerHTML = "";
   });
 
@@ -53,7 +60,7 @@ describe("useMenuHotkeys", () => {
   const mount = async () => {
     const at = createRoot(document.body.appendChild(document.createElement("div")));
     root = at;
-    await act(async () => at.render(createElement(Probe)));
+    await act(async () => at.render(createElement(DragManagerProvider, { manager: drags }, createElement(Probe))));
   };
   const unmount = () => {
     const at = root;
@@ -82,5 +89,27 @@ describe("useMenuHotkeys", () => {
     expect(listening).toHaveLength(1);
     unmount();
     expect(listening).toHaveLength(0);
+  });
+
+  /** A press on the page that is a gesture at once; its end, said in `calls`. */
+  const startGesture = () =>
+    drags.start(pointerEvent("pointerdown"), {
+      source: "label",
+      startThresholdPx: 0,
+      onCancel: (_frame, reason) => calls.push(`cancel:${reason}`),
+    });
+
+  it("ends the gesture under way first, as the menu's, and does the item after", async () => {
+    await mount();
+    startGesture();
+    tell("toggleMaximize");
+    expect(calls).toEqual(["cancel:menu", "toggleMaximize"]);
+    expect(drags.current()).toBeNull();
+  });
+
+  it("with no gesture under way, only does the item", async () => {
+    await mount();
+    tell("toggleMaximize");
+    expect(calls).toEqual(["toggleMaximize"]);
   });
 });
