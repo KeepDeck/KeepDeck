@@ -203,10 +203,10 @@ export function settleRoster(
  * Put a pane on team `teamId` under `role`, the role `roleId` names on that
  * place when it names one — the landing's write, when a pane arrives on a
  * team. Refused, with the SAME array: a gone team, a blank role, or a team
- * already at the cap — the cap is the team's,
- * because the grid the team's panes lay out on is `paneGrid`'s
- * 1..=MAX_PANES. Who may hold `role` there is the role catalog's, judged
- * by the deck's owner in the step that writes this — its only writer.
+ * already at the cap — the cap (MAX_PANES) is the team's, the deck's rule
+ * of how many agents one team holds. Who may hold `role` there is the role
+ * catalog's, judged by the deck's owner in the step that writes this — its
+ * only writer.
  * There is no leaving: an agent runs where its team runs, so a pane comes
  * off a team only by closing.
  */

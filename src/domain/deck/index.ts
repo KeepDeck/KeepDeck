@@ -1,5 +1,5 @@
 /**
- * Deck — the core model: workspaces owning agent panes, the grid layout, the
+ * Deck — the core model: workspaces owning agent panes, a team's cap, the
  * deck reducer, hit-test geometry for pane/rail drag-and-drop, close-hotkey
  * policy, and the deck document's schema + tolerant codec (persist).
  */
