@@ -1,7 +1,8 @@
 //! A tile's first size: the grid its terminal is started in, counted from
 //! the very inputs its view is counted from once the page lays it out — the
 //! hole the frame lays for it, the stage's area and the display's cell — so
-//! its program hears no size from its first layout.
+//! its program hears no size from its first layout. And the grids of a
+//! team's tiles at the reference, which its arrangement is judged in.
 //!
 //! The rules it holds:
 //!
@@ -23,16 +24,25 @@
 //!   the bit; without it, it gains the column's width; with it, gives it up.
 //! - A TILE TOO SMALL FOR A CELL STILL STARTS. Its size is the grid the count
 //!   answers for it: one cell on an axis no whole cell fits.
+//! - THE REFERENCE IS THE LEAST WINDOW'S STAGE. A team's arrangement is
+//!   judged at the stage of the reference window: the window less the
+//!   strip's column on its left and the deck's bar above — no dock's
+//!   column, no tray's row — every member on a tile, the hidden ones too.
+//! - ONE COUNT. A tile's cells are counted one way, the first size's and the
+//!   reference's alike: the hole the frame lays, at the stage's area, with
+//!   the display's cell.
 
 #[cfg(test)]
 mod tests;
+
+use std::collections::BTreeMap;
 
 use keepdeck_lifecycle_api::{PaneId, TeamId};
 use keepdeck_terminal_api::{cells_in, CellFacts, Grid, StageArea};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::chrome::Chrome;
+use super::chrome::{Chrome, Reference};
 use super::frame::{lay, shown, StageView};
 use super::shape::Shape;
 
@@ -130,14 +140,67 @@ pub fn first_size(
     let first = first_view(&ask.members, &ask.view, ask.pane);
     let area = stage_of(measure, ask.dock, chrome);
     // A member stands on the frame of the view it is first shown in.
-    lay(chrome, &ask.members, &first, &Shape::Even)
+    grids(chrome, &ask.members, &first, &Shape::Even, &area, cell)
+        .into_iter()
+        .find(|(pane, _)| *pane == ask.pane)
+        .map(|(_, grid)| FirstSize::Ready { grid })
+        .ok_or(TileRefusal::NotAMember)
+}
+
+/// What a team's arrangement is judged in: the `reference` window, the
+/// page's `chrome` and the display's `cell` — the three facts the
+/// arrangement holds, so nothing of the page's stage is asked for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reference3 {
+    pub reference: Reference,
+    pub chrome: Chrome,
+    pub cell: CellFacts,
+}
+
+impl Reference3 {
+    /// The reference stage: the reference window less the strip's column
+    /// on its left and the deck's bar above it.
+    pub fn stage(&self) -> StageArea {
+        StageArea {
+            width: self.reference.width - self.chrome.strip,
+            height: self.reference.height - self.chrome.bar,
+        }
+    }
+}
+
+/// The grid of each tile of the team of `members` arranged in `shape`, at
+/// the reference stage `at` holds: every member on a tile, none hidden and
+/// none shown alone, no dock's column beside the stage.
+pub fn grids_at_reference(
+    at: &Reference3,
+    shape: &Shape,
+    members: &[PaneId],
+) -> BTreeMap<PaneId, Grid> {
+    let every = StageView {
+        hidden: Vec::new(),
+        maximized: None,
+    };
+    grids(&at.chrome, members, &every, shape, &at.stage(), &at.cell)
+        .into_iter()
+        .collect()
+}
+
+/// The grid of each tile of the team of `members` shown in `view` and
+/// arranged in `shape`, in the deck's order: its hole in the frame laid
+/// with `chrome`, counted at the stage's `area` with the display's `cell`.
+fn grids(
+    chrome: &Chrome,
+    members: &[PaneId],
+    view: &StageView,
+    shape: &Shape,
+    area: &StageArea,
+    cell: &CellFacts,
+) -> Vec<(PaneId, Grid)> {
+    lay(chrome, members, view, shape)
         .tiles
         .iter()
-        .find(|tile| tile.pane == ask.pane)
-        .map(|tile| FirstSize::Ready {
-            grid: cells_in(&tile.hole, &area, cell).grid,
-        })
-        .ok_or(TileRefusal::NotAMember)
+        .map(|tile| (tile.pane, cells_in(&tile.hole, area, cell).grid))
+        .collect()
 }
 
 /// The stage's area of a workspace whose docked panel's column stands

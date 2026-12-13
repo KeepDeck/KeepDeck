@@ -19,6 +19,8 @@ const CHROME: Chrome = {
   border: 1,
   trayRow: 30,
   dock: 341,
+  strip: 58,
+  bar: 30,
 };
 
 /** The number the feed door answers this page's chrome with. */

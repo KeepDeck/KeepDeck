@@ -3,7 +3,8 @@
  * fed to it, and the machine's snapshot, heard.
  *
  * The stage's chrome — its gap and padding, a pane's header and border, the
- * tray's row, the dock's column — is the cascade's: the numbers stay in the
+ * tray's row, the dock's column, the strip's column and the deck's bar — is
+ * the cascade's: the numbers stay in the
  * CSS, and the page measures them once per life and feeds them to the
  * machine, which lays every frame from them. Whether the machine took this
  * page's chrome is its own word: the number the door answered the chrome
@@ -141,7 +142,9 @@ function length(value: string): number | null {
  *   (`.pane__bar`);
  * - `trayRow` — the tray's top padding, a chip's height and the tray's
  *   bottom padding (`.deck__tray`, `.minimized--chip`);
- * - `dock` — the dock's width and its left border (`.dock`).
+ * - `dock` — the dock's width and its left border (`.dock`);
+ * - `strip` — the strip's width (`.strip`); `bar` — the deck's bar's height
+ *   (`.deck__bar`): what the window gives up beside and above the stage.
  */
 export function probeChrome(doc: Document): Chrome | null {
   const box = (tag: string, className: string, ...children: HTMLElement[]) => {
@@ -156,7 +159,9 @@ export function probeChrome(doc: Document): Chrome | null {
   const chip = box("button", "minimized minimized--chip");
   const tray = box("div", "deck__tray", box("div", "deck__tray-items", chip));
   const dock = box("aside", "dock");
-  const probe = box("div", "", grid, pane, tray, dock);
+  const strip = box("nav", "strip");
+  const deckBar = box("header", "deck__bar");
+  const probe = box("div", "", grid, pane, tray, dock, strip, deckBar);
   probe.setAttribute("aria-hidden", "true");
   probe.style.position = "absolute";
   probe.style.visibility = "hidden";
@@ -164,9 +169,16 @@ export function probeChrome(doc: Document): Chrome | null {
   doc.body.append(probe);
   try {
     const view = doc.defaultView;
-    const [gridStyle, paneStyle, barStyle, trayStyle, chipStyle, dockStyle] = [grid, pane, bar, tray, chip, dock].map(
-      (element) => view?.getComputedStyle(element),
-    );
+    const [gridStyle, paneStyle, barStyle, trayStyle, chipStyle, dockStyle, stripStyle, deckBarStyle] = [
+      grid,
+      pane,
+      bar,
+      tray,
+      chip,
+      dock,
+      strip,
+      deckBar,
+    ].map((element) => view?.getComputedStyle(element));
     const unread: string[] = [];
     /** The sum of `lengths`, as `field` reads; a part that does not read
      *  leaves the field unread. */
@@ -187,6 +199,8 @@ export function probeChrome(doc: Document): Chrome | null {
       border: read("border", paneStyle?.borderTopWidth),
       trayRow: read("trayRow", trayStyle?.paddingTop, chipStyle?.height, trayStyle?.paddingBottom),
       dock: read("dock", dockStyle?.width, dockStyle?.borderLeftWidth),
+      strip: read("strip", stripStyle?.width),
+      bar: read("bar", deckBarStyle?.height),
     };
     if (unread.length === 0) return chrome;
     log.warn("web:arrangement", `chrome unread: ${unread.join(", ")}`);

@@ -84,6 +84,8 @@ fn chrome(gap: f64, top: f64, right: f64, bottom: f64, left: f64) -> Chrome {
         border: 1.0,
         tray_row: 30.0,
         dock: 341.0,
+        strip: 58.0,
+        bar: 30.0,
     }
 }
 

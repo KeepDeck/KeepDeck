@@ -66,6 +66,8 @@ fn the_frame_lays_every_tile_where_the_grid_before_it_did() {
         border: 0.0,
         tray_row: grid.tray_row,
         dock: 0.0,
+        strip: 0.0,
+        bar: 0.0,
     };
     for case in &reference.cases {
         // The tray showed while a member was off the grid: one more member,

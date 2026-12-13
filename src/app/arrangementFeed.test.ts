@@ -24,6 +24,8 @@ const CHROME: Chrome = {
   border: 1,
   trayRow: 30,
   dock: 341,
+  strip: 58,
+  bar: 30,
 };
 
 /** Settles the promises queued so far. */
@@ -54,7 +56,7 @@ function settled(promise: Promise<void>): () => boolean {
 }
 
 describe("probeChrome", () => {
-  it("reads the stage's chrome off the app's styles: the fixture's grid and tray row, a pane's header and border, the dock", () => {
+  it("reads the stage's chrome off the app's styles: the fixture's grid and tray row, a pane's header and border, the dock, the strip and the deck's bar", () => {
     const chrome = probeChrome(styledDocument());
     expect(chrome).toEqual(CHROME);
     expect({ gap: chrome?.gap, padding: chrome?.padding, trayRow: chrome?.trayRow }).toEqual(fixtureChrome());
@@ -65,6 +67,16 @@ describe("probeChrome", () => {
     const before = doc.body.innerHTML;
     probeChrome(doc);
     expect(doc.body.innerHTML).toBe(before);
+  });
+
+  it("reads the strip's width and the deck's bar's height, what the reference window gives up around the stage", () => {
+    const doc = styledDocument();
+    for (const sheet of doc.querySelectorAll("style")) {
+      sheet.textContent = (sheet.textContent ?? "")
+        .replace(/^(\.strip \{[^}]*?)width: 58px;/m, "$1width: 64px;")
+        .replace(/^(\.deck__bar \{[^}]*?)height: 30px;/m, "$1height: 36px;");
+    }
+    expect(probeChrome(doc)).toEqual({ ...CHROME, strip: 64, bar: 36 });
   });
 
   it("reads nothing, and names what it could not read, when a class it needs is not in the cascade", () => {

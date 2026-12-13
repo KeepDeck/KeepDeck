@@ -57,6 +57,8 @@ const CHROME: Chrome = Chrome {
     border: 1.0,
     tray_row: 30.0,
     dock: 341.0,
+    strip: 58.0,
+    bar: 30.0,
 };
 
 /// A team of two, both shown.
@@ -334,6 +336,8 @@ fn a_tile_s_hole_comes_back_from_the_page_to_the_bit() {
         border: 1.0,
         tray_row: 33.6,
         dock: 341.0,
+        strip: 58.0,
+        bar: 30.0,
     };
     let bits = |form: HoleForm| {
         [form.width_of, form.width_px, form.height_of, form.height_px].map(f64::to_bits)

@@ -5,7 +5,9 @@ import type { Padding } from "./Padding";
  * The page's chrome, in CSS px, as its cascade holds it: `gap` between two
  * tiles, across and down; `padding` between the grid's box and the tiles at
  * its edges; a pane's `header` and its `border`; the tray's row
- * (`trayRow`), which the grid gives up while the tray shows; and the docked
- * panel's column (`dock`).
+ * (`trayRow`), which the grid gives up while the tray shows; the docked
+ * panel's column (`dock`); and what the window gives up around the stage —
+ * the strip's column on its left (`strip`) and the deck's bar above it
+ * (`bar`).
  */
-export type Chrome = { gap: number, padding: Padding, header: number, border: number, trayRow: number, dock: number, };
+export type Chrome = { gap: number, padding: Padding, header: number, border: number, trayRow: number, dock: number, strip: number, bar: number, };

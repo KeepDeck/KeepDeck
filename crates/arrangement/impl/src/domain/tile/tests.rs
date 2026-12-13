@@ -1,10 +1,14 @@
 use keepdeck_lifecycle_api::{PaneId, TeamId};
 use keepdeck_terminal_api::{cells_in, CellFacts, CellMetrics, Fit, Grid, StageArea};
 
-use super::{first_size, stage_of, FirstSize, Missing, StageMeasure, TileAsk, TileRefusal};
-use crate::domain::chrome::{Chrome, Padding};
+use super::{
+    first_size, grids_at_reference, stage_of, FirstSize, Missing, Reference3, StageMeasure,
+    TileAsk, TileRefusal,
+};
+use crate::domain::chrome::{Chrome, Padding, Reference};
 use crate::domain::frame::{frame, FrameAsk, StageView};
-use crate::domain::shape::Shape;
+use crate::domain::shape::tests::{leaf, split};
+use crate::domain::shape::{Axis, Shape};
 
 /// The page's chrome, as its cascade holds it.
 const CHROME: Chrome = Chrome {
@@ -19,6 +23,8 @@ const CHROME: Chrome = Chrome {
     border: 1.0,
     tray_row: 30.0,
     dock: 341.0,
+    strip: 58.0,
+    bar: 30.0,
 };
 
 /// A cell of 16 × 32 physical px at 2×: 8 × 16 CSS px, overlay scrollbars.
@@ -347,4 +353,88 @@ fn a_pane_of_no_member_is_refused_whatever_the_facts() {
         first_size(&stranger, None, None, None),
         Err(TileRefusal::NotAMember)
     );
+}
+
+/// The reference the arrangement is judged in: the least window, 800 × 500,
+/// with [`CHROME`] and [`CELL`].
+const AT: Reference3 = Reference3 {
+    reference: Reference {
+        width: 800.0,
+        height: 500.0,
+    },
+    chrome: CHROME,
+    cell: CELL,
+};
+
+#[test]
+fn the_reference_stage_is_the_window_less_the_strip_and_the_bar() {
+    assert_eq!(
+        AT.stage(),
+        StageArea {
+            width: 742.0,
+            height: 470.0,
+        }
+    );
+}
+
+#[test]
+fn a_tile_s_grid_at_the_reference_is_its_first_size_at_the_reference_stage() {
+    for n in 1..=16 {
+        let members: Vec<u64> = (1..=n).collect();
+        let grids = grids_at_reference(&AT, &Shape::Even, &panes(&members));
+        assert_eq!(grids.len(), members.len(), "every member, n = {n}");
+        for &pane in &members {
+            let asked = TileAsk {
+                stage: Some(StageMeasure {
+                    area: AT.stage(),
+                    n: Some(N),
+                    dock: false,
+                }),
+                ..ask(pane, &members, view(&[], None))
+            };
+            assert_eq!(
+                Ok(FirstSize::Ready {
+                    grid: grids[&PaneId(pane)]
+                }),
+                sized(&asked),
+                "pane {pane} of {n}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_team_is_judged_at_the_reference_with_every_member_on_a_tile() {
+    // At 800 × 500, five in the even grid: a row of three over a row of two.
+    let grids = grids_at_reference(&AT, &Shape::Even, &panes(&[1, 2, 3, 4, 5]));
+    assert_eq!(grids[&PaneId(1)], Grid { cols: 29, rows: 12 });
+    assert_eq!(grids[&PaneId(5)], Grid { cols: 45, rows: 12 });
+}
+
+#[test]
+fn an_arrangement_s_grids_at_the_reference_are_its_tiles_counted_there() {
+    // Lead and others at 1440 × 900: the lead 102 × 52, four others 67 × 11.
+    let wide = Reference3 {
+        reference: Reference {
+            width: 1440.0,
+            height: 900.0,
+        },
+        ..AT
+    };
+    let others = (2..=5).map(|id| (1.0, leaf(id))).collect();
+    let tree = split(
+        Axis::Across,
+        vec![(3.0, leaf(1)), (2.0, split(Axis::Down, others))],
+    );
+    let grids = grids_at_reference(&wide, &Shape::Custom(tree), &panes(&[1, 2, 3, 4, 5]));
+    assert_eq!(
+        grids[&PaneId(1)],
+        Grid {
+            cols: 102,
+            rows: 52
+        }
+    );
+    for id in 2..=5 {
+        assert_eq!(grids[&PaneId(id)], Grid { cols: 67, rows: 11 }, "pane {id}");
+    }
 }
