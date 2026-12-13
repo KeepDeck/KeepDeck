@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WindowPhase } from "../ipc/generated/window/WindowPhase";
+import { log } from "../ipc/log";
+import { RESUBSCRIBE_MS } from "./keptSubscription";
 import { createWindowPhase, SHELL_HEIGHT, SHELL_WIDTH, type WindowPhaseOnPage } from "./windowPhase";
 
 /** The settled window `n`, its view `width` × `height`. */
@@ -28,8 +30,9 @@ const shell = () => ({
 let owner: WindowPhaseOnPage | null = null;
 
 /** The owner started on this page, in a viewport of `width` × `height`, and
- *  how the window's door tells it a phase. */
-function started(width: number, height: number) {
+ *  how the window's door tells it a phase — the door's subscriptions, each
+ *  made as `subscribe` answers it. */
+function started(width: number, height: number, subscribe = vi.fn(() => Promise.resolve())) {
   resize(width, height);
   let tell: (phase: WindowPhase) => void = () => {
     throw new Error("the owner never subscribed");
@@ -37,11 +40,11 @@ function started(width: number, height: number) {
   owner = createWindowPhase({
     subscribe: (onPhase) => {
       tell = onPhase;
-      return Promise.resolve();
+      return subscribe();
     },
   });
   owner.start(document);
-  return { owner, tell: (phase: WindowPhase) => tell(phase) };
+  return { owner, tell: (phase: WindowPhase) => tell(phase), subscribe };
 }
 
 afterEach(() => {
@@ -49,6 +52,8 @@ afterEach(() => {
   owner = null;
   document.documentElement.style.removeProperty(SHELL_WIDTH);
   document.documentElement.style.removeProperty(SHELL_HEIGHT);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe("the window's phase on the page", () => {
@@ -97,6 +102,22 @@ describe("the window's phase on the page", () => {
     expect(shell()).toEqual({ width: "1280px", height: "800px" });
     expect(owner.inView()).toBe(6);
     expect(told, "each resize lays the shell anew and says so").toBe(2);
+  });
+
+  it("subscribes again after a subscription that failed, and lays the shell by what the new one hears", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    const subscribe = vi.fn(() => Promise.resolve());
+    subscribe.mockRejectedValueOnce(new Error("no app"));
+    const { owner, tell } = started(1280, 800, subscribe);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(warn).toHaveBeenCalledWith("web:window", expect.stringContaining("no app"));
+
+    await vi.advanceTimersByTimeAsync(RESUBSCRIBE_MS);
+    expect(subscribe).toHaveBeenCalledTimes(2);
+    tell(settled(8, 1280, 800));
+    expect(shell()).toEqual({ width: "1280px", height: "800px" });
+    expect(owner.inView()).toBe(8);
   });
 
   it("drops the fact once the phase leaves settled", () => {

@@ -18,6 +18,7 @@ import type { WindowPhase } from "../ipc/generated/window/WindowPhase";
 import { log } from "../ipc/log";
 import type { windowSubscribe } from "../ipc/window";
 import { shellBox } from "../presentation/stage/shellBox";
+import { keepSubscribed } from "./keptSubscription";
 
 /** The root's variables the shell's width and height stand in. */
 export const SHELL_WIDTH = "--kd-shell-width";
@@ -30,7 +31,8 @@ export interface WindowPhaseDoors {
 
 export interface WindowPhaseOnPage {
   /** Hear the window's phase, and lay `page`'s shell by it and by its
-   *  window's viewport, from now on. Once per page life. */
+   *  window's viewport, from now on; a subscription that failed is made
+   *  again. Once per page life. */
   start(page: Document): void;
   /** The phase last heard; none before the first. */
   phase(): WindowPhase | null;
@@ -47,6 +49,7 @@ export function createWindowPhase(doors: WindowPhaseDoors): WindowPhaseOnPage {
   let phase: WindowPhase | null = null;
   let inView: number | null = null;
   const listeners = new Set<() => void>();
+  let unlisten: (() => void) | null = null;
   let disposed = false;
 
   /** The shell decided and set, and the fact held with it, in one run; then
@@ -79,9 +82,11 @@ export function createWindowPhase(doors: WindowPhaseDoors): WindowPhaseOnPage {
       if (disposed || page !== null) return;
       page = next;
       page.defaultView?.addEventListener("resize", lay);
-      doors.subscribe(heard).catch((error: unknown) => {
-        log.warn("web:window", `subscribing to the window's phase failed: ${String(error)}`);
-      });
+      // Every launch waits on the phase: the subscription is kept.
+      unlisten = keepSubscribed(
+        () => doors.subscribe(heard),
+        (error) => log.warn("web:window", `subscribing to the window's phase failed: ${String(error)}`),
+      );
     },
     phase: () => phase,
     inView: () => inView,
@@ -94,6 +99,8 @@ export function createWindowPhase(doors: WindowPhaseDoors): WindowPhaseOnPage {
     dispose() {
       disposed = true;
       page?.defaultView?.removeEventListener("resize", lay);
+      unlisten?.();
+      unlisten = null;
       listeners.clear();
     },
   };
