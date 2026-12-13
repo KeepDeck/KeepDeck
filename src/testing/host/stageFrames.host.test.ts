@@ -251,4 +251,29 @@ describe("the stage's frames, on the host", () => {
     expect(filled.frameCalls[0]).toBeGreaterThan(filled.tookAt ?? Infinity);
     expect(teams.map(({ ws }) => frameOf(second, ws))).toEqual(before);
   });
+
+  it("writes nothing while the frame door does not answer: the stage's action failed and said in the hint channel, the view as it was — written once the door answers again", async () => {
+    const mark = host().tape.length;
+    const d = (deck = await startDeck(host()));
+    await chromeTaken(mark);
+    // A team of two, open on the stage.
+    const ws = await d.workspaceUp();
+    const lead = await d.addAgent({ role: "lead" });
+    await d.upAndBound(lead);
+    const team = d.pane(lead).team.teamId;
+    const stage = d.runtime.stageActions;
+    expect(await stage.enterTeam(ws.id, team)).toEqual(DONE);
+    const member = await d.memberUp(team, "impl-1");
+    const viewOf = () => d.runtime.deckStore.getSnapshot().viewByWs[ws.id];
+    const before = viewOf();
+    // The IPC under the frame door breaks: the deck minimizing the member
+    // makes has no frame in, and none comes.
+    const answer = host().fail("arrangement_frame");
+    expect(await stage.flipMinimized(ws.id, member)).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
+    expect(d.runtime.hints.current()).toEqual({ kind: "stageFailed", fault: { kind: "unreachable" } });
+    expect(viewOf()).toEqual(before);
+    answer();
+    expect(await stage.flipMinimized(ws.id, member)).toEqual(DONE);
+    expect(viewOf()?.minimized).toEqual([member]);
+  });
 });

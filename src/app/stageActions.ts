@@ -9,12 +9,13 @@
  *
  * Each action is one write of the queue. One the frames' fault kept back
  * wrote nothing: the view stays as it was, and the action answers failed,
- * the fault's code logged. One the runtime outlived wrote nothing either,
- * and answers gone.
+ * the fault's code logged and said in the hint channel. One the runtime
+ * outlived wrote nothing either, and answers gone, saying nothing.
  */
 import type { FrameFault } from "../ipc/arrangement";
 import { revealOn } from "../presentation/paneViewActions";
 import type { DeckDraft, DeckWrites } from "./deckWrites";
+import type { HintChannel } from "./hintChannel";
 import { logFrameFault } from "./stageFrames";
 
 /** How an action of the stage ended: written, or kept back by the frames'
@@ -41,13 +42,14 @@ export interface StageActions {
 
 const DONE: StageOutcome = { kind: "done" };
 
-export function createStageActions(writes: DeckWrites): StageActions {
+export function createStageActions(writes: DeckWrites, hints: Pick<HintChannel, "show">): StageActions {
   /** One write of the queue, planned by `plan` on its draft. */
   async function written(plan: (draft: DeckDraft) => void): Promise<StageOutcome> {
     const done = await writes.write(plan);
     if (done.kind === "written") return DONE;
     if (done.kind === "gone") return done;
     logFrameFault("the stage wrote nothing", done.fault);
+    hints.show({ kind: "stageFailed", fault: done.fault });
     return { kind: "failed", fault: done.fault };
   }
 

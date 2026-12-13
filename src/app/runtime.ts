@@ -247,7 +247,7 @@ export function createAppRuntime(
   // The stage's writer: the view's actions that move a frame's key — a team
   // entered or left, a pane minimized, back from the tray, maximized, woken,
   // revealed — each one write of that queue.
-  const stageActions = createStageActions(deckWrites);
+  const stageActions = createStageActions(deckWrites, hints);
   const paneViewActions = createPaneViewActions(stageActions, paneInputFocus);
   // A deck command is durable only once a saved deck at or past its
   // revision is on disk: the machine hears every save — again after a

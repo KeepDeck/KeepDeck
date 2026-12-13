@@ -5,6 +5,7 @@ import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { log } from "../ipc/log";
 import { createDeckStore, type DeckStore } from "./deckStore";
 import { deckQueue } from "./deckWrites.test-support";
+import { createHintChannel } from "./hintChannel";
 import { createStageActions, type StageActions, type StageOutcome } from "./stageActions";
 
 /** One workspace: team-1 of pane-1 and pane-2, open; team-2 of pane-3,
@@ -36,13 +37,15 @@ afterEach(() => {
 });
 
 /** The stage's writer over the real deck, its one queue of writes and the
- * real frames, through a test frame door; the first fill given its turn. */
+ * real frames, through a test frame door, saying its faults in the real hint
+ * channel; the first fill given its turn. */
 async function rig(state: DeckState) {
   const store = createDeckStore(state);
   const queue = deckQueue(store);
-  disposals.push(queue.dispose);
+  const hints = createHintChannel();
+  disposals.push(queue.dispose, hints.dispose);
   await flush();
-  return { store, stage: createStageActions(queue.writes), ...queue };
+  return { store, hints, stage: createStageActions(queue.writes, hints), ...queue };
 }
 
 const viewOf = (store: DeckStore) => store.getSnapshot().viewByWs["ws-1"];
@@ -71,7 +74,13 @@ describe("the stage's writer", () => {
     expect(deck.unframed).toEqual([]);
   });
 
-  it("writes nothing on the frames' fault: the view as it was, the action failed, its code logged", async () => {
+  it("says nothing in the hint channel of an action written", async () => {
+    const deck = await rig(deckWith());
+    expect(await deck.stage.flipMinimized("ws-1", "pane-1")).toEqual(DONE);
+    expect(deck.hints.current()).toBeNull();
+  });
+
+  it("writes nothing on the frames' fault: the view as it was, the action failed, its code logged and said in the hint channel", async () => {
     const warn = vi.spyOn(log, "warn");
     const deck = await rig(deckWith());
     const before = deck.store.getSnapshot();
@@ -79,6 +88,7 @@ describe("the stage's writer", () => {
     expect(await deck.stage.flipMinimized("ws-1", "pane-1")).toEqual({ kind: "failed", fault: { kind: "refused", why: { kind: "noChrome" } } });
     expect(deck.store.getSnapshot()).toBe(before);
     expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining('"noChrome"'));
+    expect(deck.hints.current()).toEqual({ kind: "stageFailed", fault: { kind: "refused", why: { kind: "noChrome" } } });
     // The queue goes on.
     expect(await deck.stage.flipMinimized("ws-1", "pane-1")).toEqual(DONE);
     expect(viewOf(deck.store)?.minimized).toEqual(["pane-1"]);
@@ -98,6 +108,8 @@ describe("the stage's writer", () => {
     expect(await waiting).toEqual({ kind: "gone" });
     expect(await after).toEqual({ kind: "gone" });
     expect(deck.store.getSnapshot()).toBe(before);
+    // Nothing was kept back: the runtime went, and the channel says nothing.
+    expect(deck.hints.current()).toBeNull();
   });
 
   it("reveals a pane as one write: the frame of the deck it makes prepared once, asked once, and in when it is written", async () => {

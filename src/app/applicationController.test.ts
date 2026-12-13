@@ -11,6 +11,7 @@ import { intentOutcomeText } from "../presentation/lifecycleWords";
 import { resumeOutcomeText } from "../presentation/resumeWords";
 import { createDeckStore } from "./deckStore";
 import { deckQueue } from "./deckWrites.test-support";
+import { createHintChannel } from "./hintChannel";
 import {
   createApplicationController,
   type ApplicationOrchestrator,
@@ -87,11 +88,12 @@ afterEach(() => {
 });
 
 /** The real stage's writer over `deck`, through the deck's one queue of
- * writes and a test frame door. */
+ * writes and a test frame door, saying its faults in the real hint channel. */
 function stageOver(deck: ReturnType<typeof createDeckStore>) {
   const queue = deckQueue(deck);
-  disposals.push(queue.dispose);
-  return { stage: createStageActions(queue.writes), door: queue.door };
+  const hints = createHintChannel();
+  disposals.push(queue.dispose, hints.dispose);
+  return { stage: createStageActions(queue.writes, hints), door: queue.door };
 }
 
 /** Past every promise and timer queued so far. */
