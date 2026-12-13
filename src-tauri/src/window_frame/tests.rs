@@ -1,0 +1,275 @@
+//! The glue of the app's window: the window Tauri is asked for at a
+//! placement, the screens read in points, tauri.conf.json leaving the frame
+//! to the machine, and the app on Tauri's test runtime — composed as the
+//! host harness composes it — whose window is the one its machine built,
+//! from the frame kept in the home, and whose changes are read anew for the
+//! machine. The test runtime keeps no window's place or size, so where the
+//! window stands is the domain's tests' and the real window's
+//! (scripts/smoke-window.sh).
+
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use keepdeck_window::domain::frame::{
+    Frame, Placement, Point, Rect, Screen, Seen, Size, DEFAULT_SIZE, MIN_FRAME,
+};
+use keepdeck_window::domain::machine::State;
+use keepdeck_window::infrastructure::file::WINDOW_FILE;
+use keepdeck_window::infrastructure::WindowFrame;
+use tauri::{Manager, PhysicalPosition, PhysicalSize, WindowEvent};
+
+use super::{on_window_event, screen, window_config, MAIN};
+use crate::test_app;
+
+/// The window tauri.conf.json declares, as Tauri reads it.
+fn entry() -> tauri::utils::config::WindowConfig {
+    let context = test_app::context();
+    let windows = &context.config().app.windows;
+    assert_eq!(windows.len(), 1, "the app has one window");
+    windows[0].clone()
+}
+
+#[test]
+fn a_window_is_asked_for_at_its_placement() {
+    let placement = Placement {
+        at: Some(Point { x: 10.0, y: -20.5 }),
+        size: Size {
+            width: 1000.0,
+            height: 700.25,
+        },
+        min: MIN_FRAME,
+    };
+    let config = window_config(&entry(), &placement);
+    assert_eq!((config.x, config.y), (Some(10.0), Some(-20.5)));
+    assert_eq!((config.width, config.height), (1000.0, 700.25));
+    assert_eq!(
+        (config.min_width, config.min_height),
+        (Some(800.0), Some(500.0))
+    );
+}
+
+#[test]
+fn a_window_with_no_frame_kept_is_placed_by_the_system_at_the_default_size() {
+    let config = window_config(&entry(), &Frame::default().placement(&[]));
+    assert_eq!((config.x, config.y), (None, None));
+    assert_eq!((config.width, config.height), (1280.0, 800.0));
+    assert_eq!(
+        (config.min_width, config.min_height),
+        (Some(800.0), Some(500.0))
+    );
+    assert_eq!(
+        DEFAULT_SIZE,
+        Size {
+            width: 1280.0,
+            height: 800.0
+        }
+    );
+}
+
+#[test]
+fn a_window_looks_as_tauri_conf_json_declares_it() {
+    let entry = entry();
+    let config = window_config(&entry, &Frame::default().placement(&[]));
+    assert_eq!(entry.label, MAIN);
+    assert_eq!(config.label, MAIN);
+    assert_eq!(config.title, "KeepDeck");
+    assert!(
+        entry.background_color.is_some(),
+        "the window's background is declared"
+    );
+    assert_eq!(config.background_color, entry.background_color);
+}
+
+/// The window's frame has one owner, its machine: the config leaves the
+/// window for the code to build, and names no frame of its own.
+#[test]
+fn tauri_conf_json_leaves_the_window_to_its_machine() {
+    let conf: serde_json::Value = serde_json::from_str(include_str!("../../tauri.conf.json"))
+        .expect("tauri.conf.json is JSON");
+    let windows = conf["app"]["windows"].as_array().expect("its windows");
+    assert_eq!(windows.len(), 1, "the app has one window");
+    let window = windows[0].as_object().expect("the window's entry");
+    assert_eq!(
+        window.get("create"),
+        Some(&serde_json::Value::Bool(false)),
+        "Tauri builds no window of its own"
+    );
+    for key in [
+        "width",
+        "height",
+        "minWidth",
+        "minHeight",
+        "x",
+        "y",
+        "fullscreen",
+    ] {
+        assert!(
+            !window.contains_key(key),
+            "tauri.conf.json names the window's {key}"
+        );
+    }
+}
+
+#[test]
+fn a_monitor_is_a_screen_in_points() {
+    // A retina screen right of the main one: Tauri gives pixels at 2.
+    let right = screen(
+        PhysicalPosition::new(3024, 0),
+        PhysicalSize::new(3840, 2160),
+        2.0,
+        false,
+    );
+    assert_eq!(
+        right,
+        Screen {
+            frame: Rect {
+                x: 1512.0,
+                y: 0.0,
+                width: 1920.0,
+                height: 1080.0
+            },
+            main: false
+        }
+    );
+    // Above and left of the main one, at 1.
+    let left = screen(
+        PhysicalPosition::new(-1920, -300),
+        PhysicalSize::new(1920, 1080),
+        1.0,
+        true,
+    );
+    assert_eq!(
+        left,
+        Screen {
+            frame: Rect {
+                x: -1920.0,
+                y: -300.0,
+                width: 1920.0,
+                height: 1080.0
+            },
+            main: true
+        }
+    );
+}
+
+/// The app, composed as the host harness composes it, builds its window
+/// through its machine, from the frame kept in the home: the hook reads the
+/// screens once, on the main thread, while the machine holds the frame
+/// read from the file; the window is the one the hook built — the test
+/// builds none — and it is in its slot by the time the machine has its
+/// view.
+#[test]
+fn the_app_s_window_is_built_by_its_machine_from_the_frame_kept() {
+    let home = crate::paths::keepdeck_home().expect("the test's home");
+    std::fs::write(
+        home.join(WINDOW_FILE),
+        r#"{"v":1,"rect":{"x":10.0,"y":20.0,"width":1000.0,"height":700.0},"fullscreen":false}"#,
+    )
+    .unwrap();
+    let journal = tempfile::tempdir().unwrap();
+    // As the hook reads the screens, the window is not built yet: what the
+    // machine holds then is what it asked the window built from.
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let asking = Arc::clone(&asked);
+    let app = crate::tests::mock_app(journal.path(), move |app| {
+        let saved = app.state::<WindowFrame>().state().borrow().value.saved;
+        asking.lock().unwrap().push((thread::current().id(), saved));
+        Vec::new()
+    });
+    let met = Arc::new(Mutex::new(None));
+    let meeting = Arc::clone(&met);
+    test_app::run_with_main_window(
+        app,
+        move |app, window| {
+            let windows: Vec<String> = app.webview_windows().into_keys().collect();
+            *meeting.lock().unwrap() = Some((window.label().to_owned(), windows));
+        },
+        |_, _| (),
+    );
+
+    let kept = Frame {
+        rect: Some(Rect {
+            x: 10.0,
+            y: 20.0,
+            width: 1000.0,
+            height: 700.0,
+        }),
+        fullscreen: false,
+    };
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [(thread::current().id(), kept)],
+        "read once, on the main thread, as the frame kept is built"
+    );
+    let (label, windows) = met.lock().unwrap().take().expect("the window came");
+    assert_eq!(label, MAIN);
+    assert_eq!(windows, [MAIN], "the app's one window is the machine's");
+}
+
+/// The machine's state once it has taken every event told it before: a
+/// display change told after them, and waited for, is taken after them.
+fn after_all(machine: &WindowFrame) -> State {
+    let mut states = machine.state();
+    let grace = states.borrow().value.grace;
+    machine.displays_changed();
+    let taken = tauri::async_runtime::block_on(async move {
+        let taken = states.wait_for(|at| at.value.grace != grace);
+        let taken = tokio::time::timeout(Duration::from_secs(30), taken).await;
+        taken.map(|at| at.map(|at| at.value.clone()))
+    });
+    taken
+        .expect("the machine took its events")
+        .expect("the machine runs")
+}
+
+/// Each change of the window's size or place is read anew and told to its
+/// machine; another event of the window is not. (A change of scale cannot be
+/// made outside Tauri.)
+#[test]
+fn the_window_s_changes_are_read_anew_and_told_to_its_machine() {
+    let journal = tempfile::tempdir().unwrap();
+    let app = crate::tests::mock_app(journal.path(), test_app::screens);
+    // Not the test runtime's window, which reads as nothing at the origin.
+    let away = Seen {
+        at: Point { x: 5.0, y: 5.0 },
+        view: Size {
+            width: 900.0,
+            height: 600.0,
+        },
+        fullscreen: false,
+    };
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let telling = Arc::clone(&told);
+    test_app::run_with_main_window(
+        app,
+        move |app, window| {
+            let machine = app.state::<WindowFrame>();
+            let window = window.as_ref().window();
+            for event in [
+                WindowEvent::Focused(true),
+                WindowEvent::Resized(PhysicalSize::new(1800, 1200)),
+                WindowEvent::Moved(PhysicalPosition::new(10, 10)),
+            ] {
+                machine.changed(away);
+                on_window_event(&window, &event);
+                telling.lock().unwrap().push(after_all(&machine).seen);
+            }
+        },
+        |_, _| (),
+    );
+
+    let read = Seen {
+        at: Point { x: 0.0, y: 0.0 },
+        view: Size {
+            width: 0.0,
+            height: 0.0,
+        },
+        fullscreen: false,
+    };
+    assert_eq!(
+        *told.lock().unwrap(),
+        [Some(away), Some(read), Some(read)],
+        "Focused, Resized, Moved"
+    );
+}

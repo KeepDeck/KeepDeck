@@ -6,7 +6,8 @@
 //! The pipe is JSON lines on stdin and stdout:
 //! - in: `{"id", "cmd", "args"}` — a command, by the name the page invokes it
 //!   by; `{"watch": name}` — forward the app's events of that name;
-//! - out: `{"ready": true}` once the app's setup has run; `{"id", "ok"}` or
+//! - out: `{"ready": true}` once the app's setup has run and its window's
+//!   machine has built the window; `{"id", "ok"}` or
 //!   `{"id", "error"}` per command; `{"channel", "index", "message"}` per
 //!   message of any channel a command was handed; `{"event", "payload"}` per
 //!   watched event; `{"display", …}` per call the window's terminal display
@@ -33,7 +34,7 @@ use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use std::io::BufRead;
 use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponse, InvokeResponseBody};
-use tauri::test::{mock_builder, mock_context, noop_assets, INVOKE_KEY};
+use tauri::test::{mock_builder, INVOKE_KEY};
 use tauri::webview::InvokeRequest;
 use tauri::Listener;
 
@@ -162,7 +163,7 @@ pub fn serve() {
     let window = |_: &tauri::AppHandle<_>| -> Box<dyn WindowDisplay> {
         Box::new(RecordingWindow::new(displayed))
     };
-    let app = crate::compose(mock_builder(), |_| Ok(()), owned, window)
+    let app = crate::compose(mock_builder(), |_| Ok(()), owned, window, crate::test_app::screens)
         .channel_interceptor(|_webview, callback, index, message| {
             match body(message) {
                 Ok(message) => say(Message { channel: callback.0, index, message: &message }),
@@ -170,7 +171,7 @@ pub fn serve() {
             }
             true
         })
-        .build(mock_context(noop_assets()))
+        .build(crate::test_app::context())
         .expect("the app builds on the test runtime");
     // The app's setup runs once the runtime is ready, inside its loop — so
     // the loop runs on this thread, as in the app, and the pipe beside it.
@@ -180,7 +181,8 @@ pub fn serve() {
         if when_ready.recv().is_err() {
             return;
         }
-        let webview = tauri::WebviewWindowBuilder::new(&handle, "main", Default::default()).build().expect("the page's webview");
+        // The page's window is the app's own, built by its machine.
+        let webview = crate::test_app::main_window(&handle);
         say(json!({ "ready": true }));
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
