@@ -10,7 +10,7 @@ use crate::domain::chrome::Reference;
 use crate::domain::frame::tests::boxes;
 use crate::domain::frame::{frame, FrameAsk, StageView};
 use crate::domain::shape::tests::{leaf, split, tree_of, Seeded};
-use crate::domain::shape::{Axis, Kept, Shape, Tree};
+use crate::domain::shape::{Axis, Kept, Shape, Side, Tree};
 use crate::domain::tile::tests::AT;
 use crate::domain::tile::{grids_at_reference, Reference3};
 
@@ -139,6 +139,29 @@ fn a_shape_that_is_the_even_grid_again_is_the_even_grid() {
         ],
     );
     assert_eq!(with(tree, &[1, 2, 3, 4, 5], &no_arrivals()), Shape::Even);
+}
+
+#[test]
+fn a_shape_of_the_even_grid_s_lines_out_of_the_deck_s_order_is_the_person_s() {
+    // The even grid of four, 3 and 4 swapped in its second row: no one
+    // left, no one came, and it stays the person's as it is.
+    let tree = split(
+        Axis::Down,
+        vec![
+            (
+                1.0,
+                split(Axis::Across, vec![(1.0, leaf(1)), (1.0, leaf(2))]),
+            ),
+            (
+                1.0,
+                split(Axis::Across, vec![(1.0, leaf(4)), (1.0, leaf(3))]),
+            ),
+        ],
+    );
+    assert_eq!(
+        with(tree.clone(), &[1, 2, 3, 4], &no_arrivals()),
+        Shape::Custom(tree)
+    );
 }
 
 #[test]
@@ -372,6 +395,38 @@ fn a_newcomer_too_small_anyway_halves_the_largest_tile_not_the_first() {
     assert_eq!(
         got.group_of(PaneId(8)),
         Some(&split(Axis::Across, vec![(1.0, leaf(3)), (1.0, leaf(8))]))
+    );
+}
+
+#[test]
+fn a_newcomer_that_would_shrink_a_neighbour_too_small_halves_the_largest_but_the_lead_s() {
+    // 2 holds 35 × 3 at 800 × 500 over 3 at four times its height. The
+    // newcomer after 3 would hold a tile of its own large enough, and leave
+    // 2 a row: 3, the largest but the lead's, is halved across instead.
+    let tree = split(
+        Axis::Across,
+        vec![(3.0, leaf(1)), (2.0, column(&[(1.0, 2), (4.0, 3)]))],
+    );
+    let panes = [1, 2, 3].map(PaneId);
+    let before = grids_at_reference(&AT, &Shape::Custom(tree.clone()), &panes);
+    assert_eq!(before[&PaneId(2)], Grid { cols: 35, rows: 3 });
+    let mut general = tree.clone();
+    general.stand_beside(PaneId(3), PaneId(4), Side::After);
+    let shrunk = grids_at_reference(&AT, &Shape::Custom(general), &[1, 2, 3, 4].map(PaneId));
+    let (two, four) = (shrunk[&PaneId(2)], shrunk[&PaneId(4)]);
+    assert!(two.rows < 2, "by the general rule 2 holds {two:?}");
+    assert!(four.cols >= 20 && four.rows >= 2, "and 4 {four:?}");
+
+    let halved = split(Axis::Across, vec![(1.0, leaf(3)), (1.0, leaf(4))]);
+    assert_eq!(
+        with(tree, &[1, 2, 3, 4], &no_arrivals()),
+        Shape::Custom(split(
+            Axis::Across,
+            vec![
+                (3.0, leaf(1)),
+                (2.0, split(Axis::Down, vec![(1.0, leaf(2)), (4.0, halved)])),
+            ],
+        ))
     );
 }
 
