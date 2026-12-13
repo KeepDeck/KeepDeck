@@ -39,6 +39,17 @@ export function paneDisplayTitle(
   );
 }
 
+/** The display title (`paneDisplayTitle`) of the pane `paneId` names, by its
+ * place in `ws`'s panes — or null for a pane `ws` does not have. */
+export function paneTitleIn(
+  ws: { readonly panes: readonly Pane[] },
+  paneId: string,
+  agents: readonly TitleAgent[],
+): string | null {
+  const index = ws.panes.findIndex((pane) => pane.id === paneId);
+  return index < 0 ? null : paneDisplayTitle(ws.panes[index], index, agents);
+}
+
 /** The title a pane's journal record freezes at seal time: the manual name,
  * else the cleaned terminal auto title — never the derived "Agent N" (that is
  * positional, meaningless once the pane is gone). */
