@@ -3029,6 +3029,7 @@ dependencies = [
  "keepdeck-purity",
  "proptest",
  "serde",
+ "serde_json",
  "ts-rs",
 ]
 

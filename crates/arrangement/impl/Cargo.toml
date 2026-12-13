@@ -16,5 +16,7 @@ ts-rs = "12"
 [dev-dependencies]
 # The domain held pure, read from its source.
 keepdeck-purity = { path = "../../keepdeck-purity" }
+# The step-0 parity fixture, read by the frame's parity test.
+serde_json = "1"
 # The frame's property: no holes, whatever the box, the chrome and the view.
 proptest = { version = "1", default-features = false, features = ["std"] }

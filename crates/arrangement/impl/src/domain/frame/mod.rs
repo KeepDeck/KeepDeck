@@ -11,6 +11,8 @@ use super::chrome::Chrome;
 use super::even;
 
 #[cfg(test)]
+mod parity;
+#[cfg(test)]
 mod tests;
 
 /// What a frame is asked for: a `team`, its `members` in the deck's order,

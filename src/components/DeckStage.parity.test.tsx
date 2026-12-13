@@ -27,7 +27,8 @@ import { deckStageCallbacks, deckStageProps, mountStage, stageElement } from "./
  * and is only ever read here. What the model takes for granted of the boxes
  * between the stage's corner and a tile is asserted on the same cascade. The
  * file it writes is the reference the even arrangement that replaces this
- * grid must reproduce.
+ * grid must reproduce: it lives beside the frame that is held to it, in
+ * crates/arrangement/impl.
  */
 
 /** The stage boxes (`.deck__workspace`) the reference is laid on. Inputs:
@@ -345,6 +346,6 @@ describe("DeckStage — the even grid's parity reference", () => {
     // that leaves every box the same but moves a value by f64 noise — the
     // same operations in another order — fails here too. Such a diff moves
     // only the last digits, well within tolerancePx, and `-u` takes it.
-    await expect(reference).toMatchFileSnapshot("./DeckStage.parity.json");
+    await expect(reference).toMatchFileSnapshot("../../crates/arrangement/impl/src/domain/frame/parity.json");
   }, 60_000);
 });
