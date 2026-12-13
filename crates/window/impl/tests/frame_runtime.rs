@@ -10,12 +10,13 @@
 
 mod support;
 
-use std::sync::Arc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use keepdeck_window::domain::frame::{Frame, Point, Seen, Size};
 use keepdeck_window::domain::machine::{State, QUIET};
 use keepdeck_window::domain::port::{FrameStore, NotSaved, WindowControl};
+use keepdeck_window::infrastructure::handler::LOAD_LIMIT;
 use keepdeck_window::infrastructure::WindowFrame;
 use support::*;
 use tokio::time::{sleep, Instant};
@@ -73,6 +74,66 @@ async fn a_read_that_panicked_builds_the_window_at_the_default() {
         Arc::new(Broken),
     );
     until(&frame, building).await;
+    assert_eq!(window.calls(), [Call::Build(Frame::default())]);
+}
+
+/// A store whose read says it was asked, then answers — the frame kept —
+/// only once it is let go, or its gate is gone.
+struct Hung {
+    asked: tokio::sync::mpsc::UnboundedSender<()>,
+    gate: Mutex<mpsc::Receiver<()>>,
+}
+
+impl FrameStore for Hung {
+    fn load(&self) -> Option<Frame> {
+        let _ = self.asked.send(());
+        let _ = self.gate.lock().unwrap().recv();
+        Some(windowed(KEPT))
+    }
+
+    fn save(&self, _: &Frame) -> Result<(), NotSaved> {
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_with_no_answer_builds_the_window_at_the_default_once_its_limit_passed() {
+    let (answer, gate) = mpsc::channel();
+    let (asked, mut read) = tokio::sync::mpsc::unbounded_channel();
+    let window = Arc::new(Window::default());
+    let frame = WindowFrame::start(
+        Arc::clone(&window) as Arc<dyn WindowControl>,
+        Arc::new(Hung {
+            asked,
+            gate: Mutex::new(gate),
+        }),
+    );
+    read.recv().await.expect("the frame is read");
+    // Paused time does not move by itself while the read blocks: moved here.
+    tokio::time::advance(LOAD_LIMIT - Duration::from_millis(1)).await;
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        window.calls().is_empty(),
+        "within the limit, the read is waited for"
+    );
+    tokio::time::advance(Duration::from_millis(1)).await;
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        building(&frame.state().borrow().value),
+        "built once the limit passed"
+    );
+    assert_eq!(window.calls(), [Call::Build(Frame::default())]);
+    // The read answers late: the window stays as it was built.
+    answer.send(()).unwrap();
+    sleep(QUIET).await;
+    assert!(
+        building(&frame.state().borrow().value),
+        "still the window built"
+    );
     assert_eq!(window.calls(), [Call::Build(Frame::default())]);
 }
 
