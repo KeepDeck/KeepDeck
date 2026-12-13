@@ -1,7 +1,7 @@
 //! The runtime's rules, each on the smallest machine that shows it. Every rule
 //! in the README names its test here.
 use keepdeck_fsm::{stay, to, Next, Owed};
-use keepdeck_fsm_runtime::{supervised, At, Effects, Events, Runtime};
+use keepdeck_fsm_runtime::{supervised, At, Effects, Events, Latest, Runtime};
 use std::future::Future;
 use std::sync::{mpsc as std_mpsc, Arc, Mutex, OnceLock};
 use std::task::{Context, Waker};
@@ -517,4 +517,23 @@ async fn supervised_work_ends_in_an_outcome_a_panic_included() {
     assert_eq!(supervised(|| Ok(7)).await, Ok(7));
     assert_eq!(supervised(|| Err::<u8, _>("refused".to_string())).await, Err("refused".to_string()));
     assert_eq!(supervised(|| -> Result<u8, String> { panic!("inside the work") }).await, Err("the work panicked".to_string()));
+}
+
+#[test]
+fn a_write_asked_earlier_that_comes_after_a_later_one_does_not_run() {
+    let latest = Latest::default();
+    let ran = Mutex::new(Vec::new());
+    latest.run(2, || ran.lock().unwrap().push(2));
+    latest.run(1, || ran.lock().unwrap().push(1));
+    assert_eq!(*ran.lock().unwrap(), [2], "the earlier write came last");
+}
+
+#[test]
+fn writes_that_come_in_the_order_asked_all_run() {
+    let latest = Latest::default();
+    let ran = Mutex::new(Vec::new());
+    latest.run(1, || ran.lock().unwrap().push(1));
+    latest.run(2, || ran.lock().unwrap().push(2));
+    latest.run(3, || ran.lock().unwrap().push(3));
+    assert_eq!(*ran.lock().unwrap(), [1, 2, 3]);
 }

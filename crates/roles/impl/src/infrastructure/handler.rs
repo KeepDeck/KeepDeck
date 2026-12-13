@@ -4,10 +4,10 @@
 //! event of the ask it was for, because the framework recovers nothing.
 //! Answers go to whoever awaits them.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
-use keepdeck_fsm_runtime::{supervised, Effects, Events};
+use keepdeck_fsm_runtime::{supervised, Effects, Events, Latest};
 
 use super::PendingReplies;
 use crate::domain::file::FolderFault;
@@ -26,6 +26,9 @@ pub struct Handler {
     folder: Arc<dyn RoleFolder>,
     briefed: Arc<dyn BriefedStore>,
     replies: PendingReplies,
+    /// The fingerprint's saves, latest-asked-last: unordered, a save asked
+    /// earlier could land after a later one and store a fingerprint the
+    /// teams were briefed past.
     saves: Arc<Latest>,
     /// The saves asked for so far — each one's number in [`Latest`].
     saves_asked: u64,
@@ -34,28 +37,6 @@ pub struct Handler {
 impl Handler {
     pub fn new(folder: Arc<dyn RoleFolder>, briefed: Arc<dyn BriefedStore>, replies: PendingReplies) -> Handler {
         Handler { folder, briefed, replies, saves: Arc::default(), saves_asked: 0 }
-    }
-}
-
-/// Writes that land latest-asked-last. Each runs as blocking work of its
-/// own, and two of them start in no set order: unordered, a save asked
-/// earlier could land after a later one and store a fingerprint the teams
-/// were briefed past.
-#[derive(Default)]
-struct Latest {
-    /// The number of the last write that ran.
-    ran: Mutex<u64>,
-}
-
-impl Latest {
-    /// Run `write`, numbered `asked`, unless a later one ran already; one at
-    /// a time.
-    fn run(&self, asked: u64, write: impl FnOnce()) {
-        let mut ran = self.ran.lock().unwrap_or_else(PoisonError::into_inner);
-        if asked > *ran {
-            write();
-            *ran = asked;
-        }
     }
 }
 
@@ -136,20 +117,5 @@ impl Effects<Effect, Event> for Handler {
                 });
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_write_asked_earlier_does_not_run_after_a_later_one() {
-        let latest = Latest::default();
-        let ran = Mutex::new(Vec::new());
-        latest.run(2, || ran.lock().unwrap().push(2));
-        latest.run(1, || ran.lock().unwrap().push(1));
-        latest.run(3, || ran.lock().unwrap().push(3));
-        assert_eq!(*ran.lock().unwrap(), [2, 3]);
     }
 }

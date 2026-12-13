@@ -2,6 +2,7 @@
 
 use keepdeck_fsm::{Next, Owed, Work};
 use std::future::Future;
+use std::sync::{Mutex, PoisonError};
 
 pub mod request;
 mod timers;
@@ -68,6 +69,28 @@ pub async fn supervised<T: Send + 'static>(work: impl FnOnce() -> Result<T, Stri
         Ok(result) => result,
         Err(error) if error.is_panic() => Err("the work panicked".into()),
         Err(_) => Err("the work was cancelled".into()),
+    }
+}
+
+/// Writes that land latest-asked-last. A handler numbers each write as it
+/// is asked, and each runs as blocking work of its own — so two of them
+/// start in no set order: unordered, a write asked earlier could land after
+/// a later one and store what the later one replaced.
+#[derive(Default)]
+pub struct Latest {
+    /// The number of the last write that ran.
+    ran: Mutex<u64>,
+}
+
+impl Latest {
+    /// Run `write`, numbered `asked`, unless a later one ran already; one at
+    /// a time.
+    pub fn run(&self, asked: u64, write: impl FnOnce()) {
+        let mut ran = self.ran.lock().unwrap_or_else(PoisonError::into_inner);
+        if asked > *ran {
+            write();
+            *ran = asked;
+        }
     }
 }
 
