@@ -377,12 +377,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// How the app's window attaches its display: below its page on macOS, and
-/// nowhere elsewhere.
+/// How the app's window attaches its display: below its page on macOS — the
+/// window the hook built, from its slot in `app`'s state — and nowhere
+/// elsewhere.
 pub fn window_display(app: &tauri::AppHandle) -> Box<dyn WindowDisplay> {
     #[cfg(target_os = "macos")]
     {
-        Box::new(macos::MacWindow::new(app.clone()))
+        use tauri::Manager as _;
+        let window = app.state::<crate::window_frame::MainWindow<tauri::Wry>>();
+        Box::new(macos::MacWindow::new(window.inner().clone()))
     }
     #[cfg(not(target_os = "macos"))]
     {
