@@ -99,6 +99,14 @@ describe("useDeckDragCancel — the deck ends the app's pointer drag when it mov
     expect(drags.current()).not.toBeNull();
   });
 
+  it("stops weighing the deck once it is gone", () => {
+    act(() => root.render(createElement(DragManagerProvider, { manager: drags }, null)));
+    startGesture();
+    dispatch({ type: "selectWorkspace", id: "ws-2" });
+    expect(cancels).toEqual([]);
+    expect(drags.current()).not.toBeNull();
+  });
+
   it("ends a drag holding a tile when that tile leaves the stage, not another", () => {
     startGesture(["p1"]);
     dispatch({ type: "closeAgent", wsId: "ws-1", paneId: "p2", at: AT });
