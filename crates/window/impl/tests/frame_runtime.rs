@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use keepdeck_window::domain::frame::{Frame, Point, Rect, Seen, Size};
 use keepdeck_window::domain::machine::{Phase, State, QUIET};
-use keepdeck_window::domain::port::{FrameStore, WindowControl};
+use keepdeck_window::domain::port::{FrameStore, NotSaved, WindowControl};
 use keepdeck_window::infrastructure::file::{FrameFile, WINDOW_FILE};
 use keepdeck_window::infrastructure::WindowFrame;
 use tokio::time::{sleep, sleep_until, Instant};
@@ -183,7 +183,7 @@ impl FrameStore for Broken {
         panic!("the store panicked on its read");
     }
 
-    fn save(&self, _: &Frame) -> Result<(), String> {
+    fn save(&self, _: &Frame) -> Result<(), NotSaved> {
         panic!("the store panicked on its save");
     }
 }

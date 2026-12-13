@@ -24,5 +24,15 @@ pub trait WindowControl: Send + Sync + 'static {
 pub trait FrameStore: Send + Sync + 'static {
     /// The frame stored, or none: never stored, or not readable as one.
     fn load(&self) -> Option<Frame>;
-    fn save(&self, frame: &Frame) -> Result<(), String>;
+    fn save(&self, frame: &Frame) -> Result<(), NotSaved>;
+}
+
+/// Why the store kept no frame. The world's words for it travel only as
+/// data, for the log: nothing decides by them.
+#[derive(Debug, PartialEq)]
+pub enum NotSaved {
+    /// The frame was not put in the store's form.
+    NotEncoded { why: String },
+    /// The store was not written.
+    NotWritten { why: String },
 }

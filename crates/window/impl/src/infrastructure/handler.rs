@@ -62,10 +62,16 @@ impl Effects<Effect, Event> for Handler {
                     let saved = supervised(move || {
                         let mut saved = Ok(());
                         saves.run(asked, || saved = store.save(&frame));
-                        saved
+                        Ok(saved)
                     });
-                    if let Err(e) = saved.await {
-                        log::warn!(target: LOG, "the frame was not saved: {e}");
+                    match saved.await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(not_saved)) => {
+                            log::warn!(target: LOG, "the frame was not saved: {not_saved:?}");
+                        }
+                        Err(none) => {
+                            log::warn!(target: LOG, "the frame's save gave no answer: {none}");
+                        }
                     }
                     None
                 });

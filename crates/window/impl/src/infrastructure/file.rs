@@ -21,7 +21,7 @@ use serde_json::Value;
 
 use super::LOG;
 use crate::domain::frame::{Frame, Rect};
-use crate::domain::port::FrameStore;
+use crate::domain::port::{FrameStore, NotSaved};
 
 /// The frame's file in KeepDeck's home.
 pub const WINDOW_FILE: &str = "window.json";
@@ -128,8 +128,9 @@ impl FrameStore for FrameFile {
         }
     }
 
-    fn save(&self, frame: &Frame) -> Result<(), String> {
-        write_atomic(&self.path, &encode(frame)?).map_err(|e| e.to_string())
+    fn save(&self, frame: &Frame) -> Result<(), NotSaved> {
+        let bytes = encode(frame).map_err(|why| NotSaved::NotEncoded { why })?;
+        write_atomic(&self.path, &bytes).map_err(|e| NotSaved::NotWritten { why: e.to_string() })
     }
 }
 
@@ -226,6 +227,18 @@ mod tests {
         let text =
             r#"{"v":2,"rect":{"x":10.0,"y":20.0,"width":1000.0,"height":700.0},"fullscreen":true}"#;
         assert_eq!(stored(text).1.load(), None);
+    }
+
+    #[test]
+    fn a_frame_that_could_not_be_written_is_said_not_written() {
+        let home = tempfile::tempdir().unwrap();
+        let not_a_folder = home.path().join("not-a-folder");
+        fs::write(&not_a_folder, "").unwrap();
+        let saved = FrameFile::new(not_a_folder.join(WINDOW_FILE)).save(&KEPT);
+        assert!(
+            matches!(saved, Err(NotSaved::NotWritten { .. })),
+            "{saved:?}"
+        );
     }
 
     #[test]
