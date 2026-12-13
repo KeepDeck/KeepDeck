@@ -41,17 +41,19 @@ pub(super) fn told(state: &mut State, roster: Roster) {
 }
 
 /// `team`'s row reconciled with its members as `state` holds them — its
-/// shape, and its step: a shape before as the shape is, the members a
-/// gesture minimised kept to those still members, none when none is — and
-/// the arrivals of its members taken off: they stand now.
+/// shape, and its step: a shape before as the shape is, what changed it as
+/// it was, the members a gesture minimised kept to those still members,
+/// none when none is — and the arrivals of its members taken off: they
+/// stand now.
 pub(super) fn reconcile_team(state: &mut State, team: &TeamId) {
     let members = state.panes_of(team);
     if let Some(row) = state.rows.get(team).cloned() {
         let shape = state.reconciled(team, &row.shape, &members);
         let undo = match row.undo {
-            Some(Step::Shape(before)) => {
-                Some(Step::Shape(state.reconciled(team, &before, &members)))
-            }
+            Some(Step::Shape { before, by }) => Some(Step::Shape {
+                before: state.reconciled(team, &before, &members),
+                by,
+            }),
             Some(Step::Minimized(panes)) => {
                 let kept: Vec<PaneId> = panes
                     .into_iter()

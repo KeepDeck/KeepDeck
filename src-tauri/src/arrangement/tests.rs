@@ -24,6 +24,7 @@ use keepdeck_arrangement::domain::frame::{frame, FrameAsk, FrameRefusal, StageVi
 use keepdeck_arrangement::domain::machine::{
     Arrival, Intent, Outcome, Refusal, Snapshot, State, TeamShape,
 };
+use keepdeck_arrangement::domain::offers::{Offer, Offers};
 use keepdeck_arrangement::domain::shape::{Axis, Part, Shape, Tree};
 use keepdeck_arrangement::domain::tile::{FirstSize, Missing, StageMeasure, TileAsk};
 use keepdeck_arrangement::infrastructure::Arrangement;
@@ -706,6 +707,26 @@ fn arranged() -> Tree {
     )
 }
 
+/// [`team`] as the page hears it, arranged with its members at `places` in
+/// its tree's order: pane 1 its lead, the even grid and lead + others
+/// offered, nothing to undo.
+fn arranged_as(places: &[u64]) -> TeamShape {
+    TeamShape {
+        team: team(),
+        custom: true,
+        places: places.iter().copied().map(PaneId).collect(),
+        lead: Some(PaneId(1)),
+        offers: Offers {
+            even: Offer::Open,
+            lead_others: Offer::Open,
+            undo: Offer::Refused {
+                refusal: Refusal::NothingToUndo,
+            },
+        },
+        undo: None,
+    }
+}
+
 /// [`arranged`], in the shapes' file's form.
 fn arranged_on_disk() -> Value {
     json!({"kind": "split", "axis": "across", "parts": [
@@ -817,11 +838,7 @@ fn a_fork_heard_is_on_disk_by_its_answer_and_stands_after_its_source_once_the_ma
 
     assert_eq!(
         snapshot.teams,
-        [TeamShape {
-            team: team(),
-            custom: true,
-            places: vec![PaneId(1), PaneId(2), PaneId(4), PaneId(3)],
-        }],
+        [arranged_as(&[1, 2, 4, 3])],
         "the fork right after its source, the deck's order notwithstanding"
     );
 }
@@ -863,11 +880,7 @@ fn an_arrival_naming_no_pane_as_its_source_is_answered_and_its_fork_stands_as_an
     assert!(state.arrivals.is_empty(), "no source kept");
     assert_eq!(
         Snapshot::of(&state).teams,
-        [TeamShape {
-            team: team(),
-            custom: true,
-            places: vec![PaneId(1), PaneId(2), PaneId(3), PaneId(4)],
-        }],
+        [arranged_as(&[1, 2, 3, 4])],
         "the fork after the newest, as any newcomer"
     );
 }

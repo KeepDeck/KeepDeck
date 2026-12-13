@@ -3,4 +3,4 @@
 /**
  * What the page asks of a team's arrangement.
  */
-export type Intent = { "kind": "undo" };
+export type Intent = { "kind": "undo" } | { "kind": "evenGrid" } | { "kind": "leadOthers" };

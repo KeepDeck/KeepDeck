@@ -337,11 +337,16 @@ function lastSnapshot(host: Host): object | null {
 function isTeamShape(value: unknown): value is TeamShape {
   if (!isJsonRecord(value)) return false;
   const places: unknown = value.places;
+  const offers: unknown = value.offers;
   return (
     typeof value.team === "string" &&
     typeof value.custom === "boolean" &&
     Array.isArray(places) &&
-    places.every((place: unknown) => typeof place === "string")
+    places.every((place: unknown) => typeof place === "string") &&
+    (value.lead === null || typeof value.lead === "string") &&
+    isJsonRecord(offers) &&
+    [offers.even, offers.leadOthers, offers.undo].every(isJsonRecord) &&
+    (value.undo === null || isJsonRecord(value.undo))
   );
 }
 

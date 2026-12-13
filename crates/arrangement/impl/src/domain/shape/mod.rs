@@ -69,11 +69,19 @@ pub enum Shape {
     Unreadable(Kept),
 }
 
-/// What Undo takes back: a team's `Shape` before a change, or the members a
-/// gesture `Minimized`.
+/// What changed a team's shape: the even grid chosen, or lead + others
+/// around `lead`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    EvenGrid,
+    LeadOthers { lead: PaneId },
+}
+
+/// What Undo takes back: a team's shape `before` a change, and what the
+/// change was (`by`); or the members a gesture `Minimized`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
-    Shape(Shape),
+    Shape { before: Shape, by: Change },
     Minimized(Vec<PaneId>),
 }
 

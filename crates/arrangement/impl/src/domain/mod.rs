@@ -10,11 +10,15 @@
 //! - [`frame`] — the frame of a team: its tiles, and the lines they stand on
 //!   as forms of the box's size, and each tile's hole as a form of the
 //!   stage's area;
+//! - [`lead`] — lead + others: the team's lead, and its shape around it —
+//!   the lead at the left, the others stacked at the right;
 //! - [`machine`] — the one arrangement of the app: the chrome the page fed
 //!   it, the cell the window's display told it, the reference window, and
 //!   the number of the last message it took; each team's members, its shape
 //!   and its Undo step, and the forks heard arriving — kept in the shapes'
 //!   file behind its store port, written as its work;
+//! - [`offers`] — what a team's ⋯ offers of its shape: whether each item can
+//!   be chosen now, and why not;
 //! - [`reconcile`] — a team's shape reconciled with its members: who left
 //!   goes, each newcomer stands where its rule puts it;
 //! - [`shape`] — a team's shape: the even grid, the tree of splits the
@@ -26,7 +30,9 @@ pub mod chrome;
 pub mod even;
 pub mod fix;
 pub mod frame;
+pub mod lead;
 pub mod machine;
+pub mod offers;
 pub mod reconcile;
 pub mod shape;
 pub mod tile;

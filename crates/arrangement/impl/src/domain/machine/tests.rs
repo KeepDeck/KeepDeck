@@ -5,8 +5,10 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::domain::chrome::Padding;
+use crate::domain::lead::lead_others;
+use crate::domain::offers::{Offer, Offers};
 use crate::domain::shape::tests::{leaf, split};
-use crate::domain::shape::{Axis, Kept, Tree};
+use crate::domain::shape::{Axis, Change, Kept, Tree};
 use keepdeck_fsm::Work;
 use keepdeck_terminal_api::CellMetrics;
 
@@ -1230,6 +1232,14 @@ fn undone(unhide: &[u64]) -> Effect {
     }
 }
 
+/// The step of a shape `before` lead + others around `lead`.
+fn led_from(before: Shape, lead: u64) -> Step {
+    Step::Shape {
+        before,
+        by: Change::LeadOthers { lead: PaneId(lead) },
+    }
+}
+
 #[test]
 fn undo_takes_the_shape_back_reconciled_with_the_members_now() {
     let mut before = world();
@@ -1243,7 +1253,7 @@ fn undo_takes_the_shape_back_reconciled_with_the_members_now() {
         team(A),
         Row {
             shape: Shape::Custom(lead_and(1, &[2, 3])),
-            undo: Some(Step::Shape(Shape::Custom(was))),
+            undo: Some(led_from(Shape::Custom(was), 1)),
         },
     );
     let (state, effects) = stepped(&before, undo(A));
@@ -1265,7 +1275,7 @@ fn undo_back_to_the_even_grid_leaves_no_row() {
         team(A),
         Row {
             shape: Shape::Custom(lead_and(1, &[2, 3])),
-            undo: Some(Step::Shape(Shape::Even)),
+            undo: Some(led_from(Shape::Even, 1)),
         },
     );
     let (state, effects) = stepped(&before, undo(A));
@@ -1301,7 +1311,7 @@ fn a_step_is_reconciled_with_the_members_as_the_shape_is_and_never_made_nor_drop
         team(A),
         Row {
             shape: Shape::Custom(lead_and(1, &[2, 3])),
-            undo: Some(Step::Shape(Shape::Custom(lead_and(1, &[3, 2])))),
+            undo: Some(led_from(Shape::Custom(lead_and(1, &[3, 2])), 1)),
         },
     );
     // 3 leaves: the shape and its step close up alike.
@@ -1316,7 +1326,8 @@ fn a_step_is_reconciled_with_the_members_as_the_shape_is_and_never_made_nor_drop
     assert_eq!(state.rows[&team(A)].shape, Shape::Custom(two.clone()));
     assert_eq!(
         state.rows[&team(A)].undo,
-        Some(Step::Shape(Shape::Custom(two)))
+        Some(led_from(Shape::Custom(two), 1)),
+        "what changed it as it was"
     );
     // 2 leaves too: fewer than two places — the even grid, the step stays.
     let state = after(
@@ -1330,7 +1341,7 @@ fn a_step_is_reconciled_with_the_members_as_the_shape_is_and_never_made_nor_drop
         state.rows[&team(A)],
         Row {
             shape: Shape::Even,
-            undo: Some(Step::Shape(Shape::Even))
+            undo: Some(led_from(Shape::Even, 1))
         }
     );
 
@@ -1356,6 +1367,282 @@ fn a_step_is_reconciled_with_the_members_as_the_shape_is_and_never_made_nor_drop
         },
     );
     assert_eq!(state.rows[&team(A)].undo, None);
+}
+
+// The shape the person chooses.
+
+fn ask(name: &str, intent: Intent) -> Event {
+    Event::Asked {
+        ask: AskId(1),
+        team: team(name),
+        intent,
+    }
+}
+
+fn answer(outcome: Outcome) -> Effect {
+    Effect::Answer {
+        ask: AskId(1),
+        outcome,
+    }
+}
+
+fn refusal(refusal: Refusal) -> Effect {
+    answer(Outcome::Refused { refusal })
+}
+
+/// [`world`] with team C — lead 9, then 10 and 11 — in the even grid.
+fn with_c() -> State {
+    let mut state = world();
+    state.rosters.insert(team(C), members(&[9, 10, 11]));
+    state
+}
+
+/// Lead + others around 9: 9 at the left, 10 over 11 at the right.
+fn c_led() -> Shape {
+    Shape::Custom(split(
+        Axis::Across,
+        vec![
+            (0.6, leaf(9)),
+            (
+                0.4,
+                split(Axis::Down, vec![(1.0, leaf(10)), (1.0, leaf(11))]),
+            ),
+        ],
+    ))
+}
+
+#[test]
+fn the_even_grid_chosen_for_an_arrangement_lays_it_and_keeps_the_arrangement_as_its_step() {
+    let before = world();
+    let (state, effects) = stepped(&before, ask(A, Intent::EvenGrid));
+    assert_eq!(
+        effects,
+        [answer(Outcome::Applied {
+            step: UndoKind::EvenGrid
+        })]
+    );
+    assert_eq!(
+        state.rows[&team(A)],
+        Row {
+            shape: Shape::Even,
+            undo: Some(Step::Shape {
+                before: Shape::Custom(lead_and(1, &[2, 3])),
+                by: Change::EvenGrid,
+            }),
+        }
+    );
+    assert_eq!(
+        state.rev,
+        before.rev + 1,
+        "the arrangement is gone from the file"
+    );
+    assert!(
+        !doc_of(&state).teams.contains_key(&team(A)),
+        "the even grid is no row of the file"
+    );
+    others_stay(&before, &state, A);
+}
+
+#[test]
+fn the_even_grid_chosen_for_the_even_grid_or_an_unreadable_row_is_refused_and_changes_nothing() {
+    // A holds a step already: the refusal keeps it.
+    let mut before = after_asked(&with_c(), ask(A, Intent::EvenGrid));
+    before.rows.insert(
+        team(B),
+        Row {
+            shape: Shape::Unreadable(Kept("{}".into())),
+            undo: None,
+        },
+    );
+    for name in [A, B, C] {
+        let next = update(&before, ask(name, Intent::EvenGrid));
+        assert_eq!(next.state, None, "{name}");
+        assert_eq!(next.effects, [refusal(Refusal::AlreadyEven)], "{name}");
+    }
+}
+
+/// The state `event` leaves `state` in, whatever it answers.
+fn after_asked(state: &State, event: Event) -> State {
+    stepped(state, event).0
+}
+
+#[test]
+fn lead_others_chosen_for_the_even_grid_lays_the_lead_at_the_left_and_keeps_the_even_grid_as_its_step(
+) {
+    let before = with_c();
+    let (state, effects) = stepped(&before, ask(C, Intent::LeadOthers));
+    assert_eq!(
+        effects,
+        [answer(Outcome::Applied {
+            step: UndoKind::LeadOthers { lead: PaneId(9) }
+        })]
+    );
+    assert_eq!(
+        state.rows[&team(C)],
+        Row {
+            shape: c_led(),
+            undo: Some(led_from(Shape::Even, 9)),
+        }
+    );
+    assert_eq!(state.rev, before.rev + 1);
+    assert_eq!(
+        doc_of(&state).teams.get(&team(C)),
+        Some(&c_led()),
+        "written"
+    );
+    others_stay(&before, &state, C);
+}
+
+#[test]
+fn lead_others_chosen_for_an_arrangement_keeps_the_arrangement_as_its_step() {
+    let before = world();
+    let (state, effects) = stepped(&before, ask(A, Intent::LeadOthers));
+    assert_eq!(
+        effects,
+        [answer(Outcome::Applied {
+            step: UndoKind::LeadOthers { lead: PaneId(1) }
+        })]
+    );
+    assert_eq!(
+        state.rows[&team(A)],
+        Row {
+            shape: Shape::Custom(lead_others(PaneId(1), &members(&[1, 2, 3]))),
+            undo: Some(led_from(Shape::Custom(lead_and(1, &[2, 3])), 1)),
+        }
+    );
+    others_stay(&before, &state, A);
+}
+
+#[test]
+fn a_shape_chosen_that_is_the_team_s_already_is_unchanged_its_step_and_revision_kept() {
+    let mut before = after_asked(&with_c(), ask(C, Intent::LeadOthers));
+    // Another step than the shape's own: kept as it is.
+    before.rows.get_mut(&team(C)).expect("C's row").undo = Some(Step::Minimized(panes(&[10])));
+    let next = update(&before, ask(C, Intent::LeadOthers));
+    assert_eq!(next.state, None, "nothing changed, the step neither");
+    assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+}
+
+#[test]
+fn lead_others_for_too_few_too_many_or_no_lead_is_refused_and_changes_nothing() {
+    let mut leaderless = members(&[9, 10, 11]);
+    leaderless[0].lead = false;
+    for (members, code) in [
+        (members(&[9]), Refusal::TooFew),
+        (members(&[9, 10, 11, 12, 13, 14, 15, 16]), Refusal::TooMany),
+        (leaderless, Refusal::NoLead),
+    ] {
+        let mut before = world();
+        before.rosters.insert(team(C), members);
+        let next = update(&before, ask(C, Intent::LeadOthers));
+        assert_eq!(next.state, None, "{code:?}");
+        assert_eq!(next.effects, [refusal(code)]);
+    }
+}
+
+#[test]
+fn undo_takes_back_what_was_chosen_once_and_then_there_is_nothing_to_undo() {
+    let before = with_c();
+
+    // The even grid chosen for A, taken back: its arrangement again.
+    let chosen = after_asked(&before, ask(A, Intent::EvenGrid));
+    let (state, effects) = stepped(&chosen, undo(A));
+    assert_eq!(effects, [undone(&[])]);
+    assert_eq!(state.rows[&team(A)], custom(lead_and(1, &[2, 3])));
+    assert_eq!(state.rev, before.rev + 2, "written away and back");
+    others_stay(&before, &state, A);
+    let again = update(&state, undo(A));
+    assert_eq!(again.state, None);
+    assert_eq!(again.effects, [refusal(Refusal::NothingToUndo)]);
+
+    // Lead + others chosen for C, taken back: the even grid, no row.
+    let chosen = after_asked(&before, ask(C, Intent::LeadOthers));
+    let (state, effects) = stepped(&chosen, undo(C));
+    assert_eq!(effects, [undone(&[])]);
+    assert_eq!(state.rows.get(&team(C)), None);
+    others_stay(&before, &state, C);
+    let again = update(&state, undo(C));
+    assert_eq!(again.state, None);
+    assert_eq!(again.effects, [refusal(Refusal::NothingToUndo)]);
+}
+
+#[test]
+fn the_members_told_after_a_choice_keep_its_step_reconciled_and_undo_open() {
+    let led = after_asked(&with_c(), ask(C, Intent::LeadOthers));
+    for (n, ids) in [(2, &[9, 10, 11, 12][..]), (3, &[9, 11])] {
+        let state = after(
+            &led,
+            Event::Roster {
+                n,
+                roster: roster(C, ids),
+            },
+        );
+        assert_eq!(
+            state.rows[&team(C)].undo,
+            Some(led_from(Shape::Even, 9)),
+            "{ids:?}"
+        );
+        let heard = Snapshot::of(&state);
+        let c = heard
+            .teams
+            .iter()
+            .find(|shape| shape.team == team(C))
+            .expect("C is heard");
+        assert_eq!(c.offers.undo, Offer::Open, "{ids:?}");
+        let (undone_state, effects) = stepped(&state, undo(C));
+        assert_eq!(effects, [undone(&[])], "{ids:?}");
+        assert_eq!(
+            undone_state.rows.get(&team(C)),
+            None,
+            "the even grid of the members now: {ids:?}"
+        );
+    }
+
+    // The even grid chosen for A, then 3 leaves: the arrangement before it
+    // closes up as the shape would.
+    let even = after_asked(&world(), ask(A, Intent::EvenGrid));
+    let state = after(
+        &even,
+        Event::Roster {
+            n: 2,
+            roster: roster(A, &[1, 2]),
+        },
+    );
+    let two = Shape::Custom(split(Axis::Across, vec![(3.0, leaf(1)), (2.0, leaf(2))]));
+    assert_eq!(
+        state.rows[&team(A)].undo,
+        Some(Step::Shape {
+            before: two.clone(),
+            by: Change::EvenGrid,
+        })
+    );
+    let (state, _) = stepped(&state, undo(A));
+    assert_eq!(state.rows[&team(A)].shape, two);
+}
+
+#[test]
+fn a_step_raises_no_revision_and_is_never_written() {
+    let before = with_c();
+    for (name, intent) in [(A, Intent::EvenGrid), (C, Intent::LeadOthers)] {
+        let state = after_asked(&before, ask(name, intent));
+        let mut stepless = state.clone();
+        stepless.rows.get_mut(&team(name)).expect("a row").undo = None;
+        assert_eq!(doc_of(&state), doc_of(&stepless), "{name}");
+        assert_eq!(
+            state.rev,
+            before.rev + 1,
+            "one revision, the shape's: {name}"
+        );
+        assert_eq!(
+            save_owed(&state),
+            Some(Effect::Save {
+                rev: state.rev,
+                attempt: state.attempt,
+                doc: doc_of(&stepless),
+            }),
+            "{name}"
+        );
+    }
 }
 
 // What a door reads.
@@ -1461,18 +1748,123 @@ fn the_page_hears_whether_the_file_is_read_and_each_team_s_places() {
                     team: team(A),
                     custom: true,
                     places: panes(&[1, 3, 2]),
+                    lead: Some(PaneId(1)),
+                    offers: offered(Offer::Open, Offer::Open, no(Refusal::NothingToUndo)),
+                    undo: None,
                 },
                 TeamShape {
                     team: team(B),
                     custom: false,
                     places: panes(&[7, 5, 6]),
+                    lead: Some(PaneId(7)),
+                    offers: offered(
+                        no(Refusal::AlreadyEven),
+                        Offer::Open,
+                        no(Refusal::NothingToUndo)
+                    ),
+                    undo: None,
                 },
                 TeamShape {
                     team: team(C),
                     custom: false,
                     places: panes(&[9, 10]),
+                    lead: Some(PaneId(9)),
+                    offers: offered(
+                        no(Refusal::AlreadyEven),
+                        Offer::Open,
+                        no(Refusal::NothingToUndo)
+                    ),
+                    undo: None,
                 },
             ],
         }
     );
+}
+
+#[test]
+fn the_page_hears_each_team_s_lead_its_offers_and_what_its_undo_takes_back() {
+    let mut leaderless = members(&[11, 12]);
+    leaderless[0].lead = false;
+    let state = State {
+        rosters: BTreeMap::from([
+            (team(A), members(&[1, 2, 3])),
+            (team(B), members(&[5, 6, 7])),
+            (team(C), members(&[9, 10])),
+            (team("team-d"), leaderless),
+        ]),
+        rows: BTreeMap::from([
+            (
+                team(A),
+                Row {
+                    shape: Shape::Even,
+                    undo: Some(Step::Shape {
+                        before: Shape::Custom(lead_and(1, &[2, 3])),
+                        by: Change::EvenGrid,
+                    }),
+                },
+            ),
+            (
+                team(B),
+                Row {
+                    shape: Shape::Custom(lead_and(5, &[6, 7])),
+                    undo: Some(Step::Minimized(panes(&[6]))),
+                },
+            ),
+            (
+                team(C),
+                Row {
+                    shape: Shape::Custom(lead_others(PaneId(9), &members(&[9, 10]))),
+                    undo: Some(led_from(Shape::Even, 9)),
+                },
+            ),
+        ]),
+        ..world()
+    };
+    let heard: Vec<(Option<PaneId>, Offers, Option<UndoKind>)> = Snapshot::of(&state)
+        .teams
+        .into_iter()
+        .map(|shape| (shape.lead, shape.offers, shape.undo))
+        .collect();
+    assert_eq!(
+        heard,
+        [
+            (
+                Some(PaneId(1)),
+                offered(no(Refusal::AlreadyEven), Offer::Open, Offer::Open),
+                Some(UndoKind::EvenGrid),
+            ),
+            (
+                Some(PaneId(5)),
+                offered(Offer::Open, Offer::Open, Offer::Open),
+                Some(UndoKind::Minimized { panes: panes(&[6]) }),
+            ),
+            (
+                Some(PaneId(9)),
+                offered(Offer::Open, Offer::Open, Offer::Open),
+                Some(UndoKind::LeadOthers { lead: PaneId(9) }),
+            ),
+            (
+                None,
+                offered(
+                    no(Refusal::AlreadyEven),
+                    no(Refusal::NoLead),
+                    no(Refusal::NothingToUndo)
+                ),
+                None,
+            ),
+        ]
+    );
+}
+
+/// The shape's items of a team's ⋯: the even grid, lead + others, Undo.
+fn offered(even: Offer, lead_others: Offer, undo: Offer) -> Offers {
+    Offers {
+        even,
+        lead_others,
+        undo,
+    }
+}
+
+fn no(refusal: Refusal) -> Offer {
+    Offer::Refused { refusal }
 }

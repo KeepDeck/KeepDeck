@@ -661,7 +661,12 @@ proptest! {
 /// they cover it: each edge lies on the padding or a gap from a
 /// neighbour's, and the tiles grown by the padding at the box's edges and by
 /// half a gap elsewhere overlap nowhere and add up to the box.
-fn uncovered(tiles: &[[f64; 4]], width: f64, height: f64, chrome: &Chrome) -> Option<String> {
+pub(crate) fn uncovered(
+    tiles: &[[f64; 4]],
+    width: f64,
+    height: f64,
+    chrome: &Chrome,
+) -> Option<String> {
     let near = |a: f64, b: f64| (a - b).abs() <= EPSILON;
     let (pad, half) = (chrome.padding, chrome.gap / 2.0);
     // Whether a tile other than `i` ends at `at` — its far edge on `far` —

@@ -49,9 +49,16 @@
 //!   code; an arrival already written, at once; any other once its revision
 //!   is written. Those waiting are told the code as soon as there is
 //!   nothing left to wait for.
+//! - THE PERSON CHOOSES A TEAM'S SHAPE. The even grid and lead + others are
+//!   taken as the team's ⋯ offers them, and refused with the offer's code
+//!   otherwise. A shape chosen that is the team's already changes nothing,
+//!   its step kept; another is the team's, and its step is the shape before
+//!   it — as it was reconciled — and what changed it.
 //! - UNDO TAKES BACK ONE STEP. A team's step — its shape before a change, or
 //!   the members a gesture minimised — is reconciled with its members as its
-//!   shape is, and taken back once; with none, Undo is refused.
+//!   shape is, and taken back once; with none, Undo is refused. A team holds
+//!   one step: a change replaces it. The members told never make nor drop
+//!   one, and no step goes to disk: it is the session's.
 //!
 //! The chrome and `seen` are decided together: the page waits for a `seen`
 //! at least its own message's number, and the frame door lays frames with
@@ -77,8 +84,10 @@ use ts_rs::TS;
 pub use super::reconcile::Member;
 
 use super::chrome::{Chrome, Reference};
+use super::lead::{lead_of, lead_others};
+use super::offers::{self, offers, Offers};
 use super::reconcile::reconcile;
-use super::shape::{Shape, Step};
+use super::shape::{Change, Shape, Step};
 use super::tile::Reference3;
 use rows::doc_of;
 use store::{Doc, Read};
@@ -255,14 +264,22 @@ pub struct Roster {
 pub enum Intent {
     /// Take the team's step back.
     Undo,
+    /// Lay the team in the even grid.
+    EvenGrid,
+    /// Lay the team as lead + others.
+    LeadOthers,
 }
 
-/// How an intent went: taken back, the members minimised by the step to
-/// show again (`Undone`); or refused, with why.
+/// How an intent went: the team's shape changed, and what its Undo takes
+/// back now (`Applied`); the shape chosen the team's already (`Unchanged`);
+/// the step taken back, the members it minimised to show again (`Undone`);
+/// or refused, with why.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "arrangement/")]
 pub enum Outcome {
+    Applied { step: UndoKind },
+    Unchanged,
     Undone { unhide: Vec<PaneId> },
     Refused { refusal: Refusal },
 }
@@ -274,6 +291,44 @@ pub enum Outcome {
 pub enum Refusal {
     /// The team has no step to take back.
     NothingToUndo,
+    /// The team stands in the even grid already.
+    AlreadyEven,
+    /// No member of the team is its lead.
+    NoLead,
+    /// The team has fewer members than lead + others lays.
+    TooFew,
+    /// The team has more members than lead + others lays.
+    TooMany,
+}
+
+/// What a team's Undo takes back: the even grid chosen, lead + others
+/// around `lead`, or the members a gesture minimised (`panes`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "arrangement/")]
+pub enum UndoKind {
+    EvenGrid,
+    LeadOthers { lead: PaneId },
+    Minimized { panes: Vec<PaneId> },
+}
+
+impl UndoKind {
+    /// What Undo takes back when `step` is the team's.
+    pub fn of(step: &Step) -> UndoKind {
+        match step {
+            Step::Shape {
+                by: Change::EvenGrid,
+                ..
+            } => UndoKind::EvenGrid,
+            Step::Shape {
+                by: Change::LeadOthers { lead },
+                ..
+            } => UndoKind::LeadOthers { lead: *lead },
+            Step::Minimized(panes) => UndoKind::Minimized {
+                panes: panes.clone(),
+            },
+        }
+    }
 }
 
 /// An arrival's answer: on disk (`Saved`), or not, and why.
@@ -408,9 +463,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             pane,
             after,
         } => arrived(state, ask, team, pane, after),
-        Event::Asked { ask, team, intent } => match intent {
-            Intent::Undo => undo(state, ask, &team),
-        },
+        Event::Asked { ask, team, intent } => asked(state, ask, &team, intent),
         Event::Loaded(read) => {
             if state.store != Store::Unread {
                 return stay();
@@ -600,18 +653,80 @@ fn arrived(
     release(state, next, Vec::new())
 }
 
-/// Undo asked of `team`: its step taken back — the shape before it,
-/// reconciled with the members now, or the members it minimised shown
-/// again — or refused, with none.
-fn undo(state: &State, ask: AskId, team: &TeamId) -> Next<State, Effect> {
-    let Some(step) = state.rows.get(team).and_then(|row| row.undo.clone()) else {
+/// `intent` asked of `team`: taken as the team's ⋯ offers it, or refused
+/// with the offer's code, nothing changed.
+fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State, Effect> {
+    let members = state.rosters.get(team).map_or(&[][..], Vec::as_slice);
+    let panes = state.panes_of(team);
+    let current = || state.shape_of(team, &panes);
+    let taken = match intent {
+        Intent::Undo => {
+            let step = state.rows.get(team).and_then(|row| row.undo.as_ref());
+            offers::undo_step(step).map(|step| undo(state, ask, team, step.clone()))
+        }
+        Intent::EvenGrid => {
+            let current = current();
+            offers::even_grid(&current)
+                .map(|()| reshape(state, ask, team, current, Shape::Even, Change::EvenGrid))
+        }
+        Intent::LeadOthers => offers::lead_around(members).map(|lead| {
+            let shape = Shape::Custom(lead_others(lead, members));
+            let shape = state.reconciled(team, &shape, &panes);
+            let by = Change::LeadOthers { lead };
+            reshape(state, ask, team, current(), shape, by)
+        }),
+    };
+    taken.unwrap_or_else(|refusal| {
+        stay().run(Effect::Answer {
+            ask,
+            outcome: Outcome::Refused { refusal },
+        })
+    })
+}
+
+/// `team`'s shape, `current`, chosen to be `shape` `by` the person: the same
+/// shape changes nothing and keeps the team's step; another is the team's,
+/// its step `current` and what changed it.
+fn reshape(
+    state: &State,
+    ask: AskId,
+    team: &TeamId,
+    current: Shape,
+    shape: Shape,
+    by: Change,
+) -> Next<State, Effect> {
+    if shape == current {
         return stay().run(Effect::Answer {
             ask,
-            outcome: Outcome::Refused {
-                refusal: Refusal::NothingToUndo,
-            },
+            outcome: Outcome::Unchanged,
         });
+    }
+    let step = Step::Shape {
+        before: current,
+        by,
     };
+    let answer = Effect::Answer {
+        ask,
+        outcome: Outcome::Applied {
+            step: UndoKind::of(&step),
+        },
+    };
+    let mut next = state.clone();
+    rows::put(
+        &mut next,
+        team,
+        Row {
+            shape,
+            undo: Some(step),
+        },
+    );
+    settle(state, next, &doc_of(state), vec![answer])
+}
+
+/// Undo asked of `team`, whose step is `step`: taken back — the shape
+/// before it, reconciled with the members now, or the members it minimised
+/// shown again.
+fn undo(state: &State, ask: AskId, team: &TeamId, step: Step) -> Next<State, Effect> {
     let mut next = state.clone();
     let members = next.panes_of(team);
     let shape = next
@@ -619,7 +734,7 @@ fn undo(state: &State, ask: AskId, team: &TeamId) -> Next<State, Effect> {
         .get(team)
         .map_or(Shape::Even, |row| row.shape.clone());
     let (shape, unhide) = match step {
-        Step::Shape(before) => (next.reconciled(team, &before, &members), Vec::new()),
+        Step::Shape { before, .. } => (next.reconciled(team, &before, &members), Vec::new()),
         Step::Minimized(panes) => (
             shape,
             panes
@@ -661,13 +776,18 @@ pub struct Snapshot {
 
 /// A team's shape as the page hears it: whether the person arranged it
 /// (`custom`), and its members' places — in its tree's order when arranged,
-/// in the deck's otherwise.
+/// in the deck's otherwise; its `lead`, if it has one; how its ⋯ offers the
+/// shape's items (`offers`); and what its Undo takes back (`undo`), if
+/// anything.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "arrangement/")]
 pub struct TeamShape {
     pub team: TeamId,
     pub custom: bool,
     pub places: Vec<PaneId>,
+    pub lead: Option<PaneId>,
+    pub offers: Offers,
+    pub undo: Option<UndoKind>,
 }
 
 impl Snapshot {
@@ -677,17 +797,20 @@ impl Snapshot {
             .rosters
             .iter()
             .map(|(team, members)| {
-                let shape = state.rows.get(team).map(|row| &row.shape);
-                let (custom, places) = match shape {
+                let row = state.rows.get(team);
+                let panes = state.panes_of(team);
+                let (custom, places) = match row.map(|row| &row.shape) {
                     Some(Shape::Custom(tree)) => (true, tree.places()),
-                    Some(Shape::Even | Shape::Unreadable(_)) | None => {
-                        (false, members.iter().map(|member| member.pane).collect())
-                    }
+                    Some(Shape::Even | Shape::Unreadable(_)) | None => (false, panes.clone()),
                 };
+                let step = row.and_then(|row| row.undo.as_ref());
                 TeamShape {
                     team: team.clone(),
                     custom,
                     places,
+                    lead: lead_of(members),
+                    offers: offers(&state.shape_of(team, &panes), members, step),
+                    undo: step.map(UndoKind::of),
                 }
             })
             .collect();

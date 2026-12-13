@@ -6,6 +6,7 @@ import { isJsonRecord } from "@keepdeck/plugin-api";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import { arrangementTile } from "../../ipc/arrangement";
 import type { StageMeasure } from "../../ipc/generated/arrangement/StageMeasure";
+import type { TeamShape } from "../../ipc/generated/arrangement/TeamShape";
 import type { Grid } from "../../ipc/generated/terminal/Grid";
 import type { StageArea } from "../../ipc/generated/terminal/StageArea";
 import { tileAskOf } from "../../presentation/stage/frameKey";
@@ -503,6 +504,15 @@ describe("a team's shape, on the host", () => {
     return snapshot.teams.find((shape) => shape.team === team) ?? null;
   }
 
+  /** The snapshot's word on `team` arranged with its members at `places`,
+   *  in its tree's order: its lead at the head, the even grid and lead +
+   *  others offered, nothing to undo. */
+  function arrangedShape({ team, lead }: Team, places: string[]): TeamShape {
+    const open = { kind: "open" } as const;
+    const nothingToUndo = { kind: "refused", refusal: { kind: "nothingToUndo" } } as const;
+    return { team, custom: true, places, lead, offers: { even: open, leadOthers: open, undo: nothingToUndo }, undo: null };
+  }
+
   /** A team of three stub agents up and bound; the app quit once the deck
    *  on disk holds them, and launched again with the shapes' file keeping
    *  the person's shape of the team — put there as a build writes it: the
@@ -558,7 +568,7 @@ describe("a team's shape, on the host", () => {
 
   it("keeps the person's shape of a team through the app's launches: read from the shapes' file as the app starts, and again after a quit", async () => {
     const { d, team } = await arrangedTeam();
-    const arranged = { team: team.team, custom: true, places: [team.lead, team.top, team.bottom] };
+    const arranged = arrangedShape(team, [team.lead, team.top, team.bottom]);
     expect(await shapeOf(d, team.team)).toEqual(arranged);
 
     d.dispose();
@@ -577,7 +587,7 @@ describe("a team's shape, on the host", () => {
     d.dispose();
     deck = null;
     const reloaded = (deck = await startDeck(host()));
-    expect(await shapeOf(reloaded, team.team)).toEqual({ team: team.team, custom: true, places: [team.lead, team.top, fork, team.bottom] });
+    expect(await shapeOf(reloaded, team.team)).toEqual(arrangedShape(team, [team.lead, team.top, fork, team.bottom]));
   });
 
   it("stands a fork right after its source when the app crashed once the deck holding the fork was on disk, before the machine heard the fork among the team's members", async () => {
@@ -598,6 +608,6 @@ describe("a team's shape, on the host", () => {
     expect(isJsonRecord(shapes) ? shapes.arrivals : null).toEqual({ [team.team]: { [fork]: team.top } });
 
     const again = (deck = await startDeck(host()));
-    expect(await shapeOf(again, team.team)).toEqual({ team: team.team, custom: true, places: [team.lead, team.top, fork, team.bottom] });
+    expect(await shapeOf(again, team.team)).toEqual(arrangedShape(team, [team.lead, team.top, fork, team.bottom]));
   });
 });
