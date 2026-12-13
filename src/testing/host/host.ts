@@ -54,6 +54,9 @@ export interface Host {
   /** Fail every call of `cmd` at the transport — the IPC broken under it,
    * the app never reached — until the answer is called. */
   fail(cmd: string): () => void;
+  /** Choose the native menu's item `id`, as the person does: the app takes
+   * it in where its menu's events come in. */
+  menu(id: string): void;
   /** Wait for `ok` to hold, polling — a question to the app is awaited
    * before the next; fail as "never: `label`" past `ms`. */
   until(label: string, ok: () => boolean | Promise<boolean>, ms?: number): Promise<void>;
@@ -345,6 +348,11 @@ export async function startHost(): Promise<Host> {
     fail(cmd) {
       failing.add(cmd);
       return () => failing.delete(cmd);
+    },
+    menu(id) {
+      const line = JSON.stringify({ menu: id });
+      note("page →", line);
+      if (!write(line)) throw new Error(`the app is not running: menu ${id}`);
     },
     async until(label, ok, ms = 5000) {
       const start = performance.now();

@@ -6,6 +6,8 @@
 //! The pipe is JSON lines on stdin and stdout:
 //! - in: `{"id", "cmd", "args"}` — a command, by the name the page invokes it
 //!   by; `{"watch": name}` — forward the app's events of that name;
+//!   `{"menu": id}` — the native menu's item `id` chosen, into the entry the
+//!   app's menu event takes;
 //! - out: `{"ready": true}` once the app's setup has run and its window's
 //!   machine has built the window; `{"id", "ok"}` or
 //!   `{"id", "error"}` per command; `{"channel", "index", "message"}` per
@@ -199,6 +201,10 @@ pub fn serve() {
                     let payload = serde_json::from_str::<&RawValue>(heard.payload()).ok();
                     say(Heard { event: &event, payload });
                 });
+                continue;
+            }
+            if let Some(item) = request.get("menu").and_then(Value::as_str) {
+                crate::menu::handle_event(&handle, item);
                 continue;
             }
             let id = request["id"].clone();
