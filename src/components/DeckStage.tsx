@@ -1,15 +1,10 @@
 import type { AgentInfo, AgentRestartMode } from "../domain/agents";
 import type { SpawnPlan } from "../app/spawnSpecs";
 import {
-  gridTracks,
-  paneColumnSpan,
   paneDisplayTitle,
   paneExecutionCwd,
-  paneGrid,
-  paneGridTrackColumns,
   idleReadsAsStopped,
   paneResumeSessionId,
-  resolveFocus,
   visiblePanes,
   type GitPosition,
   type Pane,
@@ -21,7 +16,7 @@ import {
   stagePanes,
   visibleWorkspaces,
 } from "../domain/deck";
-import type { PaneActivity, PaneFramePlace } from "../domain/status";
+import type { PaneActivity } from "../domain/status";
 import { teamNamesIn, teamOf } from "../domain/mail";
 import { Button } from "../ui/Button";
 import { gitBadge } from "../ui/gitBadge";
@@ -32,6 +27,9 @@ import { trayEntryLabel, trayView, type ShelfEntry } from "../presentation/trayV
 import type { JournalRecords, SessionHandle } from "../domain/journal";
 import type { BrowserSharedSeam } from "../app/useSessionsBrowser";
 import { stageContent } from "../presentation/stageView";
+import type { StageFrame } from "../presentation/stage/frameKey";
+import { canMinimize } from "../presentation/stage/minimize";
+import { boundaryStyle, OFF_GRID, placesOf } from "../presentation/stage/stageCss";
 import { startFreshAsks, startFreshRolesOf } from "../presentation/startFreshView";
 import { useCarried } from "../app/useRosterAnswers";
 import { useRoleCatalog } from "../app/useRoleCatalog";
@@ -42,28 +40,16 @@ import type { IntentOutcome } from "../domain/lifecycle";
 /** No catalog yet: no labels to give. */
 const NO_ROLES: readonly { id: string; label: string }[] = [];
 
-/** The per-pane positioning the grid resolves to; the rest of a pane's props
- * (spec, badge) are the same everywhere. */
-interface PaneLayout {
-  colSpan: number;
-  visible: boolean;
-  focused: boolean;
-  /** Hidden (display:none) but mounted — maximized-away, or minimized. */
-  hidden: boolean;
-  solo: boolean;
-  /** The pane's place as the frame ladder sees it — stated HERE, the one
-   * surface that knows what is rendering (`solo` is chrome vocabulary; the
-   * ladder asks whether the pane fills the stage). */
-  framePlace: PaneFramePlace;
-  onMinimize?: () => void;
-}
-
 interface DeckStageProps {
   workspaces: Workspace[];
   activeId: string;
   /** Per-workspace view state — read for each workspace's maximized pane and
    * its minimized set. */
   viewByWs: Record<string, WorkspaceView>;
+  /** The frame each workspace's open team is laid in, as its view shows it —
+   * the arrangement's, in before the deck it is for was written; null at the
+   * cards level, or while it is not in. */
+  frameOf(ws: Workspace, view: WorkspaceView | undefined): StageFrame | null;
   /** The active workspace's highlighted pane (pane ids are app-unique). */
   selectedPaneId: string | null;
   /** Whether a terminal may receive keyboard focus above global UI surfaces. */
@@ -185,14 +171,18 @@ interface DeckStageProps {
  * Every pane stays MOUNTED at all times — across workspace switches,
  * maximize, and minimize — so a PTY's terminal is never torn down and
  * re-attached (which would flicker and replay its scrollback). What changes is
- * only CSS and props: the grid retiles, a pane is hidden (display:none).
- * Nothing unmounts, so switching any of it is seamless.
+ * only CSS and props: the tiles take the places of a new frame, a pane is
+ * hidden (display:none). Nothing unmounts, so switching any of it is
+ * seamless.
  *
- * The square grid: an agent can be minimized out of it (its tile is hidden
- * and the grid retiles to fill the space); it's shown as a chip in the tray
- * below, which restores it. Maximize still spotlights one live tile, and the
- * tiles it hides are listed in that same tray as if minimized — restoring
- * one of them switches the spotlight to it instead of exiting maximize.
+ * The tiles stand where the open team's frame puts them — the arrangement's,
+ * as CSS (`stageCss`): the grid's box holds the frame's lines, each tile its
+ * edges over them, so the box's size is CSS's alone and a resize renders
+ * nothing. An agent can be minimized out of the grid (its tile goes and the
+ * frame lays the rest over the space); it's shown as a chip in the tray
+ * below, which restores it. Maximize spotlights one tile, and the tiles it
+ * hides are listed in that same tray as if minimized — restoring one of
+ * them switches the spotlight to it instead of exiting maximize.
  * Under the optional Tray placement, explicitly suspended agents use the
  * same bottom shelf. What goes over the grid — the team cards, an empty
  * team's sessions, a word — is the stage model's answer ([`stageContent`]).
@@ -201,6 +191,7 @@ export function DeckStage({
   workspaces,
   activeId,
   viewByWs,
+  frameOf,
   selectedPaneId,
   keyboardFocusEnabled,
   agents,
@@ -298,63 +289,24 @@ export function DeckStage({
           return gitBadge(cwd ? gitHeads.get(cwd) : undefined);
         };
 
-        // ── Per-pane layout, resolved once per workspace. ─────────────────
-        const liveIndex = new Map(live.map((p, i) => [p.id, i] as const));
-        const focusedHere = resolveFocus(live, view?.focus);
-        const soloGrid = live.length === 1;
-        const trackColumns =
-          live.length === 0 ? 1 : focusedHere ? 1 : paneGridTrackColumns(live.length);
-        const rowCount =
-          live.length === 0 ? 1 : focusedHere ? 1 : paneGrid(live.length).rows;
-
-        const layoutFor = (pane: Pane): PaneLayout => {
-          const at = liveIndex.get(pane.id);
-          if (at === undefined) {
-            // Hidden from the grid, but still mounted. In addition to
-            // explicit minimizes this includes suspended panes while the
-            // global placement is Tray and its suspend transition put it in
-            // the existing minimized set — and every pane of a team that is
-            // not the open one. A hidden pane is never the selected one —
-            // selection resolves to a live, visible pane (the same contract
-            // MinimizedItem documents for its chip).
-            return {
-              colSpan: 1,
-              visible: false,
-              focused: false,
-              hidden: true,
-              solo: false,
-              framePlace: { selected: false, fullBleed: false },
-            };
-          }
-          const isFocused = pane.id === focusedHere;
-          const hiddenByMaximize = focusedHere !== null && !isFocused;
-          return {
-            colSpan: focusedHere ? 1 : paneColumnSpan(at, live.length),
-            visible: isActive && !hiddenByMaximize,
-            focused: isFocused,
-            hidden: hiddenByMaximize,
-            solo: soloGrid,
-            // Only a grid pane can fill the stage: maximized by hand, or the
-            // one live pane left. Selection stays truthful — the ladder's
-            // full-bleed gate decides whether it ever wears.
-            framePlace: {
-              selected: pane.id === selectedPaneId,
-              fullBleed: isFocused || soloGrid,
-            },
-            // No minimizing the last visible agent — that would leave an empty
-            // grid; hide the control until there's more than one live pane.
-            onMinimize: soloGrid
-              ? undefined
-              : () => onToggleMinimize(ws.id, pane.id),
-          };
-        };
+        // ── Where each pane stands, from the open team's frame. ───────────
+        // A pane the frame gives no tile — minimized, asleep in the tray,
+        // behind a maximized one, on a team that is not open — is hidden,
+        // still mounted. A workspace whose frame is not in shows no tile:
+        // an empty grid, never a hole or another deck's frame.
+        const shown = frameOf(ws, view);
+        const places = placesOf(shown, isActive);
+        const maximized = shown?.ask.view.maximized ?? null;
+        // No minimizing the last agent on the grid — that would leave it
+        // empty; the control shows while more than one is on it.
+        const minimizable = shown !== null && canMinimize(shown.ask);
 
         // ── Tray entries. ─────────────────────────────────────────────────
         // Who is on the shelf and why is the projection's answer; what each
         // reason DOES is this component's, because it owns the callbacks. The
         // switch is exhaustive: a reason the shelf learns to report cannot be
         // one the stage forgets to honour.
-        const shelf = trayView(panes, view, focusedHere);
+        const shelf = trayView(panes, view, maximized);
         const restoreFor = (entry: ShelfEntry): (() => void) => {
           switch (entry.reason) {
             case "minimized":
@@ -423,9 +375,9 @@ export function DeckStage({
         const teamsHere = teamNamesIn(ws).length;
 
         // Resolve one pane into a full AgentPane. The catalog / spec / badge
-        // resolution lives in ONE place; `layout` carries positioning.
+        // resolution lives in ONE place; `place` carries positioning.
         const renderPane = (pane: Pane) => {
-          const layout = layoutFor(pane);
+          const place = places.get(pane.id) ?? OFF_GRID;
           const agentType = pane.agentType;
           const agentInfo = agents.find((a) => a.id === agentType);
           const spec = specByPane[pane.id];
@@ -461,13 +413,17 @@ export function DeckStage({
               yolo={paneYoloStart(pane.yolo, spec)}
               team={teamOf(ws, pane)}
               showTeamName={teamsHere > 1}
-              visible={layout.visible}
-              focused={layout.focused}
-              hidden={layout.hidden}
+              visible={place.visible}
+              focused={place.focused}
+              hidden={place.hidden}
               selected={pane.id === selectedPaneId}
               keyboardFocusEnabled={keyboardFocusEnabled}
-              solo={layout.solo}
-              framePlace={layout.framePlace}
+              solo={place.solo}
+              // Only a pane on the grid can fill the stage: maximized by
+              // hand, or the one left on it. Selection stays truthful — a
+              // hidden pane is never the selected one, and the ladder's
+              // full-bleed gate decides whether it ever wears.
+              framePlace={{ selected: pane.id === selectedPaneId, fullBleed: place.fullBleed }}
               idle={pane.idle}
               wakeError={wakeFailed[pane.id] ?? null}
               blockedDir={idleBlocked[pane.id] ?? null}
@@ -478,10 +434,10 @@ export function DeckStage({
               onForkStalled={() => onForkStalled(ws.id, pane.id)}
               provisioning={paneProvisioning(ws, pane)}
               unavailableAgent={unavailableAgent}
-              colSpan={layout.colSpan}
+              place={place.style}
               onSelect={() => onSelectPane(ws.id, pane.id)}
               onToggleFocus={() => onToggleFocus(ws.id, pane.id)}
-              onMinimize={layout.onMinimize}
+              onMinimize={minimizable ? () => onToggleMinimize(ws.id, pane.id) : undefined}
               onClose={() => onCloseAgent(ws.id, pane.id, displayTitle)}
               onRename={(name) => onRenamePane(ws.id, pane.id, name)}
               onTitle={(t) => onPaneTitle(ws.id, pane.id, t)}
@@ -511,13 +467,7 @@ export function DeckStage({
             aria-hidden={!isActive}
           >
             <div className="deck__gridwrap">
-              <div
-                className="deck__grid"
-                style={{
-                  gridTemplateColumns: gridTracks(trackColumns),
-                  gridTemplateRows: gridTracks(rowCount),
-                }}
-              >
+              <div className="deck__grid" style={shown === null ? undefined : boundaryStyle(shown.frame)}>
                 {ws.panes.map(renderPane)}
               </div>
               {content.kind === "word" && (

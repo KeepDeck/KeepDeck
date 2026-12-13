@@ -2,16 +2,18 @@ import { act, createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
-import type { Workspace } from "../domain/deck";
+import type { Workspace, WorkspaceView } from "../domain/deck";
 import { teamActsIn } from "../domain/deck/reducer.testSupport";
 import {
   boardsOff,
   createAgentStatusTracker,
   createUsageManager,
   sharedOf,
+  shownFrame,
   type AgentStatusTracker,
 } from "../app/testing";
 import { AppRuntimeProvider } from "../app/runtimeContext";
+import { askOf, type StageFrame } from "../presentation/stage/frameKey";
 import { appCss, pageCss } from "../styles/testSupport";
 import { DeckStage } from "./DeckStage";
 
@@ -65,10 +67,18 @@ export interface DeckStageOverrides extends Record<string, unknown> {
  * every render, as the app's controller does. */
 const browser = sharedOf();
 
+/** The frame of `ws`'s open team, in at once, as the frames are by the time
+ * the stage shows: its tiles the members the view shows (shownFrame). */
+const frameOf = (ws: Workspace, view: WorkspaceView | undefined): StageFrame | null => {
+  const ask = askOf(ws, view);
+  return ask === null ? null : { ask, frame: shownFrame(ask) };
+};
+
 /**
  * The stage's props for one case: ws-1 active, nothing selected, Codex in
- * the catalog and the catalog booted, nothing known of any pane yet. The
- * case's own props win; the acts each team offers follow its workspaces.
+ * the catalog and the catalog booted, nothing known of any pane yet, and
+ * every open team's frame in. The case's own props win; the acts each team
+ * offers follow its workspaces.
  */
 export const deckStageProps = <Case extends DeckStageCase>(
   callbacks: DeckStageCallbacks,
@@ -102,6 +112,7 @@ export const deckStageProps = <Case extends DeckStageCase>(
   onDismissOccupied: () => {},
   failedPanes: new Set<string>(),
   restartEpochs: {},
+  frameOf,
   teamActsOf: teamActsIn(stageCase.workspaces),
   ...callbacks,
   ...stageCase,

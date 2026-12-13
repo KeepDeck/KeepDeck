@@ -28,13 +28,14 @@ const lineVar = (axis: Axis, at: number) => `--kd-${axis}${at}` as const;
  * lines across, `--kd-y<i>` for those down. */
 export type BoundaryStyle = Partial<Record<ReturnType<typeof lineVar>, string>>;
 
-/** A tile's box, each side a `calc()` chain over the lines of its edges. */
-export interface TileStyle {
+/** A tile's box, each side a `calc()` chain over the lines of its edges. A
+ * type, not an interface: React's style takes it as it stands. */
+export type TileStyle = {
   left: string;
   top: string;
   width: string;
   height: string;
-}
+};
 
 /** A line as CSS: its share of the box and its px, as the frame gives them. */
 const lineCss = (line: Line) => `calc(${String(line.of)} * 100% + ${String(line.px)}px)`;

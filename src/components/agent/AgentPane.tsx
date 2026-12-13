@@ -13,6 +13,7 @@ import {
   type PaneFramePlace,
 } from "../../domain/status";
 import { activityBadge } from "../../presentation/activityBadge";
+import type { TileStyle } from "../../presentation/stage/stageCss";
 import { useWallClock } from "../../ui/useWallClock";
 import { usePaneActivity } from "../../app/usePaneActivity";
 import { usePaneRunsYolo } from "../../app/usePaneRunsYolo";
@@ -123,8 +124,9 @@ export interface AgentPaneProps {
   onRetryPlan?(): void;
   /** Re-issue the failed create from its stored intent. */
   onRetryProvision?(): void;
-  /** Grid columns this pane spans (>1 lets a partial last row fill the width). */
-  colSpan: number;
+  /** Where the pane's tile lies on the grid — its sides read off the lines
+   * of the stage's frame; null for a pane with no tile, which is hidden. */
+  place: TileStyle | null;
   onSelect(): void;
   onToggleFocus(): void;
   /** Minimize this agent out of the grid; the button shows only when set (the
@@ -200,7 +202,7 @@ export function AgentPane({
   unavailableAgent,
   body,
   onRetryPlan,
-  colSpan,
+  place,
   onSelect,
   onToggleFocus,
   onMinimize,
@@ -301,7 +303,7 @@ export function AgentPane({
       // ones are actually running is otherwise only visible by looking into
       // each body.
       className={`pane${hidden ? " pane--hidden" : ""}${frame === "none" ? "" : ` pane--frame-${frame}`}${stopped ? " pane--idle" : ""}`}
-      style={colSpan > 1 ? { gridColumn: `span ${colSpan}` } : undefined}
+      style={place ?? undefined}
       onMouseDown={onSelect}
       onFocus={onSelect}
     >

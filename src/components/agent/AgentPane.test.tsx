@@ -78,7 +78,7 @@ const baseProps = {
   keyboardFocusEnabled: true,
   solo: false,
   framePlace: { selected: false, fullBleed: false },
-  colSpan: 1,
+  place: null,
   onSelect: () => {},
   onToggleFocus: () => {},
   onClose: () => {},
@@ -768,6 +768,32 @@ describe("AgentPane — the unavailable-agent card", () => {
 
     expect(document.body.textContent).toContain("Agent unavailable");
     expect(document.body.textContent).not.toContain("Waking up");
+  });
+});
+
+describe("AgentPane — its place on the grid", () => {
+  let root: Root;
+
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+  });
+
+  it("stands its tile where its place says, and takes no box without one", () => {
+    const place = { left: "6px", top: "0px", width: "362px", height: "464px" };
+    act(() => root.render(createElement(PaneUnderTest, { ...baseProps, place })));
+    const pane = present(document.querySelector<HTMLElement>("[data-pane-id='ws:1']"), "the pane");
+    expect([pane.style.left, pane.style.top, pane.style.width, pane.style.height]).toEqual(["6px", "0px", "362px", "464px"]);
+
+    act(() => root.render(createElement(PaneUnderTest, { ...baseProps, place: null, hidden: true })));
+    expect([pane.style.left, pane.style.top, pane.style.width, pane.style.height]).toEqual(["", "", "", ""]);
+    expect(pane.classList.contains("pane--hidden")).toBe(true);
   });
 });
 

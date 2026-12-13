@@ -289,16 +289,24 @@ button.deck__ws-name--up:hover {
    each tile carries its own rim when it has something to say. No space on
    top: the bar above is already canvas, and a gap there only reads as a
    taller bar whose contents sit high in it.
-   The gap and the padding are the stage's chrome: the page reads them here
-   once per life (probeChrome, app/arrangementFeed.ts) and the arrangement
-   lays every frame from them — a change to them moves the frames. */
+   The tiles stand where the open team's frame puts them: this box holds the
+   frame's lines as custom properties (--kd-x*, --kd-y*), and each pane is
+   absolute in its padding box, its sides calc() chains over them
+   (presentation/stage/stageCss.ts) — so the box's size is CSS's alone, and
+   a resize moves the tiles with no render.
+   The gap and the padding are the stage's chrome. Neither moves a tile
+   itself — the tiles are absolute — but the page reads them here once per
+   life (probeChrome, app/arrangementFeed.ts) and the arrangement lays every
+   frame from them: a change to them moves the frames. */
 .deck__grid {
   position: absolute;
   inset: 0;
-  display: grid;
   gap: 6px;
   padding: 0 6px 6px;
   background-color: var(--kd-canvas);
+}
+.deck__grid > .pane {
+  position: absolute;
 }
 
 /* Overlaid on the grid when every agent in a workspace is minimized (the

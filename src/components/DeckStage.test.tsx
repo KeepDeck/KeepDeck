@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, createElement, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentStatusEvent } from "@keepdeck/plugin-api";
@@ -16,6 +16,13 @@ let statusTracker = createAgentStatusTracker();
 vi.mock("./agent/AgentTerminal", () => ({
   AgentTerminal: vi.fn(() => null),
 }));
+// The real pane, its props recorded: the place a tile is given is CSS the
+// test DOM will not hold — it drops a `left` it cannot resolve, and a line
+// is resolved only in a laid-out box.
+vi.mock("./agent/AgentPane", async (importOriginal) => {
+  const real = await importOriginal<typeof AgentPaneModule>();
+  return { ...real, AgentPane: vi.fn(real.AgentPane) };
+});
 
 // A pane READS its process state from the session registry; stand in for it so
 // a test can kill one pane's process without spawning anything.
@@ -96,10 +103,15 @@ vi.mock("../app/useRoleCatalog", async () => {
 });
 
 import { AgentTerminal } from "./agent/AgentTerminal";
+import { AgentPane } from "./agent/AgentPane";
+import type * as AgentPaneModule from "./agent/AgentPane";
 import { NO_TEAMS_WORD } from "../presentation/stageView";
 import { present } from "@keepdeck/plugin-api/testing";
 import { statusEdge } from "../testing/values.test-support";
 import type { SessionHandle } from "../domain/journal";
+import type { Workspace, WorkspaceView } from "../domain/deck";
+import type { Frame } from "../ipc/generated/arrangement/Frame";
+import { askOf } from "../presentation/stage/frameKey";
 import { paintsNothing } from "../styles/testSupport";
 import {
   deckStageCallbacks,
@@ -188,6 +200,13 @@ function terminalProps(paneId: string) {
     .reverse()
     .find(([terminal]) => terminal.paneId === paneId);
   if (!call) throw new Error(`Terminal ${paneId} was not rendered`);
+  return call[0];
+}
+
+/** The props `paneId`'s pane was last rendered with. */
+function paneProps(paneId: string) {
+  const call = [...vi.mocked(AgentPane).mock.calls].reverse().find(([pane]) => pane.paneId === paneId);
+  if (!call) throw new Error(`Pane ${paneId} was not rendered`);
   return call[0];
 }
 
@@ -412,6 +431,145 @@ describe("DeckStage — the open team's slice", () => {
     render({ workspaces: renamed, specByPane: specs, viewByWs: { "ws-1": { teamOpen: undefined } } });
     expect(paneEl("pane-2")).toBe(node);
     expect(node.classList.contains("pane--hidden")).toBe(true);
+  });
+});
+
+describe("DeckStage — the tiles stand where the frame puts them", () => {
+  let root: Root;
+
+  beforeEach(() => {
+    document.body.innerHTML = "<div id='host'></div>";
+    root = createRoot(present(document.getElementById("host"), "the #host element"));
+    vi.mocked(AgentTerminal).mockClear();
+    vi.mocked(AgentPane).mockClear();
+    for (const callback of Object.values(callbacks)) callback.mockClear();
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+  });
+
+  const render = (overrides: Record<string, unknown> = {}) =>
+    act(() => root.render(stageElement(props(overrides), statusTracker)));
+
+  const paneEl = (paneId: string) =>
+    present(document.querySelector<HTMLElement>(`[data-pane-id='${paneId}']`), "the element matching `[data-pane-id='${paneId}']`");
+  const grid = () => present(document.querySelector<HTMLElement>(".deck__grid"), "the .deck__grid element");
+
+  /** pane-1, pane-2 and pane-3 on team-1. */
+  const three = [
+    {
+      ...workspaces[0],
+      panes: [
+        { id: "pane-1", agentType: "codex", ...on("team-1", "lead") },
+        { id: "pane-2", agentType: "codex", ...on("team-1", "impl-1") },
+        { id: "pane-3", agentType: "codex", ...on("team-1", "impl-2") },
+      ],
+    },
+  ];
+  const specs = {
+    "pane-1": { command: "codex", args: [], env: [] },
+    "pane-2": { command: "codex", args: [], env: [] },
+    "pane-3": { command: "codex", args: [], env: [] },
+  };
+
+  /** Two tiles side by side, as the arrangement lays them under a gap of 6
+   * and a padding of 0/6/6/6: one boundary, at half the width less 3. */
+  const sideBySide = (left: string, right: string): Frame => ({
+    across: [
+      { of: 0, px: 0 },
+      { of: 1, px: 0 },
+      { of: 0.5, px: -3 },
+    ],
+    down: [
+      { of: 0, px: 0 },
+      { of: 1, px: 0 },
+    ],
+    tiles: [
+      { pane: left, left: { line: 0, px: 6 }, right: { line: 2, px: 0 }, top: { line: 0, px: 0 }, bottom: { line: 1, px: -6 } },
+      { pane: right, left: { line: 2, px: 6 }, right: { line: 1, px: -6 }, top: { line: 0, px: 0 }, bottom: { line: 1, px: -6 } },
+    ],
+  });
+  /** The stage over the frame `frame` gives each open team. */
+  const framedBy = (frame: (ws: Workspace) => Frame) => (ws: Workspace, view: WorkspaceView | undefined) => {
+    const ask = askOf(ws, view);
+    return ask === null ? null : { ask, frame: frame(ws) };
+  };
+
+  /** A tile's side: a line of the frame, its px past it, and for a span
+   * less another line and its px — nothing measured. */
+  const SIDE = /^calc\(var\(--kd-[xy]\d+\) \+ -?[\d.e+-]+px( - var\(--kd-[xy]\d+\) - -?[\d.e+-]+px)?\)$/;
+  /** A line: a share of the grid's box and a px, as the frame gives them. */
+  const LINE = /^calc\(-?[\d.e+-]+ \* 100% \+ -?[\d.e+-]+px\)$/;
+
+  it("stands each member the frame shows on its tile, and hides the rest, still mounted", () => {
+    render({
+      workspaces: three,
+      specByPane: specs,
+      viewByWs: { "ws-1": { minimized: ["pane-2"] } },
+      frameOf: framedBy(() => sideBySide("pane-1", "pane-3")),
+    });
+    expect(grid().style.getPropertyValue("--kd-x2")).toBe("calc(0.5 * 100% + -3px)");
+    expect(paneEl("pane-1").classList.contains("pane--hidden")).toBe(false);
+    expect(paneProps("pane-1").place?.left).toBe("calc(var(--kd-x0) + 6px)");
+    expect(paneEl("pane-3").classList.contains("pane--hidden")).toBe(false);
+    expect(paneProps("pane-3").place).toMatchObject({
+      left: "calc(var(--kd-x2) + 6px)",
+      width: "calc(var(--kd-x1) + -6px - var(--kd-x2) - 6px)",
+    });
+    expect(paneEl("pane-2").classList.contains("pane--hidden")).toBe(true);
+    expect(paneProps("pane-2").place).toBeNull();
+    expect(terminalProps("pane-2").paneId).toBe("pane-2");
+  });
+
+  it("styles a tile only by the frame's lines, and the lines only by the box's share and px", () => {
+    render({ workspaces: three, specByPane: specs, frameOf: framedBy(() => sideBySide("pane-1", "pane-2")) });
+    const lines = grid().style;
+    const names = Array.from({ length: lines.length }, (_, at) => lines.item(at));
+    expect(names.sort()).toEqual(["--kd-x0", "--kd-x1", "--kd-x2", "--kd-y0", "--kd-y1"]);
+    for (const name of names) expect(lines.getPropertyValue(name)).toMatch(LINE);
+    for (const pane of ["pane-1", "pane-2"]) {
+      const tile = present(paneProps(pane).place, `${pane}'s place`);
+      expect(Object.keys(tile).sort()).toEqual(["height", "left", "top", "width"]);
+      for (const side of Object.values(tile)) expect(side).toMatch(SIDE);
+    }
+  });
+
+  it("offers minimize while more than one member is on the grid — a maximized one too — and not on the last", () => {
+    render();
+    expect(paneEl("pane-1").querySelector(".pane__action--minimize")).not.toBeNull();
+    act(() => present(paneEl("pane-2").querySelector<HTMLButtonElement>(".pane__action--minimize"), "pane-2's minimize").click());
+    expect(callbacks.onToggleMinimize).toHaveBeenCalledWith("ws-1", "pane-2");
+
+    // One tile, two on the grid: still minimizable, and not solo — the
+    // way back out of the spotlight stays on its header.
+    render({ viewByWs: { "ws-1": { focus: ["pane-1"] } } });
+    expect(paneProps("pane-1").onMinimize).toBeDefined();
+    expect(paneProps("pane-1").solo).toBe(false);
+    expect(paneEl("pane-1").querySelector("[aria-label='Restore Codex 1']")).not.toBeNull();
+
+    render({ viewByWs: { "ws-1": { minimized: ["pane-2"] } } });
+    expect(paneEl("pane-1").querySelector(".pane__action--minimize")).toBeNull();
+    expect(paneProps("pane-1").onMinimize).toBeUndefined();
+  });
+
+  it("hides every tile of a workspace whose frame is not in — an empty grid, never a hole", () => {
+    render({ frameOf: () => null });
+    for (const pane of ["pane-1", "pane-2"]) expect(paneEl(pane).classList.contains("pane--hidden")).toBe(true);
+    expect(grid().getAttribute("style")).toBeNull();
+  });
+
+  it("renders nothing when the window resizes: the grid's box is CSS's", () => {
+    const commits: string[] = [];
+    const profiled = () =>
+      createElement(Profiler, { id: "stage", onRender: (_id, phase) => commits.push(phase) }, stageElement(props(), statusTracker));
+    act(() => root.render(profiled()));
+    expect(commits).not.toHaveLength(0);
+    const before = commits.length;
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(commits).toHaveLength(before);
   });
 });
 
