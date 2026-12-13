@@ -84,16 +84,22 @@ describe("the stage's writer", () => {
     expect(viewOf(deck.store)?.minimized).toEqual(["pane-1"]);
   });
 
-  it("reveals a pane as one write: the frame of the deck it makes prepared once, and in when it is written", async () => {
+  it("reveals a pane as one write: the frame of the deck it makes prepared once, asked once, and in when it is written", async () => {
     // pane-3 is on team-2, which is not open, and minimized there: the
     // reveal opens its team and takes the marker off — two steps, one write.
     const deck = await rig(deckWith({ minimized: ["pane-3"] }));
     const prepare = vi.spyOn(deck.frames, "prepare");
+    const asked = deck.door.calls.length;
 
     expect(await deck.stage.reveal("ws-1", "pane-3")).toEqual(DONE);
 
     expect(viewOf(deck.store)).toEqual({ teamOpen: "team-2", select: "pane-3" });
     expect(prepare).toHaveBeenCalledOnce();
     expect(deck.frames.filled()).toBe(true);
+    // No listener of the store's heard of the deck between the two steps —
+    // team-2 open, pane-3 still minimized — whose frame nobody prepared, and
+    // the door was asked for the revealed deck's frame alone.
+    expect(deck.unframed).toEqual([]);
+    expect(deck.door.calls.slice(asked)).toEqual([[expect.objectContaining({ team: "team-2", view: { hidden: [], maximized: null } })]]);
   });
 });

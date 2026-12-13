@@ -10,7 +10,9 @@
  * deck written past the queue while a step waited (a selection, a name, the
  * dock) has the step planned again on it, and the transitions kept land in
  * the same synchronous run as the check that the deck is still the one
- * planned on. They carry their own stamps, so the deck they make is the
+ * planned on — all of them as one change of the store, so its listeners hear
+ * only of the deck they make, never of one on the way, whose frame was not
+ * prepared. They carry their own stamps, so the deck they make is the
  * draft's, whose frames are in.
  *
  * The door's fault writes nothing: the deck and its frames stay as they
@@ -84,7 +86,7 @@ export function createDeckWrites(store: DeckStore, frames: Pick<StageFrames, "pr
       if (disposed) throw new Disposed();
       if (prepared.kind === "failed") return { kind: "failed", fault: prepared.fault };
       if (store.revision() !== before) continue;
-      for (const action of kept) store.dispatch(action);
+      store.dispatchAll(kept);
       return { kind: "written", value, changed: true, revision: store.revision() };
     }
   }

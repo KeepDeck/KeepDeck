@@ -80,6 +80,25 @@ describe("the queue", () => {
     expect(deck.unframed).toEqual([]);
   });
 
+  it("lands a step of several transitions as one change: a listener hears once, of the deck it makes, whose frame alone was asked", async () => {
+    // Two members of the open team closed in one write: the deck between the
+    // two — pane-2 and pane-3 on the grid — is no deck the step prepared.
+    const deck = await rig();
+    const asked = deck.door.calls.length;
+    const heard: string[][] = [];
+    deck.store.subscribe(() => heard.push(deck.store.getSnapshot().workspaces[0].panes.map((pane) => pane.id)));
+
+    const written = await deck.writes.write((draft) => {
+      draft.closeAgent("ws-1", "pane-1");
+      draft.closeAgent("ws-1", "pane-2");
+    });
+
+    expect(written).toMatchObject({ kind: "written", changed: true, revision: 1 });
+    expect(heard).toEqual([["pane-3"]]);
+    expect(deck.unframed).toEqual([]);
+    expect(deck.door.calls.slice(asked)).toEqual([[expect.objectContaining({ team: "team-1", members: ["pane-3"] })]]);
+  });
+
   it("plans a step again on the deck written past it while it waited, and the repeat's frame is already in", async () => {
     const deck = await rig();
     deck.door.hold();
