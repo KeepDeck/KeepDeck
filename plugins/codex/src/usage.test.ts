@@ -353,6 +353,22 @@ describe("normalizeCodexRateLimits", () => {
     });
   });
 
+  it.each([
+    { primary: { usedPercent: -1 }, secondary: null, individualLimit: null },
+    { primary: null, secondary: null, individualLimit: { limit: "0x0" } },
+    { primary: null, secondary: null, individualLimit: { limit: "100", used: "0b10" } },
+    { primary: null, secondary: null, individualLimit: { limit: "100", used: "25", resetsAt: " " } },
+  ])("returns no report for invalid numbers in %j", (rateLimits) => {
+    expect(normalizeCodexRateLimits(JSON.stringify({ rateLimits }), AT)).toBeNull();
+  });
+
+  it("accepts spend above a positive decimal allowance", () => {
+    const rateLimits = { primary: null, secondary: null, individualLimit: { limit: "10.00", used: "12.5" } };
+    expect(normalizeCodexRateLimits(JSON.stringify({ rateLimits }), AT)).toMatchObject({
+      windows: [{ meter: "codex/individualLimit", usedPct: 100 }],
+    });
+  });
+
   it("quietly rejects unsupported, malformed and windowless responses", () => {
     expect(normalizeCodexRateLimits("not json", AT)).toBeNull();
     expect(normalizeCodexRateLimits("{}", AT)).toBeNull();

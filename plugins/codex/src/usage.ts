@@ -107,6 +107,7 @@ function validReset(seconds: number): boolean {
 function appServerWindow(value: unknown): WindowReading {
   if (value === null) return null;
   if (!isJsonRecord(value)) return undefined;
+  if (typeof value.usedPercent !== "number" || value.usedPercent < 0) return undefined;
   const minutes = value.windowDurationMins ?? value.windowMinutes ?? null;
   if (minutes !== null && (typeof minutes !== "number" || !Number.isSafeInteger(minutes) || minutes <= 0)) return undefined;
   const reset = value.resetsAt;
@@ -116,6 +117,14 @@ function appServerWindow(value: unknown): WindowReading {
 
 function metered(window: UsageWindow | null, role: string): UsageWindow | null {
   return window && { ...window, meter: `${CODEX_BUCKET}/${role}` };
+}
+
+/** Codex sends decimal amounts. Number("0x0") or Number(" ") would
+ * falsely confirm a zero cap and erase the cached monthly allowance. */
+function allowanceCount(value: unknown): number | undefined {
+  if (typeof value === "string" && !/^\d+(?:\.\d+)?$/.test(value)) return undefined;
+  const count = asCount(value);
+  return count !== undefined && count >= 0 ? count : undefined;
 }
 
 /**
@@ -148,11 +157,9 @@ function planAllowanceWindow(value: unknown): WindowReading {
   if (!isJsonRecord(value)) return undefined;
   const unlimited = value.limit === "unlimited";
   for (const field of [unlimited ? undefined : value.limit, value.used, value.remaining, value.remainingPercent]) {
-    if (field === undefined) continue;
-    const count = asCount(field);
-    if (count === undefined || count < 0 || (typeof field === "string" && !field.trim())) return undefined;
+    if (field !== undefined && allowanceCount(field) === undefined) return undefined;
   }
-  const resetsSeconds = asCount(value.resetsAt);
+  const resetsSeconds = allowanceCount(value.resetsAt);
   if (value.resetsAt != null && (resetsSeconds === undefined || !validReset(resetsSeconds))) return undefined;
   if (unlimited || asCount(value.limit) === 0) return null;
   const resetsAt = resetsSeconds !== undefined ? resetsSeconds * 1000 : null;
