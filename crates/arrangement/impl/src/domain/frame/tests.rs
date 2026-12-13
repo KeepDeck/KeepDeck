@@ -34,6 +34,13 @@ pub(crate) fn boxes(frame: &Frame, width: f64, height: f64) -> Vec<[f64; 4]> {
         .collect()
 }
 
+/// The step-0 parity fixture, read as `T`. Here rather than in `parity`:
+/// the JSON reader is the infrastructure's dependency, and the domain's
+/// purity is read from every file of it but a `tests.rs`.
+pub(crate) fn parity_fixture<T: serde::de::DeserializeOwned>() -> T {
+    serde_json::from_str(include_str!("parity.json")).expect("the reference reads")
+}
+
 /// Each tile's hole of `frame` as `[width, height]` at the stage's area of
 /// `width` by `height`: its form resolved as the terminal counts it.
 fn holes(frame: &Frame, width: f64, height: f64) -> Vec<[f64; 2]> {

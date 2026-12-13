@@ -1,7 +1,10 @@
 //! The arrangement at work: its machine run on the runtime, the messages the
 //! page feeds it numbered in the order they are sent, the cell the window's
 //! display tells it, and the frames and a tile's first size from the state
-//! it published — what the glue holds of it, one [`Arrangement`].
+//! it published — what the glue holds of it, one [`Arrangement`]; and the
+//! teams' shapes on disk, [`store`].
+
+pub mod store;
 
 use std::sync::{Mutex, PoisonError};
 

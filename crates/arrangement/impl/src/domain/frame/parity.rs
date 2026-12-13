@@ -7,7 +7,7 @@
 use keepdeck_lifecycle_api::{PaneId, TeamId};
 use serde::Deserialize;
 
-use super::tests::boxes;
+use super::tests::{boxes, parity_fixture};
 use super::{frame, FrameAsk, StageView};
 use crate::domain::chrome::{Chrome, Padding};
 use crate::domain::shape::Shape;
@@ -49,8 +49,7 @@ struct Stage {
 
 #[test]
 fn the_frame_lays_every_tile_where_the_grid_before_it_did() {
-    let reference: Reference =
-        serde_json::from_str(include_str!("parity.json")).expect("the reference reads");
+    let reference: Reference = parity_fixture();
     assert_eq!(
         reference.cases.len(),
         96,

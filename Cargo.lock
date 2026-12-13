@@ -3027,6 +3027,7 @@ dependencies = [
 name = "keepdeck-arrangement"
 version = "0.1.0"
 dependencies = [
+ "keepdeck-fs",
  "keepdeck-fsm",
  "keepdeck-fsm-runtime",
  "keepdeck-lifecycle-api",
@@ -3035,6 +3036,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "ts-rs",
 ]

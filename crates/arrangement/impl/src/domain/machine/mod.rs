@@ -22,6 +22,7 @@
 //! the chrome of that same state. The cell stands beside them, so that a
 //! door reads the chrome, the cell and the reference of one state.
 
+pub mod store;
 #[cfg(test)]
 mod tests;
 
