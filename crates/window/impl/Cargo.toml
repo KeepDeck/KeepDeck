@@ -1,0 +1,17 @@
+[package]
+name = "keepdeck-window"
+version = "0.1.0"
+edition = "2021"
+description = "The app's window: the one frame it keeps, and its machine on keepdeck-fsm — built where it was left, saved once it is quiet, full screen as a flag, and the phase the page lays itself out by."
+
+[dependencies]
+# The window's machine is written against it.
+keepdeck-fsm = { path = "../../keepdeck-fsm" }
+# The TS side of the phase that crosses IPC, written into the webview's
+# source by `cargo test` (TS_RS_EXPORT_DIR, .cargo/config.toml), as
+# keepdeck-roles does.
+ts-rs = "12"
+
+[dev-dependencies]
+# The domain held pure, read from its source.
+keepdeck-purity = { path = "../../keepdeck-purity" }

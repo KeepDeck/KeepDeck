@@ -3221,6 +3221,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "keepdeck-window"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-fsm",
+ "keepdeck-purity",
+ "ts-rs",
+]
+
+[[package]]
 name = "keyboard-types"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

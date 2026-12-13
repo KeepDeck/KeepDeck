@@ -1,0 +1,5 @@
+//! The app's window: its rules as `domain`, pure — the one frame it keeps,
+//! where it is built, what is saved once it is quiet, and the phase it is
+//! in.
+
+pub mod domain;
