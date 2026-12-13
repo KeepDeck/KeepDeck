@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MenuAction } from "../ipc/generated/menu/MenuAction";
+import { log } from "../ipc/log";
 import { createDragManager, DragManagerProvider, type DragManager } from "../ui/dragManager";
 import { pointerEvent } from "../ui/dragManager.test-support";
 import { useMenuHotkeys, type MenuActions } from "./useMenuHotkeys";
@@ -35,6 +36,7 @@ describe("useMenuHotkeys", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     unmount();
     // The press let go: the rest a cancelled gesture keeps is spent, and no
     // test inherits it.
@@ -82,6 +84,20 @@ describe("useMenuHotkeys", () => {
     const told = Object.keys(routes).filter((key): key is MenuAction => key in routes);
     for (const action of told) tell(action);
     expect(calls).toEqual(told.map((action) => routes[action]));
+  });
+
+  it("passes over an action it does not know, saying so in the log, and does the next it knows", async () => {
+    const warned = vi.spyOn(log, "warn").mockImplementation(() => {});
+    await mount();
+    // Not one of the page's actions: what the type says cannot come, told
+    // as the wire would carry it.
+    expect(() => {
+      for (const handler of [...listening]) Reflect.apply(handler, undefined, ["notAnAction"]);
+    }).not.toThrow();
+    expect(calls).toEqual([]);
+    expect(warned).toHaveBeenCalledWith("web:menu", expect.stringContaining('"notAnAction"'));
+    tell("newAgent");
+    expect(calls).toEqual(["newAgent"]);
   });
 
   it("listens to the whole menu once, and lets go of it at unmount", async () => {
