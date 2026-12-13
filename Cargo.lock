@@ -3226,11 +3226,13 @@ version = "0.1.0"
 dependencies = [
  "keepdeck-fs",
  "keepdeck-fsm",
+ "keepdeck-fsm-runtime",
  "keepdeck-purity",
  "log",
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
  "ts-rs",
 ]
 

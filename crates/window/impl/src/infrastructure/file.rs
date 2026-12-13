@@ -19,6 +19,7 @@ use keepdeck_fs::write_atomic;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::LOG;
 use crate::domain::frame::{Frame, Rect};
 use crate::domain::port::FrameStore;
 
@@ -27,9 +28,6 @@ pub const WINDOW_FILE: &str = "window.json";
 
 /// The version this build writes, and the newest it reads.
 const FORMAT: u64 = 1;
-
-/// Where the log says what the window's frame came to.
-const LOG: &str = "window-frame";
 
 #[derive(Serialize, Deserialize)]
 struct OnDisk {
