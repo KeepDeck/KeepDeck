@@ -374,6 +374,32 @@ describe("a tile's size, on the host", () => {
     await shownInItsTile(d, member);
   });
 
+  it("shows a member minimized under a maximize in the maximize when the person asks for it, and its program hears one resize, to the stage's size", async () => {
+    const d = (deck = await startDeck(host(), { sizes: true }, { stage: STAGE, lay: "tiles" }));
+    const ws = await d.workspaceUp();
+    const [lead, impl, other] = await teamOf(d, 3);
+    for (const paneId of [lead, impl, other]) await d.upAndBound(paneId);
+    await enterTeamOf(d, ws, lead);
+    await startedInItsTile(d, impl);
+    // The impl minimized, the lead maximized over the other.
+    expect(await d.runtime.stageActions.flipMinimized(ws.id, impl)).toEqual({ kind: "done" });
+    expect(await d.runtime.stageActions.flipMaximized(ws.id, lead)).toEqual({ kind: "done" });
+    const stageGrid = await doorGrid(d, lead);
+
+    // The tray chip's one action: the person's "show".
+    d.runtime.application.showPane(ws.id, impl);
+    await host().until("the impl is shown, in the maximize", () => {
+      const view = d.runtime.deckStore.getSnapshot().viewByWs[ws.id];
+      return view?.select === impl && view.focus?.includes(impl) === true;
+    });
+    expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]?.minimized ?? []).toEqual([]);
+    // Its first layout there gives its terminal the stage's size: the one
+    // resize its program hears.
+    await host().until("the impl's program heard the stage's size", () => d.ptySize(impl)?.grid.cols === stageGrid.cols && d.ptySize(impl)?.grid.rows === stageGrid.rows, 15_000);
+    expect(d.ptySize(impl)).toEqual({ grid: stageGrid, resized: 1 });
+    expect(await viewGrid(d, impl)).toEqual(stageGrid);
+  });
+
   it("starts an agent of a workspace not on screen beside its own workspace's dock column, and its program hears no other size once its workspace is shown", async () => {
     const d = (deck = await startDeck(host(), { sizes: true, dockTab: true }, { stage: STAGE, lay: "tiles" }));
     const one = await d.workspaceUp();
