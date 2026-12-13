@@ -129,10 +129,7 @@ describe("DeckStage — suspended agents", () => {
     const trayEntry = openOnlyTrayEntry();
     expect(trayEntry.getAttribute("aria-label")).toContain("Restore");
     act(() => trayEntry.click());
-    expect(callbacks.onRestoreSuspendedPane).toHaveBeenCalledWith(
-      "ws-1",
-      "pane-1",
-    );
+    expect(callbacks.onShowPane).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-1");
     expect(callbacks.onResumeAgent).not.toHaveBeenCalled();
 
     render({
@@ -175,10 +172,7 @@ describe("DeckStage — suspended agents", () => {
     );
     const trayEntry = openOnlyTrayEntry();
     act(() => trayEntry.click());
-    expect(callbacks.onRestoreSuspendedPane).toHaveBeenCalledWith(
-      "ws-1",
-      "pane-1",
-    );
+    expect(callbacks.onShowPane).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-1");
   });
 
   it("does not derive tray placement from the suspended marker alone", () => {
@@ -240,18 +234,18 @@ describe("DeckStage — suspended agents", () => {
     expect(document.querySelector(".deck__grid-empty-act")).toBeNull();
   });
 
-  it("delegates tray restore to the dedicated transition", () => {
+  it("asks for a suspended pane's chip shown — one act, as every chip — and nothing else", () => {
     render({
       workspaces: suspended,
       viewByWs: { "ws-1": { suspendedTray: ["pane-1"] } },
     });
     const trayEntry = openOnlyTrayEntry();
     act(() => trayEntry.click());
-    expect(callbacks.onRestoreSuspendedPane).toHaveBeenCalledWith(
-      "ws-1",
-      "pane-1",
-    );
+    expect(callbacks.onShowPane).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-1");
     expect(callbacks.onResumeAgent).not.toHaveBeenCalled();
+    expect(callbacks.onToggleMinimize).not.toHaveBeenCalled();
+    expect(callbacks.onToggleFocus).not.toHaveBeenCalled();
+    expect(callbacks.onSelectPane).not.toHaveBeenCalled();
   });
 
   it("marks a durable stopped stand-in", () => {

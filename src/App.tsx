@@ -230,7 +230,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onSelectPane={deck.selectPane}
               onToggleFocus={paneViewActions.toggleMaximize}
               onToggleMinimize={runtime.stageActions.flipMinimized}
-              onRestoreSuspendedPane={runtime.stageActions.restoreFromTray}
+              onShowPane={runtime.application.showPane}
               onCloseAgent={closeFlow.requestCloseAgent}
               onRenamePane={deck.renamePane}
               onEnterTeam={runtime.stageActions.enterTeam}
@@ -250,7 +250,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onForkStalled={agentFlow.forkPaneSession}
               specByPane={specByPane}
               failedPanes={failedPanes}
-              onStartFresh={orchestrator.startFresh}
+              onStartFresh={runtime.application.startFresh}
               onResumeAgent={(wsId, paneId) => {
                 void askForPaneBack(orchestrator.resume, deck.workspaces, agents, wsId, paneId).then((refused) => {
                   if (refused) pushAlert("Can't resume this agent", refused);

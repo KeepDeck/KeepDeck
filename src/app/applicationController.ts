@@ -45,6 +45,7 @@ export type ApplicationOrchestrator = Pick<
   | "restore"
   | "reachOf"
   | "updateWorkspace"
+  | "startFresh"
 >;
 
 export interface ApplicationUi {
@@ -67,15 +68,20 @@ export interface ApplicationController {
   selectWorkspace(id: string): void;
   /** Put the person inside a team: its workspace on screen, the team open
    * on the stage. One named operation rather than two calls from a view —
-   * the `activatePane` precedent — because the order is policy, not
+   * the `showPane` precedent — because the order is policy, not
    * rendering. The workspace comes forward once the team is open; a team
    * the stage did not open brings nothing forward. */
   activateTeam(wsId: string, teamId: string): void;
-  /** Bring one agent in front of the person: the pane revealed, then its
-   * workspace on screen and the pane selected and taking the keyboard —
-   * once the reveal is written; a reveal the stage did not write goes no
-   * further. */
-  activatePane(wsId: string, paneId: string): void;
+  /** Show one agent to the person, on every path a person takes to it — a
+   * tray chip, a notification, needs-you, statistics: the pane shown on its
+   * stage, then its workspace on screen and the pane selected and taking
+   * the keyboard — once the show is written; a show the stage did not
+   * write goes no further. */
+  showPane(wsId: string, paneId: string): void;
+  /** Start a pane whose team's folder is gone afresh on the workspace's
+   * root team, and show it to the person once the machine took it there.
+   * A refusal shows nothing: the pane's card already says why. */
+  startFresh(wsId: string, paneId: string, role?: string): void;
   openNotification(notification: Notification): void;
   createWorkspace(config: SpawnConfig): void;
   /** Retry a team's failed worktree create, saying the machine's refusal. */
@@ -104,8 +110,8 @@ export interface ApplicationControllerDeps {
   plugins: ApplicationPlugins;
   orchestrator: ApplicationOrchestrator;
   paneInputFocus: PaneInputFocusPort;
-  /** The stage's writer: a team entered, a pane revealed. */
-  stage: Pick<StageActions, "enterTeam" | "reveal">;
+  /** The stage's writer: a team entered, a pane shown or revealed. */
+  stage: Pick<StageActions, "enterTeam" | "show" | "reveal">;
   skills: SkillsLibrary;
   mcpLibrary: McpLibrary;
   /** The registry to contribute the core command set to; the process-wide one
@@ -165,7 +171,8 @@ export function createApplicationController({
   // front of the person.
   const activation = createPaneActivation(stage, { selectWorkspace, selectPane: actions.selectPane }, paneInputFocus);
   const activateTeam = (wsId: string, teamId: string) => void activation.activateTeam(wsId, teamId);
-  const activatePane = (wsId: string, paneId: string) => void activation.activatePane(wsId, paneId);
+  const showPane = (wsId: string, paneId: string) => void activation.showPane(wsId, paneId);
+  const revealPane = (wsId: string, paneId: string) => void activation.revealPane(wsId, paneId);
 
   return {
     start() {
@@ -177,7 +184,7 @@ export function createApplicationController({
         agents: () => ui?.agents() ?? [],
         activityOf,
         reachOf: orchestrator.reachOf,
-        activatePane,
+        revealPane,
         requestCloseAgent: (wsId, paneId, label) =>
           requireUi().requestCloseAgent(wsId, paneId, label),
         suspendAgent: orchestrator.suspend,
@@ -211,7 +218,15 @@ export function createApplicationController({
 
     activateTeam,
 
-    activatePane,
+    showPane,
+
+    // The machine answers once the pane is on the root's team: the show
+    // finds it there.
+    startFresh(wsId, paneId, role) {
+      void orchestrator.startFresh(wsId, paneId, role).then((outcome) => {
+        if (outcome.kind === "accepted") showPane(wsId, paneId);
+      });
+    },
 
     openNotification(notification) {
       switch (notification.source.type) {
@@ -224,7 +239,7 @@ export function createApplicationController({
           );
           if (!target) return;
           if (target.panes.some((pane) => pane.id === paneId)) {
-            activatePane(target.id, paneId);
+            showPane(target.id, paneId);
           } else {
             selectWorkspace(target.id);
           }

@@ -1,10 +1,32 @@
 import { describe, expect, it, vi } from "vitest";
 import { hiddenBy, paneOnScreen, stagePanes, type HideReason, type WorkspaceView } from "../domain/deck";
 import { deckWith, stepsOn, type ReducedDeck } from "./deckSteps.test-support";
-import { createPaneActivation, createPaneViewActions, revealOn, type StageStep } from "./paneViewActions";
+import { createPaneActivation, createPaneViewActions, revealOn, showOn, type StageStep } from "./paneViewActions";
 
 /** Reveal `paneId` on `deck`. */
 const reveal = (deck: ReducedDeck, paneId: string) => revealOn(stepsOn(deck), "ws-1", paneId);
+
+/** Show `paneId` on `deck`, as the person's show does. */
+const show = (deck: ReducedDeck, paneId: string) => showOn(stepsOn(deck), "ws-1", paneId);
+
+// One view per reason a pane can be off the grid. The Record is the point:
+// a reason added to the domain without a fixture here fails to compile,
+// and the exhaustive switch a show and a reveal share fails to compile
+// without an action.
+const hiddenViews: Record<HideReason, WorkspaceView> = {
+  minimized: { select: "pane-1", minimized: ["pane-2"] },
+  suspendedTray: { select: "pane-1", suspendedTray: ["pane-2"] },
+};
+const hideReason = (key: string): key is HideReason => key in hiddenViews;
+
+/** pane-2 off the grid by each reason alone, and by every one at once —
+ * as a suspend from the grid leaves it. */
+const offTheGrid: [string, WorkspaceView][] = [
+  ...Object.keys(hiddenViews)
+    .filter(hideReason)
+    .map((reason): [string, WorkspaceView] => [reason, hiddenViews[reason]]),
+  ["every reason", { select: "pane-1", minimized: ["pane-2"], suspendedTray: ["pane-2"] }],
+];
 
 /** The stage's maximize: written on `deck` and done — or, `failing`, not
  * written and failed. */
@@ -58,15 +80,6 @@ describe("revealOn", () => {
     });
   });
 
-  // One view per reason a pane can be off the grid. The Record is the point:
-  // a reason added to the domain without a fixture here fails to compile,
-  // and the reveal's exhaustive switch fails to compile without an action.
-  const hiddenViews: Record<HideReason, WorkspaceView> = {
-    minimized: { select: "pane-1", minimized: ["pane-2"] },
-    suspendedTray: { select: "pane-1", suspendedTray: ["pane-2"] },
-  };
-
-  const hideReason = (key: string): key is HideReason => key in hiddenViews;
   it.each(Object.keys(hiddenViews).filter(hideReason))(
     "reveals a pane hidden by %s, and it is on screen afterwards",
     (reason) => {
@@ -104,6 +117,80 @@ describe("revealOn", () => {
       teamOpen: "team-1",
       select: "pane-2",
     });
+  });
+
+  it.each(offTheGrid)(
+    "brings a pane hidden by %s under a maximize back to its place, the maximize dropped — unlike the person's show",
+    (_, hidden) => {
+      // pane-1 maximized over pane-3, pane-2 off the grid: an agent's reveal
+      // keeps today's way, the grid back.
+      const deck = deckWith({ ...hidden, focus: ["pane-1"] });
+
+      reveal(deck, "pane-2");
+
+      expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2" });
+    },
+  );
+});
+
+describe("showOn — the person's show, changing as little as possible", () => {
+  it.each(offTheGrid)("brings a pane hidden by %s back to its place when no maximize is up", (_, hidden) => {
+    const deck = deckWith(hidden);
+
+    show(deck, "pane-2");
+
+    const after = deck.getSnapshot();
+    expect(after.viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2" });
+    expect(paneOnScreen(stagePanes(after.workspaces[0], after.viewByWs["ws-1"]), after.viewByWs["ws-1"], "pane-2")).toBe(true);
+  });
+
+  it.each(offTheGrid)("brings a pane hidden by %s into the maximize up on its grid, every reason off", (_, hidden) => {
+    // pane-1 maximized over pane-3: the person's maximize stands, and the
+    // pane shown comes into it rather than taking it down.
+    const deck = deckWith({ ...hidden, focus: ["pane-1"] });
+
+    show(deck, "pane-2");
+
+    const after = deck.getSnapshot();
+    expect(after.viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2", focus: ["pane-2"] });
+    expect(hiddenBy(after.viewByWs["ws-1"], "pane-2")).toEqual([]);
+  });
+
+  it("hands the maximize over to a pane behind it", () => {
+    const deck = deckWith({ select: "pane-1", focus: ["pane-1"] });
+
+    show(deck, "pane-2");
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", focus: ["pane-2"] });
+  });
+
+  it("opens the pane's team first, and leaves the maximize of the team it left as it was", () => {
+    // pane-2 on team-2, which is not open, and minimized there; team-1
+    // maximized on pane-1, which says nothing of team-2's grid.
+    const deck = deckWith({ select: "pane-1", focus: ["pane-1"], minimized: ["pane-2"] }, true);
+
+    show(deck, "pane-2");
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-2", select: "pane-2", focus: ["pane-1"] });
+  });
+
+  it("reads the maximize as the stage shows it: one left on the grid shows none, so the pane comes back beside it", () => {
+    // focus names pane-1, but pane-2 and pane-3 are off the grid: pane-1
+    // stands alone, and the stage shows it as a grid of one, not maximized.
+    const deck = deckWith({ select: "pane-1", focus: ["pane-1"], minimized: ["pane-2", "pane-3"] });
+
+    show(deck, "pane-2");
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2", minimized: ["pane-3"] });
+  });
+
+  it("shows nothing of a pane the deck does not hold", () => {
+    const deck = deckWith({ select: "pane-1", minimized: ["pane-2"] }, true);
+    const before = deck.getSnapshot();
+
+    show(deck, "pane-9");
+
+    expect(deck.getSnapshot()).toBe(before);
   });
 });
 
@@ -145,7 +232,7 @@ describe("PaneActivation", () => {
       return { kind: step };
     };
     const activation = createPaneActivation(
-      { enterTeam: written("enter"), reveal: written("reveal") },
+      { enterTeam: written("enter"), show: written("show"), reveal: written("reveal") },
       {
         selectWorkspace: (wsId) => taken.push(`workspace ${wsId}`),
         selectPane: (wsId, paneId) => taken.push(`select ${wsId} ${paneId}`),
@@ -161,9 +248,15 @@ describe("PaneActivation", () => {
     expect(taken).toEqual(["enter ws-2 team-2", "workspace ws-2"]);
   });
 
-  it("reveals the pane first, and brings its workspace forward, selects it and gives it the keyboard once the reveal is written", async () => {
+  it("shows the pane to the person first, and brings its workspace forward, selects it and gives it the keyboard once the show is written", async () => {
     const { activation, taken } = rig("done");
-    await activation.activatePane("ws-2", "pane-3");
+    await activation.showPane("ws-2", "pane-3");
+    expect(taken).toEqual(["show ws-2 pane-3", "workspace ws-2", "select ws-2 pane-3", "keyboard pane-3"]);
+  });
+
+  it("reveals the pane for an agent first, and brings its workspace forward, selects it and gives it the keyboard once the reveal is written", async () => {
+    const { activation, taken } = rig("done");
+    await activation.revealPane("ws-2", "pane-3");
     expect(taken).toEqual(["reveal ws-2 pane-3", "workspace ws-2", "select ws-2 pane-3", "keyboard pane-3"]);
   });
 
@@ -172,8 +265,12 @@ describe("PaneActivation", () => {
     await team.activation.activateTeam("ws-2", "team-2");
     expect(team.taken).toEqual(["enter ws-2 team-2"]);
 
-    const pane = rig(step);
-    await pane.activation.activatePane("ws-2", "pane-3");
-    expect(pane.taken).toEqual(["reveal ws-2 pane-3"]);
+    const shown = rig(step);
+    await shown.activation.showPane("ws-2", "pane-3");
+    expect(shown.taken).toEqual(["show ws-2 pane-3"]);
+
+    const revealed = rig(step);
+    await revealed.activation.revealPane("ws-2", "pane-3");
+    expect(revealed.taken).toEqual(["reveal ws-2 pane-3"]);
   });
 });

@@ -16,7 +16,7 @@ import { targetPane, targetWorkspace } from "./targets";
  */
 export function registerPaneCommands(
   registry: CommandRegistry,
-  deps: Pick<CoreCommandDeps, "deck" | "agents" | "activatePane" | "requestCloseAgent" | "suspendAgent" | "resumeAgent" | "reachOf">,
+  deps: Pick<CoreCommandDeps, "deck" | "agents" | "revealPane" | "requestCloseAgent" | "suspendAgent" | "resumeAgent" | "reachOf">,
 ): (() => void)[] {
   return [
     registry.register({
@@ -59,7 +59,7 @@ export function registerPaneCommands(
         // where the selected pane is the default), so a blank one must be
         // refused rather than resolve to the pane already focused.
         const pane = targetPane(deck, deps.agents(), ws, requiredStr(args, "agent"));
-        deps.activatePane(ws.id, pane.id);
+        deps.revealPane(ws.id, pane.id);
         return { workspaceId: ws.id, paneId: pane.id };
       },
     }),
@@ -216,7 +216,7 @@ export function registerPaneCommands(
             ? "noTerminal"
             : await inputTerminal(session, mode === "type" ? { kind: "text", text: payload, submit, by: "deck" } : { kind: "paste", text: payload, submit, by: "deck" });
         if (took !== "taken") throw new Error("the pane has no live session");
-        if (args.focusInput === true) deps.activatePane(ws.id, pane.id);
+        if (args.focusInput === true) deps.revealPane(ws.id, pane.id);
         return { workspaceId: ws.id, paneId: pane.id };
       },
     }),

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DeckState, Workspace, WorkspaceView } from "../domain/deck";
-import { deckState, team } from "../domain/deck/reducer.testSupport";
+import { deckState, team, teamedWorkspace } from "../domain/deck/reducer.testSupport";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { log } from "../ipc/log";
 import { createDeckStore, type DeckStore } from "./deckStore";
@@ -58,7 +58,7 @@ describe("the stage's writer", () => {
     // which no frame is shown.
     const deck = await rig(deckWith({ suspendedTray: ["pane-2", "pane-3"] }));
     const acts: [string, (stage: StageActions) => Promise<StageOutcome>, WorkspaceView][] = [
-      ["back from the tray", (stage) => stage.restoreFromTray("ws-1", "pane-2"), { teamOpen: "team-1", select: "pane-2", suspendedTray: ["pane-3"] }],
+      ["shown from the tray", (stage) => stage.show("ws-1", "pane-2"), { teamOpen: "team-1", select: "pane-2", suspendedTray: ["pane-3"] }],
       ["maximize", (stage) => stage.flipMaximized("ws-1", "pane-2"), { teamOpen: "team-1", select: "pane-2", suspendedTray: ["pane-3"], focus: ["pane-2"] }],
       ["minimize", (stage) => stage.flipMinimized("ws-1", "pane-1"), { teamOpen: "team-1", select: "pane-2", suspendedTray: ["pane-3"], focus: ["pane-2"], minimized: ["pane-1"] }],
       ["leave the team", (stage) => stage.leaveTeam("ws-1"), { suspendedTray: ["pane-3"], focus: ["pane-2"], minimized: ["pane-1"] }],
@@ -129,5 +129,24 @@ describe("the stage's writer", () => {
     // the door was asked for the revealed deck's frame alone.
     expect(deck.unframed).toEqual([]);
     expect(deck.door.calls.slice(asked)).toEqual([[expect.objectContaining({ team: "team-2", view: { hidden: [], maximized: null } })]]);
+  });
+
+  it("shows a pane minimized under a maximize in the maximize, as one write: the frame of the deck it makes in when it is written", async () => {
+    // pane-1 maximized over pane-3, pane-2 minimized: the show takes the
+    // marker off and hands the maximize over — two steps, one write.
+    const deck = await rig(
+      deckState({
+        workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2", "pane-3"])],
+        activeId: "ws-1",
+        viewByWs: { "ws-1": { teamOpen: "team-1", select: "pane-1", focus: ["pane-1"], minimized: ["pane-2"] } },
+      }),
+    );
+    const asked = deck.door.calls.length;
+
+    expect(await deck.stage.show("ws-1", "pane-2")).toEqual(DONE);
+
+    expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1", select: "pane-2", focus: ["pane-2"] });
+    expect(deck.unframed).toEqual([]);
+    expect(deck.door.calls.slice(asked)).toEqual([[expect.objectContaining({ team: "team-1", view: { hidden: [], maximized: "pane-2" } })]]);
   });
 });

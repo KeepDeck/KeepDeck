@@ -324,7 +324,7 @@ export function useAppController(runtime: AppRuntime) {
   const needsYou = {
     rows: needsYouRows(shownWorkspaces, paneActivities, agents),
     onOpen: (row: NeedsYouRow) =>
-      runtime.application.activatePane(row.wsId, row.paneId),
+      runtime.application.showPane(row.wsId, row.paneId),
   };
   useMenuHotkeys({
     newWorkspace: () => {
@@ -396,7 +396,7 @@ export function useAppController(runtime: AppRuntime) {
     workspaces: () => deck.workspaces,
     blocked: (paneId) => paneId in runView.blocked,
     closeStats: modal.closeStats,
-    activatePane: runtime.application.activatePane,
+    showPane: runtime.application.showPane,
   });
   /** A team row of the slid-open strip: that team, in its workspace. */
   const handleEnterTeam = runtime.application.activateTeam;

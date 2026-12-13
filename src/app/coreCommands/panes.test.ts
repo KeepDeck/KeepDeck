@@ -18,14 +18,14 @@ describe("agent.focus / agent.close / pane.write", () => {
     });
 
   it("focuses a pane by name in the active workspace", async () => {
-    const { registry, deck, activatePane } = setup([twoPanes()]);
+    const { registry, deck, revealPane } = setup([twoPanes()]);
     const result = await registry.execute("agent.focus", { agent: "reviewer" }, PERSON);
     expect(result).toEqual({
       ok: true,
       value: { workspaceId: "ws-1", paneId: "p2" },
     });
     expect(deck.selectPane).toHaveBeenCalledWith("ws-1", "p2");
-    expect(activatePane).toHaveBeenCalledWith("ws-1", "p2");
+    expect(revealPane).toHaveBeenCalledWith("ws-1", "p2");
   });
 
   it("refuses a blank agent instead of focusing whatever was selected", async () => {
@@ -33,13 +33,13 @@ describe("agent.focus / agent.close / pane.write", () => {
     // selected pane is the default. Read with the OPTIONAL reader, a blank one
     // meant "omitted" and resolved to the pane already focused — so the caller
     // was told its focus request succeeded, naming a pane it never asked for.
-    const { registry, activatePane } = setup([twoPanes()]);
+    const { registry, revealPane } = setup([twoPanes()]);
 
     const blank = await registry.execute("agent.focus", { agent: "" }, PERSON);
 
     expect(blank.ok).toBe(false);
     if (!blank.ok) expect(blank.error.message).toBe('argument "agent" must not be blank');
-    expect(activatePane).not.toHaveBeenCalled();
+    expect(revealPane).not.toHaveBeenCalled();
   });
 
   it("close opens the confirm dialog with the header's label", async () => {
@@ -181,8 +181,8 @@ describe("agent.focus / agent.close / pane.write", () => {
     expect(sentToP2()).toEqual([{ kind: "text", text: "line one\r\nline two\rthird", submit: true, by: "deck" }]);
   });
 
-  it("can activate the exact pane after a successful write", async () => {
-    const { registry, activatePane } = setup([twoPanes()]);
+  it("can reveal the exact pane after a successful write", async () => {
+    const { registry, revealPane } = setup([twoPanes()]);
     paneTerminals.sessions.set("p2", 2);
 
     const result = await registry.execute(
@@ -198,7 +198,7 @@ describe("agent.focus / agent.close / pane.write", () => {
     );
 
     expect(result.ok).toBe(true);
-    expect(activatePane).toHaveBeenCalledWith("ws-1", "p2");
+    expect(revealPane).toHaveBeenCalledWith("ws-1", "p2");
   });
 
   it("explicit mode:'paste' is the paste", async () => {
@@ -242,8 +242,8 @@ describe("agent.focus / agent.close / pane.write", () => {
       expect(unaddressed.error.message).toBe('no agent selected in workspace "web"');
   });
 
-  it("fails when the pane's session has no terminal to take it, activating nothing", async () => {
-    const { registry, activatePane } = setup([twoPanes()]);
+  it("fails when the pane's session has no terminal to take it, revealing nothing", async () => {
+    const { registry, revealPane } = setup([twoPanes()]);
     paneTerminals.sessions.set("p2", 2);
     paneTerminals.took = "noTerminal";
     const result = await registry.execute(
@@ -253,6 +253,6 @@ describe("agent.focus / agent.close / pane.write", () => {
     );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.message).toBe("the pane has no live session");
-    expect(activatePane).not.toHaveBeenCalled();
+    expect(revealPane).not.toHaveBeenCalled();
   });
 });

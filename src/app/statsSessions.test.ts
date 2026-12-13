@@ -11,7 +11,7 @@ function door() {
     workspaces: () => workspaces,
     blocked: () => false,
     closeStats: vi.fn(() => calls.push("close")),
-    activatePane: vi.fn((wsId: string, paneId: string) => calls.push(`activate ${wsId}/${paneId}`)),
+    showPane: vi.fn((wsId: string, paneId: string) => calls.push(`show ${wsId}/${paneId}`)),
   });
   return { sessions, calls };
 }
@@ -26,7 +26,7 @@ describe("Statistics' door to a session's pane", () => {
   it("closes the dialog first, then brings the pane in front in its workspace", () => {
     const { sessions, calls } = door();
     sessions.reveal({ agent: "claude", sessionId: "s-1" });
-    expect(calls).toEqual(["close", "activate ws-2/p1"]);
+    expect(calls).toEqual(["close", "show ws-2/p1"]);
   });
 
   it("opens nothing for a session no pane holds any longer", () => {

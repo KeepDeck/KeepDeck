@@ -184,7 +184,7 @@ export function setup(workspaces: Workspace[]) {
   const deck = fakeDeck(workspaces);
   const updateWorkspace = editDoor(deck);
   const requestCloseAgent = vi.fn();
-  const activatePane = vi.fn((wsId: string, paneId: string) => {
+  const revealPane = vi.fn((wsId: string, paneId: string) => {
     deck.selectWorkspace(wsId);
     deck.selectPane(wsId, paneId);
   });
@@ -302,7 +302,7 @@ export function setup(workspaces: Workspace[]) {
     agents: () => AGENTS,
     activityOf,
     reachOf,
-    activatePane,
+    revealPane,
     requestCloseAgent,
     suspendAgent,
     resumeAgent,
@@ -328,7 +328,7 @@ export function setup(workspaces: Workspace[]) {
     roles,
     activityOf,
     reachOf,
-    activatePane,
+    revealPane,
     requestCloseAgent,
     suspendAgent,
     resumeAgent,

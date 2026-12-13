@@ -23,7 +23,7 @@ import { gitBadge } from "../ui/gitBadge";
 import { AgentPane, type UnavailableAgent } from "./agent/AgentPane";
 import { MinimizedTray, type MinimizedTrayEntry } from "./deck/MinimizedTray";
 import { TeamCards } from "./deck/TeamCards";
-import { trayEntryLabel, trayView, type ShelfEntry } from "../presentation/trayView";
+import { trayEntryLabel, trayView } from "../presentation/trayView";
 import type { JournalRecords, SessionHandle } from "../domain/journal";
 import type { BrowserSharedSeam } from "../app/useSessionsBrowser";
 import { stageContent } from "../presentation/stageView";
@@ -86,8 +86,9 @@ interface DeckStageProps {
   onToggleFocus(wsId: string, paneId: string): void;
   /** Minimize a pane out of the grid, or restore it (grid layout only). */
   onToggleMinimize(wsId: string, paneId: string): void;
-  /** Return a suspended pane from its tray placement without resuming it. */
-  onRestoreSuspendedPane(wsId: string, paneId: string): void;
+  /** Show a pane to the person — a tray chip's one act, whatever put the
+   * pane on the shelf. It is not resumed. */
+  onShowPane(wsId: string, paneId: string): void;
   /** Ask to close a pane; `label` is its display title for the confirm. */
   onCloseAgent(wsId: string, paneId: string, label: string): void;
   onRenamePane(wsId: string, paneId: string, name: string): void;
@@ -205,7 +206,7 @@ export function DeckStage({
   onSelectPane,
   onToggleFocus,
   onToggleMinimize,
-  onRestoreSuspendedPane,
+  onShowPane,
   onCloseAgent,
   onRenamePane,
   onEnterTeam,
@@ -305,30 +306,9 @@ export function DeckStage({
         // Whether the shelf stands is the frame's word (`frame.tray`): its
         // row is what every tile's hole gave up, so the shelf is drawn
         // exactly where the holes left it room. Who is on the shelf and why
-        // is the projection's answer; what each reason DOES is this
-        // component's, because it owns the callbacks. The switch is
-        // exhaustive: a reason the shelf learns to report cannot be one the
-        // stage forgets to honour.
+        // is the projection's answer; a chip, whatever the reason, asks for
+        // one thing — its pane shown to the person.
         const shelf = trayView(panes, view, maximized);
-        const restoreFor = (entry: ShelfEntry): (() => void) => {
-          switch (entry.reason) {
-            case "minimized":
-              return () => onToggleMinimize(ws.id, entry.paneId);
-            case "suspendedTray":
-              return () => onRestoreSuspendedPane(ws.id, entry.paneId);
-            case "maximized":
-              // Not the minimized-restore (that exits maximize): switch the
-              // spotlight to this pane, keeping the fullscreen mode.
-              return () => {
-                onSelectPane(ws.id, entry.paneId);
-                onToggleFocus(ws.id, entry.paneId);
-              };
-            default: {
-              const unhandled: never = entry.reason;
-              throw new Error(`unhandled shelf reason: ${String(unhandled)}`);
-            }
-          }
-        };
         // "Reads as stopped", decided once per pane and shared by the tile and
         // the tray stand-in. A pane on its way up is excluded (it resolves in
         // milliseconds and would only flicker) — but one BLOCKED on a missing
@@ -367,7 +347,7 @@ export function DeckStage({
         // The shelf was read off these panes, so every entry finds its own.
         const trayEntries = shelf.entries.flatMap((entry) => {
           const pane = paneById.get(entry.paneId);
-          return pane ? [entryOf(pane, "Restore", restoreFor(entry))] : [];
+          return pane ? [entryOf(pane, "Restore", () => onShowPane(ws.id, entry.paneId))] : [];
         });
         const trayStateLabel = shelf.stateLabel;
 

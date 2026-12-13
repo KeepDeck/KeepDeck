@@ -54,6 +54,7 @@ function dependencies() {
     createWorkspace: vi.fn<ApplicationOrchestrator["createWorkspace"]>(async () => accepted),
     reachOf: vi.fn<ApplicationOrchestrator["reachOf"]>(() => ({ kind: "running" })),
     updateWorkspace: vi.fn<ApplicationOrchestrator["updateWorkspace"]>(() => ({ ok: false, refusal: { kind: "unknown-workspace" } })),
+    startFresh: vi.fn<ApplicationOrchestrator["startFresh"]>(async () => accepted),
   } satisfies ApplicationOrchestrator;
   return { plugins, orchestrator };
 }
@@ -78,8 +79,8 @@ function paneInputFocus(): PaneInputFocusPort {
 const DONE: StageOutcome = { kind: "done" };
 
 /** The stage's writer as a conduit: every action written. */
-function stage(): Pick<StageActions, "enterTeam" | "reveal"> {
-  return { enterTeam: vi.fn(async () => DONE), reveal: vi.fn(async () => DONE) };
+function stage(): Pick<StageActions, "enterTeam" | "show" | "reveal"> {
+  return { enterTeam: vi.fn(async () => DONE), show: vi.fn(async () => DONE), reveal: vi.fn(async () => DONE) };
 }
 
 const disposals: (() => void)[] = [];
@@ -145,7 +146,7 @@ describe("application controller", () => {
     expect(registry.has("settings.open")).toBe(false);
   });
 
-  it("reveals a command-addressed pane before requesting its input focus", async () => {
+  it("reveals a command-addressed pane — an agent's tool reveals, it does not show — before requesting its input focus", async () => {
     // A maximize lives on a team's grid, so both panes are on one team.
     const target: Workspace = {
       ...workspace(),
@@ -165,6 +166,8 @@ describe("application controller", () => {
     const { plugins, orchestrator } = dependencies();
     const focus = paneInputFocus();
     const { stage } = stageOver(deck);
+    const reveal = vi.spyOn(stage, "reveal");
+    const show = vi.spyOn(stage, "show");
     const controller = createApplicationController({
       deck,
       plugins,
@@ -198,9 +201,11 @@ describe("application controller", () => {
       focus: ["pane-2"],
     });
     expect(focus.requestFocus).toHaveBeenCalledWith("pane-2");
+    expect(reveal).toHaveBeenCalledWith("ws-1", "pane-2");
+    expect(show).not.toHaveBeenCalled();
   });
 
-  it("applies pane-notification navigation in one ordered policy operation", async () => {
+  it("shows the pane a notification is about, in one ordered policy operation", async () => {
     const target = workspace();
     const deck = createDeckStore({
       ...initialDeckState,
@@ -217,6 +222,7 @@ describe("application controller", () => {
     const { plugins, orchestrator } = dependencies();
     const focus = paneInputFocus();
     const { stage } = stageOver(deck);
+    const show = vi.spyOn(stage, "show");
     const reveal = vi.spyOn(stage, "reveal");
     const controller = createApplicationController({
       deck,
@@ -246,7 +252,8 @@ describe("application controller", () => {
     };
 
     controller.openNotification(notification);
-    expect(reveal).toHaveBeenCalledWith("ws-1", "pane-2");
+    expect(show).toHaveBeenCalledWith("ws-1", "pane-2");
+    expect(reveal).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-2"));
     expect(view.setCreating).toHaveBeenCalledWith(false);
 
@@ -257,7 +264,7 @@ describe("application controller", () => {
     });
   });
 
-  it("goes no further than the stage wrote: a team or a reveal it kept back neither brings the workspace forward nor selects and focuses the pane", async () => {
+  it("goes no further than the stage wrote: a team or a show it kept back neither brings the workspace forward nor selects and focuses the pane", async () => {
     const target = workspace();
     const other: Workspace = { ...workspace(), id: "ws-2", instance: createWorkspaceInstance(), panes: [] };
     const deck = createDeckStore({
@@ -292,13 +299,80 @@ describe("application controller", () => {
     expect(deck.getSnapshot().viewByWs["ws-1"]?.teamOpen).toBeUndefined();
 
     door.fail({ kind: "unreachable" });
-    controller.activatePane("ws-1", "pane-2");
+    controller.showPane("ws-1", "pane-2");
     await flush();
     // The pane, kept hidden, neither brings its workspace forward nor is
     // selected and given the keyboard.
     expect(deck.getSnapshot().activeId).toBe("ws-2");
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ select: "pane-1", minimized: ["pane-2"] });
     expect(focus.requestFocus).not.toHaveBeenCalled();
+  });
+
+  /** A controller over ws-1 (pane-1, pane-2 on team-1) behind ws-2, on
+   * screen; the stage's writer a conduit, the machine's answer to a Start
+   * fresh `answered`. */
+  function startingFresh(answered: Promise<IntentOutcome>) {
+    const target = workspace();
+    const other: Workspace = { ...workspace(), id: "ws-2", instance: createWorkspaceInstance(), panes: [] };
+    const deck = createDeckStore({ ...initialDeckState, workspaces: [other, target], activeId: "ws-2" });
+    const { plugins, orchestrator } = dependencies();
+    orchestrator.startFresh.mockReturnValue(answered);
+    const focus = paneInputFocus();
+    const writer = stage();
+    const controller = createApplicationController({
+      deck,
+      plugins,
+      orchestrator,
+      paneInputFocus: focus,
+      stage: writer,
+      skills: noSkills(),
+      mcpLibrary: noMcp(),
+      registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
+      roles: noRoles,
+      teamsIn: async () => [],
+    });
+    controller.bindUi(ui());
+    return { deck, orchestrator, focus, writer, controller };
+  }
+
+  it("starts a pane afresh, and shows it to the person once the machine took it onto the root's team", async () => {
+    let answer: (outcome: IntentOutcome) => void = () => {};
+    const { deck, orchestrator, focus, writer, controller } = startingFresh(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+
+    controller.startFresh("ws-1", "pane-2", "reviewer");
+    await flush();
+    expect(orchestrator.startFresh).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2", "reviewer");
+    // The machine answers once the pane is on the root's team: no show
+    // before it.
+    expect(writer.show).not.toHaveBeenCalled();
+
+    answer({ kind: "accepted", op: 2, minted: { workspace: null, team: null, panes: [] } });
+    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-2"));
+    expect(writer.show).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
+    expect(writer.reveal).not.toHaveBeenCalled();
+    expect(deck.getSnapshot().activeId).toBe("ws-1");
+    expect(deck.getSnapshot().viewByWs["ws-1"]?.select).toBe("pane-2");
+  });
+
+  it.each<[string, IntentOutcome]>([
+    ["refused", { kind: "refused", refusal: { kind: "barrierUp" } }],
+    ["unanswered", { kind: "unanswered", reply: { kind: "unavailable" } }],
+  ])("shows nothing of a Start fresh the machine did not take: %s", async (_, outcome) => {
+    const { deck, focus, writer, controller } = startingFresh(Promise.resolve(outcome));
+    const before = deck.getSnapshot();
+
+    controller.startFresh("ws-1", "pane-2");
+    await flush();
+
+    expect(writer.show).not.toHaveBeenCalled();
+    expect(writer.reveal).not.toHaveBeenCalled();
+    expect(focus.requestFocus).not.toHaveBeenCalled();
+    expect(deck.getSnapshot()).toBe(before);
   });
 
   it("routes a tasks notification to its workspace and opens the dialog on the task — silently when the workspace is gone", () => {

@@ -52,8 +52,10 @@ export interface CoreCommandDeps {
    * `activityOf` speaks only for a running one; a pane whose agent is down
    * reported nothing, and the roster said nothing about why. */
   reachOf(paneId: string): AgentReach | null;
-  /** Select a pane and hand keyboard input to its live terminal. */
-  activatePane(wsId: string, paneId: string): void;
+  /** Bring a pane into view for an agent's ask, select it and hand keyboard
+   * input to its live terminal — the reveal agent.focus and pane.write
+   * have always made. */
+  revealPane(wsId: string, paneId: string): void;
   /** Open the close-confirm flow — voice/MCP closes go through the same
    * dialog as ⌘W, so the destructive step keeps its human confirmation. */
   requestCloseAgent(wsId: string, paneId: string, label: string): void;

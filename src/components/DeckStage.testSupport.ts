@@ -24,7 +24,7 @@ export const deckStageCallbacks = () => ({
   onSelectPane: vi.fn(),
   onToggleFocus: vi.fn(),
   onToggleMinimize: vi.fn(),
-  onRestoreSuspendedPane: vi.fn(),
+  onShowPane: vi.fn(),
   onCloseAgent: vi.fn(),
   onRenamePane: vi.fn(),
   onEnterTeam: vi.fn(),

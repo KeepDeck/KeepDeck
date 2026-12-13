@@ -1074,19 +1074,26 @@ describe("DeckStage — a maximized pane minimizes the rest", () => {
     expect(document.querySelector(".deck__tray")).toBeNull();
   });
 
-  it("switches the spotlight when a maximize-hidden entry is restored (tray)", () => {
+  /** The chip asked for its pane shown, and for nothing else the stage
+   * emits for a pane: no maximize, no minimize, no selection of its own. */
+  const shownOnly = (paneId: string) => {
+    expect(callbacks.onShowPane).toHaveBeenCalledExactlyOnceWith("ws-1", paneId);
+    expect(callbacks.onToggleMinimize).not.toHaveBeenCalled();
+    expect(callbacks.onToggleFocus).not.toHaveBeenCalled();
+    expect(callbacks.onSelectPane).not.toHaveBeenCalled();
+  };
+
+  it("asks for a maximize-hidden entry shown (tray), and nothing else", () => {
     render({ viewByWs: { "ws-1": { focus: ["pane-1"] } } });
     openOverflow();
     expect(overflowItems()).toHaveLength(1);
     expect(overflowItems()[0].textContent).toContain("Codex 2");
 
     act(() => overflowItems()[0].click());
-    expect(callbacks.onSelectPane).toHaveBeenCalledWith("ws-1", "pane-2");
-    expect(callbacks.onToggleFocus).toHaveBeenCalledWith("ws-1", "pane-2");
-    expect(callbacks.onToggleMinimize).not.toHaveBeenCalled();
+    shownOnly("pane-2");
   });
 
-  it("mixes explicit minimizes and maximize-hidden panes in pane order, each with its own restore", () => {
+  it("mixes explicit minimizes and maximize-hidden panes in pane order, each chip asking for its own pane shown", () => {
     render({
       workspaces: [
         {
@@ -1114,17 +1121,15 @@ describe("DeckStage — a maximized pane minimizes the rest", () => {
     expect(overflowItems()[0].textContent).toContain("Codex 2");
     expect(overflowItems()[1].textContent).toContain("Codex 3");
 
-    // The explicit minimize keeps its classic restore...
+    // One act for either reason: the explicit minimize...
     act(() => overflowItems()[0].click());
-    expect(callbacks.onToggleMinimize).toHaveBeenCalledWith("ws-1", "pane-2");
-    expect(callbacks.onSelectPane).not.toHaveBeenCalled();
-    expect(callbacks.onToggleFocus).not.toHaveBeenCalled();
+    shownOnly("pane-2");
 
-    // ...the maximize-hidden one switches the spotlight.
+    // ...and the maximize-hidden one.
+    callbacks.onShowPane.mockClear();
     openOverflow();
     act(() => overflowItems()[1].click());
-    expect(callbacks.onSelectPane).toHaveBeenCalledWith("ws-1", "pane-3");
-    expect(callbacks.onToggleFocus).toHaveBeenCalledWith("ws-1", "pane-3");
+    shownOnly("pane-3");
   });
 
 });
