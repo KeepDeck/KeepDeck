@@ -42,7 +42,7 @@ use tauri::ipc::Channel;
 use tauri::test::MockRuntime;
 use tauri::{AppHandle, Manager};
 
-use super::feed::{Fed, Feed, PageMember, PageRoster};
+use super::feed::{Fed, Feed, PageMember, PageRoster, Source};
 use super::{
     arrangement_ask, arrangement_feed, arrangement_frame, arrangement_subscribe, arrangement_tile,
 };
@@ -740,7 +740,7 @@ fn the_feed_door_numbers_the_page_s_messages_in_order_and_answers_an_arrival_wit
             Feed::Arrived {
                 team: team(),
                 pane: PaneId(4),
-                after: PaneId(2),
+                after: Source(Some(PaneId(2))),
             },
         ),
         feed(
@@ -788,7 +788,7 @@ fn a_fork_heard_is_on_disk_by_its_answer_and_stands_after_its_source_once_the_ma
         Feed::Arrived {
             team: team(),
             pane: PaneId(4),
-            after: PaneId(2),
+            after: Source(Some(PaneId(2))),
         },
     );
     let kept = on_disk(&home);
@@ -823,6 +823,52 @@ fn a_fork_heard_is_on_disk_by_its_answer_and_stands_after_its_source_once_the_ma
             places: vec![PaneId(1), PaneId(2), PaneId(4), PaneId(3)],
         }],
         "the fork right after its source, the deck's order notwithstanding"
+    );
+}
+
+/// A fork whose landing names as its source no pane's id — a landing
+/// another build wrote, or one edited by hand — is read by the door as one
+/// naming none: its arrival is answered as any is, and the fork stands as
+/// any newcomer does.
+#[test]
+fn an_arrival_naming_no_pane_as_its_source_is_answered_and_its_fork_stands_as_any_newcomer() {
+    kept_in(&home(), arranged_on_disk());
+    let three = vec![member(1, "lead"), member(2, "impl-1"), member(3, "impl-2")];
+    let mut forked = three.clone();
+    forked.push(member(4, "impl-3"));
+    let app = started();
+    let app = app.handle();
+    read_by_now(app);
+    numbered(app, deck(three));
+    let message: Feed = serde_json::from_value(json!({
+        "kind": "arrived", "team": "team-1", "pane": "pane-4", "after": "team-2",
+    }))
+    .expect("the door reads the page's message");
+
+    assert_eq!(
+        feed(app, message),
+        Fed::Arrived {
+            arrival: Arrival::Saved
+        },
+        "answered, nothing to wait for"
+    );
+    let n = numbered(
+        app,
+        Feed::Roster(PageRoster {
+            team: team(),
+            members: forked,
+        }),
+    );
+    let state = took(app, n);
+    assert!(state.arrivals.is_empty(), "no source kept");
+    assert_eq!(
+        Snapshot::of(&state).teams,
+        [TeamShape {
+            team: team(),
+            custom: true,
+            places: vec![PaneId(1), PaneId(2), PaneId(3), PaneId(4)],
+        }],
+        "the fork after the newest, as any newcomer"
     );
 }
 

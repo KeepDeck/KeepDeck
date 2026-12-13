@@ -142,7 +142,7 @@ fn deck() -> Feed {
 
 /// Fork 4 of team A arrives after 2: its answer, in time.
 async fn fork(arrangement: &Arrangement) -> Response<Arrival> {
-    answered(arrangement.arrive(team(), PaneId(4), PaneId(2))).await
+    answered(arrangement.arrive(team(), PaneId(4), Some(PaneId(2)))).await
 }
 
 /// What `asked` answers, once no call is held — or the test fails.
@@ -174,7 +174,7 @@ async fn a_write_with_no_answer_tells_the_fork_it_is_retried_by_the_limit_and_is
 
     let forking = tokio::spawn({
         let arrangement = Arc::clone(&arrangement);
-        async move { arrangement.arrive(team(), PaneId(4), PaneId(2)).await }
+        async move { arrangement.arrive(team(), PaneId(4), Some(PaneId(2))).await }
     });
     answered(asked.wait_for(|&asked| asked == 1))
         .await

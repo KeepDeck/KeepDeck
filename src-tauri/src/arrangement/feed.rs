@@ -8,7 +8,8 @@ use keepdeck_arrangement::domain::chrome::Chrome;
 use keepdeck_arrangement::domain::machine::{self, Arrival, Member, Roster};
 use keepdeck_lifecycle_api::{Load, PaneId, TeamId};
 use keepdeck_roles::domain::roster::{at_head, Seat};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 use ts_rs::TS;
 
 /// A message the page feeds the arrangement.
@@ -29,8 +30,21 @@ pub enum Feed {
     Arrived {
         team: TeamId,
         pane: PaneId,
-        after: PaneId,
+        #[ts(as = "PaneId")]
+        after: Source,
     },
+}
+
+/// The source a fork's arrival names, read as a pane's id: none when it is
+/// not one — a landing another build wrote, or one edited by hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Source(pub Option<PaneId>);
+
+impl<'de> Deserialize<'de> for Source {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let named = Value::deserialize(deserializer)?;
+        Ok(Source(named.as_str().and_then(PaneId::parse)))
+    }
 }
 
 /// A team's members, in the deck's order, as the page holds them.
@@ -73,7 +87,7 @@ pub(super) enum Message {
     Arrived {
         team: TeamId,
         pane: PaneId,
-        after: PaneId,
+        after: Option<PaneId>,
     },
 }
 
@@ -88,7 +102,11 @@ impl Feed {
                 rosters: rosters.into_iter().map(PageRoster::roster).collect(),
             }),
             Feed::Roster(roster) => Message::Fed(machine::Feed::Roster(roster.roster())),
-            Feed::Arrived { team, pane, after } => Message::Arrived { team, pane, after },
+            Feed::Arrived { team, pane, after } => Message::Arrived {
+                team,
+                pane,
+                after: after.0,
+            },
         }
     }
 }

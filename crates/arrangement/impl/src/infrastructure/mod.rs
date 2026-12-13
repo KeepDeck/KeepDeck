@@ -88,9 +88,14 @@ impl Arrangement {
     }
 
     /// Tell the machine the fork `pane` lands in `team` after its source
-    /// `after`: answered once the arrival is on disk, or at once with why
-    /// not.
-    pub async fn arrive(&self, team: TeamId, pane: PaneId, after: PaneId) -> Response<Arrival> {
+    /// `after` — none, when the source it named did not read: answered once
+    /// the arrival is on disk, or at once with why not.
+    pub async fn arrive(
+        &self,
+        team: TeamId,
+        pane: PaneId,
+        after: Option<PaneId>,
+    ) -> Response<Arrival> {
         self.arrivals
             .request(|ask| Event::Arrived {
                 ask,

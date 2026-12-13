@@ -27,7 +27,8 @@
 //!   the one kept. The even grid is no row of its own.
 //! - A FORK STANDS AFTER ITS SOURCE. A fork's arrival — its source — is kept
 //!   until the fork is on the deck; then it stands, and the arrival goes,
-//!   in one revision.
+//!   in one revision. An arrival that names no source it can read keeps
+//!   nothing: the fork stands as any newcomer does.
 //! - ONLY A DECK THAT LOADED WHOLE FORGETS. A deck loaded whole, once the
 //!   shapes' file is read, takes the rows of the teams it lacks with it,
 //!   and the arrivals whose team does not hold their pane. A deck loaded
@@ -310,13 +311,14 @@ pub enum Event {
     /// A team's members now, in the message numbered `n`; none — the team
     /// is gone.
     Roster { n: u64, roster: Roster },
-    /// The fork `pane` lands in `team` after its source `after`: asked by
-    /// `ask`, answered once it is on disk, or why not.
+    /// The fork `pane` lands in `team` after its source `after` — none, when
+    /// the source it named did not read: asked by `ask`, answered once it is
+    /// on disk, or why not.
     Arrived {
         ask: AskId,
         team: TeamId,
         pane: PaneId,
-        after: PaneId,
+        after: Option<PaneId>,
     },
     /// The page asks `intent` of `team`'s arrangement.
     Asked {
@@ -576,19 +578,22 @@ fn off(state: &State) -> Next<State, Effect> {
 }
 
 /// The fork `pane` heard landing in `team` after `after`: kept, unless it
-/// is on the deck already, and answered as every arrival waiting is — at
-/// once when no write is to wait for, or the revision now is written;
-/// once it is, otherwise.
+/// is on the deck already or names no source, and answered as every
+/// arrival waiting is — at once when no write is to wait for, or the
+/// revision now is written; once it is, otherwise.
 fn arrived(
     state: &State,
     ask: AskId,
     team: TeamId,
     pane: PaneId,
-    after: PaneId,
+    after: Option<PaneId>,
 ) -> Next<State, Effect> {
     let mut next = state.clone();
-    if !next.panes_of(&team).contains(&pane) {
-        next.arrivals.entry(team).or_default().insert(pane, after);
+    match after {
+        Some(after) if !next.panes_of(&team).contains(&pane) => {
+            next.arrivals.entry(team).or_default().insert(pane, after);
+        }
+        Some(_) | None => {}
     }
     revise(state, &mut next, &doc_of(state));
     next.waiting.push(Waiter { ask, rev: next.rev });

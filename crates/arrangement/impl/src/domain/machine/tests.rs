@@ -198,7 +198,7 @@ fn arrived(ask: u64, name: &str, pane: u64, source: u64) -> Event {
         ask: AskId(ask),
         team: team(name),
         pane: PaneId(pane),
-        after: PaneId(source),
+        after: Some(PaneId(source)),
     }
 }
 
@@ -746,6 +746,22 @@ fn the_same_arrival_once_written_is_saved_at_once_with_no_write() {
     assert_eq!(effects, [arrival(1, Arrival::Saved)]);
     assert_eq!(state, before, "nothing changes");
     assert_eq!(save_owed(&state), None);
+}
+
+#[test]
+fn an_arrival_naming_no_source_keeps_nothing_and_is_answered_as_any() {
+    let before = world();
+    let (state, effects) = stepped(
+        &before,
+        Event::Arrived {
+            ask: AskId(1),
+            team: team(A),
+            pane: PaneId(4),
+            after: None,
+        },
+    );
+    assert_eq!(effects, [arrival(1, Arrival::Saved)], "all is written");
+    assert_eq!(state, before, "nothing kept, no revision");
 }
 
 #[test]
