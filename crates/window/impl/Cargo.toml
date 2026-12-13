@@ -23,6 +23,16 @@ log = "0.4"
 # The stream of the machine's states.
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 
+# macOS's word that the displays connected changed, heard by the window's
+# infrastructure: the notification center, a block, and AppKit's name for
+# the notification. The objc2 family at the 0.3 line already in the lock
+# through tao and the terminal: one version of each, only what is called.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSNotification", "NSOperation", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication"] }
+
 [dev-dependencies]
 # The domain held pure, read from its source.
 keepdeck-purity = { path = "../../keepdeck-purity" }

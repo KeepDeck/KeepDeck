@@ -1,10 +1,10 @@
 //! The window's machine at work on the runtime, under paused time: started
 //! the way the app starts it, on a real `window.json` in a home of its own,
 //! against a window that only says what it was asked. The window is built
-//! once, in the frame kept; it settles and is saved by the clock; a change
-//! after a display change is not kept; full screen is entered once the
-//! window is shown. The rules themselves are tested on plain `update` and
-//! `work`.
+//! once, in the frame kept; it settles and is saved by the clock; full
+//! screen is entered once the window is shown. What a display change does
+//! is in `displays.rs`. The rules themselves are tested on plain `update`
+//! and `work`.
 //!
 //! Time moves only once the machine has said where it is.
 
@@ -18,7 +18,7 @@ use keepdeck_window::domain::machine::QUIET;
 use keepdeck_window::domain::port::{FrameStore, NotSaved, WindowControl};
 use keepdeck_window::infrastructure::WindowFrame;
 use support::*;
-use tokio::time::{sleep, sleep_until, Instant};
+use tokio::time::{sleep, Instant};
 
 const FULL_SCREEN: &str =
     r#"{"v":1,"rect":{"x":10.0,"y":20.0,"width":1000.0,"height":700.0},"fullscreen":true}"#;
@@ -104,52 +104,6 @@ async fn changes_every_300_ms_keep_the_window_moving_and_the_last_frame_is_kept(
         "settled 500 ms after the last change"
     );
     assert_eq!(run.kept().await, Some(windowed(last)));
-}
-
-/// What the window does within the first 2 s after a display change is the
-/// system's, by hand too: not kept, even once it settles after them. The
-/// first change after them is kept.
-#[tokio::test(start_paused = true)]
-async fn a_change_within_2_s_of_a_display_change_is_not_kept_and_the_next_one_is() {
-    let run = Run::start(Some(WINDOWED));
-    run.until(building).await;
-    run.frame.built(seen(KEPT));
-    run.until(settled(1)).await;
-
-    let displays = Instant::now();
-    run.frame.displays_changed();
-    run.frame.changed(seen(moved(1600.0)));
-    run.until(|state| state.grace.is_some() && moving(state))
-        .await;
-    run.until(settled(2)).await;
-    assert_eq!(
-        run.kept().await,
-        Some(windowed(KEPT)),
-        "the system's change is not kept"
-    );
-
-    sleep_until(displays + Duration::from_millis(1900)).await;
-    run.frame.changed(seen(moved(800.0)));
-    run.until(moving).await;
-    run.until(settled(3)).await;
-    assert_eq!(displays.elapsed(), Duration::from_millis(2400));
-    assert_eq!(
-        run.kept().await,
-        Some(windowed(KEPT)),
-        "a change at 1.9 s is not kept, though it settles at 2.4 s"
-    );
-
-    sleep_until(displays + Duration::from_millis(2500)).await;
-    let by_hand = moved(400.0);
-    run.frame.changed(seen(by_hand));
-    run.until(moving).await;
-    run.until(settled(4)).await;
-    assert_eq!(displays.elapsed(), Duration::from_secs(3));
-    assert_eq!(
-        run.kept().await,
-        Some(windowed(by_hand)),
-        "the change at 2.5 s is kept at 3 s"
-    );
 }
 
 #[tokio::test(start_paused = true)]

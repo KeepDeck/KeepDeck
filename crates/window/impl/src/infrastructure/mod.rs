@@ -1,7 +1,10 @@
 //! The window at work: the frame kept on disk behind the domain's
-//! [`FrameStore`], the machine run with its handler, and what the glue
-//! holds of it — one [`WindowFrame`].
+//! [`FrameStore`], the machine run with its handler, on macOS each change of
+//! the displays connected told to it, and what the glue holds of it — one
+//! [`WindowFrame`].
 
+#[cfg(target_os = "macos")]
+mod displays;
 pub mod file;
 pub mod handler;
 
@@ -24,6 +27,10 @@ const LOG: &str = "window-frame";
 /// once, and the states it publishes.
 pub struct WindowFrame {
     machine: Runtime<State, Event>,
+    /// On macOS, each change of the displays connected told to the machine
+    /// for as long as the window's frame is held.
+    #[cfg(target_os = "macos")]
+    _displays: displays::Displays,
 }
 
 impl WindowFrame {
@@ -31,7 +38,11 @@ impl WindowFrame {
     /// the frame in `store`. Call where a tokio runtime is entered.
     pub fn start(control: Arc<dyn WindowControl>, store: Arc<dyn FrameStore>) -> WindowFrame {
         let machine = Runtime::start(State::default(), update, work, Handler::new(control, store));
-        WindowFrame { machine }
+        WindowFrame {
+            #[cfg(target_os = "macos")]
+            _displays: displays::Displays::follow(machine.clone()),
+            machine,
+        }
     }
 
     /// [`WindowFrame::start`] with the frame kept in `home`'s
@@ -48,11 +59,6 @@ impl WindowFrame {
     /// The window, read after it changed.
     pub fn changed(&self, seen: Seen) {
         self.machine.send(Event::Changed(seen));
-    }
-
-    /// The system changed the displays connected.
-    pub fn displays_changed(&self) {
-        self.machine.send(Event::DisplaysChanged);
     }
 
     /// The stream of the machine's states: the latest, then each change.

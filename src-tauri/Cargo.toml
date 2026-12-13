@@ -129,10 +129,8 @@ block2 = "0.6"
 objc2-foundation = "0.3"
 # A second copy on a held settings folder asks LaunchServices to reopen the
 # first one; the terminal's display is attached to the window's webview and
-# its window; the window's machine hears each change of the displays
-# connected (NSApplication's notification). Already in the build through
-# tao, at the same version.
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "block2", "NSApplication", "NSResponder", "NSView", "NSWindow", "NSWorkspace", "NSRunningApplication"] }
+# its window. Already in the build through tao, at the same version.
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "block2", "NSResponder", "NSView", "NSWindow", "NSWorkspace", "NSRunningApplication"] }
 
 [dev-dependencies]
 # Paused time: a cleanup's limit is tested without waiting it out; macros:
@@ -140,6 +138,11 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 tokio = { version = "1", features = ["macros", "test-util"] }
 # Tauri's test runtime: the app composes on it as it does on the window's.
 tauri = { version = "2", features = ["test"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The glue's tests post macOS's word that the displays connected changed
+# (NSApplication's notification), which the window's machine hears.
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication"] }
 
 [features]
 # The host harness: the app on Tauri's test runtime, serving the page's tests
