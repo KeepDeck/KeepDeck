@@ -258,13 +258,32 @@ describe("usePointerDrag", () => {
     expect(drags.current()).toBeNull();
     const end = drags.start(pointerEvent("pointerdown"), { source: "tile", tiles: ["pane-1"] });
     expect(drags.current()).toEqual({ tiles: ["pane-1"] });
-    end();
+    end?.();
     expect(drags.current()).toBeNull();
 
     render("only");
     startGesture();
     expect(drags.current()).toEqual({ tiles: [] });
     act(() => drags.cancel("deck"));
+    expect(drags.current()).toBeNull();
+  });
+
+  it("takes only a primary pointer's left button; a press it refuses leaves the session before it", () => {
+    const end = drags.start(pointerEvent("pointerdown"), { source: "tile", tiles: ["pane-1"] });
+    expect(drags.start(pointerEvent("pointerdown", { button: 2 }), { source: "right" })).toBeNull();
+    const finger = pointerEvent("pointerdown", { isPrimary: false, pointerId: 2 });
+    expect(drags.start(finger, { source: "second finger" })).toBeNull();
+    expect(drags.current()).toEqual({ tiles: ["pane-1"] });
+    end?.();
+    expect(drags.current()).toBeNull();
+  });
+
+  it("still ends a view's own gesture when it goes after a press the manager refused", () => {
+    render("only");
+    startGesture();
+    act(() => void source().dispatchEvent(pointerEvent("pointerdown", { button: 2 })));
+    expect(events).toEqual(["start:only"]);
+    act(() => root.render(inDrags(null)));
     expect(drags.current()).toBeNull();
   });
 

@@ -164,4 +164,14 @@ describe("usePaneDrag — a file row dragged over the page, through the app's dr
     expect(pointed).toEqual(["pointerup"]);
     expect(clicks).toBe(1);
   });
+
+  it("still ends its own drag when it goes after a press the manager refused", () => {
+    press(10);
+    // A right press on the row while the drag runs: refused, the drag runs on.
+    name.dispatchEvent(pointerEvent("pointerdown", { ...AT, button: 2, buttons: 3 }));
+    expect(drags.current()).not.toBeNull();
+    act(() => root.render(app(false)));
+    expect(drags.current()).toBeNull();
+    expect(ghost()).toBeNull();
+  });
 });

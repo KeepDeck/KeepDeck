@@ -71,8 +71,10 @@ export interface DragManager {
   /** Take `event`'s press as the app's one session; the one before it ends
    * as `replaced`, whoever's it was. Answers how its starter ends it
    * quietly, with no callback — its unmount; on a session not its own that
-   * does nothing. */
-  start<T>(event: PointerEvent, drag: PointerDrag<T>): () => void;
+   * does nothing. A press it does not take — not the left button, or not
+   * the primary pointer — answers `null`, and the session before it runs
+   * on, still its starter's to end. */
+  start<T>(event: PointerEvent, drag: PointerDrag<T>): (() => void) | null;
   /** End the session for `reason`; with none, nothing. */
   cancel(reason: CancelReason): void;
   /** The session now, as a change of the deck is weighed against it: the
@@ -92,9 +94,9 @@ export interface DragManager {
 export function createDragManager(): DragManager {
   let session: { cancel(reason: CancelReason): void; tiles: readonly string[] } | null = null;
 
-  function start<T>(event: PointerEvent, drag: PointerDrag<T>): () => void {
-    if (event.button !== 0) return () => {};
-    if ("isPrimary" in event && !event.isPrimary) return () => {};
+  function start<T>(event: PointerEvent, drag: PointerDrag<T>): (() => void) | null {
+    if (event.button !== 0) return null;
+    if ("isPrimary" in event && !event.isPrimary) return null;
     session?.cancel("replaced");
 
     const holdMs = drag.holdMs ?? 0;
@@ -248,7 +250,7 @@ export function usePointerDrag<T>(options: PointerDragOptions<T>): {
     (event: PointerEvent, source: T) => {
       const { holdMs, startThresholdPx, cancelBeforeStartPx, suppressClickAfterDrop } =
         optionsRef.current;
-      endRef.current = drags.start(event, {
+      const end = drags.start(event, {
         source,
         holdMs,
         startThresholdPx,
@@ -259,6 +261,8 @@ export function usePointerDrag<T>(options: PointerDragOptions<T>): {
         onDrop: (frame) => optionsRef.current.onDrop?.(frame),
         onCancel: (frame, reason) => optionsRef.current.onCancel?.(frame, reason),
       });
+      // A press refused leaves the view's own session, and its end, as they were.
+      if (end) endRef.current = end;
     },
     [drags],
   );

@@ -26,7 +26,8 @@ describe("useDeckDragCancel — the deck ends the app's pointer drag when it mov
   let deck: DeckStore;
   let drags: DragManager;
   let cancels: CancelReason[];
-  let end: () => void;
+  /** How the gesture's starter ends it quietly; none for a press refused. */
+  let end: (() => void) | null;
 
   beforeEach(() => {
     cancels = [];
@@ -49,7 +50,7 @@ describe("useDeckDragCancel — the deck ends the app's pointer drag when it mov
 
   afterEach(() => {
     act(() => root.unmount());
-    end();
+    end?.();
     // The press let go: the release a cancelled gesture swallows is spent.
     window.dispatchEvent(pointerEvent("pointerup"));
     document.body.innerHTML = "";

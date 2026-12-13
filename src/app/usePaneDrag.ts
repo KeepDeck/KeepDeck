@@ -45,7 +45,7 @@ export function usePaneDrag(onDropped: (paneId: string) => void) {
         event.target instanceof Element ? event.target.closest(`[${DRAG_PATH_ATTR}]`) : null;
       const path = source?.getAttribute(DRAG_PATH_ATTR);
       if (!path) return;
-      end = drags.start(event, {
+      const started = drags.start(event, {
         source: path,
         startThresholdPx: DRAG_THRESHOLD_PX,
         onStart: () => {
@@ -67,6 +67,8 @@ export function usePaneDrag(onDropped: (paneId: string) => void) {
         },
         onCancel: dropGhost,
       });
+      // A press refused leaves this hook's own session, and its end, as they were.
+      if (started) end = started;
     };
 
     document.addEventListener("pointerdown", onPointerDown, true);
