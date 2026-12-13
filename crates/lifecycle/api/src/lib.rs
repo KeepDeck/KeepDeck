@@ -54,6 +54,11 @@ impl PaneId {
 #[ts(export, export_to = "lifecycle/", type = "number")]
 pub struct AttemptId(pub u64);
 
+/// `team-` and a random token; older decks hold `team-N`, which stays valid.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lifecycle/")]
+pub struct TeamId(pub String);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +82,15 @@ mod tests {
             assert_eq!(PaneId::parse(text), None, "{text:?}");
         }
         assert!(serde_json::from_str::<PaneId>("\"team-1\"").is_err());
+    }
+
+    #[test]
+    fn a_team_id_reads_and_writes_as_the_deck_spells_it() {
+        for text in ["team-c920ca32", "team-3"] {
+            let wire = format!("\"{text}\"");
+            let team: TeamId = serde_json::from_str(&wire)
+                .unwrap_or_else(|error| panic!("{wire} is not read as a team: {error}"));
+            assert_eq!(serde_json::to_string(&team).unwrap(), wire);
+        }
     }
 }
