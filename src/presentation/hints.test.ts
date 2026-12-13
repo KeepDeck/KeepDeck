@@ -32,6 +32,7 @@ describe("a hint's words", () => {
 
   it("say an item the machine refused in its code's words, and one with no answer as no answer, neither with an Undo", () => {
     const refusals: Refusal[] = [
+      { kind: "notRead" },
       { kind: "alreadyEven" },
       { kind: "nothingToUndo" },
       { kind: "noLead" },

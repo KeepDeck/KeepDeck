@@ -300,6 +300,8 @@ pub struct Answered {
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "arrangement/")]
 pub enum Refusal {
+    /// The shapes' file is not read yet: no shape is chosen before it is.
+    NotRead,
     /// The team has no step to take back.
     NothingToUndo,
     /// The team stands in the even grid already.
@@ -675,20 +677,21 @@ fn arrived(
 /// `intent` asked of `team`: taken as the team's ⋯ offers it, or refused
 /// with the offer's code, nothing changed.
 fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State, Effect> {
+    let read = state.read();
     let members = state.rosters.get(team).map_or(&[][..], Vec::as_slice);
     let panes = state.panes_of(team);
     let current = || state.shape_of(team, &panes);
     let taken = match intent {
         Intent::Undo => {
             let step = state.rows.get(team).and_then(|row| row.undo.as_ref());
-            offers::undo_step(step).map(|step| undo(state, ask, team, step.clone()))
+            offers::undo_step(read, step).map(|step| undo(state, ask, team, step.clone()))
         }
         Intent::EvenGrid => {
             let current = current();
-            offers::even_grid(&current)
+            offers::even_grid(read, &current)
                 .map(|()| reshape(state, ask, team, current, Shape::Even, Change::EvenGrid))
         }
-        Intent::LeadOthers => offers::lead_around(members).map(|lead| {
+        Intent::LeadOthers => offers::lead_around(read, members).map(|lead| {
             let shape = Shape::Custom(lead_others(lead, members));
             let shape = state.reconciled(team, &shape, &panes);
             let by = Change::LeadOthers { lead };
@@ -828,7 +831,7 @@ impl Snapshot {
                     custom,
                     places,
                     lead: lead_of(members),
-                    offers: offers(&state.shape_of(team, &panes), members, step),
+                    offers: offers(state.read(), &state.shape_of(team, &panes), members, step),
                     undo: step.map(UndoKind::of),
                 }
             })

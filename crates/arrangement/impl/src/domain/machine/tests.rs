@@ -1544,6 +1544,45 @@ fn lead_others_for_too_few_too_many_or_no_lead_is_refused_and_changes_nothing() 
 }
 
 #[test]
+fn an_intent_asked_before_the_shapes_file_is_read_is_refused_and_the_file_s_row_stands() {
+    let unread = after(
+        &State::new(REFERENCE),
+        deck(1, Load::Loaded, &[roster(C, &[9, 10, 11])]),
+    );
+    let quarantining = State {
+        store: Store::Quarantining,
+        ..unread.clone()
+    };
+    for before in [&unread, &quarantining] {
+        for intent in [Intent::EvenGrid, Intent::LeadOthers, Intent::Undo] {
+            let next = update(before, ask(C, intent));
+            assert_eq!(next.state, None, "{:?} {intent:?}", before.store);
+            assert_eq!(
+                next.effects,
+                [refusal(Refusal::NotRead)],
+                "{:?} {intent:?}",
+                before.store
+            );
+        }
+    }
+    // Nothing chosen stands over the row the file keeps, so the file's is
+    // the team's once read.
+    let kept = Shape::Custom(lead_and(9, &[10, 11]));
+    let file = Doc {
+        teams: BTreeMap::from([(team(C), kept.clone())]),
+        arrivals: BTreeMap::new(),
+    };
+    let read = after(&unread, Event::Loaded(Read::Stored(file)));
+    assert_eq!(
+        read.rows[&team(C)],
+        Row {
+            shape: kept,
+            undo: None
+        }
+    );
+}
+
+#[test]
 fn undo_takes_back_what_was_chosen_once_and_then_there_is_nothing_to_undo() {
     let before = with_c();
 
@@ -1781,6 +1820,24 @@ fn the_page_hears_whether_the_file_is_read_and_each_team_s_places() {
                 },
             ],
         }
+    );
+}
+
+#[test]
+fn the_page_hears_every_item_refused_until_the_shapes_file_is_read() {
+    let unread = after(
+        &State::new(REFERENCE),
+        deck(1, Load::Loaded, &[roster(C, &[9, 10, 11])]),
+    );
+    let heard = Snapshot::of(&unread);
+    assert!(!heard.read);
+    assert_eq!(
+        heard.teams[0].offers,
+        offered(
+            no(Refusal::NotRead),
+            no(Refusal::NotRead),
+            no(Refusal::NotRead)
+        )
     );
 }
 

@@ -3,4 +3,4 @@
 /**
  * Why an intent was refused.
  */
-export type Refusal = { "kind": "nothingToUndo" } | { "kind": "alreadyEven" } | { "kind": "noLead" } | { "kind": "tooFew", least: number, } | { "kind": "tooMany", most: number, };
+export type Refusal = { "kind": "notRead" } | { "kind": "nothingToUndo" } | { "kind": "alreadyEven" } | { "kind": "noLead" } | { "kind": "tooFew", least: number, } | { "kind": "tooMany", most: number, };

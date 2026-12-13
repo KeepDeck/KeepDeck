@@ -344,6 +344,8 @@ async fn a_move_aside_with_no_answer_leaves_nothing_written_this_run() {
 async fn an_intent_is_answered_with_its_outcome() {
     let double = Double::new(said(Read::Missing), said(true), None);
     let arrangement = Arrangement::start(double, REFERENCE);
+    // The file read first: an intent asked before is refused as not read.
+    until(&arrangement, State::read).await;
     match answered(arrangement.ask(team(), Intent::Undo)).await {
         Response::Replied(Answered { outcome, .. }) => assert_eq!(
             outcome,

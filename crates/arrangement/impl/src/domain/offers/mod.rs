@@ -4,6 +4,11 @@
 //!
 //! The rules it holds:
 //!
+//! - NOTHING IS OFFERED BEFORE THE SHAPES' FILE IS READ. A shape chosen then
+//!   would stand over the row the file keeps for the team — the file's row
+//!   joins only where the machine holds none — and its Undo would take back
+//!   to the even grid, not to that row. Every item is refused `NotRead`,
+//!   before any other code.
 //! - THE EVEN GRID IS OFFERED OFF THE EVEN GRID. A team in it — or in a row
 //!   this build cannot read, which lays as the even grid with no mark — is
 //!   refused `AlreadyEven`.
@@ -53,27 +58,41 @@ pub struct Offers {
     pub undo: Offer,
 }
 
-/// How a team's ⋯ offers its shape's items: the team in `shape`, reconciled
-/// with its `members` in the deck's order, `undo` its step if it has one.
-pub fn offers(shape: &Shape, members: &[Member], undo: Option<&Step>) -> Offers {
+/// How a team's ⋯ offers its shape's items: the shapes' file `read` or
+/// not, the team in `shape`, reconciled with its `members` in the deck's
+/// order, `undo` its step if it has one.
+pub fn offers(read: bool, shape: &Shape, members: &[Member], undo: Option<&Step>) -> Offers {
     Offers {
-        even: Offer::of(even_grid(shape)),
-        lead_others: Offer::of(lead_around(members)),
-        undo: Offer::of(undo_step(undo)),
+        even: Offer::of(even_grid(read, shape)),
+        lead_others: Offer::of(lead_around(read, members)),
+        undo: Offer::of(undo_step(read, undo)),
     }
 }
 
-/// Whether the even grid can be chosen for a team in `shape`.
-pub fn even_grid(shape: &Shape) -> Result<(), Refusal> {
+/// Whether a team's shape can be chosen at all: only once the shapes' file
+/// is `read`.
+fn read_first(read: bool) -> Result<(), Refusal> {
+    if read {
+        Ok(())
+    } else {
+        Err(Refusal::NotRead)
+    }
+}
+
+/// Whether the even grid can be chosen for a team in `shape`, the shapes'
+/// file `read` or not.
+pub fn even_grid(read: bool, shape: &Shape) -> Result<(), Refusal> {
+    read_first(read)?;
     match shape {
         Shape::Custom(_) => Ok(()),
         Shape::Even | Shape::Unreadable(_) => Err(Refusal::AlreadyEven),
     }
 }
 
-/// The lead lead + others lays the team of `members` around, or why it lays
-/// none.
-pub fn lead_around(members: &[Member]) -> Result<PaneId, Refusal> {
+/// The lead lead + others lays the team of `members` around, the shapes'
+/// file `read` or not, or why it lays none.
+pub fn lead_around(read: bool, members: &[Member]) -> Result<PaneId, Refusal> {
+    read_first(read)?;
     let (least, most) = (*LEAD_OTHERS.start(), *LEAD_OTHERS.end());
     if members.len() < least {
         return Err(Refusal::TooFew { least });
@@ -84,8 +103,10 @@ pub fn lead_around(members: &[Member]) -> Result<PaneId, Refusal> {
     lead_of(members).ok_or(Refusal::NoLead)
 }
 
-/// The step Undo takes back, or why there is none.
-pub fn undo_step(undo: Option<&Step>) -> Result<&Step, Refusal> {
+/// The step Undo takes back, the shapes' file `read` or not, or why there
+/// is none.
+pub fn undo_step(read: bool, undo: Option<&Step>) -> Result<&Step, Refusal> {
+    read_first(read)?;
     undo.ok_or(Refusal::NothingToUndo)
 }
 

@@ -144,11 +144,11 @@ function suspendRefusal(acts: TeamActs["suspend"]): string | null {
   return teamSuspendRefusalText(reason);
 }
 
-/** The team's shape as the arrangement's snapshot says it — only once the
- * machine read its shapes' file, so no item is asked of a shape not read
- * yet; null before, or for a team the snapshot does not hold. */
+/** The team's shape as the arrangement's snapshot says it — its offers
+ * refuse every item until the machine read its shapes' file; null before
+ * the snapshot is heard, or for a team it does not hold. */
 export function teamShapeOf(snapshot: Snapshot | null, team: string): TeamShape | null {
-  if (snapshot === null || !snapshot.read) return null;
+  if (snapshot === null) return null;
   return snapshot.teams.find((shape) => shape.team === team) ?? null;
 }
 

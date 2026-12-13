@@ -959,10 +959,12 @@ fn asked(app: &AppHandle<MockRuntime>, intent: Intent) -> Answered {
 }
 
 /// The ask door answers with the machine's outcome, a refusal with its code:
-/// a team with nothing done to it has nothing to undo.
+/// a team with nothing done to it has nothing to undo, once the shapes'
+/// file is read.
 #[test]
 fn the_ask_door_answers_undo_on_a_fresh_machine_with_nothing_to_undo() {
     let app = started();
+    read_by_now(app.handle());
 
     assert_eq!(
         asked(app.handle(), Intent::Undo).outcome,

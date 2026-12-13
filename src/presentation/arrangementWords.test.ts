@@ -34,6 +34,7 @@ describe("the stage's layout words", () => {
 /** Every code the machine refuses a shape's item with — keyed by its kind,
  * so a new code does not compile here until it is listed. */
 const EVERY_REFUSAL: { [K in Refusal["kind"]]: Extract<Refusal, { kind: K }> } = {
+  notRead: { kind: "notRead" },
   alreadyEven: { kind: "alreadyEven" },
   nothingToUndo: { kind: "nothingToUndo" },
   noLead: { kind: "noLead" },
@@ -45,6 +46,7 @@ describe("a team's shape words", () => {
   it("say why each item is refused, by its code", () => {
     const said = Object.values(EVERY_REFUSAL).map(shapeRefusalText);
     expect(said).toEqual([
+      "The layout is not ready yet.",
       "Already an even grid",
       "Nothing to undo",
       "This team has no lead.",

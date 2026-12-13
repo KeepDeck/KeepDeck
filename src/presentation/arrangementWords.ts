@@ -44,6 +44,8 @@ export function frameFaultText(fault: FrameFaultCode): string {
  * code carries: the words name no number of their own. */
 export function shapeRefusalText(refusal: Refusal): string {
   switch (refusal.kind) {
+    case "notRead":
+      return SHAPE_WORDS.notReady;
     case "alreadyEven":
       return "Already an even grid";
     case "nothingToUndo":
@@ -67,7 +69,8 @@ export const SHAPE_WORDS = {
   /** The lead lead + others is named by when its pane has no name to give —
    * it left the team. */
   noLeadName: "Lead",
-  /** Why the shape's items wait: the team's shape is not heard yet. */
+  /** Why the shape's items wait: the team's shape is not heard yet, or the
+   * machine has not read its shapes' file. */
   notReady: "The layout is not ready yet.",
   mark: { glyph: "◧", tip: "Custom layout" },
   plaqueUndo: "Undo",

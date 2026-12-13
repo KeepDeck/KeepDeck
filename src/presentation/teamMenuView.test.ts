@@ -245,6 +245,7 @@ describe("the lines of a team's shape", () => {
     const refusals = (offers: TeamShape["offers"]) =>
       teamMenuViewOf(ws(), attached, live, "card", shape({ offers }), names).slice(-3).map((item) => item.refusal);
     const codes: Refusal[] = [
+      { kind: "notRead" },
       { kind: "alreadyEven" },
       { kind: "noLead" },
       { kind: "tooFew", least: 2 },
@@ -282,12 +283,12 @@ describe("the lines of a team's shape", () => {
 });
 
 describe("teamShapeOf", () => {
-  it("reads a team's shape off the arrangement's snapshot only once the machine read its shapes' file", () => {
+  it("reads a team's shape off the arrangement's snapshot, its file read or not — the machine's offers say whether it is", () => {
     const heard = { seen: 3, read: true, teams: [shape(), shape({ team: "team-2" })] };
     expect(teamShapeOf(heard, "team-1")).toBe(heard.teams[0]);
     expect(teamShapeOf(heard, "team-2")).toBe(heard.teams[1]);
     expect(teamShapeOf(heard, "team-3")).toBeNull();
-    expect(teamShapeOf({ ...heard, read: false }, "team-1")).toBeNull();
+    expect(teamShapeOf({ ...heard, read: false }, "team-1")).toBe(heard.teams[0]);
     expect(teamShapeOf(null, "team-1")).toBeNull();
   });
 });
