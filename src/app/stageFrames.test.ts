@@ -1,0 +1,301 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { deckReducer, type DeckAction, type DeckState, type Workspace } from "../domain/deck";
+import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
+import type { arrangementFrame } from "../ipc/arrangement";
+import type { Chrome } from "../ipc/generated/arrangement/Chrome";
+import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
+import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
+import { log } from "../ipc/log";
+import { askOf } from "../presentation/stage/frameKey";
+import { createArrangementFeed } from "./arrangementFeed";
+import { createDeckStore } from "./deckStore";
+import { createStageFrames, type Prepared } from "./stageFrames";
+import { frameDoor, shownFrame } from "./stageFrames.test-support";
+
+const CHROME: Chrome = {
+  gap: 6,
+  padding: { top: 0, right: 6, bottom: 6, left: 6 },
+  header: 28,
+  border: 1,
+  trayRow: 30,
+  dock: 341,
+};
+
+/** The number the feed door answers this page's chrome with. */
+const HANDSHAKE = 5;
+
+const archived = (ws: Workspace): Workspace => ({ ...ws, archived: { at: "2026-01-01T00:00:00Z", phase: "archived" } });
+
+/** Four workspaces: two with a team open, one at the cards level, and one
+ * archived with its team open — the stage mounts the first three. */
+const DECK = deckState({
+  workspaces: [
+    teamedWorkspace("ws-1", ["pane-1", "pane-2"], "team-1"),
+    teamedWorkspace("ws-2", ["pane-3"], "team-2"),
+    teamedWorkspace("ws-3", ["pane-4"], "team-3"),
+    archived(teamedWorkspace("ws-4", ["pane-5"], "team-4")),
+  ],
+  activeId: "ws-1",
+  viewByWs: { "ws-1": { teamOpen: "team-1" }, "ws-2": { teamOpen: "team-2" }, "ws-4": { teamOpen: "team-4" } },
+});
+
+/** One workspace, its team of two open. */
+const ONE = deckState({
+  workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2"], "team-1")],
+  activeId: "ws-1",
+  viewByWs: { "ws-1": { teamOpen: "team-1" } },
+});
+
+const MINIMIZE_2: DeckAction = { type: "toggleMinimize", wsId: "ws-1", paneId: "pane-2" };
+
+const after = (state: DeckState, ...actions: DeckAction[]) => actions.reduce(deckReducer, state);
+
+const workspaceIn = (state: DeckState, wsId: string): Workspace => {
+  const ws = state.workspaces.find((candidate) => candidate.id === wsId);
+  if (ws === undefined) throw new Error(`no ${wsId} on the deck`);
+  return ws;
+};
+
+/** The ask of `wsId`'s open team in `state`. */
+const askIn = (state: DeckState, wsId: string): FrameAsk => {
+  const ask = askOf(workspaceIn(state, wsId), state.viewByWs[wsId]);
+  if (ask === null) throw new Error(`no team open on ${wsId}`);
+  return ask;
+};
+
+/** Past every promise and timer queued so far. */
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+/** What `promise` settled to by now — undefined while it has not. */
+function settled<T>(promise: Promise<T>): () => T | undefined {
+  let value: T | undefined;
+  void promise.then((given) => {
+    value = given;
+  });
+  return () => value;
+}
+
+const disposals: (() => void)[] = [];
+afterEach(() => {
+  for (const dispose of disposals.splice(0)) dispose();
+  vi.restoreAllMocks();
+});
+
+/**
+ * The frames over the real deck store and the real feed, its IPC doors
+ * faked: the chrome is answered with HANDSHAKE, and `hear` gives a snapshot.
+ * Started, with this page's chrome fed, as the runtime and the app do.
+ */
+function rig(initial: DeckState, door: typeof arrangementFrame) {
+  const store = createDeckStore(initial);
+  let onSnapshot: ((snapshot: Snapshot) => void) | null = null;
+  const feed = createArrangementFeed({
+    feed: () => Promise.resolve(HANDSHAKE),
+    subscribe: (listener) => {
+      onSnapshot = listener;
+      return Promise.resolve();
+    },
+  });
+  const frames = createStageFrames({ deck: store, door, feed });
+  feed.start();
+  frames.start();
+  feed.chrome(CHROME);
+  disposals.push(() => {
+    frames.dispose();
+    feed.dispose();
+  });
+  return {
+    store,
+    frames,
+    hear(seen: number) {
+      if (onSnapshot === null) throw new Error("nothing subscribed to the snapshot");
+      onSnapshot({ seen });
+    },
+    /** The frame `wsId` shows in `state`. */
+    frameIn: (state: DeckState, wsId: string) => frames.of(workspaceIn(state, wsId), state.viewByWs[wsId]),
+  };
+}
+
+/** A rig whose machine took the chrome, its first fill in. */
+async function filled(initial: DeckState, door: typeof arrangementFrame) {
+  const deck = rig(initial, door);
+  deck.hear(HANDSHAKE);
+  await flush();
+  return deck;
+}
+
+describe("the first fill", () => {
+  it("waits for the snapshot that says the machine took this page's chrome, then gives every workspace on the stage its frame in one call", async () => {
+    const door = frameDoor();
+    const deck = rig(DECK, door.door);
+    await flush();
+    deck.hear(HANDSHAKE - 1);
+    await flush();
+    expect(door.calls).toEqual([]);
+    expect(deck.frames.filled()).toBe(false);
+
+    deck.hear(HANDSHAKE);
+    await flush();
+    expect(door.calls).toEqual([[askIn(DECK, "ws-1"), askIn(DECK, "ws-2")]]);
+    expect(deck.frames.filled()).toBe(true);
+    for (const wsId of ["ws-1", "ws-2"]) {
+      const ask = askIn(DECK, wsId);
+      expect(deck.frameIn(DECK, wsId)).toEqual({ ask, frame: shownFrame(ask) });
+    }
+    expect(deck.frameIn(DECK, "ws-3")).toBeNull();
+  });
+
+  it("leaves a switch of the workspace on screen a synchronous read: its frame is already in", async () => {
+    const door = frameDoor();
+    const deck = await filled(DECK, door.door);
+    deck.store.dispatch({ type: "selectWorkspace", id: "ws-2" });
+    const now = deck.store.getSnapshot();
+    expect(now.activeId).toBe("ws-2");
+    expect(deck.frameIn(now, "ws-2")).toEqual({ ask: askIn(now, "ws-2"), frame: shownFrame(askIn(now, "ws-2")) });
+    expect(door.calls).toHaveLength(1);
+  });
+
+  it("logs the fault of a fill that failed and asks again on the next snapshot, not before", async () => {
+    const warn = vi.spyOn(log, "warn");
+    const door = frameDoor();
+    door.fail({ kind: "refused", why: { kind: "noChrome" } });
+    const deck = await filled(DECK, door.door);
+    expect(door.calls).toHaveLength(1);
+    expect(warn).toHaveBeenCalledWith("web:stage", 'filling the frames failed: {"kind":"refused","why":{"kind":"noChrome"}}');
+    expect(deck.frames.filled()).toBe(false);
+    await flush();
+    expect(door.calls).toHaveLength(1);
+
+    deck.hear(HANDSHAKE + 1);
+    await flush();
+    expect(door.calls).toEqual([
+      [askIn(DECK, "ws-1"), askIn(DECK, "ws-2")],
+      [askIn(DECK, "ws-1"), askIn(DECK, "ws-2")],
+    ]);
+    expect(deck.frames.filled()).toBe(true);
+  });
+
+  it("fills a deck written past the writers — a hydrate — and is not filled until it has", async () => {
+    const door = frameDoor();
+    const deck = await filled(deckState({}), door.door);
+    expect(deck.frames.filled()).toBe(true);
+    expect(door.calls).toEqual([]);
+    const told = vi.fn();
+    deck.frames.subscribe(told);
+
+    door.hold();
+    deck.store.dispatch({ type: "hydrate", state: DECK });
+    expect(deck.frames.filled()).toBe(false);
+    await flush();
+    expect(deck.frames.filled()).toBe(false);
+    expect(door.calls).toEqual([[askIn(DECK, "ws-1"), askIn(DECK, "ws-2")]]);
+    expect(told).not.toHaveBeenCalled();
+
+    door.release();
+    await flush();
+    expect(deck.frames.filled()).toBe(true);
+    expect(told).toHaveBeenCalled();
+  });
+});
+
+describe("prepare", () => {
+  it("is ready in a microtask, without the door, when every frame of the next deck is in", async () => {
+    const door = frameDoor();
+    const deck = await filled(DECK, door.door);
+    const next = after(DECK, { type: "selectPane", wsId: "ws-1", paneId: "pane-2" }, { type: "selectWorkspace", id: "ws-2" });
+    const prepared = settled(deck.frames.prepare(next));
+    await Promise.resolve();
+    expect(prepared()).toEqual({ kind: "ready" });
+    expect(door.calls).toHaveLength(1);
+  });
+
+  it("asks the frames the next deck lacks in one call, and no key another call is asking already", async () => {
+    const door = frameDoor();
+    const deck = rig(DECK, door.door);
+    door.hold();
+    deck.hear(HANDSHAKE);
+    await flush();
+    expect(door.calls).toEqual([[askIn(DECK, "ws-1"), askIn(DECK, "ws-2")]]);
+
+    // ws-1 hides a member, ws-3 opens its team, ws-2 is as it was — its
+    // key is the fill's, still out.
+    const next = after(DECK, MINIMIZE_2, { type: "openTeam", wsId: "ws-3", teamId: "team-3" });
+    const prepared = settled<Prepared>(deck.frames.prepare(next));
+    await flush();
+    expect(door.calls).toEqual([
+      [askIn(DECK, "ws-1"), askIn(DECK, "ws-2")],
+      [askIn(next, "ws-1"), askIn(next, "ws-3")],
+    ]);
+    expect(prepared()).toBeUndefined();
+
+    door.release();
+    await flush();
+    expect(prepared()).toEqual({ kind: "ready" });
+    for (const wsId of ["ws-1", "ws-2", "ws-3"]) expect(deck.frameIn(next, wsId)).not.toBeNull();
+  });
+
+  it("answers the door's fault, and the frames stay as they were", async () => {
+    const door = frameDoor();
+    const deck = await filled(ONE, door.door);
+    door.fail({ kind: "unreachable" });
+    const next = after(ONE, MINIMIZE_2);
+    expect(await deck.frames.prepare(next)).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
+    expect(deck.frameIn(next, "ws-1")).toBeNull();
+    expect(deck.frameIn(ONE, "ws-1")).not.toBeNull();
+  });
+});
+
+describe("an answer", () => {
+  it("of an older state is not laid over the frame a newer one gave the same key", async () => {
+    // A slow door, held, at the machine's state 1, and a fast one at 2.
+    const slow = frameDoor();
+    slow.hold();
+    slow.rev = 1;
+    const fast = frameDoor();
+    fast.rev = 2;
+    let route = slow;
+    const deck = await filled(ONE, (asks) => route.door(asks));
+    expect(slow.calls).toEqual([[askIn(ONE, "ws-1")]]);
+    route = fast;
+
+    // The deck moves past the writers, and the next prepare lets go of its
+    // first key while the slow call is still out.
+    deck.store.dispatch(MINIMIZE_2);
+    await flush();
+    expect(await deck.frames.prepare(deck.store.getSnapshot())).toEqual({ kind: "ready" });
+
+    // The key comes back: asked again, answered at once, at state 2.
+    deck.store.dispatch(MINIMIZE_2);
+    await flush();
+    const back = deck.store.getSnapshot();
+    expect(askIn(back, "ws-1")).toEqual(askIn(ONE, "ws-1"));
+    expect(fast.calls).toEqual([[askIn(after(ONE, MINIMIZE_2), "ws-1")], [askIn(ONE, "ws-1")]]);
+    const newer = deck.frameIn(back, "ws-1");
+    expect(newer).not.toBeNull();
+
+    slow.release();
+    await flush();
+    expect(deck.frameIn(back, "ws-1")).toBe(newer);
+  });
+
+  it("for a key nobody waits for any more is not laid in", async () => {
+    const door = frameDoor();
+    const deck = rig(ONE, door.door);
+    door.hold();
+    deck.hear(HANDSHAKE);
+    await flush();
+    // The deck moves past the writers while the fill is out, and a writer's
+    // prepare keeps only the deck shown and the next one: the first key
+    // left with the deck that had it.
+    deck.store.dispatch(MINIMIZE_2);
+    await flush();
+    const prepared = settled(deck.frames.prepare(deck.store.getSnapshot()));
+    expect(door.calls).toEqual([[askIn(ONE, "ws-1")], [askIn(deck.store.getSnapshot(), "ws-1")]]);
+
+    door.release();
+    await flush();
+    expect(prepared()).toEqual({ kind: "ready" });
+    expect(deck.frameIn(deck.store.getSnapshot(), "ws-1")).not.toBeNull();
+    expect(deck.frameIn(ONE, "ws-1")).toBeNull();
+  });
+});
