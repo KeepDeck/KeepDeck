@@ -160,6 +160,17 @@ describe("usePaneDrag — a file row dragged onto a pane, through the app's drag
     expect(dropped).toEqual([]);
   });
 
+  it("keeps the rest of the press from the pane after Escape: its moves and release reach nothing", async () => {
+    const paneHeard: string[] = [];
+    for (const type of ["pointermove", "pointerup"]) pane.addEventListener(type, () => paneHeard.push(type));
+    press(10);
+    escape();
+    pane.dispatchEvent(pointerEvent("pointermove", { buttons: 1, clientX: 70, clientY: 50 }));
+    await release();
+    expect(paneHeard).toEqual([]);
+    expect(clicks).toBe(0);
+  });
+
   it("ends the drag when the window loses focus: the label goes, the release drops nothing", async () => {
     press(10);
     window.dispatchEvent(new FocusEvent("blur"));

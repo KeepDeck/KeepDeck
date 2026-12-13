@@ -254,6 +254,37 @@ describe("usePointerDrag", () => {
     expect(clicks).toBe(0);
   });
 
+  it("keeps the rest of a cancelled gesture's press from the page: its moves and release reach nothing", () => {
+    const pointed: string[] = [];
+    for (const type of ["pointermove", "pointerup"]) field.addEventListener(type, () => pointed.push(type));
+    render("only");
+    startGesture();
+    escape();
+    act(() => {
+      field.dispatchEvent(pointerEvent("pointermove", { buttons: 1, clientX: 40 }));
+      field.dispatchEvent(pointerEvent("pointerup", { clientX: 40 }));
+    });
+    expect(pointed).toEqual([]);
+    // The press is over at its release: what the pointer does next is the
+    // page's again, held or not.
+    act(() => void field.dispatchEvent(pointerEvent("pointermove", { buttons: 1, clientX: 50 })));
+    expect(pointed).toEqual(["pointermove"]);
+  });
+
+  it("hands the pointer back once a cancelled gesture's press was let go out of sight", () => {
+    const pointed: string[] = [];
+    field.addEventListener("pointermove", () => pointed.push("pointermove"));
+    render("only");
+    startGesture();
+    act(() => void window.dispatchEvent(new FocusEvent("blur")));
+    // Back over the page with the button up: let go elsewhere.
+    act(() => {
+      field.dispatchEvent(pointerEvent("pointermove", { clientX: 40 }));
+      field.dispatchEvent(pointerEvent("pointermove", { buttons: 1, clientX: 50 }));
+    });
+    expect(pointed).toEqual(["pointermove", "pointermove"]);
+  });
+
   it("still clicks a press that Escape ended before it became a gesture", () => {
     render("only");
     act(() => {

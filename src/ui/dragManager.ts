@@ -86,8 +86,9 @@ export interface DragManager {
  * and Escape end it. An Escape that ends a started gesture is the gesture's
  * own: stopped on the window in capture, it reaches nothing past it — an
  * agent's terminal included. One that ends a press not yet a gesture goes
- * on. A started gesture cancelled while its button is held leaves that
- * press's release no click. */
+ * on. A started gesture cancelled while its button is held keeps the rest of
+ * that press: its moves and release reach nothing, and its release clicks
+ * nothing. */
 export function createDragManager(): DragManager {
   let session: { cancel(reason: CancelReason): void; tiles: readonly string[] } | null = null;
 
@@ -121,7 +122,7 @@ export function createDragManager(): DragManager {
       end();
       if (!own.dragging) return;
       drag.onCancel?.(frame, reason);
-      if (reason !== "replaced") swallowReleaseOf(own.pointerId);
+      if (reason !== "replaced") keepRestOfPress(own.pointerId);
     };
 
     const beginDrag = (ev: PointerEvent | null) => {
@@ -447,19 +448,34 @@ function onWindow<K extends keyof WindowEventMap>(
   return () => window.removeEventListener(type, listener, capture);
 }
 
-/** A started gesture was cancelled with its button still held: the release
- * of that same press clicks nothing — the press was the gesture's. A new
- * press first means that one was released out of the page's sight, and the
- * new one's click is its own. */
-function swallowReleaseOf(pointerId: number): void {
+/** A started gesture was cancelled with its button still held: the rest of
+ * that press is still the gesture's. Its moves and its release stop on the
+ * window in capture, reaching nothing on the page — the terminal under the
+ * pointer included — and the release clicks nothing. A move with the button
+ * up, or a new press, first means the press was released out of the page's
+ * sight: what follows is not its own. */
+function keepRestOfPress(pointerId: number): void {
   const forget = () => {
     for (const off of watching) off();
   };
   const watching = [
     onWindow(
+      "pointermove",
+      (event) => {
+        if (event.pointerId !== pointerId) return;
+        if ((event.buttons & 1) === 0) {
+          forget();
+          return;
+        }
+        event.stopPropagation();
+      },
+      true,
+    ),
+    onWindow(
       "pointerup",
       (event) => {
         if (event.pointerId !== pointerId) return;
+        event.stopPropagation();
         forget();
         suppressNextClick();
       },
