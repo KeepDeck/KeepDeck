@@ -421,6 +421,11 @@ fn a_flag_kept_already_is_not_saved_again_whatever_the_view() {
 
 #[test]
 fn a_display_change_owes_the_end_of_its_grace() {
+    assert_eq!(
+        DISPLAY_GRACE,
+        Duration::from_secs(2),
+        "the first 2 s after a display change are the system's"
+    );
     let (state, effects) = step(&settled_as_kept(), Event::DisplaysChanged);
     assert_eq!(effects, []);
     assert_eq!(

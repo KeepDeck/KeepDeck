@@ -239,8 +239,11 @@ async fn changes_every_300_ms_keep_the_window_moving_and_the_last_frame_is_kept(
     assert_eq!(run.kept().await, Some(windowed(last)));
 }
 
+/// What the window does within the first 2 s after a display change is the
+/// system's, by hand too: not kept, even once it settles after them. The
+/// first change after them is kept.
 #[tokio::test(start_paused = true)]
-async fn a_change_after_a_display_change_is_not_kept_and_the_next_one_by_hand_is() {
+async fn a_change_within_2_s_of_a_display_change_is_not_kept_and_the_next_one_is() {
     let run = Run::start(Some(WINDOWED));
     run.until(building).await;
     run.frame.built(seen(KEPT));
@@ -251,24 +254,34 @@ async fn a_change_after_a_display_change_is_not_kept_and_the_next_one_by_hand_is
     run.frame.changed(seen(moved(1600.0)));
     run.until(|state| state.grace.is_some() && moving(state))
         .await;
-    sleep_until(displays + Duration::from_millis(2500)).await;
-    assert_eq!(run.now().n, 2, "the system's change settled");
+    run.until(settled(2)).await;
     assert_eq!(
         run.kept().await,
         Some(windowed(KEPT)),
-        "the file is as it was at 2.5 s"
+        "the system's change is not kept"
     );
 
-    sleep_until(displays + Duration::from_secs(3)).await;
+    sleep_until(displays + Duration::from_millis(1900)).await;
+    run.frame.changed(seen(moved(800.0)));
+    run.until(moving).await;
+    run.until(settled(3)).await;
+    assert_eq!(displays.elapsed(), Duration::from_millis(2400));
+    assert_eq!(
+        run.kept().await,
+        Some(windowed(KEPT)),
+        "a change at 1.9 s is not kept, though it settles at 2.4 s"
+    );
+
+    sleep_until(displays + Duration::from_millis(2500)).await;
     let by_hand = moved(400.0);
     run.frame.changed(seen(by_hand));
     run.until(moving).await;
-    run.until(settled(3)).await;
-    assert_eq!(displays.elapsed(), Duration::from_millis(3500));
+    run.until(settled(4)).await;
+    assert_eq!(displays.elapsed(), Duration::from_secs(3));
     assert_eq!(
         run.kept().await,
         Some(windowed(by_hand)),
-        "the change by hand is kept at 3.5 s"
+        "the change at 2.5 s is kept at 3 s"
     );
 }
 
