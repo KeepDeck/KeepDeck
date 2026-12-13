@@ -169,8 +169,8 @@ describe("the queue", () => {
     await flush();
     deck.writes.dispose();
     deck.door.release();
-    await expect(waiting).rejects.toThrow("the deck's writes are gone");
-    await expect(queued).rejects.toThrow("the deck's writes are gone");
+    expect(await waiting).toEqual({ kind: "gone" });
+    expect(await queued).toEqual({ kind: "gone" });
     expect(deck.store.revision()).toBe(0);
   });
 });

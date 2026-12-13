@@ -9,7 +9,8 @@
  *
  * Each action is one write of the queue. One the frames' fault kept back
  * wrote nothing: the view stays as it was, and the action answers failed,
- * the fault's code logged.
+ * the fault's code logged. One the runtime outlived wrote nothing either,
+ * and answers gone.
  */
 import type { FrameFault } from "../ipc/arrangement";
 import { log } from "../ipc/log";
@@ -17,8 +18,8 @@ import { revealOn } from "../presentation/paneViewActions";
 import type { DeckDraft, DeckWrites } from "./deckWrites";
 
 /** How an action of the stage ended: written, or kept back by the frames'
- * fault — nothing written. */
-export type StageOutcome = { kind: "done" } | { kind: "failed"; fault: FrameFault };
+ * fault, or outlived by the runtime — nothing written. */
+export type StageOutcome = { kind: "done" } | { kind: "failed"; fault: FrameFault } | { kind: "gone" };
 
 export interface StageActions {
   /** Open `team` on the workspace's stage. */
@@ -45,6 +46,7 @@ export function createStageActions(writes: DeckWrites): StageActions {
   async function written(plan: (draft: DeckDraft) => void): Promise<StageOutcome> {
     const done = await writes.write(plan);
     if (done.kind === "written") return DONE;
+    if (done.kind === "gone") return done;
     log.warn("web:stage", `the stage wrote nothing, the frames failed: ${JSON.stringify(done.fault)}`);
     return { kind: "failed", fault: done.fault };
   }

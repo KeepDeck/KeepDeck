@@ -84,6 +84,22 @@ describe("the stage's writer", () => {
     expect(viewOf(deck.store)?.minimized).toEqual(["pane-1"]);
   });
 
+  it("answers gone once the runtime is gone, writing nothing: the action waiting for its frame and one after it", async () => {
+    const deck = await rig(deckWith());
+    const before = deck.store.getSnapshot();
+    deck.door.hold();
+    const waiting = deck.stage.flipMinimized("ws-1", "pane-1");
+    const after = deck.stage.enterTeam("ws-1", "team-2");
+    await flush();
+    deck.dispose();
+    deck.door.release();
+    // Answered, not thrown: a caller that fires and forgets is left no
+    // rejection nobody handles.
+    expect(await waiting).toEqual({ kind: "gone" });
+    expect(await after).toEqual({ kind: "gone" });
+    expect(deck.store.getSnapshot()).toBe(before);
+  });
+
   it("reveals a pane as one write: the frame of the deck it makes prepared once, asked once, and in when it is written", async () => {
     // pane-3 is on team-2, which is not open, and minimized there: the
     // reveal opens its team and takes the marker off — two steps, one write.

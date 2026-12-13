@@ -54,8 +54,9 @@ export function revealOn(steps: RevealSteps, workspaceId: string, paneId: string
   }
 }
 
-/** How a write of the stage ended: done, or failed — nothing written. */
-export type StageStep = { kind: "done" } | { kind: "failed" };
+/** How a write of the stage ended: done, or failed or gone — nothing
+ * written. */
+export type StageStep = { kind: "done" } | { kind: "failed" } | { kind: "gone" };
 
 /** The stage's writer, as the view's actions need it. */
 export interface PaneViewStagePort {

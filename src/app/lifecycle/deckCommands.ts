@@ -135,10 +135,12 @@ export function createDeckCommands(
    * null. Its refusal is answered as it stands; else applied or unchanged —
    * by whether it changed the deck — at the revision the write landed at.
    * The frames' fault wrote nothing: the command is refused as failed, the
-   * fault's code logged.
+   * fault's code logged. A write the runtime outlived wrote nothing either:
+   * the step ends as every step of this owner does once it is gone.
    */
   async function written(plan: (deck: DeckDraft) => OwnerRefusal | null): Promise<Outcome> {
     const done = await writes.write(plan);
+    if (done.kind === "gone") throw new Disposed();
     if (done.kind === "failed") {
       log.warn("web:stage", `the deck's owner wrote nothing, the frames failed: ${JSON.stringify(done.fault)}`);
       return rejected({ kind: "failed" });
@@ -406,6 +408,7 @@ export function createDeckCommands(
       return { ok: true, role: given.address, roleId: given.roleId, team: { id: teamId, name: team.name } };
     });
     if (done.kind === "written") return done.value;
+    if (done.kind === "gone") throw new Disposed();
     log.warn("web:stage", `the deck's owner wrote no role, the frames failed: ${JSON.stringify(done.fault)}`);
     return { ok: false, refusal: { kind: "notTaken" } };
   }

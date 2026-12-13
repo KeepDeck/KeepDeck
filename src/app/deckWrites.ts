@@ -16,7 +16,8 @@
  * draft's, whose frames are in.
  *
  * The door's fault writes nothing: the deck and its frames stay as they
- * were, and the queue goes on.
+ * were, and the queue goes on. Neither does a step once the runtime is
+ * gone: it answers gone.
  */
 import type { DeckAction, DeckState } from "../domain/deck";
 import type { FrameFault } from "../ipc/arrangement";
@@ -30,10 +31,11 @@ export type DeckDraft = AllDeckActions & { getSnapshot(): DeckState };
 
 /** How a write ended: written — `changed` when the plan changed the deck, at
  * the revision the deck stands at after it — or not written, for the door's
- * fault. */
+ * fault, or because the runtime went first. */
 export type Written<T> =
   | { kind: "written"; value: T; changed: boolean; revision: number }
-  | { kind: "failed"; fault: FrameFault };
+  | { kind: "failed"; fault: FrameFault }
+  | { kind: "gone" };
 
 export interface DeckWrites {
   /** Plan a write on a draft of the deck, and write it once every step
@@ -43,16 +45,12 @@ export interface DeckWrites {
    * throws answers its own caller, and the queue goes on. */
   write<T>(plan: (draft: DeckDraft) => T): Promise<Written<T>>;
   /** The runtime is going: a step still waiting for its frames writes
-   * nothing, and no step runs after. */
+   * nothing, and no step runs after — each answers gone. */
   dispose(): void;
 }
 
-/** A step that outlived the runtime: it writes nothing. */
-class Disposed extends Error {
-  constructor() {
-    super("the deck's writes are gone");
-  }
-}
+/** A step that outlived the runtime: it wrote nothing. */
+const GONE = { kind: "gone" } as const;
 
 /** A draft over `store`'s deck as it stands, and the transitions that
  * changed it, in order. */
@@ -77,13 +75,13 @@ export function createDeckWrites(store: DeckStore, frames: Pick<StageFrames, "pr
 
   async function step<T>(plan: (draft: DeckDraft) => T): Promise<Written<T>> {
     for (;;) {
-      if (disposed) throw new Disposed();
+      if (disposed) return GONE;
       const before = store.revision();
       const { draft, kept } = draftOf(store);
       const value = plan(draft);
       if (kept.length === 0) return { kind: "written", value, changed: false, revision: before };
       const prepared = await frames.prepare(draft.getSnapshot());
-      if (disposed) throw new Disposed();
+      if (disposed) return GONE;
       if (prepared.kind === "failed") return { kind: "failed", fault: prepared.fault };
       if (store.revision() !== before) continue;
       store.dispatchAll(kept);
