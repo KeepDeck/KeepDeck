@@ -7,6 +7,7 @@ import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 import { log } from "../ipc/log";
 import { styledDocument } from "../styles/testSupport";
 import { createArrangementFeed, FEED_RETRY_MS, probeChrome } from "./arrangementFeed";
+import { RESUBSCRIBE_MS } from "./keptSubscription";
 
 /** The chrome the stage of step 0 was laid in — its fixture's, which the
  *  arrangement crate holds its frames to. */
@@ -166,7 +167,7 @@ describe("createArrangementFeed", () => {
     expect(machine.doors.subscribe).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith("web:arrangement", expect.stringContaining("no app"));
 
-    await vi.advanceTimersByTimeAsync(FEED_RETRY_MS - 1);
+    await vi.advanceTimersByTimeAsync(RESUBSCRIBE_MS - 1);
     expect(machine.doors.subscribe).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(machine.doors.subscribe).toHaveBeenCalledTimes(2);
@@ -209,7 +210,7 @@ describe("createArrangementFeed", () => {
     feed.start();
     await flush();
     feed.dispose();
-    await vi.advanceTimersByTimeAsync(FEED_RETRY_MS * 3);
+    await vi.advanceTimersByTimeAsync(RESUBSCRIBE_MS * 3);
     expect(machine.doors.subscribe).toHaveBeenCalledTimes(1);
   });
 });
