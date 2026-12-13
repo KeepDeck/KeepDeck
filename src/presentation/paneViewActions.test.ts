@@ -66,6 +66,14 @@ describe("revealOn", () => {
     });
   });
 
+  it("keeps the maximize on an addressed pane that is the maximize", () => {
+    const deck = deckWith({ select: "pane-1", focus: ["pane-1"] });
+
+    reveal(deck, "pane-1");
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", focus: ["pane-1"] });
+  });
+
   it("a reveal into another team neither takes nor drops the spotlight the open team left", () => {
     // pane-1 is team-1's spotlight, which says nothing about team-2's grid:
     // pane-2 is revealed plain, and team-1 is still maximized to come back to.
@@ -162,6 +170,14 @@ describe("showOn — the person's show, changing as little as possible", () => {
     show(deck, "pane-2");
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", focus: ["pane-2"] });
+  });
+
+  it("leaves the maximize as it is when the pane shown is the maximize", () => {
+    const deck = deckWith({ select: "pane-1", focus: ["pane-1"] });
+
+    show(deck, "pane-1");
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", focus: ["pane-1"] });
   });
 
   it("opens the pane's team first, and leaves the maximize of the team it left as it was", () => {
