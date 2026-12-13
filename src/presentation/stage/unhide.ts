@@ -6,12 +6,19 @@
  * The deck's transitions only write: the minimized list, the tray, the
  * selection and the spotlights, each on its own.
  */
-import { findPane, hiddenBy } from "../../domain/deck";
-import { maximizedOn, type PaneSelectionPort, type RevealSteps } from "../paneViewActions";
+import { findPane, findWorkspace, hiddenBy, type DeckState } from "../../domain/deck";
+import { teamAsk } from "./frameKey";
 
-/** The steps a pane is brought back by, over the deck they are taken on. */
-export type UnhideSteps = Pick<RevealSteps, "getSnapshot" | "unminimize" | "unsuspend" | "spotlight"> &
-  Pick<PaneSelectionPort, "selectPane">;
+/** The steps a pane is brought back by, over the deck they are taken on:
+ * each reason it is hidden taken off, the spotlight given back, the pane
+ * selected. */
+export interface UnhideSteps {
+  getSnapshot(): DeckState;
+  unminimize(workspaceId: string, paneId: string): void;
+  unsuspend(workspaceId: string, paneId: string): void;
+  spotlight(workspaceId: string, paneId: string): void;
+  selectPane(workspaceId: string, paneId: string): void;
+}
 
 /** Bring `paneId` back: every reason it is off the grid taken off, each by
  * its own step; then — when one was — the pane selected when it takes the
@@ -42,6 +49,13 @@ export function unhideOn(steps: UnhideSteps, workspaceId: string, paneId: string
   // its chip goes.
   const team = findPane(steps.getSnapshot().workspaces, workspaceId, paneId)?.team.teamId;
   if (team !== undefined) endMaximizeOn(steps, workspaceId, team);
+}
+
+/** The pane maximized on `teamId`'s grid as the stage shows it — the
+ * frame's own reading (`teamAsk`): a grid of one shows none — or null. */
+export function maximizedOn(state: DeckState, workspaceId: string, teamId: string): string | null {
+  const ws = findWorkspace(state.workspaces, workspaceId);
+  return ws ? teamAsk(ws, state.viewByWs[workspaceId], teamId).view.maximized : null;
 }
 
 /** End the maximize of `teamId`'s grid as the stage shows it, if one is up:

@@ -1,17 +1,12 @@
 import type { PaneInputFocusPort } from "./paneInputFocusController";
-import { findPane, findWorkspace, spotlightOn, type DeckState } from "../domain/deck";
-import { teamAsk } from "./stage/frameKey";
-import { unhideOn, type UnhideSteps } from "./stage/unhide";
+import { findPane, findWorkspace, spotlightOn } from "../domain/deck";
+import { maximizedOn, unhideOn, type UnhideSteps } from "./stage/unhide";
 
 /** The steps a pane is brought into view by, over the deck they are taken
  * on: its team opened, each reason it is hidden taken off, the spotlight
  * moved onto it. */
-export interface RevealSteps {
-  getSnapshot(): DeckState;
+export interface RevealSteps extends Pick<UnhideSteps, "getSnapshot" | "unminimize" | "unsuspend" | "spotlight"> {
   open(workspaceId: string, teamId: string): void;
-  unminimize(workspaceId: string, paneId: string): void;
-  unsuspend(workspaceId: string, paneId: string): void;
-  spotlight(workspaceId: string, paneId: string): void;
 }
 
 /** Bring an addressed pane into view, step by step over `steps`: the policy
@@ -37,13 +32,6 @@ export function revealOn(steps: RevealSteps & UnhideSteps, workspaceId: string, 
     // addressed pane instead of silently dropping back to the grid.
     steps.spotlight(workspaceId, paneId);
   }
-}
-
-/** The pane maximized on `teamId`'s grid as the stage shows it — the
- * frame's own reading (`teamAsk`): a grid of one shows none — or null. */
-export function maximizedOn(state: DeckState, workspaceId: string, teamId: string): string | null {
-  const ws = findWorkspace(state.workspaces, workspaceId);
-  return ws ? teamAsk(ws, state.viewByWs[workspaceId], teamId).view.maximized : null;
 }
 
 /**

@@ -1,7 +1,7 @@
 import { findPane, type DeckState } from "../../domain/deck";
 import type { MemberAsker, MemberLanding } from "../../domain/lifecycle";
-import { maximizedOn, showOn, type PaneSelectionPort, type RevealSteps } from "../paneViewActions";
-import { endMaximizeOn } from "./unhide";
+import { showOn, type PaneSelectionPort, type RevealSteps } from "../paneViewActions";
+import { endMaximizeOn, maximizedOn } from "./unhide";
 
 /** A member just seated, and its landing — null: its draft carries none. */
 export interface Newcomer {
