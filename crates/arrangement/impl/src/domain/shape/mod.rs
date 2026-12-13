@@ -14,7 +14,7 @@
 //!   number is no shape: whoever reads one takes it as unreadable.
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::BTreeSet;
 
