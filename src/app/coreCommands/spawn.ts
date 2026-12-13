@@ -70,11 +70,13 @@ export function registerSpawnCommands(
 
   /**
    * What every create shares — the agent and its mode, the pane and its
-   * name, the task, the landing and its refusals, the selection — so the
-   * doors differ only in HOW the pane lands: onto a team, or as a new
-   * team's first member. `land` asks for it against the LIVE workspace,
-   * since a repo inspect is an await the workspace can close across, and
-   * checks it is still live before the machine is asked anything.
+   * name, the task, the landing and its refusals — so the doors differ only
+   * in HOW the pane lands: onto a team, or as a new team's first member.
+   * What the person sees of it is not the door's: the step that seats it
+   * lands it by who asked (stage/landing). `land` asks for it against the
+   * LIVE workspace, since a repo inspect is an await the workspace can
+   * close across, and checks it is still live before the machine is asked
+   * anything.
    */
   async function recruit(
     args: CommandArgs,
@@ -125,8 +127,6 @@ export function registerSpawnCommands(
     const id = landed.minted.panes[0];
     if (id === undefined) throw new Error("the lifecycle made no agent");
     const current = live();
-    deps.deck().selectWorkspace(workspace.id);
-    deps.deck().selectPane(workspace.id, id);
     const held = findPane([current], current.id, id);
     const teamId = held?.team.teamId ?? landed.minted.team ?? joined ?? null;
 

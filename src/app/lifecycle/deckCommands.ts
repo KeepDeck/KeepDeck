@@ -25,7 +25,8 @@
  * the claim asked after the catalog answered, since conversations change
  * outside this queue. A refusal is answered as that rule's kind — never
  * words: the page says it — and nothing of the pane is written. A new team
- * lands with its first members whole or not at all.
+ * lands with its first members whole or not at all. What the person sees of
+ * a new member is written in the step that seats it, by who asked for it.
  */
 import {
   findTeam,
@@ -40,7 +41,7 @@ import {
   type TeamLocation,
   type Workspace,
 } from "../../domain/deck";
-import { paneDraftOf, roleRefused, teamDraftOf, workspaceDraftOf, type OwnerRefusal, type PaneDraft } from "../../domain/lifecycle";
+import { paneDraftOf, roleRefused, teamDraftOf, workspaceDraftOf, type MemberLanding, type OwnerRefusal, type PaneDraft } from "../../domain/lifecycle";
 import { seatOf, seatsOnTeam, type ReassignRefusal } from "../../domain/mail";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
@@ -53,14 +54,18 @@ import type { Seat } from "../../ipc/generated/roles/Seat";
 import type { Seating } from "../../ipc/generated/roles/Seating";
 import type { RosterDoors } from "../../ipc/roles";
 import type { DeckStore } from "../deckStore";
+import { landOn } from "../../presentation/stage/landing";
 import type { DeckDraft, DeckWrites } from "../deckWrites";
+import { stageSteps } from "../stageActions";
 import { logFrameFault } from "../stageFrames";
 import { ownerRefused, type CommandOwner } from "../lifecycleSnapshot";
+import { landingOf } from "./landingOf";
 
 /** A member being seated: its pane, its draft — whose role is the ask until
- * the catalog answers, then the address it gave — and the role the catalog
- * named beside that address. */
-type Member = { pane: string; draft: PaneDraft; roleId: string | null };
+ * the catalog answers, then the address it gave — the role the catalog
+ * named beside that address, and its landing, read off the command's draft
+ * (landingOf): who asked for it, or null. */
+type Member = { pane: string; draft: PaneDraft; roleId: string | null; landing: MemberLanding | null };
 
 export type Reassigned =
   | { ok: true; role: string; roleId: string | null; team: { id: string; name: string } }
@@ -188,7 +193,12 @@ export function createDeckCommands(
   }
 
   /** Write `members` onto the team, on `deck`; if it refuses any of them,
-   * take back every one this call wrote. Whether all landed. */
+   * take back every one this call wrote. Once every one landed, what the
+   * person sees of them, by who asked for each (stage/landing) — on the same
+   * draft, so the view is written in the same step as the members, and the
+   * frame of the deck the step makes, prepared before the deck is written,
+   * is the frame of that view: a member's first size is read off it.
+   * Whether all landed. */
   function seat(deck: DeckDraft, wsId: string, teamId: string, members: readonly Member[]): boolean {
     const seated: string[] = [];
     for (const member of members) {
@@ -200,6 +210,7 @@ export function createDeckCommands(
       }
       seated.push(member.pane);
     }
+    landOn(stageSteps(deck), wsId, members);
     return true;
   }
 
@@ -217,7 +228,7 @@ export function createDeckCommands(
     for (const member of cmd.members) {
       const draft = paneDraftOf(member.draft);
       if (!draft) return rejected({ kind: "unreadable", what: "agent" });
-      members.push({ pane: member.pane, draft, roleId: null });
+      members.push({ pane: member.pane, draft, roleId: null, landing: landingOf(member.draft) });
     }
     if (findTeam(ws, cmd.team)) {
       // Asked again: the team is there. Unchanged only if its first members
@@ -258,7 +269,7 @@ export function createDeckCommands(
     if (!draft) return rejected({ kind: "unreadable", what: "agent" });
     // The team's own cap, before the role is asked.
     if (teamFull(ws, cmd.team)) return rejected({ kind: "teamFull" });
-    const member: Member = { pane: cmd.pane, draft, roleId: null };
+    const member: Member = { pane: cmd.pane, draft, roleId: null, landing: landingOf(cmd.draft) };
     const seated = await seating(seatsOnTeam(ws, cmd.team), [member]);
     return written((deck) => seatSettled(deck, cmd.workspace, cmd.team, [member], seated));
   }

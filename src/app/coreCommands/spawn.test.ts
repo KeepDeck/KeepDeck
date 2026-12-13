@@ -32,11 +32,11 @@ afterEach(() => {
 
 /**
  * What every door that starts an agent shares — the agent and its mode, its
- * pane, the task, the landing and its refusals, the selection — asked here
- * of `team.create`, whose first agent goes through it as `team.add`'s does.
+ * pane, the task, the landing and its refusals — asked here of
+ * `team.create`, whose first agent goes through it as `team.add`'s does.
  */
 describe("a new agent, as a door starts it", () => {
-  it("starts a pane in a non-repo workspace and selects it", async () => {
+  it("starts a pane in a non-repo workspace, and selects nothing itself — the step that seats it lands it", async () => {
     const { registry, deck } = setup([workspace({})]);
     const result = await registry.execute(
       "team.create",
@@ -50,8 +50,9 @@ describe("a new agent, as a door starts it", () => {
     const ws = deck.workspaces[0];
     expect(ws.panes).toHaveLength(1);
     expect(ws.panes[0]).toMatchObject({ agentType: "codex", name: "helper" });
-    expect(deck.selectWorkspace).toHaveBeenCalledWith("ws-1");
-    expect(deck.selectPane).toHaveBeenCalledWith("ws-1", stringOf(value.paneId, "pane id"));
+    expect(ws.panes[0].id).toBe(stringOf(value.paneId, "pane id"));
+    expect(deck.selectWorkspace).not.toHaveBeenCalled();
+    expect(deck.selectPane).not.toHaveBeenCalled();
   });
 
   it("says who asked for the agent it lands: the person for a plugin, the agent in the pane that called", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deckReducer } from "./reducer";
+import { deckReducer, type DeckState } from "./reducer";
 import { createWorkspaceInstance } from "../workspaceInstance";
 import {
   deckState as state,
@@ -454,53 +454,32 @@ describe("deckReducer selection", () => {
     expect(cards.viewByWs).toEqual({});
   });
 
-  it("addAgentPane appends and selects it when it lands on the open team", () => {
-    const next = deckReducer(
-      state({ workspaces: [tws("a", ["a-1"])], activeId: "a", viewByWs: { a: open() } }),
-      {
+  it("addAgentPane appends the pane and leaves the view alone — on the open team, under its maximize, on another team", () => {
+    // What the person sees of a newcomer is its landing's, by who asked for
+    // it (presentation/stage/landing): the deck only adds it.
+    const settings: [string, DeckState, string][] = [
+      ["the open team", state({ workspaces: [tws("a", ["a-1"])], activeId: "a", viewByWs: { a: open({ select: "a-1" }) } }), "team-1"],
+      [
+        "under the open team's maximize",
+        state({ workspaces: [tws("a", ["a-1", "a-2"])], activeId: "a", viewByWs: { a: open({ select: "a-1", focus: ["a-1"] }) } }),
+        "team-1",
+      ],
+      [
+        "a team not open",
+        state({ workspaces: [twoTeams()], activeId: "a", viewByWs: { a: { teamOpen: "team-2", focus: ["a-2"], select: "a-2" } } }),
+        "team-1",
+      ],
+    ];
+    for (const [where, before, teamId] of settings) {
+      const next = deckReducer(before, {
         type: "addAgentPane",
         id: "a",
-        pane: { id: "a-2", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
-      },
-    );
-    expect(next.workspaces[0].panes.map((p) => p.id)).toEqual(["a-1", "a-2"]);
-    expect(next.viewByWs).toEqual({ a: open({ select: "a-2" }) });
-  });
-
-  it("addAgentPane onto a team that is not open leaves the view alone", () => {
-    // An agent's team.create, a resume into another team: the pane is not
-    // laid out, and the team in front of the person must not move for it.
-    const next = deckReducer(
-      state({
-        workspaces: [twoTeams()],
-        activeId: "a",
-        viewByWs: { a: { teamOpen: "team-2", focus: ["a-2"], select: "a-2" } },
-      }),
-      {
-        type: "addAgentPane",
-        id: "a",
-        pane: { id: "a-4", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-1" } },
-      },
-    );
-    expect(next.workspaces[0].panes.map((p) => p.id)).toEqual(["a-1", "a-2", "a-3", "a-4"]);
-    expect(next.viewByWs).toEqual({ a: { teamOpen: "team-2", focus: ["a-2"], select: "a-2" } });
-  });
-
-  it("addAgentPane exits a pre-existing maximize so the new pane is visible", () => {
-    const next = deckReducer(
-      state({
-        workspaces: [tws("a", ["a-1"])],
-        activeId: "a",
-        viewByWs: { a: open({ focus: ["a-1"] }) },
-      }),
-      {
-        type: "addAgentPane",
-        id: "a",
-        pane: { id: "a-2", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
-      },
-    );
-    // Maximize dropped so the appended pane isn't left hidden; it's selected.
-    expect(next.viewByWs).toEqual({ a: open({ select: "a-2" }) });
+        pane: { id: "a-new", agentType: "claude", team: { roleId: null, teamId, role: "impl-9" } },
+      });
+      expect(next.workspaces[0].panes.map((p) => p.id), where).toEqual([...before.workspaces[0].panes.map((p) => p.id), "a-new"]);
+      expect(next.viewByWs, where).toBe(before.viewByWs);
+      expect(next.activeId, where).toBe(before.activeId);
+    }
   });
 
   it("addAgentPane past sixteen still appends — the cap is the team's", () => {
