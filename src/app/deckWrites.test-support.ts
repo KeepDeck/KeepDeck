@@ -4,7 +4,7 @@ import { createDeckWrites, type DeckWrites } from "./deckWrites";
 import { createStageFrames, type StageFrames } from "./stageFrames";
 import { frameDoor, type FrameDoor } from "./stageFrames.test-support";
 
-/** The feed's gate, open: the machine took this page's chrome. */
+/** The feed's gate, open: the machine took this page's deck. */
 const TAKEN: Pick<ArrangementFeed, "taken" | "subscribe"> = {
   taken: () => Promise.resolve(),
   subscribe: () => () => {},
@@ -29,7 +29,7 @@ export interface DeckQueue {
  * The deck's one queue of writes over `store` — the real queue over the real
  * frames, asked through `door` — for a test of a writer of the deck. The
  * frames are started as the runtime starts them, the machine having taken
- * this page's chrome.
+ * this page's deck.
  */
 export function deckQueue(store: DeckStore, door: FrameDoor = frameDoor()): DeckQueue {
   const frames = createStageFrames({ deck: store, door: door.door, feed: TAKEN });

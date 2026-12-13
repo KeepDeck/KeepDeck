@@ -1,12 +1,16 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { arrangementFeed, arrangementSubscribe, FeedAnswer } from "../ipc/arrangement";
+import type { DeckState, Workspace } from "../domain/deck";
+import { deckState, team, teamedWorkspace } from "../domain/deck/reducer.testSupport";
+import type { arrangementSubscribe, FeedAnswer } from "../ipc/arrangement";
 import type { Chrome } from "../ipc/generated/arrangement/Chrome";
+import type { Feed } from "../ipc/generated/arrangement/Feed";
 import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 import { log } from "../ipc/log";
 import { styledDocument } from "../styles/testSupport";
-import { createArrangementFeed, FEED_RETRY_MS, probeChrome } from "./arrangementFeed";
+import { createArrangementFeed, FEED_RETRY_MS, probeChrome, type ArrivedAnswer } from "./arrangementFeed";
+import { createDeckStore, type DeckStore } from "./deckStore";
 import { RESUBSCRIBE_MS } from "./keptSubscription";
 
 /** The chrome the stage of step 0 was laid in — its fixture's, which the
@@ -36,31 +40,87 @@ function numbered(n: number): FeedAnswer {
   return { kind: "answered", fed: { kind: "numbered", n } };
 }
 
+/** The feed door's answer to an arrival: on disk. */
+const SAVED: FeedAnswer = { kind: "answered", fed: { kind: "arrived", arrival: { kind: "saved" } } };
+
 /** No answer from the feed door. */
 const UNREACHABLE: FeedAnswer = { kind: "fault", fault: { kind: "unreachable" } };
 
-/** The doors as the feed holds them, and the snapshot channel it opened. */
-function doors(feed: typeof arrangementFeed) {
+/** No answer to an arrival, as the feed tells it. */
+const UNANSWERED: ArrivedAnswer = { kind: "fault", fault: { kind: "unreachable" } };
+
+/** A fork seated after its source. */
+const FORK = { team: "team-1", pane: "pane-4", after: "pane-1" };
+
+/** `ws-1` with two teams: team-1 holds pane-1, its lead, and pane-2; team-2
+ *  holds pane-3. */
+const TWO_TEAMS = (): Workspace => {
+  const ws = teamedWorkspace("ws-1", ["pane-1", "pane-2", "pane-3"]);
+  return {
+    ...ws,
+    teams: [team("team-1"), team("team-2")],
+    panes: ws.panes.map((pane) => {
+      if (pane.id === "pane-1") return { ...pane, team: { teamId: "team-1", role: "lead", roleId: null } };
+      if (pane.id === "pane-3") return { ...pane, team: { teamId: "team-2", role: "lead", roleId: null } };
+      return pane;
+    }),
+  };
+};
+
+/** The rosters of TWO_TEAMS, as the machine is told them. */
+const TWO_ROSTERS = [
+  {
+    team: "team-1",
+    members: [
+      { pane: "pane-1", seat: { address: "lead", roleId: null } },
+      { pane: "pane-2", seat: { address: "pane-2", roleId: null } },
+    ],
+  },
+  { team: "team-2", members: [{ pane: "pane-3", seat: { address: "lead", roleId: null } }] },
+];
+
+/** The deck as it stands with `ws` in place of its one workspace. */
+const withWorkspace = (store: DeckStore, ws: Workspace): DeckState => ({ ...store.getSnapshot(), workspaces: [ws] });
+
+/** The feed's doors, each call of the feed door held until the test answers
+ *  it, and the snapshot channel it opened. */
+function doors() {
   let onSnapshot: ((snapshot: Snapshot) => void) | null = null;
+  const calls: { message: Feed; answer: (answer: FeedAnswer) => void }[] = [];
+  let answered = 0;
+  const feed = vi.fn((message: Feed) => new Promise<FeedAnswer>((answer) => calls.push({ message, answer })));
   const subscribe = vi.fn<typeof arrangementSubscribe>(async (listener) => {
     onSnapshot = listener;
   });
   return {
-    doors: { feed: vi.fn(feed), subscribe },
-    hear(seen: number) {
+    doors: { feed, subscribe },
+    /** What was sent so far, in order. */
+    sent: () => calls.map(({ message }) => message),
+    /** The kinds of what was sent so far, in order. */
+    kinds: () => calls.map(({ message }) => message.kind),
+    /** Answer the oldest call not answered yet. */
+    answer(answer: FeedAnswer) {
+      const call = calls[answered];
+      if (call === undefined) throw new Error("no call waits for an answer");
+      answered += 1;
+      call.answer(answer);
+    },
+    hear(seen: number, read = true) {
       if (onSnapshot === null) throw new Error("nothing subscribed to the snapshot");
-      onSnapshot({ seen, read: true, teams: [] });
+      onSnapshot({ seen, read, teams: [] });
     },
   };
 }
 
-/** Whether `promise` has settled, as of now. */
-function settled(promise: Promise<void>): () => boolean {
+/** Whether `promise` has settled, as of now — and with what. */
+function settled<T>(promise: Promise<T>): () => { done: boolean; value: T | undefined } {
   let done = false;
-  void promise.then(() => {
+  let value: T | undefined;
+  void promise.then((settledWith) => {
     done = true;
+    value = settledWith;
   });
-  return () => done;
+  return () => ({ done, value });
 }
 
 describe("probeChrome", () => {
@@ -100,139 +160,326 @@ describe("probeChrome", () => {
 });
 
 describe("createArrangementFeed", () => {
+  const disposals: (() => void)[] = [];
   beforeEach(() => {
     vi.useFakeTimers();
   });
   afterEach(() => {
+    for (const dispose of disposals.splice(0)) dispose();
     vi.useRealTimers();
   });
 
-  it("opens taken() only on a snapshot that has seen the number the chrome was answered with", async () => {
-    const machine = doors(async () => numbered(3));
-    const feed = createArrangementFeed(machine.doors);
-    const heard = vi.fn();
-    feed.subscribe(heard);
+  /** The feed over the real deck store holding `ws`, its doors held. */
+  function rig(ws: Workspace = TWO_TEAMS()) {
+    const machine = doors();
+    const store = createDeckStore(deckState({ workspaces: [ws], activeId: ws.id }));
+    const feed = createArrangementFeed({ ...machine.doors, deck: store });
     feed.start();
-    const taken = settled(feed.taken());
-    feed.chrome(CHROME);
-    await flush();
-    expect(machine.doors.feed).toHaveBeenCalledWith({ kind: "chrome", chrome: CHROME });
+    disposals.push(() => feed.dispose());
+    return { machine, store, feed };
+  }
 
-    machine.hear(2);
-    await flush();
-    expect(taken(), "a snapshot short of the chrome's number").toBe(false);
+  /** TWO_TEAMS with pane-4 joined to team-1. */
+  const joined = (): Workspace => {
+    const ws = TWO_TEAMS();
+    return { ...ws, panes: [...ws.panes, { id: "pane-4", agentType: "claude", team: { teamId: "team-1", role: "impl-1", roleId: null } }] };
+  };
 
-    machine.hear(3);
+  /** A rig whose deck's members the door numbered 2, past the chrome's 1. */
+  async function membered(ws: Workspace = TWO_TEAMS()) {
+    const deck = rig(ws);
+    deck.feed.chrome(CHROME);
+    deck.feed.members("loaded");
     await flush();
-    expect(taken()).toBe(true);
-    expect(heard).toHaveBeenCalledTimes(2);
-    feed.dispose();
+    deck.machine.answer(numbered(1));
+    await flush();
+    deck.machine.answer(numbered(2));
+    await flush();
+    return deck;
+  }
+
+  describe("the deck's members", () => {
+    it("are told only once the feed is told to, with how the deck loaded: every team, its members in the deck's order, each with its seat — once", async () => {
+      const { machine, feed } = rig();
+      feed.chrome(CHROME);
+      await flush();
+      machine.answer(numbered(1));
+      await flush();
+      expect(machine.sent()).toEqual([{ kind: "chrome", chrome: CHROME }]);
+
+      feed.members("quarantined");
+      await flush();
+      expect(machine.sent()[1]).toEqual({ kind: "deck", loaded: "quarantined", rosters: TWO_ROSTERS });
+      machine.answer(numbered(2));
+      feed.members("loaded");
+      await flush();
+      expect(machine.kinds()).toEqual(["chrome", "deck"]);
+    });
+
+    it("go only once the door answered the message before them: the next message never before the last is answered", async () => {
+      const { machine, feed } = rig();
+      feed.chrome(CHROME);
+      feed.members("loaded");
+      await flush();
+      expect(machine.kinds()).toEqual(["chrome"]);
+      machine.answer(numbered(1));
+      await flush();
+      expect(machine.kinds()).toEqual(["chrome", "deck"]);
+    });
+
+    it("tell a team again only when its members part from those told: not on a change that leaves them, nor before the deck's members are", async () => {
+      const { machine, feed, store } = rig();
+      // Before the deck's members: the deck is told as it stands then.
+      store.dispatch({ type: "hydrate", state: withWorkspace(store, joined()) });
+      await flush();
+      expect(machine.sent()).toEqual([]);
+      feed.members("loaded");
+      await flush();
+      const [deck] = machine.sent();
+      expect(deck.kind === "deck" && deck.rosters[0].members.map(({ pane }) => pane)).toEqual(["pane-1", "pane-2", "pane-4"]);
+      machine.answer(numbered(1));
+      await flush();
+
+      // A change that leaves every team's members: nothing.
+      store.dispatch({ type: "renamePane", wsId: "ws-1", paneId: "pane-2", name: "Build" });
+      await flush();
+      expect(machine.kinds()).toEqual(["deck"]);
+
+      // pane-4 leaves team-1: team-1 again, and only it.
+      store.dispatch({ type: "hydrate", state: withWorkspace(store, TWO_TEAMS()) });
+      await flush();
+      expect(machine.sent()[1]).toEqual({ kind: "roster", ...TWO_ROSTERS[0] });
+      machine.answer(numbered(2));
+      await flush();
+
+      // team-2 goes: told with no members.
+      const ws = TWO_TEAMS();
+      store.dispatch({
+        type: "hydrate",
+        state: withWorkspace(store, { ...ws, teams: [team("team-1")], panes: ws.panes.filter(({ id }) => id !== "pane-3") }),
+      });
+      await flush();
+      expect(machine.sent()[2]).toEqual({ kind: "roster", team: "team-2", members: [] });
+      expect(machine.sent()).toHaveLength(3);
+    });
   });
 
-  it("opens taken() when the snapshot that has seen the chrome came before the door's answer", async () => {
-    let answer: (answer: FeedAnswer) => void = () => {};
-    const machine = doors(() => new Promise<FeedAnswer>((resolve) => (answer = resolve)));
-    const feed = createArrangementFeed(machine.doors);
-    feed.start();
-    const taken = settled(feed.taken());
-    feed.chrome(CHROME);
-    await flush();
-    machine.hear(4);
-    await flush();
-    expect(taken(), "no number to have seen yet").toBe(false);
+  describe("a fork's arrival", () => {
+    it("is told only after the deck's members, and answered as the machine answered it", async () => {
+      const { machine, feed } = rig();
+      const arrived = settled(feed.arrived(FORK));
+      await flush();
+      expect(machine.sent()).toEqual([]);
 
-    answer(numbered(4));
-    await flush();
-    expect(taken()).toBe(true);
-    feed.dispose();
+      feed.members("loaded");
+      await flush();
+      expect(machine.kinds()).toEqual(["deck"]);
+      machine.answer(numbered(1));
+      await flush();
+      expect(machine.sent()[1]).toEqual({ kind: "arrived", ...FORK });
+      expect(arrived().done).toBe(false);
+
+      machine.answer(SAVED);
+      await flush();
+      expect(arrived()).toEqual({ done: true, value: { kind: "answered", arrival: { kind: "saved" } } });
+    });
+
+    it("finding the chain waiting to send a message again — or waiting in it when it starts to — is answered at once that no answer came, and never sent", async () => {
+      const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+      const { machine, feed } = rig();
+      feed.members("loaded");
+      const waiting = settled(feed.arrived(FORK));
+      await flush();
+      machine.answer(UNREACHABLE);
+      await flush();
+      expect(waiting()).toEqual({ done: true, value: UNANSWERED });
+
+      const late = settled(feed.arrived(FORK));
+      await flush();
+      expect(late()).toEqual({ done: true, value: UNANSWERED });
+      expect(machine.kinds()).toEqual(["deck"]);
+
+      // The deck's members get through a second later: an arrival goes again.
+      await vi.advanceTimersByTimeAsync(FEED_RETRY_MS);
+      machine.answer(numbered(1));
+      await flush();
+      const next = settled(feed.arrived(FORK));
+      await flush();
+      expect(machine.kinds()).toEqual(["deck", "deck", "arrived"]);
+      machine.answer(SAVED);
+      await flush();
+      expect(next().value).toEqual({ kind: "answered", arrival: { kind: "saved" } });
+      warn.mockRestore();
+    });
+
+    it("the door gave no answer to is answered so, sent no more, and the chain goes on", async () => {
+      const { machine, feed, store } = await membered();
+      const arrived = settled(feed.arrived(FORK));
+      await flush();
+      machine.answer(UNREACHABLE);
+      await flush();
+      expect(arrived()).toEqual({ done: true, value: UNANSWERED });
+
+      await vi.advanceTimersByTimeAsync(FEED_RETRY_MS * 3);
+      expect(machine.kinds()).toEqual(["chrome", "deck", "arrived"]);
+      store.dispatch({ type: "hydrate", state: withWorkspace(store, joined()) });
+      await flush();
+      expect(machine.kinds()).toEqual(["chrome", "deck", "arrived", "roster"]);
+    });
   });
 
-  it("sends the chrome again a second after a feed that got no answer, and holds the number of the one that got through", async () => {
-    const warn = vi.spyOn(log, "warn");
-    const feeds = vi.fn<typeof arrangementFeed>().mockResolvedValueOnce(UNREACHABLE).mockResolvedValue(numbered(7));
-    const machine = doors(feeds);
-    const feed = createArrangementFeed(machine.doors);
-    feed.start();
-    const taken = settled(feed.taken());
+  it("sends a message the door gave no number again a second later, and nothing after it before it gets through", async () => {
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    const { machine, feed } = rig();
     feed.chrome(CHROME);
+    feed.members("loaded");
     await flush();
-    expect(machine.doors.feed).toHaveBeenCalledTimes(1);
+    machine.answer(UNREACHABLE);
+    await flush();
     expect(warn).toHaveBeenCalledWith("web:arrangement", "feeding the chrome got no number");
 
-    // A second: not a millisecond sooner.
-    await vi.advanceTimersByTimeAsync(999);
-    expect(machine.doors.feed).toHaveBeenCalledTimes(1);
+    // A second: not a millisecond sooner, and the deck's members wait.
+    await vi.advanceTimersByTimeAsync(FEED_RETRY_MS - 1);
+    expect(machine.kinds()).toEqual(["chrome"]);
     await vi.advanceTimersByTimeAsync(1);
-    expect(machine.doors.feed).toHaveBeenCalledTimes(2);
-    expect(machine.doors.feed).toHaveBeenLastCalledWith({ kind: "chrome", chrome: CHROME });
+    expect(machine.kinds()).toEqual(["chrome", "chrome"]);
+    machine.answer(numbered(1));
+    await flush();
+    expect(machine.kinds()).toEqual(["chrome", "chrome", "deck"]);
 
-    machine.hear(6);
+    machine.answer(UNREACHABLE);
     await flush();
-    expect(taken()).toBe(false);
-    machine.hear(7);
-    await flush();
-    expect(taken()).toBe(true);
-    feed.dispose();
+    expect(warn).toHaveBeenCalledWith("web:arrangement", "feeding the deck got no number");
+    await vi.advanceTimersByTimeAsync(FEED_RETRY_MS);
+    expect(machine.kinds()).toEqual(["chrome", "chrome", "deck", "deck"]);
     warn.mockRestore();
   });
 
+  describe("taken()", () => {
+    it("opens once a snapshot says the machine read its shapes and took the deck's members — not on the chrome", async () => {
+      const { machine, feed } = rig();
+      feed.chrome(CHROME);
+      const taken = settled(feed.taken());
+      await flush();
+      machine.answer(numbered(1));
+      machine.hear(1);
+      await flush();
+      expect(taken().done, "the chrome taken, the deck's members not sent").toBe(false);
+
+      feed.members("loaded");
+      await flush();
+      machine.answer(numbered(2));
+      machine.hear(2, false);
+      await flush();
+      expect(taken().done, "the shapes not read").toBe(false);
+      machine.hear(2);
+      await flush();
+      expect(taken().done).toBe(true);
+    });
+
+    it("opens when the snapshot that took the deck's members came before the door's answer", async () => {
+      const { machine, feed } = rig();
+      feed.members("loaded");
+      const taken = settled(feed.taken());
+      await flush();
+      machine.hear(4);
+      await flush();
+      expect(taken().done, "no number to have seen yet").toBe(false);
+      machine.answer(numbered(4));
+      await flush();
+      expect(taken().done).toBe(true);
+    });
+
+    it("waits for everything sent as of its call: a team told after it does not hold it, one told before does", async () => {
+      const { machine, feed, store } = await membered();
+      const before = settled(feed.taken());
+      store.dispatch({ type: "hydrate", state: withWorkspace(store, joined()) });
+      const after = settled(feed.taken());
+      await flush();
+      expect(machine.kinds()).toEqual(["chrome", "deck", "roster"]);
+      machine.hear(2);
+      await flush();
+      expect(before().done).toBe(true);
+      expect(after().done, "the roster not answered").toBe(false);
+      machine.answer(numbered(3));
+      await flush();
+      expect(after().done, "the roster not seen").toBe(false);
+      machine.hear(3);
+      await flush();
+      expect(after().done).toBe(true);
+    });
+
+    it("waits for the deck's members on a page whose chrome did not read, which feeds nothing for it", async () => {
+      const { machine, feed } = rig();
+      const taken = settled(feed.taken());
+      feed.chrome(null);
+      await flush();
+      expect(machine.sent()).toEqual([]);
+      expect(taken().done).toBe(false);
+      feed.members("loaded");
+      await flush();
+      machine.answer(numbered(1));
+      machine.hear(1);
+      await flush();
+      expect(taken().done).toBe(true);
+    });
+  });
+
   it("subscribes again a second after a subscription that failed, and opens taken() on what the new one hears", async () => {
-    const warn = vi.spyOn(log, "warn");
-    const machine = doors(async () => numbered(3));
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    const machine = doors();
     machine.doors.subscribe.mockRejectedValueOnce(new Error("no app"));
-    const feed = createArrangementFeed(machine.doors);
+    const feed = createArrangementFeed({ ...machine.doors, deck: createDeckStore() });
+    disposals.push(() => feed.dispose());
     feed.start();
     const taken = settled(feed.taken());
-    feed.chrome(CHROME);
+    feed.members("loaded");
+    await flush();
+    machine.answer(numbered(3));
     await flush();
     expect(machine.doors.subscribe).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith("web:arrangement", expect.stringContaining("no app"));
 
     // A second: not a millisecond sooner.
-    await vi.advanceTimersByTimeAsync(999);
+    await vi.advanceTimersByTimeAsync(RESUBSCRIBE_MS - 1);
     expect(machine.doors.subscribe).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(machine.doors.subscribe).toHaveBeenCalledTimes(2);
 
     machine.hear(3);
     await flush();
-    expect(taken()).toBe(true);
-    feed.dispose();
+    expect(taken().done).toBe(true);
     warn.mockRestore();
   });
 
-  it("opens taken() at once on a page whose chrome did not read, feeding nothing: there is nothing to wait for", async () => {
-    const machine = doors(async () => numbered(3));
-    const feed = createArrangementFeed(machine.doors);
-    feed.start();
-    const taken = settled(feed.taken());
-    feed.chrome(null);
-    await flush();
-    expect(taken()).toBe(true);
-    expect(machine.doors.feed).not.toHaveBeenCalled();
-    feed.dispose();
-  });
-
-  it("sends nothing more once disposed", async () => {
-    const feeds = vi.fn<typeof arrangementFeed>().mockResolvedValue(UNREACHABLE);
-    const machine = doors(feeds);
-    const feed = createArrangementFeed(machine.doors);
-    feed.start();
+  it("sends nothing more once disposed, and answers an arrival waiting in the chain that no answer came", async () => {
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    const { machine, feed, store } = rig();
     feed.chrome(CHROME);
+    feed.members("loaded");
+    const arrived = settled(feed.arrived(FORK));
     await flush();
     feed.dispose();
+    await flush();
+    expect(arrived()).toEqual({ done: true, value: UNANSWERED });
+    machine.answer(UNREACHABLE);
+    store.dispatch({ type: "hydrate", state: withWorkspace(store, joined()) });
     await vi.advanceTimersByTimeAsync(FEED_RETRY_MS * 3);
-    expect(machine.doors.feed).toHaveBeenCalledTimes(1);
+    expect(machine.kinds()).toEqual(["chrome"]);
+    expect(await feed.arrived(FORK)).toEqual(UNANSWERED);
+    warn.mockRestore();
   });
 
   it("subscribes no more once disposed", async () => {
-    const machine = doors(async () => numbered(3));
+    const machine = doors();
     machine.doors.subscribe.mockRejectedValue(new Error("no app"));
-    const feed = createArrangementFeed(machine.doors);
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    const feed = createArrangementFeed({ ...machine.doors, deck: createDeckStore() });
     feed.start();
     await flush();
     feed.dispose();
     await vi.advanceTimersByTimeAsync(RESUBSCRIBE_MS * 3);
     expect(machine.doors.subscribe).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
   });
 });

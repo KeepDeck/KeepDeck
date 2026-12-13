@@ -10,13 +10,13 @@ import { answersTo, callsOf, useHost } from "./host";
 import { quitAfter, startDeck, type Deck } from "./deck";
 
 /**
- * The stage's frames, end to end on the app itself: the page's chrome fed to
- * the arrangement's machine through its door, the machine's snapshot heard
- * on the page's channel, and the frames the stage lays its teams in asked of
- * the real frame door — before the deck they are for is written, and before
- * a deck the page boots over is shown. What is waited for is the machine's
- * own word: the number its door answered the chrome with, a snapshot's
- * `seen`, a frame in.
+ * The stage's frames, end to end on the app itself: the page's chrome and
+ * its deck's members fed to the arrangement's machine through its door, the
+ * machine's snapshot heard on the page's channel, and the frames the stage
+ * lays its teams in asked of the real frame door — before the deck they are
+ * for is written, and before a deck the page boots over is shown. What is
+ * waited for is the machine's own word: the number its door answered the
+ * deck's members with, a snapshot's `seen`, a frame in.
  */
 describe("the stage's frames, on the host", () => {
   const host = useHost();
@@ -34,13 +34,18 @@ describe("the stage's frames, on the host", () => {
   }
 
   /** What a page heard of the arrangement, read off the tape from `mark`,
-   * where the page started: the number the door answered its chrome with,
-   * the place on the tape of the first snapshot on its own channel that
-   * reached that number, the `seen` of every snapshot it heard there, and
-   * where on the tape it called the frame door. */
+   * where the page started: the number the door answered its deck's members
+   * with, the place on the tape of the first snapshot on its own channel
+   * that reached that number, the `seen` of every snapshot it heard there,
+   * and where on the tape it called the frame door. The page sends its feed
+   * one message at a time, each once the last was answered, so its answers
+   * line up with its calls. */
   function arrangementSince(mark: number) {
     const h = host();
-    const fed = answersTo(h, "arrangement_feed", mark).map(numberOf).find((number) => number !== null) ?? null;
+    const deckAt = callsOf(h, "arrangement_feed", mark).findIndex(
+      (call) => isJsonRecord(call) && isJsonRecord(call.message) && call.message.kind === "deck",
+    );
+    const fed = deckAt < 0 ? null : numberOf(answersTo(h, "arrangement_feed", mark)[deckAt]);
     const asked = callsOf(h, "arrangement_subscribe", mark)[0];
     const channel = isJsonRecord(asked) && typeof asked.onSnapshot === "string" ? Number(asked.onSnapshot.replace("__CHANNEL__:", "")) : null;
     const snapshots: { at: number; seen: number }[] = [];
@@ -58,10 +63,10 @@ describe("the stage's frames, on the host", () => {
   }
 
   /** Wait until the page started at `mark` heard the machine take its
-   * chrome: a snapshot on its channel whose `seen` reached the number the
-   * door answered the chrome with. What it heard. */
-  async function chromeTaken(mark: number) {
-    await host().until("the machine took the page's chrome", () => arrangementSince(mark).tookAt !== null, 15_000);
+   * deck's members: a snapshot on its channel whose `seen` reached the
+   * number the door answered them with. What it heard. */
+  async function deckTaken(mark: number) {
+    await host().until("the machine took the page's deck", () => arrangementSince(mark).tookAt !== null, 15_000);
     return arrangementSince(mark);
   }
 
@@ -128,21 +133,25 @@ describe("the stage's frames, on the host", () => {
   const openOnDisk = (onDisk: string, teams: OpenTeam[]) =>
     teams.every(({ team, panes }) => onDisk.includes(`"teamOpen":"${team}"`) && panes.every((pane) => onDisk.includes(`"id":"${pane}"`)));
 
-  it("feeds the machine the page's chrome as the app starts, and fills the frame of every workspace's open team once it took it — even rows", async () => {
+  it("feeds the machine the page's chrome and deck as the app starts, and fills the frame of every workspace's open team once it took them — even rows", async () => {
     const teams = await quitAfter(
       host(),
       async (d) => {
-        // A team is entered only once the machine took the page's chrome:
+        // A team is entered only once the machine took the page's deck:
         // said here when it never does, not as the test's timeout.
-        await chromeTaken(host().launchedAt());
+        await deckTaken(host().launchedAt());
         return stageUp(d);
       },
       openOnDisk,
     );
     const mark = host().tape.length;
     const d = (deck = await startDeck(host()));
-    const heard = await chromeTaken(mark);
+    const heard = await deckTaken(mark);
     expect(heard.fed).not.toBeNull();
+    const kinds = callsOf(host(), "arrangement_feed", mark).map((call) =>
+      isJsonRecord(call) && isJsonRecord(call.message) ? call.message.kind : null,
+    );
+    expect(kinds.slice(0, 2)).toEqual(["chrome", "deck"]);
     await host().until(
       "the frames of every workspace on the stage are in",
       () => stageAsks(d.runtime.deckStore.getSnapshot()).length === teams.length && d.runtime.stageFrames.filled(),
@@ -150,7 +159,7 @@ describe("the stage's frames, on the host", () => {
     );
     // The deck the page booted over was written past the writers: its
     // frames were filled, and not before the machine took this page's
-    // chrome.
+    // deck.
     const filled = arrangementSince(mark);
     expect(filled.frameCalls.length).toBeGreaterThan(0);
     expect(filled.frameCalls[0]).toBeGreaterThan(filled.tookAt ?? Infinity);
@@ -162,7 +171,7 @@ describe("the stage's frames, on the host", () => {
   it("writes the deck only once the frame of every workspace's open team in it is in: the lifecycle's commands and the stage's actions alike", async () => {
     const mark = host().tape.length;
     const d = (deck = await startDeck(host()));
-    await chromeTaken(mark);
+    await deckTaken(mark);
     /** Every frame the stage lacked, or held with other tiles than its
      * ask shows, as the deck was written. */
     const holes: string[] = [];
@@ -222,36 +231,38 @@ describe("the stage's frames, on the host", () => {
     }
   });
 
-  it("fills a second page over the same app only once the machine took that page's chrome — numbered past the first's — with the same frames", async () => {
+  it("fills a second page over the same app only once the machine took that page's deck — numbered past all the first fed — with the same frames", async () => {
     const firstMark = host().tape.length;
     const first = (deck = await startDeck(host()));
-    const firstHeard = await chromeTaken(firstMark);
+    await deckTaken(firstMark);
     const teams = await stageUp(first);
     const before = teams.map(({ ws }) => frameOf(first, ws));
     expect(before).not.toContain(null);
     // The page reloads: its runtime goes, and a new one starts over the
-    // deck on disk, the machine still holding the first page's chrome.
+    // deck on disk, the machine holding all the first page fed it.
     await first.deckSaved();
+    await first.runtime.arrangementFeed.taken();
+    const firstFed = Math.max(...answersTo(host(), "arrangement_feed", firstMark).map((answer) => numberOf(answer) ?? 0));
     first.dispose();
     deck = null;
-    const chrome = host().hold({ request: "arrangement_feed" });
+    const feed = host().hold({ request: "arrangement_feed" });
     const mark = host().tape.length;
     const second = (deck = await startDeck(host()));
-    await chrome.caught;
+    await feed.caught;
     await host().until(
       "the second page holds the deck and heard the machine",
       () => stageAsks(second.runtime.deckStore.getSnapshot()).length === teams.length && arrangementSince(mark).seen.length > 0,
       15_000,
     );
-    // The machine's snapshot says the first page's chrome: no frame is asked
-    // on it while this page's own is not in.
+    // The machine's snapshot says what the first page fed it: no frame is
+    // asked on it while this page's own deck is not in.
     const waiting = arrangementSince(mark);
-    expect(waiting.seen.every((seen) => seen === firstHeard.fed)).toBe(true);
+    expect(waiting.seen.every((seen) => seen <= firstFed)).toBe(true);
     expect(waiting.frameCalls).toEqual([]);
     expect(second.runtime.stageFrames.filled()).toBe(false);
-    chrome.release();
-    const heard = await chromeTaken(mark);
-    expect(heard.fed).toBeGreaterThan(firstHeard.fed ?? Infinity);
+    feed.release();
+    const heard = await deckTaken(mark);
+    expect(heard.fed).toBeGreaterThan(firstFed);
     await host().until("the frames of every workspace on the stage are in", () => second.runtime.stageFrames.filled(), 15_000);
     const filled = arrangementSince(mark);
     expect(filled.frameCalls[0]).toBeGreaterThan(filled.tookAt ?? Infinity);
@@ -261,7 +272,7 @@ describe("the stage's frames, on the host", () => {
   it("writes nothing while the frame door does not answer: the stage's action failed and said in the hint channel, the view as it was — written once the door answers again", async () => {
     const mark = host().tape.length;
     const d = (deck = await startDeck(host()));
-    await chromeTaken(mark);
+    await deckTaken(mark);
     // A team of two, open on the stage.
     const ws = await d.workspaceUp();
     const lead = await d.addAgent({ role: "lead" });

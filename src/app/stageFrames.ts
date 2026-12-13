@@ -7,7 +7,7 @@
  * key, with the `rev` of the machine's state it was laid on. The stage
  * reads it synchronously: a frame is in before the deck it is for is shown.
  *
- * - Once the machine took this page's chrome (the feed's gate), the frames
+ * - Once the machine took this page's deck (the feed's gate), the frames
  *   of every workspace on the stage are filled in one call of the door —
  *   and again on each deck change or snapshot, for whatever the deck shows
  *   that is not in yet: a deck written past the writers (a hydrate) is
@@ -39,7 +39,7 @@ export type Prepared = { kind: "ready" } | { kind: "failed"; fault: FrameFault }
 
 export interface StageFrames {
   /** Fill the frames of the deck on the stage, once the machine took this
-   *  page's chrome, and keep filling what a change of it lacks. */
+   *  page's deck, and keep filling what a change of it lacks. */
   start(): void;
   /** Bring in the frames of `next`, a deck about to be written: ready at
    *  once when every one is in, else after one call for those that are not
@@ -60,7 +60,8 @@ export interface StageFramesDeps {
   deck: DeckWatch;
   /** The arrangement's frame door. */
   door: typeof arrangementFrame;
-  /** The gate — the machine took this page's chrome — and its snapshots. */
+  /** The gate — the machine took what this page sent it, its deck on — and
+   *  its snapshots. */
   feed: Pick<ArrangementFeed, "taken" | "subscribe">;
 }
 
@@ -91,7 +92,7 @@ export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageF
    *  held, nor waited for on its call any more. */
   let kept = new Set<string>();
   const listeners = new Set<() => void>();
-  /** Whether the machine took this page's chrome. */
+  /** Whether the machine took this page's deck. */
   let open = false;
   let started = false;
   let disposed = false;

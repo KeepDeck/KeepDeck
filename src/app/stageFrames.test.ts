@@ -3,6 +3,7 @@ import { deckReducer, type DeckAction, type DeckState, type Workspace } from "..
 import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
 import type { arrangementFrame, FeedAnswer } from "../ipc/arrangement";
 import type { Chrome } from "../ipc/generated/arrangement/Chrome";
+import type { Feed } from "../ipc/generated/arrangement/Feed";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
 import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 import { log } from "../ipc/log";
@@ -23,7 +24,7 @@ const CHROME: Chrome = {
   bar: 30,
 };
 
-/** The number the feed door answers this page's chrome with. */
+/** The number the feed door answers each message of this page with. */
 const HANDSHAKE = 5;
 
 /** The feed door's answer to a message it numbered `n`. */
@@ -90,23 +91,27 @@ afterEach(() => {
 
 /**
  * The frames over the real deck store and the real feed, its IPC doors
- * faked: the chrome is answered with HANDSHAKE, and `hear` gives a snapshot.
- * Started, with this page's chrome fed, as the runtime and the app do.
+ * faked: each message is answered with HANDSHAKE, and `hear` gives a
+ * snapshot. Started, with this page's chrome — `chrome` — and the deck's
+ * members fed, as the runtime and the app do.
  */
-function rig(initial: DeckState, door: typeof arrangementFrame) {
+function rig(initial: DeckState, door: typeof arrangementFrame, chrome: Chrome | null = CHROME) {
   const store = createDeckStore(initial);
   let onSnapshot: ((snapshot: Snapshot) => void) | null = null;
+  const fed = vi.fn((_message: Feed) => Promise.resolve(fedAs(HANDSHAKE)));
   const feed = createArrangementFeed({
-    feed: () => Promise.resolve(fedAs(HANDSHAKE)),
+    feed: fed,
     subscribe: (listener) => {
       onSnapshot = listener;
       return Promise.resolve();
     },
+    deck: store,
   });
   const frames = createStageFrames({ deck: store, door, feed });
   feed.start();
   frames.start();
-  feed.chrome(CHROME);
+  feed.chrome(chrome);
+  feed.members("loaded");
   disposals.push(() => {
     frames.dispose();
     feed.dispose();
@@ -114,6 +119,8 @@ function rig(initial: DeckState, door: typeof arrangementFrame) {
   return {
     store,
     frames,
+    /** The kinds of the messages fed so far, in order. */
+    fedKinds: () => fed.mock.calls.map(([message]) => message.kind),
     hear(seen: number) {
       if (onSnapshot === null) throw new Error("nothing subscribed to the snapshot");
       onSnapshot({ seen, read: true, teams: [] });
@@ -123,7 +130,7 @@ function rig(initial: DeckState, door: typeof arrangementFrame) {
   };
 }
 
-/** A rig whose machine took the chrome, its first fill in. */
+/** A rig whose machine took the deck's members, its first fill in. */
 async function filled(initial: DeckState, door: typeof arrangementFrame) {
   const deck = rig(initial, door);
   deck.hear(HANDSHAKE);
@@ -132,7 +139,7 @@ async function filled(initial: DeckState, door: typeof arrangementFrame) {
 }
 
 describe("the first fill", () => {
-  it("waits for the snapshot that says the machine took this page's chrome, then gives every workspace on the stage its frame in one call", async () => {
+  it("waits for the snapshot that says the machine took this page's deck, then gives every workspace on the stage its frame in one call", async () => {
     const door = frameDoor();
     const deck = rig(DECK, door.door);
     await flush();
@@ -244,7 +251,7 @@ describe("prepare", () => {
     for (const wsId of ["ws-1", "ws-2", "ws-3"]) expect(deck.frameIn(next, wsId)).not.toBeNull();
   });
 
-  it("asks the door nothing before the machine took this page's chrome: a deck prepared before then is asked after", async () => {
+  it("asks the door nothing before the machine took this page's deck: a deck prepared before then is asked after", async () => {
     const door = frameDoor();
     const deck = rig(ONE, door.door);
     await flush();
@@ -272,25 +279,19 @@ describe("prepare", () => {
 });
 
 describe("a page whose chrome did not read", () => {
-  it("waits for no gate: the frames are asked of the door, and a prepare answers its refusal — no write waits for good", async () => {
+  it("feeds none and waits for the machine to take its deck all the same: the frames are asked of the door then, and a prepare answers its refusal — no write waits for good", async () => {
     const door = frameDoor();
-    const store = createDeckStore(ONE);
-    const fed = vi.fn(() => Promise.resolve(fedAs(HANDSHAKE)));
-    const feed = createArrangementFeed({ feed: fed, subscribe: () => Promise.resolve() });
-    const frames = createStageFrames({ deck: store, door: door.door, feed });
-    feed.start();
-    frames.start();
-    feed.chrome(null);
-    disposals.push(() => {
-      frames.dispose();
-      feed.dispose();
-    });
+    const deck = rig(ONE, door.door, null);
     await flush();
-    expect(fed).not.toHaveBeenCalled();
+    expect(deck.fedKinds()).toEqual(["deck"]);
+    expect(door.calls).toEqual([]);
+
+    deck.hear(HANDSHAKE);
+    await flush();
     expect(door.calls).toEqual([[askIn(ONE, "ws-1")]]);
 
     door.fail({ kind: "refused", why: { kind: "noChrome" } });
-    const prepared = settled(frames.prepare(after(ONE, MINIMIZE_2)));
+    const prepared = settled(deck.frames.prepare(after(ONE, MINIMIZE_2)));
     await flush();
     expect(prepared()).toEqual({ kind: "failed", fault: { kind: "refused", why: { kind: "noChrome" } } });
   });

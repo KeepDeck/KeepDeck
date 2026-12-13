@@ -69,7 +69,7 @@ import {
   sendIntent,
   subscribeLifecycle,
 } from "../ipc/lifecycle";
-import { claimingTeams } from "../domain/lifecycle";
+import { claimingTeams, type DeckLoad } from "../domain/lifecycle";
 import { createLifecycleSnapshot } from "./lifecycleSnapshot";
 import { connectLifecycle } from "./lifecycle/connection";
 import { createSavedDeckReporter } from "./lifecycle/savedDeck";
@@ -231,10 +231,11 @@ export function createAppRuntime(
   // lays: the terminal surface measures it in each frame.
   const stageMeasure = createStageMeasure();
   // The page's half of the arrangement's machine: the stage's chrome fed to
-  // it once per page life, and its snapshot heard from the start on.
-  const arrangementFeed = createArrangementFeed({ feed: feedArrangement, subscribe: arrangementSubscribe });
+  // it once per page life, the deck's members and the forks' arrivals, and
+  // its snapshot heard from the start on.
+  const arrangementFeed = createArrangementFeed({ feed: feedArrangement, subscribe: arrangementSubscribe, deck: deckStore });
   // The frames the stage lays its teams in, by key: those of every
-  // workspace on the stage filled once the machine took this page's chrome,
+  // workspace on the stage filled once the machine took this page's deck,
   // so a workspace is shown at once; those of a deck about to be written
   // prepared before it is.
   const stageFrames = createStageFrames({ deck: deckStore, door: arrangementFrame, feed: arrangementFeed });
@@ -264,6 +265,16 @@ export function createAppRuntime(
     (notice) => notify({ ...deckNoticeWords(notice), source: { type: "app" } }),
     (revision) => savedDeck.saved(revision),
   );
+  // How the deck loaded, once it has — what the lifecycle's handshake waits
+  // for too: the arrangement is told the deck's members with it.
+  const deckLoaded = new Promise<DeckLoad>((resolve) => {
+    const stop = deckPersistence.subscribe(() => {
+      const { load } = deckPersistence.getSnapshot();
+      if (load === null) return;
+      stop();
+      resolve(load);
+    });
+  });
   // The MCP feature: the transport service and the user's library, wired to
   // each other once behind one door.
   const mcp = createMcp({
@@ -714,6 +725,13 @@ export function createAppRuntime(
       // page life: the arrangement lays every frame from it. Unread, the log
       // says which number, nothing is fed, and nothing waits for it.
       arrangementFeed.chrome(probeChrome(page));
+      // The deck's members, once the window's terminals are claimed — the
+      // display told the machine its cell inside the claim, so the cell is
+      // the machine's before any member — and the deck has loaded.
+      void terminals
+        .claimed()
+        .then(() => deckLoaded)
+        .then((load) => arrangementFeed.members(load));
       stageFrames.start();
       // The binding lane first, and the usage channel over it: the tails lane
       // follows the bindings this one ACCEPTED rather than judging the same
