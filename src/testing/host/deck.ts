@@ -422,16 +422,13 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
   // As the app boots (appBoot): what reads roles is made once the first
   // catalog is in.
   const { makeRuntimeOnRoles } = await import("../../app/appBoot");
-  const { probeChrome } = await import("../../app/arrangementFeed");
   const runtime = await makeRuntimeOnRoles(() => createAppRuntime(undefined, registry, () => Promise.resolve([stubPlugin(stub)])));
   // What the display shows from here on is this page life's.
   const shownFrom = host.tape.length;
-  // As the app starts: the runtime claims the window's terminals, and the
-  // stage's chrome is fed to the arrangement — read off the app's styles in
-  // a document of their own: the host's page loads none of them.
-  runtime.start();
-  const chrome = probeChrome(styledDocument());
-  if (chrome) runtime.arrangementFeed.chrome(chrome);
+  // As the app starts: the runtime claims the window's terminals, and feeds
+  // the arrangement the stage's chrome off the page it starts on — the app's
+  // styles in a document of their own: the host's page loads none of them.
+  runtime.start(styledDocument());
 
   /** The view each session of the deck's panes is shown in, from the
    * moment it is seen; the views of each pane, oldest first. */

@@ -49,7 +49,7 @@ import { artifactsEnableStatus } from "./artifacts/enableStatus";
 import { announceArtifact } from "./artifacts/producers";
 import { artifactsDisable, artifactsEnable } from "../ipc/artifacts";
 import { arrangementFeed as feedArrangement, arrangementFrame, arrangementSubscribe } from "../ipc/arrangement";
-import { createArrangementFeed } from "./arrangementFeed";
+import { createArrangementFeed, probeChrome } from "./arrangementFeed";
 import { createStageFrames } from "./stageFrames";
 import { createDeckWrites } from "./deckWrites";
 import { createStageActions } from "./stageActions";
@@ -664,10 +664,17 @@ export function createAppRuntime(
     notificationPermission,
     directoryProbe,
     windowPointer,
-    start() {
+    /** Start the runtime on `page`: the document whose cascade holds the
+     *  stage's chrome. */
+    start(page: Document) {
       if (disposed) return;
       void terminals.claim();
       arrangementFeed.start();
+      // The stage's chrome, as the page's styles hold it, measured once per
+      // page life: the arrangement lays every frame from it. Unread, the log
+      // says which number, and nothing is fed.
+      const chrome = probeChrome(page);
+      if (chrome) arrangementFeed.chrome(chrome);
       stageFrames.start();
       // The binding lane first, and the usage channel over it: the tails lane
       // follows the bindings this one ACCEPTED rather than judging the same
