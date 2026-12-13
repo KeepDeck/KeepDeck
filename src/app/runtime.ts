@@ -251,7 +251,7 @@ export function createAppRuntime(
   // revealed, a team's shape asked of the arrangement — each one write of
   // that queue.
   const stageActions = createStageActions(deckWrites, hints, { ask: arrangementAsk });
-  const paneViewActions = createPaneViewActions(stageActions, paneInputFocus);
+  const paneViewActions = createPaneViewActions(stageActions, paneInputFocus, deckStore);
   // A deck command is durable only once a saved deck at or past its
   // revision is on disk: the machine hears every save — again after a
   // report that failed, and again whenever it starts over.

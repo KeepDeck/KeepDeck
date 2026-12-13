@@ -1,5 +1,6 @@
 import type { PaneInputFocusPort } from "./paneInputFocusController";
-import { findPane, findWorkspace, spotlightOn } from "../domain/deck";
+import { findPane, findWorkspace, spotlightOn, type DeckState } from "../domain/deck";
+import type { ShapeAsk, ShapeResult } from "./stage/afterShape";
 import { maximizedOn, unhideOn, type UnhideSteps } from "./stage/unhide";
 
 /** The steps a pane is brought into view by, over the deck they are taken
@@ -63,10 +64,17 @@ export type StageStep = { kind: "done" } | { kind: "failed" } | { kind: "gone" }
 export interface PaneViewStagePort {
   /** Maximize a pane on its team's grid, or bring the grid back. */
   flipMaximized(workspaceId: string, paneId: string): Promise<StageStep>;
+  /** Ask a team's arrangement an item of its shape, and write the view
+   * after its outcome. */
+  shape(workspaceId: string, team: string, ask: ShapeAsk): Promise<ShapeResult>;
 }
 
 export interface PaneViewActions {
   toggleMaximize(workspaceId: string, paneId: string): Promise<void>;
+  /** An item of `team`'s shape chosen in a ⋯ (`ask`): the shape asked and
+   * the view written after it — then the keyboard back to the pane
+   * selected on the workspace. */
+  shapeTeam(workspaceId: string, team: string, ask: ShapeAsk): Promise<void>;
 }
 
 /** Go on with `then` once the stage's write is done: a step the stage did
@@ -79,6 +87,7 @@ async function onceWritten(step: Promise<StageStep>, then: () => void): Promise<
 export function createPaneViewActions(
   stage: PaneViewStagePort,
   paneInputFocus: PaneInputFocusPort,
+  deck: { getSnapshot(): DeckState },
 ): PaneViewActions {
   return {
     async toggleMaximize(workspaceId, paneId) {
@@ -87,6 +96,18 @@ export function createPaneViewActions(
       // — once it is written: a maximize the stage did not write asks for
       // nothing.
       await onceWritten(stage.flipMaximized(workspaceId, paneId), () => paneInputFocus.requestFocus(paneId));
+    },
+    async shapeTeam(workspaceId, team, ask) {
+      // The ⋯ takes browser focus back to its button as its item runs, and
+      // the pane selected is most often the same one: an explicit request
+      // must follow the write — once it is done; a shape the stage did not
+      // write asks for nothing. Read after the write: a card's item opens
+      // the team, and the selection it lands on is the one to type to. The
+      // keyboard goes only where it may: a pane out of view, or under a
+      // dialog, takes nothing.
+      if ((await stage.shape(workspaceId, team, ask)).kind !== "done") return;
+      const select = deck.getSnapshot().viewByWs[workspaceId]?.select;
+      if (select) paneInputFocus.requestFocus(select);
     },
   };
 }

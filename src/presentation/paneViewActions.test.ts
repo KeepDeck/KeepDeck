@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { hiddenBy, paneOnScreen, stagePanes, type HideReason, type WorkspaceView } from "../domain/deck";
 import { deckWith, stepsOn, type ReducedDeck } from "./deckSteps.test-support";
 import { createPaneActivation, createPaneViewActions, revealOn, showOn, type StageStep } from "./paneViewActions";
+import type { ShapeAsk, ShapeResult } from "./stage/afterShape";
 
 /** Reveal `paneId` on `deck`. */
 const reveal = (deck: ReducedDeck, paneId: string) => revealOn(stepsOn(deck), "ws-1", paneId);
@@ -36,7 +37,16 @@ const stageOn = (deck: ReducedDeck, failing = false) => ({
     deck.dispatch({ type: "toggleFocus", wsId, paneId });
     return { kind: "done" };
   },
+  /** A shape asked, and the view after it written as a card's item writes
+   * it — the team opened, and its selection with it — or the stage's
+   * answer `failing`. */
+  shape: async (wsId: string, teamId: string, ask: ShapeAsk): Promise<ShapeResult> => {
+    if (failing) return { kind: "failed", fault: { kind: "unreachable" } };
+    if (ask.asker === "card") deck.dispatch({ type: "openTeam", wsId, teamId });
+    return { kind: "done", outcome: { kind: "applied", step: { kind: "evenGrid" } } };
+  },
 });
+const EVEN_FROM_CRUMB: ShapeAsk = { intent: { kind: "evenGrid" }, asker: "crumb" };
 
 describe("revealOn", () => {
   it("opens the pane's team before any marker comes off — a reveal into another team lands there", () => {
@@ -217,7 +227,7 @@ describe("PaneViewActions", () => {
     const requestFocus = vi.fn(() =>
       observedLayouts.push(deck.getSnapshot().viewByWs["ws-1"]?.focus),
     );
-    const actions = createPaneViewActions(stageOn(deck), { requestFocus });
+    const actions = createPaneViewActions(stageOn(deck), { requestFocus }, deck);
 
     await actions.toggleMaximize("ws-1", "pane-1");
     await actions.toggleMaximize("ws-1", "pane-1");
@@ -230,11 +240,45 @@ describe("PaneViewActions", () => {
   it("requests no focus for a maximize the stage did not write", async () => {
     const deck = deckWith({ select: "pane-1" });
     const requestFocus = vi.fn();
-    const actions = createPaneViewActions(stageOn(deck, true), { requestFocus });
+    const actions = createPaneViewActions(stageOn(deck, true), { requestFocus }, deck);
 
     await actions.toggleMaximize("ws-1", "pane-1");
 
     expect(deck.getSnapshot().viewByWs["ws-1"]?.focus).toBeUndefined();
+    expect(requestFocus).not.toHaveBeenCalled();
+  });
+});
+
+describe("PaneViewActions.shapeTeam — an item of a team's shape from a ⋯", () => {
+  it("gives the keyboard back to the pane selected once the shape is written: the ⋯ took it", async () => {
+    const deck = deckWith({ select: "pane-2" });
+    const requestFocus = vi.fn();
+    const actions = createPaneViewActions(stageOn(deck), { requestFocus }, deck);
+
+    await actions.shapeTeam("ws-1", "team-1", EVEN_FROM_CRUMB);
+
+    expect(requestFocus).toHaveBeenCalledExactlyOnceWith("pane-2");
+  });
+
+  it("reads the selection after the write: a card's item opens the team, and the pane it selects takes the keyboard", async () => {
+    const deck = deckWith({ select: "pane-1" }, true);
+    const requestFocus = vi.fn();
+    const actions = createPaneViewActions(stageOn(deck), { requestFocus }, deck);
+
+    await actions.shapeTeam("ws-1", "team-2", { intent: { kind: "evenGrid" }, asker: "card" });
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toMatchObject({ teamOpen: "team-2", select: "pane-2" });
+    expect(requestFocus).toHaveBeenCalledExactlyOnceWith("pane-2");
+  });
+
+  it("requests no focus for a shape the stage did not write, nor with no pane selected", async () => {
+    const failed = deckWith({ select: "pane-1" });
+    const requestFocus = vi.fn();
+    await createPaneViewActions(stageOn(failed, true), { requestFocus }, failed).shapeTeam("ws-1", "team-1", EVEN_FROM_CRUMB);
+    expect(requestFocus).not.toHaveBeenCalled();
+
+    const none = deckWith();
+    await createPaneViewActions(stageOn(none), { requestFocus }, none).shapeTeam("ws-1", "team-1", EVEN_FROM_CRUMB);
     expect(requestFocus).not.toHaveBeenCalled();
   });
 });

@@ -470,7 +470,7 @@ export function useAppController(runtime: AppRuntime) {
           onSuspend: () => teamSuspendFlow.request(active.id, openTeam.id),
           onDisband: () => closeFlow.requestDisbandTeam(active.id, openTeam.id),
           onRetry: () => runtime.application.retryProvisioning(active.id, openTeam.id),
-          onShape: (ask: ShapeAsk) => void runtime.stageActions.shape(active.id, openTeam.id, ask),
+          onShape: (ask: ShapeAsk) => void paneViewActions.shapeTeam(active.id, openTeam.id, ask),
         }
       : {
           kind: "teams",
