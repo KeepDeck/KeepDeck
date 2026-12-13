@@ -54,8 +54,7 @@ import { createStageFrames } from "./stageFrames";
 import { createWindowPhase } from "./windowPhase";
 import { createStageMeasure } from "./stageMeasure";
 import { tileAskOf } from "../presentation/stage/frameKey";
-import { dockColumn } from "../presentation/stage/dockColumn";
-import { DEFAULT_SETTINGS } from "../domain/settings";
+import { dockColumn, dockFactsOf } from "../presentation/stage/dockColumn";
 import { createDeckWrites } from "./deckWrites";
 import { createStageActions } from "./stageActions";
 import {
@@ -581,11 +580,7 @@ export function createAppRuntime(
     firstSize: {
       ask(ws, pane) {
         const view = deckStore.getSnapshot().viewByWs[ws.id];
-        const dock = dockColumn({
-          open: view?.dock ?? false,
-          tabs: plugins.pluginRegistries.dockTabs.list().length,
-          mode: getSettings()?.dockMode ?? DEFAULT_SETTINGS.dockMode,
-        });
+        const dock = dockColumn(dockFactsOf(view, plugins.pluginRegistries.dockTabs.list().length, getSettings()));
         return arrangementTile(tileAskOf(ws, view, pane, stageMeasure.current(), dock));
       },
       subscribe(listener) {

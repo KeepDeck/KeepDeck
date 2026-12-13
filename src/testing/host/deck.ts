@@ -28,8 +28,7 @@ import type { WindowPhase } from "../../ipc/generated/window/WindowPhase";
 import type { PaneLaunch, PaneSessionState, PaneSpawnSpec, PtyManager } from "../../app/ptyManager";
 import { probeChrome } from "../../app/arrangementFeed";
 import type { AppRuntime } from "../../app/runtime";
-import { DEFAULT_SETTINGS } from "../../domain/settings";
-import { dockColumn } from "../../presentation/stage/dockColumn";
+import { dockColumn, dockFactsOf } from "../../presentation/stage/dockColumn";
 import { BRIDGE_ENV, type SpawnPlan } from "../../app/spawnSpecs/plans";
 import { px, readStyles, ruleBody, styledDocument } from "../../styles/testSupport";
 import { callsOf, type Host } from "./host";
@@ -535,8 +534,7 @@ export async function startDeck(
    * screen: open there, with tabs to show, docked as the settings pick. */
   const dockStands = (): boolean => {
     const { activeId, viewByWs } = runtime.deckStore.getSnapshot();
-    const mode = settings.getSettings()?.dockMode ?? DEFAULT_SETTINGS.dockMode;
-    return dockColumn({ open: viewByWs[activeId]?.dock ?? false, tabs: runtime.plugins.pluginRegistries.dockTabs.list().length, mode });
+    return dockColumn(dockFactsOf(viewByWs[activeId], runtime.plugins.pluginRegistries.dockTabs.list().length, settings.getSettings()));
   };
   /** The window's phase as the harness last heard it. */
   let windowPhase: WindowPhase | null = null;

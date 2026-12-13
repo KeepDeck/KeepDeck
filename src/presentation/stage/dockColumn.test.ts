@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { dockColumn, dockShown, type DockFacts } from "./dockColumn";
+import { DEFAULT_SETTINGS } from "../../domain/settings";
+import { dockColumn, dockFactsOf, dockShown, type DockFacts } from "./dockColumn";
 
 /** A workspace's dock open, with two tabs, docked — unless said. */
 const dock = (over: Partial<DockFacts> = {}): DockFacts => ({ open: true, tabs: 2, mode: "docked", ...over });
@@ -33,5 +34,20 @@ describe("dockColumn", () => {
   it("asks what the app draws: the column stands where dockShown draws the dock docked, and nowhere else", () => {
     const cases: DockFacts[] = [true, false].flatMap((open) => [0, 1, 3].flatMap((tabs) => (["docked", "floating"] as const).map((mode) => ({ open, tabs, mode }))));
     for (const facts of cases) expect(dockColumn(facts), JSON.stringify(facts)).toBe(dockShown(facts) === "docked");
+  });
+});
+
+describe("dockFactsOf", () => {
+  it("reads the dock open as the workspace's view says, and closed where it has none", () => {
+    expect(dockFactsOf({ dock: true }, 2, DEFAULT_SETTINGS).open).toBe(true);
+    expect(dockFactsOf({ dock: false }, 2, DEFAULT_SETTINGS).open).toBe(false);
+    expect(dockFactsOf({}, 2, DEFAULT_SETTINGS).open).toBe(false);
+    expect(dockFactsOf(undefined, 2, DEFAULT_SETTINGS).open).toBe(false);
+  });
+
+  it("holds the tabs it is given, and the mode the settings pick — the default one before they are read", () => {
+    expect(dockFactsOf({ dock: true }, 3, { ...DEFAULT_SETTINGS, dockMode: "floating" })).toEqual({ open: true, tabs: 3, mode: "floating" });
+    expect(dockFactsOf({ dock: true }, 0, { ...DEFAULT_SETTINGS, dockMode: "docked" })).toEqual({ open: true, tabs: 0, mode: "docked" });
+    expect(dockFactsOf({ dock: true }, 1, null)).toEqual({ open: true, tabs: 1, mode: DEFAULT_SETTINGS.dockMode });
   });
 });
