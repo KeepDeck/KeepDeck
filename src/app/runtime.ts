@@ -52,6 +52,7 @@ import { artifactsDisable, artifactsEnable } from "../ipc/artifacts";
 import { arrangementFeed as feedArrangement, arrangementFrame, arrangementSubscribe } from "../ipc/arrangement";
 import { createArrangementFeed } from "./arrangementFeed";
 import { createStageFrames } from "./stageFrames";
+import { createDeckWrites } from "./deckWrites";
 import {
   askLease,
   bootHandshake,
@@ -228,6 +229,9 @@ export function createAppRuntime(
   // so a workspace is shown at once; those of a deck about to be written
   // prepared before it is.
   const stageFrames = createStageFrames({ deck: deckStore, door: arrangementFrame, feed: arrangementFeed });
+  // The deck's one queue of writes: its writers write through it one step at
+  // a time, each step only once the frames of the deck it makes are in.
+  const deckWrites = createDeckWrites(deckStore, stageFrames);
   // A deck command is durable only once a saved deck at or past its
   // revision is on disk: the machine hears every save — again after a
   // report that failed, and again whenever it starts over.
@@ -757,6 +761,7 @@ export function createAppRuntime(
       disposed = true;
       application.dispose();
       terminals.dispose();
+      deckWrites.dispose();
       stageFrames.dispose();
       arrangementFeed.dispose();
       sessionIndex.dispose();
