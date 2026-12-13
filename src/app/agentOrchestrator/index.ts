@@ -1,9 +1,10 @@
 import type { AgentRestartMode } from "../../domain/agents";
 import type { CwdArmAsk, McpAccessAsk, SpawnPlan } from "../spawnSpecs";
-import type { AgentReach, SpawnConfig, TeamActs, UnheldRemovalRequest, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
+import type { AgentReach, Pane, SpawnConfig, TeamActs, UnheldRemovalRequest, Workspace, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
 import type { AgentDraft, Consent, IntentOutcome, MemberAnswer, ResumeOutcome, Site, SuspendResult } from "../../domain/lifecycle";
 import type { SessionHandle } from "../../domain/journal";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { TileAnswer } from "../../ipc/arrangement";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { LeaseAsk } from "../../ipc/generated/lifecycle/LeaseAsk";
 import type { PermitId } from "../../ipc/generated/lifecycle/PermitId";
@@ -262,6 +263,16 @@ export interface LifecycleMachinePort {
   hookEnded(op: number): void;
 }
 
+/** The size a pane's terminal starts in — its tile's, as the arrangement
+ * counts it — and the facts it waits on. */
+export interface FirstSizePort {
+  /** The first size of `pane`'s tile in `ws` as the facts stand now: its
+   * grid, the fact it is not yet known without, or why none came. */
+  ask(ws: Workspace, pane: Pane): Promise<TileAnswer>;
+  /** Be told each time a fact a first size waits on may have moved. */
+  subscribe(listener: () => void): () => void;
+}
+
 /** Where a recorded session's transcript file is, when the journal never
  * learned it — the session index's answer. */
 export interface TranscriptLocatorPort {
@@ -294,6 +305,9 @@ export interface AgentOrchestratorDeps {
   armCwd: CwdArmAsk;
   lifecycle: PaneLifecyclePort;
   machine: LifecycleMachinePort;
+  /** The size a launch starts its pane's terminal in, asked before its
+   * lease and again right after it. */
+  firstSize: FirstSizePort;
   transcripts: TranscriptLocatorPort;
   bindings: BindingsPort;
 }

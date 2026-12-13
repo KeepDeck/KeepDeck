@@ -20,6 +20,7 @@ import {
 } from "../../domain/deck";
 import type { LaunchOwner } from "../../ipc/generated/lifecycle/LaunchOwner";
 import type { PanePhase } from "../../ipc/generated/lifecycle/PanePhase";
+import type { Grid } from "../../ipc/generated/terminal/Grid";
 import { log } from "../../ipc/log";
 import { createDeckActions, type DeckActions } from "../deckActions";
 import {
@@ -43,8 +44,6 @@ import type { AgentOrchestrator, AgentOrchestratorDeps, StagedSkillsAsk } from "
 import { errorMessage } from "@keepdeck/plugin-api";
 import { intentOutcomeText } from "../../presentation/lifecycleWords";
 
-const SPAWN_PLACEHOLDER_SIZE = { cols: 80, rows: 24 };
-
 /** How one attempt to bring a pane up ended. */
 type Attempt =
   | { kind: "woken" }
@@ -54,7 +53,7 @@ type Attempt =
   | { kind: "failed"; why: string };
 
 export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): AgentOrchestrator {
-  const { deck, spawnContext, agents, launchPolicy, sessions, plugins, probe, machine, mcpAccess, armCwd } = deps;
+  const { deck, spawnContext, agents, launchPolicy, sessions, plugins, probe, machine, mcpAccess, armCwd, firstSize } = deps;
   const actions: DeckActions = createDeckActions(deck);
   const runView = createRunViewStore(deck);
   const publish = runView.publish;
@@ -78,6 +77,10 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   /** Panes whose lease was refused, by the snapshot generation that refused
    * it: asked again only once the machine's state has moved. */
   const leaseRefused = new Map<string, number>();
+  /** Panes whose first size was not yet known — or not given — by the
+   * generation of the facts it waits on when it was asked: asked again only
+   * once one of them has moved. */
+  const sizeWaits = new Map<string, number>();
   /** Panes whose failed wake the machine is asked to put back down, until
    * its marker lands: the suspension it writes is the old one restored. */
   const puttingBack = new Set<string>();
@@ -93,6 +96,8 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     putBackRefused.delete(paneId);
   };
   let generation = 0;
+  /** Counts each move of a fact a first size waits on. */
+  let factsGeneration = 0;
   let booted = false;
   let scheduled = false;
   // Skills are resolved at plan mint: the staged view is frozen into the
@@ -133,6 +138,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     for (const paneId of [...startOwed]) if (!live.has(paneId)) startOwed.delete(paneId);
     for (const paneId of [...restarting.keys()]) if (!live.has(paneId)) restarting.delete(paneId);
     for (const paneId of [...leaseRefused.keys()]) if (!live.has(paneId)) leaseRefused.delete(paneId);
+    for (const paneId of [...sizeWaits.keys()]) if (!live.has(paneId)) sizeWaits.delete(paneId);
     for (const paneId of [...puttingBack, ...putBackRefused]) if (!live.has(paneId)) release(paneId);
     return runView.forgetGone(live);
   }
@@ -407,20 +413,49 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     );
   }
 
-  /** Lease a launch for `pane` and start it with the permit the machine
-   * granted. A refusal — or an ask that failed — leaves it down until the
-   * machine's state moves; one for a target on its way out says nothing at
-   * all. */
+  /** The grid `pane`'s tile in `ws` gives its terminal as the facts stand
+   * now — or null: the size is not yet known, the door refused or did not
+   * answer, said in the log by its code, and the pane waits until a fact
+   * the size waits on moves. */
+  async function firstSizeOf(ws: Workspace, pane: Pane): Promise<Grid | null> {
+    const asked = factsGeneration;
+    const answer = await firstSize.ask(ws, pane);
+    let why: string;
+    if (answer.kind === "fault") why = answer.fault.kind === "refused" ? answer.fault.why.kind : answer.fault.kind;
+    else if (answer.size.kind === "notYet") why = answer.size.missing.kind;
+    else return answer.size.grid;
+    sizeWaits.set(pane.id, asked);
+    log.info("web:orchestrator", `${pane.id}: no first size (${why})`);
+    return null;
+  }
+
+  /** Start `pane` in its tile's size, with the permit the machine grants.
+   * The size is asked before the lease — one not yet known asks for no
+   * permit — and again right after it, of the deck as it stands then: not
+   * known, the permit goes back. Either way the pane waits until a fact the
+   * size waits on moves. */
   function launch(ws: Workspace, pane: Pane, cwd: string): void {
-    const spec = peekPaneSpawnSpec(pane.id);
-    if (!spec) return;
+    if (!peekPaneSpawnSpec(pane.id)) return;
+    inFlight.add(pane.id);
+    void firstSizeOf(ws, pane)
+      .then((size) => (size === null ? undefined : leaseAndStart(ws, pane, cwd)))
+      .finally(() => {
+        inFlight.delete(pane.id);
+        schedule();
+      });
+  }
+
+  /** Lease a launch for `pane` and start it with the permit the machine
+   * granted, in its first size asked again. A refusal — or an ask that
+   * failed — leaves it down until the machine's state moves; one for a
+   * target on its way out says nothing at all. */
+  function leaseAndStart(ws: Workspace, pane: Pane, cwd: string): Promise<void> {
     const remote = remoteEndpointOf(pane) !== null;
     const owner: LaunchOwner = remote ? { kind: "remote", pane: pane.id } : { kind: "pane", pane: pane.id };
     const asked = generation;
-    inFlight.add(pane.id);
-    void machine
+    return machine
       .lease({ kind: "launch", workspace: ws.id, owner, dir: remote ? null : cwd })
-      .then((reply) => {
+      .then(async (reply) => {
         if (reply.kind !== "answered" || reply.answer.kind !== "leased") {
           leaseRefused.set(pane.id, asked);
           const why = reply.kind !== "answered" ? reply.kind : reply.answer.kind === "refused" ? reply.answer.refusal.kind : reply.answer.kind;
@@ -428,9 +463,16 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
           return;
         }
         const permit = reply.answer.permit;
-        // Read again after the wait: a plan can be dropped while it was out.
+        // The size again right after the permit, of the deck as it stands
+        // now: what moved while the lease was out is counted.
+        const now = deck.getSnapshot().workspaces;
+        const nowWs = findWorkspace(now, ws.id);
+        const nowPane = findPane(now, ws.id, pane.id);
+        const size = nowWs && nowPane ? await firstSizeOf(nowWs, nowPane) : null;
+        // Read again after the waits: a plan can be dropped while they were
+        // out.
         const current = peekPaneSpawnSpec(pane.id);
-        if (!current || sessions.state(pane.id).kind !== "none") {
+        if (size === null || !current || sessions.state(pane.id).kind !== "none") {
           void machine.release(permit).catch(() => {});
           return;
         }
@@ -444,7 +486,8 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
             envDefaults: current.envDefaults,
             cwd,
             secrets: planSecrets(current),
-            ...SPAWN_PLACEHOLDER_SIZE,
+            cols: size.cols,
+            rows: size.rows,
             // An agent's pane is a terminal in the window's core: it reads
             // the program's bytes, draws the pane's views and takes its input.
             mode: "pane",
@@ -463,10 +506,6 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
         // it would spin as fast as the failure comes back.
         leaseRefused.set(pane.id, asked);
         log.warn("web:orchestrator", `${pane.id}: lease failed — ${errorMessage(e)}`);
-      })
-      .finally(() => {
-        inFlight.delete(pane.id);
-        schedule();
       });
   }
 
@@ -518,6 +557,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
           const cwd = paneExecutionCwd(ws, pane);
           if (cwd === null) continue;
           if (leaseRefused.get(pane.id) === generation) continue;
+          if (sizeWaits.get(pane.id) === factsGeneration) continue;
           if (!peekPaneSpawnSpec(pane.id)) {
             plan(ws, pane, cwd, ctx);
             continue;
@@ -572,6 +612,12 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   machine.subscribe(() => {
     generation += 1;
     publish();
+    schedule();
+  });
+  // A pane whose first size was not yet known is asked again once a fact
+  // the size waits on moves.
+  firstSize.subscribe(() => {
+    factsGeneration += 1;
     schedule();
   });
   spawnContext.subscribe(schedule);

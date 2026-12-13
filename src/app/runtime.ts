@@ -48,11 +48,14 @@ import { artifactChanges } from "./artifacts/changes";
 import { artifactsEnableStatus } from "./artifacts/enableStatus";
 import { announceArtifact } from "./artifacts/producers";
 import { artifactsDisable, artifactsEnable } from "../ipc/artifacts";
-import { arrangementFeed as feedArrangement, arrangementFrame, arrangementSubscribe } from "../ipc/arrangement";
+import { arrangementFeed as feedArrangement, arrangementFrame, arrangementSubscribe, arrangementTile } from "../ipc/arrangement";
 import { createArrangementFeed, probeChrome } from "./arrangementFeed";
 import { createStageFrames } from "./stageFrames";
 import { createWindowPhase } from "./windowPhase";
 import { createStageMeasure } from "./stageMeasure";
+import { tileAskOf } from "../presentation/stage/frameKey";
+import { dockColumn } from "../presentation/stage/dockColumn";
+import { DEFAULT_SETTINGS } from "../domain/settings";
 import { createDeckWrites } from "./deckWrites";
 import { createStageActions } from "./stageActions";
 import {
@@ -568,6 +571,29 @@ export function createAppRuntime(
       snapshot: lifecycleSnapshot.current,
       subscribe: lifecycleSnapshot.subscribe,
       hookEnded: lifecycleSnapshot.hookEnded,
+    },
+    // A pane's first size, as the arrangement counts it: its tile in its
+    // team's frame — open on the stage or not — at the stage as last
+    // measured, with the docked panel's column as it stands in the pane's
+    // workspace. Asked again on each move of a fact it waits on: the
+    // window's phase and the shell laid by it, the stage's measure, and the
+    // machine's snapshot — heard after it took the display's cell too.
+    firstSize: {
+      ask(ws, pane) {
+        const view = deckStore.getSnapshot().viewByWs[ws.id];
+        const dock = dockColumn({
+          open: view?.dock ?? false,
+          tabs: plugins.pluginRegistries.dockTabs.list().length,
+          mode: getSettings()?.dockMode ?? DEFAULT_SETTINGS.dockMode,
+        });
+        return arrangementTile(tileAskOf(ws, view, pane, stageMeasure.current(), dock));
+      },
+      subscribe(listener) {
+        const stops = [windowPhase.subscribe(listener), stageMeasure.subscribe(listener), arrangementFeed.subscribe(listener)];
+        return () => {
+          for (const stop of stops) stop();
+        };
+      },
     },
   });
   // What the lifecycle says about KeepDeck's work as a whole — it lost its
