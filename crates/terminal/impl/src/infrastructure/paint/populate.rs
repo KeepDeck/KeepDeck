@@ -433,12 +433,8 @@ fn thumb(frame: &Frame, cell: &CellLayout, rects: &mut Vec<RectInstance>) {
         return;
     };
     let (w, h) = cell.size_px();
-    let columns = frame.rows.first().map_or(0, |row| row.cells.len());
-    let extra = usize::from(frame.offset_px > 0.0);
-    let grid = (
-        columns as f32 * w,
-        frame.rows.len().saturating_sub(extra) as f32 * h,
-    );
+    let drawn = frame.grid();
+    let grid = (f32::from(drawn.cols) * w, f32::from(drawn.rows) * h);
     let width = (THUMB * cell.scale).round().max(1.0);
     let track = frame.bar.track_px as f32;
     let x = if track > 0.0 {

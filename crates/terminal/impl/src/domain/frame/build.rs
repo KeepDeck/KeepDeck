@@ -810,6 +810,6 @@ pub fn locate(screen: &RenderView<'_>, point: TextPoint) -> Option<Located> {
 }
 
 /// A frame row or column as the Frame counts it.
-fn to_u16(n: usize) -> u16 {
+pub(super) fn to_u16(n: usize) -> u16 {
     u16::try_from(n).unwrap_or(u16::MAX)
 }

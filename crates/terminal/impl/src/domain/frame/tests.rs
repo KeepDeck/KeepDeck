@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use keepdeck_terminal_api::Grid;
 use keepdeck_vt::{LineNo, RowId, Setup, VtEmulator};
 
 use super::contrast::readable;
@@ -580,6 +581,22 @@ fn top_is_clamped_to_the_lines_held() {
     let bottom = frame(&em, Viewport::Bottom, &[]);
     assert_eq!(lines(&bottom), [4, 5]);
     assert_eq!(texts(&bottom), [CellText::Char('5'), CellText::Char('6')]);
+}
+
+#[test]
+fn a_frame_s_grid_is_its_rows_cells_by_the_screen_s_rows_without_the_offset_s_extra_row() {
+    let em = history();
+    let whole = Grid { cols: 4, rows: 2 };
+    assert_eq!(frame(&em, at(0, 0.0), &[]).grid(), whole);
+    assert_eq!(
+        frame(&em, at(0, 7.5), &[]).grid(),
+        whole,
+        "the row a sub-row offset adds is not the grid's"
+    );
+    assert_eq!(
+        tall(&em, at(0, 0.0), 1, &[]).grid(),
+        Grid { cols: 4, rows: 1 }
+    );
 }
 
 #[test]
