@@ -209,6 +209,12 @@ describe("usePointerDrag", () => {
     startGesture("first");
     act(() => void source("second").dispatchEvent(pointerEvent("pointerdown")));
     expect(events).toEqual(["start:first", "cancel:first:replaced"]);
+    // The new press is its own: its release, no gesture, clicks.
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointerup"));
+      source("second").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(clicks).toBe(1);
   });
 
   it("ends the gesture when told from outside, and does nothing with none", () => {
@@ -254,6 +260,26 @@ describe("usePointerDrag", () => {
     startGesture();
     escape();
     release();
+    expect(clicks).toBe(0);
+  });
+
+  it("gives a press no click on its release whatever cancelled its gesture", () => {
+    render("only");
+    const cancels: [string, () => void][] = [
+      ["blur", () => window.dispatchEvent(new FocusEvent("blur"))],
+      ["resize", () => window.dispatchEvent(new UIEvent("resize"))],
+      ["deck", () => drags.cancel("deck")],
+    ];
+    for (const [, cancel] of cancels) {
+      startGesture();
+      act(cancel);
+      release();
+    }
+    expect(events.filter((e) => e.startsWith("cancel:"))).toEqual([
+      "cancel:only:lost-window",
+      "cancel:only:resize",
+      "cancel:only:deck",
+    ]);
     expect(clicks).toBe(0);
   });
 
