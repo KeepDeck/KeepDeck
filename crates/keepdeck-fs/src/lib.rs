@@ -2,11 +2,16 @@
 //! path-segment safety wall (skill names, workspace ids, role ids — one
 //! plain directory name, no traversal) and its verdict, the
 //! sorted-subdirectory listing, the sweep that removes directories and says
-//! which stayed, and the durable atomic write. Each feature maps these
+//! which stayed, the durable atomic write, and the kept generations of a
+//! document (its quarantine and its pre-update copy). Each feature maps these
 //! verdicts to its own error types at its call sites — the rules themselves
 //! have exactly one owner (two byte-logic copies of the wall had already
 //! drifted apart, three copies of the write once stood in the tree, and
 //! three copies of the verdict's wrapper did until it moved here).
+
+mod backup;
+
+pub use backup::{quarantine, snapshot, BackupLane, PRE_UPDATE, QUARANTINE};
 
 use std::fmt;
 use std::fs;
