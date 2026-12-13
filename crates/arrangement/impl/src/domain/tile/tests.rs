@@ -1,0 +1,348 @@
+use keepdeck_lifecycle_api::{PaneId, TeamId};
+use keepdeck_terminal_api::{cells_in, CellFacts, CellMetrics, Fit, Grid, StageArea};
+
+use super::{first_size, stage_of, FirstSize, Missing, StageMeasure, TileAsk, TileRefusal};
+use crate::domain::chrome::{Chrome, Padding};
+use crate::domain::frame::{frame, FrameAsk, StageView};
+
+/// The page's chrome, as its cascade holds it.
+const CHROME: Chrome = Chrome {
+    gap: 6.0,
+    padding: Padding {
+        top: 0.0,
+        right: 6.0,
+        bottom: 6.0,
+        left: 6.0,
+    },
+    header: 28.0,
+    border: 1.0,
+    tray_row: 30.0,
+    dock: 341.0,
+};
+
+/// A cell of 16 × 32 physical px at 2×: 8 × 16 CSS px, overlay scrollbars.
+const CELL: CellFacts = CellFacts {
+    cell: CellMetrics {
+        width: 16,
+        height: 32,
+    },
+    scale: 2.0,
+    track: 0.0,
+};
+
+/// The stage's area as measured.
+const AREA: StageArea = StageArea {
+    width: 1000.0,
+    height: 600.0,
+};
+
+/// The window settled now: its third settle.
+const N: u32 = 3;
+
+fn panes(ids: &[u64]) -> Vec<PaneId> {
+    ids.iter().copied().map(PaneId).collect()
+}
+
+fn view(hidden: &[u64], maximized: Option<u64>) -> StageView {
+    StageView {
+        hidden: panes(hidden),
+        maximized: maximized.map(PaneId),
+    }
+}
+
+/// The stage measured at [`AREA`] in the view of the settled window `n`,
+/// no dock's column beside it.
+fn measured(n: Option<u32>) -> StageMeasure {
+    StageMeasure {
+        area: AREA,
+        n,
+        dock: false,
+    }
+}
+
+/// The ask for `pane`'s tile in the team of `members` shown in `view`, the
+/// stage measured in the view of the window settled now, in a workspace with
+/// no dock's column.
+fn ask(pane: u64, members: &[u64], view: StageView) -> TileAsk {
+    TileAsk {
+        team: TeamId("team-1".into()),
+        pane: PaneId(pane),
+        members: panes(members),
+        view,
+        stage: Some(measured(Some(N))),
+        dock: false,
+    }
+}
+
+/// The first size of `ask` with every fact in: the window settled the
+/// [`N`]th time, [`CHROME`] and [`CELL`].
+fn sized(ask: &TileAsk) -> Result<FirstSize, TileRefusal> {
+    first_size(ask, Some(N), Some(&CHROME), Some(&CELL))
+}
+
+/// The grid `ask` is ready with, every fact in.
+fn ready(ask: &TileAsk) -> Grid {
+    match sized(ask) {
+        Ok(FirstSize::Ready { grid }) => grid,
+        other => panic!("not ready: {other:?}"),
+    }
+}
+
+/// The count of `pane`'s hole in the frame of the team of `members` shown
+/// in `view`, at `area`: what its view counts once the page lays it out.
+fn counted(pane: u64, members: &[u64], view: StageView, area: StageArea) -> Fit {
+    let laid = frame(
+        &CHROME,
+        &FrameAsk {
+            team: TeamId("team-1".into()),
+            members: panes(members),
+            view,
+        },
+    );
+    let tile = laid
+        .tiles
+        .iter()
+        .find(|tile| tile.pane == PaneId(pane))
+        .expect("the pane is on a tile");
+    cells_in(&tile.hole, &area, &CELL)
+}
+
+fn not_yet(missing: Missing) -> Result<FirstSize, TileRefusal> {
+    Ok(FirstSize::NotYet { missing })
+}
+
+#[test]
+fn a_tile_s_first_size_is_the_count_of_its_hole_at_the_stage_s_area() {
+    // Alone: 1000 − 6 − 6 − 2·1 = 986 px across, 123.25 cells of 8; 600 − 6
+    // − 2·1 − 28 = 564 px down, 35.25 cells of 16.
+    assert_eq!(
+        ready(&ask(1, &[1], view(&[], None))),
+        Grid {
+            cols: 123,
+            rows: 35
+        }
+    );
+    // Two side by side: (1000 − 12 − 6) / 2 − 2 = 489 px, 61.125 cells.
+    assert_eq!(
+        ready(&ask(2, &[1, 2], view(&[], None))),
+        Grid { cols: 61, rows: 35 }
+    );
+    // Every member of every team up to 16: its view's count, in the frame
+    // the frame door lays.
+    for n in 1..=16 {
+        let members: Vec<u64> = (1..=n).collect();
+        for &pane in &members {
+            assert_eq!(
+                ready(&ask(pane, &members, view(&[], None))),
+                counted(pane, &members, view(&[], None), AREA).grid,
+                "pane {pane} of {n}"
+            );
+        }
+    }
+}
+
+#[test]
+fn each_fact_missing_is_told_by_its_code_in_order() {
+    let team = |stage| TileAsk {
+        stage,
+        ..ask(1, &[1, 2], view(&[], None))
+    };
+    let (now, before) = (Some(measured(Some(N))), Some(measured(Some(N - 1))));
+    let (chrome, cell) = (Some(&CHROME), Some(&CELL));
+    for (settled, stage, cell, chrome, told) in [
+        // Nothing in: the window first.
+        (None, None, None, None, Missing::Window),
+        (None, now, cell, chrome, Missing::Window),
+        // The window settled: the stage's measure.
+        (Some(N), None, None, None, Missing::Area),
+        (Some(N), None, cell, chrome, Missing::Area),
+        // Measured in a window settled before: the window.
+        (Some(N), before, None, None, Missing::Window),
+        (Some(N), before, cell, chrome, Missing::Window),
+        // Measured in this one: the cell.
+        (Some(N), now, None, None, Missing::Cell),
+        (Some(N), now, None, chrome, Missing::Cell),
+        // The cell told: the chrome.
+        (Some(N), now, cell, None, Missing::Chrome),
+    ] {
+        assert_eq!(
+            first_size(&team(stage), settled, chrome, cell),
+            not_yet(told),
+            "settled {settled:?}, stage {stage:?}, cell {}, chrome {}",
+            cell.is_some(),
+            chrome.is_some()
+        );
+    }
+    assert_eq!(
+        first_size(&team(now), Some(N), chrome, cell),
+        Ok(FirstSize::Ready {
+            grid: Grid { cols: 61, rows: 35 }
+        }),
+        "every fact in"
+    );
+}
+
+#[test]
+fn a_stage_measured_in_no_view_of_the_window_settled_now_waits_for_the_window() {
+    for n in [Some(N - 1), Some(N + 1), Some(0), None] {
+        let asked = TileAsk {
+            stage: Some(measured(n)),
+            ..ask(1, &[1, 2], view(&[], None))
+        };
+        assert_eq!(sized(&asked), not_yet(Missing::Window), "measured in {n:?}");
+    }
+}
+
+#[test]
+fn a_tile_shown_now_is_counted_in_the_view_now() {
+    // A member hidden: the tray shows, and the two tiles share the box.
+    let now = view(&[3], None);
+    let grid = ready(&ask(1, &[1, 2, 3], now.clone()));
+    assert_eq!(grid, counted(1, &[1, 2, 3], now, AREA).grid);
+    assert_ne!(
+        grid,
+        counted(1, &[1, 2, 3], view(&[], None), AREA).grid,
+        "not the view with the hidden one back"
+    );
+    // The one shown alone: on the whole box, above the tray.
+    let alone = view(&[], Some(2));
+    let grid = ready(&ask(2, &[1, 2, 3], alone.clone()));
+    assert_eq!(grid, counted(2, &[1, 2, 3], alone, AREA).grid);
+    assert_ne!(grid, counted(2, &[1, 2, 3], view(&[], None), AREA).grid);
+}
+
+#[test]
+fn a_tile_behind_the_one_shown_alone_is_counted_in_the_view_without_it() {
+    let grid = ready(&ask(1, &[1, 2, 3], view(&[], Some(2))));
+    assert_eq!(grid, counted(1, &[1, 2, 3], view(&[], None), AREA).grid);
+    // The ones hidden stay hidden, the tray's row with them.
+    let grid = ready(&ask(1, &[1, 2, 3, 4], view(&[3], Some(2))));
+    assert_eq!(grid, counted(1, &[1, 2, 3, 4], view(&[3], None), AREA).grid);
+}
+
+#[test]
+fn a_hidden_tile_is_counted_in_its_own_place_the_others_staying_hidden() {
+    // Hidden alone: back on its tile, every member is, and no tray shows.
+    let grid = ready(&ask(2, &[1, 2, 3], view(&[2], None)));
+    assert_eq!(grid, counted(2, &[1, 2, 3], view(&[], None), AREA).grid);
+    // Hidden and another shown alone: the same.
+    let grid = ready(&ask(2, &[1, 2, 3], view(&[2], Some(1))));
+    assert_eq!(grid, counted(2, &[1, 2, 3], view(&[], None), AREA).grid);
+    // Hidden with another: only it comes back, the other stays hidden.
+    let grid = ready(&ask(2, &[1, 2, 3, 4], view(&[2, 4], None)));
+    assert_eq!(grid, counted(2, &[1, 2, 3, 4], view(&[4], None), AREA).grid);
+    assert_ne!(
+        grid,
+        counted(2, &[1, 2, 3, 4], view(&[], None), AREA).grid,
+        "not with the other back"
+    );
+    // The tray's row is in its hole: on the same tiles, without the tray,
+    // it would be taller.
+    assert_ne!(
+        grid,
+        counted(2, &[1, 2, 3], view(&[], None), AREA).grid,
+        "the tray's row given up"
+    );
+}
+
+#[test]
+fn the_stage_stands_as_measured_to_the_bit_beside_the_same_column() {
+    // A width the column's width added and taken away again does not give
+    // back: 812.33 + 341 is past 1024, where an f64 holds fewer of its
+    // fractional bits.
+    let measure = |dock| StageMeasure {
+        area: StageArea {
+            width: 812.33,
+            height: 455.7,
+        },
+        n: Some(N),
+        dock,
+    };
+    for dock in [false, true] {
+        let area = stage_of(&measure(dock), dock, &CHROME);
+        assert_eq!(
+            [area.width.to_bits(), area.height.to_bits()],
+            [812.33_f64.to_bits(), 455.7_f64.to_bits()],
+            "dock {dock}"
+        );
+    }
+}
+
+#[test]
+fn the_stage_gains_the_dock_s_column_without_it_and_gives_it_up_with_it() {
+    let measure = |dock| StageMeasure {
+        area: StageArea {
+            width: 812.33,
+            height: 455.7,
+        },
+        n: Some(N),
+        dock,
+    };
+    assert_eq!(
+        stage_of(&measure(true), false, &CHROME),
+        StageArea {
+            width: 812.33 + 341.0,
+            height: 455.7,
+        },
+        "measured beside the column, asked for a workspace without it"
+    );
+    assert_eq!(
+        stage_of(&measure(false), true, &CHROME),
+        StageArea {
+            width: 812.33 - 341.0,
+            height: 455.7,
+        },
+        "measured without the column, asked for a workspace with it"
+    );
+    // And the tile is counted at the area of its workspace.
+    let asked = TileAsk {
+        stage: Some(StageMeasure {
+            dock: true,
+            ..measured(Some(N))
+        }),
+        ..ask(1, &[1, 2], view(&[], None))
+    };
+    let wider = StageArea {
+        width: AREA.width + CHROME.dock,
+        ..AREA
+    };
+    assert_eq!(
+        ready(&asked),
+        counted(1, &[1, 2], view(&[], None), wider).grid
+    );
+    assert_ne!(ready(&asked), ready(&ask(1, &[1, 2], view(&[], None))));
+}
+
+#[test]
+fn a_tile_with_no_whole_cell_starts_at_the_floor() {
+    let tiny = StageArea {
+        width: 20.0,
+        height: 60.0,
+    };
+    let asked = TileAsk {
+        stage: Some(StageMeasure {
+            area: tiny,
+            ..measured(Some(N))
+        }),
+        ..ask(1, &[1], view(&[], None))
+    };
+    // 20 − 12 − 2 = 6 px across: no column; 60 − 6 − 2 − 28 = 24 px down:
+    // 1.5 rows.
+    assert!(!counted(1, &[1], view(&[], None), tiny).whole);
+    assert_eq!(
+        sized(&asked),
+        Ok(FirstSize::Ready {
+            grid: Grid { cols: 1, rows: 1 }
+        })
+    );
+}
+
+#[test]
+fn a_pane_of_no_member_is_refused_whatever_the_facts() {
+    let stranger = ask(9, &[1, 2], view(&[], None));
+    assert_eq!(sized(&stranger), Err(TileRefusal::NotAMember));
+    assert_eq!(
+        first_size(&stranger, None, None, None),
+        Err(TileRefusal::NotAMember)
+    );
+}

@@ -11,8 +11,10 @@ use std::time::Duration;
 use keepdeck_arrangement::domain::chrome::{Chrome, Padding, Reference};
 use keepdeck_arrangement::domain::frame::{frame, FrameAsk, FrameRefusal, StageView};
 use keepdeck_arrangement::domain::machine::{Feed, State};
+use keepdeck_arrangement::domain::tile::{first_size, FirstSize, Missing, StageMeasure, TileAsk};
 use keepdeck_arrangement::infrastructure::Arrangement;
 use keepdeck_lifecycle_api::{PaneId, TeamId};
+use keepdeck_terminal_api::{CellFacts, CellMetrics, StageArea};
 
 /// The least window the app is made.
 const REFERENCE: Reference = Reference {
@@ -113,4 +115,56 @@ async fn the_frames_come_in_the_order_asked_as_of_the_state_published() {
 async fn the_reference_it_was_started_with_is_in_its_state() {
     let arrangement = Arrangement::start(REFERENCE);
     assert_eq!(arrangement.state().borrow().value.reference, REFERENCE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tile_s_first_size_is_counted_with_the_chrome_and_the_cell_published() {
+    const CELL: CellFacts = CellFacts {
+        cell: CellMetrics {
+            width: 16,
+            height: 32,
+        },
+        scale: 2.0,
+        track: 0.0,
+    };
+    let arrangement = Arrangement::start(REFERENCE);
+    let tile = TileAsk {
+        team: TeamId("team-1".into()),
+        pane: PaneId(2),
+        members: vec![PaneId(1), PaneId(2)],
+        view: StageView {
+            hidden: Vec::new(),
+            maximized: None,
+        },
+        stage: Some(StageMeasure {
+            area: StageArea {
+                width: 1000.0,
+                height: 600.0,
+            },
+            n: Some(1),
+            dock: false,
+        }),
+        dock: false,
+    };
+    let not_yet = |missing| Ok(FirstSize::NotYet { missing });
+    assert_eq!(arrangement.tile(&tile, Some(1)), not_yet(Missing::Cell));
+
+    arrangement.cell(CELL);
+    until(&arrangement, |state| state.cell.is_some()).await;
+    assert_eq!(arrangement.tile(&tile, Some(1)), not_yet(Missing::Chrome));
+
+    arrangement.feed(message(6.0));
+    until(&arrangement, |state| state.seen == 1).await;
+    let ready = arrangement.tile(&tile, Some(1));
+    assert_eq!(
+        ready,
+        first_size(&tile, Some(1), Some(&chrome(6.0)), Some(&CELL)),
+        "with the chrome and the cell published"
+    );
+    assert!(matches!(ready, Ok(FirstSize::Ready { .. })), "{ready:?}");
+    assert_eq!(
+        arrangement.tile(&tile, None),
+        not_yet(Missing::Window),
+        "the window as the asker says it"
+    );
 }

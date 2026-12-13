@@ -8,9 +8,12 @@
 //!   as forms of the box's size, and each tile's hole as a form of the
 //!   stage's area;
 //! - [`machine`] — the one arrangement of the app: the chrome the page fed
-//!   it, the reference window, and the number of the last message it took.
+//!   it, the reference window, and the number of the last message it took;
+//! - [`tile`] — a tile's first size: the cells of its hole, where it is
+//!   first shown, at the stage's area of its workspace.
 
 pub mod chrome;
 pub mod even;
 pub mod frame;
 pub mod machine;
+pub mod tile;

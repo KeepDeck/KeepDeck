@@ -159,7 +159,7 @@ pub fn framed(
 /// The members on tiles, in the deck's order. A maximized member stands
 /// alone, hidden or not: being shown alone is the stronger ask. Otherwise
 /// every member that is not hidden, the hidden ones leaving no place behind.
-fn shown(ask: &FrameAsk) -> Vec<PaneId> {
+pub(super) fn shown(ask: &FrameAsk) -> Vec<PaneId> {
     let view = &ask.view;
     match view.maximized {
         Some(pane) if ask.members.contains(&pane) => vec![pane],

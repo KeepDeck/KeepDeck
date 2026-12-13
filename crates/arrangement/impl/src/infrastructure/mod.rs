@@ -1,7 +1,7 @@
 //! The arrangement at work: its machine run on the runtime, the messages the
 //! page feeds it numbered in the order they are sent, the cell the window's
-//! display tells it, and the frames laid from the state it published — what
-//! the glue holds of it, one [`Arrangement`].
+//! display tells it, and the frames and a tile's first size from the state
+//! it published — what the glue holds of it, one [`Arrangement`].
 
 use std::sync::{Mutex, PoisonError};
 
@@ -12,6 +12,7 @@ use tokio::sync::watch;
 use crate::domain::chrome::Reference;
 use crate::domain::frame::{framed, FrameAsk, FrameRefusal, Framed};
 use crate::domain::machine::{update, work, Effect, Event, Feed, State};
+use crate::domain::tile::{first_size, FirstSize, TileAsk, TileRefusal};
 
 /// The arrangement of this run: its machine, and the number of the last
 /// message fed to it.
@@ -67,6 +68,19 @@ impl Arrangement {
             (at.value.chrome, at.version)
         };
         framed(chrome.as_ref(), version, asks)
+    }
+
+    /// The first size of the tile `ask` names, with the chrome and the cell
+    /// of the state last published, the window settled for the
+    /// `settled`-th time, if it is. Answered at once: the machine is not
+    /// waited for.
+    pub fn tile(&self, ask: &TileAsk, settled: Option<u32>) -> Result<FirstSize, TileRefusal> {
+        let (chrome, cell) = {
+            let states = self.machine.state();
+            let at = states.borrow();
+            (at.value.chrome, at.value.cell)
+        };
+        first_size(ask, settled, chrome.as_ref(), cell.as_ref())
     }
 }
 
