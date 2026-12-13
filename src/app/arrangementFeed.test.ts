@@ -139,7 +139,8 @@ describe("createArrangementFeed", () => {
     expect(machine.doors.feed).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith("web:arrangement", expect.stringContaining("no app"));
 
-    await vi.advanceTimersByTimeAsync(FEED_RETRY_MS - 1);
+    // A second: not a millisecond sooner.
+    await vi.advanceTimersByTimeAsync(999);
     expect(machine.doors.feed).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(machine.doors.feed).toHaveBeenCalledTimes(2);
@@ -167,7 +168,8 @@ describe("createArrangementFeed", () => {
     expect(machine.doors.subscribe).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith("web:arrangement", expect.stringContaining("no app"));
 
-    await vi.advanceTimersByTimeAsync(RESUBSCRIBE_MS - 1);
+    // A second: not a millisecond sooner.
+    await vi.advanceTimersByTimeAsync(999);
     expect(machine.doors.subscribe).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(machine.doors.subscribe).toHaveBeenCalledTimes(2);
