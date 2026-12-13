@@ -59,12 +59,13 @@ const SPELLED = new RegExp(`type:\\s*["'\`](${NAMES})["'\`]`, "g");
 /** A receiver named as a constant — a table of words, a setting — holds
  * none of the deck's transitions: `WORKTREE_WORDS.openTeam` is a label. */
 const CONSTANT = /^[A-Z][A-Z0-9_]*$/;
-/** Receivers, by file, that hold none of the deck's transitions though one
- * of their names is a transition's: the native menu's callbacks
- * (`MenuActions`) are named after its items, and "Close Agent" is one. Any
- * other receiver in the file is still read. */
-const NOT_THE_DECK: Readonly<Record<string, readonly string[]>> = {
-  "app/useMenuHotkeys.ts": ["actions"],
+/** Reaches, by file, that are not the deck's though they share a
+ * transition's name: the receiver, the interface its members are declared
+ * in, and the names it shares. The native menu's callbacks (`MenuActions`)
+ * are named after its items, and "Close Agent" is one. Any other name on
+ * that receiver, and any other receiver in the file, is still read. */
+const NOT_THE_DECK: Readonly<Record<string, { receiver: string; declared: string; names: readonly FrameKeyAction[] }>> = {
+  "app/useMenuHotkeys.ts": { receiver: "actions", declared: "MenuActions", names: ["closeAgent"] },
 };
 
 /** The page's own code: every .ts, .tsx, .js and .jsx under src/ but tests and what
@@ -88,10 +89,20 @@ function hits(file: string, pattern: RegExp, counts: (match: RegExpMatchArray) =
     .flatMap((line, at) => ([...line.matchAll(pattern)].some(counts) ? [`${file}:${at + 1}: ${line.trim()}`] : []));
 }
 
+/** The members `name` declares in `file`, by their names. */
+function membersOf(file: string, name: string): string[] {
+  const source = readFileSync(join(SRC, file), "utf8");
+  const body = new RegExp(`interface\\s+${name}\\s*\\{([^}]*)\\}`).exec(source)?.[1] ?? "";
+  return [...body.matchAll(/^\s*([\w$]+)\s*[(:?]/gm)].map((member) => member[1]);
+}
+
 const reaches = (file: string) =>
   hits(file, REACH, (match) => {
     const receiver = match[1] ?? match[3] ?? "";
-    return !CONSTANT.test(receiver) && !(NOT_THE_DECK[file] ?? []).includes(receiver);
+    const name = match[2] ?? match[4];
+    const apart = NOT_THE_DECK[file];
+    const notTheDeck = apart?.receiver === receiver && (apart.names as readonly string[]).includes(name);
+    return !CONSTANT.test(receiver) && !notTheDeck;
   });
 const spells = (file: string) => hits(file, SPELLED);
 const full = (file: string) => hits(file, FULL);
@@ -106,6 +117,14 @@ describe("the transitions that move a frame's key", () => {
     for (const writer of WRITERS) expect(reaches(writer), writer).not.toEqual([]);
     const others = files.filter((file) => !WRITERS.includes(file)).flatMap(reaches);
     expect(others, `only ${WRITERS.join(" and ")} may reach these — write through them:\n${others.join("\n")}`).toEqual([]);
+  });
+
+  it("are passed over only where the reach is to a member of another interface of that name", () => {
+    for (const [file, apart] of Object.entries(NOT_THE_DECK)) {
+      const declared = membersOf(file, apart.declared);
+      expect(declared, `${file} declares ${apart.declared}`).not.toEqual([]);
+      for (const name of apart.names) expect(declared, `${file}: ${apart.declared}.${name}`).toContain(name);
+    }
   });
 
   it("are reached in full only on a draft of the deck's one queue, and the queue only by its two writers", () => {
