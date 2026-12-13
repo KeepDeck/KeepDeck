@@ -48,6 +48,10 @@ keepdeck-pty-sessions = { path = "../crates/pty/impl" }
 # is read into, and the facts its programs report (keepdeck-vt's), which the
 # glue hands to the page.
 keepdeck-terminal = { path = "../crates/terminal/impl" }
+# What the terminal offers other features: the cell a hole's cells are
+# counted with, which the glue hands from the window's display to the
+# arrangement.
+keepdeck-terminal-api = { path = "../crates/terminal/api" }
 keepdeck-vt = { path = "../crates/keepdeck-vt" }
 keepdeck-git = { path = "../crates/keepdeck-git" }
 keepdeck-fsm-runtime = { path = "../crates/keepdeck-fsm-runtime" }

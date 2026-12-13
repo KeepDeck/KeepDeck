@@ -1,8 +1,11 @@
 //! The arrangement in the glue: its machine, started once in setup with the
-//! window's least frame as its reference, and its doors for the page. It
-//! decides nothing: the even grid, the frame of a team, the chrome a frame
-//! is laid with and how far the page was heard are `keepdeck-arrangement`'s;
-//! the least a window is made is `keepdeck-window`'s, handed over as it is.
+//! window's least frame as its reference, and its doors for the page; setup
+//! links the terminal core to it, which tells it what the window's display
+//! says a hole's cells are counted with. It decides nothing: the even grid,
+//! the frame of a team, the chrome a frame is laid with, the cell it holds
+//! and how far the page was heard are `keepdeck-arrangement`'s; the least a
+//! window is made is `keepdeck-window`'s, and the cell the terminal's,
+//! handed over as they are.
 
 mod doors;
 #[cfg(test)]

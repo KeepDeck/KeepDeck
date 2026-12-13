@@ -2984,6 +2984,7 @@ dependencies = [
  "keepdeck-roles",
  "keepdeck-tasks",
  "keepdeck-terminal",
+ "keepdeck-terminal-api",
  "keepdeck-usage",
  "keepdeck-voice",
  "keepdeck-vt",

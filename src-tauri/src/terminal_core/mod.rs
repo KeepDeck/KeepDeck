@@ -48,6 +48,7 @@ use keepdeck_terminal::domain::selection::Select;
 use keepdeck_terminal::domain::terminal::{FreezeBy, Frozen, HISTORY_ROWS};
 use keepdeck_terminal::domain::theme::TerminalTheme;
 use keepdeck_terminal::infrastructure::terminals::{Out, Terminals, Took};
+use keepdeck_terminal_api::CellFacts;
 use keepdeck_vt::Fact;
 use serde::Serialize;
 use tokio::sync::oneshot;
@@ -129,6 +130,10 @@ pub enum Unclaimed {
 /// it last.
 type FactSink = Box<dyn Fn(TerminalFact) + Send + Sync>;
 
+/// Where what the window's display says a hole's cells are counted with
+/// goes: in the app, the arrangement's machine.
+type CellSink = dyn Fn(CellFacts) + Send + Sync;
+
 /// The app's terminal core. Cheap to clone: every clone is the same core.
 #[derive(Clone)]
 pub struct TerminalCore {
@@ -138,6 +143,8 @@ pub struct TerminalCore {
     clipboard: Arc<dyn Clipboard>,
     /// How the window's display is attached, at the first claim.
     display: Arc<dyn WindowDisplay>,
+    /// Where what the display says a hole's cells are counted with goes.
+    cell_to: Arc<CellSink>,
     /// The window's terminals, once a page has claimed them.
     window: Arc<Mutex<Option<Window>>>,
     /// What freezes the terminals' sizes, kept for the terminals the first
@@ -156,16 +163,19 @@ struct Window {
 impl TerminalCore {
     /// No window's terminals yet: a Pane session opened before the page's
     /// claim is refused. Once built, they write `clipboard`, and are shown
-    /// on the display `display` attaches.
+    /// on the display `display` attaches; what that display says a hole's
+    /// cells are counted with goes to `cell_to`, in the call it says it in.
     pub fn new(
         sessions: SessionMachine,
         clipboard: Arc<dyn Clipboard>,
         display: Box<dyn WindowDisplay>,
+        cell_to: Box<CellSink>,
     ) -> TerminalCore {
         TerminalCore {
             sessions,
             clipboard,
             display: Arc::from(display),
+            cell_to: Arc::from(cell_to),
             window: Arc::default(),
             frozen: Arc::default(),
         }
@@ -177,7 +187,8 @@ impl TerminalCore {
     /// freezes their sizes so far ([`TerminalCore::freeze`]), and attaches
     /// the window's display to them at `text` — before it answers, so before
     /// the page's first layout; what the display says of itself as it
-    /// attaches goes to `facts`. Its failure is logged, and final: the
+    /// attaches goes to `facts`, and what a hole's cells are counted with
+    /// to where the core sends it. Its failure is logged, and final: the
     /// terminals run with no display. Every claim after it is a new page
     /// life, whose views are its own, and it hears what the display said
     /// as it stands; its theme and text are the first's, which no page life
@@ -213,7 +224,11 @@ impl TerminalCore {
                     terminals.freeze(by, true);
                 }
                 let terminals = Arc::new(terminals);
-                let told = WindowFacts::new(Arc::clone(&facts), Arc::clone(&terminals));
+                let told = WindowFacts::new(
+                    Arc::clone(&facts),
+                    Arc::clone(&terminals),
+                    Arc::clone(&self.cell_to),
+                );
                 if let Some(port) = self.display.attach(text, told.clone(), &terminals) {
                     terminals.attach(port);
                 }

@@ -358,11 +358,19 @@ fn compose<R: tauri::Runtime>(
             // The terminal core writes a Pane session's PTY through the
             // sessions machine's doors, and the clipboard through its
             // plugin; it attaches the window's display at the page's claim.
+            // What the display says a hole's cells are counted with goes to
+            // the arrangement's machine, in the call the display says it in.
             let clipboard = terminal_core::PluginClipboard::start(app.handle().clone())?;
+            let cell_app = app.handle().clone();
             let core = terminal_core::TerminalCore::new(
                 sessions.clone(),
                 std::sync::Arc::new(clipboard),
                 window(app.handle()),
+                Box::new(move |cell| {
+                    cell_app
+                        .state::<keepdeck_arrangement::infrastructure::Arrangement>()
+                        .cell(cell)
+                }),
             );
             // While the window is not settled, the terminals keep their
             // sizes: told at once, before the page's first claim.
@@ -591,11 +599,31 @@ mod tests {
             + Sync
             + 'static,
     ) -> tauri::App<tauri::test::MockRuntime> {
-        let crate::single::Admission::This(owned) = crate::single::enter(home) else {
-            panic!("a free home")
-        };
         let window = |_: &tauri::AppHandle<_>| -> Box<dyn terminal_core::WindowDisplay> {
             Box::new(terminal_core::recording::RecordingWindow::new(|_| ()))
+        };
+        mock_app_showing(home, window, screens)
+    }
+
+    /// The app as `compose` builds it, on Tauri's test runtime, owning
+    /// `home`, its window built among `screens` and its terminals shown on
+    /// the display `window` says.
+    pub(crate) fn mock_app_showing(
+        home: &Path,
+        window: impl FnOnce(
+                &tauri::AppHandle<tauri::test::MockRuntime>,
+            ) -> Box<dyn terminal_core::WindowDisplay>
+            + Send
+            + 'static,
+        screens: impl Fn(
+                &tauri::AppHandle<tauri::test::MockRuntime>,
+            ) -> Vec<keepdeck_window::domain::frame::Screen>
+            + Send
+            + Sync
+            + 'static,
+    ) -> tauri::App<tauri::test::MockRuntime> {
+        let crate::single::Admission::This(owned) = crate::single::enter(home) else {
+            panic!("a free home")
         };
         compose(
             tauri::test::mock_builder(),

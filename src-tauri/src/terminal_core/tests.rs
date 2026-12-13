@@ -39,12 +39,13 @@ const WAIT: Duration = Duration::from_secs(5);
 const QUIET: Duration = Duration::from_millis(300);
 
 /// The text the tests' pages claim the terminals at.
-const TEXT: TextSize = TextSize {
+pub(crate) const TEXT: TextSize = TextSize {
     size: 13.0,
     line_height: 16.0,
 };
 
-fn theme() -> TerminalTheme {
+/// The colours the tests' pages claim the terminals in.
+pub(crate) fn theme() -> TerminalTheme {
     let gray = |v: u8| Rgba {
         r: v,
         g: v,
@@ -170,7 +171,12 @@ fn recorded(sessions: &SessionMachine) -> (TerminalCore, Receiver<Told>, Receive
         let _ = tell.send(told);
     });
     let window = Recorded { recording, facts };
-    let core = TerminalCore::new(sessions.clone(), Arc::new(NoClipboard), Box::new(window));
+    let core = TerminalCore::new(
+        sessions.clone(),
+        Arc::new(NoClipboard),
+        Box::new(window),
+        Box::new(|_| ()),
+    );
     (core, told, display)
 }
 
@@ -464,6 +470,7 @@ async fn a_display_that_does_not_attach_leaves_the_terminals_running_without_it(
         sessions.clone(),
         Arc::new(NoClipboard),
         Box::new(Unattached),
+        Box::new(|_| ()),
     );
     let (facts, heard) = sink();
     assert_eq!(core.claim(theme(), TEXT, facts), Ok(MARKER));
@@ -917,7 +924,12 @@ async fn a_copy_puts_the_terminals_buffer_on_the_cores_clipboard_and_answers_its
     let sessions = SessionMachine::start();
     let pasteboard = Arc::new(Pasteboard::default());
     let window = Box::new(RecordingWindow::new(|_| ()));
-    let core = TerminalCore::new(sessions.clone(), Arc::clone(&pasteboard) as _, window);
+    let core = TerminalCore::new(
+        sessions.clone(),
+        Arc::clone(&pasteboard) as _,
+        window,
+        Box::new(|_| ()),
+    );
     assert_eq!(
         core.copy(SessionId(1), None).await,
         Copied::Nothing,
@@ -951,7 +963,12 @@ async fn the_history_limit_the_page_sets_is_what_its_terminals_keep() {
     let sessions = SessionMachine::start();
     let pasteboard = Arc::new(Pasteboard::default());
     let window = Box::new(RecordingWindow::new(|_| ()));
-    let core = TerminalCore::new(sessions.clone(), Arc::clone(&pasteboard) as _, window);
+    let core = TerminalCore::new(
+        sessions.clone(),
+        Arc::clone(&pasteboard) as _,
+        window,
+        Box::new(|_| ()),
+    );
     let (facts, heard) = sink();
     core.claim(theme(), TEXT, facts)
         .expect("the terminals start");
@@ -1080,7 +1097,12 @@ async fn cat_flood(bytes: usize) -> Duration {
             shows.frame(frame);
         }
     });
-    let core = TerminalCore::new(sessions.clone(), Arc::new(NoClipboard), Box::new(window));
+    let core = TerminalCore::new(
+        sessions.clone(),
+        Arc::new(NoClipboard),
+        Box::new(window),
+        Box::new(|_| ()),
+    );
     let facts = Arc::clone(&seen);
     core.claim(theme(), TEXT, Box::new(move |fact| facts.fact(fact)))
         .expect("the terminals start");
@@ -1195,7 +1217,12 @@ async fn a_paste_of_the_pasteboard_reads_the_cores_clipboard() {
     let pasteboard = Arc::new(Pasteboard::default());
     *lock(&pasteboard.image) = Some("/tmp/shot.png".into());
     let window = Box::new(RecordingWindow::new(|_| ()));
-    let core = TerminalCore::new(sessions.clone(), Arc::clone(&pasteboard) as _, window);
+    let core = TerminalCore::new(
+        sessions.clone(),
+        Arc::clone(&pasteboard) as _,
+        window,
+        Box::new(|_| ()),
+    );
     let (facts, heard) = sink();
     core.claim(theme(), TEXT, facts)
         .expect("the terminals start");
@@ -1276,7 +1303,12 @@ async fn the_pointers_doors_select_copy_and_find_a_link_and_the_page_hears_of_it
     let window = Box::new(RecordingWindow::new(move |told| {
         let _ = tell.send(told);
     }));
-    let core = TerminalCore::new(sessions.clone(), Arc::clone(&pasteboard) as _, window);
+    let core = TerminalCore::new(
+        sessions.clone(),
+        Arc::clone(&pasteboard) as _,
+        window,
+        Box::new(|_| ()),
+    );
     let (facts, heard) = sink();
     core.claim(theme(), TEXT, facts)
         .expect("the terminals start");
@@ -1444,7 +1476,12 @@ async fn the_wheels_claim_gives_the_held_gesture_to_its_view() {
         }),
         terminals: hand,
     };
-    let core = TerminalCore::new(sessions.clone(), Arc::new(NoClipboard), Box::new(window));
+    let core = TerminalCore::new(
+        sessions.clone(),
+        Arc::new(NoClipboard),
+        Box::new(window),
+        Box::new(|_| ()),
+    );
     let (facts, _heard) = sink();
     core.claim(theme(), TEXT, facts)
         .expect("the terminals start");
