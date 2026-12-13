@@ -3,6 +3,9 @@ import type { DeckState, Workspace, WorkspaceView } from "../domain/deck";
 import { deckState, team, teamedWorkspace } from "../domain/deck/reducer.testSupport";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { log } from "../ipc/log";
+import type { AskAnswer } from "../ipc/arrangement";
+import type { Intent } from "../ipc/generated/arrangement/Intent";
+import type { Outcome } from "../ipc/generated/arrangement/Outcome";
 import { createDeckStore, type DeckStore } from "./deckStore";
 import { deckQueue } from "./deckWrites.test-support";
 import { createHintChannel } from "./hintChannel";
@@ -36,16 +39,54 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** No answer from the arrangement's ask door. */
+const UNANSWERED: AskAnswer = { kind: "fault", fault: { kind: "unreachable" } };
+
+/** The arrangement's ask door, as a test of the stage's writer holds it:
+ * the asks, in the order asked, each answered with the next answer set —
+ * none, with none set. */
+function askDoor() {
+  const asked: [string, Intent][] = [];
+  const answers: AskAnswer[] = [];
+  return {
+    door: {
+      ask: (team: string, intent: Intent) => {
+        asked.push([team, intent]);
+        return Promise.resolve(answers.shift() ?? UNANSWERED);
+      },
+    },
+    asked,
+    /** Answer the next ask with `outcome`, given at the machine's state `rev`. */
+    answer(rev: number, outcome: Outcome) {
+      answers.push({ kind: "answered", answered: { rev, outcome } });
+    },
+  };
+}
+
 /** The stage's writer over the real deck, its one queue of writes and the
- * real frames, through a test frame door, saying its faults in the real hint
- * channel; the first fill given its turn. */
+ * real frames, through a test frame door, asking a team's shape through a
+ * test ask door, saying its faults in the real hint channel; the first fill
+ * given its turn. */
 async function rig(state: DeckState) {
   const store = createDeckStore(state);
   const queue = deckQueue(store);
   const hints = createHintChannel();
+  const ask = askDoor();
   disposals.push(queue.dispose, hints.dispose);
   await flush();
-  return { store, hints, stage: createStageActions(queue.writes, hints), ...queue };
+  return {
+    store,
+    hints,
+    asked: ask.asked,
+    /** The machine's state moves on to `rev`, and the next ask is answered
+     * `outcome` in it: the frame door lays its frames on it from now on. */
+    answer(rev: number, outcome: Outcome) {
+      queue.door.rev = rev;
+      ask.answer(rev, outcome);
+    },
+    stage: createStageActions(queue.writes, hints, ask.door),
+    ...queue,
+  };
 }
 
 const viewOf = (store: DeckStore) => store.getSnapshot().viewByWs["ws-1"];
@@ -148,5 +189,123 @@ describe("the stage's writer", () => {
     expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1", select: "pane-2", focus: ["pane-2"] });
     expect(deck.unframed).toEqual([]);
     expect(deck.door.calls.slice(asked)).toEqual([[expect.objectContaining({ team: "team-1", view: { hidden: [], maximized: "pane-2" } })]]);
+  });
+});
+
+describe("a team's shape, from the stage's writer", () => {
+  /** team-1's frame as the stage shows it now. */
+  const shownFrame = (deck: Awaited<ReturnType<typeof rig>>) => {
+    const state = deck.store.getSnapshot();
+    return deck.frames.of(state.workspaces[0], state.viewByWs["ws-1"]);
+  };
+
+  it("asks the machine, and once it applied the shape has the team's frame of that state in before it answers — the view unchanged", async () => {
+    const deck = await rig(deckWith());
+    const before = deck.store.getSnapshot();
+    const laid = shownFrame(deck);
+    const asked = deck.door.calls.length;
+    // The machine's state moves on with the shape: its frames are laid on it.
+    deck.answer(2, { kind: "applied", step: { kind: "leadOthers", lead: "pane-1" } });
+
+    expect(await deck.stage.shape("ws-1", "team-1", { kind: "leadOthers" }, "crumb")).toEqual({
+      kind: "done",
+      outcome: { kind: "applied", step: { kind: "leadOthers", lead: "pane-1" } },
+    });
+
+    expect(deck.asked).toEqual([["team-1", { kind: "leadOthers" }]]);
+    // Nothing of the view moves, yet the frame of the same key is asked
+    // again — the one held was laid on the state before the shape — and the
+    // new one is in.
+    expect(deck.store.getSnapshot()).toBe(before);
+    expect(deck.door.calls.slice(asked)).toEqual([[expect.objectContaining({ team: "team-1", view: { hidden: [], maximized: null } })]]);
+    expect(shownFrame(deck)).not.toBe(laid);
+    expect(await deck.frames.prepare(before, { team: "team-1", rev: 2 })).toEqual({ kind: "ready" });
+    expect(deck.door.calls).toHaveLength(asked + 1);
+    expect(deck.hints.current()).toBeNull();
+  });
+
+  it("writes the view after the outcome once the frame of the new shape is in: the maximize ended, its frame of the shape's state asked before the write", async () => {
+    // Even, then maximized: the frame of the grid without the maximize is
+    // held from before the shape.
+    const deck = await rig(deckWith());
+    expect(await deck.stage.flipMaximized("ws-1", "pane-1")).toEqual(DONE);
+    const asked = deck.door.calls.length;
+    const atWrite: unknown[] = [];
+    disposals.push(deck.store.subscribe(() => atWrite.push(deck.door.calls.slice(asked))));
+    deck.answer(2, { kind: "applied", step: { kind: "evenGrid" } });
+
+    expect(await deck.stage.shape("ws-1", "team-1", { kind: "evenGrid" }, "crumb")).toEqual({
+      kind: "done",
+      outcome: { kind: "applied", step: { kind: "evenGrid" } },
+    });
+
+    expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1" });
+    // At the write, the frame of the grid it shows had been asked again, of
+    // the shape's state.
+    expect(atWrite).toEqual([[[expect.objectContaining({ team: "team-1", view: { hidden: [], maximized: null } })]]]);
+    expect(deck.unframed).toEqual([]);
+  });
+
+  it("writes the view after an unchanged shape and after an Undo too, and opens the team its card asked for", async () => {
+    const deck = await rig(deckWith({ focus: ["pane-2"] }));
+    deck.answer(1, { kind: "unchanged" });
+    expect(await deck.stage.shape("ws-1", "team-1", { kind: "leadOthers" }, "crumb")).toEqual({ kind: "done", outcome: { kind: "unchanged" } });
+    expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1" });
+
+    expect(await deck.stage.flipMinimized("ws-1", "pane-1")).toEqual(DONE);
+    deck.answer(2, { kind: "undone", unhide: ["pane-1"] });
+    expect(await deck.stage.shape("ws-1", "team-1", { kind: "undo" }, "crumb")).toEqual({ kind: "done", outcome: { kind: "undone", unhide: ["pane-1"] } });
+    expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1" });
+
+    deck.answer(3, { kind: "applied", step: { kind: "evenGrid" } });
+    expect((await deck.stage.shape("ws-1", "team-2", { kind: "evenGrid" }, "card")).kind).toBe("done");
+    expect(viewOf(deck.store)?.teamOpen).toBe("team-2");
+    expect(deck.unframed).toEqual([]);
+    expect(deck.hints.current()).toBeNull();
+  });
+
+  it("writes nothing the machine refused: its code answered, the view and its frames as they were", async () => {
+    const deck = await rig(deckWith({ focus: ["pane-1"] }));
+    const before = deck.store.getSnapshot();
+    const write = vi.spyOn(deck.writes, "write");
+    const asked = deck.door.calls.length;
+    deck.answer(2, { kind: "refused", refusal: { kind: "nothingToUndo" } });
+
+    expect(await deck.stage.shape("ws-1", "team-1", { kind: "undo" }, "card")).toEqual({ kind: "refused", refusal: { kind: "nothingToUndo" } });
+
+    expect(write).not.toHaveBeenCalled();
+    expect(deck.store.getSnapshot()).toBe(before);
+    expect(deck.door.calls).toHaveLength(asked);
+    expect(deck.hints.current()).toBeNull();
+  });
+
+  it("writes nothing when its ask got no answer: the action failed, logged", async () => {
+    const warn = vi.spyOn(log, "warn");
+    const deck = await rig(deckWith({ focus: ["pane-1"] }));
+    const before = deck.store.getSnapshot();
+    const write = vi.spyOn(deck.writes, "write");
+
+    expect(await deck.stage.shape("ws-1", "team-1", { kind: "evenGrid" }, "crumb")).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
+
+    expect(write).not.toHaveBeenCalled();
+    expect(deck.store.getSnapshot()).toBe(before);
+    expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining("evenGrid of team-1"));
+  });
+
+  it("writes nothing on the frames' fault: the view as it was, the action failed, its code logged and said in the hint channel", async () => {
+    const warn = vi.spyOn(log, "warn");
+    const deck = await rig(deckWith({ focus: ["pane-1"] }));
+    const before = deck.store.getSnapshot();
+    deck.door.fail({ kind: "refused", why: { kind: "noChrome" } });
+    deck.answer(2, { kind: "applied", step: { kind: "evenGrid" } });
+
+    expect(await deck.stage.shape("ws-1", "team-1", { kind: "evenGrid" }, "crumb")).toEqual({
+      kind: "failed",
+      fault: { kind: "refused", why: { kind: "noChrome" } },
+    });
+
+    expect(deck.store.getSnapshot()).toBe(before);
+    expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining('"noChrome"'));
+    expect(deck.hints.current()).toEqual({ kind: "stageFailed", fault: { kind: "refused", why: { kind: "noChrome" } } });
   });
 });

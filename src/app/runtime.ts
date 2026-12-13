@@ -48,7 +48,7 @@ import { artifactChanges } from "./artifacts/changes";
 import { artifactsEnableStatus } from "./artifacts/enableStatus";
 import { announceArtifact } from "./artifacts/producers";
 import { artifactsDisable, artifactsEnable } from "../ipc/artifacts";
-import { arrangementFeed as feedArrangement, arrangementFrame, arrangementSubscribe, arrangementTile } from "../ipc/arrangement";
+import { arrangementAsk, arrangementFeed as feedArrangement, arrangementFrame, arrangementSubscribe, arrangementTile } from "../ipc/arrangement";
 import { createArrangementFeed, probeChrome } from "./arrangementFeed";
 import { createStageFrames } from "./stageFrames";
 import { createWindowPhase } from "./windowPhase";
@@ -248,8 +248,9 @@ export function createAppRuntime(
   const hints = createHintChannel();
   // The stage's writer: the view's actions that move a frame's key — a team
   // entered or left, a pane minimized, back from the tray, maximized, woken,
-  // revealed — each one write of that queue.
-  const stageActions = createStageActions(deckWrites, hints);
+  // revealed, a team's shape asked of the arrangement — each one write of
+  // that queue.
+  const stageActions = createStageActions(deckWrites, hints, { ask: arrangementAsk });
   const paneViewActions = createPaneViewActions(stageActions, paneInputFocus);
   // A deck command is durable only once a saved deck at or past its
   // revision is on disk: the machine hears every save — again after a

@@ -94,7 +94,9 @@ function stageOver(deck: ReturnType<typeof createDeckStore>) {
   const queue = deckQueue(deck);
   const hints = createHintChannel();
   disposals.push(queue.dispose, hints.dispose);
-  return { stage: createStageActions(queue.writes, hints), door: queue.door };
+  // No item of a team's shape is chosen here: its ask answers nothing.
+  const arrangement = { ask: async () => ({ kind: "fault" as const, fault: { kind: "unreachable" as const } }) };
+  return { stage: createStageActions(queue.writes, hints, arrangement), door: queue.door };
 }
 
 /** Past every promise and timer queued so far. */
