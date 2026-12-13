@@ -59,9 +59,9 @@ function AgentDialogOnTeam({ held, ...props }: Omit<AgentDialogProps, "roles"> &
 
 function App({ runtime }: { runtime: AppRuntime }) {
   const controller = useAppController(runtime);
-  // The frames the stage lays its teams in: the stage shows once they are
-  // filled, as it waits for the deck to be ready.
-  const frames = useStageFrame();
+  // The frames the stage lays its teams in: the stage shows once the deck is
+  // ready and they are in for it.
+  const frames = useStageFrame(controller.ready);
   const { spawnPlugins, tasks } = runtime;
   // The resume picker's advisory live-registry ask — handed to the dialog
   // READY-MADE (the same seam the session search uses; a view never
@@ -207,7 +207,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
         <div className="deck__stage">
           {/* No stage until the frames of every workspace on it are in: the
               bar, the strip and the dock stand meanwhile. */}
-          {frames.filled && (
+          {frames.shows && (
             <DeckStage
               workspaces={deck.workspaces}
               activeId={deck.activeId}
