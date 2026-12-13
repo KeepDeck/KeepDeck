@@ -19,8 +19,8 @@
 //!   says which that was. An older message never overwrites a newer one.
 //! - THE MEMBERS ARE THE DECK'S. The page tells the teams of its deck, each
 //!   member in the deck's order and whether it is the lead, as it loaded
-//!   (`Deck`), then each team whose members changed (`Roster`) — a team
-//!   gone with none.
+//!   (`Deck`), then each team whose members changed (`Roster`). A team of
+//!   none is gone, on a deck as in a roster.
 //! - A TEAM'S SHAPE FOLLOWS ITS MEMBERS. Whenever a team's members are
 //!   told, its shape and its Undo step are reconciled with them — who left
 //!   goes, each newcomer stands by its rule — and the shape so reconciled is

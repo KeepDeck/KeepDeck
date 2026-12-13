@@ -11,7 +11,10 @@
 //!   as forms of the box's size, and each tile's hole as a form of the
 //!   stage's area;
 //! - [`machine`] — the one arrangement of the app: the chrome the page fed
-//!   it, the reference window, and the number of the last message it took;
+//!   it, the cell the window's display told it, the reference window, and
+//!   the number of the last message it took; each team's members, its shape
+//!   and its Undo step, and the forks heard arriving — kept in the shapes'
+//!   file behind its store port, written as its work;
 //! - [`reconcile`] — a team's shape reconciled with its members: who left
 //!   goes, each newcomer stands where its rule puts it;
 //! - [`shape`] — a team's shape: the even grid, the tree of splits the
