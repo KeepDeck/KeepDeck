@@ -1,0 +1,218 @@
+use keepdeck_lifecycle_api::{PaneId, TeamId};
+use proptest::collection::vec;
+use proptest::prelude::*;
+
+use super::{frame, framed, Frame, FrameAsk, FrameRefusal, Line, StageView};
+use crate::domain::chrome::{Chrome, Padding};
+use crate::domain::even;
+
+/// Far below a pixel, far above f64's noise on a box of a few thousand.
+const EPSILON: f64 = 1e-9;
+
+/// Each tile of `frame` as `[x, y, width, height]` in a box of `width` by
+/// `height`: its edges' forms resolved as the page's CSS resolves them.
+pub(super) fn boxes(frame: &Frame, width: f64, height: f64) -> Vec<[f64; 4]> {
+    let at = |lines: &[Line], line: u32, px: f64, size: f64| {
+        let line = lines[line as usize];
+        line.of * size + line.px + px
+    };
+    frame
+        .tiles
+        .iter()
+        .map(|tile| {
+            let left = at(&frame.across, tile.left.line, tile.left.px, width);
+            let right = at(&frame.across, tile.right.line, tile.right.px, width);
+            let top = at(&frame.down, tile.top.line, tile.top.px, height);
+            let bottom = at(&frame.down, tile.bottom.line, tile.bottom.px, height);
+            [left, top, right - left, bottom - top]
+        })
+        .collect()
+}
+
+fn chrome(gap: f64, top: f64, right: f64, bottom: f64, left: f64) -> Chrome {
+    Chrome {
+        gap,
+        padding: Padding {
+            top,
+            right,
+            bottom,
+            left,
+        },
+        header: 28.0,
+        border: 1.0,
+        tray_row: 30.0,
+        dock: 341.0,
+    }
+}
+
+/// Paddings that differ on every side, so a side taken for another shows.
+fn uneven() -> Chrome {
+    chrome(6.0, 2.0, 5.0, 7.0, 3.0)
+}
+
+fn ask(members: &[u64], hidden: &[u64], maximized: Option<u64>) -> FrameAsk {
+    FrameAsk {
+        team: TeamId("team-1".into()),
+        members: members.iter().copied().map(PaneId).collect(),
+        view: StageView {
+            hidden: hidden.iter().copied().map(PaneId).collect(),
+            maximized: maximized.map(PaneId),
+        },
+    }
+}
+
+fn panes(frame: &Frame) -> Vec<PaneId> {
+    frame.tiles.iter().map(|tile| tile.pane).collect()
+}
+
+fn assert_near(got: &[[f64; 4]], want: &[[f64; 4]]) {
+    assert_eq!(got.len(), want.len(), "{got:?} against {want:?}");
+    for (got, want) in got.iter().zip(want) {
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() <= EPSILON, "{got:?} against {want:?}");
+        }
+    }
+}
+
+#[test]
+fn a_maximized_member_stands_alone_on_the_whole_box_even_when_hidden() {
+    let whole = [[3.0, 2.0, 1000.0 - 3.0 - 5.0, 600.0 - 2.0 - 7.0]];
+    for hidden in [&[][..], &[2], &[1, 2, 3]] {
+        let laid = frame(&uneven(), &ask(&[1, 2, 3, 4], hidden, Some(2)));
+        assert_eq!(panes(&laid), [PaneId(2)], "hidden {hidden:?}");
+        assert_near(&boxes(&laid, 1000.0, 600.0), &whole);
+    }
+}
+
+#[test]
+fn a_maximized_pane_that_is_no_member_leaves_the_even_frame() {
+    let laid = frame(&uneven(), &ask(&[1, 2, 3], &[2], Some(9)));
+    assert_eq!(laid, frame(&uneven(), &ask(&[1, 2, 3], &[2], None)));
+    assert_eq!(panes(&laid), [PaneId(1), PaneId(3)]);
+}
+
+#[test]
+fn hidden_members_close_up_in_the_deck_s_order() {
+    let laid = frame(&uneven(), &ask(&[5, 3, 8, 1, 4], &[3, 4], None));
+    assert_eq!(panes(&laid), [PaneId(5), PaneId(8), PaneId(1)]);
+    // Laid as if the hidden ones were not there at all: no place is kept.
+    let without = frame(&uneven(), &ask(&[5, 8, 1], &[], None));
+    assert_near(
+        &boxes(&laid, 1000.0, 600.0),
+        &boxes(&without, 1000.0, 600.0),
+    );
+}
+
+#[test]
+fn an_empty_team_and_one_all_hidden_have_no_tiles() {
+    assert_eq!(panes(&frame(&uneven(), &ask(&[], &[], None))), []);
+    assert_eq!(panes(&frame(&uneven(), &ask(&[1, 2], &[2, 1], None))), []);
+    assert_eq!(panes(&frame(&uneven(), &ask(&[], &[], Some(1)))), []);
+}
+
+#[test]
+fn rows_of_one_length_share_their_lines_and_a_shorter_last_row_has_its_own() {
+    // Nine: three rows of three, on the box's two lines and two boundaries
+    // each way.
+    let nine = frame(&uneven(), &ask(&[1, 2, 3, 4, 5, 6, 7, 8, 9], &[], None));
+    assert_eq!((nine.across.len(), nine.down.len()), (4, 4));
+    for row in nine.tiles.chunks(3) {
+        let edges: Vec<_> = row.iter().map(|tile| (tile.left, tile.right)).collect();
+        let first: Vec<_> = nine.tiles[..3]
+            .iter()
+            .map(|tile| (tile.left, tile.right))
+            .collect();
+        assert_eq!(edges, first);
+    }
+    // Five: a row of three, then a row of two on a boundary of its own,
+    // halfway across.
+    let five = frame(&uneven(), &ask(&[1, 2, 3, 4, 5], &[], None));
+    assert_eq!((five.across.len(), five.down.len()), (5, 3));
+    let half = five.tiles[3].right.line;
+    assert_eq!(five.tiles[4].left.line, half);
+    assert_eq!(five.across[half as usize].of, 0.5);
+}
+
+#[test]
+fn no_chrome_no_frames() {
+    assert_eq!(
+        framed(None, 3, &[ask(&[1], &[], None)]),
+        Err(FrameRefusal::NoChrome)
+    );
+}
+
+#[test]
+fn frames_answer_their_asks_in_order_as_of_the_rev() {
+    let asks = [
+        ask(&[1, 2, 3], &[], None),
+        ask(&[4], &[], None),
+        ask(&[5, 6], &[6], None),
+    ];
+    let answer = framed(Some(&uneven()), 7, &asks).expect("a chrome lays frames");
+    assert_eq!(answer.rev, 7);
+    let each: Vec<Frame> = asks.iter().map(|ask| frame(&uneven(), ask)).collect();
+    assert_eq!(answer.frames, each);
+}
+
+proptest! {
+    /// Whatever the team, its view, the box and the chrome: a tile for each
+    /// member shown, in the deck's order, and the tiles cover the box but
+    /// for the padding and the gaps — equal in a row, rows of equal height.
+    #[test]
+    fn the_tiles_leave_no_hole(
+        hidden in vec(any::<bool>(), 0..=20),
+        maximized in proptest::option::of(0usize..24),
+        width in 200.0f64..4000.0,
+        height in 150.0f64..3000.0,
+        gap in 0.0f64..=24.0,
+        top in 0.0f64..=24.0,
+        right in 0.0f64..=24.0,
+        bottom in 0.0f64..=24.0,
+        left in 0.0f64..=24.0,
+    ) {
+        // Ids against the deck's order, so the order kept is the deck's.
+        let n = hidden.len();
+        let members: Vec<u64> = (1..=n as u64).rev().collect();
+        let hiding: Vec<u64> = members.iter().zip(&hidden).filter(|(_, hide)| **hide).map(|(id, _)| *id).collect();
+        let maximized = maximized.map(|i| i as u64 + 1);
+        let laid = frame(&chrome(gap, top, right, bottom, left), &ask(&members, &hiding, maximized));
+
+        let shown: Vec<PaneId> = match maximized {
+            Some(id) if members.contains(&id) => vec![PaneId(id)],
+            _ => members.iter().filter(|id| !hiding.contains(id)).copied().map(PaneId).collect(),
+        };
+        prop_assert_eq!(panes(&laid), shown.clone());
+
+        let near = |a: f64, b: f64| (a - b).abs() <= EPSILON;
+        let tiles = boxes(&laid, width, height);
+        let mut rest = tiles.as_slice();
+        let rows = even::rows(shown.len());
+        let mut above: Option<[f64; 4]> = None;
+        for (r, &k) in rows.iter().enumerate() {
+            let (row, after) = rest.split_at(k);
+            rest = after;
+            let first = row[0];
+            for tile in row {
+                prop_assert!(near(tile[1], first[1]) && near(tile[3], first[3]), "row {}: {:?}", r, row);
+                prop_assert!(near(tile[2], row[0][2]), "row {}'s widths: {:?}", r, row);
+            }
+            prop_assert!(near(first[0], left), "row {} starts off the padding: {:?}", r, row);
+            for pair in row.windows(2) {
+                prop_assert!(near(pair[1][0] - (pair[0][0] + pair[0][2]), gap), "row {}'s gap: {:?}", r, row);
+            }
+            let last = row[k - 1];
+            prop_assert!(near(last[0] + last[2], width - right), "row {} ends off the padding: {:?}", r, row);
+            match above {
+                None => prop_assert!(near(first[1], top), "the first row starts off the padding: {:?}", row),
+                Some(above) => {
+                    prop_assert!(near(first[1] - (above[1] + above[3]), gap), "the gap above row {}: {:?}", r, row);
+                    prop_assert!(near(first[3], above[3]), "row {}'s height: {:?}", r, row);
+                }
+            }
+            above = Some(first);
+        }
+        if let Some(last) = above {
+            prop_assert!(near(last[1] + last[3], height - bottom), "the last row ends off the padding: {:?}", last);
+        }
+    }
+}

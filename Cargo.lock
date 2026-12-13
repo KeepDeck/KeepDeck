@@ -3022,6 +3022,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "keepdeck-arrangement"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-lifecycle-api",
+ "keepdeck-purity",
+ "proptest",
+ "serde",
+ "ts-rs",
+]
+
+[[package]]
 name = "keepdeck-env"
 version = "0.1.0"
 dependencies = [

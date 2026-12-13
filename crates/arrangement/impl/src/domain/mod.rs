@@ -1,0 +1,12 @@
+//! The arrangement's rules. Pure: no IO, no clock, nothing of the
+//! infrastructure — `tests/domain_is_pure.rs` holds it to that.
+//!
+//! - [`chrome`] — the numbers of the page's chrome a frame is laid in, and
+//!   the reference window;
+//! - [`even`] — the even grid: how many tiles stand in each row;
+//! - [`frame`] — the frame of a team: its tiles, and the lines they stand on
+//!   as forms of the box's size.
+
+pub mod chrome;
+pub mod even;
+pub mod frame;
