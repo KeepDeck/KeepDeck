@@ -395,6 +395,7 @@ fn compose<R: tauri::Runtime>(
             app_updater::app_update_install,
             app_updater::app_update_discard,
             arrangement::arrangement_feed,
+            arrangement::arrangement_ask,
             arrangement::arrangement_subscribe,
             arrangement::arrangement_frame,
             arrangement::arrangement_tile,

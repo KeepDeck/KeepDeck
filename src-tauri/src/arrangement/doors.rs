@@ -1,15 +1,16 @@
 //! The arrangement's doors for the page, thin: each decodes, calls the
 //! arrangement and encodes its answer — no rule in their bodies. The feed
-//! waits for the machine's answer to an arrival, so it is async: an async
+//! and the ask wait for the machine's answer, so they are async: an async
 //! door decodes its call on a task of its own, and two calls may reach the
 //! machine in either order — the page sends each message of its feed once
 //! the last was answered, so they reach it in the order sent.
 
 use keepdeck_arrangement::domain::frame::{FrameAsk, FrameRefusal, Framed};
-use keepdeck_arrangement::domain::machine::Snapshot;
+use keepdeck_arrangement::domain::machine::{Intent, Outcome, Snapshot};
 use keepdeck_arrangement::domain::tile::{FirstSize, TileAsk, TileRefusal};
 use keepdeck_arrangement::infrastructure::Arrangement;
 use keepdeck_fsm_runtime::request::Response;
+use keepdeck_lifecycle_api::TeamId;
 use keepdeck_window::infrastructure::WindowFrame;
 use serde::Serialize;
 use tauri::ipc::Channel;
@@ -49,6 +50,17 @@ pub async fn arrangement_feed(
             Ok(Fed::Arrived { arrival })
         }
     }
+}
+
+/// The page asks `intent` of `team`'s arrangement: answered with its
+/// outcome, a refusal with its code included.
+#[tauri::command]
+pub async fn arrangement_ask(
+    arrangement: State<'_, Arrangement>,
+    team: TeamId,
+    intent: Intent,
+) -> Result<Outcome, NoAnswer> {
+    answered(arrangement.ask(team, intent).await)
 }
 
 /// The page's channel for the machine's snapshot: told it as it stands, then

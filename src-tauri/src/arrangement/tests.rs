@@ -9,9 +9,10 @@
 //! machine alone, started as setup starts it on the test's home: the feed
 //! door numbers the page's messages and answers a fork's arrival once it is
 //! in the shapes' file, which the machine started again stands the fork by;
-//! the member the page seats at the head's place is the lead; and the frame
-//! door lays a team in the shape kept for it. The rules themselves are the
-//! crate's tests'.
+//! the member the page seats at the head's place is the lead; the frame
+//! door lays a team in the shape kept for it; and the ask door answers an
+//! intent with the machine's outcome. The rules themselves are the crate's
+//! tests'.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -22,7 +23,9 @@ use std::time::Duration;
 use keepdeck_arrangement::domain::chrome::{Chrome, Padding, Reference};
 use keepdeck_arrangement::domain::frame::{frame, FrameAsk, FrameRefusal, StageView};
 use keepdeck_arrangement::domain::machine::store::{Doc, Read, ShapeStore};
-use keepdeck_arrangement::domain::machine::{Arrival, Snapshot, State, TeamShape};
+use keepdeck_arrangement::domain::machine::{
+    Arrival, Intent, Outcome, Refusal, Snapshot, State, TeamShape,
+};
 use keepdeck_arrangement::domain::shape::{Axis, Part, Shape, Tree};
 use keepdeck_arrangement::domain::tile::{FirstSize, Missing, StageMeasure, TileAsk};
 use keepdeck_arrangement::infrastructure::store::FileShapeStore;
@@ -42,7 +45,9 @@ use tauri::test::MockRuntime;
 use tauri::{AppHandle, Manager};
 
 use super::feed::{Fed, Feed, PageMember, PageRoster};
-use super::{arrangement_feed, arrangement_frame, arrangement_subscribe, arrangement_tile};
+use super::{
+    arrangement_ask, arrangement_feed, arrangement_frame, arrangement_subscribe, arrangement_tile,
+};
 use crate::session_machine::SessionMachine;
 use crate::terminal_core::recording::{RecordingWindow, Told, CELL, SCALE};
 use crate::terminal_core::tests::{
@@ -861,4 +866,19 @@ fn the_frame_door_lays_a_team_in_the_shape_kept_for_it() {
     let arranged = frame(&CHROME, &ask, &Shape::Custom(arranged()));
     assert_ne!(arranged, frame(&CHROME, &ask, &Shape::Even));
     assert_eq!(framed.frames, [arranged]);
+}
+
+/// The ask door answers with the machine's outcome, a refusal with its code:
+/// a team with nothing done to it has nothing to undo.
+#[test]
+fn the_ask_door_answers_undo_on_a_fresh_machine_with_nothing_to_undo() {
+    let app = started();
+    let undone = tauri::async_runtime::block_on(arrangement_ask(app.state(), team(), Intent::Undo));
+
+    assert_eq!(
+        undone.expect("the machine answered"),
+        Outcome::Refused {
+            refusal: Refusal::NothingToUndo
+        }
+    );
 }
