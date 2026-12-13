@@ -56,7 +56,10 @@ pub enum Phase {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
-    /// The frame kept, or the default when none was.
+    /// The frame last asked to be kept: the one read, or the default when
+    /// none was, until a quiet asks for another. A save that did not land is
+    /// not told: the same frame settled again asks no save, so it reaches
+    /// the disk only once the window changes.
     pub saved: Frame,
     pub phase: Phase,
     /// How many times the window has settled.
