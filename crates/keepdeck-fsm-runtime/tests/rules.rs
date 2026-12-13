@@ -1,7 +1,7 @@
 //! The runtime's rules, each on the smallest machine that shows it. Every rule
 //! in the README names its test here.
 use keepdeck_fsm::{stay, to, Next, Owed};
-use keepdeck_fsm_runtime::{supervised, At, Effects, Events, Latest, Runtime};
+use keepdeck_fsm_runtime::{supervised, within, At, Effects, Events, Latest, Runtime};
 use std::future::Future;
 use std::sync::{mpsc as std_mpsc, Arc, Mutex, OnceLock};
 use std::task::{Context, Waker};
@@ -538,4 +538,27 @@ fn writes_that_come_in_the_order_asked_all_run() {
         latest.run(at, || ran.lock().unwrap().push(n + 1));
     }
     assert_eq!(*ran.lock().unwrap(), [1, 2, 3]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn work_past_its_limit_has_no_answer_and_work_within_it_has_its_own() {
+    let limit = Duration::from_secs(5);
+    let stuck = within(limit, std::future::pending::<Result<u8, String>>());
+    let stuck = tokio::time::timeout(limit * 2, stuck).await;
+    assert_eq!(
+        stuck,
+        Ok(Err("not done within 5 s".to_string())),
+        "ended by its own limit"
+    );
+    let late = within(limit, async {
+        tokio::time::sleep(limit - Duration::from_millis(1)).await;
+        Ok(7)
+    });
+    assert_eq!(
+        late.await,
+        Ok(7),
+        "an answer just inside the limit is its own"
+    );
+    let refused = within(limit, async { Err::<u8, _>("refused".to_string()) });
+    assert_eq!(refused.await, Err("refused".to_string()));
 }

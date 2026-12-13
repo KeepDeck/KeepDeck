@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use keepdeck_fsm_runtime::{supervised, Effects, Events, Latest};
+use keepdeck_fsm_runtime::{supervised, within, Effects, Events, Latest};
 
 use super::PendingReplies;
 use crate::domain::file::FolderFault;
@@ -70,8 +70,11 @@ impl Effects<Effect, Event> for Handler {
             Effect::Load => {
                 let (folder, briefed) = (Arc::clone(&self.folder), Arc::clone(&self.briefed));
                 events.spawn(async move {
-                    let read = tokio::time::timeout(LOAD_LIMIT, supervised(move || Ok((folder.read(), briefed.load()))));
-                    let read = read.await.unwrap_or_else(|_| Err(format!("not done within {} s", LOAD_LIMIT.as_secs())));
+                    let read = within(
+                        LOAD_LIMIT,
+                        supervised(move || Ok((folder.read(), briefed.load()))),
+                    )
+                    .await;
                     let (files, briefed) = match read {
                         Ok((files, briefed)) => (Ok(files), briefed),
                         Err(none) => (Err(none), None),

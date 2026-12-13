@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use keepdeck_fsm_runtime::{supervised, Effects, Events};
+use keepdeck_fsm_runtime::{supervised, within, Effects, Events};
 
 use super::{PendingCommands, PendingReplies};
 use crate::domain::machine::{BoardStore, BoardWrite, DropFault, Effect, Event, LoadFault, Read, ReadFailure, WriteOutcome};
@@ -52,7 +52,7 @@ async fn bounded<T: Send + 'static>(limit: Option<Duration>, work: impl FnOnce()
     let work = supervised(move || Ok(work()));
     match limit {
         None => work.await,
-        Some(limit) => tokio::time::timeout(limit, work).await.unwrap_or_else(|_| Err(format!("not done within {} s", limit.as_secs()))),
+        Some(limit) => within(limit, work).await,
     }
 }
 
