@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { DeckState } from "../domain/deck";
 import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
-import type { ArrangementFeed } from "./arrangementFeed";
 import { createDeckStore } from "./deckStore";
-import { createDeckWrites } from "./deckWrites";
-import { createStageFrames } from "./stageFrames";
+import { deckQueue } from "./deckWrites.test-support";
 import { frameDoor, type FrameDoor } from "./stageFrames.test-support";
 
 /** One workspace, its team of three open. */
@@ -13,12 +11,6 @@ const DECK = deckState({
   activeId: "ws-1",
   viewByWs: { "ws-1": { teamOpen: "team-1" } },
 });
-
-/** The feed's gate, open: the machine took this page's chrome. */
-const TAKEN: Pick<ArrangementFeed, "taken" | "subscribe"> = {
-  taken: () => Promise.resolve(),
-  subscribe: () => () => {},
-};
 
 /** Past every promise and timer queued so far. */
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -40,27 +32,15 @@ afterEach(() => {
 });
 
 /**
- * The queue over the real deck store and the real frames, through `door`;
- * the frames started, as the runtime starts them, and the first fill given
- * its turn. `unframed` is a listener of the store's: on every change of the
- * deck it notes the revision, should a frame of that deck not be in.
+ * The queue over the real deck store and the real frames, through `door`
+ * (deckQueue), the first fill given its turn.
  */
 async function rig(door: FrameDoor = frameDoor()) {
   const store = createDeckStore(DECK);
-  const frames = createStageFrames({ deck: store, door: door.door, feed: TAKEN });
-  frames.start();
-  const writes = createDeckWrites(store, frames);
-  const unframed: number[] = [];
-  const stop = store.subscribe(() => {
-    if (!frames.filled()) unframed.push(store.revision());
-  });
-  disposals.push(() => {
-    stop();
-    writes.dispose();
-    frames.dispose();
-  });
+  const queue = deckQueue(store, door);
+  disposals.push(queue.dispose);
   await flush();
-  return { store, writes, door, unframed };
+  return { store, ...queue };
 }
 
 describe("the queue", () => {
