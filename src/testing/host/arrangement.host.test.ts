@@ -145,7 +145,7 @@ describe("a tile's size, on the host", () => {
 
   it("measures the stage marked by the settled window the shell stands in, and shows a tile's terminal in its hole's form at it — counted as the tile door counts it", async () => {
     const d = (deck = await startDeck(host(), { sizes: true }, { stage: STAGE, lay: "tiles" }));
-    const phase = d.runtime.windowPhase.phase();
+    const phase = d.windowPhase();
     expect(phase?.settled).toBe(true);
     expect(d.runtime.stageMeasure.current()).toEqual({ area: STAGE, n: phase?.n, dock: false });
 

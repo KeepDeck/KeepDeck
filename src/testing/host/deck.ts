@@ -24,6 +24,7 @@ import type { HoleForm } from "../../ipc/generated/terminal/HoleForm";
 import type { Press } from "../../ipc/generated/terminal/Press";
 import type { StageArea } from "../../ipc/generated/terminal/StageArea";
 import type { Size } from "../../ipc/generated/window/Size";
+import type { WindowPhase } from "../../ipc/generated/window/WindowPhase";
 import type { PaneLaunch, PaneSessionState, PaneSpawnSpec, PtyManager } from "../../app/ptyManager";
 import { probeChrome } from "../../app/arrangementFeed";
 import type { AppRuntime } from "../../app/runtime";
@@ -197,6 +198,9 @@ export interface Deck {
   settled(): boolean;
   /** The first workspace's phase as the page last heard the machine say it. */
   workspacePhase(): string | null;
+  /** The window's phase as the harness last heard the window's machine say
+   * it, on a subscription of its own — none before the first. */
+  windowPhase(): WindowPhase | null;
   /** Type a line into the pane's terminal, as a person's text — dictation,
    * an input method — then Enter: its process reads it. No key a person
    * pressed. Nothing, for a pane with no live session. */
@@ -469,6 +473,7 @@ export async function startDeck(
   const { askLease, previewIntent } = await import("../../ipc/lifecycle");
   const { openSession } = await import("../../ipc/session");
   const { inputTerminal, layoutTerminals } = await import("../../ipc/terminal");
+  const { windowSubscribe } = await import("../../ipc/window");
   const { pluginLaunch } = await import("../../app/plugins/pluginSessions");
   const { peekPaneSpawnSpec } = await import("../../app/spawnSpecs");
   const settings = await import("../../app/settingsManager");
@@ -512,15 +517,17 @@ export async function startDeck(
   // What the display shows from here on is this page life's.
   const shownFrom = host.tape.length;
   // The app's styles in a document of their own: the host's page loads none
-  // of them. It is shown in the window's view: its viewport is sized as the
-  // view each phase the page hears says, and the window's phase on the page
-  // lays the shell by it and says whether the shell stands in that view.
-  // The stage is measured as the page's surface measures it in each frame:
-  // its area — the window's view's, unless the scenario names another, less
-  // the docked dock's column where the app draws one in the workspace on
-  // screen — whether that column stands, and the settled window the shell
-  // stands in the view of, as the phase's own fact says it then — unless
-  // the scenario measures it itself.
+  // of them. It is shown in the window's view, as a window shows its web
+  // view: the harness hears the window's machine itself, on a subscription
+  // of its own, and sizes the viewport as the view each phase says; the
+  // window's phase on the page hears the same machine, lays the shell by
+  // the phase and the viewport and says whether the shell stands in that
+  // view. The stage is measured as the page's surface measures it in each
+  // frame: its area — the window's view's, unless the scenario names
+  // another, less the docked dock's column where the app draws one in the
+  // workspace on screen — whether that column stands, and the settled
+  // window the shell stands in the view of, as the phase's own fact says it
+  // then — unless the scenario measures it itself.
   const page = styledDocument();
   /** The docked dock's column, as the page's styles size it. */
   const dockWidth = probeChrome(page)?.dock ?? 0;
@@ -531,24 +538,31 @@ export async function startDeck(
     const mode = settings.getSettings()?.dockMode ?? DEFAULT_SETTINGS.dockMode;
     return dockColumn({ open: viewByWs[activeId]?.dock ?? false, tabs: runtime.plugins.pluginRegistries.dockTabs.list().length, mode });
   };
+  /** The window's phase as the harness last heard it. */
+  let windowPhase: WindowPhase | null = null;
+  let hearing = true;
   const measureStage = () => {
-    const view = runtime.windowPhase.phase()?.view ?? null;
+    const view = windowPhase?.view ?? null;
     if (view === null || !measured) return;
     const dock = dockStands();
     const area = besideDock(stage ?? stageIn(view), dock ? dockWidth : null);
     runtime.stageMeasure.set({ area, n: runtime.windowPhase.inView(), dock });
   };
-  const showInView = () => {
-    const view = runtime.windowPhase.phase()?.view ?? null;
-    if (view === null) return;
-    sizeViewport(page, view);
+  await windowSubscribe((phase) => {
+    if (!hearing) return;
+    windowPhase = phase;
+    if (phase.view === null) return;
+    sizeViewport(page, phase.view);
     measureStage();
-  };
-  // Shown in each window's phase's view, and measured anew then and on each
-  // move of what stands beside the stage — before a layout of the same move
-  // is laid.
+  });
+  // Shown in each window's phase's view, and measured anew then, on each
+  // shell the page lays and on each move of what stands beside the stage —
+  // before a layout of the same move is laid.
   const stopMeasuring = [
-    runtime.windowPhase.subscribe(showInView),
+    () => {
+      hearing = false;
+    },
+    runtime.windowPhase.subscribe(measureStage),
     runtime.deckStore.subscribe(measureStage),
     runtime.plugins.pluginRegistries.dockTabs.subscribe(measureStage),
     settings.subscribeSettings(measureStage),
@@ -665,7 +679,7 @@ export async function startDeck(
   await host.until(
     "the shell stands in the settled window's view, the stage measured in it",
     () => {
-      const phase = runtime.windowPhase.phase();
+      const phase = windowPhase;
       return phase?.settled === true && runtime.windowPhase.inView() === phase.n && (!measured || runtime.stageMeasure.current()?.n === phase.n);
     },
     15_000,
@@ -827,6 +841,7 @@ export async function startDeck(
       const phase = typeof phases === "object" && phases !== null ? Reflect.get(phases, workspace().id) : null;
       return typeof phase === "string" ? phase : null;
     },
+    windowPhase: () => windowPhase,
     type,
     holdsPlan: (paneId) => peekPaneSpawnSpec(paneId) !== undefined,
     plan: (paneId) => peekPaneSpawnSpec(paneId),

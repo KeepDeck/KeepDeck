@@ -34,8 +34,6 @@ export interface WindowPhaseOnPage {
    *  window's viewport, from now on; a subscription that failed is made
    *  again. Once per page life. */
   start(page: Document): void;
-  /** The phase last heard; none before the first. */
-  phase(): WindowPhase | null;
   /** The settled window whose view the shell stands in now; none while it
    *  follows the viewport. */
   inView(): number | null;
@@ -88,7 +86,6 @@ export function createWindowPhase(doors: WindowPhaseDoors): WindowPhaseOnPage {
         (error) => log.warn("web:window", `subscribing to the window's phase failed: ${String(error)}`),
       );
     },
-    phase: () => phase,
     inView: () => inView,
     subscribe(listener) {
       listeners.add(listener);

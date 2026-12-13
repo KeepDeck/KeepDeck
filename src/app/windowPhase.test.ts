@@ -59,11 +59,10 @@ afterEach(() => {
 describe("the window's phase on the page", () => {
   it("lays the shell as shellBox decides: in the settled window's view, to the fraction", () => {
     const { owner, tell } = started(1280, 800);
-    expect(owner.phase()).toBeNull();
+    expect(shell(), "no phase heard: the shell follows the viewport").toEqual({ width: "", height: "" });
     expect(owner.inView()).toBeNull();
 
     tell(settled(3, 1280.5, 799.5));
-    expect(owner.phase()).toEqual(settled(3, 1280.5, 799.5));
     expect(shell()).toEqual({ width: "1280.5px", height: "799.5px" });
     expect(owner.inView()).toBe(3);
 
