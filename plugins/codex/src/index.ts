@@ -30,7 +30,7 @@ import {
   normalizeCodexStatus,
   renderCodexMail,
 } from "./status";
-import { findRolloutById, newestRollouts } from "./store";
+import { findRolloutById } from "./store";
 import { codexTail } from "./tail";
 import {
   codexUsageWatches,
@@ -196,12 +196,6 @@ export function registerCodex(ctx: CodexPorts): void {
         // A subagent thread writes a rollout of its own; the parent's names
         // it, and this is the same search a fork's source is found by.
         locate: (threadId) => findRolloutById(ctx, threadId),
-        // A rollout records the ACCOUNT's limits, so the newest files on
-        // disk are worth reading before any pane exists. Ten because a
-        // just-launched session writes its rollout before its first turn:
-        // the newest file can be empty of limits while the real last word
-        // sits a file or two back.
-        sweep: () => newestRollouts(ctx, 10),
       },
       limits: {
         read: () => readCodexLimits(ctx.services.rpc),

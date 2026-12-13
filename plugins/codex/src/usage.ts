@@ -11,7 +11,6 @@ import {
   percentWindow,
   reportedLimits,
   utcMonthBefore,
-  type AccountUsage,
   type CallTokens,
   type CarriedRecord,
   type LimitsNormalizer,
@@ -27,9 +26,8 @@ import {
 /**
  * Codex usage normalizer — this plugin owns the rollout-record schema, both
  * halves of it: which records carry the numbers (declared below) and what
- * they mean. A `token_count` brings the account's windows and the pane's
- * context; a `token_usage_record` is one call, run on the model the latest
- * `turn_context` names.
+ * they mean. A `token_count` brings the pane's context. A
+ * `token_usage_record` is one call on the latest `turn_context` model.
  */
 
 /**
@@ -79,64 +77,54 @@ export const codexUsageWatches: readonly TailWatch[] = [
       { key: "type", equals: "event_msg" },
       { key: "payload.type", equals: "token_count" },
     ],
-    keep: ["payload"],
+    keep: ["payload.type", "payload.info.model_context_window", "payload.info.last_token_usage.total_tokens"],
     lane: "usage",
   },
 ];
 
-/** One rate_limits window ({used_percent, window_minutes, resets_at
- * seconds}) → normalized, or null when the shape is off. */
-function window(value: unknown): UsageWindow | null {
-  if (!isJsonRecord(value)) return null;
-  return percentWindow({
-    usedPct: value.used_percent,
-    resetsAtSeconds: value.resets_at,
-    windowMinutes: asFiniteNumber(value.window_minutes) ?? null,
-  });
-}
-
-/** One app-server rate-limit window. Generated schemas call the duration
- * `windowDurationMins`; an older documented shape used `windowMinutes`, so
- * tolerate both while keeping the official camelCase wire otherwise. */
-function appServerWindow(value: unknown): UsageWindow | null {
-  if (!isJsonRecord(value)) return null;
-  return percentWindow({
-    usedPct: value.usedPercent,
-    resetsAtSeconds: value.resetsAt,
-    windowMinutes:
-      asFiniteNumber(value.windowDurationMins) ??
-      asFiniteNumber(value.windowMinutes) ??
-      null,
-  });
-}
-
-/** The bucket this plugin reports, and only it: codex's own, `codex` — the
- * one a session's events are read for too, so both report the same limits.
- * The multi-bucket map's `codex`, or the backward-compatible `rateLimits`
- * when it is codex's (an older answer names no bucket: codex's own). */
-function appServerSnapshot(response: Record<string, unknown>): unknown {
-  const buckets = isJsonRecord(response.rateLimitsByLimitId) ? response.rateLimitsByLimitId : undefined;
-  if (buckets && isJsonRecord(buckets[CODEX_BUCKET])) return buckets[CODEX_BUCKET];
-  const single = response.rateLimits;
-  return isJsonRecord(single) && bucketId(single.limitId) === CODEX_BUCKET ? single : null;
-}
-
-/** codex's own rate-limit bucket. Codex meters some models apart under
- * buckets of their own (`codex_bengalfox`), each with its own windows. */
 const CODEX_BUCKET = "codex";
 
-/** A bucket's id, trimmed and lowercase as codex compares them, and an
- * unnamed one codex's own, as codex reads it. */
-function bucketId(value: unknown): string {
-  return asNonEmptyString(value)?.trim().toLowerCase() || CODEX_BUCKET;
+/** The compatibility view may name another bucket if Codex's own is
+ * missing. A map, when supplied, decides which entry to read. */
+function appServerSnapshot(response: Record<string, unknown>): Record<string, unknown> | null {
+  const buckets = response.rateLimitsByLimitId;
+  if (buckets != null && !isJsonRecord(buckets)) return null;
+  const snapshot = buckets == null ? response.rateLimits : buckets[CODEX_BUCKET];
+  if (!isJsonRecord(snapshot)) return null;
+  const id = snapshot.limitId;
+  if (id != null && (typeof id !== "string" || id.trim().toLowerCase() !== CODEX_BUCKET)) return null;
+  return snapshot;
 }
 
-/** A window with its meter: codex's bucket and the role it is reported
- * under (`codex/primary`) — the names codex itself keeps a limit by, the
- * same in the account read and in a session's events. A role carries no
- * length: a weekly-only plan reports its week as `primary`. */
+/** A null field explicitly states there is no bar. An unreadable field
+ * (undefined) invalidates the entire snapshot, including any removals. */
+type WindowReading = UsageWindow | null | undefined;
+
+function validReset(seconds: number): boolean {
+  return Number.isSafeInteger(seconds) && seconds >= 0 && Number.isFinite(new Date(seconds * 1000).getTime());
+}
+
+function appServerWindow(value: unknown): WindowReading {
+  if (value === null) return null;
+  if (!isJsonRecord(value)) return undefined;
+  if (typeof value.usedPercent !== "number" || value.usedPercent < 0) return undefined;
+  const minutes = value.windowDurationMins ?? value.windowMinutes ?? null;
+  if (minutes !== null && (typeof minutes !== "number" || !Number.isSafeInteger(minutes) || minutes <= 0)) return undefined;
+  const reset = value.resetsAt;
+  if (reset != null && (typeof reset !== "number" || !validReset(reset))) return undefined;
+  return percentWindow({ usedPct: value.usedPercent, resetsAtSeconds: reset, windowMinutes: minutes }) ?? undefined;
+}
+
 function metered(window: UsageWindow | null, role: string): UsageWindow | null {
   return window && { ...window, meter: `${CODEX_BUCKET}/${role}` };
+}
+
+/** Codex sends decimal amounts. Number("0x0") or Number(" ") would
+ * falsely confirm a zero cap and erase the cached monthly allowance. */
+function allowanceCount(value: unknown): number | undefined {
+  if (typeof value === "string" && !/^\d+(?:\.\d+)?$/.test(value)) return undefined;
+  const count = asCount(value);
+  return count !== undefined && count >= 0 ? count : undefined;
 }
 
 /**
@@ -161,25 +149,19 @@ function metered(window: UsageWindow | null, role: string): UsageWindow | null {
  * its reset — Dec 1 to Jan 1 is 31 days, Feb 1 to Mar 1 28 — and states no
  * start without a reset.
  *
- * An uncapped account reports `limit: "unlimited"` (with 100% remaining),
- * and codex asks its clients to draw no bar for it: a share of no ceiling
- * is no reading, so it is no window — not a 0% one forever. It is still an
- * answer, though: "uncapped" lets the caller claim the account has no
- * limit, so a cap reported before does not stay standing.
- *
- * `credits` (prepaid balance) is left unread: no such account has been
- * observed, and a balance without a limit makes no percentage.
+ * An unlimited or zero cap has no percentage to display. Both explicitly
+ * replace a previous allowance, just as a null field does.
  */
-function planAllowanceWindow(value: unknown): UsageWindow | "uncapped" | null {
-  if (!isJsonRecord(value)) return null;
-  if (value.limit === "unlimited") return "uncapped";
-  // A limit that is PRESENT but zero (or negative) is an account with no
-  // usable quota — kimi's sibling reads the same shape as null, and a
-  // percentage of nothing is not a reading. Only a limit that is genuinely
-  // ABSENT may fall through to the percentage the provider computed itself.
-  const limit = asCount(value.limit);
-  if (limit !== undefined && limit <= 0) return null;
-  const resetsSeconds = asCount(value.resetsAt);
+function planAllowanceWindow(value: unknown): WindowReading {
+  if (value === null) return null;
+  if (!isJsonRecord(value)) return undefined;
+  const unlimited = value.limit === "unlimited";
+  for (const field of [unlimited ? undefined : value.limit, value.used, value.remaining, value.remainingPercent]) {
+    if (field !== undefined && allowanceCount(field) === undefined) return undefined;
+  }
+  const resetsSeconds = allowanceCount(value.resetsAt);
+  if (value.resetsAt != null && (resetsSeconds === undefined || !validReset(resetsSeconds))) return undefined;
+  if (unlimited || asCount(value.limit) === 0) return null;
   const resetsAt = resetsSeconds !== undefined ? resetsSeconds * 1000 : null;
   const month = {
     windowMinutes: PERIOD_MINUTES.month,
@@ -188,7 +170,7 @@ function planAllowanceWindow(value: unknown): UsageWindow | "uncapped" | null {
   const window = allowanceWindow(value, { resetsAt, ...month });
   if (window) return window;
   const remainingPct = asCount(value.remainingPercent);
-  if (remainingPct === undefined) return null;
+  if (remainingPct === undefined) return undefined;
   return {
     usedPct: clampPercent(100 - remainingPct),
     resetsAt,
@@ -205,32 +187,39 @@ export async function readCodexLimits(rpc: PluginRpc): Promise<LimitsRead> {
   return { body: answer.result, sourceAt: answer.sentAt };
 }
 
-/** Official `account/rateLimits/read` response → the same account domain
- * shape rollout events already produce. The app-server schema is generated
- * per installed Codex version, so malformed/unsupported shapes are a quiet
- * null and the rollout/cache fallback keeps working. */
+/** Pre-0.137 snapshots have the two rolling slots and no spend control.
+ * Never interpret a missing allowance on a newer envelope as a lifted cap. */
+function rollingOnlySchema(response: Record<string, unknown>, snapshot: Record<string, unknown>): boolean {
+  return (
+    "rateLimitsByLimitId" in response &&
+    !("rateLimitResetCredits" in response) &&
+    "credits" in snapshot &&
+    "planType" in snapshot &&
+    !("spendControlReached" in snapshot)
+  );
+}
+
+/** An account report replaces all its meters together. Each role keeps
+ * its history, even when both windows have the same duration. */
 export const normalizeCodexRateLimits: LimitsNormalizer = (body, at) => {
   const response = parseJsonRecord(body);
   if (!response) return null;
   const snapshot = appServerSnapshot(response);
-  if (!isJsonRecord(snapshot)) return null;
-  // Every limit the account reports, as it reports them: the rolling 5h
-  // and week (Plus has both, Pro the week alone) and the monthly allowance
-  // (Enterprise) — whichever are there.
-  const plan = planAllowanceWindow(snapshot.individualLimit);
+  if (!snapshot) return null;
+
+  const primary = appServerWindow(snapshot.primary);
+  const secondary = appServerWindow(snapshot.secondary);
+  if (primary === undefined || secondary === undefined) return null;
+  const legacy = snapshot.individualLimit === undefined && rollingOnlySchema(response, snapshot);
+  if (legacy && !primary && !secondary) return null;
+  const plan = legacy ? null : planAllowanceWindow(snapshot.individualLimit);
+  if (plan === undefined) return null;
+
   const windows = [
-    metered(appServerWindow(snapshot.primary), "primary"),
-    metered(appServerWindow(snapshot.secondary), "secondary"),
-    plan === "uncapped" ? null : metered(plan, "individualLimit"),
-  ].filter((candidate): candidate is UsageWindow => candidate !== null);
-  // No ceiling and nothing else is a claim of no windows — it replaces
-  // whatever cap was reported before, where silence would leave it on
-  // screen. So is a full read that names every limit null in so many
-  // words: a lifted cap leaves the allowance null beside the null rolling
-  // windows. A field absent (an older codex) or malformed is no claim.
-  const statesNone =
-    snapshot.primary === null && snapshot.secondary === null && snapshot.individualLimit === null;
-  if (windows.length === 0) return plan === "uncapped" || statesNone ? reportedLimits([], at) : null;
+    metered(primary, "primary"),
+    metered(secondary, "secondary"),
+    metered(plan, "individualLimit"),
+  ].filter((window): window is UsageWindow => window !== null);
   return reportedLimits(windows, at);
 };
 
@@ -288,12 +277,8 @@ function contextUsedPct(inContext: number, contextWindow: number): number {
   return clampPercent(100 - remainingPct);
 }
 
-/**
- * Windows come from primary/secondary WITHOUT positional meaning: on some
- * plans primary IS the weekly window and secondary is null (verified live)
- * — labels derive from window_minutes downstream. No `unavailable` claim
- * here: a signed-out codex simply produces no rollout events.
- */
+/** A session can repeat the previous plan's limits after a plan change.
+ * Only account/rateLimits/read states the account's current windows. */
 export const normalizeCodexRollout: UsageNormalizer = (payload, at) => {
   const carried = carriedRecord(payload);
   if (!carried) return null;
@@ -309,35 +294,11 @@ export const normalizeCodexRollout: UsageNormalizer = (payload, at) => {
   if (spawned) {
     return { account: null, pane: null, links: [spawned] };
   }
-  const event = isJsonRecord(record.payload) ? record.payload : undefined;
-  if (!event || event.type !== "token_count") return null;
+  if (record["payload.type"] !== "token_count") return null;
 
-  let account: AccountUsage | null = null;
-  // Another bucket's limits are not codex's own: filed as them, a model
-  // metered apart would take turns with codex's 5h in one window.
-  const limits = isJsonRecord(event.rate_limits) && bucketId(event.rate_limits.limit_id) === CODEX_BUCKET ? event.rate_limits : undefined;
-  if (limits) {
-    const windows = [metered(window(limits.primary), "primary"), metered(window(limits.secondary), "secondary")].filter(
-      (w): w is UsageWindow => w !== null,
-    );
-    // Partial: these events carry what the response headers carry — the
-    // rolling windows — and never the monthly allowance, which only the
-    // account read has (codex itself keeps the last one across such sparse
-    // snapshots). A claim of the windows alone would erase it until the
-    // next poll.
-    if (windows.length > 0) {
-      account = reportedLimits(windows, at, { partial: true });
-    }
-  }
-
-  const info = isJsonRecord(event.info) ? event.info : undefined;
-  const windowTokens = info ? asFiniteNumber(info.model_context_window) : undefined;
-  // last_token_usage.total_tokens is the raw occupancy. Codex's own UI
-  // removes its fixed baseline before presenting the user-controlled share.
-  const inContext =
-    info && isJsonRecord(info.last_token_usage)
-      ? asFiniteNumber(info.last_token_usage.total_tokens)
-      : undefined;
+  const windowTokens = asFiniteNumber(record["payload.info.model_context_window"]);
+  // Only the last call measures occupancy. A fork inherits the running totals.
+  const inContext = asFiniteNumber(record["payload.info.last_token_usage.total_tokens"]);
   const pane: PaneUsage = {
     agent: "codex",
     ...(inContext !== undefined && windowTokens !== undefined && windowTokens > 0
@@ -351,5 +312,5 @@ export const normalizeCodexRollout: UsageNormalizer = (payload, at) => {
     reportedAt: at,
   };
 
-  return { account, pane };
+  return { account: null, pane };
 };

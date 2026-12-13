@@ -73,8 +73,7 @@ const TURN_CONTEXT = {
   payload: { model: "gpt-6.1-terra", effort: "xhigh", cwd: "/x" },
 };
 
-/** The live 0.144.5 sample: plan "plus" — primary IS the weekly window,
- * secondary is null. Labels must derive from window_minutes downstream. */
+/** A real 0.144.5 record carrying both pane context and a weekly limit. */
 const TOKEN_COUNT = {
   type: "event_msg",
   payload: {
@@ -106,33 +105,15 @@ const TOKEN_COUNT = {
 };
 
 describe("normalizeCodexRollout", () => {
-  it("reads limits from codex's own bucket only — another's would take turns with it", () => {
-    const of = (limitId: unknown) => {
-      const event = structuredClone(TOKEN_COUNT);
-      Reflect.set(event.payload.rate_limits, "limit_id", limitId);
-      return normalizeCodexRollout(tailed(event), AT)?.account ?? null;
-    };
-    expect(of("codex")).toMatchObject({ windows: [{ meter: "codex/primary" }] });
-    // As codex compares bucket ids; and an unnamed one is codex's own.
-    expect(of(" Codex ")).toMatchObject({ windows: [{ meter: "codex/primary" }] });
-    expect(of(undefined)).toMatchObject({ windows: [{ meter: "codex/primary" }] });
-    expect(of("codex_bengalfox")).toBeNull();
-  });
-
-  it("maps a weekly-primary plan without inventing a 5h window", () => {
-    const result = normalizeCodexRollout(tailed(TOKEN_COUNT), AT);
-    // Partial: a session's events carry the rolling windows alone, so the
-    // monthly allowance the account read found must outlive them.
-    expect(result?.account).toEqual({
-      kind: "reported",
-      reportedAt: AT,
-      sourcePaneId: "",
-      partial: true,
-      windows: [
-        // A weekly-only plan's week is its primary: a role names no length.
-        { usedPct: 75, resetsAt: 1_784_834_810_000, windowMinutes: 10_080, meter: "codex/primary" },
-      ],
+  it("carries only context from token_count even when a session still reports account limits", () => {
+    const carried = tailed(TOKEN_COUNT);
+    expect(carried.event.record).toEqual({
+      "payload.type": "token_count",
+      "payload.info.model_context_window": 258_400,
+      "payload.info.last_token_usage.total_tokens": 171_847,
     });
+    const result = normalizeCodexRollout(carried, AT);
+    expect(result?.account).toBeNull();
     // The pane's live state only: its running totals are no spend — a fork
     // copies them, an overflow resets them.
     expect(result?.pane).toEqual({
@@ -215,28 +196,10 @@ describe("normalizeCodexRollout", () => {
     expect(reportAt(300_000)).toBe(100);
   });
 
-  it("keeps both windows when a plan has them", () => {
-    const both = {
-      ...TOKEN_COUNT,
-      payload: {
-        ...TOKEN_COUNT.payload,
-        rate_limits: {
-          limit_id: "codex",
-          primary: { used_percent: 20, window_minutes: 300, resets_at: 1_784_000_000 },
-          secondary: { used_percent: 60, window_minutes: 10_080, resets_at: 1_784_834_810 },
-          plan_type: "pro",
-        },
-      },
-    };
-    expect(normalizeCodexRollout(tailed(both), AT)?.account).toMatchObject({
-      windows: [{ windowMinutes: 300 }, { windowMinutes: 10_080 }],
-    });
-  });
-
-  it("survives a null info (early/exec sessions) with limits intact", () => {
+  it("reports the pane alone when an early token count has no context yet", () => {
     const early = { ...TOKEN_COUNT, payload: { ...TOKEN_COUNT.payload, info: null } };
     const result = normalizeCodexRollout(tailed(early), AT);
-    expect(result?.account).not.toBeNull();
+    expect(result?.account).toBeNull();
     expect(result?.pane).toEqual({ agent: "codex", reportedAt: AT });
   });
 
@@ -272,6 +235,7 @@ describe("normalizeCodexRateLimits", () => {
             windowDurationMins: 300,
             resetsAt: null,
           },
+          individualLimit: null,
         },
         rateLimitsByLimitId: null,
         rateLimitResetCredits: null,
@@ -294,11 +258,12 @@ describe("normalizeCodexRateLimits", () => {
     });
   });
 
-  it("reports codex's own bucket alone, as a session's events do", () => {
+  it("uses the Codex bucket and rejects conflicts with its declared identity", () => {
     const bucket = (limitId: string | undefined, usedPercent: number) => ({
       ...(limitId === undefined ? {} : { limitId }),
       primary: { usedPercent, windowDurationMins: 300 },
       secondary: null,
+      individualLimit: null,
     });
     const usedOf = (body: unknown) => {
       const result = normalizeCodexRateLimits(JSON.stringify(body), AT);
@@ -310,6 +275,12 @@ describe("normalizeCodexRateLimits", () => {
     ]);
     // An older answer names no bucket: codex's own.
     expect(usedOf({ rateLimits: bucket(undefined, 4) })).toEqual([["codex/primary", 4]]);
+    expect(usedOf({ rateLimits: bucket(" Codex ", 4) })).toEqual([["codex/primary", 4]]);
+    // A named map must agree with the bucket it carries. The compatibility
+    // view cannot repair a missing or damaged map entry.
+    for (const map of [{ other: bucket("other", 2) }, { codex: bucket("other", 2) }, { codex: null }, "bad"]) {
+      expect(usedOf({ rateLimitsByLimitId: map, rateLimits: bucket("codex", 1) })).toBeNull();
+    }
     // Another bucket alone is no claim on codex's limits.
     expect(usedOf({ rateLimits: bucket("codex_bengalfox", 5) })).toBeNull();
     expect(usedOf({ rateLimitsByLimitId: { codex_bengalfox: bucket("codex_bengalfox", 6) } })).toBeNull();
@@ -327,6 +298,7 @@ describe("normalizeCodexRateLimits", () => {
               resetsAt: 1_785_000_000,
             },
             secondary: null,
+            individualLimit: null,
           },
         },
       }),
@@ -337,6 +309,64 @@ describe("normalizeCodexRateLimits", () => {
     expect(result.windows).toEqual([
       { usedPct: 100, windowMinutes: 300, resetsAt: 1_785_000_000_000, meter: "codex/primary" },
     ]);
+  });
+
+  it("reads a pre-spend-control snapshot with the complete rolling pair", () => {
+    // The 0.136 schema has no individualLimit, even on a full read.
+    const snapshot = {
+      limitId: "codex", limitName: null, credits: null, planType: "plus", rateLimitReachedType: null,
+      primary: { usedPercent: 20, windowDurationMins: 10_080 }, secondary: null,
+    };
+    const response = { rateLimits: snapshot, rateLimitsByLimitId: { codex: snapshot } };
+    expect(normalizeCodexRateLimits(JSON.stringify(response), AT)).toEqual({
+      kind: "reported", reportedAt: AT, sourcePaneId: "",
+      windows: [{ meter: "codex/primary", usedPct: 20, windowMinutes: 10_080, resetsAt: null }],
+    });
+    // Once the envelope declares reset credits it also declares spend controls.
+    expect(normalizeCodexRateLimits(JSON.stringify({ ...response, rateLimitResetCredits: null }), AT)).toBeNull();
+  });
+
+  it("rejects the entire snapshot when a sibling of a valid window is missing or unreadable", () => {
+    const week = { usedPercent: 2, windowDurationMins: 10_080 };
+    const snapshot = { primary: week, secondary: null, individualLimit: null };
+    for (const fields of [
+      { primary: undefined, secondary: week }, { secondary: undefined }, { individualLimit: undefined },
+      { primary: { usedPercent: "51" }, secondary: week },
+      { secondary: { usedPercent: 30, windowDurationMins: "hour" } },
+      { secondary: { usedPercent: 30, resetsAt: "yesterday" } },
+      { secondary: { usedPercent: 30, windowDurationMins: 0 } },
+      { individualLimit: { limit: "oops", remainingPercent: 50 } },
+      { individualLimit: { limit: "100", used: "oops", remainingPercent: 50 } },
+      { individualLimit: { limit: "100", used: "55", resetsAt: "yesterday" } },
+      { individualLimit: { limit: "-1" } }, { individualLimit: {} }, { limitId: 123 },
+    ]) {
+      const body = JSON.stringify({ rateLimits: { ...snapshot, ...fields } });
+      expect(normalizeCodexRateLimits(body, AT), body).toBeNull();
+    }
+  });
+
+  it("keeps both weekly meters when the account reports them together", () => {
+    const primary = { usedPercent: 2, windowDurationMins: 10_080, resetsAt: 1_785_004_593 };
+    const body = JSON.stringify({ rateLimits: { primary, secondary: { ...primary, usedPercent: 35 }, individualLimit: null } });
+    expect(normalizeCodexRateLimits(body, AT)).toMatchObject({
+      windows: [{ meter: "codex/primary", usedPct: 2 }, { meter: "codex/secondary", usedPct: 35 }],
+    });
+  });
+
+  it.each([
+    { primary: { usedPercent: -1 }, secondary: null, individualLimit: null },
+    { primary: null, secondary: null, individualLimit: { limit: "0x0" } },
+    { primary: null, secondary: null, individualLimit: { limit: "100", used: "0b10" } },
+    { primary: null, secondary: null, individualLimit: { limit: "100", used: "25", resetsAt: " " } },
+  ])("returns no report for invalid numbers in %j", (rateLimits) => {
+    expect(normalizeCodexRateLimits(JSON.stringify({ rateLimits }), AT)).toBeNull();
+  });
+
+  it("accepts spend above a positive decimal allowance", () => {
+    const rateLimits = { primary: null, secondary: null, individualLimit: { limit: "10.00", used: "12.5" } };
+    expect(normalizeCodexRateLimits(JSON.stringify({ rateLimits }), AT)).toMatchObject({
+      windows: [{ meter: "codex/individualLimit", usedPct: 100 }],
+    });
   });
 
   it("quietly rejects unsupported, malformed and windowless responses", () => {
@@ -501,21 +531,13 @@ describe("normalizeCodexRateLimits", () => {
     });
   });
 
-  it("a present-but-zero limit is no quota, not a percentage of nothing", () => {
-    // kimi reads the same shape as null; falling through to remainingPercent
-    // here would paint a plausible-looking chip for an account that reports
-    // no usable allowance at all.
-    expect(
-      normalizeCodexRateLimits(
-        JSON.stringify({
-          rateLimits: {
-            primary: null,
-            secondary: null,
-            individualLimit: { limit: "0", remainingPercent: 65, resetsAt: 1 },
-          },
-        }),
-        AT,
-      ),
-    ).toBeNull();
+  it("accepts a zero cap without inventing a percentage or holding the previous budget", () => {
+    const individualLimit = { limit: "0.00", used: "12", remainingPercent: 0 };
+    const read = (primary: unknown) =>
+      normalizeCodexRateLimits(JSON.stringify({ rateLimits: { primary, secondary: null, individualLimit } }), AT);
+    expect(read(null)).toEqual({ kind: "reported", reportedAt: AT, sourcePaneId: "", windows: [] });
+    expect(read({ usedPercent: 5, windowDurationMins: 10_080 })).toMatchObject({
+      windows: [{ meter: "codex/primary", usedPct: 5 }],
+    });
   });
 });
