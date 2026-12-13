@@ -6,6 +6,11 @@
 //! - THE CHROME IS THE PAGE'S. The numbers a frame is laid with are the
 //!   page's cascade's; the page measures them and feeds them in. Until it
 //!   has, there is no chrome, and no frame.
+//! - THE CELL IS THE DISPLAY'S. What a hole's cells are counted with — the
+//!   cell, the scale, the scrollbar's track — is what the window's display
+//!   says of itself, told as it says it. Until it has, there is no cell. It
+//!   is no message of the page's: it carries no number, and `seen` does not
+//!   move for it.
 //! - THE REFERENCE IS THE WINDOW'S. The least window the app is made comes
 //!   with the machine's start and never changes.
 //! - A NUMBER NEVER GOES BACK. Each message fed in carries its number; the
@@ -14,12 +19,14 @@
 //!
 //! The chrome and `seen` are decided together: the page waits for a `seen`
 //! at least its own message's number, and the frame door lays frames with
-//! the chrome of that same state.
+//! the chrome of that same state. The cell stands beside them, so that a
+//! door reads the chrome, the cell and the reference of one state.
 
 #[cfg(test)]
 mod tests;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
+use keepdeck_terminal_api::CellFacts;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -29,6 +36,8 @@ use super::chrome::{Chrome, Reference};
 pub struct State {
     /// The page's chrome, as last taken; none before the page fed it.
     pub chrome: Option<Chrome>,
+    /// The display's cell, as last taken; none before the display told it.
+    pub cell: Option<CellFacts>,
     /// The reference window the machine was started with.
     pub reference: Reference,
     /// The number of the last message taken; 0 before any.
@@ -36,11 +45,12 @@ pub struct State {
 }
 
 impl State {
-    /// The machine as it starts: the `reference` window, no chrome, nothing
-    /// heard.
+    /// The machine as it starts: the `reference` window, no chrome, no cell,
+    /// nothing heard.
     pub fn new(reference: Reference) -> State {
         State {
             chrome: None,
+            cell: None,
             reference,
             seen: 0,
         }
@@ -51,6 +61,8 @@ impl State {
 pub enum Event {
     /// The page's `chrome`, in the message numbered `n`.
     Chrome { n: u64, chrome: Chrome },
+    /// What the window's display says a hole's cells are counted with.
+    Cell(CellFacts),
 }
 
 /// The machine asks for nothing to be done.
@@ -66,6 +78,15 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             to(State {
                 chrome: Some(chrome),
                 seen: n,
+                ..state.clone()
+            })
+        }
+        Event::Cell(cell) => {
+            if state.cell == Some(cell) {
+                return stay();
+            }
+            to(State {
+                cell: Some(cell),
                 ..state.clone()
             })
         }

@@ -2,13 +2,15 @@
 name = "keepdeck-arrangement"
 version = "0.1.0"
 edition = "2021"
-description = "How a team's panes are laid out on the stage: the even grid and the frame of a team — its tiles and the lines they stand on, as forms of the box's size the page's CSS resolves — and the app's one arrangement machine on keepdeck-fsm, holding the chrome the page fed it and the reference window."
+description = "How a team's panes are laid out on the stage: the even grid and the frame of a team — its tiles and the lines they stand on, as forms of the box's size the page's CSS resolves — and the app's one arrangement machine on keepdeck-fsm, holding the chrome the page fed it, the cell the window's display told it and the reference window."
 
 [dependencies]
 # The arrangement's machine is written against it.
 keepdeck-fsm = { path = "../../keepdeck-fsm" }
 # The pane and team ids a frame is asked for.
 keepdeck-lifecycle-api = { path = "../../lifecycle/api" }
+# The cell the window's display measures, which the machine holds.
+keepdeck-terminal-api = { path = "../../terminal/api" }
 serde = { version = "1", features = ["derive"] }
 # The TS side of the types that cross IPC, written into the webview's source
 # by `cargo test` (TS_RS_EXPORT_DIR, .cargo/config.toml), as keepdeck-window

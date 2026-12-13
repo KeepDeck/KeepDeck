@@ -1,11 +1,12 @@
 //! The arrangement at work: its machine run on the runtime, the messages the
-//! page feeds it numbered in the order they are sent, and the frames laid
-//! from the state it published — what the glue holds of it, one
-//! [`Arrangement`].
+//! page feeds it numbered in the order they are sent, the cell the window's
+//! display tells it, and the frames laid from the state it published — what
+//! the glue holds of it, one [`Arrangement`].
 
 use std::sync::{Mutex, PoisonError};
 
 use keepdeck_fsm_runtime::{At, Effects, Events, Runtime};
+use keepdeck_terminal_api::CellFacts;
 use tokio::sync::watch;
 
 use crate::domain::chrome::Reference;
@@ -43,6 +44,12 @@ impl Arrangement {
         self.machine.send(event);
         *fed = n;
         n
+    }
+
+    /// Tell the machine what the window's display says a hole's cells are
+    /// counted with: no message of the page's, so not numbered.
+    pub fn cell(&self, cell: CellFacts) {
+        self.machine.send(Event::Cell(cell));
     }
 
     /// The stream of the machine's states: the latest, then each change.
