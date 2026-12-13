@@ -55,10 +55,13 @@ describe("a tile's size, on the host", () => {
   }
 
   /** Wait for `paneId`'s program to say the size it started in, and check it
-   *  is its tile's, never resized since. */
+   *  is its tile's, never resized since. The door is asked once the program
+   *  spoke: its launch was given a size, so every fact the door waits on is
+   *  in by then — asked before, it may not be yet (a claim let go a moment
+   *  ago need not have reached the arrangement's machine). */
   async function startedInItsTile(d: Deck, paneId: string, dock = false): Promise<void> {
-    const grid = await doorGrid(d, paneId, dock);
     await host().until(`${paneId}'s program said the size it started in`, () => d.ptySize(paneId) !== null, 15_000);
+    const grid = await doorGrid(d, paneId, dock);
     expect(d.ptySize(paneId)).toEqual({ grid, resized: 0 });
   }
 
