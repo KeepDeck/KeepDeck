@@ -425,6 +425,18 @@ describe("createArrangementFeed", () => {
     });
   });
 
+  it("holds the last snapshot heard: none before the first, then the same object until another is heard", async () => {
+    const { machine, feed } = rig();
+    expect(feed.snapshot()).toBeNull();
+    await flush();
+    machine.hear(1);
+    const first = feed.snapshot();
+    expect(first).toEqual({ seen: 1, read: true, teams: [] });
+    expect(feed.snapshot()).toBe(first);
+    machine.hear(2, false);
+    expect(feed.snapshot()).toEqual({ seen: 2, read: false, teams: [] });
+  });
+
   it("subscribes again a second after a subscription that failed, and opens taken() on what the new one hears", async () => {
     const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
     const machine = doors();

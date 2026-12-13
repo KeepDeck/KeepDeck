@@ -83,6 +83,9 @@ export interface ArrangementFeed {
   taken(): Promise<void>;
   /** Be told of each snapshot heard. */
   subscribe(listener: () => void): () => void;
+  /** The last snapshot heard — the same object until another is heard;
+   *  null before the first. */
+  snapshot(): Snapshot | null;
   dispose(): void;
 }
 
@@ -257,6 +260,7 @@ export function createArrangementFeed(deps: ArrangementFeedDeps): ArrangementFee
         listeners.delete(listener);
       };
     },
+    snapshot: () => heardLast,
     dispose() {
       disposed = true;
       if (retry !== null) clearTimeout(retry);
