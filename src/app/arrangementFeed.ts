@@ -28,10 +28,14 @@ export interface ArrangementFeed {
   /** Listen to the machine's snapshots, from now on; a subscription that
    *  fails is made again. */
   start(): void;
-  /** Feed the machine this page's chrome; a feed that fails is sent again. */
-  chrome(chrome: Chrome): void;
+  /** Feed the machine this page's chrome; a feed that fails is sent again.
+   *  None — the page's chrome did not read — leaves nothing to wait for:
+   *  the gate opens, and the frame door answers from what the machine
+   *  holds. */
+  chrome(chrome: Chrome | null): void;
   /** Settles once a snapshot says the machine took this page's chrome:
-   *  `seen` at or past the number the door answered it with. */
+   *  `seen` at or past the number the door answered it with — or once the
+   *  page had none to feed. */
   taken(): Promise<void>;
   /** Be told of each snapshot heard. */
   subscribe(listener: () => void): () => void;
@@ -104,7 +108,10 @@ export function createArrangementFeed(doors: ArrangementDoors): ArrangementFeed 
       started = true;
       listen();
     },
-    chrome: send,
+    chrome(chrome) {
+      if (chrome !== null) send(chrome);
+      else if (!disposed) open();
+    },
     taken: () => taken,
     subscribe(listener) {
       listeners.add(listener);

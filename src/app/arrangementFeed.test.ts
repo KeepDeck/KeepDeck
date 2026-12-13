@@ -178,6 +178,18 @@ describe("createArrangementFeed", () => {
     warn.mockRestore();
   });
 
+  it("opens taken() at once on a page whose chrome did not read, feeding nothing: there is nothing to wait for", async () => {
+    const machine = doors(async () => 3);
+    const feed = createArrangementFeed(machine.doors);
+    feed.start();
+    const taken = settled(feed.taken());
+    feed.chrome(null);
+    await flush();
+    expect(taken()).toBe(true);
+    expect(machine.doors.feed).not.toHaveBeenCalled();
+    feed.dispose();
+  });
+
   it("sends nothing more once disposed", async () => {
     const feeds = vi.fn<typeof arrangementFeed>().mockRejectedValue(new Error("no app"));
     const machine = doors(feeds);

@@ -245,6 +245,31 @@ describe("prepare", () => {
   });
 });
 
+describe("a page whose chrome did not read", () => {
+  it("waits for no gate: the frames are asked of the door, and a prepare answers its refusal — no write waits for good", async () => {
+    const door = frameDoor();
+    const store = createDeckStore(ONE);
+    const fed = vi.fn(() => Promise.resolve(HANDSHAKE));
+    const feed = createArrangementFeed({ feed: fed, subscribe: () => Promise.resolve() });
+    const frames = createStageFrames({ deck: store, door: door.door, feed });
+    feed.start();
+    frames.start();
+    feed.chrome(null);
+    disposals.push(() => {
+      frames.dispose();
+      feed.dispose();
+    });
+    await flush();
+    expect(fed).not.toHaveBeenCalled();
+    expect(door.calls).toEqual([[askIn(ONE, "ws-1")]]);
+
+    door.fail({ kind: "refused", why: { kind: "noChrome" } });
+    const prepared = settled(frames.prepare(after(ONE, MINIMIZE_2)));
+    await flush();
+    expect(prepared()).toEqual({ kind: "failed", fault: { kind: "refused", why: { kind: "noChrome" } } });
+  });
+});
+
 describe("an answer", () => {
   it("of an older state is not laid over the frame a newer one gave the same key", async () => {
     // A slow door, held, at the machine's state 1, and a fast one at 2.

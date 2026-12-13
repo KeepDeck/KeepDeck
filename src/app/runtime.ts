@@ -672,9 +672,8 @@ export function createAppRuntime(
       arrangementFeed.start();
       // The stage's chrome, as the page's styles hold it, measured once per
       // page life: the arrangement lays every frame from it. Unread, the log
-      // says which number, and nothing is fed.
-      const chrome = probeChrome(page);
-      if (chrome) arrangementFeed.chrome(chrome);
+      // says which number, nothing is fed, and nothing waits for it.
+      arrangementFeed.chrome(probeChrome(page));
       stageFrames.start();
       // The binding lane first, and the usage channel over it: the tails lane
       // follows the bindings this one ACCEPTED rather than judging the same
