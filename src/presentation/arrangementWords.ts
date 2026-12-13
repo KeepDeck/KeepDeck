@@ -73,6 +73,8 @@ export const SHAPE_WORDS = {
    * machine has not read its shapes' file. */
   notReady: "The layout is not ready yet.",
   mark: { glyph: "◧", tip: "Custom layout" },
+  /** The plaque's words before its Undo: "<change> · Undo". */
+  plaque: (change: string) => `${change} ·`,
   plaqueUndo: "Undo",
 } as const;
 

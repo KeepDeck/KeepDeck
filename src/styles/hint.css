@@ -35,14 +35,9 @@
   pointer-events: none;
 }
 
-/* The plaque — a hint with an Undo — says "<change> · Undo": the middot is
-   generated after the change only when the Undo follows it, so a hint
-   without one ends in its words. The Undo is the one part of a hint that
-   takes a click; the rest of it still lets clicks through. */
-.hint-host__text:not(:last-child)::after {
-  content: " ·";
-}
-
+/* The plaque — a hint with an Undo — says "<change> · Undo", every word of
+   it hintView's. The Undo is the one part of a hint that takes a click; the
+   rest of it still lets clicks through. */
 .hint-host__undo {
   pointer-events: auto;
 }
