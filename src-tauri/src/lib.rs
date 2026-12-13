@@ -311,7 +311,7 @@ fn compose<R: tauri::Runtime>(
             window_frame::start(app, screens)?;
             // The arrangement's machine, with the window's least frame as
             // its reference: the page feeds it and asks it for frames.
-            arrangement::start(app);
+            arrangement::start(app)?;
             let gate_app = app.handle().clone();
             app.manage(skills::GateRegistry::new(move || {
                 gate_app
@@ -878,7 +878,7 @@ mod tests {
         "TasksState",
         // `let roles = … roles::RolesState::start() …; app.manage(roles);`
         "RolesState",
-        // `arrangement::start(app)`: `app.manage(… Arrangement::start(reference()) …)`
+        // `arrangement::start(app)?`: `app.manage(… Arrangement::start_at(&home, reference()) …)`
         "Arrangement",
         // `window_frame::start(app, screens)?`: `app.manage(machine)` of `WindowFrame::start_at(&home, control)`
         "WindowFrame",

@@ -1,39 +1,64 @@
-//! The arrangement at work: its machine run on the runtime, the messages the
-//! page feeds it numbered in the order they are sent, the cell the window's
-//! display tells it, and the frames and a tile's first size from the state
-//! it published — what the glue holds of it, one [`Arrangement`]; and the
-//! teams' shapes on disk, [`store`].
+//! The arrangement at work: its machine run on the runtime with its
+//! [`handler`], the messages the page feeds it numbered in the order they
+//! are sent, the cell the window's display tells it, the forks' arrivals
+//! and the intents it answers, and the frames and a tile's first size from
+//! the state it published — what the glue holds of it, one [`Arrangement`];
+//! and the teams' shapes on disk, [`store`].
 
+mod handler;
 pub mod store;
+#[cfg(test)]
+mod tests;
 
-use std::sync::{Mutex, PoisonError};
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use keepdeck_fsm_runtime::{At, Effects, Events, Runtime};
+use keepdeck_fsm_runtime::request::{PendingReplies, Requester, Response};
+use keepdeck_fsm_runtime::{At, Runtime};
+use keepdeck_lifecycle_api::{PaneId, TeamId};
 use keepdeck_terminal_api::CellFacts;
 use tokio::sync::watch;
 
 use crate::domain::chrome::Reference;
 use crate::domain::frame::{framed, FrameAsk, FrameRefusal, Framed};
-use crate::domain::machine::{update, work, Effect, Event, Feed, State};
+use crate::domain::machine::store::ShapeStore;
+use crate::domain::machine::{update, work, Arrival, AskId, Event, Feed, Intent, Outcome, State};
 use crate::domain::tile::{first_size, FirstSize, TileAsk, TileRefusal};
+use handler::Handler;
+use store::FileShapeStore;
 
-/// The arrangement of this run: its machine, and the number of the last
-/// message fed to it.
+/// The arrangement of this run: its machine, the number of the last message
+/// fed to it, and the askers of its answers.
 pub struct Arrangement {
     machine: Runtime<State, Event>,
     /// Held while a message is numbered and sent, so the numbers reach the
     /// machine in the order they were given.
     fed: Mutex<u64>,
+    /// The intents asked, answered with their outcome.
+    intents: Requester<State, Event, AskId, Outcome>,
+    /// The forks' arrivals, answered once they are on disk, or why not.
+    arrivals: Requester<State, Event, AskId, Arrival>,
 }
 
 impl Arrangement {
-    /// The machine, started with the `reference` window. Call where a tokio
-    /// runtime is entered.
-    pub fn start(reference: Reference) -> Arrangement {
+    /// The machine, started with the `reference` window, its teams' shapes
+    /// kept in `store`. Call where a tokio runtime is entered.
+    pub fn start(store: Arc<dyn ShapeStore>, reference: Reference) -> Arrangement {
+        let answers = PendingReplies::default();
+        let arrived = PendingReplies::default();
+        let handler = Handler::new(store, answers.clone(), arrived.clone());
+        let machine = Runtime::start(State::new(reference), update, work, handler);
         Arrangement {
-            machine: Runtime::start(State::new(reference), update, work, Handler),
+            intents: Requester::new(machine.clone(), answers, AskId),
+            arrivals: Requester::new(machine.clone(), arrived, AskId),
+            machine,
             fed: Mutex::new(0),
         }
+    }
+
+    /// [`Arrangement::start`] with the teams' shapes kept in `home`.
+    pub fn start_at(home: &Path, reference: Reference) -> Arrangement {
+        Arrangement::start(Arc::new(FileShapeStore::at_home(home)), reference)
     }
 
     /// Feed the machine `feed`, numbered after the last message fed: the
@@ -44,6 +69,8 @@ impl Arrangement {
         let n = *fed + 1;
         let event = match feed {
             Feed::Chrome { chrome } => Event::Chrome { n, chrome },
+            Feed::Deck { loaded, rosters } => Event::Deck { n, loaded, rosters },
+            Feed::Roster(roster) => Event::Roster { n, roster },
         };
         self.machine.send(event);
         *fed = n;
@@ -54,6 +81,27 @@ impl Arrangement {
     /// counted with: no message of the page's, so not numbered.
     pub fn cell(&self, cell: CellFacts) {
         self.machine.send(Event::Cell(cell));
+    }
+
+    /// Tell the machine the fork `pane` lands in `team` after its source
+    /// `after`: answered once the arrival is on disk, or at once with why
+    /// not.
+    pub async fn arrive(&self, team: TeamId, pane: PaneId, after: PaneId) -> Response<Arrival> {
+        self.arrivals
+            .request(|ask| Event::Arrived {
+                ask,
+                team,
+                pane,
+                after,
+            })
+            .await
+    }
+
+    /// Ask `intent` of `team`'s arrangement: answered with its outcome.
+    pub async fn ask(&self, team: TeamId, intent: Intent) -> Response<Outcome> {
+        self.intents
+            .request(|ask| Event::Asked { ask, team, intent })
+            .await
     }
 
     /// The stream of the machine's states: the latest, then each change.
@@ -84,14 +132,5 @@ impl Arrangement {
             (at.value.chrome, at.value.cell)
         };
         first_size(ask, settled, chrome.as_ref(), cell.as_ref())
-    }
-}
-
-/// The machine's handler: the machine asks it for nothing.
-struct Handler;
-
-impl Effects<Effect, Event> for Handler {
-    fn run(&mut self, effect: Effect, _events: &Events<Event>) {
-        match effect {}
     }
 }

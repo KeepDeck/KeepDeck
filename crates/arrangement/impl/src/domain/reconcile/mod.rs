@@ -36,6 +36,8 @@ use std::collections::BTreeMap;
 
 use keepdeck_lifecycle_api::PaneId;
 use keepdeck_terminal_api::Grid;
+use serde::Deserialize;
+use ts_rs::TS;
 
 use super::even::is_even;
 use super::shape::{Shape, Side, Tree};
@@ -47,7 +49,8 @@ const SMALLEST: Grid = Grid { cols: 20, rows: 2 };
 
 /// A member of a team as its shape is reconciled with: its `pane`, and
 /// whether it is the team's `lead`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+#[ts(export, export_to = "arrangement/")]
 pub struct Member {
     pub pane: PaneId,
     pub lead: bool,

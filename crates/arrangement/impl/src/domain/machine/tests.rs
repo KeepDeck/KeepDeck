@@ -1,7 +1,13 @@
 //! The arrangement's rules on plain `update` and `work`, one test per rule.
+//! A test that changes one team's row looks at the others too: they stay.
+
+use std::collections::BTreeMap;
 
 use super::*;
 use crate::domain::chrome::Padding;
+use crate::domain::shape::tests::{leaf, split};
+use crate::domain::shape::{Axis, Kept, Tree};
+use keepdeck_fsm::Work;
 use keepdeck_terminal_api::CellMetrics;
 
 const REFERENCE: Reference = Reference {
@@ -44,10 +50,159 @@ fn after(state: &State, event: Event) -> State {
     next.state.unwrap_or_else(|| state.clone())
 }
 
+/// The state `event` leaves `state` in, and what it asks for.
+fn stepped(state: &State, event: Event) -> (State, Vec<Effect>) {
+    let next = update(state, event);
+    (next.state.unwrap_or_else(|| state.clone()), next.effects)
+}
+
 /// The machine, having taken `chrome` in the message numbered `n`.
 fn fed(n: u64, chrome: Chrome) -> State {
     after(&State::new(REFERENCE), Event::Chrome { n, chrome })
 }
+
+const A: &str = "team-a";
+const B: &str = "team-b";
+const C: &str = "team-c";
+
+fn team(name: &str) -> TeamId {
+    TeamId(name.into())
+}
+
+fn panes(ids: &[u64]) -> Vec<PaneId> {
+    ids.iter().copied().map(PaneId).collect()
+}
+
+/// The members `ids`, in this order, the first the lead.
+fn members(ids: &[u64]) -> Vec<Member> {
+    ids.iter()
+        .enumerate()
+        .map(|(at, &id)| Member {
+            pane: PaneId(id),
+            lead: at == 0,
+        })
+        .collect()
+}
+
+fn roster(name: &str, ids: &[u64]) -> Roster {
+    Roster {
+        team: team(name),
+        members: members(ids),
+    }
+}
+
+/// The deck as it `loaded`, of `rosters`, in the message numbered `n`.
+fn deck(n: u64, loaded: Load, rosters: &[Roster]) -> Event {
+    Event::Deck {
+        n,
+        loaded,
+        rosters: rosters.to_vec(),
+    }
+}
+
+/// The arrangement the person made of `lead` and `others`: the lead on the
+/// left at 3 to 2, the others in a column on the right, each weighing 1.
+fn lead_and(lead: u64, others: &[u64]) -> Tree {
+    let column = others.iter().map(|&id| (1.0, leaf(id))).collect();
+    split(
+        Axis::Across,
+        vec![(3.0, leaf(lead)), (2.0, split(Axis::Down, column))],
+    )
+}
+
+fn custom(tree: Tree) -> Row {
+    Row {
+        shape: Shape::Custom(tree),
+        undo: None,
+    }
+}
+
+fn arrivals(pairs: &[(u64, u64)]) -> BTreeMap<PaneId, PaneId> {
+    pairs
+        .iter()
+        .map(|&(pane, after)| (PaneId(pane), PaneId(after)))
+        .collect()
+}
+
+/// The machine with the file read — there was none — nothing written.
+fn read() -> State {
+    after(&State::new(REFERENCE), Event::Loaded(Read::Missing))
+}
+
+/// The machine read, its deck loaded whole: team A — lead 1, then 2 and 3,
+/// the lead on the left of a column — and team B — lead 5, then 6 and 7,
+/// the same way — whose fork 8 is arriving after 6. Everything written.
+fn world() -> State {
+    State {
+        seen: 1,
+        deck: Some(Load::Loaded),
+        rosters: BTreeMap::from([
+            (team(A), members(&[1, 2, 3])),
+            (team(B), members(&[5, 6, 7])),
+        ]),
+        rows: BTreeMap::from([
+            (team(A), custom(lead_and(1, &[2, 3]))),
+            (team(B), custom(lead_and(5, &[6, 7]))),
+        ]),
+        arrivals: BTreeMap::from([(team(B), arrivals(&[(8, 6)]))]),
+        rev: 4,
+        saved: 4,
+        ..read()
+    }
+}
+
+/// Every team but `changed` stands in `after` as in `before`: its members,
+/// its row and its arrivals.
+fn others_stay(before: &State, after: &State, changed: &str) {
+    for other in [A, B, C].into_iter().filter(|other| *other != changed) {
+        let other = team(other);
+        assert_eq!(
+            before.rosters.get(&other),
+            after.rosters.get(&other),
+            "{other:?}'s members"
+        );
+        assert_eq!(
+            before.rows.get(&other),
+            after.rows.get(&other),
+            "{other:?}'s row"
+        );
+        assert_eq!(
+            before.arrivals.get(&other),
+            after.arrivals.get(&other),
+            "{other:?}'s arrivals"
+        );
+    }
+}
+
+/// The write `state` owes, if any.
+fn save_owed(state: &State) -> Option<Effect> {
+    work(state).into_iter().find_map(|owed| match owed {
+        Work::Run(effect @ Effect::Save { .. }) => Some(effect),
+        Work::Run(_) | Work::After(..) => None,
+    })
+}
+
+fn arrival(ask: u64, arrival: Arrival) -> Effect {
+    Effect::Arrival {
+        ask: AskId(ask),
+        arrival,
+    }
+}
+
+fn not_saved(unsaved: Unsaved) -> Arrival {
+    Arrival::NotSaved { unsaved }
+}
+
+fn arrived(ask: u64, name: &str, pane: u64, source: u64) -> Event {
+    Event::Arrived {
+        ask: AskId(ask),
+        team: team(name),
+        pane: PaneId(pane),
+        after: PaneId(source),
+    }
+}
+
+// The chrome, the cell and the numbers.
 
 #[test]
 fn a_new_machine_holds_its_reference_and_no_chrome_nor_cell() {
@@ -63,11 +218,7 @@ fn a_chrome_is_taken_with_its_number() {
     let state = fed(1, chrome(6.0));
     assert_eq!(state.chrome, Some(chrome(6.0)));
     assert_eq!(state.seen, 1);
-    assert_eq!(
-        Snapshot::of(&state),
-        Snapshot { seen: 1 },
-        "the page hears it"
-    );
+    assert_eq!(Snapshot::of(&state).seen, 1, "the page hears it");
     assert_eq!(state.reference, REFERENCE, "the reference stays");
 }
 
@@ -98,7 +249,25 @@ fn a_lower_or_equal_number_changes_nothing() {
         assert_eq!(
             (next.state, next.effects),
             (None, vec![]),
-            "message {n} after 2"
+            "chrome {n} after 2"
+        );
+        let next = update(&state, deck(n, Load::Loaded, &[roster(A, &[1, 2])]));
+        assert_eq!(
+            (next.state, next.effects),
+            (None, vec![]),
+            "deck {n} after 2"
+        );
+        let next = update(
+            &state,
+            Event::Roster {
+                n,
+                roster: roster(A, &[1, 2]),
+            },
+        );
+        assert_eq!(
+            (next.state, next.effects),
+            (None, vec![]),
+            "roster {n} after 2"
         );
     }
 }
@@ -124,8 +293,8 @@ fn a_cell_is_no_message_of_the_page_s_and_moves_no_number() {
     let state = after(&fed(2, chrome(6.0)), Event::Cell(cell(16)));
     assert_eq!(state.seen, 2, "seen stays where the page's message left it");
     assert_eq!(
-        Snapshot::of(&state),
-        Snapshot { seen: 2 },
+        Snapshot::of(&state).seen,
+        2,
         "the page hears the same number"
     );
     let state = after(
@@ -160,10 +329,1088 @@ fn the_chrome_and_the_cell_are_taken_each_on_its_own() {
     assert_eq!(both.cell, Some(cell(16)));
 }
 
+// The members and the shapes.
+
 #[test]
-fn no_state_needs_anything_done() {
-    let celled = after(&fed(1, chrome(6.0)), Event::Cell(cell(16)));
-    for state in [State::new(REFERENCE), fed(1, chrome(6.0)), celled] {
-        assert_eq!(work(&state), Owed::nothing(), "{state:?}");
+fn a_deck_reconciles_each_team_and_is_a_revision_only_when_a_shape_changes() {
+    // No arrival: a deck loaded whole forgets B's, an orphan.
+    let before = State {
+        arrivals: BTreeMap::new(),
+        ..world()
+    };
+    // 3 left A: its column closes up.
+    let state = after(
+        &before,
+        deck(
+            2,
+            Load::Loaded,
+            &[roster(A, &[1, 2]), roster(B, &[5, 6, 7])],
+        ),
+    );
+    assert_eq!(state.seen, 2);
+    assert_eq!(state.deck, Some(Load::Loaded));
+    assert_eq!(state.rosters[&team(A)], members(&[1, 2]));
+    assert_eq!(
+        state.rows[&team(A)],
+        custom(split(Axis::Across, vec![(3.0, leaf(1)), (2.0, leaf(2))]))
+    );
+    assert_eq!(
+        state.rev,
+        before.rev + 1,
+        "a revision for the shape changed"
+    );
+    others_stay(&before, &state, A);
+
+    // The same deck again: nothing kept changes.
+    let again = after(
+        &state,
+        deck(
+            3,
+            Load::Loaded,
+            &[roster(A, &[1, 2]), roster(B, &[5, 6, 7])],
+        ),
+    );
+    assert_eq!(again.seen, 3);
+    assert_eq!(again.rows, state.rows);
+    assert_eq!(again.rev, state.rev, "no revision: nothing kept changed");
+}
+
+#[test]
+fn a_roster_reconciles_its_team_and_is_a_revision_only_when_its_shape_changes() {
+    let before = world();
+    let state = after(
+        &before,
+        Event::Roster {
+            n: 2,
+            roster: roster(A, &[1, 2, 3, 4]),
+        },
+    );
+    assert_eq!(state.seen, 2);
+    assert_eq!(state.rosters[&team(A)], members(&[1, 2, 3, 4]));
+    assert_eq!(
+        state.rows[&team(A)],
+        custom(lead_and(1, &[2, 3, 4])),
+        "4 after the newest, 3"
+    );
+    assert_eq!(state.rev, before.rev + 1);
+    others_stay(&before, &state, A);
+
+    let again = after(
+        &state,
+        Event::Roster {
+            n: 3,
+            roster: roster(A, &[1, 2, 3, 4]),
+        },
+    );
+    assert_eq!(again.seen, 3);
+    assert_eq!(
+        (again.rows, again.rev),
+        (state.rows, state.rev),
+        "nothing changed"
+    );
+}
+
+#[test]
+fn a_team_in_the_even_grid_has_no_row_and_its_members_change_none() {
+    let before = State {
+        rows: BTreeMap::from([(team(B), custom(lead_and(5, &[6, 7])))]),
+        ..world()
+    };
+    let state = after(
+        &before,
+        Event::Roster {
+            n: 2,
+            roster: roster(A, &[1, 2, 3, 4]),
+        },
+    );
+    assert_eq!(state.rows.get(&team(A)), None);
+    assert_eq!(state.rev, before.rev, "nothing kept changed");
+    others_stay(&before, &state, A);
+}
+
+#[test]
+fn a_shape_back_to_the_even_grid_leaves_no_row() {
+    let before = world();
+    // Two equal halves of 1 and 2: the even grid of two.
+    let state = after(
+        &State {
+            rows: BTreeMap::from([
+                (
+                    team(A),
+                    custom(split(
+                        Axis::Across,
+                        vec![
+                            (1.0, leaf(1)),
+                            (1.0, split(Axis::Down, vec![(1.0, leaf(2)), (1.0, leaf(3))])),
+                        ],
+                    )),
+                ),
+                (team(B), before.rows[&team(B)].clone()),
+            ]),
+            ..before.clone()
+        },
+        Event::Roster {
+            n: 2,
+            roster: roster(A, &[1, 2]),
+        },
+    );
+    assert_eq!(state.rows.get(&team(A)), None);
+    assert_eq!(state.rev, before.rev + 1);
+    others_stay(&before, &state, A);
+}
+
+#[test]
+fn a_team_gone_takes_its_row_and_its_members() {
+    let before = world();
+    let state = after(
+        &before,
+        Event::Roster {
+            n: 2,
+            roster: roster(A, &[]),
+        },
+    );
+    assert_eq!(state.rosters.get(&team(A)), None);
+    assert_eq!(state.rows.get(&team(A)), None);
+    assert_eq!(state.rev, before.rev + 1);
+    others_stay(&before, &state, A);
+}
+
+#[test]
+fn a_fork_stands_after_its_source_and_its_arrival_goes_in_one_revision() {
+    let before = world();
+    let state = after(
+        &before,
+        Event::Roster {
+            n: 2,
+            roster: roster(B, &[5, 6, 7, 8]),
+        },
+    );
+    assert_eq!(
+        state.rows[&team(B)],
+        custom(lead_and(5, &[6, 8, 7])),
+        "8 right after its source, 6"
+    );
+    assert_eq!(state.arrivals.get(&team(B)), None, "its arrival gone");
+    assert_eq!(state.rev, before.rev + 1, "one revision for both");
+    others_stay(&before, &state, B);
+}
+
+#[test]
+fn an_arrival_goes_once_its_fork_is_on_the_deck_whatever_the_shape() {
+    let before = State {
+        rows: BTreeMap::from([(team(A), custom(lead_and(1, &[2, 3])))]),
+        ..world()
+    };
+    let state = after(
+        &before,
+        Event::Roster {
+            n: 2,
+            roster: roster(B, &[5, 6, 7, 8]),
+        },
+    );
+    assert_eq!(state.rows.get(&team(B)), None, "B stays the even grid");
+    assert_eq!(state.arrivals.get(&team(B)), None, "its arrival gone");
+    assert_eq!(state.rev, before.rev + 1);
+    others_stay(&before, &state, B);
+}
+
+#[test]
+fn a_deck_loaded_otherwise_forgets_no_row_and_no_arrival() {
+    let before = world();
+    for loaded in [
+        Load::Quarantined,
+        Load::Newer,
+        Load::ReadFailed,
+        Load::QuarantineFailed,
+    ] {
+        let state = after(&before, deck(2, loaded, &[roster(A, &[1, 2, 3])]));
+        assert_eq!(state.deck, Some(loaded));
+        assert_eq!(state.rows, before.rows, "{loaded:?}: B's row stays");
+        assert_eq!(
+            state.arrivals, before.arrivals,
+            "{loaded:?}: B's arrival stays"
+        );
+        assert_eq!(state.rev, before.rev, "{loaded:?}");
     }
+}
+
+#[test]
+fn a_deck_loaded_whole_forgets_what_it_lacks_a_pane_gone_to_another_team_too() {
+    let before = State {
+        arrivals: BTreeMap::from([
+            // B's fork never landed.
+            (team(B), arrivals(&[(8, 6)])),
+            // C's fork 4 is A's member now.
+            (team(C), arrivals(&[(4, 9)])),
+        ]),
+        ..world()
+    };
+    let state = after(
+        &before,
+        deck(
+            2,
+            Load::Loaded,
+            &[roster(A, &[1, 2, 3, 4]), roster(C, &[9, 10])],
+        ),
+    );
+    assert_eq!(state.rows.get(&team(B)), None, "B is not on the deck");
+    assert!(state.rows.contains_key(&team(A)), "A is");
+    assert_eq!(
+        state.arrivals,
+        BTreeMap::new(),
+        "no arrival's team holds its pane"
+    );
+    assert_eq!(state.rev, before.rev + 1, "one revision");
+}
+
+#[test]
+fn a_deck_loaded_whole_before_the_file_is_read_forgets_nothing_yet() {
+    let unread = State {
+        store: Store::Unread,
+        ..world()
+    };
+    let state = after(&unread, deck(2, Load::Loaded, &[roster(A, &[1, 2, 3])]));
+    assert_eq!(state.rows, unread.rows);
+    assert_eq!(state.arrivals, unread.arrivals);
+}
+
+// The arrivals, and their answers.
+
+#[test]
+fn a_new_arrival_waits_for_its_revision_to_be_written() {
+    let before = world();
+    let (state, effects) = stepped(&before, arrived(1, A, 4, 2));
+    assert_eq!(effects, [], "no answer yet");
+    assert_eq!(state.arrivals[&team(A)], arrivals(&[(4, 2)]));
+    assert_eq!(state.rev, before.rev + 1);
+    assert_eq!(
+        state.waiting,
+        [Waiter {
+            ask: AskId(1),
+            rev: state.rev
+        }]
+    );
+    others_stay(&before, &state, A);
+    assert_eq!(
+        save_owed(&state),
+        Some(Effect::Save {
+            rev: state.rev,
+            attempt: state.attempt,
+            doc: doc_of(&state)
+        })
+    );
+    assert_eq!(
+        doc_of(&state).arrivals[&team(A)],
+        arrivals(&[(4, 2)]),
+        "the arrival is written"
+    );
+
+    let (written, effects) = stepped(
+        &state,
+        Event::Saved {
+            rev: state.rev,
+            attempt: state.attempt,
+        },
+    );
+    assert_eq!(effects, [arrival(1, Arrival::Saved)]);
+    assert_eq!(written.saved, state.rev);
+    assert_eq!(written.waiting, []);
+    assert_eq!(save_owed(&written), None);
+}
+
+#[test]
+fn an_older_revision_written_answers_only_those_it_covers() {
+    let first = stepped(&world(), arrived(1, A, 4, 2)).0;
+    let second = stepped(&first, arrived(2, A, 9, 3)).0;
+    let (state, effects) = stepped(
+        &second,
+        Event::Saved {
+            rev: first.rev,
+            attempt: first.attempt,
+        },
+    );
+    assert_eq!(effects, [arrival(1, Arrival::Saved)]);
+    assert_eq!(
+        state.waiting,
+        [Waiter {
+            ask: AskId(2),
+            rev: second.rev
+        }]
+    );
+}
+
+#[test]
+fn a_failed_write_tells_those_waiting_it_is_retried_and_keeps_the_arrival_owed() {
+    let state = stepped(&world(), arrived(1, A, 4, 2)).0;
+    for fault in [SaveFault::Failed, SaveFault::Unknown] {
+        let (failed, effects) = stepped(
+            &state,
+            Event::SaveFailed {
+                rev: state.rev,
+                attempt: state.attempt,
+                fault,
+            },
+        );
+        assert_eq!(
+            effects,
+            [arrival(1, not_saved(Unsaved::Retrying { fault }))]
+        );
+        assert_eq!(failed.waiting, []);
+        assert_eq!(failed.failed, Some(fault));
+        assert_eq!(failed.arrivals, state.arrivals, "the arrival stays, owed");
+        assert_eq!(
+            work(&failed).into_iter().collect::<Vec<_>>(),
+            [Work::After(
+                SAVE_RETRY,
+                Event::Retry {
+                    attempt: state.attempt
+                }
+            )],
+            "the pause, and no write"
+        );
+    }
+}
+
+#[test]
+fn an_arrival_while_the_write_waits_to_be_retried_is_told_at_once() {
+    let state = stepped(&world(), arrived(1, A, 4, 2)).0;
+    let failed = stepped(
+        &state,
+        Event::SaveFailed {
+            rev: state.rev,
+            attempt: state.attempt,
+            fault: SaveFault::Failed,
+        },
+    )
+    .0;
+    let (next, effects) = stepped(&failed, arrived(2, A, 9, 3));
+    assert_eq!(
+        effects,
+        [arrival(
+            2,
+            not_saved(Unsaved::Retrying {
+                fault: SaveFault::Failed
+            })
+        )]
+    );
+    assert_eq!(
+        next.arrivals[&team(A)],
+        arrivals(&[(4, 2), (9, 3)]),
+        "kept, owed"
+    );
+    assert_eq!(next.rev, failed.rev + 1);
+    assert_eq!(next.waiting, []);
+}
+
+#[test]
+fn with_nothing_written_this_run_an_arrival_is_told_off_and_kept_in_memory() {
+    let before = State {
+        store: Store::Read { writable: false },
+        ..world()
+    };
+    let (state, effects) = stepped(&before, arrived(1, A, 4, 2));
+    assert_eq!(effects, [arrival(1, not_saved(Unsaved::Off))]);
+    assert_eq!(state.arrivals[&team(A)], arrivals(&[(4, 2)]));
+    assert_eq!(state.waiting, []);
+    assert_eq!(save_owed(&state), None);
+    others_stay(&before, &state, A);
+}
+
+#[test]
+fn the_same_arrival_once_written_is_saved_at_once_with_no_write() {
+    let before = world();
+    let (state, effects) = stepped(&before, arrived(1, B, 8, 6));
+    assert_eq!(effects, [arrival(1, Arrival::Saved)]);
+    assert_eq!(state, before, "nothing changes");
+    assert_eq!(save_owed(&state), None);
+}
+
+#[test]
+fn the_same_arrival_not_yet_written_waits_for_the_revision_now() {
+    let state = stepped(&world(), arrived(1, A, 4, 2)).0;
+    let (again, effects) = stepped(&state, arrived(2, A, 4, 2));
+    assert_eq!(effects, []);
+    assert_eq!(again.rev, state.rev, "no revision for the same value");
+    assert_eq!(
+        again.waiting,
+        [
+            Waiter {
+                ask: AskId(1),
+                rev: state.rev
+            },
+            Waiter {
+                ask: AskId(2),
+                rev: state.rev
+            }
+        ]
+    );
+}
+
+#[test]
+fn the_same_arrival_with_nothing_to_wait_for_is_told_its_code_at_once() {
+    let off = State {
+        store: Store::Read { writable: false },
+        ..world()
+    };
+    let failed = State {
+        failed: Some(SaveFault::Unknown),
+        rev: 5,
+        ..world()
+    };
+    for (state, unsaved) in [
+        (off, Unsaved::Off),
+        (
+            failed,
+            Unsaved::Retrying {
+                fault: SaveFault::Unknown,
+            },
+        ),
+    ] {
+        let (next, effects) = stepped(&state, arrived(1, B, 8, 6));
+        assert_eq!(effects, [arrival(1, not_saved(unsaved))]);
+        assert_eq!(next, state, "the same value: nothing changes");
+    }
+}
+
+#[test]
+fn an_arrival_of_a_member_on_the_deck_is_not_kept() {
+    let before = world();
+    let (state, effects) = stepped(&before, arrived(1, A, 3, 2));
+    assert_eq!(effects, [arrival(1, Arrival::Saved)], "answered as written");
+    assert_eq!(state, before, "nothing to stand");
+}
+
+#[test]
+fn those_waiting_when_nothing_is_written_any_more_are_told_off() {
+    let waiting = State {
+        store: Store::Quarantining,
+        waiting: vec![Waiter {
+            ask: AskId(1),
+            rev: 5,
+        }],
+        rev: 5,
+        ..world()
+    };
+    let (state, effects) = stepped(&waiting, Event::Quarantined { ok: false });
+    assert_eq!(effects, [arrival(1, not_saved(Unsaved::Off))]);
+    assert_eq!(state.waiting, []);
+    assert_eq!(state.store, Store::Read { writable: false });
+}
+
+// Reading the file: nothing written before.
+
+#[test]
+fn a_new_machine_reads_the_file_and_writes_nothing() {
+    let state = State::new(REFERENCE);
+    assert_eq!(state.store, Store::Unread);
+    assert_eq!(work(&state), Owed::nothing().run(Effect::Load));
+}
+
+#[test]
+fn an_arrival_before_the_file_is_read_is_told_off_and_written_once_with_the_file() {
+    let fresh = after(
+        &State::new(REFERENCE),
+        deck(1, Load::Loaded, &[roster(A, &[1, 2, 3])]),
+    );
+    let (heard, effects) = stepped(&fresh, arrived(1, A, 4, 2));
+    assert_eq!(effects, [arrival(1, not_saved(Unsaved::Off))]);
+    assert_eq!(
+        heard.arrivals[&team(A)],
+        arrivals(&[(4, 2)]),
+        "kept in memory"
+    );
+    assert_eq!(
+        work(&heard),
+        Owed::nothing().run(Effect::Load),
+        "no write before the read"
+    );
+
+    let file = Doc {
+        teams: BTreeMap::from([(team(A), Shape::Custom(lead_and(1, &[2, 3])))]),
+        arrivals: BTreeMap::new(),
+    };
+    let state = after(&heard, Event::Loaded(Read::Stored(file)));
+    assert_eq!(state.store, Store::Read { writable: true });
+    let writes: Vec<_> = work(&state).into_iter().collect();
+    let doc = Doc {
+        teams: BTreeMap::from([(team(A), Shape::Custom(lead_and(1, &[2, 3])))]),
+        arrivals: BTreeMap::from([(team(A), arrivals(&[(4, 2)]))]),
+    };
+    assert_eq!(
+        writes,
+        [Work::Run(Effect::Save {
+            rev: state.rev,
+            attempt: state.attempt,
+            doc
+        })],
+        "one write: every row read, and the arrival"
+    );
+}
+
+#[test]
+fn what_the_file_keeps_is_reconciled_with_the_members_known() {
+    let known = after(
+        &State::new(REFERENCE),
+        deck(
+            1,
+            Load::Loaded,
+            &[roster(A, &[1, 2, 3, 4]), roster(B, &[5, 6])],
+        ),
+    );
+    let file = Doc {
+        teams: BTreeMap::from([
+            (team(A), Shape::Custom(lead_and(1, &[2, 3]))),
+            (team(B), Shape::Unreadable(Kept("{\"v\":7}".into()))),
+            (team(C), Shape::Custom(lead_and(9, &[10, 11]))),
+        ]),
+        arrivals: BTreeMap::from([
+            (team(A), arrivals(&[(4, 2)])),
+            (team(C), arrivals(&[(12, 10)])),
+        ]),
+    };
+    let state = after(&known, Event::Loaded(Read::Stored(file.clone())));
+    assert_eq!(
+        state.rows[&team(A)],
+        custom(lead_and(1, &[2, 4, 3])),
+        "4 after its source"
+    );
+    assert_eq!(
+        state.rows[&team(B)].shape,
+        file.teams[&team(B)],
+        "kept as it was"
+    );
+    assert_eq!(
+        state.rows.get(&team(C)),
+        None,
+        "the deck loaded whole lacks C"
+    );
+    assert_eq!(state.arrivals, BTreeMap::new(), "4 stood; C's is an orphan");
+    assert_eq!(state.saved, known.rev);
+    assert_eq!(
+        state.rev,
+        known.rev + 1,
+        "written once, as it differs from the file"
+    );
+}
+
+#[test]
+fn a_file_read_with_a_deck_not_loaded_whole_forgets_nothing() {
+    let file = Doc {
+        teams: BTreeMap::from([(team(C), Shape::Custom(lead_and(9, &[10, 11])))]),
+        arrivals: BTreeMap::from([(team(C), arrivals(&[(12, 10)]))]),
+    };
+    let before = after(
+        &State::new(REFERENCE),
+        deck(1, Load::Quarantined, &[roster(A, &[1, 2])]),
+    );
+    let state = after(&before, Event::Loaded(Read::Stored(file.clone())));
+    assert_eq!(doc_of(&state), file);
+    assert_eq!(state.rev, state.saved, "nothing to write");
+}
+
+#[test]
+fn an_arrival_heard_since_the_deck_s_handshake_is_no_orphan_of_it() {
+    let shook = after(
+        &State::new(REFERENCE),
+        deck(1, Load::Loaded, &[roster(A, &[1, 2, 3])]),
+    );
+    let heard = stepped(&shook, arrived(1, A, 4, 2)).0;
+    let file = Doc {
+        teams: BTreeMap::new(),
+        arrivals: BTreeMap::from([(team(A), arrivals(&[(4, 3), (7, 1)]))]),
+    };
+    let state = after(&heard, Event::Loaded(Read::Stored(file)));
+    assert_eq!(
+        state.arrivals,
+        BTreeMap::from([(team(A), arrivals(&[(4, 2)]))]),
+        "the one heard over the file's; the file's 7 an orphan"
+    );
+}
+
+#[test]
+fn a_file_that_matches_what_is_known_is_not_written() {
+    let known = after(
+        &State::new(REFERENCE),
+        deck(1, Load::Loaded, &[roster(A, &[1, 2, 3])]),
+    );
+    let file = Doc {
+        teams: BTreeMap::from([(team(A), Shape::Custom(lead_and(1, &[2, 3])))]),
+        arrivals: BTreeMap::new(),
+    };
+    let state = after(&known, Event::Loaded(Read::Stored(file)));
+    assert_eq!(state.store, Store::Read { writable: true });
+    assert_eq!(state.rev, state.saved);
+    assert_eq!(work(&state), Owed::nothing());
+}
+
+#[test]
+fn a_file_keeping_what_was_heard_meanwhile_is_not_written_again() {
+    let heard = stepped(&State::new(REFERENCE), arrived(1, A, 4, 2)).0;
+    assert_eq!(heard.rev, 1);
+    let file = Doc {
+        teams: BTreeMap::new(),
+        arrivals: BTreeMap::from([(team(A), arrivals(&[(4, 2)]))]),
+    };
+    let state = after(&heard, Event::Loaded(Read::Stored(file)));
+    assert_eq!((state.rev, state.saved), (1, 1), "what is read is written");
+    assert_eq!(work(&state), Owed::nothing());
+}
+
+#[test]
+fn no_file_is_an_empty_one() {
+    let state = after(&State::new(REFERENCE), Event::Loaded(Read::Missing));
+    assert_eq!(state.store, Store::Read { writable: true });
+    assert_eq!(work(&state), Owed::nothing(), "nothing to write");
+    assert!(Snapshot::of(&state).read);
+}
+
+#[test]
+fn an_unreadable_file_is_moved_aside_and_the_shapes_start_anew() {
+    let heard = stepped(&State::new(REFERENCE), arrived(1, A, 4, 2)).0;
+    let state = after(&heard, Event::Loaded(Read::Unreadable));
+    assert_eq!(state.store, Store::Quarantining);
+    assert_eq!(
+        work(&state),
+        Owed::nothing().run(Effect::Quarantine),
+        "no write"
+    );
+    assert!(!Snapshot::of(&state).read);
+
+    let aside = after(&state, Event::Quarantined { ok: true });
+    assert_eq!(aside.store, Store::Read { writable: true });
+    assert_eq!(
+        save_owed(&aside),
+        Some(Effect::Save {
+            rev: aside.rev,
+            attempt: aside.attempt,
+            doc: Doc {
+                teams: BTreeMap::new(),
+                arrivals: BTreeMap::from([(team(A), arrivals(&[(4, 2)]))]),
+            }
+        }),
+        "what was heard, written anew"
+    );
+
+    let stuck = after(&state, Event::Quarantined { ok: false });
+    assert_eq!(stuck.store, Store::Read { writable: false });
+    assert_eq!(work(&stuck), Owed::nothing(), "nothing written this run");
+}
+
+#[test]
+fn a_newer_file_or_one_not_read_is_left_as_it_is_and_nothing_is_written() {
+    let heard = stepped(&State::new(REFERENCE), arrived(1, A, 4, 2)).0;
+    for read in [Read::Newer, Read::Failed] {
+        let state = after(&heard, Event::Loaded(read.clone()));
+        assert_eq!(state.store, Store::Read { writable: false }, "{read:?}");
+        assert_eq!(state.rows, BTreeMap::new(), "{read:?}: every team even");
+        assert_eq!(state.arrivals, heard.arrivals, "{read:?}: kept in memory");
+        assert_eq!(
+            work(&state),
+            Owed::nothing(),
+            "{read:?}: no write, nothing moved aside"
+        );
+        assert!(Snapshot::of(&state).read, "{read:?}");
+    }
+}
+
+#[test]
+fn the_file_is_read_once() {
+    let state = read();
+    for event in [
+        Event::Loaded(Read::Unreadable),
+        Event::Quarantined { ok: false },
+    ] {
+        let next = update(&state, event);
+        assert_eq!((next.state, next.effects), (None, vec![]));
+    }
+}
+
+// Writing.
+
+#[test]
+fn a_revision_not_written_is_written_while_this_run_writes() {
+    let state = State { rev: 5, ..world() };
+    assert_eq!(
+        work(&state),
+        Owed::nothing().run(Effect::Save {
+            rev: 5,
+            attempt: state.attempt,
+            doc: doc_of(&state)
+        })
+    );
+    let off = State {
+        store: Store::Read { writable: false },
+        ..state
+    };
+    assert_eq!(work(&off), Owed::nothing());
+}
+
+#[test]
+fn after_a_pause_a_failed_write_is_tried_again_in_a_new_attempt() {
+    let failed = State {
+        rev: 5,
+        failed: Some(SaveFault::Failed),
+        ..world()
+    };
+    let retried = after(
+        &failed,
+        Event::Retry {
+            attempt: failed.attempt,
+        },
+    );
+    assert_eq!(retried.attempt, failed.attempt + 1);
+    assert_eq!(retried.failed, None);
+    assert_eq!(
+        save_owed(&retried),
+        Some(Effect::Save {
+            rev: 5,
+            attempt: failed.attempt + 1,
+            doc: doc_of(&failed)
+        })
+    );
+}
+
+#[test]
+fn another_attempt_s_outcome_changes_nothing() {
+    let state = State {
+        rev: 5,
+        attempt: 2,
+        ..world()
+    };
+    let failed = State {
+        failed: Some(SaveFault::Failed),
+        ..state.clone()
+    };
+    for (state, event) in [
+        (&failed, Event::Retry { attempt: 1 }),
+        (&state, Event::Retry { attempt: 2 }),
+        (&state, Event::Saved { rev: 5, attempt: 1 }),
+        (
+            &state,
+            Event::SaveFailed {
+                rev: 5,
+                attempt: 1,
+                fault: SaveFault::Failed,
+            },
+        ),
+    ] {
+        let next = update(state, event.clone());
+        assert_eq!((next.state, next.effects), (None, vec![]), "{event:?}");
+    }
+}
+
+#[test]
+fn a_failed_write_of_a_revision_written_already_changes_nothing() {
+    let state = State {
+        rev: 6,
+        saved: 5,
+        waiting: vec![Waiter {
+            ask: AskId(1),
+            rev: 6,
+        }],
+        ..world()
+    };
+    for rev in [4, 5] {
+        let next = update(
+            &state,
+            Event::SaveFailed {
+                rev,
+                attempt: state.attempt,
+                fault: SaveFault::Unknown,
+            },
+        );
+        assert_eq!((next.state, next.effects), (None, vec![]), "rev {rev}");
+    }
+}
+
+// Undo.
+
+#[test]
+fn undo_with_no_step_is_refused() {
+    let before = world();
+    for name in [A, C] {
+        let next = update(
+            &before,
+            Event::Asked {
+                ask: AskId(1),
+                team: team(name),
+                intent: Intent::Undo,
+            },
+        );
+        assert_eq!(next.state, None, "{name}");
+        assert_eq!(
+            next.effects,
+            [Effect::Answer {
+                ask: AskId(1),
+                outcome: Outcome::Refused {
+                    refusal: Refusal::NothingToUndo
+                }
+            }],
+            "{name}"
+        );
+    }
+}
+
+fn undo(name: &str) -> Event {
+    Event::Asked {
+        ask: AskId(1),
+        team: team(name),
+        intent: Intent::Undo,
+    }
+}
+
+fn undone(unhide: &[u64]) -> Effect {
+    Effect::Answer {
+        ask: AskId(1),
+        outcome: Outcome::Undone {
+            unhide: panes(unhide),
+        },
+    }
+}
+
+#[test]
+fn undo_takes_the_shape_back_reconciled_with_the_members_now() {
+    let mut before = world();
+    // Before the step: 1 over a row of 2 and 3 — and of 4, who left since.
+    let row = split(
+        Axis::Across,
+        vec![(1.0, leaf(2)), (1.0, leaf(4)), (2.0, leaf(3))],
+    );
+    let was = split(Axis::Down, vec![(1.0, leaf(1)), (1.0, row)]);
+    before.rows.insert(
+        team(A),
+        Row {
+            shape: Shape::Custom(lead_and(1, &[2, 3])),
+            undo: Some(Step::Shape(Shape::Custom(was))),
+        },
+    );
+    let (state, effects) = stepped(&before, undo(A));
+    assert_eq!(effects, [undone(&[])]);
+    let row = split(Axis::Across, vec![(1.0, leaf(2)), (2.0, leaf(3))]);
+    assert_eq!(
+        state.rows[&team(A)],
+        custom(split(Axis::Down, vec![(1.0, leaf(1)), (1.0, row)])),
+        "the step taken, once"
+    );
+    assert_eq!(state.rev, before.rev + 1);
+    others_stay(&before, &state, A);
+}
+
+#[test]
+fn undo_back_to_the_even_grid_leaves_no_row() {
+    let mut before = world();
+    before.rows.insert(
+        team(A),
+        Row {
+            shape: Shape::Custom(lead_and(1, &[2, 3])),
+            undo: Some(Step::Shape(Shape::Even)),
+        },
+    );
+    let (state, effects) = stepped(&before, undo(A));
+    assert_eq!(effects, [undone(&[])]);
+    assert_eq!(state.rows.get(&team(A)), None);
+    assert_eq!(state.rev, before.rev + 1);
+}
+
+#[test]
+fn undo_of_a_gesture_that_minimised_shows_its_members_still_on_the_team() {
+    let mut before = world();
+    before.rows.insert(
+        team(A),
+        Row {
+            shape: Shape::Custom(lead_and(1, &[2, 3])),
+            undo: Some(Step::Minimized(panes(&[3, 9]))),
+        },
+    );
+    let (state, effects) = stepped(&before, undo(A));
+    assert_eq!(effects, [undone(&[3])], "9 is no member");
+    assert_eq!(
+        state.rows[&team(A)],
+        custom(lead_and(1, &[2, 3])),
+        "the shape stays"
+    );
+    assert_eq!(state.rev, before.rev, "nothing kept changed");
+}
+
+#[test]
+fn a_step_is_reconciled_with_the_members_as_the_shape_is_and_never_made_nor_dropped_by_it() {
+    let mut before = world();
+    before.rows.insert(
+        team(A),
+        Row {
+            shape: Shape::Custom(lead_and(1, &[2, 3])),
+            undo: Some(Step::Shape(Shape::Custom(lead_and(1, &[3, 2])))),
+        },
+    );
+    // 3 leaves: the shape and its step close up alike.
+    let state = after(
+        &before,
+        Event::Roster {
+            n: 2,
+            roster: roster(A, &[1, 2]),
+        },
+    );
+    let two = split(Axis::Across, vec![(3.0, leaf(1)), (2.0, leaf(2))]);
+    assert_eq!(state.rows[&team(A)].shape, Shape::Custom(two.clone()));
+    assert_eq!(
+        state.rows[&team(A)].undo,
+        Some(Step::Shape(Shape::Custom(two)))
+    );
+    // 2 leaves too: fewer than two places — the even grid, the step stays.
+    let state = after(
+        &state,
+        Event::Roster {
+            n: 3,
+            roster: roster(A, &[1]),
+        },
+    );
+    assert_eq!(
+        state.rows[&team(A)],
+        Row {
+            shape: Shape::Even,
+            undo: Some(Step::Shape(Shape::Even))
+        }
+    );
+
+    // The members a gesture minimised: those still on the team; none left,
+    // no step.
+    before.rows.get_mut(&team(A)).expect("A's row").undo = Some(Step::Minimized(panes(&[2, 3])));
+    let state = after(
+        &before,
+        Event::Roster {
+            n: 2,
+            roster: roster(A, &[1, 3, 4]),
+        },
+    );
+    assert_eq!(
+        state.rows[&team(A)].undo,
+        Some(Step::Minimized(panes(&[3])))
+    );
+    let state = after(
+        &state,
+        Event::Roster {
+            n: 3,
+            roster: roster(A, &[1, 4]),
+        },
+    );
+    assert_eq!(state.rows[&team(A)].undo, None);
+}
+
+// What a door reads.
+
+#[test]
+fn a_door_reads_a_team_s_shape_as_the_machine_would_write_it() {
+    let state = State {
+        chrome: Some(chrome(6.0)),
+        cell: Some(cell(16)),
+        ..world()
+    };
+    for ids in [
+        &[5, 6, 7, 8][..],
+        &[5, 6, 7, 8, 9],
+        &[5, 7, 9],
+        &[5, 6, 7],
+        &[5],
+    ] {
+        let written = after(
+            &state,
+            Event::Roster {
+                n: 2,
+                roster: roster(B, ids),
+            },
+        );
+        let read = state.shape_of(&team(B), &panes(ids));
+        let shape = written
+            .rows
+            .get(&team(B))
+            .map_or(Shape::Even, |row| row.shape.clone());
+        assert_eq!(read, shape, "{ids:?}");
+    }
+    assert_eq!(
+        state.shape_of(&team(C), &panes(&[1, 2])),
+        Shape::Even,
+        "no row"
+    );
+}
+
+#[test]
+fn a_door_reads_the_lead_the_machine_holds() {
+    // The lead of A is 1; another team's 2 would lead if a door said so.
+    let state = world();
+    let stood = state.shape_of(&team(A), &panes(&[1, 2, 3, 4]));
+    assert_eq!(stood, Shape::Custom(lead_and(1, &[2, 3, 4])));
+    let led = State {
+        rosters: BTreeMap::from([(
+            team(A),
+            vec![
+                Member {
+                    pane: PaneId(1),
+                    lead: false,
+                },
+                Member {
+                    pane: PaneId(2),
+                    lead: false,
+                },
+                Member {
+                    pane: PaneId(3),
+                    lead: true,
+                },
+            ],
+        )]),
+        ..state
+    };
+    assert_ne!(
+        led.shape_of(&team(A), &panes(&[1, 2, 3, 4])),
+        stood,
+        "the lead in the newest's group: its tile is halved instead"
+    );
+}
+
+// What the page hears.
+
+#[test]
+fn the_page_hears_whether_the_file_is_read_and_each_team_s_places() {
+    assert!(!Snapshot::of(&State::new(REFERENCE)).read);
+    let state = State {
+        rosters: BTreeMap::from([
+            (team(A), members(&[1, 2, 3])),
+            (team(B), members(&[7, 5, 6])),
+            (team(C), members(&[9, 10])),
+        ]),
+        rows: BTreeMap::from([
+            (team(A), custom(lead_and(1, &[3, 2]))),
+            (
+                team(B),
+                Row {
+                    shape: Shape::Unreadable(Kept("{}".into())),
+                    undo: None,
+                },
+            ),
+        ]),
+        ..world()
+    };
+    assert_eq!(
+        Snapshot::of(&state),
+        Snapshot {
+            seen: 1,
+            read: true,
+            teams: vec![
+                TeamShape {
+                    team: team(A),
+                    custom: true,
+                    places: panes(&[1, 3, 2]),
+                },
+                TeamShape {
+                    team: team(B),
+                    custom: false,
+                    places: panes(&[7, 5, 6]),
+                },
+                TeamShape {
+                    team: team(C),
+                    custom: false,
+                    places: panes(&[9, 10]),
+                },
+            ],
+        }
+    );
 }

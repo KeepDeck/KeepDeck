@@ -1,5 +1,6 @@
 //! The arrangement's machine: one for the app. It holds what a frame is laid
-//! with that only the world can tell it, and how far it has heard the page.
+//! with that only the world can tell it, how far it has heard the page, and
+//! each team's shape — kept on disk, written as its work.
 //!
 //! The rules it holds:
 //!
@@ -16,22 +17,112 @@
 //! - A NUMBER NEVER GOES BACK. Each message fed in carries its number; the
 //!   machine takes one with a number above the last it took, and `seen`
 //!   says which that was. An older message never overwrites a newer one.
+//! - THE MEMBERS ARE THE DECK'S. The page tells the teams of its deck, each
+//!   member in the deck's order and whether it is the lead, as it loaded
+//!   (`Deck`), then each team whose members changed (`Roster`) — a team
+//!   gone with none.
+//! - A TEAM'S SHAPE FOLLOWS ITS MEMBERS. Whenever a team's members are
+//!   told, its shape and its Undo step are reconciled with them — who left
+//!   goes, each newcomer stands by its rule — and the shape so reconciled is
+//!   the one kept. The even grid is no row of its own.
+//! - A FORK STANDS AFTER ITS SOURCE. A fork's arrival — its source — is kept
+//!   until the fork is on the deck; then it stands, and the arrival goes,
+//!   in one revision.
+//! - ONLY A DECK THAT LOADED WHOLE FORGETS. A deck loaded whole, once the
+//!   shapes' file is read, takes the rows of the teams it lacks with it,
+//!   and the arrivals whose team does not hold their pane. A deck loaded
+//!   otherwise forgets nothing.
+//! - NOTHING IS WRITTEN BEFORE THE FILE IS READ. The file is read first;
+//!   what it keeps joins what the machine heard meanwhile — an arrival heard
+//!   meanwhile over the file's — and is written once, if it differs. A file
+//!   that cannot be read is moved aside, and the shapes start anew; one a
+//!   newer build wrote, one the disk would not give, or one that could not
+//!   be moved aside is left as it is, and nothing is written this run.
+//! - WHAT IS KEPT IS WRITTEN AS WORK. Each change of what goes to disk — the
+//!   shapes that are not the even grid, and the arrivals — is a new
+//!   revision, and while one is not written, writing it is the machine's
+//!   work; a write that failed is tried again after a pause.
+//! - AN ARRIVAL IS ANSWERED ONCE IT IS WRITTEN, OR AT ONCE WITH WHY NOT.
+//!   With nothing to wait for — the file not read, nothing written this run,
+//!   or the last write failed and not yet tried again — at once, with the
+//!   code; an arrival already written, at once; any other once its revision
+//!   is written. Those waiting are told the code as soon as there is
+//!   nothing left to wait for.
+//! - UNDO TAKES BACK ONE STEP. A team's step — its shape before a change, or
+//!   the members a gesture minimised — is reconciled with its members as its
+//!   shape is, and taken back once; with none, Undo is refused.
 //!
 //! The chrome and `seen` are decided together: the page waits for a `seen`
 //! at least its own message's number, and the frame door lays frames with
 //! the chrome of that same state. The cell stands beside them, so that a
-//! door reads the chrome, the cell and the reference of one state.
+//! door reads the chrome, the cell and the reference of one state; the
+//! shapes, the members and the arrivals too, so a door reconciles a team as
+//! the machine does.
 
+mod rows;
 pub mod store;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
+use std::time::Duration;
+
 use keepdeck_fsm::{stay, to, Next, Owed};
+use keepdeck_lifecycle_api::{Load, PaneId, TeamId};
 use keepdeck_terminal_api::CellFacts;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub use super::reconcile::Member;
+
 use super::chrome::{Chrome, Reference};
+use super::reconcile::reconcile;
+use super::shape::{Shape, Step};
+use super::tile::Reference3;
+pub use rows::doc_of;
+use store::{Doc, Read};
+
+/// The pause before a write that failed is tried again.
+pub const SAVE_RETRY: Duration = Duration::from_secs(3);
+
+/// The id of an ask the machine answers: an arrival, or an intent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AskId(pub u64);
+
+/// Where the shapes' file stands: not read yet (`Unread`); unreadable, and
+/// being moved aside (`Quarantining`); or read, and whether this run
+/// writes it (`writable`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Store {
+    Unread,
+    Quarantining,
+    Read { writable: bool },
+}
+
+/// A team's row: its `shape`, and the step Undo takes back, if any. A team
+/// with no row stands in the even grid with nothing to undo.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub shape: Shape,
+    pub undo: Option<Step>,
+}
+
+/// An arrival's answer, owed once the revision `rev` is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Waiter {
+    pub ask: AskId,
+    pub rev: u64,
+}
+
+/// Why a write did not land: the disk refused it (`Failed`), or gave no
+/// answer in time (`Unknown`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "arrangement/")]
+pub enum SaveFault {
+    Failed,
+    Unknown,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
@@ -43,19 +134,165 @@ pub struct State {
     pub reference: Reference,
     /// The number of the last message taken; 0 before any.
     pub seen: u64,
+    /// Where the shapes' file stands.
+    pub store: Store,
+    /// How the deck of the last `Deck` loaded; none before one.
+    pub deck: Option<Load>,
+    /// Each team's members, in the deck's order, as last told.
+    pub rosters: BTreeMap<TeamId, Vec<Member>>,
+    /// The rows of the teams not in the even grid, or with a step to undo.
+    pub rows: BTreeMap<TeamId, Row>,
+    /// The forks not yet on the deck, by team: newcomer → its source.
+    pub arrivals: BTreeMap<TeamId, BTreeMap<PaneId, PaneId>>,
+    /// The revision of what goes to disk; 0 before any change.
+    pub rev: u64,
+    /// The newest revision written, or read.
+    pub saved: u64,
+    /// The write's attempt: a new one after each pause.
+    pub attempt: u64,
+    /// Why the last write of this attempt failed, if it did.
+    pub failed: Option<SaveFault>,
+    /// The arrivals whose answer waits for a write.
+    pub waiting: Vec<Waiter>,
 }
 
 impl State {
     /// The machine as it starts: the `reference` window, no chrome, no cell,
-    /// nothing heard.
+    /// nothing heard, the shapes' file not read.
     pub fn new(reference: Reference) -> State {
         State {
             chrome: None,
             cell: None,
             reference,
             seen: 0,
+            store: Store::Unread,
+            deck: None,
+            rosters: BTreeMap::new(),
+            rows: BTreeMap::new(),
+            arrivals: BTreeMap::new(),
+            rev: 0,
+            saved: 0,
+            attempt: 0,
+            failed: None,
+            waiting: Vec::new(),
         }
     }
+
+    /// The shape of `team` reconciled with its `members`, in the deck's
+    /// order: its row's shape — the even grid for a team with none —
+    /// reconciled as the machine reconciles it, each member the lead as the
+    /// machine holds it, a fork after its source as its arrival says.
+    pub fn shape_of(&self, team: &TeamId, members: &[PaneId]) -> Shape {
+        let shape = self.rows.get(team).map_or(&Shape::Even, |row| &row.shape);
+        self.reconciled(team, shape, members)
+    }
+
+    /// `shape` reconciled with `members` of `team`.
+    fn reconciled(&self, team: &TeamId, shape: &Shape, members: &[PaneId]) -> Shape {
+        let roster = self.rosters.get(team).map_or(&[][..], Vec::as_slice);
+        let members: Vec<Member> = members
+            .iter()
+            .map(|&pane| Member {
+                pane,
+                lead: roster
+                    .iter()
+                    .any(|member| member.pane == pane && member.lead),
+            })
+            .collect();
+        let none = BTreeMap::new();
+        let arrivals = self.arrivals.get(team).unwrap_or(&none);
+        reconcile(shape, &members, arrivals, self.reference3().as_ref())
+    }
+
+    /// What a team's arrangement is judged in, once the machine holds the
+    /// chrome and the cell.
+    pub fn reference3(&self) -> Option<Reference3> {
+        Some(Reference3 {
+            reference: self.reference,
+            chrome: self.chrome?,
+            cell: self.cell?,
+        })
+    }
+
+    /// Whether the shapes' file is read.
+    pub fn read(&self) -> bool {
+        matches!(self.store, Store::Read { .. })
+    }
+
+    /// The panes of `team`'s members, in the deck's order.
+    fn panes_of(&self, team: &TeamId) -> Vec<PaneId> {
+        self.rosters
+            .get(team)
+            .map_or_else(Vec::new, |members| members.iter().map(|m| m.pane).collect())
+    }
+
+    /// Why an arrival heard now waits for no write, if nothing is to wait
+    /// for: the file not read or written this run (`Off`); the last write
+    /// failed, and not tried again yet (`Retrying`).
+    fn held_back(&self) -> Option<Unsaved> {
+        match (self.store, self.failed) {
+            (Store::Read { writable: true }, None) => None,
+            (Store::Read { writable: true }, Some(fault)) => Some(Unsaved::Retrying { fault }),
+            (Store::Unread | Store::Quarantining | Store::Read { writable: false }, _) => {
+                Some(Unsaved::Off)
+            }
+        }
+    }
+}
+
+/// A team's members, in the deck's order, as the page tells them.
+#[derive(Clone, Debug, PartialEq, Deserialize, TS)]
+#[ts(export, export_to = "arrangement/")]
+pub struct Roster {
+    pub team: TeamId,
+    pub members: Vec<Member>,
+}
+
+/// What the page asks of a team's arrangement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "arrangement/")]
+pub enum Intent {
+    /// Take the team's step back.
+    Undo,
+}
+
+/// How an intent went: taken back, the members minimised by the step to
+/// show again (`Undone`); or refused, with why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "arrangement/")]
+pub enum Outcome {
+    Undone { unhide: Vec<PaneId> },
+    Refused { refusal: Refusal },
+}
+
+/// Why an intent was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "arrangement/")]
+pub enum Refusal {
+    /// The team has no step to take back.
+    NothingToUndo,
+}
+
+/// An arrival's answer: on disk (`Saved`), or not, and why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "arrangement/")]
+pub enum Arrival {
+    Saved,
+    NotSaved { unsaved: Unsaved },
+}
+
+/// Why an arrival is not on disk: nothing is written this run (`Off`); the
+/// last write failed, and is tried again (`Retrying`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "arrangement/")]
+pub enum Unsaved {
+    Off,
+    Retrying { fault: SaveFault },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,11 +301,59 @@ pub enum Event {
     Chrome { n: u64, chrome: Chrome },
     /// What the window's display says a hole's cells are counted with.
     Cell(CellFacts),
+    /// The page's deck as it `loaded`: every team's members, in the message
+    /// numbered `n`.
+    Deck {
+        n: u64,
+        loaded: Load,
+        rosters: Vec<Roster>,
+    },
+    /// A team's members now, in the message numbered `n`; none — the team
+    /// is gone.
+    Roster { n: u64, roster: Roster },
+    /// The fork `pane` lands in `team` after its source `after`: asked by
+    /// `ask`, answered once it is on disk, or why not.
+    Arrived {
+        ask: AskId,
+        team: TeamId,
+        pane: PaneId,
+        after: PaneId,
+    },
+    /// The page asks `intent` of `team`'s arrangement.
+    Asked {
+        ask: AskId,
+        team: TeamId,
+        intent: Intent,
+    },
+    /// What the read of the shapes' file found.
+    Loaded(Read),
+    /// Whether the unreadable file was moved aside.
+    Quarantined { ok: bool },
+    /// The revision `rev` is written, by the write of `attempt`.
+    Saved { rev: u64, attempt: u64 },
+    /// The write of `rev` in `attempt` did not land, and why.
+    SaveFailed {
+        rev: u64,
+        attempt: u64,
+        fault: SaveFault,
+    },
+    /// The pause after `attempt`'s failed write is over.
+    Retry { attempt: u64 },
 }
 
-/// The machine asks for nothing to be done.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Effect {}
+pub enum Effect {
+    /// Answer the intent `ask` with its `outcome`.
+    Answer { ask: AskId, outcome: Outcome },
+    /// Answer the arrival `ask`.
+    Arrival { ask: AskId, arrival: Arrival },
+    /// Read the shapes' file.
+    Load,
+    /// Move the unreadable file aside.
+    Quarantine,
+    /// Write `doc` as the revision `rev`, in `attempt`.
+    Save { rev: u64, attempt: u64, doc: Doc },
+}
 
 pub fn update(state: &State, event: Event) -> Next<State, Effect> {
     match event {
@@ -91,12 +376,270 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
                 ..state.clone()
             })
         }
+        Event::Deck { n, loaded, rosters } => {
+            if n <= state.seen {
+                return stay();
+            }
+            let mut next = state.clone();
+            next.seen = n;
+            next.deck = Some(loaded);
+            next.rosters = rosters
+                .into_iter()
+                .map(|roster| (roster.team, roster.members))
+                .collect();
+            let teams: Vec<TeamId> = next.rosters.keys().cloned().collect();
+            for team in &teams {
+                rows::reconcile_team(&mut next, team);
+            }
+            if loaded == Load::Loaded && next.read() {
+                rows::forget(&mut next, |_, _| false);
+            }
+            settle(state, next, &doc_of(state), Vec::new())
+        }
+        Event::Roster { n, roster } => {
+            if n <= state.seen {
+                return stay();
+            }
+            let mut next = state.clone();
+            next.seen = n;
+            let team = roster.team;
+            if roster.members.is_empty() {
+                next.rosters.remove(&team);
+            } else {
+                next.rosters.insert(team.clone(), roster.members);
+            }
+            rows::reconcile_team(&mut next, &team);
+            settle(state, next, &doc_of(state), Vec::new())
+        }
+        Event::Arrived {
+            ask,
+            team,
+            pane,
+            after,
+        } => arrived(state, ask, team, pane, after),
+        Event::Asked { ask, team, intent } => match intent {
+            Intent::Undo => undo(state, ask, &team),
+        },
+        Event::Loaded(read) => {
+            if state.store != Store::Unread {
+                return stay();
+            }
+            match read {
+                Read::Stored(doc) => read_doc(state, doc),
+                Read::Missing => read_doc(state, Doc::default()),
+                Read::Unreadable => release(
+                    state,
+                    State {
+                        store: Store::Quarantining,
+                        ..state.clone()
+                    },
+                    Vec::new(),
+                ),
+                Read::Newer | Read::Failed => off(state),
+            }
+        }
+        Event::Quarantined { ok } => {
+            if state.store != Store::Quarantining {
+                return stay();
+            }
+            if ok {
+                read_doc(state, Doc::default())
+            } else {
+                off(state)
+            }
+        }
+        Event::Saved { rev, attempt } => {
+            if attempt != state.attempt || rev <= state.saved {
+                return stay();
+            }
+            let next = State {
+                saved: rev,
+                ..state.clone()
+            };
+            release(state, next, Vec::new())
+        }
+        Event::SaveFailed {
+            rev,
+            attempt,
+            fault,
+        } => {
+            if attempt != state.attempt || rev <= state.saved || state.failed == Some(fault) {
+                return stay();
+            }
+            let next = State {
+                failed: Some(fault),
+                ..state.clone()
+            };
+            release(state, next, Vec::new())
+        }
+        Event::Retry { attempt } => {
+            if attempt != state.attempt || state.failed.is_none() {
+                return stay();
+            }
+            to(State {
+                attempt: attempt + 1,
+                failed: None,
+                ..state.clone()
+            })
+        }
     }
 }
 
-/// No state needs anything done.
-pub fn work(_state: &State) -> Owed<Effect, Event> {
-    Owed::nothing()
+/// What a state needs done: the file read while it is not; moved aside
+/// while it is unreadable; and, while this run writes it, the revision not
+/// yet written — or, after a write failed, the pause before the next
+/// attempt.
+pub fn work(state: &State) -> Owed<Effect, Event> {
+    let owed = Owed::nothing();
+    match state.store {
+        Store::Unread => owed.run(Effect::Load),
+        Store::Quarantining => owed.run(Effect::Quarantine),
+        Store::Read { writable: false } => owed,
+        Store::Read { writable: true } => match state.failed {
+            Some(_) => owed.after(
+                SAVE_RETRY,
+                Event::Retry {
+                    attempt: state.attempt,
+                },
+            ),
+            None if state.saved < state.rev => owed.run(Effect::Save {
+                rev: state.rev,
+                attempt: state.attempt,
+                doc: doc_of(state),
+            }),
+            None => owed,
+        },
+    }
+}
+
+/// `next` after `state`, with `effects`: a new revision if what goes to
+/// disk differs from `kept`, and every arrival waiting told what it can be
+/// told now.
+fn settle(state: &State, mut next: State, kept: &Doc, effects: Vec<Effect>) -> Next<State, Effect> {
+    revise(state, &mut next, kept);
+    release(state, next, effects)
+}
+
+/// A new revision for `next` if what goes to disk differs from `kept`.
+fn revise(state: &State, next: &mut State, kept: &Doc) {
+    if doc_of(next) != *kept {
+        next.rev = state.rev + 1;
+    }
+}
+
+/// `next` after `state`, with `effects`, and every arrival waiting told
+/// what it can be told now: why no write is to wait for, while there is
+/// none; that it is written, once its revision is.
+fn release(state: &State, mut next: State, mut effects: Vec<Effect>) -> Next<State, Effect> {
+    let held_back = next.held_back();
+    let saved = next.saved;
+    next.waiting.retain(|waiter| {
+        let arrival = match held_back {
+            Some(unsaved) => Arrival::NotSaved { unsaved },
+            None if waiter.rev <= saved => Arrival::Saved,
+            None => return true,
+        };
+        effects.push(Effect::Arrival {
+            ask: waiter.ask,
+            arrival,
+        });
+        false
+    });
+    let mut moved = if next == *state { stay() } else { to(next) };
+    moved.effects = effects;
+    moved
+}
+
+/// The file read, keeping `doc`: what it keeps joins what was heard
+/// meanwhile, each row reconciled with its team's members, and — when the
+/// deck loaded whole — what the deck lacks of the file's forgotten. Written
+/// once, if it differs from the file.
+fn read_doc(state: &State, doc: Doc) -> Next<State, Effect> {
+    let mut next = State {
+        store: Store::Read { writable: true },
+        saved: state.rev,
+        ..state.clone()
+    };
+    let heard = state.arrivals.clone();
+    rows::join(&mut next, &doc);
+    let teams: Vec<TeamId> = next.rosters.keys().cloned().collect();
+    for team in &teams {
+        rows::reconcile_team(&mut next, team);
+    }
+    if next.deck == Some(Load::Loaded) {
+        // The arrivals heard since the deck's handshake are no orphans of it.
+        rows::forget(&mut next, |team, pane| {
+            heard
+                .get(team)
+                .is_some_and(|panes| panes.contains_key(&pane))
+        });
+    }
+    settle(state, next, &doc, Vec::new())
+}
+
+/// The file left as it is, nothing written this run.
+fn off(state: &State) -> Next<State, Effect> {
+    let next = State {
+        store: Store::Read { writable: false },
+        ..state.clone()
+    };
+    release(state, next, Vec::new())
+}
+
+/// The fork `pane` heard landing in `team` after `after`: kept, unless it
+/// is on the deck already, and answered as every arrival waiting is — at
+/// once when no write is to wait for, or the revision now is written;
+/// once it is, otherwise.
+fn arrived(
+    state: &State,
+    ask: AskId,
+    team: TeamId,
+    pane: PaneId,
+    after: PaneId,
+) -> Next<State, Effect> {
+    let mut next = state.clone();
+    if !next.panes_of(&team).contains(&pane) {
+        next.arrivals.entry(team).or_default().insert(pane, after);
+    }
+    revise(state, &mut next, &doc_of(state));
+    next.waiting.push(Waiter { ask, rev: next.rev });
+    release(state, next, Vec::new())
+}
+
+/// Undo asked of `team`: its step taken back — the shape before it,
+/// reconciled with the members now, or the members it minimised shown
+/// again — or refused, with none.
+fn undo(state: &State, ask: AskId, team: &TeamId) -> Next<State, Effect> {
+    let Some(step) = state.rows.get(team).and_then(|row| row.undo.clone()) else {
+        return stay().run(Effect::Answer {
+            ask,
+            outcome: Outcome::Refused {
+                refusal: Refusal::NothingToUndo,
+            },
+        });
+    };
+    let mut next = state.clone();
+    let members = next.panes_of(team);
+    let shape = next
+        .rows
+        .get(team)
+        .map_or(Shape::Even, |row| row.shape.clone());
+    let (shape, unhide) = match step {
+        Step::Shape(before) => (next.reconciled(team, &before, &members), Vec::new()),
+        Step::Minimized(panes) => (
+            shape,
+            panes
+                .into_iter()
+                .filter(|pane| members.contains(pane))
+                .collect(),
+        ),
+    };
+    rows::put(&mut next, team, Row { shape, undo: None });
+    let answer = Effect::Answer {
+        ask,
+        outcome: Outcome::Undone { unhide },
+    };
+    settle(state, next, &doc_of(state), vec![answer])
 }
 
 /// A message the page feeds the machine.
@@ -106,20 +649,59 @@ pub fn work(_state: &State) -> Owed<Effect, Event> {
 pub enum Feed {
     /// The page's chrome, as its cascade holds it.
     Chrome { chrome: Chrome },
+    /// The page's deck as it `loaded`: every team's members.
+    Deck { loaded: Load, rosters: Vec<Roster> },
+    /// A team's members now; none — the team is gone.
+    Roster(Roster),
 }
 
 /// What the page hears of the machine: the number of the last message it
-/// took.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+/// took, whether the shapes' file is read, and each team's shape.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "arrangement/")]
 pub struct Snapshot {
     #[ts(type = "number")]
     pub seen: u64,
+    pub read: bool,
+    pub teams: Vec<TeamShape>,
+}
+
+/// A team's shape as the page hears it: whether the person arranged it
+/// (`custom`), and its members' places — in its tree's order when arranged,
+/// in the deck's otherwise.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "arrangement/")]
+pub struct TeamShape {
+    pub team: TeamId,
+    pub custom: bool,
+    pub places: Vec<PaneId>,
 }
 
 impl Snapshot {
     /// What the page hears of `state`.
     pub fn of(state: &State) -> Snapshot {
-        Snapshot { seen: state.seen }
+        let teams = state
+            .rosters
+            .iter()
+            .map(|(team, members)| {
+                let shape = state.rows.get(team).map(|row| &row.shape);
+                let (custom, places) = match shape {
+                    Some(Shape::Custom(tree)) => (true, tree.places()),
+                    Some(Shape::Even | Shape::Unreadable(_)) | None => {
+                        (false, members.iter().map(|member| member.pane).collect())
+                    }
+                };
+                TeamShape {
+                    team: team.clone(),
+                    custom,
+                    places,
+                }
+            })
+            .collect();
+        Snapshot {
+            seen: state.seen,
+            read: state.read(),
+            teams,
+        }
     }
 }

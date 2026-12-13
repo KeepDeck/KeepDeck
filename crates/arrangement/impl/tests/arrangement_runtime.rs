@@ -6,15 +6,16 @@
 //! Time is paused only so that a wait for a state that never comes fails at
 //! once.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use keepdeck_arrangement::domain::chrome::{Chrome, Padding, Reference};
 use keepdeck_arrangement::domain::frame::{frame, FrameAsk, FrameRefusal, StageView};
-use keepdeck_arrangement::domain::machine::{Feed, State};
+use keepdeck_arrangement::domain::machine::{Feed, Member, Roster, State};
 use keepdeck_arrangement::domain::shape::Shape;
 use keepdeck_arrangement::domain::tile::{first_size, FirstSize, Missing, StageMeasure, TileAsk};
 use keepdeck_arrangement::infrastructure::Arrangement;
-use keepdeck_lifecycle_api::{PaneId, TeamId};
+use keepdeck_lifecycle_api::{Load, PaneId, TeamId};
 use keepdeck_terminal_api::{CellFacts, CellMetrics, StageArea};
 
 /// The least window the app is made.
@@ -63,6 +64,15 @@ fn ask(team: &str, members: &[u64]) -> FrameAsk {
     }
 }
 
+/// The arrangement started as the app starts it, with the reference window
+/// and its teams' shapes kept in a home of its own — held as long as the
+/// arrangement is.
+fn started() -> (tempfile::TempDir, Arrangement) {
+    let home = tempfile::tempdir().expect("a home");
+    let arrangement = Arrangement::start_at(home.path(), REFERENCE);
+    (home, arrangement)
+}
+
 /// The machine's state, with its version, once `fact` holds of it.
 async fn until(arrangement: &Arrangement, fact: impl Fn(&State) -> bool) -> (u64, State) {
     let mut states = arrangement.state();
@@ -75,7 +85,7 @@ async fn until(arrangement: &Arrangement, fact: impl Fn(&State) -> bool) -> (u64
 
 #[tokio::test(start_paused = true)]
 async fn the_frame_door_refuses_until_the_page_fed_its_chrome() {
-    let arrangement = Arrangement::start(REFERENCE);
+    let (_home, arrangement) = started();
     assert_eq!(
         arrangement.frame(&[ask("team-1", &[1, 2])]),
         Err(FrameRefusal::NoChrome)
@@ -84,7 +94,7 @@ async fn the_frame_door_refuses_until_the_page_fed_its_chrome() {
 
 #[tokio::test(start_paused = true)]
 async fn the_messages_fed_are_numbered_in_order_and_the_machine_says_it_took_them() {
-    let arrangement = Arrangement::start(REFERENCE);
+    let (_home, arrangement) = started();
     assert_eq!(arrangement.feed(message(6.0)), 1);
     assert_eq!(arrangement.feed(message(8.0)), 2);
     let (_, state) = until(&arrangement, |state| state.seen == 2).await;
@@ -92,12 +102,43 @@ async fn the_messages_fed_are_numbered_in_order_and_the_machine_says_it_took_the
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_deck_and_each_roster_fed_are_numbered_with_the_chrome_and_taken() {
+    let (_home, arrangement) = started();
+    let member = |pane, lead| Member {
+        pane: PaneId(pane),
+        lead,
+    };
+    let roster = |members| Roster {
+        team: TeamId("team-1".into()),
+        members,
+    };
+    assert_eq!(arrangement.feed(message(6.0)), 1);
+    let deck = Feed::Deck {
+        loaded: Load::Loaded,
+        rosters: vec![roster(vec![member(1, true), member(2, false)])],
+    };
+    assert_eq!(arrangement.feed(deck), 2);
+    let now = roster(vec![member(1, true), member(2, false), member(3, false)]);
+    assert_eq!(arrangement.feed(Feed::Roster(now.clone())), 3);
+    let (_, state) = until(&arrangement, |state| state.seen == 3).await;
+    assert_eq!(state.deck, Some(Load::Loaded), "the deck as it loaded");
+    assert_eq!(
+        state.rosters,
+        BTreeMap::from([(now.team, now.members)]),
+        "the roster after the deck's"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_frames_come_in_the_order_asked_as_of_the_state_published() {
-    let arrangement = Arrangement::start(REFERENCE);
+    let (_home, arrangement) = started();
     arrangement.feed(message(6.0));
     arrangement.feed(message(8.0));
-    let (version, _) = until(&arrangement, |state| state.seen == 2).await;
-    assert_eq!(version, 2, "a state for each chrome taken");
+    let (version, _) = until(&arrangement, |state| state.seen == 2 && state.read()).await;
+    assert_eq!(
+        version, 3,
+        "a state for each chrome taken, and the file read"
+    );
 
     let asks = [ask("team-2", &[4, 5, 6]), ask("team-1", &[1])];
     let framed = arrangement
@@ -119,7 +160,7 @@ async fn the_frames_come_in_the_order_asked_as_of_the_state_published() {
 
 #[tokio::test(start_paused = true)]
 async fn the_reference_it_was_started_with_is_in_its_state() {
-    let arrangement = Arrangement::start(REFERENCE);
+    let (_home, arrangement) = started();
     assert_eq!(arrangement.state().borrow().value.reference, REFERENCE);
 }
 
@@ -133,7 +174,7 @@ async fn a_tile_s_first_size_is_counted_with_the_chrome_and_the_cell_published()
         scale: 2.0,
         track: 0.0,
     };
-    let arrangement = Arrangement::start(REFERENCE);
+    let (_home, arrangement) = started();
     let tile = TileAsk {
         team: TeamId("team-1".into()),
         pane: PaneId(2),

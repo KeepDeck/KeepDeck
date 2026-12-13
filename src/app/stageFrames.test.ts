@@ -111,7 +111,7 @@ function rig(initial: DeckState, door: typeof arrangementFrame) {
     frames,
     hear(seen: number) {
       if (onSnapshot === null) throw new Error("nothing subscribed to the snapshot");
-      onSnapshot({ seen });
+      onSnapshot({ seen, read: true, teams: [] });
     },
     /** The frame `wsId` shows in `state`. */
     frameIn: (state: DeckState, wsId: string) => frames.of(workspaceIn(state, wsId), state.viewByWs[wsId]),

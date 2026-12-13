@@ -205,6 +205,17 @@ fn cell_by_now(app: &AppHandle<MockRuntime>) -> Option<CellFacts> {
     })
 }
 
+/// Once the machine has read the teams' shapes' file, which it does as it
+/// starts.
+fn read_by_now(app: &AppHandle<MockRuntime>) {
+    let mut states = app.state::<Arrangement>().state();
+    tauri::async_runtime::block_on(async move {
+        let read = tokio::time::timeout(PATIENCE, states.wait_for(|at| at.value.read())).await;
+        read.expect("the machine never read the shapes' file")
+            .expect("the machine");
+    });
+}
+
 /// The cell is sent inside the claim, so the machine holds it by the page's
 /// next message. Sent, not taken: the machine may take it after the claim
 /// answers, and the tile door says `NotYet(Cell)` until it has — the
@@ -293,6 +304,8 @@ fn without_a_scale_the_machine_has_no_cell() {
 fn the_page_hears_the_machine_take_the_cell() {
     let (told, _) = channel();
     let heard = in_the_app_saying(attached(ScrollerStyle::Overlay), told, |app| {
+        // The shapes' file read first: no snapshot but the cell's is to come.
+        read_by_now(app);
         let (tell, snapshots) = channel();
         let tell = Mutex::new(tell);
         arrangement_subscribe(

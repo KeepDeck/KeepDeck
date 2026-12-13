@@ -41,7 +41,7 @@ function doors(feed: typeof arrangementFeed) {
     doors: { feed: vi.fn(feed), subscribe },
     hear(seen: number) {
       if (onSnapshot === null) throw new Error("nothing subscribed to the snapshot");
-      onSnapshot({ seen });
+      onSnapshot({ seen, read: true, teams: [] });
     },
   };
 }
