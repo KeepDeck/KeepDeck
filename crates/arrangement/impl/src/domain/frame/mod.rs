@@ -4,6 +4,19 @@
 //! a frame, and a box that changes size needs no new one. Each tile's hole,
 //! where its terminal shows, is a form of the stage's area the same way, so
 //! the terminal counts its cells at whatever area the stage has.
+//!
+//! The rules it holds:
+//!
+//! - THE SHAPE LAYS THE TILES. The even grid — and a row this build cannot
+//!   read — lays the members shown row by row; the person's arrangement lays
+//!   them where its tree holds their places.
+//! - NO PLACE IS LEFT EMPTY. A member off the tiles leaves its place: in the
+//!   even grid the others share the box anew; in an arrangement its group
+//!   closes up by the weights of the parts that stay, and a group with no
+//!   one left goes whole, its place taken by its neighbours. The tiles shown
+//!   cover the box but for the padding and the gaps.
+//! - ONE LINE, ONE FORM. Boundaries whose forms are equal to the bit are one
+//!   line of the frame.
 
 use keepdeck_lifecycle_api::{PaneId, TeamId};
 use keepdeck_terminal_api::HoleForm;
@@ -12,6 +25,7 @@ use ts_rs::TS;
 
 use super::chrome::Chrome;
 use super::even;
+use super::shape::{self, Shape, Tree};
 
 #[cfg(test)]
 mod parity;
@@ -104,41 +118,10 @@ pub enum FrameRefusal {
     NoChrome,
 }
 
-/// The frame of the team `ask` names, laid with `chrome`'s gap and padding:
-/// the members it shows in the even grid, row by row in the deck's order,
-/// each tile's hole inside `chrome`'s border and header.
-pub fn frame(chrome: &Chrome, ask: &FrameAsk) -> Frame {
-    let shown = shown(ask);
-    let tray = shown.len() < ask.members.len();
-    let shelf = if tray { chrome.tray_row } else { 0.0 };
-    let rows = even::rows(shown.len());
-    let padding = chrome.padding;
-    let mut across = Axis::new(padding.left, padding.right, chrome.gap);
-    let mut down = Axis::new(padding.top, padding.bottom, chrome.gap);
-    let mut tiles = Vec::with_capacity(shown.len());
-    let mut rest = shown.as_slice();
-    for (&k, (top, bottom)) in rows.iter().zip(down.split(rows.len())) {
-        let (row, after) = rest.split_at(k);
-        rest = after;
-        let height = span(&down.lines, top, bottom);
-        for (&pane, (left, right)) in row.iter().zip(across.split(k)) {
-            let width = span(&across.lines, left, right);
-            tiles.push(Tile {
-                pane,
-                left,
-                right,
-                top,
-                bottom,
-                hole: hole(chrome, shelf, width, height),
-            });
-        }
-    }
-    Frame {
-        across: across.lines,
-        down: down.lines,
-        tiles,
-        tray,
-    }
+/// The frame of the team `ask` names in `shape`, laid with `chrome`'s gap
+/// and padding, each tile's hole inside `chrome`'s border and header.
+pub fn frame(chrome: &Chrome, ask: &FrameAsk, shape: &Shape) -> Frame {
+    lay(chrome, &ask.members, &ask.view, shape)
 }
 
 /// The frames of `asks`, in their order, as of the arrangement's state
@@ -151,19 +134,157 @@ pub fn framed(
     let chrome = chrome.ok_or(FrameRefusal::NoChrome)?;
     Ok(Framed {
         rev,
-        frames: asks.iter().map(|ask| frame(chrome, ask)).collect(),
+        frames: asks
+            .iter()
+            .map(|ask| frame(chrome, ask, &Shape::Even))
+            .collect(),
     })
+}
+
+/// The frame of a team of `members`, in the deck's order, shown in `view`
+/// and arranged in `shape`: the members shown on tiles, in the deck's
+/// order — in the even grid row by row (the even grid's and an unreadable
+/// row's), in the places the tree holds for them (the person's) — and the
+/// tray under the box while a member is off the tiles.
+pub(super) fn lay(chrome: &Chrome, members: &[PaneId], view: &StageView, shape: &Shape) -> Frame {
+    let shown = shown(members, view);
+    let tray = shown.len() < members.len();
+    let shelf = if tray { chrome.tray_row } else { 0.0 };
+    let padding = chrome.padding;
+    let mut across = Axis::new(padding.left, padding.right, chrome.gap);
+    let mut down = Axis::new(padding.top, padding.bottom, chrome.gap);
+    let spots = match shape {
+        Shape::Custom(tree) => by_tree(tree, &shown, &mut across, &mut down),
+        Shape::Even | Shape::Unreadable(_) => evenly(&shown, &mut across, &mut down),
+    };
+    let tiles = spots
+        .into_iter()
+        .map(
+            |Spot {
+                 pane,
+                 left,
+                 right,
+                 top,
+                 bottom,
+             }| Tile {
+                pane,
+                left,
+                right,
+                top,
+                bottom,
+                hole: hole(
+                    chrome,
+                    shelf,
+                    span(&across.lines, left, right),
+                    span(&down.lines, top, bottom),
+                ),
+            },
+        )
+        .collect();
+    Frame {
+        across: across.lines,
+        down: down.lines,
+        tiles,
+        tray,
+    }
+}
+
+/// Where a member's tile stands: its `pane`, and its edges.
+#[derive(Clone, Copy)]
+struct Spot {
+    pane: PaneId,
+    left: Edge,
+    right: Edge,
+    top: Edge,
+    bottom: Edge,
+}
+
+/// The spots of the members `shown`, in the even grid: row by row in the
+/// deck's order, rows of one length on the same lines.
+fn evenly(shown: &[PaneId], across: &mut Axis, down: &mut Axis) -> Vec<Spot> {
+    let rows = even::rows(shown.len());
+    let mut spots = Vec::with_capacity(shown.len());
+    let mut rest = shown;
+    for (&k, (top, bottom)) in rows.iter().zip(down.split(rows.len())) {
+        let (row, after) = rest.split_at(k);
+        rest = after;
+        for (&pane, (left, right)) in row.iter().zip(across.split(k)) {
+            spots.push(Spot {
+                pane,
+                left,
+                right,
+                top,
+                bottom,
+            });
+        }
+    }
+    spots
+}
+
+/// The spots of the members `shown`, in the deck's order, where `tree`
+/// holds their places: every leaf of a member not shown gone and the tree
+/// closed up (see [`Tree::keep`]), each split's span shared by its parts'
+/// weights. A member shown with no place in the tree has no tile.
+fn by_tree(tree: &Tree, shown: &[PaneId], across: &mut Axis, down: &mut Axis) -> Vec<Spot> {
+    let Some(tree) = tree.keep(&|pane| shown.contains(&pane)) else {
+        return Vec::new();
+    };
+    let mut laid = Vec::with_capacity(shown.len());
+    let box_across = (across.box_start(), across.box_end());
+    let box_down = (down.box_start(), down.box_end());
+    place(&tree, box_across, box_down, across, down, &mut laid);
+    shown
+        .iter()
+        .filter_map(|pane| laid.iter().find(|spot| spot.pane == *pane).copied())
+        .collect()
+}
+
+/// Lay `tree` from the edge `.0` to the edge `.1` of `span_across` and of
+/// `span_down`: a leaf's tile on the whole span, a split's parts side by
+/// side along its axis.
+fn place(
+    tree: &Tree,
+    span_across: (Edge, Edge),
+    span_down: (Edge, Edge),
+    across: &mut Axis,
+    down: &mut Axis,
+    laid: &mut Vec<Spot>,
+) {
+    match tree {
+        Tree::Leaf { pane } => laid.push(Spot {
+            pane: *pane,
+            left: span_across.0,
+            right: span_across.1,
+            top: span_down.0,
+            bottom: span_down.1,
+        }),
+        Tree::Split { axis, parts } => {
+            let weights: Vec<f64> = parts.iter().map(|part| part.weight).collect();
+            match axis {
+                shape::Axis::Across => {
+                    let spans = across.weighed(span_across, &weights);
+                    for (part, span) in parts.iter().zip(spans) {
+                        place(&part.tree, span, span_down, across, down, laid);
+                    }
+                }
+                shape::Axis::Down => {
+                    let spans = down.weighed(span_down, &weights);
+                    for (part, span) in parts.iter().zip(spans) {
+                        place(&part.tree, span_across, span, across, down, laid);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The members on tiles, in the deck's order. A maximized member stands
 /// alone, hidden or not: being shown alone is the stronger ask. Otherwise
 /// every member that is not hidden, the hidden ones leaving no place behind.
-pub(super) fn shown(ask: &FrameAsk) -> Vec<PaneId> {
-    let view = &ask.view;
+pub(super) fn shown(members: &[PaneId], view: &StageView) -> Vec<PaneId> {
     match view.maximized {
-        Some(pane) if ask.members.contains(&pane) => vec![pane],
-        _ => ask
-            .members
+        Some(pane) if members.contains(&pane) => vec![pane],
+        _ => members
             .iter()
             .copied()
             .filter(|pane| !view.hidden.contains(pane))
@@ -233,24 +354,100 @@ impl Axis {
         (0..k)
             .map(|i| {
                 let from = if i == 0 {
-                    Edge {
-                        line: 0,
-                        px: self.start,
-                    }
+                    self.box_start()
                 } else {
                     boundary(i, self.gap)
                 };
                 let to = if i + 1 == k {
-                    Edge {
-                        line: 1,
-                        px: -self.end,
-                    }
+                    self.box_end()
                 } else {
                     boundary(i + 1, 0.0)
                 };
                 (from, to)
             })
             .collect()
+    }
+
+    /// The edge the box's span starts at: its start line, past the padding.
+    fn box_start(&self) -> Edge {
+        Edge {
+            line: 0,
+            px: self.start,
+        }
+    }
+
+    /// The edge the box's span ends at: its end line, short of the padding.
+    fn box_end(&self) -> Edge {
+        Edge {
+            line: 1,
+            px: -self.end,
+        }
+    }
+
+    /// The edges of spans weighed `weights` from the edge `span.0` to the
+    /// edge `span.1`, `gap` apart: the first from `span.0`, the last up to
+    /// `span.1`, the rest from and up to the boundaries between them. A
+    /// span's share of what the gaps leave is its weight against the sum.
+    fn weighed(&mut self, span: (Edge, Edge), weights: &[f64]) -> Vec<(Edge, Edge)> {
+        let (from, to) = span;
+        let (a, b) = (self.form(from), self.form(to));
+        let k = weights.len();
+        let total: f64 = weights.iter().sum();
+        let gaps = (k as f64 - 1.0) * self.gap;
+        // Boundary j (1 ≤ j < k), the end of span j − 1: the share `f` of
+        // the spans before it, past the start and the gaps before it.
+        let mut before = 0.0;
+        let mut ends = Vec::with_capacity(k.saturating_sub(1));
+        for (j, weight) in weights.iter().take(k.saturating_sub(1)).enumerate() {
+            before += weight;
+            let f = before / total;
+            ends.push(self.line(Line {
+                of: a.of + f * (b.of - a.of),
+                px: a.px + f * (b.px - a.px - gaps) + j as f64 * self.gap,
+            }));
+        }
+        (0..k)
+            .map(|i| {
+                let start = match i {
+                    0 => from,
+                    _ => Edge {
+                        line: ends[i - 1],
+                        px: self.gap,
+                    },
+                };
+                let end = if i + 1 == k {
+                    to
+                } else {
+                    Edge {
+                        line: ends[i],
+                        px: 0.0,
+                    }
+                };
+                (start, end)
+            })
+            .collect()
+    }
+
+    /// The form `edge` stands at: its line's, `px` past it.
+    fn form(&self, edge: Edge) -> Line {
+        let line = self.lines[edge.line as usize];
+        Line {
+            of: line.of,
+            px: line.px + edge.px,
+        }
+    }
+
+    /// The index of `line`: of the line laid already whose form is the same
+    /// to the bit, or of `line`, laid now.
+    fn line(&mut self, line: Line) -> u32 {
+        let same = |laid: &Line| {
+            laid.of.to_bits() == line.of.to_bits() && laid.px.to_bits() == line.px.to_bits()
+        };
+        if let Some(at) = self.lines.iter().position(same) {
+            return index(at);
+        }
+        self.lines.push(line);
+        index(self.lines.len() - 1)
     }
 
     /// The index in `lines` of boundary 1 of `k` spans. Boundary `j`

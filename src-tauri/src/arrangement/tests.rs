@@ -15,6 +15,7 @@ use std::time::Duration;
 use keepdeck_arrangement::domain::chrome::{Chrome, Padding, Reference};
 use keepdeck_arrangement::domain::frame::{frame, FrameAsk, FrameRefusal, StageView};
 use keepdeck_arrangement::domain::machine::Feed;
+use keepdeck_arrangement::domain::shape::Shape;
 use keepdeck_arrangement::domain::tile::{FirstSize, Missing, StageMeasure, TileAsk};
 use keepdeck_arrangement::infrastructure::Arrangement;
 use keepdeck_lifecycle_api::{PaneId, TeamId};
@@ -143,7 +144,7 @@ fn the_chrome_fed_through_the_door_is_what_the_frame_door_lays_with() {
     let fed = fed.expect("a frame, the chrome in");
     assert_eq!(
         fed.frames,
-        [frame(&CHROME, &ask())],
+        [frame(&CHROME, &ask(), &Shape::Even)],
         "laid with the chrome fed"
     );
 }
@@ -349,7 +350,7 @@ fn a_tile_s_hole_comes_back_from_the_page_to_the_bit() {
                         maximized: None,
                     },
                 };
-                for tile in frame(&chrome, &ask).tiles {
+                for tile in frame(&chrome, &ask, &Shape::Even).tiles {
                     let said = serde_json::to_string(&tile.hole).expect("a hole is said");
                     let back: HoleForm = serde_json::from_str(&said).expect("the form reads");
                     assert_eq!(bits(back), bits(tile.hole), "{said}");

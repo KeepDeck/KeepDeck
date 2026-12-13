@@ -10,6 +10,7 @@ use serde::Deserialize;
 use super::tests::boxes;
 use super::{frame, FrameAsk, StageView};
 use crate::domain::chrome::{Chrome, Padding};
+use crate::domain::shape::Shape;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,7 +83,7 @@ fn the_frame_lays_every_tile_where_the_grid_before_it_did() {
         // while it shows, is the stage's bottom.
         let tray = if case.tray { grid.tray_row } else { 0.0 };
         let (width, height) = (case.stage.width, case.stage.height - tray);
-        let laid = frame(&chrome, &ask);
+        let laid = frame(&chrome, &ask, &Shape::Even);
         let at = format!(
             "{width}×{} with tray {}, n = {}",
             case.stage.height, case.tray, case.n

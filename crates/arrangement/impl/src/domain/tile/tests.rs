@@ -4,6 +4,7 @@ use keepdeck_terminal_api::{cells_in, CellFacts, CellMetrics, Fit, Grid, StageAr
 use super::{first_size, stage_of, FirstSize, Missing, StageMeasure, TileAsk, TileRefusal};
 use crate::domain::chrome::{Chrome, Padding};
 use crate::domain::frame::{frame, FrameAsk, StageView};
+use crate::domain::shape::Shape;
 
 /// The page's chrome, as its cascade holds it.
 const CHROME: Chrome = Chrome {
@@ -98,6 +99,7 @@ fn counted(pane: u64, members: &[u64], view: StageView, area: StageArea) -> Fit 
             members: panes(members),
             view,
         },
+        &Shape::Even,
     );
     let tile = laid
         .tiles

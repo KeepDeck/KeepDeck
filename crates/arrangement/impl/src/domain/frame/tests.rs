@@ -5,6 +5,8 @@ use proptest::prelude::*;
 use super::{frame, framed, Frame, FrameAsk, FrameRefusal, Line, StageView};
 use crate::domain::chrome::{Chrome, Padding};
 use crate::domain::even;
+use crate::domain::shape::tests::{leaf, split};
+use crate::domain::shape::{Axis, Kept, Shape, Tree};
 
 /// Far below a pixel, far above f64's noise on a box of a few thousand.
 const EPSILON: f64 = 1e-9;
@@ -101,6 +103,11 @@ fn ask(members: &[u64], hidden: &[u64], maximized: Option<u64>) -> FrameAsk {
     }
 }
 
+/// The frame of `ask` in the even grid.
+fn evenly(chrome: &Chrome, ask: &FrameAsk) -> Frame {
+    frame(chrome, ask, &Shape::Even)
+}
+
 fn panes(frame: &Frame) -> Vec<PaneId> {
     frame.tiles.iter().map(|tile| tile.pane).collect()
 }
@@ -118,7 +125,7 @@ fn assert_near(got: &[[f64; 4]], want: &[[f64; 4]]) {
 fn a_maximized_member_stands_alone_on_the_whole_box_even_when_hidden() {
     let whole = [[3.0, 2.0, 1000.0 - 3.0 - 5.0, 600.0 - 2.0 - 7.0]];
     for hidden in [&[][..], &[2], &[1, 2, 3]] {
-        let laid = frame(&uneven(), &ask(&[1, 2, 3, 4], hidden, Some(2)));
+        let laid = evenly(&uneven(), &ask(&[1, 2, 3, 4], hidden, Some(2)));
         assert_eq!(panes(&laid), [PaneId(2)], "hidden {hidden:?}");
         assert_near(&boxes(&laid, 1000.0, 600.0), &whole);
     }
@@ -126,17 +133,17 @@ fn a_maximized_member_stands_alone_on_the_whole_box_even_when_hidden() {
 
 #[test]
 fn a_maximized_pane_that_is_no_member_leaves_the_even_frame() {
-    let laid = frame(&uneven(), &ask(&[1, 2, 3], &[2], Some(9)));
-    assert_eq!(laid, frame(&uneven(), &ask(&[1, 2, 3], &[2], None)));
+    let laid = evenly(&uneven(), &ask(&[1, 2, 3], &[2], Some(9)));
+    assert_eq!(laid, evenly(&uneven(), &ask(&[1, 2, 3], &[2], None)));
     assert_eq!(panes(&laid), [PaneId(1), PaneId(3)]);
 }
 
 #[test]
 fn hidden_members_close_up_in_the_deck_s_order() {
-    let laid = frame(&uneven(), &ask(&[5, 3, 8, 1, 4], &[3, 4], None));
+    let laid = evenly(&uneven(), &ask(&[5, 3, 8, 1, 4], &[3, 4], None));
     assert_eq!(panes(&laid), [PaneId(5), PaneId(8), PaneId(1)]);
     // Laid as if the hidden ones were not there at all: no place is kept.
-    let without = frame(&uneven(), &ask(&[5, 8, 1], &[], None));
+    let without = evenly(&uneven(), &ask(&[5, 8, 1], &[], None));
     assert_near(
         &boxes(&laid, 1000.0, 600.0),
         &boxes(&without, 1000.0, 600.0),
@@ -145,16 +152,16 @@ fn hidden_members_close_up_in_the_deck_s_order() {
 
 #[test]
 fn an_empty_team_and_one_all_hidden_have_no_tiles() {
-    assert_eq!(panes(&frame(&uneven(), &ask(&[], &[], None))), []);
-    assert_eq!(panes(&frame(&uneven(), &ask(&[1, 2], &[2, 1], None))), []);
-    assert_eq!(panes(&frame(&uneven(), &ask(&[], &[], Some(1)))), []);
+    assert_eq!(panes(&evenly(&uneven(), &ask(&[], &[], None))), []);
+    assert_eq!(panes(&evenly(&uneven(), &ask(&[1, 2], &[2, 1], None))), []);
+    assert_eq!(panes(&evenly(&uneven(), &ask(&[], &[], Some(1)))), []);
 }
 
 #[test]
 fn rows_of_one_length_share_their_lines_and_a_shorter_last_row_has_its_own() {
     // Nine: three rows of three, on the box's two lines and two boundaries
     // each way.
-    let nine = frame(&uneven(), &ask(&[1, 2, 3, 4, 5, 6, 7, 8, 9], &[], None));
+    let nine = evenly(&uneven(), &ask(&[1, 2, 3, 4, 5, 6, 7, 8, 9], &[], None));
     assert_eq!((nine.across.len(), nine.down.len()), (4, 4));
     for row in nine.tiles.chunks(3) {
         let edges: Vec<_> = row.iter().map(|tile| (tile.left, tile.right)).collect();
@@ -166,7 +173,7 @@ fn rows_of_one_length_share_their_lines_and_a_shorter_last_row_has_its_own() {
     }
     // Five: a row of three, then a row of two on a boundary of its own,
     // halfway across.
-    let five = frame(&uneven(), &ask(&[1, 2, 3, 4, 5], &[], None));
+    let five = evenly(&uneven(), &ask(&[1, 2, 3, 4, 5], &[], None));
     assert_eq!((five.across.len(), five.down.len()), (5, 3));
     let half = five.tiles[3].right.line;
     assert_eq!(five.tiles[4].left.line, half);
@@ -177,10 +184,10 @@ fn rows_of_one_length_share_their_lines_and_a_shorter_last_row_has_its_own() {
 fn a_hole_is_its_tile_less_the_border_on_each_side_and_the_header() {
     // One member on the whole box: 992 by 591 inside the padding, less a
     // border of 1 on each side and the header of 28.
-    let one = frame(&uneven(), &ask(&[1], &[], None));
+    let one = evenly(&uneven(), &ask(&[1], &[], None));
     assert_near_holes(&holes(&one, 1000.0, 600.0), &[[990.0, 561.0]]);
     // Every tile of three, in a box of another size: the same rule.
-    let three = frame(&uneven(), &ask(&[1, 2, 3], &[], None));
+    let three = evenly(&uneven(), &ask(&[1, 2, 3], &[], None));
     assert_near_holes(
         &holes(&three, 1382.0, 870.0),
         &insides(&three, &uneven(), 1382.0, 870.0, 0.0),
@@ -192,14 +199,14 @@ fn the_tray_stands_and_its_row_is_in_the_holes_while_a_member_is_off_the_tiles()
     let chrome = uneven();
     let row = chrome.tray_row;
     // A member hidden: the tray stands, and the box gives its row up.
-    let hidden = frame(&chrome, &ask(&[1, 2, 3], &[2], None));
+    let hidden = evenly(&chrome, &ask(&[1, 2, 3], &[2], None));
     assert!(hidden.tray, "a member hidden is on the shelf");
     assert_near_holes(
         &holes(&hidden, 1000.0, 600.0),
         &insides(&hidden, &chrome, 1000.0, 600.0, row),
     );
     // One of several shown alone: the others are on the shelf.
-    let alone = frame(&chrome, &ask(&[1, 2, 3], &[], Some(2)));
+    let alone = evenly(&chrome, &ask(&[1, 2, 3], &[], Some(2)));
     assert!(alone.tray, "the ones behind it are on the shelf");
     assert_near_holes(
         &holes(&alone, 1000.0, 600.0),
@@ -218,7 +225,7 @@ fn no_tray_stands_and_no_row_is_in_the_holes_while_every_member_is_on_a_tile() {
         ask(&[1], &[1], Some(1)),
     ];
     for every in every {
-        let laid = frame(&chrome, &every);
+        let laid = evenly(&chrome, &every);
         assert!(!laid.tray, "nobody is on the shelf: {every:?}");
         assert_near_holes(
             &holes(&laid, 1000.0, 600.0),
@@ -244,8 +251,239 @@ fn frames_answer_their_asks_in_order_as_of_the_rev() {
     ];
     let answer = framed(Some(&uneven()), 7, &asks).expect("a chrome lays frames");
     assert_eq!(answer.rev, 7);
-    let each: Vec<Frame> = asks.iter().map(|ask| frame(&uneven(), ask)).collect();
+    let each: Vec<Frame> = asks.iter().map(|ask| evenly(&uneven(), ask)).collect();
     assert_eq!(answer.frames, each);
+}
+
+/// Lead on the left at 3 against 2, a column of three on the right, its
+/// middle one twice the others.
+fn lead_and_column() -> Tree {
+    split(
+        Axis::Across,
+        vec![
+            (3.0, leaf(1)),
+            (
+                2.0,
+                split(
+                    Axis::Down,
+                    vec![(1.0, leaf(2)), (2.0, leaf(3)), (1.0, leaf(4))],
+                ),
+            ),
+        ],
+    )
+}
+
+/// The frame of `ask` in the person's arrangement `tree`.
+fn arranged(chrome: &Chrome, ask: &FrameAsk, tree: Tree) -> Frame {
+    frame(chrome, ask, &Shape::Custom(tree))
+}
+
+#[test]
+fn an_arrangement_shares_each_split_s_span_by_its_parts_weights() {
+    let laid = arranged(&uneven(), &ask(&[1, 2, 3, 4], &[], None), lead_and_column());
+    // Across: 1000 less 3 and 5 of padding, less one gap of 6 — 986 px, 3
+    // to 2. Down the column: 600 less 2 and 7, less two gaps — 579 px, 1 to
+    // 2 to 1.
+    assert_near(
+        &boxes(&laid, 1000.0, 600.0),
+        &[
+            [3.0, 2.0, 591.6, 591.0],
+            [600.6, 2.0, 394.4, 144.75],
+            [600.6, 152.75, 394.4, 289.5],
+            [600.6, 448.25, 394.4, 144.75],
+        ],
+    );
+    assert!(!laid.tray, "every member is on a tile");
+}
+
+#[test]
+fn an_arrangement_s_tiles_come_in_the_deck_s_order() {
+    let laid = arranged(&uneven(), &ask(&[4, 2, 1, 3], &[], None), lead_and_column());
+    assert_eq!(panes(&laid), [PaneId(4), PaneId(2), PaneId(1), PaneId(3)]);
+}
+
+#[test]
+fn a_member_off_the_tiles_leaves_its_group_closed_up_by_the_weights_that_stay() {
+    // Three hidden: two and four share the column 1 to 1, the lead as it
+    // was; the tray stands.
+    let laid = arranged(
+        &uneven(),
+        &ask(&[1, 2, 3, 4], &[3], None),
+        lead_and_column(),
+    );
+    assert!(laid.tray);
+    assert_eq!(panes(&laid), [PaneId(1), PaneId(2), PaneId(4)]);
+    let closed = split(
+        Axis::Across,
+        vec![
+            (3.0, leaf(1)),
+            (2.0, split(Axis::Down, vec![(1.0, leaf(2)), (1.0, leaf(4))])),
+        ],
+    );
+    let without = arranged(&uneven(), &ask(&[1, 2, 4], &[], None), closed);
+    assert_near(
+        &boxes(&laid, 1000.0, 600.0),
+        &boxes(&without, 1000.0, 600.0),
+    );
+}
+
+#[test]
+fn a_group_with_no_one_left_on_the_tiles_goes_whole() {
+    let laid = arranged(
+        &uneven(),
+        &ask(&[1, 2, 3, 4], &[2, 3, 4], None),
+        lead_and_column(),
+    );
+    assert_eq!(panes(&laid), [PaneId(1)]);
+    assert_near(
+        &boxes(&laid, 1000.0, 600.0),
+        &[[3.0, 2.0, 1000.0 - 3.0 - 5.0, 600.0 - 2.0 - 7.0]],
+    );
+    // The lead hidden: the column takes the whole box.
+    let laid = arranged(
+        &uneven(),
+        &ask(&[1, 2, 3, 4], &[1], None),
+        lead_and_column(),
+    );
+    assert_eq!(panes(&laid), [PaneId(2), PaneId(3), PaneId(4)]);
+    for [x, _, w, _] in boxes(&laid, 1000.0, 600.0) {
+        assert!((x - 3.0).abs() <= EPSILON && (w - 992.0).abs() <= EPSILON);
+    }
+}
+
+#[test]
+fn a_maximized_member_stands_alone_on_the_whole_box_in_an_arrangement_too() {
+    let laid = arranged(
+        &uneven(),
+        &ask(&[1, 2, 3, 4], &[], Some(3)),
+        lead_and_column(),
+    );
+    assert_eq!(panes(&laid), [PaneId(3)]);
+    assert!(laid.tray, "the others are on the shelf");
+    assert_near(
+        &boxes(&laid, 1000.0, 600.0),
+        &[[3.0, 2.0, 1000.0 - 3.0 - 5.0, 600.0 - 2.0 - 7.0]],
+    );
+}
+
+#[test]
+fn every_member_off_the_tiles_leaves_an_arrangement_no_tile() {
+    let laid = arranged(
+        &uneven(),
+        &ask(&[1, 2, 3, 4], &[1, 2, 3, 4], None),
+        lead_and_column(),
+    );
+    assert_eq!(panes(&laid), []);
+    assert!(laid.tray);
+}
+
+#[test]
+fn boundaries_of_one_form_to_the_bit_are_one_line() {
+    // Two rows split 2 to 1 alike: the boundary across is one line, the box
+    // has its two; a third row split 1 to 1 has a boundary of its own.
+    let rows = |second: Vec<(f64, Tree)>| {
+        split(
+            Axis::Down,
+            vec![
+                (
+                    1.0,
+                    split(Axis::Across, vec![(2.0, leaf(1)), (1.0, leaf(2))]),
+                ),
+                (
+                    2.0,
+                    split(Axis::Across, vec![(2.0, leaf(3)), (1.0, leaf(4))]),
+                ),
+                (1.0, split(Axis::Across, second)),
+            ],
+        )
+    };
+    let alike = arranged(
+        &uneven(),
+        &ask(&[1, 2, 3, 4, 5, 6], &[], None),
+        rows(vec![(4.0, leaf(5)), (2.0, leaf(6))]),
+    );
+    assert_eq!(alike.across.len(), 3);
+    let shared: Vec<_> = alike.tiles.iter().map(|tile| tile.right.line).collect();
+    assert_eq!(shared[0], shared[2]);
+    assert_eq!(shared[0], shared[4], "4 to 2 is the same share as 2 to 1");
+    let unlike = arranged(
+        &uneven(),
+        &ask(&[1, 2, 3, 4, 5, 6], &[], None),
+        rows(vec![(1.0, leaf(5)), (1.0, leaf(6))]),
+    );
+    assert_eq!(unlike.across.len(), 4);
+}
+
+#[test]
+fn boundaries_at_one_share_of_the_box_but_not_one_px_are_two_lines() {
+    // Both rows' inner boundary stands at three quarters of the box: the
+    // first's 3 to 1 of the whole span, the second's halfway through its
+    // right half — past one more gap.
+    let tree = split(
+        Axis::Down,
+        vec![
+            (
+                1.0,
+                split(Axis::Across, vec![(3.0, leaf(1)), (1.0, leaf(2))]),
+            ),
+            (
+                1.0,
+                split(
+                    Axis::Across,
+                    vec![
+                        (1.0, leaf(3)),
+                        (
+                            1.0,
+                            split(Axis::Across, vec![(1.0, leaf(4)), (1.0, leaf(5))]),
+                        ),
+                    ],
+                ),
+            ),
+        ],
+    );
+    let laid = arranged(&uneven(), &ask(&[1, 2, 3, 4, 5], &[], None), tree);
+    let across: Vec<[f64; 2]> = boxes(&laid, 1000.0, 600.0)
+        .iter()
+        .map(|&[x, _, w, _]| [x, w])
+        .collect();
+    assert_near_holes(
+        &across,
+        &[
+            [3.0, 739.5],
+            [748.5, 246.5],
+            [3.0, 493.0],
+            [502.0, 243.5],
+            [751.5, 243.5],
+        ],
+    );
+}
+
+#[test]
+fn an_arrangement_s_holes_are_its_tiles_inside_their_chrome() {
+    let chrome = uneven();
+    for (hidden, tray) in [(&[][..], 0.0), (&[3][..], chrome.tray_row)] {
+        let laid = arranged(
+            &chrome,
+            &ask(&[1, 2, 3, 4], hidden, None),
+            lead_and_column(),
+        );
+        assert_near_holes(
+            &holes(&laid, 1382.0, 870.0),
+            &insides(&laid, &chrome, 1382.0, 870.0, tray),
+        );
+    }
+}
+
+#[test]
+fn a_row_this_build_cannot_read_lays_as_the_even_grid() {
+    let kept = Shape::Unreadable(Kept("{\"v\":9}".into()));
+    for ask in [
+        ask(&[1, 2, 3, 4, 5], &[], None),
+        ask(&[1, 2, 3, 4, 5], &[2], None),
+        ask(&[1, 2, 3], &[], Some(2)),
+    ] {
+        assert_eq!(frame(&uneven(), &ask, &kept), evenly(&uneven(), &ask));
+    }
 }
 
 proptest! {
@@ -269,7 +507,7 @@ proptest! {
         let members: Vec<u64> = (1..=n as u64).rev().collect();
         let hiding: Vec<u64> = members.iter().zip(&hidden).filter(|(_, hide)| **hide).map(|(id, _)| *id).collect();
         let maximized = maximized.map(|i| i as u64 + 1);
-        let laid = frame(&chrome(gap, top, right, bottom, left), &ask(&members, &hiding, maximized));
+        let laid = evenly(&chrome(gap, top, right, bottom, left), &ask(&members, &hiding, maximized));
 
         let shown: Vec<PaneId> = match maximized {
             Some(id) if members.contains(&id) => vec![PaneId(id)],
@@ -330,7 +568,7 @@ proptest! {
         let hiding: Vec<u64> = members.iter().zip(&hidden).filter(|(_, hide)| **hide).map(|(id, _)| *id).collect();
         let maximized = maximized.map(|i| i as u64 + 1);
         let chrome = Chrome { header, border, tray_row, ..chrome(gap, pad, pad + 1.0, pad + 2.0, pad + 3.0) };
-        let laid = frame(&chrome, &ask(&members, &hiding, maximized));
+        let laid = evenly(&chrome, &ask(&members, &hiding, maximized));
         let off = laid.tiles.len() < members.len();
         prop_assert_eq!(laid.tray, off, "the tray stands exactly while a member is off the tiles");
         let tray = if off { tray_row } else { 0.0 };

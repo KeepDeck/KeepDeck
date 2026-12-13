@@ -11,6 +11,7 @@ use std::time::Duration;
 use keepdeck_arrangement::domain::chrome::{Chrome, Padding, Reference};
 use keepdeck_arrangement::domain::frame::{frame, FrameAsk, FrameRefusal, StageView};
 use keepdeck_arrangement::domain::machine::{Feed, State};
+use keepdeck_arrangement::domain::shape::Shape;
 use keepdeck_arrangement::domain::tile::{first_size, FirstSize, Missing, StageMeasure, TileAsk};
 use keepdeck_arrangement::infrastructure::Arrangement;
 use keepdeck_lifecycle_api::{PaneId, TeamId};
@@ -104,7 +105,10 @@ async fn the_frames_come_in_the_order_asked_as_of_the_state_published() {
         framed.rev, version,
         "the version of the state the frames were laid from"
     );
-    let laid: Vec<_> = asks.iter().map(|ask| frame(&chrome(8.0), ask)).collect();
+    let laid: Vec<_> = asks
+        .iter()
+        .map(|ask| frame(&chrome(8.0), ask, &Shape::Even))
+        .collect();
     assert_eq!(
         framed.frames, laid,
         "in the order asked, with the chrome published"

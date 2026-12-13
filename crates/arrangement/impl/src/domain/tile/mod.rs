@@ -33,7 +33,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::chrome::Chrome;
-use super::frame::{frame, shown, FrameAsk, StageView};
+use super::frame::{lay, shown, StageView};
+use super::shape::Shape;
 
 /// The stage as the page measured it: its `area`, the settled window the
 /// shell stood in the view of while it was measured (`n`) — none when it
@@ -126,15 +127,10 @@ pub fn first_size(
     let Some(chrome) = chrome else {
         return not_yet(Missing::Chrome);
     };
-    let mut first = FrameAsk {
-        team: ask.team.clone(),
-        members: ask.members.clone(),
-        view: ask.view.clone(),
-    };
-    first.view = first_view(&first, ask.pane);
+    let first = first_view(&ask.members, &ask.view, ask.pane);
     let area = stage_of(measure, ask.dock, chrome);
     // A member stands on the frame of the view it is first shown in.
-    frame(chrome, &first)
+    lay(chrome, &ask.members, &first, &Shape::Even)
         .tiles
         .iter()
         .find(|tile| tile.pane == ask.pane)
@@ -158,16 +154,15 @@ pub fn stage_of(measure: &StageMeasure, dock: bool, chrome: &Chrome) -> StageAre
     StageArea { width, ..area }
 }
 
-/// The view `pane` is first shown in: the team's view `now` when it shows
-/// the pane; otherwise the view with no member shown alone and the pane no
-/// longer hidden.
-fn first_view(now: &FrameAsk, pane: PaneId) -> StageView {
-    if shown(now).contains(&pane) {
-        return now.view.clone();
+/// The view `pane` is first shown in: the view `now` of the team of
+/// `members` when it shows the pane; otherwise the view with no member
+/// shown alone and the pane no longer hidden.
+fn first_view(members: &[PaneId], now: &StageView, pane: PaneId) -> StageView {
+    if shown(members, now).contains(&pane) {
+        return now.clone();
     }
     StageView {
         hidden: now
-            .view
             .hidden
             .iter()
             .copied()
