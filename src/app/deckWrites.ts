@@ -15,23 +15,39 @@
  * prepared. They carry their own stamps, so the deck they make is the
  * draft's, whose frames are in.
  *
- * The door's fault writes nothing: the deck and its frames stay as they
- * were, and the queue goes on. Neither does a step once the runtime is
- * gone: it answers gone — at once, even while its frames are still owed by
- * a door or a gate that will never answer now.
+ * A step that seats a fork tells the arrangement of its arrival — right
+ * after its source — once its plan is made, and waits for the answer: on
+ * disk, or why not. Only then are the frames of the draft's deck prepared,
+ * so they are laid in a shape that holds the fork after its source; and
+ * the arrival, when the machine could write it, is on disk before the deck
+ * that seats the fork is: a crash between the two still finds its place.
+ * A step planned again tells it again; the machine answers one it holds
+ * at once.
+ *
+ * A door's fault — the frames', or no answer to an arrival — writes
+ * nothing: the deck and its frames stay as they were, and the queue goes
+ * on. Neither does a step once the runtime is gone: it answers gone — at
+ * once, even while an answer is still owed by a door or a gate that will
+ * never give it now.
  */
 import type { DeckAction, DeckState } from "../domain/deck";
 import type { FrameFault } from "../ipc/arrangement";
+import type { ArrangementFeed, ForkArrival } from "./arrangementFeed";
 import { draftActions, type AllDeckActions } from "./deckActions";
 import { createDeckStore, type DeckStore } from "./deckStore";
 import type { StageFrames } from "./stageFrames";
 
 /** What a write is planned on: every transition of the deck, over a draft,
- * and the draft's deck as it stands. */
-export type DeckDraft = AllDeckActions & { getSnapshot(): DeckState };
+ * the draft's deck as it stands, and the forks the write seats. */
+export type DeckDraft = AllDeckActions & {
+  getSnapshot(): DeckState;
+  /** The write seats a fork right after its source: the arrangement is told
+   * before the deck is written. */
+  arrive(arrival: ForkArrival): void;
+};
 
 /** How a write ended: written — `changed` when the plan changed the deck, at
- * the revision the deck stands at after it — or not written, for the door's
+ * the revision the deck stands at after it — or not written, for a door's
  * fault, or because the runtime went first. */
 export type Written<T> =
   | { kind: "written"; value: T; changed: boolean; revision: number }
@@ -40,7 +56,8 @@ export type Written<T> =
 
 export interface DeckWrites {
   /** Plan a write on a draft of the deck, and write it once every step
-   * before it is done and the frames of the deck it makes are in. The plan
+   * before it is done, the forks it seats are answered by the arrangement,
+   * and the frames of the deck it makes are in. The plan
    * is synchronous, reads and writes only the draft, and may be run more
    * than once; what it returns is answered with the write. A plan that
    * throws answers its own caller, and the queue goes on. */
@@ -53,9 +70,9 @@ export interface DeckWrites {
 /** A step that outlived the runtime: it wrote nothing. */
 const GONE = { kind: "gone" } as const;
 
-/** A draft over `store`'s deck as it stands, and the transitions that
- * changed it, in order. */
-function draftOf(store: DeckStore): { draft: DeckDraft; kept: DeckAction[] } {
+/** A draft over `store`'s deck as it stands, the transitions that changed
+ * it, in order, and the forks' arrivals it told of, in order. */
+function draftOf(store: DeckStore): { draft: DeckDraft; kept: DeckAction[]; arrivals: ForkArrival[] } {
   const deck = createDeckStore(store.getSnapshot(), store.titleAgents);
   const kept: DeckAction[] = [];
   const keeping: DeckStore = {
@@ -67,10 +84,19 @@ function draftOf(store: DeckStore): { draft: DeckDraft; kept: DeckAction[] } {
       return after;
     },
   };
-  return { draft: { ...draftActions(keeping), getSnapshot: deck.getSnapshot }, kept };
+  const arrivals: ForkArrival[] = [];
+  const arrive = (arrival: ForkArrival) => {
+    arrivals.push(arrival);
+  };
+  return { draft: { ...draftActions(keeping), getSnapshot: deck.getSnapshot, arrive }, kept, arrivals };
 }
 
-export function createDeckWrites(store: DeckStore, frames: Pick<StageFrames, "prepare">): DeckWrites {
+export function createDeckWrites(
+  store: DeckStore,
+  frames: Pick<StageFrames, "prepare">,
+  /** Where a fork's arrival is told, and answered. */
+  feed: Pick<ArrangementFeed, "arrived">,
+): DeckWrites {
   let disposed = false;
   let leave: () => void = () => {};
   /** Settles to gone once the runtime goes: a step waiting for its frames
@@ -84,9 +110,14 @@ export function createDeckWrites(store: DeckStore, frames: Pick<StageFrames, "pr
     for (;;) {
       if (disposed) return GONE;
       const before = store.revision();
-      const { draft, kept } = draftOf(store);
+      const { draft, kept, arrivals } = draftOf(store);
       const value = plan(draft);
       if (kept.length === 0) return { kind: "written", value, changed: false, revision: before };
+      for (const arrival of arrivals) {
+        const told = await Promise.race([feed.arrived(arrival), gone]);
+        if (disposed || told.kind === "gone") return GONE;
+        if (told.kind === "fault") return { kind: "failed", fault: told.fault };
+      }
       const prepared = await Promise.race([frames.prepare(draft.getSnapshot()), gone]);
       if (disposed || prepared.kind === "gone") return GONE;
       if (prepared.kind === "failed") return { kind: "failed", fault: prepared.fault };

@@ -240,8 +240,9 @@ export function createAppRuntime(
   // prepared before it is.
   const stageFrames = createStageFrames({ deck: deckStore, door: arrangementFrame, feed: arrangementFeed });
   // The deck's one queue of writes: its writers write through it one step at
-  // a time, each step only once the frames of the deck it makes are in.
-  const deckWrites = createDeckWrites(deckStore, stageFrames);
+  // a time, each step only once the forks it seats are answered by the
+  // arrangement and the frames of the deck it makes are in.
+  const deckWrites = createDeckWrites(deckStore, stageFrames, arrangementFeed);
   // The page's one hint over the deck: the hint shown now and the timer that
   // takes it down; HintHost draws it.
   const hints = createHintChannel();

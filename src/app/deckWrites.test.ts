@@ -3,7 +3,7 @@ import type { DeckState } from "../domain/deck";
 import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
 import { createDeckStore } from "./deckStore";
 import { createDeckWrites } from "./deckWrites";
-import { deckQueue } from "./deckWrites.test-support";
+import { arrivalFeed, deckQueue } from "./deckWrites.test-support";
 import { createStageFrames } from "./stageFrames";
 import { frameDoor, type FrameDoor } from "./stageFrames.test-support";
 
@@ -187,7 +187,7 @@ describe("the queue", () => {
       feed: { taken: () => new Promise<void>(() => {}), subscribe: () => () => {} },
     });
     frames.start();
-    const writes = createDeckWrites(store, frames);
+    const writes = createDeckWrites(store, frames, arrivalFeed().feed);
     disposals.push(frames.dispose);
     const waiting = settled(writes.write((draft) => draft.toggleMinimize("ws-1", "pane-2")));
     const queued = settled(writes.write((draft) => draft.toggleMinimize("ws-1", "pane-3")));
@@ -200,5 +200,112 @@ describe("the queue", () => {
     expect(queued()).toEqual({ kind: "gone" });
     expect(store.revision()).toBe(0);
     expect(door.calls).toHaveLength(0);
+  });
+});
+
+/** A fork seated after pane-1, and another after it. */
+const FORK = { team: "team-1", pane: "pane-3", after: "pane-1" };
+const SECOND = { team: "team-1", pane: "pane-2", after: "pane-3" };
+
+describe("a step that seats a fork", () => {
+  it("tells its arrivals one by one, in order, and asks for its frames and writes the deck only once the last is answered", async () => {
+    const deck = await rig();
+    const asked = deck.door.calls.length;
+    deck.arrivals.hold();
+    const written = deck.writes.write((draft) => {
+      draft.toggleMinimize("ws-1", "pane-2");
+      draft.arrive(FORK);
+      draft.arrive(SECOND);
+    });
+    await flush();
+    // The second waits for the first's answer; no frame is asked, nothing written.
+    expect(deck.arrivals.told).toEqual([FORK]);
+    expect(deck.door.calls).toHaveLength(asked);
+    expect(deck.store.revision()).toBe(0);
+
+    deck.arrivals.release();
+    expect(await written).toMatchObject({ kind: "written", changed: true, revision: 1 });
+    expect(deck.arrivals.told).toEqual([FORK, SECOND]);
+    expect(deck.door.calls).toHaveLength(asked + 1);
+    expect(minimizedIn(deck.store.getSnapshot())).toEqual(["pane-2"]);
+    expect(deck.unframed).toEqual([]);
+  });
+
+  it("writes nothing when an arrival gets no answer: failed, the deck as it was, no frame asked — and the queue goes on", async () => {
+    const deck = await rig();
+    const asked = deck.door.calls.length;
+    deck.arrivals.answer({ kind: "fault", fault: { kind: "unreachable" } });
+    const failed = deck.writes.write((draft) => {
+      draft.toggleMinimize("ws-1", "pane-2");
+      draft.arrive(FORK);
+    });
+    const next = deck.writes.write((draft) => draft.toggleMinimize("ws-1", "pane-3"));
+
+    expect(await failed).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
+    expect(await next).toMatchObject({ kind: "written", changed: true, revision: 1 });
+    expect(minimizedIn(deck.store.getSnapshot())).toEqual(["pane-3"]);
+    expect(deck.door.calls).toHaveLength(asked + 1);
+  });
+
+  it("writes the fork the machine answered it could not put on disk: why is the machine's, the place is held in its state", async () => {
+    const deck = await rig();
+    deck.arrivals.answer({ kind: "answered", arrival: { kind: "notSaved", unsaved: { kind: "off" } } });
+    const written = await deck.writes.write((draft) => {
+      draft.toggleMinimize("ws-1", "pane-2");
+      draft.arrive(FORK);
+    });
+    expect(written).toMatchObject({ kind: "written", changed: true, revision: 1 });
+    expect(deck.arrivals.told).toEqual([FORK]);
+  });
+
+  it("tells its arrival again when it is planned again on a deck written past it while it waited", async () => {
+    const deck = await rig();
+    deck.arrivals.hold();
+    const written = deck.writes.write((draft) => {
+      draft.toggleMinimize("ws-1", "pane-2");
+      draft.arrive(FORK);
+    });
+    await flush();
+    deck.store.dispatch({ type: "selectPane", wsId: "ws-1", paneId: "pane-3" });
+    deck.arrivals.release();
+
+    expect(await written).toMatchObject({ kind: "written", changed: true, revision: 2 });
+    expect(deck.arrivals.told).toEqual([FORK, FORK]);
+    expect(deck.store.getSnapshot().viewByWs["ws-1"]).toMatchObject({ select: "pane-3", minimized: ["pane-2"] });
+    expect(deck.unframed).toEqual([]);
+  });
+
+  it("tells nothing of a plan that changes nothing: it is answered unchanged at once", async () => {
+    const deck = await rig();
+    const written = await deck.writes.write((draft) => {
+      draft.toggleFocus("ws-9", "pane-1");
+      draft.arrive(FORK);
+    });
+    expect(written).toEqual({ kind: "written", value: undefined, changed: false, revision: 0 });
+    expect(deck.arrivals.told).toEqual([]);
+  });
+
+  it("answers gone at once when the runtime goes while an arrival waits for its answer: nothing written, no frame asked", async () => {
+    const deck = await rig();
+    const asked = deck.door.calls.length;
+    deck.arrivals.hold();
+    const waiting = settled(
+      deck.writes.write((draft) => {
+        draft.toggleMinimize("ws-1", "pane-2");
+        draft.arrive(FORK);
+      }),
+    );
+    const queued = settled(deck.writes.write((draft) => draft.toggleMinimize("ws-1", "pane-3")));
+    await flush();
+    expect(waiting()).toBeUndefined();
+
+    deck.writes.dispose();
+    await flush();
+    expect(waiting()).toEqual({ kind: "gone" });
+    expect(queued()).toEqual({ kind: "gone" });
+    deck.arrivals.release();
+    await flush();
+    expect(deck.store.revision()).toBe(0);
+    expect(deck.door.calls).toHaveLength(asked);
   });
 });
