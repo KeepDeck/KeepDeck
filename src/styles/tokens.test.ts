@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { TERMINAL_FONT_SIZE, TERMINAL_THEME } from "@keepdeck/terminal-kit";
 import * as chart from "../domain/usage/chartPalette";
+import { SHELL_HEIGHT, SHELL_WIDTH } from "../app/windowPhase";
 import { readStyles, ruleBody, STYLES_DIR, stripComments } from "./testSupport";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -275,12 +276,15 @@ describe("the design tokens", () => {
     // An undefined var() falls back to nothing, silently: a colour becomes
     // transparent, a size the inherited one.
     // A sheet may declare a local one of its own (a rule's parameter, like
-    // a menu's slide-in offset); anything else must come from tokens.css.
-    const declaredNames = new Set(
-      [tokens, ...allSheets().map(([, css]) => css)].flatMap((css) =>
+    // a menu's slide-in offset), and the page sets the shell's size on the
+    // root by the window's phase; anything else must come from tokens.css.
+    const declaredNames = new Set([
+      ...[tokens, ...allSheets().map(([, css]) => css)].flatMap((css) =>
         [...css.matchAll(/(--kd-[\w-]+)\s*:/g)].map(([, name]) => name),
       ),
-    );
+      SHELL_WIDTH,
+      SHELL_HEIGHT,
+    ]);
     const undefinedRefs = allSheets().flatMap(([file, css]) =>
       [...css.matchAll(/var\((--kd-[\w-]+)/g)]
         .map(([, name]) => name)
