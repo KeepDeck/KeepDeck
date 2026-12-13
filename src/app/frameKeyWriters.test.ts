@@ -59,6 +59,13 @@ const SPELLED = new RegExp(`type:\\s*["'\`](${NAMES})["'\`]`, "g");
 /** A receiver named as a constant — a table of words, a setting — holds
  * none of the deck's transitions: `WORKTREE_WORDS.openTeam` is a label. */
 const CONSTANT = /^[A-Z][A-Z0-9_]*$/;
+/** Receivers, by file, that hold none of the deck's transitions though one
+ * of their names is a transition's: the native menu's callbacks
+ * (`MenuActions`) are named after its items, and "Close Agent" is one. Any
+ * other receiver in the file is still read. */
+const NOT_THE_DECK: Readonly<Record<string, readonly string[]>> = {
+  "app/useMenuHotkeys.ts": ["actions"],
+};
 
 /** The page's own code: every .ts, .tsx, .js and .jsx under src/ but tests and what
  * only tests use. */
@@ -81,7 +88,11 @@ function hits(file: string, pattern: RegExp, counts: (match: RegExpMatchArray) =
     .flatMap((line, at) => ([...line.matchAll(pattern)].some(counts) ? [`${file}:${at + 1}: ${line.trim()}`] : []));
 }
 
-const reaches = (file: string) => hits(file, REACH, (match) => !CONSTANT.test(match[1] ?? match[3] ?? ""));
+const reaches = (file: string) =>
+  hits(file, REACH, (match) => {
+    const receiver = match[1] ?? match[3] ?? "";
+    return !CONSTANT.test(receiver) && !(NOT_THE_DECK[file] ?? []).includes(receiver);
+  });
 const spells = (file: string) => hits(file, SPELLED);
 const full = (file: string) => hits(file, FULL);
 const queued = (file: string) => hits(file, QUEUE);
