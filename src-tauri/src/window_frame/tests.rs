@@ -151,6 +151,54 @@ fn tauri_conf_json_leaves_the_window_to_its_machine() {
     }
 }
 
+/// The page's zoom is 1, with no way to change it: no window turns the zoom
+/// hotkeys on, and no capability grants the page the zoom. So a CSS pixel
+/// is a point, and the page lays itself out in the window's view as the
+/// machine reads it.
+#[test]
+fn the_page_has_no_way_to_zoom() {
+    let conf: serde_json::Value = serde_json::from_str(include_str!("../../tauri.conf.json"))
+        .expect("tauri.conf.json is JSON");
+    for window in conf["app"]["windows"].as_array().expect("its windows") {
+        assert_ne!(
+            window.get("zoomHotkeysEnabled"),
+            Some(&serde_json::Value::Bool(true)),
+            "a window turns the zoom hotkeys on"
+        );
+    }
+    let capabilities = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities");
+    let mut read = 0;
+    for entry in std::fs::read_dir(&capabilities).expect("the capabilities") {
+        let path = entry.expect("a capability").path();
+        assert_eq!(
+            path.extension().and_then(|extension| extension.to_str()),
+            Some("json"),
+            "{} is not JSON, as this test reads a capability",
+            path.display()
+        );
+        let text = std::fs::read_to_string(&path).expect("a capability reads");
+        let capability: serde_json::Value =
+            serde_json::from_str(&text).expect("a capability is JSON");
+        for permission in capability["permissions"]
+            .as_array()
+            .expect("its permissions")
+        {
+            let name = permission
+                .as_str()
+                .or_else(|| permission["identifier"].as_str())
+                .expect("a permission names itself");
+            assert_ne!(
+                name,
+                "core:webview:allow-set-webview-zoom",
+                "{} grants the page the zoom",
+                path.display()
+            );
+        }
+        read += 1;
+    }
+    assert!(read > 0, "the capabilities were read");
+}
+
 #[test]
 fn a_monitor_is_a_screen_in_points() {
     // A retina screen right of the main one: Tauri gives pixels at 2.
