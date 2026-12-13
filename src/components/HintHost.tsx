@@ -23,7 +23,10 @@ export function HintHost({
   return (
     <div className="hint-host" role="status">
       {view !== null && (
-        <div className="hint-host__hint">
+        // A press of the Undo — the one part of a hint that takes a pointer
+        // — leaves the focus where it is: the keyboard stays in the agent
+        // it was in, as a click on the stage's chrome keeps it.
+        <div className="hint-host__hint" onMouseDown={(event) => event.preventDefault()}>
           <span className="hint-host__text">{view.text}</span>
           {undo !== null && (
             <Button size="sm" variant="ghost" className="hint-host__undo" onClick={() => onUndo(undo.plaque)}>

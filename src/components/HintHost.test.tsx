@@ -52,6 +52,15 @@ describe("HintHost", () => {
     expect(onUndo).toHaveBeenCalledExactlyOnceWith(PLAQUE);
   });
 
+  it("takes no focus on a press of the plaque's Undo: the keyboard stays where it was", () => {
+    act(() => channel.show(PLAQUE));
+    const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    act(() => {
+      buttons()[0].dispatchEvent(press);
+    });
+    expect(press.defaultPrevented).toBe(true);
+  });
+
   it("goes quiet once the hint's time is up, the live region still there", () => {
     act(() => channel.show(HINT));
     act(() => {
