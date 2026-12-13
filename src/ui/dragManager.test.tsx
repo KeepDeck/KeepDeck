@@ -127,6 +127,35 @@ describe("usePointerDrag", () => {
     expect(clicks).toBe(0);
   });
 
+  it("keeps a gesture's Escape to itself: the gesture ends, the terminal never hears it", () => {
+    render("only");
+    startGesture();
+    const typed = escape();
+    expect(events).toEqual(["start:only", "cancel:only:escape"]);
+    expect(heard).toBe(0);
+    expect(typed.defaultPrevented).toBe(true);
+  });
+
+  it("leaves Escape alone when no drag is under way", () => {
+    render("only");
+    const typed = escape();
+    expect(heard).toBe(1);
+    expect(typed.defaultPrevented).toBe(false);
+  });
+
+  it("drops a press not yet a gesture on Escape and lets the Escape go on", () => {
+    render("only");
+    act(() => {
+      source().dispatchEvent(pointerEvent("pointerdown"));
+      vi.advanceTimersByTime(100);
+    });
+    const typed = escape();
+    expect(heard).toBe(1);
+    expect(typed.defaultPrevented).toBe(false);
+    act(() => vi.advanceTimersByTime(300));
+    expect(events).toEqual([]);
+  });
+
   it("ends a gesture when the window loses the pointer, hides or opens a context menu", () => {
     render("only");
     const hidden = () => {

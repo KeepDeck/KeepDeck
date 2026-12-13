@@ -379,6 +379,24 @@ describe("WorkspaceStrip drag reorder", () => {
     act(() => window.dispatchEvent(pointerEvent("pointerup", { clientY: 60 })));
   });
 
+  it("drops the ghost when Escape cancels a mark's drag, the order it reached kept", () => {
+    act(() => root.render(createElement(Harness)));
+    act(() => {
+      markEl("b").dispatchEvent(pointerEvent("pointerdown", { clientY: 70 }));
+      vi.advanceTimersByTime(300);
+    });
+    act(() => window.dispatchEvent(pointerEvent("pointermove", { clientY: 175 })));
+    expect(document.querySelector(".strip__marks--reordering")).not.toBeNull();
+    act(() =>
+      void document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      ),
+    );
+    expect(document.querySelector(".strip__marks--reordering")).toBeNull();
+    expect(document.querySelector(".strip__ghost")).toBeNull();
+    expect(order()).toEqual(["a", "c", "d", "b"]);
+  });
+
   it("selects on a plain click, without starting a drag", () => {
     act(() => root.render(createElement(Harness)));
     act(() => {
