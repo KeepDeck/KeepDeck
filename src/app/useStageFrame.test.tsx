@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
+import type { StageFrame } from "../presentation/stage/frameKey";
 import { createDeckStore, type DeckStore } from "./deckStore";
 import { AppRuntimeProvider } from "./runtimeContext";
 import { createStageFrames, type StageFrames } from "./stageFrames";
@@ -27,9 +28,16 @@ describe("useStageFrame", () => {
   let frames: StageFrames;
   /** What the stage was told on its last render: whether it shows. */
   let shows: boolean | null;
+  /** The frame the stage read on its last render for the deck's first
+   *  workspace, as the deck stood then. */
+  let frame: StageFrame | null;
 
   function Stage({ ready }: { ready: boolean }) {
-    shows = useStageFrame(ready).shows;
+    const read = useStageFrame(ready);
+    shows = read.shows;
+    const deck = store.getSnapshot();
+    const ws = deck.workspaces[0];
+    frame = ws === undefined ? null : read.of(ws, deck.viewByWs[ws.id]);
     return null;
   }
 
@@ -40,6 +48,7 @@ describe("useStageFrame", () => {
 
   beforeEach(async () => {
     shows = null;
+    frame = null;
     host = document.body.appendChild(document.createElement("div"));
     root = createRoot(host);
     // The page starts on the empty deck, its machine's gate open: the deck
@@ -86,5 +95,23 @@ describe("useStageFrame", () => {
     expect(frames.filled()).toBe(false);
     render(true);
     expect(shows).toBe(true);
+  });
+
+  it("reads the frames again on each change of them: a frame laid in after the stage showed reaches the stage", async () => {
+    store.dispatch({ type: "hydrate", state: SAVED });
+    await flush();
+    render(true);
+    expect(shows).toBe(true);
+
+    door.hold();
+    act(() => store.dispatch({ type: "toggleMinimize", wsId: "ws-1", paneId: "pane-2" }));
+    render(true);
+    expect(frame).toBeNull();
+
+    await act(async () => {
+      door.release();
+      await flush();
+    });
+    expect(frame?.ask.view.hidden).toEqual(["pane-2"]);
   });
 });
