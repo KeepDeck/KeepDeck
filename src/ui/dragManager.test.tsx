@@ -1,22 +1,39 @@
 // @vitest-environment happy-dom
-import { act, createElement, type PointerEvent as ReactPointerEvent } from "react";
+import { act, createElement, Fragment, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { usePointerDrag } from "./dragManager";
+import {
+  createDragManager,
+  DragManagerProvider,
+  useDragManager,
+  usePointerDrag,
+  type DragManager,
+} from "./dragManager";
 import { pointerEvent } from "./dragManager.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
 
 describe("usePointerDrag", () => {
   let host: HTMLDivElement;
   let root: Root;
+  let drags: DragManager;
   let events: string[];
   let clicks: number;
+  /** Whether the agent's terminal — a textarea on the page — heard each
+   * Escape that reached it. */
+  let heard: number;
+  let field: HTMLTextAreaElement;
 
   beforeEach(() => {
     vi.useFakeTimers();
     events = [];
     clicks = 0;
+    heard = 0;
+    drags = createDragManager();
     host = document.body.appendChild(document.createElement("div"));
+    field = document.body.appendChild(document.createElement("textarea"));
+    field.addEventListener("keydown", () => {
+      heard += 1;
+    });
     root = createRoot(host);
   });
 
@@ -27,32 +44,47 @@ describe("usePointerDrag", () => {
     document.body.innerHTML = "";
   });
 
-  function Probe({ label }: { label: string }) {
+  function Probe({ id = "source", label }: { id?: string; label: string }) {
     const drag = usePointerDrag<{ id: string }>({
       holdMs: 300,
       cancelBeforeStartPx: 10,
       onStart: () => events.push(`start:${label}`),
       onMove: () => events.push(`move:${label}`),
       onDrop: () => events.push(`drop:${label}`),
+      onCancel: (_frame, reason) => events.push(`cancel:${label}:${reason}`),
     });
     return createElement(
       "button",
       {
-        id: "source",
+        id,
         onClick: () => {
           clicks += 1;
         },
         onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) =>
-          drag.startPointerDrag(event.nativeEvent, { id: "source" }),
+          drag.startPointerDrag(event.nativeEvent, { id }),
       },
       "drag",
     );
   }
 
+  const inDrags = (children: ReactNode) =>
+    createElement(DragManagerProvider, { manager: drags }, children);
   const render = (label: string) =>
-    act(() => root.render(createElement(Probe, { label })));
+    act(() => root.render(inDrags(createElement(Probe, { label }))));
 
-  const source = () => present(document.getElementById("source"), "the drag source element");
+  const source = (id = "source") => present(document.getElementById(id), `the drag source ${id}`);
+  /** A held press on the source that has become a gesture. */
+  const startGesture = (id = "source") =>
+    act(() => {
+      source(id).dispatchEvent(pointerEvent("pointerdown"));
+      vi.advanceTimersByTime(300);
+    });
+  /** Escape typed into the terminal's textarea; answers the event. */
+  const escape = () => {
+    const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    act(() => void field.dispatchEvent(event));
+    return event;
+  };
 
   it("arms a long-press drag at 300ms and uses the latest callbacks", () => {
     render("old");
@@ -93,5 +125,86 @@ describe("usePointerDrag", () => {
       source().dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     expect(clicks).toBe(0);
+  });
+
+  it("ends a gesture when the window loses the pointer, hides or opens a context menu", () => {
+    render("only");
+    const hidden = () => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      try {
+        document.dispatchEvent(new Event("visibilitychange"));
+      } finally {
+        Reflect.deleteProperty(document, "visibilityState");
+      }
+    };
+    const ends: [string, () => void][] = [
+      ["blur", () => window.dispatchEvent(new FocusEvent("blur"))],
+      ["hidden", hidden],
+      ["contextmenu", () => source().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }))],
+    ];
+    for (const [, end] of ends) {
+      startGesture();
+      act(end);
+    }
+    expect(events.filter((e) => e.startsWith("cancel:"))).toEqual([
+      "cancel:only:lost-window",
+      "cancel:only:lost-window",
+      "cancel:only:contextmenu",
+    ]);
+  });
+
+  it("runs one drag for the whole app: a press in another view ends the gesture before it", () => {
+    act(() =>
+      root.render(
+        inDrags(
+          createElement(
+            Fragment,
+            null,
+            createElement(Probe, { id: "first", label: "first" }),
+            createElement(Probe, { id: "second", label: "second" }),
+          ),
+        ),
+      ),
+    );
+    startGesture("first");
+    act(() => void source("second").dispatchEvent(pointerEvent("pointerdown")));
+    expect(events).toEqual(["start:first", "cancel:first:replaced"]);
+  });
+
+  it("ends the gesture when told from outside, and does nothing with none", () => {
+    render("only");
+    act(() => drags.cancel("lost-window"));
+    expect(events).toEqual([]);
+    startGesture();
+    act(() => drags.cancel("lost-window"));
+    expect(events).toEqual(["start:only", "cancel:only:lost-window"]);
+    // Ended for good: nothing hears the pointer's release or Escape now.
+    act(() => void window.dispatchEvent(pointerEvent("pointerup")));
+    escape();
+    expect(events).toEqual(["start:only", "cancel:only:lost-window"]);
+    expect(heard).toBe(1);
+  });
+
+  it("ends a view's gesture quietly when the view goes, and stops listening", () => {
+    render("only");
+    startGesture();
+    act(() => root.render(inDrags(null)));
+    expect(events).toEqual(["start:only"]);
+    const typed = escape();
+    expect(heard).toBe(1);
+    expect(typed.defaultPrevented).toBe(false);
+  });
+
+  it("refuses a view outside the manager's provider", () => {
+    const Lonely = () => {
+      useDragManager();
+      return null;
+    };
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(() => act(() => root.render(createElement(Lonely)))).toThrow("DragManagerProvider is missing");
+    } finally {
+      quiet.mockRestore();
+    }
   });
 });

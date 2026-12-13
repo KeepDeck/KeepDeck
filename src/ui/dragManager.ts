@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useRef } from "react";
+import {
+  createContext,
+  createElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { browserClock, reducedMotion } from "@keepdeck/ui-kit/tween";
 
 export interface DragPoint {
@@ -15,8 +24,8 @@ export interface PointerDragFrame<T> {
   event: PointerEvent | null;
 }
 
-type CancelReason =
-  | "cancelled"
+/** Why a drag ended unfinished. */
+export type CancelReason =
   | "contextmenu"
   | "escape"
   | "lost-window"
@@ -30,12 +39,6 @@ interface PointerDragSession<T> {
   current: DragPoint;
   timer: number | null;
   dragging: boolean;
-  onMove: (event: PointerEvent) => void;
-  onUp: (event: PointerEvent) => void;
-  onCancel: () => void;
-  onContextMenu: () => void;
-  onKeyDown: (event: KeyboardEvent) => void;
-  onVisibilityChange: () => void;
 }
 
 export interface PointerDragOptions<T> {
@@ -49,144 +52,195 @@ export interface PointerDragOptions<T> {
   onCancel?(frame: PointerDragFrame<T>, reason: CancelReason): void;
 }
 
-/** Shared pointer-drag lifecycle for in-app drags. It owns the fragile browser
- * pieces (global listeners, lost-window cleanup, click suppression and latest
- * callback refs) while feature code keeps domain-specific hit-testing/drop work. */
-export function usePointerDrag<T>(options: PointerDragOptions<T>) {
+/** One press a consumer hands the manager: what it carries and its drag. */
+export interface PointerDrag<T> extends PointerDragOptions<T> {
+  source: T;
+}
+
+/** The page's pointer drags: one session for the whole app. It owns the
+ * fragile browser pieces — the page's listeners while a press lives, what
+ * ends it, click suppression — while each consumer keeps its own
+ * hit-testing and drop work. */
+export interface DragManager {
+  /** Take `event`'s press as the app's one session; the one before it ends
+   * as `replaced`, whoever's it was. Answers how its starter ends it
+   * quietly, with no callback — its unmount; on a session not its own that
+   * does nothing. */
+  start<T>(event: PointerEvent, drag: PointerDrag<T>): () => void;
+  /** End the session for `reason`; with none, nothing. */
+  cancel(reason: CancelReason): void;
+}
+
+/** The app's one owner of pointer drags. While a session lives it listens
+ * for what ends it: the pointer's moves and release, its loss
+ * (`pointercancel`, the window's blur, the tab hidden), a context menu and
+ * Escape. */
+export function createDragManager(): DragManager {
+  let session: { cancel(reason: CancelReason): void } | null = null;
+
+  function start<T>(event: PointerEvent, drag: PointerDrag<T>): () => void {
+    if (event.button !== 0) return () => {};
+    if ("isPrimary" in event && !event.isPrimary) return () => {};
+    session?.cancel("replaced");
+
+    const holdMs = drag.holdMs ?? 0;
+    const startThresholdPx = drag.startThresholdPx ?? 0;
+    const origin = pointFrom(event);
+    const own: PointerDragSession<T> = {
+      source: drag.source,
+      pointerId: event.pointerId,
+      start: origin,
+      current: origin,
+      timer: null,
+      dragging: false,
+    };
+
+    const end = () => {
+      if (session !== live) return;
+      session = null;
+      if (own.timer !== null) window.clearTimeout(own.timer);
+      for (const off of listening) off();
+    };
+
+    const cancel = (reason: CancelReason) => {
+      if (session !== live) return;
+      const frame = frameFor(own, null);
+      end();
+      if (!own.dragging) return;
+      drag.onCancel?.(frame, reason);
+    };
+
+    const beginDrag = (ev: PointerEvent | null) => {
+      if (own.dragging) return;
+      if (own.timer !== null) {
+        window.clearTimeout(own.timer);
+        own.timer = null;
+      }
+      own.dragging = true;
+      drag.onStart?.(frameFor(own, ev));
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (own.pointerId !== ev.pointerId) return;
+      own.current = pointFrom(ev);
+      const distance = distanceFrom(own.start, own.current);
+      if (!own.dragging) {
+        if (
+          drag.cancelBeforeStartPx !== undefined &&
+          distance > drag.cancelBeforeStartPx
+        ) {
+          cancel("prestart-move");
+          return;
+        }
+        if (holdMs <= 0 && distance >= startThresholdPx) beginDrag(ev);
+        else return;
+      }
+      ev.preventDefault();
+      drag.onMove?.(frameFor(own, ev));
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (own.pointerId !== ev.pointerId) return;
+      own.current = pointFrom(ev);
+      const frame = frameFor(own, ev);
+      end();
+      if (!own.dragging) return;
+      ev.preventDefault();
+      drag.onDrop?.(frame);
+      if (drag.suppressClickAfterDrop ?? true) suppressNextClick();
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") cancel("escape");
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") cancel("lost-window");
+    };
+
+    const live = { cancel };
+    session = live;
+    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("visibilitychange", onVisibilityChange, true);
+    const listening = [
+      onWindow("pointermove", onMove, true),
+      onWindow("pointerup", onUp, true),
+      onWindow("pointercancel", () => cancel("lost-window"), true),
+      onWindow("blur", () => cancel("lost-window")),
+      onWindow("contextmenu", () => cancel("contextmenu"), true),
+      () => document.removeEventListener("keydown", onKeyDown, true),
+      () => document.removeEventListener("visibilitychange", onVisibilityChange, true),
+    ];
+
+    if (holdMs > 0) {
+      own.timer = window.setTimeout(() => {
+        if (session === live) beginDrag(null);
+      }, holdMs);
+    } else if (startThresholdPx <= 0) {
+      beginDrag(event);
+    }
+    return end;
+  }
+
+  return {
+    start,
+    cancel: (reason) => session?.cancel(reason),
+  };
+}
+
+const DragManagerContext = createContext<DragManager | null>(null);
+
+/** Hand the page life's one drag manager to the views under it. */
+export function DragManagerProvider({
+  manager,
+  children,
+}: {
+  manager: DragManager;
+  children?: ReactNode;
+}): ReactElement {
+  return createElement(DragManagerContext.Provider, { value: manager }, children);
+}
+
+/** The page life's drag manager; a view outside its provider is a bug. */
+export function useDragManager(): DragManager {
+  const manager = useContext(DragManagerContext);
+  if (!manager) throw new Error("DragManagerProvider is missing");
+  return manager;
+}
+
+/** A view's pointer drags, through the app's one manager. The numbers are
+ * read when a press starts; the callbacks are the latest at each event. The
+ * view's unmount ends its own session quietly. */
+export function usePointerDrag<T>(options: PointerDragOptions<T>): {
+  startPointerDrag(event: PointerEvent, source: T): void;
+} {
+  const drags = useDragManager();
   const optionsRef = useRef(options);
   optionsRef.current = options;
-  const sessionRef = useRef<PointerDragSession<T> | null>(null);
-
-  const clearSession = useCallback(() => {
-    const session = sessionRef.current;
-    if (!session) return;
-    if (session.timer !== null) window.clearTimeout(session.timer);
-    window.removeEventListener("pointermove", session.onMove, true);
-    window.removeEventListener("pointerup", session.onUp, true);
-    window.removeEventListener("pointercancel", session.onCancel, true);
-    window.removeEventListener("blur", session.onCancel);
-    window.removeEventListener("contextmenu", session.onContextMenu, true);
-    document.removeEventListener("keydown", session.onKeyDown, true);
-    document.removeEventListener(
-      "visibilitychange",
-      session.onVisibilityChange,
-      true,
-    );
-    sessionRef.current = null;
-  }, []);
-
-  const cancelDrag = useCallback(
-    (reason: CancelReason = "cancelled") => {
-      const session = sessionRef.current;
-      if (!session) return;
-      const frame = frameFor(session, null);
-      const wasDragging = session.dragging;
-      clearSession();
-      if (wasDragging) optionsRef.current.onCancel?.(frame, reason);
-    },
-    [clearSession],
-  );
+  const endRef = useRef<(() => void) | null>(null);
 
   const startPointerDrag = useCallback(
     (event: PointerEvent, source: T) => {
-      if (event.button !== 0) return;
-      if ("isPrimary" in event && !event.isPrimary) return;
-      cancelDrag("replaced");
-
-      const holdMs = optionsRef.current.holdMs ?? 0;
-      const startThresholdPx = optionsRef.current.startThresholdPx ?? 0;
-      const cancelBeforeStartPx = optionsRef.current.cancelBeforeStartPx;
-      const start = pointFrom(event);
-
-      const beginDrag = (session: PointerDragSession<T>, ev: PointerEvent | null) => {
-        if (session.dragging) return;
-        if (session.timer !== null) {
-          window.clearTimeout(session.timer);
-          session.timer = null;
-        }
-        session.dragging = true;
-        optionsRef.current.onStart?.(frameFor(session, ev));
-      };
-
-      const onMove = (ev: PointerEvent) => {
-        const session = sessionRef.current;
-        if (!session || session.pointerId !== ev.pointerId) return;
-        session.current = pointFrom(ev);
-        const distance = distanceFrom(session.start, session.current);
-        if (!session.dragging) {
-          if (
-            cancelBeforeStartPx !== undefined &&
-            distance > cancelBeforeStartPx
-          ) {
-            cancelDrag("prestart-move");
-            return;
-          }
-          if (holdMs <= 0 && distance >= startThresholdPx) beginDrag(session, ev);
-          else return;
-        }
-        ev.preventDefault();
-        optionsRef.current.onMove?.(frameFor(session, ev));
-      };
-
-      const onUp = (ev: PointerEvent) => {
-        const session = sessionRef.current;
-        if (!session || session.pointerId !== ev.pointerId) return;
-        session.current = pointFrom(ev);
-        const wasDragging = session.dragging;
-        const frame = frameFor(session, ev);
-        clearSession();
-        if (!wasDragging) return;
-        ev.preventDefault();
-        optionsRef.current.onDrop?.(frame);
-        if (optionsRef.current.suppressClickAfterDrop ?? true) suppressNextClick();
-      };
-
-      const onCancel = () => cancelDrag("lost-window");
-      const onContextMenu = () => cancelDrag("contextmenu");
-      const onKeyDown = (ev: KeyboardEvent) => {
-        if (ev.key === "Escape") cancelDrag("escape");
-      };
-      const onVisibilityChange = () => {
-        if (document.visibilityState === "hidden") cancelDrag("lost-window");
-      };
-
-      const session: PointerDragSession<T> = {
+      const { holdMs, startThresholdPx, cancelBeforeStartPx, suppressClickAfterDrop } =
+        optionsRef.current;
+      endRef.current = drags.start(event, {
         source,
-        pointerId: event.pointerId,
-        start,
-        current: start,
-        timer: null,
-        dragging: false,
-        onMove,
-        onUp,
-        onCancel,
-        onContextMenu,
-        onKeyDown,
-        onVisibilityChange,
-      };
-      if (holdMs > 0) {
-        session.timer = window.setTimeout(() => {
-          if (sessionRef.current === session) beginDrag(session, null);
-        }, holdMs);
-      } else if (startThresholdPx <= 0) {
-        beginDrag(session, event);
-      }
-      sessionRef.current = session;
-
-      window.addEventListener("pointermove", onMove, true);
-      window.addEventListener("pointerup", onUp, true);
-      window.addEventListener("pointercancel", onCancel, true);
-      window.addEventListener("blur", onCancel);
-      window.addEventListener("contextmenu", onContextMenu, true);
-      document.addEventListener("keydown", onKeyDown, true);
-      document.addEventListener("visibilitychange", onVisibilityChange, true);
+        holdMs,
+        startThresholdPx,
+        cancelBeforeStartPx,
+        suppressClickAfterDrop,
+        onStart: (frame) => optionsRef.current.onStart?.(frame),
+        onMove: (frame) => optionsRef.current.onMove?.(frame),
+        onDrop: (frame) => optionsRef.current.onDrop?.(frame),
+        onCancel: (frame, reason) => optionsRef.current.onCancel?.(frame, reason),
+      });
     },
-    [cancelDrag, clearSession],
+    [drags],
   );
 
-  useEffect(() => () => clearSession(), [clearSession]);
+  useEffect(() => () => endRef.current?.(), []);
 
-  return { startPointerDrag, cancelDrag };
+  return { startPointerDrag };
 }
 
 export interface ElementRect {
@@ -357,6 +411,16 @@ function pointFrom(event: PointerEvent): DragPoint {
 
 function distanceFrom(a: DragPoint, b: DragPoint): number {
   return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
+/** Listen on the window for `type` until the answer is called. */
+function onWindow<K extends keyof WindowEventMap>(
+  type: K,
+  listener: (event: WindowEventMap[K]) => void,
+  capture = false,
+): () => void {
+  window.addEventListener(type, listener, capture);
+  return () => window.removeEventListener(type, listener, capture);
 }
 
 function suppressNextClick(): void {

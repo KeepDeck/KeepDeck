@@ -15,6 +15,7 @@ import { TerminalSurfaceProvider } from "./app/terminalSurfaceContext";
 import { initLogging, log } from "./ipc/log";
 import { bootRefusalWords } from "./presentation/bootWords";
 import { suppressNativeContextMenu } from "./ui/contextMenu";
+import { createDragManager, DragManagerProvider } from "./ui/dragManager";
 import { errorMessage } from "@keepdeck/plugin-api";
 
 initLogging();
@@ -58,6 +59,9 @@ function startApp(runtime: AppRuntime): void {
   // start, once per page life: it keeps every terminal hole placed and hands
   // each hole's input to its terminal.
   const terminalSurface = startTerminalSurface(runtime.terminals);
+  // The page life's one owner of pointer drags: one session for the whole
+  // app, whichever view starts it.
+  const drags = createDragManager();
 
   const rootElement = document.getElementById("root");
   if (!rootElement) throw new Error("index.html has no #root to render into");
@@ -65,7 +69,9 @@ function startApp(runtime: AppRuntime): void {
     <React.StrictMode>
       <AppRuntimeProvider runtime={runtime}>
         <TerminalSurfaceProvider surface={terminalSurface}>
-          <App runtime={runtime} />
+          <DragManagerProvider manager={drags}>
+            <App runtime={runtime} />
+          </DragManagerProvider>
         </TerminalSurfaceProvider>
       </AppRuntimeProvider>
     </React.StrictMode>,
