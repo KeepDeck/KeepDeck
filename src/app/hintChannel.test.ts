@@ -42,11 +42,16 @@ describe("the hint channel", () => {
     expect(heard).toHaveBeenCalledTimes(2);
   });
 
-  it("shows a second hint in place of the first, for its own HINT_SHOWN_MS", () => {
+  it("shows a second hint in place of the first, telling its listeners, for its own HINT_SHOWN_MS", () => {
+    const heard = vi.fn();
+    channel.subscribe(heard);
     channel.show(REFUSED);
     vi.advanceTimersByTime(5_000);
     channel.show(UNREACHABLE);
     expect(channel.current()).toBe(UNREACHABLE);
+    // A reader drawing the first is told the shown hint changed, though the
+    // channel was never empty between them.
+    expect(heard).toHaveBeenCalledTimes(2);
     // Where the first would have gone, the second stays.
     vi.advanceTimersByTime(HINT_SHOWN_MS - 5_000);
     expect(channel.current()).toBe(UNREACHABLE);
