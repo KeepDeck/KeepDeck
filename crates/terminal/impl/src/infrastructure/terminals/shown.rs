@@ -53,7 +53,8 @@ impl Shown {
         then();
     }
 
-    /// The page's views routed as `listed` lists them and the views
+    /// The page's views routed as `listed` lists them, each measured by
+    /// its hole in `layout` and the stage's area there, and the views
     /// `layout` lets go forgotten, `layout` placed on the display — if one
     /// is attached — and the display forgetting each view let go that was
     /// routed, then `then` hands each terminal its listed views, as the
@@ -72,6 +73,8 @@ impl Shown {
         let mut forgotten = Vec::new();
         let event = Event::Laid {
             listed: listed.to_vec(),
+            shown: layout.shown.clone(),
+            stage: layout.stage,
             gone: layout.gone.clone(),
         };
         for effect in gate.step(event) {

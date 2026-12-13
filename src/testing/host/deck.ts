@@ -64,15 +64,20 @@ export interface Envelope {
  * carried out with, or why it was not. */
 export type Answer = { ok: true; value: unknown } | { ok: false; error: { message: string } };
 
-/** The size, in cells, of the view the deck shows each pane's terminal in:
- * wide and tall enough that a scenario's lines are all on screen. */
-const VIEW = { cols: 120, rows: 200 };
+/** The box, in CSS px, of the view the deck shows each pane's terminal in:
+ * wide and tall enough that a scenario's lines are all on screen — 120 ×
+ * 200 cells on the host's display. */
+const VIEW = { width: 960, height: 3200 };
+
+/** How many columns the deck's view holds on the host's display: its
+ * width at 2×, over a cell 16 px wide, beside overlay scrollbars. */
+const VIEW_COLS = (VIEW.width * 2) / 16;
 
 /** A view's text with the rows a line wrapped onto joined back into it: a
  * row as wide as the view went on in the next. */
 function unwrapped(text: string): string {
   const rows = text.split("\n");
-  return rows.map((row, i) => (i < rows.length - 1 && Array.from(row).length !== VIEW.cols ? `${row}\n` : row)).join("");
+  return rows.map((row, i) => (i < rows.length - 1 && Array.from(row).length !== VIEW_COLS ? `${row}\n` : row)).join("");
 }
 
 /** Whether the page's channel heard, from `mark` on, that a person entered
@@ -439,8 +444,8 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
   let laidOut = "[]";
   let epoch = 0;
   /** Lay out every terminal of the deck's panes, each in a view of its own
-   * as large as `VIEW` — as the page's holes would show them — whenever
-   * that changes: the display shows what each prints. */
+   * as large as `VIEW` — as the page's holes would show them, by their
+   * boxes — whenever that changes: the display shows what each prints. */
   const layOut = () => {
     const shown: [SessionId, number][] = [];
     for (const { id } of runtime.deckStore.getSnapshot().workspaces.flatMap((ws) => ws.panes)) {
@@ -459,8 +464,8 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
     if (key === laidOut) return;
     laidOut = key;
     epoch += 1;
-    const rects = shown.map(([, view], i) => ({ view, rect: { x: 0, y: i * 3200, width: 960, height: 3200 }, clip: null }));
-    void layoutTerminals({ epoch, shown: rects, ghost: null, blur: 0 }, shown.map(([session, view]) => ({ view, session, ...VIEW, input: true })));
+    const rects = shown.map(([, view], i) => ({ view, rect: { x: 0, y: i * VIEW.height, ...VIEW }, clip: null }));
+    void layoutTerminals({ epoch, shown: rects, ghost: null, blur: 0 }, shown.map(([session, view]) => ({ view, session, form: null, input: true })));
   };
   const stopLayingOut = [sessions.subscribeSessions(layOut), runtime.deckStore.subscribe(layOut)];
   /** The last text each view was shown, read off the tape as it grows. */

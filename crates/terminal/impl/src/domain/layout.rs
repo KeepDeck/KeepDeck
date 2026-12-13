@@ -6,10 +6,9 @@
 use std::collections::BTreeSet;
 
 use keepdeck_lifecycle_api::SessionId;
+use keepdeck_terminal_api::{cells_in, cells_of, CellFacts, Fit, HoleForm, StageArea};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-use super::terminal::Grid;
 
 /// A terminal view, as the page names it: one pane on screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, TS)]
@@ -79,22 +78,35 @@ pub struct Layout {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub gone: Vec<ViewId>,
+    /// The person holds a gesture over the deck's layout: every terminal's
+    /// size stays as it is until it is let go. A layout written without it
+    /// holds none.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub held: bool,
+    /// The stage's area, measured in the frame the holes were: what a
+    /// tile's hole is a form of. A layout written without it, or with no
+    /// stage on the page, has none.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub stage: Option<StageArea>,
 }
 
 /// One shown view, as the page's layout sends it: the terminal it shows,
-/// its size in cells, which the page measures from its hole — the geometry
-/// facts a view's terminal is sized by — and whether the person's input
-/// through it reaches the program. A view without input still selects,
-/// copies, finds, scrolls and opens links: what reaches the program through
-/// it is the views' to say. A row written without `input` takes input, as
-/// every view did before.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+/// the form of its hole when it is a tile's — the form the tile's first size
+/// was counted by, which its view is counted by too — and whether the
+/// person's input through it reaches the program. A view without input
+/// still selects, copies, finds, scrolls and opens links: what reaches the
+/// program through it is the views' to say. A row written without `form`
+/// has none — one written with a size in cells reads so too — and a row
+/// written without `input` takes input, as every view did before.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, TS)]
 #[ts(export, export_to = "terminal/")]
 pub struct ViewTerminal {
     pub view: ViewId,
     pub session: SessionId,
-    pub cols: u16,
-    pub rows: u16,
+    #[serde(default)]
+    pub form: Option<HoleForm>,
     #[serde(default = "takes_input")]
     pub input: bool,
 }
@@ -104,32 +116,35 @@ fn takes_input() -> bool {
     true
 }
 
-impl ViewTerminal {
-    /// The size the view's terminal is to have.
-    pub fn grid(&self) -> Grid {
-        Grid {
-            cols: self.cols,
-            rows: self.rows,
-        }
-    }
+/// What a view's cells are counted from: a tile's hole as its form at the
+/// stage's area, so the view and the tile's first size count the same
+/// inputs; any other hole as its box, in CSS px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Measure {
+    /// A tile's hole: its form at the stage's area.
+    Form { form: HoleForm, area: StageArea },
+    /// Any other hole: its box.
+    Rect { width: f64, height: f64 },
+}
 
-    /// The view as its terminal is told of it.
-    pub fn listed(&self) -> Listed {
-        Listed {
-            view: self.view,
-            grid: self.grid(),
-            input: self.input,
+impl Measure {
+    /// The cells the measured hole holds, counted with the display's
+    /// `facts`.
+    pub fn fit(&self, facts: &CellFacts) -> Fit {
+        match self {
+            Measure::Form { form, area } => cells_in(form, area, facts),
+            Measure::Rect { width, height } => cells_of(*width, *height, facts),
         }
     }
 }
 
-/// One view of a terminal, as the layout lists it to that terminal: the
-/// size it shows at, and whether the person's input through it reaches the
-/// program.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One view of a terminal, as the layout lists it to that terminal: what
+/// its cells are counted from, and whether the person's input through it
+/// reaches the program.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Listed {
     pub view: ViewId,
-    pub grid: Grid,
+    pub measure: Measure,
     pub input: bool,
 }
 

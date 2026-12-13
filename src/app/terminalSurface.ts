@@ -17,7 +17,7 @@ import { blurOf, FLOATING, FLOOR, floorCut, SCRIM_FILTERS, SCRIMS, STAGE, stageC
 import { createHolePointer, type PointerEventFields } from "../presentation/terminal/holePointer";
 import { createKeyClassifier, typesText, type KeyEventFields, type KeyVerdict } from "../presentation/terminal/keyClassifier";
 import { pointerCursor } from "../presentation/terminal/pointerCursor";
-import { resizesHoles, rootSurface, type SurfaceFacts } from "../presentation/terminal/surfaceFacts";
+import { rootSurface, type SurfaceFacts } from "../presentation/terminal/surfaceFacts";
 import { layoutOf, markerTransform, sends, type MeasuredHole } from "../presentation/terminal/surfaceLayout";
 import type { TerminalWindow } from "./terminalWindow";
 
@@ -98,13 +98,13 @@ interface HeldHole {
  * claimed — once, at the page's start — and from the claim's answer on keep
  * the display placing each view under its hole. Whatever may have moved a
  * hole (a hole registered or let go, a hole resized, the window resized,
- * the screen's resolution, anything on the page that changed, a fact that
- * resizes holes) asks for one frame. That frame measures every hole, the
- * scrims shown — a dialog's backdrop, a peek — the stage and the dock
- * floating over it, and the dock's floor, and cuts the stage where the dock
- * covers it and the floor where a terminal shows in the dock; when the
- * layout — the holes, each as the dock cuts it and taking input as it says,
- * and the blur the scrims put over them — differs from the last one sent —
+ * the screen's resolution, anything on the page that changed) asks for one
+ * frame. That frame measures every hole, the scrims shown — a dialog's
+ * backdrop, a peek — the stage and the dock floating over it, and the
+ * dock's floor, and cuts the stage where the dock covers it and the floor
+ * where a terminal shows in the dock; when the layout — the holes, each as
+ * the dock cuts it and taking input as it says, the blur the scrims put
+ * over them and the stage's area — differs from the last one sent —
  * the first always does, so the display's start check has a layout to wait
  * on — or a hole was let go since, it is a new epoch: the marker moved to
  * it, and the layout sent unawaited, in the same frame, so the display
@@ -171,6 +171,7 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
     const measured: MeasuredHole[] = Array.from(holes, ([view, { element, session, input }]) => ({
       view,
       session,
+      form: null,
       input,
       rect: rectOf(element),
       visibility: getComputedStyle(element).visibility,
@@ -178,20 +179,23 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
       docked: dock?.contains(element) ?? false,
     }));
     const blur = blurOf(measureScrims());
+    let box: CssRect | null = null;
     let staged: StageCut | null = null;
     if (stage !== null) {
+      box = rectOf(stage);
       const floating = document.querySelector(FLOATING);
-      staged = stageCut(rectOf(stage), floating === null ? null : rectOf(floating));
+      staged = stageCut(box, floating === null ? null : rectOf(floating));
       cut(stage, staged.clipPath);
     }
-    const layout = layoutOf(measured, terminals.facts(), { blur, cut: staged }, gone);
+    // No gesture over the deck's layout holds the terminals' sizes yet.
+    const layout = layoutOf(measured, { blur, cut: staged }, { box, held: false }, gone);
     if (floor !== null) cut(floor, floorCut(rectOf(floor), layout.docked));
     if (!sends(layout, sent)) return;
     sent = layout.key;
     gone = [];
     epoch += 1;
     claimed.marker.style.transform = markerTransform(epoch, claimed.format);
-    layoutTerminals({ epoch, shown: layout.shown, ghost: null, blur: layout.blur, gone: [...layout.gone] }, layout.terminals).catch((thrown: unknown) => log.warn("web:terminal", `layout: ${errorMessage(thrown)}`));
+    layoutTerminals({ epoch, shown: layout.shown, ghost: null, blur: layout.blur, gone: [...layout.gone], held: layout.held, stage: layout.stage }, layout.terminals).catch((thrown: unknown) => log.warn("web:terminal", `layout: ${errorMessage(thrown)}`));
   }
 
   function showThrough(facts: SurfaceFacts): void {
@@ -214,7 +218,6 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
 
   function hear(fact: TerminalFact): void {
     showThrough(terminals.facts());
-    if (resizesHoles(fact)) request();
     if (fact.kind === "caret") placeInput(fact.view, fact.col, fact.row);
     if (fact.kind === "selected") {
       const hole = holes.get(fact.view);

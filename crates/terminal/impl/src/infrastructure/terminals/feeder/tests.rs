@@ -13,15 +13,16 @@ use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::{LineNo, RowId, Toward};
 
 use super::{Feeder, Inbound};
+use crate::domain::display::ScrollerStyle;
 use crate::domain::keys::{Input, Writer};
-use crate::domain::layout::{ViewId, ViewTerminal};
-use crate::domain::metrics::CellMetrics;
+use crate::domain::layout::ViewId;
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
 use crate::domain::views;
 use crate::infrastructure::packer::Packer;
 use crate::infrastructure::terminals::shown::Shown;
 use crate::infrastructure::terminals::tests::{
-    holes, lines, text, theme, Heard, Line, Pasteboard, Recorder, Said, A, GRID, OPEN, WAIT,
+    holes, lines, terminals_of, text, theme, view, Heard, Hole, Line, Pasteboard, Recorder, Said,
+    A, CELL, GRID, OPEN, SCALE, WAIT,
 };
 use crate::infrastructure::terminals::{Common, Credit};
 
@@ -38,15 +39,14 @@ impl PtyWriter for NoPty {
 /// The view of A these tests show it in.
 const VIEW: ViewId = ViewId(1);
 
-/// [`VIEW`] showing `session`, at [`GRID`].
-fn listed(session: SessionId) -> [ViewTerminal; 1] {
-    [ViewTerminal {
-        view: VIEW,
-        session,
-        cols: GRID.cols,
-        rows: GRID.rows,
-        input: true,
-    }]
+/// [`VIEW`] showing `session`, in a hole of [`GRID`].
+fn listed(session: SessionId) -> [Hole; 1] {
+    [view(session, GRID).as_view(VIEW.0)]
+}
+
+/// `listed` laid out as the page lays it out, on `shown`.
+fn lay(shown: &Shown, listed: &[Hole]) {
+    shown.lay(holes(listed), &terminals_of(listed), |_, _| ());
 }
 
 /// A's feeder with its screen built and shown in [`VIEW`], its inbox, and
@@ -56,7 +56,7 @@ fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Heard>) {
     let (tell, heard) = mpsc::channel();
     let shown = Arc::new(Shown::default());
     shown.attach(Arc::new(Recorder(Line::to(tell))));
-    shown.lay(holes(&listed(A)), &listed(A), |_, _| ());
+    lay(&shown, &listed(A));
     let mut feeder = Feeder::new(
         A,
         GRID,
@@ -73,6 +73,13 @@ fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Heard>) {
         },
     );
     feeder.build(terminal::setup(GRID, 10_000, &theme()));
+    // The display's cell, which the view is counted in, and its scrollbar
+    // beside the grid.
+    feeder.handle(Inbound::View(views::Event::Metrics(views::Metrics {
+        cell: CELL,
+        scale: SCALE,
+    })));
+    feeder.handle(Inbound::View(views::Event::Scroller(ScrollerStyle::Legacy)));
     feeder.handle(Inbound::View(views::Event::Laid(vec![
         listed(A)[0].listed()
     ])));
@@ -196,8 +203,7 @@ fn a_view_routed_away_is_shown_nothing_more_and_not_let_go() {
     let (mut feeder, _inbound, heard) = feeder();
     // The layout moves the view to another terminal before A's views hear
     // of it.
-    let moved = listed(SessionId(2));
-    feeder.shown.lay(holes(&moved), &moved, |_, _| ());
+    lay(&feeder.shown, &listed(SessionId(2)));
     feeder.handle(Inbound::Output(b"late".to_vec()));
     feeder.handle(Inbound::Event(terminal::Event::Release));
     assert!(said(&heard).is_empty(), "the view is the other's");
@@ -222,19 +228,10 @@ fn a_second_view_keeps_the_first_s_window_from_packing(cols: u16) {
     // The first view, at A's 20 columns, scrolled up to line 0.
     scrolled_up(&mut feeder);
     // The second view, drawn after it, at the bottom.
-    let both = [
-        listed(A)[0],
-        ViewTerminal {
-            view: SECOND,
-            session: A,
-            cols: second.cols,
-            rows: second.rows,
-            input: true,
-        },
-    ];
-    feeder.shown.lay(holes(&both), &both, |_, _| ());
+    let both = [listed(A)[0], view(A, second).as_view(SECOND.0)];
+    lay(&feeder.shown, &both);
     feeder.handle(Inbound::View(views::Event::Laid(
-        both.iter().map(ViewTerminal::listed).collect(),
+        both.iter().map(Hole::listed).collect(),
     )));
     // Blocks 0 and 1 close: the first view shows block 0, so the packer
     // gets block 1 alone.
@@ -255,16 +252,8 @@ fn a_second_view_keeps_the_first_s_window_from_packing(cols: u16) {
     );
 }
 
-/// The display's cell known, and [`VIEW`] scrolled up to the history's
-/// first line.
+/// [`VIEW`] scrolled up to the history's first line.
 fn scrolled_up(feeder: &mut Feeder) {
-    feeder.handle(Inbound::View(views::Event::Metrics(views::Metrics {
-        cell: CellMetrics {
-            width: 8,
-            height: 10,
-        },
-        scale: 2.0,
-    })));
     feeder.handle(Inbound::View(views::Event::Scrolled {
         view: VIEW,
         by: 10_000.0,

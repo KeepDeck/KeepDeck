@@ -1,8 +1,12 @@
 use keepdeck_fsm::Work;
+use keepdeck_lifecycle_api::SessionId;
+use keepdeck_terminal_api::{HoleForm, StageArea};
 use keepdeck_vt::{LineNo, Palette, Setup, VtEmulator};
 
 use super::*;
+use crate::domain::layout::{CssRect, Measure, Placed, ViewTerminal};
 use crate::domain::pointer::{Action, Button};
+use crate::domain::routes::{self, Routes};
 
 const SIZE: Grid = Grid { cols: 80, rows: 24 };
 const TALL: Grid = Grid { cols: 80, rows: 40 };
@@ -41,18 +45,35 @@ fn pinned(line: u64, into: f64) -> Position {
     }
 }
 
-/// The layout lists `listed`, each view at its size, taking input.
-fn laid(listed: Vec<(ViewId, Grid)>) -> Event {
+/// A hole that holds `grid` exactly on [`METRICS`]' cells, beside the
+/// track of a scrollbar of `style`.
+fn hole(grid: Grid, style: ScrollerStyle) -> Measure {
+    let cell = |px: u32| f64::from(px) / METRICS.scale;
+    Measure::Rect {
+        width: f64::from(grid.cols) * cell(METRICS.cell.width) + style.track(),
+        height: f64::from(grid.rows) * cell(METRICS.cell.height),
+    }
+}
+
+/// The layout lists `listed`, each view in a hole that holds its size
+/// beside a scrollbar of `style`, taking input.
+fn laid_beside(style: ScrollerStyle, listed: Vec<(ViewId, Grid)>) -> Event {
     Event::Laid(
         listed
             .into_iter()
             .map(|(view, grid)| Listed {
                 view,
-                grid,
+                measure: hole(grid, style),
                 input: true,
             })
             .collect(),
     )
+}
+
+/// The layout lists `listed`, each view in a hole that holds its size
+/// beside a scrollbar beside the grid — [`showing`]'s — taking input.
+fn laid(listed: Vec<(ViewId, Grid)>) -> Event {
+    laid_beside(ScrollerStyle::Legacy, listed)
 }
 
 /// `event` handled as the feeder handles it: the state moves on, and the
@@ -105,13 +126,20 @@ fn draw_of(effects: &[Effect], view: ViewId) -> Draw {
         .unwrap_or_else(|| panic!("{view:?} drawn: {effects:?}"))
 }
 
+/// A terminal of `size` no view shows yet, the display's metrics known,
+/// its scrollbars beside the grid: shown always, they owe no fade.
+fn measured(size: Grid) -> Views {
+    let mut state = Views::new(size);
+    on(&mut state, Event::Metrics(METRICS));
+    on(&mut state, Event::Scroller(ScrollerStyle::Legacy));
+    state
+}
+
 /// A terminal of `SIZE` with `views` shown at its size, the display's
 /// metrics known, its scrollbars beside the grid: shown always, they owe
 /// no fade.
 fn showing(views: &[ViewId]) -> Views {
-    let mut state = Views::new(SIZE);
-    on(&mut state, Event::Metrics(METRICS));
-    on(&mut state, Event::Scroller(ScrollerStyle::Legacy));
+    let mut state = measured(SIZE);
     on(
         &mut state,
         laid(views.iter().map(|&view| (view, SIZE)).collect()),
@@ -158,7 +186,11 @@ fn scrolled_v() -> Views {
 #[test]
 fn a_new_view_follows_the_newest_output() {
     let mut views = Views::new(SIZE);
-    let effects = on(&mut views, laid(vec![(V, SIZE)]));
+    on(&mut views, Event::Metrics(METRICS));
+    let effects = on(
+        &mut views,
+        laid_beside(ScrollerStyle::Overlay, vec![(V, SIZE)]),
+    );
     assert_eq!(
         effects,
         [Effect::Draw(Draw {
@@ -167,7 +199,7 @@ fn a_new_view_follows_the_newest_output() {
             by: 0.0,
             cols: 80,
             rows: 24,
-            metrics: None,
+            metrics: Some(METRICS),
             glide: None,
             cursor: CursorLook::Unfocused,
             preedit: None,
@@ -175,7 +207,10 @@ fn a_new_view_follows_the_newest_output() {
             reveal: None,
             found: None,
             highlights: Vec::new(),
-            bar: Bar::default(),
+            bar: Bar {
+                least: (LEAST_THUMB / (24.0 * ROW_PT)) as f32,
+                ..Bar::default()
+            },
         })]
     );
 }
@@ -212,7 +247,7 @@ fn every_shown_view_is_drawn_when_the_screen_changes_in_the_layout_s_order() {
 
 #[test]
 fn the_first_listed_view_sizes_the_terminal_and_a_view_of_a_new_size_is_drawn_at_once() {
-    let mut views = Views::new(SIZE);
+    let mut views = measured(SIZE);
     let effects = on(&mut views, laid(vec![(V, TALL), (W, SIZE)]));
     assert_eq!(effects.first(), Some(&Effect::Size(TALL)), "V sizes it");
     // The terminal takes the size once it settles: meanwhile each view is
@@ -243,7 +278,7 @@ fn a_view_newly_shown_or_of_a_new_size_is_drawn_and_no_other() {
 #[test]
 fn each_view_is_drawn_at_its_own_width() {
     let first = Grid { cols: 20, rows: 5 };
-    let mut views = Views::new(first);
+    let mut views = measured(first);
     let effects = on(
         &mut views,
         laid(vec![(V, first), (W, Grid { cols: 8, rows: 3 })]),
@@ -268,12 +303,170 @@ fn each_view_is_drawn_at_its_own_width() {
 }
 
 #[test]
-fn new_metrics_draw_the_shown_views_and_the_same_draw_nothing() {
+fn a_view_is_shown_once_the_display_s_cell_is_known_and_sizes_the_terminal_then() {
     let mut views = Views::new(SIZE);
-    on(&mut views, laid(vec![(V, SIZE)]));
+    on(&mut views, Event::Scroller(ScrollerStyle::Legacy));
+    assert!(
+        on(&mut views, laid(vec![(V, TALL)])).is_empty(),
+        "no cell to count it in: not shown, nothing sized"
+    );
+    assert!(on(&mut views, changed()).is_empty(), "nothing to draw");
     let effects = on(&mut views, Event::Metrics(METRICS));
+    assert_eq!(effects.first(), Some(&Effect::Size(TALL)), "V sizes it");
+    assert_eq!(drawn(&effects), [V]);
     assert_eq!(draw_of(&effects, V).metrics, Some(METRICS));
     assert!(on(&mut views, Event::Metrics(METRICS)).is_empty());
+}
+
+#[test]
+fn new_metrics_count_the_views_anew_and_draw_every_shown_one() {
+    let mut views = showing(&[V, W]);
+    // A cell of the same points at another scale: the views hold the same
+    // cells, and every shown one is drawn anew in it.
+    let finer = Metrics {
+        cell: CellMetrics {
+            width: 16,
+            height: 20,
+        },
+        scale: 4.0,
+    };
+    let effects = on(&mut views, Event::Metrics(finer));
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Size(_))),
+        "{effects:?}"
+    );
+    assert_eq!(drawn(&effects), [V, W]);
+    assert_eq!(draw_of(&effects, W).metrics, Some(finer));
+    // A 1× screen: the same holes hold twice the cells — 4 px cells of
+    // 8 points, 10 of 10 — beside the same 15 points of track.
+    let effects = on(
+        &mut views,
+        Event::Metrics(Metrics {
+            scale: 1.0,
+            ..METRICS
+        }),
+    );
+    let grid = Grid { cols: 40, rows: 12 };
+    assert_eq!(effects.first(), Some(&Effect::Size(grid)));
+    assert_eq!(drawn(&effects), [V, W]);
+    assert_eq!(
+        (draw_of(&effects, V).cols, draw_of(&effects, V).rows),
+        (40, 12)
+    );
+}
+
+#[test]
+fn a_new_scrollbar_style_counts_the_views_anew_beside_its_track() {
+    let mut views = showing(&[V, W]);
+    // Over the content, the track's 15 points hold three more columns.
+    let effects = on(&mut views, Event::Scroller(ScrollerStyle::Overlay));
+    let grid = Grid { cols: 83, rows: 24 };
+    assert_eq!(effects.first(), Some(&Effect::Size(grid)));
+    assert_eq!(drawn(&effects), [V, W]);
+    assert_eq!(draw_of(&effects, W).cols, 83);
+    assert!(on(&mut views, Event::Scroller(ScrollerStyle::Overlay)).is_empty());
+}
+
+#[test]
+fn a_tile_s_view_is_counted_by_its_form_at_the_stage_s_area_not_by_its_box() {
+    // The tile's form at the area is 335 × 120 points — 80 × 24 cells
+    // beside the track; its box, as the page measured it, a column short.
+    let form = HoleForm {
+        width_of: 0.25,
+        width_px: 35.0,
+        height_of: 0.5,
+        height_px: -80.0,
+    };
+    let area = StageArea {
+        width: 1200.0,
+        height: 400.0,
+    };
+    let session = SessionId(1);
+    let tile = ViewTerminal {
+        view: V,
+        session,
+        form: Some(form),
+        input: true,
+    };
+    let rect = CssRect {
+        x: 0.0,
+        y: 0.0,
+        width: 331.0,
+        height: 120.0,
+    };
+    let laid_out = routes::update(
+        &Routes::default(),
+        routes::Event::Laid {
+            listed: vec![tile],
+            shown: vec![Placed {
+                view: V,
+                rect,
+                clip: None,
+            }],
+            stage: Some(area),
+            gone: Vec::new(),
+        },
+    );
+    let [routes::Effect::Lay(laid)] = &laid_out.effects[..] else {
+        panic!("one Lay, not {:?}", laid_out.effects);
+    };
+    let mut views = measured(TALL);
+    let effects = on(&mut views, Event::Laid(laid[&session].clone()));
+    assert_eq!(effects.first(), Some(&Effect::Size(SIZE)), "its form's");
+    assert_eq!(draw_of(&effects, V).cols, 80);
+}
+
+#[test]
+fn a_view_that_holds_no_whole_cell_is_not_shown_and_sizes_nothing() {
+    let mut views = measured(SIZE);
+    // 18.9 points wide: 3.9 beside the track of 15, under a cell of 4.
+    let sliver = Listed {
+        view: V,
+        measure: Measure::Rect {
+            width: 18.9,
+            height: 120.0,
+        },
+        input: true,
+    };
+    let effects = on(&mut views, Event::Laid(vec![sliver]));
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(on(&mut views, changed()).is_empty(), "V not shown");
+    // The first whole one sizes the terminal, though one is listed before it.
+    let tall = laid(vec![(W, TALL)]);
+    let Event::Laid(mut listed) = tall else {
+        unreachable!()
+    };
+    listed.insert(0, sliver);
+    let effects = on(&mut views, Event::Laid(listed));
+    assert_eq!(effects.first(), Some(&Effect::Size(TALL)), "W sizes it");
+    assert_eq!(drawn(&effects), [W]);
+    assert_eq!(drawn(&on(&mut views, changed())), [W]);
+}
+
+#[test]
+fn a_shown_view_that_comes_to_hold_no_whole_cell_is_let_go_and_drawn_anew_once_it_holds_one() {
+    let mut views = showing(&[V, W]);
+    let sliver = |view| Listed {
+        view,
+        measure: Measure::Rect {
+            width: 400.0,
+            height: 4.9,
+        },
+        input: true,
+    };
+    let Event::Laid(mut listed) = laid(vec![(W, SIZE)]) else {
+        unreachable!()
+    };
+    listed.insert(0, sliver(V));
+    let effects = on(&mut views, Event::Laid(listed.clone()));
+    assert_eq!(effects, [Effect::Release(V)], "let go, nothing sized");
+    assert!(on(&mut views, Event::Laid(listed)).is_empty(), "once");
+    assert_eq!(drawn(&on(&mut views, changed())), [W]);
+    // Whole again: drawn anew, as a view newly shown.
+    let effects = on(&mut views, laid(vec![(V, SIZE), (W, SIZE)]));
+    assert_eq!(drawn(&effects), [V]);
 }
 
 #[test]
@@ -317,9 +510,14 @@ fn nothing_is_drawn_while_an_update_is_held_and_its_show_draws_where_views_stand
         Event::Stopped { view: V, attempt },
         Event::Wrote(Writer::Person),
         laid(vec![(V, SIZE), (W, TALL)]),
+        // A new scale, and the cell measured at it: the same cells in
+        // points.
         Event::Metrics(Metrics {
-            scale: 1.0,
-            ..METRICS
+            cell: CellMetrics {
+                width: 16,
+                height: 20,
+            },
+            scale: 4.0,
         }),
     ];
     for event in held {
@@ -905,7 +1103,10 @@ fn a_gliding_view_is_seated_where_it_stands_when_the_screen_changes() {
     let mut em = twenty(30);
     let mut views = Views::new(SMALL);
     on(&mut views, Event::Metrics(METRICS));
-    let effects = on(&mut views, laid(vec![(V, SMALL)]));
+    let effects = on(
+        &mut views,
+        laid_beside(ScrollerStyle::Overlay, vec![(V, SMALL)]),
+    );
     seated(&mut views, &effects, pinned(10, 0.0));
     let effects = on(
         &mut views,
@@ -1951,7 +2152,7 @@ fn without_input(views: &mut Views, shown: &[ViewId], without: ViewId) -> Vec<Ef
         .iter()
         .map(|&view| Listed {
             view,
-            grid: SIZE,
+            measure: hole(SIZE, ScrollerStyle::Legacy),
             input: view != without,
         })
         .collect();
@@ -2153,6 +2354,16 @@ fn a_view_let_go_is_forgotten_whole_and_nothing_that_names_it_after_changes_anyt
     for event in late {
         assert_eq!(update(&views, event.clone()), stay(), "{event:?}");
     }
+    // Nor is it laid out anew when the display's cell changes.
+    let effects = on(
+        &mut views,
+        Event::Metrics(Metrics {
+            scale: 1.0,
+            ..METRICS
+        }),
+    );
+    assert_eq!(drawn(&effects), [W]);
+    assert!(!views.rows.contains_key(&V));
 }
 
 #[test]
@@ -2190,7 +2401,7 @@ fn a_view_let_go_takes_the_focus_and_the_caret_and_the_program_hears_it_lost_if_
     let mut views = showing(&[V, W]);
     let without = Listed {
         view: V,
-        grid: SIZE,
+        measure: hole(SIZE, ScrollerStyle::Legacy),
         input: false,
     };
     on(&mut views, Event::Laid(vec![without]));

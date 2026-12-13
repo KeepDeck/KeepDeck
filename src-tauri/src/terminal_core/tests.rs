@@ -254,17 +254,44 @@ fn next_size(facts: &Receiver<TerminalFact>, session: SessionId) -> String {
     }
 }
 
-/// The page's layout of `views`, each in a hole of its own.
-fn holes(views: &[ViewTerminal]) -> Layout {
+/// A view as a test's page lays it out: the terminal it shows, and the
+/// size in cells of its hole on the recording display's cells.
+#[derive(Clone, Copy)]
+struct Hole {
+    terminal: ViewTerminal,
+    cols: u16,
+    rows: u16,
+}
+
+/// View 1 showing `session`'s terminal in a hole of `cols` × `rows` cells,
+/// taking input.
+fn hole(session: SessionId, cols: u16, rows: u16) -> Hole {
+    Hole {
+        terminal: ViewTerminal {
+            view: ViewId(1),
+            session,
+            form: None,
+            input: true,
+        },
+        cols,
+        rows,
+    }
+}
+
+/// The page's layout of `views`, each in a hole of its own: its cells of
+/// [`CELL`] at [`SCALE`], beside the recording display's overlay
+/// scrollbar, which takes no track.
+fn holes(views: &[Hole]) -> Layout {
+    let points = |px: u32, cells: u16| f64::from(px) / SCALE * f64::from(cells);
     let shown = views
         .iter()
         .map(|each| Placed {
-            view: each.view,
+            view: each.terminal.view,
             rect: CssRect {
                 x: 0.0,
                 y: 0.0,
-                width: 8.0 * f64::from(each.cols),
-                height: 16.0 * f64::from(each.rows),
+                width: points(CELL.width, each.cols),
+                height: points(CELL.height, each.rows),
             },
             clip: None,
         })
@@ -275,12 +302,15 @@ fn holes(views: &[ViewTerminal]) -> Layout {
         ghost: None,
         blur: 0.0,
         gone: Vec::new(),
+        held: false,
+        stage: None,
     }
 }
 
 /// `views` laid out as the page lays them out: in their holes.
-fn lay(core: &TerminalCore, views: &[ViewTerminal]) {
-    core.layout(holes(views), views);
+fn lay(core: &TerminalCore, views: &[Hole]) {
+    let terminals: Vec<ViewTerminal> = views.iter().map(|each| each.terminal).collect();
+    core.layout(holes(views), &terminals);
 }
 
 /// Enter, pressed as the page sends it: an empty «paste and send».
@@ -452,13 +482,7 @@ async fn the_layout_is_placed_on_the_display_and_a_page_gone_is_a_new_page_life(
     core.claim(theme(), TEXT, facts)
         .expect("the terminals start");
     let _attached = calls(&told);
-    let view = ViewTerminal {
-        view: ViewId(1),
-        session: SessionId(7),
-        cols: 80,
-        rows: 24,
-        input: true,
-    };
+    let view = hole(SessionId(7), 80, 24);
     lay(&core, &[view]);
     assert_eq!(calls(&told), [Call::Place(holes(&[view]))]);
     core.page_gone();
@@ -564,14 +588,8 @@ fn a_title_a_fall_and_a_last_word_go_to_the_page_and_no_other_fact() {
 
 /// `session`'s terminal shown in the page's one view, at the size it
 /// opened with.
-fn one_view(core: &TerminalCore, session: SessionId) -> ViewTerminal {
-    let view = ViewTerminal {
-        view: ViewId(1),
-        session,
-        cols: 80,
-        rows: 24,
-        input: true,
-    };
+fn one_view(core: &TerminalCore, session: SessionId) -> Hole {
+    let view = hole(session, 80, 24);
     lay(core, &[view]);
     view
 }
@@ -599,7 +617,7 @@ async fn the_displays_cell_and_scale_reach_the_views_of_the_terminals() {
     assert_eq!(calls(&told), [Call::Attached(TEXT)]);
     let display = facts_of.try_recv().expect("attached");
     let (id, _page) = shell(&sessions, &core, 1, "printf shown; sleep 30").await;
-    let view = one_view(&core, id).view;
+    let view = one_view(&core, id).terminal.view;
     shown_in(&told, view, "shown");
     std::thread::sleep(QUIET);
     let _drawn = calls(&told);
@@ -719,7 +737,7 @@ async fn a_released_terminal_lets_its_view_go_shows_nothing_after_and_says_freed
     let after: Vec<Call> = told.try_iter().map(|told| Call::from(&told)).collect();
     let released = after
         .iter()
-        .position(|call| call == &Call::Release(view.view))
+        .position(|call| call == &Call::Release(view.terminal.view))
         .unwrap_or_else(|| panic!("its view let go: {after:?}"));
     assert!(
         after[released..]
@@ -752,16 +770,7 @@ async fn the_layouts_size_reaches_the_terminals_program() {
     core.input(id, enter());
     assert_eq!(next_size(&heard, id), "24 80", "the spec's size first");
 
-    lay(
-        &core,
-        &[ViewTerminal {
-            view: ViewId(1),
-            session: id,
-            cols: 100,
-            rows: 30,
-            input: true,
-        }],
-    );
+    lay(&core, &[hole(id, 100, 30)]);
     // The program hears a size once the resize has settled: asked until it
     // says so.
     let deadline = Instant::now() + WAIT;
@@ -836,13 +845,7 @@ async fn while_the_window_is_not_settled_its_program_hears_no_size_and_then_one(
     let (id, _page) = shell(&sessions, &core, 1, script).await;
     hear(&heard, &title(id, "ready"));
     hear(&heard, &TerminalFact::Launched { session: id });
-    let view = |cols, rows| ViewTerminal {
-        view: ViewId(1),
-        session: id,
-        cols,
-        rows,
-        input: true,
-    };
+    let view = |cols, rows| hole(id, cols, rows);
 
     // The window is not built yet, so not settled: each size stands past
     // the wait, and the program hears none.
@@ -1165,16 +1168,7 @@ async fn launched_entered_and_the_caret_reach_the_page() {
     let (id, _page) = shell(&sessions, &core, 1, "printf ab; sleep 30").await;
     hear(&heard, &TerminalFact::Launched { session: id });
     let view = ViewId(1);
-    lay(
-        &core,
-        &[ViewTerminal {
-            view,
-            session: id,
-            cols: 80,
-            rows: 24,
-            input: true,
-        }],
-    );
+    lay(&core, &[hole(id, 80, 24)]);
     core.input(id, Input::Focus { view, on: true });
     hear(
         &heard,
@@ -1258,7 +1252,7 @@ async fn the_scroller_style_reaches_the_page_with_its_track_and_the_views_draw_b
         .expect("the terminals start");
     let display = facts_of.try_recv().expect("attached");
     let (id, _page) = shell(&sessions, &core, 1, "printf shown; sleep 30").await;
-    let view = one_view(&core, id).view;
+    let view = one_view(&core, id).terminal.view;
     shown_such(&told, view, |frame| frame.bar.track_px == 0);
     let _attached: Vec<TerminalFact> = heard.try_iter().collect();
     display.display(DisplayFact::ScrollerStyle(ScrollerStyle::Legacy));
@@ -1293,7 +1287,7 @@ async fn the_pointers_doors_select_copy_and_find_a_link_and_the_page_hears_of_it
         "printf 'hello https://a.b/c'; sleep 30",
     )
     .await;
-    let view = one_view(&core, id).view;
+    let view = one_view(&core, id).terminal.view;
     shown_in(&told, view, "hello https://a.b/c");
     // A cell is 8 × 16 CSS px. Over the URL's second cell, no button held.
     let over = pointer(Action::Move, Button::None, 60.0, 8.0);
@@ -1397,7 +1391,7 @@ async fn a_views_search_is_asked_through_the_core_and_what_it_finds_reaches_the_
         "printf 'файлы мой файл.\\r\\n(файл) файл_1'; sleep 30",
     )
     .await;
-    let view = one_view(&core, id).view;
+    let view = one_view(&core, id).terminal.view;
     shown_in(&told, view, "файлы мой файл.\n(файл) файл_1");
     // Whole words: «мой файл.» and «(файл)», not «файлы» nor «файл_1».
     assert_eq!(core.search(id, view, find("файл", 1)), Took::Taken);
@@ -1462,7 +1456,7 @@ async fn the_wheels_claim_gives_the_held_gesture_to_its_view() {
         "i=0; while [ $i -lt 40 ]; do echo \"n $i\"; i=$((i+1)); done; printf end; sleep 30",
     )
     .await;
-    let view = one_view(&core, id).view;
+    let view = one_view(&core, id).terminal.view;
     shown_such(&told, view, |frame| recording::text(frame).ends_with("end"));
     // Two rows of 16 CSS px toward older output: held, no view claimed.
     let touch = |delta_px, phase, ms| ScrollInput {

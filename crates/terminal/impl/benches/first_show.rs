@@ -196,8 +196,7 @@ mod measure {
             listed.push(ViewTerminal {
                 view,
                 session,
-                cols: grid.cols,
-                rows: grid.rows,
+                form: None,
                 input: true,
             });
         }
@@ -207,6 +206,8 @@ mod measure {
             ghost: None,
             blur: 0.0,
             gone: Vec::new(),
+            held: false,
+            stage: None,
         };
         terminals.layout(layout, &listed);
         for &session in &sessions {

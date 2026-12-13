@@ -105,10 +105,6 @@ describe("the page's terminal surface, on the app itself", () => {
   const until = (label: string, ok: () => boolean) => host().until(label, ok, 15_000);
 
   it("places every hole of the runtime's claim in its frame once per change, blurred and cut as the page is, and hears what the terminals tell it", async () => {
-    // The display's cell is held on its way: until the page knows it, no
-    // hole is sized, and so none is shown.
-    const cell = host().hold({ heard: '"kind":"cellMetrics"' });
-
     // The runtime claims at its start, in the page's theme and text.
     const start = host().tape.length;
     const d = (deck = await startDeck(host()));
@@ -124,7 +120,7 @@ describe("the page's terminal surface, on the app itself", () => {
       { display: "attached", text: TERMINAL_TEXT },
       { display: "place", epoch: 1, shown: [] },
     ]);
-    expect(laid(host(), start)).toEqual([{ layout: { epoch: 1, shown: [], ghost: null, blur: 0, gone: [] }, terminals: [] }]);
+    expect(laid(host(), start)).toEqual([{ layout: { epoch: 1, shown: [], ghost: null, blur: 0, gone: [], held: false, stage: null }, terminals: [] }]);
     const marker = document.querySelector<HTMLElement>(".terminal-marker");
     expect([marker?.parentElement, marker?.style.width, marker?.style.height, marker?.style.transform]).toEqual([document.body, "3px", "5px", "translateX(3px)"]);
     // The display shows through: the root says so, for the chain to the holes.
@@ -140,12 +136,11 @@ while :; do sleep 0.05; done`),
       () => {},
     );
     const titles = () => titlesFrom(host(), session.id, start);
-    // Its title is held behind the cell too: the host says it on the pipe.
-    await until("its program is ready", () => host().tape.some(({ line }) => line.includes('"kind":"title"') && line.includes('"title":"ready"')));
+    await until("its program is ready", () => titles().includes("ready"));
 
-    // A hole for it, in a workspace that is shown — not sized while the
-    // cell is not known; once it is, placed at its box, its terminal sized
-    // in the display's cells, its output shown in its view.
+    // A hole for it, in a workspace that is shown: placed at its box, its
+    // terminal sized in the display's cells as its view counts them, its
+    // output shown in its view.
     const workspace = document.createElement("div");
     workspace.style.visibility = "visible";
     const element = workspace.appendChild(document.createElement("div"));
@@ -156,14 +151,12 @@ while :; do sleep 0.05; done`),
     element.getBoundingClientRect = () => new DOMRect(rect.x, rect.y, rect.width, rect.height);
     const holed = host().tape.length;
     const letGo = surface.hole(element, session.id, NO_CALLS).release;
-    await nextFrame();
-    expect(laid(host(), holed)).toEqual([]);
-    cell.release();
     await until("its output shown in its view", () => displayed(host(), holed).some((call) => call.display === "show" && call.view === 1 && call.text.startsWith("hello")));
+    const one: ViewTerminal[] = [{ view: 1, session: session.id, form: null, input: true }];
     expect(laid(host(), holed)).toEqual([
       {
-        layout: { epoch: 2, shown: [{ view: 1, rect, clip: null }], ghost: null, blur: 0, gone: [] },
-        terminals: [{ view: 1, session: session.id, cols: 100, rows: 30, input: true }],
+        layout: { epoch: 2, shown: [{ view: 1, rect, clip: null }], ghost: null, blur: 0, gone: [], held: false, stage: null },
+        terminals: one,
       },
     ]);
     expect(displayed(host(), holed)[0]).toEqual({ display: "place", epoch: 2, shown: [{ view: 1, rect }] });
@@ -185,7 +178,7 @@ while :; do sleep 0.05; done`),
       const placed = calls.findIndex((call) => call.display === "place" && call.shown.some((hole) => hole.view === 1));
       return placed >= 0 && calls.slice(placed + 1).some((call) => call.display === "show" && call.view === 1);
     });
-    expect(laid(host(), shown).map(({ terminals }) => terminals)).toEqual([[{ view: 1, session: session.id, cols: 100, rows: 30, input: true }]]);
+    expect(laid(host(), shown).map(({ terminals }) => terminals)).toEqual([one]);
 
     // Three sizes, a frame each, in a burst: three layouts, and the program
     // hears one size, the last, once the burst is over.
@@ -200,7 +193,7 @@ while :; do sleep 0.05; done`),
       await nextFrame();
     }
     await until("the three were sent", () => laid(host(), burst).length >= 3);
-    expect(laid(host(), burst).map(({ terminals }) => terminals.map(({ cols, rows }) => [cols, rows]))).toEqual([[[72, 20]], [[90, 26]], [[64, 18]]]);
+    expect(laid(host(), burst).map(({ layout }) => layout.shown.map((hole) => [hole.rect.width, hole.rect.height]))).toEqual([[[576, 320]], [[720, 416]], [[512, 288]]]);
     await until("its program heard the last size", () => titlesFrom(host(), session.id, burst).includes("size 18 64"));
     expect(titlesFrom(host(), session.id, burst)).toEqual(["size 18 64"]);
 
@@ -222,7 +215,11 @@ while :; do sleep 0.05; done`),
       await until(`${label}, placed`, () => placed(host(), mark, sent.layout.epoch) !== undefined);
       return sent;
     };
-    const oneLayout = async (label: string, change: () => void): Promise<ViewTerminal[]> => (await oneLaid(label, change)).terminals;
+    /** The one layout `change` sends: its holes, and the terminals listed. */
+    const oneLayout = async (label: string, change: () => void) => {
+      const { layout, terminals } = await oneLaid(label, change);
+      return [layout.shown, terminals];
+    };
     // A change, and the frame it asks for over — what it sent, if anything,
     // is sent before whatever the next change sends.
     const settle = async (change: () => void): Promise<void> => {
@@ -230,14 +227,13 @@ while :; do sleep 0.05; done`),
       await nextFrame();
       await nextFrame();
     };
-    const one = (cols: number, rows: number) => [{ view: 1, session: session.id, cols, rows, input: true }];
     // Its box resized, as the hole's own watcher says.
     expect(
       await oneLayout("a resized hole laid out", () => {
         rect = { ...rect, width: 640, height: 352 };
         watched.resized(element);
       }),
-    ).toEqual(one(80, 22));
+    ).toEqual([[{ view: 1, rect, clip: null }], one]);
     // The screen's resolution changed; the watch is armed again for the next.
     expect(watched.listening()).toBe(1);
     expect(
@@ -245,19 +241,26 @@ while :; do sleep 0.05; done`),
         rect = { ...rect, width: 704, height: 384 };
         watched.rescaled();
       }),
-    ).toEqual(one(88, 24));
+    ).toEqual([[{ view: 1, rect, clip: null }], one]);
     expect(watched.listening()).toBe(1);
     // A hole registered on a box already in the page, and let go.
     const second = workspace.appendChild(document.createElement("div"));
-    second.getBoundingClientRect = () => new DOMRect(12, 440, 320, 160);
+    const secondRect = { x: 12, y: 440, width: 320, height: 160 };
+    second.getBoundingClientRect = () => new DOMRect(secondRect.x, secondRect.y, secondRect.width, secondRect.height);
     let letGoSecond = () => {};
     expect(
       await oneLayout("a registered hole laid out", () => {
         letGoSecond = surface.hole(second, session.id, NO_CALLS).release;
       }),
-    ).toEqual([...one(88, 24), { view: 2, session: session.id, cols: 40, rows: 10, input: true }]);
+    ).toEqual([
+      [
+        { view: 1, rect, clip: null },
+        { view: 2, rect: secondRect, clip: null },
+      ],
+      [...one, { view: 2, session: session.id, form: null, input: true }],
+    ]);
     const letGone = await oneLaid("a let-go hole laid out", () => letGoSecond());
-    expect([letGone.terminals, letGone.layout.gone]).toEqual([one(88, 24), [2]]);
+    expect([letGone.terminals, letGone.layout.gone]).toEqual([one, [2]]);
     // A word on the page changed in place — as React rewrites a lone text —
     // and moved the hole: laid out in the same frame, not one late.
     expect(
@@ -265,7 +268,7 @@ while :; do sleep 0.05; done`),
         rect = { ...rect, height: 320 };
         word.data = "Restarting…";
       }),
-    ).toEqual(one(88, 20));
+    ).toEqual([[{ view: 1, rect, clip: null }], one]);
 
     // The app's own stylesheet, for the scrims to blur as they ship.
     sheet = document.head.appendChild(document.createElement("style"));
@@ -278,7 +281,7 @@ while :; do sleep 0.05; done`),
     scrim.className = "modal-overlay";
     let mark = host().tape.length;
     const blurred = await oneLaid("blurred under a dialog's backdrop", () => document.body.append(scrim));
-    expect(blurred).toEqual({ layout: { epoch: blurred.layout.epoch, shown: [{ view: 1, rect, clip: null }], ghost: null, blur: 2, gone: [] }, terminals: one(88, 20) });
+    expect(blurred).toEqual({ layout: { epoch: blurred.layout.epoch, shown: [{ view: 1, rect, clip: null }], ghost: null, blur: 2, gone: [], held: false, stage: null }, terminals: one });
     expect(placed(host(), mark, blurred.layout.epoch)).toEqual({ display: "place", epoch: blurred.layout.epoch, shown: [{ view: 1, rect }], blur: 2 });
     mark = host().tape.length;
     const sharp = await oneLaid("sharp once the backdrop goes", () => scrim.remove());
@@ -293,7 +296,7 @@ while :; do sleep 0.05; done`),
     const peek = document.createElement("div");
     peek.className = "peek";
     const peeked = await oneLaid("blurred under a peek", () => overlay.append(peek));
-    expect(peeked.layout).toEqual({ epoch: peeked.layout.epoch, shown: [{ view: 1, rect, clip: null }], ghost: null, blur: 2, gone: [] });
+    expect(peeked.layout).toEqual({ epoch: peeked.layout.epoch, shown: [{ view: 1, rect, clip: null }], ghost: null, blur: 2, gone: [], held: false, stage: null });
     mark = host().tape.length;
     await settle(() => document.body.append(scrim));
     await settle(() => scrim.remove());
@@ -326,16 +329,16 @@ while :; do sleep 0.05; done`),
     });
     written.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["style"] });
     // The hole across the dock's edge: it shows the part the dock leaves,
-    // in the layout and on the display, its terminal at the hole's size —
-    // and the stage is cut where the dock covers it, in the frame that
-    // moved the marker to that layout.
+    // in the layout and on the display, its terminal at the hole's size,
+    // the stage's area with it — and the stage is cut where the dock covers
+    // it, in the frame that moved the marker to that layout.
     mark = host().tape.length;
     const cut = await oneLaid("cut under the dock", () => {
       rect = { x: 540, y: 40, width: 640, height: 320 };
       stage.after(dock);
     });
     const clip = { x: 540, y: 40, width: 320, height: 320 };
-    expect(cut).toEqual({ layout: { epoch: cut.layout.epoch, shown: [{ view: 1, rect, clip }], ghost: null, blur: 0, gone: [] }, terminals: one(80, 20) });
+    expect(cut).toEqual({ layout: { epoch: cut.layout.epoch, shown: [{ view: 1, rect, clip }], ghost: null, blur: 0, gone: [], held: false, stage: { width: 1200, height: 800 } }, terminals: one });
     expect(placed(host(), mark, cut.layout.epoch)).toEqual({ display: "place", epoch: cut.layout.epoch, shown: [{ view: 1, rect, clip }] });
     const claim = await d.runtime.terminals.claimed();
     if (claim?.kind !== "claimed") throw new Error("the surface lays out only on a claim");
@@ -404,8 +407,8 @@ while :; do sleep 0.05; done`),
     // lets a hole go.
     const sent = laid(host(), start);
     expect(sent.map(({ layout }) => layout.epoch)).toEqual(sent.map((_, i) => i + 1));
-    const keys = sent.map(({ layout, terminals }) => JSON.stringify([layout.shown, terminals, layout.blur]));
+    const keys = sent.map(({ layout, terminals }) => JSON.stringify([layout.shown, terminals, layout.blur, layout.held, layout.stage]));
     sent.slice(1).forEach(({ layout }, i) => expect({ changed: keys[i + 1] !== keys[i], gone: layout.gone ?? [] }).not.toEqual({ changed: false, gone: [] }));
-    expect(sent[sent.length - 1]).toEqual({ layout: { epoch: sent.length, shown: [], ghost: null, blur: 0, gone: [1] }, terminals: [] });
+    expect(sent[sent.length - 1]).toEqual({ layout: { epoch: sent.length, shown: [], ghost: null, blur: 0, gone: [1], held: false, stage: { width: 1200, height: 800 } }, terminals: [] });
   });
 });

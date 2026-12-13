@@ -13,6 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use keepdeck_lifecycle_api::SessionId;
+use keepdeck_terminal_api::{HoleForm, StageArea};
 use keepdeck_vt::{Fact, LineNo, Mods, RowId};
 
 use super::{OpenError, Out, Terminals, Took, OUTPUT_IN_FLIGHT};
@@ -21,7 +22,9 @@ use crate::domain::display::{ScrollerStyle, TerminalDisplay};
 use crate::domain::frame::{Caret, CellText, CursorShape, Frame};
 use crate::domain::gesture::{CssPoint, Phase, ScrollInput};
 use crate::domain::keys::{Dropped, Entry, Input, Press, PressKey, Writer};
-use crate::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
+use crate::domain::layout::{
+    CssRect, Epoch, Layout, Listed, Measure, Placed, ViewId, ViewTerminal,
+};
 use crate::domain::metrics::CellMetrics;
 use crate::domain::terminal::{FreezeBy, Grid, PtyWriter, HOLD, INPUT_SETTLE, SETTLE};
 use crate::domain::theme::{Rgba, TerminalTheme};
@@ -305,7 +308,9 @@ fn terminals_with(first: impl Fn(SessionId, &Said) + Send + Sync + 'static) -> (
     })
     .expect("the packer's thread");
     terminals.attach(Arc::new(Recorder(line.clone())));
-    // Scrollbars beside the grid, always shown: no fade draws a view anew.
+    // The display's cell, which every view is counted in, and scrollbars
+    // beside the grid, always shown: no fade draws a view anew.
+    terminals.metrics(CELL, SCALE);
     terminals.scroller(ScrollerStyle::Legacy);
     (
         terminals,
@@ -337,29 +342,87 @@ fn terminals_with_a_slow() -> (Terminals, Ears) {
     })
 }
 
-/// The view of `session`'s number, at `grid`, showing it.
-fn view(session: SessionId, grid: Grid) -> ViewTerminal {
-    ViewTerminal {
-        view: ViewId(session.0),
-        session,
-        cols: grid.cols,
-        rows: grid.rows,
-        input: true,
+/// A view as a test lays it out: the terminal it shows, and the size in
+/// cells of its hole, which holds it on [`CELL`]'s cells beside a scrollbar
+/// beside the grid.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Hole {
+    pub(super) terminal: ViewTerminal,
+    pub(super) grid: Grid,
+}
+
+impl Hole {
+    /// The same hole, as view `view`'s.
+    pub(super) fn as_view(self, view: u64) -> Hole {
+        Hole {
+            terminal: ViewTerminal {
+                view: ViewId(view),
+                ..self.terminal
+            },
+            ..self
+        }
+    }
+
+    /// The same hole, the person's input through it reaching the program
+    /// or not.
+    fn input(self, on: bool) -> Hole {
+        Hole {
+            terminal: ViewTerminal {
+                input: on,
+                ..self.terminal
+            },
+            ..self
+        }
+    }
+
+    /// Its box, from the page's top-left: its grid of [`CELL`]'s cells at
+    /// [`SCALE`], and the track beside it.
+    fn rect(&self) -> CssRect {
+        let points = |px: u32, cells: u16| f64::from(px) / SCALE * f64::from(cells);
+        CssRect {
+            x: 0.0,
+            y: 0.0,
+            width: points(CELL.width, self.grid.cols) + ScrollerStyle::Legacy.track(),
+            height: points(CELL.height, self.grid.rows),
+        }
+    }
+
+    /// The view as its terminal is told of it: counted from its box.
+    pub(super) fn listed(&self) -> Listed {
+        let CssRect { width, height, .. } = self.rect();
+        Listed {
+            view: self.terminal.view,
+            measure: Measure::Rect { width, height },
+            input: self.terminal.input,
+        }
     }
 }
 
-/// The page's layout of `listed`, each view in a hole of its own.
-pub(super) fn holes(listed: &[ViewTerminal]) -> Layout {
+/// The view of `session`'s number, in a hole of `grid`, showing it.
+pub(super) fn view(session: SessionId, grid: Grid) -> Hole {
+    Hole {
+        terminal: ViewTerminal {
+            view: ViewId(session.0),
+            session,
+            form: None,
+            input: true,
+        },
+        grid,
+    }
+}
+
+/// The views of `listed`, as the page lists them with their terminals.
+pub(super) fn terminals_of(listed: &[Hole]) -> Vec<ViewTerminal> {
+    listed.iter().map(|each| each.terminal).collect()
+}
+
+/// The page's layout of `listed`, each view in its hole.
+pub(super) fn holes(listed: &[Hole]) -> Layout {
     let shown = listed
         .iter()
         .map(|each| Placed {
-            view: each.view,
-            rect: CssRect {
-                x: 0.0,
-                y: 0.0,
-                width: 10.0 * f64::from(each.cols),
-                height: 20.0 * f64::from(each.rows),
-            },
+            view: each.terminal.view,
+            rect: each.rect(),
             clip: None,
         })
         .collect();
@@ -369,18 +432,20 @@ pub(super) fn holes(listed: &[ViewTerminal]) -> Layout {
         ghost: None,
         blur: 0.0,
         gone: Vec::new(),
+        held: false,
+        stage: None,
     }
 }
 
 /// `listed` laid out as the page lays it out: in its holes.
-fn lay(terminals: &Terminals, listed: &[ViewTerminal]) {
-    terminals.layout(holes(listed), listed);
+fn lay(terminals: &Terminals, listed: &[Hole]) {
+    terminals.layout(holes(listed), &terminals_of(listed));
 }
 
 /// `sessions` laid out, each in the view of its number at [`GRID`], and the
 /// Frame each view is first shown taken.
 fn laid_out(terminals: &Terminals, ears: &mut Ears, sessions: &[SessionId]) {
-    let views: Vec<ViewTerminal> = sessions.iter().map(|&s| view(s, GRID)).collect();
+    let views: Vec<Hole> = sessions.iter().map(|&s| view(s, GRID)).collect();
     lay(terminals, &views);
     for &session in sessions {
         let _ = ears.frame(session);
@@ -439,11 +504,11 @@ fn entered_text() -> Said {
 }
 
 /// The display's cell: 8×10 px at 2×, so a row of 5 points.
-const CELL: CellMetrics = CellMetrics {
+pub(super) const CELL: CellMetrics = CellMetrics {
     width: 8,
     height: 10,
 };
-const SCALE: f64 = 2.0;
+pub(super) const SCALE: f64 = 2.0;
 
 /// A trackpad's scroll event of `delta` points toward older output, in
 /// `phase`, `ms` ms after the machine started.
@@ -568,10 +633,7 @@ fn a_view_let_go_is_forgotten_on_the_display_in_its_layout_s_step_and_shows_noth
     });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     // Views 1 and 2 both show A.
-    let second = ViewTerminal {
-        view: ViewId(2),
-        ..view(A, GRID)
-    };
+    let second = view(A, GRID).as_view(2);
     lay(&terminals, &[view(A, GRID), second]);
     let _ = ears.frame(A);
     let _ = ears.frame(B);
@@ -595,7 +657,7 @@ fn a_view_let_go_is_forgotten_on_the_display_in_its_layout_s_step_and_shows_noth
     let listed = [view(A, GRID)];
     let mut layout = holes(&listed);
     layout.gone = vec![ViewId(2)];
-    terminals.layout(layout, &listed);
+    terminals.layout(layout, &terminals_of(&listed));
     assert_eq!(ears.expect(B).said, Said::Forgot, "view 2 forgotten");
     assert_eq!(
         ears.expect(A).said,
@@ -624,7 +686,6 @@ fn a_view_let_go_is_forgotten_on_the_display_in_its_layout_s_step_and_shows_noth
 #[test]
 fn a_claim_naming_a_view_let_go_leaves_the_gesture_to_the_next_claim() {
     let (terminals, mut ears) = terminals();
-    terminals.metrics(CELL, SCALE);
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.open(B, GRID, ears.pty(B)).expect("B opens");
     terminals.output(A, lines(0..30));
@@ -633,7 +694,7 @@ fn a_claim_naming_a_view_let_go_leaves_the_gesture_to_the_next_claim() {
     let listed = [view(A, GRID)];
     let mut layout = holes(&listed);
     layout.gone = vec![ViewId(B.0)];
-    terminals.layout(layout, &listed);
+    terminals.layout(layout, &terminals_of(&listed));
     assert_eq!(ears.expect(B).said, Said::Forgot, "view 2 forgotten");
     // A gesture held for the page's claim; a late claim names view 2.
     terminals.scroll(touch(0.0, Phase::Began, 1000));
@@ -657,10 +718,7 @@ fn a_view_moved_to_another_terminal_is_shown_only_by_it() {
     terminals.output(B, bytes("bee"));
     laid_out(&terminals, &mut ears, &[A]);
     // View 1 moves to B, listed again with A after it: the first listing wins.
-    let moved = ViewTerminal {
-        view: ViewId(A.0),
-        ..view(B, GRID)
-    };
+    let moved = view(B, GRID).as_view(A.0);
     lay(&terminals, &[moved, view(A, GRID)]);
     assert_eq!(text(&ears.frame(A).0), "bee", "B's screen in view 1");
     terminals.output(A, bytes("aye"));
@@ -685,10 +743,7 @@ fn a_view_let_go_is_forgotten_by_the_terminal_it_was_moved_from_too() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.open(B, GRID, ears.pty(B)).expect("B opens");
-    let on = |session| ViewTerminal {
-        view: ViewId(C.0),
-        ..view(session, GRID)
-    };
+    let on = |session| view(session, GRID).as_view(C.0);
     lay(&terminals, &[on(A)]);
     let _ = ears.frame(C);
     // A's program hears the focus, which view 3 takes.
@@ -727,10 +782,7 @@ fn a_view_shows_the_terminal_at_its_own_height_and_the_first_listed_sizes_it() {
     let tall = Grid { rows: 8, ..GRID };
     let short = Grid { rows: 3, ..GRID };
     // View 1 sizes A; view 2, listed after it, shows A at its own height.
-    let second = ViewTerminal {
-        view: ViewId(B.0),
-        ..view(A, short)
-    };
+    let second = view(A, short).as_view(B.0);
     lay(&terminals, &[view(A, tall), second]);
     // Each view is drawn at once, the screen as it stands under its history.
     let (first, _) = ears.frame(A);
@@ -772,10 +824,7 @@ fn a_view_of_another_width_shows_the_history_reflowed_and_the_screen_cut() {
     output.extend(bytes("0123456789AB"));
     terminals.output(A, output);
     // View 1 sizes A as it is; view 2 shows A 8 columns wide, 12 rows tall.
-    let second = ViewTerminal {
-        view: ViewId(B.0),
-        ..view(A, Grid { cols: 8, rows: 12 })
-    };
+    let second = view(A, Grid { cols: 8, rows: 12 }).as_view(B.0);
     lay(&terminals, &[view(A, GRID), second]);
     let (first, _) = ears.frame(A);
     assert!(first.rows.iter().all(|row| row.cells.len() == 20));
@@ -796,14 +845,10 @@ fn a_view_of_another_width_shows_the_history_reflowed_and_the_screen_cut() {
 #[test]
 fn a_pinned_view_of_another_width_stays_on_its_line_under_output() {
     let (terminals, mut ears) = terminals();
-    terminals.metrics(CELL, SCALE);
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.output(A, lines(0..30));
     // View 2 shows A 4 columns wide: a line of 7 cells takes two rows.
-    let second = ViewTerminal {
-        view: ViewId(B.0),
-        ..view(A, Grid { cols: 4, rows: 5 })
-    };
+    let second = view(A, Grid { cols: 4, rows: 5 }).as_view(B.0);
     lay(&terminals, &[view(A, GRID), second]);
     let _ = ears.frame(A);
     let _ = ears.frame(B);
@@ -896,7 +941,6 @@ fn a_page_life_s_end_frees_every_terminal_after_its_backlog_and_spares_one_opene
 #[test]
 fn a_terminal_opened_after_the_layout_that_lists_it_is_shown_with_no_other_layout() {
     let (terminals, mut ears) = terminals();
-    terminals.metrics(CELL, SCALE);
     lay(&terminals, &[view(A, GRID)]);
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     assert_eq!(text(&ears.frame(A).0), "", "drawn at its opening");
@@ -921,7 +965,7 @@ fn a_layout_is_placed_on_the_display_before_a_frame_its_routes_show() {
     });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     let listed = [view(A, GRID)];
-    terminals.layout(holes(&listed), &listed);
+    terminals.layout(holes(&listed), &terminals_of(&listed));
     let placed = ears.expect(PAGE);
     assert_eq!(
         placed.said,
@@ -960,8 +1004,6 @@ fn a_released_terminals_last_word_comes_after_its_backlog_and_nothing_after_it()
 #[test]
 fn a_claimed_gesture_scrolls_its_view_then_glides_it_until_it_stops() {
     let (terminals, mut ears) = terminals();
-    // The cell is known before A opens: A's views measure by it too.
-    terminals.metrics(CELL, SCALE);
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
@@ -992,7 +1034,6 @@ fn a_claimed_gesture_scrolls_its_view_then_glides_it_until_it_stops() {
 #[test]
 fn a_wheels_gesture_ends_after_a_silence_and_glides_its_view() {
     let (terminals, mut ears) = terminals();
-    terminals.metrics(CELL, SCALE);
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
@@ -1018,7 +1059,6 @@ fn a_wheels_gesture_ends_after_a_silence_and_glides_its_view() {
 fn the_persons_input_brings_a_scrolled_view_down_and_the_decks_does_not() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
-    terminals.metrics(CELL, SCALE);
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
     // 33 points a second: no glide.
@@ -1047,7 +1087,6 @@ fn the_persons_input_brings_a_scrolled_view_down_and_the_decks_does_not() {
 #[test]
 fn the_wheel_sends_arrows_on_the_alternate_screen_and_a_report_under_tracking() {
     let (terminals, mut ears) = terminals();
-    terminals.metrics(CELL, SCALE);
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
@@ -1080,7 +1119,6 @@ fn option_turns_the_wheel_five_times_as_far_for_the_view_and_the_program() {
         ..Mods::default()
     };
     let (terminals, mut ears) = terminals();
-    terminals.metrics(CELL, SCALE);
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
@@ -1108,7 +1146,6 @@ fn option_turns_the_wheel_five_times_as_far_for_the_view_and_the_program() {
 #[test]
 fn a_pinned_view_glides_only_where_the_screen_scrolled_it() {
     let (terminals, mut ears) = terminals();
-    terminals.metrics(CELL, SCALE);
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
@@ -1161,7 +1198,6 @@ fn output_before_an_opening_is_shown_at_once_and_the_update_whole() {
 #[test]
 fn nothing_is_drawn_inside_an_open_update_and_a_line_it_prints_again_stays_read() {
     let (terminals, mut ears) = terminals();
-    terminals.metrics(CELL, SCALE);
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
@@ -1175,8 +1211,13 @@ fn nothing_is_drawn_inside_an_open_update_and_a_line_it_prints_again_stays_read(
     let mut reprint = bytes("\x1b[2J\x1b[H\x1b[3J");
     reprint.extend(lines(0..30));
     terminals.output(A, reprint);
-    // Meanwhile a draw is asked: the display's scale changed.
-    terminals.metrics(CELL, 1.0);
+    // Meanwhile a draw is asked: the display's scale changed, and the cell
+    // measured at it — the same cells in points.
+    let cell = CellMetrics {
+        width: 2 * CELL.width,
+        height: 2 * CELL.height,
+    };
+    terminals.metrics(cell, 2.0 * SCALE);
     terminals.output(A, bytes(CLOSE));
     let (shown, _) = ears.frame(A);
     assert_eq!(
@@ -1269,6 +1310,45 @@ fn a_view_is_drawn_at_once_and_the_screen_and_the_pty_take_the_last_size_after_q
         "the screen took it"
     );
     assert_eq!(frame.rows[0].cells.len(), usize::from(sizes[2].cols));
+    ears.silent(A);
+}
+
+#[test]
+fn a_tile_s_view_sizes_its_terminal_by_its_form_at_the_stage_s_area_not_by_its_box() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    // Its box, as the page measured it, a column short of the form's
+    // count: the whole stage's area, which holds `grid`.
+    let grid = Grid { cols: 30, rows: 6 };
+    let boxed = view(
+        A,
+        Grid {
+            cols: grid.cols - 1,
+            ..grid
+        },
+    );
+    let whole = view(A, grid).rect();
+    let tile = ViewTerminal {
+        form: Some(HoleForm {
+            width_of: 1.0,
+            width_px: 0.0,
+            height_of: 1.0,
+            height_px: 0.0,
+        }),
+        ..boxed.terminal
+    };
+    let layout = Layout {
+        stage: Some(StageArea {
+            width: whole.width,
+            height: whole.height,
+        }),
+        ..holes(&[boxed])
+    };
+    terminals.layout(layout, &[tile]);
+    let _ = ears.frame(A);
+    assert_eq!(ears.expect(A).said, Said::Sized(grid), "its form's");
+    let (frame, _) = ears.frame(A);
+    assert_eq!(frame.rows[0].cells.len(), usize::from(grid.cols));
     ears.silent(A);
 }
 
@@ -1881,7 +1961,6 @@ fn the_decks_input_waits_from_the_open_for_its_program_and_the_persons_goes_at_o
 fn a_key_that_sends_nothing_is_no_input_and_leaves_a_scrolled_view() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
-    terminals.metrics(CELL, SCALE);
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
     two_rows_up(&terminals, &mut ears, 300);
@@ -1898,7 +1977,6 @@ fn a_key_that_sends_nothing_is_no_input_and_leaves_a_scrolled_view() {
 fn shift_page_up_pages_the_view_it_was_pressed_in_and_sends_nothing() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
-    terminals.metrics(CELL, SCALE);
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
     let Input::Key { view, mut press } = key(A, PressKey::PageUp) else {
@@ -1918,16 +1996,12 @@ fn shift_page_up_pages_the_view_it_was_pressed_in_and_sends_nothing() {
 fn what_the_person_writes_through_a_view_without_input_reaches_nothing_but_its_page_keys_page() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
-    terminals.metrics(CELL, SCALE);
     terminals.output(A, lines(0..30));
-    let without = ViewTerminal {
-        input: false,
-        ..view(A, GRID)
-    };
+    let without = view(A, GRID).input(false);
     lay(&terminals, &[without]);
     let _ = ears.frame(A);
     ears.pasteboard.holds(Some("ls"), None);
-    let through = Some(without.view);
+    let through = Some(without.terminal.view);
     terminals.input(A, key(A, PressKey::Down));
     terminals.input(
         A,

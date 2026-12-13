@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TerminalFact } from "../../ipc/generated/terminal/TerminalFact";
-import { heard, NO_FACTS, resizesHoles, rootSurface } from "./surfaceFacts";
+import { heard, NO_FACTS, rootSurface } from "./surfaceFacts";
 
 const hear = (...facts: TerminalFact[]) => facts.reduce(heard, NO_FACTS);
 
@@ -66,22 +66,6 @@ describe("heard — what the page knows of the window's terminals", () => {
     heard(before, { kind: "freed", session: 1 });
     expect(before.titles.get(1)).toBe("one");
     expect(NO_FACTS.titles.size).toBe(0);
-  });
-});
-
-describe("resizesHoles — which facts send the page measuring its holes again", () => {
-  it("is the cell and the scale, which size every hole, and the scroller style, whose track each gives up", () => {
-    const facts: TerminalFact[] = [
-      { kind: "cellMetrics", cell: { width: 16, height: 32 } },
-      { kind: "scale", scale: 2 },
-      { kind: "transparency", on: true },
-      { kind: "scrollerStyle", style: "overlay", track: 0 },
-      { kind: "title", session: 1, title: "t" },
-      { kind: "fell", session: 1 },
-      { kind: "freed", session: 1 },
-      { kind: "hover", view: 1, cursor: "text", link: false },
-    ];
-    expect(facts.filter(resizesHoles).map((fact) => fact.kind)).toEqual(["cellMetrics", "scale", "scrollerStyle"]);
   });
 });
 

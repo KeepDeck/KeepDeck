@@ -15,8 +15,12 @@
 //! ones are kept as runs of ids that follow one another: as many as the
 //! holes still on the page split them into, not one per view let go.
 //!
-//! Each layout is handed on as each terminal's listed views, none twice:
-//! the terminals take the list as given. The routes keep each terminal's
+//! Each layout is handed on as each terminal's listed views, none twice,
+//! each with what its cells are counted from: a tile's hole by its form at
+//! the stage's area, when the layout has both — the form and the area the
+//! tile's first size was counted from — any other by its box; a view with
+//! no hole in the layout is listed to none. The terminals take the list as
+//! given. The routes keep each terminal's
 //! views as the last layout listed them, until the next layout, the
 //! terminal is forgotten, or a new page life starts — a terminal opened
 //! after the layout that lists it takes its views from there
@@ -29,12 +33,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use keepdeck_fsm::{to, Next};
 use keepdeck_lifecycle_api::SessionId;
+use keepdeck_terminal_api::StageArea;
 
-use super::layout::{Listed, ViewId, ViewTerminal};
+use super::layout::{CssRect, Listed, Measure, Placed, ViewId, ViewTerminal};
 
 /// The terminal each routed view shows, each terminal's views as the last
 /// layout listed them, and the views the page let go in this page life.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Routes {
     by_view: BTreeMap<ViewId, SessionId>,
     laid: Laid,
@@ -44,13 +49,16 @@ pub struct Routes {
 }
 
 /// What reaches the routes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     /// The page's layout of its terminals: the views `listed`, in its
-    /// order, each with the terminal it shows, its size and whether it
-    /// takes input — and the views it let go since its layout before.
+    /// order, each with the terminal it shows, its hole's form if it is a
+    /// tile's and whether it takes input — the holes `shown`, the stage's
+    /// area and the views it let go since its layout before.
     Laid {
         listed: Vec<ViewTerminal>,
+        shown: Vec<Placed>,
+        stage: Option<StageArea>,
         gone: Vec<ViewId>,
     },
     /// `session`'s terminal is gone.
@@ -60,14 +68,14 @@ pub enum Event {
     NewLife,
 }
 
-/// Each terminal's listed views, in the layout's order, at the size each is
-/// to show, each taking input or not.
+/// Each terminal's listed views, in the layout's order, each with what its
+/// cells are counted from, each taking input or not.
 pub type Laid = BTreeMap<SessionId, Vec<Listed>>;
 
 /// What the routes ask: none waits on another, and in any order they end
 /// alike — a terminal forgets a view gone whether it hears its new views
 /// before or after, and none of them lists one.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     /// Tell each terminal its views as laid out now, none listed twice — a
     /// terminal not named lists none.
@@ -91,9 +99,9 @@ impl Routes {
         self.route(view) == Some(session)
     }
 
-    /// `session`'s views as the last layout listed them, in its order, at
-    /// the size each is to show: none if it listed none, or `session`'s
-    /// terminal was forgotten or a new page life started since.
+    /// `session`'s views as the last layout listed them, in its order, each
+    /// with what its cells are counted from: none if it listed none, or
+    /// `session`'s terminal was forgotten or a new page life started since.
     pub fn listed(&self, session: SessionId) -> &[Listed] {
         self.laid.get(&session).map_or(&[], Vec::as_slice)
     }
@@ -126,7 +134,12 @@ impl Routes {
 /// What `event` does to the routes, and the effects it asks for.
 pub fn update(state: &Routes, event: Event) -> Next<Routes, Effect> {
     match event {
-        Event::Laid { listed, gone } => {
+        Event::Laid {
+            listed,
+            shown,
+            stage,
+            gone,
+        } => {
             let mut next = state.clone();
             for &view in &gone {
                 next.let_go(view);
@@ -139,13 +152,21 @@ pub fn update(state: &Routes, event: Event) -> Next<Routes, Effect> {
             let mut laid = Laid::new();
             let mut seen = BTreeSet::new();
             // A view let go is never routed again: the gone wins.
-            let shown: Vec<&ViewTerminal> = listed
+            let routed: Vec<&ViewTerminal> = listed
                 .iter()
                 .filter(|view| !next.gone(view.view) && seen.insert(view.view))
                 .collect();
-            for view in shown {
+            for view in routed {
                 next.by_view.insert(view.view, view.session);
-                laid.entry(view.session).or_default().push(view.listed());
+                let Some(hole) = shown.iter().find(|placed| placed.view == view.view) else {
+                    continue;
+                };
+                let listed = Listed {
+                    view: view.view,
+                    measure: measure(view, &hole.rect, stage),
+                    input: view.input,
+                };
+                laid.entry(view.session).or_default().push(listed);
             }
             next.laid = laid.clone();
             let told = (!gone.is_empty()).then_some(Effect::Gone(gone));
@@ -161,5 +182,18 @@ pub fn update(state: &Routes, event: Event) -> Next<Routes, Effect> {
             to(next)
         }
         Event::NewLife => to(Routes::default()),
+    }
+}
+
+/// What `view`'s cells are counted from, its hole at `rect`: its form at
+/// the stage's area when it has a form and the layout an area, its box
+/// otherwise.
+fn measure(view: &ViewTerminal, rect: &CssRect, stage: Option<StageArea>) -> Measure {
+    match (view.form, stage) {
+        (Some(form), Some(area)) => Measure::Form { form, area },
+        _ => Measure::Rect {
+            width: rect.width,
+            height: rect.height,
+        },
     }
 }

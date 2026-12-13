@@ -114,8 +114,9 @@ bytes 1 >/dev/null; printf '\033[?2004h'; title ready-bracketed; title "brackete
 trap 'title "size $(stty size)"' WINCH
 while :; do sleep 0.05; done`);
     await until("it said its first size", () => p.titled("size "));
-    const layout: Layout = { epoch: 1, shown: [{ view: 1, rect: { x: 0, y: 0, width: 800, height: 600 }, clip: null }], ghost: null, blur: 0 };
-    const terminals: ViewTerminal[] = [{ view: 1, session: p.session, cols: 100, rows: 30, input: true }];
+    // 800 × 480 CSS px on the host's 16 × 32 cell at 2×: 100 × 30.
+    const layout: Layout = { epoch: 1, shown: [{ view: 1, rect: { x: 0, y: 0, width: 800, height: 480 }, clip: null }], ghost: null, blur: 0 };
+    const terminals: ViewTerminal[] = [{ view: 1, session: p.session, form: null, input: true }];
     await invoke("term_layout", { layout, terminals });
     await until("the new size reached it", () => p.titles().includes("size 30 100"));
     expect(p.titles()).toEqual(["size 24 80", "size 30 100"]);
@@ -126,9 +127,10 @@ while :; do sleep 0.05; done`);
 trap 'title "size $(stty size)"' WINCH
 while :; do sleep 0.05; done`);
     await until("it said its first size", () => p.titled("size "));
-    const hole = (view: number) => ({ view, rect: { x: 0, y: 0, width: 800, height: 600 }, clip: null });
-    const wide: ViewTerminal = { view: 1, session: p.session, cols: 100, rows: 30, input: true };
-    const narrow: ViewTerminal = { view: 2, session: p.session, cols: 60, rows: 20, input: true };
+    // On the host's 16 × 32 cell at 2×: 100 × 30, and 60 × 20.
+    const hole = (view: number) => ({ view, rect: view === 1 ? { x: 0, y: 0, width: 800, height: 480 } : { x: 0, y: 480, width: 480, height: 320 }, clip: null });
+    const wide: ViewTerminal = { view: 1, session: p.session, form: null, input: true };
+    const narrow: ViewTerminal = { view: 2, session: p.session, form: null, input: true };
     const first: Layout = { epoch: 1, shown: [hole(1), hole(2)], ghost: null, blur: 0 };
     await invoke("term_layout", { layout: first, terminals: [wide, narrow] });
     await until("the wide view's size reached it", () => p.titles().includes("size 30 100"));
@@ -162,8 +164,9 @@ while :; do sleep 0.05; done`);
     // Sixty lines, then the first byte it reads, whoever sent it.
     const p = await program(String.raw`i=1; while [ $i -le 60 ]; do printf 'line %d\r\n' $i; i=$((i+1)); done; title ready; title "read $(bytes 1)"; while :; do sleep 0.05; done`);
     await until("it reads", () => p.titled("ready"));
-    const layout: Layout = { epoch: 1, shown: [{ view: 1, rect: { x: 0, y: 0, width: 1280, height: 768 }, clip: null }], ghost: null, blur: 0 };
-    const view = (input: boolean): ViewTerminal[] => [{ view: 1, session: p.session, cols: 80, rows: 24, input }];
+    // 80 × 24 on the host's 16 × 32 cell at 2×.
+    const layout: Layout = { epoch: 1, shown: [{ view: 1, rect: { x: 0, y: 0, width: 640, height: 384 }, clip: null }], ghost: null, blur: 0 };
+    const view = (input: boolean): ViewTerminal[] => [{ view: 1, session: p.session, form: null, input }];
     await invoke("term_layout", { layout, terminals: view(false) });
     const mark = host().tape.length;
     expect(await inputTerminal(p.session, press("Char", { code: "Letter", value: 88, char: "x", text: "x" }))).toBe("taken");
@@ -193,8 +196,8 @@ while :; do sleep 0.05; done`);
   it("searches a view's lines for whole words in Cyrillic and CJK, steps to an older hit, refuses a broken pattern, and ends", async () => {
     const p = await program(String.raw`printf '%s\r\n' 'файлы мой файл.' '(файл) файл_1' '这是中文测试' 'コンピュータプログラム'; title printed; while :; do sleep 0.05; done`);
     await until("it printed its lines", () => p.titled("printed"));
-    const layout: Layout = { epoch: 1, shown: [{ view: 1, rect: { x: 0, y: 0, width: 800, height: 600 }, clip: null }], ghost: null, blur: 0 };
-    await invoke("term_layout", { layout, terminals: [{ view: 1, session: p.session, cols: 80, rows: 24, input: true }] satisfies ViewTerminal[] });
+    const layout: Layout = { epoch: 1, shown: [{ view: 1, rect: { x: 0, y: 0, width: 640, height: 384 }, clip: null }], ghost: null, blur: 0 };
+    await invoke("term_layout", { layout, terminals: [{ view: 1, session: p.session, form: null, input: true }] satisfies ViewTerminal[] });
     const findings = () => p.heard.flatMap((fact) => (fact.kind === "found" && fact.view === 1 ? [fact.findings] : []));
     const search = async (search: Search, told: number) => {
       expect(await searchTerminal(p.session, 1, search)).toBe("taken");

@@ -48,6 +48,7 @@ mod measure {
     use keepdeck_terminal::domain::display::TerminalDisplay;
     use keepdeck_terminal::domain::frame::Frame;
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
+    use keepdeck_terminal::domain::metrics::CellMetrics;
     use keepdeck_terminal::domain::terminal::{setup, Grid};
     use keepdeck_terminal::infrastructure::terminals::Terminals;
     use keepdeck_vt::VtEmulator;
@@ -104,6 +105,15 @@ mod measure {
         let terminals = Terminals::new(theme(), HISTORY, Arc::new(Discard), |_, _| ())
             .expect("the packer's thread");
         terminals.attach(Arc::new(Count(Mutex::new(tell))));
+        // A 16 × 32 px cell at 2×, which a view's 960 × 640 hole holds
+        // [`GRID`] of.
+        terminals.metrics(
+            CellMetrics {
+                width: 16,
+                height: 32,
+            },
+            2.0,
+        );
         (terminals, frames)
     }
 
@@ -136,14 +146,15 @@ mod measure {
             ghost: None,
             blur: 0.0,
             gone: Vec::new(),
+            held: false,
+            stage: None,
         };
         terminals.layout(
             layout,
             &[ViewTerminal {
                 view,
                 session,
-                cols: GRID.cols,
-                rows: GRID.rows,
+                form: None,
                 input: true,
             }],
         );
