@@ -73,10 +73,10 @@ export interface ApplicationController {
    * the stage did not open brings nothing forward. */
   activateTeam(wsId: string, teamId: string): void;
   /** Show one agent to the person, on every path a person takes to it — a
-   * tray chip, a notification, needs-you, statistics: the pane shown on its
-   * stage, then its workspace on screen and the pane selected and taking
-   * the keyboard — once the show is written; a show the stage did not
-   * write goes no further. */
+   * tray chip, a notification, needs-you, statistics, the voice: the pane
+   * shown on its stage, then its workspace on screen and the pane selected
+   * and taking the keyboard — once the show is written; a show the stage
+   * did not write goes no further. */
   showPane(wsId: string, paneId: string): void;
   /** Start a pane whose team's folder is gone afresh on the workspace's
    * root team, and show it to the person once the machine took it there.
@@ -184,6 +184,7 @@ export function createApplicationController({
         agents: () => ui?.agents() ?? [],
         activityOf,
         reachOf: orchestrator.reachOf,
+        showPane,
         revealPane,
         requestCloseAgent: (wsId, paneId, label) =>
           requireUi().requestCloseAgent(wsId, paneId, label),

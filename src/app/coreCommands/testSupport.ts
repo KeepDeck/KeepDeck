@@ -183,6 +183,7 @@ export function setup(workspaces: Workspace[]) {
   const deck = fakeDeck(workspaces);
   const updateWorkspace = editDoor(deck);
   const requestCloseAgent = vi.fn();
+  const showPane = vi.fn<CoreCommandDeps["showPane"]>();
   const revealPane = vi.fn<CoreCommandDeps["revealPane"]>();
   const activateTeam = vi.fn();
   const requestDisbandTeam = vi.fn();
@@ -299,6 +300,7 @@ export function setup(workspaces: Workspace[]) {
     agents: () => AGENTS,
     activityOf,
     reachOf,
+    showPane,
     revealPane,
     requestCloseAgent,
     suspendAgent,
@@ -325,6 +327,7 @@ export function setup(workspaces: Workspace[]) {
     roles,
     activityOf,
     reachOf,
+    showPane,
     revealPane,
     requestCloseAgent,
     suspendAgent,

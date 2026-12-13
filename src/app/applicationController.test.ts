@@ -146,28 +146,30 @@ describe("application controller", () => {
     expect(registry.has("settings.open")).toBe(false);
   });
 
-  it("reveals a command-addressed pane — an agent's tool reveals, it does not show — before requesting its input focus", async () => {
-    // A maximize lives on a team's grid, so both panes are on one team.
+  /** The core commands, registered by a controller over a deck whose
+   * team-1 holds pane-1 maximized, pane-2 behind it and pane-3 minimized —
+   * where the person's show and an agent's reveal part — and the real
+   * stage's writer, its show and reveal watched. */
+  function commandsUnderMaximize() {
     const target: Workspace = {
       ...workspace(),
-      teams: [{ id: "team-1", name: "team-1", location: { kind: "attached", cwd: "/repo" } }],
       panes: [
-        { id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
-        { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-1" } },
+        ...workspace().panes,
+        { id: "pane-3", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-2" } },
       ],
     };
     const deck = createDeckStore({
       ...initialDeckState,
       workspaces: [target],
       activeId: "ws-1",
-      viewByWs: { "ws-1": { select: "pane-1", focus: ["pane-1"] } },
+      viewByWs: { "ws-1": { teamOpen: "team-1", select: "pane-1", focus: ["pane-1"], minimized: ["pane-3"] } },
     });
     const registry = createCommandRegistry();
     const { plugins, orchestrator } = dependencies();
     const focus = paneInputFocus();
     const { stage } = stageOver(deck);
-    const reveal = vi.spyOn(stage, "reveal");
     const show = vi.spyOn(stage, "show");
+    const reveal = vi.spyOn(stage, "reveal");
     const controller = createApplicationController({
       deck,
       plugins,
@@ -183,25 +185,35 @@ describe("application controller", () => {
     });
     controller.bindUi(ui());
     controller.start();
+    disposals.push(() => controller.dispose());
+    return { deck, registry, focus, show, reveal };
+  }
+
+  it("shows a pane the person addresses through a plugin — the voice — as a tray chip does: into the maximize up on its grid, then selected and given the keyboard", async () => {
+    const { deck, registry, focus, show, reveal } = commandsUnderMaximize();
+
+    const result = await registry.execute("agent.focus", { agent: "pane-3" }, { kind: "plugin", pluginId: "keepdeck.voice" });
+
+    expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "pane-3" } });
+    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-3"));
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", focus: ["pane-3"] });
+    expect(show).toHaveBeenCalledWith("ws-1", "pane-3");
+    expect(reveal).not.toHaveBeenCalled();
+  });
+
+  it("reveals a pane an agent addresses from its pane, as an agent's tool always has: the maximize comes down, then selected and given the keyboard", async () => {
+    const { deck, registry, focus, show, reveal } = commandsUnderMaximize();
 
     const result = await registry.execute(
       "agent.focus",
-      { agent: "pane-2" },
-      { kind: "plugin", pluginId: "keepdeck.voice" },
+      { agent: "pane-3" },
+      { kind: "external", client: "mcp", pane: { id: "pane-1", workspaceId: "ws-1", label: "Claude" } },
     );
 
-    expect(result).toEqual({
-      ok: true,
-      value: { workspaceId: "ws-1", paneId: "pane-2" },
-    });
-    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalled());
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
-      teamOpen: "team-1",
-      select: "pane-2",
-      focus: ["pane-2"],
-    });
-    expect(focus.requestFocus).toHaveBeenCalledWith("pane-2");
-    expect(reveal).toHaveBeenCalledWith("ws-1", "pane-2");
+    expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "pane-3" } });
+    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-3"));
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
+    expect(reveal).toHaveBeenCalledWith("ws-1", "pane-3");
     expect(show).not.toHaveBeenCalled();
   });
 

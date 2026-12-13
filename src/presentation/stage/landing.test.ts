@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { teamedWorkspace } from "../../domain/deck/reducer.testSupport";
 import type { MemberLanding } from "../../domain/lifecycle";
 import { deckWith, stepsOn, type ReducedDeck } from "../deckSteps.test-support";
-import { landOn, shownNewcomer, type Newcomer } from "./landing";
+import { landOn, personAsked, shownNewcomer, type Newcomer } from "./landing";
 
 const PERSON: MemberLanding = { asker: "user" };
 const AGENT: MemberLanding = { asker: "agent" };
@@ -91,5 +91,12 @@ describe("shownNewcomer", () => {
     expect(shownNewcomer([])).toBeNull();
     expect(shownNewcomer([newcomer("pane-1", AGENT), newcomer("pane-2", null)])).toBeNull();
     expect(shownNewcomer([newcomer("pane-1", null), newcomer("pane-2", PERSON), newcomer("pane-3", PERSON)])).toBe("pane-2");
+  });
+});
+
+describe("personAsked", () => {
+  it("is the person's ask only when the person asked — not an agent's, nor a landing or a caller with none", () => {
+    expect(personAsked("user")).toBe(true);
+    for (const other of ["agent", null, undefined] as const) expect(personAsked(other)).toBe(false);
   });
 });

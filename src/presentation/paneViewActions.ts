@@ -151,15 +151,17 @@ export interface PaneActivation {
   activateTeam(workspaceId: string, teamId: string): Promise<void>;
   /** Show one agent to the person, on the paths a person takes to it — a
    * tray chip, a notification, needs-you, statistics, Start fresh once
-   * answered: the pane shown on its workspace's stage (`showOn`), then the
-   * workspace on screen and the pane selected and taking the keyboard —
-   * once the show is written, so the workspace comes forward with the pane
-   * already in view, and no frame shows it at its earlier level on the way
-   * through. A show the stage did not write goes no further. */
+   * answered, the voice's agent.focus and pane.write focusInput: the pane
+   * shown on its workspace's stage (`showOn`), then the workspace on screen
+   * and the pane selected and taking the keyboard — once the show is
+   * written, so the workspace comes forward with the pane already in view,
+   * and no frame shows it at its earlier level on the way through. A show
+   * the stage did not write goes no further. */
   showPane(workspaceId: string, paneId: string): Promise<void>;
   /** Bring one agent in front of the person for an agent's tool
-   * (agent.focus, pane.write focusInput): as `showPane`, the pane revealed
-   * on its stage (`revealOn`) rather than shown. */
+   * (agent.focus, pane.write focusInput called from an agent's pane): as
+   * `showPane`, the pane revealed on its stage (`revealOn`) rather than
+   * shown. */
   revealPane(workspaceId: string, paneId: string): Promise<void>;
 }
 

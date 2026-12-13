@@ -7,8 +7,8 @@ export interface Newcomer {
   landing: MemberLanding | null;
 }
 
-/** Whether the person asked: a landing written by the person's door — a
- * dialog, a plugin, the voice. */
+/** Whether the person asked: a landing written by the person's door, or a
+ * command the person called — a dialog, a plugin, the voice. */
 export function personAsked(asker: MemberAsker | null | undefined): boolean {
   return asker === "user";
 }
