@@ -1,19 +1,25 @@
 // @vitest-environment happy-dom
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { isJsonRecord } from "@keepdeck/plugin-api";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
-import { arrangementTile } from "../../ipc/arrangement";
+import { arrangementFrame, arrangementTile } from "../../ipc/arrangement";
+import type { Frame } from "../../ipc/generated/arrangement/Frame";
+import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
 import type { StageMeasure } from "../../ipc/generated/arrangement/StageMeasure";
 import type { TeamShape } from "../../ipc/generated/arrangement/TeamShape";
 import type { Grid } from "../../ipc/generated/terminal/Grid";
 import type { StageArea } from "../../ipc/generated/terminal/StageArea";
-import { tileAskOf } from "../../presentation/stage/frameKey";
-import { deckOnDisk, quitAfter, startDeck, type Deck } from "./deck";
+import { tileAskOf, type StageFrame } from "../../presentation/stage/frameKey";
+import { boxOf, deckOnDisk, quitAfter, startDeck, type Deck } from "./deck";
 import { answersTo, callsOf, repliedTo, useHost } from "./host";
 import { STUB_AGENT } from "./stubPlugin";
 import { displayed, laid } from "./terminals";
+
+/** The stage a scenario names: 800 × 500 px. */
+const STAGE = { width: 800, height: 500 };
 
 /**
  * A tile's size, end to end on the app itself, with the page laid out as the
@@ -31,9 +37,6 @@ describe("a tile's size, on the host", () => {
     deck?.dispose();
     deck = null;
   });
-
-  /** The stage a scenario names: 800 × 500 px. */
-  const STAGE = { width: 800, height: 500 };
 
   /** The stage measured at `STAGE`, marked by the settled window the shell
    *  stands in the view of now — as the page's surface measures it. */
@@ -447,10 +450,13 @@ describe("a tile's size, on the host", () => {
  * starts; and a fork, told to the machine in the step that seats it, which
  * stands right after its source even when the machine first hears it among
  * the members of a page that reloaded — or of the app launched again after
- * a crash between the deck's write and the shape's. What is waited for is
- * the program's own word: the machine's snapshot as the page hears it, once
- * the machine read its file and took the page's deck, and the revision of
- * the deck the page told the machine is on disk.
+ * a crash between the deck's write and the shape's; and the shape's items
+ * of a team's ⋯, asked of the machine as the ⋯ asks them, each ending with
+ * the frame of the shape it made in. What is waited for is the program's
+ * own word: the machine's snapshot as the page hears it, once the machine
+ * read its file and took the page's deck, the revision of the deck the page
+ * told the machine is on disk, the outcome of an item, and the frame door's
+ * answer.
  */
 describe("a team's shape, on the host", () => {
   const host = useHost();
@@ -504,13 +510,17 @@ describe("a team's shape, on the host", () => {
     return snapshot.teams.find((shape) => shape.team === team) ?? null;
   }
 
+  /** An item of a team's ⋯ that can be chosen now. */
+  const OPEN = { kind: "open" } as const;
+  /** Undo, as a team with no step offers it. */
+  const NOTHING_TO_UNDO = { kind: "refused", refusal: { kind: "nothingToUndo" } } as const;
+  const DONE = { kind: "done" } as const;
+
   /** The snapshot's word on `team` arranged with its members at `places`,
    *  in its tree's order: its lead at the head, the even grid and lead +
    *  others offered, nothing to undo. */
   function arrangedShape({ team, lead }: Team, places: string[]): TeamShape {
-    const open = { kind: "open" } as const;
-    const nothingToUndo = { kind: "refused", refusal: { kind: "nothingToUndo" } } as const;
-    return { team, custom: true, places, lead, offers: { even: open, leadOthers: open, undo: nothingToUndo }, undo: null };
+    return { team, custom: true, places, lead, offers: { even: OPEN, leadOthers: OPEN, undo: NOTHING_TO_UNDO }, undo: null };
   }
 
   /** A team of three stub agents up and bound; the app quit once the deck
@@ -565,6 +575,95 @@ describe("a team's shape, on the host", () => {
     expect(answersTo(host(), "arrangement_feed", mark)).toContainEqual({ kind: "arrived", arrival: { kind: "saved" } });
     return fork;
   }
+
+  /** The frame the stage shows of the open team of `d`'s workspace, as the
+   *  page holds it now — with the ask it answers: the key it is held by. */
+  function shownNow(d: Deck): StageFrame | null {
+    const ws = d.workspace();
+    return d.runtime.stageFrames.of(ws, d.runtime.deckStore.getSnapshot().viewByWs[ws.id]);
+  }
+
+  /** The frame the frame door lays `ask` in now. */
+  async function doorFrame(ask: FrameAsk): Promise<Frame> {
+    const answer = await arrangementFrame([ask]);
+    const frame = answer.kind === "framed" ? answer.framed.frames[0] : undefined;
+    if (frame === undefined) throw new Error(`the frame door laid no frame: ${JSON.stringify(answer)}`);
+    return frame;
+  }
+
+  /** `team`'s shape once the page heard the machine's snapshot say other
+   *  than `was` of it. The machine publishes the state an intent made
+   *  before it answers the intent, but tells the page's channel on a task
+   *  of its own: the page may hear the snapshot after the answer. */
+  async function shapeMovedFrom(d: Deck, team: string, was: TeamShape | null): Promise<TeamShape | null> {
+    const heard = () => d.runtime.arrangementFeed.snapshot()?.teams.find((shape) => shape.team === team) ?? null;
+    await host().until(`the page heard the machine's snapshot of ${team}'s shape move`, () => !isDeepStrictEqual(heard(), was), 15_000);
+    return heard();
+  }
+
+  it("lays a team as lead + others from the crumb's ⋯ with the frame of the new shape in by the item's end, though the view stays as it was; takes it back with Undo — the maximize ended, the even grid again — and then has nothing to undo, writing nothing", async () => {
+    const d = (deck = await startDeck(host(), {}, { stage: STAGE }));
+    const ws = await d.workspaceUp();
+    const lead = await d.addAgent({ role: "lead" });
+    const team = d.pane(lead).team.teamId;
+    const top = await d.addAgent({ role: "impl-1", team });
+    const bottom = await d.addAgent({ role: "impl-2", team });
+    await Promise.all([lead, top, bottom].map((paneId) => d.upAndBound(paneId)));
+    // Nothing of the team owed: no command of it lands on the deck while
+    // the scenario reads it.
+    await host().until("the team is up, nothing of it owed", () => d.settled(), 15_000);
+    expect(await d.runtime.stageActions.enterTeam(ws.id, team)).toEqual(DONE);
+    await host().until("the frame of the open team is in", () => shownNow(d) !== null, 15_000);
+
+    // The team in the even grid, shown with no maximize, and the frame the
+    // stage shows it in.
+    const even: TeamShape = {
+      team,
+      custom: false,
+      places: [lead, top, bottom],
+      lead,
+      offers: { even: { kind: "refused", refusal: { kind: "alreadyEven" } }, leadOthers: OPEN, undo: NOTHING_TO_UNDO },
+      undo: null,
+    };
+    expect(await shapeOf(d, team)).toEqual(even);
+    const evenFrame = shownNow(d);
+    if (evenFrame === null) throw new Error("no frame of the open team");
+    expect(evenFrame.ask.view).toEqual({ hidden: [], maximized: null });
+    expect(evenFrame.frame).toEqual(await doorFrame(evenFrame.ask));
+
+    // Lead + others from the crumb's ⋯. The view stays as it was — the
+    // same key — and the frame of the new shape is in by the item's end.
+    const leadOthers = await d.runtime.stageActions.shape(ws.id, team, { kind: "leadOthers" }, "crumb");
+    const laidOut = shownNow(d);
+    expect(leadOthers).toEqual({ kind: "done", outcome: { kind: "applied", step: { kind: "leadOthers", lead } } });
+    expect(laidOut?.ask).toEqual(evenFrame.ask);
+    expect(laidOut?.frame).toEqual(await doorFrame(evenFrame.ask));
+    expect(laidOut?.frame).not.toEqual(evenFrame.frame);
+    // The lead's tile wider than each other's, at the stage measured.
+    const widths = new Map(laidOut?.frame.tiles.map(({ pane, hole }) => [pane, boxOf(hole, STAGE).width]));
+    expect(widths.get(lead)).toBeGreaterThan(Math.max(widths.get(top) ?? Infinity, widths.get(bottom) ?? Infinity));
+    const arranged = await shapeMovedFrom(d, team, even);
+    expect(arranged).toEqual({ ...even, custom: true, offers: { even: OPEN, leadOthers: OPEN, undo: OPEN }, undo: { kind: "leadOthers", lead } });
+
+    // Undo from the crumb's ⋯, the lead maximized: the maximize ended, and
+    // the even grid again, in the frame the team was shown in at first.
+    expect(await d.runtime.stageActions.flipMaximized(ws.id, lead)).toEqual(DONE);
+    expect(shownNow(d)?.ask.view.maximized).toBe(lead);
+    const undone = await d.runtime.stageActions.shape(ws.id, team, { kind: "undo" }, "crumb");
+    const takenBack = shownNow(d);
+    expect(undone).toEqual({ kind: "done", outcome: { kind: "undone", unhide: [] } });
+    expect(takenBack?.ask.view.maximized).toBeNull();
+    expect(takenBack).toEqual(evenFrame);
+    expect(await shapeMovedFrom(d, team, arranged)).toEqual(even);
+
+    // Undo again: nothing to undo, and nothing written — the deck and the
+    // frame as they were.
+    const revision = d.runtime.deckStore.revision();
+    const again = await d.runtime.stageActions.shape(ws.id, team, { kind: "undo" }, "crumb");
+    expect(again).toEqual({ kind: "refused", refusal: { kind: "nothingToUndo" } });
+    expect(d.runtime.deckStore.revision()).toBe(revision);
+    expect(shownNow(d)).toBe(takenBack);
+  });
 
   it("keeps the person's shape of a team through the app's launches: read from the shapes' file as the app starts, and again after a quit", async () => {
     const { d, team } = await arrangedTeam();
