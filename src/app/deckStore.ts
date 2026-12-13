@@ -15,6 +15,12 @@ export interface DeckStore {
   subscribe(listener: () => void): () => void;
   /** Apply one domain transition synchronously and return its resulting state. */
   dispatch(action: DeckAction): DeckState;
+  /** Apply `actions` in order as one change, and return its resulting state:
+   * the deck they make lands at one revision and listeners hear of it once,
+   * so none sees a deck between them. The deck's one queue of writes lands a
+   * step so — the frames it prepared are the last deck's, not those of the
+   * decks on the way. */
+  dispatchAll(actions: readonly DeckAction[]): DeckState;
   /** What naming a pane needs from the agent catalog, read now — the deck's
    * actions title a sealed journal record with it, as the header showed. */
   titleAgents(): readonly TitleAgent[];
@@ -44,6 +50,15 @@ export function createDeckStore(
   let revision = 0;
   const listeners = new Set<() => void>();
 
+  /** Hold `next`, if it is a change: one revision, and the listeners told. */
+  const land = (next: DeckState): DeckState => {
+    if (next === state) return state;
+    state = next;
+    revision += 1;
+    for (const listener of [...listeners]) listener();
+    return state;
+  };
+
   return {
     getSnapshot: () => state,
     revision: () => revision,
@@ -52,13 +67,7 @@ export function createDeckStore(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    dispatch(action) {
-      const next = deckReducer(state, action);
-      if (next === state) return state;
-      state = next;
-      revision += 1;
-      for (const listener of [...listeners]) listener();
-      return state;
-    },
+    dispatch: (action) => land(deckReducer(state, action)),
+    dispatchAll: (actions) => land(actions.reduce((deck, action) => deckReducer(deck, action), state)),
   };
 }
