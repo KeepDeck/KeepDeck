@@ -130,13 +130,21 @@ impl<R: Runtime> WindowControl for TauriWindow<R> {
 /// shown; put in `slot`; then told to the machine, as first read, as its
 /// `Built` — the machine is managed in setup, which is over before this
 /// runs. A window not built ends the app: there is no app without it.
+///
+/// Done again, it builds no second window — Tauri builds none of one label
+/// — but tells the machine of the one in `slot` again, which the machine
+/// takes only once.
 fn built<R: Runtime>(app: &AppHandle<R>, frame: Frame, screens: &[Screen], slot: &MainWindow<R>) {
-    let Some(window) = build(app, &frame, screens) else {
-        return app.exit(1);
+    let window = match slot.get() {
+        Some(window) => window.clone(),
+        None => {
+            let Some(window) = build(app, &frame, screens) else {
+                return app.exit(1);
+            };
+            let _ = slot.0.set(window.clone());
+            window
+        }
     };
-    // Set once: the machine asks for one build, and Tauri builds no
-    // second window of one label.
-    let _ = slot.0.set(window.clone());
     match seen(&window) {
         Ok(seen) => app.state::<WindowFrame>().built(seen),
         // The window's first change is read for it, and shows it then.

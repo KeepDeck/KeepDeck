@@ -15,9 +15,10 @@ use keepdeck_window::domain::frame::{Frame, Point, Rect, Screen, Seen, Size, DEF
 use keepdeck_window::domain::machine::State;
 use keepdeck_window::infrastructure::file::WINDOW_FILE;
 use keepdeck_window::infrastructure::WindowFrame;
+use tauri::test::MockRuntime;
 use tauri::{Manager, PhysicalPosition, PhysicalSize, WindowEvent};
 
-use super::{on_window_event, screen, window_config, MAIN};
+use super::{built, on_window_event, screen, window_config, MainWindow, MAIN};
 use crate::test_app;
 
 /// The window tauri.conf.json declares, as Tauri reads it.
@@ -244,6 +245,31 @@ fn the_app_s_window_is_built_by_its_machine_from_the_frame_kept() {
     let (label, windows) = met.lock().unwrap().take().expect("the window came");
     assert_eq!(label, MAIN);
     assert_eq!(windows, [MAIN], "the app's one window is the machine's");
+}
+
+/// The build done again builds no second window, which Tauri would refuse
+/// and the app end on: the window in its slot is told to the machine again.
+#[test]
+fn the_build_done_again_builds_no_second_window() {
+    let journal = tempfile::tempdir().unwrap();
+    let app = crate::tests::mock_app(journal.path(), test_app::screens);
+    let met = Arc::new(Mutex::new(None));
+    let meeting = Arc::clone(&met);
+    test_app::run_with_main_window(
+        app,
+        move |app, _| {
+            let slot = app.state::<MainWindow<MockRuntime>>().inner().clone();
+            built(app, Frame::default(), &[], &slot);
+            let windows: Vec<String> = app.webview_windows().into_keys().collect();
+            let slotted = slot.get().map(|window| window.label().to_owned());
+            *meeting.lock().unwrap() = Some((windows, slotted));
+        },
+        |_, _| (),
+    );
+
+    let (windows, slotted) = met.lock().unwrap().take().expect("the window came");
+    assert_eq!(windows, [MAIN], "one window");
+    assert_eq!(slotted.as_deref(), Some(MAIN));
 }
 
 /// The machine's state once it has taken every event told it before:
