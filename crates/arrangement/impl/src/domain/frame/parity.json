@@ -1,5 +1,5 @@
 {
-  "about": "Today's even grid as an exact model of the stage's CSS grid lays it out, in f64 with no rounding to the browser's 1/64 px layout unit: for each stage box (.deck__workspace), with and without the tray's row, n = 1..16 visible agents, every tile as [x, y, width, height] in CSS px from the stage's top-left, in placement order. Written by DeckStage.parity.test.tsx from what DeckStage hands the grid and the cascade's gap and padding; the even arrangement that replaces this grid must give the same boxes within tolerancePx.",
+  "about": "The grid the stage laid out before the arrangement's frame replaced it, tile by tile: an exact model of how the stage's CSS grid placed the tiles, in f64 with no rounding to the browser's 1/64 px layout unit — for each stage box (.deck__workspace), with and without the tray's row, n = 1..16 visible agents, every tile as [x, y, width, height] in CSS px from the stage's top-left, in placement order. It was taken from what DeckStage handed that grid (its track counts and spans) and the cascade's gap and padding; the test that wrote it went with the grid, so the numbers stand as they were taken. The frame gives the same boxes within tolerancePx (parity.rs).",
   "version": 1,
   "chrome": {"gap":6,"padding":{"top":0,"right":6,"bottom":6,"left":6},"trayRow":30},
   "tolerancePx": 1e-6,
