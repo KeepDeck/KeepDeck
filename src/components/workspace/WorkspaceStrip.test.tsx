@@ -395,6 +395,10 @@ describe("WorkspaceStrip drag reorder", () => {
     expect(document.querySelector(".strip__marks--reordering")).toBeNull();
     expect(document.querySelector(".strip__ghost")).toBeNull();
     expect(order()).toEqual(["a", "c", "d", "b"]);
+    // The press let go: the rest the cancelled drag kept is spent, and the
+    // order stays.
+    act(() => window.dispatchEvent(pointerEvent("pointerup", { clientY: 175 })));
+    expect(order()).toEqual(["a", "c", "d", "b"]);
   });
 
   it("selects on a plain click, without starting a drag", () => {

@@ -39,6 +39,9 @@ describe("usePointerDrag", () => {
 
   afterEach(() => {
     act(() => root.unmount());
+    // The press let go: the rest a cancelled gesture keeps is spent, and no
+    // test inherits it.
+    window.dispatchEvent(pointerEvent("pointerup"));
     act(() => vi.runOnlyPendingTimers());
     vi.useRealTimers();
     document.body.innerHTML = "";
