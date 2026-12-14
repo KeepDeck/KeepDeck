@@ -468,6 +468,30 @@ fn a_side_at_its_least_at_the_press_does_not_go_that_way() {
     assert_eq!(grid_of(&track, 2, 0.0).cols, 17);
 }
 
+#[test]
+fn on_the_even_grid_the_track_is_of_the_picture_a_member_off_the_tiles_kept_beside_its_place() {
+    // Five in the even grid, 5 minimised: 1 2 over 3 4 on the tiles, each
+    // hole 680 px across — 520 px from 20 columns either way.
+    let state = holding(Shape::Even, &FIVE, CELL);
+    let asked = ask(&FIVE, &[5], (1, 2), WIDE, false);
+    let track = track(&state, 1, &asked).expect("a track");
+    assert_eq!(track.moving, [between(1, 2), between(3, 4)]);
+    assert!(near(track.before.least, 520.0, 1e-9), "{:?}", track.before);
+    assert!(near(track.after.least, 520.0, 1e-9), "{:?}", track.after);
+    // Released, the picture's tree: 1 2 over 3 4, both rows moved, and 5
+    // after 4 in its row, weighing as it does.
+    let tree = release(&Shape::Even, &asked, -100.0).expect("a tree");
+    let Tree::Split { axis, parts } = &tree else {
+        panic!("rows: {tree:?}");
+    };
+    assert_eq!((*axis, parts.len()), (Axis::Down, 2), "{tree:?}");
+    let (above, below) = (weights_beside(&tree, 1), weights_beside(&tree, 3));
+    assert_eq!(above.len(), 2, "{tree:?}");
+    assert_eq!(below, [above[0], above[1], 1.0], "{tree:?}");
+    assert!(above[0] < above[1], "{tree:?}");
+    assert_eq!(tree.places(), ids(&FIVE));
+}
+
 /// Four in the even grid: 1 2 over 3 4.
 fn two_by_two(shape: Shape) -> State {
     holding(shape, &[1, 2, 3, 4], CELL)
