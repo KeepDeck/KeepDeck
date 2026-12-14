@@ -4,6 +4,9 @@ import type { ActivityBadge, ActivityTone } from "./activityBadge";
 import { unconnectedLaunchView } from "./unconnectedLaunchView";
 import { contextLevel, formatAge, type UsageLevel } from "../domain/usage";
 import { teamBadgeTitle } from "@keepdeck/ui-kit/teamWords";
+import { minimizeRefusalText } from "./arrangementWords";
+import type { MinimizeRefusal } from "./stage/minimize";
+import { holdsKeyboard, type PaneKeyboardState } from "./terminal/paneTerminalView";
 
 /** What a pane's header shows, settled — the header maps it and decides
  * nothing. */
@@ -104,14 +107,115 @@ export function paneControlsView(input: {
   solo: boolean;
   canMinimize: boolean;
 }): PaneControlsView {
-  const { title, focused, solo, canMinimize } = input;
+  const { canMinimize, ...pane } = input;
+  return paneWindowView({ ...pane, minimize: canMinimize ? null : { kind: "lastVisible" } }).controls;
+}
+
+/** What a pane's window controls and its header's menu are decided from. */
+export interface PaneWindowInput {
+  title: string;
+  /** Maximized: shown alone. */
+  focused: boolean;
+  /** The only member on the grid. */
+  solo: boolean;
+  /** Why it may not be minimized (`minimizeRefusal`) — null when it may. */
+  minimize: MinimizeRefusal | null;
+}
+
+/** What a line of the header's menu does. */
+export type PaneAct = "maximize" | "minimize" | "close";
+
+/** A line of the header's menu: its act, its words, and — when it is
+ * greyed — why. */
+export interface PaneMenuLine {
+  act: PaneAct;
+  label: string;
+  refusal: string | null;
+}
+
+/** A pane's window, decided: its header's controls, and the menu a right
+ * click on its header opens, at any width — what a narrow header's controls
+ * lose, its menu keeps. */
+export interface PaneWindowView {
+  controls: PaneControlsView;
+  menu: readonly PaneMenuLine[];
+  /** What the menu is called to a screen reader. */
+  menuLabel: string;
+}
+
+/** The words of the window's acts — one table, so a control and its menu
+ * line cannot name an act two ways. */
+const WINDOW_WORDS = {
+  maximize: "Maximize",
+  restore: "Restore",
+  minimize: "Minimize",
+  minimizeTip: "Minimize agent",
+  close: "Close",
+  /** Why a pane alone on the grid is not maximized. */
+  fills: "Already fills the stage",
+} as const;
+
+/**
+ * A pane's window controls and its header's menu.
+ *
+ * The minimize control shows only while the pane may be minimized and is
+ * not maximized; the menu's Minimize is there for every pane, greyed with
+ * the rule's own words when it may not be (`minimizeRefusalText`) — a
+ * maximized pane may be: minimizing it ends the maximize. Maximize, or
+ * Restore when maximized, is no control on a pane alone on the grid, and a
+ * greyed line in the menu. Close always.
+ */
+export function paneWindowView(input: PaneWindowInput): PaneWindowView {
+  const { title, focused, solo, minimize } = input;
+  const spotlight = focused ? WINDOW_WORDS.restore : WINDOW_WORDS.maximize;
   return {
-    minimize: canMinimize && !focused ? { tip: "Minimize agent", label: `Minimize ${title}` } : null,
-    spotlight: solo
-      ? null
-      : focused
-        ? { tip: "Restore", label: `Restore ${title}`, restore: true }
-        : { tip: "Maximize", label: `Maximize ${title}`, restore: false },
-    close: { label: `Close ${title}` },
+    controls: {
+      minimize: minimize === null && !focused ? { tip: WINDOW_WORDS.minimizeTip, label: `${WINDOW_WORDS.minimize} ${title}` } : null,
+      spotlight: solo ? null : { tip: spotlight, label: `${spotlight} ${title}`, restore: focused },
+      close: { label: `${WINDOW_WORDS.close} ${title}` },
+    },
+    menu: [
+      { act: "maximize", label: spotlight, refusal: solo ? WINDOW_WORDS.fills : null },
+      { act: "minimize", label: WINDOW_WORDS.minimize, refusal: minimize === null ? null : minimizeRefusalText(minimize) },
+      { act: "close", label: WINDOW_WORDS.close, refusal: null },
+    ],
+    menuLabel: `${title} actions`,
   };
+}
+
+/** How a pane's title says where the keys go: as it is, dimmed, bold, or
+ * bold and dashed. */
+export type KeyboardMark = "plain" | "dim" | "here" | "away";
+
+/** What a pane's keyboard mark is decided from: where its terminal stands
+ * for the keyboard — its hole's input, on screen, selected, nothing
+ * covering it — and the facts that say whether the keys went elsewhere. */
+export interface KeyboardMarkInput extends PaneKeyboardState {
+  /** The window has the keyboard: the person is not in another app. */
+  windowFocused: boolean;
+  /** The page's focus is inside the pane — not in a field of the page or
+   * of a docked panel, nor nowhere. */
+  focusInside: boolean;
+  /** How many members are on the grid (`onGrid`). */
+  visibleCount: number;
+}
+
+/**
+ * How a pane's title says where the keys go. With fewer than two on the
+ * grid there is nothing to tell apart: plain. Any but the selected pane is
+ * dim. The selected pane is `here` while the keys reach it, else `away` —
+ * they went to a dialog, a covering dock, a field of the page or another
+ * app.
+ *
+ * A pane with an input takes the keyboard into it itself (`holdsKeyboard`),
+ * so the keys reach it while it holds the keyboard, the window has it and
+ * the page's focus stayed inside it. A pane with none — starting, asleep —
+ * has nowhere for the keys to go inside it, and nothing to have lost them
+ * to but the window and what covers the stage.
+ */
+export function keyboardMark(pane: KeyboardMarkInput): KeyboardMark {
+  if (pane.visibleCount < 2) return "plain";
+  if (!pane.selected) return "dim";
+  const reached = pane.input ? holdsKeyboard(pane) && pane.focusInside : pane.keyboardFocusEnabled;
+  return reached && pane.windowFocused ? "here" : "away";
 }
