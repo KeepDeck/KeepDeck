@@ -93,6 +93,8 @@ export type StageStep = { kind: "done" } | { kind: "failed" } | { kind: "gone" }
 export interface PaneViewStagePort {
   /** Maximize a pane on its team's grid, or bring the grid back. */
   flipMaximized(workspaceId: string, paneId: string): Promise<StageStep>;
+  /** Keep a member on loan to its grid's maximize on the stage. */
+  keep(workspaceId: string, paneId: string): Promise<StageStep>;
   /** Ask a team's arrangement an item of its shape, and write the view
    * after its outcome. */
   shape(workspaceId: string, team: string, ask: ShapeAsk): Promise<ShapeResult>;
@@ -100,6 +102,10 @@ export interface PaneViewStagePort {
 
 export interface PaneViewActions {
   toggleMaximize(workspaceId: string, paneId: string): Promise<void>;
+  /** Keep on the stage, from the header of a pane on loan to the
+   * maximize: its reasons off, then the keyboard back to it — its button
+   * took it. */
+  keep(workspaceId: string, paneId: string): Promise<void>;
   /** An item of `team`'s shape chosen in a ⋯ (`ask`): the keyboard back to
    * the pane selected on the workspace, then the shape asked and the view
    * written after it. */
@@ -128,6 +134,11 @@ export function createPaneViewActions(
       // — once it is written: a maximize the stage did not write asks for
       // nothing.
       await onceWritten(stage.flipMaximized(workspaceId, paneId), () => paneInputFocus.requestFocus(paneId));
+    },
+    async keep(workspaceId, paneId) {
+      // As the maximize's own button: the click took browser focus, and the
+      // selection does not change for the pane to take it back by itself.
+      await onceWritten(stage.keep(workspaceId, paneId), () => paneInputFocus.requestFocus(paneId));
     },
     async shapeTeam(workspaceId, team, ask) {
       // The ⋯ takes browser focus back to its button as its item runs, and

@@ -39,6 +39,12 @@ const stageOn = (deck: ReducedDeck, failing = false) => ({
     deck.dispatch({ type: "toggleFocus", wsId, paneId });
     return { kind: "done" };
   },
+  /** Keep on the stage, written on `deck` as the stage's keep writes it. */
+  keep: async (wsId: string, paneId: string): Promise<StageStep> => {
+    if (failing) return { kind: "failed" };
+    deck.dispatch({ type: "toggleMinimize", wsId, paneId });
+    return { kind: "done" };
+  },
   /** A shape asked, and the view after it written as a card's item writes
    * it — the team opened, and its selection with it — or the stage's
    * answer `failing`. */
@@ -274,6 +280,31 @@ describe("PaneViewActions", () => {
     await actions.toggleMaximize("ws-1", "pane-1");
 
     expect(deck.getSnapshot().viewByWs["ws-1"]?.focus).toBeUndefined();
+    expect(requestFocus).not.toHaveBeenCalled();
+  });
+});
+
+describe("PaneViewActions.keep — Keep on the stage from a header", () => {
+  it("gives the keyboard back to the pane once its reason is off — its button took it", async () => {
+    // pane-2 minimized, on loan to the maximize.
+    const deck = deckWith({ select: "pane-2", focus: ["pane-2"], minimized: ["pane-2"] });
+    const minimizedAtFocus: Array<readonly string[] | undefined> = [];
+    const requestFocus = vi.fn(() => minimizedAtFocus.push(deck.getSnapshot().viewByWs["ws-1"]?.minimized));
+    const actions = createPaneViewActions(stageOn(deck), { requestFocus }, deck);
+
+    await actions.keep("ws-1", "pane-2");
+
+    expect(requestFocus).toHaveBeenCalledExactlyOnceWith("pane-2");
+    expect(minimizedAtFocus).toEqual([undefined]);
+  });
+
+  it("asks no keyboard for a keep the stage did not write", async () => {
+    const deck = deckWith({ select: "pane-2", focus: ["pane-2"], minimized: ["pane-2"] });
+    const requestFocus = vi.fn();
+    const actions = createPaneViewActions(stageOn(deck, true), { requestFocus }, deck);
+
+    await actions.keep("ws-1", "pane-2");
+
     expect(requestFocus).not.toHaveBeenCalled();
   });
 });

@@ -232,6 +232,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onSelectPane={deck.selectPane}
               onToggleFocus={paneViewActions.toggleMaximize}
               onMinimize={runtime.stageActions.minimize}
+              onKeep={paneViewActions.keep}
               onShowPane={runtime.application.showPane}
               onCloseAgent={closeFlow.requestCloseAgent}
               onRenamePane={deck.renamePane}

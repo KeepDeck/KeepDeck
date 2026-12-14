@@ -86,6 +86,8 @@ const baseProps = {
   onToggleFocus: () => {},
   minimize: null,
   onMinimize: () => {},
+  keep: false,
+  onKeep: () => {},
   onClose: () => {},
   onRename: () => {},
   onTitle: () => {},

@@ -34,8 +34,11 @@ export interface AgentPaneHeaderProps {
   /** Why the pane may not be minimized (`minimizeRefusal`) — null when it
    * may. */
   minimize: MinimizeRefusal | null;
+  /** On loan to the maximize (`onLoan`): Keep on the stage is offered. */
+  keep: boolean;
   onRename(name: string): void;
   onMinimize(): void;
+  onKeep(): void;
   onToggleFocus(): void;
   onClose(): void;
 }
@@ -61,8 +64,10 @@ export function AgentPaneHeader({
   keyboardFocusEnabled,
   mark,
   minimize,
+  keep,
   onRename,
   onMinimize,
+  onKeep,
   onToggleFocus,
   onClose,
 }: AgentPaneHeaderProps) {
@@ -71,7 +76,7 @@ export function AgentPaneHeader({
     (_key, name) => onRename(name),
     keyboardFocusEnabled,
   );
-  const windowView = paneWindowView({ title, focused, solo, minimize });
+  const windowView = paneWindowView({ title, focused, solo, minimize, keep });
   const { controls } = windowView;
   // Where a right click opened the menu, while it is open.
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
@@ -148,6 +153,16 @@ export function AgentPaneHeader({
             aria-label={controls.minimize.label}
           >
             <MinimizeIcon />
+          </button>
+        )}
+        {controls.keep && (
+          <button
+            type="button"
+            className="pane__action pane__action--keep"
+            onClick={onKeep}
+            title={controls.keep.tip}
+          >
+            {controls.keep.label}
           </button>
         )}
         {controls.spotlight && (

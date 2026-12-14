@@ -268,6 +268,17 @@
   color: var(--kd-text-2);
 }
 
+/* Keep on the stage: the one control said in words, offered only to a pane
+   on loan to the maximize — which fills the stage, so no rung of the ladder
+   above ever needs to shed it. */
+.pane__action--keep {
+  width: auto;
+  padding: 0 6px;
+  font-size: var(--kd-font-small);
+  white-space: nowrap;
+  color: var(--kd-text-2);
+}
+
 /* A column: what fills the body — the terminal, or a card instead of it —
    and under it, in the same flow, the exit strip once the program has ended. */
 .pane__body {

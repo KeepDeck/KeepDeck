@@ -92,10 +92,14 @@ export const PANE_HEADER_WORDS = {
 } as const;
 
 /** The header's window controls, decided: minimize only while the pane is
- * not maximized and can be minimized; maximize/restore only when the pane
- * is not alone on the grid; close always. */
+ * not maximized and can be minimized; Keep on the stage only for a pane on
+ * loan to the maximize; maximize/restore only when the pane is not alone on
+ * the grid; close always. */
 export interface PaneControlsView {
   minimize: { tip: string; label: string } | null;
+  /** Keep on the stage: a word, not a glyph — the one control that says
+   * what it keeps. */
+  keep: { tip: string; label: string } | null;
   /** Maximize, or restore when already maximized. */
   spotlight: { tip: string; label: string; restore: boolean } | null;
   close: { label: string };
@@ -110,6 +114,9 @@ export interface PaneWindowInput {
   solo: boolean;
   /** Why it may not be minimized (`minimizeRefusal`) — null when it may. */
   minimize: MinimizeRefusal | null;
+  /** On loan to the maximize (`onLoan`): shown into it, still hidden by
+   * its reason, so the maximize's end puts it back on the shelf. */
+  keep: boolean;
 }
 
 /** What a line of the header's menu does. */
@@ -141,6 +148,7 @@ const WINDOW_WORDS = {
   minimize: "Minimize",
   minimizeTip: "Minimize agent",
   close: "Close",
+  keep: "Keep on the stage",
   /** Why a pane alone on the grid is not maximized. */
   fills: "Already fills the stage",
 } as const;
@@ -153,14 +161,17 @@ const WINDOW_WORDS = {
  * the rule's own words when it may not be (`minimizeRefusalText`) — a
  * maximized pane may be: minimizing it ends the maximize. Maximize, or
  * Restore when maximized, is no control on a pane alone on the grid, and a
- * greyed line in the menu. Close always.
+ * greyed line in the menu. Close always. A pane on loan to the maximize is
+ * offered Keep on the stage, a control and no line: it is the pane's
+ * offer while the loan lasts, not an act of every pane's window.
  */
 export function paneWindowView(input: PaneWindowInput): PaneWindowView {
-  const { title, focused, solo, minimize } = input;
+  const { title, focused, solo, minimize, keep } = input;
   const spotlight = focused ? WINDOW_WORDS.restore : WINDOW_WORDS.maximize;
   return {
     controls: {
       minimize: minimize === null && !focused ? { tip: WINDOW_WORDS.minimizeTip, label: `${WINDOW_WORDS.minimize} ${title}` } : null,
+      keep: keep ? { tip: `Keep ${title} on the stage once the maximize ends`, label: WINDOW_WORDS.keep } : null,
       spotlight: solo ? null : { tip: spotlight, label: `${spotlight} ${title}`, restore: focused },
       close: { label: `${WINDOW_WORDS.close} ${title}` },
     },

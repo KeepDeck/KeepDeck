@@ -31,7 +31,7 @@ import { stageContent } from "../presentation/stageView";
 import type { ShapeAsk } from "../presentation/stage/afterShape";
 import { onGrid, type StageFrame } from "../presentation/stage/frameKey";
 import { minimizeRefusal } from "../presentation/stage/minimize";
-import { visiblePanes } from "../presentation/stage/onStage";
+import { onLoan, visiblePanes } from "../presentation/stage/onStage";
 import { boundaryStyle, OFF_GRID, placesOf } from "../presentation/stage/stageCss";
 import { startFreshAsks, startFreshRolesOf } from "../presentation/startFreshView";
 import { useCarried } from "../app/useRosterAnswers";
@@ -93,6 +93,9 @@ interface DeckStageProps {
   /** Minimize a pane out of the grid — its header's control and its menu's
    * line alike; the way back is a show. */
   onMinimize(wsId: string, paneId: string): void;
+  /** Keep a pane on loan to its grid's maximize on the stage — its
+   * header's offer. */
+  onKeep(wsId: string, paneId: string): void;
   /** Show a pane to the person — a tray chip's one act, whatever put the
    * pane on the shelf. It is not resumed. */
   onShowPane(wsId: string, paneId: string): void;
@@ -218,6 +221,7 @@ export function DeckStage({
   onSelectPane,
   onToggleFocus,
   onMinimize,
+  onKeep,
   onShowPane,
   onCloseAgent,
   onRenamePane,
@@ -454,6 +458,8 @@ export function DeckStage({
               onToggleFocus={() => onToggleFocus(ws.id, pane.id)}
               minimize={minimize}
               onMinimize={() => onMinimize(ws.id, pane.id)}
+              keep={onLoan(view, pane.id)}
+              onKeep={() => onKeep(ws.id, pane.id)}
               onClose={() => onCloseAgent(ws.id, pane.id, displayTitle)}
               onRename={(name) => onRenamePane(ws.id, pane.id, name)}
               onTitle={(t) => onPaneTitle(ws.id, pane.id, t)}

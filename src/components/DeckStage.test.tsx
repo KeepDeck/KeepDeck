@@ -604,6 +604,14 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
     expect(shelfRows()).toEqual(["Minimized:", "Codex 3", "Codex 2"]);
   });
 
+  it("offers Keep on the stage on the header of a member on loan to the maximize, and of no other", () => {
+    render({ workspaces: three, specByPane: specs, viewByWs: { "ws-1": { focus: ["pane-3"], minimized: ["pane-3"] } } });
+    expect(paneProps("pane-3").keep).toBe(true);
+    expect(paneProps("pane-1").keep).toBe(false);
+    paneProps("pane-3").onKeep();
+    expect(callbacks.onKeep).toHaveBeenCalledWith("ws-1", "pane-3");
+  });
+
   it("styles a tile only by the frame's lines, and the lines only by the box's share and px", () => {
     render({ workspaces: three, specByPane: specs, frameOf: framedBy(() => sideBySide("pane-1", "pane-2", false)) });
     const lines = grid().style;

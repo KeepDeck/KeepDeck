@@ -19,8 +19,10 @@ const baseProps: AgentPaneHeaderProps = {
   view: { status: null, stateWord: null, role: null, ctx: null },
   mark: "plain",
   minimize: null,
+  keep: false,
   onRename: () => {},
   onMinimize: () => {},
+  onKeep: () => {},
   onToggleFocus: () => {},
   onClose: () => {},
 };
@@ -164,6 +166,20 @@ describe("AgentPaneHeader", () => {
     // A maximized pane hides minimize (restore is the way back).
     render({ solo: false, focused: true, onMinimize });
     expect(host.querySelector(".pane__action--minimize")).toBeNull();
+  });
+
+  it("offers Keep on the stage in words on a pane on loan to the maximize, before Restore — and on no other", () => {
+    const onKeep = vi.fn();
+    render({ focused: true, keep: true, onKeep });
+    const keep = present(host.querySelector<HTMLButtonElement>(".pane__action--keep"), "the keep control");
+    expect(keep.textContent).toBe("Keep on the stage");
+    expect(keep.title).toBe("Keep Claude 1 on the stage once the maximize ends");
+    expect(keep.nextElementSibling?.getAttribute("aria-label")).toBe("Restore Claude 1");
+    act(() => keep.click());
+    expect(onKeep).toHaveBeenCalledOnce();
+
+    render({ focused: true, keep: false });
+    expect(host.querySelector(".pane__action--keep")).toBeNull();
   });
 
   describe("its menu", () => {

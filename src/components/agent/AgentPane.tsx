@@ -148,6 +148,11 @@ export interface AgentPaneProps {
   /** Minimize this agent out of the grid. The session keeps running — the
    * pane stays mounted, hidden, until it is shown again. */
   onMinimize(): void;
+  /** On loan to the maximize (`onLoan`): shown into it with its reason
+   * kept — its header offers Keep on the stage. */
+  keep: boolean;
+  /** Keep this agent on the stage once the maximize ends. */
+  onKeep(): void;
   onClose(): void;
   /** Set a manual name ([F11]); an empty name reverts to auto/derived. */
   onRename(name: string): void;
@@ -225,6 +230,8 @@ export function AgentPane({
   onToggleFocus,
   minimize,
   onMinimize,
+  keep,
+  onKeep,
   onClose,
   onRename,
   onTitle,
@@ -370,8 +377,10 @@ export function AgentPane({
         mark={mark}
         yolo={runsYolo}
         minimize={minimize}
+        keep={keep}
         onRename={onRename}
         onMinimize={onMinimize}
+        onKeep={onKeep}
         onToggleFocus={onToggleFocus}
         onClose={onClose}
       />

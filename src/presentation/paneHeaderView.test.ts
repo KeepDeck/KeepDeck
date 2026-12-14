@@ -67,13 +67,14 @@ describe("paneHeaderView", () => {
 });
 
 describe("paneWindowView", () => {
-  const base = { title: "api", focused: false, solo: false, minimize: null };
+  const base = { title: "api", focused: false, solo: false, minimize: null, keep: false };
   const LAST = { kind: "lastVisible" } as const;
 
   it("offers each act in the menu, with the controls of today", () => {
     expect(paneWindowView(base)).toEqual({
       controls: {
         minimize: { tip: "Minimize agent", label: "Minimize api" },
+        keep: null,
         spotlight: { tip: "Maximize", label: "Maximize api", restore: false },
         close: { label: "Close api" },
       },
@@ -113,7 +114,7 @@ describe("paneWindowView", () => {
     for (const focused of [false, true]) {
       for (const solo of [false, true]) {
         for (const minimize of [null, LAST]) {
-          const { controls } = paneWindowView({ title: "api", focused, solo, minimize });
+          const { controls } = paneWindowView({ title: "api", focused, solo, minimize, keep: false });
           expect(controls.minimize !== null, `focused ${focused}, solo ${solo}, ${minimize?.kind ?? "may"}`).toBe(
             minimize === null && !focused,
           );
@@ -122,6 +123,20 @@ describe("paneWindowView", () => {
         }
       }
     }
+  });
+});
+
+describe("paneWindowView of a pane on loan to the maximize", () => {
+  it("offers Keep on the stage as a control, beside Restore, and adds no line to the menu", () => {
+    const loan = { title: "api", focused: true, solo: false, minimize: null, keep: true };
+    const view = paneWindowView(loan);
+    expect(view.controls.keep).toEqual({ tip: "Keep api on the stage once the maximize ends", label: "Keep on the stage" });
+    expect(view.controls.spotlight).toEqual({ tip: "Restore", label: "Restore api", restore: true });
+    expect(view.menu).toEqual(paneWindowView({ ...loan, keep: false }).menu);
+  });
+
+  it("offers it to no pane on no loan", () => {
+    expect(paneWindowView({ title: "api", focused: true, solo: false, minimize: null, keep: false }).controls.keep).toBeNull();
   });
 });
 
