@@ -680,15 +680,16 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
     });
 
     it("belongs to the corner nearest the press, whichever handle lies on top where two corners' squares meet", async () => {
-      // A second T 7 px under CORNER, on ACROSS's line: its handle, drawn
-      // after CORNER's, lies over CORNER's centre. The grid's box stands at
-      // (20, 10), AREA in size: CORNER's crossing at (737, 437), the
-      // second's at (737, 444); each handle a 20 px square centred 3 px
-      // past its crossing, as the stylesheet stands it.
+      // A second T 7 px under CORNER, on ACROSS's line — its own line a
+      // quarter of the box down and 219 px — its handle, drawn after
+      // CORNER's, over CORNER's centre. The grid's box stands at (20, 10),
+      // AREA in size: CORNER's crossing at (737, 437), the second's at
+      // (737, 444); each handle a 20 px square centred 3 px past its
+      // crossing, as the stylesheet stands it.
       const below: DividerAt = { between: { before: "pane-3", after: "pane-4" }, axis: "down", line: 3, from: { line: 2, px: 6 }, to: { line: 1, px: -6 } };
       shown = {
         ...FRAME,
-        down: [...FRAME.down, { of: 0.5, px: 4 }],
+        down: [...FRAME.down, { of: 0.25, px: 219 }],
         dividers: [ACROSS, DOWN, below],
         corners: [CORNER, { across: [ACROSS.between], down: [below.between] }],
       };

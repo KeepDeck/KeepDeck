@@ -957,7 +957,9 @@ describe("DeckStage — a corner's handles on the open team's stage", () => {
     expect(corners("ws-1")).toEqual([]);
   });
 
-  it("starts the corner's gesture on a press of its handle, and asks both its splits equal on a double-click", async () => {
+  /** The corner's gesture as the runtime makes it, over the test's track
+   * and frame doors at the stage's measure, its shapes asked of `shapes`. */
+  const cornerGesture = () => {
     vi.stubGlobal("requestAnimationFrame", () => 1);
     vi.stubGlobal("cancelAnimationFrame", () => {});
     const measure = createStageMeasure();
@@ -975,6 +977,11 @@ describe("DeckStage — a corner's handles on the open team's stage", () => {
       },
       measure,
     });
+    return { gesture, doors, shapes };
+  };
+
+  it("starts the corner's gesture on a press of its handle, and asks both its splits equal on a double-click", async () => {
+    const { gesture, doors, shapes } = cornerGesture();
     render({}, gesture);
     const [handle] = corners("ws-1");
     const ask = present(askOf(threeAndTwo[0], OPEN["ws-1"]), "ws-1's open team");
@@ -991,6 +998,43 @@ describe("DeckStage — a corner's handles on the open team's stage", () => {
     act(() => void window.dispatchEvent(pointerEvent("pointerup", { clientX: 710, clientY: 320 })));
 
     act(() => void handle.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    expect(shapes).toEqual([{ intent: { kind: "equalizeCorner", corner }, asker: "divider" }]);
+    gesture.dispose();
+  });
+
+  it("hands each handle's press and double-click the corner it stands for", async () => {
+    // A second T, far down the first's boundary across: its own divider
+    // down, between pane-5 and pane-2, on a line of its own.
+    const twoCornered = (ask: FrameAsk): Frame => {
+      const frame = cornered(ask);
+      const [across] = frame.dividers;
+      if (across === undefined) return frame;
+      const lower: DividerAt = { between: { before: "pane-5", after: "pane-2" }, axis: "down", line: frame.down.length, from: { line: 2, px: 6 }, to: { line: 1, px: 0 } };
+      return {
+        ...frame,
+        down: [...frame.down, { of: 0.75, px: 0 }],
+        dividers: [...frame.dividers, lower],
+        corners: [...frame.corners, { across: [across.between], down: [lower.between] }],
+      };
+    };
+    const { gesture, doors, shapes } = cornerGesture();
+    const twoCorneredOf = (ws: Workspace, view: WorkspaceView | undefined) => {
+      const asked = askOf(ws, view);
+      return asked === null ? null : { ask: asked, frame: twoCornered(asked) };
+    };
+    render({ frameOf: twoCorneredOf }, gesture);
+    const [, second] = corners("ws-1");
+    const ask = present(askOf(threeAndTwo[0], OPEN["ws-1"]), "ws-1's open team");
+    const corner = { frame: ask, area: { width: 1440, height: 860 }, across: { before: "pane-1", after: "pane-2" }, down: { before: "pane-5", after: "pane-2" }, alone: false };
+
+    act(() => void second.dispatchEvent(pointerEvent("pointerdown", { buttons: 1 })));
+    act(() => void window.dispatchEvent(pointerEvent("pointermove", { clientX: 10, clientY: 20, buttons: 1 })));
+    expect(doors.asked).toEqual([{ kind: "corner", ...corner }]);
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    act(() => void window.dispatchEvent(pointerEvent("pointerup", { clientX: 10, clientY: 20 })));
+
+    act(() => void second.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
     await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
     expect(shapes).toEqual([{ intent: { kind: "equalizeCorner", corner }, asker: "divider" }]);
     gesture.dispose();

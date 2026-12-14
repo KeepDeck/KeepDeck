@@ -744,6 +744,11 @@ describe("cornerNearest", () => {
     // 9 px off A's centre both ways, 10 px off B's down: in A's square and
     // not B's, though nearer B's centre in a straight line.
     expect(cornerNearest(near, box, b, { x: 0, y: -10 })).toBe(a);
+    // 9.6 down of A's centre and 5 left, 9.4 up of B's and 14 left: A's,
+    // though nearer B's down alone.
+    expect(cornerNearest(near, box, a, { x: -5, y: 9.6 })).toBe(a);
+    // 10 up of B's centre, 9 down and 7 right of A's.
+    expect(cornerNearest(near, box, b, { x: -2, y: -10 })).toBe(a);
     // Halfway: 9.5 px off either.
     expect(cornerNearest(near, box, b, { x: -4.5, y: -9.5 })).toBe(b);
     expect(cornerNearest(near, box, a, { x: 4.5, y: 9.5 })).toBe(a);
