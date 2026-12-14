@@ -8,6 +8,7 @@ import {
   gridText,
   leastText,
   minimizeRefusalText,
+  MOVE_WORDS,
   NO_ANSWER,
   pastText,
   SHAPE_WORDS,
@@ -172,5 +173,15 @@ describe("a corner's words", () => {
     expect(CORNER_WORDS.hint).toBe(
       "Drag to resize both ways · past the smallest size: minimize · double-click: equal sizes both ways · ⌥-drag: these segments only",
     );
+  });
+});
+
+describe("a moved tile's words", () => {
+  it("say a target with no room as the plan words it", () => {
+    expect(MOVE_WORDS.noRoom).toBe("No room");
+  });
+
+  it("say no room on the target in the words the machine's refusal of that release says", () => {
+    expect(shapeRefusalText({ kind: "noRoom" })).toBe(MOVE_WORDS.noRoom);
   });
 });

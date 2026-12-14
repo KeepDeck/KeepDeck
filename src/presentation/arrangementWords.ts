@@ -3,7 +3,8 @@
  * sentence per way; why a member may not be minimized; and a team's shape
  * — the items of its ⋯, why one is not offered, what its Undo takes back,
  * its custom-layout mark; a divider — its hint, and what its gesture says
- * on the tiles; and a corner's hint. The arrangement's machine and the
+ * on the tiles; a corner's hint; and what a tile moved by its header says
+ * on the target it has no room on. The arrangement's machine and the
  * page's doors to it hand over codes, never English; every surface that
  * tells a person of one says these words.
  */
@@ -72,7 +73,7 @@ export function shapeRefusalText(refusal: Refusal): string {
     case "tooMany":
       return `Works for up to ${counted(refusal.most, "agent")}.`;
     case "noRoom":
-      return "No room";
+      return MOVE_WORDS.noRoom;
     case "pairGone":
       return "That agent is no longer on this team's grid.";
   }
@@ -133,6 +134,13 @@ export function changeText(kind: UndoKind, nameOf: (paneId: string) => string | 
       return SHAPE_WORDS.swapped;
   }
 }
+
+/** What a tile moved by its header says: on a target where a half would
+ * fall under its least size, that a release there has no room — the words
+ * the machine's refusal of such a release says too. */
+export const MOVE_WORDS = {
+  noRoom: "No room",
+} as const;
 
 /** What a divider says: the hint its handle gives. The words its gesture
  * shows on the tiles are the functions after it. */
