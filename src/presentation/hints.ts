@@ -7,20 +7,23 @@
  */
 import type { Refusal } from "../ipc/generated/arrangement/Refusal";
 import type { UndoKind } from "../ipc/generated/arrangement/UndoKind";
-import { changeText, frameFaultText, NO_ANSWER, SHAPE_WORDS, shapeRefusalText, type FrameFaultCode } from "./arrangementWords";
+import { changeText, frameFaultText, minimizeRefusalText, NO_ANSWER, SHAPE_WORDS, shapeRefusalText, type FrameFaultCode } from "./arrangementWords";
 import type { ShapeAsk, ShapeResult } from "./stage/afterShape";
+import type { MinimizeRefusal } from "./stage/minimize";
 
 /** A hint the page shows for a while over the deck: what it is about, as
  * codes — a view's action the frames kept back; a team's shape changed,
  * with what its Undo takes back (the plaque); an item of a team's shape the
- * machine refused, with why; one its ask got no answer to; or one whose
- * shape stood while the frames kept its view back. */
+ * machine refused, with why; one its ask got no answer to; one whose shape
+ * stood while the frames kept its view back; or a minimize refused, with
+ * why. */
 export type Hint =
   | { kind: "stageFailed"; fault: FrameFaultCode }
   | { kind: "shaped"; workspaceId: string; team: string; step: UndoKind }
   | { kind: "shapeRefused"; refusal: Refusal }
   | { kind: "shapeUnanswered" }
-  | { kind: "shapeUnshown" };
+  | { kind: "shapeUnshown" }
+  | { kind: "minimizeRefused"; refusal: MinimizeRefusal };
 
 /** The plaque: a team's shape changed, with what its Undo takes back. */
 export type Plaque = Extract<Hint, { kind: "shaped" }>;
@@ -57,6 +60,8 @@ export function hintView(hint: Hint, nameOf: (workspaceId: string, paneId: strin
       return { text: NO_ANSWER, undo: null };
     case "shapeUnshown":
       return { text: SHAPE_WORDS.unshown, undo: null };
+    case "minimizeRefused":
+      return { text: minimizeRefusalText(hint.refusal), undo: null };
   }
 }
 
@@ -97,6 +102,7 @@ export function takenDownBy(hint: Hint, input: PersonInput): boolean {
     case "shapeRefused":
     case "shapeUnanswered":
     case "shapeUnshown":
+    case "minimizeRefused":
       return false;
   }
 }

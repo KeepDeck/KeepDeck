@@ -1,14 +1,16 @@
 /**
  * What the stage's layout says: when it does not do what was asked, one
- * sentence per way; and a team's shape — the items of its ⋯, why one is
- * not offered, what its Undo takes back, its custom-layout mark. The
- * arrangement's machine and the page's doors to it hand over codes, never
- * English; every surface that tells a person of one says these words.
+ * sentence per way; why a member may not be minimized; and a team's shape
+ * — the items of its ⋯, why one is not offered, what its Undo takes back,
+ * its custom-layout mark. The arrangement's machine and the page's doors to
+ * it hand over codes, never English; every surface that tells a person of
+ * one says these words.
  */
 import type { FrameRefusal } from "../ipc/generated/arrangement/FrameRefusal";
 import type { Refusal } from "../ipc/generated/arrangement/Refusal";
 import type { UndoKind } from "../ipc/generated/arrangement/UndoKind";
 import { counted } from "./countWords";
+import type { MinimizeRefusal } from "./stage/minimize";
 
 /** Why no frames came, as the code these words read: the frame door's
  * refusal, by its code, or no answer from the door at all. Presentation does
@@ -35,6 +37,16 @@ export function frameFaultText(fault: FrameFaultCode): string {
       return REFUSED[fault.why.kind];
     case "unreachable":
       return NO_ANSWER;
+  }
+}
+
+/** Why a member may not be minimized, by the rule's code — one sentence
+ * for its header menu's greyed item and for the hint a refused minimize
+ * shows. */
+export function minimizeRefusalText(refusal: MinimizeRefusal): string {
+  switch (refusal.kind) {
+    case "lastVisible":
+      return "Can't minimize the last agent on the stage.";
   }
 }
 

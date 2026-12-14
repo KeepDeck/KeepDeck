@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Refusal } from "../ipc/generated/arrangement/Refusal";
-import { frameFaultText, NO_ANSWER, SHAPE_WORDS, shapeRefusalText, type FrameFaultCode } from "./arrangementWords";
+import { frameFaultText, minimizeRefusalText, NO_ANSWER, SHAPE_WORDS, shapeRefusalText, type FrameFaultCode } from "./arrangementWords";
 import { hintOfShape, hintView, takenDownBy, type Hint, type PersonInput } from "./hints";
 
 /** The names a workspace's panes go by, as the deck names them: none for a
@@ -12,6 +12,7 @@ const PLAQUE: Hint = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step
 const STAGE_FAILED: Hint = { kind: "stageFailed", fault: { kind: "unreachable" } };
 const REFUSED: Hint = { kind: "shapeRefused", refusal: { kind: "nothingToUndo" } };
 const UNANSWERED: Hint = { kind: "shapeUnanswered" };
+const MINIMIZE_REFUSED: Hint = { kind: "minimizeRefused", refusal: { kind: "lastVisible" } };
 
 describe("a hint's words", () => {
   it("say a view's action the frames kept back as the layout's words for its fault, with no Undo", () => {
@@ -45,6 +46,10 @@ describe("a hint's words", () => {
       expect(hintView({ kind: "shapeRefused", refusal }, nameOf)).toEqual({ text: shapeRefusalText(refusal), undo: null });
     }
     expect(hintView(UNANSWERED, nameOf)).toEqual({ text: NO_ANSWER, undo: null });
+  });
+
+  it("say a minimize refused in the words of its refusal — the ones its header menu's greyed item says — with no Undo", () => {
+    expect(hintView(MINIMIZE_REFUSED, nameOf)).toEqual({ text: minimizeRefusalText({ kind: "lastVisible" }), undo: null });
   });
 });
 
@@ -96,7 +101,7 @@ describe("what of the person's input takes a hint down", () => {
   });
 
   it("takes no other hint down", () => {
-    for (const hint of [STAGE_FAILED, REFUSED, UNANSWERED]) {
+    for (const hint of [STAGE_FAILED, REFUSED, UNANSWERED, MINIMIZE_REFUSED]) {
       expect([KEY, TEXT, CMD_KEY].map((input) => takenDownBy(hint, input)), hint.kind).toEqual([false, false, false]);
     }
   });

@@ -3,6 +3,7 @@ import type { Refusal } from "../ipc/generated/arrangement/Refusal";
 import {
   changeText,
   frameFaultText,
+  minimizeRefusalText,
   NO_ANSWER,
   SHAPE_WORDS,
   shapeRefusalText,
@@ -28,6 +29,12 @@ describe("the stage's layout words", () => {
 
   it("say no answer from the frames in the one sentence every door of the layout says it in", () => {
     expect(frameFaultText(unreachable)).toBe(NO_ANSWER);
+  });
+});
+
+describe("the words of a minimize refused", () => {
+  it("say the last agent on the stage stays, in a sentence of their own", () => {
+    expect(minimizeRefusalText({ kind: "lastVisible" })).toBe("Can't minimize the last agent on the stage.");
   });
 });
 
