@@ -164,6 +164,10 @@ export function MenuList({
       id={id}
       role="menu"
       widthFrom="content"
+      // A menu is read whole — every act, and the reason one is refused —
+      // so only the viewport bounds it, never the cap a list of states
+      // scrolls under.
+      maxHeight={Infinity}
       aria-label={ariaLabel}
       onAnchorHidden={onAnchorHidden}
       onShown={() => itemsOf(listRef.current)[0]?.focus()}

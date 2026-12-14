@@ -81,7 +81,8 @@ export function floatingListboxWidth({
  * Place a listbox against its anchor in viewport coordinates. The menu keeps
  * the anchor's width and prefers the space below it. If its content would not
  * fit there and the upper side has more room, it flips above; whichever side
- * wins is clipped to the viewport and to the shared 240px menu cap.
+ * wins is clipped to the viewport and to its cap — the shared 240px one unless
+ * the caller names another.
  */
 export function calculateFloatingListboxPlacement({
   anchorRect,
@@ -167,6 +168,12 @@ export interface FloatingListboxProps
    *  hidden while it is measured, and a hidden element takes no focus — so
    *  a list that wants the keyboard takes it here, not as it mounts. */
   onShown?: () => void;
+  /** The tallest the list is drawn before it scrolls, the viewport aside.
+   *  The shared 240px cap by default: a list of states is scrolled through
+   *  for the one wanted. A list read whole — a menu of acts, each with the
+   *  reason it is refused — names `Infinity`, and only the viewport bounds
+   *  it. */
+  maxHeight?: number;
 }
 
 /** Whether the anchor's box lies wholly outside one of the boxes that
@@ -214,6 +221,7 @@ export function FloatingListbox({
   widthFrom = "anchor",
   onAnchorHidden,
   onShown,
+  maxHeight = FLOATING_LISTBOX_MAX_HEIGHT,
   ...listProps
 }: FloatingListboxProps) {
   const hiddenRef = useRef(onAnchorHidden);
@@ -291,9 +299,10 @@ export function FloatingListbox({
       viewportWidth,
       viewportHeight:
         document.documentElement.clientHeight || window.innerHeight,
+      maxHeight,
     });
     setPlacement((current) => (samePlacement(current, next) ? current : next));
-  }, [anchorRef, widthFrom]);
+  }, [anchorRef, widthFrom, maxHeight]);
 
   useLayoutEffect(() => {
     const anchor = anchorRef.current;
