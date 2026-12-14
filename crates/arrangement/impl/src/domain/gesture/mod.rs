@@ -30,8 +30,10 @@
 //!   continue one of them across a gap move with it, on and on — unless it
 //!   moves alone.
 //! - THE CELLS ARE THE TERMINAL'S COUNT. Each size a tile holds is the
-//!   terminal api's: its grid counted as [`cells_of`] counts it, the least
-//!   hole that holds a grid as [`hole_for`] finds it.
+//!   terminal api's: its grid counted as [`cells_of`] counts it, from the
+//!   very travel the count first gives it at; the boundary stops where a
+//!   tile's hole is the one that holds a grid as [`hole_for`] finds it. A
+//!   release there lays a frame whose count is the track's.
 //! - A RELEASE MOVES A SHARE BETWEEN NEIGHBOURS. Released, the boundary moves
 //!   weight from the part after it to the part before it in each moving
 //!   pair — as much of the pair's weight as the px it went are of the
@@ -653,26 +655,34 @@ impl Moving {
 
     /// The grids the tile holds as the boundary goes from `lo` to `hi`, by
     /// ascending travel: the one at `lo`, then each the tile comes to hold,
-    /// from where it first holds it. A tile that shrinks holds a grid up to
-    /// and at the very travel it leaves it at: the next one starts a float
-    /// past it.
+    /// from the very travel the count first gives it at — found between
+    /// where the hole holds the count before it and where it holds this one.
     fn grids(&self, axis: Axis, lo: f64, hi: f64, cell: &CellFacts) -> Vec<GridFrom> {
         let at = |by: f64| self.grid_at(axis, self.extent(axis) + self.rate * by, cell);
-        let need = |n: u16| along(axis, hole_for(Grid { cols: n, rows: n }, cell));
+        let holds = |n: u16| {
+            let hole = along(axis, hole_for(Grid { cols: n, rows: n }, cell));
+            self.reaches(axis, hole)
+        };
         let (first, last) = (count(axis, at(lo)), count(axis, at(hi)));
         let mut grids = vec![GridFrom {
             from: lo,
             grid: at(lo),
         }];
+        let grid_from = |from: f64| GridFrom {
+            from,
+            grid: at(from),
+        };
         if self.rate > 0.0 {
-            grids.extend((first.saturating_add(1)..=last).map(|n| GridFrom {
-                from: self.reaches(axis, need(n)),
-                grid: self.grid_at(axis, need(n), cell),
+            grids.extend((first.saturating_add(1)..=last).map(|n| {
+                grid_from(first_at(holds(n - 1), holds(n), |by| {
+                    count(axis, at(by)) >= n
+                }))
             }));
         } else {
-            grids.extend((last..first).rev().map(|n| GridFrom {
-                from: self.reaches(axis, need(n + 1)).next_up(),
-                grid: self.grid_at(axis, need(n), cell),
+            grids.extend((last..first).rev().map(|n| {
+                grid_from(first_at(holds(n + 1), holds(n), |by| {
+                    count(axis, at(by)) <= n
+                }))
             }));
         }
         grids.retain(|step| step.from <= hi);
@@ -767,6 +777,23 @@ fn reach(pieces: &[Piece], to: f64) -> f64 {
             (d <= end).then(|| d.max(piece.from))
         })
         .unwrap_or(to)
+}
+
+/// The least travel `holds` is true at, between a travel it is not true at,
+/// `not`, and one it is, `yet` — `holds` true at every travel past one it is
+/// true at: the two halved toward each other down to the float.
+fn first_at(mut not: f64, mut yet: f64, holds: impl Fn(f64) -> bool) -> f64 {
+    loop {
+        let mid = not + (yet - not) / 2.0;
+        if !(not < mid && mid < yet) {
+            return yet;
+        }
+        if holds(mid) {
+            yet = mid;
+        } else {
+            not = mid;
+        }
+    }
 }
 
 /// The width of `(width, height)` across, its height down.

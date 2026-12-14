@@ -1,5 +1,6 @@
 use keepdeck_lifecycle_api::{PaneId, TeamId};
 use keepdeck_terminal_api::{cells_of, CellFacts, CellMetrics, Grid, StageArea};
+use proptest::prelude::*;
 
 use super::{
     equalized, pair_in, released, split_between, track, Rider, TileEdge, Track, TrackAsk,
@@ -7,9 +8,9 @@ use super::{
 };
 use crate::domain::chrome::Reference;
 use crate::domain::even::is_even;
-use crate::domain::frame::{frame, Between, FrameAsk, StageView};
+use crate::domain::frame::{frame, framed, Between, FrameAsk, StageView};
 use crate::domain::lead::lead_others;
-use crate::domain::machine::{Member, Row, State, Store};
+use crate::domain::machine::{update, AskId, Event, Intent, Member, Row, State, Store};
 use crate::domain::shape::tests::{leaf, split};
 use crate::domain::shape::{Axis, Kept, Shape, Tree};
 use crate::domain::tile::tests::{CELL, CHROME};
@@ -928,4 +929,218 @@ fn a_double_click_on_a_split_even_already_changes_nothing() {
         None,
         "no such divider"
     );
+}
+
+// The track's promise, kept by the release: the machine takes it, the
+// frame is laid anew at the press's area, its cells counted.
+
+/// The stage of a window 1366 × 768: the window less the strip's column and
+/// the deck's bar of [`CHROME`].
+const LAPTOP: StageArea = StageArea {
+    width: 1308.0,
+    height: 738.0,
+};
+
+/// Team 1's state once the divider `asked` names is released with its
+/// boundary `by` from the press, as the machine takes the release.
+fn released_by_the_machine(state: &State, asked: &TrackAsk, by: f64) -> State {
+    let next = update(
+        state,
+        Event::Asked {
+            ask: AskId(1),
+            team: team(),
+            intent: Intent::Resize {
+                track: asked.clone(),
+                by,
+            },
+        },
+    );
+    next.state.unwrap_or_else(|| state.clone())
+}
+
+/// The grid each tile of team 1 holds in the frame the stage shows it in as
+/// `asked` lays it, counted at its area: the cells its terminal is sized to.
+fn cells_shown(state: &State, asked: &TrackAsk) -> Vec<(PaneId, Grid)> {
+    let asks = std::slice::from_ref(&asked.frame);
+    let shown = framed(state, 1, asks, Some(asked.area)).expect("a frame");
+    shown.frames[0]
+        .tiles
+        .iter()
+        .map(|tile| (tile.pane, tile.cells.expect("counted at the area").grid))
+        .collect()
+}
+
+/// Released where the cursor `d` along the way `toward` — the part after
+/// the boundary for 1, before it for −1 — stands the boundary, every moving
+/// tile of the track of `asked` holds in the new frame the grid the track
+/// promised it there, and every other tile the grid it held; and the next
+/// press of the divider shows each moving tile the grid it holds. The state
+/// the release leaves, and the boundary's travel.
+fn assert_kept(state: &State, asked: &TrackAsk, d: f64, toward: f64) -> (State, f64) {
+    let track = track(state, 1, asked).expect("a track");
+    let way = if toward > 0.0 {
+        &track.after
+    } else {
+        &track.before
+    };
+    let by = toward * boundary(way, d);
+    let before = cells_shown(state, asked);
+    let next = released_by_the_machine(state, asked, by);
+    let after = cells_shown(&next, asked);
+    for &(pane, grid) in &after {
+        let moving = track.grids.iter().any(|tile| tile.pane == pane);
+        let promised = if moving {
+            grid_of(&track, pane.0, by)
+        } else {
+            before.iter().find(|(at, _)| *at == pane).expect("shown").1
+        };
+        assert_eq!(grid, promised, "{pane:?} released at {by} ({d} along)");
+    }
+    let again = super::track(&next, 2, asked).expect("a track");
+    for tile in &again.grids {
+        let held = after
+            .iter()
+            .find(|(at, _)| *at == tile.pane)
+            .expect("shown");
+        assert_eq!(
+            grid_of(&again, tile.pane.0, 0.0),
+            held.1,
+            "{:?} pressed again after {by}",
+            tile.pane
+        );
+    }
+    (next, by)
+}
+
+#[test]
+fn released_at_the_least_or_the_stop_each_tile_holds_the_grid_the_track_showed() {
+    let state = lead_and_others(CELL);
+    let to_the_stack = ask(&FIVE, &[], (1, 2), LAPTOP, false);
+    // At the least: the four of the stack 20 × 9 — and the next press counts
+    // them so, at their least, the boundary going no further their way.
+    let (next, by) = assert_kept(&state, &to_the_stack, 354.0, 1.0);
+    let track = track(&state, 1, &to_the_stack).expect("a track");
+    assert_eq!(by, track.after.least);
+    for pane in [2, 3, 4, 5] {
+        assert_eq!(grid_of(&track, pane, by), grid(20, 9), "{pane}");
+    }
+    let again = super::track(&next, 2, &to_the_stack).expect("a track");
+    for pane in [2, 3, 4, 5] {
+        assert_eq!(grid_of(&again, pane, 0.0), grid(20, 9), "{pane}");
+    }
+    assert!(again.after.least < 1e-9, "{:?}", again.after);
+    // At the stop: 40 columns — and the next press's way to the least is
+    // the 20 columns between, 160 px.
+    let (next, by) = assert_kept(&state, &to_the_stack, 194.0, 1.0);
+    assert_eq!(Some(by), track.after.stop);
+    assert_eq!(grid_of(&track, 2, by).cols, 40);
+    let again = super::track(&next, 2, &to_the_stack).expect("a track");
+    assert_eq!(grid_of(&again, 2, 0.0).cols, 40);
+    assert!(near(again.after.least, 160.0, 1e-9), "{:?}", again.after);
+    // Above the analyst, at the least: 84.5 px down, 64 × 4.
+    let above_the_analyst = ask(&FIVE, &[], (4, 5), LAPTOP, false);
+    let (next, by) = assert_kept(&state, &above_the_analyst, 85.0, 1.0);
+    assert_eq!(by, 84.5);
+    let track = super::track(&state, 1, &above_the_analyst).expect("a track");
+    assert_eq!(grid_of(&track, 5, by), grid(64, 4));
+    let again = super::track(&next, 2, &above_the_analyst).expect("a track");
+    assert_eq!(grid_of(&again, 5, 0.0), grid(64, 4));
+    // The plan's stage, at the analyst's stop: 53.5 px down, 67 × 8 — and
+    // the next press's way to the least is the 4 rows between, 64 px.
+    let above_the_analyst = ask(&FIVE, &[], (4, 5), WIDE, false);
+    let (next, by) = assert_kept(&state, &above_the_analyst, 60.0, 1.0);
+    assert_eq!(by, 53.5);
+    let track = super::track(&state, 1, &above_the_analyst).expect("a track");
+    assert_eq!(grid_of(&track, 5, by), grid(67, 8));
+    let again = super::track(&next, 2, &above_the_analyst).expect("a track");
+    assert_eq!(grid_of(&again, 5, 0.0), grid(67, 8));
+    assert!(near(again.after.least, 64.0, 1e-9), "{:?}", again.after);
+}
+
+/// The boundary's travel from the press at which the two parts the divider
+/// `asked` names stand between are equal, in the frame the stage shows team
+/// 1 in at `asked`'s area: half what the part after it spans past the part
+/// before it — each part's tiles spanning it whole.
+fn even_at(state: &State, asked: &TrackAsk, axis: Axis) -> f64 {
+    let shown = frame(
+        &CHROME,
+        &asked.frame,
+        &state.shape_of(&team(), &asked.frame.members),
+    );
+    let extent = |pane: PaneId| {
+        let tile = shown
+            .tiles
+            .iter()
+            .find(|tile| tile.pane == pane)
+            .expect("on a tile");
+        let (width, height) = tile.hole.at(&asked.area);
+        match axis {
+            Axis::Across => width,
+            Axis::Down => height,
+        }
+    };
+    (extent(asked.between.after) - extent(asked.between.before)) / 2.0
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    /// Whatever the stage, the team and the divider, released wherever the
+    /// cursor stands the boundary short of a release past the least size —
+    /// and further than 6 px from where the two it stands between are
+    /// equal — every moving tile holds in the new frame the grid the track
+    /// promised it there, and every other tile the grid it held; pressed
+    /// again, the track shows each tile the grid it holds.
+    #[test]
+    fn released_anywhere_on_the_way_each_tile_holds_the_grid_the_track_showed(
+        width in 800u32..=2600,
+        height in 500u32..=1500,
+        shape in 0usize..6,
+        pressed in 0usize..16,
+        toward in prop::sample::select(vec![-1.0, 1.0]),
+        place in 0usize..3,
+        along in 0.0f64..1.0,
+        alone in any::<bool>(),
+        scroller in any::<bool>(),
+    ) {
+        let cell = CellFacts {
+            track: if scroller { 15.0 } else { 0.0 },
+            ..CELL
+        };
+        // Lead and others of five, or the even grid of two to six.
+        let (state, members) = match shape {
+            0 => (lead_and_others(cell), FIVE.to_vec()),
+            n => {
+                let members: Vec<u64> = (1..=n as u64 + 1).collect();
+                (holding(Shape::Even, &members, cell), members)
+            }
+        };
+        let area = StageArea {
+            width: f64::from(width),
+            height: f64::from(height),
+        };
+        let shown = frame(
+            &CHROME,
+            &ask(&members, &[], (1, 2), area, false).frame,
+            &state.shape_of(&team(), &ids(&members)),
+        );
+        let divider = shown.dividers[pressed % shown.dividers.len()];
+        let at = (divider.between.before.0, divider.between.after.0);
+        let asked = ask(&members, &[], at, area, alone);
+        let track = track(&state, 1, &asked).expect("a track");
+        let way = if toward > 0.0 { &track.after } else { &track.before };
+        // The cursor's travel, to an eighth of a px, short of the release
+        // past the least size: anywhere, on the hold at the stop, or at the
+        // least size.
+        let reached = way.past - 24.0;
+        let d = match (place, way.stop) {
+            (1, Some(stop)) => stop + along * 24.0,
+            (2, _) => reached + along * 24.0,
+            _ => along * way.past,
+        };
+        let d = (d * 8.0).ceil() / 8.0;
+        let by = toward * boundary(way, d);
+        prop_assume!((by - even_at(&state, &asked, track.axis)).abs() > 6.0 + 1e-6);
+        assert_kept(&state, &asked, d, toward);
+    }
 }
