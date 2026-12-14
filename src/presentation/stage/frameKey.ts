@@ -25,7 +25,6 @@ import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
 import type { StageMeasure } from "../../ipc/generated/arrangement/StageMeasure";
 import type { TileAsk } from "../../ipc/generated/arrangement/TileAsk";
 import { visiblePanes } from "./onStage";
-import type { LineProperty } from "./stageCss";
 
 /** The ask of the open team of a workspace on the stage, and its key. */
 export interface StageAsk {
@@ -34,13 +33,10 @@ export interface StageAsk {
   key: string;
 }
 
-/** A frame and the ask it answers — and, while a divider's gesture rides
- * it, the grid's box's properties of the lines of it that ride the
- * gesture's line by a share of its way (`riddenFrame`). */
+/** A frame and the ask it answers. */
 export interface StageFrame {
   ask: FrameAsk;
   frame: Frame;
-  rides?: readonly LineProperty[];
 }
 
 /** How many members `ask` keeps on the grid: every one not hidden. A

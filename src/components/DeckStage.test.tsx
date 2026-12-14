@@ -577,20 +577,6 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
     expect(terminalProps("pane-2").paneId).toBe("pane-2");
   });
 
-  it("holds on its grid the lines a divider's gesture rides by a share of its way, over the frame's own", () => {
-    const ride = { name: "--kd-x2", value: "calc(0.5 * 100% + -3px + 0.5 * (var(--kd-x3) - calc(0.5 * 100% + -3px)))" } as const;
-    render({
-      workspaces: three,
-      specByPane: specs,
-      frameOf: (ws: Workspace, view: WorkspaceView | undefined) => {
-        const ask = askOf(ws, view);
-        return ask === null ? null : { ask, frame: sideBySide("pane-1", "pane-2", false), rides: [ride] };
-      },
-    });
-    expect(grid().style.getPropertyValue("--kd-x2")).toBe(ride.value);
-    expect(grid().style.getPropertyValue("--kd-x1")).toBe("calc(1 * 100% + 0px)");
-  });
-
   it("hands each member on a tile its tile's hole's form, the frame's own, down to its terminal, and one off the grid none", () => {
     const frame = sideBySide("pane-1", "pane-3", true);
     render({
@@ -847,6 +833,37 @@ describe("DeckStage — a divider's handles on the open team's stage", () => {
       ["", false],
     ]);
     expect(document.querySelector("main:nth-of-type(2) .deck__gesture")).toBeNull();
+    gesture.dispose();
+  });
+
+  it("holds on its grid the lines its press's picture rides by a share of the gesture's way, over the frame's own, while the picture is pinned there", async () => {
+    const measure = createStageMeasure();
+    measure.set({ area: { width: 1440, height: 860 }, n: 1, dock: false });
+    // pane-2's far edge goes half the boundary's way, as an edge inside a
+    // part that moves does.
+    const doors = trackDoor();
+    const gesture = createStageGesture({
+      track: async (ask) => {
+        const answer = await doors.door(ask);
+        return answer.kind === "answered" ? { ...answer, track: { ...answer.track, inner: [{ pane: "pane-2", edge: "right", share: 0.5 }] } } : answer;
+      },
+      frame: frameDoor().door,
+      stage: { shape: () => Promise.resolve({ kind: "unanswered" }) },
+      measure,
+    });
+    render({}, gesture);
+    const grid = present(document.querySelector<HTMLElement>("main:nth-of-type(1) .deck__grid"), "ws-1's grid");
+    const own = grid.style.getPropertyValue("--kd-x0");
+    // Pressed and moved past the start of a drag: the gesture starts.
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    act(() => void handles("ws-1")[0].dispatchEvent(pointerEvent("pointerdown", { clientX: 700, clientY: 300, buttons: 1 })));
+    act(() => void window.dispatchEvent(pointerEvent("pointermove", { clientX: 680, clientY: 300, buttons: 1 })));
+    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    const { rides } = present(gesture.getSnapshot(), "the press's picture");
+    expect(rides).toHaveLength(1);
+    for (const ride of rides) expect(grid.style.getPropertyValue(ride.name)).toBe(ride.value);
+    expect(grid.style.getPropertyValue("--kd-x0")).toBe(own);
     gesture.dispose();
   });
 });

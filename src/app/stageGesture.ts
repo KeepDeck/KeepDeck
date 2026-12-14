@@ -39,7 +39,7 @@ import type { StageArea } from "../ipc/generated/terminal/StageArea";
 import { log } from "../ipc/log";
 import type { StageFrame } from "../presentation/stage/frameKey";
 import { minimizedAsk } from "../presentation/stage/minimize";
-import { riddenFrame } from "../presentation/stage/stageCss";
+import { riddenFrame, type LineProperty } from "../presentation/stage/stageCss";
 import { releaseIntent } from "../presentation/stage/trackPoint";
 import type { StageActions } from "./stageActions";
 import { logFrameFault, type StageFrames } from "./stageFrames";
@@ -58,13 +58,14 @@ export interface GestureAsk {
 }
 
 /** The press's picture, pinned while the gesture lasts: the frame of `ask`
- * the gesture's line rides, with the lines riding it by a share of its way
- * (`riddenFrame`), on `workspaceId`'s stage, the divider's `track`, and the
- * frames a minimize of each way's side would leave — `after.before` of the
- * side before the divider, `after.after` of the side after it — each tile
- * with its cells. */
+ * the gesture's line rides, with the grid's box's properties of the lines
+ * riding it by a share of its way (`rides`, as `riddenFrame` lays them), on
+ * `workspaceId`'s stage, the divider's `track`, and the frames a minimize
+ * of each way's side would leave — `after.before` of the side before the
+ * divider, `after.after` of the side after it — each tile with its cells. */
 export interface PinnedGesture extends StageFrame {
   workspaceId: string;
+  rides: readonly LineProperty[];
   track: Track;
   after: { before: Frame; after: Frame };
 }
