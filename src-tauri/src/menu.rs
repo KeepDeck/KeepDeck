@@ -3,9 +3,10 @@
 //! Replaces Tauri's default menu so the deck owns its hotkeys: ⌘N creates a
 //! workspace, ⌘T spawns an agent, ⌘W closes the selected one (an empty
 //! workspace: the workspace itself), ⇧⌘W suspends it, ⇧⌘M toggles its
-//! maximize, and ⌘, opens Settings. The default menu binds ⌘W to "Close
-//! Window", and macOS resolves menu accelerators before the webview ever
-//! sees the key — so the deck can only own these chords by owning the menu.
+//! maximize, View → Minimize Agent (no chord) minimizes it, and ⌘, opens
+//! Settings. The default menu binds ⌘W to "Close Window", and macOS
+//! resolves menu accelerators before the webview ever sees the key — so the
+//! deck can only own these chords by owning the menu.
 //! The custom items don't act here: each is told to the webview as the one
 //! menu event, its action the payload, and the React side — which knows
 //! what's open, selected, or at cap — acts on it.
@@ -31,6 +32,8 @@ pub enum MenuAction {
     SuspendAgent,
     /// View → Toggle Maximize Agent (⇧⌘M).
     ToggleMaximize,
+    /// View → Minimize Agent (no shortcut).
+    MinimizeAgent,
     /// Settings… (⌘,) — the app submenu on macOS, File elsewhere.
     OpenSettings,
 }
@@ -43,12 +46,13 @@ impl MenuAction {
     /// Every action: the list an item is heard by (`event_for`). A test holds
     /// it to the page's generated `MenuAction`, which names every variant, so
     /// an action left out of it fails that test rather than going unheard.
-    const ALL: [MenuAction; 6] = [
+    const ALL: [MenuAction; 7] = [
         MenuAction::NewWorkspace,
         MenuAction::NewAgent,
         MenuAction::CloseAgent,
         MenuAction::SuspendAgent,
         MenuAction::ToggleMaximize,
+        MenuAction::MinimizeAgent,
         MenuAction::OpenSettings,
     ];
 
@@ -60,6 +64,7 @@ impl MenuAction {
             MenuAction::CloseAgent => "close-agent",
             MenuAction::SuspendAgent => "suspend-agent",
             MenuAction::ToggleMaximize => "toggle-maximize",
+            MenuAction::MinimizeAgent => "minimize-agent",
             MenuAction::OpenSettings => "settings",
         }
     }
@@ -90,6 +95,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         MenuItemBuilder::with_id(MenuAction::ToggleMaximize.id(), "Toggle Maximize Agent")
             .accelerator("CmdOrCtrl+Shift+M")
             .build(app)?;
+    let minimize_agent =
+        MenuItemBuilder::with_id(MenuAction::MinimizeAgent.id(), "Minimize Agent").build(app)?;
     let settings = MenuItemBuilder::with_id(MenuAction::OpenSettings.id(), "Settings…")
         .accelerator("CmdOrCtrl+,")
         .build(app)?;
@@ -140,6 +147,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     menu.append(
         &SubmenuBuilder::new(app, "View")
             .item(&toggle_maximize)
+            .item(&minimize_agent)
             .separator()
             .fullscreen()
             .build()?,

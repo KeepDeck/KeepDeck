@@ -4,4 +4,4 @@
  * What an item of ours asks the page to do: the payload of the one menu
  * event, read on the page as the generated `MenuAction`.
  */
-export type MenuAction = "newWorkspace" | "newAgent" | "closeAgent" | "suspendAgent" | "toggleMaximize" | "openSettings";
+export type MenuAction = "newWorkspace" | "newAgent" | "closeAgent" | "suspendAgent" | "toggleMaximize" | "minimizeAgent" | "openSettings";

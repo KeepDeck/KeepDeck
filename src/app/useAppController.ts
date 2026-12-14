@@ -377,6 +377,19 @@ export function useAppController(runtime: AppRuntime) {
         if (why !== null) pushAlert("Can't suspend this agent", why);
       });
     },
+    // The agent a chord acts on, minimized by the one door every minimize
+    // goes through; the door says its own refusal in the hint channel.
+    minimizeAgent: () => {
+      if (windows.modal) return;
+      const target = paneHotkeyTarget(
+        deck.workspaces,
+        deck.activeId,
+        deck.viewByWs,
+        agents,
+      );
+      if (!target) return;
+      void runtime.stageActions.minimize(target.wsId, target.paneId);
+    },
     toggleMaximize: () => {
       if (windows.modal) return;
       const target = maximizeHotkeyTarget(

@@ -37,6 +37,7 @@ describe("the native menu, on the host", () => {
       closeAgent: record("closeAgent"),
       suspendAgent: record("suspendAgent"),
       toggleMaximize: record("toggleMaximize"),
+      minimizeAgent: record("minimizeAgent"),
       openSettings: record("openSettings"),
     };
     function Probe() {
@@ -54,6 +55,7 @@ describe("the native menu, on the host", () => {
       ["close-agent", "closeAgent"],
       ["suspend-agent", "suspendAgent"],
       ["toggle-maximize", "toggleMaximize"],
+      ["minimize-agent", "minimizeAgent"],
       ["settings", "openSettings"],
     ];
     for (const [item] of items) {

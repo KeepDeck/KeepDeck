@@ -16,6 +16,9 @@ export interface MenuActions {
   suspendAgent(): void;
   /** View → Toggle Maximize Agent (⇧⌘M). */
   toggleMaximize(): void;
+  /** View → Minimize Agent (no shortcut) — off the grid, onto the tray;
+   * the last on its grid is refused by the door that minimizes. */
+  minimizeAgent(): void;
   /** Settings… (⌘,) — the app submenu on macOS, File elsewhere ([F6]). */
   openSettings(): void;
 }
@@ -34,6 +37,8 @@ function perform(action: MenuAction, actions: MenuActions): void {
       return actions.suspendAgent();
     case "toggleMaximize":
       return actions.toggleMaximize();
+    case "minimizeAgent":
+      return actions.minimizeAgent();
     case "openSettings":
       return actions.openSettings();
     default: {
