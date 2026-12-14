@@ -7,7 +7,8 @@
  *
  * - Only a tile that may be moved is grabbed (`movable`): none while a
  *   member is maximized, nor on a team of one.
- * - A press is a gesture from `STAGE_DRAG_START_PX` of travel; short of it,
+ * - A press, run as every press on the stage is (`useStagePress`), is a
+ *   gesture from `STAGE_DRAG_START_PX` of travel; short of it,
  *   it stays a click — the header's, which selects the tile. The drag holds
  *   the tile moved: the deck taking it off the grid ends it, as everything
  *   else the manager ends a drag for does — Escape, which reaches no
@@ -25,7 +26,6 @@
  */
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -37,10 +37,11 @@ import {
 import { dropBlockers } from "./dragDrop";
 import { useRuntimePart } from "./runtimeContext";
 import { pinnedOn, type PinnedGesture, type PinnedMove } from "./stageGesture";
+import { useStagePress } from "./useStagePress";
 import { keyboardAfterMove } from "../presentation/stage/afterMove";
 import { movable, moveAim, type MoveAim } from "../presentation/stage/dropZones";
 import type { StageFrame } from "../presentation/stage/frameKey";
-import { placeDragLabel, STAGE_DRAG_START_PX, useDragManager, type DragPoint } from "../ui/dragManager";
+import { placeDragLabel, type DragPoint } from "../ui/dragManager";
 
 /** A tile's move by its header, as the stage holds it. */
 export interface HeaderMove {
@@ -61,16 +62,6 @@ export interface HeaderMove {
   pinnedOn(workspaceId: string): PinnedMove | null;
 }
 
-/** A press of this stage's: how its session ends quietly, the pointer last
- * heard — none before the gesture starts — the frame asked to write it, and
- * whether it became a gesture. */
-interface Press {
-  end: () => void;
-  point: DragPoint | null;
-  frame: number;
-  started: boolean;
-}
-
 /** `pinned` if it is a move's picture; null for none, or another kind's. */
 function moving(pinned: PinnedGesture | null): PinnedMove | null {
   return pinned?.kind === "move" ? pinned : null;
@@ -80,14 +71,6 @@ function moving(pinned: PinnedGesture | null): PinnedMove | null {
  * one move's zones, what it lands is theirs. */
 function sameAim(a: MoveAim | null, b: MoveAim | null): boolean {
   return a === b || (a !== null && b !== null && a.target === b.target && a.how === b.how);
-}
-
-/** `press` over, the stage's press no more: no frame of it is written
- * after. */
-function over(press: Press, pressed: RefObject<Press | null>): void {
-  if (press.frame !== 0) cancelAnimationFrame(press.frame);
-  press.frame = 0;
-  if (pressed.current === press) pressed.current = null;
 }
 
 /**
@@ -101,7 +84,6 @@ export function useHeaderMove(
   nameOf: (paneId: string) => string,
   grid: RefCallback<HTMLElement>,
 ): HeaderMove {
-  const drags = useDragManager();
   const gesture = useRuntimePart("stageGesture");
   const focus = useRuntimePart("paneInputFocus");
   const pinned = useSyncExternalStore(gesture.subscribe, gesture.getSnapshot);
@@ -109,7 +91,8 @@ export function useHeaderMove(
   latest.current = { workspaceId, shown, nameOf };
   const box = useRef<HTMLElement | null>(null);
   const chipRef = useRef<HTMLDivElement | null>(null);
-  const pressed = useRef<Press | null>(null);
+  // Where the press's pointer was last heard: none with no press.
+  const { at: heard, begin } = useStagePress<DragPoint>();
   const [aim, setAim] = useState<MoveAim | null>(null);
   const aimed = useRef<MoveAim | null>(null);
   const [chip, setChip] = useState<{ name: string } | null>(null);
@@ -136,39 +119,28 @@ export function useHeaderMove(
   /** The pointer last heard written on the stage: the chip there, and the
    * zone under it aimed at. */
   const paint = useCallback(() => {
-    const point = pressed.current?.point ?? null;
+    const point = heard();
     if (point === null) return;
     if (chipRef.current !== null) placeDragLabel(chipRef.current, point);
     aimTo(aimAt(point));
-  }, [aimAt, aimTo]);
+  }, [aimAt, aimTo, heard]);
 
   const press = useCallback(
     (event: ReactPointerEvent, paneId: string) => {
       const { workspaceId, shown, nameOf } = latest.current;
       if (shown === null || !movable(shown.frame, paneId)) return;
       const asked = { workspaceId, team: shown.ask.team, ask: shown.ask, source: paneId };
-      const own: Press = { end: () => {}, point: null, frame: 0, started: false };
-      const end = drags.start(event.nativeEvent, {
+      begin(event, {
         source: "move",
         tiles: [paneId],
-        startThresholdPx: STAGE_DRAG_START_PX,
-        onStart: ({ current }) => {
-          own.started = true;
-          own.point = current;
+        at: ({ current }) => current,
+        paint,
+        start: () => {
           aimTo(null);
           setChip({ name: nameOf(paneId) });
           gesture.startMove(asked);
         },
-        onMove: ({ current }) => {
-          own.point = current;
-          if (own.frame !== 0) return;
-          own.frame = requestAnimationFrame(() => {
-            own.frame = 0;
-            if (pressed.current === own) paint();
-          });
-        },
-        onDrop: ({ current }) => {
-          over(own, pressed);
+        drop: ({ current }) => {
           setChip(null);
           // One aim, where the pointer let go: the one the preview shows
           // while its release is written, and the one released.
@@ -179,19 +151,13 @@ export function useHeaderMove(
             if (pane !== null) focus.requestFocus(pane);
           });
         },
-        onCancel: () => {
-          over(own, pressed);
+        cancel: () => {
           setChip(null);
           aimTo(null);
-          gesture.cancel();
         },
       });
-      // A press refused leaves the stage's own press, and its end, as they were.
-      if (end === null) return;
-      own.end = end;
-      pressed.current = own;
     },
-    [aimAt, aimTo, drags, focus, gesture, paint],
+    [aimAt, aimTo, begin, focus, gesture, paint],
   );
 
   const gridRef = useCallback(
@@ -207,18 +173,6 @@ export function useHeaderMove(
   useLayoutEffect(() => {
     paint();
   });
-
-  // The stage going ends its press quietly, and the gesture with it.
-  useEffect(
-    () => () => {
-      const own = pressed.current;
-      if (own === null) return;
-      over(own, pressed);
-      own.end();
-      if (own.started) gesture.cancel();
-    },
-    [gesture],
-  );
 
   const pinnedHere = useCallback((on: string) => moving(pinnedOn(pinned, on)), [pinned]);
 

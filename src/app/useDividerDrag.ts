@@ -5,7 +5,8 @@
  * between what moves written straight on the stage — no render asked for
  * it.
  *
- * - A press is a gesture from `STAGE_DRAG_START_PX` of travel; short of it,
+ * - A press, run as every press on the stage is (`useStagePress`), is a
+ *   gesture from `STAGE_DRAG_START_PX` of travel; short of it,
  *   it stays a click. A divider's drag holds the two members the divider
  *   stands between; a corner's, those of the first divider of each axis
  *   that meets there, each once: the deck taking any off the grid ends it,
@@ -43,7 +44,6 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type RefCallback,
-  type RefObject,
 } from "react";
 import type { Corner } from "../ipc/generated/arrangement/Corner";
 import type { Divider } from "../ipc/generated/arrangement/Divider";
@@ -51,9 +51,9 @@ import type { Frame } from "../ipc/generated/arrangement/Frame";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
 import { cornerMembers, cornerNearest, gestureLine, lineAxis, type LineProperty } from "../presentation/stage/stageCss";
 import { cornerPoint, cornerView, gestureView, trackPoint, type GestureTile, type Travel } from "../presentation/stage/trackPoint";
-import { STAGE_DRAG_START_PX, useDragManager } from "../ui/dragManager";
 import { useRuntimePart } from "./runtimeContext";
 import { pinnedOn, type CornerGestureAsk, type GestureAsk, type PinnedGesture, type PinnedTrack } from "./stageGesture";
+import { useStagePress } from "./useStagePress";
 
 /** A divider's drag, and a corner's, as the stage holds them. */
 export interface DividerDrag {
@@ -76,16 +76,6 @@ export interface DividerDrag {
   /** The press's picture while a divider's or a corner's gesture pins it
    * on `workspaceId`'s stage; null with none pinned there. */
   pinnedOn(workspaceId: string): PinnedTrack | null;
-}
-
-/** A press of this stage's: how its session ends quietly, the travel last
- * heard, across and down — none before the first move — the frame asked
- * to write it, and whether it became a gesture. */
-interface Press {
-  end: () => void;
-  travel: Travel | null;
-  frame: number;
-  started: boolean;
 }
 
 /** What a label was last written: its text and its dimming. */
@@ -149,20 +139,11 @@ function cornerGestureAsk({ workspaceId, ask }: { workspaceId: string; ask: Fram
   return ask === null ? null : { workspaceId, team: ask.team, ask, corner, alone: alt };
 }
 
-/** `press` over, the stage's press no more: no frame of it is written
- * after. */
-function over(press: Press, pressed: RefObject<Press | null>): void {
-  if (press.frame !== 0) cancelAnimationFrame(press.frame);
-  press.frame = 0;
-  if (pressed.current === press) pressed.current = null;
-}
-
 /**
  * The divider drag of `workspaceId`'s stage, whose open team is framed as
  * `ask` — none at the cards level — its members named by `nameOf`.
  */
 export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf: (paneId: string) => string | null): DividerDrag {
-  const drags = useDragManager();
   const gesture = useRuntimePart("stageGesture");
   const pinned = useSyncExternalStore(gesture.subscribe, gesture.getSnapshot);
   const latest = useRef({ workspaceId, ask, nameOf });
@@ -170,7 +151,8 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
   const box = useRef<HTMLElement | null>(null);
   const labels = useRef(new Map<string, HTMLElement>());
   const written = useRef(new WeakMap<HTMLElement, Written>());
-  const pressed = useRef<Press | null>(null);
+  // The press's travel, across and down: none before its first move.
+  const { at: travelled, begin: pressed } = useStagePress<Travel>();
   const overwritten = useRef<Overwritten | null>(null);
 
   /** The gesture's lines handed back to the grid as React wrote them. */
@@ -183,7 +165,7 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
 
   /** The press's travel written on the stage, if its picture is pinned. */
   const paint = useCallback(() => {
-    const travel = pressed.current?.travel ?? null;
+    const travel = travelled();
     const shown = tracked(gesture.getSnapshot());
     const grid = box.current;
     if (travel === null || shown === null || grid === null) return;
@@ -201,46 +183,16 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
       if (last?.dim !== tile.dim) label.toggleAttribute("data-dim", tile.dim);
       written.current.set(label, { text: tile.text, dim: tile.dim });
     }
-  }, [gesture, handBack]);
+  }, [gesture, handBack, travelled]);
 
   /** `event`'s press of a `source` handed to the drag manager, holding
    * `tiles`: from STAGE_DRAG_START_PX on, a gesture begun by `start`, its
    * travel written at most once a frame, let go by `release` with the
    * travel at the drop, or called off. */
   const begin = useCallback(
-    (event: ReactPointerEvent, source: "divider" | "corner", tiles: readonly string[], start: () => void, release: (travel: Travel) => void) => {
-      const own: Press = { end: () => {}, travel: null, frame: 0, started: false };
-      const end = drags.start(event.nativeEvent, {
-        source,
-        tiles,
-        startThresholdPx: STAGE_DRAG_START_PX,
-        onStart: () => {
-          own.started = true;
-          start();
-        },
-        onMove: ({ delta }) => {
-          own.travel = delta;
-          if (own.frame !== 0) return;
-          own.frame = requestAnimationFrame(() => {
-            own.frame = 0;
-            if (pressed.current === own) paint();
-          });
-        },
-        onDrop: ({ delta }) => {
-          over(own, pressed);
-          release(delta);
-        },
-        onCancel: () => {
-          over(own, pressed);
-          gesture.cancel();
-        },
-      });
-      // A press refused leaves the stage's own press, and its end, as they were.
-      if (end === null) return;
-      own.end = end;
-      pressed.current = own;
-    },
-    [drags, gesture, paint],
+    (event: ReactPointerEvent, source: "divider" | "corner", tiles: readonly string[], start: () => void, release: (travel: Travel) => void) =>
+      pressed(event, { source, tiles, at: ({ delta }) => delta, paint, start, drop: ({ delta }) => release(delta) }),
+    [paint, pressed],
   );
 
   const press = useCallback(
@@ -329,18 +281,6 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
         if (was !== null && was.shown !== gesture.getSnapshot()) handBack();
       }),
     [gesture, handBack],
-  );
-
-  // The stage going ends its press quietly, and the gesture with it.
-  useEffect(
-    () => () => {
-      const own = pressed.current;
-      if (own === null) return;
-      over(own, pressed);
-      own.end();
-      if (own.started) gesture.cancel();
-    },
-    [gesture],
   );
 
   const pinnedHere = useCallback((on: string) => tracked(pinnedOn(pinned, on)), [pinned]);
