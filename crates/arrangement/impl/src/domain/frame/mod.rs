@@ -17,6 +17,10 @@
 //!   cover the box but for the padding and the gaps.
 //! - ONE LINE, ONE FORM. Boundaries whose forms are equal to the bit are one
 //!   line of the frame.
+//! - A VIEW SAYS WHAT IT CHANGES. Asked with the view the stage shows now, a
+//!   frame names the members whose tiles change: new to the tiles, or
+//!   standing at other edges or with another hole — so a tray's row that
+//!   comes or goes changes every tile.
 
 use keepdeck_lifecycle_api::{PaneId, TeamId};
 use keepdeck_terminal_api::HoleForm;
@@ -41,6 +45,11 @@ pub struct FrameAsk {
     pub team: TeamId,
     pub members: Vec<PaneId>,
     pub view: StageView,
+    /// The view the stage shows the team in now, when the frame is asked of
+    /// a view it would make: the frame then says which tiles change.
+    #[serde(default)]
+    #[ts(optional)]
+    pub was: Option<StageView>,
 }
 
 /// How the stage shows a team: the members it keeps off the grid
@@ -97,6 +106,12 @@ pub struct Frame {
     pub down: Vec<Line>,
     pub tiles: Vec<Tile>,
     pub tray: bool,
+    /// Asked with `was`: the members whose tiles change from its frame, in
+    /// the deck's order — a tile new to the frame, or one whose edges or
+    /// hole differ. None otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub changed: Option<Vec<PaneId>>,
 }
 
 /// The `frames` asked for, in the order asked, as of the arrangement's state
@@ -120,9 +135,21 @@ pub enum FrameRefusal {
 }
 
 /// The frame of the team `ask` names in `shape`, laid with `chrome`'s gap
-/// and padding, each tile's hole inside `chrome`'s border and header.
+/// and padding, each tile's hole inside `chrome`'s border and header — and,
+/// asked with the view it `was` in, the members whose tiles change from the
+/// frame of that view, laid in the same shape with the same chrome.
 pub fn frame(chrome: &Chrome, ask: &FrameAsk, shape: &Shape) -> Frame {
-    lay(chrome, &ask.members, &ask.view, shape)
+    let now = lay(chrome, &ask.members, &ask.view, shape);
+    match &ask.was {
+        None => now,
+        Some(was) => {
+            let was = lay(chrome, &ask.members, was, shape);
+            Frame {
+                changed: Some(changed(&was, &now)),
+                ..now
+            }
+        }
+    }
 }
 
 /// The frames of `asks`, in their order, as of the arrangement's `state`
@@ -185,6 +212,50 @@ pub(super) fn lay(chrome: &Chrome, members: &[PaneId], view: &StageView, shape: 
         down: down.lines,
         tiles,
         tray,
+        changed: None,
+    }
+}
+
+/// The members whose tiles change from the frame `was` to the frame `now`,
+/// in `now`'s order — the deck's: a tile `was` has not, or one whose edges
+/// stand at other forms or whose hole differs. Only tiles `now` has: one
+/// that leaves the tiles is not drawn. Both frames are laid by [`lay`], so a
+/// tile that stays is the same to the bit — and a tray's row that comes or
+/// goes changes every hole.
+pub(super) fn changed(was: &Frame, now: &Frame) -> Vec<PaneId> {
+    now.tiles
+        .iter()
+        .filter(|tile| {
+            was.tiles
+                .iter()
+                .find(|before| before.pane == tile.pane)
+                .is_none_or(|before| form(was, before) != form(now, tile))
+        })
+        .map(|tile| tile.pane)
+        .collect()
+}
+
+/// The form of `tile` of `frame`: its four edges, each at the form its line
+/// and px stand at, and its hole.
+fn form(frame: &Frame, tile: &Tile) -> ([Line; 4], HoleForm) {
+    (
+        [
+            at(&frame.across, tile.left),
+            at(&frame.across, tile.right),
+            at(&frame.down, tile.top),
+            at(&frame.down, tile.bottom),
+        ],
+        tile.hole,
+    )
+}
+
+/// The form `edge` stands at on an axis laid with `lines`: its line's, `px`
+/// past it.
+fn at(lines: &[Line], edge: Edge) -> Line {
+    let line = lines[edge.line as usize];
+    Line {
+        of: line.of,
+        px: line.px + edge.px,
     }
 }
 
@@ -429,11 +500,7 @@ impl Axis {
 
     /// The form `edge` stands at: its line's, `px` past it.
     fn form(&self, edge: Edge) -> Line {
-        let line = self.lines[edge.line as usize];
-        Line {
-            of: line.of,
-            px: line.px + edge.px,
-        }
+        at(&self.lines, edge)
     }
 
     /// The index of `line`: of the line laid already whose form is the same

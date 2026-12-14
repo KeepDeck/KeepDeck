@@ -519,6 +519,7 @@ fn spot_at_reference(shape: &Shape, members: &[Member], pane: PaneId) -> Option<
             hidden: Vec::new(),
             maximized: None,
         },
+        was: None,
     };
     let laid = frame(&AT.chrome, &ask, shape);
     let stage = AT.stage();

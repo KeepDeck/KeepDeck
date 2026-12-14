@@ -156,6 +156,7 @@ fn team_asked() -> FrameAsk {
             hidden: Vec::new(),
             maximized: None,
         },
+        was: None,
     }
 }
 

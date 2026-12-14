@@ -126,6 +126,7 @@ fn counted(pane: u64, members: &[u64], view: StageView, area: StageArea) -> Fit 
             team: TeamId("team-1".into()),
             members: panes(members),
             view,
+            was: None,
         },
         &Shape::Even,
     );
@@ -421,6 +422,7 @@ fn a_tile_s_first_size_is_counted_in_its_team_s_shape_as_the_arrangement_reconci
             team,
             members: panes(&[1, 2, 3, 4]),
             view: view(&[], None),
+            was: None,
         },
         &stood,
     );

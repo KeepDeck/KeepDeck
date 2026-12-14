@@ -61,6 +61,7 @@ fn ask(team: &str, members: &[u64]) -> FrameAsk {
             hidden: Vec::new(),
             maximized: None,
         },
+        was: None,
     }
 }
 

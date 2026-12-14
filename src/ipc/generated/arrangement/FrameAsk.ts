@@ -7,4 +7,9 @@ import type { StageView } from "./StageView";
  * What a frame is asked for: a `team`, its `members` in the deck's order,
  * and the `view` the stage shows them in.
  */
-export type FrameAsk = { team: TeamId, members: Array<PaneId>, view: StageView, };
+export type FrameAsk = { team: TeamId, members: Array<PaneId>, view: StageView, 
+/**
+ * The view the stage shows the team in now, when the frame is asked of
+ * a view it would make: the frame then says which tiles change.
+ */
+was?: StageView, };
