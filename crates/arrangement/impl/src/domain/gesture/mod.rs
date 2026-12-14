@@ -61,8 +61,9 @@
 //!   sides of the ways past it, both boundaries' together when both are,
 //!   the members of each once, in the deck's order. Released short of it,
 //!   each boundary moves the shares of its pairs by its own travel and
-//!   stands them equal by its own pair, the two in one tree; double-clicked,
-//!   both even their splits out ([`corner`]).
+//!   stands them equal by its own pair, the two in one tree — but one that
+//!   did not go, which stands as it stood; double-clicked, both even their
+//!   splits out ([`corner`]).
 //!
 //! [`fix`]: super::fix::fix
 
@@ -652,7 +653,7 @@ fn split_between(tree: &mut Tree, between: Between) -> Option<(&mut [Part], usiz
 /// gone from the second to the first: their sum the same to the bit — the
 /// larger of the two as the move makes it, the smaller what it leaves of
 /// the sum, a difference a float holds exactly. With none moved, the two as
-/// they weigh, to the bit: a boundary of a corner that did not go leaves
+/// they weigh, to the bit: a boundary released where it was pressed leaves
 /// its pairs as they stand.
 fn shifted(first: f64, second: f64, moved: f64) -> (f64, f64) {
     if moved == 0.0 {

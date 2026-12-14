@@ -947,6 +947,11 @@ fn a_release_that_moves_no_weight_or_leaves_a_part_none_lays_nothing() {
     let shape = Shape::Custom(hidden_between());
     let asked = ask(&[1, 2, 3], &[3], (1, 2), WIDE, false);
     assert_eq!(release(&shape, &asked, 0.0), None, "no weight moved");
+    // 0.6 to 1.4, the sum less the one not the other to the bit: released
+    // where it was pressed, it stands as it weighs.
+    let bits = Shape::Custom(split(Axis::Across, vec![(0.6, leaf(1)), (1.4, leaf(2))]));
+    let pair = ask(&[1, 2], &[], (1, 2), WIDE, false);
+    assert_eq!(release(&bits, &pair, 0.0), None, "to the bit");
     // 2 spans 545.6 px: past it, 2 would weigh nothing or less.
     assert_eq!(release(&shape, &asked, 545.6), None);
     assert_eq!(release(&shape, &asked, 600.0), None);

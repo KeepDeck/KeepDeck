@@ -487,6 +487,37 @@ fn each_boundary_of_a_corner_stands_its_pairs_equal_by_its_own_pair() {
     assert_ne!(weights_beside(&near, 1), [1.0, 1.0]);
 }
 
+#[test]
+fn a_boundary_of_a_corner_the_cursor_did_not_move_stands_as_it_stood_however_near_equal() {
+    // 1 and 2 over 3 and 4, each boundary within 6 px of where its pair is
+    // equal: 1.005 to 0.995 across, 3.4 px; 1.01 to 0.99 down, 4.3 px.
+    let row = |pair: [u64; 2]| {
+        split(
+            Axis::Across,
+            vec![(1.005, leaf(pair[0])), (0.995, leaf(pair[1]))],
+        )
+    };
+    let near = Shape::Custom(split(
+        Axis::Down,
+        vec![(1.01, row([1, 2])), (0.99, row([3, 4]))],
+    ));
+    let cross = corner(&[1, 2, 3, 4], &[], (1, 2), (2, 3), false);
+    // Straight across: the rows stand as they weigh, to the bit.
+    let across = release(&near, &cross, (100.0, 0.0)).expect("the boundary across moved");
+    assert_eq!(row_weights(&across), [1.01, 0.99]);
+    assert!(weights_beside(&across, 1)[0] > 1.005, "{across:?}");
+    // Straight down: the columns of both rows do.
+    let down = release(&near, &cross, (0.0, 100.0)).expect("the boundary down moved");
+    for pane in [1, 3] {
+        assert_eq!(weights_beside(&down, pane), [1.005, 0.995], "{pane}");
+    }
+    assert!(row_weights(&down)[0] > 1.01, "{down:?}");
+    // A px of travel is a release of it: within 6 px, it stands equal.
+    let moved = release(&near, &cross, (100.0, 1.0)).expect("both moved");
+    assert_eq!(row_weights(&moved), [1.0, 1.0]);
+    assert_eq!(release(&near, &cross, (0.0, 0.0)), None, "no travel");
+}
+
 /// The weights of the parts of `tree`, a split of rows.
 fn row_weights(tree: &Tree) -> Vec<f64> {
     let Tree::Split { parts, .. } = tree else {

@@ -143,9 +143,11 @@ fn presses<'a>(picture: &'a Picture, ask: &CornerAsk, gap: f64) -> Option<(Press
 /// press's picture was: each boundary released as its own divider's is,
 /// by its own travel — standing its pairs equal by its own pair, as far as
 /// its track counted with `cell` reaches — the two on one tree. A
-/// boundary's pairs stand in splits of its own axis, so neither touches
-/// the other's. None when that changes nothing: no such corner, no weight
-/// moved, or a part left with none.
+/// boundary that did not go, its travel 0, is not released: its pairs
+/// stand as they weigh, to the bit, however near equal they are, as its
+/// track showed them at the press. A boundary's pairs stand in splits of
+/// its own axis, so neither touches the other's. None when that changes
+/// nothing: no such corner, no weight moved, or a part left with none.
 pub fn corner_released(
     shape: &Shape,
     chrome: &Chrome,
@@ -156,8 +158,12 @@ pub fn corner_released(
     let picture = picture(chrome, shape, &ask.frame)?;
     let (across, down) = presses(&picture, ask, chrome.gap)?;
     reshaped(&picture, |tree| {
-        shares_on(&across, tree, &ask.area, cell, by.across)?;
-        shares_on(&down, tree, &ask.area, cell, by.down)
+        for (press, by) in [(&across, by.across), (&down, by.down)] {
+            if by != 0.0 {
+                shares_on(press, tree, &ask.area, cell, by)?;
+            }
+        }
+        Some(())
     })
 }
 
