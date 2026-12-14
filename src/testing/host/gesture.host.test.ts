@@ -29,8 +29,9 @@ import { displayed, heardFrom, laid, paneShell, type Laid } from "./terminals";
 /** The stage a scenario's gesture is asked at: 800 × 500 px. */
 const STAGE = { width: 800, height: 500 };
 
-/** A release this far from the press, in px — well short of any stop: the
- * boundary goes with the cursor. */
+/** A release this far from the press, in px — past the hold of the even
+ * place it was pressed at, well short of any stop: the boundary goes with
+ * the cursor. */
 const FAR = 40;
 
 /** A corner's release this far down from the press, in px — two cells of
@@ -38,8 +39,8 @@ const FAR = 40;
  * with the cursor. */
 const FAR_DOWN = 32;
 
-/** A release this close to the press, in px: within 6 px of where the even
- * grid stands the boundary. */
+/** A release this close to the press, in px: within the hold of the place
+ * the even grid stands the boundary at — it stands there. */
 const NEAR = 5;
 
 const DONE = { kind: "done" } as const;
@@ -210,7 +211,7 @@ describe("a divider's release, on the host", () => {
     expect(d.runtime.hints.current()).toBeNull();
   });
 
-  it("writes nothing for a release within 6 px of the even grid, and a release further as two shares of the divider's neighbours — the team's own shape, the press's picture kept until the stage holds the frame of the state it made", async () => {
+  it("holds the boundary at the even grid near the press and writes nothing for a release there, and a release further as two shares of the divider's neighbours — the team's own shape, the press's picture kept until the stage holds the frame of the state it made", async () => {
     const d = (deck = await startDeck(host(), {}, { stage: STAGE }));
     const { ws, team, lead, first, second } = await threeUp(d);
     const gesture = d.runtime.stageGesture;
@@ -222,15 +223,15 @@ describe("a divider's release, on the host", () => {
     const evenShape = await shapeOf(d, team);
     expect(evenShape).toMatchObject({ custom: false, undo: null });
 
-    // Released within 6 px of where the even grid stands it: the door says
-    // nothing changed, the machine keeps no row of the team, and nothing is
-    // shown — the stage's frame as it was.
+    // Released near where the even grid stands it, the boundary held
+    // there: the door says nothing changed, the machine keeps no row of the
+    // team, and nothing is shown — the stage's frame as it was.
     let mark = host().tape.length;
     const near = await pinned(d, pressOf(ws, team, even, divider));
-    expect(trackPoint(near.track, NEAR)).toEqual({ by: NEAR, way: "after", mark: "free" });
+    expect(trackPoint(near.track, NEAR)).toEqual({ by: 0, way: "after", mark: "free" });
     await gesture.release(NEAR);
     expect(callsOf(host(), "arrangement_ask", mark)).toEqual([
-      { team, intent: { kind: "resize", track: { frame: even.ask, area: STAGE, between: divider.between, alone: false }, by: NEAR } },
+      { team, intent: { kind: "resize", track: { frame: even.ask, area: STAGE, between: divider.between, alone: false }, by: 0 } },
     ]);
     expect(answersTo(host(), "arrangement_ask", mark)).toEqual([{ rev: expect.any(Number), outcome: { kind: "unchanged" } }]);
     expect(await shapeOf(d, team)).toEqual(evenShape);

@@ -3,8 +3,8 @@ use keepdeck_terminal_api::{cells_of, CellFacts, CellMetrics, Grid, StageArea};
 use proptest::prelude::*;
 
 use super::{
-    equalized, pair_in, released, split_between, track, InnerDivider, InnerEdge, Rider, TileEdge,
-    Track, TrackAsk, TrackRefusal, Way,
+    equalized, holds, pair_in, path, picture, press, released, split_between, track, InnerDivider,
+    InnerEdge, Piece, Rider, TileEdge, Track, TrackAsk, TrackRefusal, Way,
 };
 use crate::domain::chrome::Reference;
 use crate::domain::even::is_even;
@@ -1535,5 +1535,194 @@ fn a_split_inside_a_part_that_moves_goes_its_share_of_the_way_where_the_release_
             across(&after, now.right),
             1e-9
         ));
+    }
+}
+
+/// A way whose boundary goes along `pieces`, its least size far off.
+fn walked(pieces: Vec<Piece>) -> Way {
+    Way {
+        pieces,
+        stop: None,
+        least: 1000.0,
+        past: 1024.0,
+        side: Vec::new(),
+        holders: Vec::new(),
+    }
+}
+
+#[test]
+fn the_boundary_is_pulled_to_a_place_of_equal_shares_stands_there_and_is_let_go() {
+    // Free to 12 px before it; pulled in over 6 px at twice the pace; held
+    // for 12 px, 6 before it and 6 past it; let go over 6 px; free again.
+    let way = walked(path(None, &[100.0]));
+    for (d, at) in [
+        (50.0, 50.0),
+        (88.0, 88.0),
+        (91.0, 94.0),
+        (94.0, 100.0),
+        (100.0, 100.0),
+        (106.0, 100.0),
+        (109.0, 106.0),
+        (112.0, 112.0),
+        (150.0, 150.0),
+    ] {
+        assert!(near(boundary(&way, d), at, EPSILON), "{d}: {way:?}");
+    }
+    assert_whole_and_onward(&way);
+    // At the press: held from it, let go the same way.
+    let way = walked(path(None, &[0.0]));
+    for (d, at) in [
+        (0.0, 0.0),
+        (3.0, 0.0),
+        (6.0, 0.0),
+        (9.0, 6.0),
+        (12.0, 12.0),
+        (40.0, 40.0),
+    ] {
+        assert!(near(boundary(&way, d), at, EPSILON), "{d}: {way:?}");
+    }
+    assert_whole_and_onward(&way);
+    // Beside a stop, each in its turn.
+    let way = walked(path(Some(300.0), &[100.0, 500.0]));
+    assert_eq!(boundary(&way, 100.0), 100.0);
+    assert_eq!(boundary(&way, 324.0), 300.0);
+    assert_eq!(boundary(&way, 500.0), 500.0);
+    assert_whole_and_onward(&way);
+}
+
+#[test]
+fn a_place_of_equal_shares_is_held_clear_of_the_press_the_least_size_and_one_held_a_stop_touching_one_skipped(
+) {
+    let (none, least): (Vec<f64>, f64) = (Vec::new(), 600.0);
+    let held = |equal: &[f64]| holds(equal, f64::INFINITY, least).0;
+    // At the press, or its pull and hold, 12 px, clear of it.
+    assert_eq!(held(&[0.0]), [0.0]);
+    assert_eq!(held(&[1e-9]), none);
+    assert_eq!(held(&[12.0]), [12.0]);
+    assert_eq!(held(&[11.9]), none);
+    // Its pull and hold short of the least size.
+    assert_eq!(held(&[588.0]), [588.0]);
+    assert_eq!(held(&[588.1]), none);
+    // Two whose pulls touch: the first, as they are given.
+    assert_eq!(held(&[120.0, 100.0]), [120.0]);
+    assert_eq!(held(&[100.0, 124.0]), [100.0, 124.0]);
+    // A stop whose hold and catch-up, 48 px, touch one's pull is skipped.
+    assert_eq!(holds(&[300.0], 312.0, least), (vec![300.0], None));
+    assert_eq!(holds(&[300.0], 312.1, least), (vec![300.0], Some(312.1)));
+    assert_eq!(holds(&[300.0], 240.0, least), (vec![300.0], None));
+    assert_eq!(holds(&[300.0], 239.9, least), (vec![300.0], Some(239.9)));
+    // With none held, the stop as it stood: clear of the press and the least.
+    assert_eq!(holds(&[], 23.9, least), (none.clone(), None));
+    assert_eq!(holds(&[], 300.0, least), (none.clone(), Some(300.0)));
+    assert_eq!(holds(&[], 576.1, least), (none, None));
+}
+
+/// 1, 2, 3 across, weighing 2, 1 and 1.
+fn two_one_one() -> Shape {
+    Shape::Custom(split(
+        Axis::Across,
+        vec![(2.0, leaf(1)), (1.0, leaf(2)), (1.0, leaf(3))],
+    ))
+}
+
+/// The travels `way` holds the boundary at — its stop's aside — as they
+/// come.
+fn held_on(way: &Way) -> Vec<f64> {
+    way.pieces
+        .iter()
+        .filter(|piece| piece.rate == 0.0 && Some(piece.at) != way.stop)
+        .map(|piece| piece.at)
+        .collect()
+}
+
+#[test]
+fn a_track_holds_where_its_split_and_where_its_pair_stand_in_equal_shares_and_a_release_there_lands_so(
+) {
+    // 1|2 at a half of the row: where 1 and 2 weigh the same, three eighths
+    // — the nearer; where the three do, a third.
+    let shape = two_one_one();
+    let state = holding(shape.clone(), &[1, 2, 3], CELL);
+    let asked = ask(&[1, 2, 3], &[], (1, 2), WIDE, false);
+    let track = track(&state, 1, &asked).expect("a track");
+    let held = held_on(&track.before);
+    assert_eq!(held.len(), 2, "{:?}", track.before);
+    assert!(held_on(&track.after).is_empty(), "{:?}", track.after);
+    let pair = release(&shape, &asked, -held[0]).expect("a tree");
+    assert_eq!(weights_beside(&pair, 1), [1.5, 1.5, 1.0]);
+    let thirds = release(&shape, &asked, -held[1]).expect("a tree");
+    let weights = weights_beside(&thirds, 1);
+    assert!(near(weights[0], 4.0 / 3.0, EPSILON), "{weights:?}");
+    assert_eq!((weights[0] + weights[1], weights[2]), (3.0, 1.0));
+}
+
+#[test]
+fn a_release_at_each_line_s_place_in_turn_stands_the_split_in_equal_shares_to_the_bit() {
+    let shape = two_one_one();
+    let first = ask(&[1, 2, 3], &[], (1, 2), WIDE, false);
+    let state = holding(shape.clone(), &[1, 2, 3], CELL);
+    let at = held_on(&track(&state, 1, &first).expect("a track").before)[1];
+    let third = release(&shape, &first, -at).expect("a tree");
+    // 2|3 now: where the three weigh the same, 1|2 at its own place already.
+    let shape = Shape::Custom(third);
+    let second = ask(&[1, 2, 3], &[], (2, 3), WIDE, false);
+    let state = holding(shape.clone(), &[1, 2, 3], CELL);
+    let held = held_on(&track(&state, 1, &second).expect("a track").before);
+    assert_eq!(
+        held.len(),
+        1,
+        "one place: the split's and the pair's are one"
+    );
+    let even = release(&shape, &second, -held[0]).expect("a tree");
+    let weights = weights_beside(&even, 1);
+    assert_eq!(weights, [weights[0]; 3], "to the bit");
+    assert!(near(weights[0], 4.0 / 3.0, EPSILON), "{weights:?}");
+}
+
+#[test]
+fn a_place_is_held_only_where_every_moving_divider_has_one_of_its_kind_within_6_px() {
+    // Five in the even grid: 1 2 3 over 4 5. 1|2 moved 229 px right stands
+    // a third of a px short of 4|5: one line, linked. 4 and 5 are equal
+    // where they stand; 1 and 2, and the three of their row, 229 px back.
+    let alone = ask(&FIVE, &[], (1, 2), WIDE, true);
+    let shape = Shape::Custom(release(&Shape::Even, &alone, 229.0).expect("a tree"));
+    let held = |asked: &TrackAsk| {
+        let pictured = picture(&CHROME, &shape, &asked.frame).expect("a picture");
+        let pressed = press(
+            &pictured,
+            &[asked.between],
+            asked.alone,
+            CHROME.gap,
+            &asked.area,
+        )
+        .expect("a press");
+        pressed.equal(&asked.area)
+    };
+    let own = held(&ask(&FIVE, &[], (4, 5), WIDE, true));
+    assert_eq!(own.len(), 2, "both kinds, one place: {own:?}");
+    assert!(own.iter().all(|at| at.abs() < 1.0), "{own:?}");
+    assert_eq!(
+        held(&ask(&FIVE, &[], (4, 5), WIDE, false)),
+        Vec::<f64>::new()
+    );
+}
+
+#[test]
+fn a_line_at_a_place_of_equal_shares_holds_there_from_the_press_both_ways() {
+    // Two equal across, and two equal over a third twice as tall: each
+    // pressed where they stand equal — the stack's line held on down at a
+    // third of it too.
+    let two = Shape::Custom(split(Axis::Across, vec![(1.0, leaf(1)), (1.0, leaf(2))]));
+    let stack = Shape::Custom(split(
+        Axis::Down,
+        vec![(1.0, leaf(1)), (1.0, leaf(2)), (2.0, leaf(3))],
+    ));
+    for (shape, members) in [(two, &[1, 2][..]), (stack, &[1, 2, 3][..])] {
+        let state = holding(shape, members, CELL);
+        let track = track(&state, 1, &ask(members, &[], (1, 2), WIDE, false)).expect("a track");
+        for way in [&track.before, &track.after] {
+            assert_eq!(held_on(way).first(), Some(&0.0), "{way:?}");
+            assert_eq!(boundary(way, 6.0), 0.0);
+            assert!(near(boundary(way, 12.0), 12.0, EPSILON), "{way:?}");
+        }
     }
 }

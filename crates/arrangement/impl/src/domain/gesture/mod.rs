@@ -43,12 +43,27 @@
 //!   weight from the part after it to the part before it in each moving
 //!   pair — as much of the pair's weight as the px it went are of the
 //!   pair's px in the press's picture — the pair's sum the same to the bit,
-//!   every other weight untouched, the hidden parts' too. Within [`SNAP`] px
-//!   of where the two parts of every moving pair are equal, each moving
-//!   pair's parts are equal instead: half their sum each — when the track
-//!   reaches where each pair's are. A snap moves no line further than
-//!   [`SNAP`] px from where the release put it. The least size is
-//!   stronger: a release stands no boundary where its way does not go.
+//!   every other weight untouched, the hidden parts' too.
+//! - A LINE HOLDS WHERE SHARES ARE EQUAL. A moving divider stands its parts
+//!   in equal shares at two places: its line where it stands when every
+//!   part of its split as the picture shows it weighs the same — a half, a
+//!   third, two thirds of the split — and where its two neighbours weigh
+//!   the same. At such a place of the pressed divider's own, one every
+//!   moving divider has a place of the same kind within [`SNAP`] px of, the
+//!   boundary stands for [`EQUAL_HOLD`] px of the cursor's travel, half
+//!   before it and half past it — pulled to it over the [`EQUAL_PULL`] px
+//!   before the hold and let go over those after it, faster by as much. A
+//!   place nearer the press than its pull and hold, but not at it, or
+//!   nearer the least size, is not held; nor is one whose pull touches
+//!   another's — the split's comes first — and a stop whose hold touches
+//!   one is skipped. A release within [`SNAP`] px of a place of one kind of every
+//!   moving divider lands each there instead, the split's place first: its
+//!   line at its place in its split — every part the picture shows of it
+//!   weighing their mean when each other line of it stands within [`SNAP`]
+//!   px of its own place — or its pair half their sum each. A snap moves no
+//!   line further than [`SNAP`] px from where the release put it. The
+//!   least size is stronger: no boundary holds or is released where its
+//!   way does not go.
 //! - A DOUBLE-CLICK EVENS A SPLIT OUT. The split of each moving pair — its
 //!   hidden parts too — has its parts weigh their mean.
 //! - A GESTURE THAT MOVES NO WEIGHT CHANGES NOTHING, and one that would
@@ -107,9 +122,22 @@ const PAST: f64 = 24.0;
 /// Boundaries whose lines stand this near at the stage's area are one, px.
 const LINK: f64 = 1.0;
 
-/// A release this near where the pressed pair's two parts are equal stands
-/// them equal, px.
+/// A release this near a place where its boundary stands its parts in
+/// equal shares lands there, px.
 const SNAP: f64 = 6.0;
+
+/// How far the cursor travels while the boundary stands at a place of
+/// equal shares, half before it and half past it, px.
+const EQUAL_HOLD: f64 = 12.0;
+
+/// How far the cursor travels while the boundary is pulled to a place of
+/// equal shares before the hold, and lets it go after, px: the boundary
+/// goes its half of the hold's px and these together over them.
+const EQUAL_PULL: f64 = 6.0;
+
+/// A place of equal shares this near the press is at it, px: a float's
+/// noise.
+const AT_PRESS: f64 = 1e-6;
 
 /// A side's tiles whose least size the boundary meets within this of where
 /// it meets the first one's are the ones the stop and the least size are
@@ -359,10 +387,11 @@ fn track_of(press: &Press, rev: u64, area: &StageArea, cell: &CellFacts) -> Opti
 /// with its boundary `by` px from the press, laid with `chrome` as the
 /// press's picture was: each moving pair with weight moved from its part
 /// after the boundary to its part before it, `by` px of the pair's in that
-/// picture — or, within [`SNAP`] px of where every moving pair's two parts
-/// are equal, each pair's parts equal, when the track counted with `cell`
-/// reaches where each pair's are. None when that changes nothing: no such
-/// divider, no weight moved, or a part left with none.
+/// picture — or, within [`SNAP`] px of a place of one kind where every
+/// moving divider stands its parts in equal shares ([`Equal`]), each
+/// landed there, when the track counted with `cell` reaches each. None when
+/// that changes nothing: no such divider, no weight moved, or a part left
+/// with none.
 pub fn released(
     shape: &Shape,
     chrome: &Chrome,
@@ -390,10 +419,10 @@ fn reshaped(picture: &Picture, lay: impl FnOnce(&mut Tree) -> Option<()>) -> Opt
 /// laid on already — the release of `press` with its boundary `by` px from
 /// the press, at the stage's `area`: each moving pair with weight moved
 /// from its part after the boundary to its part before it, `by` px of the
-/// pair's in the picture — or, within [`SNAP`] px of where every moving
-/// pair is equal, each pair's parts equal, when the track counted with
-/// `cell` reaches where each pair's are. None when a pair
-/// stands in no split of `tree`, or no tile moves.
+/// pair's in the picture — or, within [`SNAP`] px of a place of one kind
+/// where every moving divider stands its parts in equal shares, each landed
+/// there ([`Shares::land`]), when the track counted with `cell` reaches
+/// each. None when a pair stands in no split of `tree`, or no tile moves.
 fn shares_on(
     press: &Press,
     tree: &mut Tree,
@@ -403,26 +432,30 @@ fn shares_on(
 ) -> Option<()> {
     let Ways { before, after, .. } = press.ways(area, cell)?;
     let reach = -before.least..=after.least;
-    let spans = press
+    let shares = press
         .moving
         .iter()
-        .map(|divider| press.spans(divider, area))
+        .map(|divider| press.shares(divider, area))
         .collect::<Option<Vec<_>>>()?;
-    let equal_at = |&(before, after): &(f64, f64)| (after - before) / 2.0;
-    let even = spans
-        .iter()
-        .all(|pair| (by - equal_at(pair)).abs() <= SNAP && reach.contains(&equal_at(pair)));
-    for (divider, &(before, after)) in press.moving.iter().zip(&spans) {
+    let lands = |equal: Equal| {
+        shares.iter().all(|own| {
+            let at = own.at(equal);
+            (by - at).abs() <= SNAP && reach.contains(&at)
+        })
+    };
+    let landed = Equal::ALL.into_iter().find(|&equal| lands(equal));
+    let shown = press.picture.shown.places();
+    for (divider, own) in press.moving.iter().zip(&shares) {
         let (parts, i, k) = split_between(tree, divider.between)?;
-        let (first, second) = (parts[i].weight, parts[k].weight);
-        let (first, second) = if even {
-            let half = (first + second) / 2.0;
-            (half, half)
-        } else {
-            shifted(first, second, by * (first + second) / (before + after))
-        };
-        parts[i].weight = first;
-        parts[k].weight = second;
+        match landed {
+            Some(equal) => own.land(equal, parts, i, k, &shown),
+            None => {
+                let (first, second) = (parts[i].weight, parts[k].weight);
+                let (before, after) = own.spans;
+                let moved = by * (first + second) / (before + after);
+                (parts[i].weight, parts[k].weight) = shifted(first, second, moved);
+            }
+        }
     }
     Some(())
 }
@@ -549,14 +582,68 @@ impl Press<'_> {
         }
         let axis = self.divider.axis;
         let tiles = moving_tiles(&self.picture.frame, &tiles, area);
-        let before = way(&tiles, axis, -1.0, cell);
-        let after = way(&tiles, axis, 1.0, cell);
+        let equal = self.equal(area);
+        // The places toward `toward`, as travels that way: one within a
+        // float's noise of the press is at it, both ways.
+        let held = |toward: f64| {
+            equal
+                .iter()
+                .map(|at| {
+                    if at.abs() < AT_PRESS {
+                        0.0
+                    } else {
+                        at * toward
+                    }
+                })
+                .filter(|at| *at >= 0.0)
+                .collect::<Vec<_>>()
+        };
+        let before = way(&tiles, axis, -1.0, cell, &held(-1.0));
+        let after = way(&tiles, axis, 1.0, cell, &held(1.0));
         Some(Ways {
             tiles,
             dividers,
             before,
             after,
         })
+    }
+
+    /// The split of `divider` as the picture shows it, at the stage's
+    /// `area` ([`Shares`]). None when its two parts stand side by side in no
+    /// split of it.
+    fn shares(&self, divider: &Divider, area: &StageArea) -> Option<Shares> {
+        let (parts, j) = pair_in(&self.picture.shown, divider.between)?;
+        Some(Shares {
+            weights: parts.iter().map(|part| part.weight).collect(),
+            j,
+            spans: self.spans(divider, area)?,
+        })
+    }
+
+    /// The boundary's travels from the press, signed, to the places of the
+    /// pressed divider's own where it stands its parts in equal shares, at
+    /// the stage's `area`: of each kind, the one every moving divider has a
+    /// place of that kind within [`SNAP`] px of — the split's first. None
+    /// when a moving divider's split does not show.
+    fn equal(&self, area: &StageArea) -> Vec<f64> {
+        let shares = self
+            .moving
+            .iter()
+            .map(|divider| self.shares(divider, area))
+            .collect::<Option<Vec<_>>>();
+        let (Some(shares), Some(own)) = (shares, self.shares(&self.divider, area)) else {
+            return Vec::new();
+        };
+        Equal::ALL
+            .into_iter()
+            .map(|equal| (equal, own.at(equal)))
+            .filter(|&(equal, at)| {
+                shares
+                    .iter()
+                    .all(|other| (other.at(equal) - at).abs() <= SNAP)
+            })
+            .map(|(_, at)| at)
+            .collect()
     }
 
     /// The px the two parts `divider` stands between span along its axis at
@@ -592,6 +679,106 @@ impl Press<'_> {
             end - start
         };
         Some((span(&parts[j]), span(&parts[j + 1])))
+    }
+}
+
+/// A place where a moving divider stands its parts in equal shares: its
+/// line where it stands when every part of its split weighs the same
+/// (`Split`) — a half, a third, two thirds of it — or where its two
+/// neighbours weigh the same (`Pair`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Equal {
+    Split,
+    Pair,
+}
+
+impl Equal {
+    /// Every kind, the one that comes first where two would.
+    const ALL: [Equal; 2] = [Equal::Split, Equal::Pair];
+}
+
+/// A moving divider's split as the press's picture shows it: the `weights`
+/// of its parts, the divider standing after part `j`, and the px the two
+/// parts it stands between span along its axis at the stage's area —
+/// before it, after it ([`Press::spans`]).
+struct Shares {
+    weights: Vec<f64>,
+    j: usize,
+    spans: (f64, f64),
+}
+
+impl Shares {
+    /// The px a weight of the split spans along its axis.
+    fn px(&self) -> f64 {
+        let (before, after) = self.spans;
+        (before + after) / (self.weights[self.j] + self.weights[self.j + 1])
+    }
+
+    /// The weight line `m` of the split stands off its place when every
+    /// part weighs the same — positive past it: the weight before the line
+    /// less its share of the whole.
+    fn off(&self, m: usize) -> f64 {
+        let whole: f64 = self.weights.iter().sum();
+        let before: f64 = self.weights[..=m].iter().sum();
+        before - whole * (m + 1) as f64 / self.weights.len() as f64
+    }
+
+    /// The boundary's travel from the press to the divider's place of kind
+    /// `equal`, px.
+    fn at(&self, equal: Equal) -> f64 {
+        match equal {
+            Equal::Split => -self.off(self.j) * self.px(),
+            Equal::Pair => {
+                let (before, after) = self.spans;
+                (after - before) / 2.0
+            }
+        }
+    }
+
+    /// Whether each line of the split but the divider's own stands within
+    /// [`SNAP`] px of its place when every part weighs the same.
+    fn others_even(&self) -> bool {
+        let px = self.px();
+        (0..self.weights.len() - 1)
+            .filter(|&m| m != self.j)
+            .all(|m| (self.off(m) * px).abs() <= SNAP)
+    }
+
+    /// The divider landed at its place of kind `equal`, on the `parts` of
+    /// its split in a tree — `i` the part before it, `k` the one after, any
+    /// between them one the picture does not show — whose members the
+    /// picture shows are `shown`. At the split's place, the weight its line
+    /// is off moved between the two — or, when each other line of it stands
+    /// within [`SNAP`] px of its own place too, every part that shows
+    /// weighing their mean; at the pair's, the two half their sum each.
+    fn land(&self, equal: Equal, parts: &mut [Part], i: usize, k: usize, shown: &[PaneId]) {
+        match equal {
+            Equal::Split if self.others_even() => {
+                let showing: Vec<usize> = (0..parts.len())
+                    .filter(|&n| {
+                        parts[n]
+                            .tree
+                            .places()
+                            .iter()
+                            .any(|pane| shown.contains(pane))
+                    })
+                    .collect();
+                let mean =
+                    showing.iter().map(|&n| parts[n].weight).sum::<f64>() / showing.len() as f64;
+                for n in showing {
+                    parts[n].weight = mean;
+                }
+            }
+            Equal::Split => {
+                let (first, second) = (parts[i].weight, parts[k].weight);
+                (parts[i].weight, parts[k].weight) = shifted(first, second, -self.off(self.j));
+            }
+            Equal::Pair => {
+                let half = (parts[i].weight + parts[k].weight) / 2.0;
+                parts[i].weight = half;
+                parts[k].weight = half;
+            }
+        }
     }
 }
 
@@ -1009,8 +1196,10 @@ impl Moving {
 
 /// The boundary's way toward the side `toward` names — the part after it
 /// for 1, before it for −1 — of the tiles that move along `axis`: the side
-/// is the tiles that shrink as it goes, each of them counted with `cell`.
-fn way(tiles: &[Moving], axis: Axis, toward: f64, cell: &CellFacts) -> Way {
+/// is the tiles that shrink as it goes, each of them counted with `cell`;
+/// it holds at the travels `equal` names, each in the way's reach and
+/// clear of one held already, and at the stop when it is clear of them.
+fn way(tiles: &[Moving], axis: Axis, toward: f64, cell: &CellFacts, equal: &[f64]) -> Way {
     let side: Vec<&Moving> = tiles
         .iter()
         .filter(|tile| tile.rate * toward < 0.0)
@@ -1024,8 +1213,8 @@ fn way(tiles: &[Moving], axis: Axis, toward: f64, cell: &CellFacts) -> Way {
     };
     let (stop, nearest) = (first(STOP), first(LEAST));
     let least = nearest.max(0.0);
-    let stop = (stop >= STOP_CLEAR && least - stop >= STOP_CLEAR).then_some(stop);
-    let path = path(stop);
+    let (held, stop) = holds(equal, stop, least);
+    let path = path(stop, &held);
     let reached = reach(&path, least);
     Way {
         pieces: path
@@ -1046,38 +1235,98 @@ fn way(tiles: &[Moving], axis: Axis, toward: f64, cell: &CellFacts) -> Way {
     }
 }
 
+/// What a way whose side gets to the stop at the travel `stop` and to the
+/// least size at `least` holds at: the places of equal shares at the
+/// travels `equal` names, in its order — each at the press, 0, or clear of it
+/// by its pull and hold, clear of the least size, and clear of one held
+/// already — and the stop, if it stands clear of the press, the least size
+/// and each of them.
+fn holds(equal: &[f64], stop: f64, least: f64) -> (Vec<f64>, Option<f64>) {
+    // How far each side of a place of equal shares its pull and hold reach.
+    let around = EQUAL_HOLD / 2.0 + EQUAL_PULL;
+    let mut held: Vec<f64> = Vec::new();
+    for &at in equal {
+        let clear = (at == 0.0 || at >= around)
+            && at + around <= least
+            && held.iter().all(|kept| (kept - at).abs() >= 2.0 * around);
+        if clear {
+            held.push(at);
+        }
+    }
+    let touches = |at: f64| at + around >= stop && at - around <= stop + STOP_HOLD + STOP_CATCH;
+    let stands =
+        stop >= STOP_CLEAR && least - stop >= STOP_CLEAR && !held.iter().any(|&at| touches(at));
+    (held, stands.then_some(stop))
+}
+
 /// The boundary's travel against the cursor's: with the cursor from the
-/// press on; held at `stop`, if one stands, for [`STOP_HOLD`] px, then
+/// press on; at each travel `held` names, pulled to it over [`EQUAL_PULL`]
+/// px, standing there for [`EQUAL_HOLD`] px of the cursor's travel — half
+/// before it, half past it — and let go over [`EQUAL_PULL`] px, faster by
+/// as much; at `stop`, if one stands, held for [`STOP_HOLD`] px, then
 /// catching the cursor up over [`STOP_CATCH`] px; with the cursor again.
-fn path(stop: Option<f64>) -> Vec<Piece> {
-    let free = Piece {
-        from: 0.0,
-        at: 0.0,
+/// None of them touch, and one at the press starts with its hold.
+fn path(stop: Option<f64>, held: &[f64]) -> Vec<Piece> {
+    let free = |from: f64| Piece {
+        from,
+        at: from,
         rate: 1.0,
     };
-    let Some(stop) = stop else {
-        return vec![free];
-    };
-    let held = stop + STOP_HOLD;
-    let caught = held + STOP_CATCH;
-    vec![
-        free,
-        Piece {
-            from: stop,
-            at: stop,
-            rate: 0.0,
-        },
-        Piece {
-            from: held,
-            at: stop,
-            rate: (STOP_HOLD + STOP_CATCH) / STOP_CATCH,
-        },
-        Piece {
-            from: caught,
-            at: caught,
-            rate: 1.0,
-        },
-    ]
+    let half = EQUAL_HOLD / 2.0;
+    let pace = (half + EQUAL_PULL) / EQUAL_PULL;
+    let mut holds: Vec<Vec<Piece>> = held
+        .iter()
+        .map(|&at| {
+            let pulled = Piece {
+                from: at - half - EQUAL_PULL,
+                at: at - half - EQUAL_PULL,
+                rate: pace,
+            };
+            let standing = Piece {
+                from: (at - half).max(0.0),
+                at,
+                rate: 0.0,
+            };
+            let let_go = Piece {
+                from: at + half,
+                at,
+                rate: pace,
+            };
+            let after = free(at + half + EQUAL_PULL);
+            if at == 0.0 {
+                vec![standing, let_go, after]
+            } else {
+                vec![pulled, standing, let_go, after]
+            }
+        })
+        .collect();
+    if let Some(stop) = stop {
+        let held = stop + STOP_HOLD;
+        let caught = held + STOP_CATCH;
+        holds.push(vec![
+            Piece {
+                from: stop,
+                at: stop,
+                rate: 0.0,
+            },
+            Piece {
+                from: held,
+                at: stop,
+                rate: (STOP_HOLD + STOP_CATCH) / STOP_CATCH,
+            },
+            free(caught),
+        ]);
+    }
+    holds.sort_by(|a, b| a[0].from.total_cmp(&b[0].from));
+    let mut pieces = vec![free(0.0)];
+    for hold in holds {
+        // A hold from the press on stands in for the free piece there.
+        if pieces.last().is_some_and(|last| last.from == hold[0].from) {
+            pieces.pop();
+        }
+        pieces.extend(hold);
+    }
+    pieces
 }
 
 /// The cursor's travel at which the boundary walking `pieces` first stands
