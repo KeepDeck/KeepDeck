@@ -32,6 +32,17 @@
 //! - THE CELLS ARE THE TERMINAL'S COUNT. Each size a tile holds is the
 //!   terminal api's: its grid counted as [`cells_of`] counts it, the least
 //!   hole that holds a grid as [`hole_for`] finds it.
+//! - A RELEASE MOVES A SHARE BETWEEN NEIGHBOURS. Released, the boundary moves
+//!   weight from the part after it to the part before it in each moving
+//!   pair — as much of the pair's weight as the px it went are of the
+//!   pair's px in the press's picture — the pair's sum the same to the bit,
+//!   every other weight untouched, the hidden parts' too. Within [`SNAP`] px
+//!   of where the two parts of the pair pressed are equal, each moving
+//!   pair's parts are equal instead: half their sum each.
+//! - A DOUBLE-CLICK EVENS A SPLIT OUT. The split of each moving pair — its
+//!   hidden parts too — has its parts weigh their mean.
+//! - A GESTURE THAT MOVES NO WEIGHT CHANGES NOTHING, and one that would
+//!   leave a part no weight changes nothing either.
 //!
 //! [`fix`]: super::fix::fix
 
@@ -43,6 +54,7 @@ use keepdeck_terminal_api::{cells_of, hole_for, CellFacts, Grid, StageArea};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::chrome::Chrome;
 use super::fix::fix;
 use super::frame::{lay, Between, Divider, Edge, Frame, FrameAsk, Line};
 use super::machine::State;
@@ -70,6 +82,10 @@ const PAST: f64 = 24.0;
 
 /// Boundaries whose lines stand this near at the stage's area are one, px.
 const LINK: f64 = 1.0;
+
+/// A release this near where the pressed pair's two parts are equal stands
+/// them equal, px.
+const SNAP: f64 = 6.0;
 
 /// A side's tiles whose least size the boundary meets within this of where
 /// it meets the first one's are the ones the stop and the least size are
@@ -206,33 +222,14 @@ pub enum TrackRefusal {
 pub fn track(state: &State, rev: u64, ask: &TrackAsk) -> Result<Track, TrackRefusal> {
     let chrome = state.chrome.as_ref().ok_or(TrackRefusal::NoChrome)?;
     let cell = state.cell.as_ref().ok_or(TrackRefusal::NoCell)?;
-    let asked = &ask.frame;
-    let shape = state.shape_of(&asked.team, &asked.members);
-    let laid = lay(chrome, &asked.members, &asked.view, &shape);
-    let shown: Vec<PaneId> = laid.tiles.iter().map(|tile| tile.pane).collect();
-    let tree = match &shape {
-        Shape::Custom(tree) => Some(tree.clone()),
-        Shape::Even | Shape::Unreadable(_) => fix(&asked.members, &shown),
-    }
-    .and_then(|tree| tree.keep(&|pane| shown.contains(&pane)))
-    .ok_or(TrackRefusal::NoDivider)?;
-    let pressed = laid
-        .dividers
-        .iter()
-        .find(|divider| divider.between == ask.between)
-        .ok_or(TrackRefusal::NoDivider)?;
-    let shelf = if laid.tray { chrome.tray_row } else { 0.0 };
-    let moving = if ask.alone {
-        vec![*pressed]
-    } else {
-        linked(&laid, pressed, chrome.gap, &ask.area, shelf)
-    };
-    let motions = motions(&tree, &moving);
+    let shape = state.shape_of(&ask.frame.team, &ask.frame.members);
+    let press = press(chrome, &shape, ask).ok_or(TrackRefusal::NoDivider)?;
+    let motions = motions(&press.shown, &press.moving);
     if motions.is_empty() {
         return Err(TrackRefusal::NoDivider);
     }
-    let axis = pressed.axis;
-    let tiles = moving_tiles(&laid, &motions, &ask.area);
+    let axis = press.divider.axis;
+    let tiles = moving_tiles(&press.frame, &motions, &ask.area);
     let before = way(&tiles, axis, -1.0, cell);
     let after = way(&tiles, axis, 1.0, cell);
     let grids = tiles
@@ -243,13 +240,13 @@ pub fn track(state: &State, rev: u64, ask: &TrackAsk) -> Result<Track, TrackRefu
         })
         .collect();
     let lines = match axis {
-        Axis::Across => &laid.across,
-        Axis::Down => &laid.down,
+        Axis::Across => &press.frame.across,
+        Axis::Down => &press.frame.down,
     };
     Ok(Track {
         rev,
         axis,
-        line: lines[pressed.line as usize],
+        line: lines[press.divider.line as usize],
         riders: tiles
             .iter()
             .filter_map(|tile| {
@@ -259,11 +256,189 @@ pub fn track(state: &State, rev: u64, ask: &TrackAsk) -> Result<Track, TrackRefu
                 })
             })
             .collect(),
-        moving: moving.iter().map(|divider| divider.between).collect(),
+        moving: press.moving.iter().map(|divider| divider.between).collect(),
         before,
         after,
         grids,
     })
+}
+
+/// The tree of a team in `shape` once the divider `ask` names is released
+/// with its boundary `by` px from the press, laid with `chrome` as the
+/// press's picture was: each moving pair with weight moved from its part
+/// after the boundary to its part before it, `by` px of the pair's in that
+/// picture — or, within [`SNAP`] px of where the pressed pair's two parts
+/// are equal, each pair's parts equal. None when that changes nothing: no
+/// such divider, no weight moved, or a part left with none.
+pub fn released(shape: &Shape, chrome: &Chrome, ask: &TrackAsk, by: f64) -> Option<Tree> {
+    let press = press(chrome, shape, ask)?;
+    let (before, after) = press.spans(&press.divider, &ask.area)?;
+    let even = (by - (after - before) / 2.0).abs() <= SNAP;
+    let mut tree = press.tree.clone();
+    for divider in &press.moving {
+        let (before, after) = press.spans(divider, &ask.area)?;
+        let (parts, i, k) = split_between(&mut tree, divider.between)?;
+        let (first, second) = (parts[i].weight, parts[k].weight);
+        let (first, second) = if even {
+            let half = (first + second) / 2.0;
+            (half, half)
+        } else {
+            shifted(first, second, by * (first + second) / (before + after))
+        };
+        parts[i].weight = first;
+        parts[k].weight = second;
+    }
+    (tree != press.tree && tree.valid()).then_some(tree)
+}
+
+/// The tree of a team in `shape` once the divider `ask` names is
+/// double-clicked, laid with `chrome` as the stage shows it: the split of
+/// each moving pair with its parts — the hidden ones too — weighing their
+/// mean. None when that changes nothing: no such divider, or every such
+/// split even already.
+pub fn equalized(shape: &Shape, chrome: &Chrome, ask: &TrackAsk) -> Option<Tree> {
+    let press = press(chrome, shape, ask)?;
+    let mut tree = press.tree.clone();
+    for divider in &press.moving {
+        let (parts, ..) = split_between(&mut tree, divider.between)?;
+        let mean = parts.iter().map(|part| part.weight).sum::<f64>() / parts.len() as f64;
+        for part in parts {
+            part.weight = mean;
+        }
+    }
+    (tree != press.tree).then_some(tree)
+}
+
+/// A divider pressed: the `frame` the stage shows its team in, the `tree`
+/// a gesture works on — every member's place in it — and the tree as the
+/// frame shows it (`shown`); the `divider` and those `moving` with it, it
+/// first; and the tray's row the box gives up down, its `shelf`.
+struct Press {
+    frame: Frame,
+    tree: Tree,
+    shown: Tree,
+    divider: Divider,
+    moving: Vec<Divider>,
+    shelf: f64,
+}
+
+/// The press of the divider `ask` names on a team in `shape`, in the frame
+/// `ask` lays with `chrome`: the person's tree, or — for the even grid and a
+/// row this build cannot read — the tree [`fix`] makes of the picture. None
+/// when the frame has no such divider.
+fn press(chrome: &Chrome, shape: &Shape, ask: &TrackAsk) -> Option<Press> {
+    let asked = &ask.frame;
+    let frame = lay(chrome, &asked.members, &asked.view, shape);
+    let on: Vec<PaneId> = frame.tiles.iter().map(|tile| tile.pane).collect();
+    let tree = match shape {
+        Shape::Custom(tree) => Some(tree.clone()),
+        Shape::Even | Shape::Unreadable(_) => fix(&asked.members, &on),
+    }?;
+    let shown = tree.keep(&|pane| on.contains(&pane))?;
+    let divider = *frame
+        .dividers
+        .iter()
+        .find(|divider| divider.between == ask.between)?;
+    let shelf = if frame.tray { chrome.tray_row } else { 0.0 };
+    let moving = if ask.alone {
+        vec![divider]
+    } else {
+        linked(&frame, &divider, chrome.gap, &ask.area, shelf)
+    };
+    Some(Press {
+        frame,
+        tree,
+        shown,
+        divider,
+        moving,
+        shelf,
+    })
+}
+
+impl Press {
+    /// The px the two parts `divider` stands between span along its axis at
+    /// the stage's `area`: the part before it, and the part after it.
+    fn spans(&self, divider: &Divider, area: &StageArea) -> Option<(f64, f64)> {
+        let (parts, j) = pair_in(&self.shown, divider.between)?;
+        let (lines, size) = lines_of(&self.frame, divider.axis, area, self.shelf);
+        let span = |part: &Part| {
+            let places = part.tree.places();
+            let (start, end) = self
+                .frame
+                .tiles
+                .iter()
+                .filter(|tile| places.contains(&tile.pane))
+                .map(|tile| match divider.axis {
+                    Axis::Across => (tile.left, tile.right),
+                    Axis::Down => (tile.top, tile.bottom),
+                })
+                .fold(
+                    (f64::INFINITY, f64::NEG_INFINITY),
+                    |(start, end), (from, to)| {
+                        (
+                            start.min(px(lines, size, from)),
+                            end.max(px(lines, size, to)),
+                        )
+                    },
+                );
+            end - start
+        };
+        Some((span(&parts[j]), span(&parts[j + 1])))
+    }
+}
+
+/// The parts of the split of `tree` the members `between` stand apart in,
+/// with the part `i` the first stands in and the part `k` the second does,
+/// after it — any part between them one the press did not show. None when
+/// no split holds them so.
+fn split_between(tree: &mut Tree, between: Between) -> Option<(&mut [Part], usize, usize)> {
+    let Tree::Split { parts, .. } = tree else {
+        return None;
+    };
+    let part_of = |parts: &[Part], pane| {
+        parts
+            .iter()
+            .position(|part| part.tree.places().contains(&pane))
+    };
+    let (i, k) = (
+        part_of(parts, between.before)?,
+        part_of(parts, between.after)?,
+    );
+    if i == k {
+        return split_between(&mut parts[i].tree, between);
+    }
+    (i < k).then_some((parts.as_mut_slice(), i, k))
+}
+
+/// Two neighbours weighing `first` and `second` with `moved` of weight
+/// gone from the second to the first: their sum the same to the bit — the
+/// larger of the two as the move makes it, the smaller what it leaves of
+/// the sum, a difference a float holds exactly.
+fn shifted(first: f64, second: f64, moved: f64) -> (f64, f64) {
+    let sum = first + second;
+    let (grown, shrunk) = (first + moved, second - moved);
+    if grown >= shrunk {
+        (grown, sum - grown)
+    } else {
+        (sum - shrunk, shrunk)
+    }
+}
+
+/// The lines of `frame` along `axis`, and the size of the box they are
+/// forms of at the stage's `area`: its width across, its height less the
+/// tray's row, its `shelf`, down.
+fn lines_of<'a>(frame: &'a Frame, axis: Axis, area: &StageArea, shelf: f64) -> (&'a [Line], f64) {
+    match axis {
+        Axis::Across => (&frame.across, area.width),
+        Axis::Down => (&frame.down, area.height - shelf),
+    }
+}
+
+/// Where `edge` stands on a box `size` px long whose `lines` it is laid on,
+/// px from the box's start.
+fn px(lines: &[Line], size: f64, edge: Edge) -> f64 {
+    let line = lines[edge.line as usize];
+    line.of * size + line.px + edge.px
 }
 
 /// The dividers of `frame` that move with `pressed`: it, then each of its
@@ -277,13 +452,16 @@ fn linked(
     area: &StageArea,
     shelf: f64,
 ) -> Vec<Divider> {
-    let (lines, size) = match pressed.axis {
-        Axis::Across => (&frame.across, area.width),
-        Axis::Down => (&frame.down, area.height - shelf),
-    };
+    let (lines, size) = lines_of(frame, pressed.axis, area, shelf);
     let at = |divider: &Divider| {
-        let line = lines[divider.line as usize];
-        line.of * size + line.px
+        px(
+            lines,
+            size,
+            Edge {
+                line: divider.line,
+                px: 0.0,
+            },
+        )
     };
     let mut moving = vec![*pressed];
     let mut next = 0;

@@ -1,8 +1,9 @@
 use keepdeck_lifecycle_api::{PaneId, TeamId};
 use keepdeck_terminal_api::{cells_of, CellFacts, CellMetrics, Grid, StageArea};
 
-use super::{track, Rider, TileEdge, Track, TrackAsk, TrackRefusal, Way};
+use super::{equalized, released, track, Rider, TileEdge, Track, TrackAsk, TrackRefusal, Way};
 use crate::domain::chrome::Reference;
+use crate::domain::even::is_even;
 use crate::domain::frame::{frame, Between, FrameAsk, StageView};
 use crate::domain::lead::lead_others;
 use crate::domain::machine::{Member, Row, State, Store};
@@ -669,4 +670,210 @@ fn no_chrome_no_cell_or_no_such_divider_is_no_track() {
             "{asked:?}"
         );
     }
+}
+
+// The release and the double-click.
+
+/// The weights of the parts of `tree`'s split that holds `pane` among its
+/// parts' leaves, in their order.
+fn weights_beside(tree: &Tree, pane: u64) -> Vec<f64> {
+    let Tree::Split { parts, .. } = tree else {
+        panic!("no split holds {pane}: {tree:?}");
+    };
+    if parts.iter().any(|part| part.tree == leaf(pane)) {
+        return parts.iter().map(|part| part.weight).collect();
+    }
+    let part = parts
+        .iter()
+        .find(|part| part.tree.places().contains(&PaneId(pane)))
+        .unwrap_or_else(|| panic!("no part holds {pane}: {tree:?}"));
+    weights_beside(&part.tree, pane)
+}
+
+/// The tree of `shape` once the divider `ask` names is released `by` px
+/// from the press, laid in [`CHROME`].
+fn release(shape: &Shape, ask: &TrackAsk, by: f64) -> Option<Tree> {
+    released(shape, &CHROME, ask, by)
+}
+
+/// 1 and 2 side by side, 3 to 2, with 3 hidden between them weighing 1.
+fn hidden_between() -> Tree {
+    split(
+        Axis::Across,
+        vec![(3.0, leaf(1)), (1.0, leaf(3)), (2.0, leaf(2))],
+    )
+}
+
+#[test]
+fn a_release_moves_weight_between_the_two_its_sum_kept_to_the_bit_a_hidden_part_s_untouched() {
+    // 1370 px across the padding, 1364 across the gap: 818.4 and 545.6 px.
+    let shape = Shape::Custom(hidden_between());
+    let asked = ask(&[1, 2, 3], &[3], (1, 2), WIDE, false);
+    let even: f64 = (545.6 - 818.4) / 2.0;
+    let mut by: f64 = -800.0;
+    let mut seen = 0;
+    while by < 540.0 {
+        if (by - even).abs() > 6.0 && by != 0.0 {
+            let tree = release(&shape, &asked, by).expect("a tree");
+            let weights = weights_beside(&tree, 1);
+            assert_eq!(weights[0] + weights[2], 5.0, "the pair's sum at {by}");
+            assert_eq!(weights[1], 1.0, "the hidden part's at {by}");
+            let share = weights[0] / 5.0;
+            assert!(
+                near(share, (818.4 + by) / 1364.0, 1e-12),
+                "{by}: {weights:?}"
+            );
+            seen += 1;
+        }
+        by += 0.37;
+    }
+    assert!(seen > 3000, "the whole way is released: {seen}");
+    // 0.6 to 1.4, 409.2 and 954.8 px: weights a share added to one and
+    // taken from the other would often leave a bit off their sum.
+    let (first, second) = (0.6, 1.4);
+    let pair = Shape::Custom(split(
+        Axis::Across,
+        vec![(first, leaf(1)), (second, leaf(2))],
+    ));
+    let asked = ask(&[1, 2], &[], (1, 2), WIDE, false);
+    let mut by: f64 = -400.0;
+    while by < 950.0 {
+        if (by - 272.8).abs() > 6.0 && by != 0.0 {
+            let tree = release(&pair, &asked, by).expect("a tree");
+            let weights = weights_beside(&tree, 1);
+            assert_eq!(weights[0] + weights[1], first + second, "{by}");
+        }
+        by += 0.37;
+    }
+}
+
+#[test]
+fn a_release_within_6_px_of_where_the_two_are_equal_stands_them_equal() {
+    // Five in the even grid: 1 2 3 over 4 5, every weight 1 as its tree.
+    let asked = ask(&FIVE, &[], (1, 2), WIDE, false);
+    let moved = release(&Shape::Even, &asked, 100.0).expect("a tree");
+    assert_eq!(weights_beside(&moved, 1).len(), 3);
+    assert!(!is_even(&moved, &ids(&FIVE)));
+    // Back to within 6 px of where 1 and 2 are equal, 100 px back: even, to
+    // the bit — 1 and 2 weigh as 3 does.
+    for back in [-100.0 - 5.9, -100.0 + 5.9, -100.0] {
+        let even = release(&Shape::Custom(moved.clone()), &asked, back).expect("a tree");
+        assert_eq!(weights_beside(&even, 1), [1.0, 1.0, 1.0], "{back}");
+        assert!(is_even(&even, &ids(&FIVE)), "{back}");
+    }
+    for back in [-100.0 - 6.1, -100.0 + 6.1] {
+        let near = release(&Shape::Custom(moved.clone()), &asked, back).expect("a tree");
+        assert!(!is_even(&near, &ids(&FIVE)), "{back}");
+    }
+    // On the even grid, within 6 px of where it is: nothing moves.
+    for by in [5.9, -5.9] {
+        assert_eq!(release(&Shape::Even, &asked, by), None, "{by}");
+    }
+}
+
+#[test]
+fn a_release_moves_the_pairs_linked_to_it_and_alone_only_its_own() {
+    let asked = ask(&[1, 2, 3, 4], &[], (1, 2), WIDE, false);
+    let linked = release(&Shape::Even, &asked, 80.0).expect("a tree");
+    let (above, below) = (weights_beside(&linked, 1), weights_beside(&linked, 3));
+    assert_eq!(above, below, "one line");
+    assert_eq!(above[0] + above[1], 2.0);
+    assert!(above[0] > above[1]);
+    let alone = ask(&[1, 2, 3, 4], &[], (1, 2), WIDE, true);
+    let moved = release(&Shape::Even, &alone, 80.0).expect("a tree");
+    assert_eq!(weights_beside(&moved, 1), above);
+    assert_eq!(weights_beside(&moved, 3), [1.0, 1.0], "the row below stays");
+    // Back within 6 px of even, linked: both rows even, the even grid's tree.
+    let even = release(&Shape::Custom(linked), &asked, -80.0 + 3.0).expect("a tree");
+    assert!(is_even(&even, &ids(&[1, 2, 3, 4])), "{even:?}");
+}
+
+#[test]
+fn a_release_lays_the_press_s_share_on_the_pair_as_it_stands_with_a_member_come_since() {
+    // Pressed between 2 and 3 of the stack; 4 stood after 3 before the
+    // release, in the stack.
+    let stack = |panes: &[u64]| {
+        let column = panes.iter().map(|&pane| (1.0, leaf(pane))).collect();
+        split(
+            Axis::Across,
+            vec![(3.0, leaf(1)), (2.0, split(Axis::Down, column))],
+        )
+    };
+    let asked = ask(&[1, 2, 3], &[], (2, 3), WIDE, false);
+    let pressed = release(&Shape::Custom(stack(&[2, 3])), &asked, 70.0).expect("a tree");
+    let now = release(&Shape::Custom(stack(&[2, 3, 4])), &asked, 70.0).expect("a tree");
+    let shares = weights_beside(&pressed, 2);
+    let mut with_four = shares.clone();
+    with_four.push(1.0);
+    assert_eq!(weights_beside(&now, 2), with_four);
+    assert_eq!(
+        weights_beside(&now, 1),
+        [3.0, 2.0],
+        "the lead's split stays"
+    );
+}
+
+#[test]
+fn a_release_that_moves_no_weight_or_leaves_a_part_none_lays_nothing() {
+    let shape = Shape::Custom(hidden_between());
+    let asked = ask(&[1, 2, 3], &[3], (1, 2), WIDE, false);
+    assert_eq!(release(&shape, &asked, 0.0), None, "no weight moved");
+    // 2 spans 545.6 px: past it, 2 would weigh nothing or less.
+    assert_eq!(release(&shape, &asked, 545.6), None);
+    assert_eq!(release(&shape, &asked, 600.0), None);
+    assert!(release(&shape, &asked, 545.0).is_some());
+    // No such divider: not neighbours, and the other way round.
+    for at in [(2, 1), (1, 3)] {
+        let asked = ask(&[1, 2, 3], &[3], at, WIDE, false);
+        assert_eq!(release(&shape, &asked, 50.0), None, "{at:?}");
+    }
+}
+
+#[test]
+fn a_double_click_evens_its_split_out_the_hidden_parts_too() {
+    // 1, then 3 hidden, then 2: 4 to 1 to 1.
+    let uneven = split(
+        Axis::Across,
+        vec![(4.0, leaf(1)), (1.0, leaf(3)), (1.0, leaf(2))],
+    );
+    let asked = ask(&[1, 2, 3], &[3], (1, 2), WIDE, false);
+    let even = equalized(&Shape::Custom(uneven), &CHROME, &asked).expect("a tree");
+    assert_eq!(weights_beside(&even, 1), [2.0, 2.0, 2.0]);
+}
+
+#[test]
+fn a_double_click_evens_out_the_splits_linked_to_it_and_alone_only_its_own() {
+    let row = |pair: [u64; 2]| {
+        split(
+            Axis::Across,
+            vec![(1.2, leaf(pair[0])), (0.8, leaf(pair[1]))],
+        )
+    };
+    let shape = Shape::Custom(split(
+        Axis::Down,
+        vec![(1.0, row([1, 2])), (1.0, row([3, 4]))],
+    ));
+    let linked = ask(&[1, 2, 3, 4], &[], (1, 2), WIDE, false);
+    let both = equalized(&shape, &CHROME, &linked).expect("a tree");
+    assert!(is_even(&both, &ids(&[1, 2, 3, 4])), "{both:?}");
+    let alone = ask(&[1, 2, 3, 4], &[], (1, 2), WIDE, true);
+    let own = equalized(&shape, &CHROME, &alone).expect("a tree");
+    assert_eq!(weights_beside(&own, 1), [1.0, 1.0]);
+    assert_eq!(weights_beside(&own, 3), [1.2, 0.8], "the row below stays");
+}
+
+#[test]
+fn a_double_click_on_a_split_even_already_changes_nothing() {
+    let five = ask(&FIVE, &[], (1, 2), WIDE, false);
+    assert_eq!(equalized(&Shape::Even, &CHROME, &five), None);
+    let state = lead_and_others(CELL);
+    let shape = state.shape_of(&team(), &ids(&FIVE));
+    let stack = ask(&FIVE, &[], (2, 3), WIDE, false);
+    assert_eq!(equalized(&shape, &CHROME, &stack), None);
+    let missing = ask(&FIVE, &[], (1, 3), WIDE, false);
+    assert_eq!(
+        equalized(&shape, &CHROME, &missing),
+        None,
+        "no such divider"
+    );
 }

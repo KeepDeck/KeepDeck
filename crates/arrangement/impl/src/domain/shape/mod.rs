@@ -6,12 +6,16 @@
 //!
 //! - A SPLIT HAS TWO PARTS OR MORE. A split of one part is that part: the
 //!   normal form drops it, and the weight the split had among its siblings
-//!   is the part's there. No other arithmetic is done over the weights.
+//!   is the part's there. The only other arithmetic over the weights is a
+//!   divider's gesture's — weight moved between two neighbours, a split
+//!   evened out — and [`gesture`] holds it.
 //! - A WEIGHT IS A SHARE AGAINST ITS SIBLINGS, NOT A FRACTION: positive and
 //!   finite, any size.
 //! - A PANE STANDS IN ONE PLACE. A tree that names a pane twice, holds a
 //!   split of fewer than two parts, or a weight that is no positive finite
 //!   number is no shape: whoever reads one takes it as unreadable.
+//!
+//! [`gesture`]: super::gesture
 
 #[cfg(test)]
 pub(crate) mod tests;

@@ -12,7 +12,8 @@
 //!   stage's area; the dividers in the gaps between them;
 //! - [`gesture`] — a divider's gesture: the track its boundary follows the
 //!   cursor by — the stop, the least size, the release that minimizes a
-//!   side past it, the boundaries linked to it, each moving tile's grid;
+//!   side past it, the boundaries linked to it, each moving tile's grid —
+//!   and the tree its release or its double-click lays;
 //! - [`lead`] — lead + others: the team's lead, and its shape around it —
 //!   the lead at the left, the others stacked at the right;
 //! - [`machine`] — the one arrangement of the app: the chrome the page fed
