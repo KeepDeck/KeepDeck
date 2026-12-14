@@ -2,12 +2,15 @@
  * Minimizing a member of a team — the one rule of whether it may be, and
  * the one way it is, whoever asks (its header's control, its header's
  * menu, View ▸ Minimize Agent): never the last on its grid, which would
- * leave the grid empty. Bringing one back is not here: it is a "back"
- * (`unhideOn`).
+ * leave the grid empty. A member on loan to the maximize is minimized by
+ * its loan ending: back on the shelf for the reasons it kept. Bringing one
+ * back is not here: it is a "back" (`unhideOn`).
  */
-import { findPane, findWorkspace, type DeckState } from "../../domain/deck";
+import { findPane, findWorkspace } from "../../domain/deck";
 import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
 import { onGrid, teamAsk } from "./frameKey";
+import { onLoan } from "./onStage";
+import { flipSpotlightOn, type SpotlightSteps } from "./unhide";
 
 /** Why a member may not be minimized: it is the last on its grid. */
 export type MinimizeRefusal = { kind: "lastVisible" };
@@ -22,16 +25,18 @@ export function minimizeRefusal(ask: FrameAsk): MinimizeRefusal | null {
   return onGrid(ask) > 1 ? null : { kind: "lastVisible" };
 }
 
-/** The steps a minimize takes, over the deck they are taken on. */
-export interface MinimizeSteps {
-  getSnapshot(): DeckState;
+/** The steps a minimize takes, over the deck they are taken on: the
+ * minimize, and the spotlight a loan ends by. */
+export interface MinimizeSteps extends SpotlightSteps {
   minimize(workspaceId: string, paneId: string): void;
 }
 
 /** Minimize `paneId`, step by step over `steps`: refused while it is the
  * last on its grid (`minimizeRefusal` over its team's `teamAsk`); nothing
- * for a pane off the grid already, or one the deck does not have; else
- * minimized. The refusal, or null. */
+ * for a pane off the grid already, or one the deck does not have; one on
+ * loan to the maximize (`onLoan`) back on the shelf for the reasons it
+ * kept, the maximize ended (`flipSpotlightOn`); else minimized. The
+ * refusal, or null. */
 export function minimizeOn(steps: MinimizeSteps, workspaceId: string, paneId: string): MinimizeRefusal | null {
   const { workspaces, viewByWs } = steps.getSnapshot();
   const ws = findWorkspace(workspaces, workspaceId);
@@ -40,6 +45,8 @@ export function minimizeOn(steps: MinimizeSteps, workspaceId: string, paneId: st
   const ask = teamAsk(ws, viewByWs[workspaceId], pane.team.teamId);
   if (ask.view.hidden.includes(paneId)) return null;
   const refusal = minimizeRefusal(ask);
-  if (refusal === null) steps.minimize(workspaceId, paneId);
-  return refusal;
+  if (refusal !== null) return refusal;
+  if (onLoan(viewByWs[workspaceId], paneId)) flipSpotlightOn(steps, workspaceId, paneId);
+  else steps.minimize(workspaceId, paneId);
+  return null;
 }

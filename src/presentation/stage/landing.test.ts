@@ -136,3 +136,19 @@ describe("personAsked", () => {
     for (const other of ["agent", null, undefined] as const) expect(personAsked(other)).toBe(false);
   });
 });
+
+describe("landOn beside a member on loan to the maximize, alone on its grid", () => {
+  it("ends the loan its masked maximize would spring into: the member back on the shelf, the selection off it", () => {
+    // pane-1 minimized, on loan, the others off the grid: alone, its key
+    // masked — until a newcomer an agent asked for stands beside it.
+    const deck = deckWith({ select: "pane-1", focus: ["pane-1"], minimized: ["pane-1", "pane-2", "pane-3"] });
+
+    seatAndLand(deck, AGENT);
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
+      teamOpen: "team-1",
+      select: "pane-4",
+      minimized: ["pane-1", "pane-2", "pane-3"],
+    });
+  });
+});

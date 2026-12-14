@@ -399,12 +399,48 @@ describe("a tile's size, on the host", () => {
       const view = d.runtime.deckStore.getSnapshot().viewByWs[ws.id];
       return view?.select === impl && view.focus?.includes(impl) === true;
     });
-    expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]?.minimized ?? []).toEqual([]);
+    // On loan to the maximize: it keeps the reason it was hidden by.
+    expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]?.minimized).toEqual([impl]);
     // Its first layout there gives its terminal the stage's size: the one
     // resize its program hears.
     await host().until("the impl's program heard the stage's size", () => d.ptySize(impl)?.grid.cols === stageGrid.cols && d.ptySize(impl)?.grid.rows === stageGrid.rows, 15_000);
     expect(d.ptySize(impl)).toEqual({ grid: stageGrid, resized: 1 });
     expect(await viewGrid(d, impl)).toEqual(stageGrid);
+  });
+
+  it("puts a member shown into a maximize back on the shelf when the maximize ends — unless the person kept it on the stage", async () => {
+    const d = (deck = await startDeck(host()));
+    const ws = await d.workspaceUp();
+    const [lead, impl, other] = await teamOf(d, 3);
+    for (const paneId of [lead, impl, other]) await d.upAndBound(paneId);
+    await enterTeamOf(d, ws, lead);
+    const stage = d.runtime.stageActions;
+    const view = () => d.runtime.deckStore.getSnapshot().viewByWs[ws.id];
+    const done = { kind: "done" } as const;
+    /** The impl minimized, the lead maximized over the other, and the
+     *  impl's chip shown: on loan to the maximize, selected. */
+    const onLoan = async () => {
+      expect(await stage.flipMaximized(ws.id, lead)).toEqual(done);
+      expect(await stage.show(ws.id, impl)).toEqual(done);
+      expect(view()).toMatchObject({ focus: [impl], minimized: [impl], select: impl });
+    };
+    expect(await stage.minimize(ws.id, impl)).toEqual(done);
+
+    // The maximize ended: back on the shelf for its reason, the selection
+    // on the first member on the grid.
+    await onLoan();
+    expect(await stage.flipMaximized(ws.id, impl)).toEqual(done);
+    expect(view()?.focus).toBeUndefined();
+    expect(view()).toMatchObject({ minimized: [impl], select: lead });
+
+    // Kept: its reason off, so the maximize's end leaves it on the grid.
+    await onLoan();
+    expect(await stage.keep(ws.id, impl)).toEqual(done);
+    expect(view()?.minimized).toBeUndefined();
+    expect(await stage.flipMaximized(ws.id, impl)).toEqual(done);
+    expect(view()?.focus).toBeUndefined();
+    expect(view()?.minimized).toBeUndefined();
+    expect(view()?.select).toBe(impl);
   });
 
   it("starts an agent of a workspace not on screen beside its own workspace's dock column, and its program hears no other size once its workspace is shown", async () => {

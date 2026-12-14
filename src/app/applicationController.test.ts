@@ -191,14 +191,20 @@ describe("application controller", () => {
     return { deck, registry, focus, show, reveal };
   }
 
-  it("shows a pane the person addresses through a plugin — the voice — as a tray chip does: into the maximize up on its grid, then selected and given the keyboard", async () => {
+  it("shows a pane the person addresses through a plugin — the voice — as a tray chip does: into the maximize up on its grid, on loan to it, then selected and given the keyboard", async () => {
     const { deck, registry, focus, show, reveal } = commandsUnderMaximize();
 
     const result = await registry.execute("agent.focus", { agent: "pane-3" }, { kind: "plugin", pluginId: "keepdeck.voice" });
 
     expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "pane-3" } });
     await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-3"));
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", focus: ["pane-3"] });
+    // Minimized still: the maximize ending puts it back on the shelf.
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
+      teamOpen: "team-1",
+      select: "pane-3",
+      focus: ["pane-3"],
+      minimized: ["pane-3"],
+    });
     expect(show).toHaveBeenCalledWith("ws-1", "pane-3");
     expect(reveal).not.toHaveBeenCalled();
   });

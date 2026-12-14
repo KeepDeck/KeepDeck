@@ -50,7 +50,8 @@ describe("agent.focus, on the host", () => {
     expect(journal[journal.length - 1]).toMatchObject({ commandId: "agent.focus", source: { kind: "plugin", pluginId: STUB_PLUGIN_ID } });
     await host().until("the impl is selected", () => viewOf(d, ws)?.select === impl);
     expect(viewOf(d, ws)?.focus).toEqual([impl]);
-    expect(viewOf(d, ws)?.minimized ?? []).toEqual([]);
+    // On loan to the maximize: it keeps the reason it was hidden by.
+    expect(viewOf(d, ws)?.minimized).toEqual([impl]);
   });
 
   it("reveals the agent an agent addresses: the maximize taken off, the agent in its place", async () => {

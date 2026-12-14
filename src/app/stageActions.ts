@@ -13,6 +13,9 @@
  * outlived wrote nothing either, and answers gone, saying nothing. A
  * minimize refused — the last on its grid (`minimizeOn`) — writes nothing:
  * it answers refused at once, and the refusal is said in the hint channel.
+ * Every spotlight the stage moves is flipped by one step (`flipSpotlightOn`),
+ * so a member on loan to a maximize that ends goes back to the shelf with
+ * the selection repaired, whichever action ended it.
  *
  * An item of a team's shape — the ⋯'s Even grid, lead + others, Undo — is
  * the arrangement's to decide: asked of its machine first, and only an
@@ -37,6 +40,7 @@ import { inFrontOn, revealOn, showOn, type PaneSelectionPort, type RevealSteps }
 import { afterShapeOn, type ShapeAsk, type ShapeResult } from "../presentation/stage/afterShape";
 import { minimizeOn, type MinimizeRefusal, type MinimizeSteps } from "../presentation/stage/minimize";
 import { showAskOn } from "../presentation/stage/showPreview";
+import { flipSpotlightOn, keepOn } from "../presentation/stage/unhide";
 import type { DeckDraft, DeckWrites } from "./deckWrites";
 import type { HintChannel } from "./hintChannel";
 import { logFrameFault, type Renew } from "./stageFrames";
@@ -58,13 +62,20 @@ export interface StageActions {
    * last on its grid — nothing written, the refusal said in the hint
    * channel. A pane comes back by a show. */
   minimize(workspaceId: string, paneId: string): Promise<MinimizeOutcome>;
-  /** Maximize a pane on its team's grid, or bring the grid back. */
+  /** Maximize a pane on its team's grid, or bring the grid back
+   * (`flipSpotlightOn`) — a member on loan to the maximize back on the
+   * shelf, the selection off it. */
   flipMaximized(workspaceId: string, paneId: string): Promise<StageOutcome>;
+  /** Keep a member on loan to its grid's maximize on the stage (`keepOn`):
+   * the reasons it was hidden by taken off, the maximize left as it is —
+   * as one write. */
+  keep(workspaceId: string, paneId: string): Promise<StageOutcome>;
   /** Ask panes to wake. */
   wakePanes(workspaceId: string, paneIds: readonly string[]): Promise<StageOutcome>;
   /** Show a pane to the person (`inFrontOn` with `showOn`) — its workspace
-   * on screen, its team open, every reason it is hidden off, in the
-   * maximize when one is up on its grid, and selected — as one write. */
+   * on screen, its team open, in the maximize when one is up on its grid
+   * (on loan to it, its reasons kept), else every reason it is hidden off,
+   * and selected — as one write. */
   show(workspaceId: string, paneId: string): Promise<StageOutcome>;
   /** Bring a pane into view for an agent's ask (`inFrontOn` with
    * `revealOn`) — its workspace on screen, its team open, every reason it is
@@ -184,7 +195,8 @@ export function createStageActions(
     enterTeam: (workspaceId, team) => act((draft) => draft.openTeam(workspaceId, team)),
     leaveTeam: (workspaceId) => act((draft) => draft.closeTeam(workspaceId)),
     minimize,
-    flipMaximized: (workspaceId, paneId) => act((draft) => draft.toggleFocus(workspaceId, paneId)),
+    flipMaximized: (workspaceId, paneId) => act((draft) => flipSpotlightOn(stageSteps(draft), workspaceId, paneId)),
+    keep: (workspaceId, paneId) => act((draft) => keepOn(stageSteps(draft), workspaceId, paneId)),
     wakePanes: (workspaceId, paneIds) => act((draft) => draft.requestPanesWake(workspaceId, paneIds)),
     show: (workspaceId, paneId) => act((draft) => inFrontOn(stageSteps(draft), workspaceId, paneId, showOn)),
     reveal: (workspaceId, paneId) => act((draft) => inFrontOn(stageSteps(draft), workspaceId, paneId, revealOn)),

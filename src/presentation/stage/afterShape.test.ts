@@ -110,3 +110,22 @@ describe("afterShapeOn", () => {
     expect(deck.getSnapshot()).toBe(before);
   });
 });
+
+describe("afterShapeOn with a member on loan to the maximize", () => {
+  it("ends the loan with the maximize: the member back on the shelf, the selection off it", () => {
+    // pane-3 minimized, on loan to team-1's maximize, and selected.
+    const deck = deckWith({ select: "pane-3", focus: ["pane-3"], minimized: ["pane-3"] });
+
+    afterShapeOn(stepsOn(deck), "ws-1", "team-1", { kind: "applied", step: { kind: "evenGrid" } }, "crumb");
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-3"] });
+  });
+
+  it("brings back the lead lead + others stands around though it was on loan, and ends the maximize", () => {
+    const deck = deckWith({ select: "pane-1", focus: ["pane-1"], minimized: ["pane-1"] });
+
+    afterShapeOn(stepsOn(deck), "ws-1", "team-1", leadOthers, "crumb");
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
+  });
+});

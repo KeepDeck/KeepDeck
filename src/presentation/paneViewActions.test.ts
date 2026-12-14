@@ -164,16 +164,43 @@ describe("showOn — the person's show, changing as little as possible", () => {
     expect(paneOnScreen(stagePanes(after.workspaces[0], after.viewByWs["ws-1"]), after.viewByWs["ws-1"], "pane-2")).toBe(true);
   });
 
-  it.each(offTheGrid)("brings a pane hidden by %s into the maximize up on its grid, every reason off", (_, hidden) => {
+  it.each(offTheGrid)("brings a pane hidden by %s into the maximize up on its grid, on loan to it: every reason kept", (_, hidden) => {
     // pane-1 maximized over pane-3: the person's maximize stands, and the
-    // pane shown comes into it rather than taking it down.
+    // pane shown comes into it rather than taking it down — keeping why it
+    // was hidden, so it goes back to the shelf when the maximize ends. The
+    // selection is the bringing's (`inFrontOn`), not the show's.
     const deck = deckWith({ ...hidden, focus: ["pane-1"] });
 
     show(deck, "pane-2");
 
     const after = deck.getSnapshot();
-    expect(after.viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2", focus: ["pane-2"] });
-    expect(hiddenBy(after.viewByWs["ws-1"], "pane-2")).toEqual([]);
+    expect(after.viewByWs["ws-1"]).toEqual({ ...hidden, teamOpen: "team-1", focus: ["pane-2"] });
+    expect(hiddenBy(after.viewByWs["ws-1"], "pane-2")).toEqual(hiddenBy(hidden, "pane-2"));
+    expect(paneOnScreen(stagePanes(after.workspaces[0], after.viewByWs["ws-1"]), after.viewByWs["ws-1"], "pane-2")).toBe(true);
+  });
+
+  it.each(offTheGrid)("sends a pane hidden by %s, shown into the maximize, back to the shelf when the maximize ends", (_, hidden) => {
+    const deck = deckWith({ ...hidden, focus: ["pane-1"] });
+    show(deck, "pane-2");
+
+    deck.dispatch({ type: "toggleFocus", wsId: "ws-1", paneId: "pane-2" });
+
+    const after = deck.getSnapshot();
+    expect(after.viewByWs["ws-1"]).toEqual({ ...hidden, teamOpen: "team-1" });
+    expect(paneOnScreen(stagePanes(after.workspaces[0], after.viewByWs["ws-1"]), after.viewByWs["ws-1"], "pane-2")).toBe(false);
+  });
+
+  it.each(offTheGrid)("leaves a pane hidden by %s on loan to the maximize as it is: no reason off, the maximize kept", (_, hidden) => {
+    // Shown and revealed alike: it is in front of the person already, and
+    // the selection is the bringing's.
+    for (const bring of [show, reveal]) {
+      const deck = deckWith({ ...hidden, select: "pane-1", focus: ["pane-2"] });
+      const before = deck.getSnapshot();
+
+      bring(deck, "pane-2");
+
+      expect(deck.getSnapshot()).toBe(before);
+    }
   });
 
   it("hands the maximize over to a pane behind it", () => {

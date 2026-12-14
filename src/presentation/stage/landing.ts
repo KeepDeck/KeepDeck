@@ -26,7 +26,7 @@ function shownNewcomer(newcomers: readonly Newcomer[]): string | null {
  * taken off, whoever asked for them: on the grid they make it would show,
  * hiding a newcomer behind a maximize the person never saw, or taking the
  * person's into one. `before`: the deck as it stood before they were. */
-function dropMasked(steps: RevealSteps, workspaceId: string, before: DeckState, newcomers: readonly Newcomer[]): void {
+function dropMasked(steps: RevealSteps & PaneSelectionPort, workspaceId: string, before: DeckState, newcomers: readonly Newcomer[]): void {
   const first = newcomers[0];
   const team = first && findPane(steps.getSnapshot().workspaces, workspaceId, first.pane)?.team.teamId;
   if (!team || maximizedOn(before, workspaceId, team) !== null) return;

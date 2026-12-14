@@ -221,8 +221,9 @@ describe("the stage's writer", () => {
   });
 
   it("shows a pane minimized under a maximize in the maximize, as one write: the frame of the deck it makes in when it is written", async () => {
-    // pane-1 maximized over pane-3, pane-2 minimized: the show takes the
-    // marker off and hands the maximize over — two steps, one write.
+    // pane-1 maximized over pane-3, pane-2 minimized: the show hands the
+    // maximize over and keeps the marker — on loan to it — and selects it,
+    // in one write.
     const deck = await rig(
       deckState({
         workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2", "pane-3"])],
@@ -234,9 +235,49 @@ describe("the stage's writer", () => {
 
     expect(await deck.stage.show("ws-1", "pane-2")).toEqual(DONE);
 
-    expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1", select: "pane-2", focus: ["pane-2"] });
+    expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1", select: "pane-2", focus: ["pane-2"], minimized: ["pane-2"] });
     expect(deck.unframed).toEqual([]);
     expect(deck.door.calls.slice(asked)).toEqual([[expect.objectContaining({ team: "team-1", view: { hidden: [], maximized: "pane-2" } })]]);
+  });
+});
+
+describe("a member on loan to a maximize, from the stage's writer", () => {
+  /** team-1 of pane-1..3, open: pane-2 minimized, yet on loan to the
+   * maximize — shown into it — and selected. */
+  const onLoan = () =>
+    deckState({
+      workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2", "pane-3"])],
+      activeId: "ws-1",
+      viewByWs: { "ws-1": { teamOpen: "team-1", select: "pane-2", focus: ["pane-2"], minimized: ["pane-2"] } },
+    });
+
+  it("keeps it on the stage as one write: its reason off, the maximize as it is", async () => {
+    const deck = await rig(onLoan());
+
+    expect(await deck.stage.keep("ws-1", "pane-2")).toEqual(DONE);
+
+    expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1", select: "pane-2", focus: ["pane-2"] });
+    expect(deck.unframed).toEqual([]);
+  });
+
+  it("keeps nothing of a member on no loan", async () => {
+    const deck = await rig(onLoan());
+    const before = deck.store.getSnapshot();
+
+    expect(await deck.stage.keep("ws-1", "pane-1")).toEqual(DONE);
+
+    expect(deck.store.getSnapshot()).toBe(before);
+  });
+
+  it("ends its loan with the maximize: back on the shelf for its reason, the selection on the first member on the grid", async () => {
+    const deck = await rig(onLoan());
+    const asked = deck.door.calls.length;
+
+    expect(await deck.stage.flipMaximized("ws-1", "pane-2")).toEqual(DONE);
+
+    expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-2"] });
+    expect(deck.unframed).toEqual([]);
+    expect(deck.door.calls.slice(asked)).toEqual([[expect.objectContaining({ team: "team-1", view: { hidden: ["pane-2"], maximized: null } })]]);
   });
 });
 

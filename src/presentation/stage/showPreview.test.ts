@@ -19,7 +19,8 @@ describe("showAskOn", () => {
   });
 
   it("asks, under a maximize, for the shown member in the maximize", () => {
-    // Minimized under pane-1's maximize: it comes into the maximize.
+    // Minimized under pane-1's maximize: it comes into the maximize, on loan
+    // to it — the draft keeps its reason, and the frame shows it alone.
     const minimized = deckWith({ select: "pane-1", focus: ["pane-1"], minimized: ["pane-3"] });
     expect(showAskOn(stepsOn(minimized), "ws-1", "pane-3")).toEqual({
       team: "team-1",
@@ -27,6 +28,7 @@ describe("showAskOn", () => {
       view: { hidden: [], maximized: "pane-3" },
       was: { hidden: ["pane-3"], maximized: "pane-1" },
     });
+    expect(minimized.getSnapshot().viewByWs["ws-1"]).toMatchObject({ focus: ["pane-3"], minimized: ["pane-3"] });
     // Behind it, with no reason of its own: the same.
     const behind = deckWith({ select: "pane-1", focus: ["pane-1"] });
     expect(showAskOn(stepsOn(behind), "ws-1", "pane-2")).toEqual({

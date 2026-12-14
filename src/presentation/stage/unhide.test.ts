@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { WorkspaceView } from "../../domain/deck";
 import { deckWith, stepsOn } from "../deckSteps.test-support";
-import { endMaximizeOn, unhideOn } from "./unhide";
+import { endMaximizeOn, flipSpotlightOn, keepOn, unhideOn } from "./unhide";
 
 /** pane-2 off the grid by each reason alone, and by both at once — as a
  * suspend from the grid leaves it. */
@@ -86,5 +86,83 @@ describe("endMaximizeOn", () => {
     endMaximizeOn(stepsOn(deck), "ws-1", "team-1");
 
     expect(deck.getSnapshot()).toBe(before);
+  });
+});
+
+describe("a member on loan to the maximize", () => {
+  /** pane-3 off the grid by each reason, yet on loan to team-1's maximize,
+   * and selected. */
+  const loans: [string, WorkspaceView][] = [
+    ["minimized", { minimized: ["pane-3"] }],
+    ["suspendedTray", { suspendedTray: ["pane-3"] }],
+    ["both reasons", { minimized: ["pane-3"], suspendedTray: ["pane-3"] }],
+  ];
+
+  it.each(loans)("is kept on the stage (keepOn) when hidden by %s: every reason off, the maximize as it is", (_, hidden) => {
+    const deck = deckWith({ select: "pane-3", focus: ["pane-3"], ...hidden });
+
+    keepOn(stepsOn(deck), "ws-1", "pane-3");
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", focus: ["pane-3"] });
+  });
+
+  it("keeps nothing of a member on no loan: hidden with the maximize on another, or on the grid", () => {
+    const cases: [WorkspaceView, string][] = [
+      [{ focus: ["pane-1"], minimized: ["pane-3"] }, "pane-3"],
+      [{ focus: ["pane-1"] }, "pane-1"],
+    ];
+    for (const [view, pane] of cases) {
+      const deck = deckWith(view);
+      const before = deck.getSnapshot();
+
+      keepOn(stepsOn(deck), "ws-1", pane);
+
+      expect(deck.getSnapshot()).toBe(before);
+    }
+  });
+
+  it.each(loans)(
+    "goes back to the shelf for %s when the maximize ends, the selection on the first member on the grid",
+    (_, hidden) => {
+      const deck = deckWith({ select: "pane-3", focus: ["pane-3"], ...hidden });
+
+      endMaximizeOn(stepsOn(deck), "ws-1", "team-1");
+
+      expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", ...hidden });
+    },
+  );
+
+  it("goes back to the shelf when another takes the maximize — the selection off it", () => {
+    const deck = deckWith({ select: "pane-3", focus: ["pane-3"], minimized: ["pane-1", "pane-3"] });
+
+    flipSpotlightOn(stepsOn(deck), "ws-1", "pane-2");
+
+    // pane-2 alone on the grid now: its key is masked, and it is selected.
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
+      teamOpen: "team-1",
+      select: "pane-2",
+      focus: ["pane-2"],
+      minimized: ["pane-1", "pane-3"],
+    });
+  });
+
+  it("leaves the selection where it was when the loan it ends did not hold it", () => {
+    const deck = deckWith({ select: "pane-2", focus: ["pane-3"], minimized: ["pane-3"] });
+
+    flipSpotlightOn(stepsOn(deck), "ws-1", "pane-3");
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2", minimized: ["pane-3"] });
+  });
+});
+
+describe("flipSpotlightOn", () => {
+  it("maximizes a member, and gives the maximize back, the selection left as it is: no loan ends", () => {
+    const deck = deckWith({ select: "pane-2" });
+
+    flipSpotlightOn(stepsOn(deck), "ws-1", "pane-2");
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2", focus: ["pane-2"] });
+
+    flipSpotlightOn(stepsOn(deck), "ws-1", "pane-2");
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2" });
   });
 });

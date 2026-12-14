@@ -1,13 +1,22 @@
 import type { PaneInputFocusPort } from "./paneInputFocusController";
 import { findPane, findWorkspace, spotlightOn, type DeckState } from "../domain/deck";
 import type { ShapeAsk, ShapeResult } from "./stage/afterShape";
-import { maximizedOn, unhideOn, type UnhideSteps } from "./stage/unhide";
+import { onLoan } from "./stage/onStage";
+import { flipSpotlightOn, maximizedOn, unhideOn, type UnhideSteps } from "./stage/unhide";
 
 /** The steps a pane is brought into view by, over the deck they are taken
  * on: its team opened, each reason it is hidden taken off, the spotlight
  * moved onto it. */
 export interface RevealSteps extends Pick<UnhideSteps, "getSnapshot" | "unminimize" | "unsuspend" | "spotlight"> {
   open(workspaceId: string, teamId: string): void;
+}
+
+/** Whether `paneId` is in front of the person already, on loan to its
+ * grid's maximize (`onLoan`), once its team is open: a show and a reveal
+ * alike leave it as it is — no reason taken off, no maximize ended — and
+ * only the selection the bringing ends with is theirs. */
+function inFrontOnLoan(steps: Pick<RevealSteps, "getSnapshot">, workspaceId: string, paneId: string): boolean {
+  return onLoan(steps.getSnapshot().viewByWs[workspaceId], paneId);
 }
 
 /** Bring an addressed pane into view, step by step over `steps`: the policy
@@ -19,6 +28,7 @@ export function revealOn(steps: RevealSteps & UnhideSteps, workspaceId: string, 
   // to land on the slice that is then in view.
   const team = findPane(steps.getSnapshot().workspaces, workspaceId, paneId)?.team;
   if (team) steps.open(workspaceId, team.teamId);
+  if (inFrontOnLoan(steps, workspaceId, paneId)) return;
 
   unhideOn(steps, workspaceId, paneId, "take");
 
@@ -31,16 +41,18 @@ export function revealOn(steps: RevealSteps & UnhideSteps, workspaceId: string, 
   if (maximized && maximized !== paneId) {
     // Preserve fullscreen semantics by switching its spotlight to the
     // addressed pane instead of silently dropping back to the grid.
-    steps.spotlight(workspaceId, paneId);
+    flipSpotlightOn(steps, workspaceId, paneId);
   }
 }
 
 /**
  * Show a pane to the person, changing as little as possible, step by step
- * over `steps`: its team opened, every reason it is hidden taken off — and,
- * when a maximize is up on its grid as the stage shows it, the pane comes
- * into the maximize; else it stands in its place. The policy of the
- * person's "show", whoever writes it.
+ * over `steps`: its team opened — and, when a maximize is up on its grid as
+ * the stage shows it, the pane comes into the maximize as it is: one a
+ * reason hides comes on loan to it (`onLoan`), keeping the reason, so it
+ * goes back to the shelf when the maximize ends. Else every reason it is
+ * hidden is taken off, and it stands in its place. One on loan already is
+ * left as it is. The policy of the person's "show", whoever writes it.
  */
 export function showOn(steps: RevealSteps & UnhideSteps, workspaceId: string, paneId: string): void {
   const pane = findPane(steps.getSnapshot().workspaces, workspaceId, paneId);
@@ -48,12 +60,13 @@ export function showOn(steps: RevealSteps & UnhideSteps, workspaceId: string, pa
   // The team first, as a reveal opens it: the restore below highlights the
   // pane, and a highlight has to land on the slice that is then in view.
   steps.open(workspaceId, pane.team.teamId);
-  // Read BEFORE any reason comes off: bringing the pane back (`unhideOn`)
-  // ends its grid's maximize, and the person's maximize is what the pane
-  // comes into.
+  if (inFrontOnLoan(steps, workspaceId, paneId)) return;
   const up = maximizedOn(steps.getSnapshot(), workspaceId, pane.team.teamId);
+  if (up !== null && up !== paneId) {
+    flipSpotlightOn(steps, workspaceId, paneId);
+    return;
+  }
   unhideOn(steps, workspaceId, paneId, "take");
-  if (up !== null && up !== paneId) steps.spotlight(workspaceId, paneId);
 }
 
 /** A pane brought in front of the person by `bring` — `showOn` for the

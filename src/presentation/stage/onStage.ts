@@ -10,15 +10,17 @@
  * one a reader forgets.
  *
  * A member hidden by a reason stands on the stage while its grid's
- * spotlight names it — on loan to the maximize: in front of the person,
- * with why it was hidden kept, so the maximize ending puts it back on the
- * shelf for that reason. It stands whatever its reasons and however many
- * others stand beside it: the others leaving the grid — minimized, asleep
- * in the tray — never empty the stage around it, and it is then the last,
- * which a minimize refuses (`minimizeRefusal`). Its waking takes its tray
- * reason off: asleep only, it is kept; minimized too, it stays on loan.
- * The reasons are the session's — the deck file keeps none — so a loan
- * read back from it is a plain maximize.
+ * spotlight names it — on loan to the maximize: the person's show brought
+ * it into the maximize and kept why it was hidden (`showOn`), so the
+ * maximize ending puts it back on the shelf for that reason
+ * (`flipSpotlightOn`), and Keep on the stage takes the reasons off
+ * (`keepOn`). It stands whatever its reasons and however many others
+ * stand beside it: the others leaving the grid — minimized, asleep in the
+ * tray — never empty the stage around it, and it is then the last, which a
+ * minimize refuses (`minimizeRefusal`). Its waking takes its tray reason
+ * off: asleep only, it is kept; minimized too, it stays on loan. The
+ * reasons are the session's — the deck file keeps none — so a loan read
+ * back from it is a plain maximize.
  */
 import {
   hiddenBy,
