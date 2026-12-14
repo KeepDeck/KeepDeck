@@ -513,7 +513,7 @@ export function DeckStage({
               <div
                 className="deck__grid"
                 ref={isActive ? drag.grid : undefined}
-                style={shown === null ? undefined : boundaryStyle(shown.frame)}
+                style={shown === null ? undefined : boundaryStyle(shown.frame, shown.rides)}
               >
                 {ws.panes.map(renderPane)}
                 {/* A handle in each gap the open team's frame lays between

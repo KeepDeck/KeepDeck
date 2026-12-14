@@ -3,12 +3,14 @@ import type { Between } from "../../ipc/generated/arrangement/Between";
 import type { Divider } from "../../ipc/generated/arrangement/Divider";
 import type { Frame } from "../../ipc/generated/arrangement/Frame";
 import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
+import type { InnerEdge } from "../../ipc/generated/arrangement/InnerEdge";
 import type { Line } from "../../ipc/generated/arrangement/Line";
 import type { Rider } from "../../ipc/generated/arrangement/Rider";
 import type { Tile } from "../../ipc/generated/arrangement/Tile";
 import type { Track } from "../../ipc/generated/arrangement/Track";
 import type { Way } from "../../ipc/generated/arrangement/Way";
-import { boundaryStyle, dividerStyle, gestureLine, lineAxis, OFF_GRID, placesOf, riddenFrame, tileStyle } from "./stageCss";
+import { boundaryStyle, dividerStyle, gestureLine, lineAxis, OFF_GRID, placesOf, riddenFrame, tileStyle, type RiddenFrame } from "./stageCss";
+import { cssPx } from "./stageCss.test-support";
 
 /**
  * Three members in rows of two and one, as the arrangement lays them under a
@@ -91,34 +93,9 @@ const ask = (members: string[], hidden: string[] = [], maximized: string | null 
 /** The grid's custom properties, by name. */
 type Lines = Readonly<Record<string, string | undefined>>;
 
-/** A line's custom property as CSS resolves it in a box `size` px long. */
-function lineAt(lines: Lines, name: string, size: number): number {
-  const value = lines[name];
-  const match = value === undefined ? null : /^calc\((\S+) \* 100% \+ (\S+)px\)$/.exec(value);
-  if (match === null) throw new Error(`no line ${name}: ${String(value)}`);
-  return Number(match[1]) * size + Number(match[2]);
-}
-
 /** One side of a tile's style as CSS resolves it in a box `size` px long,
  * each line read off the grid's own properties. */
-function sideAt(side: string, lines: Lines, size: number): number {
-  const sum = /^calc\((.*)\)$/.exec(side);
-  if (sum === null) throw new Error(`not a calc(): ${side}`);
-  let total = 0;
-  let sign = 1;
-  for (const token of sum[1].split(" ")) {
-    if (token === "+" || token === "-") {
-      sign = token === "+" ? 1 : -1;
-      continue;
-    }
-    const line = /^var\((--kd-[xy]\d+)\)$/.exec(token);
-    const px = /^(-?[\d.e+-]+)px$/.exec(token);
-    if (line !== null) total += sign * lineAt(lines, line[1], size);
-    else if (px !== null) total += sign * Number(px[1]);
-    else throw new Error(`a term CSS would not read here: ${token}`);
-  }
-  return total;
-}
+const sideAt = (side: string, lines: Lines, size: number): number => cssPx(side, (name) => lines[name], size);
 
 /** `tile`'s box, [x, y, width, height], in a box of `width`×`height`. */
 const boxAt = (frame: Frame, tile: Tile, width: number, height: number) => {
@@ -256,13 +233,14 @@ const square: Frame = {
 const WAY: Way = { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 100, past: 124, side: [], holders: [] };
 
 /** The track of a divider on `axis`'s `line`, the edges of `riders` and the
- * dividers between `moving` riding it. */
-const trackOf = (axis: Track["axis"], line: Line, riders: Rider[], moving: Between[]): Track => ({
+ * dividers between `moving` riding it, and the edges of `inner` going their
+ * share of its way. */
+const trackOf = (axis: Track["axis"], line: Line, riders: Rider[], moving: Between[], inner: InnerEdge[] = []): Track => ({
   rev: 1,
   axis,
   line,
   riders,
-  inner: [],
+  inner,
   moving,
   before: WAY,
   after: WAY,
@@ -309,16 +287,56 @@ const rows = trackOf(
   [{ before: "pane-2", after: "pane-3" }],
 );
 
-/** Each tile of `ridden`, [x, y, width, height], in a box of `width`×
- * `height`, with the gesture's line `by` px from the press. */
-const riddenAt = (ridden: Frame, track: Track, by: number, width: number, height: number) => {
+/** Each tile of the frame `riddenFrame` made, [x, y, width, height], in a
+ * box of `width`×`height`, with the gesture's line `by` px from the press —
+ * the lines riding it by a share of its way, as they ride. */
+const riddenAt = ({ frame: ridden, rides }: RiddenFrame, track: Track, by: number, width: number, height: number) => {
   const line = gestureLine(ridden, track, by);
-  const lines: Lines = { ...boundaryStyle(ridden), [line.name]: line.value };
+  const lines: Lines = { ...boundaryStyle(ridden, rides), [line.name]: line.value };
   return ridden.tiles.map((tile) => {
     const style = tileStyle(tile);
     return [sideAt(style.left, lines, width), sideAt(style.top, lines, height), sideAt(style.width, lines, width), sideAt(style.height, lines, height)];
   });
 };
+
+/**
+ * Three members stacked, as the arrangement lays a split down of a split
+ * down — a and b — over c, under the same gap and padding as `three`: the
+ * boundary between the two parts on y2, at half the height less 6, and the
+ * one between a and b on y3, half way down the first part. In a box of
+ * 742×470 the tiles are [6,0,730,111.5], [6,117.5,730,111.5] and
+ * [6,235,730,229].
+ */
+const stack: Frame = {
+  across: three.across.slice(0, 2),
+  down: [...three.down, { of: 0.25, px: -6 }],
+  tiles: [
+    { pane: "a", left: { line: 0, px: 6 }, right: { line: 1, px: -6 }, top: { line: 0, px: 0 }, bottom: { line: 3, px: 0 }, hole: HOLE },
+    { pane: "b", left: { line: 0, px: 6 }, right: { line: 1, px: -6 }, top: { line: 3, px: 6 }, bottom: { line: 2, px: 0 }, hole: HOLE },
+    { pane: "c", left: { line: 0, px: 6 }, right: { line: 1, px: -6 }, top: { line: 2, px: 6 }, bottom: { line: 1, px: -6 }, hole: HOLE },
+  ],
+  dividers: [
+    { between: { before: "b", after: "c" }, axis: "down", line: 2, from: { line: 0, px: 6 }, to: { line: 1, px: -6 } },
+    { between: { before: "a", after: "b" }, axis: "down", line: 3, from: { line: 0, px: 6 }, to: { line: 1, px: -6 } },
+  ],
+  tray: false,
+};
+
+/** The stack's parts pressed apart: b's bottom and c's top ride the line,
+ * and the line between a and b goes half its way. */
+const stacked = trackOf(
+  "down",
+  stack.down[2],
+  [
+    { pane: "b", edge: "bottom" },
+    { pane: "c", edge: "top" },
+  ],
+  [{ before: "b", after: "c" }],
+  [
+    { pane: "a", edge: "bottom", share: 0.5 },
+    { pane: "b", edge: "top", share: 0.5 },
+  ],
+);
 
 describe("dividerStyle", () => {
   it("reads a handle off its line and the edges it spans on the other axis's lines", () => {
@@ -362,29 +380,30 @@ describe("lineAxis", () => {
 
 describe("riddenFrame", () => {
   it("lays the track's line as one more on its axis, the other axis's lines as they were", () => {
-    const ridden = riddenFrame(square, alone);
+    const ridden = riddenFrame(square, alone).frame;
     expect(ridden.across).toEqual([...square.across, alone.line]);
     expect(ridden.down).toBe(square.down);
-    expect(riddenFrame(three, rows).down).toEqual([...three.down, rows.line]);
-    expect(riddenFrame(three, rows).across).toBe(three.across);
+    expect(riddenFrame(three, rows).frame.down).toEqual([...three.down, rows.line]);
+    expect(riddenFrame(three, rows).frame.across).toBe(three.across);
+    expect(riddenFrame(three, rows).rides).toEqual([]);
   });
 
   it("stands the riders' edges and the moving dividers on the gesture's line, their px as they were", () => {
-    const ridden = riddenFrame(square, alone);
+    const ridden = riddenFrame(square, alone).frame;
     expect(ridden.tiles[0]).toEqual({ ...square.tiles[0], right: { line: 3, px: 0 } });
     expect(ridden.tiles[1]).toEqual({ ...square.tiles[1], left: { line: 3, px: 6 } });
     expect(ridden.dividers[1]).toEqual({ ...square.dividers[1], line: 3 });
   });
 
   it("leaves every edge and divider the track does not name where it stood, on the press's own line too", () => {
-    const ridden = riddenFrame(square, alone);
+    const ridden = riddenFrame(square, alone).frame;
     // c|d stands on the very line a|b does at the press, and stays on it.
     expect(ridden.tiles[2]).toEqual(square.tiles[2]);
     expect(ridden.tiles[3]).toEqual(square.tiles[3]);
     expect(ridden.dividers[0]).toEqual(square.dividers[0]);
     expect(ridden.dividers[2]).toEqual(square.dividers[2]);
     // Linked, both rows ride.
-    const both = riddenFrame(square, linked);
+    const both = riddenFrame(square, linked).frame;
     expect(both.tiles.map((tile) => [tile.left.line, tile.right.line])).toEqual([
       [0, 3],
       [3, 1],
@@ -400,13 +419,61 @@ describe("riddenFrame", () => {
   });
 });
 
+describe("riddenFrame — a split inside a part that moves", () => {
+  it("lays each inner edge's line as one of its own, where it stood, before the gesture's line — the edge on it, its px as it was", () => {
+    const { frame: ridden } = riddenFrame(stack, stacked);
+    expect(ridden.down).toEqual([...stack.down, stack.down[3], stack.down[3], stacked.line]);
+    expect(ridden.across).toBe(stack.across);
+    expect(ridden.tiles).toEqual([
+      { ...stack.tiles[0], bottom: { line: 4, px: 0 } },
+      { ...stack.tiles[1], top: { line: 5, px: 6 }, bottom: { line: 6, px: 0 } },
+      { ...stack.tiles[2], top: { line: 6, px: 6 } },
+    ]);
+    expect(ridden.dividers).toEqual([{ ...stack.dividers[0], line: 6 }, stack.dividers[1]]);
+    expect(gestureLine(ridden, stacked, 0).name).toBe("--kd-y6");
+  });
+
+  it("rides each inner line on the gesture's line by its share of how far that one went", () => {
+    const went = "var(--kd-y6) - calc(0.5 * 100% + -6px)";
+    expect(riddenFrame(stack, stacked).rides).toEqual([
+      { name: "--kd-y4", value: `calc(0.25 * 100% + -6px + 0.5 * (${went}))` },
+      { name: "--kd-y5", value: `calc(0.25 * 100% + -6px + 0.5 * (${went}))` },
+    ]);
+  });
+
+  it("holds the rides over the lines the frame lays, on the grid's box", () => {
+    const { frame: ridden, rides } = riddenFrame(stack, stacked);
+    const style = boundaryStyle(ridden, rides);
+    expect(style["--kd-y4"]).toBe(rides[0].value);
+    expect(style["--kd-y5"]).toBe(rides[1].value);
+    expect(style["--kd-y6"]).toBe("calc(0.5 * 100% + -6px)");
+    expect(boundaryStyle(ridden)["--kd-y4"]).toBe("calc(0.25 * 100% + -6px)");
+  });
+
+  it("stands every tile where the press does at the press, and where a release lays it as the line goes: a and b each half the part", () => {
+    expect(riddenAt(riddenFrame(stack, stacked), stacked, 0, 742, 470)).toEqual(stack.tiles.map((tile) => boxAt(stack, tile, 742, 470)));
+    // 40 px down, the first part 269 tall: a and b each (269 − 6) / 2.
+    expect(riddenAt(riddenFrame(stack, stacked), stacked, 40, 742, 470)).toEqual([
+      [6, 0, 730, 131.5],
+      [6, 137.5, 730, 131.5],
+      [6, 275, 730, 189],
+    ]);
+    // 100 px up, the first part 129 tall: neither crosses nor goes.
+    expect(riddenAt(riddenFrame(stack, stacked), stacked, -100, 742, 470)).toEqual([
+      [6, 0, 730, 61.5],
+      [6, 67.5, 730, 61.5],
+      [6, 135, 730, 329],
+    ]);
+  });
+});
+
 describe("gestureLine", () => {
   it("is the ridden frame's gesture line, as boundaryStyle writes it, at the press", () => {
-    const ridden = riddenFrame(square, alone);
+    const ridden = riddenFrame(square, alone).frame;
     const line = gestureLine(ridden, alone, 0);
     expect(line).toEqual({ name: "--kd-x3", value: "calc(0.5 * 100% + -3px)" });
     expect(boundaryStyle(ridden)[line.name]).toBe(line.value);
-    expect(gestureLine(riddenFrame(three, rows), rows, 0).name).toBe("--kd-y3");
+    expect(gestureLine(riddenFrame(three, rows).frame, rows, 0).name).toBe("--kd-y3");
   });
 
   it("moves exactly what rides the line by the px it went: the one property moves the first row alone", () => {

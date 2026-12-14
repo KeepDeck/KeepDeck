@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { isDeepStrictEqual } from "node:util";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { shownFrame, type GestureAsk, type PinnedGesture } from "../../app/stageGesture";
+import { GestureLabels } from "../../components/deck/GestureLabels";
 import { startTerminalSurface } from "../../app/terminalSurface";
 import { NO_CALLS } from "../../app/terminalSurface.test-support";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
@@ -16,14 +19,19 @@ import type { Size } from "../../ipc/generated/window/Size";
 import { openSession } from "../../ipc/session";
 import { inputTerminal } from "../../ipc/terminal";
 import type { StageFrame } from "../../presentation/stage/frameKey";
-import { gestureLine } from "../../presentation/stage/stageCss";
-import { trackPoint } from "../../presentation/stage/trackPoint";
+import { boundaryStyle, gestureLine, tileStyle } from "../../presentation/stage/stageCss";
+import { cssPx } from "../../presentation/stage/stageCss.test-support";
+import { gestureView, trackPoint } from "../../presentation/stage/trackPoint";
 import { boxOf, startDeck, type Deck } from "./deck";
 import { answersTo, callsOf, useHost, type Host } from "./host";
+import { STUB_AGENT } from "./stubPlugin";
 import { displayed, heardFrom, laid, paneShell, type Laid } from "./terminals";
 
 /** The stage a scenario's gesture is asked at: 800 × 500 px. */
 const STAGE = { width: 800, height: 500 };
+
+/** The stage of a window 1440 × 900: 1382 × 870 px. */
+const WIDE = { width: 1382, height: 870 };
 
 /** A release this far from the press, in px — well short of any stop: the
  * boundary goes with the cursor. */
@@ -70,6 +78,40 @@ async function pictureOf(h: Host, d: Deck): Promise<PinnedGesture> {
   const picture = gesture.getSnapshot();
   if (picture === null) throw new Error("the gesture ended before its picture was pinned");
   return picture;
+}
+
+/** A tile's box on the stage, in px: [x, y, width, height]. */
+type Box = [number, number, number, number];
+
+/** Each tile's box, by its pane, as a browser lays the sides `styles` gives
+ * it on a grid of `area` whose own properties are `lines` — each side a
+ * `calc()` over them. */
+function boxesAt(styles: [string, Record<string, string>][], lines: Readonly<Record<string, string | undefined>>, area: typeof WIDE): Map<string, Box> {
+  const line = (name: string) => lines[name];
+  return new Map(
+    styles.map(([pane, style]) => [
+      pane,
+      [cssPx(style.left, line, area.width), cssPx(style.top, line, area.height), cssPx(style.width, line, area.width), cssPx(style.height, line, area.height)],
+    ]),
+  );
+}
+
+/** The sides each box of the gesture's layer stands on, by its pane, as
+ * React writes them for `picture`'s frame — the test DOM drops a side it
+ * cannot resolve, so they are read off the layer's markup. */
+function labelSides(picture: PinnedGesture): [string, Record<string, string>][] {
+  const layer = document.createElement("div");
+  layer.innerHTML = renderToStaticMarkup(createElement(GestureLabels, { frame: picture.frame, labelRef: () => {} }));
+  const boxes = [...layer.querySelectorAll<HTMLElement>(".deck__gesture-tile")];
+  return boxes.map((box, at): [string, Record<string, string>] => [
+    picture.frame.tiles[at].pane,
+    Object.fromEntries(
+      (box.getAttribute("style") ?? "")
+        .split(";")
+        .map((side) => side.split(/:(.*)/s).slice(0, 2))
+        .filter((side): side is [string, string] => side.length === 2),
+    ),
+  ]);
 }
 
 /** The box of each tile of `frame` at the stage, as the page's styles lay
@@ -241,6 +283,84 @@ describe("a divider's release, on the host", () => {
     expect(shownNow(d, ws)).toEqual(went);
     const answer = await arrangementFrame([even.ask]);
     expect(answer.kind === "framed" ? answer.framed.frames : answer).toEqual([went.frame]);
+  });
+
+  /** `source`'s conversation forked onto `team` of `ws`, as an agent asks
+   *  for it: the fork's pane once it is up and bound, nothing of it owed,
+   *  and the stage showing it under `source` — halved with it. */
+  async function forkedUnder(d: Deck, ws: WorkspaceRef, team: string, source: string): Promise<string> {
+    const sessionId = await d.upAndBound(source);
+    const asked = await d.runtime.orchestrator.forkSession(ws.id, { agent: STUB_AGENT, sessionId, cwd: host().work }, { role: "impl-4", team, asker: "agent" });
+    if (asked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(asked)}`);
+    const fork = asked.minted.panes[0];
+    if (!fork) throw new Error("the fork minted no pane");
+    await d.upAndBound(fork);
+    await host().until("the fork is over, nothing of it owed", () => d.settled() && host().journalEmpty(), 15_000);
+    await host().until(
+      "the stage shows the fork under its source",
+      () => shownNow(d, ws).frame.dividers.some(({ between, axis }) => between.before === source && between.after === fork && axis === "down"),
+      15_000,
+    );
+    return fork;
+  }
+
+  it("stands each tile of the gesture's picture where the release lays it, a split inside a part that moves going its share of the way — no tile crossed or gone", async () => {
+    const d = (deck = await startDeck(host(), {}, { stage: WIDE }));
+    const { ws, team, lead, first, second } = await threeUp(d);
+    const third = await d.memberUp(team, "impl-3");
+    await host().until("the four are up, nothing of them owed", () => d.settled(), 15_000);
+    const gesture = d.runtime.stageGesture;
+
+    // The even grid of four — the lead and the first over the second and
+    // the third — its boundary across, one line for both rows, 100 px right.
+    const even = shownNow(d, ws);
+    const across = await pinned(d, pressOf(ws, team, even, dividerOf(even, lead, first)));
+    expect(trackPoint(across.track, 100)).toEqual({ by: 100, way: "after", mark: "free" });
+    await gesture.release(100);
+    // The first forked: the fork under it, the two halves of its place.
+    const fork = await forkedUnder(d, ws, team, first);
+    expect(third).not.toBe(fork);
+
+    // The boundary between the rows pushed 240 px up: it stands at the
+    // first's and the fork's least size, 235 px up, each holding 72 × 4.
+    const shown = shownNow(d, ws);
+    const picture = await pinned(d, pressOf(ws, team, shown, dividerOf(shown, fork, second)));
+    const point = trackPoint(picture.track, -240);
+    expect(point.way).toBe("before");
+    expect(point.mark).not.toBe("past");
+    expect(Math.abs(point.by + 235)).toBeLessThanOrEqual(0.5);
+    const said = new Map(gestureView(picture.track, point, picture.after, () => null).map(({ pane, text }) => [pane, text.split("\n")[0]]));
+    expect([said.get(first), said.get(fork)]).toEqual(["72×4", "72×4"]);
+
+    // The gesture's DOM there: the grid's lines as the picture lays them,
+    // the gesture's line written as the drag writes it, and the layer's
+    // boxes over the tiles.
+    const line = gestureLine(picture.frame, picture.track, point.by);
+    const ridden = boxesAt(labelSides(picture), { ...boundaryStyle(picture.frame, picture.rides), [line.name]: line.value }, WIDE);
+
+    // Released there: the frame the stage shows of the state it made.
+    await gesture.release(-240);
+    expect([gesture.getSnapshot(), gesture.held()]).toEqual([null, false]);
+    const after = shownNow(d, ws);
+    const laid = boxesAt(
+      after.frame.tiles.map((tile) => [tile.pane, tileStyle(tile)]),
+      boundaryStyle(after.frame),
+      WIDE,
+    );
+    expect([...ridden.keys()].sort()).toEqual([...laid.keys()].sort());
+    for (const [pane, box] of ridden) {
+      const want = laid.get(pane);
+      if (want === undefined) throw new Error(`no tile of ${pane} after the release`);
+      box.forEach((px, at) => expect(px, `${pane}'s box ${String(at)}`).toBeCloseTo(want[at], 6));
+      expect(box[3], `${pane}'s height`).toBeGreaterThan(2);
+    }
+    // The first and the fork hold the grid the gesture showed them.
+    const counted = await arrangementFrame([after.ask], WIDE);
+    const cells = counted.kind === "framed" ? counted.framed.frames[0].tiles : [];
+    expect([first, fork].map((pane) => cells.find((tile) => tile.pane === pane)?.cells?.grid)).toEqual([
+      { cols: 72, rows: 4 },
+      { cols: 72, rows: 4 },
+    ]);
   });
 });
 

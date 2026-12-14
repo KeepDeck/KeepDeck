@@ -10,8 +10,10 @@
  * resize, full screen, the tray and the dock change the box, and the tiles
  * follow it in CSS: nothing here knows the box's size, and no render is
  * asked for one. A divider's handle is read off the lines the same way, and
- * a divider's gesture lays one line more that what it moves rides: a drag
- * writes that one property, and no render is asked for it either.
+ * a divider's gesture lays one line more that what it moves rides — and a
+ * line of its own for each edge inside a part that moves, riding that one
+ * by its share: a drag writes that one property, and no render is asked for
+ * it either.
  */
 import type { Axis as SplitAxis } from "../../ipc/generated/arrangement/Axis";
 import type { Between } from "../../ipc/generated/arrangement/Between";
@@ -20,6 +22,7 @@ import type { Edge } from "../../ipc/generated/arrangement/Edge";
 import type { Frame } from "../../ipc/generated/arrangement/Frame";
 import type { Line } from "../../ipc/generated/arrangement/Line";
 import type { Tile } from "../../ipc/generated/arrangement/Tile";
+import type { TileEdge } from "../../ipc/generated/arrangement/TileEdge";
 import type { Track } from "../../ipc/generated/arrangement/Track";
 import type { HoleForm } from "../../ipc/generated/terminal/HoleForm";
 import { aloneOnGrid, type StageFrame } from "./frameKey";
@@ -47,8 +50,9 @@ export type TileStyle = {
 /** A line as CSS: its share of the box and its px, as the frame gives them. */
 const lineCss = (line: Line) => `calc(${String(line.of)} * 100% + ${String(line.px)}px)`;
 
-/** One custom property for each line of `frame`, on the grid's box. */
-export function boundaryStyle(frame: Frame): BoundaryStyle {
+/** One custom property for each line of `frame`, on the grid's box — the
+ * lines `rides` names as they ride a divider's gesture (`riddenFrame`). */
+export function boundaryStyle(frame: Frame, rides: readonly LineProperty[] = []): BoundaryStyle {
   const style: BoundaryStyle = {};
   frame.across.forEach((line, at) => {
     style[lineVar("x", at)] = lineCss(line);
@@ -56,6 +60,7 @@ export function boundaryStyle(frame: Frame): BoundaryStyle {
   frame.down.forEach((line, at) => {
     style[lineVar("y", at)] = lineCss(line);
   });
+  for (const ride of rides) style[ride.name] = ride.value;
   return style;
 }
 
@@ -108,33 +113,61 @@ const linesAlong = (frame: Frame, axis: SplitAxis) => (axis === "across" ? frame
 /** The same two members a divider stands between. */
 const sameBetween = (a: Between, b: Between) => a.before === b.before && a.after === b.after;
 
-/**
- * The press's `frame` as a divider's gesture rides it: the track's `line`
- * laid as one line more on the track's axis — the gesture's line, the last
- * of them — and each tile edge the track's `riders` names, and the line of
- * each divider it moves, on it, their px past it as they were. Every other
- * edge and divider stands where it stood, on the press's own line too:
- * writing the gesture's line moves exactly what the track says moves.
- */
-export function riddenFrame(frame: Frame, track: Track): Frame {
-  const lines = linesAlong(frame, track.axis);
-  const ridden = lines.length;
-  const tiles = frame.tiles.map((tile) =>
-    track.riders
-      .filter((rider) => rider.pane === tile.pane)
-      .reduce<Tile>((moved, rider) => ({ ...moved, [rider.edge]: { line: ridden, px: tile[rider.edge].px } }), tile),
-  );
-  const dividers = frame.dividers.map((divider) =>
-    track.moving.some((between) => sameBetween(between, divider.between)) ? { ...divider, line: ridden } : divider,
-  );
-  const laid = [...lines, track.line];
-  return track.axis === "across" ? { ...frame, across: laid, tiles, dividers } : { ...frame, down: laid, tiles, dividers };
-}
-
 /** One custom property of the grid's box: its `name` and its `value`. */
 export interface LineProperty {
   name: ReturnType<typeof lineVar>;
   value: string;
+}
+
+/** The press's frame as a divider's gesture rides it (`riddenFrame`). */
+export interface RiddenFrame {
+  /** The frame, its lines the gesture moves laid as lines of their own. */
+  frame: Frame;
+  /** The grid's box's properties of the lines that ride the gesture's line
+   * by a share of its way, over those `boundaryStyle` writes of the frame. */
+  rides: LineProperty[];
+}
+
+/** `tile` with its `edge` on line `line` of its axis, its px past it as it
+ * was. */
+const onLine = (tile: Tile, edge: TileEdge, line: number): Tile => ({ ...tile, [edge]: { line, px: tile[edge].px } });
+
+/**
+ * The press's `frame` as a divider's gesture rides it: the track's `line`
+ * laid as one line more on the track's axis — the gesture's line, the last
+ * of them — and each tile edge the track's `riders` names, and the line of
+ * each divider it moves, on it, their px past it as they were. Each edge
+ * the track's `inner` names stands on a line of its own, laid before the
+ * gesture's where the edge's own line stood, and riding the gesture's line
+ * by the edge's share of its way (`rides`). Every other edge and divider
+ * stands where it stood, on the press's own line too: writing the gesture's
+ * line moves exactly what the track says moves, as far as it says.
+ */
+export function riddenFrame(frame: Frame, track: Track): RiddenFrame {
+  const axis = LINES_OF[track.axis];
+  const lines = linesAlong(frame, track.axis);
+  const byPane = new Map(frame.tiles.map((tile) => [tile.pane, tile]));
+  const inner = track.inner.flatMap((edge) => {
+    const tile = byPane.get(edge.pane);
+    return tile === undefined ? [] : [{ ...edge, from: lines[tile[edge.edge].line] }];
+  });
+  const gesture = lines.length + inner.length;
+  const tiles = frame.tiles.map((tile) => {
+    const within = inner.reduce<Tile>((at, edge, k) => (edge.pane === tile.pane ? onLine(at, edge.edge, lines.length + k) : at), tile);
+    return track.riders.filter((rider) => rider.pane === tile.pane).reduce<Tile>((at, rider) => onLine(at, rider.edge, gesture), within);
+  });
+  const dividers = frame.dividers.map((divider) =>
+    track.moving.some((between) => sameBetween(between, divider.between)) ? { ...divider, line: gesture } : divider,
+  );
+  const laid = [...lines, ...inner.map((edge) => edge.from), track.line];
+  // How far the gesture's line went: as written, less where it stood.
+  const went = `var(${lineVar(axis, gesture)}) - ${lineCss(track.line)}`;
+  const rides = inner.map((edge, k) => ({
+    name: lineVar(axis, lines.length + k),
+    value: `calc(${String(edge.from.of)} * 100% + ${String(edge.from.px)}px + ${String(edge.share)} * (${went}))`,
+  }));
+  const ridden = track.axis === "across" ? { ...frame, across: laid, tiles, dividers } : { ...frame, down: laid, tiles, dividers };
+  return { frame: ridden, rides };
 }
 
 /** The gesture's line `by` px from the press, as the one property that

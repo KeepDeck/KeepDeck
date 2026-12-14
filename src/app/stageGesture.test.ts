@@ -108,7 +108,7 @@ describe("a divider's gesture over the stage", () => {
     expect(deck.gesture.getSnapshot()).toEqual({
       workspaceId: "ws-1",
       ask: ASK,
-      frame: riddenFrame(doorFrame(ASK), track),
+      ...riddenFrame(doorFrame(ASK), track),
       track,
       after: { before: doorFrame(BEFORE_GONE), after: doorFrame(AFTER_GONE) },
     });

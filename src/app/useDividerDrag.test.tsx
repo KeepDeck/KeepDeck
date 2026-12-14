@@ -114,7 +114,7 @@ describe("useDividerDrag — a divider dragged on the stage, through the app's d
     renders += 1;
     return createElement(
       "div",
-      { className: "deck__grid", ref: drag.grid, style: boundaryStyle(pinned?.frame ?? FRAME) },
+      { className: "deck__grid", ref: drag.grid, style: boundaryStyle(pinned?.frame ?? FRAME, pinned?.rides) },
       FRAME.dividers.map((divider) =>
         createElement(Divider, {
           key: divider.axis,

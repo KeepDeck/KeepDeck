@@ -13,9 +13,9 @@
  *   dropped. A refusal of either door, or no answer, is logged with its
  *   code: no gesture, the hold let go.
  * - Once both are in, the press's picture is pinned: the stage shows it
- *   (`shownFrame`), the gesture's line riding it (`riddenFrame`), in place
- *   of the frame of the deck — a member who came since stands off it — until
- *   the gesture ends.
+ *   (`shownFrame`), the gesture's line and the lines inside the parts it
+ *   moves riding it (`riddenFrame`), in place of the frame of the deck — a
+ *   member who came since stands off it — until the gesture ends.
  * - Released: what the release asks is the track's to say
  *   (`releaseIntent`) — past a way's least size, the members of that way's
  *   side minimized as the machine's step; anywhere else, the divider
@@ -58,10 +58,11 @@ export interface GestureAsk {
 }
 
 /** The press's picture, pinned while the gesture lasts: the frame of `ask`
- * the gesture's line rides (`riddenFrame`), on `workspaceId`'s stage, the
- * divider's `track`, and the frames a minimize of each way's side would
- * leave — `after.before` of the side before the divider, `after.after` of
- * the side after it — each tile with its cells. */
+ * the gesture's line rides, with the lines riding it by a share of its way
+ * (`riddenFrame`), on `workspaceId`'s stage, the divider's `track`, and the
+ * frames a minimize of each way's side would leave — `after.before` of the
+ * side before the divider, `after.after` of the side after it — each tile
+ * with its cells. */
 export interface PinnedGesture extends StageFrame {
   workspaceId: string;
   track: Track;
@@ -178,10 +179,12 @@ export function createStageGesture({ track, frame, stage, measure }: StageGestur
       }
       if (framed.framed.rev !== laid.track.rev) continue;
       const [shown, beforeLeft, afterLeft] = framed.framed.frames;
+      const { frame: ridden, rides } = riddenFrame(shown, laid.track);
       const pinned: PinnedGesture = {
         workspaceId: ask.workspaceId,
         ask: ask.ask,
-        frame: riddenFrame(shown, laid.track),
+        frame: ridden,
+        rides,
         track: laid.track,
         after: { before: beforeLeft, after: afterLeft },
       };
