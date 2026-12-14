@@ -1020,6 +1020,12 @@ describe("AgentPane — what a press on its header does", () => {
       target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, ...init }));
     });
   const clickOn = (target: HTMLElement) => act(() => void target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 })));
+  /** A mouse press on `target`: whether its default — the focus it moves — was kept from it. */
+  const focusKept = (target: HTMLElement) => {
+    const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
+    act(() => void target.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
 
   it("selects nothing on a press on its header, and the tile on a click there; a press in its body selects it", () => {
     const onSelect = vi.fn();
@@ -1066,6 +1072,9 @@ describe("AgentPane — what a press on its header does", () => {
     pressOn(field);
     expect(onGrab).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(field);
+    // The field's own press keeps its default, the bar's does not.
+    expect(focusKept(field)).toBe(false);
+    expect(focusKept(at(".pane__identity"))).toBe(true);
   });
 });
 
