@@ -26,6 +26,7 @@ import {
   type Pane,
   type PaneVisibilityView,
 } from "../domain/deck";
+import { byCount } from "./countWords";
 import {
   needsPerson,
   paneFrame,
@@ -74,23 +75,142 @@ interface Shelved {
   reason: ShelfReason;
 }
 
-/** The shelved panes, in pane order. */
+/** A chip's reason as the shelf of before named it. */
+const SHELF_REASON: Record<TrayReason["kind"], ShelfReason> = {
+  behind: "maximized",
+  minimized: "minimized",
+  suspended: "suspendedTray",
+};
+
+/** The shelved panes, in pane order — the chips' one reading of who is on
+ * the shelf and why (`onShelf`). */
 function shelved(
   panes: readonly Pane[],
   view: PaneVisibilityView | undefined,
   focusedHere: string | null,
 ): Shelved[] {
-  const out: Shelved[] = [];
+  return onShelf(panes, view, focusedHere).map(({ pane, reason }) => ({ pane, reason: SHELF_REASON[reason.kind] }));
+}
+
+/** Why an agent is on its team's shelf: behind the member the stage shows
+ * alone, by its id — or minimized, or asleep in the tray. */
+export type TrayReason = { kind: "behind"; pane: string } | { kind: "minimized" } | { kind: "suspended" };
+
+/** A chip of the shelf: its agent, and why it is there. */
+export interface TrayChip {
+  paneId: string;
+  reason: TrayReason;
+}
+
+/** A reason the deck keeps a pane off the grid, as the shelf says it —
+ * every one `hiddenBy` reports, so a reason the layout learns to honour does
+ * not compile until the shelf has a word for it. */
+function hiddenReason(reason: HideReason): TrayReason {
+  switch (reason) {
+    case "minimized":
+      return { kind: "minimized" };
+    case "suspendedTray":
+      return { kind: "suspended" };
+  }
+}
+
+/** The members on the shelf with their reasons, in the deck's order. */
+function onShelf(
+  panes: readonly Pane[],
+  view: PaneVisibilityView | undefined,
+  maximized: string | null,
+): { pane: Pane; reason: TrayReason }[] {
+  const out: { pane: Pane; reason: TrayReason }[] = [];
   for (const pane of panes) {
+    // On the stage, alone: whatever reason it carries, it is not shelved.
+    if (pane.id === maximized) continue;
     const reasons = hiddenBy(view, pane.id);
     if (reasons.length > 0) {
-      out.push({ pane, reason: reasons[reasons.length - 1] });
-    } else if (focusedHere !== null && pane.id !== focusedHere) {
-      out.push({ pane, reason: "maximized" });
+      out.push({ pane, reason: hiddenReason(reasons[reasons.length - 1]) });
+    } else if (maximized !== null) {
+      out.push({ pane, reason: { kind: "behind", pane: maximized } });
     }
   }
   return out;
 }
+
+/**
+ * The chips of the open team's shelf, in the order of its places.
+ *
+ * The member the stage shows alone (`maximized`, the frame's) is never one:
+ * it is on the stage. A member off the grid is shelved for the LAST reason
+ * `hiddenBy` reports — the tray restore — so a suspended member comes back
+ * through the transition that knows how to wake it, not through an
+ * unminimize that would leave it stopped. One with no reason, while a
+ * maximize is up, is behind it.
+ *
+ * The order is the team's places (`TeamShape.places`); a member they do not
+ * hold comes after the rest, in the deck's order — the deck's order alone
+ * while no shape is read (`null`). Nothing of an agent's state moves its
+ * chip.
+ */
+export function trayChips(
+  panes: readonly Pane[],
+  view: PaneVisibilityView | undefined,
+  maximized: string | null,
+  places: readonly string[] | null,
+): TrayChip[] {
+  const chips = onShelf(panes, view, maximized).map(({ pane, reason }) => ({ paneId: pane.id, reason }));
+  if (places === null) return chips;
+  const at = new Map(places.map((paneId, index) => [paneId, index]));
+  const rank = (chip: TrayChip) => at.get(chip.paneId) ?? places.length;
+  // A stable sort: the members the places do not hold keep the deck's order.
+  return chips.sort((a, b) => rank(a) - rank(b));
+}
+
+/** A chip's reason in words, and whether it begins a run. */
+export interface TrayRun {
+  label: string;
+  starts: boolean;
+}
+
+/** Whether two chips are on the shelf for one reason: the same kind — and,
+ * behind, the same member. */
+function sameReason(a: TrayReason, b: TrayReason): boolean {
+  return a.kind === "behind" && b.kind === "behind" ? a.pane === b.pane : a.kind === b.kind;
+}
+
+/** A reason in words, a member named as its header names it (`nameOf`). */
+function reasonWords(reason: TrayReason, nameOf: (paneId: string) => string): string {
+  switch (reason.kind) {
+    case "behind":
+      return `Behind ${nameOf(reason.pane)}:`;
+    case "minimized":
+      return "Minimized:";
+    case "suspended":
+      return "Suspended:";
+  }
+}
+
+/** Each chip's reason in words, and whether it begins a run of chips with
+ * the same reason (`sameReason`). The runs follow the places as they stand:
+ * where the reasons alternate, each run says its own. */
+export function trayRuns(chips: readonly TrayChip[], nameOf: (paneId: string) => string): TrayRun[] {
+  return chips.map((chip, i) => ({
+    label: reasonWords(chip.reason, nameOf),
+    starts: i === 0 || !sameReason(chips[i - 1].reason, chip.reason),
+  }));
+}
+
+/** The words drawn before chip `i` when the drawing begins at chip `from`:
+ * its run's on the run's first chip, and on the first chip drawn — the
+ * overflow's first repeats the reason of a run the row began. */
+export function trayLabel(runs: readonly TrayRun[], i: number, from: number): string | null {
+  return i === from || runs[i].starts ? runs[i].label : null;
+}
+
+/** The shelf's words that are not a reason: a chip's act, the overflow's
+ * name, and what its trigger says it holds. */
+export const TRAY_LABELS = {
+  show: "Show",
+  overflow: "Hidden agents",
+  more: (n: number) => `${n} more ${byCount(n, "agent", "agents")}`,
+} as const;
 
 /** The shelf's one word for what it holds. Minimized and suspended agents
  * share one physical shelf, and a mixed shelf is named Hidden rather than
