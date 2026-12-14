@@ -240,6 +240,30 @@ describe("the stage's writer", () => {
   });
 });
 
+describe("what a show would lay, from the stage's writer", () => {
+  it("asks the frame of the team after the show, with the view it stands in now as was — and writes nothing", async () => {
+    // pane-2 minimized off team-1's grid: its show brings it back.
+    const deck = await rig(deckWith({ select: "pane-1", minimized: ["pane-2"] }));
+    const before = deck.store.getSnapshot();
+    const revision = deck.store.revision();
+    const asked = deck.door.calls.length;
+
+    expect(deck.stage.showAsk("ws-1", "pane-2")).toEqual({
+      team: "team-1",
+      members: ["pane-1", "pane-2"],
+      view: { hidden: [], maximized: null },
+      was: { hidden: ["pane-2"], maximized: null },
+    });
+    expect(deck.stage.showAsk("ws-1", "pane-9")).toBeNull();
+
+    await flush();
+    expect(deck.store.getSnapshot()).toBe(before);
+    expect(deck.store.revision()).toBe(revision);
+    expect(deck.door.calls).toHaveLength(asked);
+    expect(deck.hints.current()).toBeNull();
+  });
+});
+
 describe("a team's shape, from the stage's writer", () => {
   /** team-1's frame as the stage shows it now. */
   const shownFrame = (deck: Awaited<ReturnType<typeof rig>>) => {

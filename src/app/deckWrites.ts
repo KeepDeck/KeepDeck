@@ -35,6 +35,10 @@
  * on. Neither does a step once the runtime is gone: it answers gone — at
  * once, even while an answer is still owed by a door or a gate that will
  * never give it now.
+ *
+ * A plan can be asked what it would do without a write (`dry`): planned on
+ * a draft of the deck as it stands, outside the queue — the draft is the
+ * queue's to make, so the same plan answers the same way written or not.
  */
 import type { DeckAction, DeckState } from "../domain/deck";
 import type { FrameFault } from "../ipc/arrangement";
@@ -70,6 +74,11 @@ export interface DeckWrites {
    * than once; what it returns is answered with the write. A plan that
    * throws answers its own caller, and the queue goes on. */
   write<T>(plan: (draft: DeckDraft) => T, renew?: Renew): Promise<Written<T>>;
+  /** What `plan` answers on a draft of the deck as it stands now — a write
+   * asked of, never made: nothing is written, nothing waited for, and no
+   * step of the queue is taken, so a step waiting for its frames holds it
+   * up no more than it is held up by it. */
+  dry<T>(plan: (draft: DeckDraft) => T): T;
   /** The runtime is going: a step still waiting for its frames writes
    * nothing, and no step runs after — each answers gone. */
   dispose(): void;
@@ -142,6 +151,7 @@ export function createDeckWrites(
       tail = run.catch(() => undefined);
       return run;
     },
+    dry: (plan) => plan(draftOf(store).draft),
     dispose() {
       disposed = true;
       leave();
