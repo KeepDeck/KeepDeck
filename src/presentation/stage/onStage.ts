@@ -73,16 +73,18 @@ export function visiblePanes(
   return live.length === panes.length ? panes : live;
 }
 
-/** The member on loan to `teamId`'s grid's maximize (`onLoan`) while it is
- * the one member standing on that grid — a grid of one shows no maximize,
- * so the person sees it as a plain tile — or null. */
+/** The member on loan to `teamId`'s grid's maximize (`onLoan`) while that
+ * grid shows no maximize, as the frame reads it (`resolveFocus`) — a grid
+ * of one shows none, so the person sees the member as a plain tile — or
+ * null. */
 export function loneLoan(
   ws: Pick<Workspace, "panes">,
   view: PaneVisibilityView | undefined,
   teamId: string,
 ): string | null {
-  const [only, ...others] = visiblePanes(membersOf(ws, teamId), view);
-  return only !== undefined && others.length === 0 && onLoan(view, only.id) ? only.id : null;
+  const standing = visiblePanes(membersOf(ws, teamId), view);
+  const held = standing.find((pane) => onLoan(view, pane.id));
+  return held !== undefined && resolveFocus(standing, view?.focus) === null ? held.id : null;
 }
 
 /** Resolve the pane the UI is actually presenting as selected: the stored
