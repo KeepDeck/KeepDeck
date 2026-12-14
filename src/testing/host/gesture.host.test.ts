@@ -1,26 +1,29 @@
 // @vitest-environment happy-dom
 import { isDeepStrictEqual } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
-import { shownFrame, type GestureAsk, type PinnedDivider, type PinnedGesture } from "../../app/stageGesture";
+import { shownFrame, type CornerGestureAsk, type GestureAsk, type PinnedCorner, type PinnedDivider, type PinnedGesture } from "../../app/stageGesture";
 import { gestureSides } from "../../components/deck/GestureLabels.test-support";
 import { startTerminalSurface } from "../../app/terminalSurface";
 import { NO_CALLS } from "../../app/terminalSurface.test-support";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import { arrangementFrame } from "../../ipc/arrangement";
+import type { Corner } from "../../ipc/generated/arrangement/Corner";
 import type { Divider } from "../../ipc/generated/arrangement/Divider";
 import type { Frame } from "../../ipc/generated/arrangement/Frame";
+import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
 import type { TeamShape } from "../../ipc/generated/arrangement/TeamShape";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { CssRect } from "../../ipc/generated/terminal/CssRect";
 import type { Grid } from "../../ipc/generated/terminal/Grid";
+import type { StageArea } from "../../ipc/generated/terminal/StageArea";
 import type { Size } from "../../ipc/generated/window/Size";
 import { openSession } from "../../ipc/session";
 import { inputTerminal } from "../../ipc/terminal";
 import type { StageFrame } from "../../presentation/stage/frameKey";
 import { boundaryStyle, dividerStyle, gestureLine, tileStyle } from "../../presentation/stage/stageCss";
 import { cssPx } from "../../presentation/stage/stageCss.test-support";
-import { gestureView, trackPoint } from "../../presentation/stage/trackPoint";
-import { boxOf, startDeck, type Deck } from "./deck";
+import { cornerPast, cornerPoint, gestureView, trackPoint } from "../../presentation/stage/trackPoint";
+import { boxOf, startDeck, type Deck, type PtySaid } from "./deck";
 import { answersTo, callsOf, useHost, type Host } from "./host";
 import { STUB_AGENT } from "./stubPlugin";
 import { displayed, heardFrom, laid, paneShell, type Laid } from "./terminals";
@@ -34,6 +37,11 @@ const WIDE = { width: 1382, height: 870 };
 /** A release this far from the press, in px — well short of any stop: the
  * boundary goes with the cursor. */
 const FAR = 40;
+
+/** A corner's release this far down from the press, in px — two cells of
+ * the display, well short of any stop: the boundary across the box goes
+ * with the cursor. */
+const FAR_DOWN = 32;
 
 /** A release this close to the press, in px: within 6 px of where the even
  * grid stands the boundary. */
@@ -85,6 +93,31 @@ function dividerPicture(picture: PinnedGesture): PinnedDivider {
   return picture;
 }
 
+/** `corner` of `team`'s frame `shown` pressed on `ws`'s stage, its
+ * boundaries moving with those linked to them. */
+const cornerPressOf = (ws: WorkspaceRef, team: string, shown: StageFrame, corner: Corner): CornerGestureAsk => ({
+  workspaceId: ws.id,
+  team,
+  ask: shown.ask,
+  corner,
+  alone: false,
+});
+
+/** `picture` as a corner's press's picture — failing at once if it is a
+ * divider's. */
+function cornerPicture(picture: PinnedGesture): PinnedCorner {
+  if (picture.kind !== "corner") throw new Error(`a ${picture.kind}'s picture pinned where a corner was pressed`);
+  return picture;
+}
+
+/** The grid each tile of the team `ask` frames holds at the stage `area`,
+ * by its pane: the cells the frame door counts its hole holds there. */
+async function gridsOf(ask: FrameAsk, area: StageArea): Promise<Map<string, Grid>> {
+  const answer = await arrangementFrame([ask], area);
+  if (answer.kind !== "framed") throw new Error(`the frame door laid no frame: ${JSON.stringify(answer)}`);
+  return new Map(answer.framed.frames[0].tiles.flatMap(({ pane, cells }): [string, Grid][] => (cells === undefined ? [] : [[pane, cells.grid]])));
+}
+
 /** A tile's box on the stage, in px: [x, y, width, height]. */
 type Box = [number, number, number, number];
 
@@ -105,6 +138,18 @@ function boxesAt(styles: [string, Record<string, string>][], lines: Readonly<Rec
  * its hole. */
 const boxesOf = (frame: Frame): Map<string, Size> => new Map(frame.tiles.map(({ pane, hole }) => [pane, boxOf(hole, STAGE)]));
 
+/** How much the box of each tile of `was` grew in `now`, by its pane: its
+ * width and its height, px — none for a tile `now` has not. */
+function grownFrom(was: Frame, now: Frame): Map<string, Size> {
+  const after = boxesOf(now);
+  return new Map(
+    [...boxesOf(was)].flatMap(([pane, box]): [string, Size][] => {
+      const grown = after.get(pane);
+      return grown === undefined ? [] : [[pane, { width: grown.width - box.width, height: grown.height - box.height }]];
+    }),
+  );
+}
+
 /**
  * A divider's release, end to end on the app itself: the gesture's owner
  * (`runtime.stageGesture`) as the page holds it, its press's picture asked
@@ -112,7 +157,9 @@ const boxesOf = (frame: Frame): Map<string, Size> => new Map(frame.tiles.map(({ 
  * door as an item of the team's shape. What is waited for is the program's
  * own word: the gesture's picture pinned, the door's outcome, the machine's
  * snapshot as the page hears it, the deck's once its journal is flushed,
- * and the hint channel.
+ * and the hint channel. A corner's release goes by the same doors, its two
+ * tracks asked of the track door as one press; and where the scenario's
+ * agents tell their terminal's size, their programs' own word on it.
  */
 describe("a divider's release, on the host", () => {
   const host = useHost();
@@ -143,6 +190,31 @@ describe("a divider's release, on the host", () => {
     d.runtime.stageGesture.start(ask);
     return dividerPicture(await pictureOf(host(), d));
   }
+
+  /** Press the corner `ask` names; the press's picture once it is pinned. */
+  async function pinnedCorner(d: Deck, ask: CornerGestureAsk): Promise<PinnedCorner> {
+    d.runtime.stageGesture.startCorner(ask);
+    return cornerPicture(await pictureOf(host(), d));
+  }
+
+  /** What each pane's program of a deck whose agents tell their terminal's
+   * size said of it, by its pane, once it says it holds the grid `grids`
+   * gives its tile. */
+  async function saidAt(d: Deck, grids: ReadonlyMap<string, Grid>): Promise<Map<string, PtySaid>> {
+    const said = new Map<string, PtySaid>();
+    for (const [pane, grid] of grids) {
+      await host().until(`${pane}'s program said its tile's grid ${JSON.stringify(grid)}`, () => isDeepStrictEqual(d.ptySize(pane)?.grid, grid), 15_000);
+      const size = d.ptySize(pane);
+      if (size === null) throw new Error(`${pane}'s program said no size`);
+      said.set(pane, size);
+    }
+    return said;
+  }
+
+  /** How many resizes each of `panes`' programs heard between what they
+   * said in `was` and in `now`. */
+  const resizesFrom = (was: ReadonlyMap<string, PtySaid>, now: ReadonlyMap<string, PtySaid>, panes: readonly string[]): number[] =>
+    panes.map((pane) => (now.get(pane)?.resized ?? NaN) - (was.get(pane)?.resized ?? NaN));
 
   /** Wait until the deck's journal is flushed: its flush answered later is
    * a write of its own, and the deck stands still once it is. */
@@ -376,17 +448,142 @@ describe("a divider's release, on the host", () => {
       expect(topOf(handle, gestureLines), JSON.stringify(handle.between)).toBeCloseTo(topOf(now, boundaryStyle(after.frame)), 6);
     }
     // The first and the fork hold the grid the gesture showed them.
-    const counted = await arrangementFrame([after.ask], WIDE);
-    const cells = counted.kind === "framed" ? counted.framed.frames[0].tiles : [];
-    expect([first, fork].map((pane) => cells.find((tile) => tile.pane === pane)?.cells?.grid)).toEqual([
+    const grids = await gridsOf(after.ask, WIDE);
+    expect([first, fork].map((pane) => grids.get(pane))).toEqual([
       { cols: 72, rows: 4 },
       { cols: 72, rows: 4 },
     ]);
+  });
+
+  it("asks a corner's release as one item — both its boundaries one step of the team's shape, no plaque — each member it moves hearing one resize, to its tile's grid; Undo from the team's ⋯ takes both back in one step", async () => {
+    const d = (deck = await startDeck(host(), { sizes: true }, { stage: STAGE, lay: "tiles" }));
+    const { ws, team, lead, first, second } = await threeUp(d);
+    const panes = [lead, first, second];
+    const gesture = d.runtime.stageGesture;
+    // The even grid of three: the boundary between the lead and the first
+    // ends on the one over the second — a T.
+    const even = shownNow(d, ws);
+    expect(even.frame.corners).toEqual([{ across: [{ before: lead, after: first }], down: [{ before: first, after: second }] }]);
+    const [corner] = even.frame.corners;
+    const evenShape = await shapeOf(d, team);
+    expect(evenShape).toMatchObject({ custom: false, undo: null });
+    // Each program says the grid its tile holds there.
+    const evenGrids = await gridsOf(even.ask, STAGE);
+    const pressed = await saidAt(d, evenGrids);
+
+    // Pressed: the track door asked for the corner's two tracks, as one
+    // press. Released FAR across and FAR_DOWN down: each boundary with the
+    // cursor.
+    const asked = { frame: even.ask, area: STAGE, across: corner.across[0], down: corner.down[0], alone: false };
+    const travel = { x: FAR, y: FAR_DOWN };
+    const mark = host().tape.length;
+    const picture = await pinnedCorner(d, cornerPressOf(ws, team, even, corner));
+    expect(callsOf(host(), "arrangement_track", mark)[0]).toEqual({ ask: { kind: "corner", ...asked } });
+    expect(cornerPoint(picture.corner, travel)).toEqual({ across: { by: FAR, way: "after", mark: "free" }, down: { by: FAR_DOWN, way: "after", mark: "free" } });
+    await gesture.releaseCorner(travel);
+    expect([gesture.getSnapshot(), gesture.held()]).toEqual([null, false]);
+
+    // One item asked of the machine, both boundaries in it, and one step
+    // taken: the team's own shape. No plaque: the change stands under the
+    // hand that made it.
+    expect(callsOf(host(), "arrangement_ask", mark)).toEqual([{ team, intent: { kind: "resizeCorner", corner: asked, by: { across: FAR, down: FAR_DOWN } } }]);
+    expect(answersTo(host(), "arrangement_ask", mark)).toEqual([{ rev: expect.any(Number), outcome: { kind: "applied", step: { kind: "resized" } } }]);
+    const resized = await shapeMovedFrom(d, team, evenShape);
+    expect(resized).toMatchObject({ team, custom: true, places: panes, undo: { kind: "resized" } });
+    expect(d.runtime.hints.current()).toBeNull();
+
+    // Both splits moved: the lead wider and the first narrower by the
+    // boundary across's travel, their row taller by the one down's, the
+    // second's row shorter by it — and each program hears one resize, to
+    // the grid its tile holds now.
+    const moved = shownNow(d, ws);
+    const grown = grownFrom(even.frame, moved.frame);
+    const wanted: [string, Size][] = [
+      [lead, { width: FAR, height: FAR_DOWN }],
+      [first, { width: -FAR, height: FAR_DOWN }],
+      [second, { width: 0, height: -FAR_DOWN }],
+    ];
+    for (const [pane, { width, height }] of wanted) {
+      expect(grown.get(pane)?.width, `${pane}'s width`).toBeCloseTo(width, 6);
+      expect(grown.get(pane)?.height, `${pane}'s height`).toBeCloseTo(height, 6);
+    }
+    const released = await saidAt(d, await gridsOf(moved.ask, STAGE));
+    expect(resizesFrom(pressed, released, panes)).toEqual([1, 1, 1]);
+
+    // Undo from the team's ⋯: one item asked, both boundaries back in one
+    // step — the even grid, each program one resize back to its grid there.
+    const undoMark = host().tape.length;
+    expect(await d.runtime.stageActions.shape(ws.id, team, { intent: { kind: "undo" }, asker: "crumb" })).toEqual({
+      kind: "done",
+      outcome: { kind: "undone", unhide: [] },
+    });
+    expect(callsOf(host(), "arrangement_ask", undoMark)).toEqual([{ team, intent: { kind: "undo" } }]);
+    expect(await shapeMovedFrom(d, team, resized)).toEqual(evenShape);
+    expect(shownNow(d, ws).frame).toEqual(even.frame);
+    expect(resizesFrom(released, await saidAt(d, evenGrids), panes)).toEqual([1, 1, 1]);
+  });
+
+  it("minimizes the sides of both ways a corner's release takes past their least sizes in one step, as Minimize Agent does — the deck written, its journal flushed, one plaque shown — and the plaque's Undo brings them all back on the grid", async () => {
+    const d = (deck = await startDeck(host(), {}, { stage: STAGE }));
+    const { ws, team, lead, first, second } = await threeUp(d);
+    const third = await d.memberUp(team, "impl-3");
+    await host().until("the four are up, nothing of them owed", () => d.settled(), 15_000);
+    const gesture = d.runtime.stageGesture;
+    // The even grid of four — the lead and the first over the second and
+    // the third: the boundary between the rows ends on the one across from
+    // either side — a cross.
+    const even = shownNow(d, ws);
+    expect(even.frame.corners).toEqual([
+      {
+        across: [
+          { before: lead, after: first },
+          { before: second, after: third },
+        ],
+        down: [{ before: first, after: second }],
+      },
+    ]);
+    const [corner] = even.frame.corners;
+
+    // Right past the least size of the column after the boundary across,
+    // and down past that of the row after the one down: a release there
+    // minimizes both sides, in the deck's order, each once — the lead left.
+    const mark = host().tape.length;
+    const { corner: tracks } = await pinnedCorner(d, cornerPressOf(ws, team, even, corner));
+    expect([tracks.across.after.side, tracks.down.after.side]).toEqual([
+      [first, third],
+      [second, third],
+    ]);
+    const travel = { x: tracks.across.after.past, y: tracks.down.after.past };
+    const sides = [first, second, third];
+    expect(cornerPast(tracks, cornerPoint(tracks, travel))?.side).toEqual(sides);
+    await gesture.releaseCorner(travel);
+    expect([gesture.getSnapshot(), gesture.held()]).toEqual([null, false]);
+
+    // The machine took the one step its release asked — the shape as it
+    // was — and the stage minimized both sides by the same door as
+    // Minimize Agent.
+    expect(callsOf(host(), "arrangement_ask", mark)).toEqual([{ team, intent: { kind: "gestureMinimized", panes: sides } }]);
+    expect(answersTo(host(), "arrangement_ask", mark)).toEqual([{ rev: expect.any(Number), outcome: { kind: "applied", step: { kind: "minimized", panes: sides } } }]);
+    await flushed(d);
+    expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]?.minimized).toEqual(sides);
+    expect(shownNow(d, ws).frame.tiles.map(({ pane }) => pane)).toEqual([lead]);
+    const plaque = d.runtime.hints.current();
+    expect(plaque).toEqual({ kind: "shaped", workspaceId: ws.id, team, step: { kind: "minimized", panes: sides } });
+    if (plaque?.kind !== "shaped") throw new Error("no plaque in the hint channel");
+
+    // The plaque's Undo: all three shown again, on the grid where they were.
+    expect(await d.runtime.stageActions.undoPlaque(plaque)).toEqual({ kind: "done", outcome: { kind: "undone", unhide: sides } });
+    await flushed(d);
+    expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]?.minimized).toBeUndefined();
+    expect(shownNow(d, ws).frame).toEqual(even.frame);
   });
 });
 
 /** The display's cell, in CSS px across: 16 px at 2× (`terminals.ts`). */
 const CELL_WIDTH = 8;
+
+/** The display's cell, in CSS px down: 32 px at 2× (`terminals.ts`). */
+const CELL_HEIGHT = 16;
 
 /** What the program `HOLDING` runs says on its title: a word, how many
  * times its terminal was resized since it started, and its grid as `stty
@@ -413,11 +610,12 @@ tell ready
 while :; do upto 0d >/dev/null; k=$((k+1)); sleep 0.3; tell slept; done`;
 
 /**
- * A divider's hold on the terminals, end to end on the app itself: the
- * page's own terminal surface, held by the gesture's owner, and a program
- * in a hole of it on the stage that says on its title every size its
- * terminal heard. What is waited for is the program's own word and the
- * layouts the page sent on the tape, placed by the display.
+ * A divider's hold on the terminals — and a corner's, by the same owner —
+ * end to end on the app itself: the page's own terminal surface, held by
+ * the gesture's owner, and a program in a hole of it on the stage that
+ * says on its title every size its terminal heard. What is waited for is
+ * the program's own word and the layouts the page sent on the tape, placed
+ * by the display.
  */
 describe("a divider's hold on the terminals, on the host", () => {
   const host = useHost();
@@ -483,48 +681,76 @@ describe("a divider's hold on the terminals, on the host", () => {
     return found;
   }
 
-  it("holds every terminal's size from a divider's press until its release is written — the hole moved, its program hearing no size — and then gives it one resize, to the hole's size", async () => {
-    // The team's agents never start: the stage is measured in no settled
-    // window, so their first sizes wait for one and no terminal of theirs
-    // is laid out. The one terminal on the page is the program's, in a
-    // hole where the lead's tile stands.
+  /** A team open on the stage — its lead, then a member of each of `roles`
+   * — whose agents never start: the stage is measured in no settled
+   * window, so their first sizes wait for one and no terminal of theirs is
+   * laid out. The one terminal on the page is the program `HOLDING` runs,
+   * in a hole of the page's own surface — held by the gesture's owner, as
+   * the page starts it — where the lead's tile stands on the stage's grid:
+   * the hole's box `box.rect`, as the scenario moves it, its `view`, and
+   * the stage's `grid`, where the gesture's lines are written. Ready once
+   * the program heard the hole's size — its one resize, as it said it
+   * (`pressed`); `end` lets its hole and its session go. */
+  async function holdingOn(roles: readonly string[]) {
     const d = (deck = await startDeck(host(), {}, { measured: false }));
     const ws = await d.workspaceUp();
     d.runtime.stageMeasure.set({ area: STAGE, n: null, dock: false });
     const lead = await d.addAgent({ role: "lead" });
     const team = d.pane(lead).team.teamId;
-    const impl = await d.addAgent({ role: "impl-1", team });
+    const members: string[] = [];
+    for (const role of roles) members.push(await d.addAgent({ role, team }));
     expect(await d.runtime.stageActions.enterTeam(ws.id, team)).toEqual(DONE);
     const shown = shownNow(d, ws);
-    const divider = dividerOf(shown, lead, impl);
     const tile = shown.frame.tiles.find(({ pane }) => pane === lead);
     if (tile === undefined) throw new Error("the lead is on no tile");
-    const gesture = d.runtime.stageGesture;
 
     // The page's surface, held by the gesture's owner, as the page starts it.
-    const surface = startTerminalSurface(d.runtime.terminals, { phase: d.runtime.windowPhase, measure: d.runtime.stageMeasure, gesture }, d.runtime.hints);
+    const surface = startTerminalSurface(d.runtime.terminals, { phase: d.runtime.windowPhase, measure: d.runtime.stageMeasure, gesture: d.runtime.stageGesture }, d.runtime.hints);
     const launch = await d.leaseLaunch();
     const session = await openSession(paneShell(HOLDING), launch.permit, launch.owner, () => {});
     await host().until("its program is ready", () => saidFrom(session.id, 0).some(({ word }) => word === "ready"), 15_000);
     // The hole where the lead's tile stands on the stage's grid.
-    let rect: CssRect = { x: 0, y: 0, ...boxOf(tile.hole, STAGE) };
+    const box: { rect: CssRect } = { rect: { x: 0, y: 0, ...boxOf(tile.hole, STAGE) } };
     const page = (onPage = document.body.appendChild(document.createElement("div")));
     page.style.visibility = "visible";
     const grid = page.appendChild(document.createElement("div"));
     grid.className = "deck__grid";
     const element = grid.appendChild(document.createElement("div"));
-    element.getBoundingClientRect = () => new DOMRect(rect.x, rect.y, rect.width, rect.height);
-    let mark = host().tape.length;
+    element.getBoundingClientRect = () => new DOMRect(box.rect.x, box.rect.y, box.rect.width, box.rect.height);
+    const mark = host().tape.length;
     const hole = surface.hole(element, session.id, NO_CALLS);
-    const [{ view }] = (await laidAt(mark, rect, false)).layout.shown;
+    const [{ view }] = (await laidAt(mark, box.rect, false)).layout.shown;
     const pressed = await heard(session.id, 1);
     expect(pressed.resized).toBe(1);
+    return {
+      d,
+      ws,
+      team,
+      lead,
+      members,
+      shown,
+      session: session.id,
+      box,
+      view,
+      grid,
+      pressed,
+      async end() {
+        hole.release();
+        expect(await session.release()).toBe("freed");
+      },
+    };
+  }
+
+  it("holds every terminal's size from a divider's press until its release is written — the hole moved, its program hearing no size — and then gives it one resize, to the hole's size", async () => {
+    const { d, ws, team, lead, members, shown, session, box, view, grid, pressed, end } = await holdingOn(["impl-1"]);
+    const divider = dividerOf(shown, lead, members[0]);
+    const gesture = d.runtime.stageGesture;
 
     // Pressed: every terminal's size held at once, the hole where it was.
-    mark = host().tape.length;
+    let mark = host().tape.length;
     gesture.start(pressOf(ws, team, shown, divider));
-    await laidAt(mark, rect, true);
-    expect(laid(host(), mark)[0]?.layout).toMatchObject({ held: true, shown: [{ view, rect, clip: null }] });
+    await laidAt(mark, box.rect, true);
+    expect(laid(host(), mark)[0]?.layout).toMatchObject({ held: true, shown: [{ view, rect: box.rect, clip: null }] });
     const picture = dividerPicture(await pictureOf(host(), d));
 
     // The cursor away: the gesture's line written on the grid, and the
@@ -535,11 +761,11 @@ describe("a divider's hold on the terminals, on the host", () => {
     expect(point).toEqual({ by: FAR, way: "after", mark: "free" });
     expect(picture.track.riders).toContainEqual({ pane: lead, edge: "right" });
     mark = host().tape.length;
-    rect = { ...rect, width: rect.width + point.by };
+    box.rect = { ...box.rect, width: box.rect.width + point.by };
     const line = gestureLine(picture.frame, picture.track, point.by);
     grid.style.setProperty(line.name, line.value);
-    await laidAt(mark, rect, true);
-    expect(await word(session.id)).toEqual(pressed);
+    await laidAt(mark, box.rect, true);
+    expect(await word(session)).toEqual(pressed);
 
     // Released: once its item has ended the hold goes, and the program
     // hears one resize, to the hole's size — five cells wider — and no
@@ -547,12 +773,61 @@ describe("a divider's hold on the terminals, on the host", () => {
     mark = host().tape.length;
     await gesture.release(FAR);
     expect([gesture.getSnapshot(), gesture.held()]).toEqual([null, false]);
-    await laidAt(mark, rect, false);
-    const released = await heard(session.id, pressed.resized + 1);
+    await laidAt(mark, box.rect, false);
+    const released = await heard(session, pressed.resized + 1);
     expect(released).toEqual({ resized: pressed.resized + 1, grid: { rows: pressed.grid.rows, cols: pressed.grid.cols + FAR / CELL_WIDTH } });
-    expect(await word(session.id)).toEqual(released);
+    expect(await word(session)).toEqual(released);
 
-    hole.release();
-    expect(await session.release()).toBe("freed");
+    await end();
+  });
+
+  it("holds every terminal's size from a corner's press until its release is written — the hole moved by both boundaries, its program hearing no size — and then gives it one resize, to the hole's size", async () => {
+    const { d, ws, team, lead, members, shown, session, box, view, grid, pressed, end } = await holdingOn(["impl-1", "impl-2"]);
+    // The even grid of three: the boundary between the lead and the first
+    // ends on the one over the second — a T, at the lead's corner.
+    expect(shown.frame.corners).toEqual([{ across: [{ before: lead, after: members[0] }], down: [{ before: members[0], after: members[1] }] }]);
+    const [corner] = shown.frame.corners;
+    const gesture = d.runtime.stageGesture;
+
+    // Pressed: every terminal's size held at once, the hole where it was.
+    let mark = host().tape.length;
+    gesture.startCorner(cornerPressOf(ws, team, shown, corner));
+    await laidAt(mark, box.rect, true);
+    expect(laid(host(), mark)[0]?.layout).toMatchObject({ held: true, shown: [{ view, rect: box.rect, clip: null }] });
+    const picture = cornerPicture(await pictureOf(host(), d));
+
+    // The cursor away across and down: both of the gesture's lines written
+    // on the grid, and the hole — its right edge on the one across, its
+    // bottom on the one down — wider and taller by their travels, laid out
+    // still held. The program hears no size: its word after its sleep says
+    // what it said.
+    const travel = { x: FAR, y: FAR_DOWN };
+    const point = cornerPoint(picture.corner, travel);
+    expect(point).toEqual({ across: { by: FAR, way: "after", mark: "free" }, down: { by: FAR_DOWN, way: "after", mark: "free" } });
+    expect(picture.corner.across.riders).toContainEqual({ pane: lead, edge: "right" });
+    expect(picture.corner.down.riders).toContainEqual({ pane: lead, edge: "bottom" });
+    mark = host().tape.length;
+    box.rect = { ...box.rect, width: box.rect.width + point.across.by, height: box.rect.height + point.down.by };
+    for (const line of [gestureLine(picture.frame, picture.corner.across, point.across.by), gestureLine(picture.frame, picture.corner.down, point.down.by)]) {
+      grid.style.setProperty(line.name, line.value);
+    }
+    await laidAt(mark, box.rect, true);
+    expect(await word(session)).toEqual(pressed);
+
+    // Released: once its item has ended the hold goes, and the program
+    // hears one resize, to the hole's size — five cells wider, two taller —
+    // and no other after it.
+    mark = host().tape.length;
+    await gesture.releaseCorner(travel);
+    expect([gesture.getSnapshot(), gesture.held()]).toEqual([null, false]);
+    await laidAt(mark, box.rect, false);
+    const released = await heard(session, pressed.resized + 1);
+    expect(released).toEqual({
+      resized: pressed.resized + 1,
+      grid: { rows: pressed.grid.rows + FAR_DOWN / CELL_HEIGHT, cols: pressed.grid.cols + FAR / CELL_WIDTH },
+    });
+    expect(await word(session)).toEqual(released);
+
+    await end();
   });
 });
