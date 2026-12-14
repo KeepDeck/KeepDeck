@@ -2533,6 +2533,34 @@ fn the_machine_answers_each_release_as_its_zone_lands() {
             holding(Shape::Even, &seven, CELL),
             zones_ask(&seven, &[2], 7, LEAST_STAGE),
         ),
+        // 1 in the tray: 2 | 3 over 4. 3 left of 4 lays the even grid of
+        // the four, which the machine writes as the even grid — the one
+        // the team holds already, or, from a tree of its own, one that
+        // shows the three as they stand.
+        (
+            holding(Shape::Even, &[1, 2, 3, 4], CELL),
+            zones_ask(&[1, 2, 3, 4], &[1], 3, WIDE),
+        ),
+        (
+            holding(
+                Shape::Custom(split(
+                    Axis::Down,
+                    vec![
+                        (
+                            1.0,
+                            split(
+                                Axis::Across,
+                                vec![(1.0, leaf(1)), (1.0, leaf(2)), (1.0, leaf(3))],
+                            ),
+                        ),
+                        (1.0, leaf(4)),
+                    ],
+                )),
+                &[1, 2, 3, 4],
+                CELL,
+            ),
+            zones_ask(&[1, 2, 3, 4], &[1], 3, WIDE),
+        ),
     ];
     let mut seen = [false; 3];
     for (state, asked) in cases {

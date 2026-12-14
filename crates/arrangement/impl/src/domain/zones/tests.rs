@@ -2,7 +2,7 @@ use keepdeck_lifecycle_api::PaneId;
 use keepdeck_terminal_api::{Grid, StageArea};
 
 use super::{
-    moved, zones, BoxRect, How, Lands, Moved, Target, Zone, Zones, ZonesAsk, ZonesRefusal,
+    moved, zones, BoxRect, How, Lands, Moved, Standing, Target, Zone, Zones, ZonesAsk, ZonesRefusal,
 };
 use crate::domain::fix::fix;
 use crate::domain::frame::{changed, lay, FrameAsk, StageView};
@@ -40,6 +40,26 @@ pub(crate) fn ask(members: &[u64], hidden: &[u64], source: u64, area: StageArea)
         area,
         source: PaneId(source),
     }
+}
+
+/// What a release of the move `asked` on `target`, `how`, lays on its team
+/// as `state` holds it: on the shape its zones are laid in, written as the
+/// machine writes it.
+fn moved_on(state: &State, asked: &ZonesAsk, target: PaneId, how: How) -> Moved {
+    let (team, members) = (&asked.frame.team, &asked.frame.members);
+    let shape = state.shape_of(team, members);
+    let settle = |tree| state.reconciled(team, &Shape::Custom(tree), members);
+    let standing = Standing {
+        shape: &shape,
+        settle: &settle,
+    };
+    moved(&standing, &CHROME, &CELL, asked, target, how)
+}
+
+/// A release that lays the team in the person's `tree`, as the machine
+/// writes it.
+fn custom(tree: Tree) -> Moved {
+    Moved::Shape(Shape::Custom(tree))
 }
 
 /// The zones of `source` of team 1 of [`FIVE`], every member on a tile, at
@@ -279,9 +299,8 @@ fn the_analyst_beside_impl_2_stands_the_stack_in_three_rows_the_two_halving_the_
         ],
     );
     let asked = ask(&FIVE, &[], 5, WIDE);
-    let shape = state.shape_of(&asked.frame.team, &asked.frame.members);
     let second_row = |row: Tree| {
-        Moved::Tree(split(
+        custom(split(
             Axis::Across,
             vec![
                 (0.6, leaf(1)),
@@ -293,12 +312,12 @@ fn the_analyst_beside_impl_2_stands_the_stack_in_three_rows_the_two_halving_the_
         ))
     };
     assert_eq!(
-        moved(&shape, &CHROME, &CELL, &asked, PaneId(3), How::Right),
+        moved_on(&state, &asked, PaneId(3), How::Right),
         second_row(split(Axis::Across, vec![(1.0, leaf(3)), (1.0, leaf(5))]))
     );
     // On its left, the analyst stands first in the row.
     assert_eq!(
-        moved(&shape, &CHROME, &CELL, &asked, PaneId(3), How::Left),
+        moved_on(&state, &asked, PaneId(3), How::Left),
         second_row(split(Axis::Across, vec![(1.0, leaf(5)), (1.0, leaf(3))]))
     );
     assert_landed(
@@ -337,21 +356,20 @@ fn a_swap_trades_two_tiles_places_and_lays_only_them_anew() {
 fn beside_along_its_group_the_target_shares_its_weight_and_the_source_s_group_closes_up() {
     let state = lead_and_others(CELL);
     let asked = ask(&FIVE, &[], 1, WIDE);
-    let shape = state.shape_of(&asked.frame.team, &asked.frame.members);
     // The lead above impl-1: the split across closes up to the stack, and
     // impl-1's share of it is the two's.
     let stack = |parts: Vec<(f64, u64)>| {
-        Moved::Tree(split(
+        custom(split(
             Axis::Down,
             parts.into_iter().map(|(w, id)| (w, leaf(id))).collect(),
         ))
     };
     assert_eq!(
-        moved(&shape, &CHROME, &CELL, &asked, PaneId(2), How::Above),
+        moved_on(&state, &asked, PaneId(2), How::Above),
         stack(vec![(0.5, 1), (0.5, 2), (1.0, 3), (1.0, 4), (1.0, 5)])
     );
     assert_eq!(
-        moved(&shape, &CHROME, &CELL, &asked, PaneId(4), How::Below),
+        moved_on(&state, &asked, PaneId(4), How::Below),
         stack(vec![(1.0, 2), (1.0, 3), (0.5, 4), (0.5, 1), (1.0, 5)])
     );
     // Every tile stands anew: the stack is the box's width now.
@@ -378,12 +396,11 @@ fn beside_with_a_half_under_20_columns_or_4_rows_has_no_room() {
         let (state, asked) = two(stacked(), width, 870.0);
         let zones = zones(&state, &asked).expect("zones");
         let landed = lands(&zones, 1, How::Right);
-        let shape = state.shape_of(&asked.frame.team, &asked.frame.members);
-        let laid = moved(&shape, &CHROME, &CELL, &asked, PaneId(1), How::Right);
+        let laid = moved_on(&state, &asked, PaneId(1), How::Right);
         if room {
             let grids: Vec<Grid> = landed_grids(landed);
             assert_eq!(grids, [grid(cols, 52), grid(cols, 52)], "at {width}");
-            assert!(matches!(laid, Moved::Tree(_)), "{laid:?}");
+            assert!(matches!(laid, Moved::Shape(_)), "{laid:?}");
         } else {
             assert_eq!(*landed, Lands::NoRoom, "at {width}");
             assert_eq!(laid, Moved::NoRoom);
@@ -439,9 +456,8 @@ fn beside_where_the_moved_tile_stands_already_stays() {
         Lands::Moves { .. }
     ));
     let asked = ask(&FIVE, &[], 4, WIDE);
-    let shape = state.shape_of(&asked.frame.team, &asked.frame.members);
     assert_eq!(
-        moved(&shape, &CHROME, &CELL, &asked, PaneId(5), How::Above),
+        moved_on(&state, &asked, PaneId(5), How::Above),
         Moved::Stays
     );
 }
@@ -481,7 +497,6 @@ fn the_even_grid_is_moved_in_the_tree_fix_makes_of_its_picture() {
         .map(|(pane, ..)| pane)
         .collect();
     assert_eq!(panes, ids(&[3, 4, 5, 6]));
-    let shape = state.shape_of(&asked.frame.team, &asked.frame.members);
     let row = |ids: &[u64]| {
         split(
             Axis::Across,
@@ -489,8 +504,8 @@ fn the_even_grid_is_moved_in_the_tree_fix_makes_of_its_picture() {
         )
     };
     assert_eq!(
-        moved(&shape, &CHROME, &CELL, &asked, PaneId(3), How::Below),
-        Moved::Tree(split(
+        moved_on(&state, &asked, PaneId(3), How::Below),
+        custom(split(
             Axis::Down,
             vec![
                 (
@@ -517,12 +532,44 @@ fn the_even_grid_is_moved_in_the_tree_fix_makes_of_its_picture() {
 }
 
 #[test]
+fn a_release_lands_as_the_machine_writes_its_tree_the_even_grid_if_that_is_what_it_is() {
+    // 1 in the tray: 2 | 3 over 4. 3 left of 4 lays the even grid of the
+    // four, which the machine writes as the even grid: it shows the three
+    // as they stand.
+    let four = [1, 2, 3, 4];
+    let asked = ask(&four, &[1], 3, WIDE);
+    // The team in the even grid already: the release changes nothing.
+    let even = holding(Shape::Even, &four, CELL);
+    let zones_of = |state: &State| zones(state, &asked).expect("zones");
+    assert_eq!(*lands(&zones_of(&even), 4, How::Left), Lands::Stays);
+    assert_eq!(moved_on(&even, &asked, PaneId(4), How::Left), Moved::Stays);
+    // From a tree of its own, the release makes it the even grid — which
+    // lays no tile shown anew.
+    let row = split(
+        Axis::Across,
+        vec![(1.0, leaf(1)), (1.0, leaf(2)), (1.0, leaf(3))],
+    );
+    let own = holding(
+        Shape::Custom(split(Axis::Down, vec![(1.0, row), (1.0, leaf(4))])),
+        &four,
+        CELL,
+    );
+    assert_eq!(
+        *lands(&zones_of(&own), 4, How::Left),
+        Lands::Moves { tiles: Vec::new() }
+    );
+    assert_eq!(
+        moved_on(&own, &asked, PaneId(4), How::Left),
+        Moved::Shape(Shape::Even)
+    );
+}
+
+#[test]
 fn a_member_hidden_keeps_its_place_through_a_move() {
     let state = lead_and_others(CELL);
     // The reviewer is in the tray: the box gives its row up.
     let asked = ask(&FIVE, &[4], 5, WIDE);
-    let shape = state.shape_of(&asked.frame.team, &asked.frame.members);
-    let Moved::Tree(tree) = moved(&shape, &CHROME, &CELL, &asked, PaneId(3), How::Right) else {
+    let Moved::Shape(Shape::Custom(tree)) = moved_on(&state, &asked, PaneId(3), How::Right) else {
         panic!("a tree");
     };
     let Tree::Split { parts, .. } = &tree else {
@@ -593,8 +640,7 @@ fn a_move_whose_pair_stands_on_no_two_tiles_is_gone() {
     let state = lead_and_others(CELL);
     let laid = |hidden: &[u64], source, target| {
         let asked = ask(&FIVE, hidden, source, WIDE);
-        let shape = state.shape_of(&asked.frame.team, &asked.frame.members);
-        moved(&shape, &CHROME, &CELL, &asked, PaneId(target), How::Swap)
+        moved_on(&state, &asked, PaneId(target), How::Swap)
     };
     assert_eq!(laid(&[3], 5, 3), Moved::PairGone, "the target in the tray");
     assert_eq!(laid(&[5], 5, 3), Moved::PairGone, "the source in the tray");
@@ -604,7 +650,7 @@ fn a_move_whose_pair_stands_on_no_two_tiles_is_gone() {
         Moved::PairGone,
         "the source its own target"
     );
-    assert!(matches!(laid(&[], 5, 3), Moved::Tree(_)));
+    assert!(matches!(laid(&[], 5, 3), Moved::Shape(_)));
 }
 
 #[test]
@@ -619,14 +665,13 @@ fn the_machine_s_release_lands_as_the_zone_says() {
     ];
     for (state, asked) in cases {
         let zones = zones(&state, &asked).expect("zones");
-        let shape = state.shape_of(&asked.frame.team, &asked.frame.members);
         for target in &zones.targets {
             for how in HOWS {
                 let lands = &zone(target, how).lands;
-                let laid = moved(&shape, &CHROME, &CELL, &asked, target.pane, how);
+                let laid = moved_on(&state, &asked, target.pane, how);
                 let alike = matches!(
                     (lands, &laid),
-                    (Lands::Moves { .. }, Moved::Tree(_))
+                    (Lands::Moves { .. }, Moved::Shape(_))
                         | (Lands::Stays, Moved::Stays)
                         | (Lands::NoRoom, Moved::NoRoom)
                 );

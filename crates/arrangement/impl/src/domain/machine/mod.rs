@@ -111,7 +111,7 @@ use super::offers::{self, offers, Offers};
 use super::reconcile::reconcile;
 use super::shape::{Change, Shape, Step, Tree};
 use super::tile::Reference3;
-use super::zones::{moved, How, Moved, ZonesAsk};
+use super::zones::{moved, How, Moved, Standing, ZonesAsk};
 use rows::doc_of;
 use store::{Doc, Read};
 
@@ -221,7 +221,7 @@ impl State {
     }
 
     /// `shape` reconciled with `members` of `team`.
-    fn reconciled(&self, team: &TeamId, shape: &Shape, members: &[PaneId]) -> Shape {
+    pub(super) fn reconciled(&self, team: &TeamId, shape: &Shape, members: &[PaneId]) -> Shape {
         let roster = self.rosters.get(team).map_or(&[][..], Vec::as_slice);
         let members: Vec<Member> = members
             .iter()
@@ -821,11 +821,10 @@ fn unchanged(ask: AskId) -> Next<State, Effect> {
     })
 }
 
-/// `team`'s shape, `current`, as a gesture — a divider's, a corner's, a
-/// tile's moved by its header — leaves it: the tree it `laid`, reconciled
-/// with the team's members `panes` — the even grid, if it is — and the
-/// change `by` it, which a step Undo takes back. A gesture that laid no
-/// tree changes nothing.
+/// `team`'s shape, `current`, as a divider's or a corner's gesture leaves
+/// it: the tree it `laid`, reconciled with the team's members `panes` —
+/// the even grid, if it is — and the change `by` it, which a step Undo
+/// takes back. A gesture that laid no tree changes nothing.
 fn resized(
     state: &State,
     ask: AskId,
@@ -848,10 +847,11 @@ fn resized(
 /// since the zones were laid is moved as it is now. A pair either of which
 /// is no member of the team, or stands on no tile of its picture, is
 /// refused as gone; a half left under the least size, as no room. A
-/// release where the tile stands already, or with no chrome or cell held,
-/// changes nothing; any other lays the team's tree, as a divider's gesture
-/// does, its step the shape before it and the tile moved — beside, or
-/// trading places.
+/// release where the tile stands already, one whose tree the team's
+/// members reconcile to the shape as it stands, or one with no chrome or
+/// cell held, changes nothing; any other makes the team's shape what its
+/// tree reconciles to, as a divider's gesture does, its step the shape
+/// before it and the tile moved — beside, or trading places.
 fn move_released(
     state: &State,
     ask: AskId,
@@ -873,8 +873,13 @@ fn move_released(
         How::Swap => Change::Swapped { pane: source },
         How::Left | How::Right | How::Above | How::Below => Change::Moved { pane: source },
     };
-    match moved(&current, chrome, cell, zones, target, how) {
-        Moved::Tree(tree) => Ok(resized(state, ask, team, current, Some(tree), panes, by)),
+    let settle = |tree| state.reconciled(team, &Shape::Custom(tree), panes);
+    let standing = Standing {
+        shape: &current,
+        settle: &settle,
+    };
+    match moved(&standing, chrome, cell, zones, target, how) {
+        Moved::Shape(shape) => Ok(reshape(state, ask, team, current, shape, by)),
         Moved::Stays => Ok(unchanged(ask)),
         Moved::NoRoom => Err(Refusal::NoRoom),
         Moved::PairGone => Err(Refusal::PairGone),

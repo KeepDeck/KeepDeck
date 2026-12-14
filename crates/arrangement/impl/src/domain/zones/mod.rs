@@ -28,6 +28,11 @@
 //!   as the frame shows the tree — changes nothing. Any other release lays
 //!   another tree: a swap of two panes, or one beside a tile it is not next
 //!   to on that side.
+//! - A RELEASE LAYS WHAT THE MACHINE WRITES. The tree a release lays is
+//!   the team's shape once the machine reconciles it with the members, as
+//!   it reconciles every tree a gesture lays — the even grid, if that is
+//!   what it is — and is laid as that shape. One that leaves the shape as
+//!   it stands changes nothing.
 //! - NO HALF UNDER THE LEAST SIZE. Beside, a release that leaves either half
 //!   — the target or the moved tile — fewer columns or rows than [`LEAST`]
 //!   at the stage's area has no room, and changes nothing.
@@ -186,16 +191,25 @@ pub enum ZonesRefusal {
     NoSource,
 }
 
-/// What a release of a move lays on the shape as it stands: its `Tree`;
-/// nothing (`Stays`); nothing, as a half would be under the least size
-/// (`NoRoom`); or nothing, as the source or the target stands on no tile
-/// of its picture, or they are one (`PairGone`).
+/// What a release of a move lays on the shape as it stands: the team's
+/// `Shape` as the machine writes it; nothing (`Stays`); nothing, as a half
+/// would be under the least size (`NoRoom`); or nothing, as the source or
+/// the target stands on no tile of its picture, or they are one
+/// (`PairGone`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Moved {
-    Tree(Tree),
+    Shape(Shape),
     Stays,
     NoRoom,
     PairGone,
+}
+
+/// A team's shape as a move is laid on it: as it stands (`shape`), and
+/// how the machine writes a tree a release lays (`settle`) — reconciled
+/// with the team's members, the even grid if that is what it is.
+pub struct Standing<'a> {
+    pub shape: &'a Shape,
+    pub settle: &'a dyn Fn(Tree) -> Shape,
 }
 
 /// The zones of the tile `ask` names, as of the arrangement's `state`: laid
@@ -205,7 +219,13 @@ pub enum Moved {
 pub fn zones(state: &State, ask: &ZonesAsk) -> Result<Zones, ZonesRefusal> {
     let chrome = state.chrome.as_ref().ok_or(ZonesRefusal::NoChrome)?;
     let cell = state.cell.as_ref().ok_or(ZonesRefusal::NoCell)?;
-    let shape = state.shape_of(&ask.frame.team, &ask.frame.members);
+    let (team, members) = (&ask.frame.team, &ask.frame.members);
+    let shape = state.shape_of(team, members);
+    let settle = |tree| state.reconciled(team, &Shape::Custom(tree), members);
+    let standing = Standing {
+        shape: &shape,
+        settle: &settle,
+    };
     let picture = picture(chrome, &shape, &ask.frame).ok_or(ZonesRefusal::NoSource)?;
     let source = tile_of(&picture.frame, ask.source).ok_or(ZonesRefusal::NoSource)?;
     let rect = |tile: &Tile| rect_of(&picture.frame, tile, &ask.area, picture.shelf);
@@ -225,7 +245,7 @@ pub fn zones(state: &State, ask: &ZonesAsk) -> Result<Zones, ZonesRefusal> {
                     .map(|(how, rects)| Zone {
                         how,
                         rects,
-                        lands: lands(&picture, chrome, cell, ask, tile.pane, how),
+                        lands: lands(&picture, &standing, chrome, cell, ask, tile.pane, how),
                     })
                     .collect(),
             }
@@ -240,46 +260,49 @@ pub fn zones(state: &State, ask: &ZonesAsk) -> Result<Zones, ZonesRefusal> {
 }
 
 /// What a release of the move `ask` names on `target`, `how`, lays on a
-/// team in `shape` — laid with `chrome` in the picture the stage shows,
+/// team `standing` so — laid with `chrome` in the picture the stage shows,
 /// counted at the stage's area with `cell` — by the rules its zone was laid
 /// by.
 pub fn moved(
-    shape: &Shape,
+    standing: &Standing,
     chrome: &Chrome,
     cell: &CellFacts,
     ask: &ZonesAsk,
     target: PaneId,
     how: How,
 ) -> Moved {
-    let Some(picture) = picture(chrome, shape, &ask.frame) else {
+    let Some(picture) = picture(chrome, standing.shape, &ask.frame) else {
         return Moved::PairGone;
     };
     let on = |pane| tile_of(&picture.frame, pane).is_some();
     if target == ask.source || !on(ask.source) || !on(target) {
         return Moved::PairGone;
     }
-    match landing(&picture, chrome, cell, ask, target, how) {
-        Landing::Lays { tree, .. } => Moved::Tree(tree),
+    match landing(&picture, standing, chrome, cell, ask, target, how) {
+        Landing::Lays { shape, .. } => Moved::Shape(shape),
         Landing::Stays => Moved::Stays,
         Landing::NoRoom => Moved::NoRoom,
     }
 }
 
-/// What a release lays: the `tree`, and the frame `after` it, laid as the
-/// picture was; nothing; or nothing, there being no room for a half.
+/// What a release lays: the team's `shape` as the machine writes it, and
+/// the frame `after` it, laid as the picture was; nothing; or nothing,
+/// there being no room for a half.
 enum Landing {
-    Lays { tree: Tree, after: Frame },
+    Lays { shape: Shape, after: Frame },
     Stays,
     NoRoom,
 }
 
 /// What a release of the source `ask` names on `target`, `how`, lays on
-/// the tree of `picture`: the two traded, or the source standing beside
-/// the target — laid with `chrome` as the picture was, each half counted
-/// at the stage's area with `cell`. The one rule for the zones and for the
-/// machine; the source and the target stand on two tiles of the picture.
+/// the tree of `picture`, of a team `standing` so: the two traded, or the
+/// source standing beside the target — written as the machine writes it,
+/// laid with `chrome` as the picture was, each half counted at the stage's
+/// area with `cell`. The one rule for the zones and for the machine; the
+/// source and the target stand on two tiles of the picture.
 fn landing(
     picture: &Picture,
+    standing: &Standing,
     chrome: &Chrome,
     cell: &CellFacts,
     ask: &ZonesAsk,
@@ -301,12 +324,11 @@ fn landing(
             tree.split_with(target, source, axis, side);
         }
     }
-    let after = lay(
-        chrome,
-        &ask.frame.members,
-        &ask.frame.view,
-        &Shape::Custom(tree.clone()),
-    );
+    let shape = (standing.settle)(tree);
+    if shape == *standing.shape {
+        return Landing::Stays;
+    }
+    let after = lay(chrome, &ask.frame.members, &ask.frame.view, &shape);
     let under_least = |pane| {
         tile_of(&after, pane).is_some_and(|tile| {
             let grid = cells_in(&tile.hole, &ask.area, cell).grid;
@@ -316,22 +338,24 @@ fn landing(
     if how.beside().is_some() && (under_least(target) || under_least(source)) {
         return Landing::NoRoom;
     }
-    Landing::Lays { tree, after }
+    Landing::Lays { shape, after }
 }
 
-/// What a release of the move `ask` names on `target`, `how`, lands, for
-/// the zone: each tile it lays at other edges or with another hole than
-/// `picture`'s frame — in the deck's order — where it lands at the stage's
-/// area and the grid it holds there, counted with `cell`.
+/// What a release of the move `ask` names on `target`, `how`, lands on a
+/// team `standing` so, for the zone: each tile it lays at other edges or
+/// with another hole than `picture`'s frame — in the deck's order — where
+/// it lands at the stage's area and the grid it holds there, counted with
+/// `cell`.
 fn lands(
     picture: &Picture,
+    standing: &Standing,
     chrome: &Chrome,
     cell: &CellFacts,
     ask: &ZonesAsk,
     target: PaneId,
     how: How,
 ) -> Lands {
-    match landing(picture, chrome, cell, ask, target, how) {
+    match landing(picture, standing, chrome, cell, ask, target, how) {
         Landing::Lays { after, .. } => {
             let moved = changed(&picture.frame, &after);
             Lands::Moves {
