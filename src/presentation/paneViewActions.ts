@@ -71,9 +71,9 @@ export interface PaneViewStagePort {
 
 export interface PaneViewActions {
   toggleMaximize(workspaceId: string, paneId: string): Promise<void>;
-  /** An item of `team`'s shape chosen in a ⋯ (`ask`): the shape asked and
-   * the view written after it — then the keyboard back to the pane
-   * selected on the workspace. */
+  /** An item of `team`'s shape chosen in a ⋯ (`ask`): the keyboard back to
+   * the pane selected on the workspace, then the shape asked and the view
+   * written after it. */
   shapeTeam(workspaceId: string, team: string, ask: ShapeAsk): Promise<void>;
 }
 
@@ -99,15 +99,15 @@ export function createPaneViewActions(
     },
     async shapeTeam(workspaceId, team, ask) {
       // The ⋯ takes browser focus back to its button as its item runs, and
-      // the pane selected is most often the same one: an explicit request
-      // must follow the write — once it is done; a shape the stage did not
-      // write asks for nothing. Read after the write: a card's item opens
-      // the team, and the selection it lands on is the one to type to. The
-      // keyboard goes only where it may: a pane out of view, or under a
-      // dialog, takes nothing.
-      if ((await stage.shape(workspaceId, team, ask)).kind !== "done") return;
+      // the pane selected stays the same: an explicit request gives the
+      // keyboard back — as the item is chosen, not once its answer comes,
+      // by when the person may be typing somewhere else. At the cards level
+      // nothing is selected: the team a card opens gives its pane the
+      // keyboard as it comes into view. The keyboard goes only where it
+      // may: a pane out of view, or under a dialog, takes nothing.
       const select = deck.getSnapshot().viewByWs[workspaceId]?.select;
       if (select) paneInputFocus.requestFocus(select);
+      await stage.shape(workspaceId, team, ask);
     },
   };
 }

@@ -250,35 +250,30 @@ describe("PaneViewActions", () => {
 });
 
 describe("PaneViewActions.shapeTeam — an item of a team's shape from a ⋯", () => {
-  it("gives the keyboard back to the pane selected once the shape is written: the ⋯ took it", async () => {
+  it("gives the keyboard back to the pane selected as the item is chosen — the ⋯ took it — and asks nothing once the answer comes, by when the person may be typing elsewhere", async () => {
     const deck = deckWith({ select: "pane-2" });
     const requestFocus = vi.fn();
-    const actions = createPaneViewActions(stageOn(deck), { requestFocus }, deck);
+    let answer: (result: ShapeResult) => void = () => {};
+    const stage = { ...stageOn(deck), shape: () => new Promise<ShapeResult>((resolve) => (answer = resolve)) };
+    const actions = createPaneViewActions(stage, { requestFocus }, deck);
 
-    await actions.shapeTeam("ws-1", "team-1", EVEN_FROM_CRUMB);
-
+    const shaped = actions.shapeTeam("ws-1", "team-1", EVEN_FROM_CRUMB);
     expect(requestFocus).toHaveBeenCalledExactlyOnceWith("pane-2");
+
+    deck.dispatch({ type: "selectPane", wsId: "ws-1", paneId: "pane-3" });
+    answer({ kind: "done", outcome: { kind: "applied", step: { kind: "evenGrid" } } });
+    await shaped;
+    expect(requestFocus).toHaveBeenCalledTimes(1);
   });
 
-  it("reads the selection after the write: a card's item opens the team, and the pane it selects takes the keyboard", async () => {
-    const deck = deckWith({ select: "pane-1" }, true);
+  it("asks nothing at the cards level, where nothing is selected: the team its card opens gives its pane the keyboard as it comes into view", async () => {
+    const deck = deckWith({ teamOpen: undefined }, true);
     const requestFocus = vi.fn();
     const actions = createPaneViewActions(stageOn(deck), { requestFocus }, deck);
 
     await actions.shapeTeam("ws-1", "team-2", { intent: { kind: "evenGrid" }, asker: "card" });
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toMatchObject({ teamOpen: "team-2", select: "pane-2" });
-    expect(requestFocus).toHaveBeenCalledExactlyOnceWith("pane-2");
-  });
-
-  it("requests no focus for a shape the stage did not write, nor with no pane selected", async () => {
-    const failed = deckWith({ select: "pane-1" });
-    const requestFocus = vi.fn();
-    await createPaneViewActions(stageOn(failed, true), { requestFocus }, failed).shapeTeam("ws-1", "team-1", EVEN_FROM_CRUMB);
-    expect(requestFocus).not.toHaveBeenCalled();
-
-    const none = deckWith();
-    await createPaneViewActions(stageOn(none), { requestFocus }, none).shapeTeam("ws-1", "team-1", EVEN_FROM_CRUMB);
     expect(requestFocus).not.toHaveBeenCalled();
   });
 });
