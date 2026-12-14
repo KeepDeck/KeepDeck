@@ -136,7 +136,16 @@ export function AgentPaneHeader({
           </span>
         )}
       </div>
-      <div className="pane__actions">
+      <div
+        className="pane__actions"
+        // The press that opens the menu is the menu's alone: on a control,
+        // its click does not do the control's act as well.
+        onClickCapture={(event) => {
+          if (!opensHeaderMenu(event)) return;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+      >
         {view.status && view.stateWord && (
           <span className={`pane__state pane__state--${view.status.tone}`}>
             {view.stateWord}

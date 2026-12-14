@@ -206,6 +206,21 @@ describe("AgentPaneHeader", () => {
       expect(items().map((item) => item.textContent)).toEqual(["Maximize", "Minimize", "Close"]);
     });
 
+    it("is the one act of a Control-click on a control — the control's own act not done as well", () => {
+      const acts = { onToggleFocus: vi.fn(), onMinimize: vi.fn(), onClose: vi.fn() };
+      render({ solo: false, ...acts });
+      for (const control of host.querySelectorAll<HTMLButtonElement>(".pane__actions button")) {
+        expect(rightClick(control)).toBe(true);
+        act(() => void control.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true })));
+      }
+      expect(items()).toHaveLength(3);
+      expect(acts.onToggleFocus).not.toHaveBeenCalled();
+      expect(acts.onMinimize).not.toHaveBeenCalled();
+      expect(acts.onClose).not.toHaveBeenCalled();
+      act(() => present(host.querySelector<HTMLButtonElement>(".pane__action--minimize"), "minimize").click());
+      expect(acts.onMinimize).toHaveBeenCalledOnce();
+    });
+
     it("opens from anywhere on the bar — its controls too — whatever controls a narrow bar keeps", () => {
       render();
       expect(rightClick(present(host.querySelector(".pane__title"), "the title"))).toBe(true);
