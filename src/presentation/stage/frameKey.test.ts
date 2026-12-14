@@ -43,8 +43,16 @@ describe("askOf", () => {
     expect(askOf(mixed(), open({ focus: ["pane-3"] }))?.view.maximized).toBe("pane-3");
     // Every team's spotlight is in one list: the one on this grid answers.
     expect(askOf(mixed(), open({ focus: ["pane-2", "pane-4"] }))?.view.maximized).toBe("pane-4");
-    // A spotlight on a member off the grid shows nobody alone.
-    expect(askOf(mixed(), open({ focus: ["pane-3"], minimized: ["pane-3"] }))?.view.maximized).toBeNull();
+    // A spotlight on a member a reason hides: on loan to the maximize, it
+    // stands on the grid, shown alone.
+    expect(askOf(mixed(), open({ focus: ["pane-3"], minimized: ["pane-3"] }))?.view).toEqual({
+      hidden: [],
+      maximized: "pane-3",
+    });
+    expect(askOf(mixed(), open({ focus: ["pane-3"], minimized: ["pane-1", "pane-3"] }))?.view).toEqual({
+      hidden: ["pane-1"],
+      maximized: "pane-3",
+    });
   });
 
   it("shows nobody alone when one member is left on the grid", () => {

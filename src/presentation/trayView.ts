@@ -17,7 +17,9 @@
  * here fails to compile until the shelf has a word for it. "Behind" is added
  * here and here only: the spotlight is not a reason a pane is off the grid
  * (it covers, it does not hide), but the shelf still offers the covered
- * panes, each shown by the same one act as any chip.
+ * panes, each shown by the same one act as any chip. Who stands on the
+ * grid is the stage's own reading (`standsOnGrid`): a member on loan to the
+ * maximize is on the stage, never on the shelf, whatever reason it keeps.
  */
 import {
   hiddenBy,
@@ -27,6 +29,7 @@ import {
   type PaneVisibilityView,
 } from "../domain/deck";
 import { byCount } from "./countWords";
+import { standsOnGrid } from "./stage/onStage";
 import {
   needsPerson,
   paneFrame,
@@ -66,8 +69,8 @@ function onShelf(
   for (const pane of panes) {
     // On the stage, alone: whatever reason it carries, it is not shelved.
     if (pane.id === maximized) continue;
-    const reasons = hiddenBy(view, pane.id);
-    if (reasons.length > 0) {
+    if (!standsOnGrid(view, pane.id)) {
+      const reasons = hiddenBy(view, pane.id);
       out.push({ paneId: pane.id, reason: hiddenReason(reasons[reasons.length - 1]) });
     } else if (maximized !== null) {
       out.push({ paneId: pane.id, reason: { kind: "behind", pane: maximized } });
@@ -80,7 +83,8 @@ function onShelf(
  * The chips of the open team's shelf, in the order of its places.
  *
  * The member the stage shows alone (`maximized`, the frame's) is never one:
- * it is on the stage. A member off the grid is shelved for the LAST reason
+ * it is on the stage — and neither is one on loan to the maximize standing
+ * alone on its grid. A member off the grid is shelved for the LAST reason
  * `hiddenBy` reports — the tray restore — so a suspended member comes back
  * through the transition that knows how to wake it, not through an
  * unminimize that would leave it stopped. One with no reason, while a

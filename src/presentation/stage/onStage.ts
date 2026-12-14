@@ -8,6 +8,17 @@
  * shelf, the selection, the keyboard, the dock, the notification probe, the
  * chords, a pointer drag — asks here, so a rule the stage learns is never
  * one a reader forgets.
+ *
+ * A member hidden by a reason stands on the stage while its grid's
+ * spotlight names it — on loan to the maximize: in front of the person,
+ * with why it was hidden kept, so the maximize ending puts it back on the
+ * shelf for that reason. It stands whatever its reasons and however many
+ * others stand beside it: the others leaving the grid — minimized, asleep
+ * in the tray — never empty the stage around it, and it is then the last,
+ * which a minimize refuses (`minimizeRefusal`). Its waking takes its tray
+ * reason off: asleep only, it is kept; minimized too, it stays on loan.
+ * The reasons are the session's — the deck file keeps none — so a loan
+ * read back from it is a plain maximize.
  */
 import {
   hiddenBy,
@@ -19,13 +30,32 @@ import {
   type Workspace,
 } from "../../domain/deck";
 
-/** The panes on the grid: everything with no reason to be off it. The same
+/** Whether its grid's spotlight names `paneId`: one per team, so the
+ * maximize of the grid it stands on. */
+function spotlit(view: PaneVisibilityView | undefined, paneId: string): boolean {
+  return view?.focus?.includes(paneId) ?? false;
+}
+
+/** Whether `paneId` is on loan to its grid's maximize: hidden by a reason
+ * (`hiddenBy`), yet the one its grid's spotlight names — on the stage with
+ * why it was hidden kept. */
+export function onLoan(view: PaneVisibilityView | undefined, paneId: string): boolean {
+  return spotlit(view, paneId) && hiddenBy(view, paneId).length > 0;
+}
+
+/** Whether `paneId` stands on its grid: it has no reason to be off it, or
+ * it is the one on loan to its maximize (`onLoan`). */
+export function standsOnGrid(view: PaneVisibilityView | undefined, paneId: string): boolean {
+  return spotlit(view, paneId) || hiddenBy(view, paneId).length === 0;
+}
+
+/** The panes on the grid: each that stands on it (`standsOnGrid`). The same
  * array back when nothing is hidden, so a render keyed on it stays put. */
 export function visiblePanes(
   panes: Pane[],
   view: PaneVisibilityView | undefined,
 ): Pane[] {
-  const live = panes.filter((pane) => hiddenBy(view, pane.id).length === 0);
+  const live = panes.filter((pane) => standsOnGrid(view, pane.id));
   return live.length === panes.length ? panes : live;
 }
 

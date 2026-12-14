@@ -56,6 +56,17 @@ describe("trayChips", () => {
     expect(order(trayChips(four, { minimized: ["b"] }, "b", null))).toEqual(["a", "c", "d"]);
   });
 
+  it("never shelves a member on loan to the maximize, and shelves the rest behind it", () => {
+    // c minimized, yet its grid's spotlight names it: on the stage, alone.
+    const loan = { focus: ["c"], minimized: ["c"] };
+    expect(trayChips(panes, loan, "c", null)).toEqual([
+      { paneId: "a", reason: { kind: "behind", pane: "c" } },
+      { paneId: "b", reason: { kind: "behind", pane: "c" } },
+    ]);
+    // The last on its grid, shown alone with no maximize: still on the stage.
+    expect(order(trayChips(panes, { focus: ["c"], minimized: ["a", "c"], suspendedTray: ["b"] }, null, null))).toEqual(["a", "b"]);
+  });
+
   it("shelves the members a maximize covers behind it, by name", () => {
     expect(trayChips(panes, undefined, "a", null)).toEqual([
       { paneId: "b", reason: { kind: "behind", pane: "a" } },
@@ -87,6 +98,8 @@ describe("trayChips", () => {
       [{ minimized: ["a"], suspendedTray: ["a", "c"] }, null],
       [undefined, "b"],
       [{ minimized: ["c"] }, "a"],
+      [{ focus: ["c"], minimized: ["c"] }, "c"],
+      [{ focus: ["c"], minimized: ["a", "c"], suspendedTray: ["b"] }, null],
     ];
     for (const [view, maximized] of cases) {
       const shelved = new Set(trayChips(panes, view, maximized, null).map((chip) => chip.paneId));

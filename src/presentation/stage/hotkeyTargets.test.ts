@@ -267,3 +267,18 @@ describe("maximizeHotkeyTarget", () => {
     ).toBeNull();
   });
 });
+
+describe("the chords' targets with a member on loan to the maximize", () => {
+  // pane-3 minimized, yet its grid's spotlight names it: it is the one in
+  // front of the person, and pane-1 is covered behind it.
+  const three = [ws("ws-1", [{ id: "pane-1" }, { id: "pane-2" }, { id: "pane-3", name: "api" }])];
+  const loan = v({ focus: ["pane-3"], minimized: ["pane-3"], select: "pane-3" });
+
+  it("acts on the member on loan — ⌘W, ⇧⌘W, Minimize Agent — not on one it covers", () => {
+    expect(paneHotkeyTarget(three, "ws-1", loan, agents)).toEqual({ wsId: "ws-1", paneId: "pane-3", label: "api" });
+  });
+
+  it("restores the member on loan by the maximize chord", () => {
+    expect(maximizeHotkeyTarget(three, "ws-1", loan)).toEqual({ wsId: "ws-1", paneId: "pane-3" });
+  });
+});
