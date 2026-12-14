@@ -56,3 +56,14 @@ pub struct HoleForm {
     pub height_of: f64,
     pub height_px: f64,
 }
+
+impl HoleForm {
+    /// The hole at the stage's `area`: its width and its height in CSS px,
+    /// `(width, height)` — each its share of the area's plus its pixels.
+    pub fn at(&self, area: &StageArea) -> (f64, f64) {
+        (
+            self.width_of * area.width + self.width_px,
+            self.height_of * area.height + self.height_px,
+        )
+    }
+}

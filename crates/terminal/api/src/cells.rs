@@ -54,11 +54,8 @@ pub fn cells_of(width: f64, height: f64, facts: &CellFacts) -> Fit {
 /// The cells the hole of `form` holds at the stage's `area`, counted with
 /// the display's `facts`.
 pub fn cells_in(form: &HoleForm, area: &StageArea, facts: &CellFacts) -> Fit {
-    cells_of(
-        form.width_of * area.width + form.width_px,
-        form.height_of * area.height + form.height_px,
-        facts,
-    )
+    let (width, height) = form.at(area);
+    cells_of(width, height, facts)
 }
 
 /// The least hole that holds `grid` whole, counted with the display's

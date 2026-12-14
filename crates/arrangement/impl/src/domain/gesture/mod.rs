@@ -535,13 +535,13 @@ fn moving_tiles(laid: &Frame, motions: &[Motion], area: &StageArea) -> Vec<Movin
             let motion = motions
                 .iter()
                 .find(|motion| motion.pane == tile.pane && motion.rate != 0.0)?;
-            let hole = tile.hole;
+            let (width, height) = tile.hole.at(area);
             Some(Moving {
                 pane: tile.pane,
                 rate: motion.rate,
                 edge: motion.edge,
-                width: hole.width_of * area.width + hole.width_px,
-                height: hole.height_of * area.height + hole.height_px,
+                width,
+                height,
             })
         })
         .collect()

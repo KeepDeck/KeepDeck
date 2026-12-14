@@ -78,6 +78,21 @@ fn the_width_is_scaled_before_it_is_divided_by_the_cell() {
 }
 
 #[test]
+fn a_hole_s_form_at_an_area_is_its_share_of_the_area_plus_its_pixels() {
+    let form = HoleForm {
+        width_of: 0.25,
+        width_px: -7.5,
+        height_of: 0.5,
+        height_px: 3.25,
+    };
+    let area = StageArea {
+        width: 1200.0,
+        height: 800.0,
+    };
+    assert_eq!(form.at(&area), (292.5, 403.25));
+}
+
+#[test]
 fn a_hole_s_form_is_counted_at_the_area() {
     let facts = facts(2.0, 15.0);
     // A third of the stage's width less the gaps, a half of its height less

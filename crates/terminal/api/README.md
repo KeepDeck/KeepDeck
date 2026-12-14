@@ -12,7 +12,7 @@ with:
 - `CellFacts`, the display's facts a count needs: the cell, the scale and
   the scrollbar's track;
 - `StageArea`, the stage's area in CSS px, and `HoleForm`, a tile's hole as
-  a form of that area;
+  a form of that area, and its size at an area, `HoleForm::at`;
 - `cells_of` and `cells_in`, the count of a hole's cells as a `Fit`: the
   grid a terminal is sized to, never below one cell either way, and whether
   the hole holds a whole cell;
