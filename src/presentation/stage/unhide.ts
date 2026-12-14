@@ -28,7 +28,7 @@ export interface UnhideSteps {
 
 /** Every reason `paneId` is off its grid taken off, each by its own step.
  * Whether one was. */
-export function takeReasonsOff(
+function takeReasonsOff(
   steps: Pick<UnhideSteps, "getSnapshot" | "unminimize" | "unsuspend">,
   workspaceId: string,
   paneId: string,
