@@ -12,8 +12,9 @@ import type { StageFrame } from "../presentation/stage/frameKey";
 import { cornerRidden, riddenFrame } from "../presentation/stage/stageCss";
 import type { Travel } from "../presentation/stage/trackPoint";
 import { frameDoor, shownFrame as doorFrame } from "./stageFrames.test-support";
+import type { MoveAim } from "../presentation/stage/dropZones";
 import { createStageGesture, pinnedOn, shownFrame, type PinnedGesture } from "./stageGesture";
-import { GESTURE_TEAM as ASK, CORNER_PRESS, cornerAt, PRESS, trackAt, trackDoor } from "./stageGesture.test-support";
+import { GESTURE_TEAM as ASK, CORNER_PRESS, cornerAt, MOVE_PRESS, PRESS, trackAt, trackDoor, ZONES, zonesDoor } from "./stageGesture.test-support";
 import { createStageMeasure } from "./stageMeasure";
 
 /** The stage's area as the surface last measured it. */
@@ -85,6 +86,7 @@ function stageOf() {
 function rig({ measured = true } = {}) {
   const tracks = trackDoor();
   const frames = frameDoor();
+  const zones = zonesDoor();
   const areas: (StageArea | undefined)[] = [];
   const shapes = stageOf();
   const measure = createStageMeasure();
@@ -95,13 +97,14 @@ function rig({ measured = true } = {}) {
       areas.push(area);
       return frames.door(asks, area);
     },
+    zones: zones.door,
     stage: shapes.stage,
     measure,
   });
   const heard: [boolean, PinnedGesture | null][] = [];
   gesture.subscribe(() => heard.push([gesture.held(), gesture.getSnapshot()]));
   disposals.push(gesture.dispose);
-  return { gesture, tracks, frames, areas, shapes, heard };
+  return { gesture, tracks, frames, zones, areas, shapes, heard };
 }
 
 /** A rig whose gesture began on PRESS and has its picture pinned. */
@@ -294,6 +297,7 @@ describe("a divider's gesture over the stage", () => {
     const gesture = createStageGesture({
       track: () => Promise.resolve({ kind: "answered", track: cornerAt(1) }),
       frame: frames.door,
+      zones: zonesDoor().door,
       stage: stageOf().stage,
       measure,
     });
@@ -523,6 +527,188 @@ describe("a corner's gesture over the stage", () => {
   });
 });
 
+/** What MOVE_PRESS asks of the zones door, at the stage's area. */
+const ZONES_ASK = { frame: ASK, area: AREA, source: "pane-3" };
+
+/** Where a move is aimed, on ZONES: at a zone of `target`, `how` it moves
+ * pane-3, landing as ZONES lays that zone. */
+function aimAt(target: string, how: MoveAim["how"]): MoveAim {
+  const zone = ZONES.targets.find((tile) => tile.pane === target)?.zones.find((one) => one.how === how);
+  if (zone === undefined) throw new Error(`no ${how} zone on ${target}`);
+  return { target, how, lands: zone.lands };
+}
+
+/** A rig whose move began on MOVE_PRESS and has its zones pinned. */
+async function movePinned() {
+  const deck = rig();
+  deck.gesture.startMove(MOVE_PRESS);
+  await flush();
+  if (deck.gesture.getSnapshot() === null) throw new Error("nothing pinned");
+  deck.heard.splice(0);
+  return deck;
+}
+
+describe("a tile's move by its header over the stage", () => {
+  it("holds the terminals from its start, asks its zones once at the stage's area, and pins their picture of the press — the stage as it stood, nothing riding", async () => {
+    const deck = rig();
+    deck.zones.hold();
+
+    deck.gesture.startMove(MOVE_PRESS);
+    expect(deck.gesture.held()).toBe(true);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+    expect(deck.zones.asked).toEqual([ZONES_ASK]);
+    expect(deck.tracks.asked).toEqual([]);
+
+    deck.zones.release();
+    await flush();
+    expect(deck.gesture.getSnapshot()).toEqual({ kind: "move", workspaceId: "ws-1", ask: ASK, frame: ZONES.frame, rides: [], zones: ZONES });
+    expect(deck.gesture.held()).toBe(true);
+    expect(deck.zones.asked).toHaveLength(1);
+    expect(deck.frames.calls).toEqual([]);
+    expect(deck.heard.map(([held, picture]) => [held, picture !== null])).toEqual([
+      [true, false],
+      [true, true],
+    ]);
+  });
+
+  it("asks a release aimed at a zone that lays tiles anew to move the tile there, from a divider — the picture and the hold kept until it has ended, then let go in one change", async () => {
+    const deck = await movePinned();
+    const picture = deck.gesture.getSnapshot();
+
+    const released = deck.gesture.releaseMove(aimAt("pane-1", "right"));
+    expect(deck.shapes.asked).toEqual([["ws-1", "team-1", { intent: { kind: "move", zones: ZONES_ASK, target: "pane-1", how: "right" }, asker: "divider" }]]);
+    await flush();
+    expect(deck.gesture.held()).toBe(true);
+    expect(deck.gesture.getSnapshot()).toBe(picture);
+    expect(deck.heard).toEqual([]);
+
+    deck.shapes.end();
+    await released;
+    expect(deck.gesture.held()).toBe(false);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+    expect(deck.heard).toEqual([[false, null]]);
+  });
+
+  it("asks a swap by the zone it was aimed at, as it was aimed", async () => {
+    const deck = await movePinned();
+
+    void deck.gesture.releaseMove(aimAt("pane-2", "swap"));
+
+    expect(deck.shapes.asked).toEqual([["ws-1", "team-1", { intent: { kind: "move", zones: ZONES_ASK, target: "pane-2", how: "swap" }, asker: "divider" }]]);
+  });
+
+  it.each<[string, MoveAim | null]>([
+    ["at a zone with no room", aimAt("pane-1", "left")],
+    ["at a zone that stays", aimAt("pane-1", "above")],
+    ["at no zone", null],
+  ])("calls off a release aimed %s: nothing asked, the picture and the hold let go in one change", async (_, aim) => {
+    const deck = await movePinned();
+
+    await deck.gesture.releaseMove(aim);
+
+    expect(deck.shapes.asked).toEqual([]);
+    expect(deck.gesture.held()).toBe(false);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+    expect(deck.heard).toEqual([[false, null]]);
+  });
+
+  it("asks nothing of a release before its zones are in, and lets the hold go", async () => {
+    const deck = rig();
+    deck.zones.hold();
+    deck.gesture.startMove(MOVE_PRESS);
+
+    await deck.gesture.releaseMove(aimAt("pane-1", "right"));
+    expect(deck.gesture.held()).toBe(false);
+    deck.zones.release();
+    await flush();
+
+    expect(deck.shapes.asked).toEqual([]);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+  });
+
+  it("drops zones asked for a move that is over: nothing pinned, nothing held", async () => {
+    const deck = rig();
+    deck.zones.hold();
+    deck.gesture.startMove(MOVE_PRESS);
+    deck.gesture.cancel();
+
+    deck.zones.release();
+    await flush();
+
+    expect(deck.gesture.getSnapshot()).toBeNull();
+    expect(deck.gesture.held()).toBe(false);
+    expect(deck.heard).toEqual([
+      [true, null],
+      [false, null],
+    ]);
+  });
+
+  it("pins only the move that lasts: zones asked for the one it replaced are dropped", async () => {
+    const deck = rig();
+    deck.zones.hold();
+    deck.gesture.startMove(MOVE_PRESS);
+    deck.gesture.startMove({ ...MOVE_PRESS, workspaceId: "ws-2" });
+
+    deck.zones.release();
+    await flush();
+
+    expect(deck.heard.flatMap(([, picture]) => (picture === null ? [] : [picture.workspaceId]))).toEqual(["ws-2"]);
+  });
+
+  it("lets the picture and the hold go when called off, asking nothing", async () => {
+    const deck = await movePinned();
+
+    deck.gesture.cancel();
+
+    expect(deck.gesture.held()).toBe(false);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+    expect(deck.heard).toEqual([[false, null]]);
+    expect(deck.shapes.asked).toEqual([]);
+  });
+
+  it("calls off a move released as a divider's or a corner's, and a divider's released as a move", async () => {
+    const asDivider = await movePinned();
+    await asDivider.gesture.release(40);
+    const asCorner = await movePinned();
+    await asCorner.gesture.releaseCorner({ x: 40, y: 20 });
+    const divider = await pinned();
+    await divider.gesture.releaseMove(aimAt("pane-1", "right"));
+
+    for (const deck of [asDivider, asCorner, divider]) {
+      expect(deck.shapes.asked).toEqual([]);
+      expect(deck.gesture.held()).toBe(false);
+      expect(deck.heard).toEqual([[false, null]]);
+    }
+  });
+
+  it.each<[string, (deck: ReturnType<typeof rig>) => void, string]>([
+    ["the zones door's refusal", (deck) => deck.zones.fail({ kind: "refused", why: { kind: "noSource" } }), '{"kind":"refused","why":{"kind":"noSource"}}'],
+    ["no answer from the zones door", (deck) => deck.zones.fail({ kind: "unreachable" }), '{"kind":"unreachable"}'],
+  ])("logs %s with its code: no gesture, the hold let go", async (_, fail, code) => {
+    const warn = vi.spyOn(log, "warn");
+    const deck = rig();
+    fail(deck);
+
+    deck.gesture.startMove(MOVE_PRESS);
+    await flush();
+
+    expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining(code));
+    expect(deck.gesture.held()).toBe(false);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+  });
+
+  it("starts nothing before the stage is measured, and logs it", () => {
+    const warn = vi.spyOn(log, "warn");
+    const deck = rig({ measured: false });
+
+    deck.gesture.startMove(MOVE_PRESS);
+
+    expect(deck.gesture.held()).toBe(false);
+    expect(deck.zones.asked).toEqual([]);
+    expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining("no stage measured"));
+  });
+});
+
 describe("the frame a workspace's stage shows", () => {
   /** The frame the stage's frames hold for any workspace. */
   const HELD: StageFrame = { ask: ASK, frame: doorFrame(ASK) };
@@ -537,6 +723,13 @@ describe("the frame a workspace's stage shows", () => {
 
     deck.gesture.cancel();
     expect(shownFrame(frames, deck.gesture, one, undefined)).toBe(HELD);
+  });
+
+  it("is a move's picture of the press while one is pinned: the stage as it stood, the frame its zones are laid in", async () => {
+    const deck = await movePinned();
+    const one = teamedWorkspace("ws-1", ["pane-1"]);
+
+    expect(shownFrame(frames, deck.gesture, one, undefined)).toBe(deck.gesture.getSnapshot());
   });
 
   it("holds the press's picture as pinned on the gesture's workspace's stage alone", async () => {

@@ -53,7 +53,7 @@ import { cornerMembers, cornerNearest, gestureLine, lineAxis, type LineProperty 
 import { cornerPoint, cornerView, gestureView, trackPoint, type GestureTile, type Travel } from "../presentation/stage/trackPoint";
 import { STAGE_DRAG_START_PX, useDragManager } from "../ui/dragManager";
 import { useRuntimePart } from "./runtimeContext";
-import { pinnedOn, type CornerGestureAsk, type GestureAsk, type PinnedGesture } from "./stageGesture";
+import { pinnedOn, type CornerGestureAsk, type GestureAsk, type PinnedGesture, type PinnedTrack } from "./stageGesture";
 
 /** A divider's drag, and a corner's, as the stage holds them. */
 export interface DividerDrag {
@@ -73,9 +73,9 @@ export interface DividerDrag {
   /** Each tile's label of the gesture's layer, by its pane, as it mounts;
    * null as it goes. */
   label(pane: string, element: HTMLElement | null): void;
-  /** The press's picture while a gesture pins it on `workspaceId`'s stage;
-   * null with none pinned there. */
-  pinnedOn(workspaceId: string): PinnedGesture | null;
+  /** The press's picture while a divider's or a corner's gesture pins it
+   * on `workspaceId`'s stage; null with none pinned there. */
+  pinnedOn(workspaceId: string): PinnedTrack | null;
 }
 
 /** A press of this stage's: how its session ends quietly, the travel last
@@ -99,19 +99,26 @@ interface Written {
  * there. */
 interface Overwritten {
   grid: HTMLElement;
-  shown: PinnedGesture;
+  shown: PinnedTrack;
   lines: LineProperty[];
 }
 
 /** The cursor at the press. */
 const AT_PRESS: Travel = { x: 0, y: 0 };
 
+/** `pinned` if it is the picture of a press that rides tracks — a
+ * divider's or a corner's, which this drag writes over; null for none, or
+ * for a move's. */
+function tracked(pinned: PinnedGesture | null): PinnedTrack | null {
+  return pinned === null || pinned.kind === "move" ? null : pinned;
+}
+
 /** What the press's picture `shown` writes with the cursor `travel` from
  * the press: the property of each of its gesture's lines — a divider's
  * one, at its travel along its axis on its track; a corner's two, the
  * vertical boundary's, then the horizontal one's, each at its travel on
  * its own — and what each tile says there, a pane named by `nameOf`. */
-function drawn(shown: PinnedGesture, travel: Travel, nameOf: (paneId: string) => string | null): { lines: LineProperty[]; tiles: GestureTile[] } {
+function drawn(shown: PinnedTrack, travel: Travel, nameOf: (paneId: string) => string | null): { lines: LineProperty[]; tiles: GestureTile[] } {
   switch (shown.kind) {
     case "divider": {
       const point = trackPoint(shown.track, travel[lineAxis(shown.track.axis)]);
@@ -177,7 +184,7 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
   /** The press's travel written on the stage, if its picture is pinned. */
   const paint = useCallback(() => {
     const travel = pressed.current?.travel ?? null;
-    const shown = gesture.getSnapshot();
+    const shown = tracked(gesture.getSnapshot());
     const grid = box.current;
     if (travel === null || shown === null || grid === null) return;
     const { nameOf } = latest.current;
@@ -336,7 +343,7 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
     [gesture],
   );
 
-  const pinnedHere = useCallback((on: string) => pinnedOn(pinned, on), [pinned]);
+  const pinnedHere = useCallback((on: string) => tracked(pinnedOn(pinned, on)), [pinned]);
 
   return { press, equalize, pressCorner, equalizeCorner, grid, label, pinnedOn: pinnedHere };
 }

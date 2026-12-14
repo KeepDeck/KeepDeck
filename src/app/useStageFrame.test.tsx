@@ -9,7 +9,7 @@ import { AppRuntimeProvider } from "./runtimeContext";
 import { createStageFrames, type StageFrames } from "./stageFrames";
 import { frameDoor, type FrameDoor } from "./stageFrames.test-support";
 import { createStageGesture, type StageGesture } from "./stageGesture";
-import { PRESS, trackDoor } from "./stageGesture.test-support";
+import { PRESS, trackDoor, zonesDoor } from "./stageGesture.test-support";
 import { createStageMeasure } from "./stageMeasure";
 import { useStageFrame } from "./useStageFrame";
 
@@ -65,7 +65,7 @@ describe("useStageFrame", () => {
     // track and frames answered at once.
     const measure = createStageMeasure();
     measure.set({ area: { width: 1200, height: 800 }, n: null, dock: false });
-    gesture = createStageGesture({ track: trackDoor().door, frame: frameDoor().door, stage: { shape: () => new Promise(() => {}) }, measure });
+    gesture = createStageGesture({ track: trackDoor().door, frame: frameDoor().door, zones: zonesDoor().door, stage: { shape: () => new Promise(() => {}) }, measure });
     await flush();
   });
 

@@ -12,6 +12,7 @@ import {
   frameDoor,
   shownFrame,
   trackDoor,
+  zonesDoor,
 } from "../app/testing";
 
 /** The tracker the panes under DeckStage read activity from. A mutable
@@ -819,6 +820,7 @@ describe("DeckStage — a divider's handles on the open team's stage", () => {
     const gesture = createStageGesture({
       track: trackDoor().door,
       frame: frameDoor().door,
+      zones: zonesDoor().door,
       stage: { shape: () => Promise.resolve({ kind: "unanswered" }) },
       measure,
     });
@@ -856,6 +858,7 @@ describe("DeckStage — a divider's handles on the open team's stage", () => {
         return answer.kind === "answered" ? { ...answer, track: { ...answer.track, inner: [{ pane: "pane-2", edge: "right", share: 0.5 }] } } : answer;
       },
       frame: frameDoor().door,
+      zones: zonesDoor().door,
       stage: { shape: () => Promise.resolve({ kind: "unanswered" }) },
       measure,
     });
@@ -969,6 +972,7 @@ describe("DeckStage — a corner's handles on the open team's stage", () => {
     const gesture = createStageGesture({
       track: doors.door,
       frame: frameDoor().door,
+      zones: zonesDoor().door,
       stage: {
         shape: (_ws, _team, ask) => {
           shapes.push(ask);

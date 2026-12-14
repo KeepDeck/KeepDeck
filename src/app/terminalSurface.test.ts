@@ -90,7 +90,7 @@ function gestureOf(): StageGesture {
   const measured = createStageMeasure();
   measured.set({ area: { width: 1000, height: 700 }, n: null, dock: false });
   const never = () => new Promise<never>(() => {});
-  return createStageGesture({ track: never, frame: never, stage: { shape: never }, measure: measured });
+  return createStageGesture({ track: never, frame: never, zones: never, stage: { shape: never }, measure: measured });
 }
 
 /** What the surface measures the stage by and for, as the runtime makes

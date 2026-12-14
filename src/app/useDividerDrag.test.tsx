@@ -28,7 +28,7 @@ import { AppRuntimeProvider } from "./runtimeContext";
 import { createStageActions } from "./stageActions";
 import { frameDoor, shownFrame, type FrameDoor } from "./stageFrames.test-support";
 import { createStageGesture, type StageGesture, type StageGestureDeps } from "./stageGesture";
-import { GESTURE_TEAM as ASK, cornerAt, trackAt, type CornerTracks, type DividerTrack } from "./stageGesture.test-support";
+import { GESTURE_TEAM as ASK, cornerAt, trackAt, zonesDoor, type CornerTracks, type DividerTrack } from "./stageGesture.test-support";
 import { createStageMeasure, type StageMeasures } from "./stageMeasure";
 import { useDeckDragCancel } from "./useDeckDragCancel";
 import { useDividerDrag } from "./useDividerDrag";
@@ -168,6 +168,7 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
         return Promise.resolve({ kind: "answered", track: ask.kind === "divider" ? TRACK : CORNER_TRACKS });
       },
       frame: frames.door,
+      zones: zonesDoor().door,
       stage,
       measure,
     });
@@ -531,6 +532,16 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
       ["ws-1", "team-1", { intent: { kind: "equalize", track: { ...TRACK_ASK, between: DOWN.between, alone: true } }, asker: "divider" }],
     ]);
     expect(gesture.held()).toBe(false);
+  });
+
+  it("draws nothing of its own over a move's picture: no labels, the grid's lines its own", async () => {
+    const own = line();
+    act(() => gesture.startMove({ workspaceId: "ws-1", team: "team-1", ask: ASK, source: "pane-3" }));
+    await settle();
+    paint();
+    expect(gesture.getSnapshot()).toMatchObject({ kind: "move" });
+    expect(document.querySelector(".deck__gesture")).toBeNull();
+    expect(line()).toBe(own);
   });
 
   it("calls the gesture off as the stage goes, and writes nothing after", async () => {

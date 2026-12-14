@@ -132,6 +132,7 @@ export const deckStageProps = <Case extends DeckStageCase>(
 const quietGesture = createStageGesture({
   track: () => Promise.reject(new Error("no track is asked of a quiet gesture")),
   frame: () => Promise.reject(new Error("no frame is asked of a quiet gesture")),
+  zones: () => Promise.reject(new Error("no zones are asked of a quiet gesture")),
   stage: { shape: () => Promise.reject(new Error("no shape is asked of a quiet gesture")) },
   measure: createStageMeasure(),
 });
