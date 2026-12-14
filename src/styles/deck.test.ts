@@ -321,3 +321,61 @@ describe("the workspace strip's open column", () => {
     expect(nameStart).toBeGreaterThanOrEqual(px(col.width));
   });
 });
+
+describe("a divider's handle", () => {
+  /** A length in px, its sign kept. */
+  const length = (value: string) => Number(/^(-?\d+(?:\.\d+)?)px$/.exec(value)?.[1]);
+  /** The gap the grid lays between two tiles. */
+  const gap = length(ruleBody(deck, ".deck__grid").gap);
+
+  it("catches a press in a zone 10px deep, centred in the gap between two tiles", () => {
+    // Its place along the lines is the frame's (dividerStyle): its line is
+    // where the part before it ends, the gap past it. The margin centres the
+    // zone in the gap, whatever the gap.
+    expect(ruleBody(deck, ".deck__divider")).toMatchObject({ position: "absolute", display: "flex" });
+    const across = ruleBody(deck, ".deck__divider--across");
+    expect(length(across.width)).toBe(10);
+    expect(length(across["margin-left"]) + length(across.width) / 2).toBe(gap / 2);
+    const down = ruleBody(deck, ".deck__divider--down");
+    expect(length(down.height)).toBe(10);
+    expect(length(down["margin-top"]) + length(down.height) / 2).toBe(gap / 2);
+  });
+
+  it("stands over the tiles' rims it reaches, and says which way it drags", () => {
+    expect(Number(ruleBody(deck, ".deck__divider")["z-index"])).toBeGreaterThanOrEqual(1);
+    expect(ruleBody(deck, ".deck__divider--across").cursor).toBe("col-resize");
+    expect(ruleBody(deck, ".deck__divider--down").cursor).toBe("row-resize");
+  });
+
+  it("shows its dots only under the pointer and while it is pressed, along its line", () => {
+    expect(ruleBody(deck, ".deck__divider-zone")).toMatchObject({ flex: "1", opacity: "0" });
+    expect(ruleBody(deck, ".deck__divider:hover .deck__divider-zone,\n.deck__divider:active .deck__divider-zone").opacity).toBe("1");
+    expect(ruleBody(deck, ".deck__divider--across .deck__divider-zone")["flex-direction"]).toBe("column");
+    expect(ruleBody(deck, ".deck__divider-dot")["background-color"]).toBe("var(--kd-text-3)");
+  });
+});
+
+describe("a divider's gesture on the tiles", () => {
+  it("stands in the grid's own box, over its layers, and is never in the pointer's way", () => {
+    const grid = ruleBody(deck, ".deck__grid");
+    const layer = ruleBody(deck, ".deck__gesture");
+    for (const property of ["position", "inset"]) expect(layer[property], property).toBe(grid[property]);
+    expect(layer["z-index"]).toBe("1");
+    expect(layer["pointer-events"]).toBe("none");
+  });
+
+  it("darkens a tile a release would minimize, by its label's word", () => {
+    expect(ruleBody(deck, ".deck__gesture-tile:has(> .deck__gesture-label[data-dim])")["background-color"]).toBe("var(--kd-scrim)");
+    expect(ruleBody(deck, ".deck__gesture-tile")).toMatchObject({ position: "absolute", "border-radius": "var(--kd-radius-tile)" });
+  });
+
+  it("writes a label's lines as lines, readable over a terminal, and drops one that says nothing", () => {
+    expect(ruleBody(deck, ".deck__gesture-label")).toMatchObject({
+      "white-space": "pre-line",
+      "background-color": "var(--kd-float)",
+      color: "var(--kd-text)",
+      "font-size": "var(--kd-font-small)",
+    });
+    expect(ruleBody(deck, ".deck__gesture-label:empty").display).toBe("none");
+  });
+});

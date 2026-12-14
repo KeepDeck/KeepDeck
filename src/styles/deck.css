@@ -366,6 +366,98 @@ button.deck__ws-name--up:hover {
   color: var(--kd-text);
 }
 
+/* A divider's handle (Divider.tsx), in the gap between two parts of the
+   open team's split. Where it stands along the grid's lines is the frame's
+   (dividerStyle): from the line the part before it ends on, along the
+   split's span the other way. Its depth across the line is the zone a press
+   is caught in — 10px, centred in the 6px gap the grid lays between tiles,
+   so it reaches 2px over each neighbour's rim: the margin is the gap less
+   the zone, halved. Above the tiles, so those 2px are caught too. */
+.deck__divider {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+}
+.deck__divider--across {
+  width: 10px;
+  margin-left: -2px;
+  cursor: col-resize;
+}
+.deck__divider--down {
+  height: 10px;
+  margin-top: -2px;
+  cursor: row-resize;
+}
+/* The handle's tip answers anywhere in the zone, so its anchor fills it;
+   the three dots sit in its middle, along the line, and show only under
+   the pointer and while the press lasts. */
+.deck__divider-zone {
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  opacity: 0;
+}
+.deck__divider--across .deck__divider-zone {
+  flex-direction: column;
+}
+.deck__divider:hover .deck__divider-zone,
+.deck__divider:active .deck__divider-zone {
+  opacity: 1;
+}
+.deck__divider-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background-color: var(--kd-text-3);
+}
+
+/* What a divider's gesture says on the tiles (GestureLabels.tsx), over the
+   stage while one lasts: in the grid's box, on the grid's own lines — the
+   gesture's line the drag writes there moves these boxes with the tiles.
+   Above the grid's own layers, and never in the pointer's way: the drag is
+   the pointer's. */
+.deck__gesture {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.deck__gesture-tile {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--kd-radius-tile);
+}
+/* A tile a release would minimize darkens — the terminals show below the
+   page, so the scrim's veil darkens it whole. Its label says so. */
+.deck__gesture-tile:has(> .deck__gesture-label[data-dim]) {
+  background-color: var(--kd-scrim);
+}
+/* A tile's label: its size, and under it the line the stop, the least size
+   or a release past it says — each a line of its text. Readable over the
+   terminal it stands on; gone while it says nothing. */
+.deck__gesture-label {
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  overflow: hidden;
+  border: 1px solid var(--kd-seam-strong);
+  border-radius: var(--kd-radius-control);
+  background-color: var(--kd-float);
+  color: var(--kd-text);
+  font-size: var(--kd-font-small);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: pre-line;
+}
+.deck__gesture-label:empty {
+  display: none;
+}
+
 /* Overlaid on the grid when every agent in a workspace is minimized (the
    hidden tiles still occupy the grid mounted, so this covers them). */
 .deck__grid-empty {
