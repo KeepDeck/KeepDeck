@@ -64,6 +64,7 @@ const three: Frame = {
     { between: { before: "pane-2", after: "pane-3" }, axis: "down", line: 2, from: { line: 0, px: 6 }, to: { line: 1, px: -6 } },
     { between: { before: "pane-1", after: "pane-2" }, axis: "across", line: 2, from: { line: 0, px: 0 }, to: { line: 2, px: 0 } },
   ],
+  corners: [],
   tray: false,
 };
 
@@ -82,6 +83,7 @@ const tiled = (panes: readonly string[]): Frame => ({
     hole: { widthOf: 1, widthPx: 0, heightOf: 1, heightPx: 0 },
   })),
   dividers: [],
+  corners: [],
   tray: false,
 });
 
@@ -227,6 +229,7 @@ const square: Frame = {
     { between: { before: "a", after: "b" }, axis: "across", line: 2, from: { line: 0, px: 0 }, to: { line: 2, px: 0 } },
     { between: { before: "c", after: "d" }, axis: "across", line: 2, from: { line: 2, px: 6 }, to: { line: 1, px: -6 } },
   ],
+  corners: [],
   tray: false,
 };
 
@@ -328,6 +331,7 @@ const stack: Frame = {
     { between: { before: "b", after: "c" }, axis: "down", line: 2, from: { line: 0, px: 6 }, to: { line: 1, px: -6 } },
     { between: { before: "a", after: "b" }, axis: "down", line: 3, from: { line: 0, px: 6 }, to: { line: 1, px: -6 } },
   ],
+  corners: [],
   tray: false,
 };
 

@@ -5,7 +5,10 @@ use keepdeck_terminal_api::{cells_in, Grid, StageArea};
 use proptest::collection::vec;
 use proptest::prelude::*;
 
-use super::{frame, framed, Between, Edge, Frame, FrameAsk, FrameRefusal, Line, StageView, Tile};
+use super::{
+    frame, framed, Between, Corner, Divider, Edge, Frame, FrameAsk, FrameRefusal, Line, StageView,
+    Tile,
+};
 use crate::domain::chrome::{Chrome, Padding, Reference};
 use crate::domain::even;
 use crate::domain::fix::fix;
@@ -1185,6 +1188,7 @@ fn the_even_grid_s_dividers_name_the_pairs_of_the_tree_fix_makes_of_it() {
         let fixed = fix(&ids(&members), &panes(&even)).expect("a team of seven");
         let laid = arranged(&uneven(), &asked, fixed);
         assert_eq!(named(&even), named(&laid), "hidden {hidden:?}");
+        assert_eq!(even.corners, laid.corners, "hidden {hidden:?}");
         divided += even.dividers.len();
     }
     // Rows of 3 3 1, 3 3, 3 2, 3 3, 2 2 and one tile: the gaps between
@@ -1317,6 +1321,368 @@ fn gaps(tree: &Tree) -> usize {
         Tree::Leaf { .. } => 0,
         Tree::Split { parts, .. } => {
             parts.len() - 1 + parts.iter().map(|part| gaps(&part.tree)).sum::<usize>()
+        }
+    }
+}
+
+/// The corner where the dividers `across` and `down` meet, each named by
+/// the members it stands between.
+fn corner(across: &[(u64, u64)], down: &[(u64, u64)]) -> Corner {
+    let named = |pairs: &[(u64, u64)]| {
+        pairs
+            .iter()
+            .map(|&(before, after)| between(before, after))
+            .collect()
+    };
+    Corner {
+        across: named(across),
+        down: named(down),
+    }
+}
+
+#[test]
+fn in_the_even_grid_a_row_s_dividers_meet_those_between_the_rows_in_ts_and_crosses() {
+    let corners = |n: u64| {
+        let members: Vec<u64> = (1..=n).collect();
+        evenly(&uneven(), &ask(&members, &[], None)).corners
+    };
+    // 1 2 over 3: the divider between 1 and 2 ends on the rows'.
+    assert_eq!(corners(3), [corner(&[(1, 2)], &[(2, 3)])]);
+    // 1 2 over 3 4: rows of one length on one line, a cross.
+    assert_eq!(corners(4), [corner(&[(1, 2), (3, 4)], &[(2, 3)])]);
+    // 1 2 3 over 4 5: rows of two lengths, a T for each divider of each.
+    assert_eq!(
+        corners(5),
+        [
+            corner(&[(1, 2)], &[(3, 4)]),
+            corner(&[(2, 3)], &[(3, 4)]),
+            corner(&[(4, 5)], &[(3, 4)]),
+        ]
+    );
+    // 1 2 3 over 4 5 6: two crosses.
+    assert_eq!(
+        corners(6),
+        [
+            corner(&[(1, 2), (4, 5)], &[(3, 4)]),
+            corner(&[(2, 3), (5, 6)], &[(3, 4)]),
+        ]
+    );
+    // Three rows of three: two crosses on each divider between the rows.
+    assert_eq!(
+        corners(9),
+        [
+            corner(&[(1, 2), (4, 5)], &[(3, 4)]),
+            corner(&[(2, 3), (5, 6)], &[(3, 4)]),
+            corner(&[(4, 5), (7, 8)], &[(6, 7)]),
+            corner(&[(5, 6), (8, 9)], &[(6, 7)]),
+        ]
+    );
+}
+
+#[test]
+fn lead_and_others_has_a_t_on_the_lead_s_divider_for_each_two_others() {
+    let members: Vec<Member> = [1, 2, 3, 4, 5]
+        .into_iter()
+        .map(|id| Member {
+            pane: PaneId(id),
+            lead: id == 1,
+        })
+        .collect();
+    let laid = arranged(
+        &uneven(),
+        &ask(&[1, 2, 3, 4, 5], &[], None),
+        lead_others(PaneId(1), &members),
+    );
+    assert_eq!(
+        laid.corners,
+        [
+            corner(&[(1, 2)], &[(2, 3)]),
+            corner(&[(1, 2)], &[(3, 4)]),
+            corner(&[(1, 2)], &[(4, 5)]),
+        ]
+    );
+}
+
+/// Two columns side by side: 1 over 3, and 2 over 4 — the right one's
+/// boundary down at `upper` against `lower`, the left one's even.
+fn columns(upper: f64, lower: f64) -> Tree {
+    split(
+        Axis::Across,
+        vec![
+            (1.0, split(Axis::Down, vec![(1.0, leaf(1)), (1.0, leaf(3))])),
+            (
+                1.0,
+                split(Axis::Down, vec![(upper, leaf(2)), (lower, leaf(4))]),
+            ),
+        ],
+    )
+}
+
+#[test]
+fn columns_whose_boundaries_down_stand_on_one_line_meet_their_divider_in_a_cross() {
+    let asked = ask(&[1, 2, 3, 4], &[], None);
+    let even = arranged(&uneven(), &asked, columns(1.0, 1.0));
+    assert_eq!(even.corners, [corner(&[(3, 2)], &[(1, 3), (2, 4)])]);
+    // On lines of their own, each meets it in a T.
+    let uneven_columns = arranged(&uneven(), &asked, columns(2.0, 1.0));
+    assert_eq!(
+        uneven_columns.corners,
+        [corner(&[(3, 2)], &[(1, 3)]), corner(&[(3, 2)], &[(2, 4)])]
+    );
+}
+
+/// Two rows — 1 beside 2 over 3 beside 4, their boundaries across on one
+/// line off the middle — and 5 under 2, halved with it: the shape a
+/// boundary across moved, then a member forked off 2, leaves.
+fn forked_under_the_second() -> Tree {
+    split(
+        Axis::Down,
+        vec![
+            (
+                1.0,
+                split(
+                    Axis::Across,
+                    vec![
+                        (3.0, leaf(1)),
+                        (2.0, split(Axis::Down, vec![(1.0, leaf(2)), (1.0, leaf(5))])),
+                    ],
+                ),
+            ),
+            (
+                1.0,
+                split(Axis::Across, vec![(3.0, leaf(3)), (2.0, leaf(4))]),
+            ),
+        ],
+    )
+}
+
+#[test]
+fn a_split_inside_a_part_meets_the_divider_it_ends_on_and_its_own_parts_meet_inside_it() {
+    let laid = arranged(
+        &uneven(),
+        &ask(&[1, 2, 5, 3, 4], &[], None),
+        forked_under_the_second(),
+    );
+    // The rows' divider goes through a cross of the two across; inside the
+    // first row, 2's divider from 5 ends on the one between 1 and 2.
+    assert_eq!(
+        laid.corners,
+        [
+            corner(&[(1, 2), (3, 4)], &[(5, 3)]),
+            corner(&[(1, 2)], &[(2, 5)]),
+        ]
+    );
+}
+
+#[test]
+fn a_divider_that_stops_short_of_the_split_s_divider_does_not_meet_it() {
+    // 1 beside a stack: 2 and 3 side by side over 4, 3 halved with 5 under
+    // it. The divider between 3 and 5 starts at the one between 2 and 3,
+    // short of 1's: it meets only the one it starts at.
+    let tree = split(
+        Axis::Across,
+        vec![
+            (3.0, leaf(1)),
+            (
+                2.0,
+                split(
+                    Axis::Down,
+                    vec![
+                        (
+                            1.0,
+                            split(
+                                Axis::Across,
+                                vec![
+                                    (1.0, leaf(2)),
+                                    (1.0, split(Axis::Down, vec![(1.0, leaf(3)), (1.0, leaf(5))])),
+                                ],
+                            ),
+                        ),
+                        (1.0, leaf(4)),
+                    ],
+                ),
+            ),
+        ],
+    );
+    let laid = arranged(&uneven(), &ask(&[1, 2, 3, 5, 4], &[], None), tree);
+    assert_eq!(
+        laid.corners,
+        [
+            corner(&[(1, 2)], &[(5, 4)]),
+            corner(&[(2, 3)], &[(5, 4)]),
+            corner(&[(2, 3)], &[(3, 5)]),
+        ]
+    );
+}
+
+#[test]
+fn a_member_off_the_tiles_leaves_the_corners_of_the_tree_that_stays() {
+    let members = [1, 2, 5, 3, 4];
+    let corners = |hidden: &[u64]| {
+        arranged(
+            &uneven(),
+            &ask(&members, hidden, None),
+            forked_under_the_second(),
+        )
+        .corners
+    };
+    // 5 gone, 2 takes its place whole: no T inside the first row.
+    assert_eq!(corners(&[5]), [corner(&[(1, 2), (3, 4)], &[(2, 3)])]);
+    // 1 gone, the first row is 2 over 5: only the second row's divider
+    // across meets the rows', from below.
+    assert_eq!(corners(&[1]), [corner(&[(3, 4)], &[(5, 3)])]);
+    // In the even grid too: 1 2 over 4, 3 hidden — a T.
+    let even = evenly(&uneven(), &ask(&[1, 2, 3, 4], &[3], None));
+    assert_eq!(even.corners, [corner(&[(1, 2)], &[(2, 4)])]);
+}
+
+#[test]
+fn a_divider_that_ends_on_the_padding_meets_none_and_a_frame_of_one_tile_has_no_corner() {
+    let tree = forked_under_the_second();
+    let members = [1, 2, 5, 3, 4];
+    for (asked, why) in [
+        (ask(&members, &[], Some(2)), "one shown alone"),
+        (ask(&members, &[1, 2, 5, 4], None), "the others hidden"),
+        (ask(&members, &[2, 5, 4], None), "two over each other"),
+        (ask(&members, &[5, 3, 4], None), "two side by side"),
+    ] {
+        let even = evenly(&uneven(), &asked);
+        let laid = arranged(&uneven(), &asked, tree.clone());
+        assert_eq!(even.corners, [], "{why}");
+        assert_eq!(laid.corners, [], "{why}");
+    }
+}
+
+/// The px where `edge` stands on the `axis` of `frame`, in a box `width`
+/// by `height`.
+fn px_at(frame: &Frame, axis: Axis, edge: Edge, width: f64, height: f64) -> f64 {
+    let (lines, size) = match axis {
+        Axis::Across => (&frame.across, width),
+        Axis::Down => (&frame.down, height),
+    };
+    let line = lines[edge.line as usize];
+    line.of * size + line.px + edge.px
+}
+
+/// Whether the divider `arm` ends on the divider `through` of `frame`, laid
+/// with the gap `gap`: of the other axis, it reaches `through`'s line — up
+/// to it, or from a gap past it — where `through` stands across it.
+fn ends_on(frame: &Frame, gap: f64, arm: &Divider, through: &Divider) -> bool {
+    if arm.axis == through.axis {
+        return false;
+    }
+    // `through` stands across `arm`'s axis: its edges are on `arm`'s lines.
+    let (width, height) = (1382.0, 870.0);
+    let stands = px_at(frame, arm.axis, on(arm.line, 0.0), width, height);
+    let (from, to) = (
+        px_at(frame, arm.axis, through.from, width, height),
+        px_at(frame, arm.axis, through.to, width, height),
+    );
+    (arm.to == on(through.line, 0.0) || arm.from == on(through.line, gap))
+        && from - EPSILON <= stands
+        && stands <= to + EPSILON
+}
+
+/// That the corners of `frame`, laid with the gap `gap`, are where its
+/// dividers meet: each is dividers of the frame, on one line of each axis,
+/// one of which goes through it and the others end on it; no two stand at
+/// one point; and every divider that ends on one of the other axis is in a
+/// corner with it, once.
+fn assert_corners_meet(frame: &Frame, gap: f64, why: &str) {
+    let divider = |between: &Between, axis: Axis| {
+        *frame
+            .dividers
+            .iter()
+            .find(|divider| divider.between == *between && divider.axis == axis)
+            .unwrap_or_else(|| panic!("{why}: {between:?} is no divider {axis:?} of the frame"))
+    };
+    let mut points = Vec::new();
+    for corner in &frame.corners {
+        let across: Vec<Divider> = corner
+            .across
+            .iter()
+            .map(|between| divider(between, Axis::Across))
+            .collect();
+        let down: Vec<Divider> = corner
+            .down
+            .iter()
+            .map(|between| divider(between, Axis::Down))
+            .collect();
+        let (Some(x), Some(y)) = (across.first(), down.first()) else {
+            panic!("{why}: a corner of one axis alone: {corner:?}");
+        };
+        assert!(
+            across.iter().all(|arm| arm.line == x.line)
+                && down.iter().all(|arm| arm.line == y.line),
+            "{why}: a corner off one line of each axis: {corner:?}"
+        );
+        let goes_through = |through: &[Divider], arms: &[Divider]| match through {
+            [through] => arms.iter().all(|arm| ends_on(frame, gap, arm, through)),
+            _ => false,
+        };
+        assert!(
+            goes_through(&across, &down) || goes_through(&down, &across),
+            "{why}: no divider of {corner:?} goes through it with the others ending on it"
+        );
+        assert!(
+            !points.contains(&(x.line, y.line)),
+            "{why}: two corners at one point: {:?}",
+            frame.corners
+        );
+        points.push((x.line, y.line));
+    }
+    let mut meetings = 0;
+    for arm in &frame.dividers {
+        for through in &frame.dividers {
+            if !ends_on(frame, gap, arm, through) {
+                continue;
+            }
+            meetings += 1;
+            let met = frame.corners.iter().any(|corner| {
+                let (goes, ends) = match through.axis {
+                    Axis::Across => (&corner.across, &corner.down),
+                    Axis::Down => (&corner.down, &corner.across),
+                };
+                goes[..] == [through.between] && ends.contains(&arm.between)
+            });
+            assert!(
+                met,
+                "{why}: {:?} ends on {:?} in no corner: {:?}",
+                arm.between, through.between, frame.corners
+            );
+        }
+    }
+    // A corner of one divider through and `k` ending on it is `k` meetings.
+    let arms: usize = frame
+        .corners
+        .iter()
+        .map(|corner| corner.across.len() + corner.down.len() - 1)
+        .sum();
+    assert_eq!(arms, meetings, "{why}: {:?}", frame.corners);
+}
+
+/// Whatever the person's arrangement and the view — and in the even grid,
+/// whatever the team and its view: the corners are where the dividers meet.
+#[test]
+fn every_corner_is_where_dividers_end_on_one_that_goes_through() {
+    let chrome = uneven();
+    for seed in 0..64 {
+        let mut seeded = Seeded(seed);
+        let places: Vec<u64> = seeded.shuffled(&(1..=7).collect::<Vec<_>>());
+        let tree = tree_of(&ids(&places), &mut seeded);
+        let hidden: Vec<u64> = places
+            .iter()
+            .copied()
+            .filter(|_| seeded.below(4) == 0)
+            .collect();
+        let laid = arranged(&chrome, &ask(&[1, 2, 3, 4, 5, 6, 7], &hidden, None), tree);
+        assert_corners_meet(&laid, chrome.gap, &format!("seed {seed}"));
+    }
+    for n in 1..=16 {
+        let members: Vec<u64> = (1..=n).collect();
+        for hidden in [&[][..], &[1], &[2, n]] {
+            let laid = evenly(&chrome, &ask(&members, hidden, None));
+            assert_corners_meet(&laid, chrome.gap, &format!("{n} even, hidden {hidden:?}"));
         }
     }
 }

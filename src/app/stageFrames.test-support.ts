@@ -37,6 +37,7 @@ export function shownFrame(ask: FrameAsk): Frame {
     down: box(),
     tiles: shown.map((pane) => ({ pane, left: start(), right: end(), top: start(), bottom: end(), hole: whole() })),
     dividers: [],
+    corners: [],
     tray: shown.length < ask.members.length,
   };
 }

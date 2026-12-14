@@ -31,6 +31,15 @@
 //!   last place of the part before it and the first of the part after, in
 //!   the tree's order. The even grid's are named in the tree [`fix`] makes
 //!   of it. A frame of one tile has none.
+//! - WHERE A DIVIDER ENDS ON ONE OF THE OTHER AXIS IS A CORNER. A divider
+//!   the other way inside a part of a split ends on the split's divider
+//!   beside the part when it reaches it: up to it in the part before, or
+//!   from it in the part after. There the two meet — in a T, or in a cross
+//!   where one from each side stands on one line. A corner is named by the
+//!   dividers that meet in it, on one line of each axis: the one that goes
+//!   through, and those that end on it. It is read off the tree, as the
+//!   dividers are, never off the px. A frame of one tile has none, and a
+//!   divider that ends on the padding meets nothing.
 //!
 //! [`fix`]: super::fix::fix
 
@@ -133,10 +142,24 @@ pub struct Divider {
     pub to: Edge,
 }
 
+/// Where dividers of the two axes meet: a cross, or a T where one ends on
+/// the other. `across` — the dividers on one line across the box's width
+/// (vertical boundaries) that meet there; `down` — those on one line down
+/// its height. One axis's divider goes through the corner, the other's end
+/// on it: from one side (a T) or from both (a cross). Named as the frame
+/// names its dividers.
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[ts(export, export_to = "arrangement/")]
+pub struct Corner {
+    pub across: Vec<Between>,
+    pub down: Vec<Between>,
+}
+
 /// A team's frame: the lines `across` the box's width and `down` its height
 /// — the box's own start and end first, then the boundaries between tiles —
 /// the `tiles` of the members it shows, in the deck's order, the `dividers`
-/// in the gaps between them, and whether the `tray` stands under the box:
+/// in the gaps between them and the `corners` where those of the two axes
+/// meet, and whether the `tray` stands under the box:
 /// while a member is off the tiles — hidden, or behind the one shown alone.
 /// The page draws the tray's shelf by it, and the box gives the shelf's row
 /// up from the stage's height, in every hole.
@@ -147,6 +170,7 @@ pub struct Frame {
     pub down: Vec<Line>,
     pub tiles: Vec<Tile>,
     pub dividers: Vec<Divider>,
+    pub corners: Vec<Corner>,
     pub tray: bool,
     /// Asked with `was`: the members whose tiles change from its frame, in
     /// the deck's order — a tile new to the frame, or one whose edges or
@@ -250,7 +274,11 @@ pub(super) fn lay(chrome: &Chrome, members: &[PaneId], view: &StageView, shape: 
     let padding = chrome.padding;
     let mut across = Axis::new(padding.left, padding.right, chrome.gap);
     let mut down = Axis::new(padding.top, padding.bottom, chrome.gap);
-    let Laid { spots, dividers } = match shape {
+    let Laid {
+        spots,
+        dividers,
+        corners,
+    } = match shape {
         Shape::Custom(tree) => by_tree(tree, &shown, &mut across, &mut down),
         Shape::Even | Shape::Unreadable(_) => evenly(&shown, &mut across, &mut down),
     };
@@ -284,6 +312,7 @@ pub(super) fn lay(chrome: &Chrome, members: &[PaneId], view: &StageView, shape: 
         down: down.lines,
         tiles,
         dividers,
+        corners,
         tray,
         changed: None,
     }
@@ -353,18 +382,21 @@ struct Spot {
     bottom: Edge,
 }
 
-/// What a shape lays: the `spots` of the members it shows and the
-/// `dividers` between their parts.
+/// What a shape lays: the `spots` of the members it shows, the `dividers`
+/// between their parts and the `corners` where dividers meet — in the order
+/// of the dividers they go through.
 #[derive(Default)]
 struct Laid {
     spots: Vec<Spot>,
     dividers: Vec<Divider>,
+    corners: Vec<Corner>,
 }
 
 /// The members `shown` laid in the even grid: row by row in the deck's
 /// order, rows of one length on the same lines — a divider between each two
 /// rows, then between each two tiles of each row, as the tree [`fix`] makes
-/// of it splits them.
+/// of it splits them. Every divider of a row is as tall as its row, so it
+/// ends on the dividers above and below the row: they meet in its corners.
 ///
 /// [`fix`]: super::fix::fix
 fn evenly(shown: &[PaneId], across: &mut Axis, down: &mut Axis) -> Laid {
@@ -380,11 +412,18 @@ fn evenly(shown: &[PaneId], across: &mut Axis, down: &mut Axis) -> Laid {
     let heights = down.split(rows.len());
     let mut laid = Laid::default();
     let whole_width = (across.box_start(), across.box_end());
-    for (pair, (_, bottom)) in rows.windows(2).zip(&heights) {
-        laid.divide(pair[0], pair[1], shape::Axis::Down, *bottom, whole_width);
-    }
+    let between_rows: Vec<Option<Divider>> = rows
+        .windows(2)
+        .zip(&heights)
+        .map(|(pair, (_, bottom))| {
+            laid.divide(pair[0], pair[1], shape::Axis::Down, *bottom, whole_width)
+        })
+        .collect();
+    // The dividers each row lays, one row's right after the one's before.
+    let mut in_rows = Vec::with_capacity(rows.len());
     for (row, &(top, bottom)) in rows.iter().zip(&heights) {
         let widths = across.split(row.len());
+        let first = laid.dividers.len();
         for (pair, (_, right)) in row.windows(2).zip(&widths) {
             laid.divide(
                 &pair[..1],
@@ -394,6 +433,7 @@ fn evenly(shown: &[PaneId], across: &mut Axis, down: &mut Axis) -> Laid {
                 (top, bottom),
             );
         }
+        in_rows.push(first..laid.dividers.len());
         for (&pane, (left, right)) in row.iter().zip(widths) {
             laid.spots.push(Spot {
                 pane,
@@ -402,6 +442,12 @@ fn evenly(shown: &[PaneId], across: &mut Axis, down: &mut Axis) -> Laid {
                 top,
                 bottom,
             });
+        }
+    }
+    for (through, pair) in between_rows.into_iter().zip(in_rows.windows(2)) {
+        if let Some(through) = through {
+            let arms = laid.dividers[pair[0].start..pair[1].end].to_vec();
+            laid.meet(through, &arms);
         }
     }
     laid
@@ -430,7 +476,9 @@ fn by_tree(tree: &Tree, shown: &[PaneId], across: &mut Axis, down: &mut Axis) ->
 /// Lay `tree` from the edge `.0` to the edge `.1` of `span_across` and of
 /// `span_down`: a leaf's tile on the whole span, a split's parts side by
 /// side along its axis with a divider between each two, across the split's
-/// span the other way.
+/// span the other way — and a corner where a divider the parts lay the
+/// other way ends on one of the split's: up to the end of the part before
+/// it, or from the start of the part after it.
 fn place(
     tree: &Tree,
     span_across: (Edge, Edge),
@@ -453,16 +501,46 @@ fn place(
                 shape::Axis::Across => (across.weighed(span_across, &weights), span_down),
                 shape::Axis::Down => (down.weighed(span_down, &weights), span_across),
             };
-            for (pair, (_, end)) in parts.windows(2).zip(&spans) {
-                let (before, after) = (pair[0].tree.places(), pair[1].tree.places());
-                laid.divide(&before, &after, *axis, *end, other);
-            }
-            for (part, span) in parts.iter().zip(spans) {
+            let throughs: Vec<Option<Divider>> = parts
+                .windows(2)
+                .zip(&spans)
+                .map(|(pair, (_, end))| {
+                    let (before, after) = (pair[0].tree.places(), pair[1].tree.places());
+                    laid.divide(&before, &after, *axis, *end, other)
+                })
+                .collect();
+            // The parts' corners come after the split's, as their dividers do.
+            let inner = laid.corners.len();
+            let mut in_parts = Vec::with_capacity(parts.len());
+            for (part, &span) in parts.iter().zip(&spans) {
+                let first = laid.dividers.len();
                 match axis {
                     shape::Axis::Across => place(&part.tree, span, span_down, across, down, laid),
                     shape::Axis::Down => place(&part.tree, span_across, span, across, down, laid),
                 }
+                in_parts.push(first..laid.dividers.len());
             }
+            let inner = laid.corners.split_off(inner);
+            for (k, through) in throughs.into_iter().enumerate() {
+                let Some(through) = through else { continue };
+                let (before, after) = (&in_parts[k], &in_parts[k + 1]);
+                let (end, start) = (spans[k].1, spans[k + 1].0);
+                let other_way = |divider: &&Divider| divider.axis != *axis;
+                let arms: Vec<Divider> = laid.dividers[before.clone()]
+                    .iter()
+                    .filter(other_way)
+                    .filter(|divider| divider.to == end)
+                    .chain(
+                        laid.dividers[after.clone()]
+                            .iter()
+                            .filter(other_way)
+                            .filter(|divider| divider.from == start),
+                    )
+                    .copied()
+                    .collect();
+                laid.meet(through, &arms);
+            }
+            laid.corners.extend(inner);
         }
     }
 }
@@ -472,6 +550,7 @@ impl Laid {
     /// `before` and the part after it, whose places are `after`, laid along
     /// `axis`: on the line the part before it ends at, `end`, across the
     /// split's span the other way, `across`. Parts with no place have none.
+    /// The divider laid, if any.
     fn divide(
         &mut self,
         before: &[PaneId],
@@ -479,14 +558,46 @@ impl Laid {
         axis: shape::Axis,
         end: Edge,
         across: (Edge, Edge),
-    ) {
-        if let (Some(&before), Some(&after)) = (before.last(), after.first()) {
-            self.dividers.push(Divider {
-                between: Between { before, after },
-                axis,
-                line: end.line,
-                from: across.0,
-                to: across.1,
+    ) -> Option<Divider> {
+        let (&before, &after) = before.last().zip(after.first())?;
+        let divider = Divider {
+            between: Between { before, after },
+            axis,
+            line: end.line,
+            from: across.0,
+            to: across.1,
+        };
+        self.dividers.push(divider);
+        Some(divider)
+    }
+
+    /// The corners on the divider `through`, where the dividers of the other
+    /// axis that end on it, `arms`, meet it: one for each line they stand on
+    /// — a T for one arm, a cross for one from each side — in the order the
+    /// lines first come, each with its arms in theirs.
+    fn meet(&mut self, through: Divider, arms: &[Divider]) {
+        let mut lines: Vec<u32> = Vec::new();
+        for arm in arms {
+            if !lines.contains(&arm.line) {
+                lines.push(arm.line);
+            }
+        }
+        for line in lines {
+            let met = arms
+                .iter()
+                .filter(|arm| arm.line == line)
+                .map(|arm| arm.between)
+                .collect();
+            let goes = vec![through.between];
+            self.corners.push(match through.axis {
+                shape::Axis::Across => Corner {
+                    across: goes,
+                    down: met,
+                },
+                shape::Axis::Down => Corner {
+                    across: met,
+                    down: goes,
+                },
             });
         }
     }

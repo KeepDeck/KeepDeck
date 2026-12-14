@@ -31,6 +31,7 @@ const FRAME: Frame = {
   ],
   tiles,
   dividers: [],
+  corners: [],
   tray: false,
 };
 

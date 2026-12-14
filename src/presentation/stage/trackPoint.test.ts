@@ -111,6 +111,7 @@ const frameOf = (tiles: [string, Grid | null][]): Frame => ({
     ...(cells === null ? {} : { cells: { grid: cells, whole: true } }),
   })),
   dividers: [],
+  corners: [],
   tray: true,
 });
 

@@ -74,6 +74,7 @@ describe("previewTiles", () => {
     ],
     tiles,
     dividers: [],
+    corners: [],
     tray: false,
     ...(changed === undefined ? {} : { changed }),
   });
