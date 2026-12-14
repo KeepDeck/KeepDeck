@@ -11,12 +11,14 @@ use std::time::Duration;
 
 use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle_api::{Load, PaneId, TeamId};
+use keepdeck_terminal_api::StageArea;
 use tokio::sync::watch;
 
 use super::handler::STEP_LIMIT;
 use super::Arrangement;
 use crate::domain::chrome::Reference;
-use crate::domain::frame::{frame, FrameAsk, StageView};
+use crate::domain::frame::{frame, Between, FrameAsk, StageView};
+use crate::domain::gesture::{track, TrackAsk, TrackRefusal};
 use crate::domain::lead::lead_others;
 use crate::domain::machine::store::{Doc, NotWritten, Read, ShapeStore};
 use crate::domain::machine::{
@@ -25,7 +27,7 @@ use crate::domain::machine::{
 };
 use crate::domain::shape::tests::{leaf, split};
 use crate::domain::shape::{Axis, Shape};
-use crate::domain::tile::tests::CHROME;
+use crate::domain::tile::tests::{CELL, CHROME};
 
 const REFERENCE: Reference = Reference {
     width: 800.0,
@@ -421,4 +423,40 @@ async fn an_intent_is_answered_in_the_version_its_change_is_framed_in() {
         [frame(&CHROME, &team_asked(), &led)],
         "laid lead + others"
     );
+}
+
+/// A divider's track is laid from the state last published, under its
+/// version — the one the frames of the same state say — once the machine
+/// holds the cell to count with.
+#[tokio::test(start_paused = true)]
+async fn a_track_is_laid_from_the_state_last_published_under_its_version() {
+    let double = Double::new(said(Read::Missing), said(true), None);
+    let arrangement = Arrangement::start(double, REFERENCE);
+    arrangement.feed(Feed::Chrome { chrome: CHROME });
+    let n = arrangement.feed(deck());
+    until(&arrangement, |state| state.read() && state.seen >= n).await;
+    let asked = TrackAsk {
+        frame: team_asked(),
+        area: StageArea {
+            width: 1382.0,
+            height: 870.0,
+        },
+        between: Between {
+            before: PaneId(1),
+            after: PaneId(2),
+        },
+        alone: false,
+    };
+    assert_eq!(arrangement.track(&asked), Err(TrackRefusal::NoCell));
+
+    arrangement.cell(CELL);
+    until(&arrangement, |state| state.cell.is_some()).await;
+    let laid = arrangement.track(&asked).expect("the cell is in");
+    let framed = arrangement
+        .frame(&[team_asked()], None)
+        .expect("the chrome is in");
+    let published = arrangement.state();
+    let at = published.borrow();
+    assert_eq!(laid, track(&at.value, at.version, &asked).expect("a track"));
+    assert_eq!(laid.rev, framed.rev, "the frames' version");
 }

@@ -9,7 +9,10 @@
 //!   fixed as a tree, the members hidden kept a place;
 //! - [`frame`] — the frame of a team: its tiles, and the lines they stand on
 //!   as forms of the box's size, and each tile's hole as a form of the
-//!   stage's area;
+//!   stage's area; the dividers in the gaps between them;
+//! - [`gesture`] — a divider's gesture: the track its boundary follows the
+//!   cursor by — the stop, the least size, the release that minimizes a
+//!   side past it, the boundaries linked to it, each moving tile's grid;
 //! - [`lead`] — lead + others: the team's lead, and its shape around it —
 //!   the lead at the left, the others stacked at the right;
 //! - [`machine`] — the one arrangement of the app: the chrome the page fed
@@ -30,6 +33,7 @@ pub mod chrome;
 pub mod even;
 pub mod fix;
 pub mod frame;
+pub mod gesture;
 pub mod lead;
 pub mod machine;
 pub mod offers;

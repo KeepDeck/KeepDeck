@@ -1,9 +1,9 @@
 //! The arrangement at work: its machine run on the runtime with its
 //! [`handler`], the messages the page feeds it numbered in the order they
 //! are sent, the cell the window's display tells it, the forks' arrivals
-//! and the intents it answers, and the frames and a tile's first size from
-//! the state it published — what the glue holds of it, one [`Arrangement`];
-//! and the teams' shapes on disk, [`store`].
+//! and the intents it answers, and the frames, a tile's first size and a
+//! divider's track from the state it published — what the glue holds of
+//! it, one [`Arrangement`]; and the teams' shapes on disk, [`store`].
 
 mod handler;
 mod store;
@@ -21,6 +21,7 @@ use tokio::sync::watch;
 
 use crate::domain::chrome::Reference;
 use crate::domain::frame::{framed, FrameAsk, FrameRefusal, Framed};
+use crate::domain::gesture::{self, Track, TrackAsk, TrackRefusal};
 use crate::domain::machine::store::ShapeStore;
 use crate::domain::machine::{
     update, work, Answered, Arrival, AskId, Event, Feed, Intent, Outcome, State,
@@ -155,6 +156,15 @@ impl Arrangement {
     pub fn tile(&self, ask: &TileAsk, settled: Option<u32>) -> Result<FirstSize, TileRefusal> {
         let (state, _) = self.published();
         first_size(ask, settled, &state)
+    }
+
+    /// The track of the divider `ask` names, laid from the state last
+    /// published — its chrome, its cell and the team's shape reconciled
+    /// with the members asked — under its version, the scale the frames'
+    /// `rev` is said on. Answered at once: the machine is not waited for.
+    pub fn track(&self, ask: &TrackAsk) -> Result<Track, TrackRefusal> {
+        let (state, version) = self.published();
+        gesture::track(&state, version, ask)
     }
 
     /// The state last published, with its version: copied out at once, as

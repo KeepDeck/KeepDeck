@@ -112,7 +112,7 @@ pub struct Tile {
 
 /// Two neighbours a divider stands between: the last place of the part
 /// before it and the first place of the part after it, in the tree's order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "arrangement/")]
 pub struct Between {
     pub before: PaneId,
