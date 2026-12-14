@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { WorkspaceView } from "../../domain/deck";
 import { deckWith, stepsOn } from "../deckSteps.test-support";
-import { endMaximizeOn, flipSpotlightOn, keepOn, unhideOn } from "./unhide";
+import { endMaximizeOn, flipSpotlightOn, keepOn, settleLoneLoanOn, unhideOn } from "./unhide";
 
 /** pane-2 off the grid by each reason alone, and by both at once — as a
  * suspend from the grid leaves it. */
@@ -164,5 +164,47 @@ describe("flipSpotlightOn", () => {
 
     flipSpotlightOn(stepsOn(deck), "ws-1", "pane-2");
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2" });
+  });
+});
+
+describe("settleLoneLoanOn — a loan its grid shows no maximize for", () => {
+  /** pane-3 on loan, hidden by each reason alone and by both, alone on its
+   * grid: pane-1 and pane-2 minimized. */
+  const alone: [string, WorkspaceView][] = [
+    ["minimized", { minimized: ["pane-1", "pane-2", "pane-3"] }],
+    ["suspendedTray", { minimized: ["pane-1", "pane-2"], suspendedTray: ["pane-3"] }],
+    ["both reasons", { minimized: ["pane-1", "pane-2", "pane-3"], suspendedTray: ["pane-3"] }],
+  ];
+
+  it.each(alone)("keeps a member on loan alone on its grid hidden by %s on the stage: every reason off, the masked key given back, the selection kept", (_, hidden) => {
+    const deck = deckWith({ select: "pane-3", focus: ["pane-3"], ...hidden });
+
+    settleLoneLoanOn(stepsOn(deck), "ws-1", "team-1");
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: ["pane-1", "pane-2"] });
+  });
+
+  it("reads the loan off the deck the person saw: one alone then is kept though another stands beside it now", () => {
+    const deck = deckWith({ select: "pane-3", focus: ["pane-3"], minimized: ["pane-1", "pane-2", "pane-3"] });
+    const seen = deck.getSnapshot();
+    deck.dispatch({ type: "toggleMinimize", wsId: "ws-1", paneId: "pane-2" });
+
+    settleLoneLoanOn(stepsOn(deck), "ws-1", "team-1", seen);
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: ["pane-1"] });
+  });
+
+  it.each<[string, WorkspaceView]>([
+    ["a loan with another member after it, its maximize shown", { select: "pane-1", focus: ["pane-1"], minimized: ["pane-1", "pane-3"] }],
+    ["a loan with another member before it, its maximize shown", { select: "pane-3", focus: ["pane-3"], minimized: ["pane-1", "pane-3"] }],
+    ["a member alone with no reason, its own key masked", { select: "pane-3", focus: ["pane-3"], minimized: ["pane-1", "pane-2"] }],
+    ["a grid nobody stands on", { minimized: ["pane-1", "pane-2", "pane-3"] }],
+  ])("changes nothing of %s", (_, view) => {
+    const deck = deckWith(view);
+    const before = deck.getSnapshot();
+
+    settleLoneLoanOn(stepsOn(deck), "ws-1", "team-1");
+
+    expect(deck.getSnapshot()).toBe(before);
   });
 });

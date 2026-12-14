@@ -13,6 +13,7 @@ import type { TeamShape } from "../../ipc/generated/arrangement/TeamShape";
 import type { Grid } from "../../ipc/generated/terminal/Grid";
 import type { StageArea } from "../../ipc/generated/terminal/StageArea";
 import { tileAskOf, type StageFrame } from "../../presentation/stage/frameKey";
+import { maximizedOn } from "../../presentation/stage/unhide";
 import { boxOf, deckOnDisk, quitAfter, startDeck, type Deck } from "./deck";
 import { answersTo, callsOf, repliedTo, useHost } from "./host";
 import { STUB_AGENT } from "./stubPlugin";
@@ -441,6 +442,52 @@ describe("a tile's size, on the host", () => {
     expect(view()?.focus).toBeUndefined();
     expect(view()?.minimized).toBeUndefined();
     expect(view()?.select).toBe(impl);
+  });
+
+  it("keeps a member on loan standing alone on its grid on the stage when another comes beside it — shown by the person, added by an agent or by the person — in no maximize", async () => {
+    const d = (deck = await startDeck(host()));
+    const ws = await d.workspaceUp();
+    const [lead, impl, other] = await teamOf(d, 3);
+    for (const paneId of [lead, impl, other]) await d.upAndBound(paneId);
+    await enterTeamOf(d, ws, lead);
+    const team = d.pane(lead).team.teamId;
+    const stage = d.runtime.stageActions;
+    const view = () => d.runtime.deckStore.getSnapshot().viewByWs[ws.id];
+    const done = { kind: "done" } as const;
+    /** `holder`, minimized, shown into `by`'s maximize, then `others`
+     *  minimized: on loan, alone on its grid — a plain tile, its maximize
+     *  masked. */
+    const aloneOnLoan = async (holder: string, by: string, others: readonly string[]) => {
+      expect(await stage.flipMaximized(ws.id, by)).toEqual(done);
+      expect(await stage.show(ws.id, holder)).toEqual(done);
+      for (const paneId of others) expect(await stage.minimize(ws.id, paneId)).toEqual(done);
+      expect(view()?.focus).toEqual([holder]);
+      expect(view()?.minimized).toContain(holder);
+      expect(maximizedOn(d.runtime.deckStore.getSnapshot(), ws.id, team)).toBeNull();
+    };
+
+    // The person shows another: both on the grid, the one shown selected.
+    expect(await stage.minimize(ws.id, impl)).toEqual(done);
+    await aloneOnLoan(impl, lead, [lead, other]);
+    expect(await stage.show(ws.id, other)).toEqual(done);
+    expect(view()?.focus).toBeUndefined();
+    expect(view()).toMatchObject({ minimized: [lead], select: other });
+
+    // An agent adds a member: it stands beside, the selection as it was.
+    await aloneOnLoan(lead, impl, [impl, other]);
+    const selected = view()?.select;
+    const byAgent = await d.addAgent({ role: "tester-1", team, asker: "agent" });
+    await d.upAndBound(byAgent);
+    expect(view()?.focus).toBeUndefined();
+    expect(view()?.minimized).toEqual([impl, other]);
+    expect(view()?.select).toBe(selected);
+
+    // The person adds a member: it is shown in its place, and selected.
+    await aloneOnLoan(impl, lead, [lead, byAgent]);
+    const byPerson = await d.addAgent({ role: "analyst-1", team, asker: "user" });
+    await d.upAndBound(byPerson);
+    expect(view()?.focus).toBeUndefined();
+    expect(view()).toMatchObject({ minimized: [other, lead, byAgent], select: byPerson });
   });
 
   it("starts an agent of a workspace not on screen beside its own workspace's dock column, and its program hears no other size once its workspace is shown", async () => {

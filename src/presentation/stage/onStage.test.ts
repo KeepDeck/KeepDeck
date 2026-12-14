@@ -4,7 +4,7 @@ import { team, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
 import { deckWith, stepsOn, type ReducedDeck } from "../deckSteps.test-support";
 import { askOf } from "./frameKey";
 import { minimizeOn, minimizeRefusal } from "./minimize";
-import { onLoan, paneInFront, paneOnScreen, resolveSelectedPaneId, visiblePanes } from "./onStage";
+import { loneLoan, onLoan, paneInFront, paneOnScreen, resolveSelectedPaneId, visiblePanes } from "./onStage";
 
 const seed = (count: number): Pane[] =>
   Array.from({ length: count }, (_, index) => ({
@@ -255,6 +255,30 @@ describe("the stage around a loan, as the others leave the grid", () => {
     expect(view?.focus).toBeUndefined();
     expect(view?.minimized).toEqual(["pane-3"]);
     expect(stageOf(deck)?.view).toEqual({ hidden: ["pane-3"], maximized: null });
+  });
+});
+
+describe("loneLoan — a loan its grid shows no maximize for", () => {
+  const ws = () => deckWith().getSnapshot().workspaces[0];
+
+  it("is the member on loan while it stands on its grid alone", () => {
+    expect(loneLoan(ws(), { focus: ["pane-3"], minimized: ["pane-1", "pane-2", "pane-3"] }, "team-1")).toBe("pane-3");
+    expect(loneLoan(ws(), { focus: ["pane-3"], minimized: ["pane-1", "pane-3"], suspendedTray: ["pane-2"] }, "team-1")).toBe("pane-3");
+  });
+
+  it("is none while another member stands beside the loan — its maximize shown — before it on the grid or after", () => {
+    expect(loneLoan(ws(), { focus: ["pane-3"], minimized: ["pane-1", "pane-3"] }, "team-1")).toBeNull();
+    expect(loneLoan(ws(), { focus: ["pane-1"], minimized: ["pane-1", "pane-3"] }, "team-1")).toBeNull();
+  });
+
+  it("is none for a member alone on its grid with no reason, a masked maximize of its own", () => {
+    expect(loneLoan(ws(), { focus: ["pane-3"], minimized: ["pane-1", "pane-2"] }, "team-1")).toBeNull();
+  });
+
+  it("is none on a grid where nobody stands, and on another team's grid", () => {
+    expect(loneLoan(ws(), { minimized: ["pane-1", "pane-2", "pane-3"] }, "team-1")).toBeNull();
+    const apart = deckWith({}, true).getSnapshot().workspaces[0];
+    expect(loneLoan(apart, { focus: ["pane-3"], minimized: ["pane-1", "pane-3"] }, "team-2")).toBeNull();
   });
 });
 

@@ -138,17 +138,29 @@ describe("personAsked", () => {
 });
 
 describe("landOn beside a member on loan to the maximize, alone on its grid", () => {
-  it("ends the loan its masked maximize would spring into: the member back on the shelf, the selection off it", () => {
-    // pane-1 minimized, on loan, the others off the grid: alone, its key
-    // masked — until a newcomer an agent asked for stands beside it.
-    const deck = deckWith({ select: "pane-1", focus: ["pane-1"], minimized: ["pane-1", "pane-2", "pane-3"] });
+  /** pane-1 minimized and on loan, the others off the grid: it stands
+   * alone, its maximize masked — a plain tile to the person. */
+  const lone = () => deckWith({ select: "pane-1", focus: ["pane-1"], minimized: ["pane-1", "pane-2", "pane-3"] });
 
-    seatAndLand(deck, AGENT);
+  it("keeps it on the stage beside a newcomer an agent asked for, or one with no landing: its reason off, the masked key gone, the selection kept", () => {
+    for (const landing of [AGENT, null]) {
+      const deck = lone();
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
-      teamOpen: "team-1",
-      select: "pane-4",
-      minimized: ["pane-1", "pane-2", "pane-3"],
-    });
+      seatAndLand(deck, landing);
+
+      expect(deck.getSnapshot().viewByWs["ws-1"], String(landing?.asker)).toEqual({
+        teamOpen: "team-1",
+        select: "pane-1",
+        minimized: ["pane-2", "pane-3"],
+      });
+    }
+  });
+
+  it("keeps it on the stage beside a newcomer the person asked for, which is shown in its place, not in a maximize", () => {
+    const deck = lone();
+
+    seatAndLand(deck, PERSON);
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-4", minimized: ["pane-2", "pane-3"] });
   });
 });

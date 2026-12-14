@@ -4,15 +4,16 @@
  * the grid taken off, each by that reason's own step; the pane selected
  * when it takes the keyboard; and its grid's maximize ended, so it is seen.
  * And the maximize's own moves, whoever makes them: a member on loan to it
- * kept on the stage (`keepOn`), and the spotlight flipped (`flipSpotlightOn`)
- * — the one way the stage moves it, so a loan it ends never leaves the
- * selection on a member back on the shelf. The deck's transitions only
- * write: the minimized list, the tray, the selection and the spotlights,
- * each on its own.
+ * kept on the stage (`keepOn`), at once when its grid shows no maximize and
+ * another member comes to stand beside it (`settleLoneLoanOn`); and the
+ * spotlight flipped (`flipSpotlightOn`) — the one way the stage moves it,
+ * so a loan it ends never leaves the selection on a member back on the
+ * shelf. The deck's transitions only write: the minimized list, the tray,
+ * the selection and the spotlights, each on its own.
  */
 import { findPane, findWorkspace, hiddenBy, stagePanes, type DeckState } from "../../domain/deck";
 import { teamAsk } from "./frameKey";
-import { onLoan, standsOnGrid, visiblePanes } from "./onStage";
+import { loneLoan, onLoan, standsOnGrid, visiblePanes } from "./onStage";
 
 /** The steps a pane is brought back by, over the deck they are taken on:
  * each reason it is hidden taken off, the spotlight given back, the pane
@@ -120,4 +121,25 @@ export function keepOn(
   paneId: string,
 ): void {
   if (onLoan(steps.getSnapshot().viewByWs[workspaceId], paneId)) takeReasonsOff(steps, workspaceId, paneId);
+}
+
+/** A loan its grid shows no maximize for (`loneLoan` on `teamId`'s grid) —
+ * its member standing there alone, a plain tile to the person — kept on
+ * the stage: the member kept (`keepOn`), and the masked spotlight it holds
+ * given back (`flipSpotlightOn`), so no one goes back to the shelf. Taken
+ * before another member stands beside it, where that maximize would spring
+ * up and its end send the member to the shelf the person never saw it
+ * leave. Read off `seen`, the deck as the person saw it: as it stands, or
+ * as it stood before the steps already taken on it. */
+export function settleLoneLoanOn(
+  steps: SpotlightSteps & Pick<UnhideSteps, "unminimize" | "unsuspend">,
+  workspaceId: string,
+  teamId: string,
+  seen: DeckState = steps.getSnapshot(),
+): void {
+  const ws = findWorkspace(seen.workspaces, workspaceId);
+  const held = ws ? loneLoan(ws, seen.viewByWs[workspaceId], teamId) : null;
+  if (held === null) return;
+  keepOn(steps, workspaceId, held);
+  flipSpotlightOn(steps, workspaceId, held);
 }

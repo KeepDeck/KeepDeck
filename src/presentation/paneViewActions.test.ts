@@ -255,6 +255,24 @@ describe("showOn — the person's show, changing as little as possible", () => {
   });
 });
 
+describe("a show or a reveal beside a member on loan to the maximize, alone on its grid", () => {
+  it("keeps the member on the stage and brings the pane beside it, selected, in no maximize — shown and revealed alike", () => {
+    for (const bring of [showOn, revealOn]) {
+      // pane-1 minimized and on loan, pane-2 and pane-3 minimized: pane-1
+      // stands alone, its maximize masked — a plain tile to the person.
+      const deck = deckWith({ select: "pane-1", focus: ["pane-1"], minimized: ["pane-1", "pane-2", "pane-3"] });
+
+      inFrontOn(stepsOn(deck), "ws-1", "pane-2", bring);
+
+      const after = deck.getSnapshot();
+      const view = after.viewByWs["ws-1"];
+      expect(view, bring.name).toEqual({ teamOpen: "team-1", select: "pane-2", minimized: ["pane-3"] });
+      const panes = stagePanes(after.workspaces[0], view);
+      for (const pane of ["pane-1", "pane-2"]) expect(paneOnScreen(panes, view, pane), `${bring.name} ${pane}`).toBe(true);
+    }
+  });
+});
+
 describe("PaneViewActions", () => {
   it("requests terminal focus after every maximize transition", async () => {
     const deck = deckWith({ select: "pane-1" });

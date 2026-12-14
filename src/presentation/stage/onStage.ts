@@ -17,7 +17,12 @@
  * (`keepOn`). It stands whatever its reasons and however many others
  * stand beside it: the others leaving the grid — minimized, asleep in the
  * tray — never empty the stage around it, and it is then the last, which a
- * minimize refuses (`minimizeRefusal`). One way still empties the stage
+ * minimize refuses (`minimizeRefusal`). Standing so alone (`loneLoan`), its
+ * maximize is masked — a grid of one shows none — and the person sees a
+ * plain tile: a show, a reveal or a newcomer that stands another member
+ * beside it keeps it on the stage first (`settleLoneLoanOn`), so a
+ * maximize the person never saw does not spring up only for its end to
+ * send the member back to the shelf. One way still empties the stage
  * around it, as today around the last member on a grid: an agent closing
  * the last other member of its team. The deck drops a team of one's
  * spotlight (`closeAgent`), the loan with it, and the member goes back to
@@ -30,6 +35,7 @@
  */
 import {
   hiddenBy,
+  membersOf,
   resolveFocus,
   stagePanes,
   type Pane,
@@ -65,6 +71,18 @@ export function visiblePanes(
 ): Pane[] {
   const live = panes.filter((pane) => standsOnGrid(view, pane.id));
   return live.length === panes.length ? panes : live;
+}
+
+/** The member on loan to `teamId`'s grid's maximize (`onLoan`) while it is
+ * the one member standing on that grid — a grid of one shows no maximize,
+ * so the person sees it as a plain tile — or null. */
+export function loneLoan(
+  ws: Pick<Workspace, "panes">,
+  view: PaneVisibilityView | undefined,
+  teamId: string,
+): string | null {
+  const [only, ...others] = visiblePanes(membersOf(ws, teamId), view);
+  return only !== undefined && others.length === 0 && onLoan(view, only.id) ? only.id : null;
 }
 
 /** Resolve the pane the UI is actually presenting as selected: the stored

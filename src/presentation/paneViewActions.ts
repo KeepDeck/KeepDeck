@@ -2,7 +2,7 @@ import type { PaneInputFocusPort } from "./paneInputFocusController";
 import { findPane, findWorkspace, spotlightOn, type DeckState } from "../domain/deck";
 import type { ShapeAsk, ShapeResult } from "./stage/afterShape";
 import { onLoan } from "./stage/onStage";
-import { flipSpotlightOn, maximizedOn, unhideOn, type UnhideSteps } from "./stage/unhide";
+import { flipSpotlightOn, maximizedOn, settleLoneLoanOn, unhideOn, type UnhideSteps } from "./stage/unhide";
 
 /** The steps a pane is brought into view by, over the deck they are taken
  * on: its team opened, each reason it is hidden taken off, the spotlight
@@ -27,7 +27,12 @@ export function revealOn(steps: RevealSteps & UnhideSteps, workspaceId: string, 
   // off — the restore below highlights the pane, and a highlight has
   // to land on the slice that is then in view.
   const team = findPane(steps.getSnapshot().workspaces, workspaceId, paneId)?.team;
-  if (team) steps.open(workspaceId, team.teamId);
+  if (team) {
+    steps.open(workspaceId, team.teamId);
+    // A loan its grid shows no maximize for kept first: what the reveal
+    // brings stands beside it, not under a maximize the person never saw.
+    settleLoneLoanOn(steps, workspaceId, team.teamId);
+  }
   if (inFrontOnLoan(steps, workspaceId, paneId)) return;
 
   unhideOn(steps, workspaceId, paneId, "take");
@@ -51,8 +56,10 @@ export function revealOn(steps: RevealSteps & UnhideSteps, workspaceId: string, 
  * the stage shows it, the pane comes into the maximize as it is: one a
  * reason hides comes on loan to it (`onLoan`), keeping the reason, so it
  * goes back to the shelf when the maximize ends. Else every reason it is
- * hidden is taken off, and it stands in its place. One on loan already is
- * left as it is. The policy of the person's "show", whoever writes it.
+ * hidden is taken off, and it stands in its place — beside a member on loan
+ * standing alone on its grid, whose maximize the stage did not show: that
+ * loan is kept first (`settleLoneLoanOn`). One on loan already is left as
+ * it is. The policy of the person's "show", whoever writes it.
  */
 export function showOn(steps: RevealSteps & UnhideSteps, workspaceId: string, paneId: string): void {
   const pane = findPane(steps.getSnapshot().workspaces, workspaceId, paneId);
@@ -60,6 +67,7 @@ export function showOn(steps: RevealSteps & UnhideSteps, workspaceId: string, pa
   // The team first, as a reveal opens it: the restore below highlights the
   // pane, and a highlight has to land on the slice that is then in view.
   steps.open(workspaceId, pane.team.teamId);
+  settleLoneLoanOn(steps, workspaceId, pane.team.teamId);
   if (inFrontOnLoan(steps, workspaceId, paneId)) return;
   const up = maximizedOn(steps.getSnapshot(), workspaceId, pane.team.teamId);
   if (up !== null && up !== paneId) {

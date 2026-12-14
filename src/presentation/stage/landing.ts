@@ -1,7 +1,7 @@
 import { findPane, type DeckState } from "../../domain/deck";
 import type { MemberAsker, MemberLanding } from "../../domain/lifecycle";
 import { inFrontOn, showOn, type PaneSelectionPort, type RevealSteps } from "../paneViewActions";
-import { endMaximizeOn, maximizedOn } from "./unhide";
+import { endMaximizeOn, maximizedOn, settleLoneLoanOn } from "./unhide";
 
 /** A member just seated, and its landing — null: its draft carries none. */
 export interface Newcomer {
@@ -25,11 +25,17 @@ function shownNewcomer(newcomers: readonly Newcomer[]): string | null {
  * seated — a key left there while the grid showed one member, masked —
  * taken off, whoever asked for them: on the grid they make it would show,
  * hiding a newcomer behind a maximize the person never saw, or taking the
- * person's into one. `before`: the deck as it stood before they were. */
+ * person's into one. A member on loan to it, alone on the grid then, is
+ * kept on the stage (`settleLoneLoanOn`), not sent back to the shelf: the
+ * person saw it as a plain tile, and the newcomers stand beside it.
+ * `before`: the deck as it stood before they were. */
 function dropMasked(steps: RevealSteps & PaneSelectionPort, workspaceId: string, before: DeckState, newcomers: readonly Newcomer[]): void {
   const first = newcomers[0];
   const team = first && findPane(steps.getSnapshot().workspaces, workspaceId, first.pane)?.team.teamId;
   if (!team || maximizedOn(before, workspaceId, team) !== null) return;
+  // Read off the deck before them: beside them, the member on loan no
+  // longer stands alone.
+  settleLoneLoanOn(steps, workspaceId, team, before);
   endMaximizeOn(steps, workspaceId, team);
 }
 
