@@ -77,7 +77,8 @@ printf '\033]11;?\033\\'; title "osc11 $(upto 5c)"`);
 
   it("tells the page the title of a terminal no view shows, and none of its output", async () => {
     const p = await program(String.raw`title 'a hidden pane'; printf 'some output\r\n'`);
-    await until("it exited", () => p.events.some((event) => event.type === "exit"));
+    // The terminal feeder reports titles on a separate channel from the session's exit.
+    await until("both the title and the exit arrived", () => p.titles().length > 0 && p.events.some((event) => event.type === "exit"));
     expect(p.titles()).toEqual(["a hidden pane"]);
     expect(p.events).toEqual([{ type: "exit", success: true, code: 0 }]);
     expect(callsOf(host(), "term_layout")).toEqual([]);
