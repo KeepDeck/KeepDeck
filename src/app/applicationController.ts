@@ -167,9 +167,16 @@ export function createApplicationController({
     if (why !== null) ui?.pushAlert(title, why);
   };
 
+  /** A workspace came on screen — chosen, or brought by the stage's write
+   * that shows a pane in it, once that write is done (`onScreen`): the form
+   * of a new workspace closes. */
+  const cameOnScreen = (onScreen: boolean) => {
+    if (onScreen) ui?.setCreating(false);
+  };
+
   const selectWorkspace = (id: string) => {
     actions.selectWorkspace(id);
-    ui?.setCreating(false);
+    cameOnScreen(true);
   };
 
   // The order a team or a pane comes in front of the person in is the
@@ -178,13 +185,9 @@ export function createApplicationController({
   const activation = createPaneActivation(stage, { selectWorkspace }, paneInputFocus);
   const activateTeam = (wsId: string, teamId: string) => void activation.activateTeam(wsId, teamId);
   // A pane's workspace comes on screen by the stage's write that brings the
-  // pane: once it is written, the form of a new workspace closes, as it
-  // does when a workspace is chosen.
-  const closeCreating = (inFront: boolean) => {
-    if (inFront) ui?.setCreating(false);
-  };
-  const showPane = (wsId: string, paneId: string) => void activation.showPane(wsId, paneId).then(closeCreating);
-  const revealPane = (wsId: string, paneId: string) => void activation.revealPane(wsId, paneId).then(closeCreating);
+  // pane, as a chosen one does.
+  const showPane = (wsId: string, paneId: string) => void activation.showPane(wsId, paneId).then(cameOnScreen);
+  const revealPane = (wsId: string, paneId: string) => void activation.revealPane(wsId, paneId).then(cameOnScreen);
 
   return {
     start() {

@@ -547,6 +547,32 @@ describe("application controller", () => {
     expect(view.openUsage).toHaveBeenLastCalledWith("weekly", 1_000);
   });
 
+  it("puts a chosen workspace on screen and closes the form of a new workspace, as a pane shown in it does", () => {
+    const other: Workspace = { ...workspace(), id: "ws-2", instance: createWorkspaceInstance(), panes: [] };
+    const deck = createDeckStore({ ...initialDeckState, workspaces: [workspace(), other], activeId: "ws-1" });
+    const { plugins, orchestrator } = dependencies();
+    const controller = createApplicationController({
+      deck,
+      plugins,
+      orchestrator,
+      paneInputFocus: paneInputFocus(),
+      stage: stage(),
+      skills: noSkills(),
+      mcpLibrary: noMcp(),
+      registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
+      roles: noRoles,
+      teamsIn: async () => [],
+    });
+    const view = ui();
+    controller.bindUi(view);
+
+    controller.selectWorkspace("ws-2");
+
+    expect(deck.getSnapshot().activeId).toBe("ws-2");
+    expect(view.setCreating).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
   it("asks for the workspace and closes the form, and says the machine's refusal", async () => {
     const deck = createDeckStore();
     const { plugins, orchestrator } = dependencies();
