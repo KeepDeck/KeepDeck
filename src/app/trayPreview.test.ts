@@ -126,22 +126,51 @@ describe("a chip's preview", () => {
     expect(deck.heard).toEqual(["pane-3"]);
   });
 
-  it("goes down on a write of the deck — its view was asked of a deck that is no more — and drops an answer on its way", async () => {
+  it("stays over a write of the deck that leaves what the show would lay as it was — an agent's title, a name — and so does the answer on its way, the door not asked again", async () => {
     const deck = await rig();
     deck.preview.enter("ws-1", "pane-2");
     await flush();
-    // The chip clicked: the show written.
-    expect(await deck.stage.show("ws-1", "pane-2")).toEqual({ kind: "done" });
-    expect(deck.preview.getSnapshot()).toBeNull();
+    const shown = deck.preview.getSnapshot();
+
+    deck.store.dispatch({ type: "setPaneAutoTitle", wsId: "ws-1", paneId: "pane-1", title: "✳ working" });
+    deck.store.dispatch({ type: "renamePane", wsId: "ws-1", paneId: "pane-1", name: "lead" });
+    expect(deck.preview.getSnapshot()).toBe(shown);
 
     deck.door.hold();
     deck.preview.enter("ws-1", "pane-3");
-    deck.store.dispatch({ type: "renamePane", wsId: "ws-1", paneId: "pane-1", name: "lead" });
+    deck.store.dispatch({ type: "setPaneAutoTitle", wsId: "ws-1", paneId: "pane-1", title: "✶ working" });
     deck.door.release();
     await flush();
 
+    expect(deck.preview.getSnapshot()?.pane).toBe("pane-3");
+    expect(deck.door.calls).toHaveLength(2);
+    expect(deck.heard).toEqual(["pane-2", null, "pane-3"]);
+  });
+
+  it("asks anew once a write of the deck changes what the show would lay: the preview down, the answer on its way dropped, the new one shown", async () => {
+    const deck = await rig();
+    deck.preview.enter("ws-1", "pane-2");
+    await flush();
+
+    deck.door.hold();
+    // Another chip clicked meanwhile: pane-3 shown, so pane-2's show would
+    // lay another grid, from another one.
+    expect(await deck.stage.show("ws-1", "pane-3")).toEqual({ kind: "done" });
     expect(deck.preview.getSnapshot()).toBeNull();
-    expect(deck.heard).toEqual(["pane-2", null]);
+    deck.door.release();
+    await flush();
+
+    expect(deck.door.calls.at(-1)).toEqual([
+      {
+        team: "team-1",
+        members: ["pane-1", "pane-2", "pane-3"],
+        view: { hidden: [], maximized: null },
+        was: { hidden: ["pane-2"], maximized: null },
+      },
+    ]);
+    expect(deck.preview.getSnapshot()?.pane).toBe("pane-2");
+    expect(panesOf(deck.preview)).toEqual(["pane-1", "pane-2", "pane-3"]);
+    expect(deck.heard).toEqual(["pane-2", null, "pane-2"]);
   });
 
   it("shows nothing on the door's fault, and logs it", async () => {

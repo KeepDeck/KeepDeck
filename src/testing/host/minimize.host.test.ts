@@ -112,8 +112,8 @@ describe("minimizing an agent and a chip's preview, on the host", () => {
     const d = (deck = await startDeck(host()));
     const { ws, team, lead, first, second } = await teamUp(d);
     expect(await d.runtime.stageActions.minimize(ws.id, first)).toEqual(DONE);
-    // Every write of the deck takes a preview down: the hover begins on a
-    // deck that stands still.
+    // The deck's journal first: its flush is a write of its own, and the
+    // deck's revision below is read once the deck stands still.
     await flushed(d);
     const revision = d.runtime.deckStore.revision();
     const view = viewOf(d, ws);

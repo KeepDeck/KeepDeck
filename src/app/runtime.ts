@@ -254,8 +254,8 @@ export function createAppRuntime(
   const stageActions = createStageActions(deckWrites, hints, { ask: arrangementAsk });
   const paneViewActions = createPaneViewActions(stageActions, paneInputFocus, deckStore);
   // A chip's preview: the frame a show of its agent would lay, asked of the
-  // frame door while the pointer rests on the chip, and down on any write
-  // of the deck.
+  // frame door while the pointer rests on the chip — and asked anew on a
+  // write of the deck that changes it.
   const trayPreview = createTrayPreview({ stage: stageActions, door: arrangementFrame, deck: deckStore });
   // A deck command is durable only once a saved deck at or past its
   // revision is on disk: the machine hears every save — again after a
