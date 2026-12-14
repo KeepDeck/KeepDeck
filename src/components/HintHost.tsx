@@ -5,20 +5,18 @@ import { Button } from "../ui/Button";
 
 /** The page's one place for a hint over the deck: a live region that is
  * always there, so a screen reader says each hint as it comes, and the hint
- * shown now in it — its words, a pane named by `nameOf`, and its Undo when
+ * shown now in it — its words, and its Undo when
  * it has one, which asks `onUndo` of the plaque it takes back. It draws;
  * the channel holds what is shown and for how long. */
 export function HintHost({
   channel,
-  nameOf,
   onUndo,
 }: {
   channel: Pick<HintChannel, "subscribe" | "current">;
-  nameOf: (workspaceId: string, paneId: string) => string | null;
   onUndo: (plaque: Plaque) => void;
 }) {
   const hint = useSyncExternalStore(channel.subscribe, channel.current);
-  const view = hint === null ? null : hintView(hint, nameOf);
+  const view = hint === null ? null : hintView(hint);
   const undo = view?.undo ?? null;
   return (
     <div className="hint-host" role="status">

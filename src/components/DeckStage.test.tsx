@@ -1228,7 +1228,7 @@ describe("DeckStage — the teams level", () => {
       "Suspend team",
       "Disband",
       `Even grid${SHAPE_WORDS.notReady}`,
-      `Lead + others${SHAPE_WORDS.notReady}`,
+      `Focus${SHAPE_WORDS.notReady}`,
       `Undo${SHAPE_WORDS.notReady}`,
     ]);
     expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
@@ -1244,7 +1244,7 @@ describe("DeckStage — the teams level", () => {
       "Disband",
       "Retry the worktree",
       `Even grid${SHAPE_WORDS.notReady}`,
-      `Lead + others${SHAPE_WORDS.notReady}`,
+      `Focus${SHAPE_WORDS.notReady}`,
       `Undo${SHAPE_WORDS.notReady}`,
     ]);
     act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][5].click());
@@ -1275,9 +1275,9 @@ describe("DeckStage — the teams level", () => {
     const open = () => act(() => present(card("team-1").querySelector<HTMLButtonElement>("button[aria-label='Team api actions']"), "the api menu").click());
     open();
     const items = () => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")];
-    // Lead + others by its own name, not the lead's on the stage; a rule
-    // before the shape's lines.
-    expect(menuItems().slice(-3)).toEqual(["Even gridAlready an even grid", "Lead + others", "UndoNothing to undo"]);
+    // The layout's own words, no pane's or role's; a rule before the
+    // shape's lines.
+    expect(menuItems().slice(-3)).toEqual(["Even gridAlready an even grid", "Focus", "UndoNothing to undo"]);
     expect(document.querySelectorAll("[role='separator']")).toHaveLength(1);
     act(() => items()[items().length - 3].click());
     expect(callbacks.onShapeTeam).not.toHaveBeenCalled();

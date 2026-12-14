@@ -40,7 +40,7 @@ const TEAM: Extract<BarLevel, { kind: "team" }> = {
     { action: "rename", label: "Rename", refusal: null, separatorBefore: false },
     { action: "disband", label: "Disband", refusal: null, separatorBefore: false },
     { action: "even-grid", label: "Even grid", refusal: "Already an even grid", separatorBefore: true, ask: { intent: { kind: "evenGrid" }, asker: "crumb" } },
-    { action: "lead-others", label: "Lead + others", refusal: null, separatorBefore: false, ask: { intent: { kind: "leadOthers" }, asker: "crumb" } },
+    { action: "lead-others", label: "Focus", refusal: null, separatorBefore: false, ask: { intent: { kind: "leadOthers" }, asker: "crumb" } },
     { action: "undo", label: "Undo", refusal: "Nothing to undo", separatorBefore: false, ask: { intent: { kind: "undo" }, asker: "crumb" } },
   ],
   onRename: () => {},
@@ -452,7 +452,7 @@ describe("DeckBar", () => {
       "Rename",
       "Disband",
       "Even gridAlready an even grid",
-      "Lead + others",
+      "Focus",
       "UndoNothing to undo",
     ]);
     // A refused line says why and does nothing — the menu stays open on it.

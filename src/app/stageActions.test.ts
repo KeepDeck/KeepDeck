@@ -532,8 +532,8 @@ describe("a divider's release past the minimum, from the stage's writer", () => 
     const plaque = deck.hints.current();
     expect(plaque).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } });
     if (plaque?.kind !== "shaped") throw new Error("no plaque");
-    expect(hintView(plaque, (_, paneId) => (paneId === "pane-2" ? "analyst" : null))).toEqual({
-      text: "Minimized analyst",
+    expect(hintView(plaque)).toEqual({
+      text: "Minimized",
       undo: { label: "Undo", plaque },
     });
 

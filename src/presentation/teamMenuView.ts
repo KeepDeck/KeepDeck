@@ -167,11 +167,10 @@ function offerRefusal(offer: Offer | null): string | null {
 }
 
 /** A line of the team's shape: its label — Undo names what it takes back —
- * and its refusal. A pane is named by `nameOf`. */
+ * and its refusal. */
 function shapeLine(
   action: ShapeMenuAction,
   shape: TeamShape | null,
-  nameOf: (paneId: string) => string | null,
 ): Pick<TeamMenuItem, "label" | "refusal"> {
   switch (action) {
     case "even-grid":
@@ -180,7 +179,7 @@ function shapeLine(
       return { label: SHAPE_WORDS.leadOthers, refusal: offerRefusal(shape?.offers.leadOthers ?? null) };
     case "undo": {
       const undo = shape?.undo ?? null;
-      const label = undo === null ? SHAPE_WORDS.undo : SHAPE_WORDS.undoOf(changeText(undo, nameOf));
+      const label = undo === null ? SHAPE_WORDS.undo : SHAPE_WORDS.undoOf(changeText(undo));
       return { label, refusal: offerRefusal(shape?.offers.undo ?? null) };
     }
   }
@@ -189,7 +188,7 @@ function shapeLine(
 /** The lines of a team's ⋯ on `surface`, each with its refusal — none
  * for a team the orchestrator no longer holds (`acts` null). The lines of
  * its shape follow its acts, over `shape` — the arrangement's, or null
- * while it is not heard — naming a pane by `nameOf`, each asking its
+ * while it is not heard — each asking its
  * intent from `surface`. */
 export function teamMenuView(
   ws: Workspace,
@@ -197,7 +196,6 @@ export function teamMenuView(
   acts: TeamActs | null,
   surface: TeamMenuSurface,
   shape: TeamShape | null,
-  nameOf: (paneId: string) => string | null,
 ): TeamMenuItem[] {
   if (!acts) return [];
   const line = (action: TeamMenuAction, separatorBefore: boolean): TeamMenuItem => {
@@ -217,7 +215,7 @@ export function teamMenuView(
       case "even-grid":
       case "lead-others":
       case "undo":
-        return { action, ...shapeLine(action, shape, nameOf), separatorBefore, ask: { intent: SHAPE_INTENTS[action], asker: surface } };
+        return { action, ...shapeLine(action, shape), separatorBefore, ask: { intent: SHAPE_INTENTS[action], asker: surface } };
     }
   };
   const [teamActs, ...rest] = ORDER[surface];

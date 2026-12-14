@@ -150,8 +150,6 @@ export function teamCardsViewOn(
   /** Each team's shape — the arrangement's answer its menu offers the
    * shape's lines by — or null while it is not heard. */
   shapeOf: (teamId: string) => TeamShape | null,
-  /** A pane's name, by its id; null for none. */
-  nameOf: (paneId: string) => string | null,
 ): TeamCardView[] {
   return teamsOf(ws).map((team) =>
     teamCardView(
@@ -162,7 +160,6 @@ export function teamCardsViewOn(
       teamHead(team, heads),
       board ? countsLine(board.teams[team.id]?.counts) : null,
       shapeOf(team.id),
-      nameOf,
     ),
   );
 }
@@ -180,7 +177,6 @@ function teamCardView(
   tasksLine: string | null,
   /** The team's shape, or null while it is not heard. */
   shape: TeamShape | null,
-  nameOf: (paneId: string) => string | null,
 ): TeamCardView {
   const creating = team.location.kind === "provisioning";
   const dot = teamDot(team, activities);
@@ -195,6 +191,6 @@ function teamCardView(
     dir: baseName(cwd),
     tasksLine,
     className: `team-card team-card--${dot}${creating ? " team-card--pending" : ""}`,
-    menu: teamMenuView(ws, team, acts, "card", shape, nameOf),
+    menu: teamMenuView(ws, team, acts, "card", shape),
   };
 }

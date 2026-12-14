@@ -7,9 +7,8 @@ import { HINT_SHOWN_MS, hintView, type Hint, type Plaque } from "../presentation
 import { HintHost } from "./HintHost";
 
 const HINT: Hint = { kind: "stageFailed", fault: { kind: "unreachable" } };
-/** The plaque of a lead + others around pane-1, which the deck names. */
+/** The plaque of the team laid around its lead, pane-1. */
 const PLAQUE: Plaque = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "leadOthers", lead: "pane-1" } };
-const nameOf = (workspaceId: string, paneId: string) => (workspaceId === "ws-1" && paneId === "pane-1" ? "lead" : null);
 
 describe("HintHost", () => {
   let root: Root;
@@ -21,7 +20,7 @@ describe("HintHost", () => {
     channel = createHintChannel();
     onUndo = vi.fn<(plaque: Plaque) => void>();
     root = createRoot(document.body.appendChild(document.createElement("div")));
-    act(() => root.render(createElement(HintHost, { channel, nameOf, onUndo })));
+    act(() => root.render(createElement(HintHost, { channel, onUndo })));
   });
   afterEach(() => {
     act(() => root.unmount());
@@ -39,13 +38,13 @@ describe("HintHost", () => {
 
   it("says the hint shown in it, in the hint's words, with no button", () => {
     act(() => channel.show(HINT));
-    expect(region()[0].textContent).toBe(hintView(HINT, nameOf).text);
+    expect(region()[0].textContent).toBe(hintView(HINT).text);
     expect(buttons()).toHaveLength(0);
   });
 
-  it("says the plaque's change, a pane by the name it is given, and its Undo — whose click asks Undo of the plaque", () => {
+  it("says the plaque's change and its Undo — whose click asks Undo of the plaque", () => {
     act(() => channel.show(PLAQUE));
-    expect(region()[0].textContent).toBe("Lead + othersUndo");
+    expect(region()[0].textContent).toBe("FocusUndo");
     expect([...buttons()].map((button) => button.textContent)).toEqual(["Undo"]);
     expect(onUndo).not.toHaveBeenCalled();
     act(() => buttons()[0].click());

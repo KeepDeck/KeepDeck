@@ -43,16 +43,15 @@ export interface HintView {
   undo: { label: string; plaque: Plaque } | null;
 }
 
-/** What `hint` says: the plaque its change, by the names `nameOf` gives a
- * pane of a workspace — null for none — with its Undo; any other its words,
- * with no Undo. The plaque is the one hint with an Undo. */
-export function hintView(hint: Hint, nameOf: (workspaceId: string, paneId: string) => string | null): HintView {
+/** What `hint` says: the plaque its change, with its Undo; any other its
+ * words, with no Undo. The plaque is the one hint with an Undo. */
+export function hintView(hint: Hint): HintView {
   switch (hint.kind) {
     case "stageFailed":
       return { text: frameFaultText(hint.fault), undo: null };
     case "shaped":
       return {
-        text: changeText(hint.step, (paneId) => nameOf(hint.workspaceId, paneId)),
+        text: changeText(hint.step),
         undo: { label: SHAPE_WORDS.plaqueUndo, plaque: hint },
       };
     case "shapeRefused":

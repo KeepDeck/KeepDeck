@@ -18,7 +18,7 @@
  */
 import { useRuntimePart } from "../../app/runtimeContext";
 import { useHeldBoard } from "../../app/tasks/useHeldBoard";
-import { paneTitleIn, type GitPosition, type TeamActs, type TitleAgent, type Workspace } from "../../domain/deck";
+import type { GitPosition, TeamActs, Workspace } from "../../domain/deck";
 import type { PaneActivity } from "../../domain/status";
 import type { Snapshot } from "../../ipc/generated/arrangement/Snapshot";
 import type { ShapeAsk } from "../../presentation/stage/afterShape";
@@ -42,8 +42,6 @@ export interface TeamCardsProps {
   /** The arrangement's last snapshot — each team's shape, which its menu
    * offers the shape's lines by — or null before the first. */
   arrangement: Snapshot | null;
-  /** The agent catalog, for the names a menu gives a team's members. */
-  agents: readonly TitleAgent[];
   /** Whether this layer may hold the keyboard; a rename in flight is
    * dropped the moment it may not (a dialog over it, another workspace). */
   keyboardFocusEnabled: boolean;
@@ -68,7 +66,6 @@ export function TeamCards({
   gitHeads,
   actsOf,
   arrangement,
-  agents,
   keyboardFocusEnabled,
   onEnter,
   onAddMember,
@@ -88,7 +85,6 @@ export function TeamCards({
     board,
     actsOf,
     (teamId) => teamShapeOf(arrangement, teamId),
-    (paneId) => paneTitleIn(workspace, paneId, agents),
   );
   // One rename behaviour for every surface that has one ([F11]); an empty
   // commit is "back to the auto name", which renameTeam implements.

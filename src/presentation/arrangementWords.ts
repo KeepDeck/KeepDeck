@@ -83,11 +83,12 @@ export function shapeRefusalText(refusal: Refusal): string {
  * mark a custom layout wears on its crumb. */
 export const SHAPE_WORDS = {
   evenGrid: "Even grid",
-  /** The team laid around its lead, named for what it does — never by the
-   * lead's pane, whose name may be its terminal's title. */
-  leadOthers: "Lead + others",
-  /** Members minimized, by the words that name them. */
-  minimized: (members: string) => `Minimized ${members}`,
+  /** The team laid around its lead — one tile large, the others stacked —
+   * named for the layout, never by a pane or a role. */
+  leadOthers: "Focus",
+  /** Members minimized — never named: a pane's name may be its terminal's
+   * title. */
+  minimized: "Minimized",
   /** A divider or a corner dragged or double-clicked. */
   resized: "Resized",
   /** A tile moved by its header beside another. */
@@ -107,24 +108,17 @@ export const SHAPE_WORDS = {
   plaqueUndo: "Undo",
 } as const;
 
-/** Members as one line names them: the one by its name, else — many, or one
- * with no name to give — by how many. A pane is named by `nameOf`. */
-function membersText(panes: readonly string[], nameOf: (paneId: string) => string | null): string {
-  const name = panes.length === 1 ? nameOf(panes[0]) : null;
-  return name ?? counted(panes.length, "agent");
-}
-
 /** What a team's Undo takes back, in words — one line for its ⋯'s
- * "Undo <change>" and for the plaque's "<change>", its Undo after it. A pane is named
- * by `nameOf`, or null when there is none to give. */
-export function changeText(kind: UndoKind, nameOf: (paneId: string) => string | null): string {
+ * "Undo <change>" and for the plaque's "<change>", its Undo after it. It
+ * names no pane: a pane's name may be its terminal's title. */
+export function changeText(kind: UndoKind): string {
   switch (kind.kind) {
     case "evenGrid":
       return SHAPE_WORDS.evenGrid;
     case "leadOthers":
       return SHAPE_WORDS.leadOthers;
     case "minimized":
-      return SHAPE_WORDS.minimized(membersText(kind.panes, nameOf));
+      return SHAPE_WORDS.minimized;
     case "resized":
       return SHAPE_WORDS.resized;
     case "moved":
@@ -179,6 +173,13 @@ export function stopText(axis: Axis, n: number): string {
  * split's `axis`: "20 columns · drag on to minimize". */
 export function leastText(axis: Axis, n: number): string {
   return `${counted(n, UNIT[axis])} · drag on to minimize`;
+}
+
+/** Members as one line names them: the one by its name, else — many, or one
+ * with no name to give — by how many. A pane is named by `nameOf`. */
+function membersText(panes: readonly string[], nameOf: (paneId: string) => string | null): string {
+  const name = panes.length === 1 ? nameOf(panes[0]) : null;
+  return name ?? counted(panes.length, "agent");
 }
 
 /** What a release past the least size minimizes, `panes` — the one by its

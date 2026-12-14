@@ -3,11 +3,6 @@ import type { Refusal } from "../ipc/generated/arrangement/Refusal";
 import { frameFaultText, minimizeRefusalText, NO_ANSWER, SHAPE_WORDS, shapeRefusalText, type FrameFaultCode } from "./arrangementWords";
 import { hintOfShape, hintView, takenDownBy, takenDownByShape, type Hint, type PersonInput, type PlaqueDown } from "./hints";
 
-/** The names a workspace's panes go by, as the deck names them: none for a
- * pane it does not have. */
-const NAMES: Record<string, Record<string, string>> = { "ws-1": { "pane-1": "lead", "pane-2": "impl-1" } };
-const nameOf = (workspaceId: string, paneId: string) => NAMES[workspaceId]?.[paneId] ?? null;
-
 const PLAQUE: Hint = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "evenGrid" } };
 const STAGE_FAILED: Hint = { kind: "stageFailed", fault: { kind: "unreachable" } };
 const REFUSED: Hint = { kind: "shapeRefused", refusal: { kind: "nothingToUndo" } };
@@ -18,15 +13,16 @@ describe("a hint's words", () => {
   it("say a view's action the frames kept back as the layout's words for its fault, with no Undo", () => {
     const faults: FrameFaultCode[] = [{ kind: "refused", why: { kind: "noChrome" } }, { kind: "unreachable" }];
     for (const fault of faults) {
-      expect(hintView({ kind: "stageFailed", fault }, nameOf)).toEqual({ text: frameFaultText(fault), undo: null });
+      expect(hintView({ kind: "stageFailed", fault })).toEqual({ text: frameFaultText(fault), undo: null });
     }
   });
 
-  it("say the plaque as the change its Undo takes back — lead + others by its own name, not its lead's pane's — with an Undo", () => {
-    const shaped = (workspaceId: string, lead: string): Hint => ({ kind: "shaped", workspaceId, team: "team-1", step: { kind: "leadOthers", lead } });
-    const led = shaped("ws-1", "pane-1");
-    expect(hintView(led, nameOf)).toEqual({ text: "Lead + others", undo: { label: "Undo", plaque: led } });
-    expect(hintView(PLAQUE, nameOf)).toEqual({ text: "Even grid", undo: { label: "Undo", plaque: PLAQUE } });
+  it("say the plaque as the change its Undo takes back, naming no pane, with an Undo", () => {
+    const led: Hint = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "leadOthers", lead: "pane-1" } };
+    expect(hintView(led)).toEqual({ text: "Focus", undo: { label: "Undo", plaque: led } });
+    const minimized: Hint = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } };
+    expect(hintView(minimized)).toEqual({ text: "Minimized", undo: { label: "Undo", plaque: minimized } });
+    expect(hintView(PLAQUE)).toEqual({ text: "Even grid", undo: { label: "Undo", plaque: PLAQUE } });
   });
 
   it("say an item the machine refused in its code's words, and one with no answer as no answer, neither with an Undo", () => {
@@ -41,13 +37,13 @@ describe("a hint's words", () => {
       { kind: "pairGone" },
     ];
     for (const refusal of refusals) {
-      expect(hintView({ kind: "shapeRefused", refusal }, nameOf)).toEqual({ text: shapeRefusalText(refusal), undo: null });
+      expect(hintView({ kind: "shapeRefused", refusal })).toEqual({ text: shapeRefusalText(refusal), undo: null });
     }
-    expect(hintView(UNANSWERED, nameOf)).toEqual({ text: NO_ANSWER, undo: null });
+    expect(hintView(UNANSWERED)).toEqual({ text: NO_ANSWER, undo: null });
   });
 
   it("say a minimize refused in the words of its refusal — the ones its header menu's greyed item says — with no Undo", () => {
-    expect(hintView(MINIMIZE_REFUSED, nameOf)).toEqual({ text: minimizeRefusalText({ kind: "lastVisible" }), undo: null });
+    expect(hintView(MINIMIZE_REFUSED)).toEqual({ text: minimizeRefusalText({ kind: "lastVisible" }), undo: null });
   });
 });
 
@@ -105,7 +101,7 @@ describe("what the end of an item of a team's shape does to the hint", () => {
       kind: "show",
       hint: { kind: "stageFailed", fault: { kind: "unreachable" } },
     });
-    expect(hintView({ kind: "shapeUnshown" }, () => null)).toEqual({ text: SHAPE_WORDS.unshown, undo: null });
+    expect(hintView({ kind: "shapeUnshown" })).toEqual({ text: SHAPE_WORDS.unshown, undo: null });
     expect(takenDownBy({ kind: "shapeUnshown" }, { kind: "key", meta: false })).toBe(false);
   });
 

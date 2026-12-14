@@ -69,15 +69,13 @@ function card(
     if (activity) live.set(pane.id, activity);
   });
   const heads = new Map(head ? [[teamHeldPath(team), head]] : []);
-  return present(teamCardsViewOn(deck, live, heads, null, acts(deck), unheard, unnamed).find((c) => c.id === team.id), `the ${team.id} card`);
+  return present(teamCardsViewOn(deck, live, heads, null, acts(deck), unheard).find((c) => c.id === team.id), `the ${team.id} card`);
 }
 
 /** The orchestrator's answer for `deck`, as a card is handed it. */
 const acts = (deck: Workspace) => (teamId: string) => teamActsIn([deck])(deck.id, teamId);
 /** No team's shape heard yet. */
 const unheard = () => null;
-/** No pane with a name to give. */
-const unnamed = () => null;
 const actionsOf = (view: { menu: readonly { action: string }[] }) => view.menu.map((item) => item.action);
 
 describe("teamCardView", () => {
@@ -176,15 +174,15 @@ describe("teamCardsViewOn and teamHead", () => {
     const heads = new Map([["/repo/.wt/api", { branch: "kd/api-live", head: "abc" }]]);
     // Life 2 at 13: one task to do on each of the two teams' boards.
     const { board } = heldAt(2, 13);
-    const cards = teamCardsViewOn(deck, new Map([["team-1-p1", working]]), heads, board, acts(deck), unheard, unnamed);
+    const cards = teamCardsViewOn(deck, new Map([["team-1-p1", working]]), heads, board, acts(deck), unheard);
     expect(cards.map((c) => [c.id, c.branch, c.dot, c.tasksLine])).toEqual([
       ["team-1", "kd/api-live", "working", "1 open"],
       ["team-2", "kd/web", "creating", "1 open"],
     ]);
     // A team the board holds no task of says nothing; nor does a board not held.
     const { board: alone } = heldAt(1, 9);
-    expect(teamCardsViewOn(deck, new Map(), new Map(), alone, acts(deck), unheard, unnamed).map((c) => c.tasksLine)).toEqual(["2 open", null]);
-    expect(teamCardsViewOn(deck, new Map(), new Map(), null, acts(deck), unheard, unnamed).map((c) => c.tasksLine)).toEqual([null, null]);
+    expect(teamCardsViewOn(deck, new Map(), new Map(), alone, acts(deck), unheard).map((c) => c.tasksLine)).toEqual(["2 open", null]);
+    expect(teamCardsViewOn(deck, new Map(), new Map(), null, acts(deck), unheard).map((c) => c.tasksLine)).toEqual([null, null]);
   });
 
   it("reads a team's head at its own directory", () => {
@@ -206,7 +204,7 @@ describe("a card's menu", () => {
     expect(view.menu.find((item) => item.action === "resume")?.refusal).toBe("No agent on this team is stopped.");
   });
 
-  it("offers each team's shape after its acts, as the arrangement says it of that team, naming its lead", () => {
+  it("offers each team's shape after its acts, as the arrangement says it of that team", () => {
     const deck = ws([attached, creating], { "team-1": 2, "team-2": 1 });
     const shapes: Record<string, TeamShape> = {
       "team-1": {
@@ -225,24 +223,23 @@ describe("a card's menu", () => {
       null,
       acts(deck),
       (teamId) => shapes[teamId] ?? null,
-      (paneId) => (paneId === "team-1-p1" ? "Claude 1" : null),
     );
     const shaped = (menu: (typeof cards)[number]["menu"]) => menu.slice(-3).map(({ action, label, refusal, separatorBefore }) => [action, label, refusal, separatorBefore]);
     expect(shaped(cards[0].menu)).toEqual([
       ["even-grid", "Even grid", null, true],
-      ["lead-others", "Lead + others", null, false],
-      ["undo", "Undo Lead + others", null, false],
+      ["lead-others", "Focus", null, false],
+      ["undo", "Undo Focus", null, false],
     ]);
     // The other team's shape is not heard yet.
     expect(shaped(cards[1].menu)).toEqual([
       ["even-grid", "Even grid", SHAPE_WORDS.notReady, true],
-      ["lead-others", "Lead + others", SHAPE_WORDS.notReady, false],
+      ["lead-others", "Focus", SHAPE_WORDS.notReady, false],
       ["undo", "Undo", SHAPE_WORDS.notReady, false],
     ]);
   });
 
   it("is empty for a team the orchestrator no longer holds", () => {
     const deck = ws([attached], { "team-1": 1 });
-    expect(teamCardsViewOn(deck, new Map(), new Map(), null, () => null, unheard, unnamed)[0].menu).toEqual([]);
+    expect(teamCardsViewOn(deck, new Map(), new Map(), null, () => null, unheard)[0].menu).toEqual([]);
   });
 });

@@ -43,7 +43,6 @@ import {
   findWorkspace,
   paneHasProcess,
   openTeamOf,
-  paneTitleIn,
   stagePanes,
   visibleWorkspaces,
   type SpawnConfig,
@@ -466,7 +465,6 @@ export function useAppController(runtime: AppRuntime) {
             orchestrator.teamActs(active.id, openTeam.id),
             "crumb",
             openShape,
-            (paneId) => paneTitleIn(active, paneId, runtime.deckStore.titleAgents()),
           ),
           onRename: (name: string) => deck.renameTeam(active.id, openTeam.id, name),
           onResume: () => runtime.application.resumeTeam(active.id, openTeam.id),
@@ -495,14 +493,8 @@ export function useAppController(runtime: AppRuntime) {
     closeFlow,
     archiveFlow,
     teamSuspendFlow,
-    /** The hint over the deck: a pane of a workspace named as the deck
-     * names it — none for one it does not have — and the plaque's Undo, the
-     * stage's writer's. */
+    /** The hint over the deck: the plaque's Undo, the stage's writer's. */
     hintHost: {
-      nameOf: (workspaceId: string, paneId: string) => {
-        const ws = findWorkspace(deck.workspaces, workspaceId);
-        return ws ? paneTitleIn(ws, paneId, runtime.deckStore.titleAgents()) : null;
-      },
       onUndo: runtime.stageActions.undoPlaque,
     },
     /** A mark's right-click menu: the crumb's acts, for any workspace in

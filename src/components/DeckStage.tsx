@@ -613,7 +613,6 @@ export function DeckStage({
                   gitHeads={gitHeads}
                   actsOf={(teamId) => teamActsOf(ws.id, teamId)}
                   arrangement={arrangement}
-                  agents={agents}
                   keyboardFocusEnabled={keyboardFocusEnabled && isActive}
                   onEnter={(teamId) => onEnterTeam(ws.id, teamId)}
                   onAddMember={(teamId) => onAddTeamMember(ws.id, teamId)}

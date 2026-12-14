@@ -81,7 +81,7 @@ describe("a team's shape words", () => {
 
   it("name the items of a team's ⋯", () => {
     expect(SHAPE_WORDS.evenGrid).toBe("Even grid");
-    expect(SHAPE_WORDS.leadOthers).toBe("Lead + others");
+    expect(SHAPE_WORDS.leadOthers).toBe("Focus");
     expect(SHAPE_WORDS.undo).toBe("Undo");
     expect(SHAPE_WORDS.undoOf("Even grid")).toBe("Undo Even grid");
   });
@@ -92,34 +92,29 @@ describe("a team's shape words", () => {
   });
 
   describe("changeText", () => {
-    const names: Record<string, string> = { "pane-1": "lead", "pane-2": "impl-1" };
-    const nameOf = (paneId: string): string | null => names[paneId] ?? null;
-
     it("says the even grid as its item says it", () => {
-      expect(changeText({ kind: "evenGrid" }, nameOf)).toBe("Even grid");
+      expect(changeText({ kind: "evenGrid" })).toBe("Even grid");
     });
 
-    it("says lead + others as its item says it, never by its lead's pane's name — a terminal's title, maybe", () => {
-      expect(changeText({ kind: "leadOthers", lead: "pane-1" }, nameOf)).toBe("Lead + others");
-      expect(changeText({ kind: "leadOthers", lead: "pane-9" }, nameOf)).toBe("Lead + others");
+    it("says the team laid around its lead as Focus, as its item says it", () => {
+      expect(changeText({ kind: "leadOthers", lead: "pane-1" })).toBe("Focus");
     });
 
-    it("says a minimize by the one agent's name, else by how many", () => {
-      expect(changeText({ kind: "minimized", panes: ["pane-2"] }, nameOf)).toBe("Minimized impl-1");
-      expect(changeText({ kind: "minimized", panes: ["pane-1", "pane-2"] }, nameOf)).toBe("Minimized 2 agents");
-      expect(changeText({ kind: "minimized", panes: ["pane-9"] }, nameOf)).toBe("Minimized 1 agent");
+    it("says a minimize as Minimized, naming no one — a pane's name may be its terminal's title", () => {
+      expect(changeText({ kind: "minimized", panes: ["pane-2"] })).toBe("Minimized");
+      expect(changeText({ kind: "minimized", panes: ["pane-1", "pane-2"] })).toBe("Minimized");
     });
 
     it("says a divider dragged or double-clicked as Resized, in the team's ⋯ — a resize puts up no plaque", () => {
-      expect(changeText({ kind: "resized" }, nameOf)).toBe("Resized");
-      expect(SHAPE_WORDS.undoOf(changeText({ kind: "resized" }, nameOf))).toBe("Undo Resized");
+      expect(changeText({ kind: "resized" })).toBe("Resized");
+      expect(SHAPE_WORDS.undoOf(changeText({ kind: "resized" }))).toBe("Undo Resized");
     });
 
     it("says a tile moved by its header as Moved beside another, Swapped trading places, in the team's ⋯ — a move puts up no plaque", () => {
-      expect(changeText({ kind: "moved", pane: "pane-2" }, nameOf)).toBe("Moved");
-      expect(SHAPE_WORDS.undoOf(changeText({ kind: "moved", pane: "pane-2" }, nameOf))).toBe("Undo Moved");
-      expect(changeText({ kind: "swapped", pane: "pane-2" }, nameOf)).toBe("Swapped");
-      expect(SHAPE_WORDS.undoOf(changeText({ kind: "swapped", pane: "pane-9" }, nameOf))).toBe("Undo Swapped");
+      expect(changeText({ kind: "moved", pane: "pane-2" })).toBe("Moved");
+      expect(SHAPE_WORDS.undoOf(changeText({ kind: "moved", pane: "pane-2" }))).toBe("Undo Moved");
+      expect(changeText({ kind: "swapped", pane: "pane-2" })).toBe("Swapped");
+      expect(SHAPE_WORDS.undoOf(changeText({ kind: "swapped", pane: "pane-9" }))).toBe("Undo Swapped");
     });
   });
 });
@@ -159,13 +154,6 @@ describe("a divider's words", () => {
     expect(pastText(["pane-9"], nameOf)).toBe("Release to minimize 1 agent");
   });
 
-  it("name what a release minimizes as the plaque after it does", () => {
-    for (const panes of [["pane-5"], ["pane-1", "pane-5"], ["pane-9"]]) {
-      expect(pastText(panes, nameOf).replace("Release to minimize", "Minimized")).toBe(
-        changeText({ kind: "minimized", panes }, nameOf),
-      );
-    }
-  });
 });
 
 describe("a corner's words", () => {

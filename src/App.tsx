@@ -550,7 +550,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
             mode={dock}
           />
         )}
-        <HintHost channel={runtime.hints} nameOf={hintHost.nameOf} onUndo={hintHost.onUndo} />
+        <HintHost channel={runtime.hints} onUndo={hintHost.onUndo} />
       </div>
       </div>
       <PluginOverlays />
