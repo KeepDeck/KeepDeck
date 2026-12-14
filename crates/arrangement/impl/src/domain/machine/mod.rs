@@ -794,27 +794,11 @@ fn gesture_minimized(
     if kept.is_empty() {
         return unchanged(ask);
     }
-    let step = Step::Minimized(kept);
-    let answer = Effect::Answer {
-        ask,
-        outcome: Outcome::Applied {
-            step: UndoKind::of(&step),
-        },
-    };
-    let mut next = state.clone();
-    let shape = next
+    let shape = state
         .rows
         .get(team)
         .map_or(Shape::Even, |row| row.shape.clone());
-    rows::put(
-        &mut next,
-        team,
-        Row {
-            shape,
-            undo: Some(step),
-        },
-    );
-    settle(state, next, &doc_of(state), vec![answer])
+    applied(state, ask, team, shape, Step::Minimized(kept))
 }
 
 /// `team`'s shape, `current`, chosen to be `shape` `by` the person: the same
@@ -835,6 +819,18 @@ fn reshape(
         before: current,
         by,
     };
+    applied(state, ask, team, shape, step)
+}
+
+/// `team`'s row made `shape`, its step `step`: answered applied with what
+/// its Undo takes back, and written if what goes to disk changed.
+fn applied(
+    state: &State,
+    ask: AskId,
+    team: &TeamId,
+    shape: Shape,
+    step: Step,
+) -> Next<State, Effect> {
     let answer = Effect::Answer {
         ask,
         outcome: Outcome::Applied {
