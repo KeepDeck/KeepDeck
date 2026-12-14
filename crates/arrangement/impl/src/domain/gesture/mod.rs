@@ -387,27 +387,60 @@ impl Press {
     }
 }
 
-/// The parts of the split of `tree` the members `between` stand apart in,
-/// with the part `i` the first stands in and the part `k` the second does,
-/// after it — any part between them one the press did not show. None when
-/// no split holds them so.
-fn split_between(tree: &mut Tree, between: Between) -> Option<(&mut [Part], usize, usize)> {
+/// The split of `tree` the members `between` stand apart in: its `parts`,
+/// the `path` down to it — the part of each split on the way that holds
+/// both — and the part `i` the first stands in and the part `k` the second
+/// does, after it.
+struct Apart<'a> {
+    path: Vec<usize>,
+    parts: &'a [Part],
+    i: usize,
+    k: usize,
+}
+
+/// Where the members `between` stand apart in `tree`: the split that holds
+/// them in two of its parts, the first before the second. None when no
+/// split holds them so.
+fn apart(tree: &Tree, between: Between) -> Option<Apart<'_>> {
     let Tree::Split { parts, .. } = tree else {
         return None;
     };
-    let part_of = |parts: &[Part], pane| {
+    let part_of = |pane| {
         parts
             .iter()
             .position(|part| part.tree.places().contains(&pane))
     };
-    let (i, k) = (
-        part_of(parts, between.before)?,
-        part_of(parts, between.after)?,
-    );
+    let (i, k) = (part_of(between.before)?, part_of(between.after)?);
     if i == k {
-        return split_between(&mut parts[i].tree, between);
+        let mut inner = apart(&parts[i].tree, between)?;
+        inner.path.insert(0, i);
+        return Some(inner);
     }
-    (i < k).then_some((parts.as_mut_slice(), i, k))
+    (i < k).then_some(Apart {
+        path: Vec::new(),
+        parts,
+        i,
+        k,
+    })
+}
+
+/// The parts of the split of `tree` the members `between` stand apart in
+/// ([`apart`]), to change, with the part `i` the first stands in and the
+/// part `k` the second does — any part between them one the press did not
+/// show. None when no split holds them so.
+fn split_between(tree: &mut Tree, between: Between) -> Option<(&mut [Part], usize, usize)> {
+    let Apart { path, i, k, .. } = apart(tree, between)?;
+    let mut at = tree;
+    for step in path {
+        let Tree::Split { parts, .. } = at else {
+            return None;
+        };
+        at = &mut parts[step].tree;
+    }
+    let Tree::Split { parts, .. } = at else {
+        return None;
+    };
+    Some((parts.as_mut_slice(), i, k))
 }
 
 /// Two neighbours weighing `first` and `second` with `moved` of weight
@@ -488,22 +521,12 @@ fn continues(a: &Divider, b: &Divider, gap: f64) -> bool {
 }
 
 /// The parts of the split of `tree` the members `between` stand in side by
-/// side, and the part of the one before: the split whose part `j` holds
-/// `before` and whose part `j + 1` holds `after`. None when no split does.
+/// side, and the part of the one before: the split they stand apart in
+/// ([`apart`]) when its part `j` holds `before` and its part `j + 1` holds
+/// `after`. None otherwise.
 fn pair_in(tree: &Tree, between: Between) -> Option<(&[Part], usize)> {
-    let Tree::Split { parts, .. } = tree else {
-        return None;
-    };
-    let part_of = |pane| {
-        parts
-            .iter()
-            .position(|part| part.tree.places().contains(&pane))
-    };
-    let (before, after) = (part_of(between.before)?, part_of(between.after)?);
-    if before == after {
-        return pair_in(&parts[before].tree, between);
-    }
-    (after == before + 1).then_some((parts.as_slice(), before))
+    let Apart { parts, i, k, .. } = apart(tree, between)?;
+    (k == i + 1).then_some((parts, i))
 }
 
 /// How the tiles of `tree` move as the boundaries of the dividers `moving`

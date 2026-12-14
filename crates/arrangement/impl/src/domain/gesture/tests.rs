@@ -1,7 +1,10 @@
 use keepdeck_lifecycle_api::{PaneId, TeamId};
 use keepdeck_terminal_api::{cells_of, CellFacts, CellMetrics, Grid, StageArea};
 
-use super::{equalized, released, track, Rider, TileEdge, Track, TrackAsk, TrackRefusal, Way};
+use super::{
+    equalized, pair_in, released, split_between, track, Rider, TileEdge, Track, TrackAsk,
+    TrackRefusal, Way,
+};
 use crate::domain::chrome::Reference;
 use crate::domain::even::is_even;
 use crate::domain::frame::{frame, Between, FrameAsk, StageView};
@@ -702,6 +705,36 @@ fn hidden_between() -> Tree {
         Axis::Across,
         vec![(3.0, leaf(1)), (1.0, leaf(3)), (2.0, leaf(2))],
     )
+}
+
+#[test]
+fn two_members_stand_apart_in_one_split_and_side_by_side_only_in_neighbouring_parts() {
+    // 1, then 3 over 4, then 2, across.
+    let mut tree = split(
+        Axis::Across,
+        vec![
+            (1.0, leaf(1)),
+            (1.0, split(Axis::Down, vec![(1.0, leaf(3)), (1.0, leaf(4))])),
+            (1.0, leaf(2)),
+        ],
+    );
+    let beside = |tree: &Tree, at: (u64, u64)| {
+        pair_in(tree, between(at.0, at.1)).map(|(parts, j)| (parts.len(), j))
+    };
+    assert_eq!(beside(&tree, (1, 3)), Some((3, 0)));
+    assert_eq!(beside(&tree, (3, 4)), Some((2, 0)));
+    assert_eq!(beside(&tree, (1, 2)), None, "the stack stands between");
+    assert_eq!(beside(&tree, (4, 3)), None, "the other way round");
+    let (parts, i, k) = split_between(&mut tree, between(1, 2)).expect("apart across");
+    assert_eq!((parts.len(), i, k), (3, 0, 2));
+    assert!(
+        split_between(&mut tree, between(2, 1)).is_none(),
+        "the other way round"
+    );
+    let (parts, _, k) = split_between(&mut tree, between(3, 4)).expect("apart down");
+    parts[k].weight = 5.0;
+    assert_eq!(weights_beside(&tree, 3), [1.0, 5.0]);
+    assert_eq!(weights_beside(&tree, 1), [1.0, 1.0, 1.0]);
 }
 
 #[test]
