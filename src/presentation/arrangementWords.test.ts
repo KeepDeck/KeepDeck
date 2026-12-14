@@ -125,7 +125,7 @@ describe("a divider's words", () => {
 
   it("give its handle the hint the plan words", () => {
     expect(DIVIDER_WORDS.hint).toBe(
-      "Drag to resize · past the smallest size: minimize · double-click: equal sizes · ⌥-drag: this segment only",
+      "Double-click: equal · ⌥-drag: this segment only",
     );
   });
 
@@ -159,7 +159,7 @@ describe("a divider's words", () => {
 describe("a corner's words", () => {
   it("give its handle the hint the plan words", () => {
     expect(CORNER_WORDS.hint).toBe(
-      "Drag to resize both ways · past the smallest size: minimize · double-click: equal sizes both ways · ⌥-drag: these segments only",
+      "Double-click: equal · ⌥-drag: these segments only",
     );
   });
 });

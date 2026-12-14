@@ -138,16 +138,17 @@ export const MOVE_WORDS = {
   noRoom: "No room",
 } as const;
 
-/** What a divider says: the hint its handle gives. The words its gesture
- * shows on the tiles are the functions after it. */
+/** What a divider says: the hint its handle gives — one short line, what
+ * a drag does not show: the drag itself, and the least size it minimizes
+ * past, its gesture says on the tiles (the functions after it). */
 export const DIVIDER_WORDS = {
-  hint: "Drag to resize · past the smallest size: minimize · double-click: equal sizes · ⌥-drag: this segment only",
+  hint: "Double-click: equal · ⌥-drag: this segment only",
 } as const;
 
 /** What a corner says: the hint its handle gives. Its gesture says on the
  * tiles what a divider's does, for each of its two boundaries. */
 export const CORNER_WORDS = {
-  hint: "Drag to resize both ways · past the smallest size: minimize · double-click: equal sizes both ways · ⌥-drag: these segments only",
+  hint: "Double-click: equal · ⌥-drag: these segments only",
 } as const;
 
 /** What a split's axis counts a tile's size in: columns across, rows down. */

@@ -7,7 +7,7 @@ import { pointerEvent } from "../../ui/dragManager.test-support";
 import { BAR_TIP_DELAY_MS } from "../../ui/TipButton";
 import { Corner } from "./Corner";
 
-const HINT = "Drag to resize both ways · past the smallest size: minimize · double-click: equal sizes both ways · ⌥-drag: these segments only";
+const HINT = "Double-click: equal · ⌥-drag: these segments only";
 
 describe("Corner", () => {
   let root: Root;

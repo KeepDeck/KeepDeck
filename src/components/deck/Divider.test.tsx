@@ -8,7 +8,7 @@ import { pointerEvent } from "../../ui/dragManager.test-support";
 import { BAR_TIP_DELAY_MS } from "../../ui/TipButton";
 import { Divider } from "./Divider";
 
-const HINT = "Drag to resize · past the smallest size: minimize · double-click: equal sizes · ⌥-drag: this segment only";
+const HINT = "Double-click: equal · ⌥-drag: this segment only";
 
 describe("Divider", () => {
   let root: Root;
