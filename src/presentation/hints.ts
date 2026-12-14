@@ -69,8 +69,8 @@ export function hintView(hint: Hint, nameOf: (workspaceId: string, paneId: strin
 /** What the end of an item of a team's shape does to the hint over the
  * deck: shows `hint` in place of the one shown; or takes the team's plaque
  * down, if it is the one shown — a step applied with no plaque of its own
- * took the team's one Undo, so that plaque no longer names what its Undo
- * takes back. */
+ * took the team's one Undo, or an Undo took it back, so that plaque no
+ * longer names what its Undo takes back. */
 export type ShapeHint = { kind: "show"; hint: Hint } | PlaqueDown;
 
 /** The plaque of `workspaceId`'s `team` taken down (`ShapeHint`). */
@@ -85,11 +85,13 @@ export type PlaqueDown = { kind: "plaqueDown"; workspaceId: string; team: string
  * whose ask got none. The frames' fault after a shape applied or taken back
  * says the shape changed but is not shown — "nothing changed" would be
  * untrue of it; after a shape unchanged, it says nothing changed, as for any
- * action of the stage's. The shape unchanged or undone, and the runtime
- * gone, do nothing. */
+ * action of the stage's. A shape undone — from the team's ⋯ as from the
+ * plaque — takes the team's plaque down: its Undo is spent. The shape
+ * unchanged, and the runtime gone, do nothing. */
 export function hintOfShape(workspaceId: string, team: string, answer: ShapeResult): ShapeHint | null {
   switch (answer.kind) {
     case "done":
+      if (answer.outcome.kind === "undone") return { kind: "plaqueDown", workspaceId, team };
       if (answer.outcome.kind !== "applied") return null;
       if (answer.outcome.step.kind === "resized") return { kind: "plaqueDown", workspaceId, team };
       return { kind: "show", hint: { kind: "shaped", workspaceId, team, step: answer.outcome.step } };

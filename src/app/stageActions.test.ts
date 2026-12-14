@@ -394,6 +394,21 @@ describe("a team's shape, from the stage's writer", () => {
     expect(deck.hints.current()).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-2", step: { kind: "evenGrid" } });
   });
 
+  it("takes the team's plaque down when its ⋯ takes the change back — another team's stays", async () => {
+    const deck = await rig(deckWith());
+    const plaque: Plaque = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "evenGrid" } };
+    deck.hints.show(plaque);
+    deck.answer(2, { kind: "undone", unhide: [] });
+    expect((await deck.stage.shape("ws-1", "team-1", { intent: { kind: "undo" }, asker: "crumb" })).kind).toBe("done");
+    expect(deck.hints.current()).toBeNull();
+
+    const other: Plaque = { kind: "shaped", workspaceId: "ws-1", team: "team-2", step: { kind: "evenGrid" } };
+    deck.hints.show(other);
+    deck.answer(3, { kind: "undone", unhide: [] });
+    expect((await deck.stage.shape("ws-1", "team-1", { intent: { kind: "undo" }, asker: "crumb" })).kind).toBe("done");
+    expect(deck.hints.current()).toBe(other);
+  });
+
   it("takes the plaque's change back from its Undo: the plaque down at once, then Undo of its team asked as the plaque asks it, opening nothing", async () => {
     // The plaque of team-2, while team-1 is the open one.
     const deck = await rig(deckWith());

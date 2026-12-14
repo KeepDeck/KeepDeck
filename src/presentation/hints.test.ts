@@ -100,10 +100,17 @@ describe("what the end of an item of a team's shape does to the hint", () => {
     expect(takenDownBy({ kind: "shapeUnshown" }, { kind: "key", meta: false })).toBe(false);
   });
 
-  it("does nothing for a shape unchanged or undone, or once the runtime is gone", () => {
+  it("does nothing for a shape unchanged, or once the runtime is gone", () => {
     expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "unchanged" } })).toBeNull();
-    expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "undone", unhide: ["pane-2"] } })).toBeNull();
     expect(hintOfShape("ws-1", "team-1", { kind: "gone" })).toBeNull();
+  });
+
+  it("takes the team's plaque down for a shape undone: its Undo is spent", () => {
+    expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "undone", unhide: ["pane-2"] } })).toEqual({
+      kind: "plaqueDown",
+      workspaceId: "ws-1",
+      team: "team-1",
+    });
   });
 });
 
