@@ -403,3 +403,61 @@ describe("a divider's gesture on the tiles", () => {
     expect(ruleBody(deck, ".deck__gesture-label:empty").display).toBe("none");
   });
 });
+
+describe("a move's preview", () => {
+  it("stands in the grid's own box with no padding — its rects count from the box's corner — over its layers, never in the pointer's way", () => {
+    const grid = ruleBody(deck, ".deck__grid");
+    const layer = ruleBody(deck, ".deck__drop");
+    for (const property of ["position", "inset"]) expect(layer[property], property).toBe(grid[property]);
+    expect(layer.padding).toBeUndefined();
+    // A starting pane's veil and a find bar stand at 1 in the grid.
+    expect(ruleBody(readStyles("terminal.css"), ".terminal-pane__launching")["z-index"]).toBe("1");
+    expect(layer["z-index"]).toBe("1");
+    expect(layer["pointer-events"]).toBe("none");
+  });
+
+  it("darkens the tile moved with a layer of its own, the scrim, rounded as a tile", () => {
+    expect(ruleBody(deck, ".deck__drop-dim")).toEqual({
+      position: "absolute",
+      "border-radius": "var(--kd-radius-tile)",
+      "background-color": "var(--kd-scrim)",
+    });
+  });
+
+  it("outlines a tile laid anew in the working hue, its tint seen through so the terminal under it reads", () => {
+    expect(ruleBody(deck, ".deck__drop-outline")).toMatchObject({
+      position: "absolute",
+      "box-sizing": "border-box",
+      border: "2px solid var(--kd-working)",
+      "border-radius": "var(--kd-radius-tile)",
+      "background-color": "color-mix(in srgb, var(--kd-working) 12%, transparent)",
+    });
+  });
+
+  it("marks a target with no room in the warning's line, its tint seen through", () => {
+    expect(ruleBody(deck, ".deck__drop-noroom")).toMatchObject({
+      position: "absolute",
+      "box-sizing": "border-box",
+      border: "2px solid var(--kd-warn-line)",
+      "border-radius": "var(--kd-radius-tile)",
+      "background-color": "color-mix(in srgb, var(--kd-warn) 12%, transparent)",
+    });
+  });
+
+  it("names a tile on a pill readable over a terminal; the moved one's rimmed in the working line, no room's in the warning", () => {
+    expect(ruleBody(deck, ".deck__drop-label")).toMatchObject({
+      "text-overflow": "ellipsis",
+      "white-space": "nowrap",
+      border: "1px solid var(--kd-seam)",
+      "background-color": "var(--kd-float)",
+      color: "var(--kd-text)",
+      "font-size": "var(--kd-font-small)",
+    });
+    expect(ruleBody(deck, ".deck__drop-label--source")).toEqual({ "border-color": "var(--kd-working-line)" });
+    expect(ruleBody(deck, ".deck__drop-label--noroom")).toEqual({
+      "border-color": "var(--kd-warn-line)",
+      "background-color": "var(--kd-warn-tint)",
+      color: "var(--kd-warn)",
+    });
+  });
+});
