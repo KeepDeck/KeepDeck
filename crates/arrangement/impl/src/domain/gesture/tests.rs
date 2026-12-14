@@ -3,8 +3,8 @@ use keepdeck_terminal_api::{cells_of, CellFacts, CellMetrics, Grid, StageArea};
 use proptest::prelude::*;
 
 use super::{
-    equalized, holds, pair_in, path, picture, press, released, split_between, track, InnerDivider,
-    InnerEdge, Piece, Rider, TileEdge, Track, TrackAsk, TrackRefusal, Way,
+    equalized, holds, pair_in, path, picture, press, released, split_between, track, Equal,
+    InnerDivider, InnerEdge, Piece, Press, Rider, TileEdge, Track, TrackAsk, TrackRefusal, Way,
 };
 use crate::domain::chrome::Reference;
 use crate::domain::even::is_even;
@@ -1160,6 +1160,19 @@ fn released_at_the_least_or_the_stop_each_tile_holds_the_grid_the_track_showed()
     assert!(near(again.after.least, 64.0, 1e-9), "{:?}", again.after);
 }
 
+/// The boundary's travels from the press to the places where the divider
+/// `press` stands its parts in equal shares, at the stage's `area` — one of
+/// each kind — near which a release lands there, not where it stands.
+pub(super) fn equal_places(press: &Press, area: &StageArea) -> Vec<f64> {
+    let shares = press
+        .shares(&press.divider, area)
+        .expect("its split as shown");
+    Equal::ALL
+        .into_iter()
+        .map(|equal| shares.at(equal))
+        .collect()
+}
+
 /// The boundary's travel from the press at which the two parts the divider
 /// `asked` names stand between are equal, in the frame the stage shows team
 /// 1 in at `asked`'s area: half what the part after it spans past the part
@@ -1243,7 +1256,12 @@ proptest! {
         };
         let d = (d * 8.0).ceil() / 8.0;
         let by = toward * boundary(way, d);
-        prop_assume!((by - even_at(&state, &asked, track.axis)).abs() > 6.0 + 1e-6);
+        let shape = state.shape_of(&team(), &asked.frame.members);
+        let pictured = picture(&CHROME, &shape, &asked.frame).expect("a picture");
+        let pressed = press(&pictured, &[asked.between], alone, CHROME.gap, &area)
+            .expect("a press");
+        let places = equal_places(&pressed, &area);
+        prop_assume!(places.iter().all(|at| (by - at).abs() > 6.0 + 1e-6));
         assert_kept(&state, &asked, d, toward);
     }
 }

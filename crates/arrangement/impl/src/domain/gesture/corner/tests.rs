@@ -3,11 +3,11 @@ use keepdeck_terminal_api::{CellFacts, Grid, StageArea};
 use proptest::prelude::*;
 
 use super::super::tests::{
-    ask, assert_way, between, boundary, cells_shown, forked_under_the_second, grid, grid_of,
-    holding, ids, lead_and_others, two_by_two, weights_beside, EPSILON, FIVE, WIDE,
+    ask, assert_way, between, boundary, cells_shown, equal_places, forked_under_the_second, grid,
+    grid_of, holding, ids, lead_and_others, two_by_two, weights_beside, EPSILON, FIVE, WIDE,
 };
 use super::super::{
-    picture, pressed, track, Press, PressAsk, Pressed, Track, TrackAsk, TrackRefusal, Way,
+    picture, pressed, track, PressAsk, Pressed, Track, TrackAsk, TrackRefusal, Way,
 };
 use super::{
     corner_equalized, corner_released, corner_track, presses, CornerAsk, CornerBy, CornerTrack,
@@ -755,19 +755,16 @@ fn released_on_a_split_inside_a_part_each_tile_holds_columns_across_and_rows_dow
 }
 
 /// Where each boundary of the corner `asked` names in `state` stands its
-/// own pair's two parts equal — the travel from the press across, then
-/// down — around which a release snaps.
-fn equal_at(state: &State, asked: &CornerAsk) -> (f64, f64) {
+/// parts in equal shares — the travels from the press across, then down —
+/// near which a release lands there.
+fn equal_at(state: &State, asked: &CornerAsk) -> (Vec<f64>, Vec<f64>) {
     let shape = state.shape_of(&asked.frame.team, &asked.frame.members);
     let picture = picture(&CHROME, &shape, &asked.frame).expect("a picture");
     let (across, down) = presses(&picture, asked, CHROME.gap).expect("the corner's presses");
-    let at = |press: &Press| {
-        let (before, after) = press
-            .spans(&press.divider, &asked.area)
-            .expect("its pair's spans");
-        (after - before) / 2.0
-    };
-    (at(&across), at(&down))
+    (
+        equal_places(&across, &asked.area),
+        equal_places(&down, &asked.area),
+    )
 }
 
 /// The cursor's travel along `way`, to an eighth of a px, short of the
@@ -891,8 +888,8 @@ proptest! {
 /// each boundary — at `place` of its way `toward`, `along` it ([`travel`]),
 /// short of a release past the least size — every tile holds the grid its
 /// two tracks promised it there ([`assert_kept`]). A boundary within 6 px
-/// of where its own pair's two parts are equal is no case: a release there
-/// stands the pair equal.
+/// of a place where it stands its parts in equal shares is no case: a
+/// release there lands it at the place.
 fn kept_on_the_way(
     state: &State,
     asked: &CornerAsk,
@@ -917,9 +914,10 @@ fn kept_on_the_way(
         toward.0 * boundary(&across, d.0),
         toward.1 * boundary(&down, d.1),
     );
-    let even = equal_at(state, asked);
-    prop_assume!((by.0 - even.0).abs() > 6.0 + 1e-6);
-    prop_assume!((by.1 - even.1).abs() > 6.0 + 1e-6);
+    let (across, down) = equal_at(state, asked);
+    let clear = |by: f64, places: &[f64]| places.iter().all(|at| (by - at).abs() > 6.0 + 1e-6);
+    prop_assume!(clear(by.0, &across));
+    prop_assume!(clear(by.1, &down));
     assert_kept(state, asked, d, toward);
     Ok(())
 }
