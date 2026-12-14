@@ -4,6 +4,7 @@ import {
   keyboardMark,
   opensHeaderMenu,
   paneHeaderView,
+  paneTitleClass,
   paneWindowView,
   type KeyboardMark,
   type KeyboardMarkInput,
@@ -68,7 +69,7 @@ describe("paneHeaderView", () => {
 });
 
 describe("paneWindowView", () => {
-  const base = { title: "api", focused: false, solo: false, minimize: null, keep: false };
+  const base = { title: "api", focused: false, solo: false, minimize: null, keep: false, renaming: false };
   const LAST = { kind: "lastVisible" } as const;
 
   it("offers each act in the menu, with the controls of today", () => {
@@ -79,6 +80,7 @@ describe("paneWindowView", () => {
         spotlight: { tip: "Maximize", label: "Maximize api", restore: false },
         close: { label: "Close api" },
       },
+      menuOpens: true,
       menu: [
         { act: "maximize", label: "Maximize", refusal: null },
         { act: "minimize", label: "Minimize", refusal: null },
@@ -111,11 +113,17 @@ describe("paneWindowView", () => {
     expect(view.controls.spotlight).toEqual({ tip: "Restore", label: "Restore api", restore: true });
   });
 
+  it("opens no menu while its title is being renamed — the rename's field holds the bar — and the same controls and lines", () => {
+    const renaming = paneWindowView({ ...base, renaming: true });
+    expect(renaming.menuOpens).toBe(false);
+    expect({ ...renaming, menuOpens: true }).toEqual(paneWindowView(base));
+  });
+
   it("keeps the minimize control to a pane that may be minimized and is not maximized, the spotlight to one not alone, close to all", () => {
     for (const focused of [false, true]) {
       for (const solo of [false, true]) {
         for (const minimize of [null, LAST]) {
-          const { controls } = paneWindowView({ title: "api", focused, solo, minimize, keep: false });
+          const { controls } = paneWindowView({ ...base, focused, solo, minimize });
           expect(controls.minimize !== null, `focused ${focused}, solo ${solo}, ${minimize?.kind ?? "may"}`).toBe(
             minimize === null && !focused,
           );
@@ -129,7 +137,7 @@ describe("paneWindowView", () => {
 
 describe("paneWindowView of a pane on loan to the maximize", () => {
   it("offers Keep on the stage as a control, beside Restore, and adds no line to the menu", () => {
-    const loan = { title: "api", focused: true, solo: false, minimize: null, keep: true };
+    const loan = { title: "api", focused: true, solo: false, minimize: null, keep: true, renaming: false };
     const view = paneWindowView(loan);
     expect(view.controls.keep).toEqual({ tip: "Keep api on the stage once the maximize ends", label: "Keep on the stage" });
     expect(view.controls.spotlight).toEqual({ tip: "Restore", label: "Restore api", restore: true });
@@ -137,7 +145,7 @@ describe("paneWindowView of a pane on loan to the maximize", () => {
   });
 
   it("offers it to no pane on no loan", () => {
-    expect(paneWindowView({ title: "api", focused: true, solo: false, minimize: null, keep: false }).controls.keep).toBeNull();
+    expect(paneWindowView({ title: "api", focused: true, solo: false, minimize: null, keep: false, renaming: false }).controls.keep).toBeNull();
   });
 });
 
@@ -186,5 +194,16 @@ describe("opensHeaderMenu", () => {
     ["the middle button with Control", 1, true, false],
   ])("%s", (_, button, ctrlKey, opens) => {
     expect(opensHeaderMenu({ button, ctrlKey })).toBe(opens);
+  });
+});
+
+describe("paneTitleClass", () => {
+  it.each<[KeyboardMark, string]>([
+    ["plain", "pane__title"],
+    ["dim", "pane__title pane__title--dim"],
+    ["here", "pane__title pane__title--here"],
+    ["away", "pane__title pane__title--away"],
+  ])("%s: %s", (mark, classes) => {
+    expect(paneTitleClass(mark)).toBe(classes);
   });
 });

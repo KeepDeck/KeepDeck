@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   PANE_HEADER_WORDS,
   opensHeaderMenu,
+  paneTitleClass,
   paneWindowView,
   type KeyboardMark,
   type PaneHeaderView,
@@ -77,7 +78,7 @@ export function AgentPaneHeader({
     (_key, name) => onRename(name),
     keyboardFocusEnabled,
   );
-  const windowView = paneWindowView({ title, focused, solo, minimize, keep });
+  const windowView = paneWindowView({ title, focused, solo, minimize, keep, renaming: rename.editing !== null });
   const { controls } = windowView;
   // Where a right click opened the menu, while it is open.
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
@@ -91,9 +92,7 @@ export function AgentPaneHeader({
       }}
       onContextMenu={(event) => {
         event.preventDefault();
-        // The rename's field holds the bar while it is open.
-        if (rename.editing !== null) return;
-        setMenuAt({ x: event.clientX, y: event.clientY });
+        if (windowView.menuOpens) setMenuAt({ x: event.clientX, y: event.clientY });
       }}
     >
       <div className="pane__identity">
@@ -117,7 +116,7 @@ export function AgentPaneHeader({
           />
         ) : (
           <span
-            className={`pane__title${mark === "plain" ? "" : ` pane__title--${mark}`}`}
+            className={paneTitleClass(mark)}
             title={PANE_HEADER_WORDS.renameHint}
             onDoubleClick={() => rename.start(paneId, title)}
           >

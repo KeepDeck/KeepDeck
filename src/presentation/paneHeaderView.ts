@@ -117,6 +117,8 @@ export interface PaneWindowInput {
   /** On loan to the maximize (`onLoan`): shown into it, still hidden by
    * its reason, so the maximize's end puts it back on the shelf. */
   keep: boolean;
+  /** Its title is being renamed. */
+  renaming: boolean;
 }
 
 /** What a line of the header's menu does. */
@@ -135,6 +137,9 @@ export interface PaneMenuLine {
  * lose, its menu keeps. */
 export interface PaneWindowView {
   controls: PaneControlsView;
+  /** Whether a right click on the header opens its menu: not while its
+   * title is being renamed — the rename's field holds the bar. */
+  menuOpens: boolean;
   menu: readonly PaneMenuLine[];
   /** What the menu is called to a screen reader. */
   menuLabel: string;
@@ -166,7 +171,7 @@ const WINDOW_WORDS = {
  * offer while the loan lasts, not an act of every pane's window.
  */
 export function paneWindowView(input: PaneWindowInput): PaneWindowView {
-  const { title, focused, solo, minimize, keep } = input;
+  const { title, focused, solo, minimize, keep, renaming } = input;
   const spotlight = focused ? WINDOW_WORDS.restore : WINDOW_WORDS.maximize;
   return {
     controls: {
@@ -175,6 +180,7 @@ export function paneWindowView(input: PaneWindowInput): PaneWindowView {
       spotlight: solo ? null : { tip: spotlight, label: `${spotlight} ${title}`, restore: focused },
       close: { label: `${WINDOW_WORDS.close} ${title}` },
     },
+    menuOpens: !renaming,
     menu: [
       { act: "maximize", label: spotlight, refusal: solo ? WINDOW_WORDS.fills : null },
       { act: "minimize", label: WINDOW_WORDS.minimize, refusal: minimize === null ? null : minimizeRefusalText(minimize) },
@@ -201,6 +207,12 @@ export function opensHeaderMenu(press: HeaderPress): boolean {
 /** How a pane's title says where the keys go: as it is, dimmed, bold, or
  * bold and dashed. */
 export type KeyboardMark = "plain" | "dim" | "here" | "away";
+
+/** The classes a pane's title wears for its mark: its own, and the mark's
+ * modifier — none as it is. */
+export function paneTitleClass(mark: KeyboardMark): string {
+  return mark === "plain" ? "pane__title" : `pane__title pane__title--${mark}`;
+}
 
 /** What a pane's keyboard mark is decided from: where its terminal stands
  * for the keyboard — its hole's input, on screen, selected, nothing
