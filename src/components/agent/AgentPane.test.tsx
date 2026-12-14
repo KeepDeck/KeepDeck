@@ -82,6 +82,8 @@ const baseProps = {
   form: null,
   onSelect: () => {},
   onToggleFocus: () => {},
+  minimize: null,
+  onMinimize: () => {},
   onClose: () => {},
   onRename: () => {},
   onTitle: () => {},
@@ -816,8 +818,8 @@ describe("AgentPane — minimize control", () => {
   const minimizeBtn = () =>
     document.querySelector<HTMLButtonElement>('[aria-label="Minimize Claude 1"]');
 
-  it("shows the button only when onMinimize is provided, and fires it on click", () => {
-    act(() => root.render(createElement(PaneUnderTest,{ ...baseProps })));
+  it("shows the button only while the minimize rule refuses nothing, and fires it on click", () => {
+    act(() => root.render(createElement(PaneUnderTest,{ ...baseProps, minimize: { kind: "lastVisible" } })));
     expect(minimizeBtn()).toBeNull();
 
     const onMinimize = vi.fn();

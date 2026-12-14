@@ -1,14 +1,17 @@
+import { useState } from "react";
 import {
   PANE_HEADER_WORDS,
-  paneControlsView,
+  paneWindowView,
   type PaneHeaderView,
 } from "../../presentation/paneHeaderView";
+import type { MinimizeRefusal } from "../../presentation/stage/minimize";
 import { RenameInput } from "../../ui/RenameInput";
 import { useInlineRename } from "../../ui/useInlineRename";
 import { MaximizeIcon, MinimizeIcon, RestoreIcon } from "../../ui/icons";
 import { YoloBadge } from "../../ui/badges";
 import { CloseButton } from "../../ui/CloseButton";
 import { AgentGlyph, type AgentGlyphIcon } from "../../ui/AgentGlyph";
+import { PaneHeaderMenu } from "./PaneHeaderMenu";
 
 export interface AgentPaneHeaderProps {
   /** Rename key — the editor survives a title change to the same pane. */
@@ -25,8 +28,11 @@ export interface AgentPaneHeaderProps {
   /** False while a modal or covering dock owns keyboard interaction — an
    * inline rename must not be left in flight underneath one. */
   keyboardFocusEnabled: boolean;
+  /** Why the pane may not be minimized (`minimizeRefusal`) — null when it
+   * may. */
+  minimize: MinimizeRefusal | null;
   onRename(name: string): void;
-  onMinimize?(): void;
+  onMinimize(): void;
   onToggleFocus(): void;
   onClose(): void;
 }
@@ -35,9 +41,10 @@ export interface AgentPaneHeaderProps {
  * One pane's header bar: the status dot, identity (glyph, inline-renamable
  * title, then the role after a quiet separator), and the cluster — the
  * state in words when it needs a person, context as plain text, YOLO, and
- * the window actions. Dumb by contract — the
- * view arrives settled; the only state here is the rename editor, which
- * means nothing while the header is unmounted.
+ * the window actions — and, at any width, the same acts in the menu a right
+ * click on the bar opens (`paneWindowView`). Dumb by contract — the view
+ * arrives settled; the only state here is the rename editor and where the
+ * menu was opened, which mean nothing while the header is unmounted.
  */
 export function AgentPaneHeader({
   paneId,
@@ -49,6 +56,7 @@ export function AgentPaneHeader({
   view,
   yolo,
   keyboardFocusEnabled,
+  minimize,
   onRename,
   onMinimize,
   onToggleFocus,
@@ -59,9 +67,20 @@ export function AgentPaneHeader({
     (_key, name) => onRename(name),
     keyboardFocusEnabled,
   );
-  const controls = paneControlsView({ title, focused, solo, canMinimize: onMinimize !== undefined });
+  const windowView = paneWindowView({ title, focused, solo, minimize });
+  const { controls } = windowView;
+  // Where a right click opened the menu, while it is open.
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   return (
-    <header className="pane__bar">
+    <header
+      className="pane__bar"
+      onContextMenu={(event) => {
+        event.preventDefault();
+        // The rename's field holds the bar while it is open.
+        if (rename.editing !== null) return;
+        setMenuAt({ x: event.clientX, y: event.clientY });
+      }}
+    >
       <div className="pane__identity">
         {view.status && (
           <span
@@ -140,6 +159,14 @@ export function AgentPaneHeader({
         )}
         <CloseButton label={controls.close.label} onClick={onClose} />
       </div>
+      {menuAt && (
+        <PaneHeaderMenu
+          view={windowView}
+          at={menuAt}
+          acts={{ maximize: onToggleFocus, minimize: onMinimize, close: onClose }}
+          onClose={() => setMenuAt(null)}
+        />
+      )}
     </header>
   );
 }

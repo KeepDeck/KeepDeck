@@ -14,6 +14,7 @@ import {
 } from "../../domain/status";
 import { activityBadge } from "../../presentation/activityBadge";
 import type { HoleForm } from "../../ipc/generated/terminal/HoleForm";
+import type { MinimizeRefusal } from "../../presentation/stage/minimize";
 import { holeForm } from "../../presentation/stage/holeForm";
 import type { TileStyle } from "../../presentation/stage/stageCss";
 import { useWallClock } from "../../ui/useWallClock";
@@ -134,10 +135,13 @@ export interface AgentPaneProps {
   form: HoleForm | null;
   onSelect(): void;
   onToggleFocus(): void;
-  /** Minimize this agent out of the grid; the button shows only when set (the
-   * tray/strip minimize styles). The session keeps running — it's re-mounted
-   * on restore. */
-  onMinimize?(): void;
+  /** Why this agent may not be minimized (`minimizeRefusal`) — null when it
+   * may: its header's control shows, and its menu's line is greyed with
+   * why, by it. */
+  minimize: MinimizeRefusal | null;
+  /** Minimize this agent out of the grid. The session keeps running — the
+   * pane stays mounted, hidden, until it is shown again. */
+  onMinimize(): void;
   onClose(): void;
   /** Set a manual name ([F11]); an empty name reverts to auto/derived. */
   onRename(name: string): void;
@@ -211,6 +215,7 @@ export function AgentPane({
   form,
   onSelect,
   onToggleFocus,
+  minimize,
   onMinimize,
   onClose,
   onRename,
@@ -334,6 +339,7 @@ export function AgentPane({
         })}
         keyboardFocusEnabled={keyboardFocusEnabled}
         yolo={runsYolo}
+        minimize={minimize}
         onRename={onRename}
         onMinimize={onMinimize}
         onToggleFocus={onToggleFocus}

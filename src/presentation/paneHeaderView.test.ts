@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { ActivityBadge } from "./activityBadge";
 import {
   keyboardMark,
-  paneControlsView,
   paneHeaderView,
   paneWindowView,
   type KeyboardMark,
@@ -67,29 +66,6 @@ describe("paneHeaderView", () => {
   });
 });
 
-describe("paneControlsView", () => {
-  const base = { title: "api", focused: false, solo: false, canMinimize: true };
-
-  it("offers minimize and maximize on a tiled pane, and always close", () => {
-    expect(paneControlsView(base)).toEqual({
-      minimize: { tip: "Minimize agent", label: "Minimize api" },
-      spotlight: { tip: "Maximize", label: "Maximize api", restore: false },
-      close: { label: "Close api" },
-    });
-  });
-
-  it("restores instead of maximizing a maximized pane, which cannot be minimized", () => {
-    const view = paneControlsView({ ...base, focused: true });
-    expect(view.minimize).toBeNull();
-    expect(view.spotlight).toEqual({ tip: "Restore", label: "Restore api", restore: true });
-  });
-
-  it("has no spotlight for a pane alone on the grid, and no minimize where none is wired", () => {
-    expect(paneControlsView({ ...base, solo: true }).spotlight).toBeNull();
-    expect(paneControlsView({ ...base, canMinimize: false }).minimize).toBeNull();
-  });
-});
-
 describe("paneWindowView", () => {
   const base = { title: "api", focused: false, solo: false, minimize: null };
   const LAST = { kind: "lastVisible" } as const;
@@ -133,13 +109,16 @@ describe("paneWindowView", () => {
     expect(view.controls.spotlight).toEqual({ tip: "Restore", label: "Restore api", restore: true });
   });
 
-  it("gives the controls paneControlsView gives, for every input", () => {
+  it("keeps the minimize control to a pane that may be minimized and is not maximized, the spotlight to one not alone, close to all", () => {
     for (const focused of [false, true]) {
       for (const solo of [false, true]) {
-        for (const canMinimize of [false, true]) {
-          expect(paneControlsView({ title: "api", focused, solo, canMinimize })).toEqual(
-            paneWindowView({ title: "api", focused, solo, minimize: canMinimize ? null : LAST }).controls,
+        for (const minimize of [null, LAST]) {
+          const { controls } = paneWindowView({ title: "api", focused, solo, minimize });
+          expect(controls.minimize !== null, `focused ${focused}, solo ${solo}, ${minimize?.kind ?? "may"}`).toBe(
+            minimize === null && !focused,
           );
+          expect(controls.spotlight === null).toBe(solo);
+          expect(controls.close).toEqual({ label: "Close api" });
         }
       }
     }

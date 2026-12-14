@@ -17,10 +17,15 @@ const baseProps: AgentPaneHeaderProps = {
   focused: false,
   solo: false,
   view: { status: null, stateWord: null, role: null, ctx: null },
+  minimize: null,
   onRename: () => {},
+  onMinimize: () => {},
   onToggleFocus: () => {},
   onClose: () => {},
 };
+
+/** The minimize rule's refusal of the last on the grid. */
+const LAST = { kind: "lastVisible" } as const;
 
 const view = (over: Partial<PaneHeaderView> = {}): PaneHeaderView => ({
   ...baseProps.view,
@@ -145,18 +150,105 @@ describe("AgentPaneHeader", () => {
     expect(host.querySelector(".pane__rename")).toBeNull();
   });
 
-  it("sheds window controls by role: minimize needs a handler, maximize needs company", () => {
-    // No onMinimize → no minimize button; solo → no maximize either.
-    render({ solo: true });
+  it("sheds window controls by role: minimize needs the rule's leave, maximize needs company", () => {
+    // The last on the grid → no minimize button; solo → no maximize either.
+    render({ solo: true, minimize: LAST });
     expect(host.querySelector(".pane__action--minimize")).toBeNull();
     expect(host.querySelectorAll(".pane__action")).toHaveLength(0);
 
     const onMinimize = vi.fn();
     render({ solo: false, onMinimize });
-    expect(host.querySelector(".pane__action--minimize")).not.toBeNull();
+    act(() => present(host.querySelector<HTMLButtonElement>(".pane__action--minimize"), "the minimize control").click());
+    expect(onMinimize).toHaveBeenCalledOnce();
     // A maximized pane hides minimize (restore is the way back).
     render({ solo: false, focused: true, onMinimize });
     expect(host.querySelector(".pane__action--minimize")).toBeNull();
+  });
+
+  describe("its menu", () => {
+    /** Right-click the bar where `target` is; whether the page's own menu
+     * was kept off. */
+    const rightClick = (target: Element = present(host.querySelector(".pane__bar"), "the bar")) => {
+      const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 12 });
+      act(() => target.dispatchEvent(event));
+      return event.defaultPrevented;
+    };
+    const items = () => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")];
+    const menu = () => document.querySelector("[role='menu']");
+
+    afterEach(() => {
+      // Its list is portaled to the page: leave none to the next case.
+      act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    });
+
+    it("opens on a right click on the bar, with its three acts, named for the pane", () => {
+      render();
+      expect(menu()).toBeNull();
+      expect(rightClick()).toBe(true);
+      expect(present(menu(), "the menu").getAttribute("aria-label")).toBe("Claude 1 actions");
+      expect(items().map((item) => item.textContent)).toEqual(["Maximize", "Minimize", "Close"]);
+    });
+
+    it("opens from anywhere on the bar — its controls too — whatever controls a narrow bar keeps", () => {
+      render();
+      expect(rightClick(present(host.querySelector(".pane__title"), "the title"))).toBe(true);
+      expect(items()).toHaveLength(3);
+    });
+
+    it("greys a line the pane cannot do, saying why under it, and does nothing on it", () => {
+      const onMinimize = vi.fn();
+      const onToggleFocus = vi.fn();
+      render({ solo: true, minimize: LAST, onMinimize, onToggleFocus });
+      rightClick();
+      const [maximize, minimize, close] = items();
+      expect(maximize.getAttribute("aria-disabled")).toBe("true");
+      expect(maximize.textContent).toBe("MaximizeAlready fills the stage");
+      expect(minimize.getAttribute("aria-disabled")).toBe("true");
+      expect(present(minimize.querySelector(".kd-menu__refusal"), "minimize's refusal").textContent).toBe(
+        "Can't minimize the last agent on the stage.",
+      );
+      expect(close.getAttribute("aria-disabled")).toBeNull();
+      act(() => minimize.click());
+      act(() => maximize.click());
+      expect(onMinimize).not.toHaveBeenCalled();
+      expect(onToggleFocus).not.toHaveBeenCalled();
+    });
+
+    it("does each line's act through the pane's own callback, and closes", () => {
+      const acts = { onToggleFocus: vi.fn(), onMinimize: vi.fn(), onClose: vi.fn() };
+      render({ ...acts });
+      const pick = (at: number) => {
+        rightClick();
+        act(() => items()[at].click());
+        expect(menu()).toBeNull();
+      };
+      pick(0);
+      expect(acts.onToggleFocus).toHaveBeenCalledOnce();
+      pick(1);
+      expect(acts.onMinimize).toHaveBeenCalledOnce();
+      pick(2);
+      expect(acts.onClose).toHaveBeenCalledOnce();
+    });
+
+    it("offers a maximized pane Restore and Minimize", () => {
+      render({ focused: true });
+      rightClick();
+      expect(items().map((item) => [item.textContent, item.getAttribute("aria-disabled")])).toEqual([
+        ["Restore", null],
+        ["Minimize", null],
+        ["Close", null],
+      ]);
+    });
+
+    it("stays shut while the title is being renamed", () => {
+      render();
+      act(() =>
+        present(host.querySelector(".pane__title"), "the title").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
+      );
+      expect(host.querySelector(".pane__rename")).not.toBeNull();
+      rightClick();
+      expect(menu()).toBeNull();
+    });
   });
 
   it("wears its role as a reading, not a door", () => {

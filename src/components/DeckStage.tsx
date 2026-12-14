@@ -89,8 +89,9 @@ interface DeckStageProps {
   browserShared: BrowserSharedSeam;
   onSelectPane(wsId: string, paneId: string): void;
   onToggleFocus(wsId: string, paneId: string): void;
-  /** Minimize a pane out of the grid, or restore it (grid layout only). */
-  onToggleMinimize(wsId: string, paneId: string): void;
+  /** Minimize a pane out of the grid — its header's control and its menu's
+   * line alike; the way back is a show. */
+  onMinimize(wsId: string, paneId: string): void;
   /** Show a pane to the person — a tray chip's one act, whatever put the
    * pane on the shelf. It is not resumed. */
   onShowPane(wsId: string, paneId: string): void;
@@ -215,7 +216,7 @@ export function DeckStage({
   browserShared,
   onSelectPane,
   onToggleFocus,
-  onToggleMinimize,
+  onMinimize,
   onShowPane,
   onCloseAgent,
   onRenamePane,
@@ -314,8 +315,8 @@ export function DeckStage({
         const places = placesOf(shown, isActive);
         const maximized = shown?.ask.view.maximized ?? null;
         // No minimizing the last agent on the grid — that would leave it
-        // empty; the control shows while its rule refuses nothing.
-        const minimizable = shown !== null && minimizeRefusal(shown.ask) === null;
+        // empty: the rule's answer, which each header shows by.
+        const minimize = shown === null ? null : minimizeRefusal(shown.ask);
 
         // ── Tray entries. ─────────────────────────────────────────────────
         // Whether the shelf stands is the frame's word (`frame.tray`): its
@@ -443,7 +444,8 @@ export function DeckStage({
               form={place.form}
               onSelect={() => onSelectPane(ws.id, pane.id)}
               onToggleFocus={() => onToggleFocus(ws.id, pane.id)}
-              onMinimize={minimizable ? () => onToggleMinimize(ws.id, pane.id) : undefined}
+              minimize={minimize}
+              onMinimize={() => onMinimize(ws.id, pane.id)}
               onClose={() => onCloseAgent(ws.id, pane.id, displayTitle)}
               onRename={(name) => onRenamePane(ws.id, pane.id, name)}
               onTitle={(t) => onPaneTitle(ws.id, pane.id, t)}

@@ -84,6 +84,7 @@ function renderHeader(): void {
           showTeamName: true,
         }),
         yolo: true,
+        minimize: null,
         onRename: () => {},
         onMinimize: () => {},
         onToggleFocus: () => {},

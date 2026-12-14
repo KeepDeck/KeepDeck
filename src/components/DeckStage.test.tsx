@@ -619,20 +619,42 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
 
   it("offers minimize while more than one member is on the grid — a maximized one too — and not on the last", () => {
     render();
+    expect(paneProps("pane-1").minimize).toBeNull();
     expect(paneEl("pane-1").querySelector(".pane__action--minimize")).not.toBeNull();
     act(() => present(paneEl("pane-2").querySelector<HTMLButtonElement>(".pane__action--minimize"), "pane-2's minimize").click());
-    expect(callbacks.onToggleMinimize).toHaveBeenCalledWith("ws-1", "pane-2");
+    expect(callbacks.onMinimize).toHaveBeenCalledWith("ws-1", "pane-2");
 
     // One tile, two on the grid: still minimizable, and not solo — the
     // way back out of the spotlight stays on its header.
     render({ viewByWs: { "ws-1": { focus: ["pane-1"] } } });
-    expect(paneProps("pane-1").onMinimize).toBeDefined();
+    expect(paneProps("pane-1").minimize).toBeNull();
     expect(paneProps("pane-1").solo).toBe(false);
     expect(paneEl("pane-1").querySelector("[aria-label='Restore Codex 1']")).not.toBeNull();
 
+    // The last on the grid: no control, the rule's refusal handed down for
+    // its menu to say — and its menu's door still wired.
     render({ viewByWs: { "ws-1": { minimized: ["pane-2"] } } });
     expect(paneEl("pane-1").querySelector(".pane__action--minimize")).toBeNull();
-    expect(paneProps("pane-1").onMinimize).toBeUndefined();
+    expect(paneProps("pane-1").minimize).toEqual({ kind: "lastVisible" });
+    callbacks.onMinimize.mockClear();
+    paneProps("pane-1").onMinimize();
+    expect(callbacks.onMinimize).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-1");
+  });
+
+  it("greys its header menu's Minimize on the last on the grid, saying why — the same rule the control shows by", () => {
+    render({ viewByWs: { "ws-1": { minimized: ["pane-2"] } } });
+    act(() =>
+      present(paneEl("pane-1").querySelector(".pane__bar"), "pane-1's bar").dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+      ),
+    );
+    const minimize = present(
+      [...document.querySelectorAll<HTMLElement>("[role='menuitem']")].find((item) => item.textContent?.startsWith("Minimize")),
+      "the menu's Minimize",
+    );
+    expect(minimize.getAttribute("aria-disabled")).toBe("true");
+    expect(minimize.textContent).toBe("MinimizeCan't minimize the last agent on the stage.");
+    act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
   });
 
   it("hides every tile of a workspace whose frame is not in — an empty grid, never a hole", () => {
@@ -1151,7 +1173,7 @@ describe("DeckStage — a maximized pane minimizes the rest", () => {
    * emits for a pane: no maximize, no minimize, no selection of its own. */
   const shownOnly = (paneId: string) => {
     expect(callbacks.onShowPane).toHaveBeenCalledExactlyOnceWith("ws-1", paneId);
-    expect(callbacks.onToggleMinimize).not.toHaveBeenCalled();
+    expect(callbacks.onMinimize).not.toHaveBeenCalled();
     expect(callbacks.onToggleFocus).not.toHaveBeenCalled();
     expect(callbacks.onSelectPane).not.toHaveBeenCalled();
   };

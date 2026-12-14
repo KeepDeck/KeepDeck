@@ -101,16 +101,6 @@ export interface PaneControlsView {
   close: { label: string };
 }
 
-export function paneControlsView(input: {
-  title: string;
-  focused: boolean;
-  solo: boolean;
-  canMinimize: boolean;
-}): PaneControlsView {
-  const { canMinimize, ...pane } = input;
-  return paneWindowView({ ...pane, minimize: canMinimize ? null : { kind: "lastVisible" } }).controls;
-}
-
 /** What a pane's window controls and its header's menu are decided from. */
 export interface PaneWindowInput {
   title: string;

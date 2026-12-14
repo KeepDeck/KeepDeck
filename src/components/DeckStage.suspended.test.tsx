@@ -243,7 +243,7 @@ describe("DeckStage — suspended agents", () => {
     act(() => trayEntry.click());
     expect(callbacks.onShowPane).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-1");
     expect(callbacks.onResumeAgent).not.toHaveBeenCalled();
-    expect(callbacks.onToggleMinimize).not.toHaveBeenCalled();
+    expect(callbacks.onMinimize).not.toHaveBeenCalled();
     expect(callbacks.onToggleFocus).not.toHaveBeenCalled();
     expect(callbacks.onSelectPane).not.toHaveBeenCalled();
   });
