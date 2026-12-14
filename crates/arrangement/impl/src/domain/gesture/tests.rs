@@ -16,18 +16,18 @@ use crate::domain::shape::{Axis, Kept, Shape, Tree};
 use crate::domain::tile::tests::{CELL, CHROME};
 
 /// Far below a pixel, far above f64's noise on a stage of a few thousand.
-const EPSILON: f64 = 1e-9;
+pub(super) const EPSILON: f64 = 1e-9;
 
 /// The stage of a window 1440 × 900: the window less the strip's column and
 /// the deck's bar of [`CHROME`].
-const WIDE: StageArea = StageArea {
+pub(super) const WIDE: StageArea = StageArea {
     width: 1382.0,
     height: 870.0,
 };
 
 /// The team lead and others is laid for: the lead 1, then impl-1 2, impl-2
 /// 3, the reviewer 4 and the analyst 5, in the deck's order.
-const FIVE: [u64; 5] = [1, 2, 3, 4, 5];
+pub(super) const FIVE: [u64; 5] = [1, 2, 3, 4, 5];
 
 /// The least window the app is made.
 const REFERENCE: Reference = Reference {
@@ -35,11 +35,11 @@ const REFERENCE: Reference = Reference {
     height: 500.0,
 };
 
-fn ids(panes: &[u64]) -> Vec<PaneId> {
+pub(super) fn ids(panes: &[u64]) -> Vec<PaneId> {
     panes.iter().copied().map(PaneId).collect()
 }
 
-fn between(before: u64, after: u64) -> Between {
+pub(super) fn between(before: u64, after: u64) -> Between {
     Between {
         before: PaneId(before),
         after: PaneId(after),
@@ -52,7 +52,7 @@ fn team() -> TeamId {
 
 /// The arrangement holding [`CHROME`], `cell` and the teams' shapes read,
 /// with team 1 of `members`, 1 its lead, in `shape`.
-fn holding(shape: Shape, members: &[u64], cell: CellFacts) -> State {
+pub(super) fn holding(shape: Shape, members: &[u64], cell: CellFacts) -> State {
     let roster: Vec<Member> = members
         .iter()
         .map(|&id| Member {
@@ -73,7 +73,7 @@ fn holding(shape: Shape, members: &[u64], cell: CellFacts) -> State {
 
 /// Team 1 of [`FIVE`] arranged lead and others: the lead at the left, 3 to
 /// 2, the four others stacked at its right.
-fn lead_and_others(cell: CellFacts) -> State {
+pub(super) fn lead_and_others(cell: CellFacts) -> State {
     let members: Vec<Member> = FIVE
         .iter()
         .map(|&id| Member {
@@ -87,7 +87,13 @@ fn lead_and_others(cell: CellFacts) -> State {
 
 /// The ask for the divider between `before` and `after` of team 1 of
 /// `members`, `hidden` off the tiles, at `area`, moving `alone` or not.
-fn ask(members: &[u64], hidden: &[u64], at: (u64, u64), area: StageArea, alone: bool) -> TrackAsk {
+pub(super) fn ask(
+    members: &[u64],
+    hidden: &[u64],
+    at: (u64, u64),
+    area: StageArea,
+    alone: bool,
+) -> TrackAsk {
     TrackAsk {
         frame: FrameAsk {
             team: team(),
@@ -149,7 +155,7 @@ fn near(got: f64, want: f64, within: f64) -> bool {
 
 /// The stop, the least size and the release past it of `way`, each within
 /// `within` of `want`.
-fn assert_way(way: &Way, want: [f64; 3], within: f64) {
+pub(super) fn assert_way(way: &Way, want: [f64; 3], within: f64) {
     let stop = way.stop.expect("a stop");
     assert!(
         near(stop, want[0], within)
@@ -493,7 +499,7 @@ fn on_the_even_grid_the_track_is_of_the_picture_a_member_off_the_tiles_kept_besi
 }
 
 /// Four in the even grid: 1 2 over 3 4.
-fn two_by_two(shape: Shape) -> State {
+pub(super) fn two_by_two(shape: Shape) -> State {
     holding(shape, &[1, 2, 3, 4], CELL)
 }
 
@@ -1323,7 +1329,7 @@ fn a_release_stands_the_boundaries_linked_even_only_where_the_way_goes_for_each(
 /// across moved 100 px right, then 5 forked off 2: halved with 2, under it,
 /// in the deck right after it. The state, and the members in the deck's
 /// order.
-fn forked_under_the_second() -> (State, Vec<u64>) {
+pub(super) fn forked_under_the_second() -> (State, Vec<u64>) {
     let four = [1, 2, 3, 4];
     let moved = released_by_the_machine(
         &two_by_two(Shape::Even),

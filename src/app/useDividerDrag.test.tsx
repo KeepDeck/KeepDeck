@@ -9,7 +9,7 @@ import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
 import type { TrackAnswer } from "../ipc/arrangement";
 import type { Divider as DividerAt } from "../ipc/generated/arrangement/Divider";
 import type { Frame } from "../ipc/generated/arrangement/Frame";
-import type { Track } from "../ipc/generated/arrangement/Track";
+import type { PressAsk } from "../ipc/generated/arrangement/PressAsk";
 import type { TrackAsk } from "../ipc/generated/arrangement/TrackAsk";
 import type { StageArea } from "../ipc/generated/terminal/StageArea";
 import type { ShapeAsk, ShapeResult } from "../presentation/stage/afterShape";
@@ -20,7 +20,7 @@ import { createDeckStore, type DeckStore } from "./deckStore";
 import { AppRuntimeProvider } from "./runtimeContext";
 import { frameDoor, shownFrame, type FrameDoor } from "./stageFrames.test-support";
 import { createStageGesture, type StageGesture } from "./stageGesture";
-import { GESTURE_TEAM as ASK, trackAt } from "./stageGesture.test-support";
+import { GESTURE_TEAM as ASK, trackAt, type DividerTrack } from "./stageGesture.test-support";
 import { createStageMeasure } from "./stageMeasure";
 import { useDeckDragCancel } from "./useDeckDragCancel";
 import { useDividerDrag } from "./useDividerDrag";
@@ -46,7 +46,7 @@ const FRAME: Frame = {
 /** ACROSS's track (trackAt), each tile it moves sized as the boundary goes:
  * pane-1 wider toward the stack, the stack narrower — at its least size
  * 100 px on. */
-const TRACK: Track = {
+const TRACK: DividerTrack = {
   ...trackAt(1),
   grids: [
     {
@@ -78,8 +78,11 @@ const TRACK: Track = {
   ],
 };
 
-/** What a press on ACROSS asks of the track door. */
+/** ACROSS at the stage's area, as an intent names it. */
 const TRACK_ASK: TrackAsk = { frame: ASK, area: AREA, between: ACROSS.between, alone: false };
+
+/** What a press on ACROSS asks of the track door: its track. */
+const PRESS_ASK: PressAsk = { kind: "divider", ...TRACK_ASK };
 
 /** The members by the names their headers give them. */
 const NAMES: Record<string, string> = { "pane-1": "lead", "pane-2": "impl-1", "pane-3": "impl-2" };
@@ -97,7 +100,7 @@ describe("useDividerDrag — a divider dragged on the stage, through the app's d
   let deck: DeckStore;
   let gesture: StageGesture;
   let frames: FrameDoor;
-  let tracks: TrackAsk[];
+  let tracks: PressAsk[];
   let shapes: [string, string, ShapeAsk][];
   /** The frames asked for, by number; a frame cancelled is gone. */
   let asked: Map<number, FrameRequestCallback>;
@@ -250,7 +253,7 @@ describe("useDividerDrag — a divider dragged on the stage, through the app's d
     expect(gesture.held()).toBe(true);
     expect(drags.current()).toEqual({ tiles: ["pane-1", "pane-2"] });
     await settle();
-    expect(tracks).toEqual([TRACK_ASK]);
+    expect(tracks).toEqual([PRESS_ASK]);
     expect(gesture.getSnapshot()?.track).toBe(TRACK);
   });
 
@@ -441,7 +444,7 @@ describe("useDividerDrag — a divider dragged on the stage, through the app's d
 
   it("moves the divider alone with ⌥ held at the press", async () => {
     await dragged(30, true);
-    expect(tracks).toEqual([{ ...TRACK_ASK, alone: true }]);
+    expect(tracks).toEqual([{ ...PRESS_ASK, alone: true }]);
     release(30);
     await settle();
     expect(shapes).toEqual([["ws-1", "team-1", { intent: { kind: "resize", track: { ...TRACK_ASK, alone: true }, by: 30 }, asker: "divider" }]]);

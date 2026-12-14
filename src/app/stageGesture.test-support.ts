@@ -1,7 +1,7 @@
 import type { TrackAnswer, TrackFault } from "../ipc/arrangement";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
-import type { Track } from "../ipc/generated/arrangement/Track";
-import type { TrackAsk } from "../ipc/generated/arrangement/TrackAsk";
+import type { PressAsk } from "../ipc/generated/arrangement/PressAsk";
+import type { Pressed } from "../ipc/generated/arrangement/Pressed";
 import type { GestureAsk } from "./stageGesture";
 
 /** Team-1 of pane-1, pane-2 and pane-3, every one on its grid. */
@@ -11,16 +11,20 @@ export const GESTURE_TEAM: FrameAsk = { team: "team-1", members: ["pane-1", "pan
  * ws-1's stage. */
 export const PRESS: GestureAsk = { workspaceId: "ws-1", team: "team-1", ask: GESTURE_TEAM, between: { before: "pane-1", after: "pane-2" }, alone: false };
 
+/** What the track door answers a divider's press with: its track. */
+export type DividerTrack = Extract<Pressed, { kind: "divider" }>;
+
 /**
  * PRESS's track as the arrangement's gesture lays it from the machine's
- * state `rev`: pane-1 before the boundary, the stack of pane-2 over pane-3
- * after it. The boundary follows the cursor with no stop either way: toward
- * pane-1 to its least size at 50 px, a release past 74 px minimizing it;
- * toward the stack to 100 px, where pane-2 is at its least size, a release
- * past 124 px minimizing both.
+ * state `rev`, as the track door answers it: pane-1 before the boundary,
+ * the stack of pane-2 over pane-3 after it. The boundary follows the
+ * cursor with no stop either way: toward pane-1 to its least size at 50 px,
+ * a release past 74 px minimizing it; toward the stack to 100 px, where
+ * pane-2 is at its least size, a release past 124 px minimizing both.
  */
-export function trackAt(rev: number): Track {
+export function trackAt(rev: number): DividerTrack {
   return {
+    kind: "divider",
     rev,
     axis: "across",
     line: { of: 0.5, px: -3 },
@@ -41,9 +45,9 @@ export function trackAt(rev: number): Track {
 /** The track door as a test of a divider's gesture holds it. */
 export interface TrackDoor {
   /** The door, as `arrangementTrack` is one. */
-  readonly door: (ask: TrackAsk) => Promise<TrackAnswer>;
+  readonly door: (ask: PressAsk) => Promise<TrackAnswer>;
   /** Each ask, in the order asked. */
-  readonly asked: readonly TrackAsk[];
+  readonly asked: readonly PressAsk[];
   /** The machine's state the track of an answer is laid from. */
   rev: number;
   /** Hold the answers from now on, until `release`. */
@@ -62,7 +66,7 @@ export interface TrackDoor {
  * would.
  */
 export function trackDoor(): TrackDoor {
-  const asked: TrackAsk[] = [];
+  const asked: PressAsk[] = [];
   let held: (() => void)[] | null = null;
   let fault: TrackFault | null = null;
   const double: TrackDoor = {

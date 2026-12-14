@@ -52,9 +52,18 @@
 //!   hidden parts too — has its parts weigh their mean.
 //! - A GESTURE THAT MOVES NO WEIGHT CHANGES NOTHING, and one that would
 //!   leave a part no weight changes nothing either.
+//! - A CORNER IS TWO TRACKS. Where dividers of the two axes meet — a corner
+//!   of the frame — the press is of both boundaries at once, from one
+//!   picture: each axis pressed on the dividers of that axis that meet
+//!   there, the first of them its own, and each laid by the rules above as
+//!   its own divider's track is — but that with ⌥ every divider of its axis
+//!   that meets there moves. A release past a least size minimizes the
+//!   sides of the ways past it, both boundaries' together when both are,
+//!   the members of each once, in the deck's order ([`corner`]).
 //!
 //! [`fix`]: super::fix::fix
 
+pub mod corner;
 #[cfg(test)]
 mod tests;
 
@@ -68,6 +77,7 @@ use super::fix::fix;
 use super::frame::{lay, shelf_of, Between, Divider, Edge, Frame, FrameAsk, Line};
 use super::machine::State;
 use super::shape::{Axis, Part, Shape, Tree};
+use corner::{corner_track, CornerAsk, CornerTrack};
 
 /// The least size a gesture leaves a tile: 20 columns across, 4 rows down.
 const LEAST: Grid = Grid { cols: 20, rows: 4 };
@@ -250,6 +260,39 @@ pub enum TrackRefusal {
     NoCell,
     /// The frame has no divider between the members asked.
     NoDivider,
+    /// The frame has no corner where the dividers asked meet.
+    NoCorner,
+}
+
+/// What the page asks of a press: a divider's track, or a corner's two.
+#[derive(Clone, Debug, PartialEq, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "arrangement/")]
+pub enum PressAsk {
+    Divider(TrackAsk),
+    Corner(CornerAsk),
+}
+
+/// What a press rides: its divider's track, or its corner's two.
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "arrangement/")]
+pub enum Pressed {
+    // Boxed: a track is large, and a corner's two are twice the one.
+    Divider(Box<Track>),
+    Corner(Box<CornerTrack>),
+}
+
+/// What the press `ask` names rides, as of the arrangement's `state` of
+/// version `rev`: the divider's track ([`track`]), or the corner's two
+/// ([`corner_track`]) — the kind of the answer the kind of the ask.
+pub fn pressed(state: &State, rev: u64, ask: &PressAsk) -> Result<Pressed, TrackRefusal> {
+    match ask {
+        PressAsk::Divider(ask) => track(state, rev, ask).map(|own| Pressed::Divider(Box::new(own))),
+        PressAsk::Corner(ask) => {
+            corner_track(state, rev, ask).map(|tracks| Pressed::Corner(Box::new(tracks)))
+        }
+    }
 }
 
 /// The track of the divider `ask` names, as of the arrangement's `state`

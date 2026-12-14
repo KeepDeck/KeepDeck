@@ -6,6 +6,9 @@ const log = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("./log", () => ({ log }));
 
 import { arrangementAsk, arrangementFeed, arrangementFrame, arrangementTile, arrangementTrack } from "./arrangement";
+import type { CornerAsk } from "./generated/arrangement/CornerAsk";
+import type { PressAsk } from "./generated/arrangement/PressAsk";
+import type { Pressed } from "./generated/arrangement/Pressed";
 import type { TileAsk } from "./generated/arrangement/TileAsk";
 import type { Track } from "./generated/arrangement/Track";
 import type { TrackAsk } from "./generated/arrangement/TrackAsk";
@@ -128,10 +131,13 @@ describe("arrangement ipc", () => {
     between: { before: "pane-1", after: "pane-2" },
     alone: false,
   };
+  const divider: PressAsk = { kind: "divider", ...trackAsk };
 
-  it("arrangementTrack invokes arrangement_track with the ask and passes the track through", async () => {
-    const way = { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 383.6, past: 407.6, side: ["pane-2"], holders: ["pane-2"] };
-    const track: Track = {
+  const way = { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 383.6, past: 407.6, side: ["pane-2"], holders: ["pane-2"] };
+
+  it("arrangementTrack invokes arrangement_track with a divider's ask and passes its track through", async () => {
+    const track: Pressed = {
+      kind: "divider",
       rev: 4,
       axis: "across",
       line: { of: 0.5, px: -3 },
@@ -147,19 +153,57 @@ describe("arrangement ipc", () => {
       grids: [{ pane: "pane-2", grids: [{ from: -383.6, grid: { cols: 133, rows: 52 } }] }],
     };
     invoke.mockResolvedValueOnce(track);
-    await expect(arrangementTrack(trackAsk)).resolves.toEqual({ kind: "answered", track });
-    expect(invoke).toHaveBeenCalledWith("arrangement_track", { ask: trackAsk });
+    await expect(arrangementTrack(divider)).resolves.toEqual({ kind: "answered", track });
+    expect(invoke).toHaveBeenCalledWith("arrangement_track", { ask: divider });
+  });
+
+  /** The corner where the divider between pane-1 and pane-2 ends on the one
+   * below them, of a team of three. */
+  const cornerAsk: CornerAsk = {
+    frame: { team: "team-1", members: ["pane-1", "pane-2", "pane-3"], view: { hidden: [], maximized: null } },
+    area: { width: 1382, height: 870 },
+    across: { before: "pane-1", after: "pane-2" },
+    down: { before: "pane-2", after: "pane-3" },
+    alone: false,
+  };
+  const corner: PressAsk = { kind: "corner", ...cornerAsk };
+
+  it("arrangementTrack invokes arrangement_track with a corner's ask and passes its two tracks through", async () => {
+    const track = (axis: Track["axis"], between: Track["moving"][number]): Track => ({
+      rev: 4,
+      axis,
+      line: { of: 0.5, px: -3 },
+      riders: [],
+      inner: [],
+      innerDividers: [],
+      moving: [between],
+      before: way,
+      after: way,
+      grids: [],
+    });
+    const tracks: Pressed = {
+      kind: "corner",
+      rev: 4,
+      across: track("across", cornerAsk.across),
+      down: track("down", cornerAsk.down),
+      past: [{ across: "before", down: null, side: ["pane-1"] }],
+    };
+    invoke.mockResolvedValueOnce(tracks);
+    await expect(arrangementTrack(corner)).resolves.toEqual({ kind: "answered", track: tracks });
+    expect(invoke).toHaveBeenCalledWith("arrangement_track", { ask: corner });
   });
 
   it("arrangementTrack tells the door's refusal by its code, and anything else thrown as no answer", async () => {
-    for (const why of [{ kind: "noChrome" }, { kind: "noCell" }, { kind: "noDivider" }]) {
-      invoke.mockRejectedValueOnce(why);
-      await expect(arrangementTrack(trackAsk)).resolves.toEqual({ kind: "fault", fault: { kind: "refused", why } });
-    }
-    // The tile door's code, a sentence, nothing: no refusal of this door's.
-    for (const thrown of [{ kind: "notAMember" }, "noDivider", new Error("noDivider"), undefined]) {
-      invoke.mockRejectedValueOnce(thrown);
-      await expect(arrangementTrack(trackAsk)).resolves.toEqual({ kind: "fault", fault: { kind: "unreachable" } });
+    for (const asked of [divider, corner]) {
+      for (const why of [{ kind: "noChrome" }, { kind: "noCell" }, { kind: "noDivider" }, { kind: "noCorner" }]) {
+        invoke.mockRejectedValueOnce(why);
+        await expect(arrangementTrack(asked)).resolves.toEqual({ kind: "fault", fault: { kind: "refused", why } });
+      }
+      // The tile door's code, a sentence, nothing: no refusal of this door's.
+      for (const thrown of [{ kind: "notAMember" }, "noCorner", new Error("noDivider"), undefined]) {
+        invoke.mockRejectedValueOnce(thrown);
+        await expect(arrangementTrack(asked)).resolves.toEqual({ kind: "fault", fault: { kind: "unreachable" } });
+      }
     }
   });
 

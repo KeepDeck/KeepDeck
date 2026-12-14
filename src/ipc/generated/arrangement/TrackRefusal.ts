@@ -3,4 +3,4 @@
 /**
  * Why no track is given.
  */
-export type TrackRefusal = { "kind": "noChrome" } | { "kind": "noCell" } | { "kind": "noDivider" };
+export type TrackRefusal = { "kind": "noChrome" } | { "kind": "noCell" } | { "kind": "noDivider" } | { "kind": "noCorner" };

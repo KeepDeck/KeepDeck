@@ -6,7 +6,7 @@
 //! the last was answered, so they reach it in the order sent.
 
 use keepdeck_arrangement::domain::frame::{FrameAsk, FrameRefusal, Framed};
-use keepdeck_arrangement::domain::gesture::{Track, TrackAsk, TrackRefusal};
+use keepdeck_arrangement::domain::gesture::{PressAsk, Pressed, TrackRefusal};
 use keepdeck_arrangement::domain::machine::{Answered, Intent, Snapshot};
 use keepdeck_arrangement::domain::tile::{FirstSize, TileAsk, TileRefusal};
 use keepdeck_arrangement::infrastructure::Arrangement;
@@ -110,12 +110,13 @@ pub fn arrangement_tile(
     arrangement.tile(&ask, phase.settled.then_some(phase.n))
 }
 
-/// The track of the divider `ask` names, laid from the state the machine
-/// last published — or the code why none is given.
+/// What the press `ask` names rides — a divider's track, or a corner's two
+/// — laid from the state the machine last published, or the code why none
+/// is given.
 #[tauri::command]
 pub fn arrangement_track(
     arrangement: State<'_, Arrangement>,
-    ask: TrackAsk,
-) -> Result<Track, TrackRefusal> {
+    ask: PressAsk,
+) -> Result<Pressed, TrackRefusal> {
     arrangement.track(&ask)
 }

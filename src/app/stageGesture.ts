@@ -4,14 +4,16 @@
  *
  * - The gesture starts: every terminal's size is held at once
  *   (`Layout.held`), and the divider's track is asked of the arrangement
- *   (`arrangementTrack`), then the frames of the press at the stage's area,
- *   each tile with the cells its hole holds there — the team as the stage
- *   shows it, and as a minimize of each way's side would leave it. The two
+ *   as its press (`arrangementTrack`, the kind `divider`), then the frames
+ *   of the press at the stage's area, each tile with the cells its hole
+ *   holds there — the team as the stage shows it, and as a minimize of each
+ *   way's side would leave it. The two
  *   are taken only when they are of one state of the machine (the same
  *   `rev`); else both are asked again, while the gesture lasts. An answer
  *   asked for a gesture that is over — cancelled, or another begun — is
- *   dropped. A refusal of either door, or no answer, is logged with its
- *   code: no gesture, the hold let go.
+ *   dropped. A refusal of either door, no answer, or the tracks of
+ *   another kind of press, is logged with its code: no gesture, the hold
+ *   let go.
  * - Once both are in, the press's picture is pinned: the stage shows it
  *   (`shownFrame`), the gesture's line and the lines inside the parts it
  *   moves riding it (`riddenFrame`), in place of the frame of the deck — a
@@ -33,6 +35,7 @@ import type { arrangementFrame, arrangementTrack } from "../ipc/arrangement";
 import type { Between } from "../ipc/generated/arrangement/Between";
 import type { Frame } from "../ipc/generated/arrangement/Frame";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
+import type { PressAsk } from "../ipc/generated/arrangement/PressAsk";
 import type { Track } from "../ipc/generated/arrangement/Track";
 import type { TrackAsk } from "../ipc/generated/arrangement/TrackAsk";
 import type { StageArea } from "../ipc/generated/terminal/StageArea";
@@ -96,7 +99,7 @@ export interface StageGesture {
 }
 
 export interface StageGestureDeps {
-  /** The arrangement's door a divider's track is asked through. */
+  /** The arrangement's door a press's track is asked through. */
   track: typeof arrangementTrack;
   /** The frame door the press's picture is laid through. */
   frame: typeof arrangementFrame;
@@ -109,12 +112,12 @@ export interface StageGestureDeps {
 }
 
 /** A gesture that lasts: its number — an answer asked for another is
- * dropped — what was pressed, the track asked of it, and the press's
- * picture once it is pinned. */
+ * dropped — what was pressed, what the track door is asked of it
+ * (`press`), and the press's picture once it is pinned. */
 interface Live {
   at: number;
   ask: GestureAsk;
-  track: TrackAsk;
+  press: PressAsk;
   pinned: PinnedGesture | null;
 }
 
@@ -162,31 +165,37 @@ export function createStageGesture({ track, frame, stage, measure }: StageGestur
   async function pin(gesture: Live): Promise<void> {
     const { at, ask } = gesture;
     for (;;) {
-      const laid = await track(gesture.track);
+      const laid = await track(gesture.press);
       if (!lasts(at)) return;
       if (laid.kind === "fault") {
         log.warn("web:stage", `a divider's gesture over ${ask.team} was not pinned, the track failed: ${JSON.stringify(laid.fault)}`);
         become(null);
         return;
       }
-      const { before, after } = laid.track;
+      const pressed = laid.track;
+      if (pressed.kind !== "divider") {
+        log.warn("web:stage", `a divider's gesture over ${ask.team} was not pinned, the track door answered a ${pressed.kind}'s tracks`);
+        become(null);
+        return;
+      }
+      const { before, after } = pressed;
       const asks = [ask.ask, minimizedAsk(ask.ask, before.side), minimizedAsk(ask.ask, after.side)];
-      const framed = await frame(asks, gesture.track.area);
+      const framed = await frame(asks, gesture.press.area);
       if (!lasts(at)) return;
       if (framed.kind === "fault") {
         logFrameFault(`a divider's gesture over ${ask.team} was not pinned`, framed.fault);
         become(null);
         return;
       }
-      if (framed.framed.rev !== laid.track.rev) continue;
+      if (framed.framed.rev !== pressed.rev) continue;
       const [shown, beforeLeft, afterLeft] = framed.framed.frames;
-      const { frame: ridden, rides } = riddenFrame(shown, laid.track);
+      const { frame: ridden, rides } = riddenFrame(shown, pressed);
       const pinned: PinnedGesture = {
         workspaceId: ask.workspaceId,
         ask: ask.ask,
         frame: ridden,
         rides,
-        track: laid.track,
+        track: pressed,
         after: { before: beforeLeft, after: afterLeft },
       };
       become({ ...gesture, pinned });
@@ -203,7 +212,7 @@ export function createStageGesture({ track, frame, stage, measure }: StageGestur
         become(null);
         return;
       }
-      const gesture: Live = { at: started, ask, track: trackAskOf(ask, area), pinned: null };
+      const gesture: Live = { at: started, ask, press: { kind: "divider", ...trackAskOf(ask, area) }, pinned: null };
       become(gesture);
       void pin(gesture);
     },
@@ -215,7 +224,7 @@ export function createStageGesture({ track, frame, stage, measure }: StageGestur
         become(null);
         return;
       }
-      const intent = releaseIntent(pinned.track, gesture.track, travel);
+      const intent = releaseIntent(pinned.track, trackAskOf(gesture.ask, gesture.press.area), travel);
       try {
         await stage.shape(gesture.ask.workspaceId, gesture.ask.team, { intent, asker: "divider" });
       } finally {

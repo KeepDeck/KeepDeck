@@ -18,7 +18,7 @@ use super::handler::STEP_LIMIT;
 use super::Arrangement;
 use crate::domain::chrome::Reference;
 use crate::domain::frame::{frame, Between, FrameAsk, StageView};
-use crate::domain::gesture::{track, TrackAsk, TrackRefusal};
+use crate::domain::gesture::{pressed, PressAsk, Pressed, TrackAsk, TrackRefusal};
 use crate::domain::lead::lead_others;
 use crate::domain::machine::store::{Doc, NotWritten, Read, ShapeStore};
 use crate::domain::machine::{
@@ -427,7 +427,7 @@ async fn an_intent_is_answered_in_the_version_its_change_is_framed_in() {
 
 /// A divider's track is laid from the state last published, under its
 /// version — the one the frames of the same state say — once the machine
-/// holds the cell to count with.
+/// holds the cell to count with: what the press rides, as the gesture says.
 #[tokio::test(start_paused = true)]
 async fn a_track_is_laid_from_the_state_last_published_under_its_version() {
     let double = Double::new(said(Read::Missing), said(true), None);
@@ -435,7 +435,7 @@ async fn a_track_is_laid_from_the_state_last_published_under_its_version() {
     arrangement.feed(Feed::Chrome { chrome: CHROME });
     let n = arrangement.feed(deck());
     until(&arrangement, |state| state.read() && state.seen >= n).await;
-    let asked = TrackAsk {
+    let asked = PressAsk::Divider(TrackAsk {
         frame: team_asked(),
         area: StageArea {
             width: 1382.0,
@@ -446,7 +446,7 @@ async fn a_track_is_laid_from_the_state_last_published_under_its_version() {
             after: PaneId(2),
         },
         alone: false,
-    };
+    });
     assert_eq!(arrangement.track(&asked), Err(TrackRefusal::NoCell));
 
     arrangement.cell(CELL);
@@ -457,6 +457,12 @@ async fn a_track_is_laid_from_the_state_last_published_under_its_version() {
         .expect("the chrome is in");
     let published = arrangement.state();
     let at = published.borrow();
-    assert_eq!(laid, track(&at.value, at.version, &asked).expect("a track"));
+    assert_eq!(
+        laid,
+        pressed(&at.value, at.version, &asked).expect("a track")
+    );
+    let Pressed::Divider(laid) = laid else {
+        panic!("a divider's track: {laid:?}");
+    };
     assert_eq!(laid.rev, framed.rev, "the frames' version");
 }

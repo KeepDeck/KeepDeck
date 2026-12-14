@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { teamedWorkspace } from "../domain/deck/reducer.testSupport";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
 import type { Intent } from "../ipc/generated/arrangement/Intent";
+import type { PressAsk } from "../ipc/generated/arrangement/PressAsk";
+import type { Pressed } from "../ipc/generated/arrangement/Pressed";
 import type { TrackAsk } from "../ipc/generated/arrangement/TrackAsk";
 import type { StageArea } from "../ipc/generated/terminal/StageArea";
 import { log } from "../ipc/log";
@@ -16,8 +18,11 @@ import { createStageMeasure } from "./stageMeasure";
 /** The stage's area as the surface last measured it. */
 const AREA: StageArea = { width: 1440, height: 860 };
 
-/** What the press asks of the track door. */
+/** The divider the press names, at the stage's area, as an intent names it. */
 const TRACK_ASK: TrackAsk = { frame: ASK, area: AREA, between: PRESS.between, alone: false };
+
+/** What the press asks of the track door: the divider's track. */
+const PRESS_ASK: PressAsk = { kind: "divider", ...TRACK_ASK };
 
 /** ASK as a minimize of pane-1 would leave it, and of the stack of pane-2
  * and pane-3 (trackAt). */
@@ -96,7 +101,7 @@ describe("a divider's gesture over the stage", () => {
     deck.gesture.start(PRESS);
     expect(deck.gesture.held()).toBe(true);
     expect(deck.gesture.getSnapshot()).toBeNull();
-    expect(deck.tracks.asked).toEqual([TRACK_ASK]);
+    expect(deck.tracks.asked).toEqual([PRESS_ASK]);
     await flush();
     expect(deck.frames.calls).toEqual([[ASK, BEFORE_GONE, AFTER_GONE]]);
     expect(deck.areas).toEqual([AREA]);
@@ -131,7 +136,7 @@ describe("a divider's gesture over the stage", () => {
     deck.frames.give();
     await flush();
     expect(deck.gesture.getSnapshot()).toBeNull();
-    expect(deck.tracks.asked).toEqual([TRACK_ASK, TRACK_ASK]);
+    expect(deck.tracks.asked).toEqual([PRESS_ASK, PRESS_ASK]);
     expect(deck.frames.calls).toHaveLength(2);
 
     deck.frames.give();
@@ -258,6 +263,29 @@ describe("a divider's gesture over the stage", () => {
     expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining(code));
     expect(deck.gesture.held()).toBe(false);
     expect(deck.gesture.getSnapshot()).toBeNull();
+  });
+
+  it("pins nothing when the track door answers a divider's press with a corner's tracks, and logs it", async () => {
+    const warn = vi.spyOn(log, "warn");
+    const corner: Pressed = { kind: "corner", rev: 1, across: trackAt(1), down: { ...trackAt(1), axis: "down" }, past: [] };
+    const measure = createStageMeasure();
+    measure.set({ area: AREA, n: 1, dock: false });
+    const frames = frameDoor();
+    const gesture = createStageGesture({
+      track: () => Promise.resolve({ kind: "answered", track: corner }),
+      frame: frames.door,
+      stage: stageOf().stage,
+      measure,
+    });
+    disposals.push(gesture.dispose);
+
+    gesture.start(PRESS);
+    await flush();
+
+    expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining("a corner's tracks"));
+    expect(frames.calls).toEqual([]);
+    expect(gesture.held()).toBe(false);
+    expect(gesture.getSnapshot()).toBeNull();
   });
 
   it("starts nothing before the stage is measured, and logs it", () => {

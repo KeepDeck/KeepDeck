@@ -9,11 +9,11 @@ import type { FrameAsk } from "./generated/arrangement/FrameAsk";
 import type { FrameRefusal } from "./generated/arrangement/FrameRefusal";
 import type { Framed } from "./generated/arrangement/Framed";
 import type { Intent } from "./generated/arrangement/Intent";
+import type { PressAsk } from "./generated/arrangement/PressAsk";
+import type { Pressed } from "./generated/arrangement/Pressed";
 import type { Snapshot } from "./generated/arrangement/Snapshot";
 import type { TileAsk } from "./generated/arrangement/TileAsk";
 import type { TileRefusal } from "./generated/arrangement/TileRefusal";
-import type { Track } from "./generated/arrangement/Track";
-import type { TrackAsk } from "./generated/arrangement/TrackAsk";
 import type { TrackRefusal } from "./generated/arrangement/TrackRefusal";
 import type { TeamId } from "./generated/lifecycle/TeamId";
 import type { StageArea } from "./generated/terminal/StageArea";
@@ -23,7 +23,8 @@ import type { StageArea } from "./generated/terminal/StageArea";
  * the app, fed what only the page knows, heard as its snapshot, asked the
  * person's intents for a team's shape, and asked for the frames the stage
  * lays its teams in, for the size a tile's terminal starts at and for the
- * track a divider pressed follows the cursor by. Its wire types are
+ * tracks a press follows the cursor by — a divider's, or the two of a
+ * corner where dividers meet. Its wire types are
  * generated from the Rust structs (./generated/arrangement).
  */
 
@@ -150,24 +151,26 @@ export async function arrangementTile(ask: TileAsk): Promise<TileAnswer> {
  * the door at all. */
 export type TrackFault = Fault<TrackRefusal>;
 
-/** A divider's track, or why none came. */
-export type TrackAnswer = { kind: "answered"; track: Track } | { kind: "fault"; fault: TrackFault };
+/** What a press rides — a divider's track, or a corner's two — or why
+ * none came. */
+export type TrackAnswer = { kind: "answered"; track: Pressed } | { kind: "fault"; fault: TrackFault };
 
-const TRACK_REFUSAL: Record<TrackRefusal["kind"], true> = { noChrome: true, noCell: true, noDivider: true };
+const TRACK_REFUSAL: Record<TrackRefusal["kind"], true> = { noChrome: true, noCell: true, noDivider: true, noCorner: true };
 
 /** Whether a thrown value is the track door's coded refusal. */
 function isTrackRefusal(value: unknown): value is TrackRefusal {
   return taggedAs(value, "kind", TRACK_REFUSAL);
 }
 
-/** The track of the divider `ask` names, laid from the machine's state the
- * door read — its `rev` on the scale `arrangementFrame`'s is said on, so a
- * frame of the same `rev` is the picture it was laid in. Never thrown: the
- * door's refusal is told from a failed call by the shape of what was thrown
- * — its code — never by a string. */
-export async function arrangementTrack(ask: TrackAsk): Promise<TrackAnswer> {
+/** What the press `ask` names rides — the divider's track, or the corner's
+ * two, as the answer's kind says — laid from the machine's state the door
+ * read: its `rev` on the scale `arrangementFrame`'s is said on, so a frame
+ * of the same `rev` is the picture it was laid in. Never thrown: the door's
+ * refusal is told from a failed call by the shape of what was thrown — its
+ * code — never by a string. */
+export async function arrangementTrack(ask: PressAsk): Promise<TrackAnswer> {
   try {
-    const track = await invoke<Track>("arrangement_track", { ask });
+    const track = await invoke<Pressed>("arrangement_track", { ask });
     return { kind: "answered", track };
   } catch (thrown) {
     return { kind: "fault", fault: faultOf(thrown, isTrackRefusal) };

@@ -25,7 +25,8 @@ use std::time::Duration;
 
 use keepdeck_arrangement::domain::chrome::{Chrome, Padding, Reference};
 use keepdeck_arrangement::domain::frame::{frame, Between, FrameAsk, FrameRefusal, StageView};
-use keepdeck_arrangement::domain::gesture::{track, TrackAsk, TrackRefusal};
+use keepdeck_arrangement::domain::gesture::corner::{corner_track, CornerAsk};
+use keepdeck_arrangement::domain::gesture::{track, PressAsk, Pressed, TrackAsk, TrackRefusal};
 use keepdeck_arrangement::domain::lead::lead_others;
 use keepdeck_arrangement::domain::machine::{
     Answered, Arrival, Intent, Member, Outcome, Refusal, Snapshot, State, TeamShape, UndoKind,
@@ -628,11 +629,12 @@ fn track_ask(before: u64, after: u64) -> TrackAsk {
 #[test]
 fn the_track_door_lays_a_divider_s_track_once_the_chrome_and_the_cell_are_in() {
     let (told, _) = channel();
+    let divider = |before, after| PressAsk::Divider(track_ask(before, after));
     let (unfed, uncelled, state, laid, none) =
-        in_the_app_saying(attached(ScrollerStyle::Overlay), told, |app| {
-            let unfed = arrangement_track(app.state(), track_ask(1, 2));
+        in_the_app_saying(attached(ScrollerStyle::Overlay), told, move |app| {
+            let unfed = arrangement_track(app.state(), divider(1, 2));
             took(app, numbered(app, Feed::Chrome { chrome: CHROME }));
-            let uncelled = arrangement_track(app.state(), track_ask(1, 2));
+            let uncelled = arrangement_track(app.state(), divider(1, 2));
             claim(app);
             cell_by_now(app).expect("the display told the cell");
             let state = took(app, numbered(app, Feed::Chrome { chrome: CHROME }));
@@ -640,8 +642,8 @@ fn the_track_door_lays_a_divider_s_track_once_the_chrome_and_the_cell_are_in() {
                 unfed,
                 uncelled,
                 state,
-                arrangement_track(app.state(), track_ask(1, 2)),
-                arrangement_track(app.state(), track_ask(2, 1)),
+                arrangement_track(app.state(), divider(1, 2)),
+                arrangement_track(app.state(), divider(2, 1)),
             )
         });
 
@@ -653,11 +655,15 @@ fn the_track_door_lays_a_divider_s_track_once_the_chrome_and_the_cell_are_in() {
         "no divider the other way"
     );
     let laid = laid.expect("a track, the chrome and the cell in");
+    let said = serde_json::to_value(&laid).expect("the answer is said");
+    let Pressed::Divider(laid) = laid else {
+        panic!("a divider's track: {laid:?}");
+    };
     assert_eq!(
-        laid,
+        *laid,
         track(&state, laid.rev, &track_ask(1, 2)).expect("a track")
     );
-    let said = serde_json::to_value(&laid).expect("the answer is said");
+    assert_eq!(said["kind"], json!("divider"));
     assert_eq!(said["axis"], json!("across"));
     assert_eq!(
         said["moving"],
@@ -674,6 +680,107 @@ fn the_track_door_lays_a_divider_s_track_once_the_chrome_and_the_cell_are_in() {
     assert_eq!(
         serde_json::to_value(TrackRefusal::NoDivider).expect("the refusal is said"),
         json!({ "kind": "noDivider" })
+    );
+}
+
+/// The corner of a team of three — in the even grid, 1 and 2 over 3 —
+/// where the divider between 1 and 2 meets the one between `down.0` and
+/// `down.1`, pressed at [`AREA`], its boundaries moving with those linked.
+fn corner_ask(down: (u64, u64)) -> CornerAsk {
+    CornerAsk {
+        frame: FrameAsk {
+            members: vec![PaneId(1), PaneId(2), PaneId(3)],
+            ..ask()
+        },
+        area: AREA,
+        across: Between {
+            before: PaneId(1),
+            after: PaneId(2),
+        },
+        down: Between {
+            before: PaneId(down.0),
+            after: PaneId(down.1),
+        },
+        alone: false,
+    }
+}
+
+/// The track door lays a corner's two tracks from the state the machine
+/// last published, asked in the page's words — refused with its code until
+/// the chrome is fed and the display told the cell, and where the dividers
+/// asked do not meet — said to the page in the wire's words.
+#[test]
+fn the_track_door_lays_a_corner_s_two_tracks_once_the_chrome_and_the_cell_are_in() {
+    let (told, _) = channel();
+    let corner = |down| PressAsk::Corner(corner_ask(down));
+    // The page's ask of the corner where the divider between 1 and 2 ends
+    // on the one below them.
+    let page = json!({
+        "kind": "corner",
+        "frame": {
+            "team": "team-1",
+            "members": ["pane-1", "pane-2", "pane-3"],
+            "view": { "hidden": [], "maximized": null },
+        },
+        "area": { "width": AREA.width, "height": AREA.height },
+        "across": { "before": "pane-1", "after": "pane-2" },
+        "down": { "before": "pane-2", "after": "pane-3" },
+        "alone": false,
+    });
+    let asked: PressAsk = serde_json::from_value(page).expect("the page's ask is read");
+    assert_eq!(asked, corner((2, 3)));
+    let (unfed, uncelled, state, laid, nowhere) =
+        in_the_app_saying(attached(ScrollerStyle::Overlay), told, move |app| {
+            let unfed = arrangement_track(app.state(), corner((2, 3)));
+            took(app, numbered(app, Feed::Chrome { chrome: CHROME }));
+            let uncelled = arrangement_track(app.state(), corner((2, 3)));
+            claim(app);
+            cell_by_now(app).expect("the display told the cell");
+            let state = took(app, numbered(app, Feed::Chrome { chrome: CHROME }));
+            (
+                unfed,
+                uncelled,
+                state,
+                arrangement_track(app.state(), asked),
+                arrangement_track(app.state(), corner((1, 2))),
+            )
+        });
+
+    assert_eq!(unfed, Err(TrackRefusal::NoChrome), "nothing fed yet");
+    assert_eq!(uncelled, Err(TrackRefusal::NoCell), "no cell told yet");
+    assert_eq!(nowhere, Err(TrackRefusal::NoCorner), "the two do not meet");
+    let laid = laid.expect("a corner's tracks, the chrome and the cell in");
+    let said = serde_json::to_value(&laid).expect("the answer is said");
+    let Pressed::Corner(tracks) = laid else {
+        panic!("a corner's tracks: {laid:?}");
+    };
+    assert_eq!(
+        *tracks,
+        corner_track(&state, tracks.rev, &corner_ask((2, 3))).expect("a corner's tracks")
+    );
+    assert_eq!(said["kind"], json!("corner"));
+    assert_eq!(said["across"]["axis"], json!("across"));
+    assert_eq!(
+        said["across"]["moving"],
+        json!([{ "before": "pane-1", "after": "pane-2" }])
+    );
+    assert_eq!(said["down"]["axis"], json!("down"));
+    assert_eq!(
+        said["down"]["moving"],
+        json!([{ "before": "pane-2", "after": "pane-3" }])
+    );
+    assert_eq!(said["past"].as_array().map(Vec::len), Some(8));
+    assert_eq!(
+        said["past"][0],
+        json!({ "across": "before", "down": null, "side": ["pane-1"] })
+    );
+    assert_eq!(
+        said["past"][7],
+        json!({ "across": "after", "down": "after", "side": ["pane-2", "pane-3"] })
+    );
+    assert_eq!(
+        serde_json::to_value(TrackRefusal::NoCorner).expect("the refusal is said"),
+        json!({ "kind": "noCorner" })
     );
 }
 
