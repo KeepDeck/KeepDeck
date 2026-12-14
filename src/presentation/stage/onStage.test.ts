@@ -140,6 +140,13 @@ describe("resolveSelectedPaneId", () => {
       resolveSelectedPaneId(panes, { select: "pane-1", minimized: ["pane-1"] }),
     ).toBeUndefined();
   });
+
+  it("is the pane a maximize shows, whatever pane behind it the deck stored, or none", () => {
+    expect(resolveSelectedPaneId(panes, { select: "pane-2", focus: ["pane-3"] })).toBe("pane-3");
+    expect(resolveSelectedPaneId(panes, { focus: ["pane-3"] })).toBe("pane-3");
+    // On loan to it: hidden by a reason, the one the maximize shows.
+    expect(resolveSelectedPaneId(panes, { select: "pane-2", focus: ["pane-3"], minimized: ["pane-3"], suspendedTray: ["pane-1"] })).toBe("pane-3");
+  });
 });
 
 describe("paneInFront", () => {

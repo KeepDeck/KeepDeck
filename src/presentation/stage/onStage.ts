@@ -95,36 +95,44 @@ export function loneLoan(
   return held !== undefined && resolveFocus(standing, view?.focus) === null ? held.id : null;
 }
 
-/** Resolve the pane the UI is actually presenting as selected: the stored
- * selection while it is live, else the first live pane — but only when a
- * suspended-tray transition hid the stored selection, or one unambiguous
- * live pane is left. Any other stale selection resolves to none. */
+/** The panes whose BODY the stage renders: the grid (`visiblePanes`), or
+ * the one its maximize shows alone. */
+function shownPanes(panes: Pane[], view: PaneVisibilityView | undefined): Pane[] {
+  const live = visiblePanes(panes, view);
+  const focused = resolveFocus(live, view?.focus);
+  return focused === null ? live : live.filter((pane) => pane.id === focused);
+}
+
+/** Resolve the pane the UI is actually presenting as selected, among the
+ * panes on screen (`shownPanes`): the stored selection while it is one of
+ * them, else the first — but only when a suspended-tray transition hid the
+ * stored selection, or one unambiguous pane is on screen, as a maximize
+ * leaves it: a pane behind the maximize is never the one the keys go to,
+ * whatever selection the deck stored. Any other stale selection resolves to
+ * none. */
 export function resolveSelectedPaneId(
   panes: Pane[],
   view: PaneVisibilityView | undefined,
 ): string | undefined {
-  const live = visiblePanes(panes, view);
-  if (live.some((pane) => pane.id === view?.select)) return view?.select;
-  if (view?.suspendedTray?.includes(view.select ?? "") || live.length === 1) {
-    return live[0]?.id;
+  const shown = shownPanes(panes, view);
+  if (shown.some((pane) => pane.id === view?.select)) return view?.select;
+  if (view?.suspendedTray?.includes(view.select ?? "") || shown.length === 1) {
+    return shown[0]?.id;
   }
   return undefined;
 }
 
 /**
- * Whether a pane BODY is rendered. Callers own the workspace/modal/overlay
- * half of visibility; this keeps DeckStage, notifications and dock context
- * on the same pane-placement decision.
+ * Whether a pane BODY is rendered (`shownPanes`). Callers own the
+ * workspace/modal/overlay half of visibility; this keeps DeckStage,
+ * notifications and dock context on the same pane-placement decision.
  */
 export function paneOnScreen(
   panes: Pane[],
   view: PaneVisibilityView | undefined,
   paneId: string,
 ): boolean {
-  const live = visiblePanes(panes, view);
-  if (!live.some((pane) => pane.id === paneId)) return false;
-  const focused = resolveFocus(live, view?.focus);
-  return focused === null || focused === paneId;
+  return shownPanes(panes, view).some((pane) => pane.id === paneId);
 }
 
 /** Whether a pane's BODY is in front of the person on this workspace's

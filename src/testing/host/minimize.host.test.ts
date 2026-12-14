@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { isJsonRecord } from "@keepdeck/plugin-api";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { StageFrame } from "../../presentation/stage/frameKey";
+import { paneHotkeyTarget } from "../../presentation/stage/hotkeyTargets";
 import { startDeck, type Deck } from "./deck";
 import { callsOf, useHost } from "./host";
 
@@ -106,6 +107,29 @@ describe("minimizing an agent and a chip's preview, on the host", () => {
     expect(view?.minimized).toEqual([first, second]);
     expect(panesOf(frameOf(d, ws))).toEqual([lead]);
     expect(d.runtime.hints.current()).toEqual({ kind: "minimizeRefused", refusal: { kind: "lastVisible" } });
+  });
+
+  it("keeps the chords on the member on loan a maximize shows when the tray takes another, though one more stands behind it: the frame of its maximize, and the target it", async () => {
+    const d = (deck = await startDeck(host()));
+    d.updateSettings({ suspendedAgentPlacement: "tray" });
+    const { ws, lead, second } = await teamUp(d);
+    const stage = d.runtime.stageActions;
+    expect(await stage.minimize(ws.id, second)).toEqual(DONE);
+    expect(await stage.flipMaximized(ws.id, lead)).toEqual(DONE);
+    expect(await stage.show(ws.id, second)).toEqual(DONE);
+    expect(viewOf(d, ws)).toMatchObject({ focus: [second], minimized: [second], select: second });
+
+    expect(await d.runtime.orchestrator.suspend(ws.id, lead)).toMatchObject({ kind: "suspending" });
+    await host().until(
+      "the lead is asleep in the tray",
+      () => d.phase(lead) === "suspended" && d.settled() && (viewOf(d, ws)?.suspendedTray ?? []).includes(lead),
+      15_000,
+    );
+
+    expect(viewOf(d, ws)).toMatchObject({ focus: [second], minimized: [second], suspendedTray: [lead] });
+    expect(frameOf(d, ws)?.ask.view).toEqual({ hidden: [lead], maximized: second });
+    const state = d.runtime.deckStore.getSnapshot();
+    expect(paneHotkeyTarget(state.workspaces, ws.id, state.viewByWs, [])?.paneId).toBe(second);
   });
 
   it("lays a chip's preview through the real frame door — the tiles a show of its agent would change, the deck not written — and asks the door again on the next hover", async () => {
