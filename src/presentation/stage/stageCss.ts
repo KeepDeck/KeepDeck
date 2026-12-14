@@ -81,6 +81,10 @@ export function tileStyle(tile: Tile): TileStyle {
  * lines across the box's width, one down on those down its height. */
 const LINES_OF: Record<SplitAxis, Axis> = { across: "x", down: "y" };
 
+/** The axis of the lines a split along `axis` lays its boundaries on — the
+ * axis they move along: `x` for a split across, `y` for one down. */
+export const lineAxis = (axis: SplitAxis): Axis => LINES_OF[axis];
+
 /** A divider's handle's box: where its line stands, and its length along
  * the line, from the edge it starts at — `left`, `top` and `height` for a
  * line across, `left`, `top` and `width` for one down. Its depth across

@@ -8,7 +8,7 @@ import type { Rider } from "../../ipc/generated/arrangement/Rider";
 import type { Tile } from "../../ipc/generated/arrangement/Tile";
 import type { Track } from "../../ipc/generated/arrangement/Track";
 import type { Way } from "../../ipc/generated/arrangement/Way";
-import { boundaryStyle, dividerStyle, gestureLine, OFF_GRID, placesOf, riddenFrame, tileStyle } from "./stageCss";
+import { boundaryStyle, dividerStyle, gestureLine, lineAxis, OFF_GRID, placesOf, riddenFrame, tileStyle } from "./stageCss";
 
 /**
  * Three members in rows of two and one, as the arrangement lays them under a
@@ -349,6 +349,13 @@ describe("dividerStyle", () => {
     expect(at(three.dividers[1], 742, 470)).toEqual([368, 0, null, 229]);
     expect(at(three.dividers[0], 742, 470)).toEqual([6, 229, 730, null]);
     expect(at(three.dividers[1], 1382, 870)).toEqual([688, 0, null, 429]);
+  });
+});
+
+describe("lineAxis", () => {
+  it("lays a split across on the lines across the box, x, and one down on those down it, y", () => {
+    expect(lineAxis("across")).toBe("x");
+    expect(lineAxis("down")).toBe("y");
   });
 });
 

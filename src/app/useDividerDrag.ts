@@ -40,7 +40,7 @@ import {
 } from "react";
 import type { Divider } from "../ipc/generated/arrangement/Divider";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
-import { gestureLine, type LineProperty } from "../presentation/stage/stageCss";
+import { gestureLine, lineAxis, type LineProperty } from "../presentation/stage/stageCss";
 import { gestureView, trackPoint } from "../presentation/stage/trackPoint";
 import { STAGE_DRAG_START_PX, useDragManager } from "../ui/dragManager";
 import { useRuntimePart } from "./runtimeContext";
@@ -145,8 +145,7 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
       const { workspaceId: on, ask: framed } = latest.current;
       if (framed === null) return;
       const asked: GestureAsk = { workspaceId: on, team: framed.team, ask: framed, between: divider.between, alone: event.altKey };
-      const along = divider.axis === "across" ? "x" : "y";
-      const own: Press = { end: () => {}, along, travel: null, frame: 0, started: false };
+      const own: Press = { end: () => {}, along: lineAxis(divider.axis), travel: null, frame: 0, started: false };
       const end = drags.start(event.nativeEvent, {
         source: "divider",
         tiles: [divider.between.before, divider.between.after],
