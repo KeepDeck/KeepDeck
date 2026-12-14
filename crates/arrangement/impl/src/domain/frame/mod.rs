@@ -21,9 +21,12 @@
 //!   frame names the members whose tiles change: new to the tiles, or
 //!   standing at other edges or with another hole — so a tray's row that
 //!   comes or goes changes every tile.
+//! - AN AREA COUNTS THE CELLS. Asked at the stage's area, with the display's
+//!   cell held, each tile says the cells its hole holds there — the count a
+//!   first size is given by, to the bit. With no area or no cell, none.
 
 use keepdeck_lifecycle_api::{PaneId, TeamId};
-use keepdeck_terminal_api::HoleForm;
+use keepdeck_terminal_api::{cells_in, CellFacts, Fit, HoleForm, StageArea};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -91,6 +94,11 @@ pub struct Tile {
     pub top: Edge,
     pub bottom: Edge,
     pub hole: HoleForm,
+    /// Asked at the stage's area, with the display's cell held: the cells
+    /// the hole holds there. None otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cells: Option<Fit>,
 }
 
 /// A team's frame: the lines `across` the box's width and `down` its height
@@ -155,16 +163,45 @@ pub fn frame(chrome: &Chrome, ask: &FrameAsk, shape: &Shape) -> Frame {
 /// The frames of `asks`, in their order, as of the arrangement's `state`
 /// of version `rev`: each team in its shape as `state` reconciles it with
 /// the members asked, laid with its chrome — none while there is no chrome
-/// to lay them with.
-pub fn framed(state: &State, rev: u64, asks: &[FrameAsk]) -> Result<Framed, FrameRefusal> {
+/// to lay them with. Asked at the stage's `area`, with `state`'s cell, each
+/// tile with the cells its hole holds there.
+pub fn framed(
+    state: &State,
+    rev: u64,
+    asks: &[FrameAsk],
+    area: Option<StageArea>,
+) -> Result<Framed, FrameRefusal> {
     let chrome = state.chrome.as_ref().ok_or(FrameRefusal::NoChrome)?;
+    let counted = area.zip(state.cell);
     Ok(Framed {
         rev,
         frames: asks
             .iter()
-            .map(|ask| frame(chrome, ask, &state.shape_of(&ask.team, &ask.members)))
+            .map(|ask| {
+                let laid = frame(chrome, ask, &state.shape_of(&ask.team, &ask.members));
+                match &counted {
+                    Some((area, cell)) => cells_at(laid, area, cell),
+                    None => laid,
+                }
+            })
             .collect(),
     })
+}
+
+/// `frame` with each tile's cells: its hole counted at the stage's `area`
+/// with the display's `cell` — the one count, as a first size is counted.
+fn cells_at(frame: Frame, area: &StageArea, cell: &CellFacts) -> Frame {
+    Frame {
+        tiles: frame
+            .tiles
+            .into_iter()
+            .map(|tile| Tile {
+                cells: Some(cells_in(&tile.hole, area, cell)),
+                ..tile
+            })
+            .collect(),
+        ..frame
+    }
 }
 
 /// The frame of a team of `members`, in the deck's order, shown in `view`
@@ -204,6 +241,7 @@ pub(super) fn lay(chrome: &Chrome, members: &[PaneId], view: &StageView, shape: 
                     span(&across.lines, left, right),
                     span(&down.lines, top, bottom),
                 ),
+                cells: None,
             },
         )
         .collect();

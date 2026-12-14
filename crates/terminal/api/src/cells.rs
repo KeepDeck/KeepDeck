@@ -15,11 +15,15 @@
 #[cfg(test)]
 mod tests;
 
+use serde::Serialize;
+use ts_rs::TS;
+
 use crate::{CellFacts, Grid, HoleForm, StageArea};
 
 /// A hole's count: the `grid` a terminal shown in it is sized to, and
 /// whether the hole holds a `whole` cell both ways.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "terminal/")]
 pub struct Fit {
     pub grid: Grid,
     pub whole: bool,

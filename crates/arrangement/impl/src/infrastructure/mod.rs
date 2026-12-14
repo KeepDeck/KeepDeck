@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use keepdeck_fsm_runtime::request::{PendingReplies, Requester, Response};
 use keepdeck_fsm_runtime::{At, Runtime};
 use keepdeck_lifecycle_api::{PaneId, TeamId};
-use keepdeck_terminal_api::CellFacts;
+use keepdeck_terminal_api::{CellFacts, StageArea};
 use tokio::sync::watch;
 
 use crate::domain::chrome::Reference;
@@ -136,10 +136,16 @@ impl Arrangement {
 
     /// The frames of `asks`, laid from the state last published — its
     /// chrome, and each team's shape reconciled with the members asked —
-    /// under its version. Answered at once: the machine is not waited for.
-    pub fn frame(&self, asks: &[FrameAsk]) -> Result<Framed, FrameRefusal> {
+    /// under its version; asked at the stage's `area`, each tile with its
+    /// cells there, counted with the cell the state holds. Answered at
+    /// once: the machine is not waited for.
+    pub fn frame(
+        &self,
+        asks: &[FrameAsk],
+        area: Option<StageArea>,
+    ) -> Result<Framed, FrameRefusal> {
         let (state, version) = self.published();
-        framed(&state, version, asks)
+        framed(&state, version, asks, area)
     }
 
     /// The first size of the tile `ask` names, from the state last

@@ -6,8 +6,9 @@
 //! display says a hole's cells are counted with reaches the machine in the
 //! call the display says it in, a tile's hole comes back from the page to
 //! the bit, the tile door gives a first size only for a stage measured in
-//! the window settled now, and a terminal opened at it hears no size from
-//! its first layout. And on the machine alone, started as setup starts it
+//! the window settled now, the frame door asked at the stage's area gives
+//! each tile the grid the tile door sizes it by, and a terminal opened at
+//! it hears no size from its first layout. And on the machine alone, started as setup starts it
 //! on the test's home: the feed door numbers the page's messages and
 //! answers a fork's arrival once it is in the shapes' file, which the
 //! machine started again stands the fork by; the member the page seats at
@@ -149,9 +150,9 @@ fn the_machine_the_app_starts_judges_in_the_window_s_least_frame() {
 #[test]
 fn the_chrome_fed_through_the_door_is_what_the_frame_door_lays_with() {
     let (unfed, fed) = in_the_app(|app| {
-        let unfed = arrangement_frame(app.state(), vec![ask()]);
+        let unfed = arrangement_frame(app.state(), vec![ask()], None);
         took(app, numbered(app, Feed::Chrome { chrome: CHROME }));
-        (unfed, arrangement_frame(app.state(), vec![ask()]))
+        (unfed, arrangement_frame(app.state(), vec![ask()], None))
     });
 
     assert_eq!(unfed, Err(FrameRefusal::NoChrome), "nothing fed yet");
@@ -183,8 +184,8 @@ fn the_frame_door_says_which_tiles_change_only_when_asked_with_the_view_it_was_i
     let (asked, plain) = in_the_app(move |app| {
         took(app, numbered(app, Feed::Chrome { chrome: CHROME }));
         (
-            arrangement_frame(app.state(), vec![asked]),
-            arrangement_frame(app.state(), vec![plain]),
+            arrangement_frame(app.state(), vec![asked], None),
+            arrangement_frame(app.state(), vec![plain], None),
         )
     });
 
@@ -556,6 +557,50 @@ fn the_tile_door_sizes_only_a_stage_measured_in_the_window_settled_now() {
     assert_eq!(anew[2], window, "measured in no view");
 }
 
+/// The frame door, asked at the stage's area once the display told the
+/// cell, gives each tile the cells its hole holds there: the grid the tile
+/// door sizes it by, to the bit, said to the page with whether a whole cell
+/// fits. Asked without an area, its answer says nothing of cells.
+#[test]
+fn the_frame_door_asked_at_the_stage_s_area_gives_each_tile_the_tile_door_s_grid() {
+    let (told, _) = channel();
+    let (sized, counted, plain) =
+        in_the_app_saying(attached(ScrollerStyle::Overlay), told, |app| {
+            claim(app);
+            cell_by_now(app).expect("the display told the cell");
+            read_by_now(app);
+            let n = window_once(app, |state| state.phase().settled).1.n;
+            (
+                arrangement_tile(app.state(), app.state(), tile_ask(Some(n))),
+                arrangement_frame(app.state(), vec![ask()], Some(AREA)),
+                arrangement_frame(app.state(), vec![ask()], None),
+            )
+        });
+
+    let Ok(FirstSize::Ready { grid }) = sized else {
+        panic!("no first size: {sized:?}");
+    };
+    let counted = counted.expect("a frame, the chrome in");
+    let tile = counted.frames[0]
+        .tiles
+        .iter()
+        .find(|tile| tile.pane == PaneId(2))
+        .expect("pane 2 is on a tile");
+    assert_eq!(tile.cells.map(|fit| fit.grid), Some(grid));
+    let said = serde_json::to_value(&counted).expect("the answer is said");
+    assert_eq!(
+        said["frames"][0]["tiles"][1]["cells"],
+        json!({ "grid": { "cols": grid.cols, "rows": grid.rows }, "whole": true })
+    );
+    let said =
+        serde_json::to_value(plain.expect("a frame, the chrome in")).expect("the answer is said");
+    let laid = said["frames"][0]["tiles"][1]
+        .as_object()
+        .expect("a tile is an object");
+    assert!(laid.contains_key("hole"), "{laid:?}");
+    assert!(!laid.contains_key("cells"), "{laid:?}");
+}
+
 /// The one view the terminal's test lays out.
 const VIEW: ViewId = ViewId(1);
 
@@ -603,7 +648,7 @@ fn a_terminal_opened_at_its_tile_s_first_size_hears_no_size_from_its_first_layou
         let Ok(FirstSize::Ready { grid }) = first else {
             panic!("no first size: {first:?}");
         };
-        let framed = arrangement_frame(app.state(), vec![ask()]).expect("the chrome is in");
+        let framed = arrangement_frame(app.state(), vec![ask()], None).expect("the chrome is in");
         let hole = framed.frames[0]
             .tiles
             .iter()
@@ -990,7 +1035,7 @@ fn the_frame_door_lays_a_team_in_the_shape_kept_for_it() {
         },
         was: None,
     };
-    let framed = arrangement_frame(app.state(), vec![ask.clone()]).expect("the chrome is in");
+    let framed = arrangement_frame(app.state(), vec![ask.clone()], None).expect("the chrome is in");
 
     let arranged = frame(&CHROME, &ask, &Shape::Custom(arranged()));
     assert_ne!(arranged, frame(&CHROME, &ask, &Shape::Even));
@@ -1047,7 +1092,8 @@ fn the_frame_door_asked_after_the_ask_door_lays_the_team_as_its_answer_made_it()
         },
         was: None,
     };
-    let framed = || arrangement_frame(app.state(), vec![ask.clone()]).expect("the chrome is in");
+    let framed =
+        || arrangement_frame(app.state(), vec![ask.clone()], None).expect("the chrome is in");
 
     let led = asked(app, Intent::LeadOthers);
     let laid = framed();

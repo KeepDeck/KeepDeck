@@ -11,6 +11,7 @@ use keepdeck_arrangement::domain::tile::{FirstSize, TileAsk, TileRefusal};
 use keepdeck_arrangement::infrastructure::Arrangement;
 use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle_api::TeamId;
+use keepdeck_terminal_api::StageArea;
 use keepdeck_window::infrastructure::WindowFrame;
 use serde::Serialize;
 use tauri::ipc::Channel;
@@ -82,13 +83,15 @@ pub fn arrangement_subscribe(arrangement: State<'_, Arrangement>, on_snapshot: C
 }
 
 /// The frames of `asks`, in their order, laid from the state the machine
-/// last published — or the code why none is given.
+/// last published — asked at the stage's `area`, each tile with its cells
+/// there — or the code why none is given.
 #[tauri::command]
 pub fn arrangement_frame(
     arrangement: State<'_, Arrangement>,
     asks: Vec<FrameAsk>,
+    area: Option<StageArea>,
 ) -> Result<Framed, FrameRefusal> {
-    arrangement.frame(&asks)
+    arrangement.frame(&asks, area)
 }
 
 /// The first size of the tile `ask` names, from the state the machine last

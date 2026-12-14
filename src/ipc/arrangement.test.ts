@@ -113,10 +113,18 @@ describe("arrangement ipc", () => {
       kind: "fault",
       fault: { kind: "refused", why: { kind: "noChrome" } },
     });
-    expect(invoke).toHaveBeenCalledWith("arrangement_frame", { asks: [] });
+    expect(invoke).toHaveBeenCalledWith("arrangement_frame", { asks: [], area: null });
     for (const thrown of [{ kind: "notAMember" }, "noChrome", undefined]) {
       invoke.mockRejectedValueOnce(thrown);
       await expect(arrangementFrame([])).resolves.toEqual({ kind: "fault", fault: { kind: "unreachable" } });
     }
+  });
+
+  it("arrangementFrame asks at the stage's area when given one, and passes the frames through", async () => {
+    const framed = { rev: 4, frames: [] };
+    invoke.mockResolvedValueOnce(framed);
+    const area = { width: 1382, height: 870 };
+    await expect(arrangementFrame([], area)).resolves.toEqual({ kind: "framed", framed });
+    expect(invoke).toHaveBeenCalledWith("arrangement_frame", { asks: [], area });
   });
 });

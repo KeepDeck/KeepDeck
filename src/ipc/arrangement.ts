@@ -13,6 +13,7 @@ import type { Snapshot } from "./generated/arrangement/Snapshot";
 import type { TileAsk } from "./generated/arrangement/TileAsk";
 import type { TileRefusal } from "./generated/arrangement/TileRefusal";
 import type { TeamId } from "./generated/lifecycle/TeamId";
+import type { StageArea } from "./generated/terminal/StageArea";
 
 /**
  * The arrangement's Rust surface (keepdeck-arrangement): the one machine of
@@ -100,11 +101,13 @@ function isFrameRefusal(value: unknown): value is FrameRefusal {
 }
 
 /** The frames of `asks`, in their order, as of the machine's state the door
- * read. Never thrown: the door's refusal is told from a failed call by the
- * shape of what was thrown — its code — never by a string. */
-export async function arrangementFrame(asks: readonly FrameAsk[]): Promise<FrameAnswer> {
+ * read — asked at the stage's `area`, each tile with the cells its hole
+ * holds there, once the machine holds the display's cell. Never thrown: the
+ * door's refusal is told from a failed call by the shape of what was thrown
+ * — its code — never by a string. */
+export async function arrangementFrame(asks: readonly FrameAsk[], area?: StageArea): Promise<FrameAnswer> {
   try {
-    const framed = await invoke<Framed>("arrangement_frame", { asks });
+    const framed = await invoke<Framed>("arrangement_frame", { asks, area: area ?? null });
     return { kind: "framed", framed };
   } catch (thrown) {
     return { kind: "fault", fault: faultOf(thrown, isFrameRefusal) };

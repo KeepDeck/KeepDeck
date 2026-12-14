@@ -1,17 +1,20 @@
 use std::collections::BTreeMap;
 
 use keepdeck_lifecycle_api::{PaneId, TeamId};
+use keepdeck_terminal_api::{cells_in, Grid, StageArea};
 use proptest::collection::vec;
 use proptest::prelude::*;
 
-use super::{frame, framed, Frame, FrameAsk, FrameRefusal, Line, StageView};
+use super::{frame, framed, Frame, FrameAsk, FrameRefusal, Line, StageView, Tile};
 use crate::domain::chrome::{Chrome, Padding, Reference};
 use crate::domain::even;
 use crate::domain::lead::lead_others;
-use crate::domain::machine::{Row, State};
+use crate::domain::machine::{Row, State, Store};
 use crate::domain::reconcile::{reconcile, Member};
 use crate::domain::shape::tests::{leaf, split, tree_of, Seeded};
 use crate::domain::shape::{Axis, Kept, Shape, Tree};
+use crate::domain::tile::tests::{CELL, CHROME};
+use crate::domain::tile::{first_size, FirstSize, StageMeasure, TileAsk};
 
 /// Far below a pixel, far above f64's noise on a box of a few thousand.
 const EPSILON: f64 = 1e-9;
@@ -284,7 +287,7 @@ fn holding(chrome: Option<Chrome>) -> State {
 #[test]
 fn no_chrome_no_frames() {
     assert_eq!(
-        framed(&holding(None), 3, &[ask(&[1], &[], None)]),
+        framed(&holding(None), 3, &[ask(&[1], &[], None)], None),
         Err(FrameRefusal::NoChrome)
     );
 }
@@ -296,7 +299,7 @@ fn frames_answer_their_asks_in_order_as_of_the_rev() {
         ask(&[4], &[], None),
         ask(&[5, 6], &[6], None),
     ];
-    let answer = framed(&holding(Some(uneven())), 7, &asks).expect("a chrome lays frames");
+    let answer = framed(&holding(Some(uneven())), 7, &asks, None).expect("a chrome lays frames");
     assert_eq!(answer.rev, 7);
     let each: Vec<Frame> = asks.iter().map(|ask| evenly(&uneven(), ask)).collect();
     assert_eq!(answer.frames, each);
@@ -335,7 +338,7 @@ fn frames_are_laid_in_each_team_s_shape_as_the_arrangement_reconciles_it() {
         other.team = TeamId("team-2".into());
         other
     }];
-    let answer = framed(&state, 2, &asks).expect("a chrome lays frames");
+    let answer = framed(&state, 2, &asks, None).expect("a chrome lays frames");
     let stood = split(
         Axis::Across,
         vec![(3.0, leaf(1)), (2.0, column(&[2, 4, 3]))],
@@ -348,6 +351,168 @@ fn frames_are_laid_in_each_team_s_shape_as_the_arrangement_reconciles_it() {
         ],
         "the fork after its source; a team with no row in the even grid"
     );
+}
+
+/// The stage of a window 1440 × 900: the window less the strip's column
+/// and the deck's bar of [`CHROME`].
+const WIDE: StageArea = StageArea {
+    width: 1382.0,
+    height: 870.0,
+};
+
+/// The team of the five members lead and others is laid for: the lead 1,
+/// then 2, 3, 4 and the analyst 5 in the deck's order.
+const FIVE: [u64; 5] = [1, 2, 3, 4, 5];
+
+/// The arrangement holding the tile door's facts — [`CHROME`], [`CELL`]
+/// and the teams' shapes read — with team 1 of [`FIVE`] arranged lead and
+/// others: the lead at the left, the four others stacked at its right.
+fn lead_and_others() -> State {
+    let team = TeamId("team-1".into());
+    let members: Vec<Member> = FIVE
+        .iter()
+        .map(|&id| Member {
+            pane: PaneId(id),
+            lead: id == 1,
+        })
+        .collect();
+    let shape = Shape::Custom(lead_others(PaneId(1), &members));
+    let mut state = State {
+        cell: Some(CELL),
+        chrome: Some(CHROME),
+        store: Store::Read { writable: true },
+        ..State::new(REFERENCE)
+    };
+    state.rosters.insert(team.clone(), members);
+    state.rows.insert(team, Row { shape, undo: None });
+    state
+}
+
+/// The grid each tile of team 1 of [`lead_and_others`] holds, `hidden`
+/// off the tiles, as its frame asked at the stage of a window 1440 × 900
+/// counts it.
+fn cells_at_wide(hidden: &[u64]) -> Vec<(PaneId, Grid)> {
+    let answer = framed(
+        &lead_and_others(),
+        1,
+        &[ask(&FIVE, hidden, None)],
+        Some(WIDE),
+    )
+    .expect("a chrome lays frames");
+    answer.frames[0]
+        .tiles
+        .iter()
+        .map(|tile| (tile.pane, tile.cells.expect("counted at the area").grid))
+        .collect()
+}
+
+#[test]
+fn a_frame_asked_at_the_stage_s_area_says_the_size_each_tile_has_there() {
+    let grid = |cols, rows| Grid { cols, rows };
+    let each = |ids: &[u64], at: Grid| -> Vec<(PaneId, Grid)> {
+        ids.iter().map(|&id| (PaneId(id), at)).collect()
+    };
+    // Every member on a tile: the lead 102 × 52, the others 67 × 11.
+    let mut whole = each(&[1], grid(102, 52));
+    whole.extend(each(&[2, 3, 4, 5], grid(67, 11)));
+    assert_eq!(cells_at_wide(&[]), whole);
+    // From here a member is off the tiles: the tray's row stands, 30 px of
+    // every tile's height. The four others minimized: the lead alone.
+    assert_eq!(cells_at_wide(&[2, 3, 4, 5]), each(&[1], grid(171, 50)));
+    // The lead minimized: its group goes whole, the stack takes the width.
+    assert_eq!(cells_at_wide(&[1]), each(&[2, 3, 4, 5], grid(171, 10)));
+    // The analyst minimized: the lead keeps its column, three share the
+    // stack.
+    let mut stack = each(&[1], grid(102, 50));
+    stack.extend(each(&[2, 3, 4], grid(67, 15)));
+    assert_eq!(cells_at_wide(&[5]), stack);
+}
+
+/// Asked at the stage's area with the display's cell held, each tile holds
+/// the count of its hole there — the grid the tile door gives its first
+/// size, to the bit — and the frame is otherwise the frame laid without an
+/// area: the even grid's and the person's arrangement's alike, whoever is
+/// off the tiles or shown alone.
+#[test]
+fn each_tile_at_an_area_holds_the_cells_the_tile_door_sizes_it_by() {
+    let state = lead_and_others();
+    // Decimal CSS px, as a stage sized by a cascade in rem measures.
+    let area = StageArea {
+        width: 1013.37,
+        height: 641.9,
+    };
+    let other = |hidden: &[u64], maximized| FrameAsk {
+        team: TeamId("team-2".into()),
+        ..ask(&[6, 7, 8, 9, 10, 11, 12], hidden, maximized)
+    };
+    let asks = [
+        ask(&FIVE, &[], None),
+        ask(&FIVE, &[5], None),
+        ask(&FIVE, &[1, 3], None),
+        ask(&FIVE, &[], Some(4)),
+        other(&[], None),
+        other(&[7, 11], None),
+        other(&[], Some(9)),
+    ];
+    let counted = framed(&state, 4, &asks, Some(area)).expect("a chrome lays frames");
+    let laid = framed(&state, 4, &asks, None).expect("a chrome lays frames");
+    let mut tiles = 0;
+    for ((ask, at), plain) in asks.iter().zip(&counted.frames).zip(&laid.frames) {
+        for tile in &at.tiles {
+            let fit = tile.cells.expect("counted at the area");
+            assert_eq!(fit, cells_in(&tile.hole, &area, &CELL), "{ask:?}");
+            let door = TileAsk {
+                team: ask.team.clone(),
+                pane: tile.pane,
+                members: ask.members.clone(),
+                view: ask.view.clone(),
+                stage: Some(StageMeasure {
+                    area,
+                    n: Some(1),
+                    dock: false,
+                }),
+                dock: false,
+            };
+            assert_eq!(
+                first_size(&door, Some(1), &state),
+                Ok(FirstSize::Ready { grid: fit.grid }),
+                "pane {:?} of {ask:?}",
+                tile.pane
+            );
+            tiles += 1;
+        }
+        let uncounted = Frame {
+            tiles: at
+                .tiles
+                .iter()
+                .map(|&tile| Tile {
+                    cells: None,
+                    ..tile
+                })
+                .collect(),
+            ..at.clone()
+        };
+        assert_eq!(&uncounted, plain, "{ask:?}");
+    }
+    assert_eq!(tiles, 5 + 4 + 3 + 1 + 7 + 5 + 1, "every tile is counted");
+}
+
+#[test]
+fn without_an_area_or_a_cell_no_tile_says_its_cells() {
+    let asks = [ask(&FIVE, &[5], None), ask(&FIVE, &[], Some(2))];
+    let uncelled = State {
+        cell: None,
+        ..lead_and_others()
+    };
+    for (state, area, why) in [
+        (lead_and_others(), None, "no area"),
+        (uncelled, Some(WIDE), "no cell"),
+    ] {
+        let answer = framed(&state, 1, &asks, area).expect("a chrome lays frames");
+        let tiles: Vec<_> = answer.frames.iter().flat_map(|laid| &laid.tiles).collect();
+        assert_eq!(tiles.len(), 4 + 1, "{why}");
+        assert!(tiles.iter().all(|tile| tile.cells.is_none()), "{why}");
+    }
 }
 
 /// Lead on the left at 3 against 2, a column of three on the right, its

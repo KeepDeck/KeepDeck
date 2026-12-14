@@ -88,7 +88,7 @@ async fn until(arrangement: &Arrangement, fact: impl Fn(&State) -> bool) -> (u64
 async fn the_frame_door_refuses_until_the_page_fed_its_chrome() {
     let (_home, arrangement) = started();
     assert_eq!(
-        arrangement.frame(&[ask("team-1", &[1, 2])]),
+        arrangement.frame(&[ask("team-1", &[1, 2])], None),
         Err(FrameRefusal::NoChrome)
     );
 }
@@ -143,7 +143,7 @@ async fn the_frames_come_in_the_order_asked_as_of_the_state_published() {
 
     let asks = [ask("team-2", &[4, 5, 6]), ask("team-1", &[1])];
     let framed = arrangement
-        .frame(&asks)
+        .frame(&asks, None)
         .expect("frames, once the chrome is in");
     assert_eq!(
         framed.rev, version,
