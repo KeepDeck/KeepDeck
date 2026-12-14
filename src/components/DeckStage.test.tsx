@@ -4,7 +4,15 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentStatusEvent } from "@keepdeck/plugin-api";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
-import { createAgentStatusTracker, createTrayPreview } from "../app/testing";
+import {
+  createAgentStatusTracker,
+  createStageGesture,
+  createStageMeasure,
+  createTrayPreview,
+  frameDoor,
+  shownFrame,
+  trackDoor,
+} from "../app/testing";
 
 /** The tracker the panes under DeckStage read activity from. A mutable
  * binding so the frames describe can report live activity; that describe
@@ -22,6 +30,12 @@ vi.mock("./agent/AgentTerminal", () => ({
 vi.mock("./agent/AgentPane", async (importOriginal) => {
   const real = await importOriginal<typeof AgentPaneModule>();
   return { ...real, AgentPane: vi.fn(real.AgentPane) };
+});
+// The real handle, its props recorded: where it stands is CSS the test DOM
+// will not hold either.
+vi.mock("./deck/Divider", async (importOriginal) => {
+  const real = await importOriginal<typeof DividerModule>();
+  return { ...real, Divider: vi.fn(real.Divider) };
 });
 
 // A pane READS its process state from the session registry; stand in for it so
@@ -105,6 +119,12 @@ vi.mock("../app/useRoleCatalog", async () => {
 import { AgentTerminal } from "./agent/AgentTerminal";
 import { AgentPane } from "./agent/AgentPane";
 import type * as AgentPaneModule from "./agent/AgentPane";
+import { Divider } from "./deck/Divider";
+import type * as DividerModule from "./deck/Divider";
+import { DIVIDER_WORDS } from "../presentation/arrangementWords";
+import { dividerStyle } from "../presentation/stage/stageCss";
+import { pointerEvent } from "../ui/dragManager.test-support";
+import type { Divider as DividerAt } from "../ipc/generated/arrangement/Divider";
 import { NO_TEAMS_WORD } from "../presentation/stageView";
 import { SHAPE_WORDS } from "../presentation/arrangementWords";
 import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
@@ -702,6 +722,118 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
       window.dispatchEvent(new Event("resize"));
     });
     expect(commits).toHaveLength(before);
+  });
+});
+
+describe("DeckStage — a divider's handles on the open team's stage", () => {
+  let root: Root;
+
+  beforeEach(() => {
+    document.body.innerHTML = "<div id='host'></div>";
+    root = createRoot(present(document.getElementById("host"), "the #host element"));
+    vi.mocked(Divider).mockClear();
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    // The press let go, whatever a case left of it.
+    window.dispatchEvent(pointerEvent("pointerup"));
+    vi.unstubAllGlobals();
+  });
+
+  /** The divider between each two neighbours a frame shows, side by side,
+   * on its third line across. */
+  const between = (before: string, after: string): DividerAt => ({
+    between: { before, after },
+    axis: "across",
+    line: 2,
+    from: { line: 0, px: 0 },
+    to: { line: 1, px: -6 },
+  });
+  /** The frame of `ask` as the arrangement lays its gaps: a divider between
+   * each two members it shows — none for a frame of one tile, a maximize
+   * among them. */
+  const divided = (ask: FrameAsk): Frame => {
+    const frame = shownFrame(ask);
+    const panes = frame.tiles.map((tile) => tile.pane);
+    return {
+      ...frame,
+      across: [...frame.across, { of: 0.5, px: -3 }],
+      dividers: panes.slice(1).map((after, at) => between(panes[at], after)),
+    };
+  };
+  const frameOf = (ws: Workspace, view: WorkspaceView | undefined) => {
+    const ask = askOf(ws, view);
+    return ask === null ? null : { ask, frame: divided(ask) };
+  };
+
+  const render = (overrides: DeckStageOverrides = {}, gesture?: Parameters<typeof stageElement>[3]) =>
+    act(() => root.render(stageElement(props({ workspaces: twoWorkspaces, frameOf, ...overrides }), statusTracker, undefined, gesture)));
+
+  const handles = (wsId: string) => [...document.querySelectorAll<HTMLElement>(`main:nth-of-type(${wsId === "ws-1" ? 1 : 2}) .deck__grid > .deck__divider`)];
+  /** The props of each handle the last render drew. */
+  const drawn = () => vi.mocked(Divider).mock.calls.slice(-handles("ws-1").length).map(([handle]) => handle);
+
+  it("draws a handle in each gap of the open team's frame, where the frame puts it, with the handle's hint", () => {
+    render();
+    expect(handles("ws-1")).toHaveLength(1);
+    expect(handles("ws-1")[0].getAttribute("role")).toBe("separator");
+    expect(drawn()).toEqual([
+      expect.objectContaining({ style: dividerStyle(between("pane-1", "pane-2")), axis: "across", hint: DIVIDER_WORDS.hint }),
+    ]);
+  });
+
+  it("draws none on a workspace behind the one in front", () => {
+    render();
+    expect(handles("ws-2")).toEqual([]);
+    render({ activeId: "ws-2" });
+    expect(handles("ws-1")).toEqual([]);
+    expect(handles("ws-2")).toHaveLength(1);
+  });
+
+  it("draws none under a maximize: its frame is one tile", () => {
+    render({ viewByWs: { "ws-1": { focus: ["pane-1"] } } });
+    expect(handles("ws-1")).toEqual([]);
+  });
+
+  it("draws none at the cards level: there is no frame", () => {
+    render({ viewByWs: { "ws-1": { teamOpen: undefined } } });
+    expect(document.querySelector(".team-card")).not.toBeNull();
+    expect(handles("ws-1")).toEqual([]);
+  });
+
+  it("drags a handle on the stage in front: the gesture's line on its grid, its labels over its tiles, each member by its header's name", async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => frames.push(run));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const measure = createStageMeasure();
+    measure.set({ area: { width: 1440, height: 860 }, n: 1, dock: false });
+    const gesture = createStageGesture({
+      track: trackDoor().door,
+      frame: frameDoor().door,
+      stage: { shape: () => Promise.resolve({ kind: "unanswered" }) },
+      measure,
+    });
+    render({}, gesture);
+    const [handle] = handles("ws-1");
+    act(() => void handle.dispatchEvent(pointerEvent("pointerdown", { clientX: 700, clientY: 300, buttons: 1 })));
+    // Toward pane-1, past its least size (trackAt): 50 px on, a release
+    // there minimizing it.
+    act(() => void window.dispatchEvent(pointerEvent("pointermove", { clientX: 620, clientY: 300, buttons: 1 })));
+    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    act(() => {
+      for (const run of frames.splice(0)) run(0);
+    });
+    const grid = present(document.querySelector<HTMLElement>("main:nth-of-type(1) .deck__grid"), "ws-1's grid");
+    expect(grid.style.getPropertyValue("--kd-x2")).toBe("calc(0.5 * 100% + -53px)");
+    const labels = [...grid.querySelectorAll<HTMLElement>(":scope > .deck__gesture .deck__gesture-label")];
+    // pane-1 by its header's name: the first Codex.
+    expect(labels.map((label) => [label.textContent, label.hasAttribute("data-dim")])).toEqual([
+      ["Release to minimize Codex 1", true],
+      ["", false],
+    ]);
+    expect(document.querySelector("main:nth-of-type(2) .deck__gesture")).toBeNull();
+    gesture.dispose();
   });
 });
 

@@ -20,6 +20,8 @@ import { teamNamesIn, teamOf } from "../domain/mail";
 import { Button } from "../ui/Button";
 import { gitBadge } from "../ui/gitBadge";
 import { AgentPane, type UnavailableAgent } from "./agent/AgentPane";
+import { Divider } from "./deck/Divider";
+import { GestureLabels } from "./deck/GestureLabels";
 import { MinimizedTray, type MinimizedTrayEntry } from "./deck/MinimizedTray";
 import { StagePreview } from "./deck/StagePreview";
 import { TeamCards } from "./deck/TeamCards";
@@ -32,12 +34,14 @@ import type { ShapeAsk } from "../presentation/stage/afterShape";
 import { aloneOnGrid, type StageFrame } from "../presentation/stage/frameKey";
 import { minimizeRefusal } from "../presentation/stage/minimize";
 import { onShownLoan, visiblePanes } from "../presentation/stage/onStage";
-import { boundaryStyle, OFF_GRID, placesOf } from "../presentation/stage/stageCss";
+import { boundaryStyle, dividerStyle, OFF_GRID, placesOf } from "../presentation/stage/stageCss";
+import { DIVIDER_WORDS } from "../presentation/arrangementWords";
 import { startFreshAsks, startFreshRolesOf } from "../presentation/startFreshView";
 import { useCarried } from "../app/useRosterAnswers";
 import { useRoleCatalog } from "../app/useRoleCatalog";
 import { useTrayPreview } from "../app/useTrayPreview";
 import { useWindowFocused } from "../app/useWindowFocused";
+import { useDividerDrag } from "../app/useDividerDrag";
 import { paneYoloStart } from "../presentation/paneYolo";
 import { TeamSessions } from "./deck/TeamSessions";
 import type { IntentOutcome } from "../domain/lifecycle";
@@ -45,6 +49,17 @@ import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 
 /** No catalog yet: no labels to give. */
 const NO_ROLES: readonly { id: string; label: string }[] = [];
+
+/** A pane of a workspace's `panes` by the name its header gives it; one
+ * that is none of them by its id. Titles number by the pane's ORIGINAL
+ * position, so minimizing one doesn't renumber the rest ("Claude 3" stays
+ * "Claude 3"). */
+const nameIn =
+  (panes: readonly Pane[], agents: AgentInfo[]) =>
+  (paneId: string): string => {
+    const at = panes.findIndex((pane) => pane.id === paneId);
+    return at < 0 ? paneId : paneDisplayTitle(panes[at], at, agents);
+  };
 
 interface DeckStageProps {
   workspaces: Workspace[];
@@ -199,6 +214,10 @@ interface DeckStageProps {
  * below, which shows it again. Maximize spotlights one tile, and the tiles
  * it hides are listed in that same tray, behind it — showing one of them
  * brings it into the spotlight instead of exiting maximize.
+ * In each gap the frame lays between two parts of the open team's split
+ * stands a divider's handle; its drag (`useDividerDrag`) writes the
+ * gesture's line on the grid's box and the gesture's labels over the tiles
+ * of the press's picture, with no render.
  * Under the optional Tray placement, explicitly suspended agents use the
  * same bottom shelf; each chip says why it is there. What goes over the grid — the team cards, an empty
  * team's sessions, a word — is the stage model's answer ([`stageContent`]).
@@ -264,6 +283,11 @@ export function DeckStage({
   const { preview, enter, leave } = useTrayPreview();
   // Whether the person is in the window, for every title's keyboard mark.
   const windowFocused = useWindowFocused();
+  // A divider's drag on the stage in front: its open team as the stage
+  // shows it, each member by its header's name.
+  const front = shown.find((ws) => ws.id === activeId);
+  const frontFrame = front === undefined ? null : frameOf(front, viewByWs[front.id]);
+  const drag = useDividerDrag(activeId, frontFrame?.ask ?? null, nameIn(front?.panes ?? [], agents));
   return (
     <>
       {/* An archived workspace is not on the stage, not even hidden: nothing
@@ -304,10 +328,9 @@ export function DeckStage({
           );
         }
 
-        // Titles number by the pane's ORIGINAL position, so minimizing one
-        // doesn't renumber the rest ("Claude 3" stays "Claude 3").
-        const titleOf = (pane: Pane) =>
-          paneDisplayTitle(pane, ws.panes.indexOf(pane), agents);
+        /** A member by the name its header gives it. */
+        const nameOf = nameIn(ws.panes, agents);
+        const titleOf = (pane: Pane) => nameOf(pane.id);
         const badgeOf = (pane: Pane) => {
           const cwd = paneExecutionCwd(ws, pane);
           return gitBadge(cwd ? gitHeads.get(cwd) : undefined);
@@ -372,11 +395,6 @@ export function DeckStage({
           };
         };
         const paneById = new Map(ws.panes.map((pane) => [pane.id, pane]));
-        /** A member by the name its header gives it. */
-        const nameOf = (paneId: string) => {
-          const pane = paneById.get(paneId);
-          return pane ? titleOf(pane) : paneId;
-        };
         const runs = trayRuns(chips, nameOf);
         // The shelf was read off these panes, so every chip finds its own.
         const trayEntries = chips.flatMap((chip, at) => {
@@ -489,8 +507,29 @@ export function DeckStage({
             aria-hidden={!isActive}
           >
             <div className="deck__gridwrap">
-              <div className="deck__grid" style={shown === null ? undefined : boundaryStyle(shown.frame)}>
+              <div
+                className="deck__grid"
+                ref={isActive ? drag.grid : undefined}
+                style={shown === null ? undefined : boundaryStyle(shown.frame)}
+              >
                 {ws.panes.map(renderPane)}
+                {/* A handle in each gap the open team's frame lays between
+                    two parts, on the stage in front; a frame of one tile —
+                    a maximize, one on the grid — lays none. */}
+                {isActive &&
+                  shown?.frame.dividers.map((divider) => (
+                    <Divider
+                      key={`${divider.axis}:${divider.between.before}:${divider.between.after}`}
+                      style={dividerStyle(divider)}
+                      axis={divider.axis}
+                      hint={DIVIDER_WORDS.hint}
+                      onPointerDown={(event) => drag.press(event, divider)}
+                      onDoubleClick={(event) => drag.equalize(event, divider)}
+                    />
+                  ))}
+                {/* What a divider's gesture says on the tiles, while its
+                    press's picture is pinned on this stage. */}
+                {drag.pinned?.workspaceId === ws.id && <GestureLabels frame={drag.pinned.frame} labelRef={drag.label} />}
               </div>
               {/* Over the grid, in its box: the stage a chip of this
                   workspace's shelf would make, while the pointer rests on
