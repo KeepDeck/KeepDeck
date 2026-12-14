@@ -19,9 +19,9 @@ const whole = (): HoleForm => ({ widthOf: 1, widthPx: 0, heightOf: 1, heightPx: 
  * The frame the test door answers `ask` with: a tile for each member the
  * stage shows — the maximized member alone, else the members not hidden, in
  * the deck's order — every edge on the box's own lines, its hole the
- * stage's whole area, and the tray standing while a member is off the
- * tiles. A maximized pane that is no member shows nothing alone, as the
- * crate has it.
+ * stage's whole area, no divider between them, and the tray standing while
+ * a member is off the tiles. A maximized pane that is no member shows
+ * nothing alone, as the crate has it.
  *
  * Where a tile lies is the arrangement crate's to say, and its tests hold it
  * there (crates/arrangement/impl); this double says only who is on a tile.
@@ -36,6 +36,7 @@ export function shownFrame(ask: FrameAsk): Frame {
     across: box(),
     down: box(),
     tiles: shown.map((pane) => ({ pane, left: start(), right: end(), top: start(), bottom: end(), hole: whole() })),
+    dividers: [],
     tray: shown.length < ask.members.length,
   };
 }

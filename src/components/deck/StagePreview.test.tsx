@@ -28,6 +28,7 @@ const FRAME: Frame = {
     { of: 1, px: 0 },
   ],
   tiles,
+  dividers: [],
   tray: false,
   changed: ["pane-2", "pane-3"],
 };

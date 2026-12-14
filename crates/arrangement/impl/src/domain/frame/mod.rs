@@ -24,6 +24,15 @@
 //! - AN AREA COUNTS THE CELLS. Asked at the stage's area, with the display's
 //!   cell held, each tile says the cells its hole holds there — the count a
 //!   first size is given by, to the bit. With no area or no cell, none.
+//! - A GAP BETWEEN TWO PARTS IS A DIVIDER. Wherever the frame lays the parts
+//!   of a split side by side — the rows of the even grid and the tiles of a
+//!   row, each split of the person's arrangement — the gap between two
+//!   neighbours is a divider, named by the members it stands between: the
+//!   last place of the part before it and the first of the part after, in
+//!   the tree's order. The even grid's are named in the tree [`fix`] makes
+//!   of it. A frame of one tile has none.
+//!
+//! [`fix`]: super::fix::fix
 
 use keepdeck_lifecycle_api::{PaneId, TeamId};
 use keepdeck_terminal_api::{cells_in, CellFacts, Fit, HoleForm, StageArea};
@@ -101,18 +110,43 @@ pub struct Tile {
     pub cells: Option<Fit>,
 }
 
+/// Two neighbours a divider stands between: the last place of the part
+/// before it and the first place of the part after it, in the tree's order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "arrangement/")]
+pub struct Between {
+    pub before: PaneId,
+    pub after: PaneId,
+}
+
+/// A gap between two parts of a split the person can drag: on the line
+/// `line` of its `axis`'s lines — the line the part before it ends on, the
+/// part after it starting a gap past it — from the edge `from` to `to`
+/// across it, on the other axis's lines.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, TS)]
+#[ts(export, export_to = "arrangement/")]
+pub struct Divider {
+    pub between: Between,
+    pub axis: shape::Axis,
+    pub line: u32,
+    pub from: Edge,
+    pub to: Edge,
+}
+
 /// A team's frame: the lines `across` the box's width and `down` its height
 /// — the box's own start and end first, then the boundaries between tiles —
-/// the `tiles` of the members it shows, in the deck's order, and whether the
-/// `tray` stands under the box: while a member is off the tiles — hidden, or
-/// behind the one shown alone. The page draws the tray's shelf by it, and
-/// the box gives the shelf's row up from the stage's height, in every hole.
+/// the `tiles` of the members it shows, in the deck's order, the `dividers`
+/// in the gaps between them, and whether the `tray` stands under the box:
+/// while a member is off the tiles — hidden, or behind the one shown alone.
+/// The page draws the tray's shelf by it, and the box gives the shelf's row
+/// up from the stage's height, in every hole.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
 #[ts(export, export_to = "arrangement/")]
 pub struct Frame {
     pub across: Vec<Line>,
     pub down: Vec<Line>,
     pub tiles: Vec<Tile>,
+    pub dividers: Vec<Divider>,
     pub tray: bool,
     /// Asked with `was`: the members whose tiles change from its frame, in
     /// the deck's order — a tile new to the frame, or one whose edges or
@@ -216,7 +250,7 @@ pub(super) fn lay(chrome: &Chrome, members: &[PaneId], view: &StageView, shape: 
     let padding = chrome.padding;
     let mut across = Axis::new(padding.left, padding.right, chrome.gap);
     let mut down = Axis::new(padding.top, padding.bottom, chrome.gap);
-    let spots = match shape {
+    let Laid { spots, dividers } = match shape {
         Shape::Custom(tree) => by_tree(tree, &shown, &mut across, &mut down),
         Shape::Even | Shape::Unreadable(_) => evenly(&shown, &mut across, &mut down),
     };
@@ -249,6 +283,7 @@ pub(super) fn lay(chrome: &Chrome, members: &[PaneId], view: &StageView, shape: 
         across: across.lines,
         down: down.lines,
         tiles,
+        dividers,
         tray,
         changed: None,
     }
@@ -307,17 +342,49 @@ struct Spot {
     bottom: Edge,
 }
 
-/// The spots of the members `shown`, in the even grid: row by row in the
-/// deck's order, rows of one length on the same lines.
-fn evenly(shown: &[PaneId], across: &mut Axis, down: &mut Axis) -> Vec<Spot> {
-    let rows = even::rows(shown.len());
-    let mut spots = Vec::with_capacity(shown.len());
+/// What a shape lays: the `spots` of the members it shows and the
+/// `dividers` between their parts.
+#[derive(Default)]
+struct Laid {
+    spots: Vec<Spot>,
+    dividers: Vec<Divider>,
+}
+
+/// The members `shown` laid in the even grid: row by row in the deck's
+/// order, rows of one length on the same lines — a divider between each two
+/// rows, then between each two tiles of each row, as the tree [`fix`] makes
+/// of it splits them.
+///
+/// [`fix`]: super::fix::fix
+fn evenly(shown: &[PaneId], across: &mut Axis, down: &mut Axis) -> Laid {
     let mut rest = shown;
-    for (&k, (top, bottom)) in rows.iter().zip(down.split(rows.len())) {
-        let (row, after) = rest.split_at(k);
-        rest = after;
-        for (&pane, (left, right)) in row.iter().zip(across.split(k)) {
-            spots.push(Spot {
+    let rows: Vec<&[PaneId]> = even::rows(shown.len())
+        .into_iter()
+        .map(|k| {
+            let (row, after) = rest.split_at(k);
+            rest = after;
+            row
+        })
+        .collect();
+    let heights = down.split(rows.len());
+    let mut laid = Laid::default();
+    let whole_width = (across.box_start(), across.box_end());
+    for (pair, (_, bottom)) in rows.windows(2).zip(&heights) {
+        laid.divide(pair[0], pair[1], shape::Axis::Down, *bottom, whole_width);
+    }
+    for (row, &(top, bottom)) in rows.iter().zip(&heights) {
+        let widths = across.split(row.len());
+        for (pair, (_, right)) in row.windows(2).zip(&widths) {
+            laid.divide(
+                &pair[..1],
+                &pair[1..],
+                shape::Axis::Across,
+                *right,
+                (top, bottom),
+            );
+        }
+        for (&pane, (left, right)) in row.iter().zip(widths) {
+            laid.spots.push(Spot {
                 pane,
                 left,
                 right,
@@ -326,40 +393,43 @@ fn evenly(shown: &[PaneId], across: &mut Axis, down: &mut Axis) -> Vec<Spot> {
             });
         }
     }
-    spots
+    laid
 }
 
-/// The spots of the members `shown`, in the deck's order, where `tree`
-/// holds their places: every leaf of a member not shown gone and the tree
+/// The members `shown` laid where `tree` holds their places, their spots
+/// in the deck's order: every leaf of a member not shown gone and the tree
 /// closed up (see [`Tree::keep`]), each split's span shared by its parts'
-/// weights. A member shown with no place in the tree has no tile.
-fn by_tree(tree: &Tree, shown: &[PaneId], across: &mut Axis, down: &mut Axis) -> Vec<Spot> {
+/// weights, a divider between each two of its parts. A member shown with no
+/// place in the tree has no tile.
+fn by_tree(tree: &Tree, shown: &[PaneId], across: &mut Axis, down: &mut Axis) -> Laid {
     let Some(tree) = tree.keep(&|pane| shown.contains(&pane)) else {
-        return Vec::new();
+        return Laid::default();
     };
-    let mut laid = Vec::with_capacity(shown.len());
+    let mut laid = Laid::default();
     let box_across = (across.box_start(), across.box_end());
     let box_down = (down.box_start(), down.box_end());
     place(&tree, box_across, box_down, across, down, &mut laid);
-    shown
+    let spots = shown
         .iter()
-        .filter_map(|pane| laid.iter().find(|spot| spot.pane == *pane).copied())
-        .collect()
+        .filter_map(|pane| laid.spots.iter().find(|spot| spot.pane == *pane).copied())
+        .collect();
+    Laid { spots, ..laid }
 }
 
 /// Lay `tree` from the edge `.0` to the edge `.1` of `span_across` and of
 /// `span_down`: a leaf's tile on the whole span, a split's parts side by
-/// side along its axis.
+/// side along its axis with a divider between each two, across the split's
+/// span the other way.
 fn place(
     tree: &Tree,
     span_across: (Edge, Edge),
     span_down: (Edge, Edge),
     across: &mut Axis,
     down: &mut Axis,
-    laid: &mut Vec<Spot>,
+    laid: &mut Laid,
 ) {
     match tree {
-        Tree::Leaf { pane } => laid.push(Spot {
+        Tree::Leaf { pane } => laid.spots.push(Spot {
             pane: *pane,
             left: span_across.0,
             right: span_across.1,
@@ -368,20 +438,45 @@ fn place(
         }),
         Tree::Split { axis, parts } => {
             let weights: Vec<f64> = parts.iter().map(|part| part.weight).collect();
-            match axis {
-                shape::Axis::Across => {
-                    let spans = across.weighed(span_across, &weights);
-                    for (part, span) in parts.iter().zip(spans) {
-                        place(&part.tree, span, span_down, across, down, laid);
-                    }
-                }
-                shape::Axis::Down => {
-                    let spans = down.weighed(span_down, &weights);
-                    for (part, span) in parts.iter().zip(spans) {
-                        place(&part.tree, span_across, span, across, down, laid);
-                    }
+            let (spans, other) = match axis {
+                shape::Axis::Across => (across.weighed(span_across, &weights), span_down),
+                shape::Axis::Down => (down.weighed(span_down, &weights), span_across),
+            };
+            for (pair, (_, end)) in parts.windows(2).zip(&spans) {
+                let (before, after) = (pair[0].tree.places(), pair[1].tree.places());
+                laid.divide(&before, &after, *axis, *end, other);
+            }
+            for (part, span) in parts.iter().zip(spans) {
+                match axis {
+                    shape::Axis::Across => place(&part.tree, span, span_down, across, down, laid),
+                    shape::Axis::Down => place(&part.tree, span_across, span, across, down, laid),
                 }
             }
+        }
+    }
+}
+
+impl Laid {
+    /// The divider between the part whose places, in the tree's order, are
+    /// `before` and the part after it, whose places are `after`, laid along
+    /// `axis`: on the line the part before it ends at, `end`, across the
+    /// split's span the other way, `across`. Parts with no place have none.
+    fn divide(
+        &mut self,
+        before: &[PaneId],
+        after: &[PaneId],
+        axis: shape::Axis,
+        end: Edge,
+        across: (Edge, Edge),
+    ) {
+        if let (Some(&before), Some(&after)) = (before.last(), after.first()) {
+            self.dividers.push(Divider {
+                between: Between { before, after },
+                axis,
+                line: end.line,
+                from: across.0,
+                to: across.1,
+            });
         }
     }
 }

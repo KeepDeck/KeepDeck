@@ -522,6 +522,7 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
         hole: { widthOf: 0.5, widthPx: -11, heightOf: 1, heightPx: -36 },
       },
     ],
+    dividers: [],
     tray,
   });
   /** The stage over the frame `frame` gives each open team. */
@@ -1286,6 +1287,7 @@ describe("DeckStage — what a chip's show would make of the stage", () => {
       bottom: { line: 1, px: -6 },
       hole: { widthOf: 0.5, widthPx: -11, heightOf: 1, heightPx: -36 },
     })),
+    dividers: [],
     tray: false,
     changed: ["pane-1", "pane-2"],
   };

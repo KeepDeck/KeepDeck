@@ -19,10 +19,14 @@ pub(crate) mod tests;
 use std::collections::BTreeSet;
 
 use keepdeck_lifecycle_api::PaneId;
+use serde::Serialize;
+use ts_rs::TS;
 
 /// How a split lays its parts: `Across` — left to right, side by side;
 /// `Down` — top to bottom.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "arrangement/")]
 pub enum Axis {
     Across,
     Down,

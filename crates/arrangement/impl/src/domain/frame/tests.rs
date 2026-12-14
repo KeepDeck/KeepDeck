@@ -5,9 +5,10 @@ use keepdeck_terminal_api::{cells_in, Grid, StageArea};
 use proptest::collection::vec;
 use proptest::prelude::*;
 
-use super::{frame, framed, Frame, FrameAsk, FrameRefusal, Line, StageView, Tile};
+use super::{frame, framed, Between, Edge, Frame, FrameAsk, FrameRefusal, Line, StageView, Tile};
 use crate::domain::chrome::{Chrome, Padding, Reference};
 use crate::domain::even;
+use crate::domain::fix::fix;
 use crate::domain::lead::lead_others;
 use crate::domain::machine::{Row, State, Store};
 use crate::domain::reconcile::{reconcile, Member};
@@ -1098,5 +1099,224 @@ proptest! {
         let tiles = boxes(&laid, width, height);
         let wrong = uncovered(&tiles, width, height, &chrome);
         prop_assert!(wrong.is_none(), "{}", wrong.unwrap_or_default());
+    }
+}
+
+/// The dividers of `frame`, each as the members it stands between and its
+/// axis, in the frame's order.
+fn named(frame: &Frame) -> Vec<(Between, Axis)> {
+    frame
+        .dividers
+        .iter()
+        .map(|divider| (divider.between, divider.axis))
+        .collect()
+}
+
+fn between(before: u64, after: u64) -> Between {
+    Between {
+        before: PaneId(before),
+        after: PaneId(after),
+    }
+}
+
+/// The edge `px` past the line `line`.
+fn on(line: u32, px: f64) -> Edge {
+    Edge { line, px }
+}
+
+/// The tile of `pane` in `frame`.
+fn tile_of(frame: &Frame, pane: u64) -> Tile {
+    *frame
+        .tiles
+        .iter()
+        .find(|tile| tile.pane == PaneId(pane))
+        .expect("the pane is on a tile")
+}
+
+#[test]
+fn the_even_grid_has_a_divider_between_its_rows_and_between_the_tiles_of_each_row() {
+    // Five: 1 2 3 over 4 5.
+    let laid = evenly(&uneven(), &ask(&[1, 2, 3, 4, 5], &[], None));
+    assert_eq!(
+        named(&laid),
+        [
+            (between(3, 4), Axis::Down),
+            (between(1, 2), Axis::Across),
+            (between(2, 3), Axis::Across),
+            (between(4, 5), Axis::Across),
+        ]
+    );
+    let tile = |pane| tile_of(&laid, pane);
+    let gap = uneven().gap;
+    // Between the rows: on the line the first row ends at, halfway down,
+    // the second starting a gap past it, across the whole box.
+    let rows = laid.dividers[0];
+    assert_eq!(tile(1).bottom, on(rows.line, 0.0));
+    assert_eq!(tile(4).top, on(rows.line, gap));
+    assert_eq!(laid.down[rows.line as usize].of, 0.5);
+    assert_eq!((rows.from, rows.to), (tile(1).left, tile(3).right));
+    assert_eq!((rows.from, rows.to), (tile(4).left, tile(5).right));
+    // Within a row: on the line the tile before ends at, the one after
+    // starting a gap past it, as tall as the row.
+    for (divider, (before, after)) in laid.dividers[1..].iter().zip([(1, 2), (2, 3), (4, 5)]) {
+        assert_eq!(tile(before).right, on(divider.line, 0.0));
+        assert_eq!(tile(after).left, on(divider.line, gap));
+        assert_eq!(
+            (divider.from, divider.to),
+            (tile(before).top, tile(before).bottom)
+        );
+    }
+}
+
+#[test]
+fn the_even_grid_s_dividers_name_the_pairs_of_the_tree_fix_makes_of_it() {
+    let members = [1, 2, 3, 4, 5, 6, 7];
+    let mut divided = 0;
+    for hidden in [
+        &[][..],
+        &[3],
+        &[1, 4],
+        &[7],
+        &[2, 5, 6],
+        &[1, 2, 3, 4, 5, 6],
+    ] {
+        let asked = ask(&members, hidden, None);
+        let even = evenly(&uneven(), &asked);
+        let fixed = fix(&ids(&members), &panes(&even)).expect("a team of seven");
+        let laid = arranged(&uneven(), &asked, fixed);
+        assert_eq!(named(&even), named(&laid), "hidden {hidden:?}");
+        divided += even.dividers.len();
+    }
+    // Rows of 3 3 1, 3 3, 3 2, 3 3, 2 2 and one tile: the gaps between
+    // the rows, and between the tiles of each.
+    assert_eq!(divided, 6 + 5 + 4 + 5 + 3);
+}
+
+#[test]
+fn lead_and_others_has_a_divider_beside_the_lead_and_one_between_each_two_others() {
+    let members: Vec<Member> = [1, 2, 3, 4, 5]
+        .into_iter()
+        .map(|id| Member {
+            pane: PaneId(id),
+            lead: id == 1,
+        })
+        .collect();
+    let laid = arranged(
+        &uneven(),
+        &ask(&[1, 2, 3, 4, 5], &[], None),
+        lead_others(PaneId(1), &members),
+    );
+    assert_eq!(
+        named(&laid),
+        [
+            (between(1, 2), Axis::Across),
+            (between(2, 3), Axis::Down),
+            (between(3, 4), Axis::Down),
+            (between(4, 5), Axis::Down),
+        ]
+    );
+    let tile = |pane| tile_of(&laid, pane);
+    // The lead's: the box's height; the stack's: the stack's width.
+    let lead = laid.dividers[0];
+    assert_eq!(tile(1).right, on(lead.line, 0.0));
+    assert_eq!((lead.from, lead.to), (tile(1).top, tile(1).bottom));
+    for divider in &laid.dividers[1..] {
+        assert_eq!((divider.from, divider.to), (tile(2).left, tile(2).right));
+    }
+}
+
+#[test]
+fn a_frame_of_one_tile_has_no_divider() {
+    let tree = lead_and_column();
+    for (asked, why) in [
+        (ask(&[1, 2, 3, 4], &[], Some(2)), "one shown alone"),
+        (ask(&[1, 2, 3, 4], &[1, 2, 4], None), "the others hidden"),
+        (ask(&[1], &[], None), "a team of one"),
+    ] {
+        let even = evenly(&uneven(), &asked);
+        let laid = arranged(&uneven(), &asked, tree.clone());
+        assert_eq!(even.tiles.len(), 1, "{why}");
+        assert_eq!(even.dividers, [], "{why}");
+        assert_eq!(laid.dividers, [], "{why}");
+    }
+}
+
+/// Whatever the person's arrangement and the view: each split shown has a
+/// divider between each two of its parts, and each divider stands between
+/// its two members' tiles — the one before ends on its line, the one after
+/// starts a gap past it — and across the span both of them stand in.
+#[test]
+fn every_divider_stands_between_its_two_members_tiles() {
+    let chrome = uneven();
+    let (width, height) = (1382.0, 870.0);
+    for seed in 0..64 {
+        let mut seeded = Seeded(seed);
+        let places: Vec<u64> = seeded.shuffled(&(1..=7).collect::<Vec<_>>());
+        let tree = tree_of(&ids(&places), &mut seeded);
+        let hidden: Vec<u64> = places
+            .iter()
+            .copied()
+            .filter(|_| seeded.below(4) == 0)
+            .collect();
+        let asked = ask(&[1, 2, 3, 4, 5, 6, 7], &hidden, None);
+        let laid = arranged(&chrome, &asked, tree.clone());
+        let shown = panes(&laid);
+        let kept = tree.keep(&|pane| shown.contains(&pane));
+        assert_eq!(
+            laid.dividers.len(),
+            kept.as_ref().map_or(0, gaps),
+            "seed {seed}"
+        );
+        let lines = |axis| match axis {
+            Axis::Across => &laid.across,
+            Axis::Down => &laid.down,
+        };
+        let at = |lines: &[Line], edge: Edge, size: f64| {
+            let line = lines[edge.line as usize];
+            line.of * size + line.px + edge.px
+        };
+        for divider in &laid.dividers {
+            let (before, after) = (
+                tile_of(&laid, divider.between.before.0),
+                tile_of(&laid, divider.between.after.0),
+            );
+            let (ends, starts, spans, across, size) = match divider.axis {
+                Axis::Across => (
+                    before.right,
+                    after.left,
+                    [before.top, before.bottom, after.top, after.bottom],
+                    Axis::Down,
+                    height,
+                ),
+                Axis::Down => (
+                    before.bottom,
+                    after.top,
+                    [before.left, before.right, after.left, after.right],
+                    Axis::Across,
+                    width,
+                ),
+            };
+            assert_eq!(ends, on(divider.line, 0.0), "seed {seed}");
+            assert_eq!(starts, on(divider.line, chrome.gap), "seed {seed}");
+            let from = at(lines(across), divider.from, size);
+            let to = at(lines(across), divider.to, size);
+            for edge in spans {
+                let edge = at(lines(across), edge, size);
+                assert!(
+                    from - EPSILON <= edge && edge <= to + EPSILON,
+                    "seed {seed}"
+                );
+            }
+        }
+    }
+}
+
+/// The gaps between the parts of every split of `tree`.
+fn gaps(tree: &Tree) -> usize {
+    match tree {
+        Tree::Leaf { .. } => 0,
+        Tree::Split { parts, .. } => {
+            parts.len() - 1 + parts.iter().map(|part| gaps(&part.tree)).sum::<usize>()
+        }
     }
 }

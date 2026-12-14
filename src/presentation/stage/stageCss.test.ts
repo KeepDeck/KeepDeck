@@ -49,6 +49,7 @@ const three: Frame = {
       hole: { widthOf: 1, widthPx: -14, heightOf: 0.5, heightPx: -36 },
     },
   ],
+  dividers: [],
   tray: false,
 };
 
@@ -66,6 +67,7 @@ const tiled = (panes: readonly string[]): Frame => ({
     bottom: { line: 1, px: 0 },
     hole: { widthOf: 1, widthPx: 0, heightOf: 1, heightPx: 0 },
   })),
+  dividers: [],
   tray: false,
 });
 
