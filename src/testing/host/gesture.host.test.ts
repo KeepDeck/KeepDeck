@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { isDeepStrictEqual } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
-import { shownFrame, type GestureAsk, type PinnedGesture } from "../../app/stageGesture";
+import { shownFrame, type GestureAsk, type PinnedDivider, type PinnedGesture } from "../../app/stageGesture";
 import { gestureSides } from "../../components/deck/GestureLabels.test-support";
 import { startTerminalSurface } from "../../app/terminalSurface";
 import { NO_CALLS } from "../../app/terminalSurface.test-support";
@@ -78,6 +78,13 @@ async function pictureOf(h: Host, d: Deck): Promise<PinnedGesture> {
   return picture;
 }
 
+/** `picture` as a divider's press's picture — failing at once if it is a
+ * corner's. */
+function dividerPicture(picture: PinnedGesture): PinnedDivider {
+  if (picture.kind !== "divider") throw new Error(`a ${picture.kind}'s picture pinned where a divider's was pressed`);
+  return picture;
+}
+
 /** A tile's box on the stage, in px: [x, y, width, height]. */
 type Box = [number, number, number, number];
 
@@ -132,9 +139,9 @@ describe("a divider's release, on the host", () => {
   }
 
   /** Press the divider `ask` names; the press's picture once it is pinned. */
-  function pinned(d: Deck, ask: GestureAsk): Promise<PinnedGesture> {
+  async function pinned(d: Deck, ask: GestureAsk): Promise<PinnedDivider> {
     d.runtime.stageGesture.start(ask);
-    return pictureOf(host(), d);
+    return dividerPicture(await pictureOf(host(), d));
   }
 
   /** Wait until the deck's journal is flushed: its flush answered later is
@@ -518,7 +525,7 @@ describe("a divider's hold on the terminals, on the host", () => {
     gesture.start(pressOf(ws, team, shown, divider));
     await laidAt(mark, rect, true);
     expect(laid(host(), mark)[0]?.layout).toMatchObject({ held: true, shown: [{ view, rect, clip: null }] });
-    const picture = await pictureOf(host(), d);
+    const picture = dividerPicture(await pictureOf(host(), d));
 
     // The cursor away: the gesture's line written on the grid, and the
     // hole, its right edge on that line, wider by the boundary's travel —

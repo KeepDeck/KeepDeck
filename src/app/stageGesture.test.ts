@@ -1,18 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { teamedWorkspace } from "../domain/deck/reducer.testSupport";
+import type { CornerAsk } from "../ipc/generated/arrangement/CornerAsk";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
 import type { Intent } from "../ipc/generated/arrangement/Intent";
 import type { PressAsk } from "../ipc/generated/arrangement/PressAsk";
-import type { Pressed } from "../ipc/generated/arrangement/Pressed";
 import type { TrackAsk } from "../ipc/generated/arrangement/TrackAsk";
 import type { StageArea } from "../ipc/generated/terminal/StageArea";
 import { log } from "../ipc/log";
 import type { ShapeAsk, ShapeResult } from "../presentation/stage/afterShape";
 import type { StageFrame } from "../presentation/stage/frameKey";
-import { riddenFrame } from "../presentation/stage/stageCss";
+import { cornerRidden, riddenFrame } from "../presentation/stage/stageCss";
+import type { Travel } from "../presentation/stage/trackPoint";
 import { frameDoor, shownFrame as doorFrame } from "./stageFrames.test-support";
 import { createStageGesture, pinnedOn, shownFrame, type PinnedGesture } from "./stageGesture";
-import { GESTURE_TEAM as ASK, PRESS, trackAt, trackDoor } from "./stageGesture.test-support";
+import { GESTURE_TEAM as ASK, CORNER_PRESS, cornerAt, PRESS, trackAt, trackDoor } from "./stageGesture.test-support";
 import { createStageMeasure } from "./stageMeasure";
 
 /** The stage's area as the surface last measured it. */
@@ -28,6 +29,26 @@ const PRESS_ASK: PressAsk = { kind: "divider", ...TRACK_ASK };
  * and pane-3 (trackAt). */
 const BEFORE_GONE: FrameAsk = { ...ASK, view: { hidden: ["pane-1"], maximized: null } };
 const AFTER_GONE: FrameAsk = { ...ASK, view: { hidden: ["pane-2", "pane-3"], maximized: null } };
+
+/** The corner CORNER_PRESS names, at the stage's area, as an intent names
+ * it: by the first divider of each axis that meets there. */
+const CORNER_ASK: CornerAsk = { frame: ASK, area: AREA, across: PRESS.between, down: { before: "pane-2", after: "pane-3" }, alone: false };
+
+/** What the corner's press asks of the track door: its two tracks. */
+const CORNER_PRESS_ASK: PressAsk = { kind: "corner", ...CORNER_ASK };
+
+/** ASK as a minimize of the side of each entry of the corner's `past`
+ * (cornerAt) would leave it, in that order. */
+const CORNER_GONE: FrameAsk[] = [
+  ["pane-1"],
+  ["pane-2", "pane-3"],
+  ["pane-2"],
+  ["pane-3"],
+  ["pane-1", "pane-2"],
+  ["pane-1", "pane-3"],
+  ["pane-2", "pane-3"],
+  ["pane-2", "pane-3"],
+].map((hidden) => ({ ...ASK, view: { hidden, maximized: null } }));
 
 /** Past every promise and timer queued so far. */
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -111,6 +132,7 @@ describe("a divider's gesture over the stage", () => {
     await flush();
     const track = trackAt(1);
     expect(deck.gesture.getSnapshot()).toEqual({
+      kind: "divider",
       workspaceId: "ws-1",
       ask: ASK,
       ...riddenFrame(doorFrame(ASK), track),
@@ -141,7 +163,7 @@ describe("a divider's gesture over the stage", () => {
 
     deck.frames.give();
     await flush();
-    expect(deck.gesture.getSnapshot()?.track.rev).toBe(2);
+    expect(deck.gesture.getSnapshot()).toMatchObject({ kind: "divider", track: { rev: 2 } });
   });
 
   it("drops a track asked for a gesture that is over: no frames asked for it", async () => {
@@ -265,14 +287,12 @@ describe("a divider's gesture over the stage", () => {
     expect(deck.gesture.getSnapshot()).toBeNull();
   });
 
-  it("pins nothing when the track door answers a divider's press with a corner's tracks, and logs it", async () => {
-    const warn = vi.spyOn(log, "warn");
-    const corner: Pressed = { kind: "corner", rev: 1, across: trackAt(1), down: { ...trackAt(1), axis: "down" }, past: [] };
+  it("pins the picture of the kind the track door answers: a corner's for a corner's tracks, whatever was pressed", async () => {
     const measure = createStageMeasure();
     measure.set({ area: AREA, n: 1, dock: false });
     const frames = frameDoor();
     const gesture = createStageGesture({
-      track: () => Promise.resolve({ kind: "answered", track: corner }),
+      track: () => Promise.resolve({ kind: "answered", track: cornerAt(1) }),
       frame: frames.door,
       stage: stageOf().stage,
       measure,
@@ -282,10 +302,8 @@ describe("a divider's gesture over the stage", () => {
     gesture.start(PRESS);
     await flush();
 
-    expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining("a corner's tracks"));
-    expect(frames.calls).toEqual([]);
-    expect(gesture.held()).toBe(false);
-    expect(gesture.getSnapshot()).toBeNull();
+    expect(frames.calls).toEqual([[ASK, ...CORNER_GONE]]);
+    expect(gesture.getSnapshot()).toMatchObject({ kind: "corner", corner: cornerAt(1), after: CORNER_GONE.map(doorFrame) });
   });
 
   it("starts nothing before the stage is measured, and logs it", () => {
@@ -305,6 +323,201 @@ describe("a divider's gesture over the stage", () => {
     void deck.gesture.equalize({ ...PRESS, alone: true });
 
     expect(deck.shapes.asked).toEqual([["ws-1", "team-1", { intent: { kind: "equalize", track: { ...TRACK_ASK, alone: true } }, asker: "divider" }]]);
+    expect(deck.gesture.held()).toBe(false);
+    expect(deck.heard).toEqual([]);
+  });
+});
+
+/** A rig whose gesture began on CORNER_PRESS and has its picture pinned. */
+async function cornerPinned() {
+  const deck = rig();
+  deck.gesture.startCorner(CORNER_PRESS);
+  await flush();
+  if (deck.gesture.getSnapshot() === null) throw new Error("nothing pinned");
+  deck.heard.splice(0);
+  return deck;
+}
+
+describe("a corner's gesture over the stage", () => {
+  it("holds the terminals from its start, asks the corner's two tracks and then the press's frames — the team's, and one for each side a release may minimize — and pins a corner's picture once both are in", async () => {
+    const deck = rig();
+    deck.frames.hold();
+
+    deck.gesture.startCorner(CORNER_PRESS);
+    expect(deck.gesture.held()).toBe(true);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+    expect(deck.tracks.asked).toEqual([CORNER_PRESS_ASK]);
+    await flush();
+    expect(deck.frames.calls).toEqual([[ASK, ...CORNER_GONE]]);
+    expect(deck.frames.calls[0]).toHaveLength(9);
+    expect(deck.areas).toEqual([AREA]);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+
+    deck.frames.release();
+    await flush();
+    const corner = cornerAt(1);
+    expect(deck.gesture.getSnapshot()).toEqual({
+      kind: "corner",
+      workspaceId: "ws-1",
+      ask: ASK,
+      ...cornerRidden(doorFrame(ASK), corner),
+      corner,
+      after: CORNER_GONE.map(doorFrame),
+    });
+    expect(deck.gesture.held()).toBe(true);
+    expect(deck.heard.map(([held, picture]) => [held, picture !== null])).toEqual([
+      [true, false],
+      [true, true],
+    ]);
+  });
+
+  it("names the corner by the first divider of each axis that meets there, its boundaries alone with ⌥", () => {
+    const deck = rig();
+    const cross = { across: [PRESS.between, { before: "pane-3", after: "pane-4" }], down: [{ before: "pane-2", after: "pane-3" }] };
+
+    deck.gesture.startCorner({ ...CORNER_PRESS, corner: cross, alone: true });
+
+    expect(deck.tracks.asked).toEqual([{ ...CORNER_PRESS_ASK, alone: true }]);
+  });
+
+  it("takes the tracks and the frames only of one state of the machine: of two, both are asked again", async () => {
+    const deck = rig();
+    deck.frames.hold();
+    deck.frames.rev = 2;
+    deck.gesture.startCorner(CORNER_PRESS);
+    await flush();
+    deck.tracks.rev = 2;
+
+    deck.frames.give();
+    await flush();
+    expect(deck.gesture.getSnapshot()).toBeNull();
+    expect(deck.tracks.asked).toEqual([CORNER_PRESS_ASK, CORNER_PRESS_ASK]);
+    expect(deck.frames.calls).toHaveLength(2);
+
+    deck.frames.give();
+    await flush();
+    expect(deck.gesture.getSnapshot()).toMatchObject({ kind: "corner", corner: { rev: 2 } });
+  });
+
+  it("drops tracks asked for a gesture that is over: no frames asked for them", async () => {
+    const deck = rig();
+    deck.tracks.hold();
+    deck.gesture.startCorner(CORNER_PRESS);
+    deck.gesture.cancel();
+
+    deck.tracks.release();
+    await flush();
+
+    expect(deck.frames.calls).toEqual([]);
+    expect(deck.gesture.held()).toBe(false);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+  });
+
+  it("keeps the picture and the hold until the release's item of the shape has ended, then lets both go in one change", async () => {
+    const deck = await cornerPinned();
+    const picture = deck.gesture.getSnapshot();
+
+    const released = deck.gesture.releaseCorner({ x: 40, y: 20 });
+    expect(deck.shapes.asked).toEqual([["ws-1", "team-1", { intent: { kind: "resizeCorner", corner: CORNER_ASK, by: { across: 40, down: 20 } }, asker: "divider" }]]);
+    await flush();
+    expect(deck.gesture.held()).toBe(true);
+    expect(deck.gesture.getSnapshot()).toBe(picture);
+    expect(deck.heard).toEqual([]);
+
+    deck.shapes.end();
+    await released;
+    expect(deck.gesture.held()).toBe(false);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+    expect(deck.heard).toEqual([[false, null]]);
+  });
+
+  it.each<[string, Travel, Intent]>([
+    ["with neither boundary past its least size: both resized, each by its own travel", { x: 40, y: -20 }, { kind: "resizeCorner", corner: CORNER_ASK, by: { across: 40, down: -20 } }],
+    ["at both least sizes, not past them", { x: 110, y: -50 }, { kind: "resizeCorner", corner: CORNER_ASK, by: { across: 100, down: -40 } }],
+    ["past the stack's least size across: the stack minimized", { x: 130, y: 10 }, { kind: "gestureMinimized", panes: ["pane-2", "pane-3"] }],
+    ["past pane-2's least size down: pane-2 minimized", { x: 10, y: -70 }, { kind: "gestureMinimized", panes: ["pane-2"] }],
+    ["past pane-1's and pane-3's least sizes: both minimized", { x: -80, y: 70 }, { kind: "gestureMinimized", panes: ["pane-1", "pane-3"] }],
+  ])("asks a release %s, as an item of the team's shape from a divider", async (_, travel, intent) => {
+    const deck = await cornerPinned();
+
+    void deck.gesture.releaseCorner(travel);
+
+    expect(deck.shapes.asked).toEqual([["ws-1", "team-1", { intent, asker: "divider" }]]);
+  });
+
+  it("asks nothing of a release before the picture is pinned, and lets the hold go", async () => {
+    const deck = rig();
+    deck.frames.hold();
+    deck.gesture.startCorner(CORNER_PRESS);
+    await flush();
+
+    await deck.gesture.releaseCorner({ x: 130, y: 70 });
+    expect(deck.gesture.held()).toBe(false);
+    deck.frames.release();
+    await flush();
+
+    expect(deck.shapes.asked).toEqual([]);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+  });
+
+  it("calls a gesture off released as the other kind's: a corner's by a divider's release, a divider's by a corner's", async () => {
+    const corner = await cornerPinned();
+    await corner.gesture.release(40);
+    const divider = await pinned();
+    await divider.gesture.releaseCorner({ x: 40, y: 20 });
+
+    for (const deck of [corner, divider]) {
+      expect(deck.shapes.asked).toEqual([]);
+      expect(deck.gesture.held()).toBe(false);
+      expect(deck.heard).toEqual([[false, null]]);
+    }
+  });
+
+  it("lets the picture and the hold go when called off, asking nothing", async () => {
+    const deck = await cornerPinned();
+
+    deck.gesture.cancel();
+
+    expect(deck.gesture.held()).toBe(false);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+    expect(deck.heard).toEqual([[false, null]]);
+    expect(deck.shapes.asked).toEqual([]);
+  });
+
+  it.each<[string, (deck: ReturnType<typeof rig>) => void, string]>([
+    ["the track door's refusal", (deck) => deck.tracks.fail({ kind: "refused", why: { kind: "noCorner" } }), '{"kind":"refused","why":{"kind":"noCorner"}}'],
+    ["no answer from the track door", (deck) => deck.tracks.fail({ kind: "unreachable" }), '{"kind":"unreachable"}'],
+    ["the frame door's refusal", (deck) => deck.frames.fail({ kind: "refused", why: { kind: "noChrome" } }), '{"kind":"refused","why":{"kind":"noChrome"}}'],
+  ])("logs %s with its code: no gesture, the hold let go", async (_, fail, code) => {
+    const warn = vi.spyOn(log, "warn");
+    const deck = rig();
+    fail(deck);
+
+    deck.gesture.startCorner(CORNER_PRESS);
+    await flush();
+
+    expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining(code));
+    expect(deck.gesture.held()).toBe(false);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+  });
+
+  it("starts nothing before the stage is measured, and logs it", () => {
+    const warn = vi.spyOn(log, "warn");
+    const deck = rig({ measured: false });
+
+    deck.gesture.startCorner(CORNER_PRESS);
+
+    expect(deck.gesture.held()).toBe(false);
+    expect(deck.tracks.asked).toEqual([]);
+    expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining("no stage measured"));
+  });
+
+  it("asks a double-click the splits of both its boundaries equal, as an item of the team's shape from a divider, holding nothing", async () => {
+    const deck = rig();
+
+    void deck.gesture.equalizeCorner({ ...CORNER_PRESS, alone: true });
+
+    expect(deck.shapes.asked).toEqual([["ws-1", "team-1", { intent: { kind: "equalizeCorner", corner: { ...CORNER_ASK, alone: true } }, asker: "divider" }]]);
     expect(deck.gesture.held()).toBe(false);
     expect(deck.heard).toEqual([]);
   });

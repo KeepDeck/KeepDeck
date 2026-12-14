@@ -254,7 +254,8 @@ describe("useDividerDrag — a divider dragged on the stage, through the app's d
     expect(drags.current()).toEqual({ tiles: ["pane-1", "pane-2"] });
     await settle();
     expect(tracks).toEqual([PRESS_ASK]);
-    expect(gesture.getSnapshot()?.track).toBe(TRACK);
+    const picture = gesture.getSnapshot();
+    expect(picture?.kind === "divider" ? picture.track : null).toBe(TRACK);
   });
 
   it("writes one property a frame, the gesture's line at the travel last heard, however many moves came", async () => {

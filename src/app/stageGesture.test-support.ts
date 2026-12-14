@@ -2,7 +2,7 @@ import type { TrackAnswer, TrackFault } from "../ipc/arrangement";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
 import type { PressAsk } from "../ipc/generated/arrangement/PressAsk";
 import type { Pressed } from "../ipc/generated/arrangement/Pressed";
-import type { GestureAsk } from "./stageGesture";
+import type { CornerGestureAsk, GestureAsk } from "./stageGesture";
 
 /** Team-1 of pane-1, pane-2 and pane-3, every one on its grid. */
 export const GESTURE_TEAM: FrameAsk = { team: "team-1", members: ["pane-1", "pane-2", "pane-3"], view: { hidden: [], maximized: null } };
@@ -42,7 +42,65 @@ export function trackAt(rev: number): DividerTrack {
   };
 }
 
-/** The track door as a test of a divider's gesture holds it. */
+/** The corner where the boundary between pane-2 over pane-3 ends on the
+ * one between pane-1 and that stack — a T — of GESTURE_TEAM, pressed on
+ * ws-1's stage. */
+export const CORNER_PRESS: CornerGestureAsk = {
+  workspaceId: "ws-1",
+  team: "team-1",
+  ask: GESTURE_TEAM,
+  corner: { across: [PRESS.between], down: [{ before: "pane-2", after: "pane-3" }] },
+  alone: false,
+};
+
+/** What the track door answers a corner's press with: its two tracks. */
+export type CornerTracks = Extract<Pressed, { kind: "corner" }>;
+
+/**
+ * CORNER_PRESS's tracks as the arrangement's gesture lays them from the
+ * machine's state `rev`, as the track door answers them: the vertical
+ * boundary's is PRESS's (`trackAt`); the horizontal one, pane-2 over
+ * pane-3, follows the cursor with no stop either way, to either one's
+ * least size at 40 px, a release past 64 px minimizing it. What a release
+ * past either least size minimizes, for each way each may be past: the
+ * sides of those ways, in the deck's order, each once.
+ */
+export function cornerAt(rev: number): CornerTracks {
+  const { kind, ...across } = trackAt(rev);
+  const free = [{ from: 0, at: 0, rate: 1 }];
+  return {
+    kind: "corner",
+    rev,
+    across,
+    down: {
+      rev,
+      axis: "down",
+      line: { of: 0.5, px: -3 },
+      riders: [
+        { pane: "pane-2", edge: "bottom" },
+        { pane: "pane-3", edge: "top" },
+      ],
+      inner: [],
+      innerDividers: [],
+      moving: CORNER_PRESS.corner.down,
+      before: { pieces: free, stop: null, least: 40, past: 64, side: ["pane-2"], holders: ["pane-2"] },
+      after: { pieces: free, stop: null, least: 40, past: 64, side: ["pane-3"], holders: ["pane-3"] },
+      grids: [],
+    },
+    past: [
+      { across: "before", down: null, side: ["pane-1"] },
+      { across: "after", down: null, side: ["pane-2", "pane-3"] },
+      { across: null, down: "before", side: ["pane-2"] },
+      { across: null, down: "after", side: ["pane-3"] },
+      { across: "before", down: "before", side: ["pane-1", "pane-2"] },
+      { across: "before", down: "after", side: ["pane-1", "pane-3"] },
+      { across: "after", down: "before", side: ["pane-2", "pane-3"] },
+      { across: "after", down: "after", side: ["pane-2", "pane-3"] },
+    ],
+  };
+}
+
+/** The track door as a test of a gesture holds it. */
 export interface TrackDoor {
   /** The door, as `arrangementTrack` is one. */
   readonly door: (ask: PressAsk) => Promise<TrackAnswer>;
@@ -59,11 +117,12 @@ export interface TrackDoor {
 }
 
 /**
- * The track door for a test of a divider's gesture: it answers each ask
- * with PRESS's track (`trackAt`) of the state `rev` stands at when asked —
- * as the real door reads the machine's published state at once — or with
- * the fault set; `hold` delays only the answer's arrival, as a slow IPC
- * would.
+ * The track door for a test of a gesture: it answers each ask with what
+ * the press rides, of the kind asked — a divider's, PRESS's track
+ * (`trackAt`); a corner's, CORNER_PRESS's two (`cornerAt`) — of the state
+ * `rev` stands at when asked — as the real door reads the machine's
+ * published state at once — or with the fault set; `hold` delays only the
+ * answer's arrival, as a slow IPC would.
  */
 export function trackDoor(): TrackDoor {
   const asked: PressAsk[] = [];
@@ -72,7 +131,8 @@ export function trackDoor(): TrackDoor {
   const double: TrackDoor = {
     door(ask) {
       asked.push(ask);
-      const answer: TrackAnswer = fault === null ? { kind: "answered", track: trackAt(double.rev) } : { kind: "fault", fault };
+      const track = ask.kind === "divider" ? trackAt(double.rev) : cornerAt(double.rev);
+      const answer: TrackAnswer = fault === null ? { kind: "answered", track } : { kind: "fault", fault };
       fault = null;
       if (held === null) return Promise.resolve(answer);
       const queue = held;

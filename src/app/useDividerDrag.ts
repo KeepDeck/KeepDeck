@@ -131,7 +131,7 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
     const travel = pressed.current?.travel ?? null;
     const shown = gesture.getSnapshot();
     const grid = box.current;
-    if (travel === null || shown === null || grid === null) return;
+    if (travel === null || shown?.kind !== "divider" || grid === null) return;
     const point = trackPoint(shown.track, travel);
     const was = overwritten.current;
     if (was !== null && (was.grid !== grid || was.shown !== shown)) handBack();

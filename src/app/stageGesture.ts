@@ -1,49 +1,61 @@
 /**
- * A divider's gesture over the stage, as the page holds it: the one owner of
- * what the stage shows and what the terminals hold while it lasts.
+ * A gesture over the stage — a divider's or a corner's — as the page holds
+ * it: the one owner of what the stage shows and what the terminals hold
+ * while it lasts.
  *
  * - The gesture starts: every terminal's size is held at once
- *   (`Layout.held`), and the divider's track is asked of the arrangement
- *   as its press (`arrangementTrack`, the kind `divider`), then the frames
- *   of the press at the stage's area, each tile with the cells its hole
- *   holds there — the team as the stage shows it, and as a minimize of each
- *   way's side would leave it. The two
- *   are taken only when they are of one state of the machine (the same
- *   `rev`); else both are asked again, while the gesture lasts. An answer
- *   asked for a gesture that is over — cancelled, or another begun — is
- *   dropped. A refusal of either door, no answer, or the tracks of
- *   another kind of press, is logged with its code: no gesture, the hold
- *   let go.
- * - Once both are in, the press's picture is pinned: the stage shows it
- *   (`shownFrame`), the gesture's line and the lines inside the parts it
- *   moves riding it (`riddenFrame`), in place of the frame of the deck — a
- *   member who came since stands off it — until the gesture ends.
- * - Released: what the release asks is the track's to say
- *   (`releaseIntent`) — past a way's least size, the members of that way's
+ *   (`Layout.held`), and what the press rides is asked of the arrangement
+ *   (`arrangementTrack`): a divider's track — its press of the kind
+ *   `divider` — or a corner's two, one for each boundary that meets there —
+ *   of the kind `corner`. Then the frames of the press at the stage's area,
+ *   each tile with the cells its hole holds there: the team as the stage
+ *   shows it, and as a minimize of each side a release may minimize would
+ *   leave it (`afterSides`). The two are taken only when they are of one
+ *   state of the machine (the same `rev`); else both are asked again, while
+ *   the gesture lasts. An answer asked for a gesture that is over —
+ *   cancelled, or another begun — is dropped. A refusal of either door, or
+ *   no answer, is logged with its code: no gesture, the hold let go.
+ * - Once both are in, the press's picture is pinned, of the kind the answer
+ *   is (`pinnedOf`): the stage shows it (`shownFrame`), the gesture's lines
+ *   — a divider's one, a corner's one for each boundary — and the lines
+ *   inside the parts they move riding them (`riddenFrame`, `cornerRidden`),
+ *   in place of the frame of the deck — a member who came since stands off
+ *   it — until the gesture ends.
+ * - Released: what the release asks is the tracks' to say — a divider's
+ *   (`releaseIntent`): past a way's least size, the members of that way's
  *   side minimized as the machine's step; anywhere else, the divider
- *   resized by the boundary's travel. Either is an item of the team's
- *   shape, asked from a divider
+ *   resized by the boundary's travel; a corner's (`cornerReleaseIntent`):
+ *   past either least size, the members of the corner's entry for it
+ *   minimized; anywhere else, both boundaries resized, each by its own
+ *   travel. Either is an item of the team's shape, asked from a divider
  *   (`stage.shape`); the picture and the hold stay until it has ended — its
  *   view written once the frame of the state it made is in — and then go
- *   together, in one change. Released before both were in, it is cancelled.
+ *   together, in one change. Released before both were in, or as the other
+ *   kind's release, it is cancelled.
  * - Cancelled: nothing is asked; the picture and the hold go.
- * - A double-click asks its split's parts equal, as an item of the team's
- *   shape: nothing is pinned or held for it.
+ * - A double-click asks the split of a divider, or those of a corner's two
+ *   boundaries, equal, as an item of the team's shape: nothing is pinned or
+ *   held for it.
  */
 import type { Workspace, WorkspaceView } from "../domain/deck";
 import type { arrangementFrame, arrangementTrack } from "../ipc/arrangement";
 import type { Between } from "../ipc/generated/arrangement/Between";
+import type { Corner } from "../ipc/generated/arrangement/Corner";
+import type { CornerAsk } from "../ipc/generated/arrangement/CornerAsk";
+import type { CornerTrack } from "../ipc/generated/arrangement/CornerTrack";
 import type { Frame } from "../ipc/generated/arrangement/Frame";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
+import type { Intent } from "../ipc/generated/arrangement/Intent";
 import type { PressAsk } from "../ipc/generated/arrangement/PressAsk";
+import type { Pressed } from "../ipc/generated/arrangement/Pressed";
 import type { Track } from "../ipc/generated/arrangement/Track";
 import type { TrackAsk } from "../ipc/generated/arrangement/TrackAsk";
 import type { StageArea } from "../ipc/generated/terminal/StageArea";
 import { log } from "../ipc/log";
 import type { StageFrame } from "../presentation/stage/frameKey";
-import { minimizedAsk } from "../presentation/stage/minimize";
-import { riddenFrame, type LineProperty } from "../presentation/stage/stageCss";
-import { releaseIntent } from "../presentation/stage/trackPoint";
+import { afterSides, minimizedAsk } from "../presentation/stage/minimize";
+import { cornerRidden, riddenFrame, type LineProperty } from "../presentation/stage/stageCss";
+import { cornerReleaseIntent, releaseIntent, type Travel } from "../presentation/stage/trackPoint";
 import type { StageActions } from "./stageActions";
 import { logFrameFault, type StageFrames } from "./stageFrames";
 import type { StageMeasures } from "./stageMeasure";
@@ -60,18 +72,49 @@ export interface GestureAsk {
   alone: boolean;
 }
 
-/** The press's picture, pinned while the gesture lasts: the frame of `ask`
- * the gesture's line rides, with the grid's box's properties of the lines
- * riding it by a share of its way (`rides`, as `riddenFrame` lays them), on
- * `workspaceId`'s stage, the divider's `track`, and the frames a minimize
- * of each way's side would leave — `after.before` of the side before the
- * divider, `after.after` of the side after it — each tile with its cells. */
-export interface PinnedGesture extends StageFrame {
+/** A corner of `team`'s frame, open on `workspaceId`'s stage, pressed: the
+ * team's frame `ask` as the stage shows it, the `corner` as the frame names
+ * it, and whether its boundaries move `alone` (⌥) — only the dividers that
+ * meet there — or with the boundaries linked to them. */
+export interface CornerGestureAsk {
+  workspaceId: string;
+  team: string;
+  ask: FrameAsk;
+  corner: Corner;
+  alone: boolean;
+}
+
+/** What a press's picture is of either kind: the frame of `ask` the
+ * gesture's lines ride, with the grid's box's properties of the lines
+ * riding them by a share of their way (`rides`, as `riddenFrame` lays
+ * them), on `workspaceId`'s stage. */
+interface PinnedBase extends StageFrame {
   workspaceId: string;
   rides: readonly LineProperty[];
+}
+
+/** A divider's press's picture: the divider's `track`, and the frames a
+ * minimize of each way's side would leave — `after.before` of the side
+ * before the divider, `after.after` of the side after it — each tile with
+ * its cells. */
+export interface PinnedDivider extends PinnedBase {
+  kind: "divider";
   track: Track;
   after: { before: Frame; after: Frame };
 }
+
+/** A corner's press's picture: the corner's two tracks (`corner`), and the
+ * frame a minimize of the side of each entry of its `past` would leave, in
+ * that order — each tile with its cells. */
+export interface PinnedCorner extends PinnedBase {
+  kind: "corner";
+  corner: CornerTrack;
+  after: readonly Frame[];
+}
+
+/** The press's picture, pinned while the gesture lasts: a divider's, or a
+ * corner's. */
+export type PinnedGesture = PinnedDivider | PinnedCorner;
 
 export interface StageGesture {
   /** The gesture began on the divider `ask` names: the hold up at once,
@@ -86,6 +129,16 @@ export interface StageGesture {
   /** The divider `ask` names double-clicked: its split's parts asked
    * equal. */
   equalize(ask: GestureAsk): Promise<void>;
+  /** The gesture began on the corner `ask` names: the hold up at once, and
+   * the press's picture asked for. A gesture that lasts is replaced. */
+  startCorner(ask: CornerGestureAsk): void;
+  /** The corner's gesture let go `travel` from the press, across and down:
+   * its item of the team's shape asked, the picture and the hold kept until
+   * it has ended. */
+  releaseCorner(travel: Travel): Promise<void>;
+  /** The corner `ask` names double-clicked: the splits of both its
+   * boundaries asked equal. */
+  equalizeCorner(ask: CornerGestureAsk): Promise<void>;
   /** The press's picture pinned — the same object until it changes; null
    * with none. */
   getSnapshot(): PinnedGesture | null;
@@ -111,12 +164,16 @@ export interface StageGestureDeps {
   measure: Pick<StageMeasures, "current">;
 }
 
+/** What was pressed — a divider or a corner — of the team `ask` frames, on
+ * `workspaceId`'s stage. */
+type Pressing = GestureAsk | CornerGestureAsk;
+
 /** A gesture that lasts: its number — an answer asked for another is
  * dropped — what was pressed, what the track door is asked of it
  * (`press`), and the press's picture once it is pinned. */
 interface Live {
   at: number;
-  ask: GestureAsk;
+  ask: Pressing;
   press: PressAsk;
   pinned: PinnedGesture | null;
 }
@@ -124,14 +181,36 @@ interface Live {
 /** What the divider `ask` names asks of the track door, at `area`. */
 const trackAskOf = (ask: GestureAsk, area: StageArea): TrackAsk => ({ frame: ask.ask, area, between: ask.between, alone: ask.alone });
 
+/** What the corner `ask` names asks of the track door, at `area`: the
+ * corner by the first divider of each axis that meets there. */
+const cornerAskOf = (ask: CornerGestureAsk, area: StageArea): CornerAsk => ({
+  frame: ask.ask,
+  area,
+  across: ask.corner.across[0],
+  down: ask.corner.down[0],
+  alone: ask.alone,
+});
+
+/** The press's picture of `pressed` over the team `ask` frames, on
+ * `workspaceId`'s stage, of its `frames`: the frame of `ask`, then those of
+ * its `afterSides`, in their order — of the kind `pressed` is. */
+function pinnedOf(pressed: Pressed, [shown, ...after]: readonly Frame[], { workspaceId, ask }: Pressing): PinnedGesture {
+  switch (pressed.kind) {
+    case "divider":
+      return { kind: "divider", workspaceId, ask, ...riddenFrame(shown, pressed), track: pressed, after: { before: after[0], after: after[1] } };
+    case "corner":
+      return { kind: "corner", workspaceId, ask, ...cornerRidden(shown, pressed), corner: pressed, after };
+  }
+}
+
 /** The press's picture `pinned` if it is pinned on `workspaceId`'s stage;
  * null otherwise. */
 export function pinnedOn(pinned: PinnedGesture | null, workspaceId: string): PinnedGesture | null {
   return pinned !== null && pinned.workspaceId === workspaceId ? pinned : null;
 }
 
-/** The frame `ws`'s stage shows: the press's picture of a divider's gesture
- * while one is pinned there, else its frame as `frames` holds it. */
+/** The frame `ws`'s stage shows: the press's picture of a gesture while
+ * one is pinned there, else its frame as `frames` holds it. */
 export function shownFrame(frames: Pick<StageFrames, "of">, gesture: Pick<StageGesture, "getSnapshot">, ws: Workspace, view: WorkspaceView | undefined): StageFrame | null {
   return pinnedOn(gesture.getSnapshot(), ws.id) ?? frames.of(ws, view);
 }
@@ -159,86 +238,107 @@ export function createStageGesture({ track, frame, stage, measure }: StageGestur
     return area;
   };
 
-  /** The press's picture of `gesture` asked for until the track and the
-   * frames come of one state, and pinned while the gesture lasts — or the
-   * gesture ended on a door's fault, logged. */
+  /** The press's picture of `gesture` asked for until what it rides and
+   * the frames come of one state, and pinned while the gesture lasts — or
+   * the gesture ended on a door's fault, logged. */
   async function pin(gesture: Live): Promise<void> {
-    const { at, ask } = gesture;
+    const { at, ask, press } = gesture;
     for (;;) {
-      const laid = await track(gesture.press);
+      const laid = await track(press);
       if (!lasts(at)) return;
       if (laid.kind === "fault") {
-        log.warn("web:stage", `a divider's gesture over ${ask.team} was not pinned, the track failed: ${JSON.stringify(laid.fault)}`);
+        log.warn("web:stage", `a ${press.kind}'s gesture over ${ask.team} was not pinned, the track failed: ${JSON.stringify(laid.fault)}`);
         become(null);
         return;
       }
       const pressed = laid.track;
-      if (pressed.kind !== "divider") {
-        log.warn("web:stage", `a divider's gesture over ${ask.team} was not pinned, the track door answered a ${pressed.kind}'s tracks`);
-        become(null);
-        return;
-      }
-      const { before, after } = pressed;
-      const asks = [ask.ask, minimizedAsk(ask.ask, before.side), minimizedAsk(ask.ask, after.side)];
-      const framed = await frame(asks, gesture.press.area);
+      const asks = [ask.ask, ...afterSides(pressed).map((side) => minimizedAsk(ask.ask, side))];
+      const framed = await frame(asks, press.area);
       if (!lasts(at)) return;
       if (framed.kind === "fault") {
-        logFrameFault(`a divider's gesture over ${ask.team} was not pinned`, framed.fault);
+        logFrameFault(`a ${press.kind}'s gesture over ${ask.team} was not pinned`, framed.fault);
         become(null);
         return;
       }
       if (framed.framed.rev !== pressed.rev) continue;
-      const [shown, beforeLeft, afterLeft] = framed.framed.frames;
-      const { frame: ridden, rides } = riddenFrame(shown, pressed);
-      const pinned: PinnedGesture = {
-        workspaceId: ask.workspaceId,
-        ask: ask.ask,
-        frame: ridden,
-        rides,
-        track: pressed,
-        after: { before: beforeLeft, after: afterLeft },
-      };
-      become({ ...gesture, pinned });
+      become({ ...gesture, pinned: pinnedOf(pressed, framed.framed.frames, ask) });
       return;
     }
   }
 
+  /** A gesture begun on what `ask` names, the track door asked `pressAt`
+   * the stage's area: the one that lasted replaced. */
+  function begin(ask: Pressing, pressAt: (area: StageArea) => PressAsk): void {
+    if (disposed) return;
+    started += 1;
+    const area = areaFor(`a gesture over ${ask.team} did not start`);
+    if (area === null) {
+      become(null);
+      return;
+    }
+    const gesture: Live = { at: started, ask, press: pressAt(area), pinned: null };
+    become(gesture);
+    void pin(gesture);
+  }
+
+  /** The release of `gesture`, asking `intent` as an item of its team's
+   * shape from a divider: the picture and the hold kept until it has ended,
+   * then let go in one change. */
+  async function shaped(gesture: Live, intent: Intent): Promise<void> {
+    try {
+      await stage.shape(gesture.ask.workspaceId, gesture.ask.team, { intent, asker: "divider" });
+    } finally {
+      if (live === gesture) become(null);
+    }
+  }
+
+  /** A double-click on what `ask` names: `intentAt` the stage's area asked
+   * as an item of its team's shape from a divider, nothing pinned or
+   * held. */
+  async function doubled(ask: Pressing, intentAt: (area: StageArea) => Intent): Promise<void> {
+    if (disposed) return;
+    const area = areaFor(`a double-click over ${ask.team} asked nothing`);
+    if (area === null) return;
+    await stage.shape(ask.workspaceId, ask.team, { intent: intentAt(area), asker: "divider" });
+  }
+
   return {
     start(ask) {
-      if (disposed) return;
-      started += 1;
-      const area = areaFor(`a divider's gesture over ${ask.team} did not start`);
-      if (area === null) {
-        become(null);
-        return;
-      }
-      const gesture: Live = { at: started, ask, press: { kind: "divider", ...trackAskOf(ask, area) }, pinned: null };
-      become(gesture);
-      void pin(gesture);
+      begin(ask, (area) => ({ kind: "divider", ...trackAskOf(ask, area) }));
     },
     async release(travel) {
       const gesture = live;
       if (gesture === null) return;
-      const { pinned } = gesture;
-      if (pinned === null) {
+      const { pinned, press } = gesture;
+      if (pinned?.kind !== "divider" || press.kind !== "divider") {
         become(null);
         return;
       }
-      const intent = releaseIntent(pinned.track, trackAskOf(gesture.ask, gesture.press.area), travel);
-      try {
-        await stage.shape(gesture.ask.workspaceId, gesture.ask.team, { intent, asker: "divider" });
-      } finally {
-        if (live === gesture) become(null);
-      }
+      const { kind, ...asked } = press;
+      await shaped(gesture, releaseIntent(pinned.track, asked, travel));
     },
     cancel() {
       become(null);
     },
     async equalize(ask) {
-      if (disposed) return;
-      const area = areaFor(`a divider's double-click over ${ask.team} asked nothing`);
-      if (area === null) return;
-      await stage.shape(ask.workspaceId, ask.team, { intent: { kind: "equalize", track: trackAskOf(ask, area) }, asker: "divider" });
+      await doubled(ask, (area) => ({ kind: "equalize", track: trackAskOf(ask, area) }));
+    },
+    startCorner(ask) {
+      begin(ask, (area) => ({ kind: "corner", ...cornerAskOf(ask, area) }));
+    },
+    async releaseCorner(travel) {
+      const gesture = live;
+      if (gesture === null) return;
+      const { pinned, press } = gesture;
+      if (pinned?.kind !== "corner" || press.kind !== "corner") {
+        become(null);
+        return;
+      }
+      const { kind, ...asked } = press;
+      await shaped(gesture, cornerReleaseIntent(pinned.corner, asked, travel));
+    },
+    async equalizeCorner(ask) {
+      await doubled(ask, (area) => ({ kind: "equalizeCorner", corner: cornerAskOf(ask, area) }));
     },
     getSnapshot: () => live?.pinned ?? null,
     held: () => live !== null,
