@@ -48,7 +48,7 @@ import {
 import type { Corner } from "../ipc/generated/arrangement/Corner";
 import type { Divider } from "../ipc/generated/arrangement/Divider";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
-import { gestureLine, lineAxis, type LineProperty } from "../presentation/stage/stageCss";
+import { cornerMembers, gestureLine, lineAxis, type LineProperty } from "../presentation/stage/stageCss";
 import { cornerPoint, cornerView, gestureView, trackPoint, type GestureTile, type Travel } from "../presentation/stage/trackPoint";
 import { STAGE_DRAG_START_PX, useDragManager } from "../ui/dragManager";
 import { useRuntimePart } from "./runtimeContext";
@@ -137,10 +137,6 @@ function gestureAsk({ workspaceId, ask }: { workspaceId: string; ask: FrameAsk |
 function cornerGestureAsk({ workspaceId, ask }: { workspaceId: string; ask: FrameAsk | null }, corner: Corner, alt: boolean): CornerGestureAsk | null {
   return ask === null ? null : { workspaceId, team: ask.team, ask, corner, alone: alt };
 }
-
-/** The members a corner's drag holds: those the first divider of each axis
- * that meets there stands between, each once. */
-const cornerTiles = ({ across, down }: Corner): string[] => [...new Set([across[0].before, across[0].after, down[0].before, down[0].after])];
 
 /** `press` over, the stage's press no more: no frame of it is written
  * after. */
@@ -267,7 +263,7 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
       begin(
         event,
         "corner",
-        cornerTiles(corner),
+        cornerMembers(corner),
         () => gesture.startCorner(asked),
         (travel) => void gesture.releaseCorner(travel),
       );

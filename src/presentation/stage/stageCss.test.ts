@@ -13,6 +13,7 @@ import type { Track } from "../../ipc/generated/arrangement/Track";
 import type { Way } from "../../ipc/generated/arrangement/Way";
 import {
   boundaryStyle,
+  cornerMembers,
   cornerOwn,
   cornerPlaces,
   cornerRidden,
@@ -647,6 +648,15 @@ describe("cornerOwn", () => {
       across: { before: "b", after: "c" },
       down: { before: "a", after: "b" },
     });
+  });
+});
+
+describe("cornerMembers", () => {
+  it("holds the members of every divider that meets at a corner, across then down, each once", () => {
+    // A cross: d stands beside c in the second row, past the first divider
+    // across.
+    expect(cornerMembers(square.corners[0])).toEqual(["a", "b", "c", "d"]);
+    expect(cornerMembers(three.corners[0])).toEqual(["pane-1", "pane-2", "pane-3"]);
   });
 });
 

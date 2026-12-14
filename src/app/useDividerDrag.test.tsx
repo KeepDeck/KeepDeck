@@ -551,7 +551,7 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
       expect([line(), lineDown()]).toEqual(["calc(0.5 * 100% + -3px)", "calc(0.5 * 100% + -3px)"]);
     });
 
-    it("starts the gesture from 5 px on the corner pressed, holding the members of the first divider of each axis that meets there, each once", async () => {
+    it("starts the gesture from 5 px on the corner pressed, holding the members of every divider that meets there, each once", async () => {
       pressCorner();
       move(4, 3);
       expect(gesture.held()).toBe(true);

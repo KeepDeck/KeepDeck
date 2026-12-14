@@ -132,6 +132,13 @@ export function cornerOwn(corner: Corner): { across: Between; down: Between } {
   return { across: corner.across[0], down: corner.down[0] };
 }
 
+/** The members a corner's gesture holds: those every divider that meets
+ * there stands between — across, then down — each once. A member of any
+ * of them gone off the tiles leaves the press's picture behind. */
+export function cornerMembers({ across, down }: Corner): string[] {
+  return [...new Set([...across, ...down].flatMap(({ before, after }) => [before, after]))];
+}
+
 /** A corner of the frame, the key its handle is known by among the
  * frame's, and where the handle lies. */
 export interface CornerPlace {
