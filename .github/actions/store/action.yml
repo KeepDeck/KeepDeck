@@ -1,0 +1,32 @@
+name: Store build output
+description: Preserve file modes and bind this archive to a checkout
+inputs:
+  kind:
+    description: web, host or assets
+    required: true
+outputs:
+  id:
+    description: Artifact ID in this workflow run
+    value: ${{ steps.upload.outputs.artifact-id }}
+  sha:
+    description: Source commit
+    value: ${{ steps.pack.outputs.sha }}
+  digest:
+    description: Archive SHA-256
+    value: ${{ steps.pack.outputs.digest }}
+runs:
+  using: composite
+  steps:
+    - id: pack
+      shell: bash
+      env:
+        KIND: ${{ inputs.kind }}
+      run: bash scripts/ci-archive.sh pack "$KIND"
+    - id: upload
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: KeepDeck-${{ inputs.kind }}-arm64-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/${{ inputs.kind }}.tar.gz
+        if-no-files-found: error
+        retention-days: 7
+        compression-level: 0

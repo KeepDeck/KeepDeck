@@ -1,0 +1,36 @@
+name: Restore build output
+description: Verify the producer and the archive before unpacking
+inputs:
+  kind:
+    description: web, host or assets
+    required: true
+  id:
+    description: Artifact ID in this workflow run
+    required: true
+  sha:
+    description: Source commit
+    required: true
+  digest:
+    description: Archive SHA-256
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ARTIFACT_ID: ${{ inputs.id }}
+        SOURCE_SHA: ${{ inputs.sha }}
+      run: |
+        [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+        test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        artifact-ids: ${{ inputs.id }}
+        path: ${{ runner.temp }}
+        merge-multiple: true
+        digest-mismatch: error
+    - shell: bash
+      env:
+        KIND: ${{ inputs.kind }}
+        DIGEST: ${{ inputs.digest }}
+      run: bash scripts/ci-archive.sh unpack "$KIND" "$DIGEST"
