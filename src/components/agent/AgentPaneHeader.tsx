@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   PANE_HEADER_WORDS,
   paneWindowView,
+  type KeyboardMark,
   type PaneHeaderView,
 } from "../../presentation/paneHeaderView";
 import type { MinimizeRefusal } from "../../presentation/stage/minimize";
@@ -28,6 +29,8 @@ export interface AgentPaneHeaderProps {
   /** False while a modal or covering dock owns keyboard interaction — an
    * inline rename must not be left in flight underneath one. */
   keyboardFocusEnabled: boolean;
+  /** How the title says where the keys go (`keyboardMark`). */
+  mark: KeyboardMark;
   /** Why the pane may not be minimized (`minimizeRefusal`) — null when it
    * may. */
   minimize: MinimizeRefusal | null;
@@ -56,6 +59,7 @@ export function AgentPaneHeader({
   view,
   yolo,
   keyboardFocusEnabled,
+  mark,
   minimize,
   onRename,
   onMinimize,
@@ -102,7 +106,7 @@ export function AgentPaneHeader({
           />
         ) : (
           <span
-            className="pane__title"
+            className={`pane__title${mark === "plain" ? "" : ` pane__title--${mark}`}`}
             title={PANE_HEADER_WORDS.renameHint}
             onDoubleClick={() => rename.start(paneId, title)}
           >

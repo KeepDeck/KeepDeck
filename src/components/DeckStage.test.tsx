@@ -641,6 +641,20 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
     expect(callbacks.onMinimize).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-1");
   });
 
+  it("marks on the titles where the keys go: the selected one's bold, the rest quiet — and none with one on the grid", () => {
+    const title = (paneId: string) => present(paneEl(paneId).querySelector(".pane__title"), `${paneId}'s title`).className;
+    render({ selectedPaneId: "pane-1" });
+    // The person is in the window; two are on the grid, as the rule counts.
+    expect(paneProps("pane-1").windowFocused).toBe(true);
+    expect(paneProps("pane-1").visibleCount).toBe(2);
+    expect(title("pane-1")).toBe("pane__title pane__title--here");
+    expect(title("pane-2")).toBe("pane__title pane__title--dim");
+
+    render({ selectedPaneId: "pane-1", viewByWs: { "ws-1": { minimized: ["pane-2"] } } });
+    expect(paneProps("pane-1").visibleCount).toBe(1);
+    expect(title("pane-1")).toBe("pane__title");
+  });
+
   it("greys its header menu's Minimize on the last on the grid, saying why — the same rule the control shows by", () => {
     render({ viewByWs: { "ws-1": { minimized: ["pane-2"] } } });
     act(() =>

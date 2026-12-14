@@ -30,13 +30,14 @@ import type { JournalRecords, SessionHandle } from "../domain/journal";
 import type { BrowserSharedSeam } from "../app/useSessionsBrowser";
 import { stageContent } from "../presentation/stageView";
 import type { ShapeAsk } from "../presentation/stage/afterShape";
-import type { StageFrame } from "../presentation/stage/frameKey";
+import { onGrid, type StageFrame } from "../presentation/stage/frameKey";
 import { minimizeRefusal } from "../presentation/stage/minimize";
 import { boundaryStyle, OFF_GRID, placesOf } from "../presentation/stage/stageCss";
 import { startFreshAsks, startFreshRolesOf } from "../presentation/startFreshView";
 import { useCarried } from "../app/useRosterAnswers";
 import { useRoleCatalog } from "../app/useRoleCatalog";
 import { useTrayPreview } from "../app/useTrayPreview";
+import { useWindowFocused } from "../app/useWindowFocused";
 import { paneYoloStart } from "../presentation/paneYolo";
 import { TeamSessions } from "./deck/TeamSessions";
 import type { IntentOutcome } from "../domain/lifecycle";
@@ -257,6 +258,8 @@ export function DeckStage({
   // What a chip's show would make of the stage, while the pointer rests on
   // the chip — asked as it comes onto a chip, dropped as it leaves.
   const { preview, enter, leave } = useTrayPreview();
+  // Whether the person is in the window, for every title's keyboard mark.
+  const windowFocused = useWindowFocused();
   return (
     <>
       {/* An archived workspace is not on the stage, not even hidden: nothing
@@ -317,6 +320,9 @@ export function DeckStage({
         // No minimizing the last agent on the grid — that would leave it
         // empty: the rule's answer, which each header shows by.
         const minimize = shown === null ? null : minimizeRefusal(shown.ask);
+        // How many are on the grid, as the same rule counts them: a title
+        // marks where the keys go only among two or more.
+        const visibleCount = shown === null ? 0 : onGrid(shown.ask);
 
         // ── Tray entries. ─────────────────────────────────────────────────
         // Whether the shelf stands is the frame's word (`frame.tray`): its
@@ -424,6 +430,8 @@ export function DeckStage({
               hidden={place.hidden}
               selected={pane.id === selectedPaneId}
               keyboardFocusEnabled={keyboardFocusEnabled}
+              windowFocused={windowFocused}
+              visibleCount={visibleCount}
               solo={place.solo}
               // Only a pane on the grid can fill the stage: maximized by
               // hand, or the one left on it. Selection stays truthful — a

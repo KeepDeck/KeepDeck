@@ -19,7 +19,7 @@ vi.mock("./AgentTerminal", () => ({
 const sessions = vi.hoisted(() => {
   // `message` carries a failed spawn's reason — the pane's only clue about a
   // program that never launched, so the stand-in has to be able to hold it.
-  type State = { kind: string; code?: number | null; message?: string };
+  type State = { kind: string; code?: number | null; message?: string; session?: string | null };
   let state: State = { kind: "none" };
   const listeners = new Set<() => void>();
   return {
@@ -76,6 +76,8 @@ const baseProps = {
   hidden: false,
   selected: false,
   keyboardFocusEnabled: true,
+  windowFocused: true,
+  visibleCount: 1,
   solo: false,
   framePlace: { selected: false, fullBleed: false },
   place: null,
@@ -797,6 +799,109 @@ describe("AgentPane — its place on the grid", () => {
     act(() => root.render(createElement(PaneUnderTest, { ...baseProps, place: null, hidden: true })));
     expect([pane.style.left, pane.style.top, pane.style.width, pane.style.height]).toEqual(["", "", "", ""]);
     expect(pane.classList.contains("pane--hidden")).toBe(true);
+  });
+});
+
+describe("AgentPane — where the keys go, said by its title", () => {
+  let host: HTMLElement;
+  let root: Root;
+  /** Somewhere on the page outside the pane: a field of the bar, say. */
+  let outside: HTMLButtonElement;
+
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    host = document.createElement("div");
+    outside = document.createElement("button");
+    document.body.append(host, outside);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+  });
+
+  /** The pane selected, one of two on the grid, the window the person's. */
+  const render = (overrides: Partial<AgentPaneProps> = {}) =>
+    act(() =>
+      root.render(
+        createElement(PaneUnderTest, { ...baseProps, selected: true, visibleCount: 2, ...overrides }),
+      ),
+    );
+  const pane = () => present(document.querySelector<HTMLElement>("[data-pane-id='ws:1']"), "the pane");
+  const mark = () => present(document.querySelector(".pane__title"), "the title").className;
+
+  describe("on a pane whose terminal shows a session — its hole's input there to hold the keys", () => {
+    beforeEach(() => sessions.put({ kind: "live", session: "session-1" }));
+
+    it("is bold while the page's focus is in the pane, and dashed once it went out — and bold again when it comes back", () => {
+      render();
+      act(() => pane().focus());
+      expect(mark()).toBe("pane__title pane__title--here");
+
+      act(() => outside.focus());
+      expect(mark()).toBe("pane__title pane__title--away");
+
+      act(() => pane().focus());
+      expect(mark()).toBe("pane__title pane__title--here");
+    });
+
+    it("keeps the focus in while it moves within the pane", () => {
+      render();
+      const title = present(document.querySelector<HTMLElement>(".pane__title"), "the title");
+      title.tabIndex = -1;
+      act(() => pane().focus());
+      act(() => title.focus());
+      expect(mark()).toBe("pane__title pane__title--here");
+    });
+
+    it("is dashed while its header's menu holds the keys — laid over the page, out of the pane", () => {
+      render();
+      act(() => pane().focus());
+      act(() =>
+        present(document.querySelector(".pane__bar"), "the bar").dispatchEvent(
+          new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+        ),
+      );
+      const item = present(document.querySelector<HTMLElement>("[role='menuitem']"), "the menu's first line");
+      act(() => item.focus());
+      expect(mark()).toBe("pane__title pane__title--away");
+      // Escape puts the focus back where it was: in the pane.
+      act(() => item.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      expect(document.querySelector("[role='menu']")).toBeNull();
+      expect(mark()).toBe("pane__title pane__title--here");
+    });
+
+    it("is dashed when the focus goes nowhere the page names — the window or a plugin's frame took it", () => {
+      render();
+      act(() => pane().focus());
+      act(() => pane().blur());
+      expect(mark()).toBe("pane__title pane__title--away");
+    });
+
+    it("is dashed while the window is not the person's, or something covers the stage, the focus in the pane", () => {
+      render({ windowFocused: false });
+      act(() => pane().focus());
+      expect(mark()).toBe("pane__title pane__title--away");
+      render({ windowFocused: true, keyboardFocusEnabled: false });
+      expect(mark()).toBe("pane__title pane__title--away");
+      render();
+      expect(mark()).toBe("pane__title pane__title--here");
+    });
+  });
+
+  it("is bold on a selected pane with no input while the window is the person's and nothing covers it — wherever the page's focus is", () => {
+    render();
+    act(() => outside.focus());
+    expect(mark()).toBe("pane__title pane__title--here");
+    render({ keyboardFocusEnabled: false });
+    expect(mark()).toBe("pane__title pane__title--away");
+  });
+
+  it("is quiet on a pane not selected, and plain with fewer than two on the grid", () => {
+    render({ selected: false });
+    expect(mark()).toBe("pane__title pane__title--dim");
+    render({ visibleCount: 1 });
+    expect(mark()).toBe("pane__title");
   });
 });
 

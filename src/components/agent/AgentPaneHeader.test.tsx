@@ -17,6 +17,7 @@ const baseProps: AgentPaneHeaderProps = {
   focused: false,
   solo: false,
   view: { status: null, stateWord: null, role: null, ctx: null },
+  mark: "plain",
   minimize: null,
   onRename: () => {},
   onMinimize: () => {},
@@ -249,6 +250,18 @@ describe("AgentPaneHeader", () => {
       rightClick();
       expect(menu()).toBeNull();
     });
+  });
+
+  it("says where the keys go by its title's class alone — none while plain", () => {
+    const title = () => present(host.querySelector(".pane__title"), "the title").className;
+    render();
+    expect(title()).toBe("pane__title");
+    for (const mark of ["dim", "here", "away"] as const) {
+      render({ mark });
+      expect(title()).toBe(`pane__title pane__title--${mark}`);
+      // Only the title: the bar wears nothing of it.
+      expect(present(host.querySelector(".pane__bar"), "the bar").className).toBe("pane__bar");
+    }
   });
 
   it("wears its role as a reading, not a door", () => {

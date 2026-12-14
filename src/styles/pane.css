@@ -111,6 +111,25 @@
   min-width: 0;
 }
 
+/* Where the keys go, said by the titles alone (keyboardMark) — only the
+   font changes: no bar, no fill, the header's width, the frame's rim and
+   the ladder as they are. Among two or more on the grid, the others' titles
+   go quiet; the one the keys reach is bold; one the keys went away from —
+   a dialog, a covering dock, a field of the page, another app — is bold in
+   the quiet tone, underlined dashed. */
+.pane__title--dim {
+  color: var(--kd-text-2);
+}
+.pane__title--here {
+  font-weight: 700;
+}
+.pane__title--away {
+  font-weight: 700;
+  color: var(--kd-text-2);
+  text-decoration: underline dashed;
+  text-underline-offset: 3px;
+}
+
 /* Inline rename of the pane title ([F11]). */
 .pane__rename {
   flex: 1 1 auto;
