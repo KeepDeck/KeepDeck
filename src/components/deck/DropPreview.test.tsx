@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import type { BoxRect } from "../../ipc/generated/arrangement/BoxRect";
 import type { DropPreviewView } from "../../presentation/stage/dropZones";
-import { DropPreview } from "./DropPreview";
+import { DropPreview, MoveChip } from "./DropPreview";
 
 const box = (left: number, top: number, right: number, bottom: number): BoxRect => ({ left, top, right, bottom });
 
@@ -123,5 +123,49 @@ describe("DropPreview", () => {
   it("is a picture to a screen reader: hidden from it", () => {
     render(MOVES);
     expect(layer().getAttribute("aria-hidden")).toBe("true");
+  });
+});
+
+describe("MoveChip", () => {
+  let root: Root;
+  const chipRef = createRef<HTMLDivElement>();
+
+  const render = (name: string) => act(() => root.render(createElement(MoveChip, { name, chipRef })));
+
+  beforeEach(() => {
+    document.body.innerHTML = "<div id='host'></div>";
+    root = createRoot(present(document.getElementById("host"), "the host element"));
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+  });
+
+  const chip = () => present(document.querySelector<HTMLElement>(".deck__move-chip"), "the chip");
+
+  it("names the tile moved as it is given, with no word of its own", () => {
+    for (const name of ["impl-2", "reviewer"]) {
+      render(name);
+      expect(chip().textContent).toBe(name);
+    }
+  });
+
+  it("hands the wiring the chip, for it to stand beside the pointer", () => {
+    render("impl-2");
+    expect(chipRef.current).toBe(chip());
+  });
+
+  it("stands where the wiring puts it, a render leaving it there", () => {
+    render("impl-2");
+    expect(chip().getAttribute("style")).toBeNull();
+    present(chipRef.current, "the chip handed over").style.transform = "translate(512px, 300px)";
+    render("analyst");
+    expect(chip().textContent).toBe("analyst");
+    expect(chip().style.transform).toBe("translate(512px, 300px)");
+  });
+
+  it("is a picture to a screen reader: hidden from it", () => {
+    render("impl-2");
+    expect(chip().getAttribute("aria-hidden")).toBe("true");
   });
 });

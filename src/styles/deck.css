@@ -556,6 +556,28 @@ button.deck__ws-name--up:hover {
   background-color: var(--kd-warn-tint);
   color: var(--kd-warn);
 }
+/* The chip that follows the pointer while a tile is moved by its header
+   (MoveChip): the moved tile's name on a pill. It wears the float shell
+   (float.css); here only where it stands and how it reads. Fixed at the
+   window's corner, the transform the wiring writes takes it beside the
+   pointer. Above every layer of the stage (the corners stand highest, at
+   2), and never in the pointer's way: the move is the pointer's. */
+.deck__move-chip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  max-width: 200px;
+  box-sizing: border-box;
+  padding: 3px 9px;
+  overflow: hidden;
+  border-radius: var(--kd-radius-control);
+  color: var(--kd-text);
+  font-size: var(--kd-font-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
 
 /* Overlaid on the grid when every agent in a workspace is minimized (the
    hidden tiles still occupy the grid mounted, so this covers them). */

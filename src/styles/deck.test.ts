@@ -461,3 +461,32 @@ describe("a move's preview", () => {
     });
   });
 });
+
+describe("a move's chip", () => {
+  it("stands at the window's corner for the wiring's transform to take it beside the pointer, never in the pointer's way", () => {
+    expect(ruleBody(deck, ".deck__move-chip")).toMatchObject({
+      position: "fixed",
+      top: "0",
+      left: "0",
+      "pointer-events": "none",
+    });
+  });
+
+  it("stands above every layer of the stage", () => {
+    const chip = Number(ruleBody(deck, ".deck__move-chip")["z-index"]);
+    for (const layer of [".deck__corner", ".deck__divider", ".deck__gesture", ".deck__preview", ".deck__drop"]) {
+      expect(chip, layer).toBeGreaterThan(Number(ruleBody(deck, layer)["z-index"]));
+    }
+  });
+
+  it("names the tile on a pill of a control's radius in the small type, a long name cut short at 200px", () => {
+    expect(ruleBody(deck, ".deck__move-chip")).toMatchObject({
+      "max-width": "200px",
+      overflow: "hidden",
+      "text-overflow": "ellipsis",
+      "white-space": "nowrap",
+      "border-radius": "var(--kd-radius-control)",
+      "font-size": "var(--kd-font-small)",
+    });
+  });
+});

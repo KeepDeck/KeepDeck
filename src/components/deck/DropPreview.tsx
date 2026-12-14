@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, Ref } from "react";
 import type { BoxRect } from "../../ipc/generated/arrangement/BoxRect";
 import type { DropPreviewView } from "../../presentation/stage/dropZones";
 
@@ -31,6 +31,22 @@ export function DropPreview({ view }: { view: DropPreviewView }) {
           <span className="deck__drop-label deck__drop-label--noroom">{view.noRoom.text}</span>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * The chip that follows the pointer while a tile is moved by its header:
+ * the moved tile's `name` on a pill, nothing decided. Where it stands is
+ * not its own: the wiring that follows the pointer writes it through
+ * `chipRef`, off render, so a render leaves it where it was put. A
+ * picture, like the preview: the pointer and the screen reader pass
+ * through it.
+ */
+export function MoveChip({ name, chipRef }: { name: string; chipRef: Ref<HTMLDivElement> }) {
+  return (
+    <div ref={chipRef} className="deck__move-chip" aria-hidden>
+      {name}
     </div>
   );
 }
