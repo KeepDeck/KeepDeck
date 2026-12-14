@@ -68,6 +68,11 @@ describe("a team's shape words", () => {
     expect(SHAPE_WORDS.undoOf("Even grid")).toBe("Undo Even grid");
   });
 
+  it("say a shape the stage could not show changed — not that nothing did", () => {
+    expect(SHAPE_WORDS.unshown).toBe("The layout changed, but the stage could not show it yet. KeepDeck's log says why.");
+    expect(SHAPE_WORDS.unshown).not.toBe(NO_ANSWER);
+  });
+
   describe("changeText", () => {
     const names: Record<string, string> = { "pane-1": "lead", "pane-2": "impl-1" };
     const nameOf = (paneId: string): string | null => names[paneId] ?? null;
