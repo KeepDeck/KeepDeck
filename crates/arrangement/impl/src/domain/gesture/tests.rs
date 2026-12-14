@@ -16,18 +16,18 @@ use crate::domain::shape::{Axis, Kept, Shape, Tree};
 use crate::domain::tile::tests::{CELL, CHROME};
 
 /// Far below a pixel, far above f64's noise on a stage of a few thousand.
-pub(super) const EPSILON: f64 = 1e-9;
+pub(crate) const EPSILON: f64 = 1e-9;
 
 /// The stage of a window 1440 × 900: the window less the strip's column and
 /// the deck's bar of [`CHROME`].
-pub(super) const WIDE: StageArea = StageArea {
+pub(crate) const WIDE: StageArea = StageArea {
     width: 1382.0,
     height: 870.0,
 };
 
 /// The team lead and others is laid for: the lead 1, then impl-1 2, impl-2
 /// 3, the reviewer 4 and the analyst 5, in the deck's order.
-pub(super) const FIVE: [u64; 5] = [1, 2, 3, 4, 5];
+pub(crate) const FIVE: [u64; 5] = [1, 2, 3, 4, 5];
 
 /// The least window the app is made.
 const REFERENCE: Reference = Reference {
@@ -35,7 +35,7 @@ const REFERENCE: Reference = Reference {
     height: 500.0,
 };
 
-pub(super) fn ids(panes: &[u64]) -> Vec<PaneId> {
+pub(crate) fn ids(panes: &[u64]) -> Vec<PaneId> {
     panes.iter().copied().map(PaneId).collect()
 }
 
@@ -46,13 +46,13 @@ pub(super) fn between(before: u64, after: u64) -> Between {
     }
 }
 
-fn team() -> TeamId {
+pub(crate) fn team() -> TeamId {
     TeamId("team-1".into())
 }
 
 /// The arrangement holding [`CHROME`], `cell` and the teams' shapes read,
 /// with team 1 of `members`, 1 its lead, in `shape`.
-pub(super) fn holding(shape: Shape, members: &[u64], cell: CellFacts) -> State {
+pub(crate) fn holding(shape: Shape, members: &[u64], cell: CellFacts) -> State {
     let roster: Vec<Member> = members
         .iter()
         .map(|&id| Member {
@@ -73,7 +73,7 @@ pub(super) fn holding(shape: Shape, members: &[u64], cell: CellFacts) -> State {
 
 /// Team 1 of [`FIVE`] arranged lead and others: the lead at the left, 3 to
 /// 2, the four others stacked at its right.
-pub(super) fn lead_and_others(cell: CellFacts) -> State {
+pub(crate) fn lead_and_others(cell: CellFacts) -> State {
     let members: Vec<Member> = FIVE
         .iter()
         .map(|&id| Member {
@@ -145,7 +145,7 @@ pub(super) fn boundary(way: &Way, d: f64) -> f64 {
     (piece.at + piece.rate * (d - piece.from)).min(way.least)
 }
 
-pub(super) fn grid(cols: u16, rows: u16) -> Grid {
+pub(crate) fn grid(cols: u16, rows: u16) -> Grid {
     Grid { cols, rows }
 }
 

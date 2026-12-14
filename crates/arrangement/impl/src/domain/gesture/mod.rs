@@ -70,7 +70,7 @@
 
 pub mod corner;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use keepdeck_lifecycle_api::PaneId;
 use keepdeck_terminal_api::{cells_of, hole_for, CellFacts, Grid, StageArea};
