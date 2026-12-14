@@ -306,11 +306,12 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     expect(asked.size).toBe(0);
   });
 
-  it("keeps the move's pointer from the terminal under it: its moves and its release reach no hole, and the move goes on", async () => {
+  it("keeps the move's pointer from the terminal under it: its moves, its leaves and its release reach no hole, and the move goes on", async () => {
     const hole = document.body.appendChild(document.createElement("div"));
     const heard: string[] = [];
-    for (const type of ["pointermove", "pointerup"]) hole.addEventListener(type, () => heard.push(type));
+    for (const type of ["pointermove", "pointerleave", "pointerup"]) hole.addEventListener(type, () => heard.push(type));
     await moved(AT_RIGHT);
+    act(() => void hole.dispatchEvent(pointerEvent("pointerleave", { clientX: AT_RIGHT.x, clientY: AT_RIGHT.y, buttons: 1 })));
     act(() => void hole.dispatchEvent(pointerEvent("pointermove", { clientX: AT_CENTRE.x, clientY: AT_CENTRE.y, buttons: 1 })));
     act(() => void hole.dispatchEvent(pointerEvent("pointerup", { clientX: AT_CENTRE.x, clientY: AT_CENTRE.y })));
     await settle();

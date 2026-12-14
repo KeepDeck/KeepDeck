@@ -104,12 +104,13 @@ export interface DragManager {
  * on the window: the pointer's moves and release, its loss (`pointercancel`,
  * the window's blur, the tab hidden), a context menu, the window's resize
  * and Escape end it. The time of a started gesture is the gesture's own: its
- * moves, its release and an Escape that ends it stop on the window in
- * capture and reach nothing past it — an agent's terminal under the pointer
- * included. A press not yet a gesture leaves them to the page, and an Escape
- * that ends it goes on. A started gesture cancelled while its button is held
- * keeps the rest of that press: its moves and release reach nothing, and its
- * release clicks nothing. */
+ * moves, the pointer leaving what it crosses, its release and an Escape that
+ * ends it stop on the window in capture and reach nothing past it — an
+ * agent's terminal under the pointer included. A press not yet a gesture
+ * leaves them to the page, and an Escape that ends it goes on. A started
+ * gesture cancelled while its button is held keeps the rest of that press:
+ * its moves, leaves and release reach nothing, and its release clicks
+ * nothing. */
 export function createDragManager(): DragManager {
   let session: { cancel(reason: CancelReason): void; tiles: readonly string[] } | null = null;
 
@@ -188,6 +189,10 @@ export function createDragManager(): DragManager {
       if (drag.suppressClickAfterDrop ?? true) suppressNextClick();
     };
 
+    const onLeave = (ev: PointerEvent) => {
+      if (own.pointerId === ev.pointerId && own.dragging) ev.stopPropagation();
+    };
+
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key !== "Escape") return;
       // A press not yet a gesture ends, and its Escape goes on: the time
@@ -208,6 +213,7 @@ export function createDragManager(): DragManager {
     document.addEventListener("visibilitychange", onVisibilityChange, true);
     const listening = [
       onWindow("pointermove", onMove, true),
+      onWindow("pointerleave", onLeave, true),
       onWindow("pointerup", onUp, true),
       onWindow("pointercancel", () => cancel("lost-window"), true),
       onWindow("blur", () => cancel("lost-window")),
@@ -474,28 +480,28 @@ function onWindow<K extends keyof WindowEventMap>(
 }
 
 /** A started gesture was cancelled with its button still held: the rest of
- * that press is still the gesture's. Its moves and its release stop on the
- * window in capture, reaching nothing on the page — the terminal under the
- * pointer included — and the release clicks nothing. A move with the button
- * up, or a new press, first means the press was released out of the page's
- * sight: what follows is not its own. */
+ * that press is still the gesture's. Its moves, the pointer leaving what it
+ * crosses and its release stop on the window in capture, reaching nothing on
+ * the page — the terminal under the pointer included — and the release
+ * clicks nothing. A move or a leave with the button up, or a new press,
+ * first means the press was released out of the page's sight: what follows
+ * is not its own. */
 function keepRestOfPress(pointerId: number): void {
   const forget = () => {
     for (const off of watching) off();
   };
+  /** The pointer's move or leave, kept while the press's button is held. */
+  const held = (event: PointerEvent) => {
+    if (event.pointerId !== pointerId) return;
+    if ((event.buttons & 1) === 0) {
+      forget();
+      return;
+    }
+    event.stopPropagation();
+  };
   const watching = [
-    onWindow(
-      "pointermove",
-      (event) => {
-        if (event.pointerId !== pointerId) return;
-        if ((event.buttons & 1) === 0) {
-          forget();
-          return;
-        }
-        event.stopPropagation();
-      },
-      true,
-    ),
+    onWindow("pointermove", held, true),
+    onWindow("pointerleave", held, true),
     onWindow(
       "pointerup",
       (event) => {
