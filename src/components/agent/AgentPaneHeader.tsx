@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
   PANE_HEADER_WORDS,
+  headerPressAct,
   opensHeaderMenu,
   paneTitleClass,
   paneWindowView,
+  type HeaderPress,
   type KeyboardMark,
   type PaneHeaderView,
 } from "../../presentation/paneHeaderView";
@@ -44,6 +46,27 @@ export interface AgentPaneHeaderProps {
   onKeep(): void;
   onToggleFocus(): void;
   onClose(): void;
+  /** The tile selected: a click on the bar that grabbed it, let go where
+   * it was pressed. */
+  onSelect(): void;
+  /** The tile grabbed, to be moved: a press on the bar that grabs it. */
+  onGrab(event: ReactPointerEvent): void;
+}
+
+/** The class of the field the name is renamed in. */
+const RENAME_FIELD = "pane__rename";
+
+/** A press on the bar as `headerPressAct` reads it: its button, whether
+ * Control is held, and where it fell — on one of the bar's controls, or in
+ * the field its name is renamed in. */
+function pressOf(event: ReactMouseEvent): HeaderPress {
+  const at = event.target instanceof Element ? event.target : null;
+  return {
+    button: event.button,
+    ctrlKey: event.ctrlKey,
+    onControl: at !== null && at.closest("button") !== null,
+    inRename: at !== null && at.closest(`.${RENAME_FIELD}`) !== null,
+  };
 }
 
 /**
@@ -51,9 +74,12 @@ export interface AgentPaneHeaderProps {
  * title, then the role after a quiet separator), and the cluster — the
  * state in words when it needs a person, context as plain text, YOLO, and
  * the window actions — and, at any width, the same acts in the menu a right
- * click on the bar opens (`paneWindowView`). Dumb by contract — the view
- * arrives settled; the only state here is the rename editor and where the
- * menu was opened, which mean nothing while the header is unmounted.
+ * click on the bar opens (`paneWindowView`). A press on the bar selects
+ * nothing and leaves the keys where they are; one that grabs the tile is
+ * handed on to move it, and selects it once let go in place, as a click
+ * (`headerPressAct`). Dumb by contract — the view arrives settled; the only
+ * state here is the rename editor and where the menu was opened, which mean
+ * nothing while the header is unmounted.
  */
 export function AgentPaneHeader({
   paneId,
@@ -73,6 +99,8 @@ export function AgentPaneHeader({
   onKeep,
   onToggleFocus,
   onClose,
+  onSelect,
+  onGrab,
 }: AgentPaneHeaderProps) {
   // Inline rename of the header title ([F11]); empty commit = back to auto.
   const rename = useInlineRename(
@@ -86,10 +114,22 @@ export function AgentPaneHeader({
   return (
     <header
       className="pane__bar"
-      // The press that opens the menu moves no focus: the menu, let go,
-      // puts it back where it was — in the terminal, not on the tile.
+      // What a press on the bar does is `headerPressAct`'s: one that grabs
+      // the tile hands it on to be moved.
+      onPointerDown={(event) => {
+        if (headerPressAct(pressOf(event)) === "grab") onGrab(event);
+      }}
+      // A press on the bar selects nothing and moves no focus — the keys
+      // stay where they are; the menu, let go, puts the focus back where it
+      // found it. Only the name's field takes it, as a field does.
       onMouseDown={(event) => {
-        if (opensHeaderMenu(event)) event.preventDefault();
+        if (headerPressAct(pressOf(event)) !== "rename") event.preventDefault();
+      }}
+      // A grab let go where it was pressed is a click, which selects the
+      // tile; one that moved it ends in a drop, whose click the drag
+      // manager swallows.
+      onClick={(event) => {
+        if (headerPressAct(pressOf(event)) === "grab") onSelect();
       }}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -111,7 +151,7 @@ export function AgentPaneHeader({
         {rename.editing !== null ? (
           <RenameInput
             rename={rename}
-            className="pane__rename"
+            className={RENAME_FIELD}
             label={PANE_HEADER_WORDS.renameField}
             contained
           />

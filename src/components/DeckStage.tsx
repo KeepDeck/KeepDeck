@@ -22,6 +22,7 @@ import { gitBadge } from "../ui/gitBadge";
 import { AgentPane, type UnavailableAgent } from "./agent/AgentPane";
 import { Corner } from "./deck/Corner";
 import { Divider } from "./deck/Divider";
+import { DropPreview, MoveChip } from "./deck/DropPreview";
 import { GestureLabels } from "./deck/GestureLabels";
 import { MinimizedTray, type MinimizedTrayEntry } from "./deck/MinimizedTray";
 import { StagePreview } from "./deck/StagePreview";
@@ -33,6 +34,7 @@ import type { BrowserSharedSeam } from "../app/useSessionsBrowser";
 import { stageContent } from "../presentation/stageView";
 import type { ShapeAsk } from "../presentation/stage/afterShape";
 import { aloneOnGrid, type StageFrame } from "../presentation/stage/frameKey";
+import { dropPreview } from "../presentation/stage/dropZones";
 import { minimizeRefusal } from "../presentation/stage/minimize";
 import { onShownLoan, visiblePanes } from "../presentation/stage/onStage";
 import { boundaryStyle, cornerPlaces, dividerStyle, OFF_GRID, placesOf } from "../presentation/stage/stageCss";
@@ -43,6 +45,7 @@ import { useRoleCatalog } from "../app/useRoleCatalog";
 import { useTrayPreview } from "../app/useTrayPreview";
 import { useWindowFocused } from "../app/useWindowFocused";
 import { useDividerDrag } from "../app/useDividerDrag";
+import { useHeaderMove } from "../app/useHeaderMove";
 import { paneYoloStart } from "../presentation/paneYolo";
 import { TeamSessions } from "./deck/TeamSessions";
 import type { IntentOutcome } from "../domain/lifecycle";
@@ -219,7 +222,10 @@ interface DeckStageProps {
  * stands a divider's handle, and where the gaps of two boundaries cross a
  * corner's; their drag (`useDividerDrag`) writes the gesture's lines on the
  * grid's box and the gesture's labels over the tiles of the press's
- * picture, with no render.
+ * picture, with no render. A tile's header grabs the tile to move it
+ * (`useHeaderMove`): while the move lasts the tile moved is dimmed, what a
+ * release where it is aimed lays is outlined over the grid, and a chip names
+ * it beside the pointer.
  * Under the optional Tray placement, explicitly suspended agents use the
  * same bottom shelf; each chip says why it is there. What goes over the grid — the team cards, an empty
  * team's sessions, a word — is the stage model's answer ([`stageContent`]).
@@ -285,11 +291,14 @@ export function DeckStage({
   const { preview, enter, leave } = useTrayPreview();
   // Whether the person is in the window, for every title's keyboard mark.
   const windowFocused = useWindowFocused();
-  // A divider's drag, and a corner's, on the stage in front: its open team
-  // as the stage shows it, each member by its header's name.
+  // A divider's drag, and a corner's, and a tile's move by its header, on
+  // the stage in front: its open team as the stage shows it, each member by
+  // its header's name.
   const front = shown.find((ws) => ws.id === activeId);
   const frontFrame = front === undefined ? null : frameOf(front, viewByWs[front.id]);
-  const drag = useDividerDrag(activeId, frontFrame?.ask ?? null, nameIn(front?.panes ?? [], agents));
+  const frontName = nameIn(front?.panes ?? [], agents);
+  const drag = useDividerDrag(activeId, frontFrame?.ask ?? null, frontName);
+  const move = useHeaderMove(activeId, frontFrame, frontName, drag.grid);
   return (
     <>
       {/* An archived workspace is not on the stage, not even hidden: nothing
@@ -345,9 +354,10 @@ export function DeckStage({
         // an empty grid, never a hole or another deck's frame.
         const shown = frameOf(ws, view);
         const places = placesOf(shown, isActive);
-        // The press's picture of a gesture, while one is pinned on this
-        // stage.
+        // The press's picture of a divider's or a corner's gesture, and a
+        // tile's move, while one is pinned on this stage.
         const picture = drag.pinnedOn(ws.id);
+        const moving = move.pinnedOn(ws.id);
         const maximized = shown?.ask.view.maximized ?? null;
         // No minimizing the last agent on the grid — that would leave it
         // empty: the rule's answer, which each header shows by.
@@ -478,6 +488,9 @@ export function DeckStage({
               place={place.style}
               form={place.form}
               onSelect={() => onSelectPane(ws.id, pane.id)}
+              // A tile is moved only where the move may take it: on the
+              // open team's stage in front.
+              onGrab={(event) => move.press(event, pane.id)}
               onToggleFocus={() => onToggleFocus(ws.id, pane.id)}
               minimize={minimize}
               onMinimize={() => onMinimize(ws.id, pane.id)}
@@ -514,7 +527,7 @@ export function DeckStage({
             <div className="deck__gridwrap">
               <div
                 className="deck__grid"
-                ref={isActive ? drag.grid : undefined}
+                ref={isActive ? move.grid : undefined}
                 style={shown === null ? undefined : boundaryStyle(shown.frame, picture?.rides)}
               >
                 {ws.panes.map(renderPane)}
@@ -556,6 +569,10 @@ export function DeckStage({
                   workspace's shelf would make, while the pointer rests on
                   it. */}
               {preview?.workspaceId === ws.id && <StagePreview frame={preview.frame} pane={preview.pane} nameOf={nameOf} />}
+              {/* Over the grid, in its box: what a tile's move shows while
+                  it lasts on this stage — the tile moved dimmed, and what a
+                  release where it is aimed lays. */}
+              {moving !== null && <DropPreview view={dropPreview(moving.zones, move.aim, nameOf)} />}
               {content.kind === "word" && (
                 <div className="deck__grid-empty" role="status">
                   <span className="deck__grid-empty-title">{content.word.title}</span>
@@ -615,6 +632,9 @@ export function DeckStage({
           </main>
         );
       })}
+      {/* The chip naming the tile moved, beside the pointer while the move
+          lasts: over the stage's layers. */}
+      {move.chip !== null && <MoveChip name={move.chip.name} chipRef={move.chipRef} />}
     </>
   );
 }

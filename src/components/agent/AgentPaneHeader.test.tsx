@@ -25,6 +25,8 @@ const baseProps: AgentPaneHeaderProps = {
   onKeep: () => {},
   onToggleFocus: () => {},
   onClose: () => {},
+  onSelect: () => {},
+  onGrab: () => {},
 };
 
 /** The minimize rule's refusal of the last on the grid. */

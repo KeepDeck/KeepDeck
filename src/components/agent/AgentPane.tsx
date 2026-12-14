@@ -1,3 +1,4 @@
+import type { PointerEvent as ReactPointerEvent } from "react";
 import { useRestart } from "./useRestart";
 import type { StartFreshRoles } from "../../presentation/startFreshView";
 import type { AgentRestartMode, UnconnectedLaunch } from "../../domain/agents";
@@ -139,7 +140,11 @@ export interface AgentPaneProps {
   /** The pane's tile's hole as a form of the stage's area, as the frame
    * gives it; null for a pane with no tile. */
   form: HoleForm | null;
+  /** Select the tile: a press in its body, the focus coming into it, or a
+   * click on its header. */
   onSelect(): void;
+  /** Its header pressed to grab the tile, to be moved. */
+  onGrab(event: ReactPointerEvent): void;
   onToggleFocus(): void;
   /** Why this agent may not be minimized (`minimizeRefusal`) — null when it
    * may: its header's control shows, and its menu's line is greyed with
@@ -227,6 +232,7 @@ export function AgentPane({
   place,
   form,
   onSelect,
+  onGrab,
   onToggleFocus,
   minimize,
   onMinimize,
@@ -350,7 +356,6 @@ export function AgentPane({
       // each body.
       className={`pane${hidden ? " pane--hidden" : ""}${frame === "none" ? "" : ` pane--frame-${frame}`}${stopped ? " pane--idle" : ""}`}
       style={place ?? undefined}
-      onMouseDown={onSelect}
       onFocus={(event) => {
         onSelect();
         focus.onFocus(event);
@@ -383,8 +388,12 @@ export function AgentPane({
         onKeep={onKeep}
         onToggleFocus={onToggleFocus}
         onClose={onClose}
+        onSelect={onSelect}
+        onGrab={onGrab}
       />
-      <div className="pane__body">
+      {/* A press in the body selects the tile; one on its header does not
+          (its header selects it by a click). */}
+      <div className="pane__body" onMouseDown={onSelect}>
         {body === "provisioning" && provisioning ? (
           <ProvisioningBody
             provisioning={provisioning}

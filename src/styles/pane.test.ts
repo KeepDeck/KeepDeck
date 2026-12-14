@@ -93,6 +93,8 @@ function renderHeader(mark: KeyboardMark = "plain"): void {
         onKeep: () => {},
         onToggleFocus: () => {},
         onClose: () => {},
+        onSelect: () => {},
+        onGrab: () => {},
       }),
     ),
   );

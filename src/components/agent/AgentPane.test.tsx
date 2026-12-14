@@ -83,6 +83,7 @@ const baseProps = {
   place: null,
   form: null,
   onSelect: () => {},
+  onGrab: () => {},
   onToggleFocus: () => {},
   minimize: null,
   onMinimize: () => {},
@@ -864,7 +865,7 @@ describe("AgentPane — where the keys go, said by its title", () => {
       expect(mark()).toBe("pane__title pane__title--here");
     });
 
-    it("is dashed while the focus is on the tile itself — where a press on its frame or header puts it, and a key reaches no terminal", () => {
+    it("is dashed while the focus is on the tile itself — where a press on its frame puts it, and a key reaches no terminal", () => {
       render();
       act(() => input().focus());
       act(() => pane().focus());
@@ -913,12 +914,28 @@ describe("AgentPane — where the keys go, said by its title", () => {
     });
   });
 
-  it("lets only the press that opens its header's menu keep the focus where it is — the right button, or Control with the left", () => {
+  it("keeps the focus where it is on every press on its header — the one that opens its menu, the right button or Control with the left, and one that grabs the tile", () => {
     render();
     expect(press(2)).toBe(false);
     expect(press(0, true)).toBe(false);
-    expect(press(0)).toBe(true);
-    expect(press(1)).toBe(true);
+    expect(press(0)).toBe(false);
+    expect(press(1)).toBe(false);
+  });
+
+  it("leaves the keys in the terminal through a press on its header, and a key after it goes there", () => {
+    sessions.put({ kind: "live", session: "session-1" });
+    render();
+    act(() => input().focus());
+    /** A press on the title as a browser presses it: unless its mousedown
+     * is cancelled, the focus leaves the input for the tile. */
+    const title = present(document.querySelector<HTMLElement>(".pane__title"), "the title");
+    act(() => {
+      title.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+      const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
+      if (title.dispatchEvent(down)) pane().focus();
+    });
+    expect(document.activeElement).toBe(input());
+    expect(mark()).toBe("pane__title pane__title--here");
   });
 
   it("is bold on a selected pane with no input while the window is the person's and nothing covers it — wherever the page's focus is", () => {
@@ -975,18 +992,80 @@ describe("AgentPane — minimize control", () => {
     );
     expect(minimizeBtn()).toBeNull();
   });
+});
 
-  it("selects on mousedown anywhere on the pane, header included", () => {
+describe("AgentPane — what a press on its header does", () => {
+  let host: HTMLElement;
+  let root: Root;
+
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+  });
+
+  const minimizeBtn = () => document.querySelector<HTMLButtonElement>('[aria-label="Minimize Claude 1"]');
+  /** The first `selector` of the pane. */
+  const at = (selector: string) => present(document.querySelector<HTMLElement>(selector), selector);
+  /** A press on `target` by `button`, as the browser sends it: the pointer
+   * down, then its mousedown. */
+  const pressOn = (target: HTMLElement, init: MouseEventInit = {}) =>
+    act(() => {
+      target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, ...init }));
+      target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, ...init }));
+    });
+  const clickOn = (target: HTMLElement) => act(() => void target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 })));
+
+  it("selects nothing on a press on its header, and the tile on a click there; a press in its body selects it", () => {
     const onSelect = vi.fn();
-    act(() =>
-      root.render(createElement(PaneUnderTest,{ ...baseProps, onSelect })),
-    );
-    act(() =>
-      present(document
-        .querySelector<HTMLElement>(".pane__bar"), "the .pane__bar element")
-        .dispatchEvent(new MouseEvent("mousedown", { bubbles: true })),
-    );
-    expect(onSelect).toHaveBeenCalled();
+    act(() => root.render(createElement(PaneUnderTest, { ...baseProps, onSelect })));
+    pressOn(at(".pane__bar"));
+    pressOn(at(".pane__title"));
+    expect(onSelect).not.toHaveBeenCalled();
+    clickOn(at(".pane__title"));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    pressOn(at(".pane__body"));
+    expect(onSelect).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the selection where it is through a press and a click on its minimize, which minimizes", () => {
+    const onSelect = vi.fn();
+    const onMinimize = vi.fn();
+    act(() => root.render(createElement(PaneUnderTest, { ...baseProps, onSelect, onMinimize })));
+    const minimize = present(minimizeBtn(), "minimize");
+    pressOn(minimize);
+    clickOn(minimize);
+    expect(onMinimize).toHaveBeenCalledTimes(1);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("hands its header's grab on — a left press off its controls — and no other press", () => {
+    const onGrab = vi.fn();
+    act(() => root.render(createElement(PaneUnderTest, { ...baseProps, onGrab })));
+    pressOn(at(".pane__title"));
+    expect(onGrab).toHaveBeenCalledTimes(1);
+    expect(onGrab.mock.calls[0][0]).toMatchObject({ type: "pointerdown", target: at(".pane__title") });
+    pressOn(present(minimizeBtn(), "minimize"));
+    pressOn(at(".pane__bar"), { button: 2 });
+    pressOn(at(".pane__bar"), { ctrlKey: true });
+    pressOn(at(".pane__body"));
+    expect(onGrab).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the field its name is renamed in take the focus, and a press there grabs nothing", () => {
+    const onGrab = vi.fn();
+    act(() => root.render(createElement(PaneUnderTest, { ...baseProps, onGrab })));
+    act(() => void at(".pane__title").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    const field = at(".pane__rename");
+    expect(document.activeElement).toBe(field);
+    pressOn(field);
+    expect(onGrab).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field);
   });
 });
 

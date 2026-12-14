@@ -13,6 +13,7 @@ import {
   shownFrame,
   trackDoor,
   zonesDoor,
+  type StageGesture,
 } from "../app/testing";
 
 /** The tracker the panes under DeckStage read activity from. A mutable
@@ -1042,6 +1043,100 @@ describe("DeckStage — a corner's handles on the open team's stage", () => {
     await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
     expect(shapes).toEqual([{ intent: { kind: "equalizeCorner", corner }, asker: "divider" }]);
     gesture.dispose();
+  });
+});
+
+describe("DeckStage — a tile moved by its header on the open team's stage", () => {
+  let root: Root;
+  let gesture: StageGesture;
+  let zones: ReturnType<typeof zonesDoor>;
+  let shapes: [string, string, ShapeAsk][];
+  /** The frames asked for, run as the next paint runs them. */
+  let frames: FrameRequestCallback[];
+
+  beforeEach(() => {
+    document.body.innerHTML = "<div id='host'></div>";
+    root = createRoot(present(document.getElementById("host"), "the #host element"));
+    callbacks.onSelectPane.mockClear();
+    frames = [];
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => frames.push(run));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const measure = createStageMeasure();
+    measure.set({ area: { width: 1440, height: 860 }, n: 1, dock: false });
+    zones = zonesDoor();
+    shapes = [];
+    gesture = createStageGesture({
+      track: trackDoor().door,
+      frame: frameDoor().door,
+      zones: zones.door,
+      stage: {
+        shape: (workspaceId, teamId, ask) => {
+          shapes.push([workspaceId, teamId, ask]);
+          return Promise.resolve({ kind: "unanswered" });
+        },
+      },
+      measure,
+    });
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    // The press let go, whatever a case left of it.
+    window.dispatchEvent(pointerEvent("pointerup"));
+    gesture.dispose();
+    vi.unstubAllGlobals();
+  });
+
+  const render = (overrides: DeckStageOverrides = {}) =>
+    act(() => root.render(stageElement(props({ workspaces: twoWorkspaces, ...overrides }), statusTracker, undefined, gesture)));
+  const title = (pane: string) => present(document.querySelector<HTMLElement>(`[data-pane-id='${pane}'] .pane__title`), `${pane}'s title`);
+  /** `pane`'s header pressed, and the pointer moved past the start of a
+   * drag to `to`, the zones in. */
+  const grabbed = async (pane: string, to: { clientX: number; clientY: number }) => {
+    act(() => void title(pane).dispatchEvent(pointerEvent("pointerdown", { clientX: 600, clientY: 300, buttons: 1 })));
+    act(() => void window.dispatchEvent(pointerEvent("pointermove", { ...to, buttons: 1 })));
+    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    act(() => {
+      for (const run of frames.splice(0)) run(0);
+    });
+  };
+
+  it("grabs a tile of the stage in front by its header: its zones asked, its preview over its grid alone, the chip naming it, nothing selected", async () => {
+    render();
+    // On pane-1's strip on its right (ZONES), the grid's box at the
+    // viewport's corner: a release there lays three tiles anew.
+    await grabbed("pane-2", { clientX: 480, clientY: 300 });
+    const ask = askOf(twoWorkspaces[0], openView()["ws-1"]);
+    expect(zones.asked).toEqual([{ frame: ask, area: { width: 1440, height: 860 }, source: "pane-2" }]);
+    expect(document.querySelector("main:nth-of-type(1) .deck__gridwrap > .deck__drop")).not.toBeNull();
+    expect(document.querySelector("main:nth-of-type(2) .deck__drop")).toBeNull();
+    expect([...document.querySelectorAll(".deck__drop-outline")].map((outline) => outline.textContent)).toEqual(["Codex 1 29×35", "Codex 2 61×35", "pane-3 29×35"]);
+    expect(document.querySelector(".deck__move-chip")?.textContent).toBe("Codex 2");
+    expect(callbacks.onSelectPane).not.toHaveBeenCalled();
+
+    act(() => void window.dispatchEvent(pointerEvent("pointerup", { clientX: 480, clientY: 300 })));
+    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    expect(shapes).toEqual([["ws-1", "team-1", { intent: { kind: "move", zones: { frame: ask, area: { width: 1440, height: 860 }, source: "pane-2" }, target: "pane-1", how: "right" }, asker: "divider" }]]);
+    expect(document.querySelector(".deck__move-chip")).toBeNull();
+    expect(document.querySelector(".deck__drop")).toBeNull();
+    expect(callbacks.onSelectPane).not.toHaveBeenCalled();
+  });
+
+  it("selects a tile by a click on its header, let go where it was pressed", () => {
+    render();
+    act(() => void title("pane-2").dispatchEvent(pointerEvent("pointerdown", { clientX: 600, clientY: 300, buttons: 1 })));
+    act(() => void window.dispatchEvent(pointerEvent("pointerup", { clientX: 602, clientY: 300 })));
+    act(() => void title("pane-2").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
+    expect(zones.asked).toEqual([]);
+    expect(callbacks.onSelectPane).toHaveBeenCalledWith("ws-1", "pane-2");
+  });
+
+  it("grabs nothing under a maximize: its frame is one tile", async () => {
+    render({ viewByWs: { "ws-1": { focus: ["pane-1"] } } });
+    await grabbed("pane-1", { clientX: 480, clientY: 300 });
+    expect(zones.asked).toEqual([]);
+    expect(gesture.held()).toBe(false);
+    expect(document.querySelector(".deck__move-chip")).toBeNull();
   });
 });
 
