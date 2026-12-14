@@ -79,8 +79,13 @@ function paneInputFocus(): PaneInputFocusPort {
 const DONE: StageOutcome = { kind: "done" };
 
 /** The stage's writer as a conduit: every action written. */
-function stage(): Pick<StageActions, "enterTeam" | "show" | "reveal"> {
-  return { enterTeam: vi.fn(async () => DONE), show: vi.fn(async () => DONE), reveal: vi.fn(async () => DONE) };
+function stage(): Pick<StageActions, "enterTeam" | "show" | "reveal" | "minimize"> {
+  return {
+    enterTeam: vi.fn(async () => DONE),
+    show: vi.fn(async () => DONE),
+    reveal: vi.fn(async () => DONE),
+    minimize: vi.fn(async () => DONE),
+  };
 }
 
 const disposals: (() => void)[] = [];
@@ -96,7 +101,7 @@ function stageOver(deck: ReturnType<typeof createDeckStore>) {
   disposals.push(queue.dispose, hints.dispose);
   // No item of a team's shape is chosen here: its ask answers nothing.
   const arrangement = { ask: async () => ({ kind: "fault" as const, fault: { kind: "unreachable" as const, error: "not asked here" } }) };
-  return { stage: createStageActions(queue.writes, hints, arrangement), door: queue.door };
+  return { stage: createStageActions(queue.writes, hints, arrangement), door: queue.door, hints };
 }
 
 /** Past every promise and timer queued so far. */
@@ -223,6 +228,71 @@ describe("application controller", () => {
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
     expect(reveal).toHaveBeenCalledWith("ws-1", "pane-3");
     expect(show).not.toHaveBeenCalled();
+  });
+
+  describe("View ▸ Minimize Agent", () => {
+    /** A controller over ws-1 — its team-1 open, pane-1 and pane-2 on it,
+     * the view `view` — and the real stage's writer, its minimize watched. */
+    function minimizing(view: { select?: string; minimized?: string[] }) {
+      const deck = createDeckStore({
+        ...initialDeckState,
+        workspaces: [workspace()],
+        activeId: "ws-1",
+        viewByWs: { "ws-1": { teamOpen: "team-1", ...view } },
+      });
+      const { plugins, orchestrator } = dependencies();
+      const { stage, hints } = stageOver(deck);
+      const minimize = vi.spyOn(stage, "minimize");
+      const controller = createApplicationController({
+        deck,
+        plugins,
+        orchestrator,
+        paneInputFocus: paneInputFocus(),
+        stage,
+        skills: noSkills(),
+        mcpLibrary: noMcp(),
+        registry: createCommandRegistry(),
+        judgeSpawn: async () => null,
+        roles: noRoles,
+        teamsIn: async () => [],
+      });
+      controller.bindUi(ui());
+      disposals.push(() => controller.dispose());
+      return { deck, controller, minimize, hints };
+    }
+
+    it("minimizes the agent the chords act on — the selected one — through the stage's one door", async () => {
+      const { deck, controller, minimize, hints } = minimizing({ select: "pane-2" });
+
+      controller.minimizeAgent();
+
+      expect(minimize).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
+      await vi.waitFor(() => expect(deck.getSnapshot().viewByWs["ws-1"]?.minimized).toEqual(["pane-2"]));
+      expect(hints.current()).toBeNull();
+    });
+
+    it("refuses the last agent on its grid, as the door does: nothing written, the refusal said in the hint channel", async () => {
+      const { deck, controller, minimize, hints } = minimizing({ select: "pane-2", minimized: ["pane-1"] });
+      const view = deck.getSnapshot().viewByWs["ws-1"];
+
+      controller.minimizeAgent();
+
+      expect(minimize).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
+      await vi.waitFor(() => expect(hints.current()).toEqual({ kind: "minimizeRefused", refusal: { kind: "lastVisible" } }));
+      expect(deck.getSnapshot().viewByWs["ws-1"]).toBe(view);
+    });
+
+    it("asks nothing with no agent the chords act on: several on the grid, none selected", async () => {
+      const { deck, controller, minimize, hints } = minimizing({});
+      const view = deck.getSnapshot().viewByWs["ws-1"];
+
+      controller.minimizeAgent();
+      await flush();
+
+      expect(minimize).not.toHaveBeenCalled();
+      expect(deck.getSnapshot().viewByWs["ws-1"]).toBe(view);
+      expect(hints.current()).toBeNull();
+    });
   });
 
   it("shows the pane a notification is about, in one ordered policy operation", async () => {

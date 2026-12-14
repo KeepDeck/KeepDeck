@@ -376,17 +376,10 @@ export function useAppController(runtime: AppRuntime) {
       });
     },
     // The agent a chord acts on, minimized by the one door every minimize
-    // goes through; the door says its own refusal in the hint channel.
+    // goes through — the application's to ask.
     minimizeAgent: () => {
       if (windows.modal) return;
-      const target = paneHotkeyTarget(
-        deck.workspaces,
-        deck.activeId,
-        deck.viewByWs,
-        agents,
-      );
-      if (!target) return;
-      void runtime.stageActions.minimize(target.wsId, target.paneId);
+      runtime.application.minimizeAgent();
     },
     toggleMaximize: () => {
       if (windows.modal) return;

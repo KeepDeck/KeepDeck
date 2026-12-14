@@ -22,6 +22,7 @@ import {
 import type { AgentOrchestrator } from "./agentOrchestrator";
 import type { PaneInputFocusPort } from "../presentation/paneInputFocusController";
 import { createPaneActivation } from "../presentation/paneViewActions";
+import { paneHotkeyTarget } from "../presentation/stage/hotkeyTargets";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
 import { askForTeamBack } from "./resumeOutcome";
 import type { StageActions } from "./stageActions";
@@ -78,6 +79,10 @@ export interface ApplicationController {
    * and taking the keyboard — once the show is written; a show the stage
    * did not write goes no further. */
   showPane(wsId: string, paneId: string): void;
+  /** View ▸ Minimize Agent: the agent the chords act on
+   * (`paneHotkeyTarget`) minimized through the stage's one door, which says
+   * its own refusal in the hint channel. Nothing with no agent to act on. */
+  minimizeAgent(): void;
   /** Start a pane whose team's folder is gone afresh on the workspace's
    * root team, and show it to the person once the machine took it there.
    * A refusal shows nothing: the pane's card already says why. */
@@ -110,8 +115,9 @@ export interface ApplicationControllerDeps {
   plugins: ApplicationPlugins;
   orchestrator: ApplicationOrchestrator;
   paneInputFocus: PaneInputFocusPort;
-  /** The stage's writer: a team entered, a pane shown or revealed. */
-  stage: Pick<StageActions, "enterTeam" | "show" | "reveal">;
+  /** The stage's writer: a team entered, a pane shown, revealed or
+   * minimized. */
+  stage: Pick<StageActions, "enterTeam" | "show" | "reveal" | "minimize">;
   skills: SkillsLibrary;
   mcpLibrary: McpLibrary;
   /** The registry to contribute the core command set to; the process-wide one
@@ -226,6 +232,12 @@ export function createApplicationController({
     activateTeam,
 
     showPane,
+
+    minimizeAgent() {
+      const { workspaces, activeId, viewByWs } = deck.getSnapshot();
+      const target = paneHotkeyTarget(workspaces, activeId, viewByWs, ui?.agents() ?? []);
+      if (target) void stage.minimize(target.wsId, target.paneId);
+    },
 
     // The machine answers once the pane is on the root's team: the show
     // finds it there.
