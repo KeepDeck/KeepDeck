@@ -358,15 +358,17 @@ describe("a divider's handle", () => {
 describe("a corner's handle", () => {
   const corner = ruleBody(deck, ".deck__corner");
 
-  it("catches a press in a zone a divider's depth both ways, centred in the square the two gaps share", () => {
+  it("catches a press in a square twice a divider's depth, centred in the square the two gaps share", () => {
     // Its place is the frame's (cornerPlaces): on the line of each boundary,
-    // the gaps past them. The margin centres the zone in their square.
+    // the gaps past them. A point is a smaller target than a line, so its
+    // zone is twice a divider's depth; the margin centres it in their square.
     expect(corner).toMatchObject({ position: "absolute", display: "flex" });
     const [top, right, bottom, left] = corner.margin.split(/\s+/).map(length);
     expect([right, bottom]).toEqual([0, 0]);
-    expect(length(corner.width)).toBe(10);
+    const depth = length(ruleBody(deck, ".deck__divider--across").width);
+    expect(length(corner.width)).toBe(2 * depth);
     expect(left + length(corner.width) / 2).toBe(gap / 2);
-    expect(length(corner.height)).toBe(10);
+    expect(length(corner.height)).toBe(2 * depth);
     expect(top + length(corner.height) / 2).toBe(gap / 2);
     expect(ruleBody(deck, ".deck__corner-zone").flex).toBe("1");
   });
