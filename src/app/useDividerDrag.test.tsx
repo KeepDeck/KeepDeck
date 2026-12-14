@@ -7,11 +7,13 @@ import { Corner } from "../components/deck/Corner";
 import { Divider } from "../components/deck/Divider";
 import { GestureLabels } from "../components/deck/GestureLabels";
 import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
-import type { TrackAnswer } from "../ipc/arrangement";
+import type { AskAnswer, TrackAnswer } from "../ipc/arrangement";
 import type { Corner as CornerAt } from "../ipc/generated/arrangement/Corner";
 import type { CornerAsk } from "../ipc/generated/arrangement/CornerAsk";
 import type { Divider as DividerAt } from "../ipc/generated/arrangement/Divider";
 import type { Frame } from "../ipc/generated/arrangement/Frame";
+import type { Intent } from "../ipc/generated/arrangement/Intent";
+import type { Outcome } from "../ipc/generated/arrangement/Outcome";
 import type { PressAsk } from "../ipc/generated/arrangement/PressAsk";
 import type { TrackAsk } from "../ipc/generated/arrangement/TrackAsk";
 import type { StageArea } from "../ipc/generated/terminal/StageArea";
@@ -20,11 +22,14 @@ import { boundaryStyle, cornerPlaces, dividerStyle } from "../presentation/stage
 import { createDragManager, DragManagerProvider, type DragManager } from "../ui/dragManager";
 import { pointerEvent } from "../ui/dragManager.test-support";
 import { createDeckStore, type DeckStore } from "./deckStore";
+import { deckQueue } from "./deckWrites.test-support";
+import { createHintChannel } from "./hintChannel";
 import { AppRuntimeProvider } from "./runtimeContext";
+import { createStageActions } from "./stageActions";
 import { frameDoor, shownFrame, type FrameDoor } from "./stageFrames.test-support";
-import { createStageGesture, type StageGesture } from "./stageGesture";
+import { createStageGesture, type StageGesture, type StageGestureDeps } from "./stageGesture";
 import { GESTURE_TEAM as ASK, cornerAt, trackAt, type CornerTracks, type DividerTrack } from "./stageGesture.test-support";
-import { createStageMeasure } from "./stageMeasure";
+import { createStageMeasure, type StageMeasures } from "./stageMeasure";
 import { useDeckDragCancel } from "./useDeckDragCancel";
 import { useDividerDrag } from "./useDividerDrag";
 
@@ -147,6 +152,23 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
   /** The frames asked for, by number; a frame cancelled is gone. */
   let asked: Map<number, FrameRequestCallback>;
   let renders: number;
+  let measure: StageMeasures;
+  /** What a test started beside the stage, to go with it. */
+  let disposals: (() => void)[];
+
+  /** The stage's gesture as the runtime makes it: its press's picture
+   * asked of the test's track and frame doors at the stage's last measure,
+   * its release and double-click asked of `stage`. */
+  const gestureOver = (stage: StageGestureDeps["stage"]) =>
+    createStageGesture({
+      track: (ask): Promise<TrackAnswer> => {
+        tracks.push(ask);
+        return Promise.resolve({ kind: "answered", track: ask.kind === "divider" ? TRACK : CORNER_TRACKS });
+      },
+      frame: frames.door,
+      stage,
+      measure,
+    });
 
   /**
    * The stage as the hook serves it: the grid's box — its lines the press's
@@ -219,22 +241,15 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
         viewByWs: { "ws-1": { teamOpen: "team-1" } },
       }),
     );
+    disposals = [];
     frames = frameDoor();
-    const measure = createStageMeasure();
+    measure = createStageMeasure();
     measure.set({ area: AREA, n: 1, dock: false });
-    gesture = createStageGesture({
-      track: (ask): Promise<TrackAnswer> => {
-        tracks.push(ask);
-        return Promise.resolve({ kind: "answered", track: ask.kind === "divider" ? TRACK : CORNER_TRACKS });
+    gesture = gestureOver({
+      shape: (workspaceId, team, ask): Promise<ShapeResult> => {
+        shapes.push([workspaceId, team, ask]);
+        return Promise.resolve({ kind: "unanswered" });
       },
-      frame: frames.door,
-      stage: {
-        shape: (workspaceId, team, ask): Promise<ShapeResult> => {
-          shapes.push([workspaceId, team, ask]);
-          return Promise.resolve({ kind: "unanswered" });
-        },
-      },
-      measure,
     });
     document.body.innerHTML = "<div id='app'></div>";
     root = createRoot(present(document.getElementById("app"), "the app root"));
@@ -246,6 +261,7 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
     // The press let go: the release a cancelled gesture swallows is spent.
     window.dispatchEvent(pointerEvent("pointerup"));
     gesture.dispose();
+    for (const dispose of disposals.splice(0)) dispose();
     document.body.innerHTML = "";
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -671,7 +687,27 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
       expect(gesture.held()).toBe(false);
     });
 
-    it("leaves the keyboard in the terminal that held it through a drag and after it: resized, called off, a side minimized", async () => {
+    it("leaves the keyboard in the terminal that held it through a drag and after it: resized, called off, a side minimized by the stage's writer", async () => {
+      // The stage's writer the app runs, over the deck's one queue of
+      // writes, each item asked of an ask door that answers as the machine
+      // does: the resize applied, then pane-3 minimized.
+      const queue = deckQueue(deck);
+      const hints = createHintChannel();
+      disposals.push(queue.dispose, hints.dispose);
+      const outcomes: Outcome[] = [
+        { kind: "applied", step: { kind: "resized" } },
+        { kind: "applied", step: { kind: "minimized", panes: ["pane-3"] } },
+      ];
+      const intents: Intent[] = [];
+      const ask = (_team: string, intent: Intent): Promise<AskAnswer> => {
+        intents.push(intent);
+        const outcome = outcomes.shift();
+        return Promise.resolve(outcome === undefined ? { kind: "fault", fault: { kind: "unreachable", error: "no answer" } } : { kind: "answered", answered: { rev: queue.door.rev, outcome } });
+      };
+      gesture.dispose();
+      gesture = gestureOver(createStageActions(queue.writes, hints, { ask }));
+      act(() => root.render(app()));
+      await settle();
       const input = document.body.appendChild(document.createElement("textarea"));
       const typed: string[] = [];
       input.addEventListener("keydown", (event) => typed.push(event.key));
@@ -702,13 +738,13 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
       key("Escape");
       expect(gesture.getSnapshot()).toBeNull();
       key("Escape");
-      // Down past pane-3's least size: pane-3 minimized, as the stage
-      // writes the release's step.
+      // Down past pane-3's least size: pane-3 minimized by the release's
+      // step, as the stage's writer takes it.
       await draggedTo(10, 90);
       release(10, 90);
       await settle();
-      expect(shapes.map(([, , { intent }]) => intent.kind)).toEqual(["resizeCorner", "gestureMinimized"]);
-      act(() => void deck.dispatch({ type: "toggleMinimize", wsId: "ws-1", paneId: "pane-3" }));
+      expect(intents.map((intent) => intent.kind)).toEqual(["resizeCorner", "gestureMinimized"]);
+      expect(deck.getSnapshot().viewByWs["ws-1"]?.minimized).toEqual(["pane-3"]);
       key("b");
       expect([document.activeElement, typed]).toEqual([input, ["a", "Escape", "b"]]);
     });
