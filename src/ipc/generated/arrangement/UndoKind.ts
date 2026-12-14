@@ -3,7 +3,9 @@ import type { PaneId } from "../lifecycle/PaneId";
 
 /**
  * What a team's Undo takes back: the even grid chosen, lead + others
- * around `lead`, the members a gesture minimised (`panes`), or a divider
- * or a corner dragged or double-clicked (`Resized`).
+ * around `lead`, the members a gesture minimised (`panes`), a divider or
+ * a corner dragged or double-clicked (`Resized`), or the tile of `pane`
+ * moved by its header — beside another (`Moved`), or trading places with
+ * it (`Swapped`).
  */
-export type UndoKind = { "kind": "evenGrid" } | { "kind": "leadOthers", lead: PaneId, } | { "kind": "minimized", panes: Array<PaneId>, } | { "kind": "resized" };
+export type UndoKind = { "kind": "evenGrid" } | { "kind": "leadOthers", lead: PaneId, } | { "kind": "minimized", panes: Array<PaneId>, } | { "kind": "resized" } | { "kind": "moved", pane: PaneId, } | { "kind": "swapped", pane: PaneId, };

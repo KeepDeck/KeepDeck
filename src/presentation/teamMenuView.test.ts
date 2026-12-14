@@ -239,6 +239,8 @@ describe("the lines of a team's shape", () => {
     expect(labels(shape({ lead: "gone" }))[1]).toBe("Lead + others");
     expect(labels(shape({ undo: { kind: "leadOthers", lead: "p2" } }))[2]).toBe("Undo Claude 2 + others");
     expect(labels(shape({ undo: { kind: "evenGrid" } }))[2]).toBe("Undo Even grid");
+    expect(labels(shape({ undo: { kind: "moved", pane: "p2" } }))[2]).toBe("Undo Moved");
+    expect(labels(shape({ undo: { kind: "swapped", pane: "p2" } }))[2]).toBe("Undo Swapped");
   });
 
   it("say why each is refused in the words of the machine's code, and nothing for one it offers", () => {

@@ -41,6 +41,8 @@ describe("a hint's words", () => {
       { kind: "noLead" },
       { kind: "tooFew", least: 2 },
       { kind: "tooMany", most: 7 },
+      { kind: "noRoom" },
+      { kind: "pairGone" },
     ];
     for (const refusal of refusals) {
       expect(hintView({ kind: "shapeRefused", refusal }, nameOf)).toEqual({ text: shapeRefusalText(refusal), undo: null });
@@ -61,12 +63,23 @@ describe("what the end of an item of a team's shape does to the hint", () => {
     });
   });
 
-  it("shows none for a divider's resize applied — what it changed stands under the hand, its Undo in the team's ⋯ — and takes the team's plaque down: the team's one Undo is the resize's now", () => {
+  it("shows none for a divider's resize or a tile's move applied — what it changed stands under the hand, its Undo in the team's ⋯ — and takes the team's plaque down: the team's one Undo is its own now", () => {
     expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "applied", step: { kind: "resized" } } })).toEqual({
       kind: "plaqueDown",
       workspaceId: "ws-1",
       team: "team-1",
     });
+    // A tile moved by its header — beside another, or trading places — the same.
+    for (const step of [
+      { kind: "moved", pane: "pane-2" },
+      { kind: "swapped", pane: "pane-2" },
+    ] as const) {
+      expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "applied", step } }), step.kind).toEqual({
+        kind: "plaqueDown",
+        workspaceId: "ws-1",
+        team: "team-1",
+      });
+    }
     // A release past the minimum is the plaque still: a member left the grid.
     expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } } })).toEqual({
       kind: "show",

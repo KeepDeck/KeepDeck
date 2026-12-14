@@ -5,12 +5,16 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::domain::chrome::Padding;
-use crate::domain::frame::{Between, FrameAsk, StageView};
+use crate::domain::frame::{changed, lay, Between, FrameAsk, StageView};
 use crate::domain::gesture::corner::{CornerAsk, CornerBy};
+use crate::domain::gesture::tests::{holding, lead_and_others, team as team_1, FIVE, WIDE};
 use crate::domain::lead::lead_others;
 use crate::domain::offers::{Offer, Offers};
 use crate::domain::shape::tests::{leaf, split};
 use crate::domain::shape::{Axis, Change, Kept, Tree};
+use crate::domain::tile::tests::{CELL, CHROME};
+use crate::domain::zones::tests::{ask as zones_ask, LEAST_STAGE};
+use crate::domain::zones::{zones, Lands};
 use keepdeck_fsm::Work;
 use keepdeck_terminal_api::{CellMetrics, StageArea};
 
@@ -1748,6 +1752,20 @@ fn nine_ten() -> TrackAsk {
     divider(C, &[9, 10, 11], &[], (9, 10), false)
 }
 
+/// Team C's 11, every member on a tile, moved by its header and released
+/// on 9's `how`, at [`AREA`].
+fn eleven_onto_nine(how: How) -> Intent {
+    Intent::Move {
+        zones: ZonesAsk {
+            frame: nine_ten().frame,
+            area: AREA,
+            source: PaneId(11),
+        },
+        target: PaneId(9),
+        how,
+    }
+}
+
 /// [`with_c`], the page's chrome and the display's cell held.
 fn chromed() -> State {
     State {
@@ -2215,6 +2233,7 @@ fn a_gesture_before_the_shapes_file_is_read_is_refused_and_changes_nothing() {
         Intent::GestureMinimized {
             panes: panes(&[10]),
         },
+        eleven_onto_nine(How::Swap),
     ] {
         let (taken, _) = stepped(&read, ask(C, intent.clone()));
         assert_ne!(taken.rows[&team(C)], uneven, "taken once read: {intent:?}");
@@ -2243,12 +2262,14 @@ fn a_gesture_asked_with_no_chrome_held_changes_nothing() {
         Intent::EqualizeCorner {
             corner: nine_ten_eleven(),
         },
+        eleven_onto_nine(How::Swap),
     ] {
         let next = update(&before, ask(C, intent));
         assert_eq!(next.state, None);
         assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
     }
-    // A release with no cell held: no way to tell where its tracks reach.
+    // A release with no cell held: no way to tell where its tracks reach,
+    // nor what a half moved beside another holds.
     let uncelled = State {
         chrome: Some(chrome(6.0)),
         ..before
@@ -2256,11 +2277,310 @@ fn a_gesture_asked_with_no_chrome_held_changes_nothing() {
     for intent in [
         resize(nine_ten(), 50.0),
         resize_corner(nine_ten_eleven(), 50.0, 40.0),
+        eleven_onto_nine(How::Swap),
+        eleven_onto_nine(How::Right),
     ] {
         let next = update(&uncelled, ask(C, intent));
         assert_eq!(next.state, None);
         assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
     }
+}
+
+// A tile moved by its header.
+
+/// The move of `source` of team 1 of [`FIVE`], `hidden` off the tiles, at
+/// the stage of a window 1440 × 900, released on `target`'s `how`.
+fn move_of(hidden: &[u64], source: u64, target: u64, how: How) -> Intent {
+    Intent::Move {
+        zones: zones_ask(&FIVE, hidden, source, WIDE),
+        target: PaneId(target),
+        how,
+    }
+}
+
+/// `intent` asked of team 1.
+fn of_one(intent: Intent) -> Event {
+    Event::Asked {
+        ask: AskId(1),
+        team: team_1(),
+        intent,
+    }
+}
+
+/// Team 1 as lead + others lays it, `lead` at the left, 3 to 2, `stack`
+/// at its right, each part weighing 1.
+fn led(lead: u64, stack: Vec<Tree>) -> Shape {
+    Shape::Custom(split(
+        Axis::Across,
+        vec![
+            (0.6, leaf(lead)),
+            (
+                0.4,
+                split(
+                    Axis::Down,
+                    stack.into_iter().map(|row| (1.0, row)).collect(),
+                ),
+            ),
+        ],
+    ))
+}
+
+#[test]
+fn a_tile_moved_beside_another_lays_the_tree_of_its_zone_its_step_the_shape_before_and_the_tile() {
+    let before = lead_and_others(CELL);
+    let laid = before.rows[&team_1()].shape.clone();
+    // Figure 8: the analyst beside impl-2, on its right — the stack closes
+    // up, and impl-2's row is the two's.
+    let (state, effects) = stepped(&before, of_one(move_of(&[], 5, 3, How::Right)));
+    assert_eq!(
+        effects,
+        [answer(Outcome::Applied {
+            step: UndoKind::Moved { pane: PaneId(5) }
+        })]
+    );
+    assert_eq!(
+        state.rows[&team_1()],
+        Row {
+            shape: led(
+                1,
+                vec![
+                    leaf(2),
+                    split(Axis::Across, vec![(1.0, leaf(3)), (1.0, leaf(5))]),
+                    leaf(4),
+                ]
+            ),
+            undo: Some(Step::Shape {
+                before: laid.clone(),
+                by: Change::Moved { pane: PaneId(5) },
+            }),
+        }
+    );
+    assert_eq!(state.rev, before.rev + 1, "written");
+    // Undo takes it back in one step.
+    let (state, effects) = stepped(&state, of_one(Intent::Undo));
+    assert_eq!(effects, [undone(&[])]);
+    assert_eq!(
+        state.rows[&team_1()],
+        Row {
+            shape: laid,
+            undo: None
+        }
+    );
+}
+
+#[test]
+fn a_tile_swapped_with_another_trades_their_places_its_step_the_shape_before_and_the_tile() {
+    let before = lead_and_others(CELL);
+    let laid = before.rows[&team_1()].shape.clone();
+    // impl-2 onto the lead: each takes the other's place, the shares stay.
+    let (state, effects) = stepped(&before, of_one(move_of(&[], 3, 1, How::Swap)));
+    assert_eq!(
+        effects,
+        [answer(Outcome::Applied {
+            step: UndoKind::Swapped { pane: PaneId(3) }
+        })]
+    );
+    assert_eq!(
+        state.rows[&team_1()],
+        Row {
+            shape: led(3, vec![leaf(2), leaf(1), leaf(4), leaf(5)]),
+            undo: Some(Step::Shape {
+                before: laid.clone(),
+                by: Change::Swapped { pane: PaneId(3) },
+            }),
+        }
+    );
+    let (state, effects) = stepped(&state, of_one(Intent::Undo));
+    assert_eq!(effects, [undone(&[])]);
+    assert_eq!(state.rows[&team_1()].shape, laid);
+}
+
+#[test]
+fn a_tile_moved_on_the_even_grid_fixes_it_and_undo_takes_the_even_grid_back() {
+    let before = holding(Shape::Even, &FIVE, CELL);
+    let (state, effects) = stepped(&before, of_one(move_of(&[], 5, 3, How::Right)));
+    assert_eq!(
+        effects,
+        [answer(Outcome::Applied {
+            step: UndoKind::Moved { pane: PaneId(5) }
+        })]
+    );
+    let row = &state.rows[&team_1()];
+    assert!(matches!(row.shape, Shape::Custom(_)), "{row:?}");
+    assert_eq!(
+        row.undo,
+        Some(Step::Shape {
+            before: Shape::Even,
+            by: Change::Moved { pane: PaneId(5) },
+        })
+    );
+    let (state, effects) = stepped(&state, of_one(Intent::Undo));
+    assert_eq!(effects, [undone(&[])]);
+    assert_eq!(state.rows.get(&team_1()), None, "the even grid again");
+}
+
+#[test]
+fn a_move_is_laid_again_on_the_shape_as_it_stands_a_half_under_the_least_size_refused_as_no_room() {
+    let asked = zones_ask(&FIVE, &[], 5, WIDE);
+    // At the press, impl-2's row of the stack, 0.4 of the box, halves into
+    // two of 33 columns.
+    let pressed = zones(&lead_and_others(CELL), &asked).expect("zones");
+    let lands = &pressed
+        .targets
+        .iter()
+        .find(|target| target.pane == PaneId(3))
+        .and_then(|target| target.zones.iter().find(|zone| zone.how == How::Right))
+        .expect("impl-2's right strip")
+        .lands;
+    assert!(matches!(lands, Lands::Moves { .. }), "{lands:?}");
+    // Before the release is written the stack is narrowed to 0.2 of the
+    // box: each half would hold 16 columns.
+    let narrowed = Shape::Custom(split(
+        Axis::Across,
+        vec![
+            (0.8, leaf(1)),
+            (
+                0.2,
+                split(Axis::Down, (2..=5).map(|id| (1.0, leaf(id))).collect()),
+            ),
+        ],
+    ));
+    let before = holding(narrowed, &FIVE, CELL);
+    let next = update(&before, of_one(move_of(&[], 5, 3, How::Right)));
+    assert_eq!(next.state, None, "nothing changed");
+    assert_eq!(next.effects, [refusal(Refusal::NoRoom)]);
+}
+
+#[test]
+fn a_move_whose_pair_is_no_longer_two_members_on_two_tiles_is_refused_as_gone() {
+    let lead_others = lead_and_others(CELL).rows[&team_1()].shape.clone();
+    // On the even grid too: the page's frame of the press lays every member
+    // it names on a tile, the one gone since as well.
+    for shape in [lead_others, Shape::Even] {
+        for (members, hidden, why) in [
+            (&[1, 2, 4, 5][..], &[][..], "the target left the team"),
+            (&[1, 2, 3, 4][..], &[][..], "the source left the team"),
+            (&FIVE[..], &[3][..], "the target in the tray"),
+        ] {
+            let before = holding(shape.clone(), members, CELL);
+            let next = update(&before, of_one(move_of(hidden, 5, 3, How::Swap)));
+            assert_eq!(next.state, None, "{why} of {shape:?}");
+            assert_eq!(
+                next.effects,
+                [refusal(Refusal::PairGone)],
+                "{why} of {shape:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_tile_released_beside_where_it_stands_already_changes_nothing() {
+    let before = lead_and_others(CELL);
+    // The analyst under the reviewer: it stands there.
+    let next = update(&before, of_one(move_of(&[], 5, 4, How::Below)));
+    assert_eq!(next.state, None);
+    assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+}
+
+#[test]
+fn a_tile_moved_where_the_even_grid_stands_it_lays_the_even_grid_its_row_off_the_file() {
+    // Two stacked: the second moved to the right of the first stands them
+    // side by side, half each, in the deck's order — the even grid.
+    let stacked = Shape::Custom(split(Axis::Down, vec![(1.0, leaf(1)), (1.0, leaf(2))]));
+    let before = holding(stacked.clone(), &[1, 2], CELL);
+    let intent = Intent::Move {
+        zones: zones_ask(&[1, 2], &[], 2, WIDE),
+        target: PaneId(1),
+        how: How::Right,
+    };
+    let (state, effects) = stepped(&before, of_one(intent));
+    assert_eq!(
+        effects,
+        [answer(Outcome::Applied {
+            step: UndoKind::Moved { pane: PaneId(2) }
+        })]
+    );
+    assert_eq!(
+        state.rows[&team_1()],
+        Row {
+            shape: Shape::Even,
+            undo: Some(Step::Shape {
+                before: stacked,
+                by: Change::Moved { pane: PaneId(2) },
+            }),
+        }
+    );
+    assert!(
+        !doc_of(&state).teams.contains_key(&team_1()),
+        "off the file"
+    );
+}
+
+/// A release on each zone the stage is given is answered as the zone says
+/// it lands — moves, stays, no room — and one that moves lays anew exactly
+/// the tiles the zone names: the preview and the write are one rule.
+#[test]
+fn the_machine_answers_each_release_as_its_zone_lands() {
+    let seven: Vec<u64> = (1..=7).collect();
+    let cases = [
+        (lead_and_others(CELL), zones_ask(&FIVE, &[], 5, WIDE)),
+        (
+            lead_and_others(CELL),
+            zones_ask(&FIVE, &[4], 1, LEAST_STAGE),
+        ),
+        (
+            holding(Shape::Even, &seven, CELL),
+            zones_ask(&seven, &[2], 7, LEAST_STAGE),
+        ),
+    ];
+    let mut seen = [false; 3];
+    for (state, asked) in cases {
+        let frame_of = |state: &State| {
+            let shape = state.shape_of(&team_1(), &asked.frame.members);
+            lay(&CHROME, &asked.frame.members, &asked.frame.view, &shape)
+        };
+        let pressed = zones(&state, &asked).expect("zones");
+        for target in &pressed.targets {
+            for zone in &target.zones {
+                let intent = Intent::Move {
+                    zones: asked.clone(),
+                    target: target.pane,
+                    how: zone.how,
+                };
+                let (after, effects) = stepped(&state, of_one(intent));
+                let pane = asked.source;
+                let step = match zone.how {
+                    How::Swap => UndoKind::Swapped { pane },
+                    How::Left | How::Right | How::Above | How::Below => UndoKind::Moved { pane },
+                };
+                let at = format!("{:?} {:?}", target.pane, zone.how);
+                match &zone.lands {
+                    Lands::Moves { tiles } => {
+                        seen[0] = true;
+                        assert_eq!(effects, [answer(Outcome::Applied { step })], "{at}");
+                        let mut named: Vec<PaneId> = tiles.iter().map(|tile| tile.pane).collect();
+                        let mut anew = changed(&frame_of(&state), &frame_of(&after));
+                        named.sort();
+                        anew.sort();
+                        assert_eq!(anew, named, "{at}");
+                    }
+                    Lands::Stays => {
+                        seen[1] = true;
+                        assert_eq!(effects, [answer(Outcome::Unchanged)], "{at}");
+                    }
+                    Lands::NoRoom => {
+                        seen[2] = true;
+                        assert_eq!(effects, [refusal(Refusal::NoRoom)], "{at}");
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(
+        seen, [true; 3],
+        "a release that moves, one that stays and one with no room"
+    );
 }
 
 #[test]
@@ -2299,6 +2619,21 @@ fn the_page_s_intents_read_as_it_sends_them() {
             corner: nine_ten_eleven()
         }
     );
+    let zones = r#"{"frame":{"team":"team-c","members":["pane-9","pane-10","pane-11"],"view":{"hidden":[],"maximized":null}},"area":{"width":1000,"height":600},"source":"pane-11"}"#;
+    for (how, said) in [
+        (How::Swap, "swap"),
+        (How::Left, "left"),
+        (How::Right, "right"),
+        (How::Above, "above"),
+        (How::Below, "below"),
+    ] {
+        assert_eq!(
+            read(&format!(
+                r#"{{"kind":"move","zones":{zones},"target":"pane-9","how":"{said}"}}"#
+            )),
+            eleven_onto_nine(how)
+        );
+    }
 }
 
 // What a door reads.

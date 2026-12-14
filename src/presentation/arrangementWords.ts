@@ -71,6 +71,10 @@ export function shapeRefusalText(refusal: Refusal): string {
       return `Needs ${counted(refusal.least, "agent")} or more.`;
     case "tooMany":
       return `Works for up to ${counted(refusal.most, "agent")}.`;
+    case "noRoom":
+      return "No room";
+    case "pairGone":
+      return "That agent is no longer on this team's grid.";
   }
 }
 
@@ -83,6 +87,10 @@ export const SHAPE_WORDS = {
   minimized: (members: string) => `Minimized ${members}`,
   /** A divider or a corner dragged or double-clicked. */
   resized: "Resized",
+  /** A tile moved by its header beside another. */
+  moved: "Moved",
+  /** A tile moved by its header to trade places with another. */
+  swapped: "Swapped",
   undo: "Undo",
   undoOf: (change: string) => `Undo ${change}`,
   /** The lead lead + others is named by when its pane has no name to give —
@@ -119,6 +127,10 @@ export function changeText(kind: UndoKind, nameOf: (paneId: string) => string | 
       return SHAPE_WORDS.minimized(membersText(kind.panes, nameOf));
     case "resized":
       return SHAPE_WORDS.resized;
+    case "moved":
+      return SHAPE_WORDS.moved;
+    case "swapped":
+      return SHAPE_WORDS.swapped;
   }
 }
 

@@ -53,6 +53,8 @@ const EVERY_REFUSAL: { [K in Refusal["kind"]]: Extract<Refusal, { kind: K }> } =
   noLead: { kind: "noLead" },
   tooFew: { kind: "tooFew", least: 2 },
   tooMany: { kind: "tooMany", most: 7 },
+  noRoom: { kind: "noRoom" },
+  pairGone: { kind: "pairGone" },
 };
 
 describe("a team's shape words", () => {
@@ -65,6 +67,8 @@ describe("a team's shape words", () => {
       "This team has no lead.",
       "Needs 2 agents or more.",
       "Works for up to 7 agents.",
+      "No room",
+      "That agent is no longer on this team's grid.",
     ]);
     expect(new Set(said).size).toBe(said.length);
   });
@@ -108,6 +112,13 @@ describe("a team's shape words", () => {
     it("says a divider dragged or double-clicked as Resized, in the team's ⋯ — a resize puts up no plaque", () => {
       expect(changeText({ kind: "resized" }, nameOf)).toBe("Resized");
       expect(SHAPE_WORDS.undoOf(changeText({ kind: "resized" }, nameOf))).toBe("Undo Resized");
+    });
+
+    it("says a tile moved by its header as Moved beside another, Swapped trading places, in the team's ⋯ — a move puts up no plaque", () => {
+      expect(changeText({ kind: "moved", pane: "pane-2" }, nameOf)).toBe("Moved");
+      expect(SHAPE_WORDS.undoOf(changeText({ kind: "moved", pane: "pane-2" }, nameOf))).toBe("Undo Moved");
+      expect(changeText({ kind: "swapped", pane: "pane-2" }, nameOf)).toBe("Swapped");
+      expect(SHAPE_WORDS.undoOf(changeText({ kind: "swapped", pane: "pane-9" }, nameOf))).toBe("Undo Swapped");
     });
   });
 });

@@ -78,14 +78,16 @@ export type PlaqueDown = { kind: "plaqueDown"; workspaceId: string; team: string
 
 /** What the end of an item of `workspaceId`'s `team`'s shape does to the
  * hint over the deck, or nothing: the plaque shown for a shape applied —
- * but a divider's resize, whose change stands under the hand that made it,
- * its Undo in the team's ⋯: it shows none, and takes the team's plaque
- * down, since the team's one Undo is the resize's now; the refusal shown
- * for one the machine refused after its item was offered; no answer for one
- * whose ask got none. The frames' fault after a shape applied or taken back
- * says the shape changed but is not shown — "nothing changed" would be
- * untrue of it; after a shape unchanged, it says nothing changed, as for any
- * action of the stage's. A shape undone — from the team's ⋯ as from the
+ * but a divider's resize and a tile moved by its header, whose change
+ * stands under the hand that made it, its Undo in the team's ⋯: each shows
+ * none, and takes the team's plaque down, since the team's one Undo is its
+ * own now — every step's code decides it here, so a new one does not
+ * compile until it does; the refusal shown for one the machine refused
+ * after its item was offered; no answer for one whose ask got none. The
+ * frames' fault after a shape applied or taken back says the shape changed
+ * but is not shown — "nothing changed" would be untrue of it; after a
+ * shape unchanged, it says nothing changed, as for any action of the
+ * stage's. A shape undone — from the team's ⋯ as from the
  * plaque — takes the team's plaque down: its Undo is spent. The shape
  * unchanged, and the runtime gone, do nothing. */
 export function hintOfShape(workspaceId: string, team: string, answer: ShapeResult): ShapeHint | null {
@@ -93,8 +95,16 @@ export function hintOfShape(workspaceId: string, team: string, answer: ShapeResu
     case "done":
       if (answer.outcome.kind === "undone") return { kind: "plaqueDown", workspaceId, team };
       if (answer.outcome.kind !== "applied") return null;
-      if (answer.outcome.step.kind === "resized") return { kind: "plaqueDown", workspaceId, team };
-      return { kind: "show", hint: { kind: "shaped", workspaceId, team, step: answer.outcome.step } };
+      switch (answer.outcome.step.kind) {
+        case "resized":
+        case "moved":
+        case "swapped":
+          return { kind: "plaqueDown", workspaceId, team };
+        case "evenGrid":
+        case "leadOthers":
+        case "minimized":
+          return { kind: "show", hint: { kind: "shaped", workspaceId, team, step: answer.outcome.step } };
+      }
     case "refused":
       return { kind: "show", hint: { kind: "shapeRefused", refusal: answer.refusal } };
     case "unanswered":

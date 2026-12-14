@@ -16,7 +16,7 @@ use crate::domain::tile::tests::{CELL, CHROME};
 
 /// The stage of the least window, 800 × 500: the window less the strip's
 /// column and the deck's bar of [`CHROME`].
-const LEAST_STAGE: StageArea = StageArea {
+pub(crate) const LEAST_STAGE: StageArea = StageArea {
     width: 742.0,
     height: 470.0,
 };
@@ -26,7 +26,7 @@ const HOWS: [How; 5] = [How::Swap, How::Left, How::Right, How::Above, How::Below
 
 /// The move of `source` of team 1 of `members`, `hidden` off the tiles, at
 /// the stage's `area`.
-fn ask(members: &[u64], hidden: &[u64], source: u64, area: StageArea) -> ZonesAsk {
+pub(crate) fn ask(members: &[u64], hidden: &[u64], source: u64, area: StageArea) -> ZonesAsk {
     ZonesAsk {
         frame: FrameAsk {
             team: team(),

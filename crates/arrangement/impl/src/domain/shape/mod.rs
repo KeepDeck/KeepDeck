@@ -83,12 +83,16 @@ pub enum Shape {
 }
 
 /// What changed a team's shape: the even grid chosen, lead + others around
-/// `lead`, or a divider or a corner dragged or double-clicked (`Resized`).
+/// `lead`, a divider or a corner dragged or double-clicked (`Resized`), or
+/// the tile of `pane` moved by its header — beside another (`Moved`), or
+/// trading places with it (`Swapped`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
     EvenGrid,
     LeadOthers { lead: PaneId },
     Resized,
+    Moved { pane: PaneId },
+    Swapped { pane: PaneId },
 }
 
 /// What Undo takes back: a team's shape `before` a change, and what the

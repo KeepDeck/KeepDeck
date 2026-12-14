@@ -63,6 +63,15 @@
 //!   side released past its least size changes no shape: the members of it
 //!   still on the team are the team's step. Each waits for the shapes'
 //!   file, as the ⋯'s items do.
+//! - A TILE MOVED BY ITS HEADER RESHAPES ITS TEAM AS IT STANDS. Its
+//!   release is laid again, in the same queue, on the team's shape as it
+//!   stands, by the rule its zone was laid by ([`zones`]): the tree it lays
+//!   is the team's, as a divider's gesture's is, its step the shape before
+//!   it and the tile moved — beside another, or trading places with it. A
+//!   release where the tile stands already changes nothing; one whose pair
+//!   is no longer two members on two tiles is refused as gone, and one that
+//!   leaves a half under the least size as no room, nothing changed. It
+//!   waits for the shapes' file, as the ⋯'s items do.
 //! - UNDO TAKES BACK ONE STEP. A team's step — its shape before a change, or
 //!   the members a gesture minimised — is reconciled with its members as its
 //!   shape is, and taken back once; with none, Undo is refused. A team holds
@@ -75,6 +84,8 @@
 //! door reads the chrome, the cell and the reference of one state; the
 //! shapes, the members and the arrivals too, so a door reconciles a team as
 //! the machine does.
+//!
+//! [`zones`]: super::zones
 
 mod rows;
 pub mod store;
@@ -100,6 +111,7 @@ use super::offers::{self, offers, Offers};
 use super::reconcile::reconcile;
 use super::shape::{Change, Shape, Step, Tree};
 use super::tile::Reference3;
+use super::zones::{moved, How, Moved, ZonesAsk};
 use rows::doc_of;
 use store::{Doc, Read};
 
@@ -293,6 +305,13 @@ pub enum Intent {
     /// A divider's side — or a corner's sides — released past its least
     /// size: these members minimized.
     GestureMinimized { panes: Vec<PaneId> },
+    /// The tile `zones` names, moved by its header, released on the tile of
+    /// `target`: trading places with it, or standing beside it, `how`.
+    Move {
+        zones: ZonesAsk,
+        target: PaneId,
+        how: How,
+    },
 }
 
 /// How an intent went: the team's shape changed, and what its Undo takes
@@ -345,11 +364,19 @@ pub enum Refusal {
         #[ts(type = "number")]
         most: usize,
     },
+    /// A tile moved beside another would leave a half of the two under the
+    /// least size, on the team's shape as it stands.
+    NoRoom,
+    /// The tile moved, or the one it was released on, is no member of the
+    /// team any more, or stands on no tile of the team's picture.
+    PairGone,
 }
 
 /// What a team's Undo takes back: the even grid chosen, lead + others
-/// around `lead`, the members a gesture minimised (`panes`), or a divider
-/// or a corner dragged or double-clicked (`Resized`).
+/// around `lead`, the members a gesture minimised (`panes`), a divider or
+/// a corner dragged or double-clicked (`Resized`), or the tile of `pane`
+/// moved by its header — beside another (`Moved`), or trading places with
+/// it (`Swapped`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "arrangement/")]
@@ -358,6 +385,8 @@ pub enum UndoKind {
     LeadOthers { lead: PaneId },
     Minimized { panes: Vec<PaneId> },
     Resized,
+    Moved { pane: PaneId },
+    Swapped { pane: PaneId },
 }
 
 impl UndoKind {
@@ -376,6 +405,14 @@ impl UndoKind {
                 by: Change::Resized,
                 ..
             } => UndoKind::Resized,
+            Step::Shape {
+                by: Change::Moved { pane },
+                ..
+            } => UndoKind::Moved { pane: *pane },
+            Step::Shape {
+                by: Change::Swapped { pane },
+                ..
+            } => UndoKind::Swapped { pane: *pane },
             Step::Minimized(panes) => UndoKind::Minimized {
                 panes: panes.clone(),
             },
@@ -706,8 +743,8 @@ fn arrived(
 }
 
 /// `intent` asked of `team`: taken as the team's ⋯ offers it, or refused
-/// with the offer's code, nothing changed; a divider's gesture taken once
-/// the shapes' file is read.
+/// with the offer's code, nothing changed; a divider's gesture, and a tile
+/// moved by its header, taken once the shapes' file is read.
 fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State, Effect> {
     let read = state.read();
     let members = state.rosters.get(team).map_or(&[][..], Vec::as_slice);
@@ -736,7 +773,7 @@ fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State
                 .as_ref()
                 .zip(state.cell.as_ref())
                 .and_then(|(chrome, cell)| released(&current, chrome, cell, &track, by));
-            resized(state, ask, team, current, laid, &panes)
+            resized(state, ask, team, current, laid, &panes, Change::Resized)
         }),
         Intent::Equalize { track } => offers::read_first(read).map(|()| {
             let current = current();
@@ -744,7 +781,7 @@ fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State
                 .chrome
                 .as_ref()
                 .and_then(|chrome| equalized(&current, chrome, &track));
-            resized(state, ask, team, current, laid, &panes)
+            resized(state, ask, team, current, laid, &panes, Change::Resized)
         }),
         Intent::ResizeCorner { corner, by } => offers::read_first(read).map(|()| {
             let current = current();
@@ -753,7 +790,7 @@ fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State
                 .as_ref()
                 .zip(state.cell.as_ref())
                 .and_then(|(chrome, cell)| corner_released(&current, chrome, cell, &corner, by));
-            resized(state, ask, team, current, laid, &panes)
+            resized(state, ask, team, current, laid, &panes, Change::Resized)
         }),
         Intent::EqualizeCorner { corner } => offers::read_first(read).map(|()| {
             let current = current();
@@ -761,10 +798,12 @@ fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State
                 .chrome
                 .as_ref()
                 .and_then(|chrome| corner_equalized(&current, chrome, &corner));
-            resized(state, ask, team, current, laid, &panes)
+            resized(state, ask, team, current, laid, &panes, Change::Resized)
         }),
         Intent::GestureMinimized { panes: minimized } => offers::read_first(read)
             .map(|()| gesture_minimized(state, ask, team, &minimized, &panes)),
+        Intent::Move { zones, target, how } => offers::read_first(read)
+            .and_then(|()| move_released(state, ask, team, &zones, target, how, &panes)),
     };
     taken.unwrap_or_else(|refusal| {
         stay().run(Effect::Answer {
@@ -782,9 +821,10 @@ fn unchanged(ask: AskId) -> Next<State, Effect> {
     })
 }
 
-/// `team`'s shape, `current`, as a divider's gesture leaves it: the tree it
-/// `laid`, reconciled with the team's members `panes` — the even grid, if
-/// it is — and the change a step Undo takes back. A gesture that laid no
+/// `team`'s shape, `current`, as a gesture — a divider's, a corner's, a
+/// tile's moved by its header — leaves it: the tree it `laid`, reconciled
+/// with the team's members `panes` — the even grid, if it is — and the
+/// change `by` it, which a step Undo takes back. A gesture that laid no
 /// tree changes nothing.
 fn resized(
     state: &State,
@@ -793,12 +833,52 @@ fn resized(
     current: Shape,
     laid: Option<Tree>,
     panes: &[PaneId],
+    by: Change,
 ) -> Next<State, Effect> {
     let Some(tree) = laid else {
         return unchanged(ask);
     };
     let shape = state.reconciled(team, &Shape::Custom(tree), panes);
-    reshape(state, ask, team, current, shape, Change::Resized)
+    reshape(state, ask, team, current, shape, by)
+}
+
+/// The tile `zones` names, moved by its header, released on `target`'s
+/// `how`, in `team`, whose members are `panes` — laid again on the team's
+/// shape as it stands, by the rule its zone was laid by: a shape changed
+/// since the zones were laid is moved as it is now. A pair either of which
+/// is no member of the team, or stands on no tile of its picture, is
+/// refused as gone; a half left under the least size, as no room. A
+/// release where the tile stands already, or with no chrome or cell held,
+/// changes nothing; any other lays the team's tree, as a divider's gesture
+/// does, its step the shape before it and the tile moved — beside, or
+/// trading places.
+fn move_released(
+    state: &State,
+    ask: AskId,
+    team: &TeamId,
+    zones: &ZonesAsk,
+    target: PaneId,
+    how: How,
+    panes: &[PaneId],
+) -> Result<Next<State, Effect>, Refusal> {
+    let source = zones.source;
+    if !panes.contains(&source) || !panes.contains(&target) {
+        return Err(Refusal::PairGone);
+    }
+    let (Some(chrome), Some(cell)) = (state.chrome.as_ref(), state.cell.as_ref()) else {
+        return Ok(unchanged(ask));
+    };
+    let current = state.shape_of(team, panes);
+    let by = match how {
+        How::Swap => Change::Swapped { pane: source },
+        How::Left | How::Right | How::Above | How::Below => Change::Moved { pane: source },
+    };
+    match moved(&current, chrome, cell, zones, target, how) {
+        Moved::Tree(tree) => Ok(resized(state, ask, team, current, Some(tree), panes, by)),
+        Moved::Stays => Ok(unchanged(ask)),
+        Moved::NoRoom => Err(Refusal::NoRoom),
+        Moved::PairGone => Err(Refusal::PairGone),
+    }
 }
 
 /// The members `minimized` a divider's gesture minimised in `team`, whose
