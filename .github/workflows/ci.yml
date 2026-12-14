@@ -1,159 +1,217 @@
-# Test gate: runs the full suite on every substantive push to main, and is
-# reused by release.yml (workflow_call with the exact ref under release) as
-# the pre-release gate. Version bump commits only move version numbers, so
-# they skip the suite — and bot bump pushes use GITHUB_TOKEN, which never
-# triggers workflows anyway; the message guard is belt and braces for manual
-# version pushes.
 name: CI
 
 on:
-  push:
-    branches: [main]
   workflow_call:
     inputs:
-      ref:
-        description: "Git ref to test (defaults to the triggering commit)"
+      sha:
         type: string
+        required: true
+      package:
+        type: boolean
+        required: true
+      publish:
+        type: boolean
+        required: true
+      sign:
+        type: boolean
+        required: true
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY:
         required: false
-        default: ""
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
 
 jobs:
-  js:
-    runs-on: ubuntu-latest
-    # Slowest of 21 green runs: 4.0 min.
-    timeout-minutes: 15
-    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Bump version to ')
+  checks:
+    runs-on: macos-26
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Check runner tools and install pinned linters
+        run: |
+          git --version
+          gh --version
+          jq --version
+          bash scripts/ci-lint-tools.sh
+      # actionlint 1.7.12 predates the concurrency queue key.
+      - run: actionlint -color -ignore 'unexpected key "queue"'
+      - run: pnpm lint:shell
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
 
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v6
+  web:
+    runs-on: macos-26
+    timeout-minutes: 10
+    outputs:
+      id: ${{ steps.store.outputs.id }}
+      sha: ${{ steps.store.outputs.sha }}
+      digest: ${{ steps.store.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # Node 24 (matches local dev): scripts/build-plugins.mjs imports the
-          # workspace's TypeScript entry (@keepdeck/plugin-api → src/index.ts).
-          # Node < 22.18 can't load .ts and fails with ERR_UNKNOWN_FILE_EXTENSION.
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Test
-        run: pnpm test
-
-      # Every tracked shell script but the reporters' lib fragments, which are
-      # checked where they run: inlined into each generated hook copy.
-      # shellcheck ships on the ubuntu runner.
-      - name: Shell scripts pass shellcheck
-        run: pnpm lint:shell
-
-      # Runs tsc and vite build, so a separate typecheck step would be redundant.
-      - name: Build the frontend and plugins
-        run: pnpm build
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm build:web
+      - uses: ./.github/actions/store
+        id: store
+        with:
+          kind: web
 
   rust:
-    # The app's only target platform; free on a public repository.
-    runs-on: macos-latest
-    # Slowest of 18 green runs: 11.7 min — a cold Rust cache, diesel_cli
-    # built from source. The host suite's three runs add about 6 min each
-    # (locally, 2026-11-22).
+    needs: web
+    runs-on: macos-26
     timeout-minutes: 60
-    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Bump version to ')
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.ref || github.sha }}
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v6
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/restore
         with:
-          node-version: 24
-          cache: pnpm
-
-      # Cache compiled Rust deps so repeat runs only recompile our own crates.
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      # tauri::generate_context! embeds ../dist at compile time, so the
-      # frontend must exist before the workspace compiles.
-      - name: Build the frontend and plugins
-        run: pnpm build
-
-      # Every test binary runs, whichever fails first: one run shows every
-      # failure, not only the first binary's.
-      - name: Test
-        run: cargo test --workspace --no-fail-fast
-
-      # Clippy's default lints, as errors: a warning is fixed at its cause,
-      # never allowed inline (scripts/rustLintLevels.test.mjs). The lint set
-      # moves only with rust-toolchain.toml.
-      - name: Clippy is clean
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      # keepdeck-vt's speed on every run, not gated: a slowdown shows in the log.
-      - name: Emulator benchmarks
-        run: cargo bench -p keepdeck-vt --bench vt -- --quick --noplot
-
-      # The host harness's binary (kd-host) is the app on Tauri's test
-      # runtime, built only under its feature: linted under it too.
-      - name: Clippy is clean with the host harness
-        run: cargo clippy -p keepdeck --all-targets --features host-harness -- -D warnings
-
-      # The page's tests on the real app (vitest.host.config.ts): a kd-host
-      # process per test, real time, real processes. Three runs in a row for
-      # now, so a rare race shows here rather than on someone's branch; a
-      # red run is fixed at its cause, never retried away.
-      - name: The page on the real app, three runs
+          kind: web
+          id: ${{ needs.web.outputs.id }}
+          sha: ${{ needs.web.outputs.sha }}
+          digest: ${{ needs.web.outputs.digest }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-bin: false
+          key: ${{ runner.arch }}-workspace
+      - name: Prepare an isolated export directory outside the Cargo cache
         run: |
-          for run in 1 2 3; do
-            echo "::group::host run $run of 3"
-            pnpm test:host || exit 1
-            echo "::endgroup::"
-          done
-
-      # The task store's generated code is committed: Diesel's schema.rs
-      # (from the migrations) and the TS side of its wire types (ts-rs).
-      # Regenerated here; a difference means one side drifted.
-      # Pinned to one release: another print-schema would differ for no
-      # change of ours. Built once per version, then restored.
-      - name: Cache diesel_cli
-        id: diesel-cli
-        uses: actions/cache@v6
+          rustfmt --version
+          echo "TS_RS_EXPORT_DIR=$RUNNER_TEMP/ci-exports" >> "$GITHUB_ENV"
+      - id: diesel
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cargo/bin/diesel
-          key: diesel-cli-2.3.13-sqlite-bundled-${{ runner.os }}
-
-      - name: Install diesel_cli
-        if: steps.diesel-cli.outputs.cache-hit != 'true'
+          key: diesel-cli-2.3.13-sqlite-bundled-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
+      - if: steps.diesel.outputs.cache-hit != 'true'
         run: cargo install diesel_cli --version '=2.3.13' --no-default-features --features sqlite-bundled --locked
-
-      - name: Generated code is current
+      - name: Test the workspace and export all IPC types once
         run: |
-          scripts/regen-task-store.sh
-          git status --porcelain -- crates/tasks/impl/src/infrastructure/store/schema.rs src/ipc/generated
-          test -z "$(git status --porcelain -- crates/tasks/impl/src/infrastructure/store/schema.rs src/ipc/generated)"
+          test ! -e "$TS_RS_EXPORT_DIR"
+          cargo test --locked --workspace --no-fail-fast
+      - name: Verify the generated tree and Diesel schema
+        run: scripts/regen-task-store.sh --check "$TS_RS_EXPORT_DIR"
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo clippy --locked -p keepdeck --all-targets --features host-harness -- -D warnings
+      - run: cargo bench --locked -p keepdeck-vt --bench vt -- --quick --noplot
 
-  actionlint:
-    runs-on: ubuntu-latest
-    # Slowest of 21 green runs: 1.6 min.
-    timeout-minutes: 5
-    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Bump version to ')
+  host-build:
+    needs: web
+    runs-on: macos-26
+    timeout-minutes: 45
+    outputs:
+      id: ${{ steps.store.outputs.id }}
+      sha: ${{ steps.store.outputs.sha }}
+      digest: ${{ steps.store.outputs.digest }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/restore
+        with:
+          kind: web
+          id: ${{ needs.web.outputs.id }}
+          sha: ${{ needs.web.outputs.sha }}
+          digest: ${{ needs.web.outputs.digest }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-bin: false
+          key: ${{ runner.arch }}-host-harness
+      - run: cargo build --locked -p keepdeck --features host-harness --bin kd-host
+      - uses: ./.github/actions/store
+        id: store
+        with:
+          kind: host
 
-      - name: Download actionlint
-        id: get_actionlint
-        run: bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+  host:
+    name: Host ${{ matrix.run }} of 3
+    needs: host-build
+    runs-on: macos-26
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        run: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/restore
+        with:
+          kind: host
+          id: ${{ needs.host-build.outputs.id }}
+          sha: ${{ needs.host-build.outputs.sha }}
+          digest: ${{ needs.host-build.outputs.digest }}
+      - run: pnpm test:host
+        env:
+          KEEPDECK_HOST_BINARY: ${{ github.workspace }}/target/debug/kd-host
 
-      - name: Lint workflow files
-        # actionlint's schema hasn't learned `concurrency.queue` yet; the key
-        # is live GitHub Actions syntax, so the unknown-key diagnostic is noise.
-        run: ${{ steps.get_actionlint.outputs.executable }} -color -ignore 'unexpected key "queue"'
+  package:
+    needs: [checks, web, rust, host-build, host]
+    if: inputs.package
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      sha: ${{ inputs.sha }}
+      sign: ${{ inputs.sign }}
+      web-id: ${{ needs.web.outputs.id }}
+      web-sha: ${{ needs.web.outputs.sha }}
+      web-digest: ${{ needs.web.outputs.digest }}
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+  publish:
+    needs: package
+    if: inputs.publish && inputs.sign
+    runs-on: macos-26
+    timeout-minutes: 20
+    concurrency:
+      group: release
+      queue: max
+    permissions:
+      contents: write
+    env:
+      RELEASE_SHA: ${{ inputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+      - name: Verify main history before running repository code
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          git merge-base --is-ancestor HEAD origin/main
+          git rev-list --first-parent origin/main | grep -Fx "$RELEASE_SHA" > /dev/null
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: ./.github/actions/restore
+        with:
+          kind: assets
+          id: ${{ needs.package.outputs.id }}
+          sha: ${{ needs.package.outputs.sha }}
+          digest: ${{ needs.package.outputs.digest }}
+      - name: Recheck the channel and publish the verified archive
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-release.mjs publish

@@ -1,14 +1,17 @@
 // Contract tests for the CI/release pipeline: parse the workflow YAML and
 // pin the invariants that keep the pipeline safe — what each workflow may and
 // may not do — so a refactor that breaks the wiring fails here, not on main.
-import { readdirSync, readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { join } from "node:path";
+import { gitRepo } from "./gitRepo.test-support.mjs";
 import { isRecord } from "./lib/guards.mjs";
 
 /** @typedef {{ name?: string, uses?: string, run?: string, if?: string, env?: unknown, with?: Record<string, unknown> }} Step */
-/** @typedef {{ if?: string, uses?: string, needs?: unknown, with?: Record<string, unknown>, outputs?: unknown, strategy?: unknown, "runs-on"?: unknown, "timeout-minutes"?: unknown, steps?: Step[] }} Job */
+/** @typedef {{ if?: string, uses?: string, needs?: unknown, with?: Record<string, unknown>, outputs?: unknown, strategy?: unknown, "runs-on"?: unknown, "timeout-minutes"?: unknown, steps?: Step[], permissions?: unknown, secrets?: unknown, concurrency?: unknown }} Job */
 /** @typedef {{ on: Record<string, unknown>, jobs: Record<string, Job>, concurrency?: unknown, permissions?: unknown }} Workflow */
 
 
@@ -112,356 +115,261 @@ function stepsOf(job) {
   return required(job.steps, "steps in the job");
 }
 
-/**
- * @param {Job} job
- * @param {string} name
- * @returns {Step}
- */
-function stepNamed(job, name) {
-  return required(stepsOf(job).find((step) => step.name === name), `step "${name}"`);
+/** @param {string} name @returns {Step[]} */
+function composite(name) {
+  const data = parse(readFileSync(new URL("../.github/actions/" + name + "/action.yml", import.meta.url), "utf8"));
+  const steps = at(data, "runs", "steps");
+  if (!Array.isArray(steps) || !steps.every(isStep)) throw new Error("Invalid action " + name);
+  return steps;
 }
 
-/**
- * @param {Step} step
- * @returns {string}
- */
-function runOf(step) {
-  return required(step.run, `run script in step "${step.name}"`);
+/** @param {Step[]} steps @param {string} action */
+function uses(steps, action) {
+  return required(steps.find((s) => s.uses?.split("@")[0] === action), action);
 }
 
-const packageManifest = JSON.parse(
-  readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"),
-);
+/** @param {Job} job */
+function commands(job) {
+  return stepsOf(job).flatMap((step) => step.run?.trim().split("\n").map((line) => line.trim()) ?? []);
+}
 
-const SKIP_BUMP_COMMITS =
-  "github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Bump version to ')";
-const REF_OR_TRIGGER = "${{ inputs.ref || github.sha }}";
+/** @param {string} path */
+function output(path) {
+  return "${{ " + path + " }}";
+}
 
-describe("every workflow", () => {
-  it("bounds each job that runs steps, so a hang fails instead of running for six hours", () => {
-    // Without timeout-minutes GitHub lets a job run for 360 minutes. The
-    // bound belongs to the job, not to a test inside it: a step that hangs —
-    // the bundle check's render waiting on a timer that never ends — is
-    // turned into a failure. Each job's is about three times its slowest
-    // green run — room for a cold cache, nowhere near six hours — or, where
-    // none has been measured yet, a generous bound for its work; the comment
-    // beside it says which. A job that only calls a reusable workflow takes
-    // no bound of its own (GitHub refuses one there); the jobs it calls carry
-    // theirs, and they are checked here as well.
-    const names = readdirSync(fileURLToPath(new URL("../.github/workflows", import.meta.url)))
-      .filter((name) => name.endsWith(".yml"));
-    expect(names.length).toBeGreaterThan(0);
-    const unbounded = names.flatMap((name) =>
-      Object.entries(workflow(name).jobs)
-        .filter(([, job]) => job.steps !== undefined)
-        .filter(([, job]) => {
-          const minutes = job["timeout-minutes"];
-          return !(typeof minutes === "number" && Number.isInteger(minutes) && minutes > 0 && minutes < 360);
-        })
-        .map(([id]) => `${name}/${id}`),
-    );
-    expect(unbounded).toEqual([]);
+const bump = workflow("version-bump.yml");
+const manual = workflow("release.yml");
+const ci = workflow("ci.yml");
+const bundle = workflow("build-macos.yml");
+const { checks, web, rust, host, publish } = ci.jobs;
+const packaging = ci.jobs.package;
+const hostBuild = ci.jobs["host-build"];
+const build = bundle.jobs.build;
+const setup = composite("setup");
+const store = composite("store");
+const restore = composite("restore");
+const requiredJobs = [checks, web, rust, hostBuild, host];
+
+describe("workflow entry points", () => {
+  it("accounts for versions once per push and hands off a committed SHA on success", () => {
+    expect(at(bump.on, "push", "branches")).toEqual(["main"]);
+    expect(at(bump.on, "workflow_dispatch", "inputs", "bump", "options")).toEqual(["patch", "minor", "major"]);
+    expect(Object.keys(ci.on)).toEqual(["workflow_call"]);
+    expect(Object.keys(bundle.on)).toEqual(["workflow_call"]);
+    expect(Object.keys(manual.on)).toEqual(["workflow_dispatch"]);
+    const version = bump.jobs.version;
+    expect(version.if).toBe("github.ref == 'refs/heads/main'");
+    expect(version.concurrency).toEqual({ group: "version-bump", queue: "max" });
+    expect(commands(version)).toEqual(expect.arrayContaining([
+      'bash scripts/ci-version.sh --bump "$BUMP"', "bash scripts/ci-version.sh",
+    ]));
+    expect(version.outputs).toEqual({
+      sha: output("steps.version.outputs.sha"), release: output("steps.version.outputs.release"),
+    });
+    const releasing = output("needs.version.outputs.release == 'true'");
+    expect(bump.jobs.ci.with).toEqual({
+      sha: output("needs.version.outputs.sha"), package: releasing, publish: releasing, sign: releasing,
+    });
+    expect(JSON.stringify(bump)).not.toContain("gh workflow run");
+  });
+
+  it("only signs first-parent main history even for a dry run", () => {
+    const dir = gitRepo([{ subject: "base" }, { subject: "merge", merge: true }]);
+    const script = required(stepsOf(manual.jobs.pin).find((s) => s.run)?.run, "pin script");
+    const file = join(dir, ".git", "output");
+    /** @param {...string} args */
+    const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+    /** @param {boolean} publish @param {string} [ref] */
+    function pin(publish, ref = "refs/heads/main") {
+      writeFileSync(file, "");
+      const result = spawnSync("bash", ["-e", "-c", script], {
+        cwd: dir, env: { ...process.env, GITHUB_OUTPUT: file, GITHUB_REF: ref, PUBLISH: String(publish) },
+      });
+      return { status: result.status, output: readFileSync(file, "utf8") };
+    }
+    try {
+      git("update-ref", "refs/remotes/origin/main", "main");
+      expect(pin(true)).toEqual({ status: 0, output: "sha=" + git("rev-parse", "HEAD") + "\nsign=true\n" });
+      expect(pin(true, "refs/heads/side")).toEqual({ status: 1, output: "" });
+      git("checkout", "-q", "--detach", "side");
+      expect(pin(true)).toEqual({ status: 1, output: "" });
+      expect(pin(false)).toEqual({ status: 0, output: "sha=" + git("rev-parse", "HEAD") + "\nsign=false\n" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("pins a manual ref once and leaves dry runs out of publication", () => {
+    expect(at(manual.on, "workflow_dispatch", "inputs", "ref", "default")).toBe("main");
+    expect(at(manual.on, "workflow_dispatch", "inputs", "publish")).toMatchObject({ type: "boolean", default: true });
+    const pin = manual.jobs.pin;
+    expect(uses(stepsOf(pin), "actions/checkout").with?.ref).toBe(output("inputs.ref"));
+    expect(commands(pin).join("\n")).toContain("git rev-parse HEAD");
+    expect(commands(pin).join("\n")).toContain("git rev-list --first-parent origin/main");
+    expect(manual.jobs.ci.with).toEqual({
+      sha: output("needs.pin.outputs.sha"), package: true, publish: output("inputs.publish"),
+      sign: output("needs.pin.outputs.sign == 'true'"),
+    });
+    for (const [call, dependency] of [[bump.jobs.ci, "version"], [manual.jobs.ci, "pin"]]) {
+      expect(call).toMatchObject({ needs: dependency, uses: "./.github/workflows/ci.yml" });
+    }
   });
 });
 
-describe("pnpm toolchain", () => {
-  it("uses the packageManager pin in every dependency-installing workflow", () => {
-    expect(packageManifest.packageManager).toMatch(/^pnpm@10\.\d+\.\d+$/);
-
-    for (const name of ["ci.yml", "build-macos.yml"]) {
-      const parsed = workflow(name);
-      for (const [jobName, job] of Object.entries(parsed.jobs)) {
-        const installsDependencies = stepsOf(job).some((step) =>
-          step.run?.includes("pnpm install --frozen-lockfile"),
-        );
-        if (!installsDependencies) continue;
-
-        const setup = stepsOf(job).find(
-          (step) => step.uses === "pnpm/action-setup@v6",
-        );
-        expect(setup, `${name}/${jobName}`).toBeDefined();
-        expect(
-          setup?.with?.version,
-          `${name}/${jobName} must not override packageManager`,
-        ).toBeUndefined();
+describe("runner and permission boundaries", () => {
+  it("uses only bounded native runners and restricts writes to version and publish", () => {
+    const names = readdirSync(new URL("../.github/workflows/", import.meta.url)).filter((n) => /\.ya?ml$/.test(n));
+    const steps = [...setup, ...store, ...restore];
+    for (const name of names) {
+      const flow = workflow(name);
+      expect(flow.permissions).toEqual({ contents: "read" });
+      for (const [id, job] of Object.entries(flow.jobs)) {
+        if (job.uses) {
+          expect(job.secrets).toBeTypeOf("object");
+          expect(Object.keys(isRecord(job.secrets) ? job.secrets : {}).sort()).toEqual([
+            "TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD",
+          ]);
+          continue;
+        }
+        expect(job["runs-on"]).toBe("macos-26");
+        expect(job["timeout-minutes"]).toBeGreaterThan(0);
+        expect(job["timeout-minutes"]).toBeLessThan(360);
+        const write = (name === "version-bump.yml" && id === "version") || (name === "ci.yml" && id === "publish");
+        expect(job.permissions ?? flow.permissions).toEqual({ contents: write ? "write" : "read" });
+        const checkout = uses(stepsOf(job), "actions/checkout");
+        if (!write) expect(checkout.with?.["persist-credentials"]).toBe(false);
+        if (name === "ci.yml" || name === "build-macos.yml") expect(checkout.with?.ref).toBe(output("inputs.sha"));
+        expect(job).not.toHaveProperty("continue-on-error");
+        steps.push(...stepsOf(job));
       }
     }
-  });
-});
-
-describe("ci workflow", () => {
-  const ci = workflow("ci.yml");
-
-  it("runs on pushes to main and is reusable with a ref", () => {
-    expect(at(ci.on, "push", "branches")).toEqual(["main"]);
-    expect(at(ci.on, "workflow_call", "inputs", "ref", "type")).toBe("string");
-    expect(at(ci.on, "workflow_call", "inputs", "ref", "required")).toBe(false);
-  });
-
-  it("skips version bump commits and tests the requested ref in every job", () => {
-    for (const job of Object.values(ci.jobs)) {
-      expect(job.if).toBe(SKIP_BUMP_COMMITS);
-      expect(stepsOf(job)[0].with?.ref).toBe(REF_OR_TRIGGER);
+    for (const step of steps) {
+      expect(step).not.toHaveProperty("continue-on-error");
+      if (step.uses && !step.uses.startsWith("./")) expect(step.uses).toMatch(/@[a-f0-9]{40}$/);
     }
   });
 
-  it("covers the js suite, the shell scripts, the rust workspace and workflow linting", () => {
-    expect(Object.keys(ci.jobs).sort()).toEqual(["actionlint", "js", "rust"]);
-
-    const jsRuns = stepsOf(ci.jobs.js).map((s) => s.run).filter(Boolean);
-    expect(jsRuns).toContain("pnpm test");
-    expect(jsRuns).toContain("pnpm lint:shell");
-    expect(jsRuns).toContain("pnpm build");
-
-    // tauri::generate_context! embeds ../dist at compile time, so the rust
-    // job must build the frontend before the workspace compiles.
-    const rustRuns = stepsOf(ci.jobs.rust).map((s) => s.run).filter(Boolean);
-    const frontend = rustRuns.indexOf("pnpm build");
-    // Every test binary runs, so one run shows every failure.
-    const tests = rustRuns.indexOf("cargo test --workspace --no-fail-fast");
-    // Clippy compiles the workspace too, and any warning fails the job.
-    const clippy = rustRuns.indexOf("cargo clippy --workspace --all-targets -- -D warnings");
-    expect(frontend).toBeGreaterThanOrEqual(0);
-    expect(tests).toBeGreaterThan(frontend);
-    expect(clippy).toBeGreaterThan(frontend);
-    // keepdeck-vt's benches run on every run, after Clippy, not gated.
-    const benches = rustRuns.indexOf("cargo bench -p keepdeck-vt --bench vt -- --quick --noplot");
-    expect(benches).toBeGreaterThan(clippy);
+  it("uses the frozen pnpm workspace in each consumer", () => {
+    const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    expect(at(manifest, "packageManager")).toMatch(/^pnpm@10\.\d+\.\d+$/);
+    expect(uses(setup, "pnpm/action-setup").with?.version).toBeUndefined();
+    expect(uses(setup, "actions/setup-node").with).toEqual({ "node-version": 24, cache: "pnpm" });
+    expect(setup.map((s) => s.run)).toContain("pnpm install --frozen-lockfile");
+    for (const job of [...requiredJobs, build]) uses(stepsOf(job), "./.github/actions/setup");
+    expect(text(at(manifest, "scripts", "build"), "local build")).toMatch(/pnpm lint && pnpm typecheck && pnpm build:web/);
+    expect(at(manifest, "scripts", "build:web")).toMatch(/vite build && pnpm build:plugins && .*check-plugin-bundles/);
   });
 });
 
-describe("build-macos workflow", () => {
-  const build = workflow("build-macos.yml");
-
-  it("is call-only and builds the exact requested ref", () => {
-    expect(Object.keys(build.on)).toEqual(["workflow_call"]);
-    expect(at(build.on, "workflow_call", "inputs", "ref", "required")).toBe(true);
-    expect(stepsOf(build.jobs.build)[0].with?.ref).toBe("${{ inputs.ref }}");
+describe("required checks and build reuse", () => {
+  it("runs static checks alongside one frontend build", () => {
+    expect(checks.needs).toBeUndefined();
+    expect(web.needs).toBeUndefined();
+    expect(commands(checks)).toEqual(expect.arrayContaining([
+      "bash scripts/ci-lint-tools.sh", expect.stringMatching(/^actionlint /),
+      "pnpm lint:shell", "pnpm lint", "pnpm typecheck", "pnpm test",
+    ]));
+    expect(commands(web)).toContain("pnpm build:web");
+    expect([...requiredJobs, build].flatMap(commands).filter((line) => /^pnpm build/.test(line)))
+      .toEqual(["pnpm build:web"]);
   });
 
-  it("builds Apple Silicon natively", () => {
-    expect(at(build.jobs.build.strategy, "fail-fast")).toBe(false);
-    expect(at(build.jobs.build.strategy, "matrix", "include")).toEqual([
-      { runner: "macos-latest", arch: "arm64" },
-    ]);
+  it("checks fresh exports, both Clippy configurations and VT performance", () => {
+    expect(rust.needs).toBe("web");
+    const lines = commands(rust);
+    const test = "cargo test --locked --workspace --no-fail-fast";
+    const verify = 'scripts/regen-task-store.sh --check "$TS_RS_EXPORT_DIR"';
+    expect(lines).toEqual(expect.arrayContaining([
+      test, verify, expect.stringContaining("TS_RS_EXPORT_DIR=$RUNNER_TEMP/"),
+      "cargo clippy --locked --workspace --all-targets -- -D warnings",
+      "cargo clippy --locked -p keepdeck --all-targets --features host-harness -- -D warnings",
+      "cargo bench --locked -p keepdeck-vt --bench vt -- --quick --noplot",
+      expect.stringMatching(/^cargo install diesel_cli .*2\.3\.13.*--locked$/),
+    ]));
+    expect(lines.indexOf(verify)).toBeGreaterThan(lines.indexOf(test));
+    expect(lines.filter((line) => line.startsWith("cargo test"))).toHaveLength(1);
   });
 
-  it("signs updater payloads with the key from the caller's secrets", () => {
-    expect(at(build.on, "workflow_call", "secrets", "TAURI_SIGNING_PRIVATE_KEY", "required")).toBe(
-      true,
-    );
-    const step = required(
-      stepsOf(build.jobs.build).find((s) => s.name?.startsWith("Build and package")),
-      "Build and package step",
-    );
-    expect(step.env).toEqual({
-      TAURI_SIGNING_PRIVATE_KEY: "${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}",
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
-        "${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}",
-    });
-    expect(step.run).toContain("--config src-tauri/tauri.release.conf.json");
+  it("gives three isolated full host runs the one prebuilt executable", () => {
+    expect(hostBuild.needs).toBe("web");
+    expect(commands(hostBuild)).toContain("cargo build --locked -p keepdeck --features host-harness --bin kd-host");
+    expect(host.needs).toBe("host-build");
+    expect(host.strategy).toEqual({ "fail-fast": false, "max-parallel": 3, matrix: { run: [1, 2, 3] } });
+    const suite = required(stepsOf(host).find((s) => s.run === "pnpm test:host"), "full host suite");
+    expect(at(suite.env, "KEEPDECK_HOST_BINARY")).toBe(output("github.workspace") + "/target/debug/kd-host");
+    expect(JSON.stringify(host)).not.toMatch(/cargo |rust-cache/);
+    const keys = [rust, hostBuild, build].map((j) => uses(stepsOf(j), "Swatinem/rust-cache").with?.key);
+    expect(new Set(keys).size).toBe(3);
   });
 
-  it("ships the zip, the updater payload and its signature per arch", () => {
-    const upload = required(stepsOf(build.jobs.build).at(-1), "last build step");
-    expect(upload.with?.name).toBe("KeepDeck-macos-${{ matrix.arch }}");
-    expect(text(at(upload.with, "path"), "the upload step's path").trim().split("\n")).toEqual([
-      "KeepDeck-macos-${{ matrix.arch }}.zip",
-      "KeepDeck-macos-${{ matrix.arch }}.app.tar.gz",
-      "KeepDeck-macos-${{ matrix.arch }}.app.tar.gz.sig",
-    ]);
-    expect(upload.with?.["if-no-files-found"]).toBe("error");
-  });
-});
-
-describe("release workflow", () => {
-  const release = workflow("release.yml");
-
-  it("is manually dispatchable, defaulting to a published build of main", () => {
-    expect(at(release.on, "workflow_dispatch", "inputs", "ref")).toMatchObject({
-      required: false,
-      default: "main",
-    });
-    expect(at(release.on, "workflow_dispatch", "inputs", "publish")).toMatchObject({
-      type: "boolean",
-      required: false,
-      default: true,
-    });
-  });
-
-  it("pins the requested ref once and hands every job the same commit", () => {
-    // Without pinning, a manual run's "main" would re-resolve per job — a
-    // push landing mid-run would hand tests and builds different code.
-    const PINNED = "${{ needs.pin.outputs.sha }}";
-    expect(at(release.jobs.pin.outputs, "sha")).toBe("${{ steps.pin.outputs.sha }}");
-    expect(release.jobs.test.needs).toBe("pin");
-    expect(release.jobs.test.with?.ref).toBe(PINNED);
-    expect(release.jobs.build.with?.ref).toBe(PINNED);
-    expect(stepsOf(release.jobs.publish)[0].with?.ref).toBe(PINNED);
-  });
-
-  it("gates the build on tests and the upload on the publish switch", () => {
-    expect(release.jobs.test.uses).toBe("./.github/workflows/ci.yml");
-    expect(release.jobs.build.needs).toEqual(["pin", "test"]);
-    expect(release.jobs.build.uses).toBe("./.github/workflows/build-macos.yml");
-    expect(release.jobs.publish.needs).toEqual(["pin", "build"]);
-    expect(release.jobs.publish.if).toBe("inputs.publish");
-  });
-
-  it("serializes releases and never touches version accounting", () => {
-    expect(release.concurrency).toEqual({ group: "release", queue: "max" });
-    // The whole point of the split: releasing must never push to the main
-    // BRANCH (version accounting). Moving the rolling `latest` tag is fine —
-    // and must target exactly the pinned, released commit.
-    expect(JSON.stringify(release)).not.toContain(":main");
-    const publish = stepNamed(release.jobs.publish, 'Publish the rolling "latest" release');
-    expect(publish.run).toContain(
-      'git push --force origin "${{ needs.pin.outputs.sha }}:refs/tags/latest"',
-    );
-  });
-
-  it("composes distinct notes: changelog for the archive, pointer for rolling", () => {
-    const checkout = stepsOf(release.jobs.publish)[0];
-    expect(checkout.with?.["fetch-depth"]).toBe(0);
-    const notes = stepNamed(release.jobs.publish, "Compose the release notes");
-    expect(notes.run).toContain("releases/download/latest/latest.json");
-    expect(notes.run).toContain("--out notes.md");
-    expect(notes.run).toContain("--rolling");
-    expect(notes.run).toContain("--out rolling-notes.md");
-
-    // Rolling entry: pointer notes and a title that cannot be mistaken for a
-    // versioned release; the changelog lives on the archive alone.
-    const publish = stepNamed(release.jobs.publish, 'Publish the rolling "latest" release');
-    // Static title and notes — created once, never version-stamped, so the
-    // entry sinks down the page as versioned releases stack above it.
-    expect(publish.run).toContain('--title "KeepDeck latest"');
-    expect(publish.run).not.toContain("KeepDeck latest (");
-    expect(publish.run).toContain("--notes-file rolling-notes.md");
-    expect(publish.run).not.toContain("--notes-file notes.md");
-    // The "Latest" badge belongs to the versioned releases, never to rolling.
-    expect(publish.run).toContain("--latest=false");
-
-    const archive = stepNamed(release.jobs.publish, "Archive this version as its own release");
-    expect(archive.run).toContain('--title "KeepDeck $VERSION"');
-    expect(archive.run).toContain("--notes-file notes.md");
-    expect(archive.run).toContain("--latest");
-    expect(archive.run).not.toContain("--latest=false");
-  });
-
-  it("creates releases only after an explicit REST 404", () => {
-    for (const name of [
-      'Publish the rolling "latest" release',
-      "Archive this version as its own release",
-    ]) {
-      const step = stepNamed(release.jobs.publish, name);
-      expect(step.run).toContain("scripts/github-release-state.mjs");
-      expect(step.run).toContain('case "$release_state" in');
-      expect(step.run).toContain("exists) ;;");
-      expect(step.run).toContain("missing)");
-      expect(step.run).not.toContain("gh release view");
+  it("passes artifact IDs, source SHAs and checksums from producer to consumer", () => {
+    for (const job of [web, hostBuild, build]) {
+      for (const field of ["id", "sha", "digest"]) {
+        expect(at(job.outputs, field)).toBe(output("steps.store.outputs." + field));
+      }
     }
-  });
-
-  it("archives every version as its own release, badge and manifest stay rolling", () => {
-    const archive = stepNamed(release.jobs.publish, "Archive this version as its own release");
-    // The permanent history entry: same assets and notes...
-    // Bare version, per the repo-wide no-v-prefix rule.
-    expect(archive.run).toContain('gh release create "$VERSION"');
-    expect(archive.run).not.toContain("v$VERSION");
-    expect(archive.run).toContain("--notes-file notes.md");
-    expect(archive.run).toContain('--target "${{ needs.pin.outputs.sha }}"');
-    expect(archive.run).toContain("assets/KeepDeck-macos-arm64.zip");
-    expect(archive.run).toContain("assets/KeepDeck-macos-arm64.app.tar.gz");
-    // ...but exactly one latest.json may exist (the rolling release's), and
-    // the "Latest" badge stays on the rolling release too.
-    expect(archive.run).not.toContain("latest.json");
-    // History must never delay what installs and updates consume.
-    const steps = stepsOf(release.jobs.publish).map((s) => s.name);
-    expect(steps.indexOf("Archive this version as its own release")).toBeGreaterThan(
-      steps.indexOf('Publish the rolling "latest" release'),
-    );
-  });
-
-  it("builds the updater manifest for the Apple Silicon platform", () => {
-    const manifest = stepNamed(release.jobs.publish, "Build the updater manifest");
-    expect(manifest.run).toContain("scripts/release-manifest.mjs");
-    expect(manifest.run).toContain(
-      "--payload darwin-aarch64=assets/KeepDeck-macos-arm64.app.tar.gz",
-    );
-  });
-
-  it("uploads payloads before the manifest, and the manifest last", () => {
-    // By name, not position — the version archive step now follows it.
-    const publish = stepNamed(release.jobs.publish, 'Publish the rolling "latest" release');
-    const script = runOf(publish);
-    const lines = script.split("\n");
-    const payloadUpload = lines.findIndex((l) =>
-      l.includes("gh release upload latest \\"),
-    );
-    const manifestUpload = lines.findIndex((l) =>
-      l.includes("gh release upload latest assets/latest.json --clobber"),
-    );
-    expect(payloadUpload).toBeGreaterThanOrEqual(0);
-    expect(manifestUpload).toBeGreaterThan(payloadUpload);
-    // Every asset the manifest points at is uploaded in the first batch.
-    const batch = script.slice(0, script.indexOf("latest.json"));
-    expect(batch).toContain("assets/KeepDeck-macos-arm64.zip");
-    expect(batch).toContain("assets/KeepDeck-macos-arm64.app.tar.gz");
-    expect(batch).toContain("assets/KeepDeck-macos-arm64.app.tar.gz.sig");
-  });
-
-  it("builds the accumulated changelog only after the version is archived", () => {
-    // The changelog is derived from published versioned releases via
-    // gh api repos/:repo/releases, so it must follow the archive step — and
-    // it uploads to the rolling "latest" release, where the app fetches it.
-    const steps = stepsOf(release.jobs.publish).map((s) => s.name);
-    const changelog = stepNamed(release.jobs.publish, "Build and upload the accumulated changelog");
-    expect(changelog.run).toContain("scripts/release-changelog.mjs");
-    expect(changelog.run).toContain("gh release upload latest assets/changelog.json --clobber");
-    expect(steps.indexOf("Build and upload the accumulated changelog")).toBeGreaterThan(
-      steps.indexOf("Archive this version as its own release"),
-    );
-    // The just-published version is injected as an authoritative head entry so
-    // it survives the releases-list endpoint's read-after-write lag (without
-    // it, changelog.json dropped the very version being published).
-    expect(changelog.run).toContain("--version");
-    expect(changelog.run).toContain("--notes notes.md");
-    expect(changelog.env).toMatchObject({ VERSION: "${{ steps.version.outputs.version }}" });
+    /** @param {Job} job @param {string} kind @param {string} source */
+    function transfer(job, kind, source) {
+      const inputs = uses(stepsOf(job), "./.github/actions/restore").with;
+      expect(inputs?.kind).toBe(kind);
+      for (const field of ["id", "sha", "digest"]) {
+        expect(inputs?.[field]).toBe(output(source + field));
+      }
+    }
+    transfer(rust, "web", "needs.web.outputs.");
+    transfer(hostBuild, "web", "needs.web.outputs.");
+    transfer(host, "host", "needs.host-build.outputs.");
+    transfer(build, "web", "inputs.web-");
+    transfer(publish, "assets", "needs.package.outputs.");
+    for (const field of ["id", "sha", "digest"]) {
+      expect(packaging.with?.["web-" + field]).toBe(output("needs.web.outputs." + field));
+      expect(at(bundle.on, "workflow_call", "outputs", field, "value")).toBe(output("jobs.build.outputs." + field));
+    }
+    expect(uses(restore, "actions/download-artifact").with).toMatchObject({
+      "artifact-ids": output("inputs.id"), "digest-mismatch": "error",
+    });
+    expect(restore[0].run).toContain('test "$(git rev-parse HEAD)" = "$SOURCE_SHA"');
+    expect(restore.at(-1)?.run).toContain('ci-archive.sh unpack "$KIND" "$DIGEST"');
+    expect(uses(store, "actions/upload-artifact").with?.["if-no-files-found"]).toBe("error");
   });
 });
 
-describe("version-bump workflow", () => {
-  const bump = workflow("version-bump.yml");
-
-  it("queues runs and exposes every manual bump kind", () => {
-    expect(bump.concurrency).toEqual({ group: "version-bump", queue: "max" });
-    expect(at(bump.on, "workflow_dispatch", "inputs", "bump", "options")).toEqual([
-      "patch",
-      "minor",
-      "major",
-    ]);
+describe("release gates", () => {
+  it("requires all checks, an explicit build request and a separate publication switch", () => {
+    for (const job of requiredJobs) {
+      expect(job.if).toBeUndefined();
+      for (const step of stepsOf(job)) {
+        if (!step.run?.startsWith("cargo install ")) expect(step.if).toBeUndefined();
+      }
+    }
+    expect(packaging.needs).toEqual(expect.arrayContaining(["checks", "web", "rust", "host-build", "host"]));
+    expect(packaging.if).toBe("inputs.package");
+    expect(packaging.uses).toBe("./.github/workflows/build-macos.yml");
+    expect(packaging.with).toMatchObject({ sha: output("inputs.sha"), sign: output("inputs.sign") });
+    expect(publish.needs).toBe("package");
+    expect(publish.if).toBe("inputs.publish && inputs.sign");
+    expect(publish.concurrency).toEqual({ group: "release", queue: "max" });
+    expect(commands(publish)).toContain("node scripts/ci-release.mjs publish");
   });
 
-  it("only accounts for versions — no builds, no publishing", () => {
-    expect(Object.keys(bump.jobs)).toEqual(["bump"]);
-    expect(bump.jobs.bump["runs-on"]).toBe("ubuntu-latest");
-    expect(JSON.stringify(bump)).not.toContain("macos");
-  });
-
-  it("pushes the bump immediately and chains a release for release-class bumps", () => {
-    // Dispatching another workflow with GITHUB_TOKEN needs actions: write.
-    expect(bump.permissions).toEqual({ contents: "write", actions: "write" });
-
-    const push = stepNamed(bump.jobs.bump, "Commit and push the bump");
-    expect(push.if).toBe("steps.bump.outputs.version != ''");
-    expect(push.run).toContain("git push origin HEAD:main");
-
-    const chain = stepNamed(bump.jobs.bump, "Start the release for this bump");
-    expect(chain.if).toBe("steps.bump.outputs.release == 'true'");
-    // The release must build the exact bump commit, not whatever main is by
-    // the time the release run starts.
-    expect(chain.run).toBe(
-      "gh workflow run release.yml -f ref=${{ steps.push.outputs.sha }}",
-    );
+  it("restricts the signing key to trusted packaging and disables the second frontend build", () => {
+    expect(build.strategy).toBeUndefined();
+    for (const job of [build, publish]) {
+      expect(uses(stepsOf(job), "actions/checkout").with?.["fetch-depth"]).toBe(0);
+      expect(commands(job)).toContain("git merge-base --is-ancestor HEAD origin/main");
+    }
+    const sign = stepsOf(build).filter((s) => JSON.stringify(s.env ?? {}).includes("secrets."));
+    expect(sign).toHaveLength(1);
+    expect(at(sign[0].env, "TAURI_SIGNING_PRIVATE_KEY")).toBe(output("inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY || ''"));
+    expect(sign[0].run).toContain('"beforeBuildCommand":null');
+    expect(sign[0].run).toContain("-- --locked");
+    const preflight = required(stepsOf(build).find((s) => s.run === "node scripts/ci-release.mjs check"), "preflight");
+    expect(preflight.if).toBe("inputs.sign");
+    expect(stepsOf(build).indexOf(preflight)).toBeLessThan(stepsOf(build).indexOf(sign[0]));
+    expect(commands(build)).toContain('bash scripts/ci-archive.sh compare web "$WEB_DIGEST"');
+    for (const asset of [".zip", ".app.tar.gz", ".app.tar.gz.sig"]) {
+      expect(commands(build).some((line) => line.endsWith("assets/KeepDeck-macos-arm64" + asset))).toBe(true);
+    }
   });
 });
