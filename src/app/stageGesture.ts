@@ -119,11 +119,16 @@ interface Live {
 /** What the divider `ask` names asks of the track door, at `area`. */
 const trackAskOf = (ask: GestureAsk, area: StageArea): TrackAsk => ({ frame: ask.ask, area, between: ask.between, alone: ask.alone });
 
+/** The press's picture `pinned` if it is pinned on `workspaceId`'s stage;
+ * null otherwise. */
+export function pinnedOn(pinned: PinnedGesture | null, workspaceId: string): PinnedGesture | null {
+  return pinned !== null && pinned.workspaceId === workspaceId ? pinned : null;
+}
+
 /** The frame `ws`'s stage shows: the press's picture of a divider's gesture
  * while one is pinned there, else its frame as `frames` holds it. */
 export function shownFrame(frames: Pick<StageFrames, "of">, gesture: Pick<StageGesture, "getSnapshot">, ws: Workspace, view: WorkspaceView | undefined): StageFrame | null {
-  const pinned = gesture.getSnapshot();
-  return pinned !== null && pinned.workspaceId === ws.id ? pinned : frames.of(ws, view);
+  return pinnedOn(gesture.getSnapshot(), ws.id) ?? frames.of(ws, view);
 }
 
 export function createStageGesture({ track, frame, stage, measure }: StageGestureDeps): StageGesture {

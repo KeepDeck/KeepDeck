@@ -9,7 +9,7 @@ import type { ShapeAsk, ShapeResult } from "../presentation/stage/afterShape";
 import type { StageFrame } from "../presentation/stage/frameKey";
 import { riddenFrame } from "../presentation/stage/stageCss";
 import { frameDoor, shownFrame as doorFrame } from "./stageFrames.test-support";
-import { createStageGesture, shownFrame, type PinnedGesture } from "./stageGesture";
+import { createStageGesture, pinnedOn, shownFrame, type PinnedGesture } from "./stageGesture";
 import { GESTURE_TEAM as ASK, PRESS, trackAt, trackDoor } from "./stageGesture.test-support";
 import { createStageMeasure } from "./stageMeasure";
 
@@ -296,5 +296,13 @@ describe("the frame a workspace's stage shows", () => {
 
     deck.gesture.cancel();
     expect(shownFrame(frames, deck.gesture, one, undefined)).toBe(HELD);
+  });
+
+  it("holds the press's picture as pinned on the gesture's workspace's stage alone", async () => {
+    const deck = await pinned();
+    const picture = deck.gesture.getSnapshot();
+    expect(pinnedOn(picture, "ws-1")).toBe(picture);
+    expect(pinnedOn(picture, "ws-2")).toBeNull();
+    expect(pinnedOn(null, "ws-1")).toBeNull();
   });
 });

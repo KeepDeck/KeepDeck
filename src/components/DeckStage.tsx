@@ -343,6 +343,9 @@ export function DeckStage({
         // an empty grid, never a hole or another deck's frame.
         const shown = frameOf(ws, view);
         const places = placesOf(shown, isActive);
+        // The press's picture of a divider's gesture, while one is pinned
+        // on this stage.
+        const picture = drag.pinnedOn(ws.id);
         const maximized = shown?.ask.view.maximized ?? null;
         // No minimizing the last agent on the grid — that would leave it
         // empty: the rule's answer, which each header shows by.
@@ -529,7 +532,7 @@ export function DeckStage({
                   ))}
                 {/* What a divider's gesture says on the tiles, while its
                     press's picture is pinned on this stage. */}
-                {drag.pinned?.workspaceId === ws.id && <GestureLabels frame={drag.pinned.frame} labelRef={drag.label} />}
+                {picture !== null && <GestureLabels frame={picture.frame} labelRef={drag.label} />}
               </div>
               {/* Over the grid, in its box: the stage a chip of this
                   workspace's shelf would make, while the pointer rests on

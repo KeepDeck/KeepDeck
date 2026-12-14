@@ -44,7 +44,7 @@ import { gestureLine, lineAxis, type LineProperty } from "../presentation/stage/
 import { gestureView, trackPoint } from "../presentation/stage/trackPoint";
 import { STAGE_DRAG_START_PX, useDragManager } from "../ui/dragManager";
 import { useRuntimePart } from "./runtimeContext";
-import type { GestureAsk, PinnedGesture } from "./stageGesture";
+import { pinnedOn, type GestureAsk, type PinnedGesture } from "./stageGesture";
 
 /** A divider's drag as the stage holds it. */
 export interface DividerDrag {
@@ -57,8 +57,9 @@ export interface DividerDrag {
   /** Each tile's label of the gesture's layer, by its pane, as it mounts;
    * null as it goes. */
   label(pane: string, element: HTMLElement | null): void;
-  /** The press's picture while a gesture pins it; null with none. */
-  pinned: PinnedGesture | null;
+  /** The press's picture while a gesture pins it on `workspaceId`'s stage;
+   * null with none pinned there. */
+  pinnedOn(workspaceId: string): PinnedGesture | null;
 }
 
 /** A press of this stage's: how its session ends quietly, the axis its
@@ -227,5 +228,7 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
     [gesture],
   );
 
-  return { press, equalize, grid, label, pinned };
+  const pinnedHere = useCallback((on: string) => pinnedOn(pinned, on), [pinned]);
+
+  return { press, equalize, grid, label, pinnedOn: pinnedHere };
 }

@@ -110,10 +110,11 @@ describe("useDividerDrag — a divider dragged on the stage, through the app's d
    */
   function Stage() {
     const drag = useDividerDrag("ws-1", ASK, nameOf);
+    const pinned = drag.pinnedOn("ws-1");
     renders += 1;
     return createElement(
       "div",
-      { className: "deck__grid", ref: drag.grid, style: boundaryStyle(drag.pinned?.frame ?? FRAME) },
+      { className: "deck__grid", ref: drag.grid, style: boundaryStyle(pinned?.frame ?? FRAME) },
       FRAME.dividers.map((divider) =>
         createElement(Divider, {
           key: divider.axis,
@@ -124,7 +125,7 @@ describe("useDividerDrag — a divider dragged on the stage, through the app's d
           onDoubleClick: (event) => drag.equalize(event, divider),
         }),
       ),
-      drag.pinned && createElement(GestureLabels, { frame: drag.pinned.frame, labelRef: drag.label }),
+      pinned && createElement(GestureLabels, { frame: pinned.frame, labelRef: drag.label }),
     );
   }
 
