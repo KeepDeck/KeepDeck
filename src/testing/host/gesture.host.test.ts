@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { isDeepStrictEqual } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
-import { shownFrame, type CornerGestureAsk, type GestureAsk, type PinnedCorner, type PinnedDivider, type PinnedGesture } from "../../app/stageGesture";
+import type { CornerGestureAsk, GestureAsk, PinnedCorner, PinnedDivider, PinnedGesture } from "../../app/stageGesture";
 import { gestureSides } from "../../components/deck/GestureLabels.test-support";
 import { startTerminalSurface } from "../../app/terminalSurface";
 import { NO_CALLS } from "../../app/terminalSurface.test-support";
@@ -10,12 +10,9 @@ import { arrangementFrame } from "../../ipc/arrangement";
 import type { Corner } from "../../ipc/generated/arrangement/Corner";
 import type { Divider } from "../../ipc/generated/arrangement/Divider";
 import type { Frame } from "../../ipc/generated/arrangement/Frame";
-import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
-import type { TeamShape } from "../../ipc/generated/arrangement/TeamShape";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { CssRect } from "../../ipc/generated/terminal/CssRect";
 import type { Grid } from "../../ipc/generated/terminal/Grid";
-import type { StageArea } from "../../ipc/generated/terminal/StageArea";
 import type { Size } from "../../ipc/generated/window/Size";
 import { openSession } from "../../ipc/session";
 import { inputTerminal } from "../../ipc/terminal";
@@ -23,16 +20,14 @@ import type { StageFrame } from "../../presentation/stage/frameKey";
 import { boundaryStyle, dividerStyle, gestureLine, tileStyle } from "../../presentation/stage/stageCss";
 import { cssPx } from "../../presentation/stage/stageCss.test-support";
 import { cornerPast, cornerPoint, gestureView, trackPoint } from "../../presentation/stage/trackPoint";
-import { boxOf, startDeck, type Deck, type PtySaid } from "./deck";
-import { answersTo, callsOf, useHost, type Host } from "./host";
+import { boxOf, startDeck, type Deck } from "./deck";
+import { answersTo, callsOf, useHost } from "./host";
+import { boxesAt, flushed, gridsOf, pictureOf, resizesFrom, saidAt, shapeMovedFrom, shapeOf, shownNow, WIDE } from "./stage";
 import { STUB_AGENT } from "./stubPlugin";
 import { displayed, heardFrom, laid, paneShell, type Laid } from "./terminals";
 
 /** The stage a scenario's gesture is asked at: 800 × 500 px. */
 const STAGE = { width: 800, height: 500 };
-
-/** The stage of a window 1440 × 900: 1382 × 870 px. */
-const WIDE = { width: 1382, height: 870 };
 
 /** A release this far from the press, in px — well short of any stop: the
  * boundary goes with the cursor. */
@@ -48,16 +43,6 @@ const FAR_DOWN = 32;
 const NEAR = 5;
 
 const DONE = { kind: "done" } as const;
-
-/** The frame `ws`'s stage shows now (`shownFrame`): the press's picture
- * while a divider's gesture is pinned there, else the frame of the deck. */
-function shownNow(d: Deck, ws: WorkspaceRef): StageFrame {
-  const state = d.runtime.deckStore.getSnapshot();
-  const at = state.workspaces.find((candidate) => candidate.id === ws.id);
-  const shown = at ? shownFrame(d.runtime.stageFrames, d.runtime.stageGesture, at, state.viewByWs[ws.id]) : null;
-  if (shown === null) throw new Error(`no frame on ${ws.id}'s stage`);
-  return shown;
-}
 
 /** The divider `shown` lays between `before` and `after`. */
 function dividerOf(shown: StageFrame, before: string, after: string): Divider {
@@ -75,16 +60,6 @@ const pressOf = (ws: WorkspaceRef, team: string, shown: StageFrame, divider: Div
   between: divider.between,
   alone: false,
 });
-
-/** Wait until the press's picture of the gesture `d`'s page started is
- * pinned — failing at once if the gesture ended first; the picture. */
-async function pictureOf(h: Host, d: Deck): Promise<PinnedGesture> {
-  const gesture = d.runtime.stageGesture;
-  await h.until("the press's picture is pinned, or the gesture over", () => gesture.getSnapshot() !== null || !gesture.held(), 15_000);
-  const picture = gesture.getSnapshot();
-  if (picture === null) throw new Error("the gesture ended before its picture was pinned");
-  return picture;
-}
 
 /** `picture` as a divider's press's picture — failing at once if it is a
  * corner's. */
@@ -108,30 +83,6 @@ const cornerPressOf = (ws: WorkspaceRef, team: string, shown: StageFrame, corner
 function cornerPicture(picture: PinnedGesture): PinnedCorner {
   if (picture.kind !== "corner") throw new Error(`a ${picture.kind}'s picture pinned where a corner was pressed`);
   return picture;
-}
-
-/** The grid each tile of the team `ask` frames holds at the stage `area`,
- * by its pane: the cells the frame door counts its hole holds there. */
-async function gridsOf(ask: FrameAsk, area: StageArea): Promise<Map<string, Grid>> {
-  const answer = await arrangementFrame([ask], area);
-  if (answer.kind !== "framed") throw new Error(`the frame door laid no frame: ${JSON.stringify(answer)}`);
-  return new Map(answer.framed.frames[0].tiles.flatMap(({ pane, cells }): [string, Grid][] => (cells === undefined ? [] : [[pane, cells.grid]])));
-}
-
-/** A tile's box on the stage, in px: [x, y, width, height]. */
-type Box = [number, number, number, number];
-
-/** Each tile's box, by its pane, as a browser lays the sides `styles` gives
- * it on a grid of `area` whose own properties are `lines` — each side a
- * `calc()` over them. */
-function boxesAt(styles: [string, Record<string, string>][], lines: Readonly<Record<string, string | undefined>>, area: typeof WIDE): Map<string, Box> {
-  const line = (name: string) => lines[name];
-  return new Map(
-    styles.map(([pane, style]) => [
-      pane,
-      [cssPx(style.left, line, area.width), cssPx(style.top, line, area.height), cssPx(style.width, line, area.width), cssPx(style.height, line, area.height)],
-    ]),
-  );
 }
 
 /** The box of each tile of `frame` at the stage, as the page's styles lay
@@ -197,45 +148,6 @@ describe("a divider's release, on the host", () => {
     return cornerPicture(await pictureOf(host(), d));
   }
 
-  /** What each pane's program of a deck whose agents tell their terminal's
-   * size said of it, by its pane, once it says it holds the grid `grids`
-   * gives its tile. */
-  async function saidAt(d: Deck, grids: ReadonlyMap<string, Grid>): Promise<Map<string, PtySaid>> {
-    const said = new Map<string, PtySaid>();
-    for (const [pane, grid] of grids) {
-      await host().until(`${pane}'s program said its tile's grid ${JSON.stringify(grid)}`, () => isDeepStrictEqual(d.ptySize(pane)?.grid, grid), 15_000);
-      const size = d.ptySize(pane);
-      if (size === null) throw new Error(`${pane}'s program said no size`);
-      said.set(pane, size);
-    }
-    return said;
-  }
-
-  /** How many resizes each of `panes`' programs heard between what they
-   * said in `was` and in `now`. */
-  const resizesFrom = (was: ReadonlyMap<string, PtySaid>, now: ReadonlyMap<string, PtySaid>, panes: readonly string[]): number[] =>
-    panes.map((pane) => (now.get(pane)?.resized ?? NaN) - (was.get(pane)?.resized ?? NaN));
-
-  /** Wait until the deck's journal is flushed: its flush answered later is
-   * a write of its own, and the deck stands still once it is. */
-  const flushed = (d: Deck) =>
-    host().until("the deck's journal is flushed", () => d.runtime.deckStore.getSnapshot().journal.tail.length === 0, 15_000);
-
-  /** `team`'s shape as the machine's snapshot says it, heard once the
-   * machine took everything the page fed it. */
-  async function shapeOf(d: Deck, team: string): Promise<TeamShape | null> {
-    return (await d.arrangement()).teams.find((shape) => shape.team === team) ?? null;
-  }
-
-  /** `team`'s shape once the page heard the machine's snapshot say other
-   * than `was` of it: the machine tells the page's channel on a task of its
-   * own, so the page may hear it after the door's answer. */
-  async function shapeMovedFrom(d: Deck, team: string, was: TeamShape | null): Promise<TeamShape | null> {
-    const heard = () => d.runtime.arrangementFeed.snapshot()?.teams.find((shape) => shape.team === team) ?? null;
-    await host().until(`the page heard the machine's snapshot of ${team}'s shape move`, () => !isDeepStrictEqual(heard(), was), 15_000);
-    return heard();
-  }
-
   it("minimizes the side a release takes past its least size as Minimize Agent does — the deck written, its journal flushed, the plaque shown — and the plaque's Undo brings it back on the grid", async () => {
     const d = (deck = await startDeck(host(), {}, { stage: STAGE }));
     const { ws, team, lead, first, second } = await threeUp(d);
@@ -259,7 +171,7 @@ describe("a divider's release, on the host", () => {
     // and the stage minimized its side by the same door as Minimize Agent.
     expect(callsOf(host(), "arrangement_ask", mark)).toEqual([{ team, intent: { kind: "gestureMinimized", panes: [second] } }]);
     expect(answersTo(host(), "arrangement_ask", mark)).toEqual([{ rev: expect.any(Number), outcome: { kind: "applied", step: { kind: "minimized", panes: [second] } } }]);
-    await flushed(d);
+    await flushed(host(), d);
     expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]?.minimized).toEqual([second]);
     const left = shownNow(d, ws);
     expect(left.ask.view.hidden).toEqual([second]);
@@ -270,7 +182,7 @@ describe("a divider's release, on the host", () => {
 
     // The plaque's Undo: the second shown again, on the grid where it was.
     expect(await d.runtime.stageActions.undoPlaque(plaque)).toEqual({ kind: "done", outcome: { kind: "undone", unhide: [second] } });
-    await flushed(d);
+    await flushed(host(), d);
     expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]?.minimized).toBeUndefined();
     expect(shownNow(d, ws).frame).toEqual(shown.frame);
   });
@@ -283,7 +195,7 @@ describe("a divider's release, on the host", () => {
     const shown = shownNow(d, ws);
     const minimized = await pinned(d, pressOf(ws, team, shown, dividerOf(shown, first, second)));
     await gesture.release(minimized.track.after.past);
-    await flushed(d);
+    await flushed(host(), d);
     expect(d.runtime.hints.current()).toEqual({ kind: "shaped", workspaceId: ws.id, team, step: { kind: "minimized", panes: [second] } });
     const before = await shapeOf(d, team);
     expect(before?.undo).toEqual({ kind: "minimized", panes: [second] });
@@ -294,7 +206,7 @@ describe("a divider's release, on the host", () => {
     await pinned(d, pressOf(ws, team, left, dividerOf(left, lead, first)));
     await gesture.release(FAR);
     expect(answersTo(host(), "arrangement_ask", mark)).toEqual([{ rev: expect.any(Number), outcome: { kind: "applied", step: { kind: "resized" } } }]);
-    expect((await shapeMovedFrom(d, team, before))?.undo).toEqual({ kind: "resized" });
+    expect((await shapeMovedFrom(host(), d, team, before))?.undo).toEqual({ kind: "resized" });
     expect(d.runtime.hints.current()).toBeNull();
   });
 
@@ -343,7 +255,7 @@ describe("a divider's release, on the host", () => {
       stop();
     }
     expect(answersTo(host(), "arrangement_ask", mark)).toEqual([{ rev: expect.any(Number), outcome: { kind: "applied", step: { kind: "resized" } } }]);
-    expect(await shapeMovedFrom(d, team, evenShape)).toMatchObject({ team, custom: true, places: [lead, first, second], undo: { kind: "resized" } });
+    expect(await shapeMovedFrom(host(), d, team, evenShape)).toMatchObject({ team, custom: true, places: [lead, first, second], undo: { kind: "resized" } });
     // No plaque: the change stands under the hand that made it.
     expect(d.runtime.hints.current()).toBeNull();
     if (shownAsItWent === null) throw new Error("the press's picture never went");
@@ -469,7 +381,7 @@ describe("a divider's release, on the host", () => {
     expect(evenShape).toMatchObject({ custom: false, undo: null });
     // Each program says the grid its tile holds there.
     const evenGrids = await gridsOf(even.ask, STAGE);
-    const pressed = await saidAt(d, evenGrids);
+    const pressed = await saidAt(host(), d, evenGrids);
 
     // Pressed: the track door asked for the corner's two tracks, as one
     // press. Released FAR across and FAR_DOWN down: each boundary with the
@@ -488,7 +400,7 @@ describe("a divider's release, on the host", () => {
     // hand that made it.
     expect(callsOf(host(), "arrangement_ask", mark)).toEqual([{ team, intent: { kind: "resizeCorner", corner: asked, by: { across: FAR, down: FAR_DOWN } } }]);
     expect(answersTo(host(), "arrangement_ask", mark)).toEqual([{ rev: expect.any(Number), outcome: { kind: "applied", step: { kind: "resized" } } }]);
-    const resized = await shapeMovedFrom(d, team, evenShape);
+    const resized = await shapeMovedFrom(host(), d, team, evenShape);
     expect(resized).toMatchObject({ team, custom: true, places: panes, undo: { kind: "resized" } });
     expect(d.runtime.hints.current()).toBeNull();
 
@@ -507,7 +419,7 @@ describe("a divider's release, on the host", () => {
       expect(grown.get(pane)?.width, `${pane}'s width`).toBeCloseTo(width, 6);
       expect(grown.get(pane)?.height, `${pane}'s height`).toBeCloseTo(height, 6);
     }
-    const released = await saidAt(d, await gridsOf(moved.ask, STAGE));
+    const released = await saidAt(host(), d, await gridsOf(moved.ask, STAGE));
     expect(resizesFrom(pressed, released, panes)).toEqual([1, 1, 1]);
 
     // Undo from the team's ⋯: one item asked, both boundaries back in one
@@ -518,9 +430,9 @@ describe("a divider's release, on the host", () => {
       outcome: { kind: "undone", unhide: [] },
     });
     expect(callsOf(host(), "arrangement_ask", undoMark)).toEqual([{ team, intent: { kind: "undo" } }]);
-    expect(await shapeMovedFrom(d, team, resized)).toEqual(evenShape);
+    expect(await shapeMovedFrom(host(), d, team, resized)).toEqual(evenShape);
     expect(shownNow(d, ws).frame).toEqual(even.frame);
-    expect(resizesFrom(released, await saidAt(d, evenGrids), panes)).toEqual([1, 1, 1]);
+    expect(resizesFrom(released, await saidAt(host(), d, evenGrids), panes)).toEqual([1, 1, 1]);
   });
 
   it("takes a release's plaque down once a corner of the team is resized: the machine's one step of the team is the corner's resize, not the minimize the plaque names", async () => {
@@ -536,7 +448,7 @@ describe("a divider's release, on the host", () => {
     const minimized = await pinned(d, { ...pressOf(ws, team, four, dividerOf(four, second, third)), alone: true });
     expect(minimized.track.after.side).toEqual([third]);
     await gesture.release(minimized.track.after.past);
-    await flushed(d);
+    await flushed(host(), d);
     expect(d.runtime.hints.current()).toEqual({ kind: "shaped", workspaceId: ws.id, team, step: { kind: "minimized", panes: [third] } });
     const before = await shapeOf(d, team);
     expect(before?.undo).toEqual({ kind: "minimized", panes: [third] });
@@ -549,7 +461,7 @@ describe("a divider's release, on the host", () => {
     await pinnedCorner(d, cornerPressOf(ws, team, left, left.frame.corners[0]));
     await gesture.releaseCorner({ x: FAR, y: FAR_DOWN });
     expect(answersTo(host(), "arrangement_ask", mark)).toEqual([{ rev: expect.any(Number), outcome: { kind: "applied", step: { kind: "resized" } } }]);
-    expect((await shapeMovedFrom(d, team, before))?.undo).toEqual({ kind: "resized" });
+    expect((await shapeMovedFrom(host(), d, team, before))?.undo).toEqual({ kind: "resized" });
     expect(d.runtime.hints.current()).toBeNull();
   });
 
@@ -594,7 +506,7 @@ describe("a divider's release, on the host", () => {
     // Minimize Agent.
     expect(callsOf(host(), "arrangement_ask", mark)).toEqual([{ team, intent: { kind: "gestureMinimized", panes: sides } }]);
     expect(answersTo(host(), "arrangement_ask", mark)).toEqual([{ rev: expect.any(Number), outcome: { kind: "applied", step: { kind: "minimized", panes: sides } } }]);
-    await flushed(d);
+    await flushed(host(), d);
     expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]?.minimized).toEqual(sides);
     expect(shownNow(d, ws).frame.tiles.map(({ pane }) => pane)).toEqual([lead]);
     const plaque = d.runtime.hints.current();
@@ -603,7 +515,7 @@ describe("a divider's release, on the host", () => {
 
     // The plaque's Undo: all three shown again, on the grid where they were.
     expect(await d.runtime.stageActions.undoPlaque(plaque)).toEqual({ kind: "done", outcome: { kind: "undone", unhide: sides } });
-    await flushed(d);
+    await flushed(host(), d);
     expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]?.minimized).toBeUndefined();
     expect(shownNow(d, ws).frame).toEqual(even.frame);
   });
