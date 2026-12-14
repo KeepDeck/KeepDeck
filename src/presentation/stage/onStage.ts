@@ -17,10 +17,16 @@
  * (`keepOn`). It stands whatever its reasons and however many others
  * stand beside it: the others leaving the grid — minimized, asleep in the
  * tray — never empty the stage around it, and it is then the last, which a
- * minimize refuses (`minimizeRefusal`). Its waking takes its tray reason
- * off: asleep only, it is kept; minimized too, it stays on loan. The
- * reasons are the session's — the deck file keeps none — so a loan read
- * back from it is a plain maximize.
+ * minimize refuses (`minimizeRefusal`). One way still empties the stage
+ * around it, as today around the last member on a grid: an agent closing
+ * the last other member of its team. The deck drops a team of one's
+ * spotlight (`closeAgent`), the loan with it, and the member goes back to
+ * the shelf for its reasons — its chip under an empty stage, as when an
+ * agent closes the last member on the grid while the others are
+ * minimized. Its waking takes its tray reason off: asleep only, it is
+ * kept; minimized too, it stays on loan. The reasons are the session's —
+ * the deck file keeps none — so a loan read back from it is a plain
+ * maximize.
  */
 import {
   hiddenBy,

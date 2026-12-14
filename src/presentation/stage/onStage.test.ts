@@ -243,6 +243,19 @@ describe("the stage around a loan, as the others leave the grid", () => {
 
     keptAlone(deck, ["pane-1", "pane-3"]);
   });
+
+  it("sends it back to the shelf, the stage empty, when an agent closes the last other member of its team — as today around the last member on a grid", () => {
+    // team-1 is pane-1 and pane-3 (`apart`): pane-3 on loan beside pane-1.
+    // The deck drops a team of one's spotlight, and the loan with it.
+    const deck = deckWith({ select: "pane-1", focus: ["pane-3"], minimized: ["pane-3"] }, true);
+
+    deck.dispatch({ type: "closeAgent", wsId: "ws-1", paneId: "pane-1", at: "2026-12-14T10:00:00.000Z" });
+
+    const view = deck.getSnapshot().viewByWs["ws-1"];
+    expect(view?.focus).toBeUndefined();
+    expect(view?.minimized).toEqual(["pane-3"]);
+    expect(stageOf(deck)?.view).toEqual({ hidden: ["pane-3"], maximized: null });
+  });
 });
 
 describe("a member on loan waking", () => {
