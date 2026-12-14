@@ -85,7 +85,7 @@ use super::shape::{Axis, Part, Shape, Tree};
 use corner::{corner_track, CornerAsk, CornerTrack};
 
 /// The least size a gesture leaves a tile: 20 columns across, 4 rows down.
-const LEAST: Grid = Grid { cols: 20, rows: 4 };
+pub(super) const LEAST: Grid = Grid { cols: 20, rows: 4 };
 
 /// The stop on the way there: 40 columns across, 8 rows down.
 const STOP: Grid = Grid { cols: 40, rows: 8 };
@@ -456,18 +456,18 @@ fn evened_on(press: &Press, tree: &mut Tree) -> Option<()> {
 /// `tree` a gesture works on — every member's place in it — and the tree as
 /// the frame shows it (`shown`); and the tray's row the box gives up down,
 /// its `shelf`.
-struct Picture {
-    frame: Frame,
-    tree: Tree,
-    shown: Tree,
-    shelf: f64,
+pub(super) struct Picture {
+    pub(super) frame: Frame,
+    pub(super) tree: Tree,
+    pub(super) shown: Tree,
+    pub(super) shelf: f64,
 }
 
 /// The picture of a team in `shape`, in the frame `asked` lays with
 /// `chrome`: the person's tree, or — for the even grid and a row this build
 /// cannot read — the tree [`fix`] makes of the picture. None when no member
 /// stands in it.
-fn picture(chrome: &Chrome, shape: &Shape, asked: &FrameAsk) -> Option<Picture> {
+pub(super) fn picture(chrome: &Chrome, shape: &Shape, asked: &FrameAsk) -> Option<Picture> {
     let frame = lay(chrome, &asked.members, &asked.view, shape);
     let on: Vec<PaneId> = frame.tiles.iter().map(|tile| tile.pane).collect();
     let tree = match shape {
@@ -673,7 +673,12 @@ fn shifted(first: f64, second: f64, moved: f64) -> (f64, f64) {
 /// The lines of `frame` along `axis`, and the size of the box they are
 /// forms of at the stage's `area`: its width across, its height less the
 /// tray's row, its `shelf`, down.
-fn lines_of<'a>(frame: &'a Frame, axis: Axis, area: &StageArea, shelf: f64) -> (&'a [Line], f64) {
+pub(super) fn lines_of<'a>(
+    frame: &'a Frame,
+    axis: Axis,
+    area: &StageArea,
+    shelf: f64,
+) -> (&'a [Line], f64) {
     match axis {
         Axis::Across => (&frame.across, area.width),
         Axis::Down => (&frame.down, area.height - shelf),
@@ -682,7 +687,7 @@ fn lines_of<'a>(frame: &'a Frame, axis: Axis, area: &StageArea, shelf: f64) -> (
 
 /// Where `edge` stands on a box `size` px long whose `lines` it is laid on,
 /// px from the box's start.
-fn px(lines: &[Line], size: f64, edge: Edge) -> f64 {
+pub(super) fn px(lines: &[Line], size: f64, edge: Edge) -> f64 {
     let line = lines[edge.line as usize];
     line.of * size + line.px + edge.px
 }

@@ -9,6 +9,7 @@ use keepdeck_arrangement::domain::frame::{FrameAsk, FrameRefusal, Framed};
 use keepdeck_arrangement::domain::gesture::{PressAsk, Pressed, TrackRefusal};
 use keepdeck_arrangement::domain::machine::{Answered, Intent, Snapshot};
 use keepdeck_arrangement::domain::tile::{FirstSize, TileAsk, TileRefusal};
+use keepdeck_arrangement::domain::zones::{Zones, ZonesAsk, ZonesRefusal};
 use keepdeck_arrangement::infrastructure::Arrangement;
 use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle_api::TeamId;
@@ -119,4 +120,16 @@ pub fn arrangement_track(
     ask: PressAsk,
 ) -> Result<Pressed, TrackRefusal> {
     arrangement.track(&ask)
+}
+
+/// The zones of the tile `ask` names to move by its header — where on each
+/// other tile a release swaps or stands it beside, and what each lays —
+/// laid from the state the machine last published, or the code why none
+/// are given.
+#[tauri::command]
+pub fn arrangement_zones(
+    arrangement: State<'_, Arrangement>,
+    ask: ZonesAsk,
+) -> Result<Zones, ZonesRefusal> {
+    arrangement.zones(&ask)
 }

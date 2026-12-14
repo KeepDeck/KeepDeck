@@ -366,3 +366,120 @@ fn a_pane_s_group_is_the_split_its_leaf_is_a_part_of() {
     assert_eq!(tree.group_of(PaneId(9)), None);
     assert_eq!(leaf(1).group_of(PaneId(1)), None);
 }
+
+#[test]
+fn two_swapped_trade_their_leaves_and_every_weight_stays_where_it_was() {
+    let mut tree = lead_and_two();
+    tree.swap(PaneId(1), PaneId(3));
+    assert_eq!(
+        tree,
+        split(
+            Axis::Across,
+            vec![
+                (3.0, leaf(3)),
+                (2.0, split(Axis::Down, vec![(1.0, leaf(2)), (1.0, leaf(1))])),
+            ],
+        )
+    );
+    // Both ways round, the same.
+    let mut back = lead_and_two();
+    back.swap(PaneId(3), PaneId(1));
+    assert_eq!(back, tree);
+}
+
+#[test]
+fn a_tile_split_along_its_group_shares_its_weight_half_each_on_the_side_asked() {
+    let column = |parts: Vec<(f64, u64)>| {
+        split(
+            Axis::Across,
+            vec![
+                (3.0, leaf(1)),
+                (
+                    2.0,
+                    split(
+                        Axis::Down,
+                        parts.into_iter().map(|(w, id)| (w, leaf(id))).collect(),
+                    ),
+                ),
+            ],
+        )
+    };
+    let mut after = lead_and_two();
+    after.split_with(PaneId(2), PaneId(7), Axis::Down, Side::After);
+    assert_eq!(after, column(vec![(0.5, 2), (0.5, 7), (1.0, 3)]));
+    let mut before = lead_and_two();
+    before.split_with(PaneId(3), PaneId(7), Axis::Down, Side::Before);
+    assert_eq!(before, column(vec![(1.0, 2), (0.5, 7), (0.5, 3)]));
+    // The lead's group goes across: its weight shared, the two halves of 3.
+    let mut lead = lead_and_two();
+    lead.split_with(PaneId(1), PaneId(7), Axis::Across, Side::After);
+    let Tree::Split { parts, .. } = &lead else {
+        panic!("a split: {lead:?}");
+    };
+    let weighed: Vec<(f64, Vec<PaneId>)> = parts
+        .iter()
+        .map(|part| (part.weight, part.tree.places()))
+        .collect();
+    assert_eq!(
+        weighed,
+        [
+            (1.5, panes(&[1])),
+            (1.5, panes(&[7])),
+            (2.0, panes(&[2, 3]))
+        ]
+    );
+}
+
+#[test]
+fn a_tile_split_the_other_way_from_its_group_becomes_the_two_equal_at_its_weight() {
+    let mut right = lead_and_two();
+    right.split_with(PaneId(3), PaneId(7), Axis::Across, Side::After);
+    let mut left = lead_and_two();
+    left.split_with(PaneId(3), PaneId(7), Axis::Across, Side::Before);
+    let column = |pair: Tree| {
+        split(
+            Axis::Across,
+            vec![
+                (3.0, leaf(1)),
+                (2.0, split(Axis::Down, vec![(1.0, leaf(2)), (1.0, pair)])),
+            ],
+        )
+    };
+    assert_eq!(
+        right,
+        column(split(Axis::Across, vec![(1.0, leaf(3)), (1.0, leaf(7))]))
+    );
+    assert_eq!(
+        left,
+        column(split(Axis::Across, vec![(1.0, leaf(7)), (1.0, leaf(3))]))
+    );
+    let mut above = lead_and_two();
+    above.split_with(PaneId(1), PaneId(7), Axis::Down, Side::Before);
+    let Tree::Split { parts, .. } = &above else {
+        panic!("a split: {above:?}");
+    };
+    assert_eq!(parts[0].weight, 3.0);
+    assert_eq!(
+        parts[0].tree,
+        split(Axis::Down, vec![(1.0, leaf(7)), (1.0, leaf(1))])
+    );
+}
+
+#[test]
+fn a_lone_leaf_split_becomes_the_two_along_the_axis_and_no_place_split_leaves_the_tree() {
+    let mut below = leaf(1);
+    below.split_with(PaneId(1), PaneId(2), Axis::Down, Side::After);
+    assert_eq!(
+        below,
+        split(Axis::Down, vec![(1.0, leaf(1)), (1.0, leaf(2))])
+    );
+    let mut left = leaf(1);
+    left.split_with(PaneId(1), PaneId(2), Axis::Across, Side::Before);
+    assert_eq!(
+        left,
+        split(Axis::Across, vec![(1.0, leaf(2)), (1.0, leaf(1))])
+    );
+    let mut tree = lead_and_two();
+    tree.split_with(PaneId(9), PaneId(7), Axis::Down, Side::After);
+    assert_eq!(tree, lead_and_two());
+}

@@ -34,6 +34,7 @@ use keepdeck_arrangement::domain::machine::{
 use keepdeck_arrangement::domain::offers::{Offer, Offers};
 use keepdeck_arrangement::domain::shape::{Axis, Part, Shape, Tree};
 use keepdeck_arrangement::domain::tile::{FirstSize, Missing, StageMeasure, TileAsk};
+use keepdeck_arrangement::domain::zones::{zones, Lands, ZonesAsk, ZonesRefusal};
 use keepdeck_arrangement::infrastructure::Arrangement;
 use keepdeck_lifecycle_api::{Load, PaneId, TeamId};
 use keepdeck_roles::domain::roster::Seat;
@@ -53,7 +54,7 @@ use tauri::{AppHandle, Manager};
 use super::feed::{Fed, Feed, PageMember, PageRoster, Source};
 use super::{
     arrangement_ask, arrangement_feed, arrangement_frame, arrangement_subscribe, arrangement_tile,
-    arrangement_track,
+    arrangement_track, arrangement_zones,
 };
 use crate::session_machine::SessionMachine;
 use crate::terminal_core::recording::{RecordingWindow, Told, CELL, SCALE};
@@ -781,6 +782,98 @@ fn the_track_door_lays_a_corner_s_two_tracks_once_the_chrome_and_the_cell_are_in
     assert_eq!(
         serde_json::to_value(TrackRefusal::NoCorner).expect("the refusal is said"),
         json!({ "kind": "noCorner" })
+    );
+}
+
+/// The move of `source` of the team of [`ask`] by its header, at [`AREA`].
+fn zones_ask(source: u64) -> ZonesAsk {
+    ZonesAsk {
+        frame: ask(),
+        area: AREA,
+        source: PaneId(source),
+    }
+}
+
+/// The zones door lays a moved tile's zones from the state the machine last
+/// published, asked in the page's words — refused with its code until the
+/// chrome is fed and the display told the cell, and for a source on no tile
+/// — said to the page in the wire's words.
+#[test]
+fn the_zones_door_lays_a_moved_tile_s_zones_once_the_chrome_and_the_cell_are_in() {
+    let (told, _) = channel();
+    let page = json!({
+        "frame": {
+            "team": "team-1",
+            "members": ["pane-1", "pane-2"],
+            "view": { "hidden": [], "maximized": null },
+        },
+        "area": { "width": AREA.width, "height": AREA.height },
+        "source": "pane-2",
+    });
+    let asked: ZonesAsk = serde_json::from_value(page).expect("the page's ask is read");
+    assert_eq!(asked, zones_ask(2));
+    let (unfed, uncelled, state, laid, nowhere) =
+        in_the_app_saying(attached(ScrollerStyle::Overlay), told, move |app| {
+            let unfed = arrangement_zones(app.state(), zones_ask(2));
+            took(app, numbered(app, Feed::Chrome { chrome: CHROME }));
+            let uncelled = arrangement_zones(app.state(), zones_ask(2));
+            claim(app);
+            cell_by_now(app).expect("the display told the cell");
+            let state = took(app, numbered(app, Feed::Chrome { chrome: CHROME }));
+            (
+                unfed,
+                uncelled,
+                state,
+                arrangement_zones(app.state(), asked),
+                arrangement_zones(app.state(), zones_ask(9)),
+            )
+        });
+
+    assert_eq!(unfed, Err(ZonesRefusal::NoChrome), "nothing fed yet");
+    assert_eq!(uncelled, Err(ZonesRefusal::NoCell), "no cell told yet");
+    assert_eq!(nowhere, Err(ZonesRefusal::NoSource), "no such member");
+    let laid = laid.expect("zones, the chrome and the cell in");
+    assert_eq!(laid, zones(&state, &zones_ask(2)).expect("zones"));
+    let said = serde_json::to_value(&laid).expect("the answer is said");
+    assert_eq!(said["source"], json!("pane-2"));
+    assert_eq!(said["targets"].as_array().map(Vec::len), Some(1));
+    let target = &said["targets"][0];
+    assert_eq!(target["pane"], json!("pane-1"));
+    let hows: Vec<&Value> = target["zones"]
+        .as_array()
+        .expect("zones")
+        .iter()
+        .map(|zone| &zone["how"])
+        .collect();
+    assert_eq!(
+        hows,
+        [
+            &json!("swap"),
+            &json!("left"),
+            &json!("right"),
+            &json!("above"),
+            &json!("below")
+        ]
+    );
+    // Swapped, the two trade places; on 1's right, 2 stands where it is.
+    let swap = &target["zones"][0];
+    assert_eq!(swap["rects"].as_array().map(Vec::len), Some(2));
+    assert_eq!(swap["lands"]["kind"], json!("moves"));
+    assert_eq!(swap["lands"]["tiles"][0]["pane"], json!("pane-1"));
+    assert!(swap["lands"]["tiles"][0]["grid"]["cols"].is_number());
+    assert_eq!(target["zones"][2]["lands"], json!({ "kind": "stays" }));
+    let tile = said["sourceTile"].as_object().expect("the source's tile");
+    for edge in ["left", "top", "right", "bottom"] {
+        assert!(tile[edge].is_number(), "{tile:?}");
+    }
+    assert!(said["frame"]["tiles"][1]["cells"].is_object());
+    assert_eq!(
+        serde_json::to_value(ZonesRefusal::NoSource).expect("the refusal is said"),
+        json!({ "kind": "noSource" })
+    );
+    assert_eq!(
+        serde_json::to_value(Lands::NoRoom).expect("no room is said"),
+        json!({ "kind": "noRoom" })
     );
 }
 

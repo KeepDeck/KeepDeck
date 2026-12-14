@@ -29,7 +29,9 @@
 //! - [`shape`] — a team's shape: the even grid, the tree of splits the
 //!   person made, or a row this build cannot read;
 //! - [`tile`] — a tile's first size: the cells of its hole, where it is
-//!   first shown, at the stage's area of its workspace.
+//!   first shown, at the stage's area of its workspace;
+//! - [`zones`] — a tile moved by its header: the zones of each other tile a
+//!   release swaps the two in or stands it beside, and what each lays.
 
 pub mod chrome;
 pub mod even;
@@ -42,3 +44,4 @@ pub mod offers;
 pub mod reconcile;
 pub mod shape;
 pub mod tile;
+pub mod zones;

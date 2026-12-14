@@ -1,9 +1,10 @@
 //! The arrangement at work: its machine run on the runtime with its
 //! [`handler`], the messages the page feeds it numbered in the order they
 //! are sent, the cell the window's display tells it, the forks' arrivals
-//! and the intents it answers, and the frames, a tile's first size and the
-//! tracks a press rides from the state it published — what the glue holds of
-//! it, one [`Arrangement`]; and the teams' shapes on disk, [`store`].
+//! and the intents it answers, and the frames, a tile's first size, the
+//! tracks a press rides and the zones of a tile moved from the state it
+//! published — what the glue holds of it, one [`Arrangement`]; and the
+//! teams' shapes on disk, [`store`].
 
 mod handler;
 mod store;
@@ -27,6 +28,7 @@ use crate::domain::machine::{
     update, work, Answered, Arrival, AskId, Event, Feed, Intent, Outcome, State,
 };
 use crate::domain::tile::{first_size, FirstSize, TileAsk, TileRefusal};
+use crate::domain::zones::{self, Zones, ZonesAsk, ZonesRefusal};
 use handler::Handler;
 use store::FileShapeStore;
 
@@ -166,6 +168,15 @@ impl Arrangement {
     pub fn track(&self, ask: &PressAsk) -> Result<Pressed, TrackRefusal> {
         let (state, version) = self.published();
         gesture::pressed(&state, version, ask)
+    }
+
+    /// The zones of the tile `ask` names to move by its header, laid from
+    /// the state last published — its chrome, its cell and the team's shape
+    /// reconciled with the members asked — with the picture they are laid
+    /// in. Answered at once: the machine is not waited for.
+    pub fn zones(&self, ask: &ZonesAsk) -> Result<Zones, ZonesRefusal> {
+        let (state, _) = self.published();
+        zones::zones(&state, ask)
     }
 
     /// The state last published, with its version: copied out at once, as

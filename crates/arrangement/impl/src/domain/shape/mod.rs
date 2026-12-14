@@ -7,10 +7,15 @@
 //! - A SPLIT HAS TWO PARTS OR MORE. A split of one part is that part: the
 //!   normal form drops it, and the weight the split had among its siblings
 //!   is the part's there. The only other arithmetic over the weights is a
-//!   divider's gesture's — weight moved between two neighbours, a split
-//!   evened out — and [`gesture`] holds it.
+//!   tile split along its group (below) and a divider's gesture's — weight
+//!   moved between two neighbours, a split evened out — which [`gesture`]
+//!   holds.
 //! - A WEIGHT IS A SHARE AGAINST ITS SIBLINGS, NOT A FRACTION: positive and
 //!   finite, any size.
+//! - A TILE SPLIT ALONG ITS GROUP SHARES ITS WEIGHT. A pane that joins a
+//!   tile along the axis of the tile's group takes half its weight, the
+//!   tile keeping the other half; the other way, the tile's leaf becomes
+//!   the two, equal, at its weight.
 //! - A PANE STANDS IN ONE PLACE. A tree that names a pane twice, holds a
 //!   split of fewer than two parts, or a weight that is no positive finite
 //!   number is no shape: whoever reads one takes it as unreadable.
@@ -249,6 +254,62 @@ impl Tree {
         parts
             .iter_mut()
             .any(|part| part.tree.beside_in(anchor, pane, side))
+    }
+
+    /// Trade the places of `a` and `b`: each stands on the other's leaf,
+    /// every weight where it was. Both are to stand on leaves of the tree.
+    pub(crate) fn swap(&mut self, a: PaneId, b: PaneId) {
+        match self {
+            Tree::Leaf { pane } if *pane == a => *pane = b,
+            Tree::Leaf { pane } if *pane == b => *pane = a,
+            Tree::Leaf { .. } => {}
+            Tree::Split { parts, .. } => {
+                for part in parts {
+                    part.tree.swap(a, b);
+                }
+            }
+        }
+    }
+
+    /// Split `target`'s tile along `axis` with `pane`, on `side` of it: in
+    /// a group along `axis`, `target`'s weight is shared by the two, half
+    /// each; in a group the other way, its leaf becomes the two along
+    /// `axis`, equal, at the weight it had. A tree that is `target`'s leaf
+    /// alone becomes the two along `axis`, equal. No leaf holds `target`:
+    /// the tree stays as it is.
+    pub(crate) fn split_with(&mut self, target: PaneId, pane: PaneId, axis: Axis, side: Side) {
+        let two = match side {
+            Side::Before => (pane, target),
+            Side::After => (target, pane),
+        };
+        if self.is_leaf_of(target) {
+            *self = pair(axis, two.0, two.1);
+            return;
+        }
+        self.split_in(target, two, axis);
+    }
+
+    /// Whether `target`'s leaf in a split of this tree became the `two`.
+    fn split_in(&mut self, target: PaneId, two: (PaneId, PaneId), axis: Axis) -> bool {
+        let Tree::Split { axis: along, parts } = self else {
+            return false;
+        };
+        if let Some(at) = parts.iter().position(|part| part.tree.is_leaf_of(target)) {
+            if *along == axis {
+                let weight = parts[at].weight / 2.0;
+                let half = |pane| Part {
+                    weight,
+                    tree: Tree::Leaf { pane },
+                };
+                parts.splice(at..=at, [half(two.0), half(two.1)]);
+            } else {
+                parts[at].tree = pair(axis, two.0, two.1);
+            }
+            return true;
+        }
+        parts
+            .iter_mut()
+            .any(|part| part.tree.split_in(target, two, axis))
     }
 
     fn is_leaf_of(&self, pane: PaneId) -> bool {

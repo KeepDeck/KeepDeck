@@ -400,6 +400,7 @@ fn compose<R: tauri::Runtime>(
             arrangement::arrangement_frame,
             arrangement::arrangement_tile,
             arrangement::arrangement_track,
+            arrangement::arrangement_zones,
             window_frame::window_subscribe,
             agents::agents_detect,
             agents::agents_probe_version,

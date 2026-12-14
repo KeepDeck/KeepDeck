@@ -248,7 +248,7 @@ pub fn framed(
 
 /// `frame` with each tile's cells: its hole counted at the stage's `area`
 /// with the display's `cell` — the one count, as a first size is counted.
-fn cells_at(frame: Frame, area: &StageArea, cell: &CellFacts) -> Frame {
+pub(super) fn cells_at(frame: Frame, area: &StageArea, cell: &CellFacts) -> Frame {
     Frame {
         tiles: frame
             .tiles

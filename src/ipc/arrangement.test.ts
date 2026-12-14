@@ -5,13 +5,15 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke, Channel: class {} }));
 const log = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("./log", () => ({ log }));
 
-import { arrangementAsk, arrangementFeed, arrangementFrame, arrangementTile, arrangementTrack } from "./arrangement";
+import { arrangementAsk, arrangementFeed, arrangementFrame, arrangementTile, arrangementTrack, arrangementZones } from "./arrangement";
 import type { CornerAsk } from "./generated/arrangement/CornerAsk";
 import type { PressAsk } from "./generated/arrangement/PressAsk";
 import type { Pressed } from "./generated/arrangement/Pressed";
 import type { TileAsk } from "./generated/arrangement/TileAsk";
 import type { Track } from "./generated/arrangement/Track";
 import type { TrackAsk } from "./generated/arrangement/TrackAsk";
+import type { Zones } from "./generated/arrangement/Zones";
+import type { ZonesAsk } from "./generated/arrangement/ZonesAsk";
 
 /** Pins the wire contract with src-tauri/src/arrangement/doors.rs: the
  * command names it registers, what each is asked with, and how a door's
@@ -204,6 +206,47 @@ describe("arrangement ipc", () => {
         invoke.mockRejectedValueOnce(thrown);
         await expect(arrangementTrack(asked)).resolves.toEqual({ kind: "fault", fault: { kind: "unreachable" } });
       }
+    }
+  });
+
+  const zonesAsk: ZonesAsk = {
+    frame: { team: "team-1", members: ["pane-1", "pane-2"], view: { hidden: [], maximized: null } },
+    area: { width: 1382, height: 870 },
+    source: "pane-2",
+  };
+
+  it("arrangementZones invokes arrangement_zones with the ask and passes the zones through", async () => {
+    const rect = { left: 6, top: 0, right: 688, bottom: 864 };
+    const zones: Zones = {
+      frame: { across: [], down: [], tiles: [], dividers: [], corners: [], tray: false },
+      source: "pane-2",
+      sourceTile: { left: 694, top: 0, right: 1376, bottom: 864 },
+      targets: [
+        {
+          pane: "pane-1",
+          tile: rect,
+          zones: [
+            { how: "swap", rects: [rect], lands: { kind: "moves", tiles: [{ pane: "pane-1", rect, grid: { cols: 84, rows: 52 } }] } },
+            { how: "right", rects: [rect], lands: { kind: "stays" } },
+            { how: "below", rects: [rect], lands: { kind: "noRoom" } },
+          ],
+        },
+      ],
+    };
+    invoke.mockResolvedValueOnce(zones);
+    await expect(arrangementZones(zonesAsk)).resolves.toEqual({ kind: "zones", zones });
+    expect(invoke).toHaveBeenCalledWith("arrangement_zones", { ask: zonesAsk });
+  });
+
+  it("arrangementZones tells the door's refusal by its code, and anything else thrown as no answer", async () => {
+    for (const why of [{ kind: "noChrome" }, { kind: "noCell" }, { kind: "noSource" }]) {
+      invoke.mockRejectedValueOnce(why);
+      await expect(arrangementZones(zonesAsk)).resolves.toEqual({ kind: "fault", fault: { kind: "refused", why } });
+    }
+    // The track door's code, a sentence, nothing: no refusal of this door's.
+    for (const thrown of [{ kind: "noDivider" }, "noSource", new Error("noSource"), undefined]) {
+      invoke.mockRejectedValueOnce(thrown);
+      await expect(arrangementZones(zonesAsk)).resolves.toEqual({ kind: "fault", fault: { kind: "unreachable" } });
     }
   });
 

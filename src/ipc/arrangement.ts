@@ -15,6 +15,9 @@ import type { Snapshot } from "./generated/arrangement/Snapshot";
 import type { TileAsk } from "./generated/arrangement/TileAsk";
 import type { TileRefusal } from "./generated/arrangement/TileRefusal";
 import type { TrackRefusal } from "./generated/arrangement/TrackRefusal";
+import type { Zones } from "./generated/arrangement/Zones";
+import type { ZonesAsk } from "./generated/arrangement/ZonesAsk";
+import type { ZonesRefusal } from "./generated/arrangement/ZonesRefusal";
 import type { TeamId } from "./generated/lifecycle/TeamId";
 import type { StageArea } from "./generated/terminal/StageArea";
 
@@ -22,10 +25,11 @@ import type { StageArea } from "./generated/terminal/StageArea";
  * The arrangement's Rust surface (keepdeck-arrangement): the one machine of
  * the app, fed what only the page knows, heard as its snapshot, asked the
  * person's intents for a team's shape, and asked for the frames the stage
- * lays its teams in, for the size a tile's terminal starts at and for the
+ * lays its teams in, for the size a tile's terminal starts at, for the
  * tracks a press follows the cursor by — a divider's, or the two of a
- * corner where dividers meet. Its wire types are
- * generated from the Rust structs (./generated/arrangement).
+ * corner where dividers meet — and for the zones a tile moved by its header
+ * is released in. Its wire types are generated from the Rust structs
+ * (./generated/arrangement).
  */
 
 /** Why the feed door gave no answer: none at all — the machine gave none,
@@ -174,5 +178,33 @@ export async function arrangementTrack(ask: PressAsk): Promise<TrackAnswer> {
     return { kind: "answered", track };
   } catch (thrown) {
     return { kind: "fault", fault: faultOf(thrown, isTrackRefusal) };
+  }
+}
+
+/** Why no zones came: the door's refusal, with its code, or no answer from
+ * the door at all. */
+export type ZonesFault = Fault<ZonesRefusal>;
+
+/** A moved tile's zones, or why none came. */
+export type ZonesAnswer = { kind: "zones"; zones: Zones } | { kind: "fault"; fault: ZonesFault };
+
+const ZONES_REFUSAL: Record<ZonesRefusal["kind"], true> = { noChrome: true, noCell: true, noSource: true };
+
+/** Whether a thrown value is the zones door's coded refusal. */
+function isZonesRefusal(value: unknown): value is ZonesRefusal {
+  return taggedAs(value, "kind", ZONES_REFUSAL);
+}
+
+/** The zones of the tile `ask` moves by its header — where on each other
+ * tile a release swaps the two or stands it beside, and what each lays —
+ * with the picture of the press they are laid in, from the machine's state
+ * the door read. Never thrown: the door's refusal is told from a failed call
+ * by the shape of what was thrown — its code — never by a string. */
+export async function arrangementZones(ask: ZonesAsk): Promise<ZonesAnswer> {
+  try {
+    const zones = await invoke<Zones>("arrangement_zones", { ask });
+    return { kind: "zones", zones };
+  } catch (thrown) {
+    return { kind: "fault", fault: faultOf(thrown, isZonesRefusal) };
   }
 }
