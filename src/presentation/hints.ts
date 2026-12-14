@@ -66,16 +66,18 @@ export function hintView(hint: Hint, nameOf: (workspaceId: string, paneId: strin
 }
 
 /** The hint an item of `workspaceId`'s `team`'s shape ends in, or none: the
- * plaque for a shape applied; the refusal for one the machine refused after
- * its item was offered; no answer for one whose ask got none. The frames'
- * fault after a shape applied or taken back says the shape changed but is
- * not shown — "nothing changed" would be untrue of it; after a shape
- * unchanged, it says nothing changed, as for any action of the stage's.
- * The shape unchanged or undone, and the runtime gone, say nothing. */
+ * plaque for a shape applied — but a divider's resize, whose change stands
+ * under the hand that made it, its Undo in the team's ⋯; the refusal for
+ * one the machine refused after its item was offered; no answer for one
+ * whose ask got none. The frames' fault after a shape applied or taken back
+ * says the shape changed but is not shown — "nothing changed" would be
+ * untrue of it; after a shape unchanged, it says nothing changed, as for any
+ * action of the stage's. The shape unchanged or undone, and the runtime
+ * gone, say nothing. */
 export function hintOfShape(workspaceId: string, team: string, answer: ShapeResult): Hint | null {
   switch (answer.kind) {
     case "done":
-      return answer.outcome.kind === "applied" ? { kind: "shaped", workspaceId, team, step: answer.outcome.step } : null;
+      return answer.outcome.kind === "applied" && answer.outcome.step.kind !== "resized" ? { kind: "shaped", workspaceId, team, step: answer.outcome.step } : null;
     case "refused":
       return { kind: "shapeRefused", refusal: answer.refusal };
     case "unanswered":

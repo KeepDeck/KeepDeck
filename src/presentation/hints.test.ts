@@ -63,6 +63,17 @@ describe("the hint an item of a team's shape ends in", () => {
     });
   });
 
+  it("is none for a divider's resize applied: what it changed stands under the hand, its Undo in the team's ⋯", () => {
+    expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "applied", step: { kind: "resized" } } })).toBeNull();
+    // A release past the minimum is the plaque still: a member left the grid.
+    expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } } })).toEqual({
+      kind: "shaped",
+      workspaceId: "ws-1",
+      team: "team-1",
+      step: { kind: "minimized", panes: ["pane-2"] },
+    });
+  });
+
   it("is the machine's refusal for one it refused", () => {
     expect(hintOfShape("ws-1", "team-1", { kind: "refused", refusal: { kind: "nothingToUndo" } })).toEqual(REFUSED);
   });

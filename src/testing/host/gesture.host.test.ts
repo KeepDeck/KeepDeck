@@ -220,7 +220,8 @@ describe("a divider's release, on the host", () => {
     }
     expect(answersTo(host(), "arrangement_ask", mark)).toEqual([{ rev: expect.any(Number), outcome: { kind: "applied", step: { kind: "resized" } } }]);
     expect(await shapeMovedFrom(d, team, evenShape)).toMatchObject({ team, custom: true, places: [lead, first, second], undo: { kind: "resized" } });
-    expect(d.runtime.hints.current()).toEqual({ kind: "shaped", workspaceId: ws.id, team, step: { kind: "resized" } });
+    // No plaque: the change stands under the hand that made it.
+    expect(d.runtime.hints.current()).toBeNull();
     if (shownAsItWent === null) throw new Error("the press's picture never went");
     const went: StageFrame = shownAsItWent;
     // Two shares: the lead wider by the boundary's travel and the first
