@@ -10,10 +10,6 @@ use std::path::{Path, PathBuf};
 use tauri_utils::resources::ResourcePaths;
 
 fn main() {
-    // Re-process bundled resources whenever they change: a renamed reporter
-    // script once left dev builds resolving a stale copy (the log showed
-    // claudeHook=false while the source tree was correct).
-    println!("cargo:rerun-if-changed=resources");
     tauri_build::build();
     if let Err(error) = resources_beside_the_binary() {
         panic!("copying the bundle's resources beside the binary failed: {error}");
@@ -50,9 +46,6 @@ fn resources_beside_the_binary() -> io::Result<()> {
     else {
         return Ok(());
     };
-    if copied == profile {
-        return Ok(());
-    }
     let config: serde_json::Value =
         serde_json::from_str(&fs::read_to_string("tauri.conf.json")?).map_err(io::Error::other)?;
     let Some(named) = config["bundle"]["resources"].as_object() else {
@@ -62,6 +55,16 @@ fn resources_beside_the_binary() -> io::Result<()> {
         .iter()
         .filter_map(|(source, destination)| Some((source.clone(), destination.as_str()?.to_string())))
         .collect();
+    // Tauri watches individual files. Watch their source directories too,
+    // so a new reporter invalidates the build before Tauri knows its name.
+    for source in resources.keys() {
+        if Path::new(source).is_dir() {
+            println!("cargo:rerun-if-changed={source}");
+        }
+    }
+    if copied == profile {
+        return Ok(());
+    }
     for destination in resources.values() {
         remove(&profile.join(destination))?;
     }

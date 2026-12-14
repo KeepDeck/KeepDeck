@@ -7,7 +7,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "eslint && pnpm typecheck && vite build && node scripts/build-plugins.mjs && node --experimental-vm-modules --disable-warning=ExperimentalWarning scripts/check-plugin-bundles.mjs dist",
+    "build": "pnpm lint && pnpm typecheck && pnpm build:web",
+    "build:web": "vite build && pnpm build:plugins && node --experimental-vm-modules --disable-warning=ExperimentalWarning scripts/check-plugin-bundles.mjs dist",
     "build:plugins": "node scripts/build-plugins.mjs",
     "preview": "vite preview",
     "test": "vitest run",

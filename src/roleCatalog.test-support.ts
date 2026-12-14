@@ -5,7 +5,7 @@
  * carries a copy. Set here (the vitest setup file, vite.config.ts); a test
  * that needs another catalog configures it, and puts this one back.
  */
-import { configureRoleCatalog } from "./domain/mail";
+import { configureRoleCatalog } from "./domain/mail/roles";
 import { shipped } from "./ipc/generated/roles/catalogExamples";
 
 configureRoleCatalog(shipped.roles, shipped.head);

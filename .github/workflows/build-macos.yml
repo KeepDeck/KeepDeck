@@ -1,78 +1,109 @@
-# Reusable macOS build: produces the app bundle zip plus the signed updater
-# payload for an exact ref, natively on Apple Silicon (no fragile
-# cross-compile). Called by release.yml; artifacts land in the caller's run.
 name: Build macOS
 
 on:
   workflow_call:
     inputs:
-      ref:
-        description: "Git ref to build"
+      sha:
+        type: string
+        required: true
+      sign:
+        type: boolean
+        required: true
+      web-id:
+        type: string
+        required: true
+      web-sha:
+        type: string
+        required: true
+      web-digest:
         type: string
         required: true
     secrets:
       TAURI_SIGNING_PRIVATE_KEY:
-        description: "Minisign private key that signs the updater payloads"
-        required: true
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
-        description: "Password for the minisign private key"
         required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+    outputs:
+      id:
+        value: ${{ jobs.build.outputs.id }}
+      sha:
+        value: ${{ jobs.build.outputs.sha }}
+      digest:
+        value: ${{ jobs.build.outputs.digest }}
+
+permissions:
+  contents: read
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-latest # Apple Silicon
-            arch: arm64
-    runs-on: ${{ matrix.runner }}
-    # Not measured yet: a release build of the whole app, possibly from a
-    # cold Rust cache.
+    runs-on: macos-26
     timeout-minutes: 60
+    outputs:
+      id: ${{ steps.store.outputs.id }}
+      sha: ${{ steps.store.outputs.sha }}
+      digest: ${{ steps.store.outputs.digest }}
+    env:
+      RELEASE_SHA: ${{ inputs.sha }}
+      WEB_DIGEST: ${{ inputs.web-digest }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.ref }}
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v6
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require trusted history before signing
+        if: inputs.sign
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          git merge-base --is-ancestor HEAD origin/main
+          git rev-list --first-parent origin/main | grep -Fx "$RELEASE_SHA" > /dev/null
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/restore
         with:
-          # Node 24 (matches local dev): scripts/build-plugins.mjs imports the
-          # workspace's TypeScript entry (@keepdeck/plugin-api → src/index.ts).
-          # Node < 22.18 can't load .ts and fails with ERR_UNKNOWN_FILE_EXTENSION.
-          node-version: 24
-          cache: pnpm
-
-      # Cache compiled Rust deps so repeat builds only recompile our own crates.
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build and package the app (native to this runner's arch)
+          kind: web
+          id: ${{ inputs.web-id }}
+          sha: ${{ inputs.web-sha }}
+          digest: ${{ inputs.web-digest }}
+      - name: Reject stale versions before signing
+        if: inputs.sign
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-release.mjs check
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-bin: false
+          key: ${{ runner.arch }}-release
+      - name: Bundle the tested frontend
+        env:
+          SIGN: ${{ inputs.sign }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: |
           source scripts/macos-app.sh
-          build_keepdeck_app --config src-tauri/tauri.release.conf.json
+          config='{"build":{"beforeBuildCommand":null}}'
+          if [[ "$SIGN" == true ]]; then
+            test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          else
+            config='{"build":{"beforeBuildCommand":null},"bundle":{"createUpdaterArtifacts":false}}'
+          fi
+          build_keepdeck_app --config src-tauri/tauri.release.conf.json --config "$config" -- --locked
+      - name: Verify the frontend and collect the release files
+        env:
+          SIGN: ${{ inputs.sign }}
+        run: |
+          bash scripts/ci-archive.sh compare web "$WEB_DIGEST"
+          source scripts/macos-app.sh
+          mkdir assets
           app="$(locate_keepdeck_app)"
-          ditto -c -k --sequesterRsrc --keepParent "$app" "KeepDeck-macos-${{ matrix.arch }}.zip"
-          # Both legs emit the same default payload name; per-arch names keep
-          # them apart on the release. minisign verifies raw bytes, so the
-          # rename cannot invalidate the signature.
-          payload="$(locate_keepdeck_updater_payload)"
-          mv "$payload" "KeepDeck-macos-${{ matrix.arch }}.app.tar.gz"
-          mv "$payload.sig" "KeepDeck-macos-${{ matrix.arch }}.app.tar.gz.sig"
-
-      - uses: actions/upload-artifact@v7
+          ditto -c -k --sequesterRsrc --keepParent "$app" assets/KeepDeck-macos-arm64.zip
+          if [[ "$SIGN" == true ]]; then
+            payload="$(locate_keepdeck_updater_payload)"
+            mv "$payload" assets/KeepDeck-macos-arm64.app.tar.gz
+            mv "$payload.sig" assets/KeepDeck-macos-arm64.app.tar.gz.sig
+          fi
+      - uses: ./.github/actions/store
+        id: store
         with:
-          name: KeepDeck-macos-${{ matrix.arch }}
-          path: |
-            KeepDeck-macos-${{ matrix.arch }}.zip
-            KeepDeck-macos-${{ matrix.arch }}.app.tar.gz
-            KeepDeck-macos-${{ matrix.arch }}.app.tar.gz.sig
-          if-no-files-found: error
-          overwrite: true
+          kind: assets

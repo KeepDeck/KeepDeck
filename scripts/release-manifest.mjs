@@ -4,7 +4,7 @@
 // URL and the minisign signature the bundler wrote next to it. The installed
 // app checks this file to learn whether an update exists, so the publish job
 // must upload it AFTER the payloads it points at. Zero dependencies; CI runs
-// it via .github/workflows/release.yml, and it works locally the same way.
+// it via .github/workflows/ci.yml, and it works locally the same way.
 //
 //   node scripts/release-manifest.mjs --version 1.2.3 --repo owner/name \
 //     --out latest.json --payload darwin-aarch64=path/to/arm64.app.tar.gz
@@ -75,10 +75,8 @@ export function buildManifest(
     if (!signature) throw new Error(`empty signature at ${file}.sig`);
     platforms[platform] = {
       signature,
-      // The rolling release is addressed by its literal tag; the
-      // /releases/latest/ convenience URL resolves by publish date instead
-      // and would break the day any other release exists in the repo.
-      url: `https://github.com/${repo}/releases/download/latest/${basename(file)}`,
+      // A cached manifest must always resolve to the bytes it signed.
+      url: `https://github.com/${repo}/releases/download/${version}/${basename(file)}`,
     };
   }
   return { version, pub_date: now().toISOString(), platforms };
