@@ -25,6 +25,14 @@ export function minimizeRefusal(ask: FrameAsk): MinimizeRefusal | null {
   return aloneOnGrid(ask) ? { kind: "lastVisible" } : null;
 }
 
+/** The view a minimize of `panes` would make of the team `ask` frames: the
+ * same ask, `panes` off the grid with those hidden already. The page asks
+ * its frame to show what a minimize leaves before it is made. */
+export function minimizedAsk(ask: FrameAsk, panes: readonly string[]): FrameAsk {
+  const hidden = [...ask.view.hidden, ...panes.filter((pane) => !ask.view.hidden.includes(pane))];
+  return { ...ask, view: { ...ask.view, hidden } };
+}
+
 /** The steps a minimize takes, over the deck they are taken on: the
  * minimize, and the spotlight a loan ends by. */
 export interface MinimizeSteps extends SpotlightSteps {

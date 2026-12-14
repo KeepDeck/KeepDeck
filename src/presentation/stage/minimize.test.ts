@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { WorkspaceView } from "../../domain/deck";
 import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
 import { deckWith, stepsOn, type ReducedDeck } from "../deckSteps.test-support";
-import { minimizeOn, minimizeRefusal, type MinimizeSteps } from "./minimize";
+import { minimizedAsk, minimizeOn, minimizeRefusal, type MinimizeSteps } from "./minimize";
 
 const ask = (members: string[], hidden: string[] = [], maximized: string | null = null): FrameAsk => ({
   team: "team-1",
@@ -27,6 +27,26 @@ describe("minimizeRefusal", () => {
   it("refuses a maximized member nothing while the others stand on the grid behind it", () => {
     expect(minimizeRefusal(ask(["pane-1", "pane-2"], [], "pane-1"))).toBeNull();
     expect(minimizeRefusal(ask(["pane-1", "pane-2", "pane-3"], ["pane-3"], "pane-2"))).toBeNull();
+  });
+});
+
+describe("minimizedAsk", () => {
+  it("asks the same team, its members and its maximize as they stand, with the panes off the grid", () => {
+    const asked: FrameAsk = { ...ask(["pane-1", "pane-2", "pane-3", "pane-4"], ["pane-4"]), was: { hidden: [], maximized: null } };
+
+    expect(minimizedAsk(asked, ["pane-2", "pane-3"])).toEqual({
+      team: "team-1",
+      members: ["pane-1", "pane-2", "pane-3", "pane-4"],
+      view: { hidden: ["pane-4", "pane-2", "pane-3"], maximized: null },
+      was: { hidden: [], maximized: null },
+    });
+  });
+
+  it("hides a pane hidden already once, and leaves the ask it was made from as it was", () => {
+    const asked = ask(["pane-1", "pane-2", "pane-3"], ["pane-3"]);
+
+    expect(minimizedAsk(asked, ["pane-3", "pane-2"]).view.hidden).toEqual(["pane-3", "pane-2"]);
+    expect(asked.view.hidden).toEqual(["pane-3"]);
   });
 });
 
