@@ -57,6 +57,14 @@ export function onLoan(view: PaneVisibilityView | undefined, paneId: string): bo
   return spotlit(view, paneId) && hiddenBy(view, paneId).length > 0;
 }
 
+/** Whether `paneId` is on loan (`onLoan`) to the maximize the stage shows
+ * — `maximized`, as its frame says — which Keep on the stage keeps it
+ * past. A lone loan's maximize is masked (`loneLoan`): the person sees a
+ * plain tile, and no maximize to end. */
+export function onShownLoan(view: PaneVisibilityView | undefined, maximized: string | null, paneId: string): boolean {
+  return maximized === paneId && onLoan(view, paneId);
+}
+
 /** Whether `paneId` stands on its grid: it has no reason to be off it, or
  * it is the one on loan to its maximize (`onLoan`). */
 export function standsOnGrid(view: PaneVisibilityView | undefined, paneId: string): boolean {

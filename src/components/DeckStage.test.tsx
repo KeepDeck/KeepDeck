@@ -612,6 +612,11 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
     expect(callbacks.onKeep).toHaveBeenCalledWith("ws-1", "pane-3");
   });
 
+  it("offers no Keep on the stage to a member on loan standing alone — its maximize masked, a plain tile with no maximize to end", () => {
+    render({ workspaces: three, specByPane: specs, viewByWs: { "ws-1": { focus: ["pane-3"], minimized: ["pane-1", "pane-2", "pane-3"] } } });
+    expect(paneProps("pane-3").keep).toBe(false);
+  });
+
   it("styles a tile only by the frame's lines, and the lines only by the box's share and px", () => {
     render({ workspaces: three, specByPane: specs, frameOf: framedBy(() => sideBySide("pane-1", "pane-2", false)) });
     const lines = grid().style;

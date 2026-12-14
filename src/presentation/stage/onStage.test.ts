@@ -4,7 +4,7 @@ import { team, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
 import { deckWith, stepsOn, type ReducedDeck } from "../deckSteps.test-support";
 import { askOf } from "./frameKey";
 import { minimizeOn, minimizeRefusal } from "./minimize";
-import { loneLoan, onLoan, paneInFront, paneOnScreen, resolveSelectedPaneId, visiblePanes } from "./onStage";
+import { loneLoan, onLoan, onShownLoan, paneInFront, paneOnScreen, resolveSelectedPaneId, visiblePanes } from "./onStage";
 
 const seed = (count: number): Pane[] =>
   Array.from({ length: count }, (_, index) => ({
@@ -255,6 +255,20 @@ describe("the stage around a loan, as the others leave the grid", () => {
     expect(view?.focus).toBeUndefined();
     expect(view?.minimized).toEqual(["pane-3"]);
     expect(stageOf(deck)?.view).toEqual({ hidden: ["pane-3"], maximized: null });
+  });
+});
+
+describe("onShownLoan — a loan to the maximize the stage shows", () => {
+  const loan = { focus: ["pane-3"], minimized: ["pane-3"] };
+
+  it("is the member on loan the frame shows maximized", () => {
+    expect(onShownLoan(loan, "pane-3", "pane-3")).toBe(true);
+  });
+
+  it("is not a loan whose maximize the frame masks — a lone one — nor a plain maximize, nor another member", () => {
+    expect(onShownLoan(loan, null, "pane-3")).toBe(false);
+    expect(onShownLoan({ focus: ["pane-3"] }, "pane-3", "pane-3")).toBe(false);
+    expect(onShownLoan(loan, "pane-3", "pane-1")).toBe(false);
   });
 });
 

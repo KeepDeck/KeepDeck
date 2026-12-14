@@ -36,7 +36,8 @@ export interface AgentPaneHeaderProps {
   /** Why the pane may not be minimized (`minimizeRefusal`) — null when it
    * may. */
   minimize: MinimizeRefusal | null;
-  /** On loan to the maximize (`onLoan`): Keep on the stage is offered. */
+  /** On loan to the maximize the stage shows (`onShownLoan`): Keep on the
+   * stage is offered. */
   keep: boolean;
   onRename(name: string): void;
   onMinimize(): void;

@@ -148,8 +148,8 @@ export interface AgentPaneProps {
   /** Minimize this agent out of the grid. The session keeps running — the
    * pane stays mounted, hidden, until it is shown again. */
   onMinimize(): void;
-  /** On loan to the maximize (`onLoan`): shown into it with its reason
-   * kept — its header offers Keep on the stage. */
+  /** On loan to the maximize the stage shows (`onShownLoan`): shown into
+   * it with its reason kept — its header offers Keep on the stage. */
   keep: boolean;
   /** Keep this agent on the stage once the maximize ends. */
   onKeep(): void;

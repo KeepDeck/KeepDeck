@@ -31,7 +31,7 @@ import { stageContent } from "../presentation/stageView";
 import type { ShapeAsk } from "../presentation/stage/afterShape";
 import { onGrid, type StageFrame } from "../presentation/stage/frameKey";
 import { minimizeRefusal } from "../presentation/stage/minimize";
-import { onLoan, visiblePanes } from "../presentation/stage/onStage";
+import { onShownLoan, visiblePanes } from "../presentation/stage/onStage";
 import { boundaryStyle, OFF_GRID, placesOf } from "../presentation/stage/stageCss";
 import { startFreshAsks, startFreshRolesOf } from "../presentation/startFreshView";
 import { useCarried } from "../app/useRosterAnswers";
@@ -458,7 +458,7 @@ export function DeckStage({
               onToggleFocus={() => onToggleFocus(ws.id, pane.id)}
               minimize={minimize}
               onMinimize={() => onMinimize(ws.id, pane.id)}
-              keep={onLoan(view, pane.id)}
+              keep={onShownLoan(view, maximized, pane.id)}
               onKeep={() => onKeep(ws.id, pane.id)}
               onClose={() => onCloseAgent(ws.id, pane.id, displayTitle)}
               onRename={(name) => onRenamePane(ws.id, pane.id, name)}
