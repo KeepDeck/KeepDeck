@@ -29,7 +29,7 @@ import type { BrowserSharedSeam } from "../app/useSessionsBrowser";
 import { stageContent } from "../presentation/stageView";
 import type { ShapeAsk } from "../presentation/stage/afterShape";
 import type { StageFrame } from "../presentation/stage/frameKey";
-import { canMinimize } from "../presentation/stage/minimize";
+import { minimizeRefusal } from "../presentation/stage/minimize";
 import { boundaryStyle, OFF_GRID, placesOf } from "../presentation/stage/stageCss";
 import { startFreshAsks, startFreshRolesOf } from "../presentation/startFreshView";
 import { useCarried } from "../app/useRosterAnswers";
@@ -308,8 +308,8 @@ export function DeckStage({
         const places = placesOf(shown, isActive);
         const maximized = shown?.ask.view.maximized ?? null;
         // No minimizing the last agent on the grid — that would leave it
-        // empty; the control shows while more than one is on it.
-        const minimizable = shown !== null && canMinimize(shown.ask);
+        // empty; the control shows while its rule refuses nothing.
+        const minimizable = shown !== null && minimizeRefusal(shown.ask) === null;
 
         // ── Tray entries. ─────────────────────────────────────────────────
         // Whether the shelf stands is the frame's word (`frame.tray`): its

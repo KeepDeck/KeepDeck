@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import type { WorkspaceView } from "../../domain/deck";
 import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
-import { canMinimize } from "./minimize";
+import { deckWith } from "../deckSteps.test-support";
+import { minimizeOn, minimizeRefusal, type MinimizeSteps } from "./minimize";
 
 const ask = (members: string[], hidden: string[] = [], maximized: string | null = null): FrameAsk => ({
   team: "team-1",
@@ -8,16 +10,82 @@ const ask = (members: string[], hidden: string[] = [], maximized: string | null 
   view: { hidden, maximized },
 });
 
-describe("canMinimize", () => {
+const LAST_VISIBLE = { kind: "lastVisible" } as const;
+
+describe("minimizeRefusal", () => {
   it("refuses the last member on the grid, whoever else is off it", () => {
-    expect(canMinimize(ask(["pane-1"]))).toBe(false);
-    expect(canMinimize(ask(["pane-1", "pane-2", "pane-3"], ["pane-1", "pane-3"]))).toBe(false);
-    expect(canMinimize(ask(["pane-1", "pane-2"], ["pane-1", "pane-2"]))).toBe(false);
+    expect(minimizeRefusal(ask(["pane-1"]))).toEqual(LAST_VISIBLE);
+    expect(minimizeRefusal(ask(["pane-1", "pane-2", "pane-3"], ["pane-1", "pane-3"]))).toEqual(LAST_VISIBLE);
+    expect(minimizeRefusal(ask(["pane-1", "pane-2"], ["pane-1", "pane-2"]))).toEqual(LAST_VISIBLE);
   });
 
-  it("allows it while more than one is on the grid — a maximized one too, the other behind it", () => {
-    expect(canMinimize(ask(["pane-1", "pane-2"]))).toBe(true);
-    expect(canMinimize(ask(["pane-1", "pane-2"], [], "pane-1"))).toBe(true);
-    expect(canMinimize(ask(["pane-1", "pane-2", "pane-3"], ["pane-3"], "pane-2"))).toBe(true);
+  it("refuses nothing while two or more are on the grid", () => {
+    expect(minimizeRefusal(ask(["pane-1", "pane-2"]))).toBeNull();
+    expect(minimizeRefusal(ask(["pane-1", "pane-2", "pane-3"], ["pane-3"]))).toBeNull();
+  });
+
+  it("refuses a maximized member nothing while the others stand on the grid behind it", () => {
+    expect(minimizeRefusal(ask(["pane-1", "pane-2"], [], "pane-1"))).toBeNull();
+    expect(minimizeRefusal(ask(["pane-1", "pane-2", "pane-3"], ["pane-3"], "pane-2"))).toBeNull();
+  });
+});
+
+/** ws-1's deck as `view` leaves it (deckWith: pane-1..3 on team-1, open),
+ * and the panes a minimize step was asked for, in order. */
+function minimizing(view: WorkspaceView = {}, apart = false): { steps: MinimizeSteps; asked: string[] } {
+  const deck = deckWith(view, apart);
+  const asked: string[] = [];
+  return {
+    steps: { getSnapshot: deck.getSnapshot, minimize: (wsId, paneId) => asked.push(`${wsId}/${paneId}`) },
+    asked,
+  };
+}
+
+describe("minimizeOn", () => {
+  it("minimizes a member while others stand on its grid — once", () => {
+    const { steps, asked } = minimizing();
+
+    expect(minimizeOn(steps, "ws-1", "pane-2")).toBeNull();
+    expect(asked).toEqual(["ws-1/pane-2"]);
+  });
+
+  it("minimizes the maximized member: the others stand on the grid behind it", () => {
+    const { steps, asked } = minimizing({ focus: ["pane-1"], minimized: ["pane-3"] });
+
+    expect(minimizeOn(steps, "ws-1", "pane-1")).toBeNull();
+    expect(asked).toEqual(["ws-1/pane-1"]);
+  });
+
+  it("refuses the last member on its grid and asks for nothing", () => {
+    const { steps, asked } = minimizing({ minimized: ["pane-1"], suspendedTray: ["pane-3"] });
+
+    expect(minimizeOn(steps, "ws-1", "pane-2")).toEqual(LAST_VISIBLE);
+    expect(asked).toEqual([]);
+  });
+
+  it("counts the member's own team's grid: a team of one is its last, whatever stands on the other", () => {
+    // pane-2 alone on team-2; team-1 (pane-1, pane-3) is the open one.
+    const { steps, asked } = minimizing({}, true);
+
+    expect(minimizeOn(steps, "ws-1", "pane-2")).toEqual(LAST_VISIBLE);
+    expect(asked).toEqual([]);
+  });
+
+  it.each<[string, WorkspaceView]>([
+    ["minimized", { minimized: ["pane-2"] }],
+    ["asleep in the tray", { suspendedTray: ["pane-2"] }],
+  ])("asks for nothing of a member off the grid already (%s), and refuses nothing", (_, view) => {
+    const { steps, asked } = minimizing(view);
+
+    expect(minimizeOn(steps, "ws-1", "pane-2")).toBeNull();
+    expect(asked).toEqual([]);
+  });
+
+  it("asks for nothing of a pane or a workspace the deck does not have", () => {
+    const { steps, asked } = minimizing();
+
+    expect(minimizeOn(steps, "ws-1", "pane-9")).toBeNull();
+    expect(minimizeOn(steps, "ws-9", "pane-2")).toBeNull();
+    expect(asked).toEqual([]);
   });
 });
