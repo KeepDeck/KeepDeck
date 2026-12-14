@@ -2,13 +2,16 @@
  * What the stage's layout says: when it does not do what was asked, one
  * sentence per way; why a member may not be minimized; and a team's shape
  * — the items of its ⋯, why one is not offered, what its Undo takes back,
- * its custom-layout mark. The arrangement's machine and the page's doors to
+ * its custom-layout mark; and a divider — its hint, and what its gesture
+ * says on the tiles. The arrangement's machine and the page's doors to
  * it hand over codes, never English; every surface that tells a person of
  * one says these words.
  */
+import type { Axis } from "../ipc/generated/arrangement/Axis";
 import type { FrameRefusal } from "../ipc/generated/arrangement/FrameRefusal";
 import type { Refusal } from "../ipc/generated/arrangement/Refusal";
 import type { UndoKind } from "../ipc/generated/arrangement/UndoKind";
+import type { Grid } from "../ipc/generated/terminal/Grid";
 import { counted } from "./countWords";
 import type { MinimizeRefusal } from "./stage/minimize";
 
@@ -93,6 +96,13 @@ export const SHAPE_WORDS = {
   plaqueUndo: "Undo",
 } as const;
 
+/** Members as one line names them: the one by its name, else — many, or one
+ * with no name to give — by how many. A pane is named by `nameOf`. */
+function membersText(panes: readonly string[], nameOf: (paneId: string) => string | null): string {
+  const name = panes.length === 1 ? nameOf(panes[0]) : null;
+  return name ?? counted(panes.length, "agent");
+}
+
 /** What a team's Undo takes back, in words — one line for its ⋯'s
  * "Undo <change>" and for the plaque's "<change> · Undo". A pane is named
  * by `nameOf`, or null when there is none to give. */
@@ -102,11 +112,48 @@ export function changeText(kind: UndoKind, nameOf: (paneId: string) => string | 
       return SHAPE_WORDS.evenGrid;
     case "leadOthers":
       return SHAPE_WORDS.leadOthers(nameOf(kind.lead) ?? SHAPE_WORDS.noLeadName);
-    case "minimized": {
-      const name = kind.panes.length === 1 ? nameOf(kind.panes[0]) : null;
-      return `Minimized ${name ?? counted(kind.panes.length, "agent")}`;
-    }
+    case "minimized":
+      return `Minimized ${membersText(kind.panes, nameOf)}`;
     case "resized":
       return "Resized";
   }
+}
+
+/** What a divider says: the hint its handle gives. The words its gesture
+ * shows on the tiles are the functions after it. */
+export const DIVIDER_WORDS = {
+  hint: "Drag to resize · past the smallest size: minimize · double-click: equal sizes · ⌥-drag: this segment only",
+} as const;
+
+/** What a split's axis counts a tile's size in: columns across, rows down. */
+const UNIT: Record<Axis, string> = { across: "column", down: "row" };
+
+/** What the stop on a split's axis says a push does: narrower across,
+ * shorter down. */
+const PUSH: Record<Axis, string> = { across: "push to go narrower", down: "push to go shorter" };
+
+/** A tile's grid, as its label shows it while a divider is dragged:
+ * "130×52". */
+export function gridText(grid: Grid): string {
+  return `${String(grid.cols)}×${String(grid.rows)}`;
+}
+
+/** The line a tile the stop holds says, `n` of its cells along the split's
+ * `axis`: "40 columns · push to go narrower". */
+export function stopText(axis: Axis, n: number): string {
+  return `${counted(n, UNIT[axis])} · ${PUSH[axis]}`;
+}
+
+/** The line a tile at its least size says, `n` of its cells along the
+ * split's `axis`: "20 columns · drag on to minimize". */
+export function leastText(axis: Axis, n: number): string {
+  return `${counted(n, UNIT[axis])} · drag on to minimize`;
+}
+
+/** What a release past the least size minimizes, `panes` — the one by its
+ * name, else by how many: "Release to minimize analyst", "Release to
+ * minimize 4 agents". A pane is named by `nameOf`, or null when there is
+ * none to give. */
+export function pastText(panes: readonly string[], nameOf: (paneId: string) => string | null): string {
+  return `Release to minimize ${membersText(panes, nameOf)}`;
 }

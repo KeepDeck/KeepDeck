@@ -2,11 +2,16 @@ import { describe, expect, it } from "vitest";
 import type { Refusal } from "../ipc/generated/arrangement/Refusal";
 import {
   changeText,
+  DIVIDER_WORDS,
   frameFaultText,
+  gridText,
+  leastText,
   minimizeRefusalText,
   NO_ANSWER,
+  pastText,
   SHAPE_WORDS,
   shapeRefusalText,
+  stopText,
   type FrameFaultCode,
 } from "./arrangementWords";
 
@@ -103,5 +108,49 @@ describe("a team's shape words", () => {
       expect(changeText({ kind: "resized" }, nameOf)).toBe("Resized");
       expect(SHAPE_WORDS.undoOf(changeText({ kind: "resized" }, nameOf))).toBe("Undo Resized");
     });
+  });
+});
+
+describe("a divider's words", () => {
+  const names: Record<string, string> = { "pane-1": "lead", "pane-5": "analyst" };
+  const nameOf = (paneId: string): string | null => names[paneId] ?? null;
+
+  it("give its handle the hint the plan words", () => {
+    expect(DIVIDER_WORDS.hint).toBe(
+      "Drag to resize · past the smallest size: minimize · double-click: equal sizes · ⌥-drag: this segment only",
+    );
+  });
+
+  it("say a tile's grid as columns×rows", () => {
+    expect(gridText({ cols: 130, rows: 52 })).toBe("130×52");
+    expect(gridText({ cols: 67, rows: 4 })).toBe("67×4");
+  });
+
+  it("say the stop by the tile's own count, in columns across and rows down", () => {
+    expect(stopText("across", 40)).toBe("40 columns · push to go narrower");
+    expect(stopText("down", 8)).toBe("8 rows · push to go shorter");
+    expect(stopText("across", 41)).toBe("41 columns · push to go narrower");
+  });
+
+  it("say the least size by the tile's own count, in columns across and rows down", () => {
+    expect(leastText("across", 20)).toBe("20 columns · drag on to minimize");
+    expect(leastText("down", 4)).toBe("4 rows · drag on to minimize");
+    // A side at its least size or below at the press says its real count.
+    expect(leastText("across", 12)).toBe("12 columns · drag on to minimize");
+    expect(leastText("down", 1)).toBe("1 row · drag on to minimize");
+  });
+
+  it("say what a release past the least size minimizes: the one by its name, else by how many", () => {
+    expect(pastText(["pane-5"], nameOf)).toBe("Release to minimize analyst");
+    expect(pastText(["pane-1", "pane-2", "pane-3", "pane-5"], nameOf)).toBe("Release to minimize 4 agents");
+    expect(pastText(["pane-9"], nameOf)).toBe("Release to minimize 1 agent");
+  });
+
+  it("name what a release minimizes as the plaque after it does", () => {
+    for (const panes of [["pane-5"], ["pane-1", "pane-5"], ["pane-9"]]) {
+      expect(pastText(panes, nameOf).replace("Release to minimize", "Minimized")).toBe(
+        changeText({ kind: "minimized", panes }, nameOf),
+      );
+    }
   });
 });
