@@ -344,6 +344,16 @@ describe("PaneViewActions.shapeTeam — an item of a team's shape from a ⋯", (
     expect(requestFocus).toHaveBeenCalledTimes(1);
   });
 
+  it("gives the keyboard to the pane the person sees selected, though the deck stored none: a member on loan alone on its grid", async () => {
+    const deck = deckWith({ focus: ["pane-3"], minimized: ["pane-1", "pane-2", "pane-3"] });
+    const requestFocus = vi.fn();
+    const actions = createPaneViewActions(stageOn(deck), { requestFocus }, deck);
+
+    await actions.shapeTeam("ws-1", "team-1", EVEN_FROM_CRUMB);
+
+    expect(requestFocus).toHaveBeenCalledExactlyOnceWith("pane-3");
+  });
+
   it("asks nothing at the cards level, where nothing is selected: the team its card opens gives its pane the keyboard as it comes into view", async () => {
     const deck = deckWith({ teamOpen: undefined }, true);
     const requestFocus = vi.fn();

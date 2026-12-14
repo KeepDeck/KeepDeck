@@ -1,7 +1,7 @@
 import type { PaneInputFocusPort } from "./paneInputFocusController";
-import { findPane, findWorkspace, spotlightOn, type DeckState } from "../domain/deck";
+import { findPane, findWorkspace, spotlightOn, stagePanes, type DeckState } from "../domain/deck";
 import type { ShapeAsk, ShapeResult } from "./stage/afterShape";
-import { onLoan } from "./stage/onStage";
+import { onLoan, resolveSelectedPaneId } from "./stage/onStage";
 import { flipSpotlightOn, maximizedOn, settleLoneLoanOn, unhideOn, type UnhideSteps } from "./stage/unhide";
 
 /** The steps a pane is brought into view by, over the deck they are taken
@@ -156,7 +156,10 @@ export function createPaneViewActions(
       // nothing is selected: the team a card opens gives its pane the
       // keyboard as it comes into view. The keyboard goes only where it
       // may: a pane out of view, or under a dialog, takes nothing.
-      const select = deck.getSnapshot().viewByWs[workspaceId]?.select;
+      const { workspaces, viewByWs } = deck.getSnapshot();
+      const ws = findWorkspace(workspaces, workspaceId);
+      const view = viewByWs[workspaceId];
+      const select = ws && resolveSelectedPaneId(stagePanes(ws, view), view);
       if (select) paneInputFocus.requestFocus(select);
       await stage.shape(workspaceId, team, ask);
     },
