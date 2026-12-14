@@ -23,7 +23,7 @@ export type HideReason = "minimized" | "suspendedTray";
  * compile, where a plain array would have let the layout go on showing the
  * pane the new list hides. Minimized first on purpose: a pane carrying both is
  * shelved for the last one reported — the tray restore, the transition that
- * knows how to wake it (`trayView`). */
+ * knows how to wake it (`trayChips`). */
 const HIDE_REASONS = { minimized: true, suspendedTray: true } satisfies Record<HideReason, true>;
 const REASONS_IN_ORDER: readonly HideReason[] = keyList<typeof HIDE_REASONS>()(["minimized", "suspendedTray"]);
 

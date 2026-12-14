@@ -212,6 +212,20 @@ function paneProps(paneId: string) {
   return call[0];
 }
 
+/** What the shelf says, row by row, as a person reads it: happy-dom
+ * reports zero widths, so the row draws no chip and every one is in the +N
+ * popover — each run's words, then its chips' titles. */
+function shelfRows(): (string | null)[] {
+  act(() => present(document.querySelector<HTMLButtonElement>(".minimized-overflow__trigger"), "the +N trigger").click());
+  const list = present(document.querySelector("[role='dialog'] .minimized-overflow__list"), "the popover's list");
+  const rows = [...list.children].map((row) =>
+    row.classList.contains("deck__tray-reason") ? row.textContent : (row.querySelector(".minimized__title")?.textContent ?? null),
+  );
+  // Closed again, as it was.
+  act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+  return rows;
+}
+
 // A death recorded by one test is not a fact about the next one.
 afterEach(() => sessions.reset());
 
@@ -392,7 +406,7 @@ describe("DeckStage — the open team's slice", () => {
     expect(present(document.querySelector(".deck__grid-empty-title"), "the .deck__grid-empty-title element").textContent).toBe(
       "Every agent on this team is minimized",
     );
-    expect(present(document.querySelector(".deck__tray-label"), "the .deck__tray-label element").textContent).toBe("Minimized · 2");
+    expect(shelfRows()).toEqual(["Minimized:", "Codex 2", "Codex 3"]);
   });
 
   it("lays out nothing at the cards level, and says nothing about an empty grid", () => {
@@ -564,7 +578,29 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
     render({ workspaces: three, specByPane: specs, viewByWs: minimized, frameOf: framedBy(() => sideBySide("pane-1", "pane-3", false)) });
     expect(document.querySelector(".deck__tray")).toBeNull();
     render({ workspaces: three, specByPane: specs, viewByWs: minimized, frameOf: framedBy(() => sideBySide("pane-1", "pane-3", true)) });
-    expect(present(document.querySelector(".deck__tray-label"), "the .deck__tray-label element").textContent).toBe("Minimized · 1");
+    expect(shelfRows()).toEqual(["Minimized:", "Codex 2"]);
+  });
+
+  it("orders the shelf by the team's places as the arrangement's snapshot says them, not by the deck", () => {
+    const viewByWs = { "ws-1": { minimized: ["pane-2", "pane-3"] } };
+    const shaped = (places: string[]): Snapshot => ({
+      seen: 1,
+      read: true,
+      teams: [
+        {
+          team: "team-1",
+          custom: true,
+          places,
+          lead: null,
+          offers: { even: { kind: "open" }, leadOthers: { kind: "open" }, undo: { kind: "refused", refusal: { kind: "nothingToUndo" } } },
+          undo: null,
+        },
+      ],
+    });
+    render({ workspaces: three, specByPane: specs, viewByWs });
+    expect(shelfRows()).toEqual(["Minimized:", "Codex 2", "Codex 3"]);
+    render({ workspaces: three, specByPane: specs, viewByWs, arrangement: shaped(["pane-3", "pane-1", "pane-2"]) });
+    expect(shelfRows()).toEqual(["Minimized:", "Codex 3", "Codex 2"]);
   });
 
   it("styles a tile only by the frame's lines, and the lines only by the box's share and px", () => {
@@ -1056,9 +1092,7 @@ describe("DeckStage — agent identity on the pane header", () => {
     const chip = present(document.querySelector<HTMLButtonElement>(
       "[role='dialog'] .minimized--chip",
     ), "the [role='dialog'] .minimized--chip element");
-    expect(chip.getAttribute("aria-label")).toContain(
-      "impl-1 on team team-1",
-    );
+    expect(chip.getAttribute("aria-label")).toBe("Show Codex 2, impl-1 on team team-1");
 
     act(() => chip.focus());
     expect(
@@ -1105,9 +1139,8 @@ describe("DeckStage — a maximized pane minimizes the rest", () => {
         .querySelector<HTMLElement>("[data-pane-id='pane-2']"), "the [data-pane-id='pane-2'] element")
         .classList.contains("pane--hidden"),
     ).toBe(true);
-    expect(present(document.querySelector(".deck__tray-label"), "the .deck__tray-label element").textContent).toBe(
-      "Minimized · 1",
-    );
+    // Behind the one shown alone, by the name its header gives it.
+    expect(shelfRows()).toEqual(["Behind Codex 1:", "Codex 2"]);
 
     render({ viewByWs: { "ws-1": {} } });
     expect(document.querySelector(".deck__tray")).toBeNull();
@@ -1132,7 +1165,7 @@ describe("DeckStage — a maximized pane minimizes the rest", () => {
     shownOnly("pane-2");
   });
 
-  it("mixes explicit minimizes and maximize-hidden panes in pane order, each chip asking for its own pane shown", () => {
+  it("mixes explicit minimizes and maximize-hidden panes in the places' order, each chip asking for its own pane shown", () => {
     render({
       workspaces: [
         {
@@ -1151,9 +1184,8 @@ describe("DeckStage — a maximized pane minimizes the rest", () => {
       },
       viewByWs: { "ws-1": { focus: ["pane-1"], minimized: ["pane-2"] } },
     });
-    expect(present(document.querySelector(".deck__tray-label"), "the .deck__tray-label element").textContent).toBe(
-      "Minimized · 2",
-    );
+    // Each says why it is there, its run's words once.
+    expect(shelfRows()).toEqual(["Minimized:", "Codex 2", "Behind Codex 1:", "Codex 3"]);
 
     openOverflow();
     expect(overflowItems()).toHaveLength(2);

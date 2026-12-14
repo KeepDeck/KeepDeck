@@ -48,7 +48,7 @@ describe("MinimizedItem", () => {
         label: "fix/a-deliberately-long-branch",
         title: "fix/a-deliberately-long-branch",
       },
-      label: "Restore A deliberately long agent title",
+      label: "Show A deliberately long agent title",
       active: true,
       onClick,
     });
@@ -63,7 +63,7 @@ describe("MinimizedItem", () => {
     render({
       paneId: "pane-1",
       title: "Claude 1",
-      label: "Restore Claude 1",
+      label: "Show Claude 1",
       stopped: true,
       gitBadge: { label: "main", title: "main" },
       active: true,
@@ -95,7 +95,7 @@ describe("MinimizedItem", () => {
     render({
       paneId: "pane-1",
       title: "Claude 1",
-      label: "Restore Claude 1",
+      label: "Show Claude 1",
       yolo: { launched: true, asked: true },
       active: true,
       onClick,
@@ -111,7 +111,7 @@ describe("MinimizedItem", () => {
     render({
       paneId: "pane-1",
       title: "Claude 1",
-      label: "Restore Claude 1",
+      label: "Show Claude 1",
       yolo: { launched: true, asked: true },
       active: true,
       onClick,
@@ -188,7 +188,7 @@ describe("MinimizedItem", () => {
       paneId: "pane-1",
       title: "Claude 1",
       team: { name: "improvements", role: "lead" },
-      label: "Restore Claude 1, lead on team improvements",
+      label: "Show Claude 1, lead on team improvements",
       active: true,
       onClick,
     });
@@ -209,13 +209,22 @@ describe("MinimizedItem", () => {
     expect(document.querySelector(".minimized-tooltip__team")).toBeNull();
   });
 
-  it("closes details and restores the agent on click", () => {
+  it("closes details and shows the agent on click", () => {
     const button = present(document.querySelector<HTMLButtonElement>(".minimized"), "the .minimized element");
     act(() => button.focus());
     act(() => button.click());
 
     expect(onClick).toHaveBeenCalledOnce();
     expect(document.querySelector("[role='tooltip']")).toBeNull();
+  });
+
+  it("names its one act as it is given — Show — and draws no Restore and no arrow up", () => {
+    const button = present(document.querySelector<HTMLButtonElement>(".minimized"), "the .minimized element");
+    expect(button.getAttribute("aria-label")).toBe("Show A deliberately long agent title");
+    expect(button.textContent).not.toContain("Restore");
+    expect(button.querySelector(".minimized__restore")).toBeNull();
+    // The only glyph a running chip draws is its agent's mark.
+    expect([...button.querySelectorAll("svg")].every((glyph) => glyph.closest(".minimized__agent") !== null)).toBe(true);
   });
 
   it("wears the pane's status frame — attention must survive minimizing", () => {
@@ -306,7 +315,7 @@ describe("MinimizedItem", () => {
     render({
       paneId: "pane-1",
       title: "Claude 1",
-      label: "Restore Claude 1",
+      label: "Show Claude 1",
       stopped: true,
       active: true,
       onClick,

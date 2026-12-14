@@ -13,7 +13,6 @@ import {
   trayEntryLabel,
   trayLabel,
   trayRuns,
-  trayView,
   type TrayChip,
 } from "./trayView";
 
@@ -27,91 +26,6 @@ const pane = (id: string, suspended = false): Pane => ({
 });
 
 const panes = [pane("a"), pane("b"), pane("c")];
-const ids = (
-  view: PaneVisibilityView | undefined,
-  focusedHere: string | null = null,
-) => trayView(panes, view, focusedHere).entries;
-
-describe("trayView", () => {
-  it("shelves a pane for each reason it is off the grid, and none when it is on it", () => {
-    expect(ids(undefined)).toEqual([]);
-    expect(ids({ minimized: ["b"] })).toEqual([
-      { paneId: "b", reason: "minimized" },
-    ]);
-    expect(ids({ suspendedTray: ["c"] })).toEqual([
-      { paneId: "c", reason: "suspendedTray" },
-    ]);
-  });
-
-  it("shelves the panes a maximize covers, with a spotlight restore — never the focused one", () => {
-    expect(ids(undefined, "a")).toEqual([
-      { paneId: "b", reason: "maximized" },
-      { paneId: "c", reason: "maximized" },
-    ]);
-    // A lone pane cannot be covered by its own spotlight.
-    expect(trayView([pane("a")], undefined, "a").entries).toEqual([]);
-  });
-
-  it("shelves a pane carrying both marks for the tray restore, not the unminimize", () => {
-    // Minimized by hand, then suspended from the grid: the tray restore is
-    // the transition that knows how to bring it back; an unminimize would
-    // leave it stopped behind the grid.
-    expect(ids({ minimized: ["b"], suspendedTray: ["b"] })).toEqual([
-      { paneId: "b", reason: "suspendedTray" },
-    ]);
-  });
-
-  it("keeps pane order, whatever order the lists and the spotlight came in", () => {
-    expect(
-      ids({ minimized: ["c"], suspendedTray: ["a"] }, "b").map((e) => e.paneId),
-    ).toEqual(["a", "c"]);
-    expect(ids({ suspendedTray: ["c", "a"] }).map((e) => e.paneId)).toEqual([
-      "a",
-      "c",
-    ]);
-  });
-
-  it("names the shelf by what it holds — Minimized, Suspended, or Hidden when they mix", () => {
-    const stopped = [pane("a", true), pane("b", true), pane("c")];
-    expect(trayView(panes, { minimized: ["a"] }, null).stateLabel).toBe(
-      "Minimized",
-    );
-    expect(trayView(panes, undefined, "a").stateLabel).toBe("Minimized");
-    expect(
-      trayView(stopped, { suspendedTray: ["a", "b"] }, null).stateLabel,
-    ).toBe("Suspended");
-    expect(
-      trayView(stopped, { minimized: ["c"], suspendedTray: ["a"] }, null)
-        .stateLabel,
-    ).toBe("Hidden");
-    // A tray pane that is not actually stopped — woken from outside, say —
-    // must not be announced as suspended.
-    expect(trayView(panes, { suspendedTray: ["a"] }, null).stateLabel).toBe(
-      "Hidden",
-    );
-  });
-
-  it("partitions the workspace with the grid: every pane is on exactly one of them", () => {
-    const cases: [PaneVisibilityView | undefined, string | null][] = [
-      [undefined, null],
-      [{ minimized: ["a"] }, null],
-      [{ suspendedTray: ["b"] }, null],
-      [{ minimized: ["a"], suspendedTray: ["a", "c"] }, null],
-      [undefined, "b"],
-      [{ minimized: ["c"] }, "a"],
-    ];
-    for (const [view, focusedHere] of cases) {
-      const shelved = new Set(
-        trayView(panes, view, focusedHere).entries.map((e) => e.paneId),
-      );
-      const onGrid = visiblePanes(panes, view).filter(
-        (p) =>
-          !shelved.has(p.id) && (focusedHere === null || p.id === focusedHere),
-      );
-      expect(onGrid.length + shelved.size).toBe(panes.length);
-    }
-  });
-});
 
 describe("trayChips", () => {
   const four = [pane("a"), pane("b"), pane("c"), pane("d")];
@@ -166,6 +80,24 @@ describe("trayChips", () => {
     expect(trayChips(panes, { minimized: ["b"], suspendedTray: ["b"] }, null, null)).toEqual([
       { paneId: "b", reason: { kind: "suspended" } },
     ]);
+  });
+
+  it("partitions the team with the grid: every member is on exactly one of them", () => {
+    const cases: [PaneVisibilityView | undefined, string | null][] = [
+      [undefined, null],
+      [{ minimized: ["a"] }, null],
+      [{ suspendedTray: ["b"] }, null],
+      [{ minimized: ["a"], suspendedTray: ["a", "c"] }, null],
+      [undefined, "b"],
+      [{ minimized: ["c"] }, "a"],
+    ];
+    for (const [view, maximized] of cases) {
+      const shelved = new Set(trayChips(panes, view, maximized, null).map((chip) => chip.paneId));
+      const onGrid = visiblePanes(panes, view).filter(
+        (p) => !shelved.has(p.id) && (maximized === null || p.id === maximized),
+      );
+      expect(onGrid.length + shelved.size).toBe(panes.length);
+    }
   });
 });
 
@@ -228,8 +160,8 @@ describe("TRAY_LABELS", () => {
 
 describe("trayEntryLabel", () => {
   it("names the act, the agent and where it stands on its team", () => {
-    expect(trayEntryLabel("Restore", "Claude 2", { role: "impl-1", name: "api" })).toBe(
-      "Restore Claude 2, impl-1 on team api",
+    expect(trayEntryLabel(TRAY_LABELS.show, "Claude 2", { role: "impl-1", name: "api" })).toBe(
+      "Show Claude 2, impl-1 on team api",
     );
   });
 });

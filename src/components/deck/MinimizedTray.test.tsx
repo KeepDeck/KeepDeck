@@ -11,6 +11,7 @@ import {
 } from "./MinimizedTray";
 import { MinimizedItem } from "./MinimizedItem";
 import { inertBackground } from "../../ui/inertBackground";
+import { TRAY_LABELS, trayRuns, type TrayChip, type TrayRun } from "../../presentation/trayView";
 import { present } from "@keepdeck/plugin-api/testing";
 
 /** The runtime slice the stand-ins read (their activity selector). No test
@@ -21,6 +22,9 @@ const runtime = {
 const withRuntime = (el: ReactElement) => (
   <AppRuntimeProvider runtime={runtime}>{el}</AppRuntimeProvider>
 );
+
+/** A chip alone in its run: the run's words, which it begins. */
+const ALONE: TrayRun = { label: "Minimized:", starts: true };
 
 describe("visibleTrayItemCount", () => {
   it("shows every natural-width item when the row fits exactly", () => {
@@ -52,18 +56,36 @@ describe("MinimizedTray", () => {
   let resizeCallback: ResizeObserverCallback = () => {};
   let observed: Element[] = [];
   let rectSpy: ReturnType<typeof vi.spyOn>;
-  const restores = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
+  const shows = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
 
-  const entries: MinimizedTrayEntry[] = restores.map((onRestore, index) => ({
+  /** Agent 1 behind lead; Agents 2 and 3 minimized, one run; Agent 4
+   * suspended — the runs as the stage reads them off the chips. */
+  const reasons: TrayChip["reason"][] = [
+    { kind: "behind", pane: "lead" },
+    { kind: "minimized" },
+    { kind: "minimized" },
+    { kind: "suspended" },
+  ];
+  const runs = trayRuns(
+    reasons.map((reason, index) => ({ paneId: `pane-${index + 1}`, reason })),
+    (paneId) => paneId,
+  );
+
+  const entries: MinimizedTrayEntry[] = shows.map((onShow, index) => ({
     id: `pane-${index + 1}`,
     title: `Agent ${index + 1}`,
     gitBadge: {
       label: `fix/branch-${index + 1}`,
       title: `fix/branch-${index + 1}`,
     },
-    label: `Restore Agent ${index + 1}`,
-    onRestore,
+    label: `Show Agent ${index + 1}`,
+    run: runs[index],
+    onShow,
   }));
+
+  /** The words drawn before the chips, in the row and in the popover. */
+  const reasonsIn = (selector: string) =>
+    [...document.querySelectorAll(`${selector} .deck__tray-reason`)].map((reason) => reason.textContent);
 
   beforeEach(() => {
     document.body.innerHTML = "<div id='host'></div>";
@@ -73,7 +95,7 @@ describe("MinimizedTray", () => {
     });
     viewportWidth = 640;
     measuredItemWidths = [208, 216, 224, 232];
-    restores.forEach((restore) => restore.mockClear());
+    shows.forEach((show) => show.mockClear());
 
     rectSpy = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
@@ -81,8 +103,9 @@ describe("MinimizedTray", () => {
         if (this.classList.contains("deck__tray-items")) {
           return domRect({ width: viewportWidth, right: viewportWidth });
         }
-        if (this.classList.contains("minimized--measure")) {
-          const index = Array.from(this.parentElement?.children ?? []).indexOf(
+        // A slot of the sizer: a chip and the words of the run it begins.
+        if (this.classList.contains("deck__tray-slot") && this.parentElement?.classList.contains("deck__tray-sizer")) {
+          const index = Array.from(this.parentElement.children).indexOf(
             this,
           );
           const width = measuredItemWidths[index] ?? 272;
@@ -132,13 +155,46 @@ describe("MinimizedTray", () => {
 
   it("re-measures when one chip changes width, not only the whole shelf", () => {
     // A chip's word ("needs you") comes and goes with its agent's status; a
-    // chip narrower than the widest changes size without the sizer moving.
+    // slot narrower than the widest changes size without the sizer moving.
     act(() =>
       root.render(withRuntime(createElement(MinimizedTray, { entries, active: true }))),
     );
-    const chips = [...document.querySelectorAll(".minimized--measure")];
-    expect(chips).toHaveLength(entries.length);
-    for (const chip of chips) expect(observed).toContain(chip);
+    const slots = [...document.querySelectorAll(".deck__tray-sizer > .deck__tray-slot")];
+    expect(slots).toHaveLength(entries.length);
+    for (const slot of slots) expect(observed).toContain(slot);
+  });
+
+  it("measures each chip with the words of the run it begins, in one slot", () => {
+    act(() =>
+      root.render(withRuntime(createElement(MinimizedTray, { entries, active: true }))),
+    );
+    const slots = [...document.querySelectorAll(".deck__tray-sizer > .deck__tray-slot")];
+    expect(slots.map((slot) => slot.querySelector(".deck__tray-reason")?.textContent ?? null)).toEqual([
+      "Behind lead:",
+      "Minimized:",
+      null,
+      "Suspended:",
+    ]);
+    for (const slot of slots) expect(slot.querySelectorAll(".minimized--measure")).toHaveLength(1);
+  });
+
+  it("says each run's reason once, before its first chip, and no count of the shelf", () => {
+    viewportWidth = 1120;
+    act(() =>
+      root.render(withRuntime(createElement(MinimizedTray, { entries, active: true }))),
+    );
+    expect(document.querySelectorAll(".deck__tray-items .minimized--chip")).toHaveLength(4);
+    expect(reasonsIn(".deck__tray-items")).toEqual(["Behind lead:", "Minimized:", "Suspended:"]);
+    // Each before the chip that begins its run, in the chip's own slot.
+    const slots = [...document.querySelectorAll(".deck__tray-items > .deck__tray-slot")];
+    expect(slots.map((slot) => slot.textContent)).toEqual([
+      "Behind lead:Agent 1",
+      "Minimized:Agent 2",
+      "Agent 3",
+      "Suspended:Agent 4",
+    ]);
+    expect(document.querySelector(".deck__tray-label")).toBeNull();
+    expect(document.querySelector(".deck__tray")?.textContent).not.toContain("·");
   });
 
   it("keeps one row and exposes only the entries represented by +N", async () => {
@@ -146,9 +202,6 @@ describe("MinimizedTray", () => {
       root.render(withRuntime(createElement(MinimizedTray, { entries, active: true }))),
     );
 
-    expect(document.querySelector(".deck__tray-label")?.textContent).toBe(
-      "Minimized · 4",
-    );
     expect(
       document.querySelectorAll(".deck__tray-items .minimized--chip"),
     ).toHaveLength(2);
@@ -156,14 +209,15 @@ describe("MinimizedTray", () => {
       ".minimized-overflow__trigger",
     ), "the .minimized-overflow__trigger element");
     expect(overflow.textContent).toBe("+2");
-    expect(overflow.getAttribute("aria-label")).toBe(
-      "Show 2 more minimized agents",
-    );
+    expect(overflow.getAttribute("aria-label")).toBe(TRAY_LABELS.more(2));
     expect(overflow.getAttribute("aria-expanded")).toBe("false");
 
     act(() => overflow.click());
     const popover = present(document.querySelector<HTMLElement>("[role='dialog']"), "the [role='dialog'] element");
-    expect(popover.getAttribute("aria-label")).toBe("Minimized agents");
+    expect(popover.getAttribute("aria-label")).toBe(TRAY_LABELS.overflow);
+    expect(present(popover.querySelector(".minimized-overflow__header"), "the popover's header").textContent).toBe(
+      `${TRAY_LABELS.overflow}2`,
+    );
     expect(popover.getAttribute("aria-modal")).toBe("false");
     expect(document.activeElement).toBe(popover);
     expect(popover.style.width).toBe("248px");
@@ -198,10 +252,10 @@ describe("MinimizedTray", () => {
     const reopened = present(document.querySelector<HTMLElement>("[role='dialog']"), "the [role='dialog'] element");
 
     const fourth = present(reopened.querySelector<HTMLButtonElement>(
-      "[aria-label='Restore Agent 4']",
-    ), "the [aria-label='Restore Agent 4'] element");
+      "[aria-label='Show Agent 4']",
+    ), "the [aria-label='Show Agent 4'] element");
     act(() => fourth.click());
-    expect(restores[3]).toHaveBeenCalledOnce();
+    expect(shows[3]).toHaveBeenCalledOnce();
     expect(document.querySelector("[role='dialog']")).toBeNull();
     await act(
       () =>
@@ -212,31 +266,22 @@ describe("MinimizedTray", () => {
     expect(document.activeElement).toBe(overflow);
   });
 
-  it("uses the supplied state label for a suspended-agent shelf", () => {
+  it("repeats in the popover the reason of a run the row began, and says each run there once", () => {
+    // The row draws Agents 1 and 2; Agent 3 is in the run Agent 2 began.
     act(() =>
-      root.render(
-        withRuntime(
-          createElement(MinimizedTray, {
-            entries,
-            active: true,
-            stateLabel: "Suspended",
-          }),
-        ),
-      ),
+      root.render(withRuntime(createElement(MinimizedTray, { entries, active: true }))),
     );
-    expect(document.querySelector(".deck__tray-label")?.textContent).toBe(
-      "Suspended · 4",
+    expect(reasonsIn(".deck__tray-items")).toEqual(["Behind lead:", "Minimized:"]);
+    act(() =>
+      present(document.querySelector<HTMLButtonElement>(".minimized-overflow__trigger"), "the +N trigger").click(),
     );
-    const overflow = present(document.querySelector<HTMLButtonElement>(
-      ".minimized-overflow__trigger",
-    ), "the .minimized-overflow__trigger element");
-    expect(overflow.getAttribute("aria-label")).toBe(
-      "Show 2 more suspended agents",
-    );
-    act(() => overflow.click());
-    expect(
-      document.querySelector("[role='dialog']")?.getAttribute("aria-label"),
-    ).toBe("Suspended agents");
+    const list = present(document.querySelector("[role='dialog'] .minimized-overflow__list"), "the popover's list");
+    expect([...list.children].map((row) => row.textContent)).toEqual([
+      "Minimized:",
+      "Agent 3",
+      "Suspended:",
+      "Agent 4",
+    ]);
   });
 
   it("removes overflow when a resize makes every item fit", () => {
@@ -286,8 +331,8 @@ describe("MinimizedTray", () => {
     ), "the .minimized-overflow__trigger element");
     act(() => overflow.click());
     const restore = present(document.querySelector<HTMLButtonElement>(
-      "[aria-label='Restore Agent 4']",
-    ), "the [aria-label='Restore Agent 4'] element");
+      "[aria-label='Show Agent 4']",
+    ), "the [aria-label='Show Agent 4'] element");
     act(() => restore.focus());
     expect(document.activeElement).toBe(restore);
 
@@ -326,8 +371,9 @@ describe("MinimizedTray", () => {
       const entry: MinimizedTrayEntry = {
         id: "direct-pane",
         title: "Direct agent",
-        label: "Restore direct agent",
-        onRestore: () => setRestored(true),
+        label: "Show direct agent",
+        run: ALONE,
+        onShow: () => setRestored(true),
       };
       return (
         <>
@@ -343,8 +389,8 @@ describe("MinimizedTray", () => {
 
     act(() => root.render(withRuntime(<DirectRestoreHarness />)));
     const restore = present(document.querySelector<HTMLButtonElement>(
-      "[aria-label='Restore direct agent']",
-    ), "the [aria-label='Restore direct agent'] element");
+      "[aria-label='Show direct agent']",
+    ), "the [aria-label='Show direct agent'] element");
     act(() => restore.focus());
     act(() => restore.click());
 
@@ -372,8 +418,9 @@ describe("MinimizedTray", () => {
       const entry: MinimizedTrayEntry = {
         id: "shared-pane",
         title: "Shared agent",
-        label: "Restore shared agent",
-        onRestore: () => setInTray(false),
+        label: "Show shared agent",
+        run: ALONE,
+        onShow: () => setInTray(false),
       };
       return inTray ? (
         <MinimizedTray entries={[entry]} active />
@@ -381,7 +428,7 @@ describe("MinimizedTray", () => {
         <MinimizedItem
           paneId="shared-pane"
           title="Shared agent"
-          label="Restore shared agent from elsewhere"
+          label="Show shared agent from elsewhere"
           active
           restorePaneId="shared-pane"
           onClick={() => {}}
@@ -391,8 +438,8 @@ describe("MinimizedTray", () => {
 
     act(() => root.render(withRuntime(<ReplacementHarness />)));
     const restore = present(document.querySelector<HTMLButtonElement>(
-      "[aria-label='Restore shared agent']",
-    ), "the [aria-label='Restore shared agent'] element");
+      "[aria-label='Show shared agent']",
+    ), "the [aria-label='Show shared agent'] element");
     act(() => restore.focus());
     act(() => restore.click());
     const replacement = present(document.querySelector<HTMLButtonElement>(
@@ -420,8 +467,9 @@ describe("MinimizedTray", () => {
       const entry: MinimizedTrayEntry = {
         id: "last-pane",
         title: "Last agent",
-        label: "Restore last agent",
-        onRestore: () => setRestored(true),
+        label: "Show last agent",
+        run: ALONE,
+        onShow: () => setRestored(true),
       };
       return (
         <>
@@ -441,8 +489,8 @@ describe("MinimizedTray", () => {
     ), "the .minimized-overflow__trigger element");
     act(() => overflow.click());
     const restore = present(document.querySelector<HTMLButtonElement>(
-      "[aria-label='Restore last agent']",
-    ), "the [aria-label='Restore last agent'] element");
+      "[aria-label='Show last agent']",
+    ), "the [aria-label='Show last agent'] element");
     act(() => restore.click());
 
     expect(document.querySelector(".minimized-overflow__trigger")).toBeNull();

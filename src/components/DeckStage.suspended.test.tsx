@@ -122,12 +122,9 @@ describe("DeckStage — suspended agents", () => {
         .querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element")
         .classList.contains("pane--hidden"),
     ).toBe(true);
-    expect(document.querySelector(".deck__tray-label")?.textContent).toBe(
-      "Suspended · 1",
-    );
-
     const trayEntry = openOnlyTrayEntry();
-    expect(trayEntry.getAttribute("aria-label")).toContain("Restore");
+    expect(present(trayEntry.previousElementSibling, "the chip's reason").textContent).toBe("Suspended:");
+    expect(trayEntry.getAttribute("aria-label")).toBe("Show Codex 1, lead on team team-1");
     act(() => trayEntry.click());
     expect(callbacks.onShowPane).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-1");
     expect(callbacks.onResumeAgent).not.toHaveBeenCalled();
@@ -167,10 +164,9 @@ describe("DeckStage — suspended agents", () => {
         .querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element")
         .classList.contains("pane--hidden"),
     ).toBe(true);
-    expect(document.querySelector(".deck__tray-label")?.textContent).toBe(
-      "Hidden · 1",
-    );
+    // Where it is — asleep in the tray — whatever it is doing.
     const trayEntry = openOnlyTrayEntry();
+    expect(present(trayEntry.previousElementSibling, "the chip's reason").textContent).toBe("Suspended:");
     act(() => trayEntry.click());
     expect(callbacks.onShowPane).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-1");
   });
@@ -185,9 +181,10 @@ describe("DeckStage — suspended agents", () => {
     expect(document.querySelector(".deck__tray")).toBeNull();
   });
 
-  it("uses hidden wording when minimized and suspended agents share the tray", () => {
-    // One shelf for both: naming it Suspended would call a merely minimized
-    // agent stopped, naming it Minimized would hide that one has no process.
+  it("says each chip's own reason when minimized and suspended agents share the tray", () => {
+    // One shelf for both: each run says why its agents are there, so a
+    // merely minimized agent is not called stopped, nor a stopped one
+    // merely minimized.
     render({
       workspaces: suspended,
       viewByWs: {
@@ -200,9 +197,12 @@ describe("DeckStage — suspended agents", () => {
     expect(document.querySelector(".deck__grid-empty-title")?.textContent).toBe(
       "Every agent on this team is hidden",
     );
-    expect(document.querySelector(".deck__tray-label")?.textContent).toBe(
-      "Hidden · 2",
+    act(() =>
+      present(document.querySelector<HTMLButtonElement>(".minimized-overflow__trigger"), "the +N trigger").click(),
     );
+    const list = present(document.querySelector("[role='dialog'] .minimized-overflow__list"), "the popover's list");
+    expect([...list.children].map((row) => row.textContent)).toEqual(["Suspended:", "Codex 1", "Minimized:", "Codex 2"]);
+    expect(document.querySelector(".deck__tray")?.textContent).not.toContain("Hidden");
   });
 
   it("asks the whole team back from the empty grid once every agent is in the tray", () => {

@@ -11,7 +11,7 @@
  * pending rim, and a team of one is a team like any other — nothing here
  * asks how many members there are except to print the number.
  *
- * The MENU is described, not performed (the `trayView` precedent): its lines
+ * The MENU is described, not performed (the `trayChips` precedent): its lines
  * are the team's one line-set (`teamMenuView`), the crumb's too, and the
  * stage turns each into the callback it owns.
  *

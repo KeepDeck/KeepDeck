@@ -23,7 +23,8 @@ import { gitBadge } from "../ui/gitBadge";
 import { AgentPane, type UnavailableAgent } from "./agent/AgentPane";
 import { MinimizedTray, type MinimizedTrayEntry } from "./deck/MinimizedTray";
 import { TeamCards } from "./deck/TeamCards";
-import { trayEntryLabel, trayView } from "../presentation/trayView";
+import { TRAY_LABELS, trayChips, trayEntryLabel, trayRuns, type TrayRun } from "../presentation/trayView";
+import { teamShapeOf } from "../presentation/teamMenuView";
 import type { JournalRecords, SessionHandle } from "../domain/journal";
 import type { BrowserSharedSeam } from "../app/useSessionsBrowser";
 import { stageContent } from "../presentation/stageView";
@@ -188,11 +189,11 @@ interface DeckStageProps {
  * edges over them, so the box's size is CSS's alone and a resize renders
  * nothing. An agent can be minimized out of the grid (its tile goes and the
  * frame lays the rest over the space); it's shown as a chip in the tray
- * below, which restores it. Maximize spotlights one tile, and the tiles it
- * hides are listed in that same tray as if minimized — restoring one of
- * them switches the spotlight to it instead of exiting maximize.
+ * below, which shows it again. Maximize spotlights one tile, and the tiles
+ * it hides are listed in that same tray, behind it — showing one of them
+ * brings it into the spotlight instead of exiting maximize.
  * Under the optional Tray placement, explicitly suspended agents use the
- * same bottom shelf. What goes over the grid — the team cards, an empty
+ * same bottom shelf; each chip says why it is there. What goes over the grid — the team cards, an empty
  * team's sessions, a word — is the stage model's answer ([`stageContent`]).
  */
 export function DeckStage({
@@ -314,10 +315,12 @@ export function DeckStage({
         // ── Tray entries. ─────────────────────────────────────────────────
         // Whether the shelf stands is the frame's word (`frame.tray`): its
         // row is what every tile's hole gave up, so the shelf is drawn
-        // exactly where the holes left it room. Who is on the shelf and why
-        // is the projection's answer; a chip, whatever the reason, asks for
-        // one thing — its pane shown to the person.
-        const shelf = trayView(panes, view, maximized);
+        // exactly where the holes left it room. Who is on the shelf, why and
+        // in what order — the team's places, as the arrangement's snapshot
+        // says them — is the projection's answer; a chip, whatever the
+        // reason, asks for one thing — its pane shown to the person.
+        const shape = shown === null ? null : teamShapeOf(arrangement, shown.ask.team);
+        const chips = trayChips(panes, view, maximized, shape?.places ?? null);
         // "Reads as stopped", decided once per pane and shared by the tile and
         // the tray stand-in. A pane on its way up is excluded (it resolves in
         // milliseconds and would only flicker) — but one BLOCKED on a missing
@@ -329,12 +332,10 @@ export function DeckStage({
             idleReadsAsStopped(pane.idle, !!idleBlocked[pane.id]),
           ]),
         );
-        // Pane order, so an explicit minimize and a maximize-hidden pane sit
-        // where their tiles were.
         const entryOf = (
           pane: Pane,
-          label: string,
-          onRestore: () => void,
+          run: TrayRun,
+          onShow: () => void,
         ): MinimizedTrayEntry => {
           const title = titleOf(pane);
           const team = teamOf(ws, pane);
@@ -348,17 +349,23 @@ export function DeckStage({
             team,
             yolo: paneYoloStart(pane.yolo, specByPane[pane.id]),
             stopped: stoppedById.get(pane.id) ?? false,
-            label: trayEntryLabel(label, title, team),
-            onRestore,
+            label: trayEntryLabel(TRAY_LABELS.show, title, team),
+            run,
+            onShow,
           };
         };
         const paneById = new Map(ws.panes.map((pane) => [pane.id, pane]));
-        // The shelf was read off these panes, so every entry finds its own.
-        const trayEntries = shelf.entries.flatMap((entry) => {
-          const pane = paneById.get(entry.paneId);
-          return pane ? [entryOf(pane, "Restore", () => onShowPane(ws.id, entry.paneId))] : [];
+        /** A member by the name its header gives it. */
+        const nameOf = (paneId: string) => {
+          const pane = paneById.get(paneId);
+          return pane ? titleOf(pane) : paneId;
+        };
+        const runs = trayRuns(chips, nameOf);
+        // The shelf was read off these panes, so every chip finds its own.
+        const trayEntries = chips.flatMap((chip, at) => {
+          const pane = paneById.get(chip.paneId);
+          return pane ? [entryOf(pane, runs[at], () => onShowPane(ws.id, chip.paneId))] : [];
         });
-        const trayStateLabel = shelf.stateLabel;
 
         // Asked once for the deck, not once per pane: a role is only an
         // identity while ONE team holds it, and with a second team running
@@ -517,11 +524,7 @@ export function DeckStage({
               )}
             </div>
             {shown?.frame.tray && (
-              <MinimizedTray
-                active={isActive}
-                entries={trayEntries}
-                stateLabel={trayStateLabel}
-              />
+              <MinimizedTray active={isActive} entries={trayEntries} />
             )}
           </main>
         );

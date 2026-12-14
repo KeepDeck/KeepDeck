@@ -14,10 +14,10 @@
  * Reasons come from the deck's one reading of the view's hidden lists,
  * `hiddenBy`, never from the lists themselves — so a reason the layout learns
  * to honour reaches the shelf through the same word, and an exhaustive switch
- * in the stage fails to compile until the shelf knows what to do with it.
- * `"maximized"` is added here and here only: the spotlight is not a reason a
- * pane is off the grid (it covers, it does not hide), but the shelf still
- * offers the covered panes back, and their restore is a spotlight switch.
+ * here fails to compile until the shelf has a word for it. "Behind" is added
+ * here and here only: the spotlight is not a reason a pane is off the grid
+ * (it covers, it does not hide), but the shelf still offers the covered
+ * panes, each shown by the same one act as any chip.
  */
 import {
   hiddenBy,
@@ -33,64 +33,6 @@ import {
   type PaneActivity,
   type StatusFrame,
 } from "../domain/status";
-
-export type ShelfReason = HideReason | "maximized";
-
-export interface ShelfEntry {
-  paneId: string;
-  reason: ShelfReason;
-}
-
-export type TrayStateLabel = "Hidden" | "Suspended" | "Minimized";
-
-export interface TrayView {
-  /** Pane order, one entry per shelved pane. */
-  entries: readonly ShelfEntry[];
-  stateLabel: TrayStateLabel;
-}
-
-/**
- * The shelf for one workspace.
- *
- * A pane carrying two reasons (minimized by hand, then suspended from the
- * grid) is shelved for the LAST one `hiddenBy` reports — the tray restore —
- * so the suspended pane comes back through the transition that knows how to
- * wake it, not through an unminimize that would leave it stopped.
- */
-export function trayView(
-  panes: readonly Pane[],
-  view: PaneVisibilityView | undefined,
-  focusedHere: string | null,
-): TrayView {
-  const panesShelved = shelved(panes, view, focusedHere);
-  return {
-    entries: panesShelved.map(({ pane, reason }) => ({ paneId: pane.id, reason })),
-    stateLabel: stateLabelOf(panesShelved),
-  };
-}
-
-/** A shelved pane itself, with its reason — what an entry names by id. */
-interface Shelved {
-  pane: Pane;
-  reason: ShelfReason;
-}
-
-/** A chip's reason as the shelf of before named it. */
-const SHELF_REASON: Record<TrayReason["kind"], ShelfReason> = {
-  behind: "maximized",
-  minimized: "minimized",
-  suspended: "suspendedTray",
-};
-
-/** The shelved panes, in pane order — the chips' one reading of who is on
- * the shelf and why (`onShelf`). */
-function shelved(
-  panes: readonly Pane[],
-  view: PaneVisibilityView | undefined,
-  focusedHere: string | null,
-): Shelved[] {
-  return onShelf(panes, view, focusedHere).map(({ pane, reason }) => ({ pane, reason: SHELF_REASON[reason.kind] }));
-}
 
 /** Why an agent is on its team's shelf: behind the member the stage shows
  * alone, by its id — or minimized, or asleep in the tray. */
@@ -119,16 +61,16 @@ function onShelf(
   panes: readonly Pane[],
   view: PaneVisibilityView | undefined,
   maximized: string | null,
-): { pane: Pane; reason: TrayReason }[] {
-  const out: { pane: Pane; reason: TrayReason }[] = [];
+): TrayChip[] {
+  const out: TrayChip[] = [];
   for (const pane of panes) {
     // On the stage, alone: whatever reason it carries, it is not shelved.
     if (pane.id === maximized) continue;
     const reasons = hiddenBy(view, pane.id);
     if (reasons.length > 0) {
-      out.push({ pane, reason: hiddenReason(reasons[reasons.length - 1]) });
+      out.push({ paneId: pane.id, reason: hiddenReason(reasons[reasons.length - 1]) });
     } else if (maximized !== null) {
-      out.push({ pane, reason: { kind: "behind", pane: maximized } });
+      out.push({ paneId: pane.id, reason: { kind: "behind", pane: maximized } });
     }
   }
   return out;
@@ -155,7 +97,7 @@ export function trayChips(
   maximized: string | null,
   places: readonly string[] | null,
 ): TrayChip[] {
-  const chips = onShelf(panes, view, maximized).map(({ pane, reason }) => ({ paneId: pane.id, reason }));
+  const chips = onShelf(panes, view, maximized);
   if (places === null) return chips;
   const at = new Map(places.map((paneId, index) => [paneId, index]));
   const rank = (chip: TrayChip) => at.get(chip.paneId) ?? places.length;
@@ -212,18 +154,6 @@ export const TRAY_LABELS = {
   more: (n: number) => `${n} more ${byCount(n, "agent", "agents")}`,
 } as const;
 
-/** The shelf's one word for what it holds. Minimized and suspended agents
- * share one physical shelf, and a mixed shelf is named Hidden rather than
- * mislabeling stopped agents as merely minimized — as is a shelf holding a
- * tray pane that is not actually stopped. */
-function stateLabelOf(entries: readonly Shelved[]): TrayStateLabel {
-  const suspended = entries.filter((entry) => entry.reason === "suspendedTray");
-  const others = entries.length - suspended.length;
-  if (suspended.length > 0 && others > 0) return "Hidden";
-  if (suspended.some((entry) => !paneIsSuspended(entry.pane))) return "Hidden";
-  return suspended.length > 0 ? "Suspended" : "Minimized";
-}
-
 /**
  * What the grid says when every pane of the open team is off it — or when
  * the team has nobody on it at all. Meaningful only inside an open team with
@@ -245,12 +175,13 @@ export function emptyGridMessage(
     };
   }
   // No spotlight on an empty grid: nothing is live to be covered.
-  const entries = shelved(panes, view, null);
-  const inTray = entries.filter((entry) => entry.reason === "suspendedTray");
-  const minimized = entries.length - inTray.length;
+  const chips = trayChips(panes, view, null, null);
+  const asleep = new Set(chips.filter((chip) => chip.reason.kind === "suspended").map((chip) => chip.paneId));
+  const inTray = panes.filter((pane) => asleep.has(pane.id));
+  const minimized = chips.length - inTray.length;
   const title =
     inTray.length === panes.length
-      ? inTray.every((entry) => paneIsSuspended(entry.pane))
+      ? inTray.every((pane) => paneIsSuspended(pane))
         ? "Every agent on this team is suspended"
         : "Every agent on this team is in the tray"
       : inTray.length > 0 && minimized > 0
