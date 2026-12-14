@@ -260,13 +260,22 @@ pub fn track(state: &State, rev: u64, ask: &TrackAsk) -> Result<Track, TrackRefu
     let chrome = state.chrome.as_ref().ok_or(TrackRefusal::NoChrome)?;
     let cell = state.cell.as_ref().ok_or(TrackRefusal::NoCell)?;
     let shape = state.shape_of(&ask.frame.team, &ask.frame.members);
-    let press = press(chrome, &shape, ask).ok_or(TrackRefusal::NoDivider)?;
+    let picture = picture(chrome, &shape, &ask.frame).ok_or(TrackRefusal::NoDivider)?;
+    let press = press(&picture, &[ask.between], ask.alone, chrome.gap, &ask.area)
+        .ok_or(TrackRefusal::NoDivider)?;
+    track_of(&press, rev, &ask.area, cell).ok_or(TrackRefusal::NoDivider)
+}
+
+/// The track of `press`, laid from the state of version `rev` at the
+/// stage's `area`, counted with `cell`. None when no tile moves as its
+/// boundary goes.
+fn track_of(press: &Press, rev: u64, area: &StageArea, cell: &CellFacts) -> Option<Track> {
     let Ways {
         tiles,
         dividers,
         before,
         after,
-    } = press.ways(&ask.area, cell).ok_or(TrackRefusal::NoDivider)?;
+    } = press.ways(area, cell)?;
     let axis = press.divider.axis;
     let grids = tiles
         .iter()
@@ -275,8 +284,8 @@ pub fn track(state: &State, rev: u64, ask: &TrackAsk) -> Result<Track, TrackRefu
             grids: tile.grids(axis, -before.least, after.least, cell),
         })
         .collect();
-    let (lines, _) = lines_of(&press.frame, axis, &ask.area, press.shelf);
-    Ok(Track {
+    let (lines, _) = lines_of(&press.picture.frame, axis, area, press.picture.shelf);
+    Some(Track {
         rev,
         axis,
         line: lines[press.divider.line as usize],
@@ -313,20 +322,40 @@ pub fn released(
     ask: &TrackAsk,
     by: f64,
 ) -> Option<Tree> {
-    let press = press(chrome, shape, ask)?;
-    let Ways { before, after, .. } = press.ways(&ask.area, cell)?;
+    let picture = picture(chrome, shape, &ask.frame)?;
+    let press = press(&picture, &[ask.between], ask.alone, chrome.gap, &ask.area)?;
+    let mut tree = picture.tree.clone();
+    shares_on(&press, &mut tree, &ask.area, cell, by)?;
+    (tree != picture.tree && tree.valid()).then_some(tree)
+}
+
+/// Lay on `tree` — the press's picture's, or one a press of the other axis
+/// laid on already — the release of `press` with its boundary `by` px from
+/// the press, at the stage's `area`: each moving pair with weight moved
+/// from its part after the boundary to its part before it, `by` px of the
+/// pair's in the picture — or, within [`SNAP`] px of where the pair of the
+/// press's own divider is equal, each pair's parts equal, when the track
+/// counted with `cell` reaches where each pair's are. None when a pair
+/// stands in no split of `tree`, or no tile moves.
+fn shares_on(
+    press: &Press,
+    tree: &mut Tree,
+    area: &StageArea,
+    cell: &CellFacts,
+    by: f64,
+) -> Option<()> {
+    let Ways { before, after, .. } = press.ways(area, cell)?;
     let reach = -before.least..=after.least;
     let spans = press
         .moving
         .iter()
-        .map(|divider| press.spans(divider, &ask.area))
+        .map(|divider| press.spans(divider, area))
         .collect::<Option<Vec<_>>>()?;
     let equal_at = |&(before, after): &(f64, f64)| (after - before) / 2.0;
     let even = (by - equal_at(spans.first()?)).abs() <= SNAP
         && spans.iter().all(|pair| reach.contains(&equal_at(pair)));
-    let mut tree = press.tree.clone();
     for (divider, &(before, after)) in press.moving.iter().zip(&spans) {
-        let (parts, i, k) = split_between(&mut tree, divider.between)?;
+        let (parts, i, k) = split_between(tree, divider.between)?;
         let (first, second) = (parts[i].weight, parts[k].weight);
         let (first, second) = if even {
             let half = (first + second) / 2.0;
@@ -337,7 +366,7 @@ pub fn released(
         parts[i].weight = first;
         parts[k].weight = second;
     }
-    (tree != press.tree && tree.valid()).then_some(tree)
+    Some(())
 }
 
 /// The tree of a team in `shape` once the divider `ask` names is
@@ -346,37 +375,43 @@ pub fn released(
 /// mean. None when that changes nothing: no such divider, or every such
 /// split even already.
 pub fn equalized(shape: &Shape, chrome: &Chrome, ask: &TrackAsk) -> Option<Tree> {
-    let press = press(chrome, shape, ask)?;
-    let mut tree = press.tree.clone();
+    let picture = picture(chrome, shape, &ask.frame)?;
+    let press = press(&picture, &[ask.between], ask.alone, chrome.gap, &ask.area)?;
+    let mut tree = picture.tree.clone();
+    evened_on(&press, &mut tree)?;
+    (tree != picture.tree).then_some(tree)
+}
+
+/// Lay on `tree` the double-click of `press`: the split of each moving pair
+/// with its parts — the hidden ones too — weighing their mean. None when a
+/// pair stands in no split of `tree`.
+fn evened_on(press: &Press, tree: &mut Tree) -> Option<()> {
     for divider in &press.moving {
-        let (parts, ..) = split_between(&mut tree, divider.between)?;
+        let (parts, ..) = split_between(tree, divider.between)?;
         let mean = parts.iter().map(|part| part.weight).sum::<f64>() / parts.len() as f64;
         for part in parts {
             part.weight = mean;
         }
     }
-    (tree != press.tree).then_some(tree)
+    Some(())
 }
 
-/// A divider pressed: the `frame` the stage shows its team in, the `tree`
-/// a gesture works on — every member's place in it — and the tree as the
-/// frame shows it (`shown`); the `divider` and those `moving` with it, it
-/// first; and the tray's row the box gives up down, its `shelf`.
-struct Press {
+/// A team's picture at a press: the `frame` the stage shows it in, the
+/// `tree` a gesture works on — every member's place in it — and the tree as
+/// the frame shows it (`shown`); and the tray's row the box gives up down,
+/// its `shelf`.
+struct Picture {
     frame: Frame,
     tree: Tree,
     shown: Tree,
-    divider: Divider,
-    moving: Vec<Divider>,
     shelf: f64,
 }
 
-/// The press of the divider `ask` names on a team in `shape`, in the frame
-/// `ask` lays with `chrome`: the person's tree, or — for the even grid and a
-/// row this build cannot read — the tree [`fix`] makes of the picture. None
-/// when the frame has no such divider.
-fn press(chrome: &Chrome, shape: &Shape, ask: &TrackAsk) -> Option<Press> {
-    let asked = &ask.frame;
+/// The picture of a team in `shape`, in the frame `asked` lays with
+/// `chrome`: the person's tree, or — for the even grid and a row this build
+/// cannot read — the tree [`fix`] makes of the picture. None when no member
+/// stands in it.
+fn picture(chrome: &Chrome, shape: &Shape, asked: &FrameAsk) -> Option<Picture> {
     let frame = lay(chrome, &asked.members, &asked.view, shape);
     let on: Vec<PaneId> = frame.tiles.iter().map(|tile| tile.pane).collect();
     let tree = match shape {
@@ -384,23 +419,57 @@ fn press(chrome: &Chrome, shape: &Shape, ask: &TrackAsk) -> Option<Press> {
         Shape::Even | Shape::Unreadable(_) => fix(&asked.members, &on),
     }?;
     let shown = tree.keep(&|pane| on.contains(&pane))?;
-    let divider = *frame
-        .dividers
-        .iter()
-        .find(|divider| divider.between == ask.between)?;
     let shelf = shelf_of(chrome, frame.tray);
-    let moving = if ask.alone {
-        vec![divider]
-    } else {
-        linked(&frame, &divider, chrome.gap, &ask.area, shelf)
-    };
-    Some(Press {
+    Some(Picture {
         frame,
         tree,
         shown,
+        shelf,
+    })
+}
+
+/// Dividers of one axis pressed in a `picture`: the first of them, the
+/// gesture's own `divider` — its line the gesture's, its pair the one a
+/// release snaps by — and those `moving` with them, the ones pressed first.
+struct Press<'a> {
+    picture: &'a Picture,
+    divider: Divider,
+    moving: Vec<Divider>,
+}
+
+/// The press, in `picture`, of the dividers of one axis between the
+/// members each of `seeds` names, the first the gesture's own: they move
+/// `alone`, or with the boundaries linked to them at the stage's `area`
+/// across the chrome's `gap`. None when the frame has no divider between
+/// the members one of them names.
+fn press<'a>(
+    picture: &'a Picture,
+    seeds: &[Between],
+    alone: bool,
+    gap: f64,
+    area: &StageArea,
+) -> Option<Press<'a>> {
+    let pressed = seeds
+        .iter()
+        .map(|seed| {
+            picture
+                .frame
+                .dividers
+                .iter()
+                .find(|divider| divider.between == *seed)
+                .copied()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let divider = *pressed.first()?;
+    let moving = if alone {
+        pressed
+    } else {
+        linked(&picture.frame, &pressed, gap, area, picture.shelf)
+    };
+    Some(Press {
+        picture,
         divider,
         moving,
-        shelf,
     })
 }
 
@@ -414,16 +483,16 @@ struct Ways {
     after: Way,
 }
 
-impl Press {
+impl Press<'_> {
     /// The ways of the divider pressed at the stage's `area`, counted with
     /// `cell`. None when no tile moves as its boundary goes.
     fn ways(&self, area: &StageArea, cell: &CellFacts) -> Option<Ways> {
-        let Motions { tiles, dividers } = motions(&self.shown, &self.moving);
+        let Motions { tiles, dividers } = motions(&self.picture.shown, &self.moving);
         if tiles.is_empty() {
             return None;
         }
         let axis = self.divider.axis;
-        let tiles = moving_tiles(&self.frame, &tiles, area);
+        let tiles = moving_tiles(&self.picture.frame, &tiles, area);
         let before = way(&tiles, axis, -1.0, cell);
         let after = way(&tiles, axis, 1.0, cell);
         Some(Ways {
@@ -437,12 +506,17 @@ impl Press {
     /// The px the two parts `divider` stands between span along its axis at
     /// the stage's `area`: the part before it, and the part after it.
     fn spans(&self, divider: &Divider, area: &StageArea) -> Option<(f64, f64)> {
-        let (parts, j) = pair_in(&self.shown, divider.between)?;
-        let (lines, size) = lines_of(&self.frame, divider.axis, area, self.shelf);
+        let Picture {
+            frame,
+            shown,
+            shelf,
+            ..
+        } = self.picture;
+        let (parts, j) = pair_in(shown, divider.between)?;
+        let (lines, size) = lines_of(frame, divider.axis, area, *shelf);
         let span = |part: &Part| {
             let places = part.tree.places();
-            let (start, end) = self
-                .frame
+            let (start, end) = frame
                 .tiles
                 .iter()
                 .filter(|tile| places.contains(&tile.pane))
@@ -552,18 +626,22 @@ fn px(lines: &[Line], size: f64, edge: Edge) -> f64 {
     line.of * size + line.px + edge.px
 }
 
-/// The dividers of `frame` that move with `pressed`: it, then each of its
-/// axis whose line stands within [`LINK`] of its own at the stage's `area`
-/// and that continues one of them across a `gap` — on and on. The box is
-/// the stage less the tray's row, its `shelf`, down.
+/// The dividers of `frame` that move with those `pressed`, all of one axis:
+/// each of them in turn, unless one before brought it already, then each of
+/// their axis whose line stands within [`LINK`] of the first one's at the
+/// stage's `area` and that continues one of them across a `gap` — on and
+/// on. The box is the stage less the tray's row, its `shelf`, down.
 fn linked(
     frame: &Frame,
-    pressed: &Divider,
+    pressed: &[Divider],
     gap: f64,
     area: &StageArea,
     shelf: f64,
 ) -> Vec<Divider> {
-    let (lines, size) = lines_of(frame, pressed.axis, area, shelf);
+    let Some(first) = pressed.first() else {
+        return Vec::new();
+    };
+    let (lines, size) = lines_of(frame, first.axis, area, shelf);
     let at = |divider: &Divider| {
         px(
             lines,
@@ -574,19 +652,24 @@ fn linked(
             },
         )
     };
-    let mut moving = vec![*pressed];
+    let mut moving: Vec<Divider> = Vec::new();
     let mut next = 0;
-    while let Some(&one) = moving.get(next) {
-        for other in &frame.dividers {
-            if other.axis == pressed.axis
-                && !moving.contains(other)
-                && (at(other) - at(pressed)).abs() <= LINK
-                && continues(&one, other, gap)
-            {
-                moving.push(*other);
-            }
+    for seed in pressed {
+        if !moving.contains(seed) {
+            moving.push(*seed);
         }
-        next += 1;
+        while let Some(&one) = moving.get(next) {
+            for other in &frame.dividers {
+                if other.axis == first.axis
+                    && !moving.contains(other)
+                    && (at(other) - at(first)).abs() <= LINK
+                    && continues(&one, other, gap)
+                {
+                    moving.push(*other);
+                }
+            }
+            next += 1;
+        }
     }
     moving
 }
