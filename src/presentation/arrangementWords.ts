@@ -79,6 +79,8 @@ export function shapeRefusalText(refusal: Refusal): string {
 export const SHAPE_WORDS = {
   evenGrid: "Even grid",
   leadOthers: (name: string) => `${name} + others`,
+  /** Members minimized, by the words that name them. */
+  minimized: (members: string) => `Minimized ${members}`,
   /** A divider dragged or double-clicked. */
   resized: "Resized",
   undo: "Undo",
@@ -114,7 +116,7 @@ export function changeText(kind: UndoKind, nameOf: (paneId: string) => string | 
     case "leadOthers":
       return SHAPE_WORDS.leadOthers(nameOf(kind.lead) ?? SHAPE_WORDS.noLeadName);
     case "minimized":
-      return `Minimized ${membersText(kind.panes, nameOf)}`;
+      return SHAPE_WORDS.minimized(membersText(kind.panes, nameOf));
     case "resized":
       return SHAPE_WORDS.resized;
   }
