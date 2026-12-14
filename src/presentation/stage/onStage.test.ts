@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Pane, Workspace } from "../../domain/deck";
 import { team, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
-import { deckWith, stepsOn, type ReducedDeck } from "../deckSteps.test-support";
+import { deckWith, minimizeStepsOn, type ReducedDeck } from "../deckSteps.test-support";
 import { askOf } from "./frameKey";
 import { minimizeOn, minimizeRefusal } from "./minimize";
 import { loneLoan, onLoan, onShownLoan, paneInFront, paneOnScreen, resolveSelectedPaneId, visiblePanes } from "./onStage";
@@ -228,7 +228,7 @@ describe("the stage around a loan, as the others leave the grid", () => {
 
   it("keeps it on the stage when the person minimizes the last other", () => {
     const deck = around();
-    const steps = { ...stepsOn(deck), minimize: (wsId: string, paneId: string) => deck.dispatch({ type: "toggleMinimize", wsId, paneId }) };
+    const steps = minimizeStepsOn(deck);
 
     // Not refused: the member on loan stands on the grid beside it.
     expect(minimizeOn(steps, "ws-1", "pane-2")).toBeNull();

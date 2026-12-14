@@ -2,6 +2,7 @@ import { deckReducer, initialDeckState, type DeckAction, type DeckState, type Wo
 import { team } from "../domain/deck/reducer.testSupport";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import type { PaneSelectionPort, RevealSteps } from "./paneViewActions";
+import type { MinimizeSteps } from "./stage/minimize";
 
 /** A deck on the real reducer: its state, and a transition taken on it. */
 export interface ReducedDeck {
@@ -55,4 +56,11 @@ export const stepsOn = (deck: ReducedDeck): RevealSteps & PaneSelectionPort => (
   spotlight: (wsId, paneId) => deck.dispatch({ type: "toggleFocus", wsId, paneId }),
   selectWorkspace: (id) => deck.dispatch({ type: "selectWorkspace", id }),
   selectPane: (wsId, paneId) => deck.dispatch({ type: "selectPane", wsId, paneId }),
+});
+
+/** The steps of `stepsOn` and a minimize, the deck's own, on `deck` — as
+ * the stage's writer takes a minimize on its draft. */
+export const minimizeStepsOn = (deck: ReducedDeck): RevealSteps & PaneSelectionPort & MinimizeSteps => ({
+  ...stepsOn(deck),
+  minimize: (wsId, paneId) => deck.dispatch({ type: "toggleMinimize", wsId, paneId }),
 });
