@@ -103,9 +103,9 @@ describe("usePaneDrag — a file row dragged over the page, through the app's dr
   it("shows the file's label at the pointer from 5 px, and keeps the moves from what is under it", () => {
     press(5);
     expect(ghost()?.textContent).toBe("notes.md");
-    expect(ghost()?.style.transform).toBe("translate(67px, 64px)");
+    expect(ghost()?.style.transform).toBe("translate(67px, 62px)");
     terminal.dispatchEvent(pointerEvent("pointermove", { clientX: 60, clientY: 40, buttons: 1 }));
-    expect(ghost()?.style.transform).toBe("translate(72px, 54px)");
+    expect(ghost()?.style.transform).toBe("translate(72px, 52px)");
     expect(pointed).toEqual([]);
   });
 

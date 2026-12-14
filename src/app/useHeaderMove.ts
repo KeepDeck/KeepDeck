@@ -37,7 +37,7 @@ import { useRuntimePart } from "./runtimeContext";
 import { pinnedOn, type PinnedGesture, type PinnedMove } from "./stageGesture";
 import { movable, moveAim, type MoveAim } from "../presentation/stage/dropZones";
 import type { StageFrame } from "../presentation/stage/frameKey";
-import { STAGE_DRAG_START_PX, useDragManager, type DragPoint } from "../ui/dragManager";
+import { placeDragLabel, STAGE_DRAG_START_PX, useDragManager, type DragPoint } from "../ui/dragManager";
 
 /** A tile's move by its header, as the stage holds it. */
 export interface HeaderMove {
@@ -67,10 +67,6 @@ interface Press {
   frame: number;
   started: boolean;
 }
-
-/** How far the chip stands off the pointer, right and down, px: beside it,
- * not under it. */
-const CHIP_OFF = 12;
 
 /** `pinned` if it is a move's picture; null for none, or another kind's. */
 function moving(pinned: PinnedGesture | null): PinnedMove | null {
@@ -138,7 +134,7 @@ export function useHeaderMove(
   const paint = useCallback(() => {
     const point = pressed.current?.point ?? null;
     if (point === null) return;
-    if (chipRef.current !== null) chipRef.current.style.transform = `translate(${point.x + CHIP_OFF}px, ${point.y + CHIP_OFF}px)`;
+    if (chipRef.current !== null) placeDragLabel(chipRef.current, point);
     aimTo(aimAt(point));
   }, [aimAt, aimTo]);
 

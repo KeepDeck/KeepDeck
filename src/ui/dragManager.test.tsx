@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createDragManager,
   DragManagerProvider,
+  placeDragLabel,
   useDragManager,
   usePointerDrag,
   type DragManager,
@@ -408,5 +409,15 @@ describe("usePointerDrag", () => {
     } finally {
       quiet.mockRestore();
     }
+  });
+});
+
+describe("placeDragLabel", () => {
+  it("writes a drag's label beside the pointer, 12 px right and 12 px down of it — never under it", () => {
+    const label = document.createElement("div");
+    placeDragLabel(label, { x: 100, y: 40 });
+    expect(label.style.transform).toBe("translate(112px, 52px)");
+    placeDragLabel(label, { x: 0, y: 0 });
+    expect(label.style.transform).toBe("translate(12px, 12px)");
   });
 });

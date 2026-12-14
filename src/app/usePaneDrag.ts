@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { pathsAreImages } from "../ipc/app";
-import { STAGE_DRAG_START_PX, useDragManager } from "../ui/dragManager";
+import { placeDragLabel, STAGE_DRAG_START_PX, useDragManager } from "../ui/dragManager";
 import { deliverPathsToPoint } from "./dragDrop";
 
 /**
@@ -55,7 +55,7 @@ export function usePaneDrag(onDropped: (paneId: string) => void) {
         onMove: ({ current, event: moved }) => {
           // Keep the terminal out of our drag's pointer stream.
           moved?.stopPropagation();
-          if (ghost) moveGhost(ghost, current.x, current.y);
+          if (ghost) placeDragLabel(ghost, current);
         },
         onDrop: ({ current, event: released }) => {
           released?.stopPropagation();
@@ -84,10 +84,6 @@ function makeGhost(path: string): HTMLElement {
   el.className = "pane-drag-ghost";
   el.textContent = baseName(path);
   return el;
-}
-
-function moveGhost(el: HTMLElement, x: number, y: number): void {
-  el.style.transform = `translate(${x + 12}px, ${y + 14}px)`;
 }
 
 function baseName(path: string): string {

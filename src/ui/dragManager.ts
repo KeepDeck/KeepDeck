@@ -20,6 +20,17 @@ export interface DragPoint {
   y: number;
 }
 
+/** How far a drag's label stands off the pointer, right and down, px:
+ * beside it, not under it. One for every label a drag carries — a path
+ * dragged onto a pane, a tile moved by its header. */
+export const DRAG_LABEL_OFF_PX = 12;
+
+/** A drag's `label`, fixed at the window's corner, written beside the
+ * pointer at `point`. */
+export function placeDragLabel(label: HTMLElement, point: DragPoint): void {
+  label.style.transform = `translate(${point.x + DRAG_LABEL_OFF_PX}px, ${point.y + DRAG_LABEL_OFF_PX}px)`;
+}
+
 export interface PointerDragFrame<T> {
   source: T;
   pointerId: number;
