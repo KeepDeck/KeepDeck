@@ -184,6 +184,14 @@ describe("settleLoneLoanOn — a loan its grid shows no maximize for", () => {
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: ["pane-1", "pane-2"] });
   });
 
+  it("keeps the member alone selected as the person saw it, though a minimize away left the deck no selection", () => {
+    const deck = deckWith({ focus: ["pane-3"], minimized: ["pane-1", "pane-2", "pane-3"] });
+
+    settleLoneLoanOn(stepsOn(deck), "ws-1", "team-1");
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: ["pane-1", "pane-2"] });
+  });
+
   it("reads the loan off the deck the person saw: one alone then is kept though another stands beside it now", () => {
     const deck = deckWith({ select: "pane-3", focus: ["pane-3"], minimized: ["pane-1", "pane-2", "pane-3"] });
     const seen = deck.getSnapshot();

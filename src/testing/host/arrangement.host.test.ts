@@ -473,14 +473,14 @@ describe("a tile's size, on the host", () => {
     expect(view()?.focus).toBeUndefined();
     expect(view()).toMatchObject({ minimized: [lead], select: other });
 
-    // An agent adds a member: it stands beside, the selection as it was.
+    // An agent adds a member: it stands beside, and the selection stays on
+    // the one alone the person saw selected, whatever the deck stored.
     await aloneOnLoan(lead, impl, [impl, other]);
-    const selected = view()?.select;
     const byAgent = await d.addAgent({ role: "tester-1", team, asker: "agent" });
     await d.upAndBound(byAgent);
     expect(view()?.focus).toBeUndefined();
     expect(view()?.minimized).toEqual([impl, other]);
-    expect(view()?.select).toBe(selected);
+    expect(view()?.select).toBe(lead);
 
     // The person adds a member: it is shown in its place, and selected.
     await aloneOnLoan(impl, lead, [lead, byAgent]);

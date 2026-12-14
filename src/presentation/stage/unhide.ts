@@ -13,7 +13,7 @@
  */
 import { findPane, findWorkspace, hiddenBy, stagePanes, type DeckState } from "../../domain/deck";
 import { teamAsk } from "./frameKey";
-import { loneLoan, onLoan, standsOnGrid, visiblePanes } from "./onStage";
+import { loneLoan, onLoan, resolveSelectedPaneId, standsOnGrid, visiblePanes } from "./onStage";
 
 /** The steps a pane is brought back by, over the deck they are taken on:
  * each reason it is hidden taken off, the spotlight given back, the pane
@@ -130,7 +130,10 @@ export function keepOn(
  * before another member stands beside it, where that maximize would spring
  * up and its end send the member to the shelf the person never saw it
  * leave. Read off `seen`, the deck as the person saw it: as it stands, or
- * as it stood before the steps already taken on it. */
+ * as it stood before the steps already taken on it. The member alone was
+ * the one the person saw selected, whatever selection the deck stored —
+ * a minimize away leaves none — so it is kept selected once another stands
+ * beside it, and the keys still go where the person sees. */
 export function settleLoneLoanOn(
   steps: SpotlightSteps & Pick<UnhideSteps, "unminimize" | "unsuspend">,
   workspaceId: string,
@@ -139,7 +142,10 @@ export function settleLoneLoanOn(
 ): void {
   const ws = findWorkspace(seen.workspaces, workspaceId);
   const held = ws ? loneLoan(ws, seen.viewByWs[workspaceId], teamId) : null;
-  if (held === null) return;
+  if (ws === undefined || held === null) return;
+  const view = seen.viewByWs[workspaceId];
+  const selectedSeen = resolveSelectedPaneId(stagePanes(ws, view), view);
   keepOn(steps, workspaceId, held);
   flipSpotlightOn(steps, workspaceId, held);
+  if (selectedSeen === held && view?.select !== held) steps.selectPane(workspaceId, held);
 }
