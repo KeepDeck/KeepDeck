@@ -288,6 +288,21 @@ describe("MinimizedTray", () => {
     for (const other of [hovers[0], hovers[2]]) expect(other).not.toHaveBeenCalled();
   });
 
+  it("tells a chip's entry the pointer gone when Escape closes the popover under it", () => {
+    act(() =>
+      root.render(withRuntime(createElement(MinimizedTray, { entries, active: true }))),
+    );
+    act(() =>
+      present(document.querySelector<HTMLButtonElement>(".minimized-overflow__trigger"), "the +N trigger").click(),
+    );
+    const chip = present(document.querySelector<HTMLButtonElement>("[aria-label='Show Agent 4']"), "Show Agent 4");
+    act(() => chip.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+
+    expect(document.querySelector("[role='dialog']")).toBeNull();
+    expect(hovers[3].mock.calls).toEqual([[true], [false]]);
+  });
+
   it("repeats in the popover the reason of a run the row began, and says each run there once", () => {
     // The row draws Agents 1 and 2; Agent 3 is in the run Agent 2 began.
     act(() =>

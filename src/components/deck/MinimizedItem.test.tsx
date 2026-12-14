@@ -239,6 +239,27 @@ describe("MinimizedItem", () => {
     expect(onHover).not.toHaveBeenCalledWith(true);
   });
 
+  it("tells the pointer gone when the chip goes from under it, or its workspace goes off screen — no leave to hear — and nothing when it was not on it", () => {
+    const onHover = vi.fn();
+    const props = { paneId: "pane-1", title: "Claude 1", label: "Show Claude 1", onClick, onHover };
+    render({ ...props, active: true });
+    const chip = () => present(document.querySelector<HTMLButtonElement>(".minimized"), "the .minimized element");
+    act(() => chip().dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    render({ ...props, active: false });
+    expect(onHover.mock.calls).toEqual([[true], [false]]);
+
+    onHover.mockClear();
+    render({ ...props, active: true });
+    act(() => chip().dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    act(() => root.render(createElement("div")));
+    expect(onHover.mock.calls).toEqual([[true], [false]]);
+
+    onHover.mockClear();
+    render({ ...props, active: true });
+    act(() => root.render(createElement("div")));
+    expect(onHover).not.toHaveBeenCalled();
+  });
+
   it("names its one act as it is given — Show — and draws no Restore and no arrow up", () => {
     const button = present(document.querySelector<HTMLButtonElement>(".minimized"), "the .minimized element");
     expect(button.getAttribute("aria-label")).toBe("Show A deliberately long agent title");
