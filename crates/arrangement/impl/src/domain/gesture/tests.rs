@@ -360,6 +360,34 @@ fn a_stop_nearer_than_24_px_to_the_least_size_is_skipped() {
 }
 
 #[test]
+fn a_stop_24_px_from_the_press_or_the_least_size_stands_and_one_nearer_is_skipped() {
+    // Two in the even grid: the second's hole half the stage less 11 px.
+    let stop = |width: f64, cell: CellFacts| {
+        let state = holding(Shape::Even, &[1, 2], cell);
+        let area = StageArea {
+            width,
+            height: 600.0,
+        };
+        let asked = ask(&[1, 2], &[], (1, 2), area, false);
+        track(&state, 1, &asked).expect("a track").after.stop
+    };
+    // 344 px: 320 hold 40 columns 24 px on; 343.95 px, 23.95.
+    assert_eq!(stop(710.0, CELL), Some(24.0));
+    assert_eq!(stop(709.9, CELL), None);
+    // A cell of 1.2 CSS px across: 40 columns 24 px from 20; of 1.195, 23.9.
+    let cell = |scale| CellFacts {
+        cell: CellMetrics {
+            width: 3,
+            height: 32,
+        },
+        scale,
+        ..CELL
+    };
+    assert_eq!(stop(710.0, cell(2.5)), Some(296.0));
+    assert_eq!(stop(710.0, cell(2.51)), None);
+}
+
+#[test]
 fn a_catch_up_the_least_size_cuts_short_leaves_the_way_whole() {
     // 40 columns of 1.5 px stand 30 px from 20: the boundary catches up for
     // 24 px of the cursor, then meets the least size halfway through the
