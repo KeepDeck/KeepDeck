@@ -17,12 +17,15 @@
  * so a member on loan to a maximize that ends goes back to the shelf with
  * the selection repaired, whichever action ended it.
  *
- * An item of a team's shape — the ⋯'s Even grid, lead + others, Undo — is
- * the arrangement's to decide: asked of its machine first, and only an
- * outcome it did not refuse writes the view after it (`afterShapeOn`). That
- * write renews the team at the state the outcome was answered in, so the
- * frame of the new shape is in before the view is written — and before the
- * action is answered even when the view stays as it was. Once it ended, the
+ * An item of a team's shape — the ⋯'s Even grid, lead + others, Undo, a
+ * divider's release or double-click — is the arrangement's to decide: asked
+ * of its machine first, and only an outcome it did not refuse writes the
+ * view after it (`afterShapeOn`): a side a divider's release took past its
+ * minimum is minimized only by that outcome, each member by the one way a
+ * minimize goes (`minimizeOn`), in the same write. That write renews the
+ * team at the state the outcome was answered in, so the frame of the new
+ * shape is in before the view is written — and before the action is
+ * answered even when the view stays as it was. Once it ended, the
  * hint its end shows (`hintOfShape`) — the plaque with its Undo, the
  * machine's refusal, no answer — goes up in the hint channel, after the
  * write. The plaque's Undo takes the plaque down at once, and is such an

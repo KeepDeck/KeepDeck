@@ -6,7 +6,8 @@ import { log } from "../ipc/log";
 import type { AskAnswer } from "../ipc/arrangement";
 import type { Intent } from "../ipc/generated/arrangement/Intent";
 import type { Outcome } from "../ipc/generated/arrangement/Outcome";
-import type { Plaque } from "../presentation/hints";
+import { hintView, type Plaque } from "../presentation/hints";
+import type { ShapeAsk } from "../presentation/stage/afterShape";
 import { createDeckStore, type DeckStore } from "./deckStore";
 import { deckQueue } from "./deckWrites.test-support";
 import { createHintChannel } from "./hintChannel";
@@ -484,5 +485,72 @@ describe("a team's shape, from the stage's writer", () => {
     expect(deck.store.getSnapshot()).toBe(before);
     expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining('"noChrome"'));
     expect(deck.hints.current()).toEqual({ kind: "shapeUnshown" });
+  });
+});
+
+describe("a divider's release past the minimum, from the stage's writer", () => {
+  /** What the page asks when a divider is released past the minimum of
+   * the side of pane-2. */
+  const released: ShapeAsk = { intent: { kind: "gestureMinimized", panes: ["pane-2"] }, asker: "divider" };
+
+  it("minimizes the side the machine answered as one write with the frame of its state in, the plaque up — and its Undo brings it back", async () => {
+    const deck = await rig(deckWith({ select: "pane-2" }));
+    const revision = deck.store.revision();
+    const asked = deck.door.calls.length;
+    deck.answer(2, { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } });
+
+    expect(await deck.stage.shape("ws-1", "team-1", released)).toEqual({
+      kind: "done",
+      outcome: { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } },
+    });
+
+    expect(deck.asked).toEqual([["team-1", { kind: "gestureMinimized", panes: ["pane-2"] }]]);
+    expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-2"] });
+    expect(deck.store.revision()).toBe(revision + 1);
+    expect(deck.unframed).toEqual([]);
+    expect(deck.door.calls.slice(asked)).toEqual([[expect.objectContaining({ team: "team-1", view: { hidden: ["pane-2"], maximized: null } })]]);
+    expect(await deck.frames.prepare(deck.store.getSnapshot(), { team: "team-1", rev: 2 })).toEqual({ kind: "ready" });
+    const plaque = deck.hints.current();
+    expect(plaque).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } });
+    if (plaque?.kind !== "shaped") throw new Error("no plaque");
+    expect(hintView(plaque, (_, paneId) => (paneId === "pane-2" ? "analyst" : null))).toEqual({
+      text: "Minimized analyst ·",
+      undo: { label: "Undo", plaque },
+    });
+
+    deck.answer(3, { kind: "undone", unhide: ["pane-2"] });
+    expect(await deck.stage.undoPlaque(plaque)).toEqual({ kind: "done", outcome: { kind: "undone", unhide: ["pane-2"] } });
+    expect(deck.asked).toEqual([
+      ["team-1", { kind: "gestureMinimized", panes: ["pane-2"] }],
+      ["team-1", { kind: "undo" }],
+    ]);
+    expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1", select: "pane-1" });
+    expect(deck.unframed).toEqual([]);
+  });
+
+  it("keeps the last member on its grid as a minimize from the header does: refused by its one rule, nothing more", async () => {
+    // pane-1 minimized since the press: pane-2 is the last on team-1's grid.
+    const deck = await rig(deckWith({ select: "pane-2", minimized: ["pane-1"] }));
+    const before = deck.store.getSnapshot();
+    deck.answer(2, { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } });
+
+    expect((await deck.stage.shape("ws-1", "team-1", released)).kind).toBe("done");
+
+    expect(deck.store.getSnapshot()).toBe(before);
+  });
+
+  it.each<[string, Outcome | null]>([
+    ["unchanged", { kind: "unchanged" }],
+    ["refused", { kind: "refused", refusal: { kind: "notRead" } }],
+    ["not answered", null],
+    ["applied as another step", { kind: "applied", step: { kind: "resized" } }],
+  ])("minimizes no one when the machine's answer is %s", async (_, outcome) => {
+    const deck = await rig(deckWith({ select: "pane-2" }));
+    const before = deck.store.getSnapshot();
+    if (outcome !== null) deck.answer(2, outcome);
+
+    await deck.stage.shape("ws-1", "team-1", released);
+
+    expect(deck.store.getSnapshot()).toBe(before);
   });
 });
