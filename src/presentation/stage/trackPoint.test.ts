@@ -1,10 +1,22 @@
 import { describe, expect, it } from "vitest";
+import type { CornerAsk } from "../../ipc/generated/arrangement/CornerAsk";
+import type { CornerTrack } from "../../ipc/generated/arrangement/CornerTrack";
 import type { Frame } from "../../ipc/generated/arrangement/Frame";
 import type { Track } from "../../ipc/generated/arrangement/Track";
 import type { TrackAsk } from "../../ipc/generated/arrangement/TrackAsk";
 import type { Way } from "../../ipc/generated/arrangement/Way";
 import type { Grid } from "../../ipc/generated/terminal/Grid";
-import { gestureView, releaseIntent, trackPoint, type GestureTile } from "./trackPoint";
+import {
+  cornerPast,
+  cornerPoint,
+  cornerReleaseIntent,
+  cornerView,
+  gestureView,
+  releaseIntent,
+  trackPoint,
+  type GestureTile,
+  type Travel,
+} from "./trackPoint";
 
 /**
  * The divider between lead and the stack of impl over analyst, on a row
@@ -302,5 +314,293 @@ describe("releaseIntent", () => {
     expect(releaseIntent(track, asked, 323)).toEqual({ kind: "resize", track: asked, by: 300 });
     expect(releaseIntent(track, asked, -223)).toEqual({ kind: "resize", track: asked, by: -200 });
     expect(releaseIntent(track, asked, 0)).toEqual({ kind: "resize", track: asked, by: 0 });
+  });
+});
+
+/**
+ * The corner where the boundary between impl and analyst, in the stack,
+ * starts on the boundary between lead and the stack — a T: the vertical
+ * boundary is `track`'s, the horizontal one goes down between impl and
+ * analyst, impl before it, analyst after.
+ *
+ * Toward impl the stop holds at 40 px — the boundary stands while the
+ * cursor goes on 24 px, then catches it up over 24 more, twice as fast —
+ * and impl is at its least size at 120 px: a release minimizes it from 144
+ * px of the cursor's travel. Toward analyst the stop was skipped, and
+ * analyst is at its least size at 90 px.
+ */
+const DOWN: Track = {
+  rev: 7,
+  axis: "down",
+  line: { of: 0.25, px: -3 },
+  riders: [
+    { pane: "impl", edge: "bottom" },
+    { pane: "analyst", edge: "top" },
+  ],
+  inner: [],
+  innerDividers: [],
+  moving: [{ before: "impl", after: "analyst" }],
+  before: {
+    pieces: [
+      { from: 0, at: 0, rate: 1 },
+      { from: 40, at: 40, rate: 0 },
+      { from: 64, at: 40, rate: 2 },
+      { from: 88, at: 88, rate: 1 },
+    ],
+    stop: 40,
+    least: 120,
+    past: 144,
+    side: ["impl"],
+    holders: ["impl"],
+  },
+  after: { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 90, past: 114, side: ["analyst"], holders: ["analyst"] },
+  // impl and analyst over the whole travel, −120 to 90: their rows trade,
+  // their columns as at the press.
+  grids: [
+    {
+      pane: "impl",
+      grids: [
+        { from: -120, grid: grid(60, 4) },
+        { from: -40, grid: grid(60, 8) },
+        { from: 0, grid: grid(60, 12) },
+        { from: 45, grid: grid(60, 15) },
+        { from: 90, grid: grid(60, 18) },
+      ],
+    },
+    {
+      pane: "analyst",
+      grids: [
+        { from: -120, grid: grid(70, 18) },
+        { from: -40, grid: grid(70, 13) },
+        { from: 0, grid: grid(70, 10) },
+        { from: 45, grid: grid(70, 7) },
+        { from: 90, grid: grid(70, 4) },
+      ],
+    },
+  ],
+};
+
+/** The T's tracks, and what a release past each way of each boundary
+ * minimizes: lead before the vertical one, the stack after it; impl before
+ * the horizontal one, analyst after it — both past, the two sides in the
+ * deck's order, each once. */
+const corner: CornerTrack = {
+  rev: 7,
+  across: track,
+  down: DOWN,
+  past: [
+    { across: "before", down: null, side: ["lead"] },
+    { across: "after", down: null, side: ["impl", "analyst"] },
+    { across: null, down: "before", side: ["impl"] },
+    { across: null, down: "after", side: ["analyst"] },
+    { across: "before", down: "before", side: ["lead", "impl"] },
+    { across: "before", down: "after", side: ["lead", "analyst"] },
+    { across: "after", down: "before", side: ["impl", "analyst"] },
+    { across: "after", down: "after", side: ["impl", "analyst"] },
+  ],
+};
+
+/** The press's picture: every member on a tile. */
+const shown = frameOf([
+  ["lead", null],
+  ["impl", null],
+  ["analyst", null],
+  ["reviewer", null],
+]);
+
+/** The frame each entry of `corner.past` leaves, one for each, in its
+ * order: every member its side does not hold, each counted at 160 + k
+ * columns and 40 + k rows for the entry at k — so a size tells which
+ * frame it was read off. */
+const cornerAfter = corner.past.map((entry, k) =>
+  frameOf(shown.tiles.filter(({ pane }) => !entry.side.includes(pane)).map(({ pane }): [string, Grid] => [pane, grid(160 + k, 40 + k)])),
+);
+
+/** What each tile says with the cursor `travel` from the press, by pane. */
+const cornerViewAt = (travel: Travel, on: CornerTrack = corner, after: readonly Frame[] = cornerAfter): Record<string, Omit<GestureTile, "pane">> =>
+  Object.fromEntries(cornerView(on, cornerPoint(on, travel), shown, after, nameOf).map(({ pane, ...said }) => [pane, said]));
+
+describe("cornerPoint", () => {
+  it("looks the travel across up on the vertical boundary's track and the travel down on the horizontal one's, each whatever the other is", () => {
+    for (const x of [-230, -210, -50, 0, 50, 110, 310, 330]) {
+      for (const y of [-150, -130, -50, 0, 45, 100, 120]) {
+        expect(cornerPoint(corner, { x, y })).toEqual({ across: trackPoint(track, x), down: trackPoint(DOWN, y) });
+      }
+    }
+    expect(cornerPoint(corner, { x: 110, y: -50 })).toEqual({
+      across: { by: 100, way: "after", mark: "stop" },
+      down: { by: -40, way: "before", mark: "stop" },
+    });
+  });
+
+  it("is where the cursor is on each axis, whatever way it came: going back on either retraces its way", () => {
+    const travels = Array.from({ length: 141 }, (_, k): Travel => ({ x: k * 2.5 - 1, y: 60 - k * 1.5 }));
+    const forth = travels.map((travel) => cornerPoint(corner, travel));
+    const back = [...travels].reverse().map((travel) => cornerPoint(corner, travel));
+    expect(back.reverse()).toEqual(forth);
+    // Back across alone: the horizontal boundary stays where it is.
+    expect(cornerPoint(corner, { x: 330, y: -50 }).down).toEqual(cornerPoint(corner, { x: 20, y: -50 }).down);
+  });
+});
+
+describe("cornerPast", () => {
+  const pastAt = (travel: Travel) => cornerPast(corner, cornerPoint(corner, travel));
+
+  it("is none while neither boundary is past its least size, at it too", () => {
+    expect(pastAt({ x: 0, y: 0 })).toBeNull();
+    expect(pastAt({ x: 323, y: -143 })).toBeNull();
+    expect(pastAt({ x: -223, y: 113 })).toBeNull();
+  });
+
+  it("is the entry for the one boundary past, the other on no way of it", () => {
+    expect(pastAt({ x: -230, y: 50 })).toBe(corner.past[0]);
+    expect(pastAt({ x: 330, y: -130 })).toBe(corner.past[1]);
+    expect(pastAt({ x: 0, y: -150 })).toBe(corner.past[2]);
+    expect(pastAt({ x: 50, y: 120 })).toBe(corner.past[3]);
+  });
+
+  it("is the entry for both ways when both boundaries are past", () => {
+    expect(pastAt({ x: -230, y: -150 })).toBe(corner.past[4]);
+    expect(pastAt({ x: -230, y: 120 })).toBe(corner.past[5]);
+    expect(pastAt({ x: 330, y: -150 })).toBe(corner.past[6]);
+    expect(pastAt({ x: 330, y: 120 })).toBe(corner.past[7]);
+  });
+});
+
+describe("cornerReleaseIntent", () => {
+  /** What the press asked the track door. */
+  const asked: CornerAsk = {
+    frame: { team: "team-1", members: ["lead", "impl", "analyst", "reviewer"], view: { hidden: [], maximized: null } },
+    area: { width: 1382, height: 870 },
+    across: { before: "lead", after: "impl" },
+    down: { before: "impl", after: "analyst" },
+    alone: false,
+  };
+
+  it("resizes both boundaries, each by its own travel, anywhere short of either past", () => {
+    expect(cornerReleaseIntent(corner, asked, { x: 40, y: 30 })).toEqual({ kind: "resizeCorner", corner: asked, by: { across: 40, down: 30 } });
+    expect(cornerReleaseIntent(corner, asked, { x: 110, y: -50 })).toEqual({ kind: "resizeCorner", corner: asked, by: { across: 100, down: -40 } });
+    expect(cornerReleaseIntent(corner, asked, { x: 323, y: -143 })).toEqual({ kind: "resizeCorner", corner: asked, by: { across: 300, down: -120 } });
+    expect(cornerReleaseIntent(corner, asked, { x: 0, y: 0 })).toEqual({ kind: "resizeCorner", corner: asked, by: { across: 0, down: 0 } });
+  });
+
+  it("minimizes the side of the one boundary released past its least size", () => {
+    expect(cornerReleaseIntent(corner, asked, { x: 330, y: 30 })).toEqual({ kind: "gestureMinimized", panes: ["impl", "analyst"] });
+    expect(cornerReleaseIntent(corner, asked, { x: 40, y: 120 })).toEqual({ kind: "gestureMinimized", panes: ["analyst"] });
+  });
+
+  it("minimizes both sides, as the corner's entry for both gives them, with both boundaries past", () => {
+    expect(cornerReleaseIntent(corner, asked, { x: -230, y: 120 })).toEqual({ kind: "gestureMinimized", panes: ["lead", "analyst"] });
+    expect(cornerReleaseIntent(corner, asked, { x: -230, y: -150 })).toEqual({ kind: "gestureMinimized", panes: ["lead", "impl"] });
+  });
+});
+
+describe("cornerView", () => {
+  it("says something of every tile of the picture shown, in the deck's order", () => {
+    expect(cornerView(corner, cornerPoint(corner, { x: 0, y: 0 }), shown, cornerAfter, nameOf).map((tile) => tile.pane)).toEqual([
+      "lead",
+      "impl",
+      "analyst",
+      "reviewer",
+    ]);
+  });
+
+  it("sizes a tile both boundaries move by its columns on the vertical one's track and its rows on the horizontal one's, a tile one moves by that one's, and leaves one neither moves unsized", () => {
+    expect(cornerViewAt({ x: 0, y: 0 })).toEqual({ lead: quiet("60×30"), impl: quiet("60×12"), analyst: quiet("70×10"), reviewer: quiet(null) });
+    expect(cornerViewAt({ x: 150, y: 45 })).toEqual({ lead: quiet("80×30"), impl: quiet("40×15"), analyst: quiet("50×7"), reviewer: quiet(null) });
+  });
+
+  it("sizes a tile only the horizontal boundary moves by its grid on that one's track", () => {
+    // The T where the vertical boundary ends on the one between the rows:
+    // the lower row, reviewer's, only that one moves.
+    const free: Way = { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 200, past: 224, side: [], holders: [] };
+    const rows: Track = {
+      ...DOWN,
+      line: { of: 0.5, px: -3 },
+      moving: [{ before: "analyst", after: "reviewer" }],
+      before: free,
+      after: free,
+      grids: [
+        { pane: "lead", grids: [{ from: 0, grid: grid(60, 30) }, { from: 100, grid: grid(60, 36) }] },
+        { pane: "impl", grids: [{ from: 0, grid: grid(60, 12) }, { from: 100, grid: grid(60, 15) }] },
+        { pane: "analyst", grids: [{ from: 0, grid: grid(70, 10) }, { from: 100, grid: grid(70, 13) }] },
+        { pane: "reviewer", grids: [{ from: 0, grid: grid(171, 20) }, { from: 100, grid: grid(171, 14) }] },
+      ],
+    };
+    expect(cornerViewAt({ x: 150, y: 100 }, { ...corner, down: rows, past: [] })).toEqual({
+      lead: quiet("80×36"),
+      impl: quiet("40×15"),
+      analyst: quiet("50×13"),
+      reviewer: quiet("171×14"),
+    });
+  });
+
+  it("says each boundary's stop on the tiles it is of, each with its own count along its own axis — the columns first on a tile both are of", () => {
+    expect(cornerViewAt({ x: 110, y: 0 }).impl).toEqual({ text: "40×12\n40 columns · push to go narrower", dim: false });
+    expect(cornerViewAt({ x: 0, y: -50 })).toEqual({
+      lead: quiet("60×30"),
+      impl: { text: "60×8\n8 rows · push to go shorter", dim: false },
+      analyst: quiet("70×13"),
+      reviewer: quiet(null),
+    });
+    expect(cornerViewAt({ x: 110, y: -50 })).toEqual({
+      lead: quiet("80×30"),
+      impl: { text: "40×8\n40 columns · push to go narrower\n8 rows · push to go shorter", dim: false },
+      analyst: quiet("50×13"),
+      reviewer: quiet(null),
+    });
+  });
+
+  it("says each boundary's least size on the tiles it is of, on either way, the columns first on a tile both are of", () => {
+    expect(cornerViewAt({ x: 0, y: 100 })).toEqual({
+      lead: quiet("60×30"),
+      impl: quiet("60×18"),
+      analyst: { text: "70×4\n4 rows · drag on to minimize", dim: false },
+      reviewer: quiet(null),
+    });
+    expect(cornerViewAt({ x: 310, y: -130 })).toEqual({
+      lead: quiet("120×30"),
+      impl: { text: "20×4\n20 columns · drag on to minimize\n4 rows · drag on to minimize", dim: false },
+      analyst: quiet("30×18"),
+      reviewer: quiet(null),
+    });
+  });
+
+  it("past one least size, dims that side, says what a release minimizes on its first tile, and sizes those that stay by the frame of its entry", () => {
+    expect(cornerViewAt({ x: 330, y: 45 })).toEqual({
+      lead: quiet("161×41"),
+      impl: { text: "20×15\nRelease to minimize 2 agents", dim: true },
+      analyst: { text: "30×7", dim: true },
+      reviewer: quiet("161×41"),
+    });
+    expect(cornerViewAt({ x: 50, y: 120 })).toEqual({
+      lead: quiet("163×43"),
+      impl: quiet("163×43"),
+      analyst: { text: "70×4\nRelease to minimize analyst", dim: true },
+      reviewer: quiet("163×43"),
+    });
+  });
+
+  it("past both least sizes, dims both sides, says what a release minimizes on the first of them, and sizes those that stay by the frame of the entry for both", () => {
+    expect(cornerViewAt({ x: -230, y: 120 })).toEqual({
+      lead: { text: "20×30\nRelease to minimize 2 agents", dim: true },
+      impl: quiet("165×45"),
+      analyst: { text: "110×4", dim: true },
+      reviewer: quiet("165×45"),
+    });
+  });
+
+  it("leaves a tile that stays unsized when no frame after was counted for the entry", () => {
+    expect(cornerViewAt({ x: 330, y: 45 }, corner, []).lead).toEqual(quiet(null));
+  });
+
+  it("takes back a side's dimming once its boundary comes back short of its past, the other's as it stands", () => {
+    expect(cornerViewAt({ x: -230, y: 113 })).toEqual({
+      lead: { text: "20×30\nRelease to minimize lead", dim: true },
+      impl: quiet("160×40"),
+      analyst: quiet("160×40"),
+      reviewer: quiet("160×40"),
+    });
+    expect(Object.values(cornerViewAt({ x: -223, y: 113 })).some((tile) => tile.dim)).toBe(false);
   });
 });

@@ -2,10 +2,10 @@
  * What the stage's layout says: when it does not do what was asked, one
  * sentence per way; why a member may not be minimized; and a team's shape
  * — the items of its ⋯, why one is not offered, what its Undo takes back,
- * its custom-layout mark; and a divider — its hint, and what its gesture
- * says on the tiles. The arrangement's machine and the page's doors to
- * it hand over codes, never English; every surface that tells a person of
- * one says these words.
+ * its custom-layout mark; a divider — its hint, and what its gesture says
+ * on the tiles; and a corner's hint. The arrangement's machine and the
+ * page's doors to it hand over codes, never English; every surface that
+ * tells a person of one says these words.
  */
 import type { Axis } from "../ipc/generated/arrangement/Axis";
 import type { FrameRefusal } from "../ipc/generated/arrangement/FrameRefusal";
@@ -81,7 +81,7 @@ export const SHAPE_WORDS = {
   leadOthers: (name: string) => `${name} + others`,
   /** Members minimized, by the words that name them. */
   minimized: (members: string) => `Minimized ${members}`,
-  /** A divider dragged or double-clicked. */
+  /** A divider or a corner dragged or double-clicked. */
   resized: "Resized",
   undo: "Undo",
   undoOf: (change: string) => `Undo ${change}`,
@@ -126,6 +126,12 @@ export function changeText(kind: UndoKind, nameOf: (paneId: string) => string | 
  * shows on the tiles are the functions after it. */
 export const DIVIDER_WORDS = {
   hint: "Drag to resize · past the smallest size: minimize · double-click: equal sizes · ⌥-drag: this segment only",
+} as const;
+
+/** What a corner says: the hint its handle gives. Its gesture says on the
+ * tiles what a divider's does, for each of its two boundaries. */
+export const CORNER_WORDS = {
+  hint: "Drag to resize both ways · past the smallest size: minimize · double-click: equal sizes both ways · ⌥-drag: these segments only",
 } as const;
 
 /** What a split's axis counts a tile's size in: columns across, rows down. */

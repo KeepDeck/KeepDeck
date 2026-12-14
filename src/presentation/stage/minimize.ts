@@ -8,6 +8,7 @@
  */
 import { findPane, findWorkspace } from "../../domain/deck";
 import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
+import type { Pressed } from "../../ipc/generated/arrangement/Pressed";
 import { aloneOnGrid, teamAsk } from "./frameKey";
 import { onLoan } from "./onStage";
 import { flipSpotlightOn, type SpotlightSteps } from "./unhide";
@@ -31,6 +32,20 @@ export function minimizeRefusal(ask: FrameAsk): MinimizeRefusal | null {
 export function minimizedAsk(ask: FrameAsk, panes: readonly string[]): FrameAsk {
   const hidden = [...ask.view.hidden, ...panes.filter((pane) => !ask.view.hidden.includes(pane))];
   return { ...ask, view: { ...ask.view, hidden } };
+}
+
+/** The sides a release of the gesture `pressed` rides may minimize, each a
+ * frame of what it leaves (`minimizedAsk`) the gesture's picture shows, in
+ * the order the picture keeps those frames: a divider's side before it,
+ * then after it; a corner's, the side of each entry of its `past`, in
+ * turn. */
+export function afterSides(pressed: Pressed): readonly (readonly string[])[] {
+  switch (pressed.kind) {
+    case "divider":
+      return [pressed.before.side, pressed.after.side];
+    case "corner":
+      return pressed.past.map((past) => past.side);
+  }
 }
 
 /** The steps a minimize takes, over the deck they are taken on: the

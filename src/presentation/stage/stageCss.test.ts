@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Between } from "../../ipc/generated/arrangement/Between";
+import type { CornerTrack } from "../../ipc/generated/arrangement/CornerTrack";
 import type { Divider } from "../../ipc/generated/arrangement/Divider";
 import type { Frame } from "../../ipc/generated/arrangement/Frame";
 import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
@@ -10,7 +11,19 @@ import type { Rider } from "../../ipc/generated/arrangement/Rider";
 import type { Tile } from "../../ipc/generated/arrangement/Tile";
 import type { Track } from "../../ipc/generated/arrangement/Track";
 import type { Way } from "../../ipc/generated/arrangement/Way";
-import { boundaryStyle, dividerStyle, gestureLine, lineAxis, OFF_GRID, placesOf, riddenFrame, tileStyle, type RiddenFrame } from "./stageCss";
+import {
+  boundaryStyle,
+  cornerPlaces,
+  cornerRidden,
+  dividerStyle,
+  gestureLine,
+  lineAxis,
+  OFF_GRID,
+  placesOf,
+  riddenFrame,
+  tileStyle,
+  type RiddenFrame,
+} from "./stageCss";
 import { cssPx } from "./stageCss.test-support";
 
 /**
@@ -64,7 +77,8 @@ const three: Frame = {
     { between: { before: "pane-2", after: "pane-3" }, axis: "down", line: 2, from: { line: 0, px: 6 }, to: { line: 1, px: -6 } },
     { between: { before: "pane-1", after: "pane-2" }, axis: "across", line: 2, from: { line: 0, px: 0 }, to: { line: 2, px: 0 } },
   ],
-  corners: [],
+  // The first row's boundary ends on the rows': a T.
+  corners: [{ across: [{ before: "pane-1", after: "pane-2" }], down: [{ before: "pane-2", after: "pane-3" }] }],
   tray: false,
 };
 
@@ -229,7 +243,16 @@ const square: Frame = {
     { between: { before: "a", after: "b" }, axis: "across", line: 2, from: { line: 0, px: 0 }, to: { line: 2, px: 0 } },
     { between: { before: "c", after: "d" }, axis: "across", line: 2, from: { line: 2, px: 6 }, to: { line: 1, px: -6 } },
   ],
-  corners: [],
+  // Both rows' boundaries end on the rows' from either side: a cross.
+  corners: [
+    {
+      across: [
+        { before: "a", after: "b" },
+        { before: "c", after: "d" },
+      ],
+      down: [{ before: "b", after: "c" }],
+    },
+  ],
   tray: false,
 };
 
@@ -529,6 +552,185 @@ describe("gestureLine", () => {
       [6, 0, 362, 259],
       [374, 0, 362, 259],
       [6, 265, 730, 199],
+    ]);
+  });
+});
+
+/** The tiles of the frame a corner's gesture rides, [x, y, width, height],
+ * in a box of `width`×`height`, with the vertical boundary's line `x` px
+ * from the press and the horizontal one's `y` — the lines riding either by
+ * a share of its way, as they ride — and its corners' handles, [x, y]. */
+const cornerRiddenAt = ({ frame: ridden, rides }: RiddenFrame, corner: CornerTrack, x: number, y: number, width: number, height: number) => {
+  const across = gestureLine(ridden, corner.across, x);
+  const down = gestureLine(ridden, corner.down, y);
+  const lines: Lines = { ...boundaryStyle(ridden, rides), [across.name]: across.value, [down.name]: down.value };
+  return {
+    tiles: ridden.tiles.map((tile) => {
+      const style = tileStyle(tile);
+      return [sideAt(style.left, lines, width), sideAt(style.top, lines, height), sideAt(style.width, lines, width), sideAt(style.height, lines, height)];
+    }),
+    handles: cornerPlaces(ridden).map(({ style }) => [sideAt(style.left, lines, width), sideAt(style.top, lines, height)]),
+  };
+};
+
+/** The rows of `square` pressed apart: the first row's bottoms and the
+ * second's tops ride. */
+const squareRows = trackOf(
+  "down",
+  square.down[2],
+  [
+    { pane: "a", edge: "bottom" },
+    { pane: "b", edge: "bottom" },
+    { pane: "c", edge: "top" },
+    { pane: "d", edge: "top" },
+  ],
+  [{ before: "b", after: "c" }],
+);
+
+/** `square`'s cross pressed: the rows' boundaries across, linked — the two
+ * that meet there — and the boundary between the rows. */
+const cross: CornerTrack = { rev: 1, across: linked, down: squareRows, past: [] };
+
+/**
+ * `stack` beside d, as the arrangement lays a split across of the stack and
+ * d under the same gap and padding: the boundary across between them on x2,
+ * at half the width less 3, the stack's boundaries on y2 and y3 ending on
+ * it — two T's. In a box of 742×470 the tiles are [6,0,362,111.5],
+ * [6,117.5,362,111.5], [6,235,362,229] and [374,0,362,464].
+ */
+const beside: Frame = {
+  across: three.across,
+  down: stack.down,
+  tiles: [
+    { pane: "a", left: { line: 0, px: 6 }, right: { line: 2, px: 0 }, top: { line: 0, px: 0 }, bottom: { line: 3, px: 0 }, hole: HOLE },
+    { pane: "b", left: { line: 0, px: 6 }, right: { line: 2, px: 0 }, top: { line: 3, px: 6 }, bottom: { line: 2, px: 0 }, hole: HOLE },
+    { pane: "c", left: { line: 0, px: 6 }, right: { line: 2, px: 0 }, top: { line: 2, px: 6 }, bottom: { line: 1, px: -6 }, hole: HOLE },
+    { pane: "d", left: { line: 2, px: 6 }, right: { line: 1, px: -6 }, top: { line: 0, px: 0 }, bottom: { line: 1, px: -6 }, hole: HOLE },
+  ],
+  dividers: [
+    { between: { before: "c", after: "d" }, axis: "across", line: 2, from: { line: 0, px: 0 }, to: { line: 1, px: -6 } },
+    { between: { before: "b", after: "c" }, axis: "down", line: 2, from: { line: 0, px: 6 }, to: { line: 2, px: 0 } },
+    { between: { before: "a", after: "b" }, axis: "down", line: 3, from: { line: 0, px: 6 }, to: { line: 2, px: 0 } },
+  ],
+  corners: [
+    { across: [{ before: "c", after: "d" }], down: [{ before: "b", after: "c" }] },
+    { across: [{ before: "c", after: "d" }], down: [{ before: "a", after: "b" }] },
+  ],
+  tray: false,
+};
+
+/** The T between the stack's parts pressed: the stack's right edges and d's
+ * left ride the boundary across; b's bottom and c's top ride the one down,
+ * and the line between a and b — its divider too — goes half its way. */
+const besideT: CornerTrack = {
+  rev: 1,
+  across: trackOf(
+    "across",
+    beside.across[2],
+    [
+      { pane: "a", edge: "right" },
+      { pane: "b", edge: "right" },
+      { pane: "c", edge: "right" },
+      { pane: "d", edge: "left" },
+    ],
+    [{ before: "c", after: "d" }],
+  ),
+  down: stacked,
+  past: [],
+};
+
+describe("cornerPlaces", () => {
+  it("reads a corner's handle off the line of the first divider across that meets there and the first one down", () => {
+    expect(cornerPlaces(three)).toEqual([{ corner: three.corners[0], style: { left: "calc(var(--kd-x2) + 0px)", top: "calc(var(--kd-y2) + 0px)" } }]);
+    expect(cornerPlaces(beside).map(({ style }) => style)).toEqual([
+      { left: "calc(var(--kd-x2) + 0px)", top: "calc(var(--kd-y2) + 0px)" },
+      { left: "calc(var(--kd-x2) + 0px)", top: "calc(var(--kd-y3) + 0px)" },
+    ]);
+  });
+
+  it("stands each handle where the gaps of its two boundaries start, whatever the box", () => {
+    const at = (frame: Frame, width: number, height: number) => {
+      const lines = boundaryStyle(frame);
+      return cornerPlaces(frame).map(({ style }) => [sideAt(style.left, lines, width), sideAt(style.top, lines, height)]);
+    };
+    // pane-1 ends at 368, the first row at 229.
+    expect(at(three, 742, 470)).toEqual([[368, 229]]);
+    expect(at(square, 742, 470)).toEqual([[368, 229]]);
+    expect(at(three, 1382, 870)).toEqual([[688, 429]]);
+  });
+
+  it("gives no handle to a frame with no corner, nor to a corner whose divider of either axis the frame does not have", () => {
+    expect(cornerPlaces(tiled(["pane-1", "pane-2"]))).toEqual([]);
+    const rows = three.corners[0].down;
+    expect(cornerPlaces({ ...three, corners: [{ across: [{ before: "pane-9", after: "pane-1" }], down: rows }] })).toEqual([]);
+    // The rows' divider is down, not across: no line across to stand on.
+    expect(cornerPlaces({ ...three, corners: [{ across: rows, down: rows }] })).toEqual([]);
+    expect(cornerPlaces({ ...three, corners: [{ across: [], down: rows }] })).toEqual([]);
+  });
+
+  it("goes with both boundaries in the frame a corner's gesture rides", () => {
+    expect(cornerRiddenAt(cornerRidden(square, cross), cross, 40, 30, 742, 470).handles).toEqual([[408, 259]]);
+    expect(cornerRiddenAt(cornerRidden(square, cross), cross, -50, -20, 742, 470).handles).toEqual([[318, 209]]);
+  });
+});
+
+describe("cornerRidden", () => {
+  it("lays each boundary's line as one more on its own axis, and stands what each moves on it", () => {
+    const { frame: ridden, rides } = cornerRidden(square, cross);
+    expect(ridden.across).toEqual([...square.across, linked.line]);
+    expect(ridden.down).toEqual([...square.down, squareRows.line]);
+    expect(rides).toEqual([]);
+    expect(ridden.tiles).toEqual([
+      { ...square.tiles[0], right: { line: 3, px: 0 }, bottom: { line: 3, px: 0 } },
+      { ...square.tiles[1], left: { line: 3, px: 6 }, bottom: { line: 3, px: 0 } },
+      { ...square.tiles[2], right: { line: 3, px: 0 }, top: { line: 3, px: 6 } },
+      { ...square.tiles[3], left: { line: 3, px: 6 }, top: { line: 3, px: 6 } },
+    ]);
+    expect(ridden.dividers.map((divider) => divider.line)).toEqual([3, 3, 3]);
+    expect([gestureLine(ridden, cross.across, 0).name, gestureLine(ridden, cross.down, 0).name]).toEqual(["--kd-x3", "--kd-y3"]);
+  });
+
+  it("lands every tile where the press's frame does at the press, and a tile both boundaries move at the press's place plus each one's travel", () => {
+    const ridden = cornerRidden(square, cross);
+    expect(cornerRiddenAt(ridden, cross, 0, 0, 742, 470).tiles).toEqual(square.tiles.map((tile) => boxAt(square, tile, 742, 470)));
+    expect(cornerRiddenAt(ridden, cross, 40, 30, 742, 470).tiles).toEqual([
+      [6, 0, 402, 259],
+      [414, 0, 322, 259],
+      [6, 265, 402, 199],
+      [414, 265, 322, 199],
+    ]);
+  });
+
+  it("moves with each boundary's line only what is on that one's axis", () => {
+    const ridden = cornerRidden(square, cross);
+    expect(cornerRiddenAt(ridden, cross, 40, 0, 742, 470).tiles).toEqual([
+      [6, 0, 402, 229],
+      [414, 0, 322, 229],
+      [6, 235, 402, 229],
+      [414, 235, 322, 229],
+    ]);
+    expect(cornerRiddenAt(ridden, cross, 0, 30, 742, 470).tiles).toEqual([
+      [6, 0, 362, 259],
+      [374, 0, 362, 259],
+      [6, 265, 362, 199],
+      [374, 265, 362, 199],
+    ]);
+  });
+
+  it("rides the lines inside a part either boundary moves by their shares, and each handle with the lines it stands on", () => {
+    const ridden = cornerRidden(beside, besideT);
+    expect(ridden.rides.map((ride) => ride.name)).toEqual(["--kd-y4", "--kd-y5", "--kd-y6"]);
+    const at = cornerRiddenAt(ridden, besideT, 40, 30, 742, 470);
+    // 30 px down, the stack's first part 259 tall: a and b each (259 − 6) / 2.
+    expect(at.tiles).toEqual([
+      [6, 0, 402, 126.5],
+      [6, 132.5, 402, 126.5],
+      [6, 265, 402, 199],
+      [414, 0, 322, 464],
+    ]);
+    expect(at.handles).toEqual([
+      [408, 259],
+      [408, 126.5],
     ]);
   });
 });

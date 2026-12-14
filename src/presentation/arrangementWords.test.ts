@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Refusal } from "../ipc/generated/arrangement/Refusal";
 import {
   changeText,
+  CORNER_WORDS,
   DIVIDER_WORDS,
   frameFaultText,
   gridText,
@@ -152,5 +153,13 @@ describe("a divider's words", () => {
         changeText({ kind: "minimized", panes }, nameOf),
       );
     }
+  });
+});
+
+describe("a corner's words", () => {
+  it("give its handle the hint the plan words", () => {
+    expect(CORNER_WORDS.hint).toBe(
+      "Drag to resize both ways · past the smallest size: minimize · double-click: equal sizes both ways · ⌥-drag: these segments only",
+    );
   });
 });

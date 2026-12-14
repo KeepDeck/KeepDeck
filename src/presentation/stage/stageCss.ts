@@ -13,10 +13,14 @@
  * a divider's gesture lays one line more that what it moves rides — and a
  * line of its own for each edge and each divider inside a part that moves,
  * riding that one by its share: a drag writes that one property, and no
- * render is asked for it either.
+ * render is asked for it either. A corner's handle is read off the lines of
+ * the dividers that meet there, and a corner's gesture lays such a line on
+ * each axis: a drag writes one property for each.
  */
 import type { Axis as SplitAxis } from "../../ipc/generated/arrangement/Axis";
 import type { Between } from "../../ipc/generated/arrangement/Between";
+import type { Corner } from "../../ipc/generated/arrangement/Corner";
+import type { CornerTrack } from "../../ipc/generated/arrangement/CornerTrack";
 import type { Divider } from "../../ipc/generated/arrangement/Divider";
 import type { Edge } from "../../ipc/generated/arrangement/Edge";
 import type { Frame } from "../../ipc/generated/arrangement/Frame";
@@ -96,11 +100,14 @@ export const lineAxis = (axis: SplitAxis): Axis => LINES_OF[axis];
  * the line, the zone a press is caught in, is the stylesheet's. */
 export type DividerStyle = { left: string; top: string; width?: string; height?: string };
 
+/** Where line `at` of `axis` stands, as a side of a handle's box. */
+const lineSide = (axis: Axis, at: number) => `calc(${edgeSum(axis, { line: at, px: 0 })})`;
+
 /** Where `divider`'s handle lies in the grid's box: on its line, from the
  * edge `from` to the edge `to` on the other axis's lines — read off the
  * lines as a tile's sides are. */
 export function dividerStyle(divider: Divider): DividerStyle {
-  const on = `calc(${edgeSum(LINES_OF[divider.axis], { line: divider.line, px: 0 })})`;
+  const on = lineSide(LINES_OF[divider.axis], divider.line);
   if (divider.axis === "across") {
     return { left: on, top: `calc(${edgeSum("y", divider.from)})`, height: spanCss("y", divider.from, divider.to) };
   }
@@ -112,6 +119,33 @@ const linesAlong = (frame: Frame, axis: SplitAxis) => (axis === "across" ? frame
 
 /** The same two members a divider stands between. */
 const sameBetween = (a: Between, b: Between) => a.before === b.before && a.after === b.after;
+
+/** A corner's handle's box: where the lines of its two boundaries cross —
+ * `left` on the vertical one's, `top` on the horizontal one's. Its size,
+ * the zone a press is caught in, is the stylesheet's. */
+export type CornerStyle = { left: string; top: string };
+
+/** A corner of the frame, and where its handle lies. */
+export interface CornerPlace {
+  corner: Corner;
+  style: CornerStyle;
+}
+
+/** Where the handle of each corner of `frame` lies in the grid's box, in
+ * the frame's order: on the line of the first divider across that meets
+ * there, and on that of the first one down — read off the lines of the
+ * dividers of `frame` itself, so in the frame a gesture rides
+ * (`riddenFrame`, `cornerRidden`) a handle goes with the boundaries it is
+ * on. A corner whose divider the frame does not have has no handle. */
+export function cornerPlaces(frame: Frame): CornerPlace[] {
+  const lineOf = (axis: SplitAxis, between: Between | undefined) =>
+    frame.dividers.find((divider) => divider.axis === axis && between !== undefined && sameBetween(divider.between, between))?.line;
+  return frame.corners.flatMap((corner) => {
+    const x = lineOf("across", corner.across[0]);
+    const y = lineOf("down", corner.down[0]);
+    return x === undefined || y === undefined ? [] : [{ corner, style: { left: lineSide("x", x), top: lineSide("y", y) } }];
+  });
+}
 
 /** One custom property of the grid's box: its `name` and its `value`. */
 export interface LineProperty {
@@ -178,6 +212,18 @@ export function riddenFrame(frame: Frame, track: Track): RiddenFrame {
   }));
   const ridden = track.axis === "across" ? { ...frame, across: laid, tiles, dividers } : { ...frame, down: laid, tiles, dividers };
   return { frame: ridden, rides };
+}
+
+/** The press's `frame` as a corner's gesture rides it: ridden by the
+ * vertical boundary's track (`riddenFrame`), then by the horizontal one's —
+ * each laying its own line, the last of its axis, and moving only what is
+ * on its axis, so neither moves what the other laid — and every line that
+ * rides either one by a share of its way, those of the first, then those
+ * of the second. */
+export function cornerRidden(frame: Frame, corner: CornerTrack): RiddenFrame {
+  const across = riddenFrame(frame, corner.across);
+  const down = riddenFrame(across.frame, corner.down);
+  return { frame: down.frame, rides: [...across.rides, ...down.rides] };
 }
 
 /** The gesture's line `by` px from the press, as the one property that

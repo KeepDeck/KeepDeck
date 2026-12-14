@@ -7,9 +7,19 @@
  * only looked up on it — no number of those rules is written on the page —
  * so where the boundary stands is a function of where the cursor is, and
  * going back retraces the way.
+ *
+ * A corner's gesture is two such tracks, laid by the same door: the
+ * cursor's travel across the stage is looked up on the vertical boundary's,
+ * its travel down on the horizontal one's, each on its own — and what a
+ * release past either least size minimizes is the corner's entry for the
+ * ways the two points are past on, laid with them.
  */
+import type { CornerAsk } from "../../ipc/generated/arrangement/CornerAsk";
+import type { CornerPast } from "../../ipc/generated/arrangement/CornerPast";
+import type { CornerTrack } from "../../ipc/generated/arrangement/CornerTrack";
 import type { Frame } from "../../ipc/generated/arrangement/Frame";
 import type { Intent } from "../../ipc/generated/arrangement/Intent";
+import type { Toward } from "../../ipc/generated/arrangement/Toward";
 import type { Track } from "../../ipc/generated/arrangement/Track";
 import type { TrackAsk } from "../../ipc/generated/arrangement/TrackAsk";
 import type { Way } from "../../ipc/generated/arrangement/Way";
@@ -70,19 +80,20 @@ export function releaseIntent(track: Track, asked: TrackAsk, travel: number): In
 /** What a tile of the press's picture says at a point of the gesture. */
 export interface GestureTile {
   pane: string;
-  /** What its label says: its size — "130×52" — over the line under it,
+  /** What its label says: its size — "130×52" — over the lines under it,
    * each only when it has one. A tile the gesture does not size has no
-   * size; the line is the stop's or the least size's, on a tile they are
-   * of, or what a release past the least size minimizes, on the first tile
-   * it does. Empty when it says neither. */
+   * size; a line is the stop's or the least size's, on a tile they are of
+   * — one for each boundary of a corner whose mark it is of — or what a
+   * release past the least size minimizes, on the first tile it does.
+   * Empty when it says nothing. */
   text: string;
   /** Dimmed: a release here minimizes it. */
   dim: boolean;
 }
 
-/** A label's text: its `size`, then its `line`, each on a line of its own
+/** A label's text: its `size`, then its `lines`, each on a line of its own
  * and only when it has one. */
-const labelText = (size: string | null, line: string | null): string => [size, line].filter((said) => said !== null).join("\n");
+const labelText = (size: string | null, ...lines: (string | null)[]): string => [size, ...lines].filter((said) => said !== null).join("\n");
 
 /**
  * What each tile of the press's picture says at `point` of `track`: the
@@ -117,12 +128,25 @@ export function gestureView(
     if (way === null) return said(shown, null, false);
     if (left !== null) {
       if (way.side.includes(pane)) return said(shown, pane === way.side[0] ? pastText(way.side, nameOf) : null, true);
-      const cells = left.tiles.find((tile) => tile.pane === pane)?.cells;
-      return said(cells === undefined ? null : gridText(cells.grid), null, false);
+      return said(cellsText(left, pane), null, false);
     }
-    const held = grid !== null && way.holders.includes(pane);
-    return said(shown, held ? markText(track, point.mark, grid) : null, false);
+    return said(shown, heldText(track, point, pane, grid), false);
   });
+}
+
+/** The size the frame left after a minimize counts the tile of `pane` at;
+ * null when it did not count it, or gives it no tile. */
+function cellsText(left: Frame, pane: string): string | null {
+  const cells = left.tiles.find((tile) => tile.pane === pane)?.cells;
+  return cells === undefined ? null : gridText(cells.grid);
+}
+
+/** The line the tile of `pane`, holding `grid` on `track`, says at `point`
+ * of it: the mark's, with its own count along the track's axis, on a tile
+ * the way's mark is of; null on any other, and at the press. */
+function heldText(track: Track, point: TrackPoint, pane: string, grid: Grid | null): string | null {
+  if (point.way === null || grid === null || !track[point.way].holders.includes(pane)) return null;
+  return markText(track, point.mark, grid);
 }
 
 /** The grid the moving tile of `pane` holds with the boundary `by` px from
@@ -147,4 +171,94 @@ function markText(track: Track, mark: TrackMark, grid: Grid): string | null {
     case "past":
       return null;
   }
+}
+
+/** The cursor's travel from the press, px: `x` across the stage, `y` down
+ * it. */
+export interface Travel {
+  x: number;
+  y: number;
+}
+
+/** A point of a corner's gesture: each boundary's point on its own track —
+ * the vertical one's (`across`), the horizontal one's (`down`). */
+export interface CornerPoint {
+  across: TrackPoint;
+  down: TrackPoint;
+}
+
+/** The point of `corner` the cursor `travel` from the press stands at: its
+ * travel across on the vertical boundary's track, its travel down on the
+ * horizontal one's — each on its own, whatever the other's travel. */
+export function cornerPoint(corner: CornerTrack, travel: Travel): CornerPoint {
+  return { across: trackPoint(corner.across, travel.x), down: trackPoint(corner.down, travel.y) };
+}
+
+/** The way a boundary's `point` is past its least size on; null when it is
+ * not past. */
+const pastWay = (point: TrackPoint): Toward | null => (point.mark === "past" ? point.way : null);
+
+/** The entry of `corner.past` a release at `point` takes: the one whose way
+ * of each boundary is the way the point is past on, none where it is not.
+ * Null while neither boundary is past. */
+export function cornerPast(corner: CornerTrack, point: CornerPoint): CornerPast | null {
+  const across = pastWay(point.across);
+  const down = pastWay(point.down);
+  if (across === null && down === null) return null;
+  return corner.past.find((entry) => entry.across === across && entry.down === down) ?? null;
+}
+
+/** What a release `travel` from the press asks of the team's shape, on the
+ * corner whose tracks were laid for `asked`: past either least size, the
+ * members of the corner's entry for it minimized as the machine's step;
+ * anywhere else, both boundaries resized, each by its own travel. */
+export function cornerReleaseIntent(corner: CornerTrack, asked: CornerAsk, travel: Travel): Intent {
+  const point = cornerPoint(corner, travel);
+  const past = cornerPast(corner, point);
+  return past !== null
+    ? { kind: "gestureMinimized", panes: past.side }
+    : { kind: "resizeCorner", corner: asked, by: { across: point.across.by, down: point.down.by } };
+}
+
+/**
+ * What each tile of the press's picture `shown` says at `point` of
+ * `corner`, in the deck's order.
+ *
+ * - A tile either boundary moves is sized by its grids at the boundaries'
+ *   travel: its columns by the vertical boundary's track, its rows by the
+ *   horizontal one's — each track counting the other axis as at the press,
+ *   a tile only one moves is sized by that one alone.
+ * - At a stop or a least size, each tile the mark of either way is of says
+ *   so, with its own count along that boundary's axis — a tile both marks
+ *   are of says both, its columns first.
+ * - Past either least size, the side of the corner's entry for it is
+ *   dimmed, the first of it in the deck's order says what a release
+ *   minimizes, and every tile that stays is sized as the frame left after
+ *   that minimize counts it: `after`, one frame for each entry of
+ *   `corner.past`, in its order.
+ *
+ * A pane is named by `nameOf`, or null when there is none to give.
+ */
+export function cornerView(
+  corner: CornerTrack,
+  point: CornerPoint,
+  shown: Frame,
+  after: readonly Frame[],
+  nameOf: (paneId: string) => string | null,
+): GestureTile[] {
+  const past = cornerPast(corner, point);
+  // The frame of the entry's own place in `corner.past`.
+  const left = past === null ? undefined : after.find((_, k) => corner.past[k] === past);
+  return shown.tiles.map(({ pane }) => {
+    const gx = gridAt(corner.across, pane, point.across.by);
+    const gy = gridAt(corner.down, pane, point.down.by);
+    const either = gx ?? gy;
+    const size = either === null ? null : gridText({ cols: either.cols, rows: (gy ?? either).rows });
+    if (past !== null) {
+      if (past.side.includes(pane)) return { pane, text: labelText(size, pane === past.side[0] ? pastText(past.side, nameOf) : null), dim: true };
+      return { pane, text: labelText(left === undefined ? null : cellsText(left, pane)), dim: false };
+    }
+    const lines = [heldText(corner.across, point.across, pane, gx), heldText(corner.down, point.down, pane, gy)];
+    return { pane, text: labelText(size, ...lines), dim: false };
+  });
 }
