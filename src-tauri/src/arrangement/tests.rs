@@ -511,6 +511,10 @@ fn while_moving<T>(app: &AppHandle<MockRuntime>, call: impl Fn() -> T) -> T {
                 width: 900.0,
                 height: 600.0,
             },
+            page: Size {
+                width: 900.0,
+                height: 600.0,
+            },
             fullscreen: false,
         });
         let (moving, _) = window_once(app, |state| !state.phase().settled);

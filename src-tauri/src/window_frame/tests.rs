@@ -379,6 +379,10 @@ fn the_page_hears_the_window_s_phase_as_it_stands_and_each_change_of_it() {
                     width: 900.5,
                     height: 600.0,
                 },
+                page: Size {
+                    width: 900.5,
+                    height: 600.0,
+                },
                 fullscreen: false,
             };
             machine.changed(at(5.0));
@@ -448,6 +452,10 @@ fn the_window_s_changes_are_read_anew_and_told_to_its_machine() {
             width: 900.0,
             height: 600.0,
         },
+        page: Size {
+            width: 900.0,
+            height: 600.0,
+        },
         fullscreen: false,
     };
     let told = Arc::new(Mutex::new(Vec::new()));
@@ -473,6 +481,10 @@ fn the_window_s_changes_are_read_anew_and_told_to_its_machine() {
     let read = Seen {
         at: Point { x: 0.0, y: 0.0 },
         view: Size {
+            width: 0.0,
+            height: 0.0,
+        },
+        page: Size {
             width: 0.0,
             height: 0.0,
         },

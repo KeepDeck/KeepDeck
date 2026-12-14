@@ -18,6 +18,7 @@ fn windowed(x: f64, y: f64, width: f64, height: f64) -> Seen {
     Seen {
         at: Point { x, y },
         view: Size { width, height },
+        page: Size { width, height },
         fullscreen: false,
     }
 }
@@ -27,6 +28,7 @@ fn full_screen(width: f64, height: f64) -> Seen {
     Seen {
         at: Point { x: 0.0, y: 0.0 },
         view: Size { width, height },
+        page: Size { width, height },
         fullscreen: true,
     }
 }
@@ -365,6 +367,39 @@ fn the_view_is_the_last_reading_and_settled_only_when_settled() {
             })
         }
     );
+}
+
+/// The window's web view runs under its title bar: the page is laid out in
+/// the view less the bar, the window is built in the whole view.
+#[test]
+fn the_page_stands_in_the_part_of_the_view_it_is_laid_out_in_and_the_view_is_kept() {
+    let page = Size {
+        width: 1280.0,
+        height: 772.0,
+    };
+    let seen = Seen {
+        page,
+        ..windowed(10.0, 20.0, 1280.0, 800.0)
+    };
+    let (state, effects) = settle(&shown(None, seen));
+    assert_eq!(
+        state.phase(),
+        WindowPhase {
+            settled: true,
+            n: 1,
+            view: Some(page)
+        }
+    );
+    let kept = Frame {
+        rect: Some(Rect {
+            x: 10.0,
+            y: 20.0,
+            width: 1280.0,
+            height: 800.0,
+        }),
+        fullscreen: false,
+    };
+    assert_eq!(effects, [Effect::Save(kept)]);
 }
 
 #[test]

@@ -50,12 +50,16 @@ pub struct Frame {
 }
 
 /// The window as it was read: where its outer frame stands, the size of its
-/// web view — which fills its content, so it is the content's size too — and
-/// whether it is in full screen.
+/// web view — which fills its content, so it is the content's size too — the
+/// part of it the page is laid out in, and whether it is in full screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Seen {
     pub at: Point,
     pub view: Size,
+    /// The part of the web view its page is laid out in: the view less the
+    /// title bar the view runs under, which the page's viewport leaves out.
+    /// The window is built and kept at its `view`; the page stands in this.
+    pub page: Size,
     pub fullscreen: bool,
 }
 
@@ -422,6 +426,10 @@ mod tests {
                 width: 900.5,
                 height: 600.25,
             },
+            page: Size {
+                width: 900.5,
+                height: 600.25,
+            },
             fullscreen: false,
         };
         let rect = Rect {
@@ -456,6 +464,10 @@ mod tests {
         let seen = Seen {
             at: Point { x: 0.0, y: 0.0 },
             view: Size {
+                width: 1512.0,
+                height: 982.0,
+            },
+            page: Size {
                 width: 1512.0,
                 height: 982.0,
             },

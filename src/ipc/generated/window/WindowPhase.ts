@@ -15,7 +15,7 @@ settled: boolean,
  */
 n: number, 
 /**
- * The window's web view, in points, as last read; none before the
- * window is built.
+ * The part of the window's web view its page is laid out in, in
+ * points, as last read; none before the window is built.
  */
 view: Size | null, };

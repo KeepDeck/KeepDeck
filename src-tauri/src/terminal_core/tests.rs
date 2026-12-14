@@ -889,6 +889,10 @@ async fn while_the_window_is_not_settled_its_program_hears_no_size_and_then_one(
             width: 1000.0,
             height: 700.0,
         },
+        page: Size {
+            width: 1000.0,
+            height: 700.0,
+        },
         fullscreen: false,
     });
     window_says(&frame, |state| matches!(state.phase, Phase::Moving { .. })).await;

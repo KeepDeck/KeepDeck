@@ -1,6 +1,6 @@
 //! The window's phase as the page reads it, in the machine's own terms:
 //! whether the window is settled, which settled window it is, and the size
-//! of its web view.
+//! of the part of its web view the page is laid out in.
 
 use serde::Serialize;
 use ts_rs::TS;
@@ -16,7 +16,7 @@ pub struct WindowPhase {
     /// How many times the window has settled: what is measured in a settled
     /// window is named by its number.
     pub n: u32,
-    /// The window's web view, in points, as last read; none before the
-    /// window is built.
+    /// The part of the window's web view its page is laid out in, in
+    /// points, as last read; none before the window is built.
     pub view: Option<Size>,
 }

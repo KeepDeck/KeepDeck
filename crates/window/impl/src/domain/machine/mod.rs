@@ -85,7 +85,7 @@ impl State {
         WindowPhase {
             settled: self.phase == Phase::Settled,
             n: self.n,
-            view: self.seen.map(|seen| seen.view),
+            view: self.seen.map(|seen| seen.page),
         }
     }
 

@@ -201,20 +201,52 @@ fn window_config(entry: &WindowConfig, frame: &Frame, screens: &[Screen]) -> Win
 
 /// The window as the machine reads it, in points: where its outer frame
 /// stands, the size of its web view — WKWebView's own frame, `bounds()` —
-/// and whether it is in full screen.
+/// the part of it the page is laid out in, and whether it is in full screen.
 fn seen<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<Seen> {
     let scale = window.scale_factor()?;
     let at = window.outer_position()?.to_logical::<f64>(scale);
     let webview: &Webview<R> = window.as_ref();
     let view = webview.bounds()?.size.to_logical::<f64>(scale);
+    let view = Size {
+        width: view.width,
+        height: view.height,
+    };
     Ok(Seen {
         at: Point { x: at.x, y: at.y },
-        view: Size {
-            width: view.width,
-            height: view.height,
-        },
+        view,
+        page: page_of(window, view)?,
         fullscreen: window.is_fullscreen()?,
     })
+}
+
+/// The part of the web view `view` its page is laid out in, in points. The
+/// window's content is full size: the web view runs under the title bar,
+/// and the page's viewport leaves the bar out — the window's content layout
+/// rect, as AppKit says it, which is the whole view in full screen. A
+/// window of another runtime than the app's own has no NSWindow to say it —
+/// Tauri's test runtime hands none, and asking it for one crashes it — and
+/// its page is laid out in the whole view.
+#[cfg(target_os = "macos")]
+fn page_of<R: Runtime>(window: &WebviewWindow<R>, view: Size) -> tauri::Result<Size> {
+    let any: &dyn std::any::Any = window;
+    let Some(window) = any.downcast_ref::<WebviewWindow<tauri::Wry>>() else {
+        return Ok(view);
+    };
+    let ns_window = window.ns_window()?.cast::<objc2_app_kit::NSWindow>();
+    // SAFETY: Tauri hands over the live NSWindow of the window it holds. It
+    // is read on the main thread — the build's hook and the window's events,
+    // where every reading of the window is made — and not kept.
+    let layout = unsafe { (*ns_window).contentLayoutRect() };
+    Ok(Size {
+        width: layout.size.width,
+        height: layout.size.height,
+    })
+}
+
+/// Elsewhere the page is laid out in the whole web view.
+#[cfg(not(target_os = "macos"))]
+fn page_of<R: Runtime>(_window: &WebviewWindow<R>, view: Size) -> tauri::Result<Size> {
+    Ok(view)
 }
 
 /// The screens connected, as Tauri's monitors give them, in points; the

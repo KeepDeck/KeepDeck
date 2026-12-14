@@ -199,6 +199,10 @@ async fn a_window_kept_in_full_screen_is_built_in_its_frame_and_turned_to_full_s
             width: 1512.0,
             height: 982.0,
         },
+        page: Size {
+            width: 1512.0,
+            height: 982.0,
+        },
         fullscreen: true,
     };
     run.frame.changed(full);

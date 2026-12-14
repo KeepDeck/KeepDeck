@@ -109,6 +109,10 @@ pub fn seen(rect: Rect) -> Seen {
             width: rect.width,
             height: rect.height,
         },
+        page: Size {
+            width: rect.width,
+            height: rect.height,
+        },
         fullscreen: false,
     }
 }
