@@ -6,7 +6,7 @@
 // (composed by release-notes.mjs at publish time) with their per-entry chrome
 // stripped — the leading "KeepDeck X." line and the trailing "Install:"
 // footer — so only the change content remains. Zero dependencies; CI runs it
-// in release.yml's publish job, and it works locally the same way.
+// in ci.yml's publish job, and it works locally the same way.
 //
 //   node scripts/release-changelog.mjs --repo owner/name --out changelog.json \
 //     [--version 1.2.3 --notes notes.md]
@@ -28,7 +28,7 @@ import { isEntryPoint } from "./lib/entry.mjs";
 
 /**
  * @typedef {{ draft?: boolean, prerelease?: boolean, tag_name?: string | null, body?: string | null, published_at?: string | null }} GithubRelease
- * @typedef {{ version: string, notes: string }} ChangelogHead
+ * @typedef {{ version: string, notes: string, date?: string }} ChangelogHead
  * @typedef {{ version: string, notes: string, date?: string }} ChangelogEntry
  * @typedef {{ schema: number, generatedAt: string, releases: ChangelogEntry[] }} Changelog
  */
@@ -111,7 +111,7 @@ export function cleanNotes(body) {
  * @param {string} b
  * @returns {number}
  */
-function compareVersions(a, b) {
+export function compareVersions(a, b) {
   const aa = a.split(".");
   const bb = b.split(".");
   const last = Math.max(aa.length, bb.length);
@@ -130,7 +130,7 @@ function compareVersions(a, b) {
  * being its raw release body — injected authoritatively so the version being
  * published is present even when the list endpoint has not yet propagated it.
  * Its notes go through the same `cleanNotes` as list bodies, its date is
- * stamped `now` (the real published_at is seconds away and not yet listable),
+ * preserved when known and stamped `now` otherwise,
  * and it is deduped against the list by version: the head wins, so a stale or
  * lagging list entry for the same version never doubles or overrides it. A head
  * whose version is not a valid tag is ignored (degrade to list-only), matching
@@ -149,7 +149,7 @@ export function buildChangelog(releases, head = null, now = () => new Date()) {
     entries.push({
       version: headVersion,
       notes: cleanNotes(head.notes ?? ""),
-      date: now().toISOString(),
+      date: head.date ?? now().toISOString(),
     });
     seen.add(headVersion);
   }

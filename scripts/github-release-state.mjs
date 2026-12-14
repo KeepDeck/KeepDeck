@@ -95,7 +95,7 @@ async function responseDetail(response) {
 
 /**
  * @param {{ endpoint: string, repo: string, tag: string, token: string, request: Request }} options
- * @returns {Promise<"exists" | "missing">}
+ * @returns {Promise<Response | null>}
  */
 async function probe({ endpoint, repo, tag, token, request }) {
   let response;
@@ -113,8 +113,8 @@ async function probe({ endpoint, repo, tag, token, request }) {
     throw new LookupFailure(`GitHub release lookup failed: ${message}`, true);
   }
 
-  if (response.ok) return "exists";
-  if (response.status === 404) return "missing";
+  if (response.ok) return response;
+  if (response.status === 404) return null;
 
   const detail = await responseDetail(response);
   throw new LookupFailure(
@@ -134,9 +134,9 @@ async function probe({ endpoint, repo, tag, token, request }) {
  *   backoffMs?: number,
  *   sleep?: (ms: number) => Promise<void>,
  * }} options
- * @returns {Promise<"exists" | "missing">}
+ * @returns {Promise<Response | null>}
  */
-export async function lookupRelease({
+export async function fetchRelease({
   repo,
   tag,
   token,
@@ -178,6 +178,13 @@ export async function lookupRelease({
       await sleep(delay);
     }
   }
+}
+
+/** @param {Parameters<typeof fetchRelease>[0]} options
+ * @returns {Promise<"exists" | "missing">}
+ */
+export async function lookupRelease(options) {
+  return (await fetchRelease(options)) ? "exists" : "missing";
 }
 
 /**

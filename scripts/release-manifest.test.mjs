@@ -61,7 +61,7 @@ describe("buildManifest", () => {
       platforms: {
         "darwin-aarch64": {
           signature: "SIGNATURE",
-          url: "https://github.com/KeepDeck/KeepDeck/releases/download/latest/KeepDeck-macos-arm64.app.tar.gz",
+          url: "https://github.com/KeepDeck/KeepDeck/releases/download/1.2.3/KeepDeck-macos-arm64.app.tar.gz",
         },
       },
     });
@@ -109,7 +109,7 @@ describe("end to end", () => {
     expect(Date.parse(manifest.pub_date)).not.toBeNaN();
     expect(manifest.platforms["darwin-aarch64"]).toEqual({
       signature: "sig-arm64",
-      url: "https://github.com/KeepDeck/KeepDeck/releases/download/latest/KeepDeck-macos-arm64.app.tar.gz",
+      url: "https://github.com/KeepDeck/KeepDeck/releases/download/9.9.9/KeepDeck-macos-arm64.app.tar.gz",
     });
   });
 });
