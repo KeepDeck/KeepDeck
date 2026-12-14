@@ -2073,6 +2073,38 @@ fn a_corner_released_within_6_px_of_where_it_stands_moves_only_its_other_boundar
 }
 
 #[test]
+fn an_arrangement_a_corner_release_stands_even_is_the_even_grid_its_row_off_the_file() {
+    let (mut before, cross) = c_of_four();
+    let row = |pair: [u64; 2]| {
+        split(
+            Axis::Across,
+            vec![(1.2, leaf(pair[0])), (0.8, leaf(pair[1]))],
+        )
+    };
+    let uneven = split(Axis::Down, vec![(1.1, row([9, 10])), (0.9, row([11, 12]))]);
+    before.rows.insert(team(C), custom(uneven.clone()));
+    // The pairs are equal 98.2 px to the left of where they stand, the
+    // rows 29.4 px up: released within 6 px of both, both are even.
+    let (state, effects) = stepped(
+        &before,
+        ask(C, resize_corner(cross, -98.2 + 4.0, -29.4 + 3.0)),
+    );
+    assert_eq!(effects, [resized()]);
+    assert_eq!(
+        state.rows[&team(C)],
+        Row {
+            shape: Shape::Even,
+            undo: Some(Step::Shape {
+                before: Shape::Custom(uneven),
+                by: Change::Resized,
+            }),
+        }
+    );
+    assert!(!doc_of(&state).teams.contains_key(&team(C)), "off the file");
+    others_stay(&before, &state, C);
+}
+
+#[test]
 fn a_corner_double_clicked_evens_both_boundaries_splits_out_in_one_step() {
     let (mut before, cross) = c_of_four();
     let row = |pair: [u64; 2]| {
