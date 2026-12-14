@@ -15,6 +15,7 @@ import {
   boundaryStyle,
   cornerMembers,
   cornerOwn,
+  cornerNearest,
   cornerPlaces,
   cornerRidden,
   dividerStyle,
@@ -694,6 +695,57 @@ describe("cornerPlaces", () => {
   it("goes with both boundaries in the frame a corner's gesture rides", () => {
     expect(cornerRiddenAt(cornerRidden(square, cross), cross, 40, 30, 742, 470).handles).toEqual([[408, 259]]);
     expect(cornerRiddenAt(cornerRidden(square, cross), cross, -50, -20, 742, 470).handles).toEqual([[318, 209]]);
+  });
+});
+
+describe("cornerNearest", () => {
+  /** Two T's nearer than a handle's size, in a box of 742×470: A where a|b
+   * crosses a|c at (300, 200) — its lines a share of the box — and B where
+   * c|d crosses b|d at (309, 219). Their handles' squares share a band. */
+  const divider = (before: string, after: string, axis: "across" | "down", line: number): Divider => ({
+    between: { before, after },
+    axis,
+    line,
+    from: { line: 0, px: 0 },
+    to: { line: 1, px: 0 },
+  });
+  const near: Frame = {
+    across: [{ of: 0, px: 0 }, { of: 1, px: 0 }, { of: 0.5, px: -71 }, { of: 0, px: 309 }],
+    down: [{ of: 0, px: 0 }, { of: 1, px: 0 }, { of: 0.5, px: -35 }, { of: 0, px: 219 }],
+    tiles: [],
+    dividers: [divider("a", "b", "across", 2), divider("c", "d", "across", 3), divider("a", "c", "down", 2), divider("b", "d", "down", 3)],
+    corners: [
+      { across: [{ before: "a", after: "b" }], down: [{ before: "a", after: "c" }] },
+      { across: [{ before: "c", after: "d" }], down: [{ before: "b", after: "d" }] },
+    ],
+    tray: false,
+  };
+  const [a, b] = near.corners;
+  const box = { width: 742, height: 470 };
+
+  it("gives a press on a corner's crossing to that corner, however near another's square lies", () => {
+    expect(cornerNearest(near, box, { x: 300, y: 200 })).toBe(a);
+    expect(cornerNearest(near, box, { x: 309, y: 219 })).toBe(b);
+    expect(cornerNearest(near, box, { x: 303, y: 208 })).toBe(a);
+    expect(cornerNearest(near, box, { x: 306, y: 211 })).toBe(b);
+  });
+
+  it("measures by the larger of the two distances, as a handle's square reaches, the first in the frame's order on a tie", () => {
+    // 9 px off A both ways, 10 px off B down: inside A's square and not
+    // B's, though nearer B's crossing in a straight line.
+    expect(cornerNearest(near, box, { x: 309, y: 209 })).toBe(a);
+    expect(cornerNearest(near, box, { x: 304.5, y: 209.5 })).toBe(a);
+  });
+
+  it("reads each crossing off the frame's lines at the box's size", () => {
+    // In a box of 1000×600, A's lines stand at (429, 265).
+    expect(cornerNearest(near, { width: 1000, height: 600 }, { x: 429, y: 262 })).toBe(a);
+    expect(cornerNearest(near, { width: 1000, height: 600 }, { x: 300, y: 200 })).toBe(b);
+  });
+
+  it("gives a press to no corner in a frame with no handle", () => {
+    expect(cornerNearest(tiled(["pane-1", "pane-2"]), box, { x: 300, y: 200 })).toBeNull();
+    expect(cornerNearest({ ...near, dividers: [] }, box, { x: 300, y: 200 })).toBeNull();
   });
 });
 

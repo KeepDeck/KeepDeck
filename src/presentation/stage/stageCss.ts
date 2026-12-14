@@ -147,24 +147,66 @@ export interface CornerPlace {
   style: CornerStyle;
 }
 
-/** Where the handle of each corner of `frame` lies in the grid's box, in
- * the frame's order: on the lines of its own dividers (`cornerOwn`), the
- * one across and the one down — read off the lines of the dividers of
- * `frame` itself, so in the frame a gesture rides (`riddenFrame`,
- * `cornerRidden`) a handle goes with the boundaries it is on — known by
- * those two. A corner whose divider the frame does not have has no
+/** Each corner of `frame` that has a handle, in the frame's order, with
+ * the lines its handle stands on: those of its own dividers (`cornerOwn`),
+ * the one across (`x`) and the one down (`y`), read off the dividers of
+ * `frame` itself. A corner whose divider the frame does not have has no
  * handle. */
-export function cornerPlaces(frame: Frame): CornerPlace[] {
+function cornerLines(frame: Frame): { corner: Corner; own: { across: Between; down: Between }; x: number; y: number }[] {
   const lineOf = (axis: SplitAxis, between: Between | undefined) =>
     frame.dividers.find((divider) => divider.axis === axis && between !== undefined && sameBetween(divider.between, between))?.line;
   return frame.corners.flatMap((corner) => {
     const own = cornerOwn(corner);
     const x = lineOf("across", own.across);
     const y = lineOf("down", own.down);
-    if (x === undefined || y === undefined) return [];
-    const key = `${own.across.before}:${own.across.after}|${own.down.before}:${own.down.after}`;
-    return [{ corner, key, style: { left: lineSide("x", x), top: lineSide("y", y) } }];
+    return x === undefined || y === undefined ? [] : [{ corner, own, x, y }];
   });
+}
+
+/** Where the handle of each corner of `frame` lies in the grid's box, in
+ * the frame's order: on the lines of its own dividers (`cornerLines`) —
+ * of `frame` itself, so in the frame a gesture rides (`riddenFrame`,
+ * `cornerRidden`) a handle goes with the boundaries it is on — known by
+ * those two. */
+export function cornerPlaces(frame: Frame): CornerPlace[] {
+  return cornerLines(frame).map(({ corner, own, x, y }) => ({
+    corner,
+    key: `${own.across.before}:${own.across.after}|${own.down.before}:${own.down.after}`,
+    style: { left: lineSide("x", x), top: lineSide("y", y) },
+  }));
+}
+
+/** The grid's box's size, in px. */
+export interface BoxSize {
+  width: number;
+  height: number;
+}
+
+/** A point in the grid's box, in px from its start. */
+export interface BoxPoint {
+  x: number;
+  y: number;
+}
+
+/** Where `line` stands in a box `size` px long, as `lineCss` lays it. */
+const lineAt = (line: Line, size: number) => line.of * size + line.px;
+
+/**
+ * The corner of `frame` a press at `point` of the grid's box, `size` px,
+ * belongs to: the one whose handle stands nearest — by the larger of the
+ * two distances, as a handle's square reaches — the first in the frame's
+ * order of those as near; none with no handle. Two corners nearer than a
+ * handle's size share part of their squares, and whichever handle lies on
+ * top catches a press there: a press belongs to the corner it is nearer,
+ * so a press on one's crossing is that one's.
+ */
+export function cornerNearest(frame: Frame, size: BoxSize, point: BoxPoint): Corner | null {
+  let nearest: { corner: Corner; off: number } | null = null;
+  for (const { corner, x, y } of cornerLines(frame)) {
+    const off = Math.max(Math.abs(lineAt(frame.across[x], size.width) - point.x), Math.abs(lineAt(frame.down[y], size.height) - point.y));
+    if (nearest === null || off < nearest.off) nearest = { corner, off };
+  }
+  return nearest?.corner ?? null;
 }
 
 /** One custom property of the grid's box: its `name` and its `value`. */

@@ -535,16 +535,17 @@ export function DeckStage({
                 {/* A handle where the gaps of two boundaries of the open
                     team's frame cross, after the dividers' — over them in
                     its square — on the stage in front; a frame of one tile
-                    lays no corner. */}
+                    lays no corner. A press on any of them belongs to the
+                    corner nearest it, whichever handle lies on top. */}
                 {isActive &&
                   shown !== null &&
-                  cornerPlaces(shown.frame).map(({ corner, key, style }) => (
+                  cornerPlaces(shown.frame).map(({ key, style }) => (
                     <Corner
                       key={key}
                       style={style}
                       hint={CORNER_WORDS.hint}
-                      onPointerDown={(event) => drag.pressCorner(event, corner)}
-                      onDoubleClick={(event) => drag.equalizeCorner(event, corner)}
+                      onPointerDown={(event) => drag.pressCorner(event, shown.frame)}
+                      onDoubleClick={(event) => drag.equalizeCorner(event, shown.frame)}
                     />
                   ))}
                 {/* What a gesture says on the tiles, while its press's

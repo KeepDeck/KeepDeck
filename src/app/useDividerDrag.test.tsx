@@ -153,6 +153,8 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
   let asked: Map<number, FrameRequestCallback>;
   let renders: number;
   let measure: StageMeasures;
+  /** The frame the stage shows before a press: FRAME unless a case says. */
+  let shown: Frame;
   /** What a test started beside the stage, to go with it. */
   let disposals: (() => void)[];
 
@@ -182,10 +184,10 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
     renders += 1;
     return createElement(
       "div",
-      { className: "deck__grid", ref: drag.grid, style: boundaryStyle(pinned?.frame ?? FRAME, pinned?.rides) },
-      FRAME.dividers.map((divider) =>
+      { className: "deck__grid", ref: drag.grid, style: boundaryStyle(pinned?.frame ?? shown, pinned?.rides) },
+      shown.dividers.map((divider) =>
         createElement(Divider, {
-          key: divider.axis,
+          key: `${divider.axis}:${divider.between.before}:${divider.between.after}`,
           style: dividerStyle(divider),
           axis: divider.axis,
           hint: "hint",
@@ -193,13 +195,13 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
           onDoubleClick: (event) => drag.equalize(event, divider),
         }),
       ),
-      cornerPlaces(FRAME).map(({ corner, style }) =>
+      cornerPlaces(shown).map(({ key, style }) =>
         createElement(Corner, {
-          key: "corner",
+          key,
           style,
           hint: "hint",
-          onPointerDown: (event) => drag.pressCorner(event, corner),
-          onDoubleClick: (event) => drag.equalizeCorner(event, corner),
+          onPointerDown: (event) => drag.pressCorner(event, shown),
+          onDoubleClick: (event) => drag.equalizeCorner(event, shown),
         }),
       ),
       pinned && createElement(GestureLabels, { frame: pinned.frame, labelRef: drag.label }),
@@ -223,6 +225,7 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
 
   beforeEach(() => {
     renders = 0;
+    shown = FRAME;
     tracks = [];
     shapes = [];
     asked = new Map();
@@ -674,6 +677,30 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
       expect(shapes).toEqual([
         ["ws-1", "team-1", { intent: { kind: "resizeCorner", corner: { ...CORNER_ASK, alone: true }, by: { across: 30, down: 15 } }, asker: "divider" }],
       ]);
+    });
+
+    it("belongs to the corner nearest the press, whichever handle lies on top where two corners' squares meet", async () => {
+      // A second T 7 px under CORNER, on ACROSS's line: its handle, drawn
+      // after CORNER's, lies over CORNER's crossing. The grid's box stands
+      // at (20, 10), AREA in size: CORNER's crossing at (737, 437), the
+      // second's at (737, 444).
+      const below: DividerAt = { between: { before: "pane-3", after: "pane-4" }, axis: "down", line: 3, from: { line: 2, px: 6 }, to: { line: 1, px: -6 } };
+      shown = {
+        ...FRAME,
+        down: [...FRAME.down, { of: 0.5, px: 4 }],
+        dividers: [ACROSS, DOWN, below],
+        corners: [CORNER, { across: [ACROSS.between], down: [below.between] }],
+      };
+      act(() => root.render(app()));
+      grid().getBoundingClientRect = () => DOMRect.fromRect({ x: 20, y: 10, width: AREA.width, height: AREA.height });
+      const [own, over] = document.querySelectorAll<HTMLElement>(".deck__corner");
+      act(() => void own.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 737, clientY: 443 })));
+      await settle();
+      expect(shapes).toEqual([["ws-1", "team-1", { intent: { kind: "equalizeCorner", corner: { ...CORNER_ASK, down: below.between } }, asker: "divider" }]]);
+      act(() => void over.dispatchEvent(pointerEvent("pointerdown", { clientX: 737, clientY: 438, buttons: 1 })));
+      act(() => void window.dispatchEvent(pointerEvent("pointermove", { clientX: 747, clientY: 448, buttons: 1 })));
+      await settle();
+      expect(tracks).toEqual([{ kind: "corner", ...CORNER_ASK }]);
     });
 
     it("asks the splits of both its boundaries equal on a double-click, its own segments alone with ⌥", async () => {

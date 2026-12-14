@@ -419,7 +419,9 @@ button.deck__ws-name--up:hover {
    gaps share, the margin the gap less the zone, halved, on each axis: it
    reaches 7px into each tile's corner, where the tile's rounding leaves
    little. Above the dividers' handles, so a press in that square drags the
-   corner and one beside it still drags a divider. No mark: the cursor and
+   corner and one beside it still drags a divider. Two corners nearer than
+   that share part of their squares: a press there is the nearer corner's
+   (cornerNearest), whichever handle lies on top. No mark: the cursor and
    the tip say what it is. */
 .deck__corner {
   position: absolute;
