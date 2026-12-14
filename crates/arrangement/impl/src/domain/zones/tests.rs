@@ -248,6 +248,14 @@ fn the_six_zones_of_every_target_cover_its_tile_with_no_gap_and_no_overlap() {
             holding(Shape::Even, &[1, 2, 3, 4, 5, 6, 7], CELL),
             ask(&[1, 2, 3, 4, 5, 6, 7], &[], 7, LEAST_STAGE),
         ),
+        // Tiles too small for their border and header: 14 px tall, 1 px
+        // wide.
+        two(stacked(), 742.0, 40.0),
+        two(
+            Shape::Custom(split(Axis::Across, vec![(1.0, leaf(1)), (1.0, leaf(2))])),
+            20.0,
+            470.0,
+        ),
     ];
     for (state, asked) in pictures {
         let zones = zones(&state, &asked).expect("zones");
@@ -387,9 +395,13 @@ fn two(shape: Shape, width: f64, height: f64) -> (State, ZonesAsk) {
     (holding(shape, &[1, 2], CELL), ask(&[1, 2], &[], 2, area))
 }
 
+/// Team 1 of two, 1 over 2.
+fn stacked() -> Shape {
+    Shape::Custom(split(Axis::Down, vec![(1.0, leaf(1)), (1.0, leaf(2))]))
+}
+
 #[test]
 fn beside_with_a_half_under_20_columns_or_4_rows_has_no_room() {
-    let stacked = || Shape::Custom(split(Axis::Down, vec![(1.0, leaf(1)), (1.0, leaf(2))]));
     // Side by side, each half's hole is (width − 18) / 2 − 2 px wide: 160
     // px hold 20 columns of 8, 159.5 hold 19.
     for (width, cols, room) in [(342.0, 20, true), (341.0, 19, false)] {

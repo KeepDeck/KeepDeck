@@ -16,8 +16,9 @@
 //!   but never deeper than [`STRIP`], its border with it, stands the moved
 //!   tile beside it on that side. The left and right strips run the body's
 //!   whole height, the top and bottom ones lie between them. The six cover
-//!   the tile with no gap and no overlap; the moved tile has none, nor have
-//!   the grid's gaps and padding.
+//!   the tile with no gap and no overlap — a tile too small for its border
+//!   and header too, its hole of no size inside it; the moved tile has none,
+//!   nor have the grid's gaps and padding.
 //! - A SWAP TRADES TWO LEAVES: the two panes trade places, each share stays
 //!   where it was.
 //! - BESIDE HALVES THE TARGET. The moved tile leaves its place, its group
@@ -419,14 +420,19 @@ fn rect_of(frame: &Frame, tile: &Tile, area: &StageArea, shelf: f64) -> BoxRect 
 /// The six zones of a tile standing at `tile`, its hole where `chrome`
 /// stands it inside the tile ([`inset`]): the header and the centre, which
 /// swap, and the strip along each edge of the hole — left, right, top,
-/// bottom — each with what it does.
+/// bottom — each with what it does. A tile too small for its border and
+/// header has a hole of no size inside it, and its zones stay on it.
 fn six(tile: BoxRect, chrome: &Chrome) -> [(How, Vec<BoxRect>); 5] {
     let inset = inset(chrome);
+    let (left, top) = (
+        (tile.left + inset.left).min(tile.right),
+        (tile.top + inset.top).min(tile.bottom),
+    );
     let hole = BoxRect {
-        left: tile.left + inset.left,
-        top: tile.top + inset.top,
-        right: tile.right - inset.right,
-        bottom: tile.bottom - inset.bottom,
+        left,
+        top,
+        right: (tile.right - inset.right).max(left),
+        bottom: (tile.bottom - inset.bottom).max(top),
     };
     let deep = |extent: f64| (STRIP_SHARE * extent).min(STRIP);
     let (dx, dy) = (deep(hole.right - hole.left), deep(hole.bottom - hole.top));
