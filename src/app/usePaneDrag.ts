@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { pathsAreImages } from "../ipc/app";
-import { useDragManager } from "../ui/dragManager";
+import { STAGE_DRAG_START_PX, useDragManager } from "../ui/dragManager";
 import { deliverPathsToPoint } from "./dragDrop";
 
 /**
@@ -24,7 +24,6 @@ import { deliverPathsToPoint } from "./dragDrop";
  * focus it.
  */
 const DRAG_PATH_ATTR = "data-kd-drag-path";
-const DRAG_THRESHOLD_PX = 5;
 
 export function usePaneDrag(onDropped: (paneId: string) => void) {
   const drags = useDragManager();
@@ -47,7 +46,7 @@ export function usePaneDrag(onDropped: (paneId: string) => void) {
       if (!path) return;
       const started = drags.start(event, {
         source: path,
-        startThresholdPx: DRAG_THRESHOLD_PX,
+        startThresholdPx: STAGE_DRAG_START_PX,
         onStart: () => {
           dropGhost();
           ghost = makeGhost(path);

@@ -10,6 +10,11 @@ import {
 } from "react";
 import { browserClock, reducedMotion } from "@keepdeck/ui-kit/tween";
 
+/** How far a press on the stage goes before it is a drag, px: short of it,
+ * it stays a click. One for every drag the stage takes — a path dragged
+ * onto a pane, a divider. */
+export const STAGE_DRAG_START_PX = 5;
+
 export interface DragPoint {
   x: number;
   y: number;
