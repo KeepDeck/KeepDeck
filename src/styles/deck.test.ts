@@ -322,12 +322,12 @@ describe("the workspace strip's open column", () => {
   });
 });
 
-describe("a divider's handle", () => {
-  /** A length in px, its sign kept. */
-  const length = (value: string) => Number(/^(-?\d+(?:\.\d+)?)px$/.exec(value)?.[1]);
-  /** The gap the grid lays between two tiles. */
-  const gap = length(ruleBody(deck, ".deck__grid").gap);
+/** A length in px, its sign kept; a bare 0 is none. */
+const length = (value: string) => (value === "0" ? 0 : Number(/^(-?\d+(?:\.\d+)?)px$/.exec(value)?.[1]));
+/** The gap the grid lays between two tiles. */
+const gap = length(ruleBody(deck, ".deck__grid").gap);
 
+describe("a divider's handle", () => {
   it("catches a press in a zone 10px deep, centred in the gap between two tiles", () => {
     // Its place along the lines is the frame's (dividerStyle): its line is
     // where the part before it ends, the gap past it. The margin centres the
@@ -352,6 +352,28 @@ describe("a divider's handle", () => {
     expect(ruleBody(deck, ".deck__divider:hover .deck__divider-zone,\n.deck__divider:active .deck__divider-zone").opacity).toBe("1");
     expect(ruleBody(deck, ".deck__divider--across .deck__divider-zone")["flex-direction"]).toBe("column");
     expect(ruleBody(deck, ".deck__divider-dot")["background-color"]).toBe("var(--kd-text-3)");
+  });
+});
+
+describe("a corner's handle", () => {
+  const corner = ruleBody(deck, ".deck__corner");
+
+  it("catches a press in a zone a divider's depth both ways, centred in the square the two gaps share", () => {
+    // Its place is the frame's (cornerPlaces): on the line of each boundary,
+    // the gaps past them. The margin centres the zone in their square.
+    expect(corner).toMatchObject({ position: "absolute", display: "flex" });
+    const [top, right, bottom, left] = corner.margin.split(/\s+/).map(length);
+    expect([right, bottom]).toEqual([0, 0]);
+    expect(length(corner.width)).toBe(10);
+    expect(left + length(corner.width) / 2).toBe(gap / 2);
+    expect(length(corner.height)).toBe(10);
+    expect(top + length(corner.height) / 2).toBe(gap / 2);
+    expect(ruleBody(deck, ".deck__corner-zone").flex).toBe("1");
+  });
+
+  it("stands over the dividers' handles it crosses, and says it drags every way", () => {
+    expect(Number(corner["z-index"])).toBeGreaterThan(Number(ruleBody(deck, ".deck__divider")["z-index"]));
+    expect(corner.cursor).toBe("move");
   });
 });
 

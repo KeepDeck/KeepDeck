@@ -412,6 +412,27 @@ button.deck__ws-name--up:hover {
   background-color: var(--kd-text-3);
 }
 
+/* A corner's handle (Corner.tsx), where the gaps of the open team's two
+   boundaries cross. Where it stands is the frame's (cornerPlaces): on the
+   line of each. Its zone is a divider's depth both ways — 10px square,
+   centred in the 6px square the gaps share, the margin the gap less the
+   zone, halved, on each axis. Above the dividers' handles, so a press in
+   that square drags the corner and one beside it still drags a divider.
+   No mark: the cursor and the tip say what it is. */
+.deck__corner {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  width: 10px;
+  height: 10px;
+  margin: -2px 0 0 -2px;
+  cursor: move;
+}
+/* The handle's tip answers anywhere in the zone, so its anchor fills it. */
+.deck__corner-zone {
+  flex: 1;
+}
+
 /* What a divider's gesture says on the tiles (GestureLabels.tsx), over the
    stage while one lasts: in the grid's box, on the grid's own lines — the
    gesture's line the drag writes there moves these boxes with the tiles.
