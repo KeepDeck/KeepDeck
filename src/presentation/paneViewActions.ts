@@ -1,5 +1,5 @@
 import type { PaneInputFocusPort } from "./paneInputFocusController";
-import { findPane, findWorkspace, spotlightOn, stagePanes, type DeckState } from "../domain/deck";
+import { findPane, findWorkspace, stagePanes, type DeckState } from "../domain/deck";
 import type { ShapeAsk, ShapeResult } from "./stage/afterShape";
 import { onLoan, resolveSelectedPaneId } from "./stage/onStage";
 import { flipSpotlightOn, maximizedOn, settleLoneLoanOn, unhideOn, type UnhideSteps } from "./stage/unhide";
@@ -40,9 +40,7 @@ export function revealOn(steps: RevealSteps & UnhideSteps, workspaceId: string, 
   // Read again: bringing the pane back (`unhideOn`) ends its grid's
   // maximize, and a spotlight decided from the earlier snapshot would bring
   // back a focus that was meant to go.
-  const now = steps.getSnapshot();
-  const ws = findWorkspace(now.workspaces, workspaceId);
-  const maximized = ws ? spotlightOn(ws, now.viewByWs[workspaceId]?.focus, paneId) : null;
+  const maximized = team ? maximizedOn(steps.getSnapshot(), workspaceId, team.teamId) : null;
   if (maximized && maximized !== paneId) {
     // Preserve fullscreen semantics by switching its spotlight to the
     // addressed pane instead of silently dropping back to the grid.
