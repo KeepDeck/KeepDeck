@@ -15,7 +15,7 @@ import type { Frame } from "../../ipc/generated/arrangement/Frame";
 import type { How } from "../../ipc/generated/arrangement/How";
 import type { Lands } from "../../ipc/generated/arrangement/Lands";
 import type { Zones } from "../../ipc/generated/arrangement/Zones";
-import { gridText, MOVE_WORDS } from "../arrangementWords";
+import { MOVE_WORDS } from "../arrangementWords";
 
 /** A rectangle in viewport CSS pixels. */
 export interface Rect {
@@ -155,7 +155,7 @@ export function dropPreview(zones: Zones, aim: MoveAim | null, nameOf: (paneId: 
         outlines: aim.lands.tiles.map((tile) => ({
           key: tile.pane,
           rect: tile.rect,
-          text: `${nameOf(tile.pane)} ${gridText(tile.grid)}`,
+          text: MOVE_WORDS.landed(nameOf(tile.pane), tile.grid),
           source: tile.pane === zones.source,
         })),
       };

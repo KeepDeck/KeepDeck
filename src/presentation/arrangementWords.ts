@@ -4,7 +4,7 @@
  * — the items of its ⋯, why one is not offered, what its Undo takes back,
  * its custom-layout mark; a divider — its hint, and what its gesture says
  * on the tiles; a corner's hint; and what a tile moved by its header says
- * on the target it has no room on. The arrangement's machine and the
+ * on the tiles it lays anew, and on the target it has no room on. The arrangement's machine and the
  * page's doors to it hand over codes, never English; every surface that
  * tells a person of one says these words.
  */
@@ -135,10 +135,13 @@ export function changeText(kind: UndoKind, nameOf: (paneId: string) => string | 
   }
 }
 
-/** What a tile moved by its header says: on a target where a half would
- * fall under its least size, that a release there has no room — the words
- * the machine's refusal of such a release says too. */
+/** What a tile moved by its header says: each tile a release lays anew,
+ * where it lands, by its name and the grid it holds there — "impl-2
+ * 33×15"; on a target where a half would fall under its least size, that a
+ * release there has no room — the words the machine's refusal of such a
+ * release says too. */
 export const MOVE_WORDS = {
+  landed: (name: string, grid: Grid) => `${name} ${gridText(grid)}`,
   noRoom: "No room",
 } as const;
 

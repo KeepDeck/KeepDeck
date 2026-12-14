@@ -177,6 +177,11 @@ describe("a corner's words", () => {
 });
 
 describe("a moved tile's words", () => {
+  it("say a tile a release lays anew by its name and the grid it holds where it lands, as a divider's label says a grid", () => {
+    expect(MOVE_WORDS.landed("impl-2", { cols: 33, rows: 15 })).toBe("impl-2 33×15");
+    expect(MOVE_WORDS.landed("lead", { cols: 102, rows: 52 })).toBe(`lead ${gridText({ cols: 102, rows: 52 })}`);
+  });
+
   it("say a target with no room as the plan words it", () => {
     expect(MOVE_WORDS.noRoom).toBe("No room");
   });
