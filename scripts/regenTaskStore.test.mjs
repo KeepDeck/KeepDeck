@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -36,6 +36,36 @@ describe("regen-task-store", () => {
       expect(run.status).toBe(1);
     } finally {
       rmSync(bin, { recursive: true, force: true });
+    }
+  });
+  it("checks all wire directories from one fresh export without running Cargo again", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kd-exports-"));
+    const fresh = join(dir, "generated");
+    try {
+      // The two tools are the only boundary. Use the actual committed files.
+      for (const [command, body] of [
+        ["rustfmt", "exit 0"],
+        ["diesel", 'if [ "$1" = print-schema ]; then cat src/infrastructure/store/schema.rs; fi'],
+        ["cargo", "exit 99"],
+      ]) {
+        writeFileSync(join(dir, command), "#!/bin/sh\n" + body + "\n", { mode: 0o755 });
+      }
+      const run = () => spawnSync("/bin/bash", [join(REPO, "scripts/regen-task-store.sh"), "--check", fresh], {
+        env: { ...process.env, PATH: dir + ":/usr/bin:/bin" }, encoding: "utf8",
+      });
+      cpSync(join(REPO, "src/ipc/generated"), fresh, { recursive: true });
+      const pass = run();
+      expect(pass.status, pass.stdout + pass.stderr).toBe(0);
+      const extra = join(fresh, "terminal", "Extra.ts");
+      writeFileSync(extra, "export type Extra = bigint;");
+      expect(run().stderr).toContain("bigint");
+      writeFileSync(extra, "export type Extra = number;");
+      expect(run().status).toBe(1);
+      rmSync(extra);
+      rmSync(join(fresh, "lifecycle", "Answer.ts"));
+      expect(run().status).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
