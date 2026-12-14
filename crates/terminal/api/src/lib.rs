@@ -2,7 +2,7 @@
 
 mod cells;
 
-pub use cells::{cells_in, cells_of, Fit};
+pub use cells::{cells_in, cells_of, hole_for, Fit};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

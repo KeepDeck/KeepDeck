@@ -1,4 +1,6 @@
-use super::{cells_in, cells_of, Fit};
+use proptest::prelude::*;
+
+use super::{cells_in, cells_of, hole_for, Fit};
 use crate::{CellFacts, CellMetrics, Grid, HoleForm, StageArea};
 
 const CELL: CellMetrics = CellMetrics {
@@ -162,4 +164,71 @@ fn not_a_number_and_a_negative_count_stand_at_the_floor() {
     );
     // 10 CSS px beside a 15 px track: a count below none.
     assert_eq!(cells_of(10.0, 480.0, &facts(2.0, 15.0)), not_whole(1, 30));
+}
+
+#[test]
+fn the_least_hole_for_a_grid_is_its_cells_over_the_scale_and_the_track_beside_its_width() {
+    // 40 columns of 16 physical px at 2× are 320 CSS px, 8 rows of 32 are 128.
+    let grid = Grid { cols: 40, rows: 8 };
+    assert_eq!(hole_for(grid, &facts(2.0, 0.0)), (320.0, 128.0));
+    // The track stands beside the width only.
+    assert_eq!(hole_for(grid, &facts(2.0, 15.0)), (335.0, 128.0));
+    let (width, height) = hole_for(grid, &facts(2.0, 15.0));
+    assert_eq!(cells_of(width, height, &facts(2.0, 15.0)), whole(40, 8));
+    assert_eq!(
+        cells_of(width - 0.01, height - 0.01, &facts(2.0, 15.0)),
+        whole(39, 7)
+    );
+}
+
+#[test]
+fn the_least_hole_is_the_float_the_count_first_holds_the_grid_at() {
+    // 7 cells of 17 at 1.5×: 7 · 17 / 1.5 is a float short of what the count
+    // holds 7 at, or past it — the hole is the one the count first does.
+    let facts = CellFacts {
+        cell: CellMetrics {
+            width: 17,
+            height: 17,
+        },
+        scale: 1.5,
+        track: 0.3,
+    };
+    for n in 1..=400 {
+        let (width, height) = hole_for(Grid { cols: n, rows: n }, &facts);
+        let fit = cells_of(width, height, &facts);
+        assert_eq!(fit.grid, Grid { cols: n, rows: n }, "{n}");
+        let below = cells_of(width.next_down(), height.next_down(), &facts);
+        assert!(
+            below.grid.cols < n && below.grid.rows < n || !below.whole,
+            "{n}: {below:?}"
+        );
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// Whatever the display's cell, scale and track, the least hole for a
+    /// grid holds that grid whole, and a hole a hundredth of a px smaller
+    /// either way holds fewer cells that way.
+    #[test]
+    fn the_least_hole_for_a_grid_holds_it_and_a_smaller_one_holds_fewer(
+        cols in 2u16..=1000,
+        rows in 2u16..=500,
+        cell_width in 1u32..=64,
+        cell_height in 1u32..=128,
+        scale in prop::sample::select(vec![1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]),
+        track in 0.0f64..=20.0,
+    ) {
+        let facts = CellFacts {
+            cell: CellMetrics { width: cell_width, height: cell_height },
+            scale,
+            track,
+        };
+        let grid = Grid { cols, rows };
+        let (width, height) = hole_for(grid, &facts);
+        prop_assert_eq!(cells_of(width, height, &facts), Fit { grid, whole: true });
+        prop_assert!(cells_of(width - 0.01, height, &facts).grid.cols < cols);
+        prop_assert!(cells_of(width, height - 0.01, &facts).grid.rows < rows);
+    }
 }

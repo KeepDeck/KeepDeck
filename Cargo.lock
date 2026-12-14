@@ -3217,6 +3217,7 @@ name = "keepdeck-terminal-api"
 version = "0.1.0"
 dependencies = [
  "keepdeck-purity",
+ "proptest",
  "serde",
  "ts-rs",
 ]

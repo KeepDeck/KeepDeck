@@ -13,3 +13,5 @@ ts-rs = "12"
 [dev-dependencies]
 # The crate held pure, read from its source.
 keepdeck-purity = { path = "../../keepdeck-purity" }
+# The least hole for a grid checked over cells, scales and tracks drawn.
+proptest = { version = "1", default-features = false, features = ["std"] }
