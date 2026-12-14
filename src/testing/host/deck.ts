@@ -30,6 +30,7 @@ import type { WindowPhase } from "../../ipc/generated/window/WindowPhase";
 import type { PaneLaunch, PaneSessionState, PaneSpawnSpec, PtyManager } from "../../app/ptyManager";
 import { probeChrome } from "../../app/arrangementFeed";
 import type { AppRuntime } from "../../app/runtime";
+import { shownFrame } from "../../app/stageGesture";
 import { dockColumn, dockFactsOf } from "../../presentation/stage/dockColumn";
 import { BRIDGE_ENV, type SpawnPlan } from "../../app/spawnSpecs/plans";
 import { px, readStyles, ruleBody, styledDocument } from "../../styles/testSupport";
@@ -666,12 +667,14 @@ export async function startDeck(
       })
       .map((shown, i) => ({ ...shown, rect: { x: 0, y: i * VIEW.height, ...VIEW } }));
   /** The terminal of each pane on a tile of the workspace on screen, in its
-   * tile's hole as the stage's frame gives it — its form, its box at the
-   * stage's `area` — one under another; none without an area measured. */
+   * tile's hole as the frame its stage shows gives it (`shownFrame`: the
+   * press's picture while a divider's gesture is pinned there) — its form,
+   * its box at the stage's `area` — one under another; none without an
+   * area measured. */
   const onTiles = (area: StageArea | null): Laid[] => {
     const deck = runtime.deckStore.getSnapshot();
     const ws = deck.workspaces.find((candidate) => candidate.id === deck.activeId);
-    const shown = ws && area ? runtime.stageFrames.of(ws, deck.viewByWs[ws.id]) : null;
+    const shown = ws && area ? shownFrame(runtime.stageFrames, runtime.stageGesture, ws, deck.viewByWs[ws.id]) : null;
     if (shown === null || area === null) return [];
     return shown.frame.tiles
       .flatMap(({ pane, hole }) => {

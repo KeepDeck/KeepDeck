@@ -8,6 +8,9 @@ import { createDeckStore, type DeckStore } from "./deckStore";
 import { AppRuntimeProvider } from "./runtimeContext";
 import { createStageFrames, type StageFrames } from "./stageFrames";
 import { frameDoor, type FrameDoor } from "./stageFrames.test-support";
+import { createStageGesture, type StageGesture } from "./stageGesture";
+import { PRESS, trackDoor } from "./stageGesture.test-support";
+import { createStageMeasure } from "./stageMeasure";
 import { useStageFrame } from "./useStageFrame";
 
 /** The deck as it was saved: one workspace, its team of two open. */
@@ -26,6 +29,7 @@ describe("useStageFrame", () => {
   let store: DeckStore;
   let door: FrameDoor;
   let frames: StageFrames;
+  let gesture: StageGesture;
   /** What the stage was told on its last render: whether it shows. */
   let shows: boolean | null;
   /** The frame the stage read on its last render for the deck's first
@@ -43,7 +47,7 @@ describe("useStageFrame", () => {
 
   const render = (ready: boolean) =>
     act(() =>
-      root.render(createElement(AppRuntimeProvider, { runtime: { stageFrames: frames } }, createElement(Stage, { ready }))),
+      root.render(createElement(AppRuntimeProvider, { runtime: { stageFrames: frames, stageGesture: gesture } }, createElement(Stage, { ready }))),
     );
 
   beforeEach(async () => {
@@ -57,11 +61,17 @@ describe("useStageFrame", () => {
     door = frameDoor();
     frames = createStageFrames({ deck: store, door: door.door, feed: { taken: () => Promise.resolve(), subscribe: () => () => {} } });
     frames.start();
+    // A divider's gesture over doors of its own, on a stage measured: its
+    // track and frames answered at once.
+    const measure = createStageMeasure();
+    measure.set({ area: { width: 1200, height: 800 }, n: null, dock: false });
+    gesture = createStageGesture({ track: trackDoor().door, frame: frameDoor().door, stage: { shape: () => new Promise(() => {}) }, measure });
     await flush();
   });
 
   afterEach(() => {
     act(() => root.unmount());
+    gesture.dispose();
     frames.dispose();
     document.body.innerHTML = "";
   });
@@ -113,5 +123,23 @@ describe("useStageFrame", () => {
       await flush();
     });
     expect(frame?.ask.view.hidden).toEqual(["pane-2"]);
+  });
+
+  it("reads the press's picture of a divider's gesture in place of the workspace's frame while one is pinned, and the frame again once it goes", async () => {
+    store.dispatch({ type: "hydrate", state: SAVED });
+    await flush();
+    render(true);
+    const laid = frame;
+    expect(laid).not.toBeNull();
+
+    await act(async () => {
+      gesture.start(PRESS);
+      await flush();
+    });
+    expect(gesture.getSnapshot()).not.toBeNull();
+    expect(frame).toBe(gesture.getSnapshot());
+
+    act(() => gesture.cancel());
+    expect(frame).toBe(laid);
   });
 });
