@@ -190,10 +190,11 @@ describe("application controller", () => {
       roles: noRoles,
       teamsIn: async () => [],
     });
-    controller.bindUi(ui());
+    const view = ui();
+    controller.bindUi(view);
     controller.start();
     disposals.push(() => controller.dispose());
-    return { deck, registry, focus, show, reveal };
+    return { deck, registry, focus, show, reveal, view };
   }
 
   it("shows a pane the person addresses through a plugin — the voice — as a tray chip does: into the maximize up on its grid, on loan to it, then selected and given the keyboard", async () => {
@@ -214,8 +215,8 @@ describe("application controller", () => {
     expect(reveal).not.toHaveBeenCalled();
   });
 
-  it("reveals a pane an agent addresses from its pane, as an agent's tool always has: the maximize comes down, then selected and given the keyboard", async () => {
-    const { deck, registry, focus, show, reveal } = commandsUnderMaximize();
+  it("reveals a pane an agent addresses from its pane, as an agent's tool always has: the maximize comes down, then selected and given the keyboard, the form of a new workspace closed", async () => {
+    const { deck, registry, focus, show, reveal, view } = commandsUnderMaximize();
 
     const result = await registry.execute(
       "agent.focus",
@@ -226,6 +227,7 @@ describe("application controller", () => {
     expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "pane-3" } });
     await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-3"));
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
+    expect(view.setCreating).toHaveBeenCalledExactlyOnceWith(false);
     expect(reveal).toHaveBeenCalledWith("ws-1", "pane-3");
     expect(show).not.toHaveBeenCalled();
   });
