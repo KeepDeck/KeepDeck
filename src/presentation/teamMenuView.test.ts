@@ -231,13 +231,13 @@ describe("the lines of a team's shape", () => {
     }
   });
 
-  it("word each line: the lead by its name, Undo by what it takes back", () => {
+  it("word each line: lead + others by its own name, never its lead's pane's — a terminal's title, maybe — and Undo by what it takes back", () => {
     const labels = (heard: TeamShape) => teamMenuViewOf(ws(), attached, live, "crumb", heard, names).slice(-3).map((item) => item.label);
-    expect(labels(shape())).toEqual(["Even grid", "Claude 1 + others", "Undo"]);
-    // No lead, or one with no name to give — it left the team.
+    expect(labels(shape())).toEqual(["Even grid", "Lead + others", "Undo"]);
+    // No lead, or one that left the team: the same words.
     expect(labels(shape({ lead: null }))[1]).toBe("Lead + others");
     expect(labels(shape({ lead: "gone" }))[1]).toBe("Lead + others");
-    expect(labels(shape({ undo: { kind: "leadOthers", lead: "p2" } }))[2]).toBe("Undo Claude 2 + others");
+    expect(labels(shape({ undo: { kind: "leadOthers", lead: "p2" } }))[2]).toBe("Undo Lead + others");
     expect(labels(shape({ undo: { kind: "evenGrid" } }))[2]).toBe("Undo Even grid");
     expect(labels(shape({ undo: { kind: "moved", pane: "p2" } }))[2]).toBe("Undo Moved");
     expect(labels(shape({ undo: { kind: "swapped", pane: "p2" } }))[2]).toBe("Undo Swapped");

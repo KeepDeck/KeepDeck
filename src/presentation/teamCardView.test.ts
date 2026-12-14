@@ -230,8 +230,8 @@ describe("a card's menu", () => {
     const shaped = (menu: (typeof cards)[number]["menu"]) => menu.slice(-3).map(({ action, label, refusal, separatorBefore }) => [action, label, refusal, separatorBefore]);
     expect(shaped(cards[0].menu)).toEqual([
       ["even-grid", "Even grid", null, true],
-      ["lead-others", "Claude 1 + others", null, false],
-      ["undo", "Undo Claude 1 + others", null, false],
+      ["lead-others", "Lead + others", null, false],
+      ["undo", "Undo Lead + others", null, false],
     ]);
     // The other team's shape is not heard yet.
     expect(shaped(cards[1].menu)).toEqual([

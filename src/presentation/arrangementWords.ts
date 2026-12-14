@@ -83,7 +83,9 @@ export function shapeRefusalText(refusal: Refusal): string {
  * mark a custom layout wears on its crumb. */
 export const SHAPE_WORDS = {
   evenGrid: "Even grid",
-  leadOthers: (name: string) => `${name} + others`,
+  /** The team laid around its lead, named for what it does — never by the
+   * lead's pane, whose name may be its terminal's title. */
+  leadOthers: "Lead + others",
   /** Members minimized, by the words that name them. */
   minimized: (members: string) => `Minimized ${members}`,
   /** A divider or a corner dragged or double-clicked. */
@@ -94,9 +96,6 @@ export const SHAPE_WORDS = {
   swapped: "Swapped",
   undo: "Undo",
   undoOf: (change: string) => `Undo ${change}`,
-  /** The lead lead + others is named by when its pane has no name to give —
-   * it left the team. */
-  noLeadName: "Lead",
   /** Why the shape's items wait: the team's shape is not heard yet, or the
    * machine has not read its shapes' file. */
   notReady: "The layout is not ready yet.",
@@ -123,7 +122,7 @@ export function changeText(kind: UndoKind, nameOf: (paneId: string) => string | 
     case "evenGrid":
       return SHAPE_WORDS.evenGrid;
     case "leadOthers":
-      return SHAPE_WORDS.leadOthers(nameOf(kind.lead) ?? SHAPE_WORDS.noLeadName);
+      return SHAPE_WORDS.leadOthers;
     case "minimized":
       return SHAPE_WORDS.minimized(membersText(kind.panes, nameOf));
     case "resized":

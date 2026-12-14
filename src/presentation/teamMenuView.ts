@@ -166,8 +166,8 @@ function offerRefusal(offer: Offer | null): string | null {
   return offer.kind === "refused" ? shapeRefusalText(offer.refusal) : null;
 }
 
-/** A line of the team's shape: its label — lead + others names the lead,
- * Undo what it takes back — and its refusal. A pane is named by `nameOf`. */
+/** A line of the team's shape: its label — Undo names what it takes back —
+ * and its refusal. A pane is named by `nameOf`. */
 function shapeLine(
   action: ShapeMenuAction,
   shape: TeamShape | null,
@@ -176,11 +176,8 @@ function shapeLine(
   switch (action) {
     case "even-grid":
       return { label: SHAPE_WORDS.evenGrid, refusal: offerRefusal(shape?.offers.even ?? null) };
-    case "lead-others": {
-      const lead = shape?.lead ?? null;
-      const name = (lead === null ? null : nameOf(lead)) ?? SHAPE_WORDS.noLeadName;
-      return { label: SHAPE_WORDS.leadOthers(name), refusal: offerRefusal(shape?.offers.leadOthers ?? null) };
-    }
+    case "lead-others":
+      return { label: SHAPE_WORDS.leadOthers, refusal: offerRefusal(shape?.offers.leadOthers ?? null) };
     case "undo": {
       const undo = shape?.undo ?? null;
       const label = undo === null ? SHAPE_WORDS.undo : SHAPE_WORDS.undoOf(changeText(undo, nameOf));

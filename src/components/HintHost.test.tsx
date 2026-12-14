@@ -45,7 +45,7 @@ describe("HintHost", () => {
 
   it("says the plaque's change, a pane by the name it is given, and its Undo — whose click asks Undo of the plaque", () => {
     act(() => channel.show(PLAQUE));
-    expect(region()[0].textContent).toBe("lead + othersUndo");
+    expect(region()[0].textContent).toBe("Lead + othersUndo");
     expect([...buttons()].map((button) => button.textContent)).toEqual(["Undo"]);
     expect(onUndo).not.toHaveBeenCalled();
     act(() => buttons()[0].click());

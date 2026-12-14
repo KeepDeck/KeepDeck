@@ -81,7 +81,7 @@ describe("a team's shape words", () => {
 
   it("name the items of a team's ⋯", () => {
     expect(SHAPE_WORDS.evenGrid).toBe("Even grid");
-    expect(SHAPE_WORDS.leadOthers("lead")).toBe("lead + others");
+    expect(SHAPE_WORDS.leadOthers).toBe("Lead + others");
     expect(SHAPE_WORDS.undo).toBe("Undo");
     expect(SHAPE_WORDS.undoOf("Even grid")).toBe("Undo Even grid");
   });
@@ -99,8 +99,8 @@ describe("a team's shape words", () => {
       expect(changeText({ kind: "evenGrid" }, nameOf)).toBe("Even grid");
     });
 
-    it("says lead + others by its lead's name, or as Lead + others once the lead has none to give", () => {
-      expect(changeText({ kind: "leadOthers", lead: "pane-1" }, nameOf)).toBe("lead + others");
+    it("says lead + others as its item says it, never by its lead's pane's name — a terminal's title, maybe", () => {
+      expect(changeText({ kind: "leadOthers", lead: "pane-1" }, nameOf)).toBe("Lead + others");
       expect(changeText({ kind: "leadOthers", lead: "pane-9" }, nameOf)).toBe("Lead + others");
     });
 

@@ -1275,8 +1275,9 @@ describe("DeckStage — the teams level", () => {
     const open = () => act(() => present(card("team-1").querySelector<HTMLButtonElement>("button[aria-label='Team api actions']"), "the api menu").click());
     open();
     const items = () => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")];
-    // The lead by its name on the stage; a rule before the shape's lines.
-    expect(menuItems().slice(-3)).toEqual(["Even gridAlready an even grid", "Codex 1 + others", "UndoNothing to undo"]);
+    // Lead + others by its own name, not the lead's on the stage; a rule
+    // before the shape's lines.
+    expect(menuItems().slice(-3)).toEqual(["Even gridAlready an even grid", "Lead + others", "UndoNothing to undo"]);
     expect(document.querySelectorAll("[role='separator']")).toHaveLength(1);
     act(() => items()[items().length - 3].click());
     expect(callbacks.onShapeTeam).not.toHaveBeenCalled();
