@@ -160,7 +160,7 @@ describe("a chip's preview", () => {
     deck.door.release();
     await flush();
 
-    expect(deck.door.calls.at(-1)).toEqual([
+    expect(deck.door.calls[deck.door.calls.length - 1]).toEqual([
       {
         team: "team-1",
         members: ["pane-1", "pane-2", "pane-3"],
