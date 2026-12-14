@@ -205,3 +205,28 @@ describe("afterShapeOn beside a member on loan to the maximize, alone on its gri
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: [still] });
   });
 });
+
+describe("afterShapeOn after a tile moved by its header", () => {
+  it.each([
+    ["moved beside another", { kind: "moved", pane: "pane-3" }],
+    ["swapped with another", { kind: "swapped", pane: "pane-3" }],
+  ] as const)("gives the keyboard to the tile %s", (_, step) => {
+    const deck = deckWith({ select: "pane-1" });
+
+    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", { kind: "applied", step }, "divider");
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
+  });
+
+  it.each([
+    ["unchanged", { kind: "unchanged" }],
+    ["undone", { kind: "undone", unhide: [] }],
+  ] as [string, Shaped][])("leaves the keyboard where it is when the move came back %s", (_, outcome) => {
+    const deck = deckWith({ select: "pane-1" });
+    const before = deck.getSnapshot();
+
+    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", outcome, "divider");
+
+    expect(deck.getSnapshot()).toBe(before);
+  });
+});

@@ -1,17 +1,19 @@
 /**
  * The view after a team's shape changed, or was asked to: what the person
  * sees once the arrangement answered an item of the team's ⋯, a divider's
- * release or double-click, or the plaque's Undo — the team opened when its
- * card asked, the members the outcome brings back shown, those a divider's
- * release took past their minimum minimized, and the team's maximize ended,
- * so the shape is seen. The machine decides the shape; this decides the view
- * around it, and the stage's writer takes the steps.
+ * release or double-click, a tile's release by its header, or the plaque's
+ * Undo — the team opened when its card asked, the members the outcome
+ * brings back shown, those a divider's release took past their minimum
+ * minimized, the team's maximize ended, so the shape is seen, and the tile
+ * moved given the keyboard. The machine decides the shape; this decides the
+ * view around it, and the stage's writer takes the steps.
  */
 import type { Intent } from "../../ipc/generated/arrangement/Intent";
 import type { Outcome } from "../../ipc/generated/arrangement/Outcome";
 import type { Refusal } from "../../ipc/generated/arrangement/Refusal";
 import type { FrameFaultCode } from "../arrangementWords";
 import type { RevealSteps } from "../paneViewActions";
+import { afterMoveOn } from "./afterMove";
 import { minimizeOn, type MinimizeSteps } from "./minimize";
 import { endMaximizeOn, settleLoneLoanOn, unhideOn, type UnhideSteps } from "./unhide";
 
@@ -53,7 +55,8 @@ export type ShapeSteps = UnhideSteps & MinimizeSteps & Pick<RevealSteps, "open">
  * each member as View ▸ Minimize Agent minimizes it (`minimizeOn`) — by its
  * one rule, the last on its grid kept there — the keyboard of one selected
  * going to the first member left on the grid; the team's maximize ended,
- * so the shape is seen. */
+ * so the shape is seen; and the keyboard given to a tile moved by its
+ * header (`afterMoveOn`), last, so nothing after takes it away. */
 export function afterShapeOn(
   steps: ShapeSteps,
   workspaceId: string,
@@ -76,6 +79,7 @@ export function afterShapeOn(
   // Every outcome, unchanged too: each item ends the maximize, so what it
   // made — or kept — is seen.
   endMaximizeOn(steps, workspaceId, team);
+  afterMoveOn(steps, workspaceId, outcome);
 }
 
 /** The members `outcome` brings back onto the grid: the lead lead + others
