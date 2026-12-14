@@ -6,7 +6,7 @@
  * deck's order, and the view the stage shows them in — the members it keeps
  * off the grid and the one it shows alone. The stage asks for its open team;
  * a tile's first size, for the team of its pane, open or not. Every part is
- * read through the stage's own slice (`stage.ts`, `paneVisibility.ts`,
+ * read through the stage's own slice (`stage.ts`, `onStage.ts`,
  * `resolveFocus`, `membersOf`), the same functions the stage reads, so
  * nothing here decides anything of its own.
  */
@@ -14,7 +14,6 @@ import {
   membersOf,
   openTeamOf,
   resolveFocus,
-  visiblePanes,
   visibleWorkspaces,
   type DeckState,
   type Pane,
@@ -25,6 +24,7 @@ import type { Frame } from "../../ipc/generated/arrangement/Frame";
 import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
 import type { StageMeasure } from "../../ipc/generated/arrangement/StageMeasure";
 import type { TileAsk } from "../../ipc/generated/arrangement/TileAsk";
+import { visiblePanes } from "./onStage";
 
 /** The ask of the open team of a workspace on the stage, and its key. */
 export interface StageAsk {

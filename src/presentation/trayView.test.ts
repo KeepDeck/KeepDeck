@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  visiblePanes,
-  type Pane,
-  type PaneVisibilityView,
-} from "../domain/deck";
+import { type Pane, type PaneVisibilityView } from "../domain/deck";
+import { visiblePanes } from "./stage/onStage";
 import {
   emptyGridMessage,
   TRAY_LABELS,

@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { hiddenBy, paneOnScreen, stagePanes, type HideReason, type WorkspaceView } from "../domain/deck";
+import { hiddenBy, stagePanes, type HideReason, type WorkspaceView } from "../domain/deck";
 import { teamedWorkspace } from "../domain/deck/reducer.testSupport";
 import { deckWith, stepsOn, type ReducedDeck } from "./deckSteps.test-support";
 import { createPaneActivation, createPaneViewActions, inFrontOn, revealOn, showOn, type StageStep } from "./paneViewActions";
 import type { ShapeAsk, ShapeResult } from "./stage/afterShape";
+import { paneOnScreen } from "./stage/onStage";
 
 /** Reveal `paneId` on `deck`. */
 const reveal = (deck: ReducedDeck, paneId: string) => revealOn(stepsOn(deck), "ws-1", paneId);

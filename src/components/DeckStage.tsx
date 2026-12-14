@@ -5,7 +5,6 @@ import {
   paneExecutionCwd,
   idleReadsAsStopped,
   paneResumeSessionId,
-  visiblePanes,
   type GitPosition,
   type Pane,
   type TeamActs,
@@ -32,6 +31,7 @@ import { stageContent } from "../presentation/stageView";
 import type { ShapeAsk } from "../presentation/stage/afterShape";
 import { onGrid, type StageFrame } from "../presentation/stage/frameKey";
 import { minimizeRefusal } from "../presentation/stage/minimize";
+import { visiblePanes } from "../presentation/stage/onStage";
 import { boundaryStyle, OFF_GRID, placesOf } from "../presentation/stage/stageCss";
 import { startFreshAsks, startFreshRolesOf } from "../presentation/startFreshView";
 import { useCarried } from "../app/useRosterAnswers";

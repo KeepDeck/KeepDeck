@@ -41,12 +41,9 @@ import { tasksDoorOpen } from "./tasks/door";
 import {
   closeHotkeyTarget,
   findWorkspace,
-  maximizeHotkeyTarget,
   paneHasProcess,
   openTeamOf,
-  paneInFront,
   paneTitleIn,
-  resolveSelectedPaneId,
   stagePanes,
   visibleWorkspaces,
   type SpawnConfig,
@@ -61,7 +58,8 @@ import { readAppInfo } from "./appInfo";
 import { layering, statsDeepLinkOnScreen, tasksBoardOnScreen } from "../presentation/layering";
 import type { ShapeAsk } from "../presentation/stage/afterShape";
 import { dockFactsOf, dockShown } from "../presentation/stage/dockColumn";
-import { paneHotkeyTarget } from "../presentation/stage/hotkeyTargets";
+import { maximizeHotkeyTarget, paneHotkeyTarget } from "../presentation/stage/hotkeyTargets";
+import { paneInFront, resolveSelectedPaneId } from "../presentation/stage/onStage";
 import { anyOverlayCovers, subscribeOverlayCover } from "./overlayCover";
 import { log } from "../ipc/log";
 import { pluginCrashes, subscribePluginCrashes } from "./pluginHealth";

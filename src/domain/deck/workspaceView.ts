@@ -112,8 +112,8 @@ export function hidePaneView(
  * [`hidePaneView`], for a pane that leaves the deck and for one that wakes
  * out of the suspended tray. The other list is never touched: a pane the
  * person minimized stays minimized whatever woke it. The highlight is left
- * as it is: `resolveSelectedPaneId` reads it against what is on the grid.
- * The SAME map when none of them was on the list. */
+ * as it is: the stage's `resolveSelectedPaneId` reads it against what is on
+ * the grid. The SAME map when none of them was on the list. */
 export function unhidePaneView(
   viewByWs: WorkspaceViewMap,
   wsId: string,

@@ -1,7 +1,3 @@
-import { resolveFocus } from "./panes";
-import { visiblePanes } from "./paneVisibility";
-import type { WorkspaceView } from "./reducer";
-import { stagePanes } from "./stage";
 import { teamsOf } from "./teams/collection";
 import type { Workspace } from "./workspaces";
 
@@ -40,34 +36,4 @@ export function closeHotkeyTarget(
     return { kind: "workspace", wsId: ws.id };
   }
   return pane && { kind: "agent", ...pane };
-}
-
-/**
- * The pane the maximize hotkey should toggle. A maximized pane restores no
- * matter what the selection points at — the hotkey is a toggle, and only one
- * pane can be maximized. Otherwise the selected pane maximizes. Resolution
- * runs over the VISIBLE panes, mirroring the grid: with all-but-one minimized
- * the survivor is already full-size, and writing a focus the render masks
- * would spring a surprise maximize on the next restore. Null for a
- * visible-solo pane, a stale/absent selection among several panes, or no
- * active workspace — and at the cards level, where the slice is empty. Pure.
- */
-export function maximizeHotkeyTarget(
-  workspaces: Workspace[],
-  activeId: string,
-  viewByWs: Record<string, WorkspaceView>,
-): { wsId: string; paneId: string } | null {
-  const ws = workspaces.find((w) => w.id === activeId);
-  if (!ws) return null;
-  const view = viewByWs[ws.id];
-  const visible = visiblePanes(stagePanes(ws, view), view);
-  if (visible.length <= 1) return null;
-  const focused = resolveFocus(visible, view?.focus);
-  if (focused) return { wsId: ws.id, paneId: focused };
-  const selected =
-    visible.find((p) => p.id === view?.select) ??
-    (view?.suspendedTray?.includes(view.select ?? "")
-      ? visible[0]
-      : undefined);
-  return selected ? { wsId: ws.id, paneId: selected.id } : null;
 }

@@ -1,4 +1,5 @@
-import { findWorkspace, openTeamOf, stagePanes, visiblePanes, type DeckState, type Pane } from "../domain/deck";
+import { findWorkspace, openTeamOf, stagePanes, type DeckState, type Pane } from "../domain/deck";
+import { visiblePanes } from "./stage/onStage";
 
 /** What a pointer drag stands on: the deck's workspaces, which one is in
  * front, and each one's view. */
