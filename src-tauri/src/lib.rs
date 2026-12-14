@@ -399,6 +399,7 @@ fn compose<R: tauri::Runtime>(
             arrangement::arrangement_subscribe,
             arrangement::arrangement_frame,
             arrangement::arrangement_tile,
+            arrangement::arrangement_track,
             window_frame::window_subscribe,
             agents::agents_detect,
             agents::agents_probe_version,

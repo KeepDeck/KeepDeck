@@ -24,7 +24,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use keepdeck_arrangement::domain::chrome::{Chrome, Padding, Reference};
-use keepdeck_arrangement::domain::frame::{frame, FrameAsk, FrameRefusal, StageView};
+use keepdeck_arrangement::domain::frame::{frame, Between, FrameAsk, FrameRefusal, StageView};
+use keepdeck_arrangement::domain::gesture::{track, TrackAsk, TrackRefusal};
 use keepdeck_arrangement::domain::lead::lead_others;
 use keepdeck_arrangement::domain::machine::{
     Answered, Arrival, Intent, Member, Outcome, Refusal, Snapshot, State, TeamShape, UndoKind,
@@ -51,6 +52,7 @@ use tauri::{AppHandle, Manager};
 use super::feed::{Fed, Feed, PageMember, PageRoster, Source};
 use super::{
     arrangement_ask, arrangement_feed, arrangement_frame, arrangement_subscribe, arrangement_tile,
+    arrangement_track,
 };
 use crate::session_machine::SessionMachine;
 use crate::terminal_core::recording::{RecordingWindow, Told, CELL, SCALE};
@@ -599,6 +601,76 @@ fn the_frame_door_asked_at_the_stage_s_area_gives_each_tile_the_tile_door_s_grid
         .expect("a tile is an object");
     assert!(laid.contains_key("hole"), "{laid:?}");
     assert!(!laid.contains_key("cells"), "{laid:?}");
+}
+
+/// The divider between the two of [`ask`], pressed at [`AREA`], moving
+/// with the boundaries linked to it.
+fn track_ask(before: u64, after: u64) -> TrackAsk {
+    TrackAsk {
+        frame: ask(),
+        area: AREA,
+        between: Between {
+            before: PaneId(before),
+            after: PaneId(after),
+        },
+        alone: false,
+    }
+}
+
+/// The track door lays a divider's track from the state the machine last
+/// published — refused with its code until the chrome is fed and the
+/// display told the cell, and for a divider the frame has not — said to
+/// the page in the wire's words.
+#[test]
+fn the_track_door_lays_a_divider_s_track_once_the_chrome_and_the_cell_are_in() {
+    let (told, _) = channel();
+    let (unfed, uncelled, state, laid, none) =
+        in_the_app_saying(attached(ScrollerStyle::Overlay), told, |app| {
+            let unfed = arrangement_track(app.state(), track_ask(1, 2));
+            took(app, numbered(app, Feed::Chrome { chrome: CHROME }));
+            let uncelled = arrangement_track(app.state(), track_ask(1, 2));
+            claim(app);
+            cell_by_now(app).expect("the display told the cell");
+            let state = took(app, numbered(app, Feed::Chrome { chrome: CHROME }));
+            (
+                unfed,
+                uncelled,
+                state,
+                arrangement_track(app.state(), track_ask(1, 2)),
+                arrangement_track(app.state(), track_ask(2, 1)),
+            )
+        });
+
+    assert_eq!(unfed, Err(TrackRefusal::NoChrome), "nothing fed yet");
+    assert_eq!(uncelled, Err(TrackRefusal::NoCell), "no cell told yet");
+    assert_eq!(
+        none,
+        Err(TrackRefusal::NoDivider),
+        "no divider the other way"
+    );
+    let laid = laid.expect("a track, the chrome and the cell in");
+    assert_eq!(
+        laid,
+        track(&state, laid.rev, &track_ask(1, 2)).expect("a track")
+    );
+    let said = serde_json::to_value(&laid).expect("the answer is said");
+    assert_eq!(said["axis"], json!("across"));
+    assert_eq!(
+        said["moving"],
+        json!([{ "before": "pane-1", "after": "pane-2" }])
+    );
+    assert_eq!(
+        said["riders"],
+        json!([
+            { "pane": "pane-1", "edge": "right" },
+            { "pane": "pane-2", "edge": "left" },
+        ])
+    );
+    assert_eq!(said["after"]["side"], json!(["pane-2"]));
+    assert_eq!(
+        serde_json::to_value(TrackRefusal::NoDivider).expect("the refusal is said"),
+        json!({ "kind": "noDivider" })
+    );
 }
 
 /// The one view the terminal's test lays out.

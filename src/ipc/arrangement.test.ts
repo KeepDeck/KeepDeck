@@ -5,8 +5,10 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke, Channel: class {} }));
 const log = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("./log", () => ({ log }));
 
-import { arrangementAsk, arrangementFeed, arrangementFrame, arrangementTile } from "./arrangement";
+import { arrangementAsk, arrangementFeed, arrangementFrame, arrangementTile, arrangementTrack } from "./arrangement";
 import type { TileAsk } from "./generated/arrangement/TileAsk";
+import type { Track } from "./generated/arrangement/Track";
+import type { TrackAsk } from "./generated/arrangement/TrackAsk";
 
 /** Pins the wire contract with src-tauri/src/arrangement/doors.rs: the
  * command names it registers, what each is asked with, and how a door's
@@ -117,6 +119,45 @@ describe("arrangement ipc", () => {
     for (const thrown of [{ kind: "notAMember" }, "noChrome", undefined]) {
       invoke.mockRejectedValueOnce(thrown);
       await expect(arrangementFrame([])).resolves.toEqual({ kind: "fault", fault: { kind: "unreachable" } });
+    }
+  });
+
+  const trackAsk: TrackAsk = {
+    frame: { team: "team-1", members: ["pane-1", "pane-2"], view: { hidden: [], maximized: null } },
+    area: { width: 1382, height: 870 },
+    between: { before: "pane-1", after: "pane-2" },
+    alone: false,
+  };
+
+  it("arrangementTrack invokes arrangement_track with the ask and passes the track through", async () => {
+    const way = { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 383.6, past: 407.6, side: ["pane-2"], holders: ["pane-2"] };
+    const track: Track = {
+      rev: 4,
+      axis: "across",
+      line: { of: 0.5, px: -3 },
+      riders: [
+        { pane: "pane-1", edge: "right" },
+        { pane: "pane-2", edge: "left" },
+      ],
+      moving: [{ before: "pane-1", after: "pane-2" }],
+      before: { ...way, side: ["pane-1"], holders: ["pane-1"] },
+      after: way,
+      grids: [{ pane: "pane-2", grids: [{ from: -383.6, grid: { cols: 133, rows: 52 } }] }],
+    };
+    invoke.mockResolvedValueOnce(track);
+    await expect(arrangementTrack(trackAsk)).resolves.toEqual({ kind: "answered", track });
+    expect(invoke).toHaveBeenCalledWith("arrangement_track", { ask: trackAsk });
+  });
+
+  it("arrangementTrack tells the door's refusal by its code, and anything else thrown as no answer", async () => {
+    for (const why of [{ kind: "noChrome" }, { kind: "noCell" }, { kind: "noDivider" }]) {
+      invoke.mockRejectedValueOnce(why);
+      await expect(arrangementTrack(trackAsk)).resolves.toEqual({ kind: "fault", fault: { kind: "refused", why } });
+    }
+    // The tile door's code, a sentence, nothing: no refusal of this door's.
+    for (const thrown of [{ kind: "notAMember" }, "noDivider", new Error("noDivider"), undefined]) {
+      invoke.mockRejectedValueOnce(thrown);
+      await expect(arrangementTrack(trackAsk)).resolves.toEqual({ kind: "fault", fault: { kind: "unreachable" } });
     }
   });
 

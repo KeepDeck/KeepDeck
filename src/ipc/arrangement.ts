@@ -12,6 +12,9 @@ import type { Intent } from "./generated/arrangement/Intent";
 import type { Snapshot } from "./generated/arrangement/Snapshot";
 import type { TileAsk } from "./generated/arrangement/TileAsk";
 import type { TileRefusal } from "./generated/arrangement/TileRefusal";
+import type { Track } from "./generated/arrangement/Track";
+import type { TrackAsk } from "./generated/arrangement/TrackAsk";
+import type { TrackRefusal } from "./generated/arrangement/TrackRefusal";
 import type { TeamId } from "./generated/lifecycle/TeamId";
 import type { StageArea } from "./generated/terminal/StageArea";
 
@@ -19,8 +22,9 @@ import type { StageArea } from "./generated/terminal/StageArea";
  * The arrangement's Rust surface (keepdeck-arrangement): the one machine of
  * the app, fed what only the page knows, heard as its snapshot, asked the
  * person's intents for a team's shape, and asked for the frames the stage
- * lays its teams in and for the size a tile's terminal starts at. Its wire
- * types are generated from the Rust structs (./generated/arrangement).
+ * lays its teams in, for the size a tile's terminal starts at and for the
+ * track a divider pressed follows the cursor by. Its wire types are
+ * generated from the Rust structs (./generated/arrangement).
  */
 
 /** Why the feed door gave no answer: none at all — the machine gave none,
@@ -139,5 +143,33 @@ export async function arrangementTile(ask: TileAsk): Promise<TileAnswer> {
     return { kind: "answered", size };
   } catch (thrown) {
     return { kind: "fault", fault: faultOf(thrown, isTileRefusal) };
+  }
+}
+
+/** Why no track came: the door's refusal, with its code, or no answer from
+ * the door at all. */
+export type TrackFault = Fault<TrackRefusal>;
+
+/** A divider's track, or why none came. */
+export type TrackAnswer = { kind: "answered"; track: Track } | { kind: "fault"; fault: TrackFault };
+
+const TRACK_REFUSAL: Record<TrackRefusal["kind"], true> = { noChrome: true, noCell: true, noDivider: true };
+
+/** Whether a thrown value is the track door's coded refusal. */
+function isTrackRefusal(value: unknown): value is TrackRefusal {
+  return taggedAs(value, "kind", TRACK_REFUSAL);
+}
+
+/** The track of the divider `ask` names, laid from the machine's state the
+ * door read — its `rev` on the scale `arrangementFrame`'s is said on, so a
+ * frame of the same `rev` is the picture it was laid in. Never thrown: the
+ * door's refusal is told from a failed call by the shape of what was thrown
+ * — its code — never by a string. */
+export async function arrangementTrack(ask: TrackAsk): Promise<TrackAnswer> {
+  try {
+    const track = await invoke<Track>("arrangement_track", { ask });
+    return { kind: "answered", track };
+  } catch (thrown) {
+    return { kind: "fault", fault: faultOf(thrown, isTrackRefusal) };
   }
 }
