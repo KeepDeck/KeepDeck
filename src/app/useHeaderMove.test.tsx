@@ -63,6 +63,9 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
   let gesture: StageGesture;
   let zones: ZonesDoor;
   let shapes: [string, string, ShapeAsk][];
+  /** What the machine answers a shape asked: unanswered at once, unless a
+   * case holds it. */
+  let answer: () => Promise<ShapeResult>;
   /** The frames asked for, by number; a frame cancelled is gone. */
   let asked: Map<number, FrameRequestCallback>;
   let renders: number;
@@ -119,6 +122,7 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     renders = 0;
     shown = SHOWN;
     shapes = [];
+    answer = () => Promise.resolve({ kind: "unanswered" });
     handed = [];
     asked = new Map();
     let ids = 0;
@@ -146,7 +150,7 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
       stage: {
         shape: (workspaceId, team, ask): Promise<ShapeResult> => {
           shapes.push([workspaceId, team, ask]);
-          return Promise.resolve({ kind: "unanswered" });
+          return answer();
         },
       },
       measure,
@@ -317,6 +321,22 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     await settle();
     expect(heard).toEqual([]);
     expect(shapes).toEqual([["ws-1", "team-1", { intent: { kind: "move", zones: ZONES_ASK, target: "pane-1", how: "swap" }, asker: "divider" }]]);
+  });
+
+  it("shows the aim it releases while the release is written, though the pointer let go in a zone no frame painted", async () => {
+    let written = () => {};
+    answer = () => new Promise((resolve) => (written = () => resolve({ kind: "unanswered" })));
+    await moved(AT_CENTRE);
+    expect(preview()).toEqual({ outlines: ["lead 61×17", "impl-2 61×35"], noRoom: null });
+    move(AT_RIGHT);
+    release(AT_RIGHT);
+    await settle();
+    expect(shapes).toEqual([["ws-1", "team-1", { intent: { kind: "move", zones: ZONES_ASK, target: "pane-1", how: "right" }, asker: "divider" }]]);
+    expect(gesture.held()).toBe(true);
+    expect(preview()).toEqual({ outlines: ["lead 29×35", "impl-1 61×35", "impl-2 29×35"], noRoom: null });
+    written();
+    await settle();
+    expect(preview()).toBeNull();
   });
 
   it.each([

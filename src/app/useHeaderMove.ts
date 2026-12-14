@@ -18,8 +18,9 @@
  *   (`moveAim`), in px of the grid's box, under whatever covers the stage
  *   (`dropBlockers`); what is aimed at is the stage's to draw, so it is
  *   rendered only when it changes — another tile, or another zone of it.
- * - Let go, the move is released aimed where the pointer let go; called
- *   off, it is cancelled.
+ * - Let go, the move is released aimed where the pointer let go — the aim
+ *   the preview shows while the release is written; called off, it is
+ *   cancelled.
  */
 import {
   useCallback,
@@ -166,7 +167,11 @@ export function useHeaderMove(
         onDrop: ({ current }) => {
           over(own, pressed);
           setChip(null);
-          void gesture.releaseMove(aimAt(current));
+          // One aim, where the pointer let go: the one the preview shows
+          // while its release is written, and the one released.
+          const released = aimAt(current);
+          aimTo(released);
+          void gesture.releaseMove(released);
         },
         onCancel: () => {
           over(own, pressed);
