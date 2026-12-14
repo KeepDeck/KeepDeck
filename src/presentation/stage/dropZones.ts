@@ -1,6 +1,7 @@
-/** Pure hit-test geometry for dropping files onto the pane grid — the pane
- * half of what `stripDnd.ts` does for the workspace strip. The DOM read feeding
- * it lives in `app/dragDrop.ts`. */
+/** Where a point dropped on the stage lands: the pane under a file dropped
+ * from Finder or dragged from a plugin's tree — the pane half of what
+ * `domain/deck/stripDnd.ts` does for the workspace strip. Pure: the DOM read
+ * feeding it lives in `app/dragDrop.ts`. */
 
 /** A rectangle in viewport CSS pixels. */
 export interface Rect {

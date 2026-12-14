@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { paneAtPoint, type PaneRect, type Rect } from "./paneDnd";
+import { paneAtPoint, type PaneRect, type Rect } from "./dropZones";
 
 describe("paneAtPoint", () => {
   const panes: PaneRect[] = [

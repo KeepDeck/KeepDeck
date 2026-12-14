@@ -1,13 +1,13 @@
 /**
  * Deck — the core model: workspaces owning agent panes, a team's cap, the
- * deck reducer, hit-test geometry for pane/rail drag-and-drop, close-hotkey
- * policy, and the deck document's schema + tolerant codec (persist).
+ * deck reducer, hit-test geometry for drag-reordering the workspace strip,
+ * close-hotkey policy, and the deck document's schema + tolerant codec
+ * (persist).
  */
 export * from "./attention";
 export * from "./hotkeys";
 export * from "./layout";
 export * from "./placementRefusals";
-export * from "./paneDnd";
 export * from "./paneBody";
 export * from "./panes";
 export * from "./paneVisibility";

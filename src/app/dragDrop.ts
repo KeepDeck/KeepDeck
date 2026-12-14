@@ -3,7 +3,7 @@ import {
   type DropSurface,
   type PaneRect,
   type Rect,
-} from "../domain/deck";
+} from "../presentation/stage/dropZones";
 import { DROP_BLOCKER_ATTR } from "@keepdeck/ui-kit/dropBlocker";
 import { log } from "../ipc/log";
 import { inputTerminal } from "../ipc/terminal";
@@ -36,9 +36,10 @@ function collectPaneRects(doc: Document = document): PaneRect[] {
 }
 
 /**
- * Snapshot everything a drop point can land on — the panes, and the surfaces
- * covering them. Both halves are read synchronously here, so they describe the
- * same layout: a point must not clear a blocker that has since moved across it.
+ * Snapshot the live viewport rects of the surfaces covering the stage — a
+ * floating dock, a plugin's overlay — which a point dropped on them must not
+ * pass to what lies under: a file from Finder, a tree row, a tile moved by
+ * its header. The one reader of them, for every drop.
  *
  * Who blocks is declared by the surfaces themselves (`DROP_BLOCKER_ATTR`, in
  * ui-kit so every surface that needs it can reach it), not enumerated here, so
@@ -47,11 +48,18 @@ function collectPaneRects(doc: Document = document): PaneRect[] {
  * (a hidden overlay) reports a zero rect, which contains no point — so absence
  * needs no special case.
  */
+export function dropBlockers(doc: Document = document): Rect[] {
+  return Array.from(doc.querySelectorAll(`[${DROP_BLOCKER_ATTR}]`)).map(rectOf);
+}
+
+/**
+ * Snapshot everything a drop point can land on — the panes, and the surfaces
+ * covering them (`dropBlockers`). Both halves are read synchronously here, so
+ * they describe the same layout: a point must not clear a blocker that has
+ * since moved across it.
+ */
 function collectDropSurface(doc: Document = document): DropSurface {
-  const blockers = Array.from(
-    doc.querySelectorAll(`[${DROP_BLOCKER_ATTR}]`),
-  ).map(rectOf);
-  return { panes: collectPaneRects(doc), blockers };
+  return { panes: collectPaneRects(doc), blockers: dropBlockers(doc) };
 }
 
 /**

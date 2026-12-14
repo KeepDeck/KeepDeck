@@ -19,9 +19,9 @@ import { deliverPathsToPoint } from "./dragDrop";
  * drop — while this hook keeps its row's threshold, label and delivery. The
  * gesture's moves and release stop where the manager hears them, so the
  * terminal under the cursor never sees them; hit-testing is by coordinate
- * (`paneAtPoint`), so it works over a terminal's hole without the panes
- * knowing about it. `onDropped` fires with the pane id so the caller can
- * focus it.
+ * (`presentation/stage/dropZones.paneAtPoint`), so it works over a
+ * terminal's hole without the panes knowing about it. `onDropped` fires with
+ * the pane id so the caller can focus it.
  */
 const DRAG_PATH_ATTR = "data-kd-drag-path";
 
