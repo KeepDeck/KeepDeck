@@ -37,6 +37,10 @@ vi.mock("./deck/Divider", async (importOriginal) => {
   const real = await importOriginal<typeof DividerModule>();
   return { ...real, Divider: vi.fn(real.Divider) };
 });
+vi.mock("./deck/Corner", async (importOriginal) => {
+  const real = await importOriginal<typeof CornerModule>();
+  return { ...real, Corner: vi.fn(real.Corner) };
+});
 
 // A pane READS its process state from the session registry; stand in for it so
 // a test can kill one pane's process without spawning anything.
@@ -119,10 +123,12 @@ vi.mock("../app/useRoleCatalog", async () => {
 import { AgentTerminal } from "./agent/AgentTerminal";
 import { AgentPane } from "./agent/AgentPane";
 import type * as AgentPaneModule from "./agent/AgentPane";
+import { Corner } from "./deck/Corner";
+import type * as CornerModule from "./deck/Corner";
 import { Divider } from "./deck/Divider";
 import type * as DividerModule from "./deck/Divider";
-import { DIVIDER_WORDS } from "../presentation/arrangementWords";
-import { dividerStyle } from "../presentation/stage/stageCss";
+import { CORNER_WORDS, DIVIDER_WORDS } from "../presentation/arrangementWords";
+import { cornerPlaces, dividerStyle } from "../presentation/stage/stageCss";
 import { pointerEvent } from "../ui/dragManager.test-support";
 import type { Divider as DividerAt } from "../ipc/generated/arrangement/Divider";
 import { NO_TEAMS_WORD } from "../presentation/stageView";
@@ -143,6 +149,7 @@ import {
   type DeckStageOverrides,
 } from "./DeckStage.testSupport";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
+import type { ShapeAsk } from "../presentation/stage/afterShape";
 
 /** A team on the workspace root: what every fixture pane is on, since the
  * stage lays out the OPEN team's members and nothing else. */
@@ -865,6 +872,127 @@ describe("DeckStage — a divider's handles on the open team's stage", () => {
     expect(rides).toHaveLength(1);
     for (const ride of rides) expect(grid.style.getPropertyValue(ride.name)).toBe(ride.value);
     expect(grid.style.getPropertyValue("--kd-x0")).toBe(own);
+    gesture.dispose();
+  });
+});
+
+describe("DeckStage — a corner's handles on the open team's stage", () => {
+  let root: Root;
+
+  beforeEach(() => {
+    document.body.innerHTML = "<div id='host'></div>";
+    root = createRoot(present(document.getElementById("host"), "the #host element"));
+    vi.mocked(Corner).mockClear();
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    // The press let go, whatever a case left of it.
+    window.dispatchEvent(pointerEvent("pointerup"));
+    vi.unstubAllGlobals();
+  });
+
+  /** ws-1 with a third member on its team, and ws-2 behind it. */
+  const threeAndTwo = [
+    { ...workspaces[0], panes: [...workspaces[0].panes, { id: "pane-5", agentType: "codex", ...on("team-1", "impl-2") }] },
+    twoWorkspaces[1],
+  ];
+  /** The frame of `ask` as the arrangement lays a team of three: the first
+   * member beside the stack of the other two, their boundary ending on the
+   * stack's — a T — each divider on a line of its own. A frame of fewer
+   * tiles — two side by side, a maximize — lays no corner. */
+  const cornered = (ask: FrameAsk): Frame => {
+    const frame = shownFrame(ask);
+    const [first, second, third] = frame.tiles.map((tile) => tile.pane);
+    if (third === undefined) return frame;
+    const across: DividerAt = { between: { before: first, after: second }, axis: "across", line: 2, from: { line: 0, px: 0 }, to: { line: 1, px: 0 } };
+    const down: DividerAt = { between: { before: second, after: third }, axis: "down", line: 2, from: { line: 2, px: 6 }, to: { line: 1, px: 0 } };
+    return {
+      ...frame,
+      across: [...frame.across, { of: 0.5, px: -3 }],
+      down: [...frame.down, { of: 0.5, px: -3 }],
+      dividers: [across, down],
+      corners: [{ across: [across.between], down: [down.between] }],
+    };
+  };
+  const frameOf = (ws: Workspace, view: WorkspaceView | undefined) => {
+    const ask = askOf(ws, view);
+    return ask === null ? null : { ask, frame: cornered(ask) };
+  };
+
+  const render = (overrides: DeckStageOverrides = {}, gesture?: Parameters<typeof stageElement>[3]) =>
+    act(() => root.render(stageElement(props({ workspaces: threeAndTwo, frameOf, ...overrides }), statusTracker, undefined, gesture)));
+
+  /** `wsId`'s grid's handles, the dividers' and the corners', in the
+   * document's order. */
+  const handlesOf = (wsId: string) => [
+    ...document.querySelectorAll<HTMLElement>(`main:nth-of-type(${wsId === "ws-1" ? 1 : 2}) .deck__grid > :is(.deck__divider, .deck__corner)`),
+  ];
+  const corners = (wsId: string) => handlesOf(wsId).filter((handle) => handle.classList.contains("deck__corner"));
+
+  it("draws a handle at each corner of the open team's frame, after the dividers' handles, where the frame puts it, with the corner's hint", () => {
+    render();
+    expect(handlesOf("ws-1").map((handle) => handle.classList.contains("deck__corner"))).toEqual([false, false, true]);
+    const [place] = cornerPlaces(present(frameOf(threeAndTwo[0], OPEN["ws-1"]), "ws-1's frame").frame);
+    expect(vi.mocked(Corner).mock.calls.slice(-corners("ws-1").length).map(([handle]) => handle)).toEqual([
+      expect.objectContaining({ style: place.style, hint: CORNER_WORDS.hint }),
+    ]);
+  });
+
+  it("draws none on a workspace behind the one in front", () => {
+    render();
+    expect(corners("ws-2")).toEqual([]);
+    render({ activeId: "ws-2" });
+    expect(corners("ws-1")).toEqual([]);
+  });
+
+  it("draws none under a maximize: its frame is one tile", () => {
+    render({ viewByWs: { "ws-1": { focus: ["pane-1"] } } });
+    expect(corners("ws-1")).toEqual([]);
+  });
+
+  it("draws none at the cards level: there is no frame", () => {
+    render({ viewByWs: { "ws-1": { teamOpen: undefined } } });
+    expect(document.querySelector(".team-card")).not.toBeNull();
+    expect(corners("ws-1")).toEqual([]);
+  });
+
+  it("starts the corner's gesture on a press of its handle, and asks both its splits equal on a double-click", async () => {
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const measure = createStageMeasure();
+    measure.set({ area: { width: 1440, height: 860 }, n: 1, dock: false });
+    const doors = trackDoor();
+    const shapes: ShapeAsk[] = [];
+    const gesture = createStageGesture({
+      track: doors.door,
+      frame: frameDoor().door,
+      stage: {
+        shape: (_ws, _team, ask) => {
+          shapes.push(ask);
+          return Promise.resolve({ kind: "unanswered" });
+        },
+      },
+      measure,
+    });
+    render({}, gesture);
+    const [handle] = corners("ws-1");
+    const ask = present(askOf(threeAndTwo[0], OPEN["ws-1"]), "ws-1's open team");
+    const corner = { frame: ask, area: { width: 1440, height: 860 }, across: { before: "pane-1", after: "pane-2" }, down: { before: "pane-2", after: "pane-5" }, alone: false };
+
+    act(() => void handle.dispatchEvent(pointerEvent("pointerdown", { clientX: 700, clientY: 300, buttons: 1 })));
+    act(() => void window.dispatchEvent(pointerEvent("pointermove", { clientX: 710, clientY: 320, buttons: 1 })));
+    expect(gesture.held()).toBe(true);
+    expect(doors.asked).toEqual([{ kind: "corner", ...corner }]);
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    expect(gesture.held()).toBe(false);
+    // The press let go: the release the gesture called off swallows, and
+    // the click after it, are spent before the case ends.
+    act(() => void window.dispatchEvent(pointerEvent("pointerup", { clientX: 710, clientY: 320 })));
+
+    act(() => void handle.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    expect(shapes).toEqual([{ intent: { kind: "equalizeCorner", corner }, asker: "divider" }]);
     gesture.dispose();
   });
 });

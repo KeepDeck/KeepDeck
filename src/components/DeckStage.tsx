@@ -20,6 +20,7 @@ import { teamNamesIn, teamOf } from "../domain/mail";
 import { Button } from "../ui/Button";
 import { gitBadge } from "../ui/gitBadge";
 import { AgentPane, type UnavailableAgent } from "./agent/AgentPane";
+import { Corner } from "./deck/Corner";
 import { Divider } from "./deck/Divider";
 import { GestureLabels } from "./deck/GestureLabels";
 import { MinimizedTray, type MinimizedTrayEntry } from "./deck/MinimizedTray";
@@ -34,8 +35,8 @@ import type { ShapeAsk } from "../presentation/stage/afterShape";
 import { aloneOnGrid, type StageFrame } from "../presentation/stage/frameKey";
 import { minimizeRefusal } from "../presentation/stage/minimize";
 import { onShownLoan, visiblePanes } from "../presentation/stage/onStage";
-import { boundaryStyle, dividerStyle, OFF_GRID, placesOf } from "../presentation/stage/stageCss";
-import { DIVIDER_WORDS } from "../presentation/arrangementWords";
+import { boundaryStyle, cornerPlaces, dividerStyle, OFF_GRID, placesOf } from "../presentation/stage/stageCss";
+import { CORNER_WORDS, DIVIDER_WORDS } from "../presentation/arrangementWords";
 import { startFreshAsks, startFreshRolesOf } from "../presentation/startFreshView";
 import { useCarried } from "../app/useRosterAnswers";
 import { useRoleCatalog } from "../app/useRoleCatalog";
@@ -215,9 +216,10 @@ interface DeckStageProps {
  * it hides are listed in that same tray, behind it — showing one of them
  * brings it into the spotlight instead of exiting maximize.
  * In each gap the frame lays between two parts of the open team's split
- * stands a divider's handle; its drag (`useDividerDrag`) writes the
- * gesture's line on the grid's box and the gesture's labels over the tiles
- * of the press's picture, with no render.
+ * stands a divider's handle, and where the gaps of two boundaries cross a
+ * corner's; their drag (`useDividerDrag`) writes the gesture's lines on the
+ * grid's box and the gesture's labels over the tiles of the press's
+ * picture, with no render.
  * Under the optional Tray placement, explicitly suspended agents use the
  * same bottom shelf; each chip says why it is there. What goes over the grid — the team cards, an empty
  * team's sessions, a word — is the stage model's answer ([`stageContent`]).
@@ -283,8 +285,8 @@ export function DeckStage({
   const { preview, enter, leave } = useTrayPreview();
   // Whether the person is in the window, for every title's keyboard mark.
   const windowFocused = useWindowFocused();
-  // A divider's drag on the stage in front: its open team as the stage
-  // shows it, each member by its header's name.
+  // A divider's drag, and a corner's, on the stage in front: its open team
+  // as the stage shows it, each member by its header's name.
   const front = shown.find((ws) => ws.id === activeId);
   const frontFrame = front === undefined ? null : frameOf(front, viewByWs[front.id]);
   const drag = useDividerDrag(activeId, frontFrame?.ask ?? null, nameIn(front?.panes ?? [], agents));
@@ -343,8 +345,8 @@ export function DeckStage({
         // an empty grid, never a hole or another deck's frame.
         const shown = frameOf(ws, view);
         const places = placesOf(shown, isActive);
-        // The press's picture of a divider's gesture, while one is pinned
-        // on this stage.
+        // The press's picture of a gesture, while one is pinned on this
+        // stage.
         const picture = drag.pinnedOn(ws.id);
         const maximized = shown?.ask.view.maximized ?? null;
         // No minimizing the last agent on the grid — that would leave it
@@ -530,8 +532,23 @@ export function DeckStage({
                       onDoubleClick={(event) => drag.equalize(event, divider)}
                     />
                   ))}
-                {/* What a divider's gesture says on the tiles, while its
-                    press's picture is pinned on this stage. */}
+                {/* A handle where the gaps of two boundaries of the open
+                    team's frame cross, after the dividers' — over them in
+                    its square — on the stage in front; a frame of one tile
+                    lays no corner. */}
+                {isActive &&
+                  shown !== null &&
+                  cornerPlaces(shown.frame).map(({ corner, style }) => (
+                    <Corner
+                      key={`${corner.across[0].before}:${corner.across[0].after}|${corner.down[0].before}:${corner.down[0].after}`}
+                      style={style}
+                      hint={CORNER_WORDS.hint}
+                      onPointerDown={(event) => drag.pressCorner(event, corner)}
+                      onDoubleClick={(event) => drag.equalizeCorner(event, corner)}
+                    />
+                  ))}
+                {/* What a gesture says on the tiles, while its press's
+                    picture is pinned on this stage. */}
                 {picture !== null && <GestureLabels frame={picture.frame} labelRef={drag.label} />}
               </div>
               {/* Over the grid, in its box: the stage a chip of this
