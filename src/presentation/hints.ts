@@ -51,7 +51,7 @@ export function hintView(hint: Hint, nameOf: (workspaceId: string, paneId: strin
       return { text: frameFaultText(hint.fault), undo: null };
     case "shaped":
       return {
-        text: SHAPE_WORDS.plaque(changeText(hint.step, (paneId) => nameOf(hint.workspaceId, paneId))),
+        text: changeText(hint.step, (paneId) => nameOf(hint.workspaceId, paneId)),
         undo: { label: SHAPE_WORDS.plaqueUndo, plaque: hint },
       };
     case "shapeRefused":

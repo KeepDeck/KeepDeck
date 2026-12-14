@@ -29,7 +29,7 @@ export function HintHost({
         <div className="hint-host__hint" onMouseDown={(event) => event.preventDefault()}>
           <span className="hint-host__text">{view.text}</span>
           {undo !== null && (
-            <Button size="sm" variant="ghost" className="hint-host__undo" onClick={() => onUndo(undo.plaque)}>
+            <Button variant="ghost" className="hint-host__undo" onClick={() => onUndo(undo.plaque)}>
               {undo.label}
             </Button>
           )}

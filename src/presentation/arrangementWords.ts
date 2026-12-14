@@ -91,8 +91,7 @@ export const SHAPE_WORDS = {
   /** A team's shape changed, or was taken back, but the stage's frames
    * did not come: the next one shows it. The code goes to the log. */
   unshown: "The layout changed, but the stage could not show it yet. KeepDeck's log says why.",
-  /** The plaque's words before its Undo: "<change> · Undo". */
-  plaque: (change: string) => `${change} ·`,
+  /** The plaque's Undo, after the change it takes back. */
   plaqueUndo: "Undo",
 } as const;
 
@@ -104,7 +103,7 @@ function membersText(panes: readonly string[], nameOf: (paneId: string) => strin
 }
 
 /** What a team's Undo takes back, in words — one line for its ⋯'s
- * "Undo <change>" and for the plaque's "<change> · Undo". A pane is named
+ * "Undo <change>" and for the plaque's "<change>", its Undo after it. A pane is named
  * by `nameOf`, or null when there is none to give. */
 export function changeText(kind: UndoKind, nameOf: (paneId: string) => string | null): string {
   switch (kind.kind) {

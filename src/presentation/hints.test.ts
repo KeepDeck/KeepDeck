@@ -25,12 +25,12 @@ describe("a hint's words", () => {
   it("say the plaque as the change its Undo takes back — the lead by the name its workspace gives it — with an Undo", () => {
     const shaped = (workspaceId: string, lead: string): Hint => ({ kind: "shaped", workspaceId, team: "team-1", step: { kind: "leadOthers", lead } });
     const led = shaped("ws-1", "pane-1");
-    expect(hintView(led, nameOf)).toEqual({ text: "lead + others ·", undo: { label: "Undo", plaque: led } });
+    expect(hintView(led, nameOf)).toEqual({ text: "lead + others", undo: { label: "Undo", plaque: led } });
     // The name is the plaque's workspace's: the same pane id elsewhere is
     // none, and a lead with no name is the lead.
     const elsewhere = shaped("ws-2", "pane-1");
-    expect(hintView(elsewhere, nameOf)).toEqual({ text: "Lead + others ·", undo: { label: "Undo", plaque: elsewhere } });
-    expect(hintView(PLAQUE, nameOf)).toEqual({ text: "Even grid ·", undo: { label: "Undo", plaque: PLAQUE } });
+    expect(hintView(elsewhere, nameOf)).toEqual({ text: "Lead + others", undo: { label: "Undo", plaque: elsewhere } });
+    expect(hintView(PLAQUE, nameOf)).toEqual({ text: "Even grid", undo: { label: "Undo", plaque: PLAQUE } });
   });
 
   it("say an item the machine refused in its code's words, and one with no answer as no answer, neither with an Undo", () => {

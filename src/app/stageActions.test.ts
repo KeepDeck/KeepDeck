@@ -514,7 +514,7 @@ describe("a divider's release past the minimum, from the stage's writer", () => 
     expect(plaque).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } });
     if (plaque?.kind !== "shaped") throw new Error("no plaque");
     expect(hintView(plaque, (_, paneId) => (paneId === "pane-2" ? "analyst" : null))).toEqual({
-      text: "Minimized analyst ·",
+      text: "Minimized analyst",
       undo: { label: "Undo", plaque },
     });
 
