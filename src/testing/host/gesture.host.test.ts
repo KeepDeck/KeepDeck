@@ -523,6 +523,36 @@ describe("a divider's release, on the host", () => {
     expect(resizesFrom(released, await saidAt(d, evenGrids), panes)).toEqual([1, 1, 1]);
   });
 
+  it("takes a release's plaque down once a corner of the team is resized: the machine's one step of the team is the corner's resize, not the minimize the plaque names", async () => {
+    const d = (deck = await startDeck(host(), {}, { stage: STAGE }));
+    const { ws, team, lead, first, second } = await threeUp(d);
+    const third = await d.memberUp(team, "impl-3");
+    await host().until("the four are up, nothing of them owed", () => d.settled(), 15_000);
+    const gesture = d.runtime.stageGesture;
+    // The even grid of four: the third minimized by a release past its
+    // least size of the second row's boundary across, moved alone — the
+    // plaque up.
+    const four = shownNow(d, ws);
+    const minimized = await pinned(d, { ...pressOf(ws, team, four, dividerOf(four, second, third)), alone: true });
+    expect(minimized.track.after.side).toEqual([third]);
+    await gesture.release(minimized.track.after.past);
+    await flushed(d);
+    expect(d.runtime.hints.current()).toEqual({ kind: "shaped", workspaceId: ws.id, team, step: { kind: "minimized", panes: [third] } });
+    const before = await shapeOf(d, team);
+    expect(before?.undo).toEqual({ kind: "minimized", panes: [third] });
+
+    // The corner of the three left — the boundary between the lead and the
+    // first ends on the one over the second, a T — dragged while it is up.
+    const left = shownNow(d, ws);
+    expect(left.frame.corners).toEqual([{ across: [{ before: lead, after: first }], down: [{ before: first, after: second }] }]);
+    const mark = host().tape.length;
+    await pinnedCorner(d, cornerPressOf(ws, team, left, left.frame.corners[0]));
+    await gesture.releaseCorner({ x: FAR, y: FAR_DOWN });
+    expect(answersTo(host(), "arrangement_ask", mark)).toEqual([{ rev: expect.any(Number), outcome: { kind: "applied", step: { kind: "resized" } } }]);
+    expect((await shapeMovedFrom(d, team, before))?.undo).toEqual({ kind: "resized" });
+    expect(d.runtime.hints.current()).toBeNull();
+  });
+
   it("minimizes the sides of both ways a corner's release takes past their least sizes in one step, as Minimize Agent does — the deck written, its journal flushed, one plaque shown — and the plaque's Undo brings them all back on the grid", async () => {
     const d = (deck = await startDeck(host(), {}, { stage: STAGE }));
     const { ws, team, lead, first, second } = await threeUp(d);
