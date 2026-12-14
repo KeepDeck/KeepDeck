@@ -394,10 +394,13 @@ while :; do sleep 0.05; done`),
     ]);
     offStage.remove();
 
-    // Let go and released: the page hears its last word.
+    // The final layout runs on the next frame. The session can report
+    // "freed" before that frame, so wait for both independently.
+    const lastHole = host().tape.length;
     letGo();
     expect(await session.release()).toBe("freed");
     await until("its last word heard", () => heardFrom(host(), burst).some((fact) => JSON.stringify(fact) === JSON.stringify({ kind: "freed", session: session.id })));
+    await until("the last hole left the layout", () => laid(host(), lastHole).length > 0);
 
     // One epoch per layout sent, and a layout sent only when it changed or
     // lets a hole go.
