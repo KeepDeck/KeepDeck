@@ -43,7 +43,6 @@ import {
   findWorkspace,
   maximizeHotkeyTarget,
   paneHasProcess,
-  paneHotkeyTarget,
   openTeamOf,
   paneInFront,
   paneTitleIn,
@@ -62,6 +61,7 @@ import { readAppInfo } from "./appInfo";
 import { layering, statsDeepLinkOnScreen, tasksBoardOnScreen } from "../presentation/layering";
 import type { ShapeAsk } from "../presentation/stage/afterShape";
 import { dockFactsOf, dockShown } from "../presentation/stage/dockColumn";
+import { paneHotkeyTarget } from "../presentation/stage/hotkeyTargets";
 import { anyOverlayCovers, subscribeOverlayCover } from "./overlayCover";
 import { log } from "../ipc/log";
 import { pluginCrashes, subscribePluginCrashes } from "./pluginHealth";
@@ -355,8 +355,7 @@ export function useAppController(runtime: AppRuntime) {
       const target = closeHotkeyTarget(
         deck.workspaces,
         deck.activeId,
-        deck.viewByWs,
-        agents,
+        paneHotkeyTarget(deck.workspaces, deck.activeId, deck.viewByWs, agents),
       );
       if (!target) return;
       if (target.kind === "workspace")
