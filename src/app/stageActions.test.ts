@@ -272,7 +272,9 @@ describe("a team's shape, from the stage's writer", () => {
     // Taken back: no plaque.
     expect(deck.hints.current()).toBeNull();
 
-    deck.answer(3, { kind: "applied", step: { kind: "evenGrid" } });
+    // A card is asked from the cards level.
+    expect(await deck.stage.leaveTeam("ws-1")).toEqual(DONE);
+    deck.answer(4, { kind: "applied", step: { kind: "evenGrid" } });
     expect((await deck.stage.shape("ws-1", "team-2", { intent: { kind: "evenGrid" }, asker: "card" })).kind).toBe("done");
     expect(viewOf(deck.store)?.teamOpen).toBe("team-2");
     expect(deck.unframed).toEqual([]);

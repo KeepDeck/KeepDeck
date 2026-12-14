@@ -42,9 +42,10 @@ export type ShapeResult =
 export type ShapeSteps = UnhideSteps & Pick<RevealSteps, "open">;
 
 /** The view after an outcome the machine did not refuse: the team opened
- * when its card asked; the members it brings back shown without the
- * keyboard — the lead of lead + others, those Undo unhides; the team's
- * maximize ended, so the shape is seen. */
+ * when its card asked — unless the person has opened a team since; the
+ * members it brings back shown without the keyboard — the lead of lead +
+ * others, those Undo unhides; the team's maximize ended, so the shape is
+ * seen. */
 export function afterShapeOn(
   steps: ShapeSteps,
   workspaceId: string,
@@ -54,8 +55,10 @@ export function afterShapeOn(
 ): void {
   // The team first, as a show opens it: a team keeps its own maximize, and
   // the one it is opened with is ended below; the selection the opening
-  // repairs lands on the team then in view.
-  if (asker === "card") steps.open(workspaceId, team);
+  // repairs lands on the team then in view. Only from the cards level: a
+  // team the person opened while the answer was on its way is the one
+  // they are looking at.
+  if (asker === "card" && steps.getSnapshot().viewByWs[workspaceId]?.teamOpen === undefined) steps.open(workspaceId, team);
   for (const paneId of shownBy(outcome)) unhideOn(steps, workspaceId, paneId, "leave");
   // Every outcome, unchanged too: each item ends the maximize, so what it
   // made — or kept — is seen.

@@ -28,9 +28,9 @@ const leadHidden: [string, WorkspaceView][] = [
 
 describe("afterShapeOn", () => {
   it("opens the team when its card asked — before its lead comes back, so the selection lands as the team then stands", () => {
-    // team-1 (pane-1, the lead, and pane-3) behind the cards' team-2; its
-    // lead minimized.
-    const deck = deckWith({ teamOpen: "team-2", select: "pane-2", minimized: ["pane-1"] }, true);
+    // The cards level: team-1 (pane-1, the lead, and pane-3) and team-2;
+    // team-1's lead minimized.
+    const deck = deckWith({ teamOpen: undefined, minimized: ["pane-1"] }, true);
 
     afterShapeOn(stepsOn(deck), "ws-1", "team-1", leadOthers, "card");
 
@@ -48,9 +48,18 @@ describe("afterShapeOn", () => {
     expect(deck.getSnapshot()).toBe(before);
   });
 
+  it("opens nothing when its card asked but the person has opened a team since — the one they look at stays", () => {
+    const deck = deckWith({ teamOpen: "team-2", select: "pane-2" }, true);
+    const before = deck.getSnapshot();
+
+    afterShapeOn(stepsOn(deck), "ws-1", "team-1", { kind: "unchanged" }, "card");
+
+    expect(deck.getSnapshot()).toBe(before);
+  });
+
   it("ends the maximize a team was left with once its card opened it", () => {
     // Every team keeps its own spotlight: team-1's comes back as it opens.
-    const deck = deckWith({ teamOpen: "team-2", select: "pane-2", focus: ["pane-1"] }, true);
+    const deck = deckWith({ teamOpen: undefined, focus: ["pane-1"] }, true);
 
     afterShapeOn(stepsOn(deck), "ws-1", "team-1", { kind: "applied", step: { kind: "evenGrid" } }, "card");
 
