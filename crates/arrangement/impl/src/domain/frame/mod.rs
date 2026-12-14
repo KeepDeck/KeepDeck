@@ -246,7 +246,7 @@ fn cells_at(frame: Frame, area: &StageArea, cell: &CellFacts) -> Frame {
 pub(super) fn lay(chrome: &Chrome, members: &[PaneId], view: &StageView, shape: &Shape) -> Frame {
     let shown = shown(members, view);
     let tray = shown.len() < members.len();
-    let shelf = if tray { chrome.tray_row } else { 0.0 };
+    let shelf = shelf_of(chrome, tray);
     let padding = chrome.padding;
     let mut across = Axis::new(padding.left, padding.right, chrome.gap);
     let mut down = Axis::new(padding.top, padding.bottom, chrome.gap);
@@ -286,6 +286,17 @@ pub(super) fn lay(chrome: &Chrome, members: &[PaneId], view: &StageView, shape: 
         dividers,
         tray,
         changed: None,
+    }
+}
+
+/// The tray's row the grid's box gives up from the stage's height, its
+/// shelf: the chrome's while the `tray` stands under the box, none
+/// otherwise.
+pub(super) fn shelf_of(chrome: &Chrome, tray: bool) -> f64 {
+    if tray {
+        chrome.tray_row
+    } else {
+        0.0
     }
 }
 

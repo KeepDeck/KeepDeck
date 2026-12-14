@@ -56,7 +56,7 @@ use ts_rs::TS;
 
 use super::chrome::Chrome;
 use super::fix::fix;
-use super::frame::{lay, Between, Divider, Edge, Frame, FrameAsk, Line};
+use super::frame::{lay, shelf_of, Between, Divider, Edge, Frame, FrameAsk, Line};
 use super::machine::State;
 use super::shape::{Axis, Part, Shape, Tree};
 
@@ -339,7 +339,7 @@ fn press(chrome: &Chrome, shape: &Shape, ask: &TrackAsk) -> Option<Press> {
         .dividers
         .iter()
         .find(|divider| divider.between == ask.between)?;
-    let shelf = if frame.tray { chrome.tray_row } else { 0.0 };
+    let shelf = shelf_of(chrome, frame.tray);
     let moving = if ask.alone {
         vec![divider]
     } else {
