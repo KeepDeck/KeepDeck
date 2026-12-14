@@ -695,9 +695,9 @@ fn weights_beside(tree: &Tree, pane: u64) -> Vec<f64> {
 }
 
 /// The tree of `shape` once the divider `ask` names is released `by` px
-/// from the press, laid in [`CHROME`].
+/// from the press, laid in [`CHROME`], counted with [`CELL`].
 fn release(shape: &Shape, ask: &TrackAsk, by: f64) -> Option<Tree> {
-    released(shape, &CHROME, ask, by)
+    released(shape, &CHROME, &CELL, ask, by)
 }
 
 /// 1 and 2 side by side, 3 to 2, with 3 hidden between them weighing 1.
@@ -1143,4 +1143,108 @@ proptest! {
         prop_assume!((by - even_at(&state, &asked, track.axis)).abs() > 6.0 + 1e-6);
         assert_kept(&state, &asked, d, toward);
     }
+}
+
+#[test]
+fn a_release_stands_a_boundary_even_only_where_its_way_goes() {
+    // The lead and five stacked at its right; the last two's boundary moved
+    // 7 px down on a stage 570 px tall, then the stage 490 px tall.
+    let six = [1, 2, 3, 4, 5, 6];
+    let roster: Vec<Member> = six
+        .iter()
+        .map(|&id| Member {
+            pane: PaneId(id),
+            lead: id == 1,
+        })
+        .collect();
+    let shape = Shape::Custom(lead_others(PaneId(1), &roster));
+    let state = holding(shape, &six, CELL);
+    let tall = StageArea {
+        width: 1382.0,
+        height: 570.0,
+    };
+    let moved = released_by_the_machine(&state, &ask(&six, &[], (5, 6), tall, false), 7.0);
+    let short = StageArea {
+        width: 1382.0,
+        height: 490.0,
+    };
+    let last_two = ask(&six, &[], (5, 6), short, false);
+    let rows_of = |state: &State, pane: u64| {
+        let cells = cells_shown(state, &last_two);
+        cells
+            .iter()
+            .find(|(at, _)| *at == PaneId(pane))
+            .expect("shown")
+            .1
+            .rows
+    };
+    // 5 holds 4 rows, 3.96 px over them; 6, smaller than the window leaves
+    // a tile, 3: the boundary goes 3.96 px up and not at all down. The two
+    // are equal 5.96 px up, past where it goes.
+    assert_eq!((rows_of(&moved, 5), rows_of(&moved, 6)), (4, 3));
+    let track = track(&moved, 1, &last_two).expect("a track");
+    assert!(near(track.before.least, 3.963, 1e-3), "{:?}", track.before);
+    assert_eq!(track.after.least, 0.0);
+    assert!(near(even_at(&moved, &last_two, Axis::Down), -5.963, 1e-3));
+    // Pushed 10 px down, it stands; 10 px up, it stops at 5's 4 rows. Neither
+    // release stands the two equal: 5 keeps its 4 rows.
+    for (way, toward) in [(&track.after, 1.0), (&track.before, -1.0)] {
+        let by = toward * boundary(way, 10.0);
+        let next = released_by_the_machine(&moved, &last_two, by);
+        assert_eq!(rows_of(&next, 5), 4, "released at {by}");
+    }
+}
+
+#[test]
+fn a_release_stands_the_boundaries_linked_even_only_where_the_way_goes_for_each() {
+    // 1 2 3 4 over 5 6 7, the boundary of 2 and 3 on the line of 5 and 6's:
+    // the box 1370 px across, each weight the px its part spans.
+    let rows = split(
+        Axis::Down,
+        vec![
+            (
+                1.0,
+                split(
+                    Axis::Across,
+                    vec![
+                        (600.0, leaf(1)),
+                        (180.0, leaf(2)),
+                        (182.0, leaf(3)),
+                        (390.0, leaf(4)),
+                    ],
+                ),
+            ),
+            (
+                1.0,
+                split(
+                    Axis::Across,
+                    vec![(786.0, leaf(5)), (400.0, leaf(6)), (172.0, leaf(7))],
+                ),
+            ),
+        ],
+    );
+    let shape = Shape::Custom(rows);
+    let members = [1, 2, 3, 4, 5, 6, 7];
+    let state = holding(shape.clone(), &members, CELL);
+    let linked = ask(&members, &[], (2, 3), WIDE, false);
+    let track = track(&state, 1, &linked).expect("a track");
+    assert_eq!(track.moving, [between(2, 3), between(5, 6)]);
+    // The way goes 18 px left, to 2's 20 columns, and 20 px right, to 3's.
+    // 2 and 3 are equal 1 px right; 5 and 6, 193 px left — past the way.
+    assert!(near(track.before.least, 18.0, 1e-9), "{:?}", track.before);
+    assert!(near(track.after.least, 20.0, 1e-9), "{:?}", track.after);
+    let moved = release(&shape, &linked, 4.0).expect("a tree");
+    let (above, below) = (weights_beside(&moved, 2), weights_beside(&moved, 5));
+    assert!(
+        near(above[1], 184.0, 1e-9) && near(above[2], 178.0, 1e-9),
+        "{above:?}"
+    );
+    assert!(
+        near(below[0], 790.0, 1e-9) && near(below[1], 396.0, 1e-9),
+        "{below:?}"
+    );
+    // Alone, the pressed two's even stands: 2 and 3 weigh 181 each.
+    let alone = ask(&members, &[], (2, 3), WIDE, true);
+    let even = release(&shape, &alone, 4.0).expect("a tree");
+    assert_eq!(weights_beside(&even, 2), [600.0, 181.0, 181.0, 390.0]);
 }

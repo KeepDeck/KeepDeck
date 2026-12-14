@@ -726,7 +726,8 @@ fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State
             let laid = state
                 .chrome
                 .as_ref()
-                .and_then(|chrome| released(&current, chrome, &track, by));
+                .zip(state.cell.as_ref())
+                .and_then(|(chrome, cell)| released(&current, chrome, cell, &track, by));
             resized(state, ask, team, current, laid, &panes)
         }),
         Intent::Equalize { track } => offers::read_first(read).map(|()| {

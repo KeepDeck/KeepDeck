@@ -1743,10 +1743,11 @@ fn nine_ten() -> TrackAsk {
     divider(C, &[9, 10, 11], &[], (9, 10), false)
 }
 
-/// [`with_c`], the page's chrome held.
+/// [`with_c`], the page's chrome and the display's cell held.
 fn chromed() -> State {
     State {
         chrome: Some(chrome(6.0)),
+        cell: Some(cell(16)),
         ..with_c()
     }
 }
@@ -2057,6 +2058,14 @@ fn a_gesture_asked_with_no_chrome_held_changes_nothing() {
         assert_eq!(next.state, None);
         assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
     }
+    // A release with no cell held: no way to tell where its track reaches.
+    let uncelled = State {
+        chrome: Some(chrome(6.0)),
+        ..before
+    };
+    let next = update(&uncelled, ask(C, resize(nine_ten(), 50.0)));
+    assert_eq!(next.state, None);
+    assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
 }
 
 #[test]

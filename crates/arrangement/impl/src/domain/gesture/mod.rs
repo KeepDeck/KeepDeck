@@ -40,7 +40,9 @@
 //!   pair's px in the press's picture — the pair's sum the same to the bit,
 //!   every other weight untouched, the hidden parts' too. Within [`SNAP`] px
 //!   of where the two parts of the pair pressed are equal, each moving
-//!   pair's parts are equal instead: half their sum each.
+//!   pair's parts are equal instead: half their sum each — when the track
+//!   reaches where each pair's are. The least size is stronger: a release
+//!   stands no boundary where its way does not go.
 //! - A DOUBLE-CLICK EVENS A SPLIT OUT. The split of each moving pair — its
 //!   hidden parts too — has its parts weigh their mean.
 //! - A GESTURE THAT MOVES NO WEIGHT CHANGES NOTHING, and one that would
@@ -226,14 +228,12 @@ pub fn track(state: &State, rev: u64, ask: &TrackAsk) -> Result<Track, TrackRefu
     let cell = state.cell.as_ref().ok_or(TrackRefusal::NoCell)?;
     let shape = state.shape_of(&ask.frame.team, &ask.frame.members);
     let press = press(chrome, &shape, ask).ok_or(TrackRefusal::NoDivider)?;
-    let motions = motions(&press.shown, &press.moving);
-    if motions.is_empty() {
-        return Err(TrackRefusal::NoDivider);
-    }
+    let Ways {
+        tiles,
+        before,
+        after,
+    } = press.ways(&ask.area, cell).ok_or(TrackRefusal::NoDivider)?;
     let axis = press.divider.axis;
-    let tiles = moving_tiles(&press.frame, &motions, &ask.area);
-    let before = way(&tiles, axis, -1.0, cell);
-    let after = way(&tiles, axis, 1.0, cell);
     let grids = tiles
         .iter()
         .map(|tile| TileGrids {
@@ -270,15 +270,29 @@ pub fn track(state: &State, rev: u64, ask: &TrackAsk) -> Result<Track, TrackRefu
 /// press's picture was: each moving pair with weight moved from its part
 /// after the boundary to its part before it, `by` px of the pair's in that
 /// picture — or, within [`SNAP`] px of where the pressed pair's two parts
-/// are equal, each pair's parts equal. None when that changes nothing: no
-/// such divider, no weight moved, or a part left with none.
-pub fn released(shape: &Shape, chrome: &Chrome, ask: &TrackAsk, by: f64) -> Option<Tree> {
+/// are equal, each pair's parts equal, when the track counted with `cell`
+/// reaches where each pair's are. None when that changes nothing: no such
+/// divider, no weight moved, or a part left with none.
+pub fn released(
+    shape: &Shape,
+    chrome: &Chrome,
+    cell: &CellFacts,
+    ask: &TrackAsk,
+    by: f64,
+) -> Option<Tree> {
     let press = press(chrome, shape, ask)?;
-    let (before, after) = press.spans(&press.divider, &ask.area)?;
-    let even = (by - (after - before) / 2.0).abs() <= SNAP;
+    let Ways { before, after, .. } = press.ways(&ask.area, cell)?;
+    let reach = -before.least..=after.least;
+    let spans = press
+        .moving
+        .iter()
+        .map(|divider| press.spans(divider, &ask.area))
+        .collect::<Option<Vec<_>>>()?;
+    let equal_at = |&(before, after): &(f64, f64)| (after - before) / 2.0;
+    let even = (by - equal_at(spans.first()?)).abs() <= SNAP
+        && spans.iter().all(|pair| reach.contains(&equal_at(pair)));
     let mut tree = press.tree.clone();
-    for divider in &press.moving {
-        let (before, after) = press.spans(divider, &ask.area)?;
+    for (divider, &(before, after)) in press.moving.iter().zip(&spans) {
         let (parts, i, k) = split_between(&mut tree, divider.between)?;
         let (first, second) = (parts[i].weight, parts[k].weight);
         let (first, second) = if even {
@@ -357,7 +371,33 @@ fn press(chrome: &Chrome, shape: &Shape, ask: &TrackAsk) -> Option<Press> {
     })
 }
 
+/// The ways of a divider pressed: the `tiles` that move as its boundary
+/// goes, and its way toward the part `before` it and the part `after` it.
+struct Ways {
+    tiles: Vec<Moving>,
+    before: Way,
+    after: Way,
+}
+
 impl Press {
+    /// The ways of the divider pressed at the stage's `area`, counted with
+    /// `cell`. None when no tile moves as its boundary goes.
+    fn ways(&self, area: &StageArea, cell: &CellFacts) -> Option<Ways> {
+        let motions = motions(&self.shown, &self.moving);
+        if motions.is_empty() {
+            return None;
+        }
+        let axis = self.divider.axis;
+        let tiles = moving_tiles(&self.frame, &motions, area);
+        let before = way(&tiles, axis, -1.0, cell);
+        let after = way(&tiles, axis, 1.0, cell);
+        Some(Ways {
+            tiles,
+            before,
+            after,
+        })
+    }
+
     /// The px the two parts `divider` stands between span along its axis at
     /// the stage's `area`: the part before it, and the part after it.
     fn spans(&self, divider: &Divider, area: &StageArea) -> Option<(f64, f64)> {
