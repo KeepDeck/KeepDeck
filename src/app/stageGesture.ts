@@ -16,10 +16,11 @@
  *   (`shownFrame`), the gesture's line riding it (`riddenFrame`), in place
  *   of the frame of the deck — a member who came since stands off it — until
  *   the gesture ends.
- * - Released: at a point of the track past a way's least size
- *   (`trackPoint`), the members of that way's side are minimized as the
- *   machine's step; anywhere else, the divider is resized by the boundary's
- *   travel. Either is an item of the team's shape, asked from a divider
+ * - Released: what the release asks is the track's to say
+ *   (`releaseIntent`) — past a way's least size, the members of that way's
+ *   side minimized as the machine's step; anywhere else, the divider
+ *   resized by the boundary's travel. Either is an item of the team's
+ *   shape, asked from a divider
  *   (`stage.shape`); the picture and the hold stay until it has ended — its
  *   view written once the frame of the state it made is in — and then go
  *   together, in one change. Released before both were in, it is cancelled.
@@ -32,7 +33,6 @@ import type { arrangementFrame, arrangementTrack } from "../ipc/arrangement";
 import type { Between } from "../ipc/generated/arrangement/Between";
 import type { Frame } from "../ipc/generated/arrangement/Frame";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
-import type { Intent } from "../ipc/generated/arrangement/Intent";
 import type { Track } from "../ipc/generated/arrangement/Track";
 import type { TrackAsk } from "../ipc/generated/arrangement/TrackAsk";
 import type { StageArea } from "../ipc/generated/terminal/StageArea";
@@ -40,7 +40,7 @@ import { log } from "../ipc/log";
 import type { StageFrame } from "../presentation/stage/frameKey";
 import { minimizedAsk } from "../presentation/stage/minimize";
 import { riddenFrame } from "../presentation/stage/stageCss";
-import { trackPoint } from "../presentation/stage/trackPoint";
+import { releaseIntent } from "../presentation/stage/trackPoint";
 import type { StageActions } from "./stageActions";
 import { logFrameFault, type StageFrames } from "./stageFrames";
 import type { StageMeasures } from "./stageMeasure";
@@ -206,11 +206,7 @@ export function createStageGesture({ track, frame, stage, measure }: StageGestur
         become(null);
         return;
       }
-      const point = trackPoint(pinned.track, travel);
-      const intent: Intent =
-        point.mark === "past" && point.way !== null
-          ? { kind: "gestureMinimized", panes: pinned.track[point.way].side }
-          : { kind: "resize", track: gesture.track, by: point.by };
+      const intent = releaseIntent(pinned.track, gesture.track, travel);
       try {
         await stage.shape(gesture.ask.workspaceId, gesture.ask.team, { intent, asker: "divider" });
       } finally {

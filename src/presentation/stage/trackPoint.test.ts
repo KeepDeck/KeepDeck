@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Frame } from "../../ipc/generated/arrangement/Frame";
 import type { Track } from "../../ipc/generated/arrangement/Track";
+import type { TrackAsk } from "../../ipc/generated/arrangement/TrackAsk";
 import type { Way } from "../../ipc/generated/arrangement/Way";
 import type { Grid } from "../../ipc/generated/terminal/Grid";
-import { gestureView, trackPoint, type GestureTile } from "./trackPoint";
+import { gestureView, releaseIntent, trackPoint, type GestureTile } from "./trackPoint";
 
 /**
  * The divider between lead and the stack of impl over analyst, on a row
@@ -274,5 +275,28 @@ describe("gestureView", () => {
   it("takes back the dimming and the sizes after once the cursor comes back short of the past", () => {
     expect(viewAt(323)).toEqual(viewAt(310));
     expect(Object.values(viewAt(323)).some((tile) => tile.dim)).toBe(false);
+  });
+});
+
+describe("releaseIntent", () => {
+  /** What the press asked the track door. */
+  const asked: TrackAsk = {
+    frame: { team: "team-1", members: ["lead", "impl", "analyst", "reviewer"], view: { hidden: [], maximized: null } },
+    area: { width: 1382, height: 870 },
+    between: { before: "lead", after: "impl" },
+    alone: false,
+  };
+
+  it("minimizes the side of a way released past its least size", () => {
+    expect(releaseIntent(track, asked, 324)).toEqual({ kind: "gestureMinimized", panes: ["impl", "analyst"] });
+    expect(releaseIntent(track, asked, -224)).toEqual({ kind: "gestureMinimized", panes: ["lead"] });
+  });
+
+  it("resizes the divider by the boundary's travel anywhere short of the past", () => {
+    expect(releaseIntent(track, asked, 40)).toEqual({ kind: "resize", track: asked, by: 40 });
+    expect(releaseIntent(track, asked, 110)).toEqual({ kind: "resize", track: asked, by: 100 });
+    expect(releaseIntent(track, asked, 323)).toEqual({ kind: "resize", track: asked, by: 300 });
+    expect(releaseIntent(track, asked, -223)).toEqual({ kind: "resize", track: asked, by: -200 });
+    expect(releaseIntent(track, asked, 0)).toEqual({ kind: "resize", track: asked, by: 0 });
   });
 });

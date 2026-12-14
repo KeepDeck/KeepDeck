@@ -9,7 +9,9 @@
  * going back retraces the way.
  */
 import type { Frame } from "../../ipc/generated/arrangement/Frame";
+import type { Intent } from "../../ipc/generated/arrangement/Intent";
 import type { Track } from "../../ipc/generated/arrangement/Track";
+import type { TrackAsk } from "../../ipc/generated/arrangement/TrackAsk";
 import type { Way } from "../../ipc/generated/arrangement/Way";
 import type { Grid } from "../../ipc/generated/terminal/Grid";
 import { gridText, leastText, pastText, stopText } from "../arrangementWords";
@@ -52,6 +54,17 @@ function markOf(on: Way, d: number, boundary: number): TrackMark {
   if (boundary === on.least) return "least";
   if (boundary === on.stop) return "stop";
   return "free";
+}
+
+/** What a release `travel` px from the press asks of the team's shape, on
+ * the divider whose `track` was laid for `asked`: at a point past a way's
+ * least size, the members of that way's side minimized as the machine's
+ * step; anywhere else, the divider resized by the boundary's travel. */
+export function releaseIntent(track: Track, asked: TrackAsk, travel: number): Intent {
+  const point = trackPoint(track, travel);
+  return point.mark === "past" && point.way !== null
+    ? { kind: "gestureMinimized", panes: track[point.way].side }
+    : { kind: "resize", track: asked, by: point.by };
 }
 
 /** What a tile of the press's picture says at a point of the gesture. */
