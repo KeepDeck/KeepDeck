@@ -51,6 +51,7 @@ const track: Track = {
     { pane: "impl", edge: "left" },
     { pane: "analyst", edge: "left" },
   ],
+  inner: [],
   moving: [{ before: "lead", after: "impl" }],
   before: BEFORE,
   after: AFTER,

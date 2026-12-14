@@ -262,6 +262,7 @@ const trackOf = (axis: Track["axis"], line: Line, riders: Rider[], moving: Betwe
   axis,
   line,
   riders,
+  inner: [],
   moving,
   before: WAY,
   after: WAY,

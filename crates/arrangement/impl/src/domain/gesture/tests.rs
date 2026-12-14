@@ -3,14 +3,14 @@ use keepdeck_terminal_api::{cells_of, CellFacts, CellMetrics, Grid, StageArea};
 use proptest::prelude::*;
 
 use super::{
-    equalized, pair_in, released, split_between, track, Rider, TileEdge, Track, TrackAsk,
-    TrackRefusal, Way,
+    equalized, pair_in, released, split_between, track, InnerEdge, Rider, TileEdge, Track,
+    TrackAsk, TrackRefusal, Way,
 };
 use crate::domain::chrome::Reference;
 use crate::domain::even::is_even;
-use crate::domain::frame::{frame, framed, Between, FrameAsk, StageView};
+use crate::domain::frame::{frame, framed, Between, Edge, Frame, FrameAsk, StageView};
 use crate::domain::lead::lead_others;
-use crate::domain::machine::{update, AskId, Event, Intent, Member, Row, State, Store};
+use crate::domain::machine::{update, AskId, Event, Intent, Member, Roster, Row, State, Store};
 use crate::domain::shape::tests::{leaf, split};
 use crate::domain::shape::{Axis, Kept, Shape, Tree};
 use crate::domain::tile::tests::{CELL, CHROME};
@@ -667,9 +667,19 @@ fn a_tile_of_a_split_along_the_way_shrinks_by_its_share() {
     let asked = ask(&[1, 2, 3], &[], (1, 2), WIDE, false);
     let track = track(&state, 1, &asked).expect("a track");
     assert_eq!(track.after.side, ids(&[2, 3]));
-    // 2 rides the line; 3 moves, but on a line of its own.
+    // 2 rides the line; the line between 2 and 3 goes three quarters of
+    // the boundary's way, 3 at the box's end standing.
     let riders: Vec<PaneId> = track.riders.iter().map(|rider| rider.pane).collect();
     assert_eq!(riders, ids(&[1, 2]));
+    let inner = |pane, edge| InnerEdge {
+        pane: PaneId(pane),
+        edge,
+        share: 0.75,
+    };
+    assert_eq!(
+        track.inner,
+        [inner(2, TileEdge::Right), inner(3, TileEdge::Left)]
+    );
     assert_eq!(track.grids.len(), 3);
     // 2 is the narrower: it meets its least size first, and holds it —
     // shrinking a quarter of the boundary's travel, 3 three quarters.
@@ -1299,4 +1309,151 @@ fn a_release_stands_the_boundaries_linked_even_only_where_the_way_goes_for_each(
     let alone = ask(&members, &[], (2, 3), WIDE, true);
     let even = release(&shape, &alone, 4.0).expect("a tree");
     assert_eq!(weights_beside(&even, 2), [600.0, 181.0, 181.0, 390.0]);
+}
+
+/// Team 1 of four in the even grid — 1 and 2 over 3 and 4 — its boundary
+/// across moved 100 px right, then 5 forked off 2: halved with 2, under it,
+/// in the deck right after it. The state, and the members in the deck's
+/// order.
+fn forked_under_the_second() -> (State, Vec<u64>) {
+    let four = [1, 2, 3, 4];
+    let moved = released_by_the_machine(
+        &two_by_two(Shape::Even),
+        &ask(&four, &[], (1, 2), WIDE, false),
+        100.0,
+    );
+    let arrived = update(
+        &moved,
+        Event::Arrived {
+            ask: AskId(2),
+            team: team(),
+            pane: PaneId(5),
+            after: Some(PaneId(2)),
+        },
+    );
+    let arrived = arrived.state.unwrap_or(moved);
+    let members = vec![1, 2, 5, 3, 4];
+    let roster = Roster {
+        team: team(),
+        members: members
+            .iter()
+            .map(|&id| Member {
+                pane: PaneId(id),
+                lead: id == 1,
+            })
+            .collect(),
+    };
+    let told = update(
+        &arrived,
+        Event::Roster {
+            n: arrived.seen + 1,
+            roster,
+        },
+    );
+    (told.state.expect("the members told"), members)
+}
+
+/// Where `edge` of `frame` stands down the stage's `area`, in px from the
+/// box's top: no tray stands under it.
+fn down_at(frame: &Frame, area: &StageArea, edge: Edge) -> f64 {
+    let line = frame.down[edge.line as usize];
+    line.of * area.height + line.px + edge.px
+}
+
+#[test]
+fn a_split_inside_a_part_that_moves_goes_its_share_of_the_way_where_the_release_lays_it() {
+    let (state, members) = forked_under_the_second();
+    let rows = ask(&members, &[], (5, 3), WIDE, false);
+    let shape = state.shape_of(&team(), &ids(&members));
+    let press = frame(&CHROME, &rows.frame, &shape);
+    assert!(
+        press
+            .dividers
+            .iter()
+            .any(|divider| divider.between == between(2, 5) && divider.axis == Axis::Down),
+        "5 stands under 2: {:?}",
+        press.dividers
+    );
+    // The boundary between the rows pushed 240 px up stands 235 px up: 2
+    // and 5 hold 72 × 4 each, short of a release that minimizes them.
+    let track = track(&state, 1, &rows).expect("a track");
+    let by = -boundary(&track.before, 240.0);
+    assert!(near(by, -235.0, 0.5), "{by}");
+    assert!(240.0 < track.before.past, "{:?}", track.before);
+    assert_eq!(grid_of(&track, 2, by), grid(72, 4));
+    assert_eq!(grid_of(&track, 5, by), grid(72, 4));
+    // 1's bottom and 5's rides the line; the line between 2 and 5 goes half
+    // its way.
+    let rider = |pane, edge| Rider {
+        pane: PaneId(pane),
+        edge,
+    };
+    assert_eq!(
+        track.riders,
+        [
+            rider(1, TileEdge::Bottom),
+            rider(5, TileEdge::Bottom),
+            rider(3, TileEdge::Top),
+            rider(4, TileEdge::Top),
+        ]
+    );
+    let inner = |pane, edge| InnerEdge {
+        pane: PaneId(pane),
+        edge,
+        share: 0.5,
+    };
+    assert_eq!(
+        track.inner,
+        [inner(2, TileEdge::Bottom), inner(5, TileEdge::Top)]
+    );
+    // Every edge down the box, gone its share of the boundary's way, is
+    // where the release lays it; every edge across stands.
+    let next = released_by_the_machine(&state, &rows, by);
+    let after = frame(
+        &CHROME,
+        &rows.frame,
+        &next.shape_of(&team(), &ids(&members)),
+    );
+    for (was, now) in press.tiles.iter().zip(&after.tiles) {
+        assert_eq!(was.pane, now.pane);
+        let share = |edge| {
+            let on = |rider: &Rider| rider.pane == was.pane && rider.edge == edge;
+            let within = |inner: &&InnerEdge| inner.pane == was.pane && inner.edge == edge;
+            if track.riders.iter().any(on) {
+                1.0
+            } else {
+                track
+                    .inner
+                    .iter()
+                    .find(within)
+                    .map_or(0.0, |inner| inner.share)
+            }
+        };
+        for (edge, from, to) in [
+            (TileEdge::Top, was.top, now.top),
+            (TileEdge::Bottom, was.bottom, now.bottom),
+        ] {
+            let ridden = down_at(&press, &WIDE, from) + share(edge) * by;
+            let laid = down_at(&after, &WIDE, to);
+            assert!(
+                near(ridden, laid, 1e-9),
+                "{:?} {edge:?}: {ridden} against {laid}",
+                was.pane
+            );
+        }
+        let across = |frame: &Frame, edge: Edge| {
+            let line = frame.across[edge.line as usize];
+            line.of * WIDE.width + line.px + edge.px
+        };
+        assert!(near(
+            across(&press, was.left),
+            across(&after, now.left),
+            1e-9
+        ));
+        assert!(near(
+            across(&press, was.right),
+            across(&after, now.right),
+            1e-9
+        ));
+    }
 }

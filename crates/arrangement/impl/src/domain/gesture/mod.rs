@@ -2,7 +2,8 @@
 //! cursor, laid once at the press as a track the page reads at every frame
 //! of the drag — where the boundary stands at each px of the cursor's
 //! travel, from where a release minimizes a side, which tile edges and
-//! dividers ride the boundary, and each moving tile's grid as it goes.
+//! dividers ride the boundary, which edges go a share of its way, and each
+//! moving tile's grid as it goes.
 //!
 //! The rules it holds:
 //!
@@ -29,6 +30,10 @@
 //!   lines stand within [`LINK`] of its own at the stage's area and that
 //!   continue one of them across a gap move with it, on and on — unless it
 //!   moves alone.
+//! - A SPLIT INSIDE A PART THAT MOVES GOES WITH IT. Each line between the
+//!   parts of a split along the boundary's axis, in a part that moves, goes
+//!   its share of the way from where the part starts to where it ends — the
+//!   share of the split's weight before it — as the release lays it.
 //! - THE CELLS ARE THE TERMINAL'S COUNT. Each size a tile holds is the
 //!   terminal api's: its grid counted as [`cells_of`] counts it, from the
 //!   very travel the count first gives it at; the boundary stops where a
@@ -126,6 +131,9 @@ pub struct Track {
     pub line: Line,
     /// The tile edges that ride the gesture's line.
     pub riders: Vec<Rider>,
+    /// The tile edges on a line inside a part that moves, each going its
+    /// share of the boundary's travel.
+    pub inner: Vec<InnerEdge>,
     /// The dividers that ride it: the one pressed, then those linked to it.
     pub moving: Vec<Between>,
     /// The boundary going toward the part before it.
@@ -142,6 +150,17 @@ pub struct Track {
 pub struct Rider {
     pub pane: PaneId,
     pub edge: TileEdge,
+}
+
+/// A tile's `edge` on a line between the parts of a split inside a part
+/// that moves: the tile of `pane`, its edge going `share` px for each px the
+/// boundary goes — more than none, less than the whole.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, TS)]
+#[ts(export, export_to = "arrangement/")]
+pub struct InnerEdge {
+    pub pane: PaneId,
+    pub edge: TileEdge,
+    pub share: f64,
 }
 
 /// One of a tile's four edges.
@@ -255,6 +274,7 @@ pub fn track(state: &State, rev: u64, ask: &TrackAsk) -> Result<Track, TrackRefu
                 })
             })
             .collect(),
+        inner: tiles.iter().flat_map(|tile| tile.inner(axis)).collect(),
         moving: press.moving.iter().map(|divider| divider.between).collect(),
         before,
         after,
@@ -582,8 +602,22 @@ fn motions(tree: &Tree, moving: &[Divider]) -> Vec<Motion> {
             Axis::Down => (TileEdge::Bottom, TileEdge::Top),
         };
         let axis = divider.axis;
-        moves(&parts[j].tree, axis, 1.0, Some(end), &mut motions);
-        moves(&parts[j + 1].tree, axis, -1.0, Some(start), &mut motions);
+        moves(
+            &parts[j].tree,
+            axis,
+            1.0,
+            (0.0, 1.0),
+            Some(end),
+            &mut motions,
+        );
+        moves(
+            &parts[j + 1].tree,
+            axis,
+            -1.0,
+            (1.0, 0.0),
+            Some(start),
+            &mut motions,
+        );
     }
     motions
 }
@@ -601,6 +635,7 @@ fn moving_tiles(laid: &Frame, motions: &[Motion], area: &StageArea) -> Vec<Movin
             Some(Moving {
                 pane: tile.pane,
                 rate: motion.rate,
+                span: motion.span,
                 edge: motion.edge,
                 width,
                 height,
@@ -611,66 +646,116 @@ fn moving_tiles(laid: &Frame, motions: &[Motion], area: &StageArea) -> Vec<Movin
 
 /// How a tile moves with the boundary: the tile of `pane`, the px its
 /// extent along the boundary's axis grows for each px the boundary goes
-/// toward the part after it (`rate`, negative as it shrinks), and its edge
-/// on the boundary's line, if one stands there.
+/// toward the part after it (`rate`, negative as it shrinks), the px its
+/// start and its end along that axis go for each px the boundary goes
+/// (`span`), and its edge on the boundary's line, if one stands there.
 struct Motion {
     pane: PaneId,
     rate: f64,
+    span: (f64, f64),
     edge: Option<TileEdge>,
 }
 
 /// Each tile of `tree`, laid on a span along `axis` that grows by `rate` px
-/// for each px the boundary goes, its `edge` on the boundary's line while
-/// the walk keeps to the part that edge stands in: a split along `axis`
-/// shares the span's growth among its parts by their weights, the last of
-/// them ending on the line, the first starting at it; a split the other way
-/// gives each part the whole of it.
-fn moves(tree: &Tree, axis: Axis, rate: f64, edge: Option<TileEdge>, out: &mut Vec<Motion>) {
+/// for each px the boundary goes — its start and its end going the px of
+/// `span` — its `edge` on the boundary's line while the walk keeps to the
+/// part that edge stands in: a split along `axis` shares the span's growth
+/// among its parts by their weights, each line between two of them going
+/// the share of the weight before it of the way from the span's start to
+/// its end, the last of them ending on the line, the first starting at it;
+/// a split the other way gives each part the whole of it.
+fn moves(
+    tree: &Tree,
+    axis: Axis,
+    rate: f64,
+    span: (f64, f64),
+    edge: Option<TileEdge>,
+    out: &mut Vec<Motion>,
+) {
     match tree {
         Tree::Leaf { pane } => match out.iter_mut().find(|motion| motion.pane == *pane) {
             Some(motion) => {
+                let ((was_start, was_end), (start, end)) = (motion.span, span);
                 motion.rate += rate;
+                motion.span = (was_start + start, was_end + end);
                 motion.edge = motion.edge.or(edge);
             }
             None => out.push(Motion {
                 pane: *pane,
                 rate,
+                span,
                 edge,
             }),
         },
         Tree::Split { axis: along, parts } if *along == axis => {
             let total: f64 = parts.iter().map(|part| part.weight).sum();
             let last = parts.len().saturating_sub(1);
+            let (start, end) = span;
+            let (mut before, mut from) = (0.0, start);
             for (k, part) in parts.iter().enumerate() {
                 let on = match edge {
                     Some(TileEdge::Right | TileEdge::Bottom) => k == last,
                     Some(TileEdge::Left | TileEdge::Top) => k == 0,
                     None => false,
                 };
+                before += part.weight;
+                let to = if k == last {
+                    end
+                } else {
+                    start + (end - start) * before / total
+                };
                 let share = rate * part.weight / total;
-                moves(&part.tree, axis, share, edge.filter(|_| on), out);
+                moves(
+                    &part.tree,
+                    axis,
+                    share,
+                    (from, to),
+                    edge.filter(|_| on),
+                    out,
+                );
+                from = to;
             }
         }
         Tree::Split { parts, .. } => {
             for part in parts {
-                moves(&part.tree, axis, rate, edge, out);
+                moves(&part.tree, axis, rate, span, edge, out);
             }
         }
     }
 }
 
 /// A tile that moves with the boundary, at the press: the tile of `pane`,
-/// its `rate` and its `edge` on the line as its [`Motion`] has them, and its
-/// hole's `width` and `height` at the stage's area, in px.
+/// its `rate`, its `span` and its `edge` on the line as its [`Motion`] has
+/// them, and its hole's `width` and `height` at the stage's area, in px.
 struct Moving {
     pane: PaneId,
     rate: f64,
+    span: (f64, f64),
     edge: Option<TileEdge>,
     width: f64,
     height: f64,
 }
 
 impl Moving {
+    /// The tile's edges along `axis` that go with the boundary on a line
+    /// inside a part that moves: neither standing nor on the boundary's
+    /// line — its start, then its end.
+    fn inner(&self, axis: Axis) -> impl Iterator<Item = InnerEdge> + '_ {
+        let (start, end) = match axis {
+            Axis::Across => (TileEdge::Left, TileEdge::Right),
+            Axis::Down => (TileEdge::Top, TileEdge::Bottom),
+        };
+        let (from, to) = self.span;
+        [(start, from), (end, to)]
+            .into_iter()
+            .filter(|&(edge, share)| share != 0.0 && self.edge != Some(edge))
+            .map(|(edge, share)| InnerEdge {
+                pane: self.pane,
+                edge,
+                share,
+            })
+    }
+
     /// The hole's extent along `axis` at the press.
     fn extent(&self, axis: Axis) -> f64 {
         along(axis, (self.width, self.height))

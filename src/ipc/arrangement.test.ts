@@ -139,6 +139,7 @@ describe("arrangement ipc", () => {
         { pane: "pane-1", edge: "right" },
         { pane: "pane-2", edge: "left" },
       ],
+      inner: [],
       moving: [{ before: "pane-1", after: "pane-2" }],
       before: { ...way, side: ["pane-1"], holders: ["pane-1"] },
       after: way,
