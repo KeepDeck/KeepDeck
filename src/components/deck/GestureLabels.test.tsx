@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import type { Frame } from "../../ipc/generated/arrangement/Frame";
 import type { Tile } from "../../ipc/generated/arrangement/Tile";
+import { tileStyle } from "../../presentation/stage/stageCss";
 import { GestureLabels } from "./GestureLabels";
+import { gestureSides } from "./GestureLabels.test-support";
 
 /** Three tiles in a row, each a third of the box. */
 const tiles: Tile[] = ["pane-1", "pane-2", "pane-3"].map((pane, at) => ({
@@ -65,6 +67,10 @@ describe("GestureLabels", () => {
   it("lays a box on each tile of the press's picture, a label in each", () => {
     expect(boxes()).toHaveLength(3);
     for (const box of boxes()) expect(box.querySelectorAll(":scope > .deck__gesture-label")).toHaveLength(1);
+  });
+
+  it("stands each box where the stage stands its tile, on the grid's lines (tileStyle)", () => {
+    expect(gestureSides(FRAME)).toEqual(FRAME.tiles.map((tile) => [tile.pane, tileStyle(tile)]));
   });
 
   it("hands each tile's label to its writer, by its pane, and takes it back as the layer goes", () => {

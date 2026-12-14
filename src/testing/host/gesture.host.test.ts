@@ -1,10 +1,8 @@
 // @vitest-environment happy-dom
 import { isDeepStrictEqual } from "node:util";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { shownFrame, type GestureAsk, type PinnedGesture } from "../../app/stageGesture";
-import { GestureLabels } from "../../components/deck/GestureLabels";
+import { gestureSides } from "../../components/deck/GestureLabels.test-support";
 import { startTerminalSurface } from "../../app/terminalSurface";
 import { NO_CALLS } from "../../app/terminalSurface.test-support";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
@@ -94,24 +92,6 @@ function boxesAt(styles: [string, Record<string, string>][], lines: Readonly<Rec
       [cssPx(style.left, line, area.width), cssPx(style.top, line, area.height), cssPx(style.width, line, area.width), cssPx(style.height, line, area.height)],
     ]),
   );
-}
-
-/** The sides each box of the gesture's layer stands on, by its pane, as
- * React writes them for `picture`'s frame — the test DOM drops a side it
- * cannot resolve, so they are read off the layer's markup. */
-function labelSides(picture: PinnedGesture): [string, Record<string, string>][] {
-  const layer = document.createElement("div");
-  layer.innerHTML = renderToStaticMarkup(createElement(GestureLabels, { frame: picture.frame, labelRef: () => {} }));
-  const boxes = [...layer.querySelectorAll<HTMLElement>(".deck__gesture-tile")];
-  return boxes.map((box, at): [string, Record<string, string>] => [
-    picture.frame.tiles[at].pane,
-    Object.fromEntries(
-      (box.getAttribute("style") ?? "")
-        .split(";")
-        .map((side) => side.split(/:(.*)/s).slice(0, 2))
-        .filter((side): side is [string, string] => side.length === 2),
-    ),
-  ]);
 }
 
 /** The box of each tile of `frame` at the stage, as the page's styles lay
@@ -336,7 +316,7 @@ describe("a divider's release, on the host", () => {
     // the gesture's line written as the drag writes it, and the layer's
     // boxes over the tiles.
     const line = gestureLine(picture.frame, picture.track, point.by);
-    const ridden = boxesAt(labelSides(picture), { ...boundaryStyle(picture.frame, picture.rides), [line.name]: line.value }, WIDE);
+    const ridden = boxesAt(gestureSides(picture.frame), { ...boundaryStyle(picture.frame, picture.rides), [line.name]: line.value }, WIDE);
 
     // Released there: the frame the stage shows of the state it made.
     await gesture.release(-240);
