@@ -56,7 +56,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::chrome::Chrome;
-use super::frame::{cells_at, changed, lay, Frame, FrameAsk, Tile};
+use super::frame::{cells_at, changed, inset, lay, Frame, FrameAsk, Tile};
 use super::gesture::{lines_of, picture, px, Picture, LEAST};
 use super::machine::State;
 use super::shape::{Axis, Shape, Side, Tree};
@@ -416,16 +416,17 @@ fn rect_of(frame: &Frame, tile: &Tile, area: &StageArea, shelf: f64) -> BoxRect 
     }
 }
 
-/// The six zones of a tile standing at `tile`, its hole inside `chrome`'s
-/// border and under its header: the header and the centre, which swap, and
-/// the strip along each edge of the hole — left, right, top, bottom — each
-/// with what it does.
+/// The six zones of a tile standing at `tile`, its hole where `chrome`
+/// stands it inside the tile ([`inset`]): the header and the centre, which
+/// swap, and the strip along each edge of the hole — left, right, top,
+/// bottom — each with what it does.
 fn six(tile: BoxRect, chrome: &Chrome) -> [(How, Vec<BoxRect>); 5] {
+    let inset = inset(chrome);
     let hole = BoxRect {
-        left: tile.left + chrome.border,
-        top: tile.top + chrome.border + chrome.header,
-        right: tile.right - chrome.border,
-        bottom: tile.bottom - chrome.border,
+        left: tile.left + inset.left,
+        top: tile.top + inset.top,
+        right: tile.right - inset.right,
+        bottom: tile.bottom - inset.bottom,
     };
     let deep = |extent: f64| (STRIP_SHARE * extent).min(STRIP);
     let (dx, dy) = (deep(hole.right - hole.left), deep(hole.bottom - hole.top));

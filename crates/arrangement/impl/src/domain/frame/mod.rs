@@ -627,19 +627,41 @@ fn span(lines: &[Line], start: Edge, end: Edge) -> Line {
     }
 }
 
+/// How far inside a tile's edges its hole stands, px: on its `left`,
+/// `top`, `right` and `bottom`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Inset {
+    pub(super) left: f64,
+    pub(super) top: f64,
+    pub(super) right: f64,
+    pub(super) bottom: f64,
+}
+
+/// Where a tile's hole stands inside it with `chrome`: inside its border
+/// on each side, and under its header too at the top. The one rule of a
+/// hole's place, for its form ([`hole`]) and for whatever stands in it.
+pub(super) fn inset(chrome: &Chrome) -> Inset {
+    Inset {
+        left: chrome.border,
+        top: chrome.border + chrome.header,
+        right: chrome.border,
+        bottom: chrome.border,
+    }
+}
+
 /// The hole of a tile `width` by `height` of the box, as a form of the
-/// stage's area: the tile less `chrome`'s border on each side, and its
-/// header above. The box is the stage's width, and the stage's height less
-/// the tray's row, its `shelf` — none while no tray stands: a share of the
-/// box's height is that share of the stage's less as much of the shelf.
-/// Every hole is made here, in this order, so a hole asked twice is the same
-/// to the bit.
+/// stage's area: the tile less its [`inset`] with `chrome`. The box is the
+/// stage's width, and the stage's height less the tray's row, its `shelf`
+/// — none while no tray stands: a share of the box's height is that share
+/// of the stage's less as much of the shelf. Every hole is made here, in
+/// this order, so a hole asked twice is the same to the bit.
 fn hole(chrome: &Chrome, shelf: f64, width: Line, height: Line) -> HoleForm {
+    let inset = inset(chrome);
     HoleForm {
         width_of: width.of,
-        width_px: width.px - 2.0 * chrome.border,
+        width_px: width.px - (inset.left + inset.right),
         height_of: height.of,
-        height_px: height.px - height.of * shelf - 2.0 * chrome.border - chrome.header,
+        height_px: height.px - height.of * shelf - (inset.top + inset.bottom),
     }
 }
 
