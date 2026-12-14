@@ -44,10 +44,11 @@
 //!   pair — as much of the pair's weight as the px it went are of the
 //!   pair's px in the press's picture — the pair's sum the same to the bit,
 //!   every other weight untouched, the hidden parts' too. Within [`SNAP`] px
-//!   of where the two parts of the pair pressed are equal, each moving
+//!   of where the two parts of every moving pair are equal, each moving
 //!   pair's parts are equal instead: half their sum each — when the track
-//!   reaches where each pair's are. The least size is stronger: a release
-//!   stands no boundary where its way does not go.
+//!   reaches where each pair's are. A snap moves no line further than
+//!   [`SNAP`] px from where the release put it. The least size is
+//!   stronger: a release stands no boundary where its way does not go.
 //! - A DOUBLE-CLICK EVENS A SPLIT OUT. The split of each moving pair — its
 //!   hidden parts too — has its parts weigh their mean.
 //! - A GESTURE THAT MOVES NO WEIGHT CHANGES NOTHING, and one that would
@@ -358,7 +359,7 @@ fn track_of(press: &Press, rev: u64, area: &StageArea, cell: &CellFacts) -> Opti
 /// with its boundary `by` px from the press, laid with `chrome` as the
 /// press's picture was: each moving pair with weight moved from its part
 /// after the boundary to its part before it, `by` px of the pair's in that
-/// picture — or, within [`SNAP`] px of where the pressed pair's two parts
+/// picture — or, within [`SNAP`] px of where every moving pair's two parts
 /// are equal, each pair's parts equal, when the track counted with `cell`
 /// reaches where each pair's are. None when that changes nothing: no such
 /// divider, no weight moved, or a part left with none.
@@ -389,9 +390,9 @@ fn reshaped(picture: &Picture, lay: impl FnOnce(&mut Tree) -> Option<()>) -> Opt
 /// laid on already — the release of `press` with its boundary `by` px from
 /// the press, at the stage's `area`: each moving pair with weight moved
 /// from its part after the boundary to its part before it, `by` px of the
-/// pair's in the picture — or, within [`SNAP`] px of where the pair of the
-/// press's own divider is equal, each pair's parts equal, when the track
-/// counted with `cell` reaches where each pair's are. None when a pair
+/// pair's in the picture — or, within [`SNAP`] px of where every moving
+/// pair is equal, each pair's parts equal, when the track counted with
+/// `cell` reaches where each pair's are. None when a pair
 /// stands in no split of `tree`, or no tile moves.
 fn shares_on(
     press: &Press,
@@ -408,8 +409,9 @@ fn shares_on(
         .map(|divider| press.spans(divider, area))
         .collect::<Option<Vec<_>>>()?;
     let equal_at = |&(before, after): &(f64, f64)| (after - before) / 2.0;
-    let even = (by - equal_at(spans.first()?)).abs() <= SNAP
-        && spans.iter().all(|pair| reach.contains(&equal_at(pair)));
+    let even = spans
+        .iter()
+        .all(|pair| (by - equal_at(pair)).abs() <= SNAP && reach.contains(&equal_at(pair)));
     for (divider, &(before, after)) in press.moving.iter().zip(&spans) {
         let (parts, i, k) = split_between(tree, divider.between)?;
         let (first, second) = (parts[i].weight, parts[k].weight);

@@ -918,6 +918,28 @@ fn a_release_moves_the_pairs_linked_to_it_and_alone_only_its_own() {
 }
 
 #[test]
+fn a_release_near_one_linked_pair_s_even_evens_none_while_another_s_is_further_than_6_px() {
+    // Five in the even grid: 1 2 3 over 4 5. 1|2 moved 229 px right stands
+    // a third of a px short of 4|5: one line, linked. 4 and 5 are equal
+    // where they stand; 1 and 2, 229 px back.
+    let alone = ask(&FIVE, &[], (1, 2), WIDE, true);
+    let aligned = release(&Shape::Even, &alone, 229.0).expect("a tree");
+    let state = holding(Shape::Custom(aligned.clone()), &FIVE, CELL);
+    let linked = ask(&FIVE, &[], (4, 5), WIDE, false);
+    let mut moving = track(&state, 1, &linked).expect("a track").moving;
+    moving.sort_by_key(|divider| divider.before);
+    assert_eq!(moving, [between(1, 2), between(4, 5)]);
+    // 1 px on: within 6 px of where 4 and 5 are equal, 230 px off where 1
+    // and 2 are. The line goes its 1 px: no pair evened, 1 still the wide one.
+    let moved = release(&Shape::Custom(aligned.clone()), &linked, 1.0).expect("a tree");
+    let (was, top) = (weights_beside(&aligned, 1), weights_beside(&moved, 1));
+    assert!(top[0] > was[0] && top[1] < was[1], "{was:?} → {top:?}");
+    assert!(near(top[0] + top[1], was[0] + was[1], 1e-9), "{top:?}");
+    let bottom = weights_beside(&moved, 4);
+    assert!(bottom[0] > bottom[1], "{bottom:?}");
+}
+
+#[test]
 fn a_release_lays_the_press_s_share_on_the_pair_as_it_stands_with_a_member_come_since() {
     // Pressed between 2 and 3 of the stack; 4 stood after 3 before the
     // release, in the stack.
