@@ -12,10 +12,11 @@
 //!   tiles' CSS draws it: on its line's form at the box's size, its px past
 //!   it.
 //! - A TILE IS SIX ZONES. Its header and its centre swap; a strip along each
-//!   edge of its hole, [`STRIP_SHARE`] of the hole deep from the hole's edge
-//!   but never deeper than [`STRIP`], its border with it, stands the moved
-//!   tile beside it on that side. The left and right strips run the body's
-//!   whole height, the top and bottom ones lie between them. The six cover
+//!   edge of its hole, [`STRIP_SHARE`] of the hole deep from the hole's edge,
+//!   its border with it, stands the moved tile beside it on that side. The
+//!   left and right strips run the body's whole height, the top and bottom
+//!   ones lie between them, and the centre is the hole's middle half each
+//!   way. The six cover
 //!   the tile with no gap and no overlap — a tile too small for its border
 //!   and header too, its hole of no size inside it; the moved tile has none,
 //!   nor have the grid's gaps and padding.
@@ -62,11 +63,8 @@ use super::gesture::{lines_of, picture, px, Picture, LEAST};
 use super::machine::State;
 use super::shape::{Axis, Shape, Side, Tree};
 
-/// The deepest a strip along a hole's edge goes, px.
-const STRIP: f64 = 32.0;
-
-/// The share of the hole's extent across it a strip goes, short of
-/// [`STRIP`].
+/// The share of the hole's extent across it a strip goes — however large
+/// the tile: a strip of a few px along a wide tile is one nobody finds.
 const STRIP_SHARE: f64 = 0.25;
 
 /// What the page asks of a tile pressed by its header: the team's `frame`
@@ -434,7 +432,7 @@ fn six(tile: BoxRect, chrome: &Chrome) -> [(How, Vec<BoxRect>); 5] {
         right: (tile.right - inset.right).max(left),
         bottom: (tile.bottom - inset.bottom).max(top),
     };
-    let deep = |extent: f64| (STRIP_SHARE * extent).min(STRIP);
+    let deep = |extent: f64| STRIP_SHARE * extent;
     let (dx, dy) = (deep(hole.right - hole.left), deep(hole.bottom - hole.top));
     let rect = |left, top, right, bottom| BoxRect {
         left,

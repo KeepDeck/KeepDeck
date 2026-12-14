@@ -188,7 +188,7 @@ fn uncovered(target: &Target) -> Option<String> {
 }
 
 #[test]
-fn the_centre_of_a_stack_tile_is_its_hole_less_a_32_px_strip_each_way() {
+fn the_centre_of_a_stack_tile_is_the_middle_half_of_its_hole_each_way() {
     let zones = five(&lead_and_others(CELL), 5);
     let impl_2 = target(&zones, 3);
     assert_rect(impl_2.tile, [830.4, 217.5, 1376.0, 429.0]);
@@ -197,17 +197,17 @@ fn the_centre_of_a_stack_tile_is_its_hole_less_a_32_px_strip_each_way() {
     assert_eq!(swap.len(), 2, "{swap:?}");
     // The header, down to the hole.
     assert_rect(swap[0], [830.4, 217.5, 1376.0, 246.5]);
-    // The centre: 479.6 × 117.5 of the tile's 545.6 × 211.5.
-    assert_rect(swap[1], [863.4, 278.5, 1343.0, 396.0]);
-    assert!((swap[1].right - swap[1].left - 479.6).abs() <= EPSILON);
-    assert!((swap[1].bottom - swap[1].top - 117.5).abs() <= EPSILON);
-    // Each strip 32 px from the hole's edge, the border with it; the left
-    // and right ones the body's whole height.
+    // The centre: 271.8 × 90.75, half the hole's 543.6 × 181.5 each way.
+    assert_rect(swap[1], [967.3, 291.875, 1239.1, 382.625]);
+    assert!((swap[1].right - swap[1].left - 271.8).abs() <= EPSILON);
+    assert!((swap[1].bottom - swap[1].top - 90.75).abs() <= EPSILON);
+    // Each strip a quarter of the hole from its edge, the border with it;
+    // the left and right ones the body's whole height.
     assert_eq!(rects(How::Left).len(), 1);
-    assert_rect(rects(How::Left)[0], [830.4, 246.5, 863.4, 429.0]);
-    assert_rect(rects(How::Right)[0], [1343.0, 246.5, 1376.0, 429.0]);
-    assert_rect(rects(How::Above)[0], [863.4, 246.5, 1343.0, 278.5]);
-    assert_rect(rects(How::Below)[0], [863.4, 396.0, 1343.0, 429.0]);
+    assert_rect(rects(How::Left)[0], [830.4, 246.5, 967.3, 429.0]);
+    assert_rect(rects(How::Right)[0], [1239.1, 246.5, 1376.0, 429.0]);
+    assert_rect(rects(How::Above)[0], [967.3, 246.5, 1239.1, 291.875]);
+    assert_rect(rects(How::Below)[0], [967.3, 382.625, 1239.1, 429.0]);
     // The source stands at the stack's foot, and is no target.
     assert_eq!(zones.source, PaneId(5));
     assert_rect(zones.source_tile, [830.4, 652.5, 1376.0, 864.0]);
@@ -218,23 +218,24 @@ fn the_centre_of_a_stack_tile_is_its_hole_less_a_32_px_strip_each_way() {
 }
 
 #[test]
-fn a_strip_is_a_quarter_of_the_hole_where_that_is_less_than_32_px() {
+fn a_strip_is_a_quarter_of_the_hole_however_large_the_tile() {
     let zones = zones(&lead_and_others(CELL), &ask(&FIVE, &[], 5, LEAST_STAGE)).expect("zones");
     let impl_2 = target(&zones, 3);
     // The tile 289.6 × 111.5, its hole 287.6 × 81.5 from (447.4, 146.5).
     assert_rect(impl_2.tile, [446.4, 117.5, 736.0, 229.0]);
     let strip = |how| zone(impl_2, how).rects[0];
-    // Across, a quarter is 71.9: 32. Down, a quarter is 20.375.
-    assert!((strip(How::Left).right - (447.4 + 32.0)).abs() <= EPSILON);
-    assert!((strip(How::Right).left - (735.0 - 32.0)).abs() <= EPSILON);
+    // Across, a quarter is 71.9. Down, a quarter is 20.375.
+    assert!((strip(How::Left).right - (447.4 + 71.9)).abs() <= EPSILON);
+    assert!((strip(How::Right).left - (735.0 - 71.9)).abs() <= EPSILON);
     assert!((strip(How::Above).bottom - (146.5 + 20.375)).abs() <= EPSILON);
     assert!((strip(How::Below).top - (228.0 - 20.375)).abs() <= EPSILON);
-    // At the wide stage, the lead's hole is 816.4 × 834: 32 both ways.
+    // At the wide stage, the lead's hole is 816.4 × 834: a quarter is 204.1
+    // across and 208.5 down — no cap on a large tile.
     let wide = five(&lead_and_others(CELL), 5);
     let lead = target(&wide, 1);
     let strip = |how| zone(lead, how).rects[0];
-    assert!((strip(How::Left).right - (7.0 + 32.0)).abs() <= EPSILON);
-    assert!((strip(How::Above).bottom - (29.0 + 32.0)).abs() <= EPSILON);
+    assert!((strip(How::Left).right - (7.0 + 204.1)).abs() <= EPSILON);
+    assert!((strip(How::Above).bottom - (29.0 + 208.5)).abs() <= EPSILON);
 }
 
 #[test]
