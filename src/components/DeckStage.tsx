@@ -538,9 +538,9 @@ export function DeckStage({
                     lays no corner. */}
                 {isActive &&
                   shown !== null &&
-                  cornerPlaces(shown.frame).map(({ corner, style }) => (
+                  cornerPlaces(shown.frame).map(({ corner, key, style }) => (
                     <Corner
-                      key={`${corner.across[0].before}:${corner.across[0].after}|${corner.down[0].before}:${corner.down[0].after}`}
+                      key={key}
                       style={style}
                       hint={CORNER_WORDS.hint}
                       onPointerDown={(event) => drag.pressCorner(event, corner)}

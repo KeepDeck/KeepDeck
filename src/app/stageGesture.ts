@@ -54,7 +54,7 @@ import type { StageArea } from "../ipc/generated/terminal/StageArea";
 import { log } from "../ipc/log";
 import type { StageFrame } from "../presentation/stage/frameKey";
 import { afterSides, minimizedAsk } from "../presentation/stage/minimize";
-import { cornerRidden, riddenFrame, type LineProperty } from "../presentation/stage/stageCss";
+import { cornerOwn, cornerRidden, riddenFrame, type LineProperty } from "../presentation/stage/stageCss";
 import { cornerReleaseIntent, releaseIntent, type Travel } from "../presentation/stage/trackPoint";
 import type { StageActions } from "./stageActions";
 import { logFrameFault, type StageFrames } from "./stageFrames";
@@ -182,12 +182,11 @@ interface Live {
 const trackAskOf = (ask: GestureAsk, area: StageArea): TrackAsk => ({ frame: ask.ask, area, between: ask.between, alone: ask.alone });
 
 /** What the corner `ask` names asks of the track door, at `area`: the
- * corner by the first divider of each axis that meets there. */
+ * corner by its own dividers (`cornerOwn`). */
 const cornerAskOf = (ask: CornerGestureAsk, area: StageArea): CornerAsk => ({
   frame: ask.ask,
   area,
-  across: ask.corner.across[0],
-  down: ask.corner.down[0],
+  ...cornerOwn(ask.corner),
   alone: ask.alone,
 });
 

@@ -125,25 +125,38 @@ const sameBetween = (a: Between, b: Between) => a.before === b.before && a.after
  * the zone a press is caught in, is the stylesheet's. */
 export type CornerStyle = { left: string; top: string };
 
-/** A corner of the frame, and where its handle lies. */
+/** The dividers a corner is known by: of each axis that meets there, the
+ * first — its own, as the frame lays it. Its handle stands on their lines,
+ * and its gesture is asked by them. */
+export function cornerOwn(corner: Corner): { across: Between; down: Between } {
+  return { across: corner.across[0], down: corner.down[0] };
+}
+
+/** A corner of the frame, the key its handle is known by among the
+ * frame's, and where the handle lies. */
 export interface CornerPlace {
   corner: Corner;
+  key: string;
   style: CornerStyle;
 }
 
 /** Where the handle of each corner of `frame` lies in the grid's box, in
- * the frame's order: on the line of the first divider across that meets
- * there, and on that of the first one down — read off the lines of the
- * dividers of `frame` itself, so in the frame a gesture rides
- * (`riddenFrame`, `cornerRidden`) a handle goes with the boundaries it is
- * on. A corner whose divider the frame does not have has no handle. */
+ * the frame's order: on the lines of its own dividers (`cornerOwn`), the
+ * one across and the one down — read off the lines of the dividers of
+ * `frame` itself, so in the frame a gesture rides (`riddenFrame`,
+ * `cornerRidden`) a handle goes with the boundaries it is on — known by
+ * those two. A corner whose divider the frame does not have has no
+ * handle. */
 export function cornerPlaces(frame: Frame): CornerPlace[] {
   const lineOf = (axis: SplitAxis, between: Between | undefined) =>
     frame.dividers.find((divider) => divider.axis === axis && between !== undefined && sameBetween(divider.between, between))?.line;
   return frame.corners.flatMap((corner) => {
-    const x = lineOf("across", corner.across[0]);
-    const y = lineOf("down", corner.down[0]);
-    return x === undefined || y === undefined ? [] : [{ corner, style: { left: lineSide("x", x), top: lineSide("y", y) } }];
+    const own = cornerOwn(corner);
+    const x = lineOf("across", own.across);
+    const y = lineOf("down", own.down);
+    if (x === undefined || y === undefined) return [];
+    const key = `${own.across.before}:${own.across.after}|${own.down.before}:${own.down.after}`;
+    return [{ corner, key, style: { left: lineSide("x", x), top: lineSide("y", y) } }];
   });
 }
 

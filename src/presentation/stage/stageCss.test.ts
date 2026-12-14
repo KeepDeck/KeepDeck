@@ -13,6 +13,7 @@ import type { Track } from "../../ipc/generated/arrangement/Track";
 import type { Way } from "../../ipc/generated/arrangement/Way";
 import {
   boundaryStyle,
+  cornerOwn,
   cornerPlaces,
   cornerRidden,
   dividerStyle,
@@ -639,13 +640,25 @@ const besideT: CornerTrack = {
   past: [],
 };
 
+describe("cornerOwn", () => {
+  it("knows a corner by the first divider of each axis that meets there", () => {
+    expect(cornerOwn(square.corners[0])).toEqual({ across: { before: "a", after: "b" }, down: { before: "b", after: "c" } });
+    expect(cornerOwn({ across: [{ before: "b", after: "c" }], down: [{ before: "a", after: "b" }, { before: "c", after: "d" }] })).toEqual({
+      across: { before: "b", after: "c" },
+      down: { before: "a", after: "b" },
+    });
+  });
+});
+
 describe("cornerPlaces", () => {
-  it("reads a corner's handle off the line of the first divider across that meets there and the first one down", () => {
-    expect(cornerPlaces(three)).toEqual([{ corner: three.corners[0], style: { left: "calc(var(--kd-x2) + 0px)", top: "calc(var(--kd-y2) + 0px)" } }]);
-    expect(cornerPlaces(beside).map(({ style }) => style)).toEqual([
-      { left: "calc(var(--kd-x2) + 0px)", top: "calc(var(--kd-y2) + 0px)" },
-      { left: "calc(var(--kd-x2) + 0px)", top: "calc(var(--kd-y3) + 0px)" },
+  it("reads a corner's handle off the line of its own divider across and its own one down, and knows it by them", () => {
+    expect(cornerPlaces(three)).toEqual([{ corner: three.corners[0], key: "pane-1:pane-2|pane-2:pane-3", style: { left: "calc(var(--kd-x2) + 0px)", top: "calc(var(--kd-y2) + 0px)" } }]);
+    expect(cornerPlaces(beside).map(({ key, style }) => [key, style])).toEqual([
+      ["c:d|b:c", { left: "calc(var(--kd-x2) + 0px)", top: "calc(var(--kd-y2) + 0px)" }],
+      ["c:d|a:b", { left: "calc(var(--kd-x2) + 0px)", top: "calc(var(--kd-y3) + 0px)" }],
     ]);
+    // A cross: the handle on its own divider across's line, of the two.
+    expect(cornerPlaces(square).map(({ key }) => key)).toEqual(["a:b|b:c"]);
   });
 
   it("stands each handle where the gaps of its two boundaries start, whatever the box", () => {
