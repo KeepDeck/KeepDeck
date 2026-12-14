@@ -106,5 +106,7 @@ export function changeText(kind: UndoKind, nameOf: (paneId: string) => string | 
       const name = kind.panes.length === 1 ? nameOf(kind.panes[0]) : null;
       return `Minimized ${name ?? counted(kind.panes.length, "agent")}`;
     }
+    case "resized":
+      return "Resized";
   }
 }

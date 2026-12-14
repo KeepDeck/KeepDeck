@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::domain::chrome::Padding;
+use crate::domain::frame::{Between, FrameAsk, StageView};
 use crate::domain::lead::lead_others;
 use crate::domain::offers::{Offer, Offers};
 use crate::domain::shape::tests::{leaf, split};
 use crate::domain::shape::{Axis, Change, Kept, Tree};
 use keepdeck_fsm::Work;
-use keepdeck_terminal_api::CellMetrics;
+use keepdeck_terminal_api::{CellMetrics, StageArea};
 
 const REFERENCE: Reference = Reference {
     width: 800.0,
@@ -1545,17 +1546,31 @@ fn lead_others_for_too_few_too_many_or_no_lead_is_refused_and_changes_nothing() 
 
 #[test]
 fn an_intent_asked_before_the_shapes_file_is_read_is_refused_and_the_file_s_row_stands() {
-    let unread = after(
-        &State::new(REFERENCE),
-        deck(1, Load::Loaded, &[roster(C, &[9, 10, 11])]),
-    );
+    // The chrome held: a gesture would lay a tree.
+    let unread = State {
+        chrome: Some(chrome(6.0)),
+        ..after(
+            &State::new(REFERENCE),
+            deck(1, Load::Loaded, &[roster(C, &[9, 10, 11])]),
+        )
+    };
     let quarantining = State {
         store: Store::Quarantining,
         ..unread.clone()
     };
+    let divider = || divider(C, &[9, 10, 11], &[], (9, 10), false);
     for before in [&unread, &quarantining] {
-        for intent in [Intent::EvenGrid, Intent::LeadOthers, Intent::Undo] {
-            let next = update(before, ask(C, intent));
+        for intent in [
+            Intent::EvenGrid,
+            Intent::LeadOthers,
+            Intent::Undo,
+            resize(divider(), 98.2),
+            Intent::Equalize { track: divider() },
+            Intent::GestureMinimized {
+                panes: panes(&[10]),
+            },
+        ] {
+            let next = update(before, ask(C, intent.clone()));
             assert_eq!(next.state, None, "{:?} {intent:?}", before.store);
             assert_eq!(
                 next.effects,
@@ -1685,6 +1700,388 @@ fn a_step_raises_no_revision_and_is_never_written() {
             "{name}"
         );
     }
+}
+
+// A divider's gesture.
+
+/// The stage's area the gestures below are made at: 988 px across the
+/// padding, two tiles of 491 px side by side.
+const AREA: StageArea = StageArea {
+    width: 1000.0,
+    height: 600.0,
+};
+
+/// The ask of the divider between `at.0` and `at.1` of team `name` of the
+/// members `ids`, `hidden` off the tiles, moving `alone` or with the
+/// boundaries linked to it, at [`AREA`].
+fn divider(name: &str, ids: &[u64], hidden: &[u64], at: (u64, u64), alone: bool) -> TrackAsk {
+    TrackAsk {
+        frame: FrameAsk {
+            team: team(name),
+            members: panes(ids),
+            view: StageView {
+                hidden: panes(hidden),
+                maximized: None,
+            },
+            was: None,
+        },
+        area: AREA,
+        between: Between {
+            before: PaneId(at.0),
+            after: PaneId(at.1),
+        },
+        alone,
+    }
+}
+
+fn resize(track: TrackAsk, by: f64) -> Intent {
+    Intent::Resize { track, by }
+}
+
+/// The divider between 9 and 10 of team C, every member on a tile.
+fn nine_ten() -> TrackAsk {
+    divider(C, &[9, 10, 11], &[], (9, 10), false)
+}
+
+/// [`with_c`], the page's chrome held.
+fn chromed() -> State {
+    State {
+        chrome: Some(chrome(6.0)),
+        ..with_c()
+    }
+}
+
+/// Team C's even grid as the tree its first gesture fixes: 9 and 10 side
+/// by side, weighing `nine` and `ten`, over 11.
+fn c_fixed(nine: f64, ten: f64) -> Tree {
+    split(
+        Axis::Down,
+        vec![
+            (
+                1.0,
+                split(Axis::Across, vec![(nine, leaf(9)), (ten, leaf(10))]),
+            ),
+            (1.0, leaf(11)),
+        ],
+    )
+}
+
+/// The weights of 9 and 10 in team C's arrangement, `shape`.
+fn nine_and_ten(shape: &Shape) -> (f64, f64) {
+    let Shape::Custom(Tree::Split { parts, .. }) = shape else {
+        panic!("an arrangement: {shape:?}");
+    };
+    let Tree::Split { parts: row, .. } = &parts[0].tree else {
+        panic!("9 and 10 side by side: {shape:?}");
+    };
+    (row[0].weight, row[1].weight)
+}
+
+fn resized() -> Effect {
+    answer(Outcome::Applied {
+        step: UndoKind::Resized,
+    })
+}
+
+#[test]
+fn a_divider_released_on_the_even_grid_fixes_it_moves_two_shares_and_undo_takes_it_back() {
+    let before = chromed();
+    // 98.2 px of the pair's 982: a tenth of their weight, 0.2.
+    let (state, effects) = stepped(&before, ask(C, resize(nine_ten(), 98.2)));
+    assert_eq!(effects, [resized()]);
+    let row = &state.rows[&team(C)];
+    let (nine, ten) = nine_and_ten(&row.shape);
+    assert_eq!(nine + ten, 2.0, "the pair's sum");
+    assert!((nine - 1.2).abs() < 1e-12, "{nine}");
+    assert_eq!(row.shape, Shape::Custom(c_fixed(nine, ten)));
+    assert_eq!(
+        row.undo,
+        Some(Step::Shape {
+            before: Shape::Even,
+            by: Change::Resized,
+        })
+    );
+    assert_eq!(state.rev, before.rev + 1, "written");
+    others_stay(&before, &state, C);
+    let (state, effects) = stepped(&state, undo(C));
+    assert_eq!(effects, [undone(&[])]);
+    assert_eq!(state.rows.get(&team(C)), None, "the even grid again");
+}
+
+#[test]
+fn a_divider_released_on_the_even_grid_within_6_px_of_where_it_stands_changes_nothing() {
+    // A member hidden too: the tree the picture is fixed as holds it after
+    // 10, and is no even grid of the three — yet nothing moved.
+    for hidden in [&[][..], &[11]] {
+        let track = divider(C, &[9, 10, 11], hidden, (9, 10), false);
+        for by in [5.9, -5.9] {
+            let next = update(&chromed(), ask(C, resize(track.clone(), by)));
+            assert_eq!(next.state, None, "{hidden:?} {by}");
+            assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+        }
+    }
+}
+
+#[test]
+fn an_arrangement_a_release_stands_even_is_the_even_grid_its_row_off_the_file() {
+    let mut before = chromed();
+    let moved = Shape::Custom(c_fixed(1.2, 0.8));
+    before.rows.insert(
+        team(C),
+        Row {
+            shape: moved.clone(),
+            undo: None,
+        },
+    );
+    // 9 spans 589.2 px, 10 392.8: they are equal 98.2 px to the left.
+    let (state, effects) = stepped(&before, ask(C, resize(nine_ten(), -98.2 + 4.0)));
+    assert_eq!(effects, [resized()]);
+    assert_eq!(
+        state.rows[&team(C)],
+        Row {
+            shape: Shape::Even,
+            undo: Some(Step::Shape {
+                before: moved,
+                by: Change::Resized,
+            }),
+        }
+    );
+    assert!(!doc_of(&state).teams.contains_key(&team(C)), "off the file");
+    assert_eq!(state.rev, before.rev + 1);
+    others_stay(&before, &state, C);
+}
+
+#[test]
+fn a_row_this_build_cannot_read_is_released_as_the_even_grid_it_lays() {
+    let mut before = chromed();
+    let kept = Shape::Unreadable(Kept("{}".into()));
+    before.rows.insert(
+        team(C),
+        Row {
+            shape: kept.clone(),
+            undo: None,
+        },
+    );
+    let next = update(&before, ask(C, resize(nine_ten(), 5.0)));
+    assert_eq!(next.state, None, "within 6 px: the row stands");
+    assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+    let (state, effects) = stepped(&before, ask(C, resize(nine_ten(), 98.2)));
+    assert_eq!(effects, [resized()]);
+    let row = &state.rows[&team(C)];
+    let (nine, ten) = nine_and_ten(&row.shape);
+    assert_eq!(row.shape, Shape::Custom(c_fixed(nine, ten)));
+    assert_eq!(
+        row.undo,
+        Some(Step::Shape {
+            before: kept.clone(),
+            by: Change::Resized,
+        })
+    );
+    let (state, _) = stepped(&state, undo(C));
+    assert_eq!(
+        state.rows[&team(C)],
+        Row {
+            shape: kept,
+            undo: None
+        }
+    );
+}
+
+#[test]
+fn a_double_click_evens_its_split_out_with_its_hidden_parts() {
+    let mut before = chromed();
+    let uneven = split(
+        Axis::Across,
+        vec![(3.0, leaf(9)), (2.0, leaf(10)), (1.0, leaf(11))],
+    );
+    before.rows.insert(team(C), custom(uneven.clone()));
+    let track = divider(C, &[9, 10, 11], &[10], (9, 11), false);
+    let (state, effects) = stepped(&before, ask(C, Intent::Equalize { track }));
+    assert_eq!(effects, [resized()]);
+    let even = split(
+        Axis::Across,
+        vec![(2.0, leaf(9)), (2.0, leaf(10)), (2.0, leaf(11))],
+    );
+    assert_eq!(
+        state.rows[&team(C)],
+        Row {
+            shape: Shape::Custom(even),
+            undo: Some(Step::Shape {
+                before: Shape::Custom(uneven),
+                by: Change::Resized,
+            }),
+        }
+    );
+    others_stay(&before, &state, C);
+}
+
+#[test]
+fn a_double_click_evens_out_the_splits_linked_to_it_and_alone_only_its_own() {
+    let mut before = chromed();
+    before.rosters.insert(team(C), members(&[9, 10, 11, 12]));
+    let row = |pair: [u64; 2]| {
+        split(
+            Axis::Across,
+            vec![(1.2, leaf(pair[0])), (0.8, leaf(pair[1]))],
+        )
+    };
+    let rows = split(Axis::Down, vec![(1.0, row([9, 10])), (1.0, row([11, 12]))]);
+    before.rows.insert(team(C), custom(rows));
+    let pressed = |alone| Intent::Equalize {
+        track: divider(C, &[9, 10, 11, 12], &[], (9, 10), alone),
+    };
+    let (state, effects) = stepped(&before, ask(C, pressed(true)));
+    assert_eq!(effects, [resized()]);
+    let even = split(Axis::Across, vec![(1.0, leaf(9)), (1.0, leaf(10))]);
+    assert_eq!(
+        state.rows[&team(C)].shape,
+        Shape::Custom(split(Axis::Down, vec![(1.0, even), (1.0, row([11, 12]))]))
+    );
+    let (state, effects) = stepped(&before, ask(C, pressed(false)));
+    assert_eq!(effects, [resized()]);
+    assert_eq!(state.rows[&team(C)].shape, Shape::Even, "both rows even");
+}
+
+#[test]
+fn a_double_click_on_a_split_even_already_changes_nothing() {
+    let before = chromed();
+    // C in the even grid; the column of A's arrangement, 2 over 3, even.
+    let column = divider(A, &[1, 2, 3], &[], (2, 3), false);
+    for (name, track) in [(C, nine_ten()), (A, column)] {
+        let next = update(&before, ask(name, Intent::Equalize { track }));
+        assert_eq!(next.state, None, "{name}");
+        assert_eq!(next.effects, [answer(Outcome::Unchanged)], "{name}");
+    }
+}
+
+#[test]
+fn a_side_minimised_by_a_gesture_is_the_step_of_the_members_on_the_team_the_shape_kept() {
+    let before = world();
+    let minimized = Intent::GestureMinimized {
+        panes: panes(&[3, 9, 2]),
+    };
+    let (state, effects) = stepped(&before, ask(A, minimized));
+    assert_eq!(
+        effects,
+        [answer(Outcome::Applied {
+            step: UndoKind::Minimized {
+                panes: panes(&[3, 2])
+            }
+        })]
+    );
+    assert_eq!(
+        state.rows[&team(A)],
+        Row {
+            shape: Shape::Custom(lead_and(1, &[2, 3])),
+            undo: Some(Step::Minimized(panes(&[3, 2]))),
+        }
+    );
+    assert_eq!(
+        doc_of(&state),
+        doc_of(&before),
+        "the step is not on the file"
+    );
+    assert_eq!(state.rev, before.rev, "nothing to write");
+    others_stay(&before, &state, A);
+    let (state, effects) = stepped(&state, undo(A));
+    assert_eq!(effects, [undone(&[3, 2])]);
+    assert_eq!(state.rows[&team(A)], custom(lead_and(1, &[2, 3])));
+
+    // A team in the even grid holds the step with no row on the file.
+    let before = with_c();
+    let minimized = Intent::GestureMinimized {
+        panes: panes(&[10]),
+    };
+    let state = after_asked(&before, ask(C, minimized));
+    assert_eq!(
+        state.rows[&team(C)],
+        Row {
+            shape: Shape::Even,
+            undo: Some(Step::Minimized(panes(&[10]))),
+        }
+    );
+    assert_eq!(doc_of(&state), doc_of(&before));
+    assert_eq!(state.rev, before.rev);
+}
+
+#[test]
+fn a_gesture_that_minimised_no_member_of_the_team_changes_nothing() {
+    for gone in [&[9][..], &[]] {
+        let minimized = Intent::GestureMinimized { panes: panes(gone) };
+        let next = update(&world(), ask(A, minimized));
+        assert_eq!(next.state, None, "{gone:?}");
+        assert_eq!(next.effects, [answer(Outcome::Unchanged)], "{gone:?}");
+    }
+}
+
+#[test]
+fn a_gesture_before_the_shapes_file_is_read_is_refused_and_changes_nothing() {
+    // Each would change C here once read: its arrangement uneven.
+    let uneven = custom(c_fixed(1.2, 0.8));
+    let read = State {
+        rows: BTreeMap::from([(team(C), uneven.clone())]),
+        ..chromed()
+    };
+    for intent in [
+        resize(nine_ten(), 50.0),
+        Intent::Equalize { track: nine_ten() },
+        Intent::GestureMinimized {
+            panes: panes(&[10]),
+        },
+    ] {
+        let (taken, _) = stepped(&read, ask(C, intent.clone()));
+        assert_ne!(taken.rows[&team(C)], uneven, "taken once read: {intent:?}");
+        for store in [Store::Unread, Store::Quarantining] {
+            let unread = State {
+                store,
+                ..read.clone()
+            };
+            let next = update(&unread, ask(C, intent.clone()));
+            assert_eq!(next.state, None, "{store:?} {intent:?}");
+            assert_eq!(next.effects, [refusal(Refusal::NotRead)]);
+        }
+    }
+}
+
+#[test]
+fn a_gesture_asked_with_no_chrome_held_changes_nothing() {
+    let before = State {
+        rows: BTreeMap::from([(team(C), custom(c_fixed(1.2, 0.8)))]),
+        ..with_c()
+    };
+    for intent in [
+        resize(nine_ten(), 50.0),
+        Intent::Equalize { track: nine_ten() },
+    ] {
+        let next = update(&before, ask(C, intent));
+        assert_eq!(next.state, None);
+        assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+    }
+}
+
+#[test]
+fn the_page_s_intents_read_as_it_sends_them() {
+    let read = |json: &str| serde_json::from_str::<Intent>(json).expect(json);
+    assert_eq!(read(r#"{"kind":"undo"}"#), Intent::Undo);
+    assert_eq!(read(r#"{"kind":"evenGrid"}"#), Intent::EvenGrid);
+    assert_eq!(read(r#"{"kind":"leadOthers"}"#), Intent::LeadOthers);
+    let track = r#"{"frame":{"team":"team-c","members":["pane-9","pane-10","pane-11"],"view":{"hidden":[],"maximized":null}},"area":{"width":1000,"height":600},"between":{"before":"pane-9","after":"pane-10"},"alone":false}"#;
+    assert_eq!(
+        read(&format!(
+            r#"{{"kind":"resize","track":{track},"by":-12.5}}"#
+        )),
+        resize(nine_ten(), -12.5)
+    );
+    assert_eq!(
+        read(&format!(r#"{{"kind":"equalize","track":{track}}}"#)),
+        Intent::Equalize { track: nine_ten() }
+    );
+    assert_eq!(
+        read(r#"{"kind":"gestureMinimized","panes":["pane-10","pane-11"]}"#),
+        Intent::GestureMinimized {
+            panes: panes(&[10, 11])
+        }
+    );
 }
 
 // What a door reads.

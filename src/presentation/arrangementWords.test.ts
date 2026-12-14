@@ -98,5 +98,10 @@ describe("a team's shape words", () => {
       expect(changeText({ kind: "minimized", panes: ["pane-1", "pane-2"] }, nameOf)).toBe("Minimized 2 agents");
       expect(changeText({ kind: "minimized", panes: ["pane-9"] }, nameOf)).toBe("Minimized 1 agent");
     });
+
+    it("says a divider dragged or double-clicked as Resized, on the plaque and in its ⋯", () => {
+      expect(changeText({ kind: "resized" }, nameOf)).toBe("Resized");
+      expect(SHAPE_WORDS.undoOf(changeText({ kind: "resized" }, nameOf))).toBe("Undo Resized");
+    });
   });
 });

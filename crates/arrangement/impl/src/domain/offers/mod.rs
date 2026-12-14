@@ -8,7 +8,7 @@
 //!   would stand over the row the file keeps for the team — the file's row
 //!   joins only where the machine holds none — and its Undo would take back
 //!   to the even grid, not to that row. Every item is refused `NotRead`,
-//!   before any other code.
+//!   before any other code, and so is a divider's gesture.
 //! - THE EVEN GRID IS OFFERED OFF THE EVEN GRID. A team in it — or in a row
 //!   this build cannot read, which lays as the even grid with no mark — is
 //!   refused `AlreadyEven`.
@@ -69,9 +69,9 @@ pub fn offers(read: bool, shape: &Shape, members: &[Member], undo: Option<&Step>
     }
 }
 
-/// Whether a team's shape can be chosen at all: only once the shapes' file
-/// is `read`.
-fn read_first(read: bool) -> Result<(), Refusal> {
+/// Whether a team's shape can be chosen at all — an item of its ⋯ or a
+/// divider's gesture: only once the shapes' file is `read`.
+pub fn read_first(read: bool) -> Result<(), Refusal> {
     if read {
         Ok(())
     } else {

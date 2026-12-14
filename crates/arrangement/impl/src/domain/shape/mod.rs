@@ -77,12 +77,13 @@ pub enum Shape {
     Unreadable(Kept),
 }
 
-/// What changed a team's shape: the even grid chosen, or lead + others
-/// around `lead`.
+/// What changed a team's shape: the even grid chosen, lead + others around
+/// `lead`, or a divider dragged or double-clicked (`Resized`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
     EvenGrid,
     LeadOthers { lead: PaneId },
+    Resized,
 }
 
 /// What Undo takes back: a team's shape `before` a change, and what the

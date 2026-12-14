@@ -54,6 +54,14 @@
 //!   otherwise. A shape chosen that is the team's already changes nothing,
 //!   its step kept; another is the team's, and its step is the shape before
 //!   it — as it was reconciled — and what changed it.
+//! - A DIVIDER'S GESTURE RESHAPES ITS TEAM. A divider released, or
+//!   double-clicked, gives the team the tree its gesture lays — on the even
+//!   grid, or a row this build cannot read, the tree its picture is fixed
+//!   as — reconciled with the members, the even grid if it is one, its
+//!   step the shape before it; a gesture that lays nothing new changes
+//!   nothing, its step kept. A side released past its least size changes
+//!   no shape: the members of it still on the team are the team's step.
+//!   Each waits for the shapes' file, as the ⋯'s items do.
 //! - UNDO TAKES BACK ONE STEP. A team's step — its shape before a change, or
 //!   the members a gesture minimised — is reconciled with its members as its
 //!   shape is, and taken back once; with none, Undo is refused. A team holds
@@ -84,10 +92,11 @@ use ts_rs::TS;
 pub use super::reconcile::Member;
 
 use super::chrome::{Chrome, Reference};
+use super::gesture::{equalized, released, TrackAsk};
 use super::lead::{lead_of, lead_others};
 use super::offers::{self, offers, Offers};
 use super::reconcile::reconcile;
-use super::shape::{Change, Shape, Step};
+use super::shape::{Change, Shape, Step, Tree};
 use super::tile::Reference3;
 use rows::doc_of;
 use store::{Doc, Read};
@@ -258,7 +267,7 @@ pub struct Roster {
 }
 
 /// What the page asks of a team's arrangement.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "arrangement/")]
 pub enum Intent {
@@ -268,6 +277,14 @@ pub enum Intent {
     EvenGrid,
     /// Lay the team as lead + others.
     LeadOthers,
+    /// The divider `track` names released with its boundary `by` px from
+    /// the press.
+    Resize { track: TrackAsk, by: f64 },
+    /// The divider `track` names double-clicked: its split's parts equal.
+    Equalize { track: TrackAsk },
+    /// A divider's side released past its least size: these members
+    /// minimized.
+    GestureMinimized { panes: Vec<PaneId> },
 }
 
 /// How an intent went: the team's shape changed, and what its Undo takes
@@ -323,7 +340,8 @@ pub enum Refusal {
 }
 
 /// What a team's Undo takes back: the even grid chosen, lead + others
-/// around `lead`, or the members a gesture minimised (`panes`).
+/// around `lead`, the members a gesture minimised (`panes`), or a divider
+/// dragged or double-clicked (`Resized`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "arrangement/")]
@@ -331,6 +349,7 @@ pub enum UndoKind {
     EvenGrid,
     LeadOthers { lead: PaneId },
     Minimized { panes: Vec<PaneId> },
+    Resized,
 }
 
 impl UndoKind {
@@ -345,6 +364,10 @@ impl UndoKind {
                 by: Change::LeadOthers { lead },
                 ..
             } => UndoKind::LeadOthers { lead: *lead },
+            Step::Shape {
+                by: Change::Resized,
+                ..
+            } => UndoKind::Resized,
             Step::Minimized(panes) => UndoKind::Minimized {
                 panes: panes.clone(),
             },
@@ -675,7 +698,8 @@ fn arrived(
 }
 
 /// `intent` asked of `team`: taken as the team's ⋯ offers it, or refused
-/// with the offer's code, nothing changed.
+/// with the offer's code, nothing changed; a divider's gesture taken once
+/// the shapes' file is read.
 fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State, Effect> {
     let read = state.read();
     let members = state.rosters.get(team).map_or(&[][..], Vec::as_slice);
@@ -697,6 +721,24 @@ fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State
             let by = Change::LeadOthers { lead };
             reshape(state, ask, team, current(), shape, by)
         }),
+        Intent::Resize { track, by } => offers::read_first(read).map(|()| {
+            let current = current();
+            let laid = state
+                .chrome
+                .as_ref()
+                .and_then(|chrome| released(&current, chrome, &track, by));
+            resized(state, ask, team, current, laid, &panes)
+        }),
+        Intent::Equalize { track } => offers::read_first(read).map(|()| {
+            let current = current();
+            let laid = state
+                .chrome
+                .as_ref()
+                .and_then(|chrome| equalized(&current, chrome, &track));
+            resized(state, ask, team, current, laid, &panes)
+        }),
+        Intent::GestureMinimized { panes: minimized } => offers::read_first(read)
+            .map(|()| gesture_minimized(state, ask, team, &minimized, &panes)),
     };
     taken.unwrap_or_else(|refusal| {
         stay().run(Effect::Answer {
@@ -704,6 +746,74 @@ fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State
             outcome: Outcome::Refused { refusal },
         })
     })
+}
+
+/// An intent that changes nothing, answered so.
+fn unchanged(ask: AskId) -> Next<State, Effect> {
+    stay().run(Effect::Answer {
+        ask,
+        outcome: Outcome::Unchanged,
+    })
+}
+
+/// `team`'s shape, `current`, as a divider's gesture leaves it: the tree it
+/// `laid`, reconciled with the team's members `panes` — the even grid, if
+/// it is — and the change a step Undo takes back. A gesture that laid no
+/// tree changes nothing.
+fn resized(
+    state: &State,
+    ask: AskId,
+    team: &TeamId,
+    current: Shape,
+    laid: Option<Tree>,
+    panes: &[PaneId],
+) -> Next<State, Effect> {
+    let Some(tree) = laid else {
+        return unchanged(ask);
+    };
+    let shape = state.reconciled(team, &Shape::Custom(tree), panes);
+    reshape(state, ask, team, current, shape, Change::Resized)
+}
+
+/// The members `minimized` a divider's gesture minimised in `team`, whose
+/// members are `panes`: those of them on the team are its step, its shape
+/// as it is; none of them on it changes nothing.
+fn gesture_minimized(
+    state: &State,
+    ask: AskId,
+    team: &TeamId,
+    minimized: &[PaneId],
+    panes: &[PaneId],
+) -> Next<State, Effect> {
+    let kept: Vec<PaneId> = minimized
+        .iter()
+        .copied()
+        .filter(|pane| panes.contains(pane))
+        .collect();
+    if kept.is_empty() {
+        return unchanged(ask);
+    }
+    let step = Step::Minimized(kept);
+    let answer = Effect::Answer {
+        ask,
+        outcome: Outcome::Applied {
+            step: UndoKind::of(&step),
+        },
+    };
+    let mut next = state.clone();
+    let shape = next
+        .rows
+        .get(team)
+        .map_or(Shape::Even, |row| row.shape.clone());
+    rows::put(
+        &mut next,
+        team,
+        Row {
+            shape,
+            undo: Some(step),
+        },
+    );
+    settle(state, next, &doc_of(state), vec![answer])
 }
 
 /// `team`'s shape, `current`, chosen to be `shape` `by` the person: the same
@@ -718,10 +828,7 @@ fn reshape(
     by: Change,
 ) -> Next<State, Effect> {
     if shape == current {
-        return stay().run(Effect::Answer {
-            ask,
-            outcome: Outcome::Unchanged,
-        });
+        return unchanged(ask);
     }
     let step = Step::Shape {
         before: current,
