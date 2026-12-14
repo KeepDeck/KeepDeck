@@ -28,8 +28,9 @@
  * answered even when the view stays as it was. Once it ended, the
  * hint its end shows (`hintOfShape`) — the plaque with its Undo, the
  * machine's refusal, no answer — goes up in the hint channel, after the
- * write. The plaque's Undo takes the plaque down at once, and is such an
- * item of its team's.
+ * write; a divider's resize shows none, and takes its team's plaque down.
+ * The plaque's Undo takes the plaque down at once, and is such an item of
+ * its team's.
  *
  * What a show would lay is asked of the show itself (`showAsk`): planned on
  * a draft of the deck as it stands (`dry`) and never written, so the
@@ -123,7 +124,7 @@ type Wrote<T> = { kind: "done"; value: T } | Exclude<StageOutcome, { kind: "done
 
 export function createStageActions(
   writes: DeckWrites,
-  hints: Pick<HintChannel, "show" | "dismiss">,
+  hints: Pick<HintChannel, "show" | "dismiss" | "shaped">,
   /** The arrangement's door a team's shape is asked through. */
   arrangement: { ask: typeof arrangementAsk },
 ): StageActions {
@@ -186,11 +187,11 @@ export function createStageActions(
   }
 
   /** `team`'s shape asked `ask`, the view written after it, and the hint
-   * its end shows shown. */
+   * its end shows shown — or the plaque it takes down taken down. */
   async function shape(workspaceId: string, team: string, ask: ShapeAsk): Promise<ShapeResult> {
     const result = await shaped(workspaceId, team, ask);
-    const hint = hintOfShape(workspaceId, team, result);
-    if (hint !== null) hints.show(hint);
+    const end = hintOfShape(workspaceId, team, result);
+    if (end !== null) hints.shaped(end);
     return result;
   }
 

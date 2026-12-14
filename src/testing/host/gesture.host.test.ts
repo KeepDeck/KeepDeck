@@ -196,6 +196,29 @@ describe("a divider's release, on the host", () => {
     expect(shownNow(d, ws).frame).toEqual(shown.frame);
   });
 
+  it("takes a release's plaque down once another boundary of the team is resized: the machine's one step of the team is the resize, not the minimize the plaque names", async () => {
+    const d = (deck = await startDeck(host(), {}, { stage: STAGE }));
+    const { ws, team, lead, first, second } = await threeUp(d);
+    const gesture = d.runtime.stageGesture;
+    // The second minimized by a release past its least size: the plaque up.
+    const shown = shownNow(d, ws);
+    const minimized = await pinned(d, pressOf(ws, team, shown, dividerOf(shown, first, second)));
+    await gesture.release(minimized.track.after.past);
+    await flushed(d);
+    expect(d.runtime.hints.current()).toEqual({ kind: "shaped", workspaceId: ws.id, team, step: { kind: "minimized", panes: [second] } });
+    const before = await shapeOf(d, team);
+    expect(before?.undo).toEqual({ kind: "minimized", panes: [second] });
+
+    // The boundary between the lead and the first, dragged while it is up.
+    const left = shownNow(d, ws);
+    const mark = host().tape.length;
+    await pinned(d, pressOf(ws, team, left, dividerOf(left, lead, first)));
+    await gesture.release(FAR);
+    expect(answersTo(host(), "arrangement_ask", mark)).toEqual([{ rev: expect.any(Number), outcome: { kind: "applied", step: { kind: "resized" } } }]);
+    expect((await shapeMovedFrom(d, team, before))?.undo).toEqual({ kind: "resized" });
+    expect(d.runtime.hints.current()).toBeNull();
+  });
+
   it("writes nothing for a release within 6 px of the even grid, and a release further as two shares of the divider's neighbours — the team's own shape, the press's picture kept until the stage holds the frame of the state it made", async () => {
     const d = (deck = await startDeck(host(), {}, { stage: STAGE }));
     const { ws, team, lead, first, second } = await threeUp(d);

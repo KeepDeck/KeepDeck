@@ -442,6 +442,7 @@ describe("a team's shape, from the stage's writer", () => {
   it("says the frames' no answer once — that the shape changed but is not shown, not again as an ask with no answer", async () => {
     const deck = await rig(deckWith({ focus: ["pane-1"] }));
     const show = vi.spyOn(deck.hints, "show");
+    const shaped = vi.spyOn(deck.hints, "shaped");
     deck.door.fail({ kind: "unreachable" });
     deck.answer(2, { kind: "applied", step: { kind: "evenGrid" } });
 
@@ -451,12 +452,14 @@ describe("a team's shape, from the stage's writer", () => {
       outcome: { kind: "applied", step: { kind: "evenGrid" } },
     });
 
-    expect(show.mock.calls).toEqual([[{ kind: "shapeUnshown" }]]);
+    expect(shaped.mock.calls).toEqual([[{ kind: "show", hint: { kind: "shapeUnshown" } }]]);
+    expect(show).not.toHaveBeenCalled();
   });
 
   it("says nothing changed on the frames' fault after a shape unchanged, as for any action", async () => {
     const deck = await rig(deckWith({ focus: ["pane-1"] }));
     const show = vi.spyOn(deck.hints, "show");
+    const shaped = vi.spyOn(deck.hints, "shaped");
     deck.door.fail({ kind: "unreachable" });
     deck.answer(2, { kind: "unchanged" });
 
@@ -466,7 +469,8 @@ describe("a team's shape, from the stage's writer", () => {
       outcome: { kind: "unchanged" },
     });
 
-    expect(show.mock.calls).toEqual([[{ kind: "stageFailed", fault: { kind: "unreachable" } }]]);
+    expect(shaped.mock.calls).toEqual([[{ kind: "show", hint: { kind: "stageFailed", fault: { kind: "unreachable" } } }]]);
+    expect(show).not.toHaveBeenCalled();
   });
 
   it("writes nothing on the frames' fault: the view as it was, the action failed, its code logged, and the shape said changed but not shown", async () => {
@@ -526,6 +530,33 @@ describe("a divider's release past the minimum, from the stage's writer", () => 
     ]);
     expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1", select: "pane-1" });
     expect(deck.unframed).toEqual([]);
+  });
+
+  it("takes the plaque of its team down once a divider's resize took the team's one Undo — so no Undo is asked under its name — and leaves another team's", async () => {
+    const deck = await rig(deckWith({ select: "pane-2" }));
+    deck.answer(2, { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } });
+    await deck.stage.shape("ws-1", "team-1", released);
+    expect(deck.hints.current()).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } });
+
+    // Another boundary of the team dragged while the plaque is up: the
+    // machine's one step of the team is the resize now.
+    const track = {
+      frame: { team: "team-1", members: ["pane-1", "pane-2"], view: { hidden: [], maximized: null } },
+      area: { width: 1440, height: 860 },
+      between: { before: "pane-1", after: "pane-2" },
+      alone: false,
+    };
+    const resize: ShapeAsk = { intent: { kind: "resize", track, by: 100 }, asker: "divider" };
+    deck.answer(3, { kind: "applied", step: { kind: "resized" } });
+    await deck.stage.shape("ws-1", "team-1", resize);
+    expect(deck.hints.current()).toBeNull();
+
+    // The plaque of team-2 stays through a resize of team-1.
+    const other: Plaque = { kind: "shaped", workspaceId: "ws-1", team: "team-2", step: { kind: "evenGrid" } };
+    deck.hints.show(other);
+    deck.answer(4, { kind: "applied", step: { kind: "resized" } });
+    await deck.stage.shape("ws-1", "team-1", resize);
+    expect(deck.hints.current()).toBe(other);
   });
 
   it("keeps the last member on its grid as a minimize from the header does: refused by its one rule, nothing more", async () => {

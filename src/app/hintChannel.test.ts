@@ -137,6 +137,43 @@ describe("the hint channel", () => {
     expect(channel.current()).toBe(REFUSED);
   });
 
+  it("shows the hint a team's shape ended in, as any hint shown, for its own HINT_SHOWN_MS", () => {
+    const heard = vi.fn();
+    channel.subscribe(heard);
+    channel.show(REFUSED);
+    channel.shaped({ kind: "show", hint: PLAQUE });
+    expect(channel.current()).toBe(PLAQUE);
+    expect(heard).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(HINT_SHOWN_MS - 1);
+    expect(channel.current()).toBe(PLAQUE);
+    vi.advanceTimersByTime(1);
+    expect(channel.current()).toBeNull();
+  });
+
+  it("takes the team's plaque down at once on an end that takes it down, its timer with it — and no other hint", () => {
+    const heard = vi.fn();
+    channel.subscribe(heard);
+    const down = { kind: "plaqueDown", workspaceId: "ws-1", team: "team-1" } as const;
+    // Another team's plaque, and a hint that is no plaque, stay.
+    const other: Hint = { ...PLAQUE, team: "team-2" };
+    channel.show(other);
+    channel.shaped(down);
+    expect(channel.current()).toBe(other);
+    channel.show(REFUSED);
+    channel.shaped(down);
+    expect(channel.current()).toBe(REFUSED);
+    expect(heard).toHaveBeenCalledTimes(2);
+
+    channel.show(PLAQUE);
+    channel.shaped(down);
+    expect(channel.current()).toBeNull();
+    expect(heard).toHaveBeenCalledTimes(4);
+    expect(vi.getTimerCount()).toBe(0);
+    // Nothing shown: the end tells no one.
+    channel.shaped(down);
+    expect(heard).toHaveBeenCalledTimes(4);
+  });
+
   it("goes for good once disposed: the hint down, its timer gone, a hint shown after it nothing", () => {
     const heard = vi.fn();
     channel.subscribe(heard);

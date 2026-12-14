@@ -1,7 +1,8 @@
 /**
  * The hints the page shows for a while over the deck: what one is about, as
- * codes, what it says, which hint an outcome of a team's shape shows, what
- * of the person's input takes one down, and how long one stays. The one
+ * codes, what it says, which hint an outcome of a team's shape shows or
+ * takes down, what of the person's input takes one down, and how long one
+ * stays. The one
  * hint shown and its timer are the hint channel's (app/hintChannel.ts);
  * HintHost draws it.
  */
@@ -65,28 +66,49 @@ export function hintView(hint: Hint, nameOf: (workspaceId: string, paneId: strin
   }
 }
 
-/** The hint an item of `workspaceId`'s `team`'s shape ends in, or none: the
- * plaque for a shape applied — but a divider's resize, whose change stands
- * under the hand that made it, its Undo in the team's ⋯; the refusal for
- * one the machine refused after its item was offered; no answer for one
+/** What the end of an item of a team's shape does to the hint over the
+ * deck: shows `hint` in place of the one shown; or takes the team's plaque
+ * down, if it is the one shown — a step applied with no plaque of its own
+ * took the team's one Undo, so that plaque no longer names what its Undo
+ * takes back. */
+export type ShapeHint = { kind: "show"; hint: Hint } | PlaqueDown;
+
+/** The plaque of `workspaceId`'s `team` taken down (`ShapeHint`). */
+export type PlaqueDown = { kind: "plaqueDown"; workspaceId: string; team: string };
+
+/** What the end of an item of `workspaceId`'s `team`'s shape does to the
+ * hint over the deck, or nothing: the plaque shown for a shape applied —
+ * but a divider's resize, whose change stands under the hand that made it,
+ * its Undo in the team's ⋯: it shows none, and takes the team's plaque
+ * down, since the team's one Undo is the resize's now; the refusal shown
+ * for one the machine refused after its item was offered; no answer for one
  * whose ask got none. The frames' fault after a shape applied or taken back
  * says the shape changed but is not shown — "nothing changed" would be
  * untrue of it; after a shape unchanged, it says nothing changed, as for any
  * action of the stage's. The shape unchanged or undone, and the runtime
- * gone, say nothing. */
-export function hintOfShape(workspaceId: string, team: string, answer: ShapeResult): Hint | null {
+ * gone, do nothing. */
+export function hintOfShape(workspaceId: string, team: string, answer: ShapeResult): ShapeHint | null {
   switch (answer.kind) {
     case "done":
-      return answer.outcome.kind === "applied" && answer.outcome.step.kind !== "resized" ? { kind: "shaped", workspaceId, team, step: answer.outcome.step } : null;
+      if (answer.outcome.kind !== "applied") return null;
+      if (answer.outcome.step.kind === "resized") return { kind: "plaqueDown", workspaceId, team };
+      return { kind: "show", hint: { kind: "shaped", workspaceId, team, step: answer.outcome.step } };
     case "refused":
-      return { kind: "shapeRefused", refusal: answer.refusal };
+      return { kind: "show", hint: { kind: "shapeRefused", refusal: answer.refusal } };
     case "unanswered":
-      return { kind: "shapeUnanswered" };
+      return { kind: "show", hint: { kind: "shapeUnanswered" } };
     case "failed":
-      return answer.outcome.kind === "unchanged" ? { kind: "stageFailed", fault: answer.fault } : { kind: "shapeUnshown" };
+      return { kind: "show", hint: answer.outcome.kind === "unchanged" ? { kind: "stageFailed", fault: answer.fault } : { kind: "shapeUnshown" } };
     case "gone":
       return null;
   }
+}
+
+/** Whether `end` takes `hint`, the hint shown, down: the plaque of the team
+ * whose plaque it takes down goes; another team's, and any other hint,
+ * stay. */
+export function takenDownByShape(hint: Hint, end: PlaqueDown): boolean {
+  return hint.kind === "shaped" && hint.workspaceId === end.workspaceId && hint.team === end.team;
 }
 
 /** The person's input a hole hands its agent: a key, Cmd held or not, or

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Refusal } from "../ipc/generated/arrangement/Refusal";
 import { frameFaultText, minimizeRefusalText, NO_ANSWER, SHAPE_WORDS, shapeRefusalText, type FrameFaultCode } from "./arrangementWords";
-import { hintOfShape, hintView, takenDownBy, type Hint, type PersonInput } from "./hints";
+import { hintOfShape, hintView, takenDownBy, takenDownByShape, type Hint, type PersonInput, type PlaqueDown } from "./hints";
 
 /** The names a workspace's panes go by, as the deck names them: none for a
  * pane it does not have. */
@@ -53,52 +53,74 @@ describe("a hint's words", () => {
   });
 });
 
-describe("the hint an item of a team's shape ends in", () => {
-  it("is the plaque of the team for a shape applied, with what its Undo takes back", () => {
+describe("what the end of an item of a team's shape does to the hint", () => {
+  it("shows the plaque of the team for a shape applied, with what its Undo takes back", () => {
     expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "applied", step: { kind: "leadOthers", lead: "pane-1" } } })).toEqual({
-      kind: "shaped",
-      workspaceId: "ws-1",
-      team: "team-1",
-      step: { kind: "leadOthers", lead: "pane-1" },
+      kind: "show",
+      hint: { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "leadOthers", lead: "pane-1" } },
     });
   });
 
-  it("is none for a divider's resize applied: what it changed stands under the hand, its Undo in the team's ⋯", () => {
-    expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "applied", step: { kind: "resized" } } })).toBeNull();
+  it("shows none for a divider's resize applied — what it changed stands under the hand, its Undo in the team's ⋯ — and takes the team's plaque down: the team's one Undo is the resize's now", () => {
+    expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "applied", step: { kind: "resized" } } })).toEqual({
+      kind: "plaqueDown",
+      workspaceId: "ws-1",
+      team: "team-1",
+    });
     // A release past the minimum is the plaque still: a member left the grid.
     expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } } })).toEqual({
-      kind: "shaped",
-      workspaceId: "ws-1",
-      team: "team-1",
-      step: { kind: "minimized", panes: ["pane-2"] },
+      kind: "show",
+      hint: { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } },
     });
   });
 
-  it("is the machine's refusal for one it refused", () => {
-    expect(hintOfShape("ws-1", "team-1", { kind: "refused", refusal: { kind: "nothingToUndo" } })).toEqual(REFUSED);
+  it("shows the machine's refusal for one it refused", () => {
+    expect(hintOfShape("ws-1", "team-1", { kind: "refused", refusal: { kind: "nothingToUndo" } })).toEqual({ kind: "show", hint: REFUSED });
   });
 
-  it("is no answer for one whose ask got none", () => {
-    expect(hintOfShape("ws-1", "team-1", { kind: "unanswered" })).toEqual(UNANSWERED);
+  it("shows no answer for one whose ask got none", () => {
+    expect(hintOfShape("ws-1", "team-1", { kind: "unanswered" })).toEqual({ kind: "show", hint: UNANSWERED });
   });
 
-  it("is, on the frames' fault, the shape changed but not shown after a shape applied or taken back — and nothing changed after one unchanged", () => {
+  it("shows, on the frames' fault, the shape changed but not shown after a shape applied or taken back — and nothing changed after one unchanged", () => {
     const fault = { kind: "refused", why: { kind: "noChrome" } } as const;
     const applied = { kind: "applied", step: { kind: "evenGrid" } } as const;
-    expect(hintOfShape("ws-1", "team-1", { kind: "failed", fault, outcome: applied })).toEqual({ kind: "shapeUnshown" });
-    expect(hintOfShape("ws-1", "team-1", { kind: "failed", fault, outcome: { kind: "undone", unhide: [] } })).toEqual({ kind: "shapeUnshown" });
+    const resized = { kind: "applied", step: { kind: "resized" } } as const;
+    expect(hintOfShape("ws-1", "team-1", { kind: "failed", fault, outcome: applied })).toEqual({ kind: "show", hint: { kind: "shapeUnshown" } });
+    expect(hintOfShape("ws-1", "team-1", { kind: "failed", fault, outcome: resized })).toEqual({ kind: "show", hint: { kind: "shapeUnshown" } });
+    expect(hintOfShape("ws-1", "team-1", { kind: "failed", fault, outcome: { kind: "undone", unhide: [] } })).toEqual({
+      kind: "show",
+      hint: { kind: "shapeUnshown" },
+    });
     expect(hintOfShape("ws-1", "team-1", { kind: "failed", fault: { kind: "unreachable" }, outcome: { kind: "unchanged" } })).toEqual({
-      kind: "stageFailed",
-      fault: { kind: "unreachable" },
+      kind: "show",
+      hint: { kind: "stageFailed", fault: { kind: "unreachable" } },
     });
     expect(hintView({ kind: "shapeUnshown" }, () => null)).toEqual({ text: SHAPE_WORDS.unshown, undo: null });
     expect(takenDownBy({ kind: "shapeUnshown" }, { kind: "key", meta: false })).toBe(false);
   });
 
-  it("is nothing for a shape unchanged or undone, or once the runtime is gone", () => {
+  it("does nothing for a shape unchanged or undone, or once the runtime is gone", () => {
     expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "unchanged" } })).toBeNull();
     expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "undone", unhide: ["pane-2"] } })).toBeNull();
     expect(hintOfShape("ws-1", "team-1", { kind: "gone" })).toBeNull();
+  });
+});
+
+describe("what of a team's shape takes a hint down", () => {
+  const DOWN: PlaqueDown = { kind: "plaqueDown", workspaceId: "ws-1", team: "team-1" };
+
+  it("takes the team's plaque down, whatever step it names", () => {
+    expect(takenDownByShape(PLAQUE, DOWN)).toBe(true);
+    expect(takenDownByShape({ kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } }, DOWN)).toBe(true);
+  });
+
+  it("leaves another team's plaque — of another workspace too — and every other hint", () => {
+    expect(takenDownByShape({ ...PLAQUE, team: "team-2" }, DOWN)).toBe(false);
+    expect(takenDownByShape({ ...PLAQUE, workspaceId: "ws-2" }, DOWN)).toBe(false);
+    for (const hint of [STAGE_FAILED, REFUSED, UNANSWERED, MINIMIZE_REFUSED, { kind: "shapeUnshown" } as const]) {
+      expect(takenDownByShape(hint, DOWN), hint.kind).toBe(false);
+    }
   });
 });
 

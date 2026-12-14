@@ -7,7 +7,7 @@
  * channel; whoever has something to hint at shows it here, and the
  * terminals' surface tells it of the input it hands an agent.
  */
-import { HINT_SHOWN_MS, takenDownBy, type Hint, type PersonInput } from "../presentation/hints";
+import { HINT_SHOWN_MS, takenDownBy, takenDownByShape, type Hint, type PersonInput, type ShapeHint } from "../presentation/hints";
 
 export interface HintChannel {
   /** Show `hint` now, in place of the one shown, for HINT_SHOWN_MS from now. */
@@ -19,6 +19,10 @@ export interface HintChannel {
   heard(input: PersonInput): void;
   /** Take `hint` down now — only while it is the one shown. */
   dismiss(hint: Hint): void;
+  /** An item of a team's shape ended as `end` says (`hintOfShape`): its
+   * hint shown, as `show` shows one — or the hint shown taken down now,
+   * when the end takes it down (`takenDownByShape`). */
+  shaped(end: ShapeHint): void;
   /** Be told of each change of the hint shown. */
   subscribe(listener: () => void): () => void;
   dispose(): void;
@@ -48,20 +52,33 @@ export function createHintChannel(): HintChannel {
     notify();
   };
 
+  /** `hint` shown in place of the one shown, for HINT_SHOWN_MS from now. */
+  const show = (hint: Hint) => {
+    if (disposed) return;
+    stopTimer();
+    shown = hint;
+    timer = setTimeout(takeDown, HINT_SHOWN_MS);
+    notify();
+  };
+
   return {
-    show(hint) {
-      if (disposed) return;
-      stopTimer();
-      shown = hint;
-      timer = setTimeout(takeDown, HINT_SHOWN_MS);
-      notify();
-    },
+    show,
     current: () => shown,
     heard(input) {
       if (shown !== null && takenDownBy(shown, input)) takeDown();
     },
     dismiss(hint) {
       if (shown === hint) takeDown();
+    },
+    shaped(end) {
+      switch (end.kind) {
+        case "show":
+          show(end.hint);
+          return;
+        case "plaqueDown":
+          if (shown !== null && takenDownByShape(shown, end)) takeDown();
+          return;
+      }
     },
     subscribe(listener) {
       listeners.add(listener);
