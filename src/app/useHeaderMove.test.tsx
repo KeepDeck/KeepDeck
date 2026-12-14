@@ -14,6 +14,7 @@ import { useDeckDragCancel } from "./useDeckDragCancel";
 import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
 import type { ZonesAsk } from "../ipc/generated/arrangement/ZonesAsk";
 import type { StageArea } from "../ipc/generated/terminal/StageArea";
+import { createPaneInputFocusController, type PaneInputFocusController } from "../presentation/paneInputFocusController";
 import type { ShapeAsk, ShapeResult } from "../presentation/stage/afterShape";
 import { dropPreview } from "../presentation/stage/dropZones";
 import type { StageFrame } from "../presentation/stage/frameKey";
@@ -61,6 +62,8 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
   let drags: DragManager;
   let deck: DeckStore;
   let gesture: StageGesture;
+  /** Where a pane is asked to take the keyboard. */
+  let focus: PaneInputFocusController;
   let zones: ZonesDoor;
   let shapes: [string, string, ShapeAsk][];
   /** What the machine answers a shape asked: unanswered at once, unless a
@@ -114,7 +117,7 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
   const app = (mounted = true) =>
     createElement(
       AppRuntimeProvider,
-      { runtime: { stageGesture: gesture } },
+      { runtime: { stageGesture: gesture, paneInputFocus: focus } },
       createElement(DragManagerProvider, { manager: drags }, createElement(Fragment, null, createElement(Watch), mounted ? createElement(Stage) : null)),
     );
 
@@ -133,6 +136,7 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     });
     vi.stubGlobal("cancelAnimationFrame", (id: number) => asked.delete(id));
     drags = createDragManager();
+    focus = createPaneInputFocusController();
     deck = createDeckStore(
       deckState({
         workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2", "pane-3"])],
@@ -351,6 +355,18 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     expect(gesture.held()).toBe(false);
     expect(preview()).toBeNull();
     expect(chip()).toBeNull();
+    expect(focus.getSnapshot()).toEqual({ paneId: null, version: 0 });
+  });
+
+  it.each<[string, ShapeResult, { paneId: string | null; version: number }]>([
+    ["is written: the tile moved asks for it, though the selection stays", { kind: "done", outcome: { kind: "applied", step: { kind: "moved", pane: "pane-3" } } }, { paneId: "pane-3", version: 1 }],
+    ["gets no answer: none asks", { kind: "unanswered" }, { paneId: null, version: 0 }],
+  ])("gives the keyboard once a move's release %s", async (_, result, asked) => {
+    answer = () => Promise.resolve(result);
+    await moved(AT_CENTRE);
+    release(AT_RIGHT);
+    await settle();
+    expect(focus.getSnapshot()).toEqual(asked);
   });
 
   it("calls the move off on Escape, which reaches nothing past the window's capture — the terminal holding the keys included", async () => {

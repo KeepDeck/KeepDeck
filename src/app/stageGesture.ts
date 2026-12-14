@@ -63,6 +63,7 @@ import type { Zones } from "../ipc/generated/arrangement/Zones";
 import type { ZonesAsk } from "../ipc/generated/arrangement/ZonesAsk";
 import type { StageArea } from "../ipc/generated/terminal/StageArea";
 import { log } from "../ipc/log";
+import type { ShapeResult } from "../presentation/stage/afterShape";
 import type { MoveAim } from "../presentation/stage/dropZones";
 import type { StageFrame } from "../presentation/stage/frameKey";
 import { afterSides, minimizedAsk } from "../presentation/stage/minimize";
@@ -177,8 +178,9 @@ export interface StageGesture {
   startMove(ask: MoveGestureAsk): void;
   /** The move let go `aim`ed where it was — at a zone, or at none: a
    * release that lays tiles anew asked to move the tile there, the picture
-   * and the hold kept until it has ended; any other calls it off. */
-  releaseMove(aim: MoveAim | null): Promise<void>;
+   * and the hold kept until it has ended — how it ended; any other calls it
+   * off, asking nothing (null). */
+  releaseMove(aim: MoveAim | null): Promise<ShapeResult | null>;
   /** The press's picture pinned — the same object until it changes; null
    * with none. */
   getSnapshot(): PinnedGesture | null;
@@ -354,10 +356,10 @@ export function createStageGesture({ track, frame, zones, stage, measure }: Stag
 
   /** The release of `gesture`, asking `intent` as an item of its team's
    * shape from a divider: the picture and the hold kept until it has ended,
-   * then let go in one change. */
-  async function shaped(gesture: Live, intent: Intent): Promise<void> {
+   * then let go in one change — how it ended. */
+  async function shaped(gesture: Live, intent: Intent): Promise<ShapeResult> {
     try {
-      await stage.shape(gesture.ask.workspaceId, gesture.ask.team, { intent, asker: "divider" });
+      return await stage.shape(gesture.ask.workspaceId, gesture.ask.team, { intent, asker: "divider" });
     } finally {
       if (live === gesture) become(null);
     }
@@ -416,14 +418,14 @@ export function createStageGesture({ track, frame, zones, stage, measure }: Stag
     },
     async releaseMove(aim) {
       const gesture = live;
-      if (gesture === null) return;
+      if (gesture === null) return null;
       const { pinned, press } = gesture;
       if (pinned?.kind !== "move" || press.kind !== "move" || aim?.lands.kind !== "moves") {
         become(null);
-        return;
+        return null;
       }
       const { kind, ...asked } = press;
-      await shaped(gesture, { kind: "move", zones: asked, target: aim.target, how: aim.how });
+      return shaped(gesture, { kind: "move", zones: asked, target: aim.target, how: aim.how });
     },
     getSnapshot: () => live?.pinned ?? null,
     held: () => live !== null,

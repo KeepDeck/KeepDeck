@@ -19,8 +19,9 @@
  *   (`dropBlockers`); what is aimed at is the stage's to draw, so it is
  *   rendered only when it changes — another tile, or another zone of it.
  * - Let go, the move is released aimed where the pointer let go — the aim
- *   the preview shows while the release is written; called off, it is
- *   cancelled.
+ *   the preview shows while the release is written — and the tile it moved
+ *   asks for the keyboard once that is written (`keyboardAfterMove`); called
+ *   off, it is cancelled.
  */
 import {
   useCallback,
@@ -36,6 +37,7 @@ import {
 import { dropBlockers } from "./dragDrop";
 import { useRuntimePart } from "./runtimeContext";
 import { pinnedOn, type PinnedGesture, type PinnedMove } from "./stageGesture";
+import { keyboardAfterMove } from "../presentation/stage/afterMove";
 import { movable, moveAim, type MoveAim } from "../presentation/stage/dropZones";
 import type { StageFrame } from "../presentation/stage/frameKey";
 import { placeDragLabel, STAGE_DRAG_START_PX, useDragManager, type DragPoint } from "../ui/dragManager";
@@ -101,6 +103,7 @@ export function useHeaderMove(
 ): HeaderMove {
   const drags = useDragManager();
   const gesture = useRuntimePart("stageGesture");
+  const focus = useRuntimePart("paneInputFocus");
   const pinned = useSyncExternalStore(gesture.subscribe, gesture.getSnapshot);
   const latest = useRef({ workspaceId, shown, nameOf });
   latest.current = { workspaceId, shown, nameOf };
@@ -171,7 +174,10 @@ export function useHeaderMove(
           // while its release is written, and the one released.
           const released = aimAt(current);
           aimTo(released);
-          void gesture.releaseMove(released);
+          void gesture.releaseMove(released).then((result) => {
+            const pane = keyboardAfterMove(result);
+            if (pane !== null) focus.requestFocus(pane);
+          });
         },
         onCancel: () => {
           over(own, pressed);
@@ -185,7 +191,7 @@ export function useHeaderMove(
       own.end = end;
       pressed.current = own;
     },
-    [aimAt, aimTo, drags, gesture, paint],
+    [aimAt, aimTo, drags, focus, gesture, paint],
   );
 
   const gridRef = useCallback(

@@ -22,6 +22,7 @@ import { createDragManager, DragManagerProvider } from "../ui/dragManager";
 import { askOf, type StageFrame } from "../presentation/stage/frameKey";
 import { appCss, pageCss } from "../styles/testSupport";
 import { DeckStage } from "./DeckStage";
+import { createPaneInputFocusController } from "../presentation/paneInputFocusController";
 
 /** Every intent the stage emits, each recording its calls — one set per
  * suite, cleared by the suite between its cases. */
@@ -151,7 +152,8 @@ export const quietTrayPreview = (): TrayPreview =>
   });
 
 /** The stage under the runtime slice it reads — its panes' activity and
- * ctx%, the tray's preview and a divider's gesture — and the page's drag
+ * ctx%, the tray's preview, a divider's gesture and where a pane is asked
+ * to take the keyboard — and the page's drag
  * manager; the team cards read the boards' feed, off here, so no board. */
 export const stageElement = (
   props: ComponentProps<typeof DeckStage>,
@@ -168,6 +170,7 @@ export const stageElement = (
         tasks: boardsOff(),
         trayPreview,
         stageGesture,
+        paneInputFocus: createPaneInputFocusController(),
       },
     },
     createElement(DragManagerProvider, { manager: drags }, createElement(DeckStage, props)),
