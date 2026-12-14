@@ -241,10 +241,7 @@ pub fn track(state: &State, rev: u64, ask: &TrackAsk) -> Result<Track, TrackRefu
             grids: tile.grids(axis, -before.least, after.least, cell),
         })
         .collect();
-    let lines = match axis {
-        Axis::Across => &press.frame.across,
-        Axis::Down => &press.frame.down,
-    };
+    let (lines, _) = lines_of(&press.frame, axis, &ask.area, press.shelf);
     Ok(Track {
         rev,
         axis,
