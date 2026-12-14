@@ -82,9 +82,9 @@ export interface AgentPaneProps {
   keyboardFocusEnabled: boolean;
   /** Whether the app's window has the OS's focus — the person is in it. */
   windowFocused: boolean;
-  /** How many members are on its grid (`onGrid`) — with fewer than two, a
-   * title has nothing to tell apart. */
-  visibleCount: number;
+  /** It stands alone on its grid (`aloneOnGrid`): its title has nothing
+   * to tell apart. */
+  alone: boolean;
   /** The only pane in its workspace: no maximize control ([U1]). Chrome
    * vocabulary only — a list row reads `solo: true` as well, so the frame
    * ladder must not learn "fills the stage" from it (that fact is
@@ -214,7 +214,7 @@ export function AgentPane({
   selected,
   keyboardFocusEnabled,
   windowFocused,
-  visibleCount,
+  alone,
   solo,
   framePlace,
   idle,
@@ -339,7 +339,7 @@ export function AgentPane({
     keyboardFocusEnabled,
     windowFocused,
     focusInside: focus.inside,
-    visibleCount,
+    alone,
   });
   return (
     <section

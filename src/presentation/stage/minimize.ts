@@ -8,7 +8,7 @@
  */
 import { findPane, findWorkspace } from "../../domain/deck";
 import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
-import { onGrid, teamAsk } from "./frameKey";
+import { aloneOnGrid, teamAsk } from "./frameKey";
 import { onLoan } from "./onStage";
 import { flipSpotlightOn, type SpotlightSteps } from "./unhide";
 
@@ -22,7 +22,7 @@ export type MinimizeRefusal = { kind: "lastVisible" };
  * others stay on the grid behind it, so it may still be minimized.
  */
 export function minimizeRefusal(ask: FrameAsk): MinimizeRefusal | null {
-  return onGrid(ask) > 1 ? null : { kind: "lastVisible" };
+  return aloneOnGrid(ask) ? { kind: "lastVisible" } : null;
 }
 
 /** The steps a minimize takes, over the deck they are taken on: the

@@ -41,9 +41,16 @@ export interface StageFrame {
 
 /** How many members `ask` keeps on the grid: every one not hidden. A
  * maximized one is shown alone, but the others stay on the grid behind it. */
-export function onGrid(ask: FrameAsk): number {
+function onGrid(ask: FrameAsk): number {
   const hidden = new Set(ask.view.hidden);
   return ask.members.filter((member) => !hidden.has(member)).length;
+}
+
+/** Whether `ask` keeps at most one member on the grid (`onGrid`): a lone
+ * tile fills the grid, so it has no other to be told apart from, and
+ * minimizing it would leave the grid empty. */
+export function aloneOnGrid(ask: FrameAsk): boolean {
+  return onGrid(ask) < 2;
 }
 
 /**

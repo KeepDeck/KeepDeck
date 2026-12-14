@@ -16,7 +16,7 @@ import type { Frame } from "../../ipc/generated/arrangement/Frame";
 import type { Line } from "../../ipc/generated/arrangement/Line";
 import type { Tile } from "../../ipc/generated/arrangement/Tile";
 import type { HoleForm } from "../../ipc/generated/terminal/HoleForm";
-import { onGrid, type StageFrame } from "./frameKey";
+import { aloneOnGrid, type StageFrame } from "./frameKey";
 
 /** The axis a line lies on: `x` across the box's width, `y` down its
  * height. */
@@ -115,7 +115,7 @@ export function placesOf(shown: StageFrame | null, active: boolean): ReadonlyMap
   if (shown === null) return places;
   const { ask, frame } = shown;
   const tiles = new Map(frame.tiles.map((tile) => [tile.pane, tile]));
-  const solo = onGrid(ask) === 1;
+  const solo = aloneOnGrid(ask);
   for (const member of ask.members) {
     const tile = tiles.get(member);
     if (tile === undefined) {

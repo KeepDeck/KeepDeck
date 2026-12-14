@@ -77,7 +77,7 @@ const baseProps = {
   selected: false,
   keyboardFocusEnabled: true,
   windowFocused: true,
-  visibleCount: 1,
+  alone: true,
   solo: false,
   framePlace: { selected: false, fullBleed: false },
   place: null,
@@ -829,7 +829,7 @@ describe("AgentPane — where the keys go, said by its title", () => {
   const render = (overrides: Partial<AgentPaneProps> = {}) =>
     act(() =>
       root.render(
-        createElement(PaneUnderTest, { ...baseProps, selected: true, visibleCount: 2, ...overrides }),
+        createElement(PaneUnderTest, { ...baseProps, selected: true, alone: false, ...overrides }),
       ),
     );
   const pane = () => present(document.querySelector<HTMLElement>("[data-pane-id='ws:1']"), "the pane");
@@ -932,7 +932,7 @@ describe("AgentPane — where the keys go, said by its title", () => {
   it("is quiet on a pane not selected, and plain with fewer than two on the grid", () => {
     render({ selected: false });
     expect(mark()).toBe("pane__title pane__title--dim");
-    render({ visibleCount: 1 });
+    render({ alone: true });
     expect(mark()).toBe("pane__title");
   });
 });

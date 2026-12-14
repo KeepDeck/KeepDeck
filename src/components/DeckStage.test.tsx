@@ -659,12 +659,12 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
     render({ selectedPaneId: "pane-1" });
     // The person is in the window; two are on the grid, as the rule counts.
     expect(paneProps("pane-1").windowFocused).toBe(true);
-    expect(paneProps("pane-1").visibleCount).toBe(2);
+    expect(paneProps("pane-1").alone).toBe(false);
     expect(title("pane-1")).toBe("pane__title pane__title--here");
     expect(title("pane-2")).toBe("pane__title pane__title--dim");
 
     render({ selectedPaneId: "pane-1", viewByWs: { "ws-1": { minimized: ["pane-2"] } } });
-    expect(paneProps("pane-1").visibleCount).toBe(1);
+    expect(paneProps("pane-1").alone).toBe(true);
     expect(title("pane-1")).toBe("pane__title");
   });
 

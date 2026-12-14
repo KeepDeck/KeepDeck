@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Workspace, WorkspaceView } from "../../domain/deck";
 import { deckState, team, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
-import { askOf, frameKey, stageAsks, teamAsk, tileAskOf } from "./frameKey";
+import { aloneOnGrid, askOf, frameKey, stageAsks, teamAsk, tileAskOf } from "./frameKey";
 
 /** `ws-1` with two teams: team-1 holds pane-1, pane-3 and pane-4, team-2
  * holds pane-2 — interleaved in the deck, as joins and forks leave them. */
@@ -86,6 +86,16 @@ describe("teamAsk", () => {
   it("is what the stage asks for its open team", () => {
     const view = open({ minimized: ["pane-4"], focus: ["pane-3"] });
     expect(askOf(mixed(), view)).toEqual(teamAsk(mixed(), view, "team-1"));
+  });
+});
+
+describe("aloneOnGrid", () => {
+  it("is a grid of one member, or of none — and not one a maximize shows alone with others behind it", () => {
+    expect(aloneOnGrid(teamAsk(mixed(), {}, "team-2"))).toBe(true);
+    expect(aloneOnGrid(teamAsk(mixed(), { minimized: ["pane-1", "pane-4"] }, "team-1"))).toBe(true);
+    expect(aloneOnGrid(teamAsk(mixed(), { minimized: ["pane-1", "pane-3", "pane-4"] }, "team-1"))).toBe(true);
+    expect(aloneOnGrid(teamAsk(mixed(), { minimized: ["pane-4"] }, "team-1"))).toBe(false);
+    expect(aloneOnGrid(teamAsk(mixed(), { focus: ["pane-3"] }, "team-1"))).toBe(false);
   });
 });
 

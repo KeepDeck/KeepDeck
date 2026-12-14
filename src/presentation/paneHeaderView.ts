@@ -223,8 +223,8 @@ export interface KeyboardMarkInput extends PaneKeyboardState {
   /** The page's focus is inside the pane — not in a field of the page or
    * of a docked panel, nor nowhere. */
   focusInside: boolean;
-  /** How many members are on the grid (`onGrid`). */
-  visibleCount: number;
+  /** It stands alone on its grid (`aloneOnGrid`). */
+  alone: boolean;
 }
 
 /**
@@ -241,7 +241,7 @@ export interface KeyboardMarkInput extends PaneKeyboardState {
  * to but the window and what covers the stage.
  */
 export function keyboardMark(pane: KeyboardMarkInput): KeyboardMark {
-  if (pane.visibleCount < 2) return "plain";
+  if (pane.alone) return "plain";
   if (!pane.selected) return "dim";
   const reached = pane.input ? holdsKeyboard(pane) && pane.focusInside : pane.keyboardFocusEnabled;
   return reached && pane.windowFocused ? "here" : "away";
