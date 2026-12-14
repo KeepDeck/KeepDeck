@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   PANE_HEADER_WORDS,
+  opensHeaderMenu,
   paneWindowView,
   type KeyboardMark,
   type PaneHeaderView,
@@ -83,6 +84,11 @@ export function AgentPaneHeader({
   return (
     <header
       className="pane__bar"
+      // The press that opens the menu moves no focus: the menu, let go,
+      // puts it back where it was — in the terminal, not on the tile.
+      onMouseDown={(event) => {
+        if (opensHeaderMenu(event)) event.preventDefault();
+      }}
       onContextMenu={(event) => {
         event.preventDefault();
         // The rename's field holds the bar while it is open.

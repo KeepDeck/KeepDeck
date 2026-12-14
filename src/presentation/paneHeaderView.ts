@@ -184,6 +184,20 @@ export function paneWindowView(input: PaneWindowInput): PaneWindowView {
   };
 }
 
+/** A press on a pane's header: its button and whether Control is held. */
+export interface HeaderPress {
+  button: number;
+  ctrlKey: boolean;
+}
+
+/** Whether a press on a pane's header is the one that opens its menu — the
+ * right button, or the left with Control, as macOS has it — and so leaves
+ * the page's focus where it is: let go, the menu puts the focus back where
+ * it found it, and the keys with it. Any other press is the tile's. */
+export function opensHeaderMenu(press: HeaderPress): boolean {
+  return press.button === 2 || (press.button === 0 && press.ctrlKey);
+}
+
 /** How a pane's title says where the keys go: as it is, dimmed, bold, or
  * bold and dashed. */
 export type KeyboardMark = "plain" | "dim" | "here" | "away";

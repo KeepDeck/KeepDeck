@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ActivityBadge } from "./activityBadge";
 import {
   keyboardMark,
+  opensHeaderMenu,
   paneHeaderView,
   paneWindowView,
   type KeyboardMark,
@@ -172,5 +173,18 @@ describe("keyboardMark", () => {
 
   it.each(rows)("%s", (_, over, mark) => {
     expect(keyboardMark({ ...holding, ...over })).toBe(mark);
+  });
+});
+
+describe("opensHeaderMenu", () => {
+  it.each([
+    ["the right button", 2, false, true],
+    ["the left button with Control, as macOS opens a context menu", 0, true, true],
+    ["the right button with Control", 2, true, true],
+    ["the left button", 0, false, false],
+    ["the middle button", 1, false, false],
+    ["the middle button with Control", 1, true, false],
+  ])("%s", (_, button, ctrlKey, opens) => {
+    expect(opensHeaderMenu({ button, ctrlKey })).toBe(opens);
   });
 });
