@@ -884,8 +884,9 @@ describe("AgentPane — where the keys go, said by its title", () => {
       act(() => {
         bar().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
       });
+      // The menu takes the keys by itself, drawn: nothing here puts them there.
       const item = present(document.querySelector<HTMLElement>("[role='menuitem']"), "the menu's first line");
-      act(() => item.focus());
+      expect(document.activeElement).toBe(item);
       expect(mark()).toBe("pane__title pane__title--away");
 
       act(() => item.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));

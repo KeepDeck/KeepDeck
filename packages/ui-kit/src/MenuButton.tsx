@@ -18,7 +18,7 @@
  * it closes this menu only while focus is inside, so a dialog above keeps its
  * own Escape.
  */
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Button, type ButtonSize, type ButtonVariant } from "./Button";
 import { FloatingListbox } from "./FloatingListbox";
 import { useAwayClose } from "./useAwayClose";
@@ -153,13 +153,10 @@ export function MenuList({
   onClose(): void;
   onAnchorHidden?: () => void;
 }) {
-  // A menu is walked by the keyboard: opened, focus is on its first item;
-  // the arrows (and Home / End) move it along, wrapping — the menu pattern
-  // its role announces.
-  useEffect(() => {
-    itemsOf(listRef.current)[0]?.focus();
-  }, [listRef]);
-
+  // A menu is walked by the keyboard: opened, focus is on its first item —
+  // once it is drawn, as a hidden list takes no focus and the keys would
+  // stay where the menu was opened from; the arrows (and Home / End) move
+  // it along, wrapping — the menu pattern its role announces.
   return (
     <FloatingListbox
       anchorRef={anchorRef}
@@ -169,6 +166,7 @@ export function MenuList({
       widthFrom="content"
       aria-label={ariaLabel}
       onAnchorHidden={onAnchorHidden}
+      onShown={() => itemsOf(listRef.current)[0]?.focus()}
       onKeyDown={(event) => {
         // Local, not a window listener: the menu owns its keys only while
         // focus is inside it, so modal layers keep their own Esc semantics.

@@ -48,6 +48,23 @@ describe("ContextMenu", () => {
     expect(document.activeElement).toBe(items()[0]);
   });
 
+  it("takes the focus to its first item only once the list is drawn: a hidden list takes none, and the keys would stay where it was opened", () => {
+    opener.focus();
+    const drawn: string[] = [];
+    const seen = (event: FocusEvent) => {
+      const list = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[role="menu"]') : null;
+      if (list) drawn.push(list.style.visibility);
+    };
+    document.addEventListener("focusin", seen);
+    try {
+      render();
+    } finally {
+      document.removeEventListener("focusin", seen);
+    }
+    expect(drawn).toEqual(["visible"]);
+    expect(document.activeElement).toBe(items()[0]);
+  });
+
   it("draws a rule where a group of acts begins", () => {
     render();
     const rows = Array.from(document.querySelectorAll('[role="menu"] > li')).map((li) => li.getAttribute("role"));

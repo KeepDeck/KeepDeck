@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -162,6 +163,10 @@ export interface FloatingListboxProps
    *  over whatever now stands where the anchor was — a card's head, the
    *  field under a list. */
   onAnchorHidden?: () => void;
+  /** Called once the list is placed and drawn: it spends its first frame
+   *  hidden while it is measured, and a hidden element takes no focus — so
+   *  a list that wants the keyboard takes it here, not as it mounts. */
+  onShown?: () => void;
 }
 
 /** Whether the anchor's box lies wholly outside one of the boxes that
@@ -208,10 +213,13 @@ export function FloatingListbox({
   role = "listbox",
   widthFrom = "anchor",
   onAnchorHidden,
+  onShown,
   ...listProps
 }: FloatingListboxProps) {
   const hiddenRef = useRef(onAnchorHidden);
   hiddenRef.current = onAnchorHidden;
+  const shownRef = useRef(onShown);
+  shownRef.current = onShown;
   const ownListRef = useRef<HTMLUListElement | null>(null);
   const externalRefCleanup = useRef<(() => void) | null>(null);
   const [placement, setPlacement] =
@@ -310,6 +318,11 @@ export function FloatingListbox({
       observer?.disconnect();
     };
   }, [anchorRef, recompute]);
+
+  const placed = placement !== null;
+  useEffect(() => {
+    if (placed) shownRef.current?.();
+  }, [placed]);
 
   // A menu opened inside an existing modal/peek belongs to that overlay's
   // stacking context. Base menus stay below those overlays, so a dialog that
