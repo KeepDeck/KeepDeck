@@ -306,6 +306,18 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     expect(asked.size).toBe(0);
   });
 
+  it("keeps the move's pointer from the terminal under it: its moves and its release reach no hole, and the move goes on", async () => {
+    const hole = document.body.appendChild(document.createElement("div"));
+    const heard: string[] = [];
+    for (const type of ["pointermove", "pointerup"]) hole.addEventListener(type, () => heard.push(type));
+    await moved(AT_RIGHT);
+    act(() => void hole.dispatchEvent(pointerEvent("pointermove", { clientX: AT_CENTRE.x, clientY: AT_CENTRE.y, buttons: 1 })));
+    act(() => void hole.dispatchEvent(pointerEvent("pointerup", { clientX: AT_CENTRE.x, clientY: AT_CENTRE.y })));
+    await settle();
+    expect(heard).toEqual([]);
+    expect(shapes).toEqual([["ws-1", "team-1", { intent: { kind: "move", zones: ZONES_ASK, target: "pane-1", how: "swap" }, asker: "divider" }]]);
+  });
+
   it.each([
     ["the tile moved", AT_SOURCE],
     ["a zone with no room", AT_LEFT],

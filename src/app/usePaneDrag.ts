@@ -52,13 +52,10 @@ export function usePaneDrag(onDropped: (paneId: string) => void) {
           ghost = makeGhost(path);
           document.body.appendChild(ghost);
         },
-        onMove: ({ current, event: moved }) => {
-          // Keep the terminal out of our drag's pointer stream.
-          moved?.stopPropagation();
+        onMove: ({ current }) => {
           if (ghost) placeDragLabel(ghost, current);
         },
-        onDrop: ({ current, event: released }) => {
-          released?.stopPropagation();
+        onDrop: ({ current }) => {
           dropGhost();
           void deliverPathsToPoint([path], current, pathsAreImages).then((id) => {
             if (id) droppedRef.current(id);

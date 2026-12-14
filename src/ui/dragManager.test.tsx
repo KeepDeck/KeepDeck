@@ -347,6 +347,27 @@ describe("usePointerDrag", () => {
     expect(clicks).toBe(0);
   });
 
+  it("keeps a started gesture's moves and release from the page — the terminal under the pointer hears neither — and leaves a press short of a gesture its own", () => {
+    const pointed: string[] = [];
+    for (const type of ["pointermove", "pointerup"]) field.addEventListener(type, () => pointed.push(type));
+    render("only");
+    act(() => {
+      source().dispatchEvent(pointerEvent("pointerdown"));
+      field.dispatchEvent(pointerEvent("pointermove", { buttons: 1, clientX: 4 }));
+    });
+    expect(pointed).toEqual(["pointermove"]);
+    act(() => vi.advanceTimersByTime(300));
+    act(() => {
+      field.dispatchEvent(pointerEvent("pointermove", { buttons: 1, clientX: 40 }));
+      field.dispatchEvent(pointerEvent("pointerup", { clientX: 40 }));
+    });
+    expect(events).toEqual(["start:only", "move:only", "drop:only"]);
+    expect(pointed).toEqual(["pointermove"]);
+    // The gesture over, the pointer is the page's again.
+    act(() => void field.dispatchEvent(pointerEvent("pointermove", { clientX: 50 })));
+    expect(pointed).toEqual(["pointermove", "pointermove"]);
+  });
+
   it("keeps the rest of a cancelled gesture's press from the page: its moves and release reach nothing", () => {
     const pointed: string[] = [];
     for (const type of ["pointermove", "pointerup"]) field.addEventListener(type, () => pointed.push(type));

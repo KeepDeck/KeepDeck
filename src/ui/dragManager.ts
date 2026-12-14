@@ -103,12 +103,13 @@ export interface DragManager {
 /** The app's one owner of pointer drags. While a session lives it listens
  * on the window: the pointer's moves and release, its loss (`pointercancel`,
  * the window's blur, the tab hidden), a context menu, the window's resize
- * and Escape end it. An Escape that ends a started gesture is the gesture's
- * own: stopped on the window in capture, it reaches nothing past it — an
- * agent's terminal included. One that ends a press not yet a gesture goes
- * on. A started gesture cancelled while its button is held keeps the rest of
- * that press: its moves and release reach nothing, and its release clicks
- * nothing. */
+ * and Escape end it. The time of a started gesture is the gesture's own: its
+ * moves, its release and an Escape that ends it stop on the window in
+ * capture and reach nothing past it — an agent's terminal under the pointer
+ * included. A press not yet a gesture leaves them to the page, and an Escape
+ * that ends it goes on. A started gesture cancelled while its button is held
+ * keeps the rest of that press: its moves and release reach nothing, and its
+ * release clicks nothing. */
 export function createDragManager(): DragManager {
   let session: { cancel(reason: CancelReason): void; tiles: readonly string[] } | null = null;
 
@@ -171,6 +172,7 @@ export function createDragManager(): DragManager {
         else return;
       }
       ev.preventDefault();
+      ev.stopPropagation();
       drag.onMove?.(frameFor(own, ev));
     };
 
@@ -181,6 +183,7 @@ export function createDragManager(): DragManager {
       end();
       if (!own.dragging) return;
       ev.preventDefault();
+      ev.stopPropagation();
       drag.onDrop?.(frame);
       if (drag.suppressClickAfterDrop ?? true) suppressNextClick();
     };
