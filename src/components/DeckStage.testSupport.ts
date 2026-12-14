@@ -7,10 +7,12 @@ import { teamActsIn } from "../domain/deck/reducer.testSupport";
 import {
   boardsOff,
   createAgentStatusTracker,
+  createTrayPreview,
   createUsageManager,
   sharedOf,
   shownFrame,
   type AgentStatusTracker,
+  type TrayPreview,
 } from "../app/testing";
 import { AppRuntimeProvider } from "../app/runtimeContext";
 import { askOf, type StageFrame } from "../presentation/stage/frameKey";
@@ -120,11 +122,22 @@ export const deckStageProps = <Case extends DeckStageCase>(
   ...stageCase,
 });
 
-/** The stage under the runtime slice its panes read — activity and ctx%;
- * the team cards read the boards' feed, off here, so no board. */
+/** A chip's preview that asks nothing: no show's view comes of a hover, so
+ * its door is never knocked on and nothing is drawn. */
+export const quietTrayPreview = (): TrayPreview =>
+  createTrayPreview({
+    stage: { showAsk: () => null },
+    door: () => Promise.reject(new Error("no frame is asked of a quiet preview")),
+    deck: { subscribe: () => () => {} },
+  });
+
+/** The stage under the runtime slice it reads — its panes' activity and
+ * ctx%, and the tray's preview; the team cards read the boards' feed, off
+ * here, so no board. */
 export const stageElement = (
   props: ComponentProps<typeof DeckStage>,
   statusTracker: AgentStatusTracker = createAgentStatusTracker(),
+  trayPreview: TrayPreview = quietTrayPreview(),
 ) =>
   createElement(
     AppRuntimeProvider,
@@ -133,6 +146,7 @@ export const stageElement = (
         statusTracker,
         usageManager: createUsageManager(),
         tasks: boardsOff(),
+        trayPreview,
       },
     },
     createElement(DeckStage, props),

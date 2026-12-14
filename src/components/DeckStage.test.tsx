@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentStatusEvent } from "@keepdeck/plugin-api";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
-import { createAgentStatusTracker } from "../app/testing";
+import { createAgentStatusTracker, createTrayPreview } from "../app/testing";
 
 /** The tracker the panes under DeckStage read activity from. A mutable
  * binding so the frames describe can report live activity; that describe
@@ -122,6 +122,7 @@ import {
   stageElement,
   type DeckStageOverrides,
 } from "./DeckStage.testSupport";
+import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
 
 /** A team on the workspace root: what every fixture pane is on, since the
  * stage lays out the OPEN team's members and nothing else. */
@@ -1203,6 +1204,124 @@ describe("DeckStage — a maximized pane minimizes the rest", () => {
     shownOnly("pane-3");
   });
 
+});
+
+describe("DeckStage — what a chip's show would make of the stage", () => {
+  let root: Root;
+
+  beforeEach(() => {
+    document.body.innerHTML = "<div id='host'></div>";
+    root = createRoot(present(document.getElementById("host"), "the #host element"));
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+  });
+
+  /** The frame the show of pane-2 would lay: both tiles, pane-1's moved. */
+  const FRAME: Frame = {
+    across: [
+      { of: 0, px: 0 },
+      { of: 1, px: 0 },
+      { of: 0.5, px: -3 },
+    ],
+    down: [
+      { of: 0, px: 0 },
+      { of: 1, px: 0 },
+    ],
+    tiles: ["pane-1", "pane-2"].map((pane, at) => ({
+      pane,
+      left: { line: at === 0 ? 0 : 2, px: 6 },
+      right: { line: at === 0 ? 2 : 1, px: at === 0 ? 0 : -6 },
+      top: { line: 0, px: 0 },
+      bottom: { line: 1, px: -6 },
+      hole: { widthOf: 0.5, widthPx: -11, heightOf: 1, heightPx: -36 },
+    })),
+    tray: false,
+    changed: ["pane-1", "pane-2"],
+  };
+
+  /**
+   * The stage under the page's owner of a chip's preview, the show's view
+   * asked of a stand-in stage writer and the frame of a stand-in door —
+   * which views and frames they are is theirs, held by their own tests.
+   */
+  function rig() {
+    const asked: [string, string][] = [];
+    const ask: FrameAsk = { team: "team-1", members: ["pane-1", "pane-2"], view: { maximized: null, hidden: [] } };
+    const preview = createTrayPreview({
+      stage: {
+        showAsk: (workspaceId, paneId) => {
+          asked.push([workspaceId, paneId]);
+          return ask;
+        },
+      },
+      door: () => Promise.resolve({ kind: "framed" as const, framed: { rev: 1, frames: [FRAME] } }),
+      deck: { subscribe: () => () => {} },
+    });
+    const render = (overrides: DeckStageOverrides = {}) =>
+      act(() =>
+        root.render(
+          stageElement(
+            props({ workspaces: twoWorkspaces, viewByWs: { "ws-1": { minimized: ["pane-2"] }, "ws-2": { minimized: ["pane-4"] } }, ...overrides }),
+            statusTracker,
+            preview,
+          ),
+        ),
+      );
+    return { asked, preview, render };
+  }
+
+  const workspaceEl = (wsId: string) =>
+    present(
+      [...document.querySelectorAll<HTMLElement>(".deck__workspace")].find((main) =>
+        main.querySelector(`[data-pane-id='${wsId === "ws-1" ? "pane-1" : "pane-3"}']`),
+      ),
+      `${wsId}'s workspace`,
+    );
+  /** Over `wsId`'s shelf, the pointer on its chip: in the +N popover, as
+   * happy-dom reports zero widths. */
+  const chipOf = (wsId: string) => {
+    act(() => present(workspaceEl(wsId).querySelector<HTMLButtonElement>(".minimized-overflow__trigger"), "the +N trigger").click());
+    return present(document.querySelector<HTMLButtonElement>("[role='dialog'] .minimized--chip"), "the chip");
+  };
+
+  it("draws over the active workspace's grid the frame its chip's show would lay, while the pointer rests on the chip", async () => {
+    const stage = rig();
+    stage.render();
+    const chip = chipOf("ws-1");
+
+    await act(async () => {
+      chip.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(stage.asked).toEqual([["ws-1", "pane-2"]]);
+    const layer = present(workspaceEl("ws-1").querySelector<HTMLElement>(".deck__gridwrap > .deck__preview"), "the preview");
+    // In the grid's box, after the grid: over it.
+    expect(layer.previousElementSibling?.classList.contains("deck__grid")).toBe(true);
+    expect(layer.getAttribute("aria-hidden")).toBe("true");
+    expect([...layer.querySelectorAll(".deck__preview-tile")].map((tile) => [tile.className, tile.textContent])).toEqual([
+      ["deck__preview-tile deck__preview-tile--changed", "Codex 1"],
+      ["deck__preview-tile deck__preview-tile--shown", "Codex 2"],
+    ]);
+    expect(workspaceEl("ws-2").querySelector(".deck__preview")).toBeNull();
+
+    act(() => chip.dispatchEvent(new MouseEvent("mouseout", { bubbles: true })));
+    expect(document.querySelector(".deck__preview")).toBeNull();
+  });
+
+  it("draws the preview over the grid of the workspace its chip is on, and no other", async () => {
+    const stage = rig();
+    stage.render({ activeId: "ws-2" });
+    const chip = chipOf("ws-2");
+    await act(async () => {
+      chip.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(stage.asked).toEqual([["ws-2", "pane-4"]]);
+    expect(workspaceEl("ws-2").querySelector(".deck__preview")).not.toBeNull();
+    expect(workspaceEl("ws-1").querySelector(".deck__preview")).toBeNull();
+  });
 });
 
 describe("DeckStage — status frames across layouts", () => {

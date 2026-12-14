@@ -39,6 +39,9 @@ interface MinimizedItemProps {
   /** Stable focus target when one stand-in is replaced by another. */
   restorePaneId?: string;
   onClick(event: MouseEvent<HTMLButtonElement>): void;
+  /** The pointer came onto the chip (`true`) or left it (`false`) — told
+   * only of a chip whose workspace is on screen. */
+  onHover?(on: boolean): void;
 }
 
 interface MinimizedItemContentProps {
@@ -121,6 +124,7 @@ export function MinimizedItem({
   active,
   restorePaneId,
   onClick,
+  onHover,
 }: MinimizedItemProps) {
   // The stand-in wears the pane's status frame — attention must survive
   // minimizing, and working/done stay worth a chip (`trayChipFrame`).
@@ -151,11 +155,15 @@ export function MinimizedItem({
     cancelHover();
     setTooltipAnchor(buttonRef.current);
   };
+  // Read at the moment it is told, so the leave below stays one callback.
+  const hover = useRef(onHover);
+  hover.current = onHover;
   // The cursor leaving — off the chip, or the overflow list scrolled out
   // from under it (useScrollExit): the cursor's details go; focus keeps its.
   const pointerLeft = useCallback(() => {
     cancelHover();
     setHovered(false);
+    hover.current?.(false);
     if (!focused.current) setTooltipAnchor(null);
   }, [cancelHover]);
   useScrollExit(hovered, buttonRef, pointerLeft);
@@ -173,6 +181,7 @@ export function MinimizedItem({
         onMouseEnter={() => {
           if (!active) return;
           setHovered(true);
+          onHover?.(true);
           cancelHover();
           hoverTimer.current = window.setTimeout(
             openTooltip,

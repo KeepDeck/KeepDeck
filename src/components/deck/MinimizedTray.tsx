@@ -49,6 +49,9 @@ export interface MinimizedTrayEntry {
   run: TrayRun;
   /** Show the agent: the chip's one act. */
   onShow(): void;
+  /** The pointer came onto the chip, or left it: what the show would make
+   * of the stage is drawn meanwhile. */
+  onHover(on: boolean): void;
 }
 
 /** How many direct items fit while reserving a final +N control — an item
@@ -302,6 +305,7 @@ function MinimizedOverflow({
                 label={entry.label}
                 active
                 restorePaneId={entry.id}
+                onHover={entry.onHover}
                 onClick={() => {
                   onClose();
                   entry.onShow();
@@ -433,6 +437,7 @@ export function MinimizedTray({
               label={entry.label}
               active={active}
               restorePaneId={entry.id}
+              onHover={entry.onHover}
               onClick={(event) => {
                 entry.onShow();
                 focusAfterRestore(event.currentTarget, entry.id);

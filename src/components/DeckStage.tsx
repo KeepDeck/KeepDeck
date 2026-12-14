@@ -22,6 +22,7 @@ import { Button } from "../ui/Button";
 import { gitBadge } from "../ui/gitBadge";
 import { AgentPane, type UnavailableAgent } from "./agent/AgentPane";
 import { MinimizedTray, type MinimizedTrayEntry } from "./deck/MinimizedTray";
+import { StagePreview } from "./deck/StagePreview";
 import { TeamCards } from "./deck/TeamCards";
 import { TRAY_LABELS, trayChips, trayEntryLabel, trayRuns, type TrayRun } from "../presentation/trayView";
 import { teamShapeOf } from "../presentation/teamMenuView";
@@ -35,6 +36,7 @@ import { boundaryStyle, OFF_GRID, placesOf } from "../presentation/stage/stageCs
 import { startFreshAsks, startFreshRolesOf } from "../presentation/startFreshView";
 import { useCarried } from "../app/useRosterAnswers";
 import { useRoleCatalog } from "../app/useRoleCatalog";
+import { useTrayPreview } from "../app/useTrayPreview";
 import { paneYoloStart } from "../presentation/paneYolo";
 import { TeamSessions } from "./deck/TeamSessions";
 import type { IntentOutcome } from "../domain/lifecycle";
@@ -251,6 +253,9 @@ export function DeckStage({
   // move.
   const carried = useCarried(startFreshAsks(shown, idleBlocked));
   const roles = useRoleCatalog()?.roles ?? NO_ROLES;
+  // What a chip's show would make of the stage, while the pointer rests on
+  // the chip — asked as it comes onto a chip, dropped as it leaves.
+  const { preview, enter, leave } = useTrayPreview();
   return (
     <>
       {/* An archived workspace is not on the stage, not even hidden: nothing
@@ -352,6 +357,7 @@ export function DeckStage({
             label: trayEntryLabel(TRAY_LABELS.show, title, team),
             run,
             onShow,
+            onHover: (on) => (on ? enter(ws.id, pane.id) : leave()),
           };
         };
         const paneById = new Map(ws.panes.map((pane) => [pane.id, pane]));
@@ -470,6 +476,10 @@ export function DeckStage({
               <div className="deck__grid" style={shown === null ? undefined : boundaryStyle(shown.frame)}>
                 {ws.panes.map(renderPane)}
               </div>
+              {/* Over the grid, in its box: the stage a chip of this
+                  workspace's shelf would make, while the pointer rests on
+                  it. */}
+              {preview?.workspaceId === ws.id && <StagePreview frame={preview.frame} pane={preview.pane} nameOf={nameOf} />}
               {content.kind === "word" && (
                 <div className="deck__grid-empty" role="status">
                   <span className="deck__grid-empty-title">{content.word.title}</span>
