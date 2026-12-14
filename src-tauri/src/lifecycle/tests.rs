@@ -9,7 +9,7 @@ use keepdeck_lifecycle::domain::ids::PaneId;
 use keepdeck_lifecycle::domain::machine::snapshot::snapshot;
 use keepdeck_lifecycle::domain::machine::Event;
 use keepdeck_lifecycle::domain::model::{Answer, Consent, Intent};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Owners answer every command, the deck saves, until the machine has
@@ -83,19 +83,25 @@ async fn the_page_hears_its_machine_stop() {
     use keepdeck_lifecycle::domain::machine::snapshot::Heard;
     use keepdeck_lifecycle::domain::machine::State;
     let (publish, states) = tokio::sync::watch::channel(At { version: 0, value: State::start(Vec::new()) });
-    let heard = Arc::new(Mutex::new(Vec::new()));
-    let into = heard.clone();
-    let send = move |message| {
-        into.lock().unwrap().push(message);
-        true
-    };
+    let (to_page, mut page) = tokio::sync::mpsc::unbounded_channel();
+    let send = move |message| to_page.send(message).is_ok();
     let publishing = tokio::spawn(super::commands::publish(states, &[], send));
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    publish.send_modify(|at| at.version = 1);
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    drop(publish);
-    publishing.await.unwrap();
-    let fell = Arc::try_unwrap(heard).unwrap().into_inner().unwrap();
+    // A watch reader can skip an unseen state. Advance only after the page
+    // has received the current snapshot, then collect everything through EOF.
+    let fell = tokio::time::timeout(Duration::from_secs(2), async {
+        let first = page.recv().await.expect("initial snapshot");
+        publish.send_modify(|at| at.version = 1);
+        let second = page.recv().await.expect("updated snapshot");
+        drop(publish);
+        publishing.await.unwrap();
+        let mut messages = vec![first, second];
+        while let Some(message) = page.recv().await {
+            messages.push(message);
+        }
+        messages
+    })
+    .await
+    .expect("the page receives both snapshots and the end of the stream");
     assert!(matches!(&fell[..], [Heard::Snapshot { versioned: first }, Heard::Snapshot { versioned: second }, Heard::Stopped] if first.version == 0 && second.version == 1), "{fell:?}");
 }
 
