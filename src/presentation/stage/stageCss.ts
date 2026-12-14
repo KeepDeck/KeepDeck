@@ -11,9 +11,9 @@
  * follow it in CSS: nothing here knows the box's size, and no render is
  * asked for one. A divider's handle is read off the lines the same way, and
  * a divider's gesture lays one line more that what it moves rides — and a
- * line of its own for each edge inside a part that moves, riding that one
- * by its share: a drag writes that one property, and no render is asked for
- * it either.
+ * line of its own for each edge and each divider inside a part that moves,
+ * riding that one by its share: a drag writes that one property, and no
+ * render is asked for it either.
  */
 import type { Axis as SplitAxis } from "../../ipc/generated/arrangement/Axis";
 import type { Between } from "../../ipc/generated/arrangement/Between";
@@ -137,11 +137,12 @@ const onLine = (tile: Tile, edge: TileEdge, line: number): Tile => ({ ...tile, [
  * laid as one line more on the track's axis — the gesture's line, the last
  * of them — and each tile edge the track's `riders` names, and the line of
  * each divider it moves, on it, their px past it as they were. Each edge
- * the track's `inner` names stands on a line of its own, laid before the
- * gesture's where the edge's own line stood, and riding the gesture's line
- * by the edge's share of its way (`rides`). Every other edge and divider
- * stands where it stood, on the press's own line too: writing the gesture's
- * line moves exactly what the track says moves, as far as it says.
+ * the track's `inner` names, then each divider its `innerDividers` names,
+ * stands on a line of its own, laid before the gesture's where its own line
+ * stood, and riding the gesture's line by its share of its way (`rides`).
+ * Every other edge and divider stands where it stood, on the press's own
+ * line too: writing the gesture's line moves exactly what the track says
+ * moves, as far as it says.
  */
 export function riddenFrame(frame: Frame, track: Track): RiddenFrame {
   const axis = LINES_OF[track.axis];
@@ -151,20 +152,29 @@ export function riddenFrame(frame: Frame, track: Track): RiddenFrame {
     const tile = byPane.get(edge.pane);
     return tile === undefined ? [] : [{ ...edge, from: lines[tile[edge.edge].line] }];
   });
-  const gesture = lines.length + inner.length;
+  const innerDividers = track.innerDividers.flatMap((inside) => {
+    const divider = frame.dividers.find(({ between }) => sameBetween(between, inside.between));
+    return divider === undefined ? [] : [{ ...inside, from: lines[divider.line] }];
+  });
+  // The lines riding the gesture's: the inner edges', then the inner
+  // dividers', each where its own line stood, with its share.
+  const riding = [...inner, ...innerDividers];
+  const gesture = lines.length + riding.length;
   const tiles = frame.tiles.map((tile) => {
     const within = inner.reduce<Tile>((at, edge, k) => (edge.pane === tile.pane ? onLine(at, edge.edge, lines.length + k) : at), tile);
     return track.riders.filter((rider) => rider.pane === tile.pane).reduce<Tile>((at, rider) => onLine(at, rider.edge, gesture), within);
   });
-  const dividers = frame.dividers.map((divider) =>
-    track.moving.some((between) => sameBetween(between, divider.between)) ? { ...divider, line: gesture } : divider,
-  );
-  const laid = [...lines, ...inner.map((edge) => edge.from), track.line];
+  const dividers = frame.dividers.map((divider) => {
+    if (track.moving.some((between) => sameBetween(between, divider.between))) return { ...divider, line: gesture };
+    const k = innerDividers.findIndex(({ between }) => sameBetween(between, divider.between));
+    return k === -1 ? divider : { ...divider, line: lines.length + inner.length + k };
+  });
+  const laid = [...lines, ...riding.map((ride) => ride.from), track.line];
   // How far the gesture's line went: as written, less where it stood.
   const went = `var(${lineVar(axis, gesture)}) - ${lineCss(track.line)}`;
-  const rides = inner.map((edge, k) => ({
+  const rides = riding.map((ride, k) => ({
     name: lineVar(axis, lines.length + k),
-    value: `calc(${String(edge.from.of)} * 100% + ${String(edge.from.px)}px + ${String(edge.share)} * (${went}))`,
+    value: `calc(${String(ride.from.of)} * 100% + ${String(ride.from.px)}px + ${String(ride.share)} * (${went}))`,
   }));
   const ridden = track.axis === "across" ? { ...frame, across: laid, tiles, dividers } : { ...frame, down: laid, tiles, dividers };
   return { frame: ridden, rides };

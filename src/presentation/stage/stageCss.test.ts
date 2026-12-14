@@ -3,6 +3,7 @@ import type { Between } from "../../ipc/generated/arrangement/Between";
 import type { Divider } from "../../ipc/generated/arrangement/Divider";
 import type { Frame } from "../../ipc/generated/arrangement/Frame";
 import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
+import type { InnerDivider } from "../../ipc/generated/arrangement/InnerDivider";
 import type { InnerEdge } from "../../ipc/generated/arrangement/InnerEdge";
 import type { Line } from "../../ipc/generated/arrangement/Line";
 import type { Rider } from "../../ipc/generated/arrangement/Rider";
@@ -233,14 +234,22 @@ const square: Frame = {
 const WAY: Way = { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 100, past: 124, side: [], holders: [] };
 
 /** The track of a divider on `axis`'s `line`, the edges of `riders` and the
- * dividers between `moving` riding it, and the edges of `inner` going their
- * share of its way. */
-const trackOf = (axis: Track["axis"], line: Line, riders: Rider[], moving: Between[], inner: InnerEdge[] = []): Track => ({
+ * dividers between `moving` riding it, and the edges of `inner` and the
+ * dividers of `innerDividers` going their share of its way. */
+const trackOf = (
+  axis: Track["axis"],
+  line: Line,
+  riders: Rider[],
+  moving: Between[],
+  inner: InnerEdge[] = [],
+  innerDividers: InnerDivider[] = [],
+): Track => ({
   rev: 1,
   axis,
   line,
   riders,
   inner,
+  innerDividers,
   moving,
   before: WAY,
   after: WAY,
@@ -323,7 +332,7 @@ const stack: Frame = {
 };
 
 /** The stack's parts pressed apart: b's bottom and c's top ride the line,
- * and the line between a and b goes half its way. */
+ * and the line between a and b — its divider too — goes half its way. */
 const stacked = trackOf(
   "down",
   stack.down[2],
@@ -336,6 +345,7 @@ const stacked = trackOf(
     { pane: "a", edge: "bottom", share: 0.5 },
     { pane: "b", edge: "top", share: 0.5 },
   ],
+  [{ between: { before: "a", after: "b" }, share: 0.5 }],
 );
 
 describe("dividerStyle", () => {
@@ -420,24 +430,28 @@ describe("riddenFrame", () => {
 });
 
 describe("riddenFrame — a split inside a part that moves", () => {
-  it("lays each inner edge's line as one of its own, where it stood, before the gesture's line — the edge on it, its px as it was", () => {
+  it("lays each inner edge's line, then each inner divider's, as one of its own, where it stood, before the gesture's line — the edge or the divider on it, its px as it was", () => {
     const { frame: ridden } = riddenFrame(stack, stacked);
-    expect(ridden.down).toEqual([...stack.down, stack.down[3], stack.down[3], stacked.line]);
+    expect(ridden.down).toEqual([...stack.down, stack.down[3], stack.down[3], stack.down[3], stacked.line]);
     expect(ridden.across).toBe(stack.across);
     expect(ridden.tiles).toEqual([
       { ...stack.tiles[0], bottom: { line: 4, px: 0 } },
-      { ...stack.tiles[1], top: { line: 5, px: 6 }, bottom: { line: 6, px: 0 } },
-      { ...stack.tiles[2], top: { line: 6, px: 6 } },
+      { ...stack.tiles[1], top: { line: 5, px: 6 }, bottom: { line: 7, px: 0 } },
+      { ...stack.tiles[2], top: { line: 7, px: 6 } },
     ]);
-    expect(ridden.dividers).toEqual([{ ...stack.dividers[0], line: 6 }, stack.dividers[1]]);
-    expect(gestureLine(ridden, stacked, 0).name).toBe("--kd-y6");
+    expect(ridden.dividers).toEqual([
+      { ...stack.dividers[0], line: 7 },
+      { ...stack.dividers[1], line: 6 },
+    ]);
+    expect(gestureLine(ridden, stacked, 0).name).toBe("--kd-y7");
   });
 
   it("rides each inner line on the gesture's line by its share of how far that one went", () => {
-    const went = "var(--kd-y6) - calc(0.5 * 100% + -6px)";
+    const went = "var(--kd-y7) - calc(0.5 * 100% + -6px)";
     expect(riddenFrame(stack, stacked).rides).toEqual([
       { name: "--kd-y4", value: `calc(0.25 * 100% + -6px + 0.5 * (${went}))` },
       { name: "--kd-y5", value: `calc(0.25 * 100% + -6px + 0.5 * (${went}))` },
+      { name: "--kd-y6", value: `calc(0.25 * 100% + -6px + 0.5 * (${went}))` },
     ]);
   });
 
@@ -446,8 +460,23 @@ describe("riddenFrame — a split inside a part that moves", () => {
     const style = boundaryStyle(ridden, rides);
     expect(style["--kd-y4"]).toBe(rides[0].value);
     expect(style["--kd-y5"]).toBe(rides[1].value);
-    expect(style["--kd-y6"]).toBe("calc(0.5 * 100% + -6px)");
+    expect(style["--kd-y6"]).toBe(rides[2].value);
+    expect(style["--kd-y7"]).toBe("calc(0.5 * 100% + -6px)");
     expect(boundaryStyle(ridden)["--kd-y4"]).toBe("calc(0.25 * 100% + -6px)");
+  });
+
+  it("stands the handle between a and b where a ends as the line goes, not on the press's line", () => {
+    const ridden = riddenFrame(stack, stacked);
+    const handleTop = (by: number) => {
+      const line = gestureLine(ridden.frame, stacked, by);
+      const lines: Lines = { ...boundaryStyle(ridden.frame, ridden.rides), [line.name]: line.value };
+      return sideAt(dividerStyle(ridden.frame.dividers[1]).top, lines, 470);
+    };
+    // At the press, where a ends; 40 px down, a 131.5 tall; 100 px up,
+    // 61.5 — as a's tile goes (below).
+    expect(handleTop(0)).toBe(111.5);
+    expect(handleTop(40)).toBe(131.5);
+    expect(handleTop(-100)).toBe(61.5);
   });
 
   it("stands every tile where the press does at the press, and where a release lays it as the line goes: a and b each half the part", () => {

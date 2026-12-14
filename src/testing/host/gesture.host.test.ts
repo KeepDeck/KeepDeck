@@ -17,7 +17,7 @@ import type { Size } from "../../ipc/generated/window/Size";
 import { openSession } from "../../ipc/session";
 import { inputTerminal } from "../../ipc/terminal";
 import type { StageFrame } from "../../presentation/stage/frameKey";
-import { boundaryStyle, gestureLine, tileStyle } from "../../presentation/stage/stageCss";
+import { boundaryStyle, dividerStyle, gestureLine, tileStyle } from "../../presentation/stage/stageCss";
 import { cssPx } from "../../presentation/stage/stageCss.test-support";
 import { gestureView, trackPoint } from "../../presentation/stage/trackPoint";
 import { boxOf, startDeck, type Deck } from "./deck";
@@ -339,7 +339,8 @@ describe("a divider's release, on the host", () => {
     // the gesture's line written as the drag writes it, and the layer's
     // boxes over the tiles.
     const line = gestureLine(picture.frame, picture.track, point.by);
-    const ridden = boxesAt(gestureSides(picture.frame), { ...boundaryStyle(picture.frame, picture.rides), [line.name]: line.value }, WIDE);
+    const gestureLines = { ...boundaryStyle(picture.frame, picture.rides), [line.name]: line.value };
+    const ridden = boxesAt(gestureSides(picture.frame), gestureLines, WIDE);
 
     // Released there: the frame the stage shows of the state it made.
     await gesture.release(-240);
@@ -356,6 +357,16 @@ describe("a divider's release, on the host", () => {
       if (want === undefined) throw new Error(`no tile of ${pane} after the release`);
       box.forEach((px, at) => expect(px, `${pane}'s box ${String(at)}`).toBeCloseTo(want[at], 6));
       expect(box[3], `${pane}'s height`).toBeGreaterThan(2);
+    }
+    // Each handle down the box — the one between the first and the fork
+    // too — stands where the release lays it.
+    const topOf = (divider: Divider, lines: Readonly<Record<string, string | undefined>>) =>
+      cssPx(dividerStyle(divider).top, (name) => lines[name], WIDE.height);
+    const handles = picture.frame.dividers.filter(({ axis }) => axis === "down");
+    expect(handles.map(({ between }) => between)).toContainEqual({ before: first, after: fork });
+    for (const handle of handles) {
+      const now = dividerOf(after, handle.between.before, handle.between.after);
+      expect(topOf(handle, gestureLines), JSON.stringify(handle.between)).toBeCloseTo(topOf(now, boundaryStyle(after.frame)), 6);
     }
     // The first and the fork hold the grid the gesture showed them.
     const counted = await arrangementFrame([after.ask], WIDE);

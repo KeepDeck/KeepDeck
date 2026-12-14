@@ -52,6 +52,7 @@ const track: Track = {
     { pane: "analyst", edge: "left" },
   ],
   inner: [],
+  innerDividers: [],
   moving: [{ before: "lead", after: "impl" }],
   before: BEFORE,
   after: AFTER,

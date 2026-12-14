@@ -30,6 +30,7 @@ export function trackAt(rev: number): Track {
       { pane: "pane-3", edge: "left" },
     ],
     inner: [],
+    innerDividers: [],
     moving: [PRESS.between],
     before: { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 50, past: 74, side: ["pane-1"], holders: ["pane-1"] },
     after: { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 100, past: 124, side: ["pane-2", "pane-3"], holders: ["pane-2"] },

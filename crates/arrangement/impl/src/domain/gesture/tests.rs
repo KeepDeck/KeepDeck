@@ -3,8 +3,8 @@ use keepdeck_terminal_api::{cells_of, CellFacts, CellMetrics, Grid, StageArea};
 use proptest::prelude::*;
 
 use super::{
-    equalized, pair_in, released, split_between, track, InnerEdge, Rider, TileEdge, Track,
-    TrackAsk, TrackRefusal, Way,
+    equalized, pair_in, released, split_between, track, InnerDivider, InnerEdge, Rider, TileEdge,
+    Track, TrackAsk, TrackRefusal, Way,
 };
 use crate::domain::chrome::Reference;
 use crate::domain::even::is_even;
@@ -679,6 +679,14 @@ fn a_tile_of_a_split_along_the_way_shrinks_by_its_share() {
     assert_eq!(
         track.inner,
         [inner(2, TileEdge::Right), inner(3, TileEdge::Left)]
+    );
+    // The divider on that line goes as far as its edges.
+    assert_eq!(
+        track.inner_dividers,
+        [InnerDivider {
+            between: between(2, 3),
+            share: 0.75,
+        }]
     );
     assert_eq!(track.grids.len(), 3);
     // 2 is the narrower: it meets its least size first, and holds it —
@@ -1406,6 +1414,14 @@ fn a_split_inside_a_part_that_moves_goes_its_share_of_the_way_where_the_release_
         track.inner,
         [inner(2, TileEdge::Bottom), inner(5, TileEdge::Top)]
     );
+    // The divider between 2 and 5 goes half its way too.
+    assert_eq!(
+        track.inner_dividers,
+        [InnerDivider {
+            between: between(2, 5),
+            share: 0.5,
+        }]
+    );
     // Every edge down the box, gone its share of the boundary's way, is
     // where the release lays it; every edge across stands.
     let next = released_by_the_machine(&state, &rows, by);
@@ -1414,6 +1430,37 @@ fn a_split_inside_a_part_that_moves_goes_its_share_of_the_way_where_the_release_
         &rows.frame,
         &next.shape_of(&team(), &ids(&members)),
     );
+    // Every divider down the box, gone its share of the boundary's way, is
+    // where the release lays it: the moving ones the whole of it, the ones
+    // inside a part that moves their share, the rest none.
+    for was in press
+        .dividers
+        .iter()
+        .filter(|divider| divider.axis == Axis::Down)
+    {
+        let now = after
+            .dividers
+            .iter()
+            .find(|divider| divider.between == was.between)
+            .expect("the divider after the release");
+        let share = if track.moving.contains(&was.between) {
+            1.0
+        } else {
+            track
+                .inner_dividers
+                .iter()
+                .find(|inner| inner.between == was.between)
+                .map_or(0.0, |inner| inner.share)
+        };
+        let on = |line: u32| Edge { line, px: 0.0 };
+        let ridden = down_at(&press, &WIDE, on(was.line)) + share * by;
+        let laid = down_at(&after, &WIDE, on(now.line));
+        assert!(
+            near(ridden, laid, 1e-9),
+            "{:?}: {ridden} against {laid}",
+            was.between
+        );
+    }
     for (was, now) in press.tiles.iter().zip(&after.tiles) {
         assert_eq!(was.pane, now.pane);
         let share = |edge| {

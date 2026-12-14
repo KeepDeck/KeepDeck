@@ -119,6 +119,7 @@ pub struct TrackAsk {
 /// boundary's travel from the press, `by`, is negative toward the part
 /// before it and positive toward the part after.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "arrangement/")]
 pub struct Track {
     #[ts(type = "number")]
@@ -134,6 +135,9 @@ pub struct Track {
     /// The tile edges on a line inside a part that moves, each going its
     /// share of the boundary's travel.
     pub inner: Vec<InnerEdge>,
+    /// The dividers on a line inside a part that moves, each going its
+    /// share of the boundary's travel, as the edges on its line do.
+    pub inner_dividers: Vec<InnerDivider>,
     /// The dividers that ride it: the one pressed, then those linked to it.
     pub moving: Vec<Between>,
     /// The boundary going toward the part before it.
@@ -160,6 +164,16 @@ pub struct Rider {
 pub struct InnerEdge {
     pub pane: PaneId,
     pub edge: TileEdge,
+    pub share: f64,
+}
+
+/// A divider on a line between the parts of a split inside a part that
+/// moves: the one `between` two members, its line going `share` px for each
+/// px the boundary goes — more than none, less than the whole.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, TS)]
+#[ts(export, export_to = "arrangement/")]
+pub struct InnerDivider {
+    pub between: Between,
     pub share: f64,
 }
 
@@ -249,6 +263,7 @@ pub fn track(state: &State, rev: u64, ask: &TrackAsk) -> Result<Track, TrackRefu
     let press = press(chrome, &shape, ask).ok_or(TrackRefusal::NoDivider)?;
     let Ways {
         tiles,
+        dividers,
         before,
         after,
     } = press.ways(&ask.area, cell).ok_or(TrackRefusal::NoDivider)?;
@@ -275,6 +290,7 @@ pub fn track(state: &State, rev: u64, ask: &TrackAsk) -> Result<Track, TrackRefu
             })
             .collect(),
         inner: tiles.iter().flat_map(|tile| tile.inner(axis)).collect(),
+        inner_dividers: dividers,
         moving: press.moving.iter().map(|divider| divider.between).collect(),
         before,
         after,
@@ -389,9 +405,11 @@ fn press(chrome: &Chrome, shape: &Shape, ask: &TrackAsk) -> Option<Press> {
 }
 
 /// The ways of a divider pressed: the `tiles` that move as its boundary
-/// goes, and its way toward the part `before` it and the part `after` it.
+/// goes, the `dividers` inside the parts it moves, and its way toward the
+/// part `before` it and the part `after` it.
 struct Ways {
     tiles: Vec<Moving>,
+    dividers: Vec<InnerDivider>,
     before: Way,
     after: Way,
 }
@@ -400,16 +418,17 @@ impl Press {
     /// The ways of the divider pressed at the stage's `area`, counted with
     /// `cell`. None when no tile moves as its boundary goes.
     fn ways(&self, area: &StageArea, cell: &CellFacts) -> Option<Ways> {
-        let motions = motions(&self.shown, &self.moving);
-        if motions.is_empty() {
+        let Motions { tiles, dividers } = motions(&self.shown, &self.moving);
+        if tiles.is_empty() {
             return None;
         }
         let axis = self.divider.axis;
-        let tiles = moving_tiles(&self.frame, &motions, area);
+        let tiles = moving_tiles(&self.frame, &tiles, area);
         let before = way(&tiles, axis, -1.0, cell);
         let after = way(&tiles, axis, 1.0, cell);
         Some(Ways {
             tiles,
+            dividers,
             before,
             after,
         })
@@ -588,11 +607,22 @@ fn pair_in(tree: &Tree, between: Between) -> Option<(&[Part], usize)> {
     (k == i + 1).then_some((parts, i))
 }
 
+/// How the tiles of `tree`, and the dividers inside the parts that move,
+/// move as the boundaries of the dividers `moving` go.
+struct Motions {
+    tiles: Vec<Motion>,
+    dividers: Vec<InnerDivider>,
+}
+
 /// How the tiles of `tree` move as the boundaries of the dividers `moving`
 /// go: each divider's part before it grows as its boundary goes toward the
-/// part after it, which shrinks — its edges on the boundary riding it.
-fn motions(tree: &Tree, moving: &[Divider]) -> Vec<Motion> {
-    let mut motions = Vec::new();
+/// part after it, which shrinks — its edges on the boundary riding it, the
+/// lines inside it going their share.
+fn motions(tree: &Tree, moving: &[Divider]) -> Motions {
+    let mut motions = Motions {
+        tiles: Vec::new(),
+        dividers: Vec::new(),
+    };
     for divider in moving {
         let Some((parts, j)) = pair_in(tree, divider.between) else {
             continue;
@@ -660,27 +690,28 @@ struct Motion {
 /// for each px the boundary goes — its start and its end going the px of
 /// `span` — its `edge` on the boundary's line while the walk keeps to the
 /// part that edge stands in: a split along `axis` shares the span's growth
-/// among its parts by their weights, each line between two of them going
-/// the share of the weight before it of the way from the span's start to
-/// its end, the last of them ending on the line, the first starting at it;
-/// a split the other way gives each part the whole of it.
+/// among its parts by their weights, each line between two of them — and
+/// the divider on it — going the share of the weight before it of the way
+/// from the span's start to its end, the last of them ending on the line,
+/// the first starting at it; a split the other way gives each part the
+/// whole of it.
 fn moves(
     tree: &Tree,
     axis: Axis,
     rate: f64,
     span: (f64, f64),
     edge: Option<TileEdge>,
-    out: &mut Vec<Motion>,
+    out: &mut Motions,
 ) {
     match tree {
-        Tree::Leaf { pane } => match out.iter_mut().find(|motion| motion.pane == *pane) {
+        Tree::Leaf { pane } => match out.tiles.iter_mut().find(|motion| motion.pane == *pane) {
             Some(motion) => {
                 let ((was_start, was_end), (start, end)) = (motion.span, span);
                 motion.rate += rate;
                 motion.span = (was_start + start, was_end + end);
                 motion.edge = motion.edge.or(edge);
             }
-            None => out.push(Motion {
+            None => out.tiles.push(Motion {
                 pane: *pane,
                 rate,
                 span,
@@ -704,6 +735,21 @@ fn moves(
                 } else {
                     start + (end - start) * before / total
                 };
+                // The divider between this part and the next, named as the
+                // frame names it: this one's last place, the next one's first.
+                let here = part.tree.places();
+                let next = parts.get(k + 1).map(|next| next.tree.places());
+                if let (Some(&ends), Some(&starts)) =
+                    (here.last(), next.as_ref().and_then(|next| next.first()))
+                {
+                    out.dividers.push(InnerDivider {
+                        between: Between {
+                            before: ends,
+                            after: starts,
+                        },
+                        share: to,
+                    });
+                }
                 let share = rate * part.weight / total;
                 moves(
                     &part.tree,
