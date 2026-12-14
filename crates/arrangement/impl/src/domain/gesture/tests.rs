@@ -748,6 +748,25 @@ fn a_release_moves_weight_between_the_two_its_sum_kept_to_the_bit_a_hidden_part_
 }
 
 #[test]
+fn a_release_down_lays_the_pair_s_px_in_the_box_less_the_tray_s_row() {
+    // 1 over 2 over 3, each weighing 1, 3 hidden: the tray stands under the
+    // box, 870 − 30 px tall — 828 px across the padding and the gap, 414
+    // for each of 1 and 2.
+    let shape = Shape::Custom(split(
+        Axis::Down,
+        vec![(1.0, leaf(1)), (1.0, leaf(2)), (1.0, leaf(3))],
+    ));
+    let asked = ask(&[1, 2, 3], &[3], (1, 2), WIDE, false);
+    let tree = release(&shape, &asked, 100.0).expect("a tree");
+    let weights = weights_beside(&tree, 1);
+    assert_eq!(weights[2], 1.0, "the hidden part's");
+    assert!(
+        near(weights[0] / (weights[0] + weights[1]), 514.0 / 828.0, 1e-12),
+        "{weights:?}"
+    );
+}
+
+#[test]
 fn a_release_within_6_px_of_where_the_two_are_equal_stands_them_equal() {
     // Five in the even grid: 1 2 3 over 4 5, every weight 1 as its tree.
     let asked = ask(&FIVE, &[], (1, 2), WIDE, false);
