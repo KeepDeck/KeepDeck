@@ -111,6 +111,17 @@ describe("the design tokens", () => {
     expect(declared(tokens, "--kd-info")).toBe("var(--kd-working)");
   });
 
+  it("blend every status tint at the one tint share over the tile, so a hue seen through at that share reads as its tint", () => {
+    const share = Number.parseFloat(declared(tokens, "--kd-tint-share")) / 100;
+    const channels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const tile = channels(declared(tokens, "--kd-tile"));
+    for (const status of ["ok", "err", "warn", "working"]) {
+      const hue = channels(declared(tokens, `--kd-${status}`));
+      const blended = hue.map((channel, i) => Math.round(tile[i] + share * (channel - tile[i])));
+      expect(channels(declared(tokens, `--kd-${status}-tint`)), status).toEqual(blended);
+    }
+  });
+
   it("keep hover and the seam a step apart the eye can see", () => {
     // The old pair (#1b2230 hover, #1c2230 seam) differed by 0.001 — the
     // same colour twice. 0.03 is a comfortably visible step on near-black.

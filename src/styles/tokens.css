@@ -50,9 +50,12 @@
 
   /* Status on a surface — pre-blended over the tile rather than color-mix,
      so a WebView without color-mix still paints them. -tint is a quiet
-     fill (12 % of the hue), -line a border (40 % over the seam), -fill an
-     affirming control (22 %) whose ink is the -strong or base hue. A new
-     status value means re-blending these four rows, nothing else. */
+     fill (--kd-tint-share of the hue), -line a border (40 % over the seam),
+     -fill an affirming control (22 %) whose ink is the -strong or base hue.
+     A new status value means re-blending these four rows, nothing else. A
+     hue seen through at the tint's share — over a terminal, say — reads as
+     its tint over a tile. */
+  --kd-tint-share: 12%;
   --kd-ok-tint: #192720;
   --kd-ok-line: #39664d;
   --kd-ok-fill: #1f382a;

@@ -177,8 +177,8 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     document.querySelector(".deck__drop") === null
       ? null
       : {
-          outlines: [...document.querySelectorAll(".deck__drop-outline")].map((outline) => outline.textContent),
-          noRoom: document.querySelector(".deck__drop-noroom")?.textContent ?? null,
+          outlines: [...document.querySelectorAll(".deck__drop-tile--lands")].map((outline) => outline.textContent),
+          noRoom: document.querySelector(".deck__drop-tile--noroom")?.textContent ?? null,
         };
 
   /** pane-3's header pressed. */

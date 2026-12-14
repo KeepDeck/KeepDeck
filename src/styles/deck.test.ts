@@ -424,24 +424,25 @@ describe("a move's preview", () => {
     });
   });
 
-  it("outlines a tile laid anew in the working hue, its tint seen through so the terminal under it reads", () => {
-    expect(ruleBody(deck, ".deck__drop-outline")).toMatchObject({
+  it("frames each tile it marks in one box, 2 px and rounded as a tile", () => {
+    expect(ruleBody(deck, ".deck__drop-tile")).toMatchObject({
       position: "absolute",
       "box-sizing": "border-box",
-      border: "2px solid var(--kd-working)",
+      "border-width": "2px",
+      "border-style": "solid",
       "border-radius": "var(--kd-radius-tile)",
-      "background-color": "color-mix(in srgb, var(--kd-working) 12%, transparent)",
     });
   });
 
-  it("marks a target with no room in the warning's line, its tint seen through", () => {
-    expect(ruleBody(deck, ".deck__drop-noroom")).toMatchObject({
-      position: "absolute",
-      "box-sizing": "border-box",
-      border: "2px solid var(--kd-warn-line)",
-      "border-radius": "var(--kd-radius-tile)",
-      "background-color": "color-mix(in srgb, var(--kd-warn) 12%, transparent)",
+  it("outlines a tile laid anew in the working hue, seen through at the tint's share so the terminal under it reads", () => {
+    expect(ruleBody(deck, ".deck__drop-tile--lands")).toEqual({
+      "border-color": "var(--kd-working)",
+      "background-color": "color-mix(in srgb, var(--kd-working) var(--kd-tint-share), transparent)",
     });
+  });
+
+  it("frames a target with no room in the warning's line, with no fill", () => {
+    expect(ruleBody(deck, ".deck__drop-tile--noroom")).toEqual({ "border-color": "var(--kd-warn-line)" });
   });
 
   it("names a tile on a pill readable over a terminal; the moved one's rimmed in the working line, no room's in the warning", () => {

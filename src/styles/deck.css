@@ -502,10 +502,9 @@ button.deck__ws-name--up:hover {
   border-radius: var(--kd-radius-tile);
   background-color: var(--kd-scrim);
 }
-/* A tile a release lays anew, where it lands. Its fill is the working
-   tint seen through: the hue at the tint's share, so over a tile it reads
-   as --kd-working-tint, and the terminal standing under it still reads. */
-.deck__drop-outline {
+/* A tile the preview frames, rounded as a tile, what it says on a pill
+   in its middle. */
+.deck__drop-tile {
   position: absolute;
   box-sizing: border-box;
   display: flex;
@@ -513,23 +512,20 @@ button.deck__ws-name--up:hover {
   justify-content: center;
   min-width: 0;
   overflow: hidden;
-  border: 2px solid var(--kd-working);
+  border-width: 2px;
+  border-style: solid;
   border-radius: var(--kd-radius-tile);
-  background-color: color-mix(in srgb, var(--kd-working) 12%, transparent);
 }
-/* The target a release has no room on, in the warning's hues, the same
-   tint seen through. */
-.deck__drop-noroom {
-  position: absolute;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-  overflow: hidden;
-  border: 2px solid var(--kd-warn-line);
-  border-radius: var(--kd-radius-tile);
-  background-color: color-mix(in srgb, var(--kd-warn) 12%, transparent);
+/* A tile a release lays anew, where it lands, in the working hue. Its fill
+   is the hue seen through at the tint's share: over a tile it reads as
+   --kd-working-tint, and the terminal standing under it still reads. */
+.deck__drop-tile--lands {
+  border-color: var(--kd-working);
+  background-color: color-mix(in srgb, var(--kd-working) var(--kd-tint-share), transparent);
+}
+/* The target a release has no room on: framed in the warning's line. */
+.deck__drop-tile--noroom {
+  border-color: var(--kd-warn-line);
 }
 /* What a tile says there — its name and its grid, or that there is no
    room — on a pill in its middle, readable over a terminal. */

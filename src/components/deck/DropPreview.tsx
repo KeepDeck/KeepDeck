@@ -22,12 +22,12 @@ export function DropPreview({ view }: { view: DropPreviewView }) {
     <div className="deck__drop" aria-hidden>
       <div className="deck__drop-dim" style={boxStyle(view.dim)} />
       {view.outlines.map((outline) => (
-        <div key={outline.key} className="deck__drop-outline" style={boxStyle(outline.rect)}>
+        <div key={outline.key} className="deck__drop-tile deck__drop-tile--lands" style={boxStyle(outline.rect)}>
           <span className={`deck__drop-label${outline.source ? " deck__drop-label--source" : ""}`}>{outline.text}</span>
         </div>
       ))}
       {view.noRoom !== null && (
-        <div className="deck__drop-noroom" style={boxStyle(view.noRoom.rect)}>
+        <div className="deck__drop-tile deck__drop-tile--noroom" style={boxStyle(view.noRoom.rect)}>
           <span className="deck__drop-label deck__drop-label--noroom">{view.noRoom.text}</span>
         </div>
       )}

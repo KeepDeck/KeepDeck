@@ -66,8 +66,8 @@ describe("DropPreview", () => {
 
   const layer = () => present(document.querySelector<HTMLElement>(".deck__drop"), "the layer");
   const dims = () => [...layer().querySelectorAll<HTMLElement>(":scope > .deck__drop-dim")];
-  const outlines = () => [...layer().querySelectorAll<HTMLElement>(":scope > .deck__drop-outline")];
-  const noRooms = () => [...layer().querySelectorAll<HTMLElement>(":scope > .deck__drop-noroom")];
+  const outlines = () => [...layer().querySelectorAll<HTMLElement>(":scope > .deck__drop-tile--lands")];
+  const noRooms = () => [...layer().querySelectorAll<HTMLElement>(":scope > .deck__drop-tile--noroom")];
   const label = (element: HTMLElement) => present(element.querySelector<HTMLElement>(":scope > .deck__drop-label"), "a label");
 
   it("dims the tile moved where the view stands it", () => {

@@ -1110,7 +1110,7 @@ describe("DeckStage — a tile moved by its header on the open team's stage", ()
     expect(zones.asked).toEqual([{ frame: ask, area: { width: 1440, height: 860 }, source: "pane-2" }]);
     expect(document.querySelector("main:nth-of-type(1) .deck__gridwrap > .deck__drop")).not.toBeNull();
     expect(document.querySelector("main:nth-of-type(2) .deck__drop")).toBeNull();
-    expect([...document.querySelectorAll(".deck__drop-outline")].map((outline) => outline.textContent)).toEqual(["Codex 1 29×35", "Codex 2 61×35", "pane-3 29×35"]);
+    expect([...document.querySelectorAll(".deck__drop-tile--lands")].map((outline) => outline.textContent)).toEqual(["Codex 1 29×35", "Codex 2 61×35", "pane-3 29×35"]);
     expect(document.querySelector(".deck__move-chip")?.textContent).toBe("Codex 2");
     expect(callbacks.onSelectPane).not.toHaveBeenCalled();
 
