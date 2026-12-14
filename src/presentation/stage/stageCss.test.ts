@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
+import type { Between } from "../../ipc/generated/arrangement/Between";
+import type { Divider } from "../../ipc/generated/arrangement/Divider";
 import type { Frame } from "../../ipc/generated/arrangement/Frame";
 import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
+import type { Line } from "../../ipc/generated/arrangement/Line";
+import type { Rider } from "../../ipc/generated/arrangement/Rider";
 import type { Tile } from "../../ipc/generated/arrangement/Tile";
-import { boundaryStyle, OFF_GRID, placesOf, tileStyle } from "./stageCss";
+import type { Track } from "../../ipc/generated/arrangement/Track";
+import type { Way } from "../../ipc/generated/arrangement/Way";
+import { boundaryStyle, dividerStyle, gestureLine, OFF_GRID, placesOf, riddenFrame, tileStyle } from "./stageCss";
 
 /**
  * Three members in rows of two and one, as the arrangement lays them under a
@@ -49,7 +55,12 @@ const three: Frame = {
       hole: { widthOf: 1, widthPx: -14, heightOf: 0.5, heightPx: -36 },
     },
   ],
-  dividers: [],
+  // As the even grid's tree splits them: the rows (pane-2 last of the
+  // first, pane-3 first of the second), then the first row's two tiles.
+  dividers: [
+    { between: { before: "pane-2", after: "pane-3" }, axis: "down", line: 2, from: { line: 0, px: 6 }, to: { line: 1, px: -6 } },
+    { between: { before: "pane-1", after: "pane-2" }, axis: "across", line: 2, from: { line: 0, px: 0 }, to: { line: 2, px: 0 } },
+  ],
   tray: false,
 };
 
@@ -211,5 +222,205 @@ describe("placesOf", () => {
     const places = placesOf({ ask: ask(["pane-1"]), frame: tiled(["pane-1"]) }, true);
     expect(places.has("pane-9")).toBe(false);
     expect(placesOf(null, true).size).toBe(0);
+  });
+});
+
+/** A hole no test here reads: a tile's place is all these read of it. */
+const HOLE = { widthOf: 0.5, widthPx: -11, heightOf: 0.5, heightPx: -36 };
+
+/**
+ * Four members in two rows of two, as the even grid lays them under the
+ * same gap and padding as `three`: both rows' boundaries across on the one
+ * line x2 — the frame lays a line once — and the rows' on y2. In a box of
+ * 742×470 the tiles are [6,0,362,229], [374,0,362,229], [6,235,362,229] and
+ * [374,235,362,229].
+ */
+const square: Frame = {
+  across: three.across,
+  down: three.down,
+  tiles: [
+    { pane: "a", left: { line: 0, px: 6 }, right: { line: 2, px: 0 }, top: { line: 0, px: 0 }, bottom: { line: 2, px: 0 }, hole: HOLE },
+    { pane: "b", left: { line: 2, px: 6 }, right: { line: 1, px: -6 }, top: { line: 0, px: 0 }, bottom: { line: 2, px: 0 }, hole: HOLE },
+    { pane: "c", left: { line: 0, px: 6 }, right: { line: 2, px: 0 }, top: { line: 2, px: 6 }, bottom: { line: 1, px: -6 }, hole: HOLE },
+    { pane: "d", left: { line: 2, px: 6 }, right: { line: 1, px: -6 }, top: { line: 2, px: 6 }, bottom: { line: 1, px: -6 }, hole: HOLE },
+  ],
+  dividers: [
+    { between: { before: "b", after: "c" }, axis: "down", line: 2, from: { line: 0, px: 6 }, to: { line: 1, px: -6 } },
+    { between: { before: "a", after: "b" }, axis: "across", line: 2, from: { line: 0, px: 0 }, to: { line: 2, px: 0 } },
+    { between: { before: "c", after: "d" }, axis: "across", line: 2, from: { line: 2, px: 6 }, to: { line: 1, px: -6 } },
+  ],
+  tray: false,
+};
+
+/** A way no test here reads: a gesture's CSS reads only what moves. */
+const WAY: Way = { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 100, past: 124, side: [], holders: [] };
+
+/** The track of a divider on `axis`'s `line`, the edges of `riders` and the
+ * dividers between `moving` riding it. */
+const trackOf = (axis: Track["axis"], line: Line, riders: Rider[], moving: Between[]): Track => ({
+  rev: 1,
+  axis,
+  line,
+  riders,
+  moving,
+  before: WAY,
+  after: WAY,
+  grids: [],
+});
+
+/** a|b pressed with ⌥: only the first row's boundary moves. */
+const alone = trackOf(
+  "across",
+  three.across[2],
+  [
+    { pane: "a", edge: "right" },
+    { pane: "b", edge: "left" },
+  ],
+  [{ before: "a", after: "b" }],
+);
+
+/** a|b pressed: c|d's boundary is the same line, and moves with it. */
+const linked = trackOf(
+  "across",
+  three.across[2],
+  [
+    { pane: "a", edge: "right" },
+    { pane: "b", edge: "left" },
+    { pane: "c", edge: "right" },
+    { pane: "d", edge: "left" },
+  ],
+  [
+    { before: "a", after: "b" },
+    { before: "c", after: "d" },
+  ],
+);
+
+/** The rows of `three` pressed apart: the first row's bottoms and pane-3's
+ * top ride. */
+const rows = trackOf(
+  "down",
+  three.down[2],
+  [
+    { pane: "pane-1", edge: "bottom" },
+    { pane: "pane-2", edge: "bottom" },
+    { pane: "pane-3", edge: "top" },
+  ],
+  [{ before: "pane-2", after: "pane-3" }],
+);
+
+/** Each tile of `ridden`, [x, y, width, height], in a box of `width`×
+ * `height`, with the gesture's line `by` px from the press. */
+const riddenAt = (ridden: Frame, track: Track, by: number, width: number, height: number) => {
+  const line = gestureLine(ridden, track, by);
+  const lines: Lines = { ...boundaryStyle(ridden), [line.name]: line.value };
+  return ridden.tiles.map((tile) => {
+    const style = tileStyle(tile);
+    return [sideAt(style.left, lines, width), sideAt(style.top, lines, height), sideAt(style.width, lines, width), sideAt(style.height, lines, height)];
+  });
+};
+
+describe("dividerStyle", () => {
+  it("reads a handle off its line and the edges it spans on the other axis's lines", () => {
+    expect(dividerStyle(three.dividers[1])).toEqual({
+      left: "calc(var(--kd-x2) + 0px)",
+      top: "calc(var(--kd-y0) + 0px)",
+      height: "calc(var(--kd-y2) + 0px - var(--kd-y0) - 0px)",
+    });
+    expect(dividerStyle(three.dividers[0])).toEqual({
+      left: "calc(var(--kd-x0) + 6px)",
+      top: "calc(var(--kd-y2) + 0px)",
+      width: "calc(var(--kd-x1) + -6px - var(--kd-x0) - 6px)",
+    });
+  });
+
+  it("stands each handle where the gap it is in starts, along the tiles it stands between, whatever the box", () => {
+    const at = (divider: Divider, width: number, height: number) => {
+      const lines = boundaryStyle(three);
+      const style = dividerStyle(divider);
+      return [
+        sideAt(style.left, lines, width),
+        sideAt(style.top, lines, height),
+        style.width === undefined ? null : sideAt(style.width, lines, width),
+        style.height === undefined ? null : sideAt(style.height, lines, height),
+      ];
+    };
+    // pane-1 ends at 368 and pane-2 starts at 374, both 229 high; the
+    // first row ends at 229 and pane-3, 730 wide from 6, starts at 235.
+    expect(at(three.dividers[1], 742, 470)).toEqual([368, 0, null, 229]);
+    expect(at(three.dividers[0], 742, 470)).toEqual([6, 229, 730, null]);
+    expect(at(three.dividers[1], 1382, 870)).toEqual([688, 0, null, 429]);
+  });
+});
+
+describe("riddenFrame", () => {
+  it("lays the track's line as one more on its axis, the other axis's lines as they were", () => {
+    const ridden = riddenFrame(square, alone);
+    expect(ridden.across).toEqual([...square.across, alone.line]);
+    expect(ridden.down).toBe(square.down);
+    expect(riddenFrame(three, rows).down).toEqual([...three.down, rows.line]);
+    expect(riddenFrame(three, rows).across).toBe(three.across);
+  });
+
+  it("stands the riders' edges and the moving dividers on the gesture's line, their px as they were", () => {
+    const ridden = riddenFrame(square, alone);
+    expect(ridden.tiles[0]).toEqual({ ...square.tiles[0], right: { line: 3, px: 0 } });
+    expect(ridden.tiles[1]).toEqual({ ...square.tiles[1], left: { line: 3, px: 6 } });
+    expect(ridden.dividers[1]).toEqual({ ...square.dividers[1], line: 3 });
+  });
+
+  it("leaves every edge and divider the track does not name where it stood, on the press's own line too", () => {
+    const ridden = riddenFrame(square, alone);
+    // c|d stands on the very line a|b does at the press, and stays on it.
+    expect(ridden.tiles[2]).toEqual(square.tiles[2]);
+    expect(ridden.tiles[3]).toEqual(square.tiles[3]);
+    expect(ridden.dividers[0]).toEqual(square.dividers[0]);
+    expect(ridden.dividers[2]).toEqual(square.dividers[2]);
+    // Linked, both rows ride.
+    const both = riddenFrame(square, linked);
+    expect(both.tiles.map((tile) => [tile.left.line, tile.right.line])).toEqual([
+      [0, 3],
+      [3, 1],
+      [0, 3],
+      [3, 1],
+    ]);
+    expect(both.dividers.map((divider) => divider.line)).toEqual([2, 3, 3]);
+  });
+
+  it("lands every tile where the press's frame does, the gesture's line where the press stood", () => {
+    expect(riddenAt(riddenFrame(square, linked), linked, 0, 742, 470)).toEqual(square.tiles.map((tile) => boxAt(square, tile, 742, 470)));
+    expect(riddenAt(riddenFrame(three, rows), rows, 0, 742, 470)).toEqual(three.tiles.map((tile) => boxAt(three, tile, 742, 470)));
+  });
+});
+
+describe("gestureLine", () => {
+  it("is the ridden frame's gesture line, as boundaryStyle writes it, at the press", () => {
+    const ridden = riddenFrame(square, alone);
+    const line = gestureLine(ridden, alone, 0);
+    expect(line).toEqual({ name: "--kd-x3", value: "calc(0.5 * 100% + -3px)" });
+    expect(boundaryStyle(ridden)[line.name]).toBe(line.value);
+    expect(gestureLine(riddenFrame(three, rows), rows, 0).name).toBe("--kd-y3");
+  });
+
+  it("moves exactly what rides the line by the px it went: the one property moves the first row alone", () => {
+    expect(riddenAt(riddenFrame(square, alone), alone, 40, 742, 470)).toEqual([
+      [6, 0, 402, 229],
+      [414, 0, 322, 229],
+      [6, 235, 362, 229],
+      [374, 235, 362, 229],
+    ]);
+    expect(riddenAt(riddenFrame(square, linked), linked, -50, 742, 470)).toEqual([
+      [6, 0, 312, 229],
+      [324, 0, 412, 229],
+      [6, 235, 312, 229],
+      [324, 235, 412, 229],
+    ]);
+  });
+
+  it("moves a boundary down the same way: the first row taller, pane-3 shorter", () => {
+    expect(riddenAt(riddenFrame(three, rows), rows, 30, 742, 470)).toEqual([
+      [6, 0, 362, 259],
+      [374, 0, 362, 259],
+      [6, 265, 730, 199],
+    ]);
   });
 });
