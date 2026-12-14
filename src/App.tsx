@@ -231,7 +231,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               browserShared={browserShared}
               onSelectPane={deck.selectPane}
               onToggleFocus={paneViewActions.toggleMaximize}
-              onToggleMinimize={runtime.stageActions.flipMinimized}
+              onToggleMinimize={runtime.stageActions.minimize}
               onShowPane={runtime.application.showPane}
               onCloseAgent={closeFlow.requestCloseAgent}
               onRenamePane={deck.renamePane}

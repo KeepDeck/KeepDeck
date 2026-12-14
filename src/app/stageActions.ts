@@ -10,7 +10,9 @@
  * Each action is one write of the queue. One the frames' fault kept back
  * wrote nothing: the view stays as it was, and the action answers failed,
  * the fault's code logged and said in the hint channel. One the runtime
- * outlived wrote nothing either, and answers gone, saying nothing.
+ * outlived wrote nothing either, and answers gone, saying nothing. A
+ * minimize refused — the last on its grid (`minimizeOn`) — writes nothing:
+ * it answers refused at once, and the refusal is said in the hint channel.
  *
  * An item of a team's shape — the ⋯'s Even grid, lead + others, Undo — is
  * the arrangement's to decide: asked of its machine first, and only an
@@ -26,8 +28,9 @@
 import type { arrangementAsk, FrameFault } from "../ipc/arrangement";
 import { log } from "../ipc/log";
 import { hintOfShape, PLAQUE_UNDO, type Plaque } from "../presentation/hints";
-import { revealOn, showOn, type PaneSelectionPort, type RevealSteps } from "../presentation/paneViewActions";
+import { inFrontOn, revealOn, showOn, type PaneSelectionPort, type RevealSteps } from "../presentation/paneViewActions";
 import { afterShapeOn, type ShapeAsk, type ShapeResult } from "../presentation/stage/afterShape";
+import { minimizeOn, type MinimizeRefusal, type MinimizeSteps } from "../presentation/stage/minimize";
 import type { DeckDraft, DeckWrites } from "./deckWrites";
 import type { HintChannel } from "./hintChannel";
 import { logFrameFault, type Renew } from "./stageFrames";
@@ -36,24 +39,31 @@ import { logFrameFault, type Renew } from "./stageFrames";
  * fault, or outlived by the runtime — nothing written. */
 export type StageOutcome = { kind: "done" } | { kind: "failed"; fault: FrameFault } | { kind: "gone" };
 
+/** How a minimize ended: as any action of the stage, or refused — nothing
+ * written. */
+export type MinimizeOutcome = StageOutcome | { kind: "refused"; refusal: MinimizeRefusal };
+
 export interface StageActions {
   /** Open `team` on the workspace's stage. */
   enterTeam(workspaceId: string, team: string): Promise<StageOutcome>;
   /** Back from the open team to the workspace's team cards. */
   leaveTeam(workspaceId: string): Promise<StageOutcome>;
-  /** Minimize a pane, or bring a minimized one back. */
-  flipMinimized(workspaceId: string, paneId: string): Promise<StageOutcome>;
+  /** Minimize a pane (`minimizeOn`) as one write; refused while it is the
+   * last on its grid — nothing written, the refusal said in the hint
+   * channel. A pane comes back by a show. */
+  minimize(workspaceId: string, paneId: string): Promise<MinimizeOutcome>;
   /** Maximize a pane on its team's grid, or bring the grid back. */
   flipMaximized(workspaceId: string, paneId: string): Promise<StageOutcome>;
   /** Ask panes to wake. */
   wakePanes(workspaceId: string, paneIds: readonly string[]): Promise<StageOutcome>;
-  /** Show a pane to the person (`showOn`) — its team open, every reason it
-   * is hidden off, in the maximize when one is up on its grid — as one
-   * write. */
+  /** Show a pane to the person (`inFrontOn` with `showOn`) — its workspace
+   * on screen, its team open, every reason it is hidden off, in the
+   * maximize when one is up on its grid, and selected — as one write. */
   show(workspaceId: string, paneId: string): Promise<StageOutcome>;
-  /** Bring a pane into view for an agent's ask (`revealOn`) — its team
-   * open, every reason it is hidden off, the spotlight on it when one is
-   * up — as one write. */
+  /** Bring a pane into view for an agent's ask (`inFrontOn` with
+   * `revealOn`) — its workspace on screen, its team open, every reason it is
+   * hidden off, the spotlight on it when one is up, and selected — as one
+   * write. */
   reveal(workspaceId: string, paneId: string): Promise<StageOutcome>;
   /** Ask `team`'s arrangement what an item of its shape asks — its intent,
    * from where it was chosen — and write the view after the outcome, once
@@ -65,9 +75,9 @@ export interface StageActions {
   undoPlaque(plaque: Plaque): Promise<ShapeResult>;
 }
 
-/** The steps a show, a reveal and a landing take, each its transition on
- * `draft` — the one adapter, for both of the deck's writers. */
-export function stageSteps(draft: DeckDraft): RevealSteps & PaneSelectionPort {
+/** The steps a show, a reveal, a landing and a minimize take, each its
+ * transition on `draft` — the one adapter, for both of the deck's writers. */
+export function stageSteps(draft: DeckDraft): RevealSteps & PaneSelectionPort & MinimizeSteps {
   return {
     getSnapshot: draft.getSnapshot,
     open: draft.openTeam,
@@ -76,10 +86,15 @@ export function stageSteps(draft: DeckDraft): RevealSteps & PaneSelectionPort {
     spotlight: draft.toggleFocus,
     selectWorkspace: draft.selectWorkspace,
     selectPane: draft.selectPane,
+    minimize: draft.toggleMinimize,
   };
 }
 
 const DONE: StageOutcome = { kind: "done" };
+
+/** How a write of the stage ended: done — with what its plan answered — or
+ * not written, as an action's outcome says. */
+type Wrote<T> = { kind: "done"; value: T } | Exclude<StageOutcome, { kind: "done" }>;
 
 export function createStageActions(
   writes: DeckWrites,
@@ -88,11 +103,11 @@ export function createStageActions(
   arrangement: { ask: typeof arrangementAsk },
 ): StageActions {
   /** One write of the queue, planned by `plan` on its draft — with
-   * `renew`, once the frames of the renewed team are of its state; the
-   * frames' fault logged. */
-  async function wrote(plan: (draft: DeckDraft) => void, renew?: Renew): Promise<StageOutcome> {
+   * `renew`, once the frames of the renewed team are of its state — and,
+   * once written, what the plan answered; the frames' fault logged. */
+  async function wrote<T>(plan: (draft: DeckDraft) => T, renew?: Renew): Promise<Wrote<T>> {
     const done = await writes.write(plan, renew);
-    if (done.kind === "written") return DONE;
+    if (done.kind === "written") return { kind: "done", value: done.value };
     if (done.kind === "gone") return done;
     logFrameFault("the stage wrote nothing", done.fault);
     return { kind: "failed", fault: done.fault };
@@ -100,10 +115,27 @@ export function createStageActions(
 
   /** One write of the queue (`wrote`), the frames' fault said in the hint
    * channel. */
-  async function written(plan: (draft: DeckDraft) => void): Promise<StageOutcome> {
+  async function written<T>(plan: (draft: DeckDraft) => T): Promise<Wrote<T>> {
     const outcome = await wrote(plan);
     if (outcome.kind === "failed") hints.show({ kind: "stageFailed", fault: outcome.fault });
     return outcome;
+  }
+
+  /** An action of one write (`written`) whose plan answers nothing. */
+  async function act(plan: (draft: DeckDraft) => void): Promise<StageOutcome> {
+    const outcome = await written(plan);
+    return outcome.kind === "done" ? DONE : outcome;
+  }
+
+  /** `paneId` minimized as one write (`minimizeOn`); refused — nothing
+   * written, so answered at once — the refusal said in the hint channel. */
+  async function minimize(workspaceId: string, paneId: string): Promise<MinimizeOutcome> {
+    const outcome = await written((draft) => minimizeOn(stageSteps(draft), workspaceId, paneId));
+    if (outcome.kind !== "done") return outcome;
+    const refusal = outcome.value;
+    if (refusal === null) return DONE;
+    hints.show({ kind: "minimizeRefused", refusal });
+    return { kind: "refused", refusal };
   }
 
   /** `team`'s arrangement asked `intent`, and the view after its outcome
@@ -138,13 +170,13 @@ export function createStageActions(
   }
 
   return {
-    enterTeam: (workspaceId, team) => written((draft) => draft.openTeam(workspaceId, team)),
-    leaveTeam: (workspaceId) => written((draft) => draft.closeTeam(workspaceId)),
-    flipMinimized: (workspaceId, paneId) => written((draft) => draft.toggleMinimize(workspaceId, paneId)),
-    flipMaximized: (workspaceId, paneId) => written((draft) => draft.toggleFocus(workspaceId, paneId)),
-    wakePanes: (workspaceId, paneIds) => written((draft) => draft.requestPanesWake(workspaceId, paneIds)),
-    show: (workspaceId, paneId) => written((draft) => showOn(stageSteps(draft), workspaceId, paneId)),
-    reveal: (workspaceId, paneId) => written((draft) => revealOn(stageSteps(draft), workspaceId, paneId)),
+    enterTeam: (workspaceId, team) => act((draft) => draft.openTeam(workspaceId, team)),
+    leaveTeam: (workspaceId) => act((draft) => draft.closeTeam(workspaceId)),
+    minimize,
+    flipMaximized: (workspaceId, paneId) => act((draft) => draft.toggleFocus(workspaceId, paneId)),
+    wakePanes: (workspaceId, paneIds) => act((draft) => draft.requestPanesWake(workspaceId, paneIds)),
+    show: (workspaceId, paneId) => act((draft) => inFrontOn(stageSteps(draft), workspaceId, paneId, showOn)),
+    reveal: (workspaceId, paneId) => act((draft) => inFrontOn(stageSteps(draft), workspaceId, paneId, revealOn)),
     shape,
     undoPlaque(plaque) {
       hints.dismiss(plaque);

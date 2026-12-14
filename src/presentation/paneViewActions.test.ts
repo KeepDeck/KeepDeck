@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { hiddenBy, paneOnScreen, stagePanes, type HideReason, type WorkspaceView } from "../domain/deck";
+import { teamedWorkspace } from "../domain/deck/reducer.testSupport";
 import { deckWith, stepsOn, type ReducedDeck } from "./deckSteps.test-support";
-import { createPaneActivation, createPaneViewActions, revealOn, showOn, type StageStep } from "./paneViewActions";
+import { createPaneActivation, createPaneViewActions, inFrontOn, revealOn, showOn, type StageStep } from "./paneViewActions";
 import type { ShapeAsk, ShapeResult } from "./stage/afterShape";
 
 /** Reveal `paneId` on `deck`. */
@@ -278,6 +279,35 @@ describe("PaneViewActions.shapeTeam — an item of a team's shape from a ⋯", (
   });
 });
 
+describe("inFrontOn — a pane brought in front of the person", () => {
+  it("puts its workspace on screen first, then brings the pane, then selects it last", () => {
+    const deck = deckWith({ select: "pane-1" });
+    const taken: string[] = [];
+    const steps = {
+      ...stepsOn(deck),
+      selectWorkspace: (wsId: string) => taken.push(`workspace ${wsId}`),
+      selectPane: (wsId: string, paneId: string) => taken.push(`select ${wsId} ${paneId}`),
+    };
+
+    inFrontOn(steps, "ws-1", "pane-2", (_, wsId, paneId) => taken.push(`bring ${wsId} ${paneId}`));
+
+    expect(taken).toEqual(["workspace ws-1", "bring ws-1 pane-2", "select ws-1 pane-2"]);
+  });
+
+  it("puts the workspace on screen and selects the pane even where its show selects nothing — a pane on its grid already", () => {
+    // ws-2 on screen in front of ws-1, whose pane-3 stands on the open grid
+    // unselected: the show takes nothing off it.
+    const deck = deckWith({ select: "pane-1" });
+    deck.dispatch({ type: "createWorkspace", workspace: teamedWorkspace("ws-2", ["pane-9"], "team-9"), at: "2026-01-01T00:00:00.000Z" });
+    expect(deck.getSnapshot().activeId).toBe("ws-2");
+
+    inFrontOn(stepsOn(deck), "ws-1", "pane-3", showOn);
+
+    expect(deck.getSnapshot().activeId).toBe("ws-1");
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
+  });
+});
+
 describe("PaneActivation", () => {
   /** Each step of an activation, in the order taken. */
   function rig(step: StageStep["kind"]) {
@@ -288,10 +318,7 @@ describe("PaneActivation", () => {
     };
     const activation = createPaneActivation(
       { enterTeam: written("enter"), show: written("show"), reveal: written("reveal") },
-      {
-        selectWorkspace: (wsId) => taken.push(`workspace ${wsId}`),
-        selectPane: (wsId, paneId) => taken.push(`select ${wsId} ${paneId}`),
-      },
+      { selectWorkspace: (wsId) => taken.push(`workspace ${wsId}`) },
       { requestFocus: (paneId) => taken.push(`keyboard ${paneId}`) },
     );
     return { activation, taken };
@@ -303,16 +330,16 @@ describe("PaneActivation", () => {
     expect(taken).toEqual(["enter ws-2 team-2", "workspace ws-2"]);
   });
 
-  it("shows the pane to the person first, and brings its workspace forward, selects it and gives it the keyboard once the show is written", async () => {
+  it("shows the pane to the person — its workspace and selection the show's own write — and gives it the keyboard once the show is written", async () => {
     const { activation, taken } = rig("done");
-    await activation.showPane("ws-2", "pane-3");
-    expect(taken).toEqual(["show ws-2 pane-3", "workspace ws-2", "select ws-2 pane-3", "keyboard pane-3"]);
+    expect(await activation.showPane("ws-2", "pane-3")).toBe(true);
+    expect(taken).toEqual(["show ws-2 pane-3", "keyboard pane-3"]);
   });
 
-  it("reveals the pane for an agent first, and brings its workspace forward, selects it and gives it the keyboard once the reveal is written", async () => {
+  it("reveals the pane for an agent — its workspace and selection the reveal's own write — and gives it the keyboard once the reveal is written", async () => {
     const { activation, taken } = rig("done");
-    await activation.revealPane("ws-2", "pane-3");
-    expect(taken).toEqual(["reveal ws-2 pane-3", "workspace ws-2", "select ws-2 pane-3", "keyboard pane-3"]);
+    expect(await activation.revealPane("ws-2", "pane-3")).toBe(true);
+    expect(taken).toEqual(["reveal ws-2 pane-3", "keyboard pane-3"]);
   });
 
   it.each(["failed", "gone"] as const)("goes no further than the stage wrote: %s", async (step) => {
@@ -321,11 +348,11 @@ describe("PaneActivation", () => {
     expect(team.taken).toEqual(["enter ws-2 team-2"]);
 
     const shown = rig(step);
-    await shown.activation.showPane("ws-2", "pane-3");
+    expect(await shown.activation.showPane("ws-2", "pane-3")).toBe(false);
     expect(shown.taken).toEqual(["show ws-2 pane-3"]);
 
     const revealed = rig(step);
-    await revealed.activation.revealPane("ws-2", "pane-3");
+    expect(await revealed.activation.revealPane("ws-2", "pane-3")).toBe(false);
     expect(revealed.taken).toEqual(["reveal ws-2 pane-3"]);
   });
 });

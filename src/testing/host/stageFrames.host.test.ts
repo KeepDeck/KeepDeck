@@ -206,10 +206,10 @@ describe("the stage's frames, on the host", () => {
       const a = await d.memberUp(team, "impl-1");
       const b = await d.memberUp(team, "impl-2");
       await d.closeAgent(a);
-      // The view, through the stage's writer: minimized and back,
+      // The view, through the stage's writer: minimized and shown back,
       // maximized, the team left and entered again.
-      expect(await stage.flipMinimized(ws.id, lead)).toEqual(DONE);
-      expect(await stage.flipMinimized(ws.id, lead)).toEqual(DONE);
+      expect(await stage.minimize(ws.id, lead)).toEqual(DONE);
+      expect(await stage.show(ws.id, lead)).toEqual(DONE);
       expect(await stage.flipMaximized(ws.id, b)).toEqual(DONE);
       expect(await stage.leaveTeam(ws.id)).toEqual(DONE);
       expect(await stage.enterTeam(ws.id, team)).toEqual(DONE);
@@ -286,11 +286,11 @@ describe("the stage's frames, on the host", () => {
     // The IPC under the frame door breaks: the deck minimizing the member
     // makes has no frame in, and none comes.
     const answer = host().fail("arrangement_frame");
-    expect(await stage.flipMinimized(ws.id, member)).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
+    expect(await stage.minimize(ws.id, member)).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
     expect(d.runtime.hints.current()).toEqual({ kind: "stageFailed", fault: { kind: "unreachable" } });
     expect(viewOf()).toEqual(before);
     answer();
-    expect(await stage.flipMinimized(ws.id, member)).toEqual(DONE);
+    expect(await stage.minimize(ws.id, member)).toEqual(DONE);
     expect(viewOf()?.minimized).toEqual([member]);
   });
 });

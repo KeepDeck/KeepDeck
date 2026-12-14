@@ -56,6 +56,22 @@ export function showOn(steps: RevealSteps & UnhideSteps, workspaceId: string, pa
   if (up !== null && up !== paneId) steps.spotlight(workspaceId, paneId);
 }
 
+/** A pane brought in front of the person by `bring` — `showOn` for the
+ * person's show, `revealOn` for an agent's — step by step over `steps`: its
+ * workspace on screen, the pane brought, then selected last, over the
+ * selection opening its team settles, so it holds the keyboard once its
+ * terminal has an input. */
+export function inFrontOn(
+  steps: RevealSteps & UnhideSteps & PaneSelectionPort,
+  workspaceId: string,
+  paneId: string,
+  bring: (steps: RevealSteps & UnhideSteps, workspaceId: string, paneId: string) => void,
+): void {
+  steps.selectWorkspace(workspaceId);
+  bring(steps, workspaceId, paneId);
+  steps.selectPane(workspaceId, paneId);
+}
+
 /** How a write of the stage ended: done, or failed or gone — nothing
  * written. */
 export type StageStep = { kind: "done" } | { kind: "failed" } | { kind: "gone" };
@@ -78,9 +94,12 @@ export interface PaneViewActions {
 }
 
 /** Go on with `then` once the stage's write is done: a step the stage did
- * not write — its frames failed, or the runtime is gone — goes no further. */
-async function onceWritten(step: Promise<StageStep>, then: () => void): Promise<void> {
-  if ((await step).kind === "done") then();
+ * not write — its frames failed, or the runtime is gone — goes no further.
+ * Whether it was done. */
+async function onceWritten(step: Promise<StageStep>, then: () => void): Promise<boolean> {
+  const done = (await step).kind === "done";
+  if (done) then();
+  return done;
 }
 
 /** Presentation policy shared by the pane's chrome and the menu hotkey. */
@@ -117,11 +136,12 @@ export function createPaneViewActions(
 export interface PaneActivationStagePort {
   /** Open a team on its workspace's stage. */
   enterTeam(workspaceId: string, teamId: string): Promise<StageStep>;
-  /** Show a pane to the person on its workspace's stage (`showOn`), as one
-   * write. */
+  /** Show a pane to the person (`inFrontOn` with `showOn`): its workspace
+   * on screen, the pane shown on its stage and selected — as one write. */
   show(workspaceId: string, paneId: string): Promise<StageStep>;
-  /** Bring a pane into view on its workspace's stage for an agent's ask
-   * (`revealOn`), as one write. */
+  /** Bring a pane into view for an agent's ask (`inFrontOn` with
+   * `revealOn`): its workspace on screen, the pane revealed on its stage and
+   * selected — as one write. */
   reveal(workspaceId: string, paneId: string): Promise<StageStep>;
 }
 
@@ -140,18 +160,19 @@ export interface PaneActivation {
   activateTeam(workspaceId: string, teamId: string): Promise<void>;
   /** Show one agent to the person, on the paths a person takes to it — a
    * tray chip, a notification, needs-you, statistics, Start fresh once
-   * answered, the voice's agent.focus and pane.write focusInput: the pane
-   * shown on its workspace's stage (`showOn`), then the workspace on screen
-   * and the pane selected and taking the keyboard — once the show is
-   * written, so the workspace comes forward with the pane already in view,
-   * and no frame shows it at its earlier level on the way through. A show
-   * the stage did not write goes no further. */
-  showPane(workspaceId: string, paneId: string): Promise<void>;
+   * answered, the voice's agent.focus and pane.write focusInput: its
+   * workspace on screen, the pane shown on its stage and selected, as one
+   * write of the stage's (`show`) — so the workspace comes forward with the
+   * pane already in view, and no frame shows it at its earlier level on the
+   * way through — then, once written, the pane taking the keyboard. A show
+   * the stage did not write goes no further. Whether the pane came in front
+   * of the person. */
+  showPane(workspaceId: string, paneId: string): Promise<boolean>;
   /** Bring one agent in front of the person for an agent's tool
    * (agent.focus, pane.write focusInput called from an agent's pane): as
-   * `showPane`, the pane revealed on its stage (`revealOn`) rather than
+   * `showPane`, the pane revealed on its stage (`reveal`) rather than
    * shown. */
-  revealPane(workspaceId: string, paneId: string): Promise<void>;
+  revealPane(workspaceId: string, paneId: string): Promise<boolean>;
 }
 
 /** The order a team or a pane is brought in front of the person in — each
@@ -159,22 +180,21 @@ export interface PaneActivation {
  * a navigation, whoever asks for it (a notification, a command, a card). */
 export function createPaneActivation(
   stage: PaneActivationStagePort,
-  selection: PaneSelectionPort,
+  /** The workspace on screen, for a team: a pane's is put there by the
+   * stage's write that brings it (`inFrontOn`). */
+  selection: Pick<PaneSelectionPort, "selectWorkspace">,
   paneInputFocus: PaneInputFocusPort,
 ): PaneActivation {
-  /** The pane, once `written`, in front of the person: its workspace on
-   * screen, the pane selected and taking the keyboard. */
-  const inFront = (written: Promise<StageStep>, workspaceId: string, paneId: string) =>
-    onceWritten(written, () => {
-      selection.selectWorkspace(workspaceId);
-      selection.selectPane(workspaceId, paneId);
-      paneInputFocus.requestFocus(paneId);
-    });
+  /** The pane, once `written` in front of the person — its workspace on
+   * screen and the pane selected, by the write itself — taking the
+   * keyboard. Whether it was written. */
+  const inFront = (written: Promise<StageStep>, paneId: string) =>
+    onceWritten(written, () => paneInputFocus.requestFocus(paneId));
   return {
     async activateTeam(workspaceId, teamId) {
       await onceWritten(stage.enterTeam(workspaceId, teamId), () => selection.selectWorkspace(workspaceId));
     },
-    showPane: (workspaceId, paneId) => inFront(stage.show(workspaceId, paneId), workspaceId, paneId),
-    revealPane: (workspaceId, paneId) => inFront(stage.reveal(workspaceId, paneId), workspaceId, paneId),
+    showPane: (workspaceId, paneId) => inFront(stage.show(workspaceId, paneId), paneId),
+    revealPane: (workspaceId, paneId) => inFront(stage.reveal(workspaceId, paneId), paneId),
   };
 }

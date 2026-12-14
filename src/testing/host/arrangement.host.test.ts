@@ -389,7 +389,7 @@ describe("a tile's size, on the host", () => {
     await enterTeamOf(d, ws, lead);
     await startedInItsTile(d, impl);
     // The impl minimized, the lead maximized over the other.
-    expect(await d.runtime.stageActions.flipMinimized(ws.id, impl)).toEqual({ kind: "done" });
+    expect(await d.runtime.stageActions.minimize(ws.id, impl)).toEqual({ kind: "done" });
     expect(await d.runtime.stageActions.flipMaximized(ws.id, lead)).toEqual({ kind: "done" });
     const stageGrid = await doorGrid(d, lead);
 

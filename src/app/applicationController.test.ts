@@ -278,7 +278,7 @@ describe("application controller", () => {
     });
   });
 
-  it("goes no further than the stage wrote: a team or a show it kept back neither brings the workspace forward nor selects and focuses the pane", async () => {
+  it("goes no further than the stage wrote: a team or a show it kept back neither brings the workspace forward nor selects and focuses the pane, and the form of a new workspace stays", async () => {
     const target = workspace();
     const other: Workspace = { ...workspace(), id: "ws-2", instance: createWorkspaceInstance(), panes: [] };
     const deck = createDeckStore({
@@ -303,7 +303,8 @@ describe("application controller", () => {
       roles: noRoles,
       teamsIn: async () => [],
     });
-    controller.bindUi(ui());
+    const view = ui();
+    controller.bindUi(view);
     await flush();
 
     door.fail({ kind: "unreachable" });
@@ -320,11 +321,12 @@ describe("application controller", () => {
     expect(deck.getSnapshot().activeId).toBe("ws-2");
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ select: "pane-1", minimized: ["pane-2"] });
     expect(focus.requestFocus).not.toHaveBeenCalled();
+    expect(view.setCreating).not.toHaveBeenCalled();
   });
 
   /** A controller over ws-1 (pane-1, pane-2 on team-1) behind ws-2, on
-   * screen; the stage's writer a conduit, the machine's answer to a Start
-   * fresh `answered`. */
+   * screen; the real stage's writer, its show and reveal watched; the
+   * machine's answer to a Start fresh `answered`. */
   function startingFresh(answered: Promise<IntentOutcome>) {
     const target = workspace();
     const other: Workspace = { ...workspace(), id: "ws-2", instance: createWorkspaceInstance(), panes: [] };
@@ -332,7 +334,9 @@ describe("application controller", () => {
     const { plugins, orchestrator } = dependencies();
     orchestrator.startFresh.mockReturnValue(answered);
     const focus = paneInputFocus();
-    const writer = stage();
+    const { stage: writer } = stageOver(deck);
+    vi.spyOn(writer, "show");
+    vi.spyOn(writer, "reveal");
     const controller = createApplicationController({
       deck,
       plugins,

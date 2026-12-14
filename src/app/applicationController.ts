@@ -167,12 +167,18 @@ export function createApplicationController({
   };
 
   // The order a team or a pane comes in front of the person in is the
-  // presentation's; this owner only gives it the stage and what is in
-  // front of the person.
-  const activation = createPaneActivation(stage, { selectWorkspace, selectPane: actions.selectPane }, paneInputFocus);
+  // presentation's; this owner only gives it the stage and the workspace on
+  // screen.
+  const activation = createPaneActivation(stage, { selectWorkspace }, paneInputFocus);
   const activateTeam = (wsId: string, teamId: string) => void activation.activateTeam(wsId, teamId);
-  const showPane = (wsId: string, paneId: string) => void activation.showPane(wsId, paneId);
-  const revealPane = (wsId: string, paneId: string) => void activation.revealPane(wsId, paneId);
+  // A pane's workspace comes on screen by the stage's write that brings the
+  // pane: once it is written, the form of a new workspace closes, as it
+  // does when a workspace is chosen.
+  const closeCreating = (inFront: boolean) => {
+    if (inFront) ui?.setCreating(false);
+  };
+  const showPane = (wsId: string, paneId: string) => void activation.showPane(wsId, paneId).then(closeCreating);
+  const revealPane = (wsId: string, paneId: string) => void activation.revealPane(wsId, paneId).then(closeCreating);
 
   return {
     start() {

@@ -10,7 +10,7 @@ import type { Plaque } from "../presentation/hints";
 import { createDeckStore, type DeckStore } from "./deckStore";
 import { deckQueue } from "./deckWrites.test-support";
 import { createHintChannel } from "./hintChannel";
-import { createStageActions, type StageActions, type StageOutcome } from "./stageActions";
+import { createStageActions, type MinimizeOutcome, type StageActions, type StageOutcome } from "./stageActions";
 
 /** One workspace: team-1 of pane-1 and pane-2, open; team-2 of pane-3,
  * parked. */
@@ -99,10 +99,10 @@ describe("the stage's writer", () => {
     // Each act moves the open team's frame — but leaving the team, after
     // which no frame is shown.
     const deck = await rig(deckWith({ suspendedTray: ["pane-2", "pane-3"] }));
-    const acts: [string, (stage: StageActions) => Promise<StageOutcome>, WorkspaceView][] = [
+    const acts: [string, (stage: StageActions) => Promise<MinimizeOutcome>, WorkspaceView][] = [
       ["shown from the tray", (stage) => stage.show("ws-1", "pane-2"), { teamOpen: "team-1", select: "pane-2", suspendedTray: ["pane-3"] }],
       ["maximize", (stage) => stage.flipMaximized("ws-1", "pane-2"), { teamOpen: "team-1", select: "pane-2", suspendedTray: ["pane-3"], focus: ["pane-2"] }],
-      ["minimize", (stage) => stage.flipMinimized("ws-1", "pane-1"), { teamOpen: "team-1", select: "pane-2", suspendedTray: ["pane-3"], focus: ["pane-2"], minimized: ["pane-1"] }],
+      ["minimize", (stage) => stage.minimize("ws-1", "pane-1"), { teamOpen: "team-1", select: "pane-2", suspendedTray: ["pane-3"], focus: ["pane-2"], minimized: ["pane-1"] }],
       ["leave the team", (stage) => stage.leaveTeam("ws-1"), { suspendedTray: ["pane-3"], focus: ["pane-2"], minimized: ["pane-1"] }],
       ["enter another", (stage) => stage.enterTeam("ws-1", "team-2"), { teamOpen: "team-2", suspendedTray: ["pane-3"], focus: ["pane-2"], minimized: ["pane-1"] }],
       ["wake", (stage) => stage.wakePanes("ws-1", ["pane-3"]), { teamOpen: "team-2", focus: ["pane-2"], minimized: ["pane-1"] }],
@@ -118,7 +118,7 @@ describe("the stage's writer", () => {
 
   it("says nothing in the hint channel of an action written", async () => {
     const deck = await rig(deckWith());
-    expect(await deck.stage.flipMinimized("ws-1", "pane-1")).toEqual(DONE);
+    expect(await deck.stage.minimize("ws-1", "pane-1")).toEqual(DONE);
     expect(deck.hints.current()).toBeNull();
   });
 
@@ -127,12 +127,12 @@ describe("the stage's writer", () => {
     const deck = await rig(deckWith());
     const before = deck.store.getSnapshot();
     deck.door.fail({ kind: "refused", why: { kind: "noChrome" } });
-    expect(await deck.stage.flipMinimized("ws-1", "pane-1")).toEqual({ kind: "failed", fault: { kind: "refused", why: { kind: "noChrome" } } });
+    expect(await deck.stage.minimize("ws-1", "pane-1")).toEqual({ kind: "failed", fault: { kind: "refused", why: { kind: "noChrome" } } });
     expect(deck.store.getSnapshot()).toBe(before);
     expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining('"noChrome"'));
     expect(deck.hints.current()).toEqual({ kind: "stageFailed", fault: { kind: "refused", why: { kind: "noChrome" } } });
     // The queue goes on.
-    expect(await deck.stage.flipMinimized("ws-1", "pane-1")).toEqual(DONE);
+    expect(await deck.stage.minimize("ws-1", "pane-1")).toEqual(DONE);
     expect(viewOf(deck.store)?.minimized).toEqual(["pane-1"]);
   });
 
@@ -140,7 +140,7 @@ describe("the stage's writer", () => {
     const deck = await rig(deckWith());
     const before = deck.store.getSnapshot();
     deck.door.hold();
-    const waiting = deck.stage.flipMinimized("ws-1", "pane-1");
+    const waiting = deck.stage.minimize("ws-1", "pane-1");
     const after = deck.stage.enterTeam("ws-1", "team-2");
     await flush();
     deck.dispose();
@@ -152,6 +152,53 @@ describe("the stage's writer", () => {
     expect(deck.store.getSnapshot()).toBe(before);
     // Nothing was kept back: the runtime went, and the channel says nothing.
     expect(deck.hints.current()).toBeNull();
+  });
+
+  it("refuses to minimize the last on its grid at once — nothing written, no frame asked — and says the refusal in the hint channel", async () => {
+    // pane-2 minimized: pane-1 is the last on team-1's grid. The frame door
+    // held: a minimize that waited for a frame would not be answered.
+    const deck = await rig(deckWith({ minimized: ["pane-2"] }));
+    const before = deck.store.getSnapshot();
+    const revision = deck.store.revision();
+    const asked = deck.door.calls.length;
+    deck.door.hold();
+    let answered: MinimizeOutcome | null = null;
+    void deck.stage.minimize("ws-1", "pane-1").then((outcome) => {
+      answered = outcome;
+    });
+    await flush();
+
+    expect(answered).toEqual({ kind: "refused", refusal: { kind: "lastVisible" } });
+    expect(deck.store.getSnapshot()).toBe(before);
+    expect(deck.store.revision()).toBe(revision);
+    expect(deck.door.calls).toHaveLength(asked);
+    expect(deck.hints.current()).toEqual({ kind: "minimizeRefused", refusal: { kind: "lastVisible" } });
+    deck.door.release();
+  });
+
+  it.each<[string, (stage: StageActions) => Promise<StageOutcome>]>([
+    ["show", (stage) => stage.show("ws-1", "pane-2")],
+    ["reveal", (stage) => stage.reveal("ws-1", "pane-2")],
+  ])("puts a pane in front of the person by a %s as one write: its workspace on screen and the pane selected, at one revision, its frame in", async (_, bring) => {
+    // ws-2 on screen in front of ws-1, whose pane-2 stands on the open grid
+    // unselected: nothing of it is hidden, so only the selection moves.
+    const deck = await rig(
+      deckState({
+        workspaces: [WORKSPACE, teamedWorkspace("ws-2", ["pane-9"], "team-9")],
+        activeId: "ws-2",
+        viewByWs: { "ws-1": { teamOpen: "team-1", select: "pane-1" } },
+      }),
+    );
+    const revision = deck.store.revision();
+    const heard: string[] = [];
+    disposals.push(deck.store.subscribe(() => heard.push(deck.store.getSnapshot().activeId)));
+
+    expect(await bring(deck.stage)).toEqual(DONE);
+
+    expect(deck.store.revision()).toBe(revision + 1);
+    expect(heard).toEqual(["ws-1"]);
+    expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1", select: "pane-2" });
+    expect(deck.unframed).toEqual([]);
   });
 
   it("reveals a pane as one write: the frame of the deck it makes prepared once, asked once, and in when it is written", async () => {
@@ -265,7 +312,7 @@ describe("a team's shape, from the stage's writer", () => {
     // Nothing changed, nothing to undo: no plaque.
     expect(deck.hints.current()).toBeNull();
 
-    expect(await deck.stage.flipMinimized("ws-1", "pane-1")).toEqual(DONE);
+    expect(await deck.stage.minimize("ws-1", "pane-1")).toEqual(DONE);
     deck.answer(2, { kind: "undone", unhide: ["pane-1"] });
     expect(await deck.stage.shape("ws-1", "team-1", { intent: { kind: "undo" }, asker: "crumb" })).toEqual({ kind: "done", outcome: { kind: "undone", unhide: ["pane-1"] } });
     expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1" });

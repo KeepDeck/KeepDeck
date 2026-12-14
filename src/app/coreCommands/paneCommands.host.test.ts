@@ -34,7 +34,7 @@ describe("agent.focus, on the host", () => {
     const reviewer = await d.addAgent({ role: "reviewer-1", team });
     for (const paneId of [lead, impl, reviewer]) await d.upAndBound(paneId);
     expect(await d.runtime.stageActions.enterTeam(ws.id, team)).toEqual({ kind: "done" });
-    expect(await d.runtime.stageActions.flipMinimized(ws.id, impl)).toEqual({ kind: "done" });
+    expect(await d.runtime.stageActions.minimize(ws.id, impl)).toEqual({ kind: "done" });
     expect(await d.runtime.stageActions.flipMaximized(ws.id, lead)).toEqual({ kind: "done" });
     return { ws, lead, impl };
   }

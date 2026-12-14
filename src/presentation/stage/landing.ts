@@ -1,6 +1,6 @@
 import { findPane, type DeckState } from "../../domain/deck";
 import type { MemberAsker, MemberLanding } from "../../domain/lifecycle";
-import { showOn, type PaneSelectionPort, type RevealSteps } from "../paneViewActions";
+import { inFrontOn, showOn, type PaneSelectionPort, type RevealSteps } from "../paneViewActions";
 import { endMaximizeOn, maximizedOn } from "./unhide";
 
 /** A member just seated, and its landing — null: its draft carries none. */
@@ -37,19 +37,17 @@ function dropMasked(steps: RevealSteps, workspaceId: string, before: DeckState, 
  * What the person sees of newcomers seated on a workspace's team, by who
  * asked for them, step by step over `steps` — `before`, the deck as it stood
  * before they were seated: a maximize is the one the stage showed then
- * (`dropMasked`). The one the person asked for is shown: its workspace on
- * screen, then shown as the person's "show" shows a pane (`showOn`: its
- * team open, in the maximize when one is up on its grid, else in its place)
- * — and selected last, over the selection opening its team settles, so it
- * holds the keyboard once its terminal has an input. A newcomer an agent
- * asked for, or one whose draft was written before landings were, changes
- * nothing of the view: no selection, no workspace, the maximize kept.
+ * (`dropMasked`). The one the person asked for is put in front of the
+ * person as the person's "show" puts a pane (`inFrontOn` with `showOn`): its
+ * workspace on screen, its team open, in the maximize when one is up on its
+ * grid, else in its place — and selected last, so it holds the keyboard once
+ * its terminal has an input. A newcomer an agent asked for, or one whose
+ * draft was written before landings were, changes nothing of the view: no
+ * selection, no workspace, the maximize kept.
  */
 export function landOn(steps: RevealSteps & PaneSelectionPort, workspaceId: string, before: DeckState, newcomers: readonly Newcomer[]): void {
   dropMasked(steps, workspaceId, before, newcomers);
   const shown = shownNewcomer(newcomers);
   if (shown === null) return;
-  steps.selectWorkspace(workspaceId);
-  showOn(steps, workspaceId, shown);
-  steps.selectPane(workspaceId, shown);
+  inFrontOn(steps, workspaceId, shown, showOn);
 }
