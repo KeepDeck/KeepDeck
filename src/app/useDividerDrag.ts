@@ -87,6 +87,13 @@ interface Overwritten {
   line: LineProperty;
 }
 
+/** What `divider` pressed or double-clicked asks of the gesture's owner on
+ * `workspaceId`'s stage, its open team framed as `ask` — nothing at the
+ * cards level, none framed — ⌥ held moving it alone. */
+function gestureAsk({ workspaceId, ask }: { workspaceId: string; ask: FrameAsk | null }, divider: Divider, alt: boolean): GestureAsk | null {
+  return ask === null ? null : { workspaceId, team: ask.team, ask, between: divider.between, alone: alt };
+}
+
 /** `press` over, the stage's press no more: no frame of it is written
  * after. */
 function over(press: Press, pressed: RefObject<Press | null>): void {
@@ -143,9 +150,8 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
 
   const press = useCallback(
     (event: ReactPointerEvent, divider: Divider) => {
-      const { workspaceId: on, ask: framed } = latest.current;
-      if (framed === null) return;
-      const asked: GestureAsk = { workspaceId: on, team: framed.team, ask: framed, between: divider.between, alone: event.altKey };
+      const asked = gestureAsk(latest.current, divider, event.altKey);
+      if (asked === null) return;
       const own: Press = { end: () => {}, along: lineAxis(divider.axis), travel: null, frame: 0, started: false };
       const end = drags.start(event.nativeEvent, {
         source: "divider",
@@ -182,9 +188,8 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
 
   const equalize = useCallback(
     (event: ReactMouseEvent, divider: Divider) => {
-      const { workspaceId: on, ask: framed } = latest.current;
-      if (framed === null) return;
-      void gesture.equalize({ workspaceId: on, team: framed.team, ask: framed, between: divider.between, alone: event.altKey });
+      const asked = gestureAsk(latest.current, divider, event.altKey);
+      if (asked !== null) void gesture.equalize(asked);
     },
     [gesture],
   );
