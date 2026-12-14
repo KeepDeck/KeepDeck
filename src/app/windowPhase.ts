@@ -49,13 +49,25 @@ export function createWindowPhase(doors: WindowPhaseDoors): WindowPhaseOnPage {
   const listeners = new Set<() => void>();
   let unlisten: (() => void) | null = null;
   let disposed = false;
+  // Where the shell stood when it was last laid, as the log last said it.
+  let said: string | null = null;
 
   /** The shell decided and set, and the fact held with it, in one run; then
    *  the listeners told, each of them reading both as they stand. */
   const lay = () => {
     const view = page?.defaultView;
     if (disposed || !page || !view) return;
-    const box = shellBox(phase, { width: view.innerWidth, height: view.innerHeight });
+    const viewport = { width: view.innerWidth, height: view.innerHeight };
+    const box = shellBox(phase, viewport);
+    // A launch waits on the shell standing in a settled window's view: each
+    // time where it stands changes, or the window settles anew, the log says
+    // where, with what it was told.
+    const stands = box.kind === "view" ? `the view of the settled window ${box.n}` : "the viewport";
+    const saying = `${stands} ${phase?.settled ? phase.n : "unsettled"}`;
+    if (saying !== said) {
+      said = saying;
+      log.info("web:window", `the shell stands in ${stands}: the window ${JSON.stringify(phase)}, the viewport ${JSON.stringify(viewport)}`);
+    }
     const root = page.documentElement.style;
     if (box.kind === "view") {
       root.setProperty(SHELL_WIDTH, `${box.width}px`);

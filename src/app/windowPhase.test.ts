@@ -103,6 +103,20 @@ describe("the window's phase on the page", () => {
     expect(told, "each resize lays the shell anew and says so").toBe(2);
   });
 
+  it("says where the shell stands each time that changes or the window settles anew, with what it was told", () => {
+    const info = vi.spyOn(log, "info").mockImplementation(() => {});
+    const { tell } = started(1280, 772);
+    tell(settled(1, 1280, 800));
+    tell(settled(2, 1280, 800));
+    tell(settled(3, 1280, 772));
+    resize(1280, 772);
+    expect(info.mock.calls).toEqual([
+      ["web:window", 'the shell stands in the viewport: the window {"settled":true,"n":1,"view":{"width":1280,"height":800}}, the viewport {"width":1280,"height":772}'],
+      ["web:window", 'the shell stands in the viewport: the window {"settled":true,"n":2,"view":{"width":1280,"height":800}}, the viewport {"width":1280,"height":772}'],
+      ["web:window", 'the shell stands in the view of the settled window 3: the window {"settled":true,"n":3,"view":{"width":1280,"height":772}}, the viewport {"width":1280,"height":772}'],
+    ]);
+  });
+
   it("subscribes again after a subscription that failed, and lays the shell by what the new one hears", async () => {
     vi.useFakeTimers();
     const warn = vi.spyOn(log, "warn").mockImplementation(() => {});

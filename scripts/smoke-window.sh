@@ -6,10 +6,13 @@
 # and the terminal display has made its start reports: the page lets the
 # terminals show through (Transparency(On)), the window's scale and cell
 # (Scale, CellMetrics), and layouts placed in the commit that shows their
-# marker (CommitSync(Exact)). Then it stops the app with SIGTERM, which the app
-# takes as a quit, and checks that it quit: it exits with status 0 within
-# STOP_SECONDS, and nothing it started still runs GRACE_SECONDS after it —
-# whatever does is named, and stopped all the same. Last, it removes the home.
+# marker (CommitSync(Exact)) — and until the page's shell stands in the view
+# of the settled window, the fact every launch of an agent waits on: the page
+# laid out in the part of the window's web view the window's machine read.
+# Then it stops the app with SIGTERM, which the app takes as a quit, and
+# checks that it quit: it exits with status 0 within STOP_SECONDS, and nothing
+# it started still runs GRACE_SECONDS after it — whatever does is named, and
+# stopped all the same. Last, it removes the home.
 # Tests stand in for the window and the webview; this is the one check that
 # the display attaches below the real webview, that the app does not hang on
 # the way, and that a signal takes the real app down its quit, leaving none of
@@ -52,10 +55,12 @@
 #   worktree: a KeepDeck checkout (default: the one this script is in).
 #
 # Exit codes:
-#   0  started as expected — the page loaded and all four reports came —
+#   0  started as expected — the page loaded, all four reports came and the
+#      shell stood in the settled window's view —
 #      and quit on SIGTERM, leaving nothing it started running
 #   1  it did not: the app exited, reported another transparency or commit
-#      sync, or 90 s passed without every report (or the check was stopped)
+#      sync, or 90 s passed without every report or the shell standing in
+#      the settled window's view (or the check was stopped)
 #   2  usage: no such directory, or no src-tauri/tauri.conf.json in it
 #   3  the build failed (the tail of its log is printed)
 #   4  another smoke holds the lock (its PID is printed; a lock whose PID no
@@ -76,12 +81,14 @@ readonly STOP_SECONDS=5
 # quit stops before it ends.
 readonly GRACE_SECONDS=5
 # What the log must say, each once at least: the page's first line, then the
-# display's start reports.
+# display's start reports, then the page's shell standing in the settled
+# window's view — none of its launches waits forever on the window.
 readonly PAGE="[webview:"
 readonly TRANSPARENT="[terminal-display] Transparency(On)"
 readonly SCALE="[terminal-display] Display(Scale("
 readonly CELL="[terminal-display] Display(CellMetrics("
 readonly EXACT="[terminal-display] Display(CommitSync(Exact))"
+readonly SHELL="[web:window] the shell stands in the view of the settled window"
 
 usage() {
   echo "usage: scripts/smoke-window.sh [worktree]" >&2
@@ -232,7 +239,7 @@ other_than() {
 # The reports the log still lacks, one per line.
 missing() {
   local line
-  for line in "$PAGE" "$TRANSPARENT" "$SCALE" "$CELL" "$EXACT"; do
+  for line in "$PAGE" "$TRANSPARENT" "$SCALE" "$CELL" "$EXACT" "$SHELL"; do
     grep -q -F -- "$line" "$log" 2>/dev/null || printf '%s\n' "$line"
   done
 }
