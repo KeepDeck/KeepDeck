@@ -182,7 +182,7 @@ export interface BoxSize {
   height: number;
 }
 
-/** A point in the grid's box, in px from its start. */
+/** A point's offset in px, across and down. */
 export interface BoxPoint {
   x: number;
   y: number;
@@ -192,21 +192,30 @@ export interface BoxPoint {
 const lineAt = (line: Line, size: number) => line.of * size + line.px;
 
 /**
- * The corner of `frame` a press at `point` of the grid's box, `size` px,
- * belongs to: the one whose handle stands nearest — by the larger of the
- * two distances, as a handle's square reaches — the first in the frame's
- * order of those as near; none with no handle. Two corners nearer than a
- * handle's size share part of their squares, and whichever handle lies on
- * top catches a press there: a press belongs to the corner it is nearer,
- * so a press on one's crossing is that one's.
+ * The corner a press caught by `pressed`'s handle belongs to, the press
+ * `off` px from that handle's centre in the grid's box of `size` px: of the
+ * corners of `frame` with a handle, the one whose handle's centre is
+ * nearest — by the larger of the two distances, as a handle's square
+ * reaches — `pressed` unless another is nearer. Every handle stands on its
+ * crossing alike, so another's centre lies from `pressed`'s as its crossing
+ * does from `pressed`'s. Two corners nearer than a handle's size share part
+ * of their squares, and whichever handle lies on top catches a press there:
+ * a press belongs to the corner it is nearer, and one in a single square
+ * stays that square's.
  */
-export function cornerNearest(frame: Frame, size: BoxSize, point: BoxPoint): Corner | null {
-  let nearest: { corner: Corner; off: number } | null = null;
-  for (const { corner, x, y } of cornerLines(frame)) {
-    const off = Math.max(Math.abs(lineAt(frame.across[x], size.width) - point.x), Math.abs(lineAt(frame.down[y], size.height) - point.y));
-    if (nearest === null || off < nearest.off) nearest = { corner, off };
+export function cornerNearest(frame: Frame, size: BoxSize, pressed: Corner, off: BoxPoint): Corner {
+  const lines = cornerLines(frame);
+  const own = lines.find(({ corner }) => corner === pressed);
+  if (own === undefined) return pressed;
+  const crossing = ({ x, y }: { x: number; y: number }) => ({ x: lineAt(frame.across[x], size.width), y: lineAt(frame.down[y], size.height) });
+  const from = crossing(own);
+  let nearest = { corner: pressed, by: Math.max(Math.abs(off.x), Math.abs(off.y)) };
+  for (const other of lines) {
+    const at = crossing(other);
+    const by = Math.max(Math.abs(at.x - from.x - off.x), Math.abs(at.y - from.y - off.y));
+    if (by < nearest.by) nearest = { corner: other.corner, by };
   }
-  return nearest?.corner ?? null;
+  return nearest.corner;
 }
 
 /** One custom property of the grid's box: its `name` and its `value`. */

@@ -61,13 +61,13 @@ export interface DividerDrag {
   press(event: ReactPointerEvent, divider: Divider): void;
   /** A divider's handle double-clicked. */
   equalize(event: ReactMouseEvent, divider: Divider): void;
-  /** A handle of `frame`'s corners pressed: the corner the press belongs
-   * to is the one nearest its point (`cornerNearest`), whichever handle
-   * caught it. */
-  pressCorner(event: ReactPointerEvent, frame: Frame): void;
-  /** A handle of `frame`'s corners double-clicked: the corner nearest its
-   * point, as a press. */
-  equalizeCorner(event: ReactMouseEvent, frame: Frame): void;
+  /** `corner`'s handle pressed, of `frame`'s corners: the press belongs to
+   * the corner whose handle's centre is nearest it (`cornerNearest`) —
+   * `corner` unless the press lies where another's square meets its own. */
+  pressCorner(event: ReactPointerEvent, frame: Frame, corner: Corner): void;
+  /** `corner`'s handle double-clicked, of `frame`'s corners: the corner
+   * nearest it, as a press. */
+  equalizeCorner(event: ReactMouseEvent, frame: Frame, corner: Corner): void;
   /** The grid's box, which the gesture's line is written on. */
   grid: RefCallback<HTMLElement>;
   /** Each tile's label of the gesture's layer, by its pane, as it mounts;
@@ -260,20 +260,23 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
     [gesture],
   );
 
-  /** The corner of `frame` `event`'s point on the grid belongs to; none
-   * with no grid. */
-  const cornerOf = useCallback((event: ReactMouseEvent, frame: Frame): Corner | null => {
+  /** The corner of `frame` a press caught by `corner`'s handle at
+   * `event`'s point belongs to: measured from the handle's centre, in the
+   * grid's box; `corner` with no grid. */
+  const cornerOf = useCallback((event: ReactMouseEvent, frame: Frame, corner: Corner): Corner => {
     const grid = box.current;
-    if (grid === null) return null;
-    const { left, top, width, height } = grid.getBoundingClientRect();
-    return cornerNearest(frame, { width, height }, { x: event.clientX - left, y: event.clientY - top });
+    if (grid === null) return corner;
+    const { width, height } = grid.getBoundingClientRect();
+    const handle = event.currentTarget.getBoundingClientRect();
+    const off = { x: event.clientX - (handle.left + handle.width / 2), y: event.clientY - (handle.top + handle.height / 2) };
+    return cornerNearest(frame, { width, height }, corner, off);
   }, []);
 
   const pressCorner = useCallback(
-    (event: ReactPointerEvent, frame: Frame) => {
-      const corner = cornerOf(event, frame);
-      const asked = corner === null ? null : cornerGestureAsk(latest.current, corner, event.altKey);
-      if (corner === null || asked === null) return;
+    (event: ReactPointerEvent, frame: Frame, pressed: Corner) => {
+      const corner = cornerOf(event, frame, pressed);
+      const asked = cornerGestureAsk(latest.current, corner, event.altKey);
+      if (asked === null) return;
       begin(
         event,
         "corner",
@@ -286,9 +289,8 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
   );
 
   const equalizeCorner = useCallback(
-    (event: ReactMouseEvent, frame: Frame) => {
-      const corner = cornerOf(event, frame);
-      const asked = corner === null ? null : cornerGestureAsk(latest.current, corner, event.altKey);
+    (event: ReactMouseEvent, frame: Frame, pressed: Corner) => {
+      const asked = cornerGestureAsk(latest.current, cornerOf(event, frame, pressed), event.altKey);
       if (asked !== null) void gesture.equalizeCorner(asked);
     },
     [cornerOf, gesture],

@@ -195,13 +195,13 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
           onDoubleClick: (event) => drag.equalize(event, divider),
         }),
       ),
-      cornerPlaces(shown).map(({ key, style }) =>
+      cornerPlaces(shown).map(({ corner, key, style }) =>
         createElement(Corner, {
           key,
           style,
           hint: "hint",
-          onPointerDown: (event) => drag.pressCorner(event, shown),
-          onDoubleClick: (event) => drag.equalizeCorner(event, shown),
+          onPointerDown: (event) => drag.pressCorner(event, shown, corner),
+          onDoubleClick: (event) => drag.equalizeCorner(event, shown, corner),
         }),
       ),
       pinned && createElement(GestureLabels, { frame: pinned.frame, labelRef: drag.label }),
@@ -681,9 +681,10 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
 
     it("belongs to the corner nearest the press, whichever handle lies on top where two corners' squares meet", async () => {
       // A second T 7 px under CORNER, on ACROSS's line: its handle, drawn
-      // after CORNER's, lies over CORNER's crossing. The grid's box stands
-      // at (20, 10), AREA in size: CORNER's crossing at (737, 437), the
-      // second's at (737, 444).
+      // after CORNER's, lies over CORNER's centre. The grid's box stands at
+      // (20, 10), AREA in size: CORNER's crossing at (737, 437), the
+      // second's at (737, 444); each handle a 20 px square centred 3 px
+      // past its crossing, as the stylesheet stands it.
       const below: DividerAt = { between: { before: "pane-3", after: "pane-4" }, axis: "down", line: 3, from: { line: 2, px: 6 }, to: { line: 1, px: -6 } };
       shown = {
         ...FRAME,
@@ -694,11 +695,21 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
       act(() => root.render(app()));
       grid().getBoundingClientRect = () => DOMRect.fromRect({ x: 20, y: 10, width: AREA.width, height: AREA.height });
       const [own, over] = document.querySelectorAll<HTMLElement>(".deck__corner");
-      act(() => void own.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 737, clientY: 443 })));
+      own.getBoundingClientRect = () => DOMRect.fromRect({ x: 730, y: 430, width: 20, height: 20 });
+      over.getBoundingClientRect = () => DOMRect.fromRect({ x: 730, y: 437, width: 20, height: 20 });
+      // On the second's centre, caught by CORNER's handle.
+      act(() => void own.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 740, clientY: 447 })));
+      // 3 px under CORNER's centre, 4 over the second's — though 6 and 1
+      // off their crossings: a handle's centre counts, not its crossing.
+      act(() => void over.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 740, clientY: 443 })));
       await settle();
-      expect(shapes).toEqual([["ws-1", "team-1", { intent: { kind: "equalizeCorner", corner: { ...CORNER_ASK, down: below.between } }, asker: "divider" }]]);
-      act(() => void over.dispatchEvent(pointerEvent("pointerdown", { clientX: 737, clientY: 438, buttons: 1 })));
-      act(() => void window.dispatchEvent(pointerEvent("pointermove", { clientX: 747, clientY: 448, buttons: 1 })));
+      expect(shapes).toEqual([
+        ["ws-1", "team-1", { intent: { kind: "equalizeCorner", corner: { ...CORNER_ASK, down: below.between } }, asker: "divider" }],
+        ["ws-1", "team-1", { intent: { kind: "equalizeCorner", corner: CORNER_ASK }, asker: "divider" }],
+      ]);
+      // On CORNER's centre, caught by the second's handle over it.
+      act(() => void over.dispatchEvent(pointerEvent("pointerdown", { clientX: 740, clientY: 440, buttons: 1 })));
+      act(() => void window.dispatchEvent(pointerEvent("pointermove", { clientX: 750, clientY: 450, buttons: 1 })));
       await settle();
       expect(tracks).toEqual([{ kind: "corner", ...CORNER_ASK }]);
     });

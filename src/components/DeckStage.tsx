@@ -539,13 +539,13 @@ export function DeckStage({
                     corner nearest it, whichever handle lies on top. */}
                 {isActive &&
                   shown !== null &&
-                  cornerPlaces(shown.frame).map(({ key, style }) => (
+                  cornerPlaces(shown.frame).map(({ corner, key, style }) => (
                     <Corner
                       key={key}
                       style={style}
                       hint={CORNER_WORDS.hint}
-                      onPointerDown={(event) => drag.pressCorner(event, shown.frame)}
-                      onDoubleClick={(event) => drag.equalizeCorner(event, shown.frame)}
+                      onPointerDown={(event) => drag.pressCorner(event, shown.frame, corner)}
+                      onDoubleClick={(event) => drag.equalizeCorner(event, shown.frame, corner)}
                     />
                   ))}
                 {/* What a gesture says on the tiles, while its press's
