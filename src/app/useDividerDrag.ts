@@ -17,6 +17,12 @@
  *   the gesture moves rides — and the labels of the tiles whose words
  *   changed (`gestureView`) get their text and their dimming. Before the
  *   picture is in, the travel is kept and written once it is.
+ * - The gesture's line is one of the grid's box's own lines, which React
+ *   writes from the picture and writes again only where their values
+ *   change. As the picture goes, before React lays what follows, the line
+ *   is handed back as React wrote it: else a frame that lays a line of its
+ *   own where the gesture's stood, at the press's value, would keep the
+ *   travel there.
  * - Let go, the travel goes to the gesture's release; called off, the
  *   gesture is cancelled; ⌥ at the press moves the divider alone.
  * - A double-click asks the divider's split equal, ⌥ its own segment only.
@@ -34,7 +40,7 @@ import {
 } from "react";
 import type { Divider } from "../ipc/generated/arrangement/Divider";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
-import { gestureLine } from "../presentation/stage/stageCss";
+import { gestureLine, type LineProperty } from "../presentation/stage/stageCss";
 import { gestureView, trackPoint } from "../presentation/stage/trackPoint";
 import { STAGE_DRAG_START_PX, useDragManager } from "../ui/dragManager";
 import { useRuntimePart } from "./runtimeContext";
@@ -72,6 +78,14 @@ interface Written {
   dim: boolean;
 }
 
+/** The gesture's line written over the grid's own: on `grid`, while
+ * `shown` is pinned — and `line`, the property as React wrote it there. */
+interface Overwritten {
+  grid: HTMLElement;
+  shown: PinnedGesture;
+  line: LineProperty;
+}
+
 /** `press` over, the stage's press no more: no frame of it is written
  * after. */
 function over(press: Press, pressed: RefObject<Press | null>): void {
@@ -94,6 +108,15 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
   const labels = useRef(new Map<string, HTMLElement>());
   const written = useRef(new WeakMap<HTMLElement, Written>());
   const pressed = useRef<Press | null>(null);
+  const overwritten = useRef<Overwritten | null>(null);
+
+  /** The gesture's line handed back to the grid as React wrote it. */
+  const handBack = useCallback(() => {
+    const was = overwritten.current;
+    if (was === null) return;
+    overwritten.current = null;
+    was.grid.style.setProperty(was.line.name, was.line.value);
+  }, []);
 
   /** The press's travel written on the stage, if its picture is pinned. */
   const paint = useCallback(() => {
@@ -102,6 +125,9 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
     const grid = box.current;
     if (travel === null || shown === null || grid === null) return;
     const point = trackPoint(shown.track, travel);
+    const was = overwritten.current;
+    if (was !== null && (was.grid !== grid || was.shown !== shown)) handBack();
+    overwritten.current ??= { grid, shown, line: gestureLine(shown.frame, shown.track, 0) };
     const line = gestureLine(shown.frame, shown.track, point.by);
     grid.style.setProperty(line.name, line.value);
     for (const tile of gestureView(shown.track, point, shown.after, latest.current.nameOf)) {
@@ -113,7 +139,7 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
       if (was?.dim !== tile.dim) label.toggleAttribute("data-dim", tile.dim);
       written.current.set(label, { text, dim: tile.dim });
     }
-  }, [gesture]);
+  }, [gesture, handBack]);
 
   const press = useCallback(
     (event: ReactPointerEvent, divider: Divider) => {
@@ -179,6 +205,17 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
   useLayoutEffect(() => {
     paint();
   });
+
+  // The picture going — the gesture over, or another pinned — its line is
+  // handed back as the store tells it, before React renders what follows.
+  useEffect(
+    () =>
+      gesture.subscribe(() => {
+        const was = overwritten.current;
+        if (was !== null && was.shown !== gesture.getSnapshot()) handBack();
+      }),
+    [gesture, handBack],
+  );
 
   // The stage going ends its press quietly, and the gesture with it.
   useEffect(

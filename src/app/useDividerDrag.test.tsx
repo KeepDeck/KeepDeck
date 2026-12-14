@@ -361,6 +361,24 @@ describe("useDividerDrag — a divider dragged on the stage, through the app's d
     expect(shapes).toEqual([]);
   });
 
+  it("leaves the grid its own line as the picture goes, where the frame that follows lays the line the gesture rode", async () => {
+    // FRAME lays its third line across where the press's picture lays the
+    // gesture's, at the press: going back to FRAME, React writes nothing
+    // there.
+    const own = boundaryStyle(FRAME)["--kd-x2"];
+    await dragged(30);
+    expect(line()).toBe("calc(0.5 * 100% + 27px)");
+    release(30);
+    await settle();
+    expect(gesture.getSnapshot()).toBeNull();
+    expect(line()).toBe(own);
+    await dragged(-20);
+    expect(line()).toBe("calc(0.5 * 100% + -23px)");
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    expect(gesture.getSnapshot()).toBeNull();
+    expect(line()).toBe(own);
+  });
+
   it("is called off when the deck takes a member it stands between off the grid, and not another", async () => {
     await dragged(30);
     act(() => void deck.dispatch({ type: "toggleMinimize", wsId: "ws-1", paneId: "pane-3" }));
