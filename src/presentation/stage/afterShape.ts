@@ -11,7 +11,7 @@ import type { Outcome } from "../../ipc/generated/arrangement/Outcome";
 import type { Refusal } from "../../ipc/generated/arrangement/Refusal";
 import type { FrameFaultCode } from "../arrangementWords";
 import type { RevealSteps } from "../paneViewActions";
-import { endMaximizeOn, unhideOn, type UnhideSteps } from "./unhide";
+import { endMaximizeOn, settleLoneLoanOn, unhideOn, type UnhideSteps } from "./unhide";
 
 /** Where a shape's item was chosen: a team card's ⋯ (the team is not
  * open), the crumb's ⋯, or the plaque's Undo. */
@@ -42,10 +42,11 @@ export type ShapeResult =
 export type ShapeSteps = UnhideSteps & Pick<RevealSteps, "open">;
 
 /** The view after an outcome the machine did not refuse: the team opened
- * when its card asked — unless the person has opened a team since; the
- * members it brings back shown without the keyboard — the lead of lead +
- * others, those Undo unhides; the team's maximize ended, so the shape is
- * seen. */
+ * when its card asked — unless the person has opened a team since; a
+ * member on loan standing alone on its grid kept on the stage
+ * (`settleLoneLoanOn`), as a show keeps it; the members it brings back
+ * shown without the keyboard — the lead of lead + others, those Undo
+ * unhides; the team's maximize ended, so the shape is seen. */
 export function afterShapeOn(
   steps: ShapeSteps,
   workspaceId: string,
@@ -59,6 +60,10 @@ export function afterShapeOn(
   // team the person opened while the answer was on its way is the one
   // they are looking at.
   if (asker === "card" && steps.getSnapshot().viewByWs[workspaceId]?.teamOpen === undefined) steps.open(workspaceId, team);
+  // Before anyone comes back beside a loan the grid shows no maximize for:
+  // that maximize would spring up, and its end below send the member to
+  // the shelf the person never saw it leave.
+  settleLoneLoanOn(steps, workspaceId, team);
   for (const paneId of shownBy(outcome)) unhideOn(steps, workspaceId, paneId, "leave");
   // Every outcome, unchanged too: each item ends the maximize, so what it
   // made — or kept — is seen.

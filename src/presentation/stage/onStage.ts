@@ -19,16 +19,16 @@
  * tray — never empty the stage around it, and it is then the last, which a
  * minimize refuses (`minimizeRefusal`). Standing so alone (`loneLoan`), its
  * maximize is masked — a grid of one shows none — and the person sees a
- * plain tile: a show, a reveal or a newcomer that stands another member
- * beside it keeps it on the stage first (`settleLoneLoanOn`), so a
- * maximize the person never saw does not spring up only for its end to
- * send the member back to the shelf. One way still empties the stage
- * around it, as today around the last member on a grid: an agent closing
- * the last other member of its team. The deck drops a team of one's
- * spotlight (`closeAgent`), the loan with it, and the member goes back to
- * the shelf for its reasons — its chip under an empty stage, as when an
- * agent closes the last member on the grid while the others are
- * minimized. Its waking takes its tray reason off: asleep only, it is
+ * plain tile: a show, a reveal, a newcomer or an item of the team's shape
+ * that stands another member beside it keeps it on the stage first
+ * (`settleLoneLoanOn`), so a maximize the person never saw does not spring
+ * up only for its end to send the member back to the shelf. One way still
+ * empties the stage around it, as today around the last member on a grid:
+ * an agent closing the last other member of its team. The deck drops a
+ * team of one's spotlight (`closeAgent`), the loan with it, and the member
+ * goes back to the shelf for its reasons — its chip under an empty stage,
+ * as when an agent closes the last member on the grid while the others
+ * are minimized. Its waking takes its tray reason off: asleep only, it is
  * kept; minimized too, it stays on loan. The reasons are the session's —
  * the deck file keeps none — so a loan read back from it is a plain
  * maximize.

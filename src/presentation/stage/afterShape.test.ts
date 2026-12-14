@@ -129,3 +129,21 @@ describe("afterShapeOn with a member on loan to the maximize", () => {
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
   });
 });
+
+describe("afterShapeOn beside a member on loan to the maximize, alone on its grid", () => {
+  /** pane-3 minimized, on loan to team-1's maximize and selected, standing
+   * alone — pane-1 and pane-2 minimized: its maximize masked, a plain tile
+   * to the person. */
+  const lone = () => deckWith({ select: "pane-3", focus: ["pane-3"], minimized: ["pane-1", "pane-2", "pane-3"] });
+
+  it.each<[string, Shaped, string]>([
+    ["lead + others stands its lead", leadOthers, "pane-2"],
+    ["Undo unhides a member", { kind: "undone", unhide: ["pane-2"] }, "pane-1"],
+  ])("keeps it on the stage when %s beside it — no maximize the person never saw springs up only to send it to the shelf", (_, outcome, still) => {
+    const deck = lone();
+
+    afterShapeOn(stepsOn(deck), "ws-1", "team-1", outcome, "crumb");
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: [still] });
+  });
+});
