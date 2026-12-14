@@ -1565,30 +1565,38 @@ fn px_at(frame: &Frame, axis: Axis, edge: Edge, width: f64, height: f64) -> f64 
 }
 
 /// Whether the divider `arm` ends on the divider `through` of `frame`, laid
-/// with the gap `gap`: of the other axis, it reaches `through`'s line — up
-/// to it, or from a gap past it — where `through` stands across it.
-fn ends_on(frame: &Frame, gap: f64, arm: &Divider, through: &Divider) -> bool {
+/// with the gap `gap`, as the px of a box `width` by `height` tell it: of
+/// the other axis, an end of `arm` stands in `through`'s gap, and `arm`'s
+/// own gap lies inside `through`'s span.
+fn ends_on(
+    frame: &Frame,
+    gap: f64,
+    (width, height): (f64, f64),
+    arm: &Divider,
+    through: &Divider,
+) -> bool {
     if arm.axis == through.axis {
         return false;
     }
-    // `through` stands across `arm`'s axis: its edges are on `arm`'s lines.
-    let (width, height) = (1382.0, 870.0);
-    let stands = px_at(frame, arm.axis, on(arm.line, 0.0), width, height);
-    let (from, to) = (
-        px_at(frame, arm.axis, through.from, width, height),
-        px_at(frame, arm.axis, through.to, width, height),
-    );
-    (arm.to == on(through.line, 0.0) || arm.from == on(through.line, gap))
-        && from - EPSILON <= stands
-        && stands <= to + EPSILON
+    let px = |axis, edge| px_at(frame, axis, edge, width, height);
+    // `arm`'s ends are on `through`'s axis's lines, `through`'s span on
+    // `arm`'s.
+    let gap_starts = px(through.axis, on(through.line, 0.0));
+    let in_gap = |end: Edge| {
+        let at = px(through.axis, end);
+        gap_starts - EPSILON <= at && at <= gap_starts + gap + EPSILON
+    };
+    let stands = px(arm.axis, on(arm.line, 0.0));
+    let (from, to) = (px(arm.axis, through.from), px(arm.axis, through.to));
+    (in_gap(arm.from) || in_gap(arm.to)) && from - EPSILON <= stands && stands + gap <= to + EPSILON
 }
 
 /// That the corners of `frame`, laid with the gap `gap`, are where its
-/// dividers meet: each is dividers of the frame, on one line of each axis,
-/// one of which goes through it and the others end on it; no two stand at
-/// one point; and every divider that ends on one of the other axis is in a
-/// corner with it, once.
-fn assert_corners_meet(frame: &Frame, gap: f64, why: &str) {
+/// dividers meet in a box `width` by `height`: each is dividers of the
+/// frame, on one line of each axis, one of which goes through it and the
+/// others end on it; no two stand at one point; and every divider that ends
+/// on one of the other axis is in a corner with it, once.
+fn assert_corners_meet(frame: &Frame, gap: f64, area: (f64, f64), why: &str) {
     let divider = |between: &Between, axis: Axis| {
         *frame
             .dividers
@@ -1617,7 +1625,9 @@ fn assert_corners_meet(frame: &Frame, gap: f64, why: &str) {
             "{why}: a corner off one line of each axis: {corner:?}"
         );
         let goes_through = |through: &[Divider], arms: &[Divider]| match through {
-            [through] => arms.iter().all(|arm| ends_on(frame, gap, arm, through)),
+            [through] => arms
+                .iter()
+                .all(|arm| ends_on(frame, gap, area, arm, through)),
             _ => false,
         };
         assert!(
@@ -1634,7 +1644,7 @@ fn assert_corners_meet(frame: &Frame, gap: f64, why: &str) {
     let mut meetings = 0;
     for arm in &frame.dividers {
         for through in &frame.dividers {
-            if !ends_on(frame, gap, arm, through) {
+            if !ends_on(frame, gap, area, arm, through) {
                 continue;
             }
             meetings += 1;
@@ -1661,28 +1671,38 @@ fn assert_corners_meet(frame: &Frame, gap: f64, why: &str) {
     assert_eq!(arms, meetings, "{why}: {:?}", frame.corners);
 }
 
-/// Whatever the person's arrangement and the view — and in the even grid,
-/// whatever the team and its view: the corners are where the dividers meet.
-#[test]
-fn every_corner_is_where_dividers_end_on_one_that_goes_through() {
-    let chrome = uneven();
-    for seed in 0..64 {
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    /// Whatever the person's arrangement or the even grid, the team, its
+    /// view, the box and the gap: the corners are where the dividers meet,
+    /// as their px tell it — in a box where every tile has a size to tell.
+    #[test]
+    fn every_corner_is_where_dividers_end_on_one_that_goes_through(
+        seed in any::<u64>(),
+        n in 1u64..=12,
+        even in any::<bool>(),
+        width in 800.0f64..2600.0,
+        height in 500.0f64..1500.0,
+        gap in 2.0f64..=12.0,
+    ) {
+        let chrome = Chrome { gap, ..uneven() };
         let mut seeded = Seeded(seed);
-        let places: Vec<u64> = seeded.shuffled(&(1..=7).collect::<Vec<_>>());
-        let tree = tree_of(&ids(&places), &mut seeded);
+        let members: Vec<u64> = (1..=n).collect();
+        let places = seeded.shuffled(&members);
         let hidden: Vec<u64> = places
             .iter()
             .copied()
             .filter(|_| seeded.below(4) == 0)
             .collect();
-        let laid = arranged(&chrome, &ask(&[1, 2, 3, 4, 5, 6, 7], &hidden, None), tree);
-        assert_corners_meet(&laid, chrome.gap, &format!("seed {seed}"));
-    }
-    for n in 1..=16 {
-        let members: Vec<u64> = (1..=n).collect();
-        for hidden in [&[][..], &[1], &[2, n]] {
-            let laid = evenly(&chrome, &ask(&members, hidden, None));
-            assert_corners_meet(&laid, chrome.gap, &format!("{n} even, hidden {hidden:?}"));
-        }
+        let asked = ask(&members, &hidden, None);
+        let laid = if even {
+            evenly(&chrome, &asked)
+        } else {
+            arranged(&chrome, &asked, tree_of(&ids(&places), &mut seeded))
+        };
+        let sized = boxes(&laid, width, height);
+        prop_assume!(sized.iter().all(|tile| tile[2] > 0.0 && tile[3] > 0.0));
+        assert_corners_meet(&laid, gap, (width, height), &format!("{laid:?}"));
     }
 }

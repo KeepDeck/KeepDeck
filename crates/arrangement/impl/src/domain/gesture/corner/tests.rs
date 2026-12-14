@@ -16,7 +16,7 @@ use super::{
 use crate::domain::even::is_even;
 use crate::domain::frame::{frame, Between, FrameAsk, StageView};
 use crate::domain::machine::{update, AskId, Event, Intent, State};
-use crate::domain::shape::tests::{leaf, split};
+use crate::domain::shape::tests::{leaf, split, tree_of, Seeded};
 use crate::domain::shape::{Axis, Shape, Tree};
 use crate::domain::tile::tests::{CELL, CHROME};
 
@@ -833,16 +833,93 @@ proptest! {
             down: met.down[0],
             alone,
         };
-        let tracks = laid(&state, &asked);
-        let way = |track: &Track, toward: f64| {
-            if toward > 0.0 { track.after.clone() } else { track.before.clone() }
-        };
-        let (across, down) = (way(&tracks.across, toward.0), way(&tracks.down, toward.1));
-        let d = (travel(&across, place.0, along.0), travel(&down, place.1, along.1));
-        let by = (toward.0 * boundary(&across, d.0), toward.1 * boundary(&down, d.1));
-        let even = equal_at(&state, &asked);
-        prop_assume!((by.0 - even.0).abs() > 6.0 + 1e-6);
-        prop_assume!((by.1 - even.1).abs() > 6.0 + 1e-6);
-        assert_kept(&state, &asked, d, toward);
+        kept_on_the_way(&state, &asked, toward, place, along)?;
     }
+
+    /// Whatever the person's arrangement, its members off the tiles, the
+    /// stage and the corner: without ⌥ each boundary rides its own
+    /// divider's track, to the bit; and released anywhere short of a
+    /// release past the least size — further than 6 px from where its own
+    /// pair's two parts are equal — the two tracks keep their promise.
+    #[test]
+    fn in_any_arrangement_a_corner_rides_its_dividers_tracks_and_keeps_their_promise(
+        seed in any::<u64>(),
+        n in 3u64..=10,
+        width in 800u32..=2600,
+        height in 500u32..=1500,
+        pressed in 0usize..16,
+        toward in (prop::sample::select(vec![-1.0, 1.0]), prop::sample::select(vec![-1.0, 1.0])),
+        place in (0usize..3, 0usize..3),
+        along in (0.0f64..1.0, 0.0f64..1.0),
+        alone in any::<bool>(),
+    ) {
+        let mut seeded = Seeded(seed);
+        let members: Vec<u64> = (1..=n).collect();
+        let places = seeded.shuffled(&members);
+        let tree = tree_of(&ids(&places), &mut seeded);
+        let hidden: Vec<u64> = places
+            .iter()
+            .copied()
+            .filter(|_| seeded.below(5) == 0)
+            .collect();
+        let state = holding(Shape::Custom(tree), &members, CELL);
+        let area = StageArea {
+            width: f64::from(width),
+            height: f64::from(height),
+        };
+        let team = ask(&members, &hidden, (1, 2), area, false).frame;
+        let shown = frame(&CHROME, &team, &state.shape_of(&team.team, &team.members));
+        prop_assume!(!shown.corners.is_empty());
+        let met = &shown.corners[pressed % shown.corners.len()];
+        let asked = CornerAsk {
+            frame: team,
+            area,
+            across: met.across[0],
+            down: met.down[0],
+            alone,
+        };
+        if !alone {
+            let tracks = laid(&state, &asked);
+            prop_assert_eq!(tracks.across, divider_track(&state, &asked, met.across[0]));
+            prop_assert_eq!(tracks.down, divider_track(&state, &asked, met.down[0]));
+        }
+        kept_on_the_way(&state, &asked, toward, place, along)?;
+    }
+}
+
+/// The corner `asked` names in `state` released where the cursor stands
+/// each boundary — at `place` of its way `toward`, `along` it ([`travel`]),
+/// short of a release past the least size — every tile holds the grid its
+/// two tracks promised it there ([`assert_kept`]). A boundary within 6 px
+/// of where its own pair's two parts are equal is no case: a release there
+/// stands the pair equal.
+fn kept_on_the_way(
+    state: &State,
+    asked: &CornerAsk,
+    toward: (f64, f64),
+    place: (usize, usize),
+    along: (f64, f64),
+) -> Result<(), TestCaseError> {
+    let tracks = laid(state, asked);
+    let way = |track: &Track, toward: f64| {
+        if toward > 0.0 {
+            track.after.clone()
+        } else {
+            track.before.clone()
+        }
+    };
+    let (across, down) = (way(&tracks.across, toward.0), way(&tracks.down, toward.1));
+    let d = (
+        travel(&across, place.0, along.0),
+        travel(&down, place.1, along.1),
+    );
+    let by = (
+        toward.0 * boundary(&across, d.0),
+        toward.1 * boundary(&down, d.1),
+    );
+    let even = equal_at(state, asked);
+    prop_assume!((by.0 - even.0).abs() > 6.0 + 1e-6);
+    prop_assume!((by.1 - even.1).abs() > 6.0 + 1e-6);
+    assert_kept(state, asked, d, toward);
+    Ok(())
 }
