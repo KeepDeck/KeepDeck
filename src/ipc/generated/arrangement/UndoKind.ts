@@ -4,6 +4,6 @@ import type { PaneId } from "../lifecycle/PaneId";
 /**
  * What a team's Undo takes back: the even grid chosen, lead + others
  * around `lead`, the members a gesture minimised (`panes`), or a divider
- * dragged or double-clicked (`Resized`).
+ * or a corner dragged or double-clicked (`Resized`).
  */
 export type UndoKind = { "kind": "evenGrid" } | { "kind": "leadOthers", lead: PaneId, } | { "kind": "minimized", panes: Array<PaneId>, } | { "kind": "resized" };

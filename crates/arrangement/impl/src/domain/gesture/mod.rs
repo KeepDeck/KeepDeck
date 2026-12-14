@@ -59,7 +59,10 @@
 //!   its own divider's track is — but that with ⌥ every divider of its axis
 //!   that meets there moves. A release past a least size minimizes the
 //!   sides of the ways past it, both boundaries' together when both are,
-//!   the members of each once, in the deck's order ([`corner`]).
+//!   the members of each once, in the deck's order. Released short of it,
+//!   each boundary moves the shares of its pairs by its own travel and
+//!   stands them equal by its own pair, the two in one tree; double-clicked,
+//!   both even their splits out ([`corner`]).
 //!
 //! [`fix`]: super::fix::fix
 
@@ -367,8 +370,17 @@ pub fn released(
 ) -> Option<Tree> {
     let picture = picture(chrome, shape, &ask.frame)?;
     let press = press(&picture, &[ask.between], ask.alone, chrome.gap, &ask.area)?;
+    reshaped(&picture, |tree| {
+        shares_on(&press, tree, &ask.area, cell, by)
+    })
+}
+
+/// The tree of `picture` once a gesture is laid on a copy of it by `lay`.
+/// None when that changes nothing: the gesture laid nothing, moved no
+/// weight, or left a part with none.
+fn reshaped(picture: &Picture, lay: impl FnOnce(&mut Tree) -> Option<()>) -> Option<Tree> {
     let mut tree = picture.tree.clone();
-    shares_on(&press, &mut tree, &ask.area, cell, by)?;
+    lay(&mut tree)?;
     (tree != picture.tree && tree.valid()).then_some(tree)
 }
 
@@ -420,9 +432,7 @@ fn shares_on(
 pub fn equalized(shape: &Shape, chrome: &Chrome, ask: &TrackAsk) -> Option<Tree> {
     let picture = picture(chrome, shape, &ask.frame)?;
     let press = press(&picture, &[ask.between], ask.alone, chrome.gap, &ask.area)?;
-    let mut tree = picture.tree.clone();
-    evened_on(&press, &mut tree)?;
-    (tree != picture.tree).then_some(tree)
+    reshaped(&picture, |tree| evened_on(&press, tree))
 }
 
 /// Lay on `tree` the double-click of `press`: the split of each moving pair
@@ -641,8 +651,13 @@ fn split_between(tree: &mut Tree, between: Between) -> Option<(&mut [Part], usiz
 /// Two neighbours weighing `first` and `second` with `moved` of weight
 /// gone from the second to the first: their sum the same to the bit — the
 /// larger of the two as the move makes it, the smaller what it leaves of
-/// the sum, a difference a float holds exactly.
+/// the sum, a difference a float holds exactly. With none moved, the two as
+/// they weigh, to the bit: a boundary of a corner that did not go leaves
+/// its pairs as they stand.
 fn shifted(first: f64, second: f64, moved: f64) -> (f64, f64) {
+    if moved == 0.0 {
+        return (first, second);
+    }
     let sum = first + second;
     let (grown, shrunk) = (first + moved, second - moved);
     if grown >= shrunk {

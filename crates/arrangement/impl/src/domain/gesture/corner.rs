@@ -1,18 +1,23 @@
 //! A corner's gesture: the two boundaries that meet where the person
 //! presses, each on the track its own divider follows the cursor by — laid
-//! by the same rules, from one picture of the team.
+//! by the same rules, from one picture of the team — and released, or
+//! double-clicked, into one tree.
 
 #[cfg(test)]
 mod tests;
 
 use keepdeck_lifecycle_api::PaneId;
-use keepdeck_terminal_api::StageArea;
+use keepdeck_terminal_api::{CellFacts, StageArea};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{picture, press, track_of, Track, TrackRefusal};
+use super::{
+    evened_on, picture, press, reshaped, shares_on, track_of, Picture, Press, Track, TrackRefusal,
+};
+use crate::domain::chrome::Chrome;
 use crate::domain::frame::{Between, FrameAsk};
 use crate::domain::machine::State;
+use crate::domain::shape::{Shape, Tree};
 
 /// What the page asks of a corner it pressed: the team's `frame` as the
 /// stage shows it, the stage's `area`, the corner — a divider of each axis
@@ -64,6 +69,16 @@ pub enum Toward {
     After,
 }
 
+/// A corner's release: each boundary's travel from the press, px — the
+/// vertical one's along x (`across`), the horizontal one's along y
+/// (`down`), as each one's track takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, TS)]
+#[ts(export, export_to = "arrangement/")]
+pub struct CornerBy {
+    pub across: f64,
+    pub down: f64,
+}
+
 /// Each way a release may leave the two boundaries past their least size:
 /// one boundary past, the other not — then both.
 const PASTS: [(Option<Toward>, Option<Toward>); 8] = [
@@ -87,18 +102,9 @@ pub fn corner_track(state: &State, rev: u64, ask: &CornerAsk) -> Result<CornerTr
     let cell = state.cell.as_ref().ok_or(TrackRefusal::NoCell)?;
     let shape = state.shape_of(&ask.frame.team, &ask.frame.members);
     let picture = picture(chrome, &shape, &ask.frame).ok_or(TrackRefusal::NoCorner)?;
-    let corner = picture
-        .frame
-        .corners
-        .iter()
-        .find(|corner| corner.across.contains(&ask.across) && corner.down.contains(&ask.down))
-        .ok_or(TrackRefusal::NoCorner)?;
-    let along = |seeds: &[Between]| {
-        let press = press(&picture, seeds, ask.alone, chrome.gap, &ask.area)?;
-        track_of(&press, rev, &ask.area, cell)
-    };
-    let across = along(&corner.across).ok_or(TrackRefusal::NoCorner)?;
-    let down = along(&corner.down).ok_or(TrackRefusal::NoCorner)?;
+    let (across, down) = presses(&picture, ask, chrome.gap).ok_or(TrackRefusal::NoCorner)?;
+    let laid = |press: &Press| track_of(press, rev, &ask.area, cell).ok_or(TrackRefusal::NoCorner);
+    let (across, down) = (laid(&across)?, laid(&down)?);
     let past = PASTS
         .iter()
         .map(|&(on_across, on_down)| CornerPast {
@@ -115,6 +121,57 @@ pub fn corner_track(state: &State, rev: u64, ask: &CornerAsk) -> Result<CornerTr
         across,
         down,
         past,
+    })
+}
+
+/// The presses, in `picture`, of the corner `ask` names: in the frame's
+/// corner where the dividers asked meet, the dividers of each axis that
+/// meet there, the first of them its own — `across`, then `down` — moving
+/// `alone` or with the boundaries linked to them across the chrome's
+/// `gap`. None when the frame has no such corner.
+fn presses<'a>(picture: &'a Picture, ask: &CornerAsk, gap: f64) -> Option<(Press<'a>, Press<'a>)> {
+    let corner =
+        picture.frame.corners.iter().find(|corner| {
+            corner.across.contains(&ask.across) && corner.down.contains(&ask.down)
+        })?;
+    let along = |seeds: &[Between]| press(picture, seeds, ask.alone, gap, &ask.area);
+    Some((along(&corner.across)?, along(&corner.down)?))
+}
+
+/// The tree of a team in `shape` once the corner `ask` names is released
+/// with each boundary `by` px from the press, laid with `chrome` as the
+/// press's picture was: each boundary released as its own divider's is,
+/// by its own travel — standing its pairs equal by its own pair, as far as
+/// its track counted with `cell` reaches — the two on one tree. A
+/// boundary's pairs stand in splits of its own axis, so neither touches
+/// the other's. None when that changes nothing: no such corner, no weight
+/// moved, or a part left with none.
+pub fn corner_released(
+    shape: &Shape,
+    chrome: &Chrome,
+    cell: &CellFacts,
+    ask: &CornerAsk,
+    by: CornerBy,
+) -> Option<Tree> {
+    let picture = picture(chrome, shape, &ask.frame)?;
+    let (across, down) = presses(&picture, ask, chrome.gap)?;
+    reshaped(&picture, |tree| {
+        shares_on(&across, tree, &ask.area, cell, by.across)?;
+        shares_on(&down, tree, &ask.area, cell, by.down)
+    })
+}
+
+/// The tree of a team in `shape` once the corner `ask` names is
+/// double-clicked, laid with `chrome` as the stage shows it: the split of
+/// each moving pair of both boundaries with its parts — the hidden ones
+/// too — weighing their mean, on one tree. None when that changes nothing:
+/// no such corner, or every such split even already.
+pub fn corner_equalized(shape: &Shape, chrome: &Chrome, ask: &CornerAsk) -> Option<Tree> {
+    let picture = picture(chrome, shape, &ask.frame)?;
+    let (across, down) = presses(&picture, ask, chrome.gap)?;
+    reshaped(&picture, |tree| {
+        evened_on(&across, tree)?;
+        evened_on(&down, tree)
     })
 }
 

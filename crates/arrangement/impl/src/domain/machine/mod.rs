@@ -55,13 +55,14 @@
 //!   its step kept; another is the team's, and its step is the shape before
 //!   it — as it was reconciled — and what changed it.
 //! - A DIVIDER'S GESTURE RESHAPES ITS TEAM. A divider released, or
-//!   double-clicked, gives the team the tree its gesture lays — on the even
-//!   grid, or a row this build cannot read, the tree its picture is fixed
-//!   as — reconciled with the members, the even grid if it is one, its
-//!   step the shape before it; a gesture that lays nothing new changes
-//!   nothing, its step kept. A side released past its least size changes
-//!   no shape: the members of it still on the team are the team's step.
-//!   Each waits for the shapes' file, as the ⋯'s items do.
+//!   double-clicked — or a corner, both its boundaries in one step — gives
+//!   the team the tree its gesture lays — on the even grid, or a row this
+//!   build cannot read, the tree its picture is fixed as — reconciled with
+//!   the members, the even grid if it is one, its step the shape before
+//!   it; a gesture that lays nothing new changes nothing, its step kept. A
+//!   side released past its least size changes no shape: the members of it
+//!   still on the team are the team's step. Each waits for the shapes'
+//!   file, as the ⋯'s items do.
 //! - UNDO TAKES BACK ONE STEP. A team's step — its shape before a change, or
 //!   the members a gesture minimised — is reconciled with its members as its
 //!   shape is, and taken back once; with none, Undo is refused. A team holds
@@ -92,6 +93,7 @@ use ts_rs::TS;
 pub use super::reconcile::Member;
 
 use super::chrome::{Chrome, Reference};
+use super::gesture::corner::{corner_equalized, corner_released, CornerAsk, CornerBy};
 use super::gesture::{equalized, released, TrackAsk};
 use super::lead::{lead_of, lead_others};
 use super::offers::{self, offers, Offers};
@@ -282,8 +284,14 @@ pub enum Intent {
     Resize { track: TrackAsk, by: f64 },
     /// The divider `track` names double-clicked: its split's parts equal.
     Equalize { track: TrackAsk },
-    /// A divider's side released past its least size: these members
-    /// minimized.
+    /// The corner `corner` names released with each boundary `by` px from
+    /// the press.
+    ResizeCorner { corner: CornerAsk, by: CornerBy },
+    /// The corner `corner` names double-clicked: both boundaries' splits
+    /// equal.
+    EqualizeCorner { corner: CornerAsk },
+    /// A divider's side — or a corner's sides — released past its least
+    /// size: these members minimized.
     GestureMinimized { panes: Vec<PaneId> },
 }
 
@@ -341,7 +349,7 @@ pub enum Refusal {
 
 /// What a team's Undo takes back: the even grid chosen, lead + others
 /// around `lead`, the members a gesture minimised (`panes`), or a divider
-/// dragged or double-clicked (`Resized`).
+/// or a corner dragged or double-clicked (`Resized`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "arrangement/")]
@@ -736,6 +744,23 @@ fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State
                 .chrome
                 .as_ref()
                 .and_then(|chrome| equalized(&current, chrome, &track));
+            resized(state, ask, team, current, laid, &panes)
+        }),
+        Intent::ResizeCorner { corner, by } => offers::read_first(read).map(|()| {
+            let current = current();
+            let laid = state
+                .chrome
+                .as_ref()
+                .zip(state.cell.as_ref())
+                .and_then(|(chrome, cell)| corner_released(&current, chrome, cell, &corner, by));
+            resized(state, ask, team, current, laid, &panes)
+        }),
+        Intent::EqualizeCorner { corner } => offers::read_first(read).map(|()| {
+            let current = current();
+            let laid = state
+                .chrome
+                .as_ref()
+                .and_then(|chrome| corner_equalized(&current, chrome, &corner));
             resized(state, ask, team, current, laid, &panes)
         }),
         Intent::GestureMinimized { panes: minimized } => offers::read_first(read)

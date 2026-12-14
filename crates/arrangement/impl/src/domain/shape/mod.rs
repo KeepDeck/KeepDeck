@@ -78,7 +78,7 @@ pub enum Shape {
 }
 
 /// What changed a team's shape: the even grid chosen, lead + others around
-/// `lead`, or a divider dragged or double-clicked (`Resized`).
+/// `lead`, or a divider or a corner dragged or double-clicked (`Resized`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
     EvenGrid,

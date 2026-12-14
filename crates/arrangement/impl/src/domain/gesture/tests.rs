@@ -118,7 +118,7 @@ fn five(state: &State, at: (u64, u64)) -> Track {
 
 /// The grid `pane`'s tile holds with the boundary `by` from the press, as
 /// the page reads the track: the last of its grids from at most `by`.
-fn grid_of(track: &Track, pane: u64, by: f64) -> Grid {
+pub(super) fn grid_of(track: &Track, pane: u64, by: f64) -> Grid {
     let tile = track
         .grids
         .iter()
@@ -135,7 +135,7 @@ fn grid_of(track: &Track, pane: u64, by: f64) -> Grid {
 /// Where the boundary stands with the cursor `d` along `way`, as the page
 /// reads the track: on the last piece from at most `d`, never past the
 /// least size.
-fn boundary(way: &Way, d: f64) -> f64 {
+pub(super) fn boundary(way: &Way, d: f64) -> f64 {
     let piece = way
         .pieces
         .iter()
@@ -145,7 +145,7 @@ fn boundary(way: &Way, d: f64) -> f64 {
     (piece.at + piece.rate * (d - piece.from)).min(way.least)
 }
 
-fn grid(cols: u16, rows: u16) -> Grid {
+pub(super) fn grid(cols: u16, rows: u16) -> Grid {
     Grid { cols, rows }
 }
 
@@ -756,7 +756,7 @@ fn no_chrome_no_cell_or_no_such_divider_is_no_track() {
 
 /// The weights of the parts of `tree`'s split that holds `pane` among its
 /// parts' leaves, in their order.
-fn weights_beside(tree: &Tree, pane: u64) -> Vec<f64> {
+pub(super) fn weights_beside(tree: &Tree, pane: u64) -> Vec<f64> {
     let Tree::Split { parts, .. } = tree else {
         panic!("no split holds {pane}: {tree:?}");
     };
@@ -1036,7 +1036,7 @@ fn released_by_the_machine(state: &State, asked: &TrackAsk, by: f64) -> State {
 
 /// The grid each tile of team 1 holds in the frame the stage shows it in as
 /// `asked` lays it, counted at its area: the cells its terminal is sized to.
-fn cells_shown(state: &State, asked: &TrackAsk) -> Vec<(PaneId, Grid)> {
+pub(super) fn cells_shown(state: &State, asked: &TrackAsk) -> Vec<(PaneId, Grid)> {
     let asks = std::slice::from_ref(&asked.frame);
     let shown = framed(state, 1, asks, Some(asked.area)).expect("a frame");
     shown.frames[0]

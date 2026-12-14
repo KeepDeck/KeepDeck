@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::domain::chrome::Padding;
 use crate::domain::frame::{Between, FrameAsk, StageView};
+use crate::domain::gesture::corner::{CornerAsk, CornerBy};
 use crate::domain::lead::lead_others;
 use crate::domain::offers::{Offer, Offers};
 use crate::domain::shape::tests::{leaf, split};
@@ -1566,6 +1567,10 @@ fn an_intent_asked_before_the_shapes_file_is_read_is_refused_and_the_file_s_row_
             Intent::Undo,
             resize(divider(), 98.2),
             Intent::Equalize { track: divider() },
+            resize_corner(nine_ten_eleven(), 98.2, 40.0),
+            Intent::EqualizeCorner {
+                corner: nine_ten_eleven(),
+            },
             Intent::GestureMinimized {
                 panes: panes(&[10]),
             },
@@ -1955,6 +1960,151 @@ fn a_double_click_on_a_split_even_already_changes_nothing() {
     }
 }
 
+// A corner's gesture.
+
+/// The ask of the corner of team `name` of the members `ids`, every one on
+/// a tile, where the divider between `across.0` and `across.1` meets the one
+/// between `down.0` and `down.1`, its boundaries moving with those linked to
+/// them, at [`AREA`].
+fn corner(name: &str, ids: &[u64], across: (u64, u64), down: (u64, u64)) -> CornerAsk {
+    let TrackAsk {
+        frame,
+        area,
+        between,
+        alone,
+    } = divider(name, ids, &[], across, false);
+    CornerAsk {
+        frame,
+        area,
+        across: between,
+        down: Between {
+            before: PaneId(down.0),
+            after: PaneId(down.1),
+        },
+        alone,
+    }
+}
+
+fn resize_corner(corner: CornerAsk, across: f64, down: f64) -> Intent {
+    Intent::ResizeCorner {
+        corner,
+        by: CornerBy { across, down },
+    }
+}
+
+/// The corner of team C where the divider between 9 and 10 ends on the
+/// one between the rows, 10 over 11.
+fn nine_ten_eleven() -> CornerAsk {
+    corner(C, &[9, 10, 11], (9, 10), (10, 11))
+}
+
+/// [`chromed`] with team C of four in the even grid: 9 and 10 over 11 and
+/// 12 — and its corner, a cross.
+fn c_of_four() -> (State, CornerAsk) {
+    let mut state = chromed();
+    state.rosters.insert(team(C), members(&[9, 10, 11, 12]));
+    (state, corner(C, &[9, 10, 11, 12], (9, 10), (10, 11)))
+}
+
+/// The weights of team C's rows in its arrangement, `shape`, and of the
+/// two side by side in each.
+fn c_rows(shape: &Shape) -> (Vec<f64>, Vec<Vec<f64>>) {
+    let Shape::Custom(Tree::Split { parts, .. }) = shape else {
+        panic!("an arrangement: {shape:?}");
+    };
+    let across = |tree: &Tree| match tree {
+        Tree::Split { parts, .. } => parts.iter().map(|part| part.weight).collect(),
+        Tree::Leaf { .. } => panic!("a row of two: {shape:?}"),
+    };
+    (
+        parts.iter().map(|part| part.weight).collect(),
+        parts.iter().map(|part| across(&part.tree)).collect(),
+    )
+}
+
+#[test]
+fn a_corner_released_on_the_even_grid_moves_both_boundaries_in_one_step_undo_takes_both_back() {
+    let (before, cross) = c_of_four();
+    // 98.2 px of the pairs' 982 across, a tenth of their weight; 29.4 of
+    // the rows' 588 down, a twentieth of theirs.
+    let (state, effects) = stepped(&before, ask(C, resize_corner(cross, 98.2, 29.4)));
+    assert_eq!(effects, [resized()]);
+    let row = &state.rows[&team(C)];
+    let (rows, sides) = c_rows(&row.shape);
+    assert_eq!(rows[0] + rows[1], 2.0, "the rows' sum");
+    assert!((rows[0] - 1.1).abs() < 1e-12, "{rows:?}");
+    for pair in &sides {
+        assert_eq!(pair[0] + pair[1], 2.0, "the pair's sum");
+        assert!((pair[0] - 1.2).abs() < 1e-12, "{sides:?}");
+    }
+    assert_eq!(
+        row.undo,
+        Some(Step::Shape {
+            before: Shape::Even,
+            by: Change::Resized,
+        })
+    );
+    assert_eq!(state.rev, before.rev + 1, "written once");
+    others_stay(&before, &state, C);
+    let (state, effects) = stepped(&state, undo(C));
+    assert_eq!(effects, [undone(&[])]);
+    assert_eq!(state.rows.get(&team(C)), None, "the even grid again");
+}
+
+#[test]
+fn a_corner_released_within_6_px_of_where_it_stands_moves_only_its_other_boundary() {
+    let (before, cross) = c_of_four();
+    for (across, down) in [(5.9, -5.9), (-5.9, 5.9), (0.0, 0.0)] {
+        let next = update(&before, ask(C, resize_corner(cross.clone(), across, down)));
+        assert_eq!(next.state, None, "{across}, {down}");
+        assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+    }
+    // Within 6 px across, 29.4 px down: the boundaries across stand, even.
+    let (state, effects) = stepped(&before, ask(C, resize_corner(cross.clone(), 5.9, 29.4)));
+    assert_eq!(effects, [resized()]);
+    let (rows, sides) = c_rows(&state.rows[&team(C)].shape);
+    assert!((rows[0] - 1.1).abs() < 1e-12, "{rows:?}");
+    assert_eq!(sides, [[1.0, 1.0], [1.0, 1.0]]);
+    // And the other way round.
+    let (state, _) = stepped(&before, ask(C, resize_corner(cross, 98.2, -5.9)));
+    let (rows, sides) = c_rows(&state.rows[&team(C)].shape);
+    assert_eq!(rows, [1.0, 1.0]);
+    assert!((sides[0][0] - 1.2).abs() < 1e-12, "{sides:?}");
+}
+
+#[test]
+fn a_corner_double_clicked_evens_both_boundaries_splits_out_in_one_step() {
+    let (mut before, cross) = c_of_four();
+    let row = |pair: [u64; 2]| {
+        split(
+            Axis::Across,
+            vec![(1.2, leaf(pair[0])), (0.8, leaf(pair[1]))],
+        )
+    };
+    let uneven = split(Axis::Down, vec![(1.3, row([9, 10])), (0.7, row([11, 12]))]);
+    before.rows.insert(team(C), custom(uneven.clone()));
+    let equalize = || Intent::EqualizeCorner {
+        corner: cross.clone(),
+    };
+    let (state, effects) = stepped(&before, ask(C, equalize()));
+    assert_eq!(effects, [resized()]);
+    assert_eq!(
+        state.rows[&team(C)],
+        Row {
+            shape: Shape::Even,
+            undo: Some(Step::Shape {
+                before: Shape::Custom(uneven),
+                by: Change::Resized,
+            }),
+        }
+    );
+    others_stay(&before, &state, C);
+    // Even already: nothing.
+    let next = update(&state, ask(C, equalize()));
+    assert_eq!(next.state, None);
+    assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+}
+
 #[test]
 fn a_side_minimised_by_a_gesture_is_the_step_of_the_members_on_the_team_the_shape_kept() {
     let before = world();
@@ -2026,6 +2176,10 @@ fn a_gesture_before_the_shapes_file_is_read_is_refused_and_changes_nothing() {
     for intent in [
         resize(nine_ten(), 50.0),
         Intent::Equalize { track: nine_ten() },
+        resize_corner(nine_ten_eleven(), 50.0, 40.0),
+        Intent::EqualizeCorner {
+            corner: nine_ten_eleven(),
+        },
         Intent::GestureMinimized {
             panes: panes(&[10]),
         },
@@ -2053,19 +2207,28 @@ fn a_gesture_asked_with_no_chrome_held_changes_nothing() {
     for intent in [
         resize(nine_ten(), 50.0),
         Intent::Equalize { track: nine_ten() },
+        resize_corner(nine_ten_eleven(), 50.0, 40.0),
+        Intent::EqualizeCorner {
+            corner: nine_ten_eleven(),
+        },
     ] {
         let next = update(&before, ask(C, intent));
         assert_eq!(next.state, None);
         assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
     }
-    // A release with no cell held: no way to tell where its track reaches.
+    // A release with no cell held: no way to tell where its tracks reach.
     let uncelled = State {
         chrome: Some(chrome(6.0)),
         ..before
     };
-    let next = update(&uncelled, ask(C, resize(nine_ten(), 50.0)));
-    assert_eq!(next.state, None);
-    assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+    for intent in [
+        resize(nine_ten(), 50.0),
+        resize_corner(nine_ten_eleven(), 50.0, 40.0),
+    ] {
+        let next = update(&uncelled, ask(C, intent));
+        assert_eq!(next.state, None);
+        assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+    }
 }
 
 #[test]
@@ -2089,6 +2252,19 @@ fn the_page_s_intents_read_as_it_sends_them() {
         read(r#"{"kind":"gestureMinimized","panes":["pane-10","pane-11"]}"#),
         Intent::GestureMinimized {
             panes: panes(&[10, 11])
+        }
+    );
+    let corner = r#"{"frame":{"team":"team-c","members":["pane-9","pane-10","pane-11"],"view":{"hidden":[],"maximized":null}},"area":{"width":1000,"height":600},"across":{"before":"pane-9","after":"pane-10"},"down":{"before":"pane-10","after":"pane-11"},"alone":false}"#;
+    assert_eq!(
+        read(&format!(
+            r#"{{"kind":"resizeCorner","corner":{corner},"by":{{"across":-12.5,"down":40}}}}"#
+        )),
+        resize_corner(nine_ten_eleven(), -12.5, 40.0)
+    );
+    assert_eq!(
+        read(&format!(r#"{{"kind":"equalizeCorner","corner":{corner}}}"#)),
+        Intent::EqualizeCorner {
+            corner: nine_ten_eleven()
         }
     );
 }
