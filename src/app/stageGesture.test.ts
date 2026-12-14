@@ -1,0 +1,300 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { teamedWorkspace } from "../domain/deck/reducer.testSupport";
+import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
+import type { Intent } from "../ipc/generated/arrangement/Intent";
+import type { TrackAsk } from "../ipc/generated/arrangement/TrackAsk";
+import type { StageArea } from "../ipc/generated/terminal/StageArea";
+import { log } from "../ipc/log";
+import type { ShapeAsk, ShapeResult } from "../presentation/stage/afterShape";
+import type { StageFrame } from "../presentation/stage/frameKey";
+import { riddenFrame } from "../presentation/stage/stageCss";
+import { frameDoor, shownFrame as doorFrame } from "./stageFrames.test-support";
+import { createStageGesture, shownFrame, type PinnedGesture } from "./stageGesture";
+import { GESTURE_TEAM as ASK, PRESS, trackAt, trackDoor } from "./stageGesture.test-support";
+import { createStageMeasure } from "./stageMeasure";
+
+/** The stage's area as the surface last measured it. */
+const AREA: StageArea = { width: 1440, height: 860 };
+
+/** What the press asks of the track door. */
+const TRACK_ASK: TrackAsk = { frame: ASK, area: AREA, between: PRESS.between, alone: false };
+
+/** ASK as a minimize of pane-1 would leave it, and of the stack of pane-2
+ * and pane-3 (trackAt). */
+const BEFORE_GONE: FrameAsk = { ...ASK, view: { hidden: ["pane-1"], maximized: null } };
+const AFTER_GONE: FrameAsk = { ...ASK, view: { hidden: ["pane-2", "pane-3"], maximized: null } };
+
+/** Past every promise and timer queued so far. */
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+const disposals: (() => void)[] = [];
+afterEach(() => {
+  for (const dispose of disposals.splice(0)) dispose();
+  vi.restoreAllMocks();
+});
+
+/** Where the gesture asks a team's shape: each item asked, in order, and
+ * ended only when the case ends it — as the stage's writer ends one once
+ * its view is written. */
+function stageOf() {
+  const asked: [string, string, ShapeAsk][] = [];
+  const ends: (() => void)[] = [];
+  return {
+    stage: {
+      shape(workspaceId: string, team: string, ask: ShapeAsk): Promise<ShapeResult> {
+        asked.push([workspaceId, team, ask]);
+        return new Promise((resolve) => ends.push(() => resolve({ kind: "unanswered" })));
+      },
+    },
+    asked,
+    end() {
+      for (const end of ends.splice(0)) end();
+    },
+  };
+}
+
+/** The gesture over test doors, the stage measured at AREA unless the case
+ * says it was not; each change it told, as whether it holds and the
+ * picture pinned. */
+function rig({ measured = true } = {}) {
+  const tracks = trackDoor();
+  const frames = frameDoor();
+  const areas: (StageArea | undefined)[] = [];
+  const shapes = stageOf();
+  const measure = createStageMeasure();
+  if (measured) measure.set({ area: AREA, n: 1, dock: false });
+  const gesture = createStageGesture({
+    track: tracks.door,
+    frame: (asks, area) => {
+      areas.push(area);
+      return frames.door(asks, area);
+    },
+    stage: shapes.stage,
+    measure,
+  });
+  const heard: [boolean, PinnedGesture | null][] = [];
+  gesture.subscribe(() => heard.push([gesture.held(), gesture.getSnapshot()]));
+  disposals.push(gesture.dispose);
+  return { gesture, tracks, frames, areas, shapes, heard };
+}
+
+/** A rig whose gesture began on PRESS and has its picture pinned. */
+async function pinned() {
+  const deck = rig();
+  deck.gesture.start(PRESS);
+  await flush();
+  if (deck.gesture.getSnapshot() === null) throw new Error("nothing pinned");
+  deck.heard.splice(0);
+  return deck;
+}
+
+describe("a divider's gesture over the stage", () => {
+  it("holds the terminals from its start, asks the track and then the press's frames at the stage's area, and pins the picture once both are in", async () => {
+    const deck = rig();
+    deck.frames.hold();
+
+    deck.gesture.start(PRESS);
+    expect(deck.gesture.held()).toBe(true);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+    expect(deck.tracks.asked).toEqual([TRACK_ASK]);
+    await flush();
+    expect(deck.frames.calls).toEqual([[ASK, BEFORE_GONE, AFTER_GONE]]);
+    expect(deck.areas).toEqual([AREA]);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+
+    deck.frames.release();
+    await flush();
+    const track = trackAt(1);
+    expect(deck.gesture.getSnapshot()).toEqual({
+      workspaceId: "ws-1",
+      ask: ASK,
+      frame: riddenFrame(doorFrame(ASK), track),
+      track,
+      after: { before: doorFrame(BEFORE_GONE), after: doorFrame(AFTER_GONE) },
+    });
+    expect(deck.gesture.held()).toBe(true);
+    expect(deck.heard.map(([held, picture]) => [held, picture !== null])).toEqual([
+      [true, false],
+      [true, true],
+    ]);
+  });
+
+  it("takes the track and the frames only of one state of the machine: of two, both are asked again", async () => {
+    const deck = rig();
+    deck.frames.hold();
+    // The machine's state moved on between the track and the frames.
+    deck.frames.rev = 2;
+    deck.gesture.start(PRESS);
+    await flush();
+    deck.tracks.rev = 2;
+
+    deck.frames.give();
+    await flush();
+    expect(deck.gesture.getSnapshot()).toBeNull();
+    expect(deck.tracks.asked).toEqual([TRACK_ASK, TRACK_ASK]);
+    expect(deck.frames.calls).toHaveLength(2);
+
+    deck.frames.give();
+    await flush();
+    expect(deck.gesture.getSnapshot()?.track.rev).toBe(2);
+  });
+
+  it("drops a track asked for a gesture that is over: no frames asked for it", async () => {
+    const deck = rig();
+    deck.tracks.hold();
+    deck.gesture.start(PRESS);
+    deck.gesture.cancel();
+
+    deck.tracks.release();
+    await flush();
+
+    expect(deck.frames.calls).toEqual([]);
+    expect(deck.gesture.held()).toBe(false);
+  });
+
+  it("drops frames asked for a gesture that is over: nothing pinned, nothing held", async () => {
+    const deck = rig();
+    deck.frames.hold();
+    deck.gesture.start(PRESS);
+    await flush();
+    deck.gesture.cancel();
+
+    deck.frames.release();
+    await flush();
+
+    expect(deck.gesture.getSnapshot()).toBeNull();
+    expect(deck.gesture.held()).toBe(false);
+    expect(deck.heard).toEqual([
+      [true, null],
+      [false, null],
+    ]);
+  });
+
+  it("pins only the gesture that lasts: an answer for the one it replaced is dropped", async () => {
+    const deck = rig();
+    deck.frames.hold();
+    deck.gesture.start(PRESS);
+    await flush();
+    deck.gesture.start({ ...PRESS, workspaceId: "ws-2" });
+    await flush();
+
+    deck.frames.release();
+    await flush();
+
+    expect(deck.heard.flatMap(([, picture]) => (picture === null ? [] : [picture.workspaceId]))).toEqual(["ws-2"]);
+  });
+
+  it("keeps the picture and the hold until the release's item of the shape has ended, then lets both go in one change", async () => {
+    const deck = await pinned();
+    const picture = deck.gesture.getSnapshot();
+
+    const released = deck.gesture.release(40);
+    expect(deck.shapes.asked).toEqual([["ws-1", "team-1", { intent: { kind: "resize", track: TRACK_ASK, by: 40 }, asker: "divider" }]]);
+    await flush();
+    expect(deck.gesture.held()).toBe(true);
+    expect(deck.gesture.getSnapshot()).toBe(picture);
+    expect(deck.heard).toEqual([]);
+
+    deck.shapes.end();
+    await released;
+    expect(deck.gesture.held()).toBe(false);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+    expect(deck.heard).toEqual([[false, null]]);
+  });
+
+  it.each<[string, number, Intent]>([
+    ["past the stack's least size: the stack minimized", 130, { kind: "gestureMinimized", panes: ["pane-2", "pane-3"] }],
+    ["past pane-1's least size: pane-1 minimized", -80, { kind: "gestureMinimized", panes: ["pane-1"] }],
+    ["toward the stack", 40, { kind: "resize", track: TRACK_ASK, by: 40 }],
+    ["toward pane-1", -30, { kind: "resize", track: TRACK_ASK, by: -30 }],
+    ["at the stack's least size, not past it", 110, { kind: "resize", track: TRACK_ASK, by: 100 }],
+    ["at pane-1's least size, not past it", -60, { kind: "resize", track: TRACK_ASK, by: -50 }],
+  ])("asks a release %s as an item of the team's shape from a divider", async (_, travel, intent) => {
+    const deck = await pinned();
+
+    void deck.gesture.release(travel);
+
+    expect(deck.shapes.asked).toEqual([["ws-1", "team-1", { intent, asker: "divider" }]]);
+  });
+
+  it("asks nothing of a release before the picture is pinned, and lets the hold go", async () => {
+    const deck = rig();
+    deck.frames.hold();
+    deck.gesture.start(PRESS);
+    await flush();
+
+    await deck.gesture.release(130);
+    expect(deck.gesture.held()).toBe(false);
+    deck.frames.release();
+    await flush();
+
+    expect(deck.shapes.asked).toEqual([]);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+  });
+
+  it("lets the picture and the hold go when called off, asking nothing", async () => {
+    const deck = await pinned();
+
+    deck.gesture.cancel();
+
+    expect(deck.gesture.held()).toBe(false);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+    expect(deck.heard).toEqual([[false, null]]);
+    expect(deck.shapes.asked).toEqual([]);
+  });
+
+  it.each<[string, (deck: ReturnType<typeof rig>) => void, string]>([
+    ["the track door's refusal", (deck) => deck.tracks.fail({ kind: "refused", why: { kind: "noDivider" } }), '{"kind":"refused","why":{"kind":"noDivider"}}'],
+    ["no answer from the track door", (deck) => deck.tracks.fail({ kind: "unreachable" }), '{"kind":"unreachable"}'],
+    ["the frame door's refusal", (deck) => deck.frames.fail({ kind: "refused", why: { kind: "noChrome" } }), '{"kind":"refused","why":{"kind":"noChrome"}}'],
+  ])("logs %s with its code: no gesture, the hold let go", async (_, fail, code) => {
+    const warn = vi.spyOn(log, "warn");
+    const deck = rig();
+    fail(deck);
+
+    deck.gesture.start(PRESS);
+    await flush();
+
+    expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining(code));
+    expect(deck.gesture.held()).toBe(false);
+    expect(deck.gesture.getSnapshot()).toBeNull();
+  });
+
+  it("starts nothing before the stage is measured, and logs it", () => {
+    const warn = vi.spyOn(log, "warn");
+    const deck = rig({ measured: false });
+
+    deck.gesture.start(PRESS);
+
+    expect(deck.gesture.held()).toBe(false);
+    expect(deck.tracks.asked).toEqual([]);
+    expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining("no stage measured"));
+  });
+
+  it("asks a double-click's split equal as an item of the team's shape from a divider, holding nothing", async () => {
+    const deck = rig();
+
+    void deck.gesture.equalize({ ...PRESS, alone: true });
+
+    expect(deck.shapes.asked).toEqual([["ws-1", "team-1", { intent: { kind: "equalize", track: { ...TRACK_ASK, alone: true } }, asker: "divider" }]]);
+    expect(deck.gesture.held()).toBe(false);
+    expect(deck.heard).toEqual([]);
+  });
+});
+
+describe("the frame a workspace's stage shows", () => {
+  /** The frame the stage's frames hold for any workspace. */
+  const HELD: StageFrame = { ask: ASK, frame: doorFrame(ASK) };
+  const frames = { of: () => HELD };
+
+  it("is the press's picture on the stage of the gesture's workspace while one is pinned, else the frame held", async () => {
+    const deck = await pinned();
+    const [one, two] = [teamedWorkspace("ws-1", ["pane-1"]), teamedWorkspace("ws-2", ["pane-1"])];
+
+    expect(shownFrame(frames, deck.gesture, one, undefined)).toBe(deck.gesture.getSnapshot());
+    expect(shownFrame(frames, deck.gesture, two, undefined)).toBe(HELD);
+
+    deck.gesture.cancel();
+    expect(shownFrame(frames, deck.gesture, one, undefined)).toBe(HELD);
+  });
+});
