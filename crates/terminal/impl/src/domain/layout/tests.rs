@@ -296,3 +296,30 @@ fn a_tile_s_view_is_counted_by_its_form_at_the_area_and_any_other_by_its_box() {
     assert_eq!(boxed.fit(&facts), cells_of(799.0, 800.0, &facts));
     assert_eq!(boxed.fit(&facts).grid, Grid { cols: 99, rows: 50 });
 }
+
+#[test]
+fn a_tile_s_view_whose_form_lays_its_hole_a_float_short_of_whole_cells_is_sized_to_them() {
+    // 16 × 32 px cells at 2×: a cell 8 × 16 CSS px.
+    let facts = CellFacts {
+        cell: CellMetrics {
+            width: 16,
+            height: 32,
+        },
+        scale: 2.0,
+        track: 0.0,
+    };
+    // 0.7 of 700 less 2 is 488 CSS px, 61 cells — laid a float short of it.
+    let form = HoleForm {
+        width_of: 0.7,
+        width_px: -2.0,
+        height_of: 1.0,
+        height_px: -32.0,
+    };
+    let area = StageArea {
+        width: 700.0,
+        height: 832.0,
+    };
+    assert!(form.at(&area).0 < 488.0, "{:?}", form.at(&area));
+    let tile = Measure::Form { form, area };
+    assert_eq!(tile.fit(&facts).grid, Grid { cols: 61, rows: 50 });
+}

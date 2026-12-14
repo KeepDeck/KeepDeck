@@ -54,6 +54,29 @@ fn what_is_left_over_of_a_cell_is_dropped() {
 }
 
 #[test]
+fn a_hole_a_float_s_noise_short_of_whole_cells_holds_them() {
+    // 160 × 64 CSS px at 2× is 20 × 4 cells; a share of a weight laid at an
+    // area lands them a float or a few short.
+    assert_eq!(
+        cells_of(
+            159.999_999_999_999_94,
+            63.999_999_999_999_986,
+            &facts(2.0, 0.0)
+        ),
+        whole(20, 4)
+    );
+    assert_eq!(
+        cells_of(174.999_999_999_999_97, 480.0, &facts(2.0, 15.0)),
+        whole(20, 30)
+    );
+    // A millionth of a cell short is no noise: a cell fewer.
+    assert_eq!(
+        cells_of(160.0 - 8e-6, 64.0 - 16e-6, &facts(2.0, 0.0)),
+        whole(19, 3)
+    );
+}
+
+#[test]
 fn a_hole_too_small_for_one_cell_is_no_whole_fit_and_its_grid_stands_at_the_floor() {
     assert_eq!(cells_of(7.9, 480.0, &facts(2.0, 0.0)), not_whole(1, 30));
     assert_eq!(cells_of(800.0, 15.9, &facts(2.0, 0.0)), not_whole(100, 1));
@@ -182,7 +205,7 @@ fn not_a_number_and_a_negative_count_stand_at_the_floor() {
 }
 
 #[test]
-fn the_least_hole_for_a_grid_is_its_cells_over_the_scale_and_the_track_beside_its_width() {
+fn the_hole_for_a_grid_is_its_cells_over_the_scale_and_the_track_beside_its_width() {
     // 40 columns of 16 physical px at 2× are 320 CSS px, 8 rows of 32 are 128.
     let grid = Grid { cols: 40, rows: 8 };
     assert_eq!(hole_for(grid, &facts(2.0, 0.0)), (320.0, 128.0));
@@ -197,9 +220,9 @@ fn the_least_hole_for_a_grid_is_its_cells_over_the_scale_and_the_track_beside_it
 }
 
 #[test]
-fn the_least_hole_is_the_float_the_count_first_holds_the_grid_at() {
-    // 7 cells of 17 at 1.5×: 7 · 17 / 1.5 is a float short of what the count
-    // holds 7 at, or past it — the hole is the one the count first does.
+fn the_hole_for_a_grid_holds_it_with_a_float_s_noise_to_spare() {
+    // 7 cells of 17 at 1.5×: 7 · 17 / 1.5 is a float short of 7 cells, or
+    // past them — the count holds them either way, and a few floats short.
     let facts = CellFacts {
         cell: CellMetrics {
             width: 17,
@@ -208,11 +231,24 @@ fn the_least_hole_is_the_float_the_count_first_holds_the_grid_at() {
         scale: 1.5,
         track: 0.3,
     };
+    let short = |mut at: f64| {
+        for _ in 0..16 {
+            at = at.next_down();
+        }
+        at
+    };
+    // A millionth of a cell, in CSS px.
+    let millionth = 1e-6 * 17.0 / 1.5;
     for n in 1..=400 {
-        let (width, height) = hole_for(Grid { cols: n, rows: n }, &facts);
-        let fit = cells_of(width, height, &facts);
-        assert_eq!(fit.grid, Grid { cols: n, rows: n }, "{n}");
-        let below = cells_of(width.next_down(), height.next_down(), &facts);
+        let grid = Grid { cols: n, rows: n };
+        let (width, height) = hole_for(grid, &facts);
+        assert_eq!(cells_of(width, height, &facts).grid, grid, "{n}");
+        assert_eq!(
+            cells_of(short(width), short(height), &facts).grid,
+            grid,
+            "{n}"
+        );
+        let below = cells_of(width - millionth, height - millionth, &facts);
         assert!(
             below.grid.cols < n && below.grid.rows < n || !below.whole,
             "{n}: {below:?}"
@@ -223,11 +259,11 @@ fn the_least_hole_is_the_float_the_count_first_holds_the_grid_at() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
-    /// Whatever the display's cell, scale and track, the least hole for a
-    /// grid holds that grid whole, and a hole a hundredth of a px smaller
-    /// either way holds fewer cells that way.
+    /// Whatever the display's cell, scale and track, the hole for a grid
+    /// holds that grid whole, and a hole a hundredth of a px smaller either
+    /// way holds fewer cells that way.
     #[test]
-    fn the_least_hole_for_a_grid_holds_it_and_a_smaller_one_holds_fewer(
+    fn the_hole_for_a_grid_holds_it_and_a_smaller_one_holds_fewer(
         cols in 2u16..=1000,
         rows in 2u16..=500,
         cell_width in 1u32..=64,

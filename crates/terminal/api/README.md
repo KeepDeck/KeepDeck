@@ -15,8 +15,10 @@ with:
   a form of that area, and its size at an area, `HoleForm::at`;
 - `cells_of` and `cells_in`, the count of a hole's cells as a `Fit`: the
   grid a terminal is sized to, never below one cell either way, and whether
-  the hole holds a whole cell;
-- `hole_for`, the count turned around: the least hole that holds a grid.
+  the hole holds a whole cell — a hole a float's noise short of a cell
+  holds it;
+- `hole_for`, the count turned around: the hole that holds a grid, with
+  that noise to spare.
 
 The arrangement counts a tile's first size with it, and the terminal's views
 count their grids with it: one function over the same inputs gives the same
