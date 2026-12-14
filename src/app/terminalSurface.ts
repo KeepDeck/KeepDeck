@@ -21,6 +21,7 @@ import { createKeyClassifier, typesText, type KeyEventFields, type KeyVerdict } 
 import { pointerCursor } from "../presentation/terminal/pointerCursor";
 import { rootSurface, type SurfaceFacts } from "../presentation/terminal/surfaceFacts";
 import { layoutOf, markerTransform, sends, type MeasuredHole } from "../presentation/terminal/surfaceLayout";
+import type { StageGesture } from "./stageGesture";
 import type { StageMeasures } from "./stageMeasure";
 import type { TerminalWindow } from "./terminalWindow";
 import type { WindowPhaseOnPage } from "./windowPhase";
@@ -62,10 +63,12 @@ export interface Hole {
 
 /** What the surface measures the stage by and for: the window's phase on
  * the page, whose fact names the settled window the shell stands in the view
- * of, and the owner of the stage's last measure. */
+ * of, the owner of the stage's last measure, and the divider's gesture,
+ * which holds every terminal's size while it lasts. */
 export interface StageMeasuring {
   phase: Pick<WindowPhaseOnPage, "inView" | "subscribe">;
   measure: Pick<StageMeasures, "set">;
+  gesture: Pick<StageGesture, "held" | "subscribe">;
 }
 
 /** Who is told of the person's input a hole hands its agent — a key sent,
@@ -122,8 +125,9 @@ interface HeldHole {
  * the display placing each view under its hole. Whatever may have moved a
  * hole (a hole registered or let go, a hole resized, the window resized,
  * the screen's resolution, anything on the page that changed) asks for one
- * frame; so does the stage resized, and each time the window's phase lays
- * the shell anew. That frame measures every hole, the scrims shown — a
+ * frame; so does the stage resized, each time the window's phase lays
+ * the shell anew, and each change of `gesture`. That frame measures every
+ * hole, the scrims shown — a
  * dialog's backdrop, a peek — the stage and the dock floating over it, and
  * the dock's floor, and cuts the stage where the dock covers it and the floor
  * where a terminal shows in the dock. It hands `measure` the stage's
@@ -132,8 +136,9 @@ interface HeldHole {
  * compared with the view here — and whether the docked dock's column stands
  * in the page that frame. When the layout — the holes, each as
  * the dock cuts it, taking input and of the form it says, the blur the
- * scrims put over them and the stage's area — differs from the last one
- * sent —
+ * scrims put over them, whether a divider's gesture holds every terminal's
+ * size, as `gesture` says then, and the stage's area — differs from the
+ * last one sent —
  * the first always does, so the display's start check has a layout to wait
  * on — or a hole was let go since, it is a new epoch: the marker moved to
  * it, and the layout sent unawaited, in the same frame, so the display
@@ -166,7 +171,7 @@ interface HeldHole {
  * window's scroll gesture for its view, at most once a frame, at the
  * pointer's point.
  */
-export function startTerminalSurface(terminals: TerminalWindow, { phase, measure }: StageMeasuring, person: PersonHeard): TerminalSurface {
+export function startTerminalSurface(terminals: TerminalWindow, { phase, measure, gesture }: StageMeasuring, person: PersonHeard): TerminalSurface {
   const holes = new Map<ViewId, HeldHole>();
   let claimed: Claimed | null = null;
   let nextView: ViewId = 1;
@@ -233,8 +238,7 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
       staged = stageCut(box, floating === null ? null : rectOf(floating));
       cut(stage, staged.clipPath);
     }
-    // No gesture over the deck's layout holds the terminals' sizes yet.
-    const layout = layoutOf(measured, { blur, cut: staged }, { box, held: false }, gone);
+    const layout = layoutOf(measured, { blur, cut: staged }, { box, held: gesture.held() }, gone);
     if (layout.stage !== null) measure.set({ area: layout.stage, n: inView, dock: document.querySelector(DOCKED) !== null });
     if (floor !== null) cut(floor, floorCut(rectOf(floor), layout.docked));
     if (!sends(layout, sent)) return;
@@ -285,6 +289,7 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
   }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
   window.addEventListener("resize", request);
   phase.subscribe(request);
+  gesture.subscribe(request);
   // The ratio only arms the query: what a hole holds in cells is sized by
   // the display's own Scale fact.
   const watchResolution = (): void => {

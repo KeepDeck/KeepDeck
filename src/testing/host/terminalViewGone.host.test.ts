@@ -45,7 +45,7 @@ describe("a terminal view the page lets go, on the app itself", () => {
     const start = host().tape.length;
     const d = (deck = await startDeck(host()));
     await d.workspaceUp();
-    const surface = startTerminalSurface(d.runtime.terminals, { phase: d.runtime.windowPhase, measure: d.runtime.stageMeasure }, d.runtime.hints);
+    const surface = startTerminalSurface(d.runtime.terminals, { phase: d.runtime.windowPhase, measure: d.runtime.stageMeasure, gesture: d.runtime.stageGesture }, d.runtime.hints);
     const launch = await d.leaseLaunch();
     const session = await openSession(
       paneShell(String.raw`i=0

@@ -50,6 +50,8 @@ vi.mock("../ipc/terminal", () => ({
   },
 }));
 
+import { createStageGesture, type StageGesture } from "./stageGesture";
+import { PRESS } from "./stageGesture.test-support";
 import { createStageMeasure, type StageMeasures } from "./stageMeasure";
 import { startTerminalSurface, type Hole, type HoleCalls, type PersonHeard, type StageMeasuring, type TerminalSurface } from "./terminalSurface";
 import { NO_CALLS } from "./terminalSurface.test-support";
@@ -81,11 +83,21 @@ function windowTold(answer: Promise<Claim | null> = new Promise(() => {})) {
   };
 }
 
+/** A divider's gesture as the runtime makes it, over doors that never
+ * answer, on a stage measured: it holds every terminal's size from its
+ * start until it is called off. */
+function gestureOf(): StageGesture {
+  const measured = createStageMeasure();
+  measured.set({ area: { width: 1000, height: 700 }, n: null, dock: false });
+  const never = () => new Promise<never>(() => {});
+  return createStageGesture({ track: never, frame: never, stage: { shape: never }, measure: measured });
+}
+
 /** What the surface measures the stage by and for, as the runtime makes
  * them: the window's phase on the page — never started, so it says no
- * settled window — and the stage's measure. */
-function stageOf(): StageMeasuring {
-  return { phase: createWindowPhase({ subscribe: () => Promise.resolve() }), measure: createStageMeasure() };
+ * settled window — the stage's measure, and the divider's `gesture`. */
+function stageOf(gesture: StageGesture = gestureOf()): StageMeasuring {
+  return { phase: createWindowPhase({ subscribe: () => Promise.resolve() }), measure: createStageMeasure(), gesture };
 }
 
 /** Told of no input a hole hands its agent: for a case that reads none. */
@@ -558,6 +570,7 @@ describe("the terminal surface's frame", () => {
   let hole: { element: HTMLElement; input: HTMLTextAreaElement };
   let surface: TerminalSurface;
   let held: Hole;
+  let gesture: StageGesture;
   let frames: FrameRequestCallback[];
 
   /** Run the frames asked for so far. */
@@ -580,7 +593,8 @@ describe("the terminal surface's frame", () => {
     // Shown, as WebKit computes it: happy-dom computes no visibility.
     hole.element.style.visibility = "visible";
     hole.element.getBoundingClientRect = () => DOMRect.fromRect({ x: 100, y: 50, width: 400, height: 200 });
-    surface = startTerminalSurface(told.terminals, stageOf(), NOBODY);
+    gesture = gestureOf();
+    surface = startTerminalSurface(told.terminals, stageOf(gesture), NOBODY);
     held = surface.hole(hole.element, SESSION, NO_CALLS);
     // The claim's answer is in: the first frame lays the hole out.
     await Promise.resolve();
@@ -611,6 +625,14 @@ describe("the terminal surface's frame", () => {
     held.form(null);
     frame();
     expect(core.laid.map((terminals) => terminals.map(({ view, form }) => [view, form]))).toEqual([[[1, null]], [[1, half]], [[1, null]]]);
+  });
+
+  it("lays its holes out held while a divider's gesture holds every terminal's size, each change of the hold asking a frame of its own", () => {
+    gesture.start(PRESS);
+    frame();
+    gesture.cancel();
+    frame();
+    expect(core.layouts.map((layout) => layout.held)).toEqual([false, true, false]);
   });
 
   it("tells the core a hole let go once, in the next layout — shown or hidden — and never a hole only hidden", () => {
@@ -790,7 +812,7 @@ describe("the terminal surface's measure of the stage", () => {
     stage = document.body.appendChild(document.createElement("div"));
     stage.className = "deck__stage";
     at(stage, { x: 0, y: 40, width: 1000, height: 700 });
-    startTerminalSurface(told.terminals, { phase, measure: measures }, NOBODY);
+    startTerminalSurface(told.terminals, { phase, measure: measures, gesture: gestureOf() }, NOBODY);
     // The claim's answer is in: the first frame measures the stage.
     await Promise.resolve();
     frame();

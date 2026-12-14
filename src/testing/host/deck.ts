@@ -685,17 +685,19 @@ export async function startDeck(
   let laidOut: string | null = null;
   let epoch = 0;
   /** Lay out the deck's panes' terminals as `lay` says — under `"tiles"`
-   * with the stage's area as measured — whenever that changes: the display
-   * shows what each prints. */
+   * with the stage's area as measured — held while a divider's gesture
+   * holds them, as the page's surface does, whenever that changes: the
+   * display shows what each prints. */
   const layOut = () => {
     const area = lay === "tiles" ? (runtime.stageMeasure.current()?.area ?? null) : null;
     const views = lay === "tiles" ? onTiles(area) : inRects();
-    const key = JSON.stringify([views, area]);
+    const held = runtime.stageGesture.held();
+    const key = JSON.stringify([views, area, held]);
     if (key === laidOut || (laidOut === null && views.length === 0)) return;
     laidOut = key;
     epoch += 1;
     void layoutTerminals(
-      { epoch, shown: views.map(({ view, rect }) => ({ view, rect, clip: null })), ghost: null, blur: 0, stage: area },
+      { epoch, shown: views.map(({ view, rect }) => ({ view, rect, clip: null })), ghost: null, blur: 0, held, stage: area },
       views.map(({ view, session, form }) => ({ view, session, form, input: true })),
     );
   };
@@ -711,6 +713,7 @@ export async function startDeck(
     sessions.subscribeSessions(layOut),
     runtime.deckStore.subscribe(layOut),
     runtime.stageFrames.subscribe(layOut),
+    runtime.stageGesture.subscribe(layOut),
     runtime.stageMeasure.subscribe(layOut),
   ];
   /** The last text each view was shown, read off the tape as it grows. */

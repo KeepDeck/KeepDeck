@@ -48,7 +48,7 @@ import { artifactChanges } from "./artifacts/changes";
 import { artifactsEnableStatus } from "./artifacts/enableStatus";
 import { announceArtifact } from "./artifacts/producers";
 import { artifactsDisable, artifactsEnable } from "../ipc/artifacts";
-import { arrangementAsk, arrangementFeed as feedArrangement, arrangementFrame, arrangementSubscribe, arrangementTile } from "../ipc/arrangement";
+import { arrangementAsk, arrangementFeed as feedArrangement, arrangementFrame, arrangementSubscribe, arrangementTile, arrangementTrack } from "../ipc/arrangement";
 import { createArrangementFeed, probeChrome } from "./arrangementFeed";
 import { createStageFrames } from "./stageFrames";
 import { createWindowPhase } from "./windowPhase";
@@ -57,6 +57,7 @@ import { tileAskOf } from "../presentation/stage/frameKey";
 import { dockColumn, dockFactsOf } from "../presentation/stage/dockColumn";
 import { createDeckWrites } from "./deckWrites";
 import { createStageActions } from "./stageActions";
+import { createStageGesture } from "./stageGesture";
 import { createTrayPreview } from "./trayPreview";
 import { createHintChannel } from "./hintChannel";
 import {
@@ -257,6 +258,11 @@ export function createAppRuntime(
   // frame door while the pointer rests on the chip — and asked anew on a
   // write of the deck that changes it.
   const trayPreview = createTrayPreview({ stage: stageActions, door: arrangementFrame, deck: deckStore });
+  // A divider's gesture over the stage: every terminal's size held while it
+  // lasts, the press's picture the stage shows meanwhile — its track and
+  // frames asked of the arrangement at the stage's last measure — and its
+  // release and double-click asked as items of the team's shape.
+  const stageGesture = createStageGesture({ track: arrangementTrack, frame: arrangementFrame, stage: stageActions, measure: stageMeasure });
   // A deck command is durable only once a saved deck at or past its
   // revision is on disk: the machine hears every save — again after a
   // report that failed, and again whenever it starts over.
@@ -703,6 +709,7 @@ export function createAppRuntime(
     hints,
     paneViewActions,
     trayPreview,
+    stageGesture,
     windowPhase,
     stageMeasure,
     arrangementFeed,
@@ -841,6 +848,7 @@ export function createAppRuntime(
       deckWrites.dispose();
       hints.dispose();
       trayPreview.dispose();
+      stageGesture.dispose();
       stageFrames.dispose();
       arrangementFeed.dispose();
       windowPhase.dispose();
