@@ -1,52 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { AgentInfo } from "../agents";
 import {
   closeHotkeyTarget,
   maximizeHotkeyTarget,
   paneHotkeyTarget,
 } from "./hotkeys";
-import type { Pane } from "./panes";
-import type { Team } from "./teams";
-import type { Workspace } from "./workspaces";
-import { createWorkspaceInstance } from "../workspaceInstance";
-
-const agents: AgentInfo[] = [
-  {
-    id: "claude",
-    label: "Claude Code",
-    command: "claude",
-    features: [],
-    installed: true,
-    path: null,
-  },
-];
-
-/** A pane literal as the cases write it: the agent defaults to claude and
- * the seat to team-1 here, once, rather than at every call site. */
-type PaneSeed = Omit<Pane, "agentType" | "team"> & Partial<Pick<Pane, "agentType" | "team">>;
-
-const team = (id: string): Team => ({
-  id,
-  name: id,
-  location: { kind: "attached", cwd: "/tmp/repo" },
-});
-
-/** A workspace with one team, `team-1`, and every pane on it — a hotkey
- * only ever targets a pane inside the open team, so that is where the
- * suite lives. A pane's role is its own id: unique, which is all that is
- * asked of it here. */
-const ws = (id: string, panes: PaneSeed[], teams: Team[] = [team("team-1")]): Workspace => ({
-  id,
-  instance: createWorkspaceInstance(),
-  name: id,
-  cwd: "/tmp/repo",
-  worktreeBaseDir: null,
-  teams,
-  panes: panes.map((pane) => ({ agentType: "claude" as const, ...pane, team: pane.team ?? { teamId: "team-1", role: pane.id, roleId: null } })),
-});
-
-/** ws-1's view with team-1 open, plus whatever the case sets. */
-const v = (view: Record<string, unknown> = {}) => ({ "ws-1": { teamOpen: "team-1", ...view } });
+import { agents, v, ws } from "./hotkeys.testSupport";
+import { team } from "./reducer.testSupport";
 
 describe("closeHotkeyTarget", () => {
   it("targets the active workspace's selected pane with its display title", () => {
