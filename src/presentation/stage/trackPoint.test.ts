@@ -133,7 +133,8 @@ const nameOf = (paneId: string): string | null => names[paneId] ?? null;
 const viewAt = (travel: number, on: Track = track): Record<string, Omit<GestureTile, "pane">> =>
   Object.fromEntries(gestureView(on, trackPoint(on, travel), after, nameOf).map(({ pane, ...said }) => [pane, said]));
 
-const quiet = (grid: string | null) => ({ grid, caption: null, dim: false });
+/** What a tile says with no line under its size, undimmed. */
+const quiet = (size: string | null) => ({ text: size ?? "", dim: false });
 
 describe("trackPoint", () => {
   it("stands at the press, on no way, with no travel", () => {
@@ -229,7 +230,7 @@ describe("gestureView", () => {
   it("says the stop on each tile it is of, with its own count, and on no other", () => {
     expect(viewAt(110)).toEqual({
       lead: quiet("80×30"),
-      impl: { grid: "40×12", caption: "40 columns · push to go narrower", dim: false },
+      impl: { text: "40×12\n40 columns · push to go narrower", dim: false },
       analyst: quiet("50×10"),
       reviewer: quiet(null),
     });
@@ -238,28 +239,28 @@ describe("gestureView", () => {
   it("says the least size on each tile it is of, with its own count, on either way", () => {
     expect(viewAt(310)).toEqual({
       lead: quiet("120×30"),
-      impl: { grid: "20×12", caption: "20 columns · drag on to minimize", dim: false },
+      impl: { text: "20×12\n20 columns · drag on to minimize", dim: false },
       analyst: quiet("30×10"),
       reviewer: quiet(null),
     });
-    expect(viewAt(-210).lead).toEqual({ grid: "20×30", caption: "20 columns · drag on to minimize", dim: false });
+    expect(viewAt(-210).lead).toEqual({ text: "20×30\n20 columns · drag on to minimize", dim: false });
   });
 
   it("counts the stop and the least size in rows for a boundary going down", () => {
     const down: Track = { ...track, axis: "down" };
-    expect(viewAt(110, down).impl.caption).toBe("12 rows · push to go shorter");
-    expect(viewAt(310, down).impl.caption).toBe("12 rows · drag on to minimize");
+    expect(viewAt(110, down).impl.text).toBe("40×12\n12 rows · push to go shorter");
+    expect(viewAt(310, down).impl.text).toBe("20×12\n12 rows · drag on to minimize");
   });
 
   it("dims the side past its least size, says what a release minimizes on its first tile, and sizes those that stay as they would be", () => {
     expect(viewAt(330)).toEqual({
       lead: quiet("171×30"),
-      impl: { grid: "20×12", caption: "Release to minimize 2 agents", dim: true },
-      analyst: { grid: "30×10", caption: null, dim: true },
+      impl: { text: "20×12\nRelease to minimize 2 agents", dim: true },
+      analyst: { text: "30×10", dim: true },
       reviewer: quiet("171×20"),
     });
     expect(viewAt(-230)).toEqual({
-      lead: { grid: "20×30", caption: "Release to minimize lead", dim: true },
+      lead: { text: "20×30\nRelease to minimize lead", dim: true },
       impl: quiet("171×12"),
       analyst: quiet("171×10"),
       reviewer: quiet("171×20"),

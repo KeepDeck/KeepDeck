@@ -133,11 +133,10 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
     for (const tile of gestureView(shown.track, point, shown.after, latest.current.nameOf)) {
       const label = labels.current.get(tile.pane);
       if (label === undefined) continue;
-      const text = [tile.grid, tile.caption].filter((said) => said !== null).join("\n");
-      const was = written.current.get(label);
-      if (was?.text !== text) label.textContent = text;
-      if (was?.dim !== tile.dim) label.toggleAttribute("data-dim", tile.dim);
-      written.current.set(label, { text, dim: tile.dim });
+      const last = written.current.get(label);
+      if (last?.text !== tile.text) label.textContent = tile.text;
+      if (last?.dim !== tile.dim) label.toggleAttribute("data-dim", tile.dim);
+      written.current.set(label, { text: tile.text, dim: tile.dim });
     }
   }, [gesture, handBack]);
 

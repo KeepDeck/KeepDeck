@@ -70,16 +70,19 @@ export function releaseIntent(track: Track, asked: TrackAsk, travel: number): In
 /** What a tile of the press's picture says at a point of the gesture. */
 export interface GestureTile {
   pane: string;
-  /** Its size as its label says it — "130×52" — or null: a tile the
-   * gesture does not size. */
-  grid: string | null;
-  /** The line under it, or null: the stop's or the least size's, on a tile
-   * they are of; what a release past the least size minimizes, on the first
-   * tile it does. */
-  caption: string | null;
+  /** What its label says: its size — "130×52" — over the line under it,
+   * each only when it has one. A tile the gesture does not size has no
+   * size; the line is the stop's or the least size's, on a tile they are
+   * of, or what a release past the least size minimizes, on the first tile
+   * it does. Empty when it says neither. */
+  text: string;
   /** Dimmed: a release here minimizes it. */
   dim: boolean;
 }
+
+/** A label's text: its `size`, then its `line`, each on a line of its own
+ * and only when it has one. */
+const labelText = (size: string | null, line: string | null): string => [size, line].filter((said) => said !== null).join("\n");
 
 /**
  * What each tile of the press's picture says at `point` of `track`: the
@@ -108,18 +111,17 @@ export function gestureView(
   const way = point.way === null ? null : track[point.way];
   const left = point.way !== null && point.mark === "past" ? after[point.way] : null;
   return [...moving, ...rest].map((pane) => {
+    const said = (size: string | null, line: string | null, dim: boolean): GestureTile => ({ pane, text: labelText(size, line), dim });
     const grid = gridAt(track, pane, point.by);
     const shown = grid === null ? null : gridText(grid);
-    if (way === null) return { pane, grid: shown, caption: null, dim: false };
+    if (way === null) return said(shown, null, false);
     if (left !== null) {
-      if (way.side.includes(pane)) {
-        return { pane, grid: shown, caption: pane === way.side[0] ? pastText(way.side, nameOf) : null, dim: true };
-      }
+      if (way.side.includes(pane)) return said(shown, pane === way.side[0] ? pastText(way.side, nameOf) : null, true);
       const cells = left.tiles.find((tile) => tile.pane === pane)?.cells;
-      return { pane, grid: cells === undefined ? null : gridText(cells.grid), caption: null, dim: false };
+      return said(cells === undefined ? null : gridText(cells.grid), null, false);
     }
     const held = grid !== null && way.holders.includes(pane);
-    return { pane, grid: shown, caption: held ? markText(track, point.mark, grid) : null, dim: false };
+    return said(shown, held ? markText(track, point.mark, grid) : null, false);
   });
 }
 
