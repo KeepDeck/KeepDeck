@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ActivityBadge } from "./activityBadge";
 import {
+  headerPressAct,
   keyboardMark,
   opensHeaderMenu,
   paneHeaderView,
@@ -192,6 +193,26 @@ describe("opensHeaderMenu", () => {
     ["the middle button with Control", 1, true, false],
   ])("%s", (_, button, ctrlKey, opens) => {
     expect(opensHeaderMenu({ button, ctrlKey })).toBe(opens);
+  });
+});
+
+describe("headerPressAct", () => {
+  const nowhere = { onControl: false, inRename: false };
+  const onControl = { onControl: true, inRename: false };
+  const inRename = { onControl: false, inRename: true };
+  it.each([
+    ["the left button on the header's bare part or its name grabs the tile", 0, false, nowhere, "grab"],
+    ["the middle button there is the tile's too — the drag manager takes the left alone", 1, false, nowhere, "grab"],
+    ["the left button on a control is the control's", 0, false, onControl, "control"],
+    ["the middle button on a control is the control's", 1, false, onControl, "control"],
+    ["the left button in the name's field types there", 0, false, inRename, "rename"],
+    ["the right button opens the menu", 2, false, nowhere, "menu"],
+    ["the left button with Control opens the menu", 0, true, nowhere, "menu"],
+    ["the right button on a control opens the menu, not the control", 2, false, onControl, "menu"],
+    ["the left button with Control on a control opens the menu", 0, true, onControl, "menu"],
+    ["the right button in the name's field opens the menu, as it does today", 2, false, inRename, "menu"],
+  ] as const)("%s", (_, button, ctrlKey, at, act) => {
+    expect(headerPressAct({ button, ctrlKey, ...at })).toBe(act);
   });
 });
 

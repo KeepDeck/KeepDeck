@@ -190,18 +190,48 @@ export function paneWindowView(input: PaneWindowInput): PaneWindowView {
   };
 }
 
-/** A press on a pane's header: its button and whether Control is held. */
+/** A press on a pane's header: its button, whether Control is held, and
+ * where it fell — on one of the header's controls (`onControl`), or in the
+ * field its name is renamed in (`inRename`). */
 export interface HeaderPress {
   button: number;
   ctrlKey: boolean;
+  onControl: boolean;
+  inRename: boolean;
 }
 
 /** Whether a press on a pane's header is the one that opens its menu — the
  * right button, or the left with Control, as macOS has it — and so leaves
  * the page's focus where it is: let go, the menu puts the focus back where
  * it found it, and the keys with it. Any other press is the tile's. */
-export function opensHeaderMenu(press: HeaderPress): boolean {
+export function opensHeaderMenu(press: Pick<HeaderPress, "button" | "ctrlKey">): boolean {
   return press.button === 2 || (press.button === 0 && press.ctrlKey);
+}
+
+/** What a press on a pane's header does: opens its menu; types in its name's
+ * field; works one of its controls; or grabs the tile. */
+export type HeaderPressAct = "menu" | "rename" | "control" | "grab";
+
+/**
+ * What a press on a pane's header does. The press itself selects nothing
+ * and moves no focus — the keyboard stays where it is — but in the field a
+ * name is renamed in:
+ *
+ * - `menu` — the press that opens the menu (`opensHeaderMenu`), wherever it
+ *   falls: the menu, let go, puts the focus back where it found it;
+ * - `rename` — in the name's field: the field takes the focus, as a field
+ *   does;
+ * - `control` — on a control: the control does its act by its click, and
+ *   the selection stays where it is;
+ * - `grab` — anywhere else on the header: the tile is grabbed to be moved,
+ *   which the drag manager starts from the left button alone, and selected
+ *   by its click if it is never moved.
+ */
+export function headerPressAct(press: HeaderPress): HeaderPressAct {
+  if (opensHeaderMenu(press)) return "menu";
+  if (press.inRename) return "rename";
+  if (press.onControl) return "control";
+  return "grab";
 }
 
 /** How a pane's title says where the keys go: as it is, dimmed, bold, or
