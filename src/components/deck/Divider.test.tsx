@@ -81,6 +81,18 @@ describe("Divider", () => {
     }
   });
 
+  it("leaves the focus where it is on a press anywhere on it: the press's mousedown, which a browser moves the focus on, is cancelled", () => {
+    render("across");
+    const input = document.body.appendChild(document.createElement("textarea"));
+    act(() => input.focus());
+    const dot = present(handle().querySelector<HTMLElement>(".deck__divider-dot"), "a dot");
+    for (const target of [handle(), dot]) {
+      const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      act(() => void target.dispatchEvent(press));
+      expect([press.defaultPrevented, document.activeElement]).toEqual([true, input]);
+    }
+  });
+
   it("hands a press and a double-click anywhere on it to its caller, and does nothing of its own", () => {
     render("down");
     const dot = present(handle().querySelector<HTMLElement>(".deck__divider-dot"), "a dot");

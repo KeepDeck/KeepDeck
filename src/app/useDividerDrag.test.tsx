@@ -338,6 +338,56 @@ describe("useDividerDrag — a divider dragged on the stage, through the app's d
     expect(asked.size).toBe(0);
   });
 
+  it("leaves the keyboard in the terminal that held it through a drag and after it: resized, called off, its neighbours minimized", async () => {
+    // The selected member's terminal holds the keyboard: a key is its while
+    // its input has the focus.
+    const input = document.body.appendChild(document.createElement("textarea"));
+    const typed: string[] = [];
+    input.addEventListener("keydown", (event) => typed.push(event.key));
+    act(() => input.focus());
+    /** A key the person presses, where the focus is. */
+    const key = (name: string) => act(() => void document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true })));
+    /** ACROSS's handle pressed as a browser presses it: the pointer down,
+     * then its mousedown — on which, unless it is cancelled, the browser
+     * takes the focus off the element holding it, the handle being none to
+     * hold it. */
+    const pressed = () =>
+      act(() => {
+        handle("across").dispatchEvent(pointerEvent("pointerdown", { ...AT, buttons: 1 }));
+        const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+        if (handle("across").dispatchEvent(down) && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      });
+    const draggedTo = async (dx: number) => {
+      pressed();
+      move(dx);
+      await settle();
+      paint();
+    };
+
+    await draggedTo(30);
+    release(30);
+    await settle();
+    key("a");
+    // The Escape that calls a gesture off is the gesture's; the next is the
+    // terminal's.
+    await draggedTo(30);
+    key("Escape");
+    expect(gesture.getSnapshot()).toBeNull();
+    key("Escape");
+    // Past the stack's least size: its two minimized, as the stage writes
+    // the release's step.
+    await draggedTo(160);
+    release(160);
+    await settle();
+    expect(shapes.map(([, , { intent }]) => intent.kind)).toEqual(["resize", "gestureMinimized"]);
+    act(() => {
+      deck.dispatch({ type: "toggleMinimize", wsId: "ws-1", paneId: "pane-2" });
+      deck.dispatch({ type: "toggleMinimize", wsId: "ws-1", paneId: "pane-3" });
+    });
+    key("b");
+    expect([document.activeElement, typed]).toEqual([input, ["a", "Escape", "b"]]);
+  });
+
   it("reads a divider down along its own axis: down the stage", async () => {
     press(false, "down");
     move(3, 20);

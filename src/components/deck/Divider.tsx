@@ -14,7 +14,9 @@ const ORIENTATION: Record<Axis, "vertical" | "horizontal"> = { across: "vertical
  * the app's own tip, as the layout's mark on the crumb has it. Where it
  * stands is `dividerStyle`'s, the zone's depth and its cursor the
  * stylesheet's, what a press and a double-click do its caller's: it draws
- * the handle and hands both on.
+ * the handle and hands both on. A press leaves the focus where it is, as a
+ * press on the stage's chrome does: the keyboard stays in the terminal it
+ * was in through the drag and after it.
  */
 export function Divider({
   style,
@@ -38,6 +40,7 @@ export function Divider({
       role="separator"
       aria-orientation={ORIENTATION[axis]}
       onPointerDown={onPointerDown}
+      onMouseDown={(event) => event.preventDefault()}
       onDoubleClick={onDoubleClick}
     >
       <Tooltip tip={hint} delayMs={BAR_TIP_DELAY_MS} className="deck__divider-zone">
