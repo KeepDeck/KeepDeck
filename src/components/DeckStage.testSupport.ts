@@ -7,14 +7,18 @@ import { teamActsIn } from "../domain/deck/reducer.testSupport";
 import {
   boardsOff,
   createAgentStatusTracker,
+  createStageGesture,
+  createStageMeasure,
   createTrayPreview,
   createUsageManager,
   sharedOf,
   shownFrame,
   type AgentStatusTracker,
+  type StageGesture,
   type TrayPreview,
 } from "../app/testing";
 import { AppRuntimeProvider } from "../app/runtimeContext";
+import { createDragManager, DragManagerProvider } from "../ui/dragManager";
 import { askOf, type StageFrame } from "../presentation/stage/frameKey";
 import { appCss, pageCss } from "../styles/testSupport";
 import { DeckStage } from "./DeckStage";
@@ -123,6 +127,19 @@ export const deckStageProps = <Case extends DeckStageCase>(
   ...stageCase,
 });
 
+/** A divider's gesture that pins nothing: no stage was measured, so a
+ * gesture begun asks no door and holds nothing. */
+const quietGesture = createStageGesture({
+  track: () => Promise.reject(new Error("no track is asked of a quiet gesture")),
+  frame: () => Promise.reject(new Error("no frame is asked of a quiet gesture")),
+  stage: { shape: () => Promise.reject(new Error("no shape is asked of a quiet gesture")) },
+  measure: createStageMeasure(),
+});
+
+/** The page life's one drag manager, for the suite as for the app: the
+ * stage hands the same one down on every render. */
+const drags = createDragManager();
+
 /** A chip's preview that asks nothing: no show's view comes of a hover, so
  * its door is never knocked on and nothing is drawn. */
 export const quietTrayPreview = (): TrayPreview =>
@@ -133,12 +150,13 @@ export const quietTrayPreview = (): TrayPreview =>
   });
 
 /** The stage under the runtime slice it reads — its panes' activity and
- * ctx%, and the tray's preview; the team cards read the boards' feed, off
- * here, so no board. */
+ * ctx%, the tray's preview and a divider's gesture — and the page's drag
+ * manager; the team cards read the boards' feed, off here, so no board. */
 export const stageElement = (
   props: ComponentProps<typeof DeckStage>,
   statusTracker: AgentStatusTracker = createAgentStatusTracker(),
   trayPreview: TrayPreview = quietTrayPreview(),
+  stageGesture: StageGesture = quietGesture,
 ) =>
   createElement(
     AppRuntimeProvider,
@@ -148,9 +166,10 @@ export const stageElement = (
         usageManager: createUsageManager(),
         tasks: boardsOff(),
         trayPreview,
+        stageGesture,
       },
     },
-    createElement(DeckStage, props),
+    createElement(DragManagerProvider, { manager: drags }, createElement(DeckStage, props)),
   );
 
 /** The boxes App.tsx mounts DeckStage in, outermost first. App itself has
