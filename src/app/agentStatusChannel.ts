@@ -1,4 +1,6 @@
-import { admittedNormalizer, type AgentContribution, type AgentStatus, type StatusNormalizer } from "@keepdeck/plugin-api";
+import {
+  admittedNormalizer, type AgentContribution, type AgentStatus, type ProgramStatus, type StatusNormalizer,
+} from "@keepdeck/plugin-api";
 import { onAgentStatus } from "../ipc/status";
 import type { AgentStatusTracker } from "./agentStatusTracker";
 import type { DeckWatch } from "./deckStore";
@@ -8,6 +10,21 @@ import { attributedEvent } from "./statusPayloadLabel";
 import { createVerifiedPaneReports } from "./verifiedPaneReports";
 import type { HookReplies } from "./mail/hookReply";
 import type { Entry } from "../ipc/generated/terminal/Entry";
+import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
+import type { TerminalWindow } from "./terminalWindow";
+
+/** Only the terminal channel constructs this. A JSON bridge envelope cannot
+ * select the terminal decoder, nor can a program record enter hook handover. */
+class ProgramReport {
+  readonly kind = "program.status";
+  readonly agent: string;
+  readonly record: ProgramStatus;
+
+  constructor(agent: string, record: ProgramStatus) {
+    this.agent = agent;
+    this.record = record;
+  }
+}
 
 export interface AgentStatusChannel {
   dispose(): void;
@@ -25,7 +42,7 @@ export interface StatusDeclarationsPort {
  * change, whether one is dead — and whether it can speak at all. */
 export interface SessionLivenessPort {
   subscribe(listener: () => void): () => void;
-  state(paneId: string): { kind: PaneSessionState["kind"] };
+  state(paneId: string): { kind: PaneSessionState["kind"]; session?: SessionId | null };
   /** Whether the pane's process was launched able to report: its plan armed
    * the bridge (`planReports`). A bare launch (task-572) was not, and says
    * nothing ever. */
@@ -83,10 +100,11 @@ export function createAgentStatusChannel(
    * for free. Returns the disarm; a payload that asks nothing arms nothing.
    * Remains armed until the reply and resolved activity have both settled. */
   expectAsk: (paneId: string, payload: unknown) => () => void = () => () => {},
+  terminals?: Pick<TerminalWindow, "subscribe">,
 ): AgentStatusChannel {
   let disposed = false;
   let normalizerDisposers: (() => void)[] = [];
-  let declaring = new Set<string>();
+  let declaring = new Map<string, AgentStatus>();
 
   // One admitted normalizer per contribution, kept for as long as the
   // contribution lives: the tracker keys a pane's decoder checkpoint on the
@@ -96,7 +114,10 @@ export function createAgentStatusChannel(
   const admitted = (status: AgentStatus): StatusNormalizer => {
     let normalizer = admittedFor.get(status);
     if (!normalizer) {
-      normalizer = admittedNormalizer(status);
+      const bridge = admittedNormalizer(status);
+      normalizer = (payload, at, context) => payload instanceof ProgramReport
+        ? status.program?.normalize(payload.record, at, context?.state) ?? null
+        : bridge(payload, at, context);
       admittedFor.set(status, normalizer);
     }
     return normalizer;
@@ -106,13 +127,13 @@ export function createAgentStatusChannel(
     const previous = declaring;
     for (const unregister of normalizerDisposers) unregister();
     normalizerDisposers = [];
-    const current = new Set<string>();
+    const current = new Map<string, AgentStatus>();
     for (const { entry } of agents.list()) {
       if (!entry.status) continue;
-      current.add(entry.id);
+      current.set(entry.id, entry.status);
       normalizerDisposers.push(
         tracker.registerNormalizer(entry.id, admitted(entry.status), (payload) =>
-          attributedEvent(entry.status, payload),
+          payload instanceof ProgramReport ? null : attributedEvent(entry.status, payload),
         ),
       );
     }
@@ -121,7 +142,7 @@ export function createAgentStatusChannel(
     // the last edge for as long as the process lives, and every surface
     // would keep painting it. Silence over a frozen lie. A mere
     // re-activation replaces the normalizer and clears nothing.
-    for (const agentId of previous) {
+    for (const agentId of previous.keys()) {
       if (current.has(agentId)) continue;
       for (const workspace of deck.getSnapshot().workspaces) {
         for (const pane of workspace.panes) {
@@ -199,6 +220,26 @@ export function createAgentStatusChannel(
   const unsubscribeSessions = sessions.subscribe(syncProcesses);
   syncProcesses();
 
+  // PTY ids are unique per launch. Even a late fact from the same pane's
+  // previous process cannot name its replacement. A bare launch can speak
+  // this protocol without a bridge.
+  const unsubscribePrograms = terminals?.subscribe((fact) => {
+    if (disposed || fact.kind !== "programStatus") return;
+    for (const workspace of deck.getSnapshot().workspaces) {
+      for (const { id, agentType } of workspace.panes) {
+        const program = declaring.get(agentType)?.program;
+        if (!program) continue;
+        const process = sessions.state(id);
+        if (process.kind !== "live" || process.session !== fact.session) continue;
+        const { app, state, id: recordId, reason, progress } = fact;
+        if (app === program.app || (app === null && state === "clear")) {
+          tracker.report(id, new ProgramReport(agentType, { app, state, id: recordId, reason, progress }));
+        }
+        return;
+      }
+    }
+  });
+
   // The user's own approval answer. Some CLIs report the prompt but not
   // its resolution — measured on codex 0.146, the next hook after its approval
   // prompt is the approved tool's COMPLETION, and claude's normalizer states
@@ -239,6 +280,7 @@ export function createAgentStatusChannel(
       disposed = true;
       unsubscribeAgents();
       unsubscribeSessions();
+      unsubscribePrograms?.();
       unsubscribeKeys();
       reports.dispose();
       for (const unregister of normalizerDisposers) unregister();

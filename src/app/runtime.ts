@@ -793,6 +793,7 @@ export function createAppRuntime(
         { subscribe: subscribePaneEntries },
         mail.answerAsk,
         mail.expectAsk,
+        terminals,
       );
       achievementNotifier ??= createAchievementNotifier({
         keep: keptAchievements.publish,

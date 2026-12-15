@@ -20,6 +20,7 @@ import {
 import { createPaneAttribution } from "../src/app/paneAttribution";
 import { deckStoreOf } from "../src/app/deckStore.testSupport";
 import type { BridgeReport } from "../src/ipc/bridgeReport";
+import type { TerminalFact } from "../src/ipc/generated/terminal/TerminalFact";
 import { createMailManager } from "../src/app/mail/mailManager";
 import { createHookReplies, type HookReplyDeps } from "../src/app/mail/hookReply";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -52,7 +53,7 @@ const dialects: { agent: string; status: AgentStatus; version: string }[] = [
   { agent: "codex", status: CODEX, version: "0.146.0" },
 ];
 
-async function setup(dialect = dialects[0]) {
+async function setup(dialect = dialects[0], prompt = true) {
   let now = 100;
   vi.spyOn(Date, "now").mockImplementation(() => now);
   const tracker = createAgentStatusTracker();
@@ -76,10 +77,12 @@ async function setup(dialect = dialects[0]) {
   };
   const released = vi.fn();
   let live = true;
+  let tell: (fact: TerminalFact) => void = () => {};
   const channel = createAgentStatusChannel(deck, agents, tracker,
-    { state: () => ({ kind: live ? "live" : "exited" }), subscribe: () => () => {}, canReport: () => true },
+    { state: () => ({ kind: live ? "live" : "exited", session: 9 }), subscribe: () => () => {}, canReport: () => true },
     createPaneAttribution({ workspaces: () => deck.getSnapshot().workspaces, reports: () => true, swapSources: () => [] }),
-    { subscribe: () => () => {} }, replies.answer, () => released);
+    { subscribe: () => () => {} }, replies.answer, () => released,
+    { subscribe(fn) { tell = fn; return () => { tell = () => {}; }; } });
   disposers.push(() => { channel.dispose(); manager.dispose(); });
   await Promise.resolve();
   const emit = (name: string, at: number, ask = false, extra: Record<string, unknown> = {}) => {
@@ -89,15 +92,46 @@ async function setup(dialect = dialects[0]) {
       event: { hook_event_name: name, session_id: "s1", notification_type: "permission_prompt", ...extra },
     } });
   };
-  emit("UserPromptSubmit", 100);
+  const program = (state: string, at: number, patch: Partial<Extract<TerminalFact, {kind: "programStatus"}>> = {}) => {
+    now = at;
+    tell({ kind: "programStatus", session: 9, app: dialect.agent, state, id: null, reason: null, progress: null, ...patch });
+  };
+  if (prompt) emit("UserPromptSubmit", 100);
   released.mockClear();
   const states: string[] = [];
   tracker.subscribe(() => states.push(activity()?.state ?? "absent"));
   const send = () => manager.send({ roleId: null, team: [], from:{ paneId: "lead", workspaceId: "ws", label: "Lead", role: "lead", team: { id: "team-1" } },
     toPaneId: "pane", kind: "task", body: "Check the parser" });
-  return { tracker, activity, manager, reply, emit, states, send, resolve, reject,
+  return { tracker, activity, manager, reply, emit, program, states, send, resolve, reject,
     released, channel, die: () => { live = false; } };
 }
+
+describe("terminal reports → agent plugin", () => {
+  it("delivers only matching live records, including unnamed clear, outside the mail path", async () => {
+    const normalize = vi.fn<NonNullable<AgentStatus["program"]>["normalize"]>((record, at) =>
+      record.state === "working" ? { kind: "turn-observed", at } : null);
+    const status: AgentStatus = { attribute: () => null, normalize: () => null, program: { app: "build", normalize } };
+    const h = await setup({ agent: "demo", status, version: "1" }, false);
+    h.program("working", 101, { session: 8, app: "build" });
+    h.program("working", 102);
+    h.program("working", 103, { app: null });
+    h.tracker.report("pane", { agent: "demo", kind: "program.status", record: { app: "build", state: "working" } });
+    expect(normalize).not.toHaveBeenCalled();
+    h.program("working", 104, { app: "build", id: "tests", progress: 10 });
+    expect(h.activity()).toEqual({ state: "working", since: 104 });
+    expect(normalize).toHaveBeenCalledWith(
+      { app: "build", state: "working", id: "tests", progress: 10, reason: null }, 104, undefined,
+    );
+    h.program("clear", 105, { app: null });
+    expect(normalize).toHaveBeenLastCalledWith(expect.objectContaining({ state: "clear" }), 105, undefined);
+    normalize.mockClear();
+    h.die();
+    h.program("done", 106, { app: "build" });
+    expect(normalize).not.toHaveBeenCalled();
+    expect(h.released).not.toHaveBeenCalled();
+    expect(h.reply).not.toHaveBeenCalled();
+  });
+});
 
 describe("verified status → mail handover → delivered hook reply", () => {
   it.each(dialects)("$agent $version: continuation never announces completion", async (dialect) => {
