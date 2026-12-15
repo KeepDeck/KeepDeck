@@ -283,18 +283,20 @@ describe("DeckStage — exited agents across layouts", () => {
     expect(terminalProps("pane-2").keyboardFocusEnabled).toBe(false);
   });
 
-  it("names, on a card's Try again and Leave it, the attempt the card showed — never one published since", () => {
+  it("names, on a card's Try again and Leave it, the failure and the attempt the card showed — never one published since", () => {
     const onDismissOccupied = vi.fn();
     const offer = (run: number) => ({ registry: "live" as const, name: null, run });
-    render({ failedPanes: { "pane-1": 4 }, occupiedPanes: { "pane-2": offer(4) }, onDismissOccupied });
+    const failed = (op: number) => ({ run: 4, build: { op, index: 0 } });
+    render({ failedPanes: { "pane-1": failed(5) }, occupiedPanes: { "pane-2": offer(4) }, onDismissOccupied });
     const { onRetryPlan } = paneProps("pane-1");
     const { onDismissOccupied: leave } = paneProps("pane-2");
-    render({ failedPanes: { "pane-1": 7 }, occupiedPanes: { "pane-2": offer(7) }, onDismissOccupied });
+    // The same attempt's plan failed again since, under another build.
+    render({ failedPanes: { "pane-1": failed(8) }, occupiedPanes: { "pane-2": offer(7) }, onDismissOccupied });
     act(() => {
       onRetryPlan?.();
       leave?.();
     });
-    expect(callbacks.onRetryPlanBuild).toHaveBeenCalledWith("pane-1", 4);
+    expect(callbacks.onRetryPlanBuild).toHaveBeenCalledWith("pane-1", failed(5));
     expect(onDismissOccupied).toHaveBeenCalledWith("pane-2", 4);
     // Nothing held for either: neither click is offered.
     render();

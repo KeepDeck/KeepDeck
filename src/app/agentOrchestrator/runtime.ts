@@ -347,8 +347,8 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     // names no newer one, and the machine refuses it. Its plan made again
     // is the machine's to ask for — nothing of the page's own is undone
     // when the answer comes.
-    retryPlanBuild(paneId, run) {
-      askAbout(paneId, (workspace) => ({ kind: "retryPlan", workspace, pane: paneId, run }));
+    retryPlanBuild(paneId, failed) {
+      askAbout(paneId, (workspace) => ({ kind: "retryPlan", workspace, pane: paneId, run: failed.run, failedBuild: failed.build }));
     },
     dismissOccupied(paneId, run) {
       askAbout(paneId, (workspace) => ({ kind: "dismissOccupied", workspace, pane: paneId, run }));

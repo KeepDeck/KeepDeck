@@ -181,8 +181,13 @@ pub enum Stage {
     /// Its plan is to be made in `mode`: a restore whose own way failed
     /// starts fresh.
     Build { mode: PlanMode },
-    /// Its plan was asked for in `mode`, and answered.
-    Prepared { mode: PlanMode, result: PlanResult },
+    /// Its plan was asked for in `mode`, by the build `by`, and answered.
+    Prepared {
+        mode: PlanMode,
+        result: PlanResult,
+        #[serde(default)]
+        by: Option<CommandId>,
+    },
     /// Its plan is ready under `plan`, and the facts say so.
     Built { plan: CommandId, mode: PlanMode },
     /// Its first size is known as of its size inputs numbered `epoch`: it
@@ -260,8 +265,13 @@ pub enum Hold {
         #[serde(default)]
         failed: WakeFailure,
     },
-    /// Its plan could not be made; the person may ask again.
-    PlanFailed { mode: PlanMode },
+    /// Its plan could not be made by the build `by`; the person may ask
+    /// again, naming that build.
+    PlanFailed {
+        mode: PlanMode,
+        #[serde(default)]
+        by: Option<CommandId>,
+    },
     /// The plan it was given — its fork's, or a conversation chosen by name
     /// — is not the pane's any more, and nothing here makes it again: only
     /// a new choice of the person's brings it up.
@@ -581,6 +591,9 @@ pub struct StartView {
     pub can_wake: bool,
     /// The folder it would wake in, gone.
     pub missing_dir: Option<Dir>,
+    /// The build whose failure a retry of its plan names, while that retry
+    /// is offered.
+    pub failed_build: Option<CommandId>,
     /// What failed of its wake by request — the attempt `run` names. Said
     /// until it is asked for again, whatever holds it down now: put back
     /// down, it reads as down as it was.
@@ -651,6 +664,10 @@ pub fn projection(state: &State) -> Option<StartProjection> {
                 can_wake: state.open() && state.world.panes.get(&pane).is_some_and(|world| super::capture::wake_blocked(state, &world.workspace, pane).is_none()),
                 missing_dir: match held {
                     Some(Hold::MissingDir { dir }) => Some(dir.clone()),
+                    _ => None,
+                },
+                failed_build: match held {
+                    Some(Hold::PlanFailed { by, .. }) if cause == Cause::PlanFailed => *by,
                     _ => None,
                 },
                 wake_failed: match held {
@@ -1039,7 +1056,7 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
         // A conversation the pane no longer has is not carried on.
         Stage::Build { mode } if !fits(mode, fact) => then(Cause::Ready, NextStart::Move(again(stage, Some(fact), chosen))),
         Stage::Build { mode } => then(Cause::Ready, NextStart::Prepare(mode.clone())),
-        Stage::Prepared { mode, result: PlanResult::Ready { plan } } => {
+        Stage::Prepared { mode, result: PlanResult::Ready { plan }, .. } => {
             if waking {
                 then(Cause::Ready, NextStart::SetWake(WakeEdit::ClearIdle))
             } else if fact.plan == Some(*plan) {
@@ -1056,7 +1073,7 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
             then(Cause::Ready, NextStart::Move(Stage::Build { mode: PlanMode::Fresh }))
         }
         Stage::Prepared { mode: PlanMode::Resume { .. }, .. } if waking && !restart => then(Cause::WakeFailed, NextStart::Move(Stage::Held { cause: Hold::WakeFailed { failed: WakeFailure::Plan } })),
-        Stage::Prepared { mode, .. } => then(Cause::PlanFailed, NextStart::Move(Stage::Held { cause: Hold::PlanFailed { mode: mode.clone() } })),
+        Stage::Prepared { mode, by, .. } => then(Cause::PlanFailed, NextStart::Move(Stage::Held { cause: Hold::PlanFailed { mode: mode.clone(), by: *by } })),
         // Built: its first size next.
         Stage::Built { .. } => then(Cause::Ready, NextStart::Measure(Pass::Before)),
         // Not known as of the size inputs it was asked at: asked again once
@@ -1647,14 +1664,15 @@ pub fn step_answered(state: &mut State, id: OpId) {
         (Cmd::ProbeDir { .. }, _) => row.stage = Stage::ProbeDone { result: ProbeResult::Fault },
         (Cmd::PreparePlan { mode, .. }, Outcome::Start { result: StartResult::Prepared { result } }) => {
             // A plan kept under another command's name is none of this one's.
+            let by = CommandId { op: id, index: 0 };
             let result = match result {
-                PlanResult::Ready { plan } if plan != (CommandId { op: id, index: 0 }) => PlanResult::Failed,
+                PlanResult::Ready { plan } if plan != by => PlanResult::Failed,
                 result => result,
             };
-            row.stage = Stage::Prepared { mode: mode.clone(), result };
+            row.stage = Stage::Prepared { mode: mode.clone(), result, by: Some(by) };
         }
         // Refused, or answered as no build answers: a build that failed.
-        (Cmd::PreparePlan { mode, .. }, _) => row.stage = Stage::Prepared { mode: mode.clone(), result: PlanResult::Failed },
+        (Cmd::PreparePlan { mode, .. }, _) => row.stage = Stage::Prepared { mode: mode.clone(), result: PlanResult::Failed, by: Some(CommandId { op: id, index: 0 }) },
         (Cmd::SetWake { edit: WakeEdit::FailWake, .. }, Outcome::Rejected { .. }) => put_back_refused(state, pane),
         // Not read is not known: the conversation is kept.
         (Cmd::ReadRegistry { .. }, outcome) => {
@@ -1979,7 +1997,7 @@ fn ask_step(state: &mut State, pane: PaneId, row: StartRow, decision: &Decision)
 /// taken: read after the slot and the sessions, see [`prepare`].
 fn for_the_person(row: &StartRow, fact: &StartPane) -> Option<Cause> {
     match &row.stage {
-        Stage::Held { cause: Hold::PlanFailed { mode } } if retried(row, mode, Some(fact)).is_none() => Some(Cause::Choose),
+        Stage::Held { cause: Hold::PlanFailed { mode, .. } } if retried(row, mode, Some(fact)).is_none() => Some(Cause::Choose),
         Stage::Held { cause: Hold::Choose { .. } } => Some(Cause::Choose),
         Stage::Held { cause: Hold::Occupied { dismissed: false, .. } } => Some(Cause::Occupied),
         Stage::Held { cause: Hold::Occupied { dismissed: true, .. } } => Some(Cause::Exited),
@@ -2077,21 +2095,27 @@ pub(super) fn woken(state: &State, pane: PaneId) -> Result<Woken, Refusal> {
 }
 
 /// The person asks again for the plan of the attempt `run` whose build
-/// failed: built again, as before — for the pane as it is now, and its way
-/// only while that way still fits it. Asked while a step of that attempt is
-/// out, the ask joins it; any other attempt — the last instance's among
-/// them — one not held by its failed plan, one held for a new choice, or a
-/// conversation chosen by name that the pane no longer has, is not found.
-pub fn retry_plan(state: &mut State, ask: AskId, pane: PaneId, run: RunId, fx: &mut Fx) {
+/// `failed_build` failed: built again, as before — for the pane as it is
+/// now, and its way only while that way still fits it. Asked while a step
+/// of that attempt is out, the ask joins it; any other attempt — the last
+/// instance's among them — one not held by its failed plan, one whose plan a
+/// later build failed, one held for a new choice, or a conversation chosen
+/// by name that the pane no longer has, is not found.
+pub fn retry_plan(state: &mut State, ask: AskId, pane: PaneId, run: RunId, failed_build: Option<CommandId>, fx: &mut Fx) {
     let Some(known) = state.starts.rows.get(&pane).filter(|row| row.run == run).cloned() else {
         return fx.answer(ask, Answer::refused(Refusal::NotFound));
     };
     if let Some(step) = known.step {
         return fx.answer(ask, Answer::Accepted { op: step, minted: Minted::default() });
     }
-    let Stage::Held { cause: Hold::PlanFailed { mode } } = &known.stage else {
+    // Only the failure its card showed: a click on a card a later build of
+    // the same attempt failed since asks for nothing.
+    let Stage::Held { cause: Hold::PlanFailed { mode, by } } = &known.stage else {
         return fx.answer(ask, Answer::refused(Refusal::NotFound));
     };
+    if *by != failed_build {
+        return fx.answer(ask, Answer::refused(Refusal::NotFound));
+    }
     let fact = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane));
     let Some(stage) = retried(&known, mode, fact) else {
         return fx.answer(ask, Answer::refused(Refusal::NotFound));

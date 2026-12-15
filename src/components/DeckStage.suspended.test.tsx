@@ -119,6 +119,9 @@ describe("DeckStage — suspended agents", () => {
     expect(pane.querySelector(".pane__card-action")).toBeNull();
   });
 
+  /** A plan the machine holds as failed: its attempt, and its build. */
+  const FAILED = { run: 4, build: { op: 5, index: 0 } };
+
   /** pane-1 still marked as rising, from `origin`. */
   const rising = (origin: "manual" | "restore") => [
     {
@@ -140,26 +143,26 @@ describe("DeckStage — suspended agents", () => {
   it("offers Try again for a plan the machine holds as failed, over a marker still saying the pane rises and over a plan left from before", () => {
     for (const specByPane of [{ "pane-2": { command: "codex", args: [], env: [] } }, undefined]) {
       callbacks.onRetryPlanBuild.mockClear();
-      render({ workspaces: rising("restore"), failedPanes: { "pane-1": 4 }, ...(specByPane ? { specByPane } : {}) });
+      render({ workspaces: rising("restore"), failedPanes: { "pane-1": FAILED }, ...(specByPane ? { specByPane } : {}) });
       const pane = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");
       expect(pane.textContent).toContain("Couldn't start this agent");
       act(() => present(pane.querySelector<HTMLButtonElement>(".pane__card-action"), "the .pane__card-action element").click());
-      expect(callbacks.onRetryPlanBuild).toHaveBeenCalledWith("pane-1", 4);
+      expect(callbacks.onRetryPlanBuild).toHaveBeenCalledWith("pane-1", FAILED);
     }
     // Not marked at all, its old plan still held: the failure, not the
     // terminal.
     callbacks.onRetryPlanBuild.mockClear();
     vi.mocked(AgentTerminal).mockClear();
-    render({ failedPanes: { "pane-1": 4 } });
+    render({ failedPanes: { "pane-1": FAILED } });
     expect(vi.mocked(AgentTerminal).mock.calls.map((call) => call[0].paneId)).not.toContain("pane-1");
     const pane = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");
     act(() => present(pane.querySelector<HTMLButtonElement>(".pane__card-action"), "the .pane__card-action element").click());
-    expect(callbacks.onRetryPlanBuild).toHaveBeenCalledWith("pane-1", 4);
+    expect(callbacks.onRetryPlanBuild).toHaveBeenCalledWith("pane-1", FAILED);
   });
 
   it("keeps a parked pane's card by its marker, its plan failed or not", () => {
     const parked = [{ ...workspaces[0], panes: [{ ...workspaces[0].panes[0], idle: { reason: "parked" as const } }, workspaces[0].panes[1]] }];
-    render({ workspaces: parked, failedPanes: { "pane-1": 4 } });
+    render({ workspaces: parked, failedPanes: { "pane-1": FAILED } });
     const pane = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");
     expect(pane.textContent).toContain("Stopped");
     expect(pane.textContent).not.toContain("Couldn't start this agent");

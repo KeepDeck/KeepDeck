@@ -317,7 +317,7 @@ describe("a plan that failed to build, on the host", () => {
     const shown = view().planFailed[paneId];
     d.runtime.orchestrator.retryPlanBuild(paneId, shown);
     await host().until("it starts", () => d.launches(paneId).length === 1 && d.slot(paneId) === "live", 15_000);
-    expect(callsOf(host(), "lifecycle_intent", mark)).toContainEqual({ intent: expect.objectContaining({ kind: "retryPlan", pane: paneId, run: shown }) });
+    expect(callsOf(host(), "lifecycle_intent", mark)).toContainEqual({ intent: expect.objectContaining({ kind: "retryPlan", pane: paneId, run: shown.run, failedBuild: shown.build }) });
     expect(view().planFailed[paneId]).toBeUndefined();
     expect(callsOf(host(), "pty_stop", mark)).toEqual([]);
   });
@@ -388,6 +388,16 @@ describe("a plan that failed to build, on the host", () => {
     await aWhile();
     expect(view().planFailed[paneId]).toBeDefined();
     expect(d.launches(paneId)).toEqual([]);
+    // Its card shows the new failure, of the same attempt; a late click on
+    // the card it replaced asks for nothing.
+    const now = view().planFailed[paneId];
+    expect(now.run).toEqual(shown.run);
+    expect(now.build).not.toEqual(shown.build);
+    d.runtime.orchestrator.retryPlanBuild(paneId, shown);
+    await aWhile();
+    await host().until("settled", () => d.settled());
+    expect(commandsHeard(host(), "preparePlan", mark)).toHaveLength(1);
+    expect(view().planFailed[paneId]).toEqual(now);
   });
 
   it("is made again once for two clicks on the card it showed", async () => {

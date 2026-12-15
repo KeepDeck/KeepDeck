@@ -520,14 +520,14 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
                 start::wake(state, ask, pane, fx);
             }
         }
-        Intent::RetryPlan { workspace, pane, run } => {
+        Intent::RetryPlan { workspace, pane, run, failed_build } => {
             if let Some(refusal) = pane_refusal(state, &workspace, pane) {
                 return refuse(fx, ask, refusal);
             }
             if state.starts.facts.is_none() {
                 return refuse(fx, ask, Refusal::NotFound);
             }
-            start::retry_plan(state, ask, pane, run, fx);
+            start::retry_plan(state, ask, pane, run, failed_build, fx);
         }
         Intent::DismissOccupied { workspace, pane, run } => {
             if let Some(refusal) = pane_refusal(state, &workspace, pane) {

@@ -79,10 +79,10 @@ export interface AgentOrchestrator {
    * speaks of them speaks in that order too. Never rejects: an end that
    * could not be decided is not taken up. */
   exitObserved(wsId: string, paneId: string, code: number | null): Promise<boolean>;
-  /** Ask the machine again for the plan of the pane's attempt `run`, whose
-   * build failed — the attempt the card showed: a click on a card shown
-   * before names no newer attempt. */
-  retryPlanBuild(paneId: string, run: RunId): void;
+  /** Ask the machine again for the plan whose build failed as the card
+   * showed it — its attempt and its build: a click on a card shown before
+   * names no newer failure. */
+  retryPlanBuild(paneId: string, failed: FailedPlan): void;
   /** Close the offer the pane's card shows for a conversation that may be
    * in use elsewhere, of its attempt `run`: the pane stays down, visible and
    * bound, nothing is erased — the ordinary exit card takes over. */
@@ -117,6 +117,13 @@ export interface AgentOrchestrator {
   startFacts: StartFactsOwner;
 }
 
+/** A plan the machine holds as failed: its attempt, and the build that
+ * failed — none from a machine that named none. */
+export interface FailedPlan {
+  run: RunId;
+  build: CommandId | null;
+}
+
 export interface AgentRunView {
   /** paneId → missing directory. */
   blocked: Record<string, string>;
@@ -132,9 +139,9 @@ export interface AgentRunView {
   startup: Record<string, StartupNote>;
   /** Current cached spawn plans. */
   specs: Record<string, SpawnPlan>;
-  /** paneId → the attempt the machine holds for its plan having failed
-   * before a process started: what the card's Try again names. */
-  planFailed: Record<string, RunId>;
+  /** paneId → the plan the machine holds as failed before a process
+   * started: what the card's Try again names. */
+  planFailed: Record<string, FailedPlan>;
   /** paneId → terminal mount generation. */
   epochs: Record<string, number>;
 }

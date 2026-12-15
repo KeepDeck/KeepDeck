@@ -5516,7 +5516,7 @@ fn a_restart_accepted_owes_its_pane_the_start_back_and_one_refused_owes_nothing(
     assert_eq!(sim.cause(1), Cause::Restarting);
     sim.drive();
     assert!(
-        matches!(sim.stage(1), Some(Stage::Prepared { mode: PlanMode::Fresh, result: PlanResult::Ready { .. } })),
+        matches!(sim.stage(1), Some(Stage::Prepared { mode: PlanMode::Fresh, result: PlanResult::Ready { .. }, .. })),
         "owed its start back off screen, its plan made: {:?}",
         sim.stage(1)
     );
@@ -5655,7 +5655,7 @@ fn a_pane_down_on_screen_is_prepared_fresh_and_the_plan_the_page_shows_ends_its_
     assert_eq!(sim.row(1).map(|row| (row.run, row.step)), Some((RunId(plan.op), Some(plan.op))), "its first step names its attempt");
     assert_eq!(sim.cause(1), Cause::InFlight);
     sim.apply(|cmd| is_plan(cmd) && for_pane(cmd, 1));
-    assert_eq!(sim.stage(1), Some(&Stage::Prepared { mode: PlanMode::Fresh, result: PlanResult::Ready { plan } }));
+    assert!(matches!(sim.stage(1), Some(Stage::Prepared { mode: PlanMode::Fresh, result: PlanResult::Ready { plan: ready }, .. }) if *ready == plan), "{:?}", sim.stage(1));
     assert_eq!(sim.cause(1), Cause::Facts, "until the page shows the plan it holds");
     sim.pane_facts(1, |pane| pane.plan = Some(plan));
     assert_eq!(sim.stage(1), Some(&Stage::Built { plan, mode: PlanMode::Fresh }));
@@ -5902,7 +5902,7 @@ fn a_conversation_continued_onto_a_team_starts_from_the_plan_its_own_prepare_mad
         "its inputs moved: made again to the same conversation: {again:?}"
     );
     sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, pane), prepared(PlanResult::Failed));
-    assert_eq!(sim.stage(pane), Some(&Stage::Held { cause: Hold::PlanFailed { mode: manual } }), "the conversation chosen is not traded for a fresh one");
+    assert_eq!(plan_failed_in(&sim, pane), Some(&manual), "the conversation chosen is not traded for a fresh one");
     assert!(sim.steps(pane).is_empty());
 }
 
@@ -5935,7 +5935,7 @@ fn a_conversation_continued_by_name_is_not_carried_on_into_a_pane_that_has_anoth
         assert_eq!(sim.stage(pane), Some(&Stage::Held { cause: Hold::Choose { mode: manual } }), "later: {later}");
         assert!(sim.steps(pane).is_empty(), "later: {later}: neither the old conversation nor a fresh start");
         let run = sim.row(pane).map(|row| row.run).expect("its row");
-        let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(pane), run });
+        let retry = sim.intent(retry_of(&sim, pane, run));
         assert_eq!(sim.refusal(retry), Some(Refusal::NotFound), "later: {later}: only a new choice brings it up");
     }
 }
@@ -5962,11 +5962,11 @@ fn another_instance_of_a_pane_continued_by_name_waits_for_a_new_choice_whatever_
             }
         });
         assert_eq!(sim.stage(pane), Some(&Stage::Held { cause: Hold::Choose { mode: resumed_by(WakeOrigin::Manual) } }), "same conversation: {same_conversation}");
-        let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(pane), run });
+        let retry = sim.intent(retry_of(&sim, pane, run));
         assert_eq!(sim.refusal(retry), Some(Refusal::NotFound), "same conversation: {same_conversation}: the last instance's attempt");
         let now = sim.row(pane).map(|row| row.run).expect("its row");
         assert_ne!(now, run, "same conversation: {same_conversation}: another attempt");
-        let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(pane), run: now });
+        let retry = sim.intent(retry_of(&sim, pane, now));
         assert_eq!(sim.refusal(retry), Some(Refusal::NotFound), "same conversation: {same_conversation}: its own attempt asks for a new choice, not the plan again");
         assert!(sim.steps(pane).is_empty(), "same conversation: {same_conversation}: on screen, nothing starts by itself: {:?}", sim.steps(pane));
     }
@@ -6023,7 +6023,7 @@ fn a_forked_pane_waits_for_its_fork_to_bind_and_starts_from_the_plan_the_fork_ma
     assert_eq!(sim.stage(pane), Some(&Stage::Held { cause: Hold::Choose { mode: PlanMode::Fork } }));
     assert_eq!(sim.cause(pane), Cause::Choose);
     let run = sim.row(pane).map(|row| row.run).expect("its row");
-    let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(pane), run });
+    let retry = sim.intent(retry_of(&sim, pane, run));
     assert_eq!(sim.refusal(retry), Some(Refusal::NotFound), "only its fork makes its plan");
     assert!(sim.steps(pane).is_empty() && sim.carried.iter().all(|cmd| !is_plan(cmd)));
 }
@@ -6150,9 +6150,9 @@ fn a_plan_carrying_its_conversation_on_that_failed_is_built_again_when_asked_tho
     assert_eq!(sim.row(1).and_then(|row| row.debt), None, "woken without its start owing it");
     sim.pane_facts(1, |pane| pane.input = 2);
     sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), prepared(PlanResult::Failed));
-    assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::PlanFailed { mode: manual.clone() } }));
+    assert_eq!(plan_failed_in(&sim, 1), Some(&manual));
     let run = sim.row(1).map(|row| row.run).expect("its row");
-    let ask = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run });
+    let ask = sim.intent(retry_of(&sim, 1, run));
     let retry = sim.accepted_op(ask);
     let plans = sim.steps(1);
     assert!(matches!(&plans[..], [due] if due.id.op == retry && matches!(&due.cmd, Cmd::PreparePlan { mode, .. } if *mode == manual)), "the same conversation: {plans:?}");
@@ -6167,9 +6167,9 @@ fn a_look_or_a_build_the_page_refused_counts_as_one_that_failed() {
     let mut sim = Sim::starting(start_facts());
     sim.facts(on_screen);
     sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), Outcome::Rejected { why: why("threw") });
-    assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::PlanFailed { mode: PlanMode::Fresh } }));
+    assert_eq!(plan_failed_in(&sim, 1), Some(&PlanMode::Fresh));
     let run = sim.row(1).map(|row| row.run).expect("its row");
-    let ask = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run });
+    let ask = sim.intent(retry_of(&sim, 1, run));
     let retry = sim.accepted_op(ask);
     let plans = sim.steps(1);
     assert!(matches!(&plans[..], [due] if due.id.op == retry && is_plan(&due.cmd)), "asked again, built again: {plans:?}");
@@ -6184,11 +6184,11 @@ fn a_restart_to_its_conversation_whose_plan_failed_waits_to_be_asked_again_for_t
     sim.drive_leaving(&is_plan);
     let manual = resumed_by(WakeOrigin::Manual);
     sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), prepared(PlanResult::Unavailable));
-    assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::PlanFailed { mode: manual.clone() } }));
+    assert_eq!(plan_failed_in(&sim, 1), Some(&manual));
     assert_eq!(sim.row(1).and_then(|row| row.debt), Some(Debt::Restart { by, mode: RestartMode::Resume }), "still owed its restart");
     assert!(sim.steps(1).is_empty(), "not started fresh");
     let run = sim.row(1).map(|row| row.run).expect("its row");
-    let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run });
+    let retry = sim.intent(retry_of(&sim, 1, run));
     sim.accepted_op(retry);
     let plans = sim.steps(1);
     assert!(matches!(&plans[..], [due] if matches!(&due.cmd, Cmd::PreparePlan { mode, .. } if *mode == manual)), "the same conversation: {plans:?}");
@@ -6251,6 +6251,78 @@ fn a_step_the_page_found_stale_waits_for_the_set_it_names_and_asks_again_on_it()
     }
 }
 
+/// A retry of the pane's plan for the attempt `run`, naming the build whose
+/// failure holds it — none while its plan is not held as failed.
+fn retry_of(sim: &Sim, pane: u64, run: RunId) -> Intent {
+    let failed_build = match sim.stage(pane) {
+        Some(Stage::Held { cause: Hold::PlanFailed { by, .. } }) => *by,
+        _ => None,
+    };
+    Intent::RetryPlan { workspace: ws(), pane: PaneId(pane), run, failed_build }
+}
+
+/// The way of the pane's plan held as failed, while it is held so.
+fn plan_failed_in(sim: &Sim, pane: u64) -> Option<&PlanMode> {
+    match sim.stage(pane) {
+        Some(Stage::Held { cause: Hold::PlanFailed { mode, .. } }) => Some(mode),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_retry_names_the_failure_its_card_showed_and_one_from_a_card_a_later_failure_replaced_asks_for_nothing() {
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(on_screen);
+    let run = sim.row(1).map(|row| row.run).expect("its row");
+    sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), prepared(PlanResult::Failed));
+    // The card shows the first failure; it is clicked twice.
+    let shown = retry_of(&sim, 1, run);
+    let ask = sim.intent(shown.clone());
+    let retry = sim.accepted_op(ask);
+    let twice = sim.intent(shown.clone());
+    assert_eq!(sim.accepted_op(twice), retry, "a second click while it builds joins it");
+    // That build fails too, in the same attempt: its card shows the new
+    // failure, and a click on the one it replaced asks for nothing.
+    sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), prepared(PlanResult::Failed));
+    assert_eq!(sim.row(1).map(|row| row.run), Some(run), "the same attempt");
+    assert_eq!(view(&sim, 1).and_then(|view| view.failed_build), Some(CommandId { op: retry, index: 0 }), "the build that failed last");
+    let late = sim.intent(shown);
+    assert_eq!(sim.refusal(late), Some(Refusal::NotFound), "a click on the card it replaced");
+    assert!(sim.steps(1).is_empty(), "nothing built for it: {:?}", sim.steps(1));
+    // A click on the card it shows now builds it once more.
+    let ask = sim.intent(retry_of(&sim, 1, run));
+    let again = sim.accepted_op(ask);
+    let plans = sim.steps(1);
+    assert!(matches!(&plans[..], [due] if due.id.op == again && is_plan(&due.cmd)), "built once more: {plans:?}");
+    // Offered only while its plan is held as failed: not once it builds.
+    assert_eq!(view(&sim, 1).and_then(|view| view.failed_build), None);
+}
+
+#[test]
+fn a_failed_plan_and_its_retry_kept_before_the_build_was_named_still_read_and_a_retry_naming_none_retries_no_named_failure() {
+    let build = CommandId { op: OpId(7), index: 0 };
+    let without = |value: serde_json::Value, key: &str| {
+        let mut value = value;
+        value.as_object_mut().expect("an object").remove(key).expect("the key");
+        value
+    };
+    let hold = without(serde_json::to_value(Hold::PlanFailed { mode: PlanMode::Fresh, by: Some(build) }).expect("writes"), "by");
+    assert_eq!(serde_json::from_value::<Hold>(hold).expect("reads"), Hold::PlanFailed { mode: PlanMode::Fresh, by: None });
+    let stage = without(serde_json::to_value(Stage::Prepared { mode: PlanMode::Fresh, result: PlanResult::Failed, by: Some(build) }).expect("writes"), "by");
+    assert_eq!(serde_json::from_value::<Stage>(stage).expect("reads"), Stage::Prepared { mode: PlanMode::Fresh, result: PlanResult::Failed, by: None });
+    let retry = |failed_build| Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: RunId(OpId(4)), failed_build };
+    let intent = without(serde_json::to_value(retry(Some(build))).expect("writes"), "failedBuild");
+    assert_eq!(serde_json::from_value::<Intent>(intent).expect("reads"), retry(None));
+    // A page that names no build retries no failure a build is named for.
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(on_screen);
+    let run = sim.row(1).map(|row| row.run).expect("its row");
+    sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), prepared(PlanResult::Failed));
+    let ask = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run, failed_build: None });
+    assert_eq!(sim.refusal(ask), Some(Refusal::NotFound));
+    assert!(sim.steps(1).is_empty());
+}
+
 #[test]
 fn a_plan_that_failed_is_built_again_only_when_asked_and_once_however_often() {
     let mut sim = Sim::starting(start_facts());
@@ -6259,16 +6331,16 @@ fn a_plan_that_failed_is_built_again_only_when_asked_and_once_however_often() {
     let run = sim.row(1).map(|row| row.run).expect("its row");
     // A plan kept under another command's name is none of this one's.
     sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), prepared(PlanResult::Ready { plan: CommandId { op: OpId(999), index: 0 } }));
-    assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::PlanFailed { mode: PlanMode::Fresh } }));
+    assert_eq!(plan_failed_in(&sim, 1), Some(&PlanMode::Fresh));
     assert_eq!(sim.cause(1), Cause::PlanFailed);
     assert!(sim.steps(1).is_empty(), "not built again by itself");
     sim.pane_facts(1, |pane| pane.input = 2);
     assert_eq!(sim.cause(1), Cause::PlanFailed, "nor by its inputs moving");
-    let other = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: RunId(OpId(999)) });
+    let other = sim.intent(retry_of(&sim, 1, RunId(OpId(999))));
     assert_eq!(sim.refusal(other), Some(Refusal::NotFound), "another attempt's");
-    let ask = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run });
+    let ask = sim.intent(retry_of(&sim, 1, run));
     let retry = sim.accepted_op(ask);
-    let again = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run });
+    let again = sim.intent(retry_of(&sim, 1, run));
     assert_eq!(sim.accepted_op(again), retry, "asked again while it builds, it joins");
     let plans = sim.steps(1);
     assert!(
@@ -6299,17 +6371,17 @@ fn a_restart_over_a_pane_put_down_marks_it_asked_for_and_resumes_it_its_way() {
     assert!(matches!(&plans[..], [due] if matches!(&due.cmd, Cmd::PreparePlan { mode, .. } if *mode == manual)), "{plans:?}");
     assert_eq!(sim.row(1).and_then(|row| row.debt), Some(Debt::Restart { by, mode: RestartMode::Resume }), "the restart's way is kept");
     sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), prepared(PlanResult::Failed));
-    assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::PlanFailed { mode: manual } }), "the restart waits to be asked again, not put back down");
+    assert_eq!(plan_failed_in(&sim, 1), Some(&manual), "the restart waits to be asked again, not put back down");
     assert_eq!(sim.row(1).and_then(|row| row.debt), Some(Debt::Restart { by, mode: RestartMode::Resume }));
     assert!(sim.steps(1).is_empty());
     // Its conversation is not the one it was built for any more: asked
     // again, it is decided anew, and an ask while that is out joins it.
     sim.pane_facts(1, |pane| pane.conversation = Some(SessionKey { agent: "cli-a".into(), session: "s-2".into() }));
     let run = sim.row(1).map(|row| row.run).expect("its row");
-    let first = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run });
+    let first = sim.intent(retry_of(&sim, 1, run));
     let step = sim.accepted_op(first);
     assert!(is_probe(&sim.state.ops[&step].sent[0].cmd), "looked at anew, its marker waking: {:?}", sim.state.ops[&step].sent[0].cmd);
-    let second = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run });
+    let second = sim.intent(retry_of(&sim, 1, run));
     assert_eq!(sim.accepted_op(second), step, "the second ask joins the step the first one sent");
 }
 
@@ -7478,7 +7550,7 @@ fn a_replacement_whose_plan_failed_waits_for_the_person_and_is_made_again_only_f
         let again = once_more(WakeOrigin::Restore);
         let plan = sim.steps(1).remove(0);
         sim.send(Event::Answered { id: plan.id, outcome: prepared(result.clone()) });
-        assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::PlanFailed { mode: again.clone() } }), "{result:?}: not started fresh");
+        assert_eq!(plan_failed_in(&sim, 1), Some(&again), "{result:?}: not started fresh");
         assert_eq!(sim.cause(1), Cause::PlanFailed);
         assert!(owed_to_one(&sim).is_empty(), "{result:?}: {:?}", owed_to_one(&sim));
         unmoved(&mut sim, |sim| sim.facts(|_| {}));
@@ -7491,11 +7563,11 @@ fn a_replacement_whose_plan_failed_waits_for_the_person_and_is_made_again_only_f
             }),
             _ => {}
         }
-        assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::PlanFailed { mode: again.clone() } }), "{result:?} {moved}: still held");
+        assert_eq!(plan_failed_in(&sim, 1), Some(&again), "{result:?} {moved}: still held");
         // A retry offered only where asking would take it.
         assert_eq!(view(&sim, 1).map(|view| view.cause), Some(if moved.is_empty() { Cause::PlanFailed } else { Cause::Choose }), "{result:?} {moved}");
         let run = sim.row(1).map(|row| row.run).expect("its row");
-        let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run });
+        let retry = sim.intent(retry_of(&sim, 1, run));
         let plans = sim.steps(1);
         if moved.is_empty() {
             assert!(matches!(sim.answer(retry), Some(Answer::Accepted { .. })), "{result:?}: {:?}", sim.answer(retry));
@@ -7706,11 +7778,11 @@ fn a_pane_held_down_shows_what_the_person_needs_to_act_on_it() {
     // Not offered while its slot is held: the retry would be refused.
     sim.pane_facts(1, |pane| pane.slot = Slot::Exited { open: CommandId { op: OpId(93), index: 0 }, session: None });
     assert_eq!(view(&sim, 1).map(|view| view.cause), Some(Cause::Exited));
-    let held = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: shown.run.expect("its attempt") });
+    let held = sim.intent(retry_of(&sim, 1, shown.run.expect("its attempt")));
     assert_eq!(sim.refusal(held), Some(Refusal::Busy));
     sim.pane_facts(1, |pane| pane.slot = Slot::Empty);
     assert_eq!(view(&sim, 1).map(|view| view.cause), Some(Cause::PlanFailed));
-    let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: shown.run.expect("its attempt") });
+    let retry = sim.intent(retry_of(&sim, 1, shown.run.expect("its attempt")));
     assert!(matches!(sim.answer(retry), Some(Answer::Accepted { .. })), "{:?}", sim.answer(retry));
     // A plan nothing here makes again: the person chooses anew — no retry.
     let (mut sim, launch, session) = resumed_and_running(WakeOrigin::Manual);
@@ -7722,7 +7794,7 @@ fn a_pane_held_down_shows_what_the_person_needs_to_act_on_it() {
     sim.pane_facts(1, |pane| pane.slot = Slot::Empty);
     let shown = view(&sim, 1).expect("shown");
     assert_eq!((shown.reach, shown.cause), (down(AgentDown::FailedToStart), Cause::Choose));
-    let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: shown.run.expect("its attempt") });
+    let retry = sim.intent(retry_of(&sim, 1, shown.run.expect("its attempt")));
     assert_eq!(sim.refusal(retry), Some(Refusal::NotFound));
     // Its conversation may be in use elsewhere: what the registry said.
     let (mut sim, launch, session) = resumed_and_running(WakeOrigin::Restore);

@@ -173,14 +173,14 @@ describe("a pane's wake", () => {
     expect(empty.orchestrator.getView().wakeRefused.has("pane-1")).toBe(true);
     empty.machine.snapshot = () => ({
       ...OPEN,
-      starts: { seq: 1, panes: { "pane-1": { run: null, reach: { kind: "down", why: "parked" }, cause: "parked", canWake: true, missingDir: null, wakeFailed: null, occupied: null, permit: null } } },
+      starts: { seq: 1, panes: { "pane-1": { run: null, reach: { kind: "down", why: "parked" }, cause: "parked", canWake: true, missingDir: null, failedBuild: null, wakeFailed: null, occupied: null, permit: null } } },
     });
     empty.machineMoved();
     expect(empty.orchestrator.getView().wakeRefused.has("pane-1")).toBe(false);
     const offered = (canWake: boolean) => {
       machine.snapshot = () => ({
         ...OPEN,
-        starts: { seq: 1, panes: { "pane-1": { run: null, reach: { kind: "down", why: "parked" }, cause: "parked", canWake, missingDir: null, wakeFailed: null, occupied: null, permit: null } } },
+        starts: { seq: 1, panes: { "pane-1": { run: null, reach: { kind: "down", why: "parked" }, cause: "parked", canWake, missingDir: null, failedBuild: null, wakeFailed: null, occupied: null, permit: null } } },
       });
       machineMoved();
       return !orchestrator.getView().wakeRefused.has("pane-1");
@@ -190,18 +190,34 @@ describe("a pane's wake", () => {
   });
 });
 
+describe("a plan the machine holds as failed", () => {
+  it("is offered on its card by its attempt and the build that failed, while its retry is offered", () => {
+    const { orchestrator, machine, machineMoved } = orchestratorOver(ONE);
+    const held = (cause: "planFailed" | "exited") => {
+      machine.snapshot = () => ({
+        ...OPEN,
+        starts: { seq: 1, panes: { "pane-1": { run: 4, reach: { kind: "down", why: "failed-to-start" }, cause, canWake: false, missingDir: null, failedBuild: cause === "planFailed" ? { op: 9, index: 0 } : null, wakeFailed: null, occupied: null, permit: null } } },
+      });
+      machineMoved();
+      return orchestrator.getView().planFailed["pane-1"];
+    };
+    expect(held("planFailed")).toEqual({ run: 4, build: { op: 9, index: 0 } });
+    expect(held("exited")).toBeUndefined();
+  });
+});
+
 describe("a card's Try again and Leave it", () => {
   it("ask the machine for the attempt the card showed, whatever its start view shows since", async () => {
     const { orchestrator, machine } = orchestratorOver(ONE);
     machine.snapshot = () => ({
       ...OPEN,
-      starts: { seq: 1, panes: { "pane-1": { run: 7, reach: { kind: "down", why: "exited" }, cause: "occupied", canWake: false, missingDir: null, wakeFailed: null, occupied: "live", permit: null } } },
+      starts: { seq: 1, panes: { "pane-1": { run: 7, reach: { kind: "down", why: "exited" }, cause: "occupied", canWake: false, missingDir: null, failedBuild: null, wakeFailed: null, occupied: "live", permit: null } } },
     });
-    orchestrator.retryPlanBuild("pane-1", 4);
+    orchestrator.retryPlanBuild("pane-1", { run: 4, build: { op: 9, index: 0 } });
     orchestrator.dismissOccupied("pane-1", 4);
     await flush();
     expect(machine.send.mock.calls.map(([intent]) => intent)).toEqual([
-      { kind: "retryPlan", workspace: "ws-1", pane: "pane-1", run: 4 },
+      { kind: "retryPlan", workspace: "ws-1", pane: "pane-1", run: 4, failedBuild: { op: 9, index: 0 } },
       { kind: "dismissOccupied", workspace: "ws-1", pane: "pane-1", run: 4 },
     ]);
   });
@@ -236,7 +252,7 @@ describe("a wake by request that failed", () => {
     const held = (attempt: number, wakeFailed: WakeFailure | null) => {
       machine.snapshot = () => ({
         ...OPEN,
-        starts: { seq: facts.seq, panes: { "pane-1": { run: attempt, reach: { kind: "down", why: "parked" }, cause: "parked", canWake: true, missingDir: null, wakeFailed, occupied: null, permit: null } } },
+        starts: { seq: facts.seq, panes: { "pane-1": { run: attempt, reach: { kind: "down", why: "parked" }, cause: "parked", canWake: true, missingDir: null, failedBuild: null, wakeFailed, occupied: null, permit: null } } },
       });
       machineMoved();
       return orchestrator.getView().wakeFailed["pane-1"];
@@ -293,7 +309,7 @@ describe("a process's end", () => {
     const pane = facts.panes["pane-1"];
     run.machine.snapshot = () => ({
       ...OPEN,
-      starts: { seq: facts.seq, panes: { "pane-1": { run: 4, reach: { kind: "starting" }, cause: "ready", canWake: false, missingDir: null, wakeFailed: null, occupied: null, permit: 11 } } },
+      starts: { seq: facts.seq, panes: { "pane-1": { run: 4, reach: { kind: "starting" }, cause: "ready", canWake: false, missingDir: null, failedBuild: null, wakeFailed: null, occupied: null, permit: 11 } } },
     });
     const target = { workspace: "ws-1", instance: pane.instance, pane: "pane-1", run: 4, input: pane.input };
     const carry = (id: CommandId, cmd: Cmd) => run.orchestrator.runState.runState.carry({ id, owner: "runState", cmd });

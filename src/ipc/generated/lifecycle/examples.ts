@@ -1125,6 +1125,7 @@ export const starts: StartProjection = {
     "pane-1": {
       "canWake": false,
       "cause": "inactive",
+      "failedBuild": null,
       "missingDir": null,
       "occupied": null,
       "permit": null,
@@ -1138,6 +1139,7 @@ export const starts: StartProjection = {
     "pane-2": {
       "canWake": false,
       "cause": "running",
+      "failedBuild": null,
       "missingDir": null,
       "occupied": null,
       "permit": null,
@@ -1150,6 +1152,7 @@ export const starts: StartProjection = {
     "pane-3": {
       "canWake": false,
       "cause": "inactive",
+      "failedBuild": null,
       "missingDir": null,
       "occupied": null,
       "permit": null,

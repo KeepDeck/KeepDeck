@@ -1,5 +1,6 @@
 import type { AgentInfo, AgentRestartMode } from "../domain/agents";
 import type { SpawnPlan } from "../app/spawnSpecs";
+import type { FailedPlan } from "../app/agentOrchestrator";
 import {
   paneDisplayTitle,
   paneExecutionCwd,
@@ -178,7 +179,7 @@ interface DeckStageProps {
   /** Panes whose spawn plan failed to build, as the machine holds them —
    *  the deck shows them an error tile (with retry) instead of "Waking
    *  up…": paneId → the attempt the retry names. */
-  failedPanes: Record<string, RunId>;
+  failedPanes: Record<string, FailedPlan>;
   /** Detach a blocked pane from its gone worktree and start it fresh —
    * under `role` when its own could not come along. */
   onStartFresh(wsId: string, paneId: string, role?: string): void;
@@ -201,7 +202,7 @@ interface DeckStageProps {
   restartEpochs: Record<string, number>;
   /** Retry a pane whose spawn plan failed to build (no PTY was spawned) —
    *  its attempt `run`, the one the tile showed. */
-  onRetryPlanBuild(paneId: string, run: RunId): void;
+  onRetryPlanBuild(paneId: string, failed: FailedPlan): void;
 }
 
 /**
@@ -443,7 +444,7 @@ export function DeckStage({
               : null;
           // The attempt each offer is shown for: its click names that one,
           // never a newer one published since.
-          const retry: RunId | undefined = failedPanes[pane.id];
+          const retry: FailedPlan | undefined = failedPanes[pane.id];
           const offer = occupiedPanes[pane.id] ?? null;
           // One question, one answer — the conjunction used to be spelled
           // out here and again inside the pane.

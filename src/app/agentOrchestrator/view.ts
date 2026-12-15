@@ -17,7 +17,7 @@ import type { DeckStore } from "../deckStore";
 import type { RunId } from "../../ipc/generated/lifecycle/RunId";
 import type { StartProjection } from "../../ipc/generated/lifecycle/StartProjection";
 import { wakeFailedText } from "../../presentation/lifecycleWords";
-import type { AgentRunView, OccupiedNote, StartupNote } from ".";
+import type { AgentRunView, FailedPlan, OccupiedNote, StartupNote } from ".";
 
 const EMPTY_VIEW: AgentRunView = {
   blocked: {},
@@ -84,7 +84,7 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
     // resume and fork plans are written there by other paths, and a second
     // copy here would be a second answer to "what does this pane run".
     const specs: Record<string, SpawnPlan> = {};
-    const planFailed: Record<string, RunId> = {};
+    const planFailed: Record<string, FailedPlan> = {};
     const blocked: Record<string, string> = {};
     const wakeFailed: Record<string, string> = {};
     const wakeRefused = new Set<string>();
@@ -99,7 +99,7 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
         // None offered before the machine says it would take one.
         if (!start?.canWake) wakeRefused.add(pane.id);
         // Offered by the attempt held for it: what a retry names.
-        if (start?.cause === "planFailed" && start.run != null) planFailed[pane.id] = start.run;
+        if (start?.cause === "planFailed" && start.run != null) planFailed[pane.id] = { run: start.run, build: start.failedBuild };
         if (start?.wakeFailed) {
           const failure = failures.get(pane.id);
           wakeFailed[pane.id] = wakeFailedText(start.wakeFailed, failure?.run === start.run ? failure.why : null);
