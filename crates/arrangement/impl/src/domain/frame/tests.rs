@@ -858,8 +858,11 @@ fn a_view_laid_again_changes_no_tile() {
             Shape::Custom(lead_and_column()),
         ),
     ] {
-        let laid = frame(&uneven(), &ask, &shape);
-        assert_eq!(changed(&laid, &laid), Vec::new(), "{ask:?}");
+        let (was, now) = (
+            frame(&uneven(), &ask, &shape),
+            frame(&uneven(), &ask, &shape),
+        );
+        assert_eq!(changed(&was, &now), Vec::new(), "{ask:?}");
     }
 }
 
