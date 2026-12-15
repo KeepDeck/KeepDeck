@@ -236,7 +236,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onShowPane={runtime.application.showPane}
               onCloseAgent={closeFlow.requestCloseAgent}
               onRenamePane={deck.renamePane}
-              onEnterTeam={runtime.stageActions.enterTeam}
+              onEnterTeam={runtime.stageActions.enterFromCard}
               onAddTeamMember={addTeamMember}
               onRenameTeam={deck.renameTeam}
               onDisbandTeam={closeFlow.requestDisbandTeam}

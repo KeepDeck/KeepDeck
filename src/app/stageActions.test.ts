@@ -407,6 +407,26 @@ describe("a team's shape, from the stage's writer", () => {
     expect(deck.unframed).toEqual([]);
   });
 
+  it("opens no team the clicks of a double click on its card asked behind a write still waiting, once the rename it started came first", async () => {
+    const deck = await rig(deckWith({ teamOpen: undefined }));
+    deck.answer(2, { kind: "applied", step: { kind: "evenGrid" } });
+    deck.door.hold();
+    const shaped = deck.stage.shape("ws-1", "team-2", { intent: { kind: "evenGrid" }, asker: "card" });
+    await flush();
+    // A double click on team-1's name: its two clicks, then the rename.
+    const entered = [deck.stage.enterFromCard("ws-1", "team-1"), deck.stage.enterFromCard("ws-1", "team-1")];
+    deck.stage.renameStarted("ws-1");
+    deck.door.release();
+    expect((await shaped).kind).toBe("done");
+    expect(await Promise.all(entered)).toEqual([DONE, DONE]);
+    expect(viewOf(deck.store)?.teamOpen).toBeUndefined();
+    expect(deck.unframed).toEqual([]);
+
+    // With no rename since, a card's click opens its team.
+    expect(await deck.stage.enterFromCard("ws-1", "team-1")).toEqual(DONE);
+    expect(viewOf(deck.store)?.teamOpen).toBe("team-1");
+  });
+
   it("takes the team's plaque down when its ⋯ takes the change back — another team's stays", async () => {
     const deck = await rig(deckWith());
     const plaque: Plaque = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "evenGrid" } };

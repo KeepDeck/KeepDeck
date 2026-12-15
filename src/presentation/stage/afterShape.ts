@@ -71,9 +71,8 @@ export function afterShapeOn(
   // the one it is opened with is ended below; the selection the opening
   // repairs lands on the team then in view. Only from the cards level: a
   // team the person opened while the answer was on its way is the one
-  // they are looking at. Nor over a rename they started meanwhile: the
-  // team opened would take its field, and the keyboard, from them.
-  if (asker === "card" && !renamed && steps.getSnapshot().viewByWs[workspaceId]?.teamOpen === undefined) steps.open(workspaceId, team);
+  // they are looking at.
+  if (asker === "card" && steps.getSnapshot().viewByWs[workspaceId]?.teamOpen === undefined) openFromCardOn(steps, workspaceId, team, renamed);
   // Before anyone comes back beside a loan the grid shows no maximize for:
   // that maximize would spring up, and its end below send the member to
   // the shelf the person never saw it leave.
@@ -84,6 +83,14 @@ export function afterShapeOn(
   // made — or kept — is seen.
   endMaximizeOn(steps, workspaceId, team);
   afterMoveOn(steps, workspaceId, outcome);
+}
+
+/** `team` opened as its card asked — by a click, or an item of its shape
+ * once answered — unless the person started a rename on the workspace's
+ * cards since it was asked (`renamed`): the team opened would take its
+ * field, and the keyboard, from them. */
+export function openFromCardOn(steps: Pick<ShapeSteps, "open">, workspaceId: string, team: string, renamed: boolean): void {
+  if (!renamed) steps.open(workspaceId, team);
 }
 
 /** The members `outcome` brings back onto the grid: the lead lead + others
