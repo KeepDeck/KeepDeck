@@ -42,7 +42,8 @@ export function logFrameFault(what: string, fault: FrameFault): void {
   log.warn("web:stage", `${what}, the frames failed: ${JSON.stringify(fault)}`);
 }
 
-/** Whether the frames of a deck are in: every one, or the door's fault. */
+/** Whether a deck may be written as its frames stand: every frame it adds
+ *  in, or the door's fault. */
 export type Prepared = { kind: "ready" } | { kind: "failed"; fault: FrameFault };
 
 /** A team whose shape changed at the machine's state `rev`: a frame of it
