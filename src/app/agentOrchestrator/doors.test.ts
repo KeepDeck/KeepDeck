@@ -40,7 +40,7 @@ function doors(ws: Workspace = deck()) {
     continuations: { expect: vi.fn() },
     transcripts: { locateTranscript: async () => null },
     teamActs: () => null,
-    facts: { blocked: () => false, agentAvailable: () => true, suspending: () => false, reach: () => null, gates: () => null },
+    facts: { blocked: () => false, agentAvailable: () => true, suspending: () => false, reach: () => null, canWake: () => true, gates: () => null },
     askedBack,
     startRefused: vi.fn(),
   });

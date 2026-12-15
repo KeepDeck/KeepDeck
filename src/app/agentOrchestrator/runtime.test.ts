@@ -156,6 +156,22 @@ describe("a pane's start", () => {
   });
 });
 
+describe("a pane's wake", () => {
+  it("is offered on its card only where the machine would take it", () => {
+    const { orchestrator, machine, machineMoved } = orchestratorOver(ONE);
+    const offered = (canWake: boolean) => {
+      machine.snapshot = () => ({
+        ...OPEN,
+        starts: { seq: 1, panes: { "pane-1": { run: null, reach: { kind: "down", why: "parked" }, cause: "parked", canWake, missingDir: null, wakeFailed: false, occupied: null, permit: null } } },
+      });
+      machineMoved();
+      return !orchestrator.getView().wakeRefused.has("pane-1");
+    };
+    expect(offered(false)).toBe(false);
+    expect(offered(true)).toBe(true);
+  });
+});
+
 describe("a card's Try again and Leave it", () => {
   it("ask the machine for the attempt the card showed, whatever its start view shows since", async () => {
     const { orchestrator, machine } = orchestratorOver(ONE);

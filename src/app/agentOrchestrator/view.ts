@@ -22,6 +22,7 @@ import type { AgentRunView, OccupiedNote, StartupNote } from ".";
 const EMPTY_VIEW: AgentRunView = {
   blocked: {},
   wakeFailed: {},
+  wakeRefused: new Set(),
   occupied: {},
   startup: {},
   specs: {},
@@ -85,6 +86,7 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
     const planFailed: Record<string, RunId> = {};
     const blocked: Record<string, string> = {};
     const wakeFailed: Record<string, string> = {};
+    const wakeRefused = new Set<string>();
     const occupied: Record<string, OccupiedNote> = {};
     const views = starts()?.panes ?? {};
     for (const ws of deck.getSnapshot().workspaces) {
@@ -93,6 +95,7 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
         if (spec) specs[pane.id] = spec;
         const start = views[pane.id];
         if (start?.missingDir) blocked[pane.id] = start.missingDir;
+        if (start && !start.canWake) wakeRefused.add(pane.id);
         // Offered by the attempt held for it: what a retry names.
         if (start?.cause === "planFailed" && start.run != null) planFailed[pane.id] = start.run;
         if (start?.wakeFailed) {
@@ -109,6 +112,7 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
       blocked,
       // A refusal is the person's newest ask: it speaks over the machine's.
       wakeFailed: { ...wakeFailed, ...Object.fromEntries(refused) },
+      wakeRefused,
       occupied,
       startup: Object.fromEntries(startup),
       specs,

@@ -113,6 +113,7 @@ export const deckStageProps = <Case extends DeckStageCase>(
   activities: new Map(),
   idleBlocked: {},
   wakeFailed: {},
+  wakeRefused: new Set<string>(),
   occupiedPanes: {},
   onForkOccupied: () => {},
   startupPanes: {},

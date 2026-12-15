@@ -82,6 +82,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     agentAvailable: (agentType) => agents.commands().has(agentType),
     suspending: (paneId) => machine.snapshot()?.panes[paneId] === "suspending",
     reach: reachOf,
+    canWake: (paneId) => startView(paneId)?.canWake ?? false,
     gates: (teamId) => machine.snapshot()?.gates[teamId] ?? null,
   };
 

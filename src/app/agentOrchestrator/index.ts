@@ -123,6 +123,9 @@ export interface AgentRunView {
   /** paneId → why a start the person asked for failed: a wake the machine
    * holds as failed, in its attempt's words, or a start refused. */
   wakeFailed: Record<string, string>;
+  /** Panes a wake by name would be refused for now, as the machine says:
+   * their cards offer none. */
+  wakeRefused: ReadonlySet<string>;
   /** paneId → the live-outside note whose choice the pane's card offers. */
   occupied: Record<string, OccupiedNote>;
   /** paneId → the wait a continuation's start is in. */

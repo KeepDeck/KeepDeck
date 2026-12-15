@@ -112,6 +112,13 @@ describe("DeckStage — suspended agents", () => {
     expect(callbacks.onResumeAgent).toHaveBeenCalledWith("ws-1", "pane-1");
   });
 
+  it("offers no Resume on the card of a pane the machine would not wake now", () => {
+    render({ workspaces: suspended, wakeRefused: new Set(["pane-1"]) });
+    const pane = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");
+    expect(pane.textContent).toContain("Suspended");
+    expect(pane.querySelector(".pane__card-action")).toBeNull();
+  });
+
   it("restores from the tray without resuming, then resumes from the card", () => {
     render({
       workspaces: suspended,

@@ -150,6 +150,9 @@ interface DeckStageProps {
    * They stayed stopped; their cards explain instead of coming up as a
    * different conversation. */
   wakeFailed: Record<string, string>;
+  /** Panes the machine would refuse a wake by name for now: their cards
+   * offer none. */
+  wakeRefused: ReadonlySet<string>;
   /** Panes whose refused resume holds a LIVE outside session: paneId → the
    * note their cards offer a choice on (fork a copy, leave it). The binding
    * is intact; nothing was erased. */
@@ -266,6 +269,7 @@ export function DeckStage({
   onPaneTitle,
   idleBlocked,
   wakeFailed,
+  wakeRefused,
   occupiedPanes,
   onForkOccupied,
   startupPanes,
@@ -505,7 +509,7 @@ export function DeckStage({
                 idleBlocked[pane.id] ? startFreshRolesOf(carried.get(pane.id), roles) : null
               }
               onStartFresh={(role) => onStartFresh(ws.id, pane.id, role)}
-              onResume={() => onResumeAgent(ws.id, pane.id)}
+              onResume={wakeRefused.has(pane.id) ? undefined : () => onResumeAgent(ws.id, pane.id)}
               onRetryProvision={() => {
                 // The card, and its Retry, are the team's.
                 onRetryProvision(ws.id, pane.team.teamId);

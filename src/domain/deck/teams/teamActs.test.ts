@@ -52,6 +52,7 @@ const facts: TeamActFacts = {
   suspending: (paneId) => paneId === "reaping",
   // Nothing known of any process: each member is judged on its own.
   reach: () => null,
+  canWake: () => true,
   gates: (teamId) => (teamId === "team-1" ? { addMember: { kind: "targetLeaving" }, close: null, retry: null } : null),
 };
 
@@ -103,6 +104,12 @@ describe("teamResumeCohort — every member down by a decision that a single Res
 
   it("leaves a member whose team is still creating its directory", () => {
     expect(teamResumeCohort(deck(), "team-2", facts).skip).toEqual(["provisioning"]);
+  });
+
+  it("takes only a member the machine would take a wake of by name — one it would refuse is in the middle of a change", () => {
+    const cohort = teamResumeCohort(deck(), "team-1", { ...facts, canWake: (paneId) => paneId !== "suspended" });
+    expect(cohort.take).toEqual(["parked"]);
+    expect(cohort.skip).toContain("settling");
   });
 
   it("takes nobody in an archived workspace — restoring it comes first", () => {

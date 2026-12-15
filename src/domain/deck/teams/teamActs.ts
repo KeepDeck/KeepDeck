@@ -51,6 +51,8 @@ export interface TeamActFacts {
   suspending(paneId: string): boolean;
   /** Where the pane's agent stands; null for a pane nothing is known of. */
   reach(paneId: string): AgentReach | null;
+  /** Whether the machine would take a wake of the pane by name now. */
+  canWake(paneId: string): boolean;
   gates(teamId: string): TeamGates | null;
 }
 
@@ -132,7 +134,7 @@ export function teamResumeCohort(
   teamId: string,
   facts: TeamActFacts,
 ): TeamCohort<TeamResumeSkip> {
-  return cohort<Exclude<TeamResumeSkip, Settling>>(ws, teamId, facts, (pane) => {
+  return cohort<TeamResumeSkip>(ws, teamId, facts, (pane) => {
     const block = paneResumeBlock(ws, pane, facts.agentAvailable(pane.agentType));
     if (block) return block;
     // The folder first: the sweep leaves a pane it found on a gone folder
@@ -140,7 +142,10 @@ export function teamResumeCohort(
     // way up when it is going nowhere.
     if (facts.blocked(pane.id)) return "blocked";
     if (!idleReadsAsStopped(pane.idle, false)) return "waking";
-    return remoteEndpointOf(pane) !== null ? "remote" : null;
+    if (remoteEndpointOf(pane) !== null) return "remote";
+    // Taken only where a wake by name would be: one the machine would
+    // refuse now is in the middle of a change.
+    return facts.canWake(pane.id) ? null : "settling";
   });
 }
 
