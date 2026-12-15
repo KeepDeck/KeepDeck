@@ -246,17 +246,25 @@ fn on_run_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: tauri::RunE
     }
 }
 
+/// How long the helpers still running at the exit are given to go once
+/// asked, before they are killed: git and a CLI's probe go at once.
+const HELPER_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// The app is going: what it started goes with it — the agents its session
-/// table holds, and the plugins' rpc servers. Nothing else stops the servers:
-/// the app ends by `process::exit`, which runs no Drop, the pool's among them,
-/// and a server need not end as its stdin closes — codex app-server was seen
-/// alive after the app. Each stop is final and empties what it stops: asked
-/// again, it finds nothing to do.
+/// table holds, the plugins' rpc servers, and last every helper still
+/// running (`keepdeck_proc`: a git, a bounded run, a server the pool could
+/// not stop), each with what it started; none starts after. Nothing else
+/// stops them: the app ends by `process::exit`, which runs no Drop, the
+/// pool's among them, and the threads that hold a helper's deadline die with
+/// it — and a server need not end as its stdin closes: codex app-server was
+/// seen alive after the app. Each stop is final and empties what it stops:
+/// asked again, it finds nothing to do.
 fn stop_children<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     app.state::<session_machine::SessionMachine>()
         .table
         .shutdown(keepdeck_pty_sessions::domain::sessions::STOP_GRACE);
     app.state::<rpc_child::RpcChildPool>().shutdown();
+    keepdeck_proc::stop_all(HELPER_STOP_GRACE);
 }
 
 /// The app's own composition: the state it manages, what its setup starts
@@ -641,20 +649,91 @@ mod tests {
         .expect("the app builds on the test runtime")
     }
 
-    /// The app's exit stops the plugins' rpc servers with the rest of what it
-    /// started: on the test runtime, whose last window closing brings
-    /// ExitRequested and then Exit, the run handler leaves the pool the app
-    /// manages stopped, so a server a plugin asks for after it is refused and
-    /// nothing starts. (The pool's own tests stop real children.)
+    /// Set in the copy of this test binary that plays the app's exit.
+    const EXIT_COPY: &str = "KEEPDECK_EXIT_COPY";
+
+    /// The app's exit stops what it started — in a copy of this test binary
+    /// ([`exit_copy_plays_the_exit`]): the exit closes the helpers' register
+    /// for the whole process, and this one runs the other tests.
     #[test]
-    fn the_app_s_exit_stops_the_plugins_rpc_servers() {
+    fn the_app_s_exit_stops_what_it_started() {
+        let copy = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args([
+                "tests::exit_copy_plays_the_exit",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(EXIT_COPY, "1")
+            .output()
+            .expect("a copy of this test binary runs");
+        let said = String::from_utf8_lossy(&copy.stdout);
+        assert!(
+            copy.status.success() && said.contains("exit copy: played"),
+            "the copy failed its exit:\n{said}\n{}",
+            String::from_utf8_lossy(&copy.stderr)
+        );
+    }
+
+    /// The exit, played: on the test runtime, whose last window closing
+    /// brings ExitRequested and then Exit, the run handler stops a helper
+    /// running then with the child it started, and leaves nothing to start
+    /// after it — not a plugin's rpc server (the pool the app manages is
+    /// stopped), not a helper (the register is closed). The pool's and the
+    /// register's own tests stop real children of every kind.
+    #[test]
+    fn exit_copy_plays_the_exit() {
+        if std::env::var_os(EXIT_COPY).is_none() {
+            return;
+        }
         let home = tempfile::tempdir().unwrap();
         let app = mock_app(home.path(), test_app::screens);
         let handle = app.handle().clone();
 
+        let kid = home.path().join("kid");
+        let mut helper = keepdeck_proc::spawn(std::process::Command::new("/bin/sh").args([
+            "-c",
+            &format!("sleep 30 & echo $! > '{}'; wait", kid.display()),
+        ]))
+        .expect("a helper starts before the exit");
+        let started = std::time::Instant::now();
+        let kid: libc::pid_t = loop {
+            if let Some(pid) = std::fs::read_to_string(&kid)
+                .ok()
+                .and_then(|pid| pid.trim().parse().ok())
+            {
+                break pid;
+            }
+            assert!(
+                started.elapsed().as_secs() < 5,
+                "the helper never started its child"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        // Its owner reaps it, as a bounded run or git's engine does.
+        let owner = std::thread::spawn(move || {
+            let _ = helper.wait();
+        });
+
         // Its one window, the one its machine built, goes: the test
         // runtime's way out.
         test_app::run_with_main_window(app, |_, _| (), on_run_event);
+
+        let since = std::time::Instant::now();
+        // SAFETY: kill(2) with no signal sends nothing; it only asks.
+        while unsafe { libc::kill(kid, 0) } == 0 {
+            if since.elapsed().as_secs() >= 1 {
+                // SAFETY: the copy's own leftover, so it does not outlive it.
+                unsafe { libc::kill(kid, libc::SIGKILL) };
+                panic!("the helper's child outlived the exit");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        owner.join().unwrap();
+        let refused = keepdeck_proc::spawn(&mut std::process::Command::new("/usr/bin/true"))
+            .err()
+            .expect("no helper starts after the exit");
+        assert!(refused.to_string().contains("quitting"), "{refused}");
 
         let server = serde_json::from_value(serde_json::json!({
             "id": "server",
@@ -671,7 +750,9 @@ mod tests {
             None,
         );
         let refused = tauri::async_runtime::block_on(asked).unwrap_err();
-        assert!(refused.contains("quitting"), "{refused}");
+        // The pool's own refusal: it tries no start the register would refuse.
+        assert_eq!(refused, "refused: the app is quitting");
+        println!("exit copy: played");
     }
 
     /// The host harness is the app as `compose` builds it, and must never
