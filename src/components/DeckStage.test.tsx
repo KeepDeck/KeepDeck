@@ -136,6 +136,7 @@ import { NO_TEAMS_WORD } from "../presentation/stageView";
 import { SHAPE_WORDS } from "../presentation/arrangementWords";
 import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 import { present } from "@keepdeck/plugin-api/testing";
+import { DOUBLE_CLICK_WINDOW_MS } from "../ui/useSingleClick";
 import { statusEdge } from "../testing/values.test-support";
 import type { SessionHandle } from "../domain/journal";
 import type { Workspace, WorkspaceView } from "../domain/deck";
@@ -1311,14 +1312,35 @@ describe("DeckStage — the teams level", () => {
     act(() => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 
     // A double click on the name, as the browser delivers it: two clicks,
-    // each the card's way in, then the double click that starts the rename.
-    const name = present(card("team-1").querySelector<HTMLButtonElement>(".team-card__open"), "the team's name");
-    for (const detail of [1, 2]) act(() => void name.dispatchEvent(new MouseEvent("click", { bubbles: true, detail })));
-    act(() => void name.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 })));
-    expect(callbacks.onEnterTeam.mock.calls).toEqual([["ws-1", "team-1"], ["ws-1", "team-1"]]);
-    expect(callbacks.onRenameTeamStart.mock.calls).toEqual([["ws-1"], ["ws-1"]]);
-    const renaming = present(card("team-1").querySelector<HTMLInputElement>(".team-card__rename"), "the rename field");
-    expect(document.activeElement).toBe(renaming);
+    // then the double click that starts the rename — and the team is not
+    // opened over it, though its window passes.
+    vi.useFakeTimers();
+    try {
+      const name = present(card("team-1").querySelector<HTMLButtonElement>(".team-card__open"), "the team's name");
+      for (const detail of [1, 2]) act(() => void name.dispatchEvent(new MouseEvent("click", { bubbles: true, detail })));
+      act(() => void name.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 })));
+      act(() => vi.advanceTimersByTime(DOUBLE_CLICK_WINDOW_MS));
+      expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
+      expect(callbacks.onRenameTeamStart.mock.calls).toEqual([["ws-1"], ["ws-1"]]);
+      const renaming = present(card("team-1").querySelector<HTMLInputElement>(".team-card__rename"), "the rename field");
+      expect(document.activeElement).toBe(renaming);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens a team by its name on a click that stood alone, once no second click came", () => {
+    render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
+    vi.useFakeTimers();
+    try {
+      const name = present(card("team-1").querySelector<HTMLButtonElement>(".team-card__open"), "the team's name");
+      act(() => void name.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+      expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(DOUBLE_CLICK_WINDOW_MS));
+      expect(callbacks.onEnterTeam.mock.calls).toEqual([["ws-1", "team-1"]]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("renames inline from the menu: Enter commits the trimmed draft to the team by id", () => {

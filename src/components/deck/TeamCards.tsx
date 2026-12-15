@@ -28,6 +28,7 @@ import { BranchBadge } from "../../ui/badges";
 import { RenameInput } from "../../ui/RenameInput";
 import { MenuButton } from "../../ui/MenuButton";
 import { useInlineRename, type InlineRename } from "../../ui/useInlineRename";
+import { useSingleClick } from "../../ui/useSingleClick";
 import { teamMenuActions } from "./teamMenuActions";
 
 export interface TeamCardsProps {
@@ -150,6 +151,9 @@ function TeamCard({
     shape: (ask) => onShape(card.id, ask),
   });
   const editing = rename.editing === card.id;
+  // The name opens on a click that stood alone: a double click on it is a
+  // rename, and the team it would open covers the card it renames.
+  const openByName = useSingleClick(() => onEnter(card.id));
   return (
     <article
       className={card.className}
@@ -180,7 +184,7 @@ function TeamCard({
             title={TEAM_CARD_WORDS.openHint}
             onClick={(event) => {
               event.stopPropagation();
-              onEnter(card.id);
+              openByName(event);
             }}
             onDoubleClick={(event) => {
               event.stopPropagation();
