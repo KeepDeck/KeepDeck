@@ -29,7 +29,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Past every promise and timer queued so far. */
+/** Past every microtask the chains already set going: to the next turn of
+ * the timers. */
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /** The machine's word once its barrier is down: open, naming no pane. */
@@ -275,16 +276,17 @@ describe("a member seated in a workspace not on screen", () => {
     queue.door.hold();
     const seating = seat("pane-bg");
     await flush();
-    // The deck moves while the seat's frame is asked: the queue plans the
-    // seat again, on the deck as it then stands. Nothing starts before the
+    // The deck moves while the seat's frame is asked — the old member
+    // minimized: the queue plans the seat again, on the deck as it then
+    // stands, and asks the frame that deck makes. Nothing starts before the
     // write is in.
-    store.dispatch({ type: "renameTeam", wsId: "ws-2", teamId: "team-n", name: "renamed" });
+    store.dispatch({ type: "toggleMinimize", wsId: "ws-2", paneId: "pane-old" });
     await flush();
     expect(asked()).toEqual([]);
     queue.door.release();
     expect(await seating).toMatchObject({ kind: "applied" });
-    const away = store.getSnapshot().workspaces.find((ws) => ws.id === "ws-2");
-    expect([away?.teams?.map((one) => one.name), away?.panes.map((pane) => pane.id)]).toEqual([["renamed"], ["pane-old", "pane-bg"]]);
+    expect(queue.door.calls.at(-1)).toEqual([{ team: "team-n", members: ["pane-old", "pane-bg"], view: { hidden: ["pane-old"], maximized: null } }]);
+    expect(store.getSnapshot().viewByWs["ws-2"]?.minimized).toEqual(["pane-old"]);
     await flush();
 
     expect(asked()).toEqual(["pane-bg"]);
