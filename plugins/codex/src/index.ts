@@ -27,6 +27,7 @@ import { cliArgs } from "./trust";
 import {
   attributeCodexEvent,
   CODEX_MAIL_CHANNELS,
+  normalizeCodexProgram,
   normalizeCodexStatus,
   renderCodexMail,
 } from "./status";
@@ -96,7 +97,7 @@ async function hookArgs(resources: PluginResources): Promise<string[]> {
         ]
       : []),
     ...(status
-      ? ["SessionStart", "UserPromptSubmit", "Stop", "PermissionRequest", "PostToolUse", "Interrupt", "PostCompact"].map(
+      ? ["SessionStart", "UserPromptSubmit", "PreModelRequest", "Stop", "PermissionRequest", "PostToolUse", "Interrupt", "PostCompact"].map(
           (event) => ({
             event,
             // Mail rides `additionalContext`, and past ~2500 tokens codex
@@ -203,6 +204,7 @@ export function registerCodex(ctx: CodexPorts): void {
       },
     },
     status: {
+      program: { app: "codex", normalize: normalizeCodexProgram },
       normalize: normalizeCodexStatus,
       attribute: attributeCodexEvent,
       mail: { channels: CODEX_MAIL_CHANNELS, render: renderCodexMail },

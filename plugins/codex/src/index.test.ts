@@ -108,9 +108,9 @@ describe("codex plugin hooks", () => {
     const out = output();
     await present(agent.hooks["spawn.plan"], "the spawn.plan hook")(input, out);
 
-    // 7 rules (SessionStart + 6 status events) ×2 args, ONE combined state
+    // 8 rules (SessionStart + 7 status events) ×2 args, ONE combined state
     // table ×2, + 2 paste-burst override args.
-    expect(out.args).toHaveLength(18);
+    expect(out.args).toHaveLength(20);
     expect(out.args[0]).toBe("-c");
     // The IDENTITY hook on SessionStart, by name. The two reporters answer
     // different questions and only one of them may sit here; a stub that
@@ -125,6 +125,7 @@ describe("codex plugin hooks", () => {
     }
     for (const event of [
       "UserPromptSubmit",
+      "PreModelRequest",
       "Stop",
       "PermissionRequest",
       "PostToolUse",
@@ -146,6 +147,7 @@ describe("codex plugin hooks", () => {
     for (const [event, asks] of [
       ["Stop", true],
       ["UserPromptSubmit", true],
+      ["PreModelRequest", false],
       ["PostToolUse", true],
       ["PermissionRequest", false],
       ["Interrupt", false],
@@ -158,7 +160,7 @@ describe("codex plugin hooks", () => {
     // wholesale, so a second table would silently untrust the first.
     const state = out.args.filter((a) => a.startsWith("hooks.state="));
     expect(state).toHaveLength(1);
-    expect(state[0].match(/trusted_hash/g)).toHaveLength(8);
+    expect(state[0].match(/trusted_hash/g)).toHaveLength(9);
     // SessionStart carries BOTH reporters as two handlers of its one group:
     // a second `hooks.SessionStart` would replace the first and drop session
     // binding. Identity stays handler 0, the mail ask is handler 1, each with

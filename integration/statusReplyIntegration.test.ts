@@ -13,6 +13,8 @@ import {
   renderCodexMail,
 } from "../plugins/codex/src/status";
 import { createAgentStatusTracker } from "../src/app/agentStatusTracker";
+import { activateCodex } from "../plugins/codex/src/index.testSupport";
+import { activityTransition } from "../src/domain/status/transition";
 import {
   createAgentStatusChannel,
   type StatusDeclarationsPort,
@@ -130,6 +132,88 @@ describe("terminal reports → agent plugin", () => {
     expect(normalize).not.toHaveBeenCalled();
     expect(h.released).not.toHaveBeenCalled();
     expect(h.reply).not.toHaveBeenCalled();
+  });
+});
+
+describe("Codex terminal lifecycle", () => {
+  const codex = {
+    agent: "codex", status: present(activateCodex(null).status, "registered Codex status"), version: "0.177.4",
+  };
+
+  it("announces once across automatic /goal turns and delivers mail at the intermediate Stop", async () => {
+    const h = await setup(codex, false);
+    let before = h.activity();
+    const announcements: string[] = [];
+    h.tracker.subscribe(() => {
+      const after = h.activity();
+      if (after && activityTransition(before, after) === "announce") announcements.push(after.state);
+      before = after;
+    });
+    h.program("idle", 110);
+    h.program("working", 120);
+    h.emit("PreModelRequest", 130, false, { kind: "sampling", turn_id: "one" });
+    h.emit("Stop", 140, false, { turn_id: "one" });
+    h.emit("PreModelRequest", 150, false, { kind: "sampling", turn_id: "two" });
+    h.emit("PostToolUse", 160);
+    h.send();
+    h.emit("Stop", 170, true, { turn_id: "two" });
+    expect(h.reply).toHaveBeenCalledOnce();
+    h.resolve(true);
+    await flush();
+    expect(h.manager.waiting("pane")).toBe(0);
+    expect(h.activity()).toEqual({ state: "working", since: 120 });
+    expect(announcements).toEqual([]);
+    h.emit("Stop", 180, false, { turn_id: "two", stop_hook_active: true });
+    h.program("done", 190);
+    h.program("idle", 200);
+    expect(h.activity()).toEqual({ state: "done", at: 190, interrupted: false });
+    expect(announcements).toEqual(["done"]);
+  });
+
+  it("keeps the result of a second turn after a provisional Stop", async () => {
+    const h = await setup(codex);
+    h.program("working", 110);
+    h.emit("Stop", 120);
+    h.emit("Interrupt", 130);
+    h.program("idle", 140);
+    expect(h.activity()).toEqual({ state: "done", at: 130, interrupted: true });
+    h.program("working", 150);
+    h.emit("Stop", 160);
+    h.program("error", 170);
+    h.program("idle", 180);
+    expect(h.activity()).toMatchObject({ state: "failed", at: 170 });
+  });
+
+  it("follows a chat without hook reports, independently of startup dialogs", async () => {
+    const h = await setup(codex, false);
+    h.program("working", 110);
+    h.program("blocked", 120, { id: "startup/trust", reason: "permission" });
+    h.program("clear", 130, { app: null, id: "startup/trust" });
+    expect(h.activity()).toEqual({ state: "working", since: 110 });
+    h.program("blocked", 140, { reason: "question" });
+    expect(h.activity()).toMatchObject({ state: "waiting", reason: "question" });
+    h.program("working", 150);
+    expect(h.activity()).toEqual({ state: "working", since: 150 });
+    h.program("idle", 160);
+    expect(h.activity()).toEqual({ state: "done", at: 160, interrupted: true });
+  });
+
+  it("falls back to sampling and Stop without a chat record, including after handoff", async () => {
+    const h = await setup(codex, false);
+    const sample = { kind: "sampling", turn_id: "one" };
+    h.emit("PreModelRequest", 110, false, { ...sample, agent_id: "child" });
+    h.emit("PreModelRequest", 120, false, { kind: "background_compaction" });
+    expect(h.states).toEqual([]);
+    h.emit("PreModelRequest", 130, false, sample);
+    h.emit("PreModelRequest", 140, false, { ...sample, attempt_number: 2 });
+    expect(h.activity()).toEqual({ state: "working", since: 130 });
+    h.emit("Stop", 150);
+    expect(h.activity()?.state).toBe("done");
+    h.program("working", 160);
+    h.program("clear", 170, { app: null });
+    expect(h.activity()?.state).toBe("working");
+    h.emit("Stop", 180);
+    expect(h.activity()).toEqual({ state: "done", at: 180, interrupted: false });
   });
 });
 

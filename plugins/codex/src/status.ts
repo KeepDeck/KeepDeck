@@ -4,6 +4,8 @@ import {
   decodeStatusPayload,
   frameTeammateMail,
   isJsonRecord,
+  turnFailedEvent,
+  type AgentStatus,
   type AgentStatusEvent,
   type EventAttribution,
   type MailChannel,
@@ -12,7 +14,7 @@ import {
   type StatusNormalizer,
 } from "@keepdeck/plugin-api";
 import { codexRecords } from "./tail";
-import { codexQuestionStatus } from "./questions";
+import { codexQuestionStatus, decoderState, type DecoderState } from "./questions";
 import { codexModeEdge } from "./mode";
 import { releasedSince } from "./version";
 
@@ -255,6 +257,7 @@ function continuesFromReply(reply?: string): boolean {
 const readCodexStatus = (
   payload: unknown,
   at: number,
+  state: DecoderState | undefined,
   context?: { readonly reply?: string },
 ): AgentStatusEvent | null => {
   const decoded = decodeStatusPayload(payload);
@@ -267,8 +270,16 @@ const readCodexStatus = (
   }
   switch (decoded.event.hook_event_name) {
     case "UserPromptSubmit":
-      return { kind: "turn-start", at };
+      return state?.program === "working" ? null : { kind: "turn-start", at };
+    case "PreModelRequest":
+      // Automatic turns can start without a prompt. Sampling repeats for
+      // tools and retries, and must never reset a live turn or its question.
+      if (decoded.event.kind !== "sampling" || state?.program || state?.questions?.ended === false) return null;
+      return { kind: "turn-observed", at };
     case "Stop":
+      // Codex asks for mail at every Stop, even between two /goal turns.
+      // While the terminal reports work it alone knows the final boundary.
+      if (state?.program) return null;
       if (continuesFromReply(context?.reply)) return { kind: "turn-observed", at };
       return { kind: "turn-end", at };
     case "PermissionRequest":
@@ -307,8 +318,42 @@ const readCodexStatus = (
 export const normalizeCodexStatus: StatusNormalizer = (payload, at, context) => {
   const decoded = decodeStatusPayload(payload);
   const record = decoded?.source === "record" ? decoded.record : null;
-  const reduction = codexQuestionStatus(context?.state, record, readCodexStatus(payload, at, context));
+  const state = decoderState(context?.state);
+  const reduction = codexQuestionStatus(state, record, readCodexStatus(payload, at, state, context));
   // A turn's settings also say the mode it runs in (mode.ts).
   const mode = record ? codexModeEdge(record) : null;
   return mode ? { ...reduction, events: [...reduction.events, mode] } : reduction;
+};
+
+/** The displayed chat has the root record. Startup dialogs have independent
+ * ids and can clear themselves while the chat is still running. */
+export const normalizeCodexProgram: NonNullable<AgentStatus["program"]>["normalize"] = (report, at, previous) => {
+  if (report.id !== null) return null;
+  const state = decoderState(previous);
+  const program = state?.program;
+  const fold = (edge: AgentStatusEvent | null, next?: DecoderState["program"]) =>
+    codexQuestionStatus({ ...state, program: next }, null, edge);
+  switch (report.state) {
+    case "working":
+      if (program === "working") return null;
+      if (program === "blocked") return fold({ kind: "resumed", at }, "working");
+      return fold(state?.questions?.ended === false ? null : { kind: "turn-observed", at }, "working");
+    case "blocked":
+      return fold({ kind: "waiting", at, reason: report.reason === "question" ? "question" : "permission" }, "blocked");
+    case "done":
+      return fold({ kind: "turn-end", at });
+    case "error":
+      return fold(turnFailedEvent(at, "unknown", undefined));
+    case "idle":
+      // Esc returns directly to idle. Acknowledging a result also emits
+      // idle, but must leave the result and its notification intact.
+      if (program) return fold({ kind: "interrupted", at });
+      return state?.questions ? null : { kind: "ready", at };
+    case "clear":
+      // An external editor or suspension hands the terminal away. Leave
+      // activity intact and let hooks settle it until the next report.
+      return program ? fold(null) : null;
+    default:
+      return null;
+  }
 };

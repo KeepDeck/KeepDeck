@@ -4,7 +4,9 @@ import { asNonEmptyString, isJsonRecord, isQuestionState, reduceQuestionStatus, 
 } from "@keepdeck/plugin-api";
 
 type Record = Readonly<{ [key: string]: unknown }>;
-interface DecoderState {
+export interface DecoderState {
+  /** The TUI owns the ending only while a root record is active. */
+  readonly program?: "working" | "blocked";
   readonly contextAt?: number;
   readonly mode?: string;
   readonly questions?: QuestionState;
@@ -12,13 +14,14 @@ interface DecoderState {
 
 /** Whether `value` is the state this decoder handed back last time — the
  * host returns it as `unknown`. */
-function isDecoderState(value: unknown): value is DecoderState {
+export function decoderState(value: unknown): DecoderState | undefined {
   return (
     isJsonRecord(value) &&
+    (value.program === undefined || value.program === "working" || value.program === "blocked") &&
     (value.contextAt === undefined || typeof value.contextAt === "number") &&
     (value.mode === undefined || typeof value.mode === "string") &&
     (value.questions === undefined || isQuestionState(value.questions))
-  );
+  ) ? value : undefined;
 }
 
 // RequestUserInput itself is transient in 0.153.2. The direct function call is
@@ -36,8 +39,8 @@ export const codexQuestionWatches: readonly TailWatch[] = [
     keep: ["type", "timestamp", "payload.type", "payload.call_id"], lane: "status" },
 ];
 
-export function codexQuestionStatus(previous: unknown, record: Record | null, edge: AgentStatusEvent | null): StatusReduction {
-  let state = isDecoderState(previous) ? previous : undefined;
+export function codexQuestionStatus(previous: DecoderState | undefined, record: Record | null, edge: AgentStatusEvent | null): StatusReduction {
+  let state = previous;
   const at = parseInstant(record?.timestamp);
   if (record?.type === "turn_context" && at !== null && at >= (state?.contextAt ?? -Infinity)) {
     state = { ...state, contextAt: at, mode: asNonEmptyString(record["payload.collaboration_mode.mode"]) ?? undefined };
@@ -53,6 +56,9 @@ export function codexQuestionStatus(previous: unknown, record: Record | null, ed
     }
   }
   const reduced = reduceQuestionStatus(state?.questions, edge, call);
+  if (state?.program && reduced.state?.ended && reduced.state !== state.questions) {
+    state = { ...state, program: undefined };
+  }
   if (reduced.state !== state?.questions) state = { ...state, questions: reduced.state };
   return { kind: "status-reduction", state, events: reduced.events };
 }
