@@ -106,13 +106,13 @@ describe("a stopped pane asked back", () => {
     }
   });
 
-  it("restarts by the machine alone, forgetting the conversation only for a fresh start", async () => {
+  it("restarts by the machine alone: the conversation is the machine's to clear, never written at the door", async () => {
     for (const mode of ["fresh", "resume"] as const) {
       const { store, lifecycle, send } = doors();
+      const before = store.getSnapshot();
       expect((await lifecycle.restart("ws-1", "pane-1", mode)).kind).toBe("accepted");
       expect(send.mock.calls.map(([intent]) => intent)).toEqual([{ kind: "restart", workspace: "ws-1", pane: "pane-1", mode }]);
-      const pane = store.getSnapshot().workspaces[0].panes.find((candidate) => candidate.id === "pane-1");
-      expect(pane?.session?.id ?? null).toBe(mode === "fresh" ? null : "s-1");
+      expect(store.getSnapshot()).toBe(before);
     }
   });
 });

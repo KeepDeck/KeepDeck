@@ -861,11 +861,17 @@ describe("a start's change of a pane's marker", () => {
     expect(rising.pane()?.idle).toBeUndefined();
   });
 
-  it("clears the very conversation the machine read, without moving what the pane's plan is built from", async () => {
+  it("clears the very conversation the machine read — sealed in the journal as history — without moving what the pane's plan is built from", async () => {
     const deck = await wakeRig(undefined, true);
+    // Its conversation reported, as a running agent's is: live in the
+    // journal.
+    deck.actions.setPaneSession("ws-a", "pane-1", { id: "s-1", boundAt: "2026-12-01T00:00:00Z" });
+    const record = () => deck.store.getSnapshot().journal.records["ws-a"]?.find((row) => row.sessionId === "s-1");
+    expect(record()?.state).toBe("live");
     const input = deck.target().input;
     expect(await deck.setWake("clearConversation", { kind: "ready" })).toMatchObject({ kind: "applied" });
     expect(deck.pane()?.session).toBeUndefined();
+    expect(record()?.state).toBe("closed");
     expect(deck.target().input).toBe(input);
   });
 

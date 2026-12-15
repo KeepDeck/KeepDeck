@@ -399,7 +399,9 @@ export function createDeckCommands(
           break;
         case "clearConversation": {
           const { conversation } = cmd;
-          deck.resetPaneSession(target.workspace, target.pane);
+          // The pane moves on: its old conversation is history now, sealed
+          // in the journal as its header showed it.
+          deck.setPaneSession(target.workspace, target.pane, null);
           if (conversation) deck.landing(() => ports.facts.clearing(target.pane, conversation));
           break;
         }

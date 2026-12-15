@@ -299,11 +299,10 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     async restart(wsId, paneId, mode) {
       const pane = findPane(workspaces(), wsId, paneId);
       if (!pane) return GONE;
-      const outcome = await ask({ kind: "restart", workspace: wsId, pane: paneId, mode });
-      // A fresh start forgets the conversation; a resume keeps it. The
-      // machine brings the pane up again once the old process is over.
-      if (outcome.kind === "accepted" && mode === "fresh") deps.actions.setPaneSession(wsId, paneId, null);
-      return outcome;
+      // A fresh start forgets the conversation, a resume keeps it — both
+      // the machine's: it clears the conversation as its own step, once the
+      // old process is over, and brings the pane up again.
+      return ask({ kind: "restart", workspace: wsId, pane: paneId, mode });
     },
     resumeSession: (wsId, record, opts) => continueSession(wsId, record, "resume", opts),
     forkSession: (wsId, record, opts) => continueSession(wsId, record, "fork", opts),
@@ -317,7 +316,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
         return outcome;
       }
       // A new conversation in the root: the pane rises again, by the
-      // person's own ask — through the machine when it is suspended.
+      // person's own ask — the machine's wake.
       const refused = await askBack(wsId, paneId);
       if (refused) {
         deps.startRefused(paneId, refused);

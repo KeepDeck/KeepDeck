@@ -30,6 +30,7 @@ describe("an agent's operations on the host", () => {
     d.launches(paneId).length === launches && d.slot(paneId) === "live" && d.pane(paneId).session !== undefined;
   /** The pane's terminal mount generation: what a remount moves on. */
   const epoch = (d: Deck, paneId: string) => d.runtime.orchestrator.getView().epochs[paneId] ?? 0;
+  const aWhile = () => new Promise((resolve) => setTimeout(resolve, 500));
 
   it("suspends an agent, and resumes it into its own conversation", async () => {
     const d = await open();
@@ -113,6 +114,37 @@ describe("an agent's operations on the host", () => {
     expect(lastArgs(d, paneId)).not.toContain("--resume");
     // Remounted: the remount is what lets the pane's restart card go.
     expect(epoch(d, paneId)).toBeGreaterThan(before);
+  });
+
+  it("keeps a fresh restart's old conversation until the machine clears it, its process over — and then it is history", async () => {
+    const d = await open();
+    const { ws, paneId, session } = await d.agentUp();
+    // The machine's clearing of the conversation is held on its way.
+    const clearing = host().hold({ heard: '"edit":"clearConversation"' });
+    expect((await d.runtime.orchestrator.restart(ws.id, paneId, "fresh")).kind).toBe("accepted");
+    await clearing.caught;
+    // Taken, its old process on its way out: still in its conversation —
+    // nothing but the machine clears it.
+    expect(d.pane(paneId).session?.id).toBe(session);
+    clearing.release();
+    await host().until("a new process, a new conversation", () => backUp(d, paneId, 2)() && d.pane(paneId).session?.id !== session);
+    // The old one sealed in the journal: the pane moved on.
+    const record = d.runtime.deckStore.getSnapshot().journal.records[ws.id]?.find((row) => row.sessionId === session);
+    expect(record?.state).toBe("closed");
+  });
+
+  it("keeps a fresh restart's new conversation, however late the restart's answer reaches the page", async () => {
+    const d = await open();
+    const { ws, paneId, session } = await d.agentUp();
+    const answer = host().hold({ reply: "lifecycle_intent" });
+    const restarted = d.runtime.orchestrator.restart(ws.id, paneId, "fresh");
+    await answer.caught;
+    await host().until("a new process, a new conversation", () => backUp(d, paneId, 2)() && d.pane(paneId).session?.id !== session);
+    const fresh = d.pane(paneId).session?.id;
+    answer.release();
+    expect((await restarted).kind).toBe("accepted");
+    await aWhile();
+    expect(d.pane(paneId).session?.id).toBe(fresh);
   });
 
   it("remounts a restarted agent once, when its old process is let go of, and starts the next one once, in a settled window", async () => {
