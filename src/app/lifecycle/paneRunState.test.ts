@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
 import type { Discard } from "../../ipc/generated/lifecycle/Discard";
+import type { Due } from "../../ipc/generated/lifecycle/Due";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
 import type { CommandOwner } from "../lifecycleSnapshot";
 import type { Built } from "./continuationPlans";
@@ -27,13 +28,25 @@ function rig(build: () => Promise<Built<Discard>> = () => Promise.resolve({ kind
       },
     },
     hookEnded: vi.fn(),
+    steps: { carry: vi.fn((due: Due): Promise<Outcome> | null => (due.cmd.kind === "probeDir" ? Promise.resolve(PROBED) : null)) },
   };
   const { runState, forkStep } = createPaneRunState(ports);
   const carry = (owner: CommandOwner, cmd: Cmd, op = 3): Promise<Outcome> => owner.carry({ id: { op, index: 0 }, owner: "runState", cmd });
   return { ports, runState, forkStep, carry, bind: (paneId: string) => accept({ paneId }) };
 }
 
+const PROBED: Outcome = { kind: "start", result: { kind: "probed", result: "present" } };
+
 describe("the pane's run state, as the machine commands it", () => {
+  it("hands a start's steps to their owner, and carries its own commands itself", async () => {
+    const { ports, runState, carry } = rig();
+    const probe: Cmd = { kind: "probeDir", target: { workspace: "ws-a", instance: "ws-a#1", pane: "pane-2", run: 3, input: 0 }, dir: "/repo" };
+    expect(await carry(runState, probe)).toEqual(PROBED);
+    expect(await carry(runState, { kind: "retire", workspace: "ws-a", pane: "pane-2" })).toEqual({ kind: "applied", revision: null });
+    expect(ports.steps.carry).toHaveBeenCalledTimes(2);
+    expect(ports.dropPlan).toHaveBeenCalledWith("pane-2");
+  });
+
   it("calls the fork hook, hands back the scaffolding it declared, and says the call ended", async () => {
     const { ports, forkStep, carry } = rig();
     expect(await carry(forkStep, fork)).toEqual({ kind: "forked", discard: DISCARD });

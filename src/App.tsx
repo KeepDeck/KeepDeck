@@ -268,14 +268,11 @@ function App({ runtime }: { runtime: AppRuntime }) {
                 // channel watches the session registry and clears a dead
                 // pane's activity itself — before this callback can even
                 // fire, and even when the terminal is unmounted.
-                const recovering = orchestrator.recoverRejectedResume(
-                  wsId,
-                  paneId,
-                  code,
-                );
-                if (!recovering && code !== 0) {
-                  notifyAgentCrashed(deck.workspaces, wsId, paneId, code, agents);
-                }
+                void orchestrator.exitObserved(wsId, paneId, code).then((taken) => {
+                  if (!taken && code !== 0) {
+                    notifyAgentCrashed(deck.workspaces, wsId, paneId, code, agents);
+                  }
+                });
               }}
               onAgentSpawnFailed={(wsId, paneId, message) =>
                 notifyAgentSpawnFailed(

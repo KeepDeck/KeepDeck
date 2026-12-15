@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { findTeam, findWorkspace, MAX_PANES } from "../../domain/deck";
+import { findTeam, findWorkspace, MAX_PANES, type Pane, type PaneIdle } from "../../domain/deck";
 import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
+import type { SessionKey } from "../../ipc/generated/lifecycle/SessionKey";
+import type { StartIdle } from "../../ipc/generated/lifecycle/StartIdle";
+import type { WakeEdit } from "../../ipc/generated/lifecycle/WakeEdit";
 import type { Admission } from "../../ipc/generated/roles/Admission";
 import type { Judged } from "../../ipc/generated/roles/Judged";
 import type { Reassignment } from "../../ipc/generated/roles/Reassignment";
@@ -12,6 +15,7 @@ import { createDeckStore } from "../deckStore";
 import { deckQueue } from "../deckWrites.test-support";
 import { frameDoor } from "../stageFrames.test-support";
 import { createDeckCommands } from "./deckCommands";
+import { createStartFacts } from "./startFacts";
 import { at, judged, rosterDoors } from "./rosterDoors.test-support";
 
 const disposals: (() => void)[] = [];
@@ -26,7 +30,9 @@ const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 /** The real deck, the actions written past the owner's queue — a session
  * bound, a rename — the deck's one queue of writes over the real frames
  * through a test frame door, and the owner over them; `seated` hears the
- * members each step told as seated. */
+ * members each step told as seated. The page's start facts are made of the
+ * deck, every agent in the catalog and no process; `asked.due` says whether
+ * the machine still asks a command. */
 function rig(toTray = false) {
   const store = createDeckStore();
   const roster = rosterDoors();
@@ -35,10 +41,23 @@ function rig(toTray = false) {
   const queue = deckQueue(store, door);
   disposals.push(queue.dispose);
   const seated = vi.fn<(paneIds: readonly string[]) => void>();
-  const owner = createDeckCommands(store, queue.writes, roster, { suspendedToTray: () => toTray, seated });
+  const facts = createStartFacts({
+    deck: store,
+    catalogReady: () => true,
+    agents: () => new Set(["claude"]),
+    contextReady: () => true,
+    parkOnLaunch: () => false,
+    sizeKey: () => "",
+    planOf: () => null,
+    slot: () => ({ kind: "none" }),
+    opened: () => null,
+    subscribe: store.subscribe,
+  });
+  const asked = { due: true };
+  const owner = createDeckCommands(store, queue.writes, roster, { suspendedToTray: () => toTray, seated, facts, due: () => asked.due });
   const carry = (cmd: Cmd): Promise<Outcome> => owner.carry({ id: { op: 1, index: 0 }, owner: "deck", cmd });
   const ws = () => findWorkspace(store.getSnapshot().workspaces, "ws-a");
-  return { store, actions, roster, owner, carry, ws, door, queue, seated };
+  return { store, actions, roster, owner, carry, ws, door, queue, seated, facts, asked };
 }
 
 /** A workspace, its team holding `pane-1`, and the team open on the stage —
@@ -814,5 +833,79 @@ describe("a member's new role, asked by an agent", () => {
     const after = ws();
     expect(after && findTeam(after, "team-n")?.name).toBe("platform");
     expect(after?.panes.find((pane) => pane.id === "pane-2")?.team.role).toBe("reviewer-1");
+  });
+});
+
+describe("a start's change of a pane's marker", () => {
+  const SESSION = { agent: "claude", session: "s-1" };
+
+  /** pane-1 on ws-a's team, on conversation s-1 when `bound`, marked
+   * `idle` — and the command for it as the facts name it now. */
+  async function wakeRig(idle: PaneIdle | undefined, bound = false) {
+    const deck = rig();
+    await deck.carry(workspace);
+    await deck.carry(team([member("pane-1", "lead", bound ? { session: { id: "s-1" } } : {})]));
+    const now = deck.store.getSnapshot();
+    const marked = (pane: Pane): Pane => (idle ? { ...pane, idle } : pane);
+    deck.actions.hydrate({ ...now, workspaces: now.workspaces.map((ws) => ({ ...ws, panes: ws.panes.map(marked) })) });
+    const pane = () => deck.ws()?.panes.find((candidate) => candidate.id === "pane-1");
+    const target = () => ({ workspace: "ws-a", instance: deck.ws()?.instance ?? "", pane: "pane-1", run: 5, input: deck.facts.current().panes["pane-1"].input });
+    const stale = (): Outcome => ({ kind: "start", result: { kind: "stale", seq: deck.facts.seq() } });
+    const setWake = (edit: WakeEdit, expected: StartIdle, conversation: SessionKey | null = bound ? SESSION : null, at = target()) =>
+      deck.carry({ kind: "setWake", target: at, edit, expected, conversation });
+    return { ...deck, pane, target, stale, setWake };
+  }
+
+  it("writes each change as the machine read the pane, and answers the revision it landed at", async () => {
+    const parked = await wakeRig({ reason: "parked" });
+    expect(await parked.setWake("beginManual", { kind: "parked" })).toEqual({ kind: "applied", revision: parked.store.revision() });
+    expect(parked.pane()?.idle).toEqual({ reason: "waking", origin: "manual", from: { reason: "parked" } });
+    expect(await parked.setWake("failWake", { kind: "waking", origin: "manual", from: { kind: "parked" } })).toMatchObject({ kind: "applied" });
+    expect(parked.pane()?.idle).toEqual({ reason: "parked" });
+
+    const restoring = await wakeRig({ reason: "waking", origin: "restore" });
+    expect(await restoring.setWake("park", { kind: "waking", origin: "restore", from: null })).toMatchObject({ kind: "applied" });
+    expect(restoring.pane()?.idle).toEqual({ reason: "parked" });
+
+    const rising = await wakeRig({ reason: "waking", origin: "manual" });
+    expect(await rising.setWake("clearIdle", { kind: "waking", origin: "manual", from: null })).toMatchObject({ kind: "applied" });
+    expect(rising.pane()?.idle).toBeUndefined();
+  });
+
+  it("clears the very conversation the machine read, without moving what the pane's plan is built from", async () => {
+    const deck = await wakeRig(undefined, true);
+    const input = deck.target().input;
+    expect(await deck.setWake("clearConversation", { kind: "ready" })).toMatchObject({ kind: "applied" });
+    expect(deck.pane()?.session).toBeUndefined();
+    expect(deck.target().input).toBe(input);
+  });
+
+  it("writes nothing, and is stale as of the newest facts, when the pane is not as the machine read it", async () => {
+    const deck = await wakeRig({ reason: "parked" }, true);
+    const was = deck.store.revision();
+    // Another marker, another conversation, another life of the workspace,
+    // other plan inputs, the pane gone.
+    expect(await deck.setWake("beginManual", { kind: "ready" })).toEqual(deck.stale());
+    expect(await deck.setWake("clearConversation", { kind: "parked" }, { agent: "claude", session: "s-0" })).toEqual(deck.stale());
+    expect(await deck.setWake("beginManual", { kind: "parked" }, SESSION, { ...deck.target(), instance: "another-life" })).toEqual(deck.stale());
+    expect(await deck.setWake("beginManual", { kind: "parked" }, SESSION, { ...deck.target(), input: deck.target().input + 1 })).toEqual(deck.stale());
+    expect(await deck.setWake("beginManual", { kind: "parked" }, SESSION, { ...deck.target(), pane: "pane-9" })).toEqual(deck.stale());
+    expect(deck.store.revision()).toBe(was);
+    expect(deck.pane()?.idle).toEqual({ reason: "parked" });
+    expect(deck.pane()?.session?.id).toBe("s-1");
+  });
+
+  it("writes nothing for a command the machine took back, and finds one written before a restart not to write again", async () => {
+    const deck = await wakeRig({ reason: "parked" });
+    deck.asked.due = false;
+    expect(await deck.setWake("beginManual", { kind: "parked" })).toEqual(deck.stale());
+    expect(deck.pane()?.idle).toEqual({ reason: "parked" });
+    deck.asked.due = true;
+    expect(await deck.setWake("beginManual", { kind: "parked" })).toMatchObject({ kind: "applied" });
+    const was = deck.store.revision();
+    // Asked again after a restart: the change is there, and the newest facts
+    // show it.
+    expect(await deck.setWake("beginManual", { kind: "parked" })).toEqual(deck.stale());
+    expect(deck.store.revision()).toBe(was);
   });
 });

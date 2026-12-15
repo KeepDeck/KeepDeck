@@ -27,13 +27,21 @@ import { createDeckActions, type DeckActions } from "../deckActions";
 import {
   buildLivePaneSpec,
   buildResumeSpec,
+  buildStartPlan,
   dropPaneSpawnSpec,
   markPaneResumeOrigin,
   peekPaneSpawnSpec,
+  planCommandOf,
   planSecrets,
   subscribeSpawnSpecs,
+  type SpawnPlan,
   type SpawnPlanContext,
 } from "../spawnSpecs";
+import type { PaneLaunch } from "../ptyManager";
+import { askLiveRegistry } from "../liveSessions";
+import { postbackCount } from "../postbacks";
+import { createStartFacts } from "../lifecycle/startFacts";
+import { createStartSteps } from "../lifecycle/startSteps";
 import { createContinuationPlans } from "../lifecycle/continuationPlans";
 import { intentOutcomeOf } from "../lifecycle/outcome";
 import { createPaneRunState } from "../lifecycle/paneRunState";
@@ -100,6 +108,8 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   /** Counts each move of a fact a first size waits on. */
   let factsGeneration = 0;
   let booted = false;
+  /** Told once the agents' catalog is read. */
+  const bootListeners = new Set<() => void>();
   let scheduled = false;
   // Skills are resolved at plan mint: the staged view is frozen into the
   // hook's output for that spawn, so a later gate flip affects only the next
@@ -270,6 +280,78 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   }
 
   const continuations = createContinuationPlans({ plugins, spawnContext, skillsAsk, mcpAccess, armCwd });
+  const paneAt = (workspace: string, pane: string) => {
+    const ws = findWorkspace(deck.getSnapshot().workspaces, workspace);
+    const at = ws?.panes.find((candidate) => candidate.id === pane);
+    return ws && at ? { ws, pane: at } : null;
+  };
+  const startFacts = createStartFacts({
+    deck,
+    catalogReady: () => booted,
+    agents: () => new Set(agents.commands().keys()),
+    contextReady: () => spawnContext.get() !== null,
+    parkOnLaunch: () => launchPolicy.parkOnLaunch(),
+    sizeKey: (ws, pane) => firstSize.key(ws, pane),
+    planOf: planCommandOf,
+    slot: (pane) => sessions.state(pane),
+    opened: (pane) => sessions.opened(pane),
+    subscribe(listener) {
+      const stops = [
+        deck.subscribe(listener),
+        agents.subscribe(listener),
+        spawnContext.subscribe(listener),
+        launchPolicy.subscribe(listener),
+        sessions.subscribe(listener),
+        subscribeSpawnSpecs(listener),
+        firstSize.subscribe(listener),
+      ];
+      bootListeners.add(listener);
+      return () => {
+        for (const stop of stops) stop();
+        bootListeners.delete(listener);
+      };
+    },
+  });
+  const startSteps = createStartSteps({
+    facts: startFacts,
+    due: (id) => machine.due(id),
+    permitOf: (pane) => machine.snapshot()?.starts?.panes[pane]?.permit ?? null,
+    probe,
+    async build({ workspace, pane, cwd, resume, plan }) {
+      const at = paneAt(workspace, pane);
+      if (!at) return "superseded";
+      const ctx = spawnContext.get();
+      if (!ctx) return "failed";
+      const resumed = resume && { sessionId: resume.source.session, origin: resume.origin, retry: resume.retry };
+      return buildStartPlan(plugins, at.pane.agentType, factsOf(at.ws, at.pane, cwd), ctx, resumed, plan);
+    },
+    planOf: planCommandOf,
+    claimed: () => firstSize.claimed(),
+    measure(workspace, pane) {
+      const at = paneAt(workspace, pane);
+      return at ? firstSize.ask(at.ws, at.pane) : Promise.reject(new Error("the pane is not on the deck"));
+    },
+    slotFree: (pane) => sessions.state(pane).kind === "none",
+    launch({ workspace, pane, cwd, cols, rows, permit, owner, open, origin }) {
+      const at = paneAt(workspace, pane);
+      const plan = peekPaneSpawnSpec(pane);
+      if (!at || !plan) return null;
+      if (origin) markPaneResumeOrigin(pane, origin);
+      openSession(at.pane, plan, cwd, { cols, rows }, { permit, owner, open });
+      return { postbackMark: plan.postbackMark ?? postbackCount(pane) };
+    },
+    opened: (pane) => sessions.opened(pane),
+    postbacks: postbackCount,
+    registry: (source) => askLiveRegistry(plugins, source.agent, source.session),
+  });
+  /** The ends of processes being decided, in the order they came. */
+  let exits: Promise<unknown> = Promise.resolve();
+  async function exitTaken(wsId: string, paneId: string, code: number | null): Promise<boolean> {
+    const report = startSteps.exitReport(paneId, code);
+    if (!report) return recovery.recoverRejectedResume(wsId, paneId, code);
+    const reply = await machine.exitObserved(report);
+    return reply.kind === "answered" && reply.answer.kind === "exitObserved" && reply.answer.action === "handled";
+  }
   const runState = createPaneRunState({
     buildResume: continuations.buildResume,
     buildFork: continuations.buildFork,
@@ -283,6 +365,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     opened: sessions.opened,
     bindings: deps.bindings,
     hookEnded: machine.hookEnded,
+    steps: startSteps,
   });
 
   /** Settles once the machine has opened its barrier — it opens once a
@@ -486,29 +569,9 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
           void machine.release(permit).catch(() => {});
           return;
         }
-        const commands = agents.commands();
-        sessions.acquire(
-          pane.id,
-          {
-            command: current.command !== undefined ? current.command : (commands.get(pane.agentType) ?? pane.agentType),
-            args: current.args,
-            env: current.env,
-            envDefaults: current.envDefaults,
-            cwd,
-            secrets: planSecrets(current),
-            cols: size.cols,
-            rows: size.rows,
-            // An agent's pane is a terminal in the window's core: it reads
-            // the program's bytes, draws the pane's views and takes its input.
-            mode: "pane",
-          },
-          { permit, owner },
-        );
+        openSession(pane, current, cwd, size, { permit, owner });
         restarting.delete(pane.id);
         startOwed.delete(pane.id);
-        // Only a continuation gets the silence watch: a fresh start paints
-        // sooner still.
-        if (current.resumeOf !== undefined || current.forkOf !== undefined) startupSilence.arm(pane.id);
       })
       .catch((e: unknown) => {
         // An ask that failed is not asked again at once: like a refusal it
@@ -517,6 +580,31 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
         leaseRefused.set(pane.id, asked);
         log.warn("web:orchestrator", `${pane.id}: lease failed — ${errorMessage(e)}`);
       });
+  }
+
+  /** Open `pane`'s process with `plan`, in `cwd`, at `size`, under `launch`
+   * — the agent's own command when the plan names none. */
+  function openSession(pane: Pane, plan: SpawnPlan, cwd: string, size: Grid, launch: PaneLaunch): void {
+    sessions.acquire(
+      pane.id,
+      {
+        command: plan.command !== undefined ? plan.command : (agents.commands().get(pane.agentType) ?? pane.agentType),
+        args: plan.args,
+        env: plan.env,
+        envDefaults: plan.envDefaults,
+        cwd,
+        secrets: planSecrets(plan),
+        cols: size.cols,
+        rows: size.rows,
+        // An agent's pane is a terminal in the window's core: it reads the
+        // program's bytes, draws the pane's views and takes its input.
+        mode: "pane",
+      },
+      launch,
+    );
+    // Only a continuation gets the silence watch: a fresh start paints
+    // sooner still.
+    if (plan.resumeOf !== undefined || plan.forkOf !== undefined) startupSilence.arm(pane.id);
   }
 
   /** The run decision for one pane — the ONE place its facts are gathered,
@@ -639,6 +727,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   });
   void agents.ready().then(() => {
     booted = true;
+    for (const listener of [...bootListeners]) listener();
     schedule();
   });
   schedule();
@@ -654,9 +743,15 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     },
     ...doors,
     recoverRejectedResume: recovery.recoverRejectedResume,
+    exitObserved(wsId, paneId, code) {
+      const taken = exits.then(() => exitTaken(wsId, paneId, code));
+      exits = taken.catch(() => undefined);
+      return taken;
+    },
     retryPlanBuild: recovery.retryPlanBuild,
     dismissOccupied: recovery.dismissOccupied,
     teamActs,
     runState,
+    startFacts,
   };
 }

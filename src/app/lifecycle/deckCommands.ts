@@ -49,6 +49,7 @@ import { paneDraftOf, roleRefused, teamDraftOf, workspaceDraftOf, type MemberLan
 import { seatOf, seatsOnTeam, type ReassignRefusal } from "../../domain/mail";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
+import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
 import type { TeamPlace } from "../../ipc/generated/lifecycle/TeamPlace";
 import type { Admission } from "../../ipc/generated/roles/Admission";
@@ -64,6 +65,7 @@ import { stageSteps } from "../stageActions";
 import { logFrameFault } from "../stageFrames";
 import { ownerRefused, type CommandOwner } from "../lifecycleSnapshot";
 import { landingOf } from "./landingOf";
+import { conversationOf, sameFact, staleStep, startIdleOf, type StartFactsOwner } from "./startFacts";
 
 /** A member being seated: its pane, its draft — whose role is the ask until
  * the catalog answers, then the address it gave — the role the catalog
@@ -117,6 +119,10 @@ export function createDeckCommands(
      * landed — never for one refused, failed or taken back: each is a
      * process whoever asked for it waits for. */
     seated(paneIds: readonly string[]): void;
+    /** The page's facts of its panes, as a start's step is judged by. */
+    facts: Pick<StartFactsOwner, "names" | "seq" | "clearing">;
+    /** The machine still asks for `id`. */
+    due(id: CommandId): boolean;
   },
 ): DeckOwner {
   const answer = (kind: "applied" | "unchanged"): Outcome => ({ kind, revision: store.revision() });
@@ -363,7 +369,47 @@ export function createDeckCommands(
     });
   }
 
-  function carry(cmd: Cmd): Outcome | Promise<Outcome> {
+  /**
+   * A start's change of a pane's marker, or of its conversation: written
+   * only while the machine still asks it, of the pane its facts named, the
+   * marker and the conversation as the machine read them — judged on the
+   * deck the write is planned on, and judged again if that deck moved before
+   * it landed. Otherwise nothing is written, and the step is stale as of the
+   * newest facts: one written before a restart shows in them.
+   */
+  async function setWake(id: CommandId, cmd: Extract<Cmd, { kind: "setWake" }>): Promise<Outcome> {
+    const { target } = cmd;
+    const judged: { stale: Outcome | null } = { stale: null };
+    const done = await written((deck) => {
+      const ws = workspace(target.workspace, deck);
+      const pane = ws?.instance === target.instance ? ws.panes.find((candidate) => candidate.id === target.pane) : undefined;
+      const read = pane !== undefined && sameFact(startIdleOf(pane.idle), cmd.expected) && sameFact(conversationOf(pane), cmd.conversation);
+      judged.stale = staleStep(ports.facts, ports.due(id) && read, target);
+      if (judged.stale) return null;
+      switch (cmd.edit) {
+        case "beginManual":
+          deck.requestPanesWake(target.workspace, [target.pane]);
+          break;
+        case "park":
+          deck.parkPane(target.workspace, target.pane);
+          break;
+        case "clearIdle":
+          deck.clearPaneIdle(target.workspace, target.pane);
+          break;
+        case "failWake":
+          deck.failPaneWake(target.workspace, target.pane);
+          break;
+        case "clearConversation":
+          if (cmd.conversation) ports.facts.clearing(target.pane, cmd.conversation);
+          deck.resetPaneSession(target.workspace, target.pane);
+          break;
+      }
+      return null;
+    });
+    return judged.stale ?? done;
+  }
+
+  function carry(id: CommandId, cmd: Cmd): Outcome | Promise<Outcome> {
     switch (cmd.kind) {
       case "addWorkspace": {
         if (workspace(cmd.workspace)) return answer("unchanged");
@@ -412,6 +458,8 @@ export function createDeckCommands(
         });
       case "clearSuspended":
         return through((deck) => deck.requestPanesWake(cmd.workspace, [cmd.pane]));
+      case "setWake":
+        return setWake(id, cmd);
       default:
         return rejected({ kind: "wrongOwner", command: cmd.kind });
     }
@@ -460,7 +508,7 @@ export function createDeckCommands(
   }
 
   return {
-    carry: (due) => queued(() => carry(due.cmd)),
+    carry: (due) => queued(() => carry(due.id, due.cmd)),
     reassign: (workspaceId, caller, target, role) => queued(() => reassign(workspaceId, caller, target, role)),
     dispose() {
       disposed = true;

@@ -3,6 +3,8 @@ import type { DeckState, Pane, Workspace } from "../../domain/deck";
 import { deckState, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
 import type { TileAnswer } from "../../ipc/arrangement";
 import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
+import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
+import type { ExitReport } from "../../ipc/generated/lifecycle/ExitReport";
 import type { LeaseAsk } from "../../ipc/generated/lifecycle/LeaseAsk";
 import type { PermitId } from "../../ipc/generated/lifecycle/PermitId";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
@@ -65,6 +67,8 @@ function sizeDoor() {
           waiting.push({ answer, fail });
         }),
     ),
+    key: () => "",
+    claimed: () => Promise.resolve(),
     subscribe(listener: () => void) {
       moved = listener;
       return () => {};
@@ -102,16 +106,20 @@ function orchestratorOver(state: DeckState, store: DeckStore = createDeckStore(s
     snapshot: () => OPEN,
     subscribe: () => () => {},
     hookEnded: () => {},
+    due: () => true,
+    exitObserved: vi.fn(async (_report: ExitReport): Promise<Reply> => ({ kind: "unavailable" })),
   } satisfies LifecycleMachinePort;
   const processes = new Map<string, PaneSessionState>();
+  const opens = new Map<string, CommandId | null>();
   const sessions = {
     subscribe: () => () => {},
     state: (paneId: string): PaneSessionState => processes.get(paneId) ?? { kind: "none" },
     isLaunched: () => false,
-    acquire: vi.fn((paneId: string, _spec: PaneSpawnSpec, _launch: PaneLaunch) => {
+    acquire: vi.fn((paneId: string, _spec: PaneSpawnSpec, launch: PaneLaunch) => {
       processes.set(paneId, { kind: "starting" });
+      opens.set(paneId, launch.open ?? null);
     }),
-    opened: () => null,
+    opened: (paneId: string) => opens.get(paneId) ?? null,
     close: async () => {},
   } satisfies SessionRegistryPort;
   const orchestrator = createAgentOrchestratorRuntime({
@@ -262,7 +270,12 @@ function offScreen() {
   const queue = deckQueue(store);
   disposals.push(queue.dispose);
   const doors = rosterDoors();
-  const owner = createDeckCommands(store, queue.writes, doors, { suspendedToTray: () => false, seated: (paneIds) => run.orchestrator.seated(paneIds) });
+  const owner = createDeckCommands(store, queue.writes, doors, {
+    suspendedToTray: () => false,
+    seated: (paneIds) => run.orchestrator.seated(paneIds),
+    facts: run.orchestrator.startFacts,
+    due: () => true,
+  });
   const seat = (pane: string): Promise<unknown> =>
     owner.carry({ id: { op: 1, index: 0 }, owner: "deck", cmd: { kind: "addPane", workspace: "ws-2", team: "team-n", pane, draft: { agentType: "claude", role: "impl-1" } } satisfies Cmd });
   return { ...run, queue, doors, seat };
@@ -324,5 +337,59 @@ describe("a member seated in a workspace not on screen", () => {
     expect(asked()).toEqual([]);
     expect(machine.lease).not.toHaveBeenCalled();
     expect(sessions.acquire).not.toHaveBeenCalled();
+  });
+});
+
+describe("a process's end", () => {
+  const PLAN: CommandId = { op: 4, index: 1 };
+  const OPENED: CommandId = { op: 4, index: 3 };
+
+  /** pane-1, parked — nothing of the page's own starts it — opened by the
+   * machine's own steps under permit 11, its plan fresh. */
+  async function openedByTheMachine() {
+    const ws = teamedWorkspace("ws-1", ["pane-1"]);
+    const run = orchestratorOver(deckState({ workspaces: [{ ...ws, panes: ws.panes.map((pane) => ({ ...pane, idle: { reason: "parked" as const } })) }], activeId: "ws-1" }));
+    const facts = run.orchestrator.startFacts.current();
+    const pane = facts.panes["pane-1"];
+    run.machine.snapshot = () => ({
+      ...OPEN,
+      starts: { seq: facts.seq, panes: { "pane-1": { run: 4, reach: { kind: "starting" }, cause: "ready", canWake: false, missingDir: null, occupied: null, permit: 11 } } },
+    });
+    const target = { workspace: "ws-1", instance: pane.instance, pane: "pane-1", run: 4, input: pane.input };
+    const carry = (id: CommandId, cmd: Cmd) => run.orchestrator.runState.runState.carry({ id, owner: "runState", cmd });
+    expect(await carry(PLAN, { kind: "preparePlan", target, mode: { kind: "fresh" }, cwd: "/tmp" })).toEqual({
+      kind: "start",
+      result: { kind: "prepared", result: { kind: "ready", plan: PLAN } },
+    });
+    const open: Cmd = { kind: "openPane", target, plan: PLAN, mode: { kind: "fresh" }, permit: 11, owner: { kind: "pane", pane: "pane-1" }, dir: "/tmp", cols: 100, rows: 30, epoch: pane.sizeEpoch };
+    expect(await carry(OPENED, open)).toEqual({ kind: "start", result: { kind: "handedOff", open: OPENED } });
+    expect(run.sessions.acquire).toHaveBeenCalledWith("pane-1", expect.objectContaining({ command: "claude", cwd: "/tmp", cols: 100, rows: 30 }), {
+      permit: 11,
+      owner: { kind: "pane", pane: "pane-1" },
+      open: OPENED,
+    });
+    return run;
+  }
+
+  it("is the machine's to take up for a launch it opened, decided in the order the ends came", async () => {
+    const { orchestrator, machine } = await openedByTheMachine();
+    let answer: (reply: Reply) => void = () => {};
+    machine.exitObserved.mockReturnValueOnce(new Promise<Reply>((give) => (answer = give)));
+    const said: string[] = [];
+    void orchestrator.exitObserved("ws-1", "pane-1", 1).then((taken) => said.push(`pane-1 ${String(taken)}`));
+    // An end of no launch of the machine's: a rejected resume's, or none.
+    void orchestrator.exitObserved("ws-1", "pane-9", 1).then((taken) => said.push(`pane-9 ${String(taken)}`));
+    await flush();
+    expect(said).toEqual([]);
+    answer({ kind: "answered", answer: { kind: "exitObserved", action: "handled" } });
+    await flush();
+    expect(said).toEqual(["pane-1 true", "pane-9 false"]);
+    expect(machine.exitObserved).toHaveBeenCalledTimes(1);
+    expect(machine.exitObserved).toHaveBeenCalledWith(expect.objectContaining({ workspace: "ws-1", pane: "pane-1", run: 4, open: OPENED, code: 1 }));
+
+    // Left to the page, or not answered: not taken.
+    machine.exitObserved.mockResolvedValueOnce({ kind: "answered", answer: { kind: "exitObserved", action: "leave" } });
+    expect(await orchestrator.exitObserved("ws-1", "pane-1", 1)).toBe(false);
+    expect(await orchestrator.exitObserved("ws-1", "pane-1", 1)).toBe(false);
   });
 });

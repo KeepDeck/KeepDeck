@@ -64,6 +64,9 @@ export interface LifecycleSnapshot {
   /** Whether a write from `source` is refused now. Nothing is, before the
    * first snapshot: the machine has forgotten nothing it has said. */
   forgotten(source: WriteSource): boolean;
+  /** Whether the machine still asks for `id`: in its newest snapshot. A
+   * command it took back is carried no further. */
+  due(id: CommandId): boolean;
   /** A snapshot off the channel; an older one than held is let go. */
   receive(versioned: Versioned): void;
   /** A fork step's hook call has ended — its outcome or not: told to the
@@ -164,6 +167,7 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
       return () => listeners.delete(listener);
     },
     forgotten: (source) => (held ? isForgotten(held.snapshot.forgotten, source) : false),
+    due: (id) => due(nameOf(id)),
     receive(versioned) {
       if (disposed || (held && versioned.version <= held.version)) return;
       held = versioned;

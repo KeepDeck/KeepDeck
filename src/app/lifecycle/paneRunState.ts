@@ -23,6 +23,7 @@ import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
 import type { SessionKey } from "../../ipc/generated/lifecycle/SessionKey";
 import { ownerRefused, sameCommand, type CommandOwner } from "../lifecycleSnapshot";
 import type { Built } from "./continuationPlans";
+import type { StartSteps } from "./startSteps";
 
 export interface RunStatePorts {
   /** Build the fork plan of `pane` from `source`, into `cwd`, as its own
@@ -46,6 +47,8 @@ export interface RunStatePorts {
   bindings: { subscribe(listener: (bound: { paneId: string }) => void): () => void };
   /** Tell the machine the fork step's hook call has ended. */
   hookEnded(op: number): void;
+  /** The owner of a start's steps. */
+  steps: Pick<StartSteps, "carry">;
 }
 
 export interface PaneRunState {
@@ -93,7 +96,10 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
   const ownsSlot = (pane: string, expected: CommandId | undefined) => expected === undefined || sameCommand(ports.opened(pane), expected);
 
   const runState: CommandOwner = {
-    async carry({ id, cmd }) {
+    async carry(due) {
+      const step = ports.steps.carry(due);
+      if (step) return step;
+      const { id, cmd } = due;
       switch (cmd.kind) {
         case "retire":
           if (!ownsSlot(cmd.pane, cmd.expectedOpen)) return UNCHANGED;

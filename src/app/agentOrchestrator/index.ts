@@ -13,6 +13,8 @@ import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { Snapshot } from "../../ipc/generated/lifecycle/Snapshot";
 import type { DeckStore } from "../deckStore";
 import type { PaneRunState } from "../lifecycle/paneRunState";
+import type { StartFactsOwner } from "../lifecycle/startFacts";
+import type { ExitReport } from "../../ipc/generated/lifecycle/ExitReport";
 import type { PaneLaunch, PaneSessionState, PaneSpawnSpec } from "../ptyManager";
 import type { SpawnContextSource } from "../spawnContextSource";
 import type { SpawnPluginAccess } from "../spawnSpecs";
@@ -83,6 +85,11 @@ export interface AgentOrchestrator {
    * resume the person asked for stays exited. Answers whether it took the
    * pane over (the caller then stays quiet). */
   recoverRejectedResume(wsId: string, paneId: string, code: number | null): boolean;
+  /** A pane's process ended with `code`: whether its end is taken up — by
+   * the machine, for a launch it opened; else as a rejected resume. Decided
+   * in the order the ends came, so whoever speaks of them speaks in that
+   * order too. */
+  exitObserved(wsId: string, paneId: string, code: number | null): Promise<boolean>;
   /** Whether this pane is being put back down after a wake that failed —
    * its suspension then is the old one restored, not the person's new
    * decision. */
@@ -117,6 +124,9 @@ export interface AgentOrchestrator {
    * pane's plan ended before each stop, a continued session's plan built
    * for the pane the machine minted. */
   runState: PaneRunState;
+  /** The page's facts of its panes, as the machine decides their starts on
+   * them. */
+  startFacts: StartFactsOwner;
 }
 
 export interface AgentRunView {
@@ -273,6 +283,11 @@ export interface LifecycleMachinePort {
   subscribe(listener: () => void): () => void;
   /** The fork step's hook call has ended — its outcome or not. */
   hookEnded(op: number): void;
+  /** The machine still asks for `id`. */
+  due(id: CommandId): boolean;
+  /** A process of a launch the machine opened ended: whether the machine
+   * takes its end up. */
+  exitObserved(report: ExitReport): Promise<Reply>;
 }
 
 /** The size a pane's terminal starts in — its tile's, as the arrangement
@@ -281,6 +296,12 @@ export interface FirstSizePort {
   /** The first size of `pane`'s tile in `ws` as the facts stand now: its
    * grid, the fact it is not yet known without, or why none came. */
   ask(ws: Workspace, pane: Pane): Promise<TileAnswer>;
+  /** What `pane`'s first size is measured from now: a key that moves when
+   * it does. */
+  key(ws: Workspace, pane: Pane): string;
+  /** Settles once this page life's terminals are claimed: a process opened
+   * before would have no screen for good. */
+  claimed(): Promise<void>;
   /** Be told each time a fact a first size waits on may have moved. */
   subscribe(listener: () => void): () => void;
 }

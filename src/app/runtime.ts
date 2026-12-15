@@ -1,4 +1,4 @@
-import { paneFolders, panesRunningIn } from "../domain/deck";
+import { paneFolders, panesRunningIn, type Pane, type Workspace } from "../domain/deck";
 import { deliversMcpByCwd } from "../domain/agents";
 import { listApplications, openPath, openUrl } from "../ipc/app";
 import { readImageTempPath, readText, writeText } from "../ipc/clipboard";
@@ -68,10 +68,13 @@ import {
   releaseLease,
   reportApplied,
   reportDeckSaved,
+  reportExit,
   reportHookEnded,
   sendIntent,
+  sendStartFacts,
   subscribeLifecycle,
 } from "../ipc/lifecycle";
+import { createStartFactsSender } from "./lifecycle/startFacts";
 import { claimingTeams, type DeckLoad } from "../domain/lifecycle";
 import { createLifecycleSnapshot } from "./lifecycleSnapshot";
 import { connectLifecycle } from "./lifecycle/connection";
@@ -244,6 +247,18 @@ export function createAppRuntime(
   // it once per page life, the deck's members and the forks' arrivals, and
   // its snapshot heard from the start on.
   const arrangementFeed = createArrangementFeed({ feed: feedArrangement, subscribe: arrangementSubscribe, deck: deckStore });
+  /** What a pane's first size is asked by: its tile in its team's frame —
+   * open on the stage or not — at the stage as last measured, with the
+   * docked panel's column as it stands in the pane's workspace. */
+  const tileAskFor = (ws: Workspace, pane: Pane) => {
+    const view = deckStore.getSnapshot().viewByWs[ws.id];
+    const dock = dockColumn(dockFactsOf(view, plugins.pluginRegistries.dockTabs.list().length, getSettings()));
+    return tileAskOf(ws, view, pane, stageMeasure.current(), dock);
+  };
+  /** Counts each move of what a first size is measured by beyond its ask:
+   * the window's phase and the shell laid by it, the arrangement's state. */
+  let sizeMoves = 0;
+  const stopSizeMoves = [windowPhase.subscribe(() => (sizeMoves += 1)), arrangementFeed.subscribe(() => (sizeMoves += 1))];
   // The frames the stage lays its teams in, by key: those of every
   // workspace on the stage filled once the machine took this page's deck,
   // so a workspace is shown at once; those of a deck about to be written
@@ -465,6 +480,12 @@ export function createAppRuntime(
   const deckOwner = createDeckCommands(deckStore, deckWrites, rosterDoors, {
     suspendedToTray: (paneId) => getSettings()?.suspendedAgentPlacement === "tray" && !orchestrator.puttingBack(paneId),
     seated: (paneIds) => orchestrator.seated(paneIds),
+    facts: {
+      names: (target) => orchestrator.startFacts.names(target),
+      seq: () => orchestrator.startFacts.seq(),
+      clearing: (pane, conversation) => orchestrator.startFacts.clearing(pane, conversation),
+    },
+    due: (id) => lifecycleSnapshot.due(id),
   });
   const mail = createMailService(
     {
@@ -608,6 +629,8 @@ export function createAppRuntime(
       snapshot: lifecycleSnapshot.current,
       subscribe: lifecycleSnapshot.subscribe,
       hookEnded: lifecycleSnapshot.hookEnded,
+      due: lifecycleSnapshot.due,
+      exitObserved: reportExit,
     },
     // A pane's first size, as the arrangement counts it: its tile in its
     // team's frame — open on the stage or not — at the stage as last
@@ -616,13 +639,16 @@ export function createAppRuntime(
     // window's phase and the shell laid by it, the stage's measure, and the
     // machine's snapshot — heard after it took the display's cell too.
     firstSize: {
-      ask(ws, pane) {
-        const view = deckStore.getSnapshot().viewByWs[ws.id];
-        const dock = dockColumn(dockFactsOf(view, plugins.pluginRegistries.dockTabs.list().length, getSettings()));
-        return arrangementTile(tileAskOf(ws, view, pane, stageMeasure.current(), dock));
-      },
+      ask: (ws, pane) => arrangementTile(tileAskFor(ws, pane)),
+      key: (ws, pane) => JSON.stringify([sizeMoves, tileAskFor(ws, pane)]),
+      claimed: () => terminals.claimed().then(() => {}),
       subscribe(listener) {
-        const stops = [windowPhase.subscribe(listener), stageMeasure.subscribe(listener), arrangementFeed.subscribe(listener)];
+        const stops = [
+          windowPhase.subscribe(listener),
+          stageMeasure.subscribe(listener),
+          arrangementFeed.subscribe(listener),
+          plugins.pluginRegistries.dockTabs.subscribe(listener),
+        ];
         return () => {
           for (const stop of stops) stop();
         };
@@ -644,6 +670,20 @@ export function createAppRuntime(
     subscribeLoaded: deckPersistence.subscribe,
     booted: () => savedDeck.again(),
     stopped: () => standing.stopped(),
+    warn: (message) => log.warn("web:lifecycle", message),
+  });
+  // The page's start facts, to the machine once it holds the page's first
+  // set: the newest each time it moves, until it is taken.
+  const startFactsSender = createStartFactsSender({
+    facts: orchestrator.startFacts,
+    send: sendStartFacts,
+    taken: () => lifecycleSnapshot.current()?.starts?.seq ?? null,
+    subscribe(listener) {
+      const stops = [orchestrator.startFacts.subscribe(listener), lifecycleSnapshot.subscribe(listener)];
+      return () => {
+        for (const stop of stops) stop();
+      };
+    },
     warn: (message) => log.warn("web:lifecycle", message),
   });
   const stopStanding = lifecycleSnapshot.subscribe(() => {
@@ -875,6 +915,8 @@ export function createAppRuntime(
       stopStanding();
       stopStandingWords();
       lifecycleConnection.dispose();
+      startFactsSender.dispose();
+      for (const stop of stopSizeMoves) stop();
       lifecycleSnapshot.dispose();
       deckOwner.dispose();
       savedDeck.dispose();
