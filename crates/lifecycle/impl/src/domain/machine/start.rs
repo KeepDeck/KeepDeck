@@ -2083,8 +2083,13 @@ pub(super) struct Woken {
 /// See [`wake`]: what it would do, or why it is refused.
 pub(super) fn woken(state: &State, pane: PaneId) -> Result<Woken, Refusal> {
     let Some(fact) = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)) else { return Err(Refusal::Busy) };
+    // Not put down: nothing to bring back — unless its team has no folder for
+    // it to run in, which is what keeps it from running.
     if fact.idle == StartIdle::Ready {
-        return Err(Refusal::AlreadyUp);
+        return Err(match held_down(state, pane) {
+            Some(cause @ (Cause::Creating | Cause::ProvisionFailed)) => refusal_of(cause),
+            _ => Refusal::AlreadyUp,
+        });
     }
     let written = matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
     // A new explicit ask: a refusal it met before no longer holds it. A

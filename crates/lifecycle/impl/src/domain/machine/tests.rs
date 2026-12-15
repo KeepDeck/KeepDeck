@@ -5435,20 +5435,23 @@ fn a_new_wake_is_not_held_by_the_refusal_the_last_one_met() {
 
 #[test]
 fn a_wake_of_a_pane_whose_team_has_no_folder_is_refused_as_that() {
-    let mut deck = start_deck();
-    deck.workspaces[0].teams.push(TeamFacts { id: team("p"), at: TeamAtFacts::Provisioning { path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()) } });
-    deck.workspaces[0].panes.push(pane_facts(4, "p"));
-    let mut facts = start_facts();
-    facts.panes.insert(PaneId(4), StartPane { idle: StartIdle::Parked, cwd: None, ..start_pane("p", "/wt/kd-app-5") });
-    let mut sim = Sim::new(Vec::new());
-    let ask = sim.next_ask();
-    sim.send(Event::Handshake { ask, deck, load: Load::Loaded, starts: Some(facts) });
-    sim.drive();
-    assert_eq!(snapshot(&sim.state).teams[&team("p")], TeamPhase::Failed, "its making, cut short, waits for a Retry");
-    assert_eq!(sim.cause(4), Cause::ProvisionFailed);
-    assert!(!view(&sim, 4).expect("shown").can_wake);
-    let ask = sim.intent(wake(4));
-    assert_eq!(sim.refusal(ask), Some(Refusal::Provisioning));
+    // Put down, or never put down at all — a member made with the team.
+    for idle in [StartIdle::Parked, StartIdle::Ready] {
+        let mut deck = start_deck();
+        deck.workspaces[0].teams.push(TeamFacts { id: team("p"), at: TeamAtFacts::Provisioning { path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()) } });
+        deck.workspaces[0].panes.push(pane_facts(4, "p"));
+        let mut facts = start_facts();
+        facts.panes.insert(PaneId(4), StartPane { idle: idle.clone(), cwd: None, ..start_pane("p", "/wt/kd-app-5") });
+        let mut sim = Sim::new(Vec::new());
+        let ask = sim.next_ask();
+        sim.send(Event::Handshake { ask, deck, load: Load::Loaded, starts: Some(facts) });
+        sim.drive();
+        assert_eq!(snapshot(&sim.state).teams[&team("p")], TeamPhase::Failed, "{idle:?}: its making, cut short, waits for a Retry");
+        assert_eq!(sim.cause(4), Cause::ProvisionFailed, "{idle:?}");
+        assert!(!view(&sim, 4).expect("shown").can_wake, "{idle:?}");
+        let ask = sim.intent(wake(4));
+        assert_eq!(sim.refusal(ask), Some(Refusal::Provisioning), "{idle:?}");
+    }
 }
 
 #[test]
