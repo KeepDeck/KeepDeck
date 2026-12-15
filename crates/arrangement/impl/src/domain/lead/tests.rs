@@ -94,7 +94,6 @@ fn laid(ids: &[u64], lead: u64, hidden: &[u64]) -> Frame {
             hidden: hidden.iter().copied().map(PaneId).collect(),
             maximized: None,
         },
-        was: None,
     };
     let tree = lead_others(PaneId(lead), &members(ids, Some(lead)));
     frame(&CHROME, &ask, &Shape::Custom(tree))

@@ -102,7 +102,6 @@ pub(super) fn ask(
                 hidden: ids(hidden),
                 maximized: None,
             },
-            was: None,
         },
         area,
         between: between(at.0, at.1),

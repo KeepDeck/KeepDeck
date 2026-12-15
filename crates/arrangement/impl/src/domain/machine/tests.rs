@@ -1732,7 +1732,6 @@ fn divider(name: &str, ids: &[u64], hidden: &[u64], at: (u64, u64), alone: bool)
                 hidden: panes(hidden),
                 maximized: None,
             },
-            was: None,
         },
         area: AREA,
         between: Between {
