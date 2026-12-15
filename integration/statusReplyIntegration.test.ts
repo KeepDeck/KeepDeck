@@ -189,13 +189,25 @@ describe("Claude Code terminal lifecycle", () => {
     const h = await setup(claude);
     h.program("working", 110, root);
     h.emit("Stop", 120, false, { background_tasks: [{ type: "shell", status: "running" }] });
-    h.emit("KeepDeckTurnComplete", 130);
-    h.program("working", 140, root);
+    h.program("working", 130, root);
+    h.emit("KeepDeckTurnComplete", 140);
     expect(h.activity()?.state).toBe("working");
+    expect(h.states).not.toContain("done");
+    h.emit("UserPromptSubmit", 145);
     h.program("clear", 150, { app: null });
     h.emit("Stop", 160, false, { background_tasks: [] });
     h.emit("KeepDeckTurnComplete", 170);
     expect(h.activity()).toEqual({ state: "done", at: 170, interrupted: false });
+  });
+
+  it("uses a confirmed fallback result if the terminal withdraws before issuing a verdict", async () => {
+    const h = await setup(claude);
+    h.program("working", 110, root);
+    h.emit("Stop", 120);
+    h.emit("KeepDeckTurnComplete", 130);
+    expect(h.activity()?.state).toBe("working");
+    h.program("clear", 140, { app: null });
+    expect(h.activity()).toEqual({ state: "done", at: 130, interrupted: false });
   });
 });
 

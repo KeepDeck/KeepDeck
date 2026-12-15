@@ -32,10 +32,10 @@ import { claudeTail, readGoalCheck, type GoalCheck } from "./tail";
  *
  * What each exclusion costs, and why it is still right:
  *
- * - `shell` is one the USER parked deliberately — a dev server, a watcher,
- *   a tail. It may never finish, and nothing wakes the session when it does:
- *   the agent polls it with `BashOutput` inside a turn. One `npm run dev`
- *   would otherwise make EVERY later turn park.
+ * - `shell` can be a server parked by the user or a background command
+ *   that wakes the agent. The hook alone cannot tell. Waiting on every
+ *   server would park every later turn. The terminal root can distinguish
+ *   the two and stays working across a wake in Claude Code 2.1.347.
  * - `teammate` is worse, because an IDLE teammate looks identical to a busy
  *   one here: it keeps `status: "running"`, its idleness lives in an
  *   `isIdle` flag the payload does not carry, and the entry survives until
@@ -49,10 +49,6 @@ import { claudeTail, readGoalCheck, type GoalCheck } from "./tail";
  * - `dream` and `auto-mode scan` are ambient housekeeping, not the turn.
  * - a bare `monitor` is a WebSocket monitor, which may watch a stream that
  *   never fires — see [`wakes`] for how it is told apart from the MCP one.
- *
- * This agrees with claude's OWN idle heuristic, which drops teammates,
- * `local_bash`, `dream` and ambient `monitor_ws` from "running background
- * tasks" and counts teammates on a separate axis.
  *
  * An unknown KIND therefore does NOT hold the turn open. That inverts the
  * earlier bet, and the table above is why: of six kinds we had never seen,
@@ -212,8 +208,9 @@ export const MOD_PROMPT_ACCEPTED_EVENT = "KeepDeckPromptAccepted";
  * The host owns the checkpoint per pane and can replay a preview after mail. */
 type Background = "wake" | "empty" | "other";
 type Stop = { kind: "stop"; at: number; background: Background };
-type Boundary = Stop | Extract<AgentStatusEvent, { kind: "turn-end" }>;
-type Program = { phase: "working" | "blocked" | "settled"; at: number };
+type Answer = Extract<AgentStatusEvent, { kind: "turn-end" }>;
+type Boundary = Stop | Answer;
+type Program = { phase: "working" | "blocked" | "settled"; at: number; confirmed?: Answer };
 
 /** Opaque to the tracker. Hook prompt ids belong to a separate namespace
  * from the turn ids the Mod pairs inside Claude. */
@@ -255,7 +252,8 @@ export const claudeProgram: NonNullable<AgentStatus["program"]> = {
       case "done":
         // This is a result even when neither hooks nor the Mod is present.
         // An empty task list also releases orphaned subagent brackets.
-        return update("settled", before?.boundary?.kind === "stop" && before.boundary.background === "empty"
+        return update("settled", program?.confirmed?.liveAgentIds?.length === 0 ||
+          (before?.boundary?.kind === "stop" && before.boundary.background === "empty")
           ? confirmedStop("empty", at) : { kind: "turn-end", at });
       case "error":
         return update("settled", turnFailedEvent(at, "unknown", undefined));
@@ -263,7 +261,9 @@ export const claudeProgram: NonNullable<AgentStatus["program"]> = {
         if (active) return update("settled", { kind: "interrupted", at, scope: "main" });
         return before ? null : { kind: "ready", at };
       case "clear":
-        // The PTY may be handed away. Leave the other sources intact.
+        // A clear proves nothing by itself. Fall back to a result already
+        // confirmed by Stop and the Mod or transcript, if we have one.
+        if (program?.confirmed) return update(undefined, program.confirmed);
         return active ? update(undefined) : null;
       default:
         return null;
@@ -341,12 +341,21 @@ export const normalizeClaudeStatus: StatusNormalizer = (payload, at, context) =>
     }
   }
 
+  if (program?.confirmed && fact && fact.at >= program.confirmed.at &&
+    (fact.kind === "turn-start" || fact.kind === "turn-observed" || fact.kind === "stop")) {
+    program = { phase: program.phase, at: program.at };
+  }
   if (program && program.phase !== "settled" && edge) {
     // Prompt hooks can arrive after the terminal already opened this turn.
     // A tool completion cannot answer a dialog the root still shows.
     if (edge.kind === "turn-start" || edge.kind === "turn-observed" ||
       (program.phase === "blocked" && edge.kind === "resumed")) edge = null;
-    else if (edge.kind === "turn-end" || edge.kind === "turn-failed" || edge.kind === "interrupted") {
+    else if (edge.kind === "turn-end") {
+      // The foreground answer can be complete while the session is still
+      // waiting for Bash. Keep its confirmation for fallback on PTY clear.
+      if (edge.at >= program.at) program = { ...program, confirmed: edge };
+      edge = null;
+    } else if (edge.kind === "turn-failed" || edge.kind === "interrupted") {
       if (edge.at < program.at) edge = null;
       else program = { phase: "settled", at: edge.at };
     }
