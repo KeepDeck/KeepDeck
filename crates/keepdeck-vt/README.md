@@ -41,7 +41,8 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   synchronized output, the alternate screen); `set_focused` when the
   terminal gains or loses the focus; `take_responses` to write back to the
   program; `take_facts` for what the program reported about itself
-  (title, icon name, working directory, prompt marks, clipboard requests);
+  (title, icon name, working directory, prompt marks, clipboard requests
+  and OSC 7501 program status);
   `take_changes` for the lines that changed since the last take — the
   first take counts every line as changed, so nothing is recorded for a
   caller that never takes.
@@ -87,6 +88,10 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   never U+FFFD), its VT500 transition table over code points, CSI and ESC
   dispatched by their exact prefix, intermediates and final byte, and OSC
   payloads collected up to xterm's limit.
+- KeepDeck also reads [OSC 7501 program status](../../docs/agents/program-status.md).
+  A valid report yields one `Fact::ProgramStatus` in stream order. The
+  emulator accepts BEL and ST and answers a `?` support probe in kind.
+  It carries lifecycle fields only. Agent plugins decide what they mean.
 - The screen is xterm's `Buffer`: a ring of rows, the cursor with its
   pending wrap, the scroll region, tab stops, the saved cursor, the wrapped
   flags, and the main and alternate buffers. A resize rewraps the main

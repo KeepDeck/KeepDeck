@@ -49,6 +49,7 @@ pub(crate) enum OscId {
     RestoreBackground = 111,
     RestoreCursor = 112,
     Prompt = 133,
+    ProgramStatus = 7501,
 }
 
 impl OscId {
@@ -69,6 +70,7 @@ impl OscId {
             111 => Self::RestoreBackground,
             112 => Self::RestoreCursor,
             133 => Self::Prompt,
+            7501 => Self::ProgramStatus,
             _ => return None,
         })
     }
@@ -126,6 +128,7 @@ pub(crate) enum Action<'a> {
 pub(crate) struct Osc<'a> {
     pub(crate) id: OscId,
     pub(crate) data: &'a str,
+    pub(crate) bell: bool,
 }
 
 /// A complete DCS: which it is and its data.
@@ -272,7 +275,7 @@ impl Parser {
             table::OSC_START => self.osc.start(),
             table::OSC_PUT => self.osc.put(c),
             table::OSC_END => {
-                flow = apply(Action::OscEnd(self.osc.end(success)));
+                flow = apply(Action::OscEnd(self.osc.end(success, code == 0x07)));
                 self.osc.payload.clear();
                 if code == 0x1B {
                     next |= table::ESCAPE;
@@ -350,7 +353,7 @@ impl OscCollector {
 
     /// The OSC, if it is to be applied. One that ends before its `;` is
     /// applied with no data.
-    fn end(&mut self, success: bool) -> Option<Osc<'_>> {
+    fn end(&mut self, success: bool, bell: bool) -> Option<Osc<'_>> {
         let complete = match std::mem::take(&mut self.phase) {
             OscPhase::Id => self.collects(),
             OscPhase::Payload => self.collecting && !self.payload.over_limit,
@@ -360,6 +363,7 @@ impl OscCollector {
         (complete && success).then_some(Osc {
             id,
             data: &self.payload.data,
+            bell,
         })
     }
 }

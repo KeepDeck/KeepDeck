@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { attributedEvent, statusPayloadLabel } from "./statusPayloadLabel";
 
 describe("statusPayloadLabel", () => {
+  it("labels program reports without logging terminal-controlled data", () => {
+    expect(statusPayloadLabel({ kind: "program.status", record: { app: "a\nforged" } }, null)).toBe("OSC 7501");
+  });
+
   it("names a hook by the event its agent's plugin read, whatever field it came from", () => {
     expect(statusPayloadLabel({ agent: "a", event: { hook_event_name: "Stop" } }, "Stop")).toBe("Stop");
     expect(statusPayloadLabel({ agent: "a", event: { type: "session.idle" } }, "session.idle")).toBe("session.idle");

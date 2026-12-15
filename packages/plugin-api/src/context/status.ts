@@ -154,6 +154,18 @@ export interface StatusReduction {
 
 export type StatusNormalization = AgentStatusEvent | StatusReduction | null;
 
+/** Lifecycle fields of one OSC 7501 record. An absent id denotes the root.
+ * The terminal validates the fields and drops notification text. */
+export interface ProgramStatus {
+  /** idle, working, blocked, done, error or clear. */
+  readonly state: string;
+  readonly app: string | null;
+  readonly id: string | null;
+  /** permission, question or auth on a blocked record. */
+  readonly reason: string | null;
+  readonly progress: number | null;
+}
+
 /** A per-agent normalizer: raw bridge status payload → edges, or null
  * when the payload is not a tracked event. Pure; time is injected.
  *
@@ -181,6 +193,14 @@ export type StatusNormalizer = (
  * necessarily async. An external plugin's declaration is ignored with a
  * host-log warning. */
 export interface AgentStatus {
+  /** Opt into terminal reports from this pane's live PTY. Match the exact
+   * program name (null for unnamed records). An unnamed clear also reaches
+   * named programs. Terminal output is observational only and never asks
+   * for mail. Both normalizers share the same per-pane checkpoint. */
+  program?: {
+    readonly app: string | null;
+    normalize(report: ProgramStatus, at: number, state: unknown): StatusNormalization;
+  };
   /** Normalize this agent's bridge status payloads (hook reporters, the
    * host tailer's interrupt markers — whatever its reporters emit). */
   normalize: StatusNormalizer;

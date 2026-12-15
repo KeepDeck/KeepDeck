@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 // The Mod exactly as claude loads it — plain JS beside its copy of the wire.
 import { register } from "../resources/keepdeck-mod/hooks/register.js";
-import { MOD_INTERRUPT_EVENT, MOD_PROMPT_ACCEPTED_EVENT } from "./status";
+import { MOD_COMPLETE_EVENT, MOD_INTERRUPT_EVENT, MOD_PROMPT_ACCEPTED_EVENT } from "./status";
 import { present, recordOf, stringOf } from "@keepdeck/plugin-api/testing";
 
 const BRIDGE = JSON.stringify({
@@ -163,7 +163,7 @@ describe("KeepDeck's claude Mod", () => {
     expect(mod.posted.every(({ envelope }) => envelope.payload.reporter === "4021")).toBe(true);
   });
 
-  it("states nothing about a subagent, an ordinary ending, or a prompt not taken from the composer", async () => {
+  it("states nothing about a subagent, an unpaired answer, or a prompt not taken from the composer", async () => {
     const mod = loaded();
     await mod.fire("session.start", {});
     await mod.fire("turn.complete", { reason: "aborted", isAborted: true, agentId: "a-1" });
@@ -192,7 +192,7 @@ describe("KeepDeck's claude Mod", () => {
     }
   });
 
-  describe("which turn an abort belongs to", () => {
+  describe("which turn a completion belongs to", () => {
     /** A typed prompt as claude raises it: the row is appended, and only once
      * every hooked append settled does its turn start. */
     const typed = (mod: ReturnType<typeof loaded>, uuid: string) => {
@@ -203,6 +203,31 @@ describe("KeepDeck's claude Mod", () => {
       mod.fire("turn.start", { text: "hi", turnId, ...(agentId !== undefined && { agentId }) });
     const aborted = (mod: ReturnType<typeof loaded>, turnId: string, agentId?: string) =>
       mod.fire("turn.complete", { reason: "aborted", isAborted: true, turnId, ...(agentId !== undefined && { agentId }) });
+
+    it("confirms only the current main answer, once, without the model's text", async () => {
+      const mod = loaded();
+      await mod.fire("session.start", {});
+      await start(mod, "t-1");
+      await typed(mod, "u-2");
+      const answer = { reason: "answer", turnId: "t-1", answer: "private" };
+      await mod.fire("turn.complete", answer);
+      await start(mod, "t-2");
+      await mod.fire("turn.complete", answer);
+      await aborted(mod, "t-1");
+      await mod.fire("turn.complete", { ...answer, turnId: "t-2", agentId: "child" });
+      expect(mod.events()).toEqual([MOD_PROMPT_ACCEPTED_EVENT]);
+      for (let i = 0; i < 2; i++) await mod.fire("turn.complete", { ...answer, turnId: "t-2" });
+      expect(mod.events()).toEqual([MOD_PROMPT_ACCEPTED_EVENT, MOD_COMPLETE_EVENT]);
+      expect(mod.posted[mod.posted.length - 1]?.envelope.payload.event).toEqual({ hook_event_name: MOD_COMPLETE_EVENT });
+    });
+
+    it.each(["error", "refusal"])("leaves %s to the typed StopFailure hook", async (reason) => {
+      const mod = loaded();
+      await mod.fire("session.start", {});
+      await start(mod, "failed");
+      await mod.fire("turn.complete", { reason, turnId: "failed" });
+      expect(mod.events()).toEqual([]);
+    });
 
     it("states no interrupt for a turn cut by a prompt sent while it ran", async () => {
       const mod = loaded();
@@ -258,11 +283,12 @@ describe("KeepDeck's claude Mod", () => {
       await typed(mod, "u-1");
       await start(mod, "t-1");
       await mod.fire("turn.complete", { reason: "answer", isAborted: false, turnId: "t-1" });
-      // The ended turn is still the last started when this prompt lands.
       await typed(mod, "u-2");
       await start(mod, "t-2");
       await aborted(mod, "t-2");
-      expect(mod.events()).toEqual([MOD_PROMPT_ACCEPTED_EVENT, MOD_PROMPT_ACCEPTED_EVENT, MOD_INTERRUPT_EVENT]);
+      expect(mod.events()).toEqual([
+        MOD_PROMPT_ACCEPTED_EVENT, MOD_COMPLETE_EVENT, MOD_PROMPT_ACCEPTED_EVENT, MOD_INTERRUPT_EVENT,
+      ]);
     });
 
     it("a subagent's turns neither open nor close the main one", async () => {

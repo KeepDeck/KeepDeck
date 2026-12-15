@@ -6,13 +6,14 @@ import {
   isJsonRecord,
   turnFailedEvent,
   type AgentPermissionMode,
+  type AgentStatus,
   type AgentStatusEvent,
   type EventAttribution,
   type MailChannel,
   type MailReplyRenderer,
   type StatusNormalizer,
 } from "@keepdeck/plugin-api";
-import { claudeTail } from "./tail";
+import { claudeTail, readGoalCheck, type GoalCheck } from "./tail";
 
 /**
  * The background-task kinds that WAKE the session when they finish, and so
@@ -31,10 +32,10 @@ import { claudeTail } from "./tail";
  *
  * What each exclusion costs, and why it is still right:
  *
- * - `shell` is one the USER parked deliberately — a dev server, a watcher,
- *   a tail. It may never finish, and nothing wakes the session when it does:
- *   the agent polls it with `BashOutput` inside a turn. One `npm run dev`
- *   would otherwise make EVERY later turn park.
+ * - `shell` can be a server parked by the user or a background command
+ *   that wakes the agent. The hook alone cannot tell. Waiting on every
+ *   server would park every later turn. The terminal root can distinguish
+ *   the two and stays working across a wake in Claude Code 2.1.347.
  * - `teammate` is worse, because an IDLE teammate looks identical to a busy
  *   one here: it keeps `status: "running"`, its idleness lives in an
  *   `isIdle` flag the payload does not carry, and the entry survives until
@@ -48,10 +49,6 @@ import { claudeTail } from "./tail";
  * - `dream` and `auto-mode scan` are ambient housekeeping, not the turn.
  * - a bare `monitor` is a WebSocket monitor, which may watch a stream that
  *   never fires — see [`wakes`] for how it is told apart from the MCP one.
- *
- * This agrees with claude's OWN idle heuristic, which drops teammates,
- * `local_bash`, `dream` and ambient `monitor_ws` from "running background
- * tasks" and counts teammates on a separate axis.
  *
  * An unknown KIND therefore does NOT hold the turn open. That inverts the
  * earlier bet, and the table above is why: of six kinds we had never seen,
@@ -119,21 +116,6 @@ function outlivesTurn(event: Record<string, unknown>): boolean {
   return tasks.some((task) => isJsonRecord(task) && wakes(task));
 }
 
-/** Stop feedback continues the SAME loop without a UserPromptSubmit hook. */
-function continuesFromReply(reply?: string): boolean {
-  if (!reply) return false;
-  try {
-    const output: unknown = JSON.parse(reply);
-    if (!isJsonRecord(output) || output.continue === false) return false;
-    if (output.decision === "block" && typeof output.reason === "string" && output.reason.trim()) return true;
-    const specific = output.hookSpecificOutput;
-    return isJsonRecord(specific) && specific.hookEventName === "Stop" &&
-      typeof specific.additionalContext === "string" && specific.additionalContext.trim() !== "";
-  } catch {
-    return false;
-  }
-}
-
 /** The two 400s claude raises when the request no longer FITS — the wording
  * of its own detector, verbatim (decompiled from 2.1.222, where the same
  * pair triggers the reactive compaction). */
@@ -179,11 +161,13 @@ function contextOverflowed(event: Record<string, unknown>): boolean {
 /**
  * claude's turn-lifecycle payloads → status edges. The reporter wraps each
  * hook payload verbatim under `event`; the fields here are pinned by the
- * shipped binary's own hook schemas (2.1.220):
+ * Claude Code hook schemas and the Mod events below.
  *
  * - `UserPromptSubmit` → the turn is running.
- * - `Stop` → the turn completed — or `parked`, when it left background work
- *   behind ([`outlivesTurn`]). Fires INSTEAD of `StopFailure`, never both.
+ * - `Interrupt` → a cancelled main turn. Esc inside a goal check may only
+ *   reach the Mod or leave evidence in the transcript.
+ * - `Stop` → background snapshot. Any Stop hook can continue the turn.
+ *   The Mod's main answer or the transcript confirms the last snapshot.
  * - `StopFailure` → the turn died on an API error; `error` is claude's
  *   typed reason (`rate_limit`, `authentication_failed`, …), verified to
  *   ride in the payload — no per-matcher fan-out needed. Background work is
@@ -196,7 +180,7 @@ function contextOverflowed(event: Record<string, unknown>): boolean {
  *   caveat (2.1.220): these are 6-second IDLE NUDGES, not dialog-open
  *   events — while the user keeps typing they may never fire, and even
  *   idle they run ≥6s late. The waiting edge is therefore best-effort for
- *   claude; `Stop` still settles the turn either way. `idle_prompt` and
+ *   claude; a confirmed ending still settles the turn. `idle_prompt` and
  *   the rest are not turn states — dropped.
  * - `SubagentStart`/`SubagentStop` → the open/close bracket of ONE agent
  *   turn running beside the main thread. Both a background subagent and a
@@ -214,33 +198,176 @@ function contextOverflowed(event: Record<string, unknown>): boolean {
  *
  * - `SessionStart` → a context rebuild, and ONLY for `source: "compact"`.
  *   The other four sources describe a session sitting at its prompt.
- *
- * A user interrupt (Esc) pushes NO hook — that edge arrives from the
- * host's transcript tailer as a `kind: "session.interrupt"` payload
- * (marker = the structured `interruptedMessageId` field on the transcript
- * record, so an assistant merely quoting the phrase can't trip it).
  */
-/**
- * The two facts KeepDeck's own Mod states (resources/keepdeck-mod), named
- * here once — the Mod is plain JS claude loads, so it spells them as
- * literals and scripts/reporterScripts.test.mjs holds the two in step. They
- * are the transcript tail's two edges, stated as they happen by the process
- * itself; a process whose Mod said hello has no tail for them at all.
- */
+export const MOD_COMPLETE_EVENT = "KeepDeckTurnComplete";
 export const MOD_INTERRUPT_EVENT = "KeepDeckInterrupt";
 export const MOD_PROMPT_ACCEPTED_EVENT = "KeepDeckPromptAccepted";
 
-/**
- * claude's status payloads → edges: the turn edge each one carries (below),
- * and the mode claude says it runs in, when the main agent's hook says one.
- */
+/** Decode one Stop and its later confirmation together. Keep only the
+ * disposition of the latest task list, never the hook body or assistant text.
+ * The host owns the checkpoint per pane and can replay a preview after mail. */
+type Background = "wake" | "empty" | "other";
+type Stop = { kind: "stop"; at: number; background: Background };
+type Answer = Extract<AgentStatusEvent, { kind: "turn-end" }>;
+type Boundary = Stop | Answer;
+type Program = { phase: "working" | "blocked" | "settled"; at: number; confirmed?: Answer };
+
+/** Opaque to the tracker. Hook prompt ids belong to a separate namespace
+ * from the turn ids the Mod pairs inside Claude. */
+class TurnFacts {
+  constructor(
+    readonly promptId?: string,
+    readonly boundary?: Boundary,
+    readonly goal?: GoalCheck,
+    readonly program?: Program,
+  ) {}
+}
+
+/** Claude keeps the root working across goal evaluations and background
+ * wakes. A named record can disappear while the root is still busy. */
+export const claudeProgram: NonNullable<AgentStatus["program"]> = {
+  app: "claude-code",
+  normalize(report, at, previous) {
+    if (report.id !== null) return null;
+    const before = previous instanceof TurnFacts ? previous : undefined;
+    const program = before?.program;
+    const active = program && program.phase !== "settled";
+    const update = (phase: Program["phase"] | undefined, ...events: AgentStatusEvent[]) => {
+      const ended = phase === "settled";
+      const state = new TurnFacts(before?.promptId, ended ? undefined : before?.boundary,
+        ended ? undefined : before?.goal, phase && { phase, at });
+      return { kind: "status-reduction" as const, state, events };
+    };
+    switch (report.state) {
+      case "working":
+        if (program?.phase === "working") return null;
+        return update("working", { kind: active ? "resumed" : "turn-observed", at });
+      case "blocked": {
+        const wait: AgentStatusEvent = { kind: "waiting", at, reason: report.reason === "question" ? "question" : "permission" };
+        // A dialog can be the first report after a completed turn.
+        return program?.phase === "settled"
+          ? update("blocked", { kind: "turn-observed", at }, wait)
+          : update("blocked", wait);
+      }
+      case "done":
+        // This is a result even when neither hooks nor the Mod is present.
+        // An empty task list also releases orphaned subagent brackets.
+        return update("settled", program?.confirmed?.liveAgentIds?.length === 0 ||
+          (before?.boundary?.kind === "stop" && before.boundary.background === "empty")
+          ? confirmedStop("empty", at) : { kind: "turn-end", at });
+      case "error":
+        return update("settled", turnFailedEvent(at, "unknown", undefined));
+      case "idle":
+        if (active) return update("settled", { kind: "interrupted", at, scope: "main" });
+        return before ? null : { kind: "ready", at };
+      case "clear":
+        // A clear proves nothing by itself. Fall back to a result already
+        // confirmed by Stop and the Mod or transcript, if we have one.
+        if (program?.confirmed) return update(undefined, program.confirmed);
+        return active ? update(undefined) : null;
+      default:
+        return null;
+    }
+  },
+};
+
+function confirmedStop(background: Background, at: number): AgentStatusEvent {
+  if (background === "wake") return { kind: "parked", at };
+  // Only an authoritative empty list retires orphaned subagent brackets.
+  return background === "empty" ? { kind: "turn-end", at, liveAgentIds: [] } : { kind: "turn-end", at };
+}
+
+/** Either half can arrive first while an asynchronous mail reply settles.
+ * Use the most recent Stop, and consume a matching pair once. */
+function joinBoundary(previous: Boundary | undefined, fact: Boundary): {
+  boundary?: Boundary;
+  edge: AgentStatusEvent | null;
+} {
+  const stop = fact.kind === "stop" ? fact : previous;
+  const answer = fact.kind === "turn-end" ? fact : previous;
+  if (stop?.kind === "stop" && answer?.kind === "turn-end" && stop.at <= answer.at) {
+    return { edge: confirmedStop(stop.background, answer.at) };
+  }
+  if (previous && fact.at < previous.at) return { boundary: previous, edge: null };
+  // Clear a stale approval for mail handover without restarting the clock.
+  // A background agent may still be asking, so leave its wait alone.
+  const resume = fact.kind === "stop" && fact.background !== "wake";
+  return { boundary: fact, edge: resume ? { kind: "resumed", at: fact.at } : null };
+}
+
 export const normalizeClaudeStatus: StatusNormalizer = (payload, at, context) => {
-  const edge = turnEdge(payload, at, context);
+  const decoded = decodeStatusPayload(payload);
+  if (!decoded) return null;
+  const before = context?.state instanceof TurnFacts ? context.state : undefined;
+  let promptId = before?.promptId;
+  let program = before?.program;
+  let goal = before?.goal;
+  let boundary = before?.boundary;
+  let fact: Stop | AgentStatusEvent | null;
+  if (decoded.source === "record") {
+    const check = readGoalCheck(decoded.record, goal, boundary?.kind === "stop" ? boundary.at : undefined);
+    if (check && "interruptedAt" in check) {
+      fact = { kind: "interrupted", at: check.interruptedAt, scope: "main" };
+    } else {
+      goal = check;
+      fact = claudeTail.read(decoded.record);
+    }
+  } else {
+    const event = decoded.event;
+    const name = event.hook_event_name;
+    if (name === "UserPromptSubmit") promptId = asNonEmptyString(event.prompt_id) ?? undefined;
+    if (event.agent_id && (name === "Stop" || name === "Interrupt" || name === "StopFailure")) return null;
+    // Interrupt is asynchronous and can arrive after the next submission.
+    if (name === "Interrupt") {
+      const id = asNonEmptyString(event.prompt_id);
+      if (id && promptId && id !== promptId) return null;
+    }
+    fact = hookFact(event, at);
+  }
+
+  let edge: AgentStatusEvent | null;
+  if (fact?.kind === "stop" || fact?.kind === "turn-end") {
+    ({ boundary, edge } = joinBoundary(boundary, fact));
+    if (!boundary || (goal && fact.kind === "turn-end" && fact.at >= goal.at)) goal = undefined;
+  } else {
+    edge = fact;
+    if (edge?.kind === "ready") promptId = undefined;
+    if (edge && (!boundary || edge.at >= boundary.at) &&
+      (edge.kind === "turn-start" || edge.kind === "turn-observed" ||
+       edge.kind === "ready" || edge.kind === "interrupted" || edge.kind === "turn-failed")) {
+      // The goal sentinel can precede its own UserPromptSubmit.
+      if (edge.kind !== "turn-start" || boundary) goal = undefined;
+      boundary = undefined;
+    }
+  }
+
+  if (program?.confirmed && fact && fact.at >= program.confirmed.at &&
+    (fact.kind === "turn-start" || fact.kind === "turn-observed" || fact.kind === "stop")) {
+    program = { phase: program.phase, at: program.at };
+  }
+  if (program && program.phase !== "settled" && edge) {
+    // Prompt hooks can arrive after the terminal already opened this turn.
+    // A tool completion cannot answer a dialog the root still shows.
+    if (edge.kind === "turn-start" || edge.kind === "turn-observed" ||
+      (program.phase === "blocked" && edge.kind === "resumed")) edge = null;
+    else if (edge.kind === "turn-end") {
+      // The foreground answer can be complete while the session is still
+      // waiting for Bash. Keep its confirmation for fallback on PTY clear.
+      if (edge.at >= program.at) program = { ...program, confirmed: edge };
+      edge = null;
+    } else if (edge.kind === "turn-failed" || edge.kind === "interrupted") {
+      if (edge.at < program.at) edge = null;
+      else program = { phase: "settled", at: edge.at };
+    }
+  }
   const mode = modeEdge(payload, at);
-  if (!mode) return edge;
-  // Both from one report: the turn first, then the mode it ran in. The
-  // decoder's checkpoint is not this dialect's to move.
-  return { kind: "status-reduction", state: context?.state, events: edge ? [edge, mode] : [mode] };
+  const changed = promptId !== before?.promptId || boundary !== before?.boundary || goal !== before?.goal ||
+    program !== before?.program;
+  if (!mode && !changed) return edge;
+  const state = changed ? new TurnFacts(promptId, boundary, goal, program) : before;
+  const events = edge ? [edge] : [];
+  if (mode) events.push(mode);
+  return { kind: "status-reduction", state, events };
 };
 
 /**
@@ -281,48 +408,21 @@ function modeEdge(payload: unknown, at: number): AgentStatusEvent | null {
   return mode ? { kind: "permission-mode", at, mode } : null;
 }
 
-/** The turn edge one payload carries, if any. */
-const turnEdge = (
-  payload: unknown,
-  at: number,
-  context: Parameters<StatusNormalizer>[2],
-): AgentStatusEvent | null => {
-  const decoded = decodeStatusPayload(payload);
-  if (!decoded) return null;
-  if (decoded.source === "record") {
-    // A record the host carried because THIS plugin's watch named it. The
-    // host only matched and projected the declared metadata fields.
-    // What it means is decided here, by the dialect that wrote the watch —
-    // which is the whole of what moved.
-    //
-    // The record's own instant, not receipt: the tail polls, so receipt runs
-    // up to an interval late, and a marker stamped honestly is one the
-    // tracker can drop when it predates the turn it would end.
-    return claudeTail.read(decoded.record);
-  }
-  const event = decoded.event;
+function hookFact(event: Record<string, unknown>, at: number): Stop | AgentStatusEvent | null {
   switch (event.hook_event_name) {
-    // The Mod's two facts — the main agent's only, by the Mod's own filter.
+    case "Stop": {
+      const empty = Array.isArray(event.background_tasks) && event.background_tasks.length === 0;
+      return { kind: "stop", at, background: outlivesTurn(event) ? "wake" : empty ? "empty" : "other" };
+    }
+    case MOD_COMPLETE_EVENT:
+      return { kind: "turn-end", at };
+    case "Interrupt":
     case MOD_INTERRUPT_EVENT:
       return { kind: "interrupted", at, scope: "main" };
     case MOD_PROMPT_ACCEPTED_EVENT:
       return { kind: "turn-observed", at };
     case "UserPromptSubmit":
       return { kind: "turn-start", at };
-    case "Stop":
-      if (continuesFromReply(context?.reply)) return { kind: "turn-observed", at };
-      // Background work in flight means the turn is PARKED, not over: the
-      // wake it triggers arrives as a fresh `UserPromptSubmit`, so the turn
-      // re-opens on its own and only the LAST `Stop` (empty list) ends it.
-      return outlivesTurn(event)
-        ? { kind: "parked", at }
-        : {
-            kind: "turn-end", at,
-            // An empty authoritative task list retires orphaned brackets
-            // (e.g. a cancelled foreground subagent that sent no stop).
-            ...(Array.isArray(event.background_tasks) && event.background_tasks.length === 0
-              ? { liveAgentIds: [] } : {}),
-          };
     case "SubagentStart":
       // One agent loop serves both kinds of side work: a background subagent
       // and a teammate run through the same entry, which fires this on the
@@ -441,7 +541,7 @@ const turnEdge = (
     default:
       return null;
   }
-};
+}
 
 /**
  * Messages waiting for this pane, in the shape claude's hooks accept.
@@ -517,7 +617,7 @@ export const attributeClaudeEvent = (payload: unknown): EventAttribution | null 
   // The Mod states only the main agent's facts — it filters on claude's own
   // agent id before it speaks — and carries no session fields to read that
   // from here.
-  if (event === MOD_INTERRUPT_EVENT || event === MOD_PROMPT_ACCEPTED_EVENT) {
+  if (event === MOD_COMPLETE_EVENT || event === MOD_INTERRUPT_EVENT || event === MOD_PROMPT_ACCEPTED_EVENT) {
     return { event, actor: "main", status: true };
   }
   const actor = actorFromFields(decoded.event, decoded.reduced, CLAUDE_HOOK_ACTOR_FIELDS);

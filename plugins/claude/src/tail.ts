@@ -2,20 +2,11 @@
  * What one line of a claude transcript says about its pane, while the
  * transcript is still being written.
  *
- * The edge that lives here and nowhere else: a user interrupt. claude pushes
- * NO hook when the user presses Esc — the transcript is the only witness —
- * and the pane's whole idea of whether this agent is working rests on that
- * edge arriving. Hard steering also records the NEXT accepted prompt after
- * the old turn's cancellation, even though UserPromptSubmit ran before it.
- * Both records must travel together; reading only the abort ends new work.
- *
- * And a turn that goes on past its own end. `/goal` is a Stop hook of the
- * session's that blocks stopping until its condition holds: every Stop hook
- * runs, this plugin's reporter too, so the pane hears the turn end — and
- * then claude carries on in the same turn, with no prompt and no hook to say
- * so. Each time the check finds the goal not yet met it writes a
- * `goal_status` attachment; that line is the only witness that the turn
- * went on.
+ * Without a Mod the transcript confirms the end of a main turn. A Stop
+ * hook runs before /goal decides whether to continue. Only turn_duration
+ * follows the final decision, including when a goal is paused unmet.
+ * A queued prompt can also follow an interrupt in the same read. Both
+ * records must travel together so the old cancellation cannot end new work.
  *
  * This used to be the HOST's knowledge: it read `interruptedMessageId` out of
  * a claude record, decided the record meant an interrupt, minted a word for
@@ -45,11 +36,52 @@ interface ClaudeRecord {
   promptSource?: unknown;
   isMeta?: unknown;
   isSidechain?: unknown;
-  /** An attachment's kind, and — on a `goal_status` — whether the check
-   * found the goal met, or gave it up. */
+  subtype?: unknown;
   "attachment.type"?: unknown;
   "attachment.met"?: unknown;
   "attachment.failed"?: unknown;
+  uuid?: unknown;
+  parentUuid?: unknown;
+  hookCount?: unknown;
+  hasOutput?: unknown;
+  preventedContinuation?: unknown;
+}
+
+/** Claude 2.1.347 can cancel the evaluator after Stop without emitting
+ * Interrupt or interruptedMessageId. A cancelled check links its summary
+ * directly to the answer (or its prompt snapshot). A decided check links
+ * through its verdict. Require that positive link even if a read lost rows.
+ * The Mod gets an explicit aborted turn and never needs this inference. */
+export interface GoalCheck {
+  readonly at: number;
+  readonly parent?: string;
+}
+
+export function readGoalCheck(
+  record: ClaudeRecord,
+  goal: GoalCheck | undefined,
+  stopAt: number | undefined,
+): GoalCheck | { interruptedAt: number } | undefined {
+  const at = parseInstant(record.timestamp);
+  if (at === null || record.isSidechain === true || (goal && at < goal.at)) return goal;
+  if (record.type === "attachment" && record["attachment.type"] === "goal_status") {
+    // Both the initial sentinel and an unmet verdict can precede a check.
+    // Neither says the turn started or finished.
+    return record["attachment.met"] === false && record["attachment.failed"] !== true ? { at } : undefined;
+  }
+  if (!goal) return undefined;
+  if (record.type === "assistant" ||
+    (record.type === "attachment" && record["attachment.type"] === "prompt_snapshot")) {
+    return typeof record.uuid === "string" && record.uuid ? { at, parent: record.uuid } : { at };
+  }
+  if (record.type === "system" && record.subtype === "stop_hook_summary" &&
+    stopAt !== undefined && goal.at <= stopAt && stopAt <= at &&
+    goal.parent && record.parentUuid === goal.parent &&
+    typeof record.hookCount === "number" && record.hookCount >= 2 &&
+    record.hasOutput === false && record.preventedContinuation === false) {
+    return { interruptedAt: at };
+  }
+  return goal;
 }
 
 /** Any JSON object: every field above is read as `unknown`. */
@@ -116,8 +148,24 @@ export const claudeTail: SessionTailDialect<JsonlRequest, ClaudeRecord> = {
     keep: ["type", "timestamp", "origin.kind", "promptSource", "isMeta", "isSidechain"],
     lane: "status",
   }, {
+    match: [{ key: "type", equals: "system" }, { key: "subtype", equals: "turn_duration" }],
+    keep: ["type", "subtype", "timestamp", "isSidechain"],
+    lane: "status",
+  }, {
     match: [{ key: "type", equals: "attachment" }, { key: "attachment.type", equals: "goal_status" }],
-    keep: ["type", "timestamp", "attachment.type", "attachment.met", "attachment.failed", "isSidechain"],
+    keep: ["type", "timestamp", "isSidechain", "attachment.type", "attachment.met", "attachment.failed"],
+    lane: "status",
+  }, {
+    match: [{ key: "type", equals: "assistant" }, { key: "message.stop_reason", equals: "end_turn" }],
+    keep: ["type", "timestamp", "isSidechain", "uuid"],
+    lane: "status",
+  }, {
+    match: [{ key: "type", equals: "attachment" }, { key: "attachment.type", equals: "prompt_snapshot" }],
+    keep: ["type", "timestamp", "isSidechain", "uuid", "attachment.type"],
+    lane: "status",
+  }, {
+    match: [{ key: "type", equals: "system" }, { key: "subtype", equals: "stop_hook_summary" }],
+    keep: ["type", "subtype", "timestamp", "isSidechain", "parentUuid", "hookCount", "hasOutput", "preventedContinuation"],
     lane: "status",
   }],
 
@@ -130,13 +178,8 @@ export const claudeTail: SessionTailDialect<JsonlRequest, ClaudeRecord> = {
   read: (record) => {
     const at = parseInstant(record.timestamp);
     if (at === null || record.isSidechain === true) return null;
-    // The goal not met yet, and not given up: the turn that just ended goes
-    // on. Met, or failed, it ends there — as the Stop already said.
-    if (record.type === "attachment") {
-      return record["attachment.type"] === "goal_status" &&
-        record["attachment.met"] === false && record["attachment.failed"] !== true
-        ? { kind: "turn-observed", at }
-        : null;
+    if (record.type === "system" && record.subtype === "turn_duration") {
+      return { kind: "turn-end", at };
     }
     if (record.type !== "user") return null;
     if (

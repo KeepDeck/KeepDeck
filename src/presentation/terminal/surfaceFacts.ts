@@ -72,6 +72,7 @@ export function heard(facts: SurfaceFacts, fact: TerminalFact): SurfaceFacts {
     // selects, what the pointer shows over it, what its search finds.
     // Nothing of them is kept here.
     case "launched":
+    case "programStatus":
     case "entered":
     case "caret":
     case "selected":

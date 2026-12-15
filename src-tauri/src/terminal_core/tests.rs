@@ -579,8 +579,32 @@ async fn a_programs_title_reaches_the_page_that_claimed_last() {
     sessions.stop_and_wait(two).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn program_status_reaches_the_page_in_order_without_a_visible_view() {
+    let sessions = SessionMachine::start();
+    let (core, _told, _) = recorded(&sessions);
+    let (facts, heard) = sink();
+    core.claim(theme(), TEXT, facts).unwrap();
+    let script = r"printf '\033]7501;state=working:app=demo\007\033]7501;state=done:app=demo\033\\'; sleep 30";
+    let (session, _page) = shell(&sessions, &core, 1, script).await;
+    for state in ["working", "done"] {
+        hear(
+            &heard,
+            &TerminalFact::ProgramStatus {
+                session,
+                state: state.into(),
+                app: Some("demo".into()),
+                id: None,
+                reason: None,
+                progress: None,
+            },
+        );
+    }
+    sessions.stop_and_wait(session).await;
+}
+
 #[test]
-fn a_title_a_fall_and_a_last_word_go_to_the_page_and_no_other_fact() {
+fn a_title_a_fall_and_a_last_word_go_to_the_page_but_private_facts_stay_out() {
     const S: SessionId = SessionId(7);
     let (facts, heard) = sink();
     let out = outlet(Arc::new(Mutex::new(facts)));

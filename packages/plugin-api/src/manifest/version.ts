@@ -7,6 +7,8 @@
  * meeting it finds out why.
  *
  * Revisions a loadable plugin can target (older ones: this file's history):
+ *   89 — AgentStatus.program opts a built-in agent into OSC 7501 lifecycle
+ *        reports from the pane's terminal. Additive.
  *   88 — `sessions.spawnTerminal` and `ui.TerminalView`: a built-in plugin's
  *        terminal, kept and drawn by the host (`PluginTerminalHandle`,
  *        `TerminalViewProps`). Additive; absent in an iframe.
@@ -27,7 +29,7 @@
  * non-empty and is trimmed to a label's length, and one id holds one live
  * registration — refusals at registration, naming the contribution.
  */
-export const API_VERSION = 88;
+export const API_VERSION = 89;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 86;

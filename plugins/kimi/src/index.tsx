@@ -39,6 +39,7 @@ import { createSetupSection } from "./SetupSection";
 import {
   attributeKimiEvent,
   KIMI_MAIL_CHANNELS,
+  kimiProgram,
   normalizeKimiStatus,
   renderKimiMail,
 } from "./status";
@@ -145,6 +146,7 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
       limits: { read: () => readKimiLimits(ctx, models), normalize: normalizeKimiUsages },
     },
     status: {
+      program: kimiProgram,
       normalize: normalizeKimiStatus,
       attribute: attributeKimiEvent,
       mail: { channels: KIMI_MAIL_CHANNELS, render: renderKimiMail },

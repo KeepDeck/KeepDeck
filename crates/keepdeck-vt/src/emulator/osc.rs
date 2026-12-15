@@ -7,7 +7,7 @@
 use super::State;
 use crate::color::{parse_color, rgb_string, Slot};
 use crate::parser::{Osc, OscId};
-use crate::{Clipboard, Fact, PromptMark};
+use crate::{Clipboard, Fact, ProgramStatus, PromptMark};
 
 /// OSC 10, 11 and 12 in order: a run of specs moves on to the next one.
 const SPECIAL: [Slot; 3] = [Slot::Foreground, Slot::Background, Slot::Cursor];
@@ -22,6 +22,16 @@ impl State {
             OscId::IconName => self.facts.push(Fact::IconName(osc.data.to_string())),
             OscId::Title => self.facts.push(Fact::Title(osc.data.to_string())),
             OscId::Cwd => self.facts.push(Fact::Cwd(osc.data.to_string())),
+            OscId::ProgramStatus if osc.data == "?" => {
+                self.responses.extend_from_slice(if osc.bell {
+                    b"\x1b]7501;?\x07"
+                } else {
+                    b"\x1b]7501;?\x1b\\"
+                });
+            }
+            OscId::ProgramStatus => self
+                .facts
+                .extend(ProgramStatus::parse(osc.data).map(Fact::ProgramStatus)),
             OscId::Clipboard => self
                 .facts
                 .extend(Clipboard::parse(osc.data).map(Fact::Clipboard)),

@@ -47,6 +47,7 @@ export type {
   DeliverableMail,
   MailReplyInput,
   MailReplyRenderer,
+  ProgramStatus,
   StatusNormalizer,
   StatusNormalization,
   StatusPayload,

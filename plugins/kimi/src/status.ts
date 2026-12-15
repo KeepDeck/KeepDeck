@@ -4,15 +4,18 @@ import {
   decodeStatusPayload,
   frameTeammateMail,
   reduceQuestionStatus,
+  turnFailedEvent,
+  type AgentStatus,
   type AgentStatusEvent,
   type EventActor,
   type EventAttribution,
   type MailChannel,
   type MailReplyRenderer,
-  questionStateOf,
+  type QuestionState,
   type StatusNormalizer,
+  type StatusReduction,
 } from "@keepdeck/plugin-api";
-import { kimiRecords } from "./tail";
+import { kimiRecords, mainRecordTime, type WireRecord } from "./tail";
 import { kimiQuestionCall } from "./questions";
 
 /**
@@ -104,9 +107,8 @@ export const attributeKimiEvent = (payload: unknown): EventAttribution | null =>
  * `event`; base fields per kimi's hooks doc: `{hook_event_name, session_id,
  * cwd}`, snake_case.
  *
- * Terminal hooks have no agent identity in 0.40.1 and fire on child agents
- * too. They are mail boundaries, not pane endings. The main wire supplies
- * actual completion/failure/cancellation, including after Stop continuation.
+ * Stop, Interrupt and StopFailure can come from children. Main-agent
+ * endings arrive through the wire or the terminal root.
  */
 const readKimiStatus = (
   payload: unknown,
@@ -145,10 +147,115 @@ const readKimiStatus = (
   }
 };
 
+// A goal can end either inside a turn (the answer is still coming) or
+// between turns (e.g. the runtime exhausted its budget after turn.ended).
+type Goal = "active" | "between";
+type Program = "working" | "blocked" | { readonly doneAt: number };
+
+class KimiFacts {
+  constructor(
+    readonly questions?: QuestionState,
+    readonly goal?: Goal,
+    readonly program?: Program,
+  ) {}
+}
+
+function goalActive(record: WireRecord): boolean | undefined {
+  if (record.type === "goal.clear") return false;
+  if (record.type !== "goal.create" && record.type !== "goal.update") return undefined;
+  if (record.status === "active" || (record.type === "goal.create" && record.status === undefined)) return true;
+  if (record.status === "paused" || record.status === "blocked" || record.status === "complete") return false;
+  // Most updates only carry counters.
+  return undefined;
+}
+
+function reduceKimi(
+  before: KimiFacts | undefined,
+  edge: AgentStatusEvent | null,
+  program: Program | undefined,
+  record?: WireRecord,
+): StatusReduction {
+  let goal = before?.goal;
+  const at = record ? mainRecordTime(record) : null;
+  if (record && at !== null) {
+    const active = goalActive(record);
+    if (active === true) goal ??= "active";
+    if (active === false) {
+      if (goal === "between") edge = { kind: "turn-end", at };
+      goal = undefined;
+    }
+    if (goal && record.type === "turn.prompt") goal = "active";
+    if (goal && edge?.kind === "turn-end") {
+      // Even continuation=none precedes a goal_continuation prompt.
+      goal = "between";
+      edge = null;
+    }
+    // OSC can finish the foreground before the first poll sees task.started.
+    // Reapply that same result with the newly discovered task brackets in
+    // place. The tracker holds it until the last task closes or a wake starts.
+    if (edge?.kind === "turn-end" && record.continuation === "background" &&
+      typeof program === "object" && at <= program.doneAt) {
+      const { doneAt } = program;
+      return {
+        kind: "status-reduction",
+        state: new KimiFacts(before?.questions, goal),
+        events: [{ kind: "turn-observed", at: doneAt }, { kind: "turn-end", at: doneAt }],
+      };
+    }
+  }
+  const result = reduceQuestionStatus(before?.questions, edge, record && kimiQuestionCall(record));
+  if (result.state !== before?.questions) {
+    if (result.state?.ended && (edge?.kind === "interrupted" || edge?.kind === "turn-failed")) goal = undefined;
+    if (record && result.state?.ended) program = undefined;
+    if (!result.state?.ended && typeof program === "object") program = undefined;
+  }
+  const state = result.state === before?.questions && goal === before?.goal && program === before?.program
+    ? before : new KimiFacts(result.state, goal, program);
+  return { kind: "status-reduction", state, events: result.events };
+}
+
 export const normalizeKimiStatus: StatusNormalizer = (payload, at, context) => {
   const decoded = decodeStatusPayload(payload);
-  const record = decoded?.source === "record" ? decoded.record : null;
-  const result = reduceQuestionStatus(questionStateOf(context?.state),
-    readKimiStatus(payload, at), record ? kimiQuestionCall(record) : undefined);
-  return { kind: "status-reduction", ...result };
+  const record = decoded?.source === "record" ? decoded.record : undefined;
+  const before = context?.state instanceof KimiFacts ? context.state : undefined;
+  let edge = readKimiStatus(payload, at);
+  if (edge?.kind === "turn-start" && (before?.program === "working" || before?.program === "blocked")) edge = null;
+  return reduceKimi(before, edge, before?.program, record);
+};
+
+/** Kimi's root describes the foreground turn. Named subagents and detached
+ * processes have separate lifetimes, tracked from the main wire. */
+export const kimiProgram: NonNullable<AgentStatus["program"]> = {
+  app: "kimi-code",
+  normalize(report, at, previous) {
+    if (report.id !== null) return null;
+    const before = previous instanceof KimiFacts ? previous : undefined;
+    const program = before?.program;
+    switch (report.state) {
+      case "working":
+        if (program === "working") return null;
+        return reduceKimi(before, { kind: program === "blocked" ? "resumed" : "turn-observed", at }, "working");
+      case "blocked": {
+        const wait: AgentStatusEvent = { kind: "waiting", at, reason: report.reason === "question" ? "question" : "permission" };
+        if (!before?.questions?.ended) return reduceKimi(before, wait, "blocked");
+        const start = { kind: "turn-observed", at } as const;
+        const result = reduceKimi(before, start, "blocked");
+        return { ...result, events: [start, wait] };
+      }
+      case "done":
+        if (before?.goal) return reduceKimi(before, null, undefined);
+        return reduceKimi(before, { kind: "turn-end", at }, { doneAt: at });
+      case "error":
+        return reduceKimi(before, turnFailedEvent(at, "unknown", undefined), undefined);
+      case "idle":
+        if (program === "working" || program === "blocked") {
+          return reduceKimi(before, { kind: "interrupted", at, scope: "main" }, undefined);
+        }
+        return before?.questions ? null : { kind: "ready", at };
+      case "clear":
+        return program ? reduceKimi(before, null, undefined) : null;
+      default:
+        return null;
+    }
+  },
 };

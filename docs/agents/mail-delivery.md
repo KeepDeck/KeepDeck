@@ -1,7 +1,8 @@
 # Mail delivery
 
-Checked 2026-10-19 against Claude Code 2.1.302, Codex 0.163.0, Kimi Code
-2.2.0 and OpenCode 2.0.
+Initial CLI checks on 2026-10-19 used Claude Code 2.1.302, Codex 0.163.0,
+Kimi Code 2.2.0 and OpenCode 2.0. Delivery windows below reflect the
+current KeepDeck adapters.
 
 A KeepDeck team sends messages between agents (`mail.send`). This document
 explains how such a message gets into an agent's context, and when.
@@ -25,7 +26,7 @@ An agent can collect mail at these moments:
 |---|---|---|---|---|---|
 | Session start | the session begins, or its context was compacted | `SessionStart` | `SessionStart` | none | `session.created` |
 | Turn start | a prompt opens a turn | `UserPromptSubmit` | `UserPromptSubmit` | `UserPromptSubmit` | `chat.message` |
-| Tool boundary | between tool calls, inside a turn | `PostToolBatch` | `PostToolUse` | none | none |
+| Tool boundary | a tool or batch returns | `PostToolBatch` | `PostToolUse` | none | `mail.ask.tool` |
 | Turn end | the agent is about to stop | `Stop` | `Stop` | none | `session.idle` |
 
 Each plugin declares these as its mail channels
@@ -33,18 +34,22 @@ Each plugin declares these as its mail channels
 decides where the reporter is armed with `--ask` and whether the deck can
 hold mail for a working pane.
 
-The tool-boundary window is what makes mail arrive in the middle of work.
-Claude and Codex have it, Kimi and OpenCode do not, so on those two a
-message waits for the end of the turn.
+A delivery window can occur while work continues. Claude and Codex can
+both fire `Stop` before a goal finishes. The mail handler still answers
+that hook. [OSC 7501](program-status.md) reports status only and cannot
+collect or acknowledge messages.
+
+Claude, Codex and OpenCode can all receive mail after a tool call.
+The OpenCode column uses the 1.x event names for the session boundaries.
+Both generations use the courier's `mail.ask` and `mail.ask.tool` channels.
 
 - Kimi only reads hook output from `UserPromptSubmit`, `Stop` and
   `PreToolUse`. `PreToolUse` can only veto the tool, and `PostToolUse` is
   fire-and-forget, so no hook adds context mid-turn. Kimi itself steers a
   running turn since 2.5.3 (Ctrl+S, and since 2.7.0 a server-side
   `prompts::steer`), but nothing a pane's hooks could deliver through.
-- OpenCode 2.0 has a session inbox with a `steer` mode that puts a message
-  into the running turn programmatically. Moving the courier to it is
-  planned work.
+- The [OpenCode courier](opencode.md) asks at `tool.execute.after` on
+  1.x and the `execute.after` tool hook on 2.x.
 
 ## Holding and waking
 

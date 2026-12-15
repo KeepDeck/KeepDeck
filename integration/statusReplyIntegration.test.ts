@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentStatus } from "@keepdeck/plugin-api";
 import {
   attributeClaudeEvent,
+  claudeProgram,
   CLAUDE_MAIL_CHANNELS,
   normalizeClaudeStatus,
   renderClaudeMail,
@@ -13,6 +14,9 @@ import {
   renderCodexMail,
 } from "../plugins/codex/src/status";
 import { createAgentStatusTracker } from "../src/app/agentStatusTracker";
+import { activateCodex } from "../plugins/codex/src/index.testSupport";
+import { attributeKimiEvent, kimiProgram, normalizeKimiStatus } from "../plugins/kimi/src/status";
+import { activityTransition } from "../src/domain/status/transition";
 import {
   createAgentStatusChannel,
   type StatusDeclarationsPort,
@@ -20,6 +24,7 @@ import {
 import { createPaneAttribution } from "../src/app/paneAttribution";
 import { deckStoreOf } from "../src/app/deckStore.testSupport";
 import type { BridgeReport } from "../src/ipc/bridgeReport";
+import type { TerminalFact } from "../src/ipc/generated/terminal/TerminalFact";
 import { createMailManager } from "../src/app/mail/mailManager";
 import { createHookReplies, type HookReplyDeps } from "../src/app/mail/hookReply";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -37,6 +42,7 @@ afterEach(() => {
 });
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const CLAUDE: AgentStatus = {
+  program: claudeProgram,
   normalize: normalizeClaudeStatus,
   attribute: attributeClaudeEvent,
   mail: { channels: CLAUDE_MAIL_CHANNELS, render: renderClaudeMail },
@@ -47,12 +53,12 @@ const CODEX: AgentStatus = {
   mail: { channels: CODEX_MAIL_CHANNELS, render: renderCodexMail },
 };
 const dialects: { agent: string; status: AgentStatus; version: string }[] = [
-  { agent: "claude", status: CLAUDE, version: "2.1.266" },
+  { agent: "claude", status: CLAUDE, version: "2.1.347" },
   { agent: "codex", status: CODEX, version: "0.153.2" },
   { agent: "codex", status: CODEX, version: "0.146.0" },
 ];
 
-async function setup(dialect = dialects[0]) {
+async function setup(dialect = dialects[0], prompt = true) {
   let now = 100;
   vi.spyOn(Date, "now").mockImplementation(() => now);
   const tracker = createAgentStatusTracker();
@@ -76,10 +82,14 @@ async function setup(dialect = dialects[0]) {
   };
   const released = vi.fn();
   let live = true;
+  let tell: (fact: TerminalFact) => void = () => {};
+  let began: (paneId: string) => void = () => {};
   const channel = createAgentStatusChannel(deck, agents, tracker,
-    { state: () => ({ kind: live ? "live" : "exited" }), subscribe: () => () => {}, canReport: () => true },
+    { state: () => ({ kind: live ? "live" : "exited", session: 9 }), subscribe: () => () => {}, canReport: () => true,
+      onSessionBegan(fn) { began = fn; return () => { began = () => {}; }; } },
     createPaneAttribution({ workspaces: () => deck.getSnapshot().workspaces, reports: () => true, swapSources: () => [] }),
-    { subscribe: () => () => {} }, replies.answer, () => released);
+    { subscribe: () => () => {} }, replies.answer, () => released,
+    { subscribe(fn) { tell = fn; return () => { tell = () => {}; }; } });
   disposers.push(() => { channel.dispose(); manager.dispose(); });
   await Promise.resolve();
   const emit = (name: string, at: number, ask = false, extra: Record<string, unknown> = {}) => {
@@ -89,15 +99,301 @@ async function setup(dialect = dialects[0]) {
       event: { hook_event_name: name, session_id: "s1", notification_type: "permission_prompt", ...extra },
     } });
   };
-  emit("UserPromptSubmit", 100);
+  const program = (state: string, at: number, patch: Partial<Extract<TerminalFact, {kind: "programStatus"}>> = {}) => {
+    now = at;
+    tell({ kind: "programStatus", session: 9, app: dialect.agent, state, id: null, reason: null, progress: null, ...patch });
+  };
+  if (prompt) emit("UserPromptSubmit", 100);
   released.mockClear();
   const states: string[] = [];
   tracker.subscribe(() => states.push(activity()?.state ?? "absent"));
   const send = () => manager.send({ roleId: null, team: [], from:{ paneId: "lead", workspaceId: "ws", label: "Lead", role: "lead", team: { id: "team-1" } },
     toPaneId: "pane", kind: "task", body: "Check the parser" });
-  return { tracker, activity, manager, reply, emit, states, send, resolve, reject,
+  const rebind = () => { tracker.sessionChanged("pane"); began("pane"); };
+  return { tracker, activity, manager, reply, emit, program, rebind, states, send, resolve, reject,
     released, channel, die: () => { live = false; } };
 }
+
+describe("terminal reports → agent plugin", () => {
+  it("delivers only matching live records, including unnamed clear, outside the mail path", async () => {
+    const normalize = vi.fn<NonNullable<AgentStatus["program"]>["normalize"]>((record, at) =>
+      record.state === "working" ? { kind: "turn-observed", at } : null);
+    const status: AgentStatus = { attribute: () => null, normalize: () => null, program: { app: "build", normalize } };
+    const h = await setup({ agent: "demo", status, version: "1" }, false);
+    h.program("working", 101, { session: 8, app: "build" });
+    h.program("working", 102);
+    h.program("working", 103, { app: null });
+    h.tracker.report("pane", { agent: "demo", kind: "program.status", record: { app: "build", state: "working" } });
+    expect(normalize).not.toHaveBeenCalled();
+    h.program("working", 104, { app: "build", id: "tests", progress: 10 });
+    expect(h.activity()).toEqual({ state: "working", since: 104 });
+    expect(normalize).toHaveBeenCalledWith(
+      { app: "build", state: "working", id: "tests", progress: 10, reason: null }, 104, undefined,
+    );
+    h.program("clear", 105, { app: null });
+    expect(normalize).toHaveBeenLastCalledWith(expect.objectContaining({ state: "clear" }), 105, undefined);
+    normalize.mockClear();
+    h.die();
+    h.program("done", 106, { app: "build" });
+    expect(normalize).not.toHaveBeenCalled();
+    expect(h.released).not.toHaveBeenCalled();
+    expect(h.reply).not.toHaveBeenCalled();
+  });
+});
+
+describe("Claude Code terminal lifecycle", () => {
+  const claude = { agent: "claude", status: CLAUDE, version: "2.1.347" };
+  const root = { app: "claude-code" };
+
+  it("reports a bare session, including dialogs, Esc and errors, without invoking hook replies", async () => {
+    const h = await setup(claude, false);
+    h.program("idle", 100, root);
+    expect(h.activity()?.state).toBe("ready");
+    h.program("working", 110, root);
+    h.program("blocked", 120, { ...root, reason: "question" });
+    expect(h.activity()).toEqual({ state: "waiting", since: 120, reason: "question" });
+    h.program("working", 130, root);
+    expect(h.activity()).toEqual({ state: "working", since: 130 });
+    h.program("idle", 140, root);
+    expect(h.activity()).toMatchObject({ state: "done", interrupted: true });
+    h.program("working", 150, root);
+    h.program("error", 160, root);
+    h.program("idle", 170, root);
+    expect(h.activity()).toMatchObject({ state: "failed", at: 160 });
+    h.program("working", 180, root);
+    h.program("done", 190, root);
+    expect(h.activity()).toEqual({ state: "done", at: 190, interrupted: false });
+    expect(h.reply).not.toHaveBeenCalled();
+  });
+
+  it("keeps /goal running through Stop and ignores named tasks while waiting for permission", async () => {
+    const h = await setup(claude, false);
+    h.program("working", 110, root);
+    h.emit("UserPromptSubmit", 120, false, { prompt_id: "p" });
+    h.emit("Stop", 130);
+    h.program("working", 140, root);
+    expect(h.activity()).toEqual({ state: "working", since: 110 });
+    h.program("blocked", 150, { ...root, reason: "permission" });
+    h.emit("PostToolUse", 160);
+    h.program("clear", 170, { app: null, id: "job" });
+    expect(h.activity()).toMatchObject({ state: "waiting", reason: "permission" });
+    h.program("working", 180, root);
+    h.emit("Stop", 190);
+    h.program("done", 200, root);
+    h.emit("KeepDeckTurnComplete", 210);
+    expect(h.activity()).toEqual({ state: "done", at: 200, interrupted: false });
+    expect(h.states.filter((s) => s === "done")).toHaveLength(1);
+  });
+
+  it("preserves background work and hands completion back to hooks on a root clear", async () => {
+    const h = await setup(claude);
+    h.program("working", 110, root);
+    h.emit("Stop", 120, false, { background_tasks: [{ type: "shell", status: "running" }] });
+    h.program("working", 130, root);
+    h.emit("KeepDeckTurnComplete", 140);
+    expect(h.activity()?.state).toBe("working");
+    expect(h.states).not.toContain("done");
+    h.emit("UserPromptSubmit", 145);
+    h.program("clear", 150, { app: null });
+    h.emit("Stop", 160, false, { background_tasks: [] });
+    h.emit("KeepDeckTurnComplete", 170);
+    expect(h.activity()).toEqual({ state: "done", at: 170, interrupted: false });
+  });
+
+  it("uses a confirmed fallback result if the terminal withdraws before issuing a verdict", async () => {
+    const h = await setup(claude);
+    h.program("working", 110, root);
+    h.emit("Stop", 120);
+    h.emit("KeepDeckTurnComplete", 130);
+    expect(h.activity()?.state).toBe("working");
+    h.program("clear", 140, { app: null });
+    expect(h.activity()).toEqual({ state: "done", at: 130, interrupted: false });
+  });
+});
+
+describe("Kimi terminal lifecycle", () => {
+  const kimi = {
+    agent: "kimi", version: "2.10.1",
+    status: { program: kimiProgram, normalize: normalizeKimiStatus, attribute: attributeKimiEvent },
+  };
+  const root = { app: "kimi-code" };
+  const session = async () => {
+    const h = await setup(kimi, false);
+    const wire = (...records: Record<string, unknown>[]) => h.tracker.report("pane", {
+      agent: "kimi", kind: "store.batch", records: records.map((r) => ({ agentId: "main", ...r })),
+    });
+    return { ...h, wire };
+  };
+
+  it("can finish and reopen foreground work on OSC alone, even two milliseconds later", async () => {
+    const h = await session();
+    h.program("idle", 100, root);
+    expect(h.activity()?.state).toBe("ready");
+    h.program("working", 110, root);
+    h.program("working", 120, root);
+    h.program("done", 130, { ...root, id: "agent" });
+    expect(h.activity()).toEqual({ state: "working", since: 110 });
+    h.program("done", 200, root);
+    expect(h.activity()?.state).toBe("done");
+    h.program("working", 202, root);
+    expect(h.activity()).toEqual({ state: "working", since: 202 });
+    h.program("idle", 250, root);
+    expect(h.activity()).toEqual({ state: "done", at: 250, interrupted: true });
+    h.program("working", 300, root);
+    h.program("error", 320, root);
+    h.program("idle", 330, root);
+    expect(h.activity()?.state).toBe("failed");
+  });
+
+  it("holds the terminal result between goal turns, then accepts the final wire ending", async () => {
+    const h = await session();
+    h.program("working", 100, root);
+    h.emit("UserPromptSubmit", 120);
+    h.wire({ type: "goal.create", time: 90 }, { type: "turn.prompt", time: 95 });
+    h.program("done", 200, root);
+    h.program("working", 202, root);
+    h.wire({ type: "turn.ended", time: 198, reason: "completed", continuation: "none" });
+    h.wire({ type: "turn.prompt", time: 201 });
+    h.program("done", 450, root);
+    expect(h.activity()?.state).toBe("working");
+    h.wire({ type: "goal.update", time: 400, status: "complete" }, { type: "goal.clear", time: 401 },
+      { type: "turn.ended", time: 440, reason: "completed" });
+    expect(h.activity()).toEqual({ state: "done", at: 440, interrupted: false });
+    expect(h.states.filter((s) => s === "done")).toHaveLength(1);
+  });
+
+  it("keeps a detached process visible when the main wire arrives after OSC done", async () => {
+    const h = await session();
+    h.program("working", 100, root);
+    h.program("done", 200, root);
+    const task = { "info.detached": true, "info.taskId": "process" };
+    h.wire({ type: "turn.prompt", time: 110 }, { type: "task.started", time: 130, ...task },
+      { type: "turn.ended", time: 195, reason: "completed", continuation: "background" });
+    expect(h.activity()?.state).toBe("working");
+    h.program("working", 320, root);
+    h.wire({ type: "task.terminated", time: 300, ...task }, { type: "turn.prompt", time: 305 });
+    expect(h.activity()?.state).toBe("working");
+    h.program("done", 500, root);
+    expect(h.activity()).toEqual({ state: "done", at: 500, interrupted: false });
+  });
+
+  it("keeps delayed question calls and endings from overruling the current terminal phase", async () => {
+    const h = await session();
+    h.program("working", 100, root);
+    h.program("blocked", 140, { ...root, reason: "question" });
+    expect(h.activity()).toMatchObject({ state: "waiting", reason: "question" });
+    h.program("working", 180, root);
+    h.wire({ type: "context.append_loop_event", time: 130, "event.type": "tool.call",
+      "event.name": "AskUserQuestion", "event.toolCallId": "q" });
+    expect(h.activity()).toEqual({ state: "working", since: 180 });
+    h.program("done", 200, root);
+    h.program("working", 210, root);
+    h.wire({ type: "turn.ended", time: 195, reason: "completed" });
+    h.program("blocked", 220, { ...root, reason: "permission" });
+    expect(h.activity()).toMatchObject({ state: "waiting", reason: "permission" });
+    h.program("clear", 225, { app: null });
+    h.emit("PermissionResult", 230, false, { agent_id: "main" });
+    h.wire({ type: "turn.ended", time: 240, reason: "completed" });
+    expect(h.activity()?.state).toBe("done");
+  });
+});
+
+describe("Codex terminal lifecycle", () => {
+  const codex = {
+    agent: "codex", status: present(activateCodex(null).status, "registered Codex status"), version: "0.177.4",
+  };
+
+  it("keeps the active PTY record when /new binds after /goal starts, without replaying a result", async () => {
+    const h = await setup(codex);
+    h.emit("Stop", 110);
+    h.program("working", 120);
+    h.emit("SessionStart", 125);
+    h.rebind();
+    h.emit("PreModelRequest", 130, false, { kind: "sampling" });
+    h.emit("Stop", 140);
+    expect(h.activity()?.state).toBe("working");
+    h.program("done", 150);
+    expect(h.activity()?.state).toBe("done");
+    h.rebind();
+    expect(h.activity()?.state).toBe("started");
+  });
+
+  it("announces once across automatic /goal turns and delivers mail at the intermediate Stop", async () => {
+    const h = await setup(codex, false);
+    let before = h.activity();
+    const announcements: string[] = [];
+    h.tracker.subscribe(() => {
+      const after = h.activity();
+      if (after && activityTransition(before, after) === "announce") announcements.push(after.state);
+      before = after;
+    });
+    h.program("idle", 110);
+    h.program("working", 120);
+    h.emit("PreModelRequest", 130, false, { kind: "sampling", turn_id: "one" });
+    h.emit("Stop", 140, false, { turn_id: "one" });
+    h.emit("PreModelRequest", 150, false, { kind: "sampling", turn_id: "two" });
+    h.emit("PostToolUse", 160);
+    h.send();
+    h.emit("Stop", 170, true, { turn_id: "two" });
+    expect(h.reply).toHaveBeenCalledOnce();
+    h.resolve(true);
+    await flush();
+    expect(h.manager.waiting("pane")).toBe(0);
+    expect(h.activity()).toEqual({ state: "working", since: 120 });
+    expect(announcements).toEqual([]);
+    h.emit("Stop", 180, false, { turn_id: "two", stop_hook_active: true });
+    h.program("done", 190);
+    h.program("idle", 200);
+    expect(h.activity()).toEqual({ state: "done", at: 190, interrupted: false });
+    expect(announcements).toEqual(["done"]);
+  });
+
+  it("keeps the result of a second turn after a provisional Stop", async () => {
+    const h = await setup(codex);
+    h.program("working", 110);
+    h.emit("Stop", 120);
+    h.emit("Interrupt", 130);
+    h.program("idle", 140);
+    expect(h.activity()).toEqual({ state: "done", at: 130, interrupted: true });
+    h.program("working", 150);
+    h.emit("Stop", 160);
+    h.program("error", 170);
+    h.program("idle", 180);
+    expect(h.activity()).toMatchObject({ state: "failed", at: 170 });
+  });
+
+  it("follows a chat without hook reports, independently of startup dialogs", async () => {
+    const h = await setup(codex, false);
+    h.program("working", 110);
+    h.program("blocked", 120, { id: "startup/trust", reason: "permission" });
+    h.program("clear", 130, { app: null, id: "startup/trust" });
+    expect(h.activity()).toEqual({ state: "working", since: 110 });
+    h.program("blocked", 140, { reason: "question" });
+    expect(h.activity()).toMatchObject({ state: "waiting", reason: "question" });
+    h.program("working", 150);
+    expect(h.activity()).toEqual({ state: "working", since: 150 });
+    h.program("idle", 160);
+    expect(h.activity()).toEqual({ state: "done", at: 160, interrupted: true });
+  });
+
+  it("falls back to sampling and Stop without a chat record, including after handoff", async () => {
+    const h = await setup(codex, false);
+    const sample = { kind: "sampling", turn_id: "one" };
+    h.emit("PreModelRequest", 110, false, { ...sample, agent_id: "child" });
+    h.emit("PreModelRequest", 120, false, { kind: "background_compaction" });
+    expect(h.states).toEqual([]);
+    h.emit("PreModelRequest", 130, false, sample);
+    h.emit("PreModelRequest", 140, false, { ...sample, attempt_number: 2 });
+    expect(h.activity()).toEqual({ state: "working", since: 130 });
+    h.emit("Stop", 150);
+    expect(h.activity()?.state).toBe("done");
+    h.program("working", 160);
+    h.program("clear", 170, { app: null });
+    expect(h.activity()?.state).toBe("working");
+    h.emit("Stop", 180);
+    expect(h.activity()).toEqual({ state: "done", at: 180, interrupted: false });
+  });
+});
 
 describe("verified status → mail handover → delivered hook reply", () => {
   it.each(dialects)("$agent $version: continuation never announces completion", async (dialect) => {
@@ -110,10 +406,13 @@ describe("verified status → mail handover → delivered hook reply", () => {
     expect(h.released).not.toHaveBeenCalled();
     h.resolve(true);
     await flush();
-    expect(h.activity()).toEqual({ state: "working", since: 200 });
-    expect(h.states).toEqual(["working"]);
+    // Claude is still in the same turn while Stop supplies additional context.
+    const claude = dialect.agent === "claude";
+    expect(h.activity()).toEqual({ state: "working", since: claude ? 100 : 200 });
+    expect(h.states).toEqual(claude ? [] : ["working"]);
     expect(h.released).toHaveBeenCalledOnce();
     h.emit("Stop", 300);
+    if (claude) h.emit("KeepDeckTurnComplete", 300);
     expect(h.activity()).toEqual({ state: "done", at: 300, interrupted: false });
   });
 
@@ -141,7 +440,7 @@ describe("verified status → mail handover → delivered hook reply", () => {
     expect(h.manager.waiting("pane")).toBe(0);
   });
 
-  it("uses the ending preview, not a stale permission wait, for handover", async () => {
+  it("uses the Stop preview, not a stale permission wait, for handover", async () => {
     const h = await setup();
     h.emit("Notification", 150);
     h.send();
@@ -161,9 +460,12 @@ describe("verified status → mail handover → delivered hook reply", () => {
     if (outcome === "rejected") h.reject(new Error("connection lost"));
     else h.resolve(outcome === "empty");
     await flush();
-    expect(h.activity()).toEqual({ state: "done", at: 200, interrupted: false });
-    expect(h.manager.waiting("pane")).toBe(outcome === "empty" ? 0 : 1);
+    expect(h.activity()).toEqual({ state: "working", since: 100 });
     expect(h.released).toHaveBeenCalledOnce();
+    h.emit("KeepDeckTurnComplete", 201);
+    expect(h.activity()).toEqual({ state: "done", at: 201, interrupted: false });
+    expect(h.manager.waiting("pane")).toBe(outcome === "empty" ? 0 : 1);
+    expect(h.released).toHaveBeenCalledTimes(2);
   });
 
   it.each(["new-turn", "restart", "dispose", "death"])("ignores an old reply after %s", async (race) => {

@@ -8,7 +8,7 @@ import type {
 } from "@keepdeck/plugin-api";
 import plugin, { registerKimi, setupNotification, type KimiPorts } from "./index";
 import { kimiMcpConfig } from "./mcp";
-import { KIMI_MAIL_CHANNELS, renderKimiMail } from "./status";
+import { KIMI_MAIL_CHANNELS, kimiProgram, renderKimiMail } from "./status";
 import { present } from "@keepdeck/plugin-api/testing";
 
 // The fork's store surgery has its own suite (fork.test.ts); here only the
@@ -288,6 +288,11 @@ describe("Kimi CLI plugin", () => {
         failedOperation: "check",
       }),
     ).toBeNull();
+  });
+
+  it("registers terminal status independently of companion installation", async () => {
+    const { agent } = await activate({ manifestPath: null });
+    expect(agent?.status?.program).toBe(kimiProgram);
   });
 
   it("contributes its mail renderer, which is what puts it on the labelled channel", async () => {

@@ -41,6 +41,12 @@ const receive = (
     .events.reduce(reduceStatus, state);
 };
 
+const complete = (state: PaneStatus | null, at: number) =>
+  normalizeStatusBatch(normalizeClaudeStatus, [
+    report({ ...SESSION, hook_event_name: "Stop" }),
+    report({ hook_event_name: "KeepDeckTurnComplete" }),
+  ], at, undefined).events.reduce(reduceStatus, state);
+
 describe("a session that outgrew its context window", () => {
   it("keeps working through the overflow and the rebuild behind it", () => {
     const prompted = receive(
@@ -83,8 +89,8 @@ describe("a session that outgrew its context window", () => {
     expect(
       activityBadge(
         present(
-          receive(compacted, { ...SESSION, hook_event_name: "Stop" }, 500),
-          "the pane state after Stop",
+          complete(compacted, 500),
+          "the pane state after confirmation",
         ).activity,
         claudePresentation.failureLabels,
       ),
@@ -133,8 +139,8 @@ describe("a session that outgrew its context window", () => {
     expect(
       activityBadge(
         present(
-          receive(next, { ...SESSION, hook_event_name: "Stop" }, 400),
-          "the pane state after Stop",
+          complete(next, 400),
+          "the pane state after confirmation",
         ).activity,
         claudePresentation.failureLabels,
       ),
@@ -184,8 +190,8 @@ describe("a session that outgrew its context window", () => {
 
   it("is untouched by the automatic compaction inside a live turn", () => {
     // The auto path reports the same SessionStart, but from INSIDE a turn:
-    // UserPromptSubmit → PreCompact(auto) → SessionStart(compact) → Stop.
-    // The turn is already running and its own Stop ends it, so the rebuild
+    // UserPromptSubmit → PreCompact(auto) → SessionStart(compact) → Stop → turn.complete.
+    // The turn is already running and its own answer ends it, so the rebuild
     // must change nothing — not the state, and not the phase's age.
     const working = receive(
       null,
@@ -200,7 +206,7 @@ describe("a session that outgrew its context window", () => {
     expect(during).toBe(working);
 
     expect(
-      receive(during, { ...SESSION, hook_event_name: "Stop" }, 300)?.activity,
+      complete(during, 300)?.activity,
     ).toEqual({ state: "done", at: 300, interrupted: false });
   });
 

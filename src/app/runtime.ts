@@ -462,6 +462,10 @@ export function createAppRuntime(
    * last. A plain fan-out rather than a store: nothing needs the history,
    * only the moment. */
   const sessionsBegun = new Set<(paneId: string) => void>();
+  const onSessionBegan = (listener: (paneId: string) => void) => {
+    sessionsBegun.add(listener);
+    return () => sessionsBegun.delete(listener);
+  };
   /** The whole mail feature, as one create and one dispose. What it is made
    * of — the queue, the commands, both delivery channels, the reply memory,
    * the standing-presence — composes inside it; these are only the ports it
@@ -523,10 +527,7 @@ export function createAppRuntime(
         onContextRebuilt: statusTracker.onContextRebuilt,
       },
       subscribeChannels: subscribeSessions,
-      onSessionBegan: (listener) => {
-        sessionsBegun.add(listener);
-        return () => sessionsBegun.delete(listener);
-      },
+      onSessionBegan,
       // The brief owed is the catalog's: a launch is no change, so none is
       // owed for one, and one owed waits until a brief reaches someone.
       roleCatalog: {
@@ -839,6 +840,7 @@ export function createAppRuntime(
         statusTracker,
         {
           subscribe: subscribeSessions,
+          onSessionBegan,
           state: paneSessionState,
           canReport: (paneId) => planReports(peekPaneSpawnSpec(paneId)),
         },
@@ -846,6 +848,7 @@ export function createAppRuntime(
         { subscribe: subscribePaneEntries },
         mail.answerAsk,
         mail.expectAsk,
+        terminals,
       );
       achievementNotifier ??= createAchievementNotifier({
         keep: keptAchievements.publish,

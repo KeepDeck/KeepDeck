@@ -462,7 +462,7 @@ fn decstbm() -> impl Strategy<Value = Vec<u8>> {
 
 /// The OSC ids keepdeck-vt handles, and one it does not.
 const OSC_IDS: &[u32] = &[
-    0, 1, 2, 4, 7, 8, 10, 11, 12, 52, 104, 110, 111, 112, 133, 777,
+    0, 1, 2, 4, 7, 8, 10, 11, 12, 52, 104, 110, 111, 112, 133, 7501, 777,
 ];
 
 /// An OSC with a random payload, ended by BEL, ST or nothing; one in 64 is
