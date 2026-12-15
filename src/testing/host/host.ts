@@ -169,20 +169,35 @@ function commandsIn(line: string): unknown[] {
   return Array.isArray(at) ? at : [];
 }
 
-/** Every machine command of `kind` the page heard from `mark` on, once
- * each — a command stays in each snapshot until it is answered — in the
- * order they first came. */
-export function commandsHeard(host: Pick<Host, "tape">, kind: string, mark = 0): unknown[] {
-  const heard = new Map<string, unknown>();
+/** Every machine command of `kind` the page heard from `mark` on, with
+ * its id, once each — a command stays in each snapshot until it is
+ * answered — in the order they first came. */
+export function commandsHeardById(host: Pick<Host, "tape">, kind: string, mark = 0): { id: unknown; cmd: object }[] {
+  const heard = new Map<string, { id: unknown; cmd: object }>();
   for (const { way, line } of host.tape.slice(mark)) {
     if (way !== "← host" || !line.includes(`"kind":"${kind}"`)) continue;
     for (const entry of commandsIn(line)) {
       if (typeof entry !== "object" || entry === null) continue;
+      const id = field(entry, "id");
       const cmd = field(entry, "cmd");
-      if (typeof cmd === "object" && cmd !== null && field(cmd, "kind") === kind) heard.set(JSON.stringify(field(entry, "id")), cmd);
+      if (typeof cmd === "object" && cmd !== null && field(cmd, "kind") === kind) heard.set(JSON.stringify(id), { id, cmd });
     }
   }
   return [...heard.values()];
+}
+
+/** Every machine command of `kind` the page heard from `mark` on, once
+ * each, in the order they first came. */
+export function commandsHeard(host: Pick<Host, "tape">, kind: string, mark = 0): unknown[] {
+  return commandsHeardById(host, kind, mark).map(({ cmd }) => cmd);
+}
+
+/** What the page answered the machine's command `id` with, from `mark` on
+ * — undefined while it has not. */
+export function outcomeOf(host: Pick<Host, "tape">, id: unknown, mark = 0): unknown {
+  const said = JSON.stringify(id);
+  const applied = callsOf(host, "lifecycle_applied", mark).find((args) => typeof args === "object" && args !== null && JSON.stringify(field(args, "id")) === said);
+  return typeof applied === "object" && applied !== null ? field(applied, "outcome") : undefined;
 }
 
 /** How long a quit has to end the app before it is killed — a little more

@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
-import { callsOf, useHost } from "../../testing/host/host";
+import { callsOf, commandsHeardById, outcomeOf, useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
 
 /**
@@ -161,13 +161,19 @@ describe("an agent's operations on the host", () => {
     await host().until("let go of and remounted", () => d.slot(paneId) === "none" && epoch(d, paneId) > before);
     await measuring.caught;
     expect(d.launches(paneId)).toHaveLength(1);
+    const after = commandsHeardById(host(), "measure", mark).filter(({ cmd }) => JSON.stringify(Reflect.get(cmd, "pass")) === '{"kind":"after"}');
+    expect(after).toHaveLength(1);
     // While the measure is on its way, the shell stands in no settled
     // window's view: nothing opens.
     const settled = d.runtime.stageMeasure.current();
     if (settled === null) throw new Error("the stage was never measured");
     d.runtime.stageMeasure.set({ ...settled, n: null });
+    const out = host().tape.length;
     measuring.release();
-    await host().until("the measure found no size, and the machine waits", () => d.settled());
+    // The measure held is of a size no longer the pane's: answered stale.
+    await host().until("the held measure answered", () => outcomeOf(host(), after[0].id, out) !== undefined);
+    expect(outcomeOf(host(), after[0].id, out)).toMatchObject({ kind: "start", result: { kind: "stale" } });
+    await host().until("measured again, no size, and the machine waits", () => d.settled());
     expect(callsOf(host(), "pty_open", mark)).toEqual([]);
     // The window settled again: the next one starts, once, with no second
     // remount.
