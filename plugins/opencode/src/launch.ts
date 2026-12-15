@@ -162,10 +162,13 @@ const keepdeckV2 = (ctx: LaunchPorts): OpencodeLaunch => ({
  * the plugins its own config names.
  *
  * The flag itself is not here: it belongs to each launch's arguments, in the
- * place that launch has always put it.
+ * place that launch has always put it. The mode said is the one the plan
+ * starts in, so this part comes after the arguments: a pane asked for YOLO
+ * whose launch cannot carry the switch (a 1.x remote pane) is not told its
+ * approvals are skipped.
  */
-const permissionMode = part((input, draft) => {
-  if (input.yolo) draft.env.push(["KEEPDECK_OPENCODE_SKIPS_APPROVALS", "1"]);
+const permissionMode = part((_input, draft) => {
+  if (draft.yolo) draft.env.push(["KEEPDECK_OPENCODE_SKIPS_APPROVALS", "1"]);
 });
 
 /** opencode's YOLO switch: auto-allows every ask prompt while explicit deny
@@ -318,17 +321,17 @@ export function launchFor(
   ctx: LaunchPorts,
   input: LaunchInput,
 ): { launch: OpencodeLaunch; settles: boolean } {
-  const shared = [keepdeckServerPlugin(ctx), mcpServers, permissionMode];
+  const shared = [keepdeckServerPlugin(ctx), mcpServers];
   const v2 = generationOf(input.cliVersion) === 2;
   if (input.target?.kind === "nativeServer") {
     const remote = v2 ? remoteServer : remoteAttach;
-    return { launch: composed(...shared, remote(input.target.endpoint)), settles: true };
+    return { launch: composed(...shared, remote(input.target.endpoint), permissionMode), settles: true };
   }
   if (v2) {
-    return { launch: composed(keepdeckV2(ctx), permissionMode, skillsInConfig, invocationV2), settles: false };
+    return { launch: composed(keepdeckV2(ctx), skillsInConfig, invocationV2, permissionMode), settles: false };
   }
   return {
-    launch: composed(...shared, skillsConfigDir(ctx), tuiObserver(ctx), invocationV1),
+    launch: composed(...shared, skillsConfigDir(ctx), tuiObserver(ctx), invocationV1, permissionMode),
     settles: false,
   };
 }

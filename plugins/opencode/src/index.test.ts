@@ -328,18 +328,20 @@ describe("opencode plugin hooks", () => {
    */
   it("tells the reporter when this pane's approvals are answered for it", async () => {
     const agent = activate("/App/resources");
-    const skipped = output();
-    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, yolo: true }, skipped);
-    expect(skipped.env).toContainEqual([
-      "KEEPDECK_OPENCODE_SKIPS_APPROVALS",
-      "1",
-    ]);
+    for (const cliVersion of [undefined, "opencode v2.1.2"]) {
+      const skipped = output();
+      await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, cliVersion, yolo: true }, skipped);
+      expect(skipped.env).toContainEqual([
+        "KEEPDECK_OPENCODE_SKIPS_APPROVALS",
+        "1",
+      ]);
 
-    const normal = output();
-    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, yolo: false }, normal);
-    expect(normal.env.map(([key]) => key)).not.toContain(
-      "KEEPDECK_OPENCODE_SKIPS_APPROVALS",
-    );
+      const normal = output();
+      await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, cliVersion, yolo: false }, normal);
+      expect(normal.env.map(([key]) => key)).not.toContain(
+        "KEEPDECK_OPENCODE_SKIPS_APPROVALS",
+      );
+    }
   });
 
   it("carries the servers even when the reporter file is missing", async () => {
@@ -656,7 +658,7 @@ describe("opencode plugin hooks", () => {
     ]);
   });
 
-  it("on a nativeServer target, spawn/resume/fork become `attach <ep>` (drop -s/--fork)", async () => {
+  it("on 1.x, a nativeServer target makes spawn/resume/fork `attach <ep>` (drop -s/--fork)", async () => {
     const agent = activate("/App/resources");
     const target = { kind: "nativeServer" as const, endpoint: "http://vps:4096" };
 
@@ -735,6 +737,7 @@ describe("opencode plugin hooks", () => {
       await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, target, cliVersion, yolo: true }, spawn);
       expect(spawn.args).toEqual(["attach", "http://vps:4096"]);
       expect(spawn.yolo).toBeUndefined();
+      expect(spawn.env.map(([key]) => key)).not.toContain("KEEPDECK_OPENCODE_SKIPS_APPROVALS");
     }
   });
 });
