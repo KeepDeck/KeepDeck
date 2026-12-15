@@ -1303,7 +1303,7 @@ describe("DeckStage — the teams level", () => {
     expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
   });
 
-  it("tells the workspace's stage of a rename started on a card, from its menu and from its name", () => {
+  it("tells the workspace's stage of a rename started on a card, from its menu and from its name", async () => {
     render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
     act(() => present(card("team-1").querySelector<HTMLButtonElement>("button[aria-label='Team api actions']"), "the api menu").click());
     act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][1].click());
@@ -1319,7 +1319,7 @@ describe("DeckStage — the teams level", () => {
       const name = present(card("team-1").querySelector<HTMLButtonElement>(".team-card__open"), "the team's name");
       for (const detail of [1, 2]) act(() => void name.dispatchEvent(new MouseEvent("click", { bubbles: true, detail })));
       act(() => void name.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 })));
-      act(() => vi.advanceTimersByTime(DOUBLE_CLICK_WINDOW_MS));
+      await act(() => vi.advanceTimersByTimeAsync(DOUBLE_CLICK_WINDOW_MS));
       expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
       expect(callbacks.onRenameTeamStart.mock.calls).toEqual([["ws-1"], ["ws-1"]]);
       const renaming = present(card("team-1").querySelector<HTMLInputElement>(".team-card__rename"), "the rename field");
@@ -1329,21 +1329,22 @@ describe("DeckStage — the teams level", () => {
     }
   });
 
-  it("opens a team by its name on a click that stood alone, once no second click came", () => {
+  it("opens a team by its name on a click that stood alone, once no second click came", async () => {
     render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
     vi.useFakeTimers();
     try {
       const name = present(card("team-1").querySelector<HTMLButtonElement>(".team-card__open"), "the team's name");
       act(() => void name.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+      await act(() => vi.advanceTimersByTimeAsync(DOUBLE_CLICK_WINDOW_MS - 1));
       expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
-      act(() => vi.advanceTimersByTime(DOUBLE_CLICK_WINDOW_MS));
+      await act(() => vi.advanceTimersByTimeAsync(1));
       expect(callbacks.onEnterTeam.mock.calls).toEqual([["ws-1", "team-1"]]);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("opens nothing for a click on the name still waiting once a rename begins, or once the layer may no longer hold the keyboard", () => {
+  it("opens nothing for a click on the name still waiting once a rename begins, or once the layer may no longer hold the keyboard", async () => {
     render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
     vi.useFakeTimers();
     try {
@@ -1352,7 +1353,7 @@ describe("DeckStage — the teams level", () => {
       act(() => void name().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
       act(() => present(card("team-1").querySelector<HTMLButtonElement>("button[aria-label='Team api actions']"), "the api menu").click());
       act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][1].click());
-      act(() => vi.advanceTimersByTime(DOUBLE_CLICK_WINDOW_MS));
+      await act(() => vi.advanceTimersByTimeAsync(DOUBLE_CLICK_WINDOW_MS));
       expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
       const field = present(card("team-1").querySelector<HTMLInputElement>(".team-card__rename"), "the rename field");
       act(() => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
@@ -1361,7 +1362,7 @@ describe("DeckStage — the teams level", () => {
       // window.
       act(() => void name().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
       render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } }, keyboardFocusEnabled: false });
-      act(() => vi.advanceTimersByTime(DOUBLE_CLICK_WINDOW_MS));
+      await act(() => vi.advanceTimersByTimeAsync(DOUBLE_CLICK_WINDOW_MS));
       expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
