@@ -940,7 +940,7 @@ pub fn advance_seat(state: &mut State, id: OpId, fx: &mut Fx) {
             if let Some(refusal) = refused(outcome) {
                 if op.ask.is_some() && seat.resume.is_some() {
                     // The plan built for it has nowhere to run.
-                    op.send(Cmd::Retire { workspace, pane: seat.pane });
+                    op.send(Cmd::Retire { workspace, pane: seat.pane, expected_open: None });
                 }
                 answer_op(op, fx, Answer::refused(refusal));
             } else if op.ask.is_some() {
@@ -1402,7 +1402,7 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
     // process of the pane runs in the slot let go of.
     if fork.hook_sent {
         let op = state.ops.get_mut(&id).expect("the op");
-        op.send_once(Cmd::Retire { workspace: workspace.clone(), pane: fork.pane });
+        op.send_once(Cmd::Retire { workspace: workspace.clone(), pane: fork.pane, expected_open: None });
     }
     // Its rows on the deck go: its pane's, or the team made for it whole.
     let leaving = undone_panes(state, &fork, made_team.as_ref());
@@ -1428,8 +1428,8 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
                     continue;
                 }
                 let op = state.ops.get_mut(&id).expect("the op");
-                op.send_once(Cmd::Retire { workspace: workspace.clone(), pane });
-                op.send_once(Cmd::Release { workspace: workspace.clone(), pane, in_place: false });
+                op.send_once(Cmd::Retire { workspace: workspace.clone(), pane, expected_open: None });
+                op.send_once(Cmd::Release { workspace: workspace.clone(), pane, in_place: false, expected_open: None });
             }
         }
     }

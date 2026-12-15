@@ -21,7 +21,7 @@ use crate::domain::command::{Cmd, Command, Outcome, Owner, Revision, WakeEdit, W
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AskId, AttemptId, CommandId, Counter, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use crate::domain::journal::{Entry, Step, Ticket};
-use crate::domain::model::{Answer, Intent, Refusal, RunId};
+use crate::domain::model::{Answer, ExitReport, Intent, Refusal, RunId};
 use crate::domain::world::{DeckFacts, World};
 use keepdeck_fsm::{stay, to, Next, Owed, Work as Owe};
 use keepdeck_lifecycle_api::SessionId;
@@ -293,6 +293,9 @@ pub enum Event {
     },
     /// A newer whole set of the page's facts about its panes.
     StartFacts { facts: start::StartFacts },
+    /// The page saw a pane's process end: what the machine makes of it is
+    /// the one answer.
+    ExitObserved { ask: AskId, report: ExitReport },
     Intent { ask: AskId, intent: Intent },
     Lease { ask: AskId, lease: LeaseAsk },
     /// A planting lease handed back, or a launch that did not start.
@@ -482,6 +485,7 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
     match event {
         Event::Handshake { ask, deck, load, starts } => boot::handshake(state, ask, deck, load, starts, fx),
         Event::StartFacts { facts } => start::observe(state, facts),
+        Event::ExitObserved { ask, report } => start::exit_observed(state, ask, report, fx),
         Event::Intent { ask, intent } => capture::intent(state, ask, intent, fx),
         Event::Lease { ask, lease } => launch::lease(state, ask, lease, fx),
         Event::Release { permit } => launch::release(state, permit),

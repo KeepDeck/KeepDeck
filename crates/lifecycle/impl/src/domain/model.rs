@@ -3,7 +3,7 @@
 
 use crate::domain::command::Why;
 use crate::domain::dir::Dir;
-use crate::domain::ids::{AttemptId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
+use crate::domain::ids::{AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -73,6 +73,32 @@ pub enum RestartMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "lifecycle/", type = "number")]
 pub struct RunId(pub OpId);
+
+/// What the machine makes of a pane's process that ended: taken up — the
+/// machine brings the pane back — or left to the page to say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum ExitAction {
+    Handled,
+    Leave,
+}
+
+/// A pane's process ended, as the page saw it: the launch `open` of the
+/// attempt `run`, its exit code — none for a signal — and the pane's own
+/// messages counted when the launch opened and now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct ExitReport {
+    pub workspace: WorkspaceId,
+    pub pane: PaneId,
+    pub run: RunId,
+    pub open: CommandId,
+    pub code: Option<i32>,
+    pub postback_mark: u32,
+    pub postbacks: u32,
+}
 
 /// Who asked a pane back up: a launch bringing back what it held, or the
 /// person, by name.
@@ -377,6 +403,8 @@ pub enum Answer {
     Admitted { attempt: AttemptId },
     /// The boot handshake: the operations the journal left, now finishing.
     Booted { finishing: Vec<OpId> },
+    /// What the machine makes of a pane's process that ended.
+    ExitObserved { action: ExitAction },
     Refused { refusal: Refusal },
 }
 

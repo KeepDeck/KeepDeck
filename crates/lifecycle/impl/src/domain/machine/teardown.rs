@@ -395,7 +395,7 @@ fn begin_retiring(state: &mut State, id: OpId) {
         return;
     }
     for pane in teardown.panes.clone() {
-        op.send(Cmd::Retire { workspace: workspace.clone(), pane });
+        op.send(Cmd::Retire { workspace: workspace.clone(), pane, expected_open: None });
     }
 }
 
@@ -548,7 +548,7 @@ fn release(state: &mut State, id: OpId) {
     let in_place = teardown.strategy().rows == Rows::Keep;
     let plugins = teardown.strategy().forget == Forget::Workspace;
     for pane in teardown.panes.clone() {
-        op.send(Cmd::Release { workspace: workspace.clone(), pane, in_place });
+        op.send(Cmd::Release { workspace: workspace.clone(), pane, in_place, expected_open: None });
     }
     if plugins {
         op.send(Cmd::ReleasePlugins { workspace });

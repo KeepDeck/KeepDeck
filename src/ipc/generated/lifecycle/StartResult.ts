@@ -3,9 +3,10 @@ import type { CommandId } from "./CommandId";
 import type { MeasureResult } from "./MeasureResult";
 import type { PlanResult } from "./PlanResult";
 import type { ProbeResult } from "./ProbeResult";
+import type { RegistryResult } from "./RegistryResult";
 
 /**
  * A start's step answered — or not carried out, its target changed since:
  * `Stale`, as of the set of facts numbered `seq` that shows the change.
  */
-export type StartResult = { "kind": "probed", result: ProbeResult, } | { "kind": "prepared", result: PlanResult, } | { "kind": "measured", result: MeasureResult, } | { "kind": "handedOff", open: CommandId, } | { "kind": "stale", seq: number, };
+export type StartResult = { "kind": "probed", result: ProbeResult, } | { "kind": "prepared", result: PlanResult, } | { "kind": "measured", result: MeasureResult, } | { "kind": "handedOff", open: CommandId, } | { "kind": "registry", result: RegistryResult, } | { "kind": "stale", seq: number, };

@@ -11,10 +11,10 @@
 use super::snapshot::{pane_phase, team_phase, workspace_phase, PanePhase, TeamPhase, WorkspacePhase};
 use super::create::ForkStage;
 use super::{launch, Fx, Kind, LaunchOwner, LeaseAsk, Op, Permit, Sent, State};
-use crate::domain::command::{Cmd, MeasureResult, Outcome, Pass, PlanMode, PlanResult, ProbeResult, Revision, StartResult, StartTarget, WakeEdit};
+use crate::domain::command::{Cmd, MeasureResult, Outcome, Pass, PlanMode, PlanResult, ProbeResult, RegistryResult, Revision, StartResult, StartTarget, WakeEdit};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AskId, AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
-use crate::domain::model::{Answer, Minted, Refusal, RestartMode, RunId, SessionKey, StartIdle, WakeFrom, WakeOrigin};
+use crate::domain::model::{Answer, ExitAction, ExitReport, Minted, Refusal, RestartMode, RunId, SessionKey, StartIdle, WakeFrom, WakeOrigin};
 use crate::domain::world::TeamAt;
 use keepdeck_lifecycle_api::SessionId;
 use serde::{Deserialize, Serialize};
@@ -123,6 +123,10 @@ pub struct StartRow {
     pub wait_seq: Option<u32>,
     /// How far preparing it has come.
     pub stage: Stage,
+    /// The last exit of its launch taken, by that launch's open, and what was
+    /// made of it: the same exit said again is answered the same.
+    #[serde(default)]
+    pub exit: Option<(CommandId, ExitAction)>,
 }
 
 /// Why a pane is owed a start where it would wait otherwise: off screen, a
@@ -136,6 +140,19 @@ pub enum Debt {
     Manual,
     /// The restart `by` stopped it to bring it back.
     Restart { by: OpId, mode: RestartMode },
+    /// Its launch `previous` ended without a word of its own, and is
+    /// replaced: `action`'s way.
+    Recovery { previous: CommandId, action: Recover },
+}
+
+/// How an exit taken up brings its pane back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Recover {
+    /// The same conversation, once more.
+    RetryOnce,
+    /// Fresh, its conversation cleared.
+    Fresh,
 }
 
 /// How far a pane's start has come — what its last step found or made.
@@ -174,6 +191,13 @@ pub enum Stage {
     Opening { launch: Launch, permit: Option<PermitId>, handed: bool },
     /// Its launch is admitted, as `attempt`: the sessions follow it now.
     Started { launch: Launch, attempt: AttemptId },
+    /// Its launch ended without a word of its own: the agent's registry is
+    /// asked whether its conversation is in use elsewhere.
+    Registry { launch: Launch },
+    /// Its launch `previous` is replaced, by a plan made `next`'s way: the
+    /// old one retired — `retired` once that is taken — and its slot let
+    /// go of first.
+    Releasing { previous: CommandId, next: PlanMode, retired: bool },
     /// Down until something moves it: a person's ask, a change of its inputs.
     Held { cause: Hold },
 }
@@ -206,6 +230,9 @@ pub enum Hold {
     /// — is not the pane's any more, and nothing here makes it again: only
     /// a new choice of the person's brings it up.
     Choose { mode: PlanMode },
+    /// Its launch ended, and its conversation may be in use elsewhere, as
+    /// the registry says: the person chooses.
+    Occupied { registry: RegistryResult },
     /// Its launch was refused before the terminal had it: not opened again
     /// by itself.
     OpenFailed,
@@ -259,6 +286,8 @@ pub enum Cause {
     Busy,
     InFlight,
     PlanFailed,
+    /// Its conversation may be in use elsewhere: the person chooses.
+    Occupied,
     /// Its first size is not known yet.
     Size,
     /// Its launch may not go to its target now.
@@ -287,6 +316,12 @@ pub enum NextStart {
     Lease,
     /// Its launch handed to the terminal.
     Open,
+    /// The agent's registry asked about the conversation its launch came
+    /// back to.
+    ReadRegistry,
+    /// Its replaced launch's plan ended, then its slot let go of.
+    Retire,
+    Release,
     /// No command: what the last step found moves the start on, to `Stage`.
     Move(Stage),
 }
@@ -294,7 +329,17 @@ pub enum NextStart {
 impl NextStart {
     /// It is a command to send.
     fn sends(&self) -> bool {
-        matches!(self, NextStart::SetWake(_) | NextStart::ProbeDir | NextStart::Prepare(_) | NextStart::Measure(_) | NextStart::Open)
+        matches!(
+            self,
+            NextStart::SetWake(_)
+                | NextStart::ProbeDir
+                | NextStart::Prepare(_)
+                | NextStart::Measure(_)
+                | NextStart::Open
+                | NextStart::ReadRegistry
+                | NextStart::Retire
+                | NextStart::Release
+        )
     }
 }
 
@@ -314,7 +359,7 @@ fn then(cause: Cause, next: NextStart) -> Decision {
 
 impl StartRow {
     fn new(run: RunId, debt: Option<Debt>) -> StartRow {
-        StartRow { run, debt, target: None, step: None, asked_at: 0, pending_edit: None, need_rev: None, wait_seq: None, stage: Stage::Check }
+        StartRow { run, debt, target: None, step: None, asked_at: 0, pending_edit: None, need_rev: None, wait_seq: None, stage: Stage::Check, exit: None }
     }
 
     /// The facts are behind this row: a write it made, or a refusal it met.
@@ -467,6 +512,11 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if inactive(facts, row, fact) {
         return wait(Cause::Inactive);
     }
+    // A conversation that may be in use elsewhere keeps its pane down for
+    // the person, whatever its slot shows.
+    if row.is_some_and(|row| matches!(row.stage, Stage::Held { cause: Hold::Occupied { .. } })) {
+        return wait(Cause::Occupied);
+    }
     if let Some(cause) = shown(&fact.slot) {
         return wait(cause);
     }
@@ -486,12 +536,26 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
 /// back — a permit given back otherwise is let go of by [`reconcile`]; the
 /// link to its open stays until the open's outcome, so no second launch
 /// goes out before it. Once the page has it, another instance of the pane
-/// is another pane: its start begins anew.
+/// is another pane: its start begins anew. An exit taken up goes on as its
+/// launch's too: its registry asked, its slot let go of — see
+/// [`releasing`].
 fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPane>) -> Option<Decision> {
     let cause = fact.and_then(|fact| shown(&fact.slot)).unwrap_or(Cause::Starting);
     let another = fact.is_some_and(|fact| row.target.as_ref().is_some_and(|target| target.workspace != fact.workspace || target.instance != fact.instance));
     match &row.stage {
-        Stage::Opening { handed: true, .. } | Stage::Started { .. } if another => Some(then(cause, NextStart::Cancel)),
+        Stage::Opening { handed: true, .. } | Stage::Started { .. } | Stage::Registry { .. } | Stage::Releasing { .. } if another => {
+            Some(then(cause, NextStart::Cancel))
+        }
+        Stage::Registry { .. } | Stage::Releasing { .. } => {
+            let fact = fact?;
+            if row.step.is_some() {
+                return Some(wait(Cause::InFlight));
+            }
+            Some(match &row.stage {
+                Stage::Releasing { previous, next, retired } => releasing(state, pane, fact, *previous, next, *retired),
+                _ => then(cause, NextStart::ReadRegistry),
+            })
+        }
         Stage::Opening { launch, permit, handed } => {
             if !handed && fact.and_then(|fact| fact.slot.open()) == Some(launch.open) {
                 return Some(then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: *permit, handed: true })));
@@ -501,6 +565,28 @@ fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPan
         }
         Stage::Started { .. } => Some(wait(cause)),
         _ => None,
+    }
+}
+
+/// A launch replaced: the old one retired, then its slot let go of — only
+/// while the slot is still the old launch's — and, once it is let go of and
+/// its process is gone, the new plan made: fresh with the conversation
+/// cleared first, or the same conversation once more. A slot another
+/// launch holds is neither let go of nor replaced.
+fn releasing(state: &State, pane: PaneId, fact: &StartPane, previous: CommandId, next: &PlanMode, retired: bool) -> Decision {
+    let cause = shown(&fact.slot).unwrap_or(Cause::Starting);
+    if fact.slot.open() == Some(previous) {
+        return then(cause, if retired { NextStart::Release } else { NextStart::Retire });
+    }
+    if fact.slot != Slot::Empty {
+        return wait(cause);
+    }
+    if launch::pane_busy(state, &LaunchOwner::Pane { pane }) {
+        return wait(Cause::Busy);
+    }
+    match next {
+        PlanMode::Fresh if fact.conversation.is_some() => then(Cause::Ready, NextStart::SetWake(WakeEdit::ClearConversation)),
+        next => then(Cause::Ready, NextStart::Move(Stage::Build { mode: next.clone() })),
     }
 }
 
@@ -630,6 +716,7 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
     let restart = matches!(debt, Some(Debt::Restart { .. }));
     let chosen = chose(row);
     let person = matches!(debt, Some(Debt::Manual | Debt::Restart { .. })) || matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
+    let recovering = matches!(debt, Some(Debt::Recovery { .. }));
     let waking = matches!(fact.idle, StartIdle::Waking { .. });
     let stage = row.map_or(&Stage::Check, |row| &row.stage);
     // A plan the page let go of, or one that no longer fits the pane, is
@@ -674,9 +761,11 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
         }
         // A conversation that would not come back: a restore no one asked
         // for starts fresh; a wake by request is put back; anything else —
-        // a restart, a conversation continued by name — waits for the
-        // person to ask for the same conversation again.
-        Stage::Prepared { mode: PlanMode::Resume { origin: WakeOrigin::Restore, .. }, .. } if !person => then(Cause::Ready, NextStart::Move(Stage::Build { mode: PlanMode::Fresh })),
+        // a restart, a conversation continued by name, a recovery — waits
+        // for the person to ask for the same conversation again.
+        Stage::Prepared { mode: PlanMode::Resume { origin: WakeOrigin::Restore, .. }, .. } if !person && !recovering => {
+            then(Cause::Ready, NextStart::Move(Stage::Build { mode: PlanMode::Fresh }))
+        }
         Stage::Prepared { mode: PlanMode::Resume { .. }, .. } if waking && !restart => then(Cause::WakeFailed, NextStart::Move(Stage::Held { cause: Hold::WakeFailed })),
         Stage::Prepared { mode, .. } => then(Cause::PlanFailed, NextStart::Move(Stage::Held { cause: Hold::PlanFailed { mode: mode.clone() } })),
         // Built: its first size next.
@@ -701,13 +790,14 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
         Stage::Leased { permit, .. } => then(Cause::Ready, NextStart::Measure(Pass::After { permit: *permit })),
         Stage::Measured { .. } => then(Cause::Ready, NextStart::Open),
         // Read before anything else of the pane: see `launching`.
-        Stage::Opening { .. } | Stage::Started { .. } => wait(Cause::Starting),
+        Stage::Opening { .. } | Stage::Started { .. } | Stage::Registry { .. } | Stage::Releasing { .. } => wait(Cause::Starting),
         Stage::Held { cause } => {
             let held = match cause {
                 Hold::MissingDir { .. } => Cause::MissingDir,
                 Hold::WakeFailed => Cause::WakeFailed,
                 Hold::PutBackRefused => Cause::PutBackRefused,
                 Hold::PlanFailed { .. } | Hold::Choose { .. } => Cause::PlanFailed,
+                Hold::Occupied { .. } => Cause::Occupied,
                 Hold::OpenFailed => Cause::Failed,
             };
             // A wake by request that failed puts the pane back down where
@@ -782,7 +872,8 @@ fn mode_of(stage: &Stage) -> Option<&PlanMode> {
         | Stage::WaitSize { mode, .. }
         | Stage::Leased { mode, .. }
         | Stage::Measured { mode, .. } => Some(mode),
-        Stage::Opening { launch, .. } | Stage::Started { launch, .. } => Some(&launch.mode),
+        Stage::Opening { launch, .. } | Stage::Started { launch, .. } | Stage::Registry { launch } => Some(&launch.mode),
+        Stage::Releasing { next, .. } => Some(next),
         Stage::Check | Stage::ProbeDone { .. } | Stage::Held { .. } => None,
     }
 }
@@ -1030,9 +1121,10 @@ fn cancel(state: &mut State, pane: PaneId) {
     // Another instance is another pane: what the last one was owed goes, and
     // nothing made for it carries over.
     let same = row.target.as_ref().is_some_and(|target| target.workspace == fact.workspace && target.instance == fact.instance);
-    // A launch the page has is spent: the pane is decided anew.
+    // A launch the page has is spent, and so is one being replaced: the
+    // pane is decided anew.
     let stage = match &row.stage {
-        Stage::Held { .. } | Stage::Opening { .. } | Stage::Started { .. } => Stage::Check,
+        Stage::Held { .. } | Stage::Opening { .. } | Stage::Started { .. } | Stage::Registry { .. } | Stage::Releasing { .. } => Stage::Check,
         stage => again(stage, same.then_some(fact), chose(Some(row))),
     };
     // A new attempt, too: an ask about the last instance's finds nothing.
@@ -1153,6 +1245,20 @@ fn issue(state: &mut State, pane: PaneId, id: OpId, next: &NextStart) {
             row.stage = Stage::Opening { launch: Launch { open: CommandId { op: id, index: 0 }, plan, mode: mode.clone(), epoch }, permit: Some(permit), handed: false };
             Cmd::OpenPane { target, plan, mode, permit, owner, dir, cols, rows: lines, epoch }
         }
+        NextStart::ReadRegistry => {
+            let Stage::Registry { launch } = &row.stage else { unreachable!("asked once its launch ended") };
+            let PlanMode::Resume { source, .. } = &launch.mode else { unreachable!("asked of a conversation carried on") };
+            Cmd::ReadRegistry { target, open: launch.open, source: source.clone() }
+        }
+        // Only while the slot is still the replaced launch's.
+        NextStart::Retire | NextStart::Release => {
+            let Stage::Releasing { previous, .. } = &row.stage else { unreachable!("let go of once replaced") };
+            let (workspace, expected_open) = (fact.workspace.clone(), Some(*previous));
+            match next {
+                NextStart::Retire => Cmd::Retire { workspace, pane, expected_open },
+                _ => Cmd::Release { workspace, pane, in_place: true, expected_open },
+            }
+        }
         NextStart::Wait | NextStart::Cancel | NextStart::Drop | NextStart::PutBack | NextStart::Lease | NextStart::Move(_) => unreachable!("not a command: {next:?}"),
     };
     let op = Op { workspace: fact.workspace.clone(), ask: None, book: None, sent: vec![Sent::new(cmd)], kind: Kind::Start { pane, run: row.run }, owed: false };
@@ -1172,6 +1278,7 @@ pub fn step_answered(state: &mut State, id: OpId) {
     let Some(outcome) = sent.outcome.clone() else { return };
     let cmd = sent.cmd.clone();
     let pane = *pane;
+    let fact = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).cloned();
     let Some(row) = state.starts.rows.get_mut(&pane).filter(|row| row.step == Some(id)) else { return };
     row.step = None;
     match (&cmd, outcome) {
@@ -1184,6 +1291,12 @@ pub fn step_answered(state: &mut State, id: OpId) {
             if let Some(permit) = opened(row, CommandId { op: id, index: 0 }, outcome) {
                 launch::release(state, permit);
             }
+        }
+        // Its target moved before the registry was read: the pane is left as
+        // its exit left it.
+        (Cmd::ReadRegistry { .. }, Outcome::Start { result: StartResult::Stale { seq } }) => {
+            row.stage = Stage::Check;
+            row.wait_seq = Some(seq);
         }
         (_, Outcome::Start { result: StartResult::Stale { seq } }) => row.wait_seq = Some(seq),
         (Cmd::SetWake { edit, .. }, Outcome::Applied { revision } | Outcome::Unchanged { revision }) => {
@@ -1209,12 +1322,134 @@ pub fn step_answered(state: &mut State, id: OpId) {
         // Refused, or answered as no build answers: a build that failed.
         (Cmd::PreparePlan { mode, .. }, _) => row.stage = Stage::Prepared { mode: mode.clone(), result: PlanResult::Failed },
         (Cmd::SetWake { edit: WakeEdit::FailWake, .. }, Outcome::Rejected { .. }) => put_back_refused(state, pane),
+        // Not read is not known: the conversation is kept.
+        (Cmd::ReadRegistry { open, .. }, outcome) => {
+            let result = match outcome {
+                Outcome::Start { result: StartResult::Registry { result } } => result,
+                _ => RegistryResult::Unknown,
+            };
+            if let Some((next, action)) = registered(row, fact.as_ref(), result) {
+                replace(state, pane, *open, next, action);
+            }
+        }
+        (Cmd::Retire { .. }, Outcome::Applied { .. } | Outcome::Unchanged { .. }) => {
+            if let Stage::Releasing { retired, .. } = &mut row.stage {
+                *retired = true;
+            }
+        }
         (cmd, _) => {
             row.wait_seq = Some(row.asked_at.saturating_add(1));
             if matches!(cmd, Cmd::SetWake { edit: WakeEdit::BeginManual, .. }) && row.debt == Some(Debt::Manual) {
                 row.debt = None;
             }
         }
+    }
+}
+
+/// The registry's word on the conversation the pane's ended launch came
+/// back to. Taken for the exit the pane still shows — its slot, its
+/// inputs, its conversation as they were asked about — a conversation that
+/// may be in use elsewhere, or one not known, keeps the pane down for the
+/// person: erasing a live one costs more than keeping a dead one. One free,
+/// or no registry to say, is resumed once more, and after that started
+/// fresh. Anything moved since: the pane is left as its exit left it. What
+/// to replace the launch with, if anything.
+fn registered(row: &mut StartRow, fact: Option<&StartPane>, result: RegistryResult) -> Option<(PlanMode, Recover)> {
+    let Stage::Registry { launch } = &row.stage else { return None };
+    let PlanMode::Resume { source, origin, retry } = launch.mode.clone() else { return None };
+    let named = |fact: &StartPane| row.target.as_ref().is_some_and(|target| target.workspace == fact.workspace && target.instance == fact.instance && target.input == fact.input);
+    let stands = fact.is_some_and(|fact| named(fact) && fact.slot.open() == Some(launch.open) && fact.conversation.as_ref() == Some(&source));
+    match result {
+        _ if !stands => {
+            row.stage = Stage::Check;
+            None
+        }
+        RegistryResult::Live | RegistryResult::Unknown => {
+            row.stage = Stage::Held { cause: Hold::Occupied { registry: result } };
+            None
+        }
+        RegistryResult::Free | RegistryResult::NoRegistry if retry => Some((PlanMode::Fresh, Recover::Fresh)),
+        RegistryResult::Free | RegistryResult::NoRegistry => Some((PlanMode::Resume { source, origin, retry: true }, Recover::RetryOnce)),
+    }
+}
+
+/// The pane's launch `previous` is replaced: a new attempt, owed by its
+/// recovery — off screen too — lets go of the old launch's slot, then is
+/// made `next`'s way.
+fn replace(state: &mut State, pane: PaneId, previous: CommandId, next: PlanMode, action: Recover) {
+    let run = RunId(state.mint_op());
+    if let Some(row) = state.starts.rows.get_mut(&pane) {
+        row.run = run;
+        row.debt = Some(Debt::Recovery { previous, action });
+        row.stage = Stage::Releasing { previous, next, retired: false };
+    }
+}
+
+/// The page saw a pane's process end, and is told what the machine makes
+/// of it: see [`taken_up`].
+pub fn exit_observed(state: &mut State, ask: AskId, report: ExitReport, fx: &mut Fx) {
+    let action = taken_up(state, &report);
+    fx.answer(ask, Answer::ExitObserved { action });
+}
+
+/// An exit of the launch the pane has now — its attempt, its open — that
+/// came back to the pane's conversation and ended without a word of its own
+/// is taken up: one the person asked for, failed — a code or a signal — is
+/// asked for once more; one a restore brought back has the registry asked
+/// first. Anything else is left to the page: no conversation carried on, a
+/// fork's, a word said since it opened, a clean exit or a second failure of
+/// one the person asked for, an older launch, one stopped. The same exit
+/// said again is answered as it was.
+fn taken_up(state: &mut State, report: &ExitReport) -> ExitAction {
+    let pane = report.pane;
+    let Some(row) = state.starts.rows.get(&pane) else { return ExitAction::Leave };
+    if let Some((_, action)) = row.exit.filter(|(open, _)| *open == report.open) {
+        return action;
+    }
+    let fact = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane));
+    let ours = |launch: &Launch, fact: &StartPane| {
+        let named = row.target.as_ref().is_some_and(|target| target.workspace == report.workspace && target.instance == fact.instance);
+        row.run == report.run && launch.open == report.open && fact.workspace == report.workspace && named
+    };
+    let taken = match (&row.stage, fact) {
+        (Stage::Started { launch, .. }, Some(fact)) if ours(launch, fact) => recovery(launch, report, fact).map(|way| (launch.clone(), way)),
+        _ => None,
+    };
+    let action = if taken.is_some() { ExitAction::Handled } else { ExitAction::Leave };
+    match taken {
+        Some((launch, TakeUp::Again(next))) => replace(state, pane, launch.open, next, Recover::RetryOnce),
+        Some((launch, TakeUp::Ask)) => {
+            if let Some(row) = state.starts.rows.get_mut(&pane) {
+                row.stage = Stage::Registry { launch };
+            }
+        }
+        None => {}
+    }
+    if let Some(row) = state.starts.rows.get_mut(&pane) {
+        row.exit = Some((report.open, action));
+    }
+    action
+}
+
+/// How an exit is taken up.
+enum TakeUp {
+    /// The registry is asked first.
+    Ask,
+    /// Asked for once more, the plan made this way.
+    Again(PlanMode),
+}
+
+/// Whether an exit of `launch` is taken up, and how.
+fn recovery(launch: &Launch, report: &ExitReport, fact: &StartPane) -> Option<TakeUp> {
+    let PlanMode::Resume { source, origin, retry } = &launch.mode else { return None };
+    // A word of its own said since it opened: it ran.
+    if report.postbacks > report.postback_mark || fact.conversation.as_ref() != Some(source) {
+        return None;
+    }
+    match origin {
+        WakeOrigin::Restore => Some(TakeUp::Ask),
+        WakeOrigin::Manual if *retry || report.code == Some(0) => None,
+        WakeOrigin::Manual => Some(TakeUp::Again(PlanMode::Resume { source: source.clone(), origin: WakeOrigin::Manual, retry: true })),
     }
 }
 

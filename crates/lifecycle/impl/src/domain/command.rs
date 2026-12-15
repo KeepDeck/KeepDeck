@@ -174,8 +174,16 @@ pub enum Cmd {
     RetainPanes { panes: Vec<PaneId> },
     // ------------------------------------------------------------ launch state
     /// End what this launch keeps for the pane — its plan and the secrets in
-    /// it — before its process goes.
-    Retire { workspace: WorkspaceId, pane: PaneId },
+    /// it — before its process goes. `expected_open`: only while the pane's
+    /// slot still holds that launch — a recovery's, which a launch that took
+    /// the slot since must not lose.
+    Retire {
+        workspace: WorkspaceId,
+        pane: PaneId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        expected_open: Option<CommandId>,
+    },
     /// A start asks whether the folder the target wakes in is still there.
     ProbeDir { target: StartTarget, dir: Dir },
     /// A start asks for the target's launch plan, kept by the page under
@@ -201,7 +209,19 @@ pub enum Cmd {
     /// The pane's process is over: let go of what the launch holds for it —
     /// the slot a next launch of the pane would otherwise find taken.
     /// `in_place`: the pane stays and its process is replaced (a restart).
-    Release { workspace: WorkspaceId, pane: PaneId, in_place: bool },
+    /// `expected_open`: as for [`Cmd::Retire`].
+    Release {
+        workspace: WorkspaceId,
+        pane: PaneId,
+        in_place: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        expected_open: Option<CommandId>,
+    },
+    /// A launch `open` of the target that came back to the conversation
+    /// `source` ended without a word of its own: is that conversation live
+    /// elsewhere, as the agent's registry says?
+    ReadRegistry { target: StartTarget, open: CommandId, source: SessionKey },
     /// Build the plan that resumes `source` in the pane about to be added,
     /// as its own ask's `draft` says — two continuations of one conversation
     /// are each built from their own. An entry journaled before the draft
@@ -281,6 +301,7 @@ impl Cmd {
             | Cmd::Measure { .. }
             | Cmd::OpenPane { .. }
             | Cmd::Release { .. }
+            | Cmd::ReadRegistry { .. }
             | Cmd::PrepareResume { .. }
             | Cmd::DropBuild { .. }
             | Cmd::ReportBinding { .. } => Owner::RunState,
@@ -337,7 +358,20 @@ pub enum StartResult {
     Measured { result: MeasureResult },
     /// The launch is with the terminal, under the command `open`.
     HandedOff { open: CommandId },
+    Registry { result: RegistryResult },
     Stale { seq: u32 },
+}
+
+/// What the agent's registry says of a conversation: in use elsewhere, not
+/// known — the read failed — free, or no registry to ask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum RegistryResult {
+    Live,
+    Unknown,
+    Free,
+    NoRegistry,
 }
 
 /// A pane's first size asked for, as of its size inputs numbered `epoch`:
@@ -446,7 +480,7 @@ mod tests {
         assert_eq!(open.owner(), Owner::RunState);
         assert_eq!(Cmd::DeleteTeamTasks { workspace: ws(), team }.owner(), Owner::Boards);
         assert_eq!(Cmd::ForgetPaneMail { workspace: ws(), pane }.owner(), Owner::Mail);
-        assert_eq!(Cmd::Retire { workspace: ws(), pane }.owner(), Owner::RunState);
+        assert_eq!(Cmd::Retire { workspace: ws(), pane, expected_open: None }.owner(), Owner::RunState);
         assert_eq!(Cmd::DropBuild { op: OpId(1) }.owner(), Owner::RunState);
         let path = Dir::new("/repo/wt");
         assert_eq!(Cmd::WorktreeNotDeleted { workspace: ws(), path: path.clone(), reason: "busy".into() }.owner(), Owner::Notices);
@@ -550,6 +584,24 @@ mod tests {
         assert_eq!(serde_json::to_value(&read).unwrap(), old);
         let back = Cmd::MarkSuspended { workspace: ws(), pane: PaneId(3), put_back: true };
         assert_eq!(serde_json::to_value(&back).unwrap()["putBack"], json!(true));
+    }
+
+    #[test]
+    fn a_retire_or_a_release_written_before_a_launch_was_named_still_reads_and_one_that_names_none_is_written_as_before() {
+        for (cmd, old) in [
+            (Cmd::Retire { workspace: ws(), pane: PaneId(3), expected_open: None }, json!({ "kind": "retire", "workspace": "ws-a1", "pane": "pane-3" })),
+            (
+                Cmd::Release { workspace: ws(), pane: PaneId(3), in_place: true, expected_open: None },
+                json!({ "kind": "release", "workspace": "ws-a1", "pane": "pane-3", "inPlace": true }),
+            ),
+        ] {
+            assert_eq!(serde_json::from_value::<Cmd>(old.clone()).unwrap(), cmd);
+            assert_eq!(serde_json::to_value(&cmd).unwrap(), old);
+        }
+        let named = Cmd::Release { workspace: ws(), pane: PaneId(3), in_place: true, expected_open: Some(CommandId { op: OpId(11), index: 0 }) };
+        let wire = json!({ "kind": "release", "workspace": "ws-a1", "pane": "pane-3", "inPlace": true, "expectedOpen": { "op": 11, "index": 0 } });
+        assert_eq!(serde_json::to_value(&named).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Cmd>(wire).unwrap(), named);
     }
 
     #[test]
