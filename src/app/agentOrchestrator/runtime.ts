@@ -363,6 +363,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     },
     letGo,
     opened: sessions.opened,
+    slotFree: (pane) => sessions.state(pane).kind === "none",
     bindings: deps.bindings,
     hookEnded: machine.hookEnded,
     steps: startSteps,
@@ -376,7 +377,6 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
       unsubscribe();
       resolve();
     });
-    slotFree: (pane) => sessions.state(pane).kind === "none",
     if (machine.snapshot()?.open === true) {
       unsubscribe();
       resolve();
