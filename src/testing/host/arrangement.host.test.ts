@@ -650,7 +650,7 @@ describe("a team's shape, on the host", () => {
     await d.upAndBound(fork);
     // The fork is over, nothing of it owed: a launch after a crash finds it
     // done, and takes nothing of it back.
-    await host().until("the fork is over, nothing of it owed", () => d.settled() && host().journalEmpty(), 15_000);
+    await host().until("the fork is over, nothing of it owed", () => d.over(mark), 15_000);
     await d.deckSaved();
     // The step that seated it told the machine the fork stands after its
     // source, and the machine answered once that was on disk.

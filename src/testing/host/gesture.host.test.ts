@@ -285,12 +285,13 @@ describe("a divider's release, on the host", () => {
    *  and the stage showing it under `source` — halved with it. */
   async function forkedUnder(d: Deck, ws: WorkspaceRef, team: string, source: string): Promise<string> {
     const sessionId = await d.upAndBound(source);
+    const mark = host().tape.length;
     const asked = await d.runtime.orchestrator.forkSession(ws.id, { agent: STUB_AGENT, sessionId, cwd: host().work }, { role: "impl-4", team, asker: "agent" });
     if (asked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(asked)}`);
     const fork = asked.minted.panes[0];
     if (!fork) throw new Error("the fork minted no pane");
     await d.upAndBound(fork);
-    await host().until("the fork is over, nothing of it owed", () => d.settled() && host().journalEmpty(), 15_000);
+    await host().until("the fork is over, nothing of it owed", () => d.over(mark), 15_000);
     await host().until(
       "the stage shows the fork under its source",
       () => shownNow(d, ws).frame.dividers.some(({ between, axis }) => between.before === source && between.after === fork && axis === "down"),

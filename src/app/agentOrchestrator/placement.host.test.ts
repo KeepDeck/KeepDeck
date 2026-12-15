@@ -55,8 +55,9 @@ describe("where a team runs, on the host", () => {
     const teamId = d.pane(paneId).team.teamId;
     const consent = await d.consentFor({ kind: "disband", workspace: ws.id, team: teamId, consent: { stops: [], folders: [], tickets: [] } }, true);
     expect(consent.folders.map((folder) => folder.path)).toEqual([cwd]);
+    const mark = host().tape.length;
     expect((await d.runtime.orchestrator.close({ kind: "team", workspace: ws, teamId, consent })).kind).toBe("accepted");
-    await host().until("the team, its folder and its branch are gone, and the disband is over", () => d.workspace().panes.length === 0 && !existsSync(cwd) && git(host().work, "branch", "--list", branch) === "" && host().journalEmpty(), 15_000);
+    await host().until("the team, its folder and its branch are gone, and the disband is over", () => d.workspace().panes.length === 0 && !existsSync(cwd) && git(host().work, "branch", "--list", branch) === "" && d.over(mark), 15_000);
   });
 
   /** A fork of the agent's conversation onto `team` under `role`, asked. */
@@ -72,6 +73,7 @@ describe("where a team runs, on the host", () => {
       const team = await d.teamUp("fork", { kind: "new", place: { path, branch: "kd/ws/fork-1" }, base: null });
       // The fork's launch plan is asked of the page.
       const planning = host().hold({ heard: '"kind":"fork"' });
+      const mark = host().tape.length;
       const asked = forkOnto(d, ws, session, team, "lead").catch((error: unknown) => error);
       await planning.caught;
       const consent = await d.consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } }, ticked);
@@ -81,7 +83,7 @@ describe("where a team runs, on the host", () => {
       expect((await closing).kind).toBe("accepted");
       expect(await asked).toMatchObject({ kind: "accepted" });
       await host().until("the workspace is gone, no agent left", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0 && d.slot(paneId) === "none", 15_000);
-      await host().until("nothing of the close or the fork is owed", () => host().journalEmpty(), 15_000);
+      await host().until("the close and the fork are over", () => d.over(mark), 15_000);
       expect(existsSync(path)).toBe(!ticked);
       expect(git(host().work, "branch", "--list", "kd/ws/fork-1") === "").toBe(ticked);
     });
@@ -95,6 +97,7 @@ describe("where a team runs, on the host", () => {
     const team = await d.teamUp("fork", { kind: "new", place: { path, branch: "kd/ws/fork-1" }, base: null });
     // The fork's process is not opened yet: it is never bound.
     const starting = host().hold({ request: "pty_open" });
+    const mark = host().tape.length;
     const asked = forkOnto(d, ws, session, team, "lead");
     await starting.caught;
     const forked = await asked;
@@ -105,7 +108,7 @@ describe("where a team runs, on the host", () => {
     expect((await d.runtime.orchestrator.close({ kind: "agent", workspace: ws, paneId: fork, consent })).kind).toBe("accepted");
     starting.release();
     await host().until("the fork's agent is gone", () => !d.workspace().panes.some((pane) => pane.id === fork), 15_000);
-    await host().until("nothing of the close or the fork is owed", () => host().journalEmpty(), 15_000);
+    await host().until("the close and the fork are over", () => d.over(mark), 15_000);
     // An agent's close deletes no folder, and ends no team.
     expect((d.workspace().teams ?? []).map((candidate) => candidate.id)).toContain(team);
     expect(existsSync(path)).toBe(true);
@@ -115,9 +118,10 @@ describe("where a team runs, on the host", () => {
     const d = await open();
     const { ws, paneId, session } = await d.agentUp();
     d.stub.rejectForks = true;
+    const mark = host().tape.length;
     const forked = await forkOnto(d, ws, session, d.pane(paneId).team.teamId, "impl-1");
     expect(forked).toMatchObject({ kind: "accepted" });
-    await host().until("the fork is taken back whole", () => d.workspace().panes.length === 1 && (d.workspace().teams ?? []).length === 1 && host().journalEmpty(), 15_000);
+    await host().until("the fork is taken back whole, and over", () => d.workspace().panes.length === 1 && (d.workspace().teams ?? []).length === 1 && d.over(mark), 15_000);
     // Its pane is retired with it, as every pane that leaves is: the plan
     // its hook built, and what its process said, are gone too.
     const fork = d.stub.plans.find((plan) => plan.hook === "fork")?.input.paneId;
@@ -153,18 +157,21 @@ describe("where a team runs, on the host", () => {
     // Confirmed as clean; an editor writes into it before the removal runs.
     const work = join(orphan, "draft.txt");
     writeFileSync(work, "unsaved elsewhere");
+    const kept = host().tape.length;
     expect(await d.runtime.orchestrator.removeUnheld(ws, { path: orphan, discardDirty: false })).toMatchObject({ kind: "accepted" });
     await host().until("its removal is said to have failed", () =>
       host().tape.some(({ way, line }) => way === "← host" && line.includes('"kind":"worktreeNotDeleted"') && line.includes(orphan)), 15_000);
     // It ends there: the machine holds the folder against no next ask — its
     // own word, the one the worktrees table reads before it offers Remove —
     // and owes nothing on disk.
+    await host().until("its removal is over", () => d.over(kept), 15_000);
     await host().until("nobody holds the folder", async () => (await claimsOn(orphan)).length === 0, 15_000);
     expect(host().journalEmpty()).toBe(true);
     expect(existsSync(work)).toBe(true);
     // With the person's leave to lose it, it goes.
+    const lost = host().tape.length;
     expect((await d.runtime.orchestrator.removeUnheld(ws, { path: orphan, discardDirty: true })).kind).toBe("accepted");
-    await host().until("it is gone, and its removal is over", () => !existsSync(orphan) && host().journalEmpty(), 15_000);
+    await host().until("it is gone, and its removal is over", () => !existsSync(orphan) && d.over(lost), 15_000);
   });
 
   const onlyTheRepo = () =>
@@ -196,6 +203,7 @@ describe("where a team runs, on the host", () => {
     const ws = await d.workspaceUp();
     // The worktree is made; the page has not heard the team settle into it.
     const settling = host().hold({ heard: '"kind":"settleTeam"' });
+    const mark = host().tape.length;
     const asked = d.addAgent({ role: "lead", site: { kind: "new", place: null, base: null } }).catch((error: unknown) => error);
     await settling.caught;
     const made = git(host().work, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length));
@@ -208,6 +216,6 @@ describe("where a team runs, on the host", () => {
     expect((await d.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
     settling.release();
     await asked;
-    await host().until("the workspace is gone, no worktree or branch of its team is left, and the close is over", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0 && onlyTheRepo() && host().journalEmpty(), 15_000);
+    await host().until("the workspace is gone, no worktree or branch of its team is left, and the close is over", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0 && onlyTheRepo() && d.over(mark), 15_000);
   });
 });

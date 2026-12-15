@@ -139,11 +139,12 @@ describe("the boards' feed, on the host", () => {
     await host().until("the task saved on the board", () => tasks(feed.view(ws.id)).length === 1 && saved(feed.view(ws.id)));
 
     const consent = await page().consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } });
+    const mark = host().tape.length;
     expect((await page().runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
-    // The close settles only once the board's rows are gone: the lifecycle
-    // has nothing left owed, and its journal holds no step of it.
+    // The close is over only once the board's rows are gone: the lifecycle
+    // owes nothing of it, and its journal holds no step of it.
     await host().until("the workspace gone", () => page().runtime.deckStore.getSnapshot().workspaces.length === 0 && page().slot(paneId) === "none");
-    await host().until("the close settled", () => page().settled() && host().journalEmpty());
+    await host().until("the close is over", () => page().over(mark));
     // Its board is gone with it: the page is shown none, and none opens.
     await host().until("its board's life gone", () => feed.view(ws.id) === null);
     await expect(tasksOpen(ws.id)).rejects.toMatchObject({ kind: "refused" });

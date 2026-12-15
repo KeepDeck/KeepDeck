@@ -85,6 +85,7 @@ describe("an agent's operations on the host", () => {
     // back from any folder while it stands.
     mkdirSync(join(host().home, "cwd-arms"), { recursive: true });
     writeFileSync(join(host().home, "cwd-arms", "ws-unreadable.json"), "not json");
+    const mark = host().tape.length;
     expect((await d.runtime.orchestrator.archive(ws)).kind).toBe("accepted");
     // Put away as the deck shows it — owing its plantings — and as the
     // machine says it: the page offers Restore on that word.
@@ -98,8 +99,7 @@ describe("an agent's operations on the host", () => {
 
     // The owed archive does not keep the workspace away: Restore takes it over.
     expect((await d.runtime.orchestrator.restore(ws)).kind).toBe("accepted");
-    await host().until("restored, its archive's entry gone", () =>
-      d.workspace().archived === undefined && d.workspacePhase() === "live" && d.settled() && host().journalEmpty());
+    await host().until("restored, the archive and the restore over", () => d.workspace().archived === undefined && d.workspacePhase() === "live" && d.over(mark));
     expect(await d.runtime.orchestrator.resume(ws.id, paneId)).toMatchObject({ kind: "resuming" });
     await host().until("it is back", backUp(d, paneId, 2));
   });
@@ -182,11 +182,12 @@ describe("an agent's operations on the host", () => {
     const d = await open();
     const { ws, paneId } = await d.agentUp();
     const consent = await d.consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } });
+    const mark = host().tape.length;
     expect((await d.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
     await host().until("the workspace is gone", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0 && d.slot(paneId) === "none");
     // All of it done on a default install — artifacts and tasks off: nothing
     // owed to a next launch.
-    await host().until("its close is off the journal", () => host().journalEmpty());
+    await host().until("its close is over", () => d.over(mark));
   });
 
   it("forks an agent's conversation into a new agent of its team: a new conversation, copied from it", async () => {
@@ -213,6 +214,7 @@ describe("an agent's operations on the host", () => {
     const teamId = d.pane(paneId).team.teamId;
     // The fork's first process is not opened: its pane is never bound by it.
     const starting = host().hold({ request: "pty_open" });
+    const mark = host().tape.length;
     const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { role: "impl-1", team: teamId, asker: "agent" });
     if (forked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(forked)}`);
     const fork = forked.minted.panes[0];
@@ -221,7 +223,7 @@ describe("an agent's operations on the host", () => {
     expect((await d.runtime.orchestrator.restart(ws.id, fork, "fresh")).kind).toBe("accepted");
     starting.release();
     await d.upAndBound(fork);
-    await host().until("nothing holds the pane: the restart and the fork are over", () => d.settled() && host().journalEmpty(), 15_000);
+    await host().until("nothing holds the pane: the restart and the fork are over", () => d.over(mark), 15_000);
     // Nothing refuses a close of it afterwards.
     await d.closeAgent(fork);
   });

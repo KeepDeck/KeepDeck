@@ -34,7 +34,7 @@ import { shownFrame } from "../../app/stageGesture";
 import { dockColumn, dockFactsOf } from "../../presentation/stage/dockColumn";
 import { BRIDGE_ENV, type SpawnPlan } from "../../app/spawnSpecs/plans";
 import { px, readStyles, ruleBody, styledDocument } from "../../styles/testSupport";
-import { callsOf, type Host } from "./host";
+import { answersTo, callsOf, type Host } from "./host";
 import { STUB_AGENT, STUB_PLUGIN_ID, stubPlugin, type StubAgentControl } from "./stubPlugin";
 import { displayed } from "./terminals";
 
@@ -202,6 +202,12 @@ export interface Deck {
   /** Whether the machine, as the page last heard it, has no operation's
    * command still out to the page. */
   settled(): boolean;
+  /** Whether every operation the machine took from `mark` on the tape is
+   * over, as the page last heard the machine say it: its work done and its
+   * entry off the journal. One taken before the app's current launch counts
+   * only if that launch restored it — over before, or never journaled, it
+   * is not owed. Over says nothing of how it went. */
+  over(mark: number): boolean;
   /** The first workspace's phase as the page last heard the machine say it. */
   workspacePhase(): string | null;
   /** The window's phase as the harness last heard the window's machine say
@@ -331,6 +337,31 @@ function lastSnapshot(host: Host): object | null {
     if (typeof snapshot === "object" && snapshot !== null) return snapshot;
   }
   return null;
+}
+
+/** The operation an answer of the machine's says it took, if it took one. */
+function opTaken(reply: unknown): number[] {
+  const answer = typeof reply === "object" && reply !== null && Reflect.get(reply, "kind") === "answered" ? Reflect.get(reply, "answer") : null;
+  const op = typeof answer === "object" && answer !== null && Reflect.get(answer, "kind") === "accepted" ? Reflect.get(answer, "op") : null;
+  return typeof op === "number" ? [op] : [];
+}
+
+/** The operations the machine took from `mark` on the tape, by the numbers
+ * the app's current launch knows them by: one taken in an earlier launch
+ * only if this one restored it from the journal, under the number it had. */
+function takenSince(host: Host, mark: number): number[] {
+  const taken = (from: number) => answersTo(host, "lifecycle_intent", from).flatMap(opTaken);
+  const launched = host.launchedAt();
+  if (mark >= launched) return taken(mark);
+  const now = taken(launched);
+  const since = taken(mark);
+  const before = since.slice(0, since.length - now.length);
+  const restored = answersTo(host, "lifecycle_boot_handshake", launched).flatMap((reply) => {
+    const answer = typeof reply === "object" && reply !== null ? Reflect.get(reply, "answer") : null;
+    const finishing = typeof answer === "object" && answer !== null ? Reflect.get(answer, "finishing") : null;
+    return Array.isArray(finishing) ? finishing.filter((op): op is number => typeof op === "number") : [];
+  });
+  return [...before.filter((op) => restored.includes(op)), ...now];
 }
 
 /** Whether `value` reads as a team's shape, as the arrangement's snapshot
@@ -893,6 +924,14 @@ export async function startDeck(
       const snapshot = lastSnapshot(host);
       const commands = snapshot ? Reflect.get(snapshot, "commands") : null;
       return Array.isArray(commands) && commands.length === 0;
+    },
+    over(mark) {
+      const snapshot = lastSnapshot(host);
+      const operations = snapshot ? Reflect.get(snapshot, "operations") : null;
+      const below = typeof operations === "object" && operations !== null ? Reflect.get(operations, "begunBelow") : null;
+      const open = typeof operations === "object" && operations !== null ? Reflect.get(operations, "open") : null;
+      if (typeof below !== "number" || !Array.isArray(open)) return false;
+      return takenSince(host, mark).every((op) => op < below && !open.includes(op));
     },
     workspacePhase() {
       const snapshot = lastSnapshot(host);
