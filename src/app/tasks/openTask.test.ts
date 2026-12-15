@@ -144,6 +144,18 @@ describe("an open task's details (e)", () => {
     expect(open.details()).toEqual(detailsAt(2, 12, "uid-1"));
   });
 
+  it("read in a life ahead of the view are not carried on by a Delta of the view's life, though it starts where they stand", async () => {
+    // The view stands at 1@4; the board is read in the next life, at 2@4.
+    const { open, send, of } = opened(heard.slice(0, heardAt(1, 4) + 1), "task-1");
+    of("details")[0].answer(answered(2, 4, detailsAt(2, 4, "uid-1")));
+    await settle();
+    expect(open.details()).toEqual(detailsAt(2, 4, "uid-1"));
+    // Life 1's Delta from 4: not the details' life — asked again.
+    send(heard[heardAt(1, 5)]);
+    await settle();
+    expect(of("details")).toHaveLength(2);
+  });
+
   it("read behind the view are asked again at once", async () => {
     const { open, of } = opened(heard.slice(0, heardAt(1, 6) + 1), "task-1");
     of("details")[0].answer(answered(1, 4, detailsAt(1, 4, "uid-1")));
@@ -216,6 +228,20 @@ describe("an open task's details (e)", () => {
     of("details")[0].answer(answered(2, 16, detailsAt(2, 16, "uid-copy")));
     await settle();
     expect(of("details").map((ask) => ask.id)).toEqual(["task-4", "task-5"]);
+  });
+
+  // Life 2: opened as task-4 (uid-copy) at 16, read at 18, where task-4 is
+  // another's (uid-another) and the copy is task-5.
+  it("follow the task an answer names, though the view named another under its key when it was opened", async () => {
+    const { open, send, of } = opened(heard.slice(0, heardAt(2, 16) + 1), "task-4");
+    of("details")[0].answer(answered(2, 18, detailsAt(2, 18, "uid-another")));
+    await settle();
+    expect(open.details()).toEqual(detailsAt(2, 18, "uid-another"));
+    // The Delta to 18 spans the details: asked again, under the key of the
+    // task the answer named.
+    send(heard[heardAt(2, 18)]);
+    await settle();
+    expect(of("details").map((ask) => ask.id)).toEqual(["task-4", "task-4"]);
   });
 
   it("follow the task a first answer names, read before the view held it", async () => {
