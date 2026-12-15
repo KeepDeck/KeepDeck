@@ -76,6 +76,7 @@ import {
 } from "../ipc/lifecycle";
 import { createStartFactsSender } from "./lifecycle/startFacts";
 import { createSizeMoves } from "./sizeMoves";
+import { createPlanInputs } from "./planInputs";
 import { claimingTeams, type DeckLoad } from "../domain/lifecycle";
 import { createLifecycleSnapshot } from "./lifecycleSnapshot";
 import { connectLifecycle } from "./lifecycle/connection";
@@ -589,18 +590,13 @@ export function createAppRuntime(
   /** The plugin side of launching a pane, through its own narrow port —
    * built once, shared by everything that launches or asks about panes. */
   const spawnPlugins = spawnPluginAccess(plugins);
-  /** A number for each agent contribution registered in this page life: a
-   * plugin that registers its agent anew — restarted, reloaded — gives a
-   * new one. */
-  const contributions = new WeakMap<object, number>();
-  let contributed = 0;
-  const contributionNumber = (entry: object): number => {
-    const known = contributions.get(entry);
-    if (known !== undefined) return known;
-    contributed += 1;
-    contributions.set(entry, contributed);
-    return contributed;
-  };
+  /** What a plan for an agent is built from beyond the deck and its pane. */
+  const planInputs = createPlanInputs({
+    agents: plugins.pluginRegistries.agents,
+    settings: { of: (pluginId) => getSettings()?.plugins.values[pluginId], subscribe: subscribeSettings },
+    mcp: { socket: () => mcp.service.status().socket, subscribe: mcp.service.subscribe },
+    library: mcp.library,
+  });
   const orchestrator = createAgentOrchestrator({
     deck: deckStore,
     stage: stageActions,
@@ -623,22 +619,7 @@ export function createAppRuntime(
     skills: worktrees,
     mcpAccess: (target) => mcp.service.access(target),
     armCwd: createCwdArming({ worktrees, refusals: armRefusals, lease: askLease, release: releaseLease }),
-    planInputs: {
-      of(agent) {
-        const contribution = plugins.pluginRegistries.agents.list().find(({ entry }) => entry.id === agent);
-        return {
-          contribution: contribution ? contributionNumber(contribution.entry) : null,
-          settings: contribution ? (getSettings()?.plugins.values[contribution.pluginId] ?? null) : null,
-          mcp: mcp.service.status().socket,
-        };
-      },
-      subscribe(listener) {
-        const stops = [plugins.pluginRegistries.agents.subscribe(listener), subscribeSettings(listener), mcp.service.subscribe(listener)];
-        return () => {
-          for (const stop of stops) stop();
-        };
-      },
-    },
+    planInputs,
     lifecycle,
     transcripts: sessionIndex,
     bindings: {
@@ -944,6 +925,7 @@ export function createAppRuntime(
       lifecycleConnection.dispose();
       startFactsSender.dispose();
       sizeMoves.dispose();
+      planInputs.dispose();
       lifecycleSnapshot.dispose();
       deckOwner.dispose();
       savedDeck.dispose();

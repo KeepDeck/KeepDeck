@@ -297,8 +297,8 @@ export interface LifecycleMachinePort {
  * the person's own servers — it reads when it is built, and keeps as it was
  * for that plan. */
 export interface PlanInputsPort {
-  /** What of `agent`'s plugin a plan is built from, as a value that moves
-   * when it does. */
+  /** What a plan for `agent` is built from beyond the deck and its pane,
+   * as a value that moves when it does. */
   of(agent: string): unknown;
   /** Be told each time it may have moved. */
   subscribe(listener: () => void): () => void;
