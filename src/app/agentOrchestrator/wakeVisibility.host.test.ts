@@ -133,7 +133,7 @@ describe("which agents rise, and when, on the host", () => {
       const d = await open();
       d.updateSettings({ parkAgentsOnLaunch: true });
       await select(d, two);
-      await host().until("parked", () => d.pane(there).idle?.reason === "parked");
+      await host().until("parked, and the machine on the facts that say so", () => d.pane(there).idle?.reason === "parked" && d.factsTaken());
       const launched = d.launches(there).length;
       expect(await d.runtime.orchestrator.resume(two.id, there)).toEqual({ kind: "resuming" });
       await host().until("it rises by the person's ask", () => d.launches(there).length === launched + 1 && d.slot(there) === "live", 15_000);
