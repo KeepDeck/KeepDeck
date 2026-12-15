@@ -7,15 +7,17 @@
  * same facts never make a second set.
  *
  * Two versions per pane move on their own: `input`, with what its plan is
- * built from as the deck holds it — its agent, where it runs, its
- * conversation, its mode — and not with its slot, its plan being ready, its
- * marker, or the machine's own clearing of its conversation; and
- * `sizeEpoch`, with whatever its first size is measured from.
+ * built from — its agent, where it runs, its conversation, its mode, and
+ * what of its agent's plugin the plan reads — and not with its slot, its
+ * plan being ready, its marker, or the machine's own clearing of its
+ * conversation; and `sizeEpoch`, with whatever its first size is measured
+ * from.
  *
- * The sender hands the machine each newer set, one at a time: the latest
- * one held until the machine's snapshot says it took it, sent again after
- * a wait that grows while it does not. It sends nothing while the machine
- * holds no facts of the page — the handshake brings the first set.
+ * The sender hands the machine each newer set, one at a time: none while
+ * the last is on its way, the latest one held until the machine's snapshot
+ * says it took it, sent again after a wait — from its landing — that grows
+ * while it does not. It sends nothing while the machine holds no facts of
+ * the page — the handshake brings the first set.
  */
 import { paneBranch, paneExecutionCwd, paneResumeSessionId, remoteEndpointOf, type DeckState, type Pane, type PaneIdle, type Workspace } from "../../domain/deck";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
@@ -109,6 +111,9 @@ export interface StartFactsSources {
   /** The launch context plans are built in is known. */
   contextReady(): boolean;
   parkOnLaunch(): boolean;
+  /** What of `agent`'s plugin a plan is built from besides the deck, as a
+   * value that moves when it does. */
+  planInputs(agent: string): unknown;
   /** What `pane`'s first size is measured from: a key that moves when it
    * does. */
   sizeKey(ws: Workspace, pane: Pane): string;
@@ -150,7 +155,17 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
 
   /** `pane`'s versions as its inputs stand now. */
   function versioned(ws: Workspace, pane: Pane, conversation: SessionKey | null): Versions {
-    const restKey = canonical([ws.id, ws.instance, pane.team.teamId, pane.agentType, paneExecutionCwd(ws, pane), paneBranch(ws, pane) ?? null, pane.yolo ?? null, remoteEndpointOf(pane)]);
+    const restKey = canonical([
+      ws.id,
+      ws.instance,
+      pane.team.teamId,
+      pane.agentType,
+      sources.planInputs(pane.agentType) ?? null,
+      paneExecutionCwd(ws, pane),
+      paneBranch(ws, pane) ?? null,
+      pane.yolo ?? null,
+      remoteEndpointOf(pane),
+    ]);
     const inputKey = canonical([restKey, conversation]);
     const sizeKey = sources.sizeKey(ws, pane);
     const was = versions.get(pane.id);
@@ -257,19 +272,35 @@ const BACKOFF = { firstMs: 1_000, maxMs: 30_000 };
 
 export function createStartFactsSender(deps: StartFactsSenderDeps): StartFactsSender {
   const backoff = deps.backoff ?? BACKOFF;
-  /** The set out, and when it is sent again if not taken by then. */
-  let out: { seq: number; timer: ReturnType<typeof setTimeout>; waitMs: number } | null = null;
+  /** The set out, and — once it landed — when it is sent again if not
+   * taken by then. */
+  let out: { seq: number; timer: ReturnType<typeof setTimeout> | null } | null = null;
+  /** A set is on its way: the next waits for it to land. */
+  let flying = false;
   let queued = false;
   let disposed = false;
 
   function send(waitMs: number): void {
     const facts = deps.facts.current();
-    deps.send(facts).catch((error: unknown) => deps.warn(`lifecycle: sending the start facts failed — ${String(error)}`));
-    const timer = setTimeout(() => {
-      out = null;
-      if (!disposed) pass(Math.min(waitMs * 2, backoff.maxMs));
-    }, waitMs);
-    out = { seq: facts.seq, timer, waitMs };
+    const sent: { seq: number; timer: ReturnType<typeof setTimeout> | null } = { seq: facts.seq, timer: null };
+    out = sent;
+    flying = true;
+    void deps
+      .send(facts)
+      .catch((error: unknown) => deps.warn(`lifecycle: sending the start facts failed — ${String(error)}`))
+      .then(() => {
+        flying = false;
+        if (disposed) return;
+        // Taken while it flew: the newest goes now, if the machine lacks it.
+        if (out !== sent) {
+          pass();
+          return;
+        }
+        sent.timer = setTimeout(() => {
+          out = null;
+          if (!disposed) pass(Math.min(waitMs * 2, backoff.maxMs));
+        }, waitMs);
+      });
   }
 
   /** The newest set, out unless the machine took it — one at a time. */
@@ -279,10 +310,10 @@ export function createStartFactsSender(deps: StartFactsSenderDeps): StartFactsSe
     const taken = deps.taken();
     if (taken === null) return;
     if (out && taken >= out.seq) {
-      clearTimeout(out.timer);
+      if (out.timer) clearTimeout(out.timer);
       out = null;
     }
-    if (out) return;
+    if (out || flying) return;
     if (deps.facts.current().seq > taken) send(waitMs);
   }
 
@@ -298,7 +329,7 @@ export function createStartFactsSender(deps: StartFactsSenderDeps): StartFactsSe
     dispose() {
       disposed = true;
       unsubscribe();
-      if (out) clearTimeout(out.timer);
+      if (out?.timer) clearTimeout(out.timer);
       out = null;
     },
   };

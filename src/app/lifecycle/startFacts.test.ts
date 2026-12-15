@@ -65,6 +65,7 @@ function rig() {
     contextReady: true,
     parkOnLaunch: false,
     agents: new Set(["claude"]),
+    pluginInputs: new Map<string, unknown>(),
     sizes: new Map<string, string>(),
     plans: new Map<string, CommandId>(),
     slots: new Map<string, PaneSessionState>(),
@@ -76,6 +77,7 @@ function rig() {
     agents: () => world.agents,
     contextReady: () => world.contextReady,
     parkOnLaunch: () => world.parkOnLaunch,
+    planInputs: (agent) => world.pluginInputs.get(agent),
     sizeKey: (_ws: Workspace, p: Pane) => world.sizes.get(p.id) ?? "",
     planOf: (id) => world.plans.get(id) ?? null,
     slot: (id) => world.slots.get(id) ?? { kind: "none" },
@@ -144,6 +146,13 @@ describe("the page's start facts", () => {
     expect(one().input).toBe(3);
     // Its neighbour's moves are not its own.
     expect(facts.current().panes["pane-2"].input).toBe(0);
+    // What of its agent's plugin the plan reads — its contribution, its
+    // settings — moves it; another agent's does not.
+    world.pluginInputs.set("codex", { contribution: 2, settings: { model: "o" } });
+    expect(one().input).toBe(4);
+    world.pluginInputs.set("claude", { contribution: 5, settings: {} });
+    expect(one().input).toBe(4);
+    expect(facts.current().panes["pane-2"].input).toBe(1);
   });
 
   it("does not move a pane's input for the machine's own clearing of its conversation — only of that one", () => {
@@ -226,7 +235,7 @@ describe("sending the start facts", () => {
       for (const listener of [...listeners]) listener();
       await vi.advanceTimersByTimeAsync(0);
     };
-    return { made, machine, sent, handle, moved, listeners };
+    return { made, machine, sent, send, handle, moved, listeners };
   }
 
   it("sends nothing while the machine holds no facts of the page: the handshake brings the first set", async () => {
@@ -257,6 +266,27 @@ describe("sending the start facts", () => {
     await moved();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(sent).toEqual([2, 4]);
+  });
+
+  it("sends nothing while the last set is on its way, and the newest once it landed", async () => {
+    const { made, machine, sent, send, moved } = sender(1);
+    let land = () => {};
+    send.mockImplementationOnce((facts: StartFacts) => {
+      sent.push(facts.seq);
+      return new Promise<void>((resolve) => (land = resolve));
+    });
+    made.seq = 2;
+    await moved();
+    expect(sent).toEqual([2]);
+    // Taken before its send came back, a newer set made, a long wait.
+    machine.taken = 2;
+    made.seq = 3;
+    await moved();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sent).toEqual([2]);
+    land();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toEqual([2, 3]);
   });
 
   it("sends the newest set again while the machine does not take it, waiting longer each time up to the last", async () => {

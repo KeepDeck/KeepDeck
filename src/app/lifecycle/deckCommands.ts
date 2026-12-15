@@ -158,10 +158,12 @@ export function createDeckCommands(
    * by whether it changed the deck — at the revision the write landed at.
    * The frames' fault wrote nothing: the command is refused as failed, the
    * fault's code logged. A write the runtime outlived wrote nothing either:
-   * the step ends as every step of this owner does once it is gone.
+   * the step ends as every step of this owner does once it is gone. With
+   * `basis`, the one fact `plan` reads besides the deck, it is planned again
+   * when that moved while it waited.
    */
-  async function written(plan: (deck: DeckDraft) => OwnerRefusal | null): Promise<Outcome> {
-    const done = await writes.write(plan);
+  async function written(plan: (deck: DeckDraft) => OwnerRefusal | null, basis?: () => boolean): Promise<Outcome> {
+    const done = await writes.write(plan, undefined, basis);
     if (done.kind === "gone") throw new Disposed();
     if (done.kind === "failed") {
       logFrameFault("the deck's owner wrote nothing", done.fault);
@@ -373,13 +375,16 @@ export function createDeckCommands(
    * A start's change of a pane's marker, or of its conversation: written
    * only while the machine still asks it, of the pane its facts named, the
    * marker and the conversation as the machine read them — judged on the
-   * deck the write is planned on, and judged again if that deck moved before
-   * it landed. Otherwise nothing is written, and the step is stale as of the
-   * newest facts: one written before a restart shows in them.
+   * deck the write is planned on, and judged again if that deck, the
+   * command or the facts moved before it landed. Otherwise nothing is
+   * written, and the step is stale as of the newest facts: one written
+   * before a restart shows in them. A conversation cleared is the machine's
+   * own once the write lands, and only then.
    */
   async function setWake(id: CommandId, cmd: Extract<Cmd, { kind: "setWake" }>): Promise<Outcome> {
     const { target } = cmd;
     const judged: { stale: Outcome | null } = { stale: null };
+    const stands = () => ports.due(id) && ports.facts.names(target);
     const done = await written((deck) => {
       const ws = workspace(target.workspace, deck);
       const pane = ws?.instance === target.instance ? ws.panes.find((candidate) => candidate.id === target.pane) : undefined;
@@ -399,13 +404,15 @@ export function createDeckCommands(
         case "failWake":
           deck.failPaneWake(target.workspace, target.pane);
           break;
-        case "clearConversation":
-          if (cmd.conversation) ports.facts.clearing(target.pane, cmd.conversation);
+        case "clearConversation": {
+          const { conversation } = cmd;
           deck.resetPaneSession(target.workspace, target.pane);
+          if (conversation) deck.landing(() => ports.facts.clearing(target.pane, conversation));
           break;
+        }
       }
       return null;
-    });
+    }, stands);
     return judged.stale ?? done;
   }
 

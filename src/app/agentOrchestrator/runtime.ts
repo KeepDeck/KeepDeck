@@ -4,7 +4,6 @@ import {
   findPane,
   findTeam,
   findWorkspace,
-  paneBranch,
   paneExecutionCwd,
   paneResumeSessionId,
   paneRunIntent,
@@ -19,19 +18,22 @@ import {
   type Workspace,
 } from "../../domain/deck";
 import type { TileAnswer } from "../../ipc/arrangement";
+import type { ExitReport } from "../../ipc/generated/lifecycle/ExitReport";
 import type { LaunchOwner } from "../../ipc/generated/lifecycle/LaunchOwner";
 import type { PanePhase } from "../../ipc/generated/lifecycle/PanePhase";
+import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { Grid } from "../../ipc/generated/terminal/Grid";
 import { log } from "../../ipc/log";
 import { createDeckActions, type DeckActions } from "../deckActions";
 import {
+  askedPlanOf,
   buildLivePaneSpec,
   buildResumeSpec,
   buildStartPlan,
   dropPaneSpawnSpec,
   markPaneResumeOrigin,
+  paneSpawnFacts,
   peekPaneSpawnSpec,
-  planCommandOf,
   planSecrets,
   subscribeSpawnSpecs,
   type SpawnPlan,
@@ -291,8 +293,9 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     agents: () => new Set(agents.commands().keys()),
     contextReady: () => spawnContext.get() !== null,
     parkOnLaunch: () => launchPolicy.parkOnLaunch(),
+    planInputs: (agent) => deps.planInputs.of(agent),
     sizeKey: (ws, pane) => firstSize.key(ws, pane),
-    planOf: planCommandOf,
+    planOf: (pane) => askedPlanOf(pane)?.command ?? null,
     slot: (pane) => sessions.state(pane),
     opened: (pane) => sessions.opened(pane),
     subscribe(listener) {
@@ -301,6 +304,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
         agents.subscribe(listener),
         spawnContext.subscribe(listener),
         launchPolicy.subscribe(listener),
+        deps.planInputs.subscribe(listener),
         sessions.subscribe(listener),
         subscribeSpawnSpecs(listener),
         firstSize.subscribe(listener),
@@ -317,15 +321,15 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     due: (id) => machine.due(id),
     permitOf: (pane) => machine.snapshot()?.starts?.panes[pane]?.permit ?? null,
     probe,
-    async build({ workspace, pane, cwd, resume, plan }) {
+    async build({ workspace, pane, cwd, resume, plan, stands }) {
       const at = paneAt(workspace, pane);
       if (!at) return "superseded";
       const ctx = spawnContext.get();
       if (!ctx) return "failed";
       const resumed = resume && { sessionId: resume.source.session, origin: resume.origin, retry: resume.retry };
-      return buildStartPlan(plugins, at.pane.agentType, factsOf(at.ws, at.pane, cwd), ctx, resumed, plan);
+      return buildStartPlan(plugins, at.pane.agentType, factsOf(at.ws, at.pane, cwd), ctx, resumed, plan, stands);
     },
-    planOf: planCommandOf,
+    planOf: askedPlanOf,
     claimed: () => firstSize.claimed(),
     measure(workspace, pane) {
       const at = paneAt(workspace, pane);
@@ -346,10 +350,19 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   });
   /** The ends of processes being decided, in the order they came. */
   let exits: Promise<unknown> = Promise.resolve();
-  async function exitTaken(wsId: string, paneId: string, code: number | null): Promise<boolean> {
-    const report = startSteps.exitReport(paneId, code);
+  /** Whether the end of `paneId`'s process was taken care of: by the
+   * machine, for a launch it opened — `report`, read as the process ended —
+   * or by the page's own recovery, for one it did not. A machine that could
+   * not be asked took nothing: the end is the person's to hear of. */
+  async function exitTaken(wsId: string, paneId: string, code: number | null, report: ExitReport | null): Promise<boolean> {
     if (!report) return recovery.recoverRejectedResume(wsId, paneId, code);
-    const reply = await machine.exitObserved(report);
+    let reply: Reply;
+    try {
+      reply = await machine.exitObserved(report);
+    } catch (error) {
+      log.warn("web:orchestrator", `${paneId}: the machine could not be told its process ended — ${errorMessage(error)}`);
+      return false;
+    }
     return reply.kind === "answered" && reply.answer.kind === "exitObserved" && reply.answer.action === "handled";
   }
   const runState = createPaneRunState({
@@ -435,17 +448,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
 
   /** The facts a plan for `pane` is built from. */
   function factsOf(ws: Workspace, pane: Pane, cwd: string) {
-    const ref = { id: ws.id, instance: ws.instance };
-    return {
-      paneId: pane.id,
-      workspace: ref,
-      cwd,
-      branch: paneBranch(ws, pane),
-      yolo: pane.yolo,
-      stagedSkills: skillsAsk(ref),
-      mcpAccess,
-      armCwd,
-    };
+    return paneSpawnFacts(ws, pane, cwd, { stagedSkills: skillsAsk({ id: ws.id, instance: ws.instance }), mcpAccess, armCwd });
   }
 
   /** Wake one pane onto `sessionId`, or fresh when it is null. */
@@ -745,8 +748,16 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     ...doors,
     recoverRejectedResume: recovery.recoverRejectedResume,
     exitObserved(wsId, paneId, code) {
-      const taken = exits.then(() => exitTaken(wsId, paneId, code));
-      exits = taken.catch(() => undefined);
+      // Read as it ends: by the time the ends before it are decided, its
+      // slot may hold another launch.
+      const report = startSteps.exitReport(paneId, code);
+      const taken = exits
+        .then(() => exitTaken(wsId, paneId, code, report))
+        .catch((error: unknown) => {
+          log.warn("web:orchestrator", `${paneId}: deciding its process's end failed — ${errorMessage(error)}`);
+          return false;
+        });
+      exits = taken;
       return taken;
     },
     retryPlanBuild: recovery.retryPlanBuild,

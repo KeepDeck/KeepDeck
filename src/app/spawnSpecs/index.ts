@@ -7,6 +7,7 @@
  */
 import type { ResumeOrigin } from "../../domain/agents";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
+import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import { sameCommand } from "../lifecycleSnapshot";
 import type { SpawnPlanContext } from "./plans";
 import {
@@ -31,7 +32,7 @@ import {
   hasPaneSpawnSpec,
   isPaneSpawnSpecPending,
   peekPanePlanError,
-  planCommandOf,
+  askedPlanOf,
 } from "./cache";
 import { buildPlan, findAgent, type DeclaredDiscard, type PaneSpawnFacts } from "./plan";
 import { errorMessage } from "@keepdeck/plugin-api";
@@ -51,9 +52,10 @@ export {
   markPaneResumeOrigin,
   peekPanePlanError,
   peekPaneSpawnSpec,
-  planCommandOf,
+  askedPlanOf,
   subscribeSpawnSpecs,
 } from "./cache";
+export type { AskedPlan } from "./cache";
 export type {
   CwdArmAsk,
   DeclaredDiscard,
@@ -128,7 +130,7 @@ export async function buildResumeSpec(
         origin,
         retry,
       }),
-    plan,
+    plan && { command: plan, cwd: facts.cwd },
   );
 }
 
@@ -139,8 +141,8 @@ export type StartPlanBuilt = "ready" | "unavailable" | "unsupported" | "failed" 
 
 /** Build `facts.paneId`'s plan for the machine's command `plan`: fresh, or
  * resuming a conversation. Ready only once it is built and delivered for
- * that command, with nothing overtaking it in between. A throwing hook is
- * the build's failure, said in the log. */
+ * that command, with nothing overtaking it in between and the command still
+ * standing. A throwing hook is the build's failure, said in the log. */
 export async function buildStartPlan(
   plugins: SpawnPluginAccess,
   agentType: string,
@@ -148,17 +150,18 @@ export async function buildStartPlan(
   ctx: SpawnPlanContext,
   resume: { sessionId: string; origin: ResumeOrigin; retry: boolean } | null,
   plan: CommandId,
+  stands: () => boolean,
 ): Promise<StartPlanBuilt> {
   const agent = findAgent(plugins, agentType);
   if (!agent) return "unavailable";
   if (resume && !contributionSupportsResume(agent.entry)) return "unsupported";
   try {
-    await buildAndCache(facts.paneId, () => buildPlan(plugins, agent, facts, ctx, resume ? { kind: "resume", ...resume } : undefined), plan);
+    await buildAndCache(facts.paneId, () => buildPlan(plugins, agent, facts, ctx, resume ? { kind: "resume", ...resume } : undefined), { command: plan, cwd: facts.cwd, stands });
   } catch (error) {
     log.error("web:agents", `${facts.paneId} plan build failed: ${errorMessage(error)}`);
     return "failed";
   }
-  return sameCommand(planCommandOf(facts.paneId), plan) ? "ready" : "superseded";
+  return sameCommand(askedPlanOf(facts.paneId)?.command ?? null, plan) ? "ready" : "superseded";
 }
 
 /** Build and cache a FORK plan for a pane about to be minted: the agent's
@@ -192,8 +195,30 @@ export async function buildForkSpec(
     const built = await buildPlan(plugins, agent, facts, ctx, { kind: "fork", ...fork });
     if (built.discard) declared = built.discard;
     return built;
-  }, plan);
+  }, plan && { command: plan, cwd: facts.cwd });
   return declared;
+}
+
+/** What the plan of `pane`, a pane on the deck, is built from in `cwd`: its
+ * workspace's life, its branch and mode, the asks it is handed — and the
+ * remote it runs on, when it does, so its plan is never a local one. */
+export function paneSpawnFacts(
+  ws: Workspace,
+  pane: Pane,
+  cwd: string,
+  asks: Pick<PaneSpawnFacts, "stagedSkills" | "mcpAccess" | "armCwd">,
+): PaneSpawnFacts {
+  const workspace: WorkspaceRef = { id: ws.id, instance: ws.instance };
+  const endpoint = remoteEndpointOf(pane);
+  return {
+    paneId: pane.id,
+    workspace,
+    cwd,
+    branch: paneBranch(ws, pane),
+    yolo: pane.yolo,
+    ...asks,
+    ...(endpoint !== null ? { target: { kind: "nativeServer" as const, endpoint } } : {}),
+  };
 }
 
 /**
@@ -228,7 +253,6 @@ export async function buildLivePaneSpec(
   }
   const agent = findAgent(plugins, pane.agentType);
   if (!agent) return false;
-  const endpoint = remoteEndpointOf(pane);
   // Where the pane runs, through the deck's one formula — null while its
   // worktree is still being created. `paneHasProcess` already keeps such a
   // pane out of here; the null makes that a fact the compiler holds rather
@@ -237,24 +261,7 @@ export async function buildLivePaneSpec(
   const cwd = paneExecutionCwd(ws, pane);
   if (cwd === null) return false;
   try {
-    return await buildAndCache(pane.id, () =>
-      buildPlan(
-        plugins,
-        agent,
-        {
-          paneId: pane.id,
-          workspace: { id: ws.id, instance: ws.instance },
-          cwd,
-          branch: paneBranch(ws, pane),
-          yolo: pane.yolo,
-          ...asks,
-          ...(endpoint !== null
-            ? { target: { kind: "nativeServer" as const, endpoint } }
-            : {}),
-        },
-        ctx,
-      ),
-    );
+    return await buildAndCache(pane.id, () => buildPlan(plugins, agent, paneSpawnFacts(ws, pane, cwd, asks), ctx));
   } catch (error) {
     log.error(
       "web:agents",

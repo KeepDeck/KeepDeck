@@ -75,6 +75,7 @@ import {
   subscribeLifecycle,
 } from "../ipc/lifecycle";
 import { createStartFactsSender } from "./lifecycle/startFacts";
+import { createSizeMoves } from "./sizeMoves";
 import { claimingTeams, type DeckLoad } from "../domain/lifecycle";
 import { createLifecycleSnapshot } from "./lifecycleSnapshot";
 import { connectLifecycle } from "./lifecycle/connection";
@@ -255,10 +256,8 @@ export function createAppRuntime(
     const dock = dockColumn(dockFactsOf(view, plugins.pluginRegistries.dockTabs.list().length, getSettings()));
     return tileAskOf(ws, view, pane, stageMeasure.current(), dock);
   };
-  /** Counts each move of what a first size is measured by beyond its ask:
-   * the window's phase and the shell laid by it, the arrangement's state. */
-  let sizeMoves = 0;
-  const stopSizeMoves = [windowPhase.subscribe(() => (sizeMoves += 1)), arrangementFeed.subscribe(() => (sizeMoves += 1))];
+  /** What a first size is measured by beyond its ask. */
+  const sizeMoves = createSizeMoves({ window: windowPhase, arrangement: arrangementFeed });
   // The frames the stage lays its teams in, by key: those of every
   // workspace on the stage filled once the machine took this page's deck,
   // so a workspace is shown at once; those of a deck about to be written
@@ -590,6 +589,18 @@ export function createAppRuntime(
   /** The plugin side of launching a pane, through its own narrow port —
    * built once, shared by everything that launches or asks about panes. */
   const spawnPlugins = spawnPluginAccess(plugins);
+  /** A number for each agent contribution registered in this page life: a
+   * plugin that registers its agent anew — restarted, reloaded — gives a
+   * new one. */
+  const contributions = new WeakMap<object, number>();
+  let contributed = 0;
+  const contributionNumber = (entry: object): number => {
+    const known = contributions.get(entry);
+    if (known !== undefined) return known;
+    contributed += 1;
+    contributions.set(entry, contributed);
+    return contributed;
+  };
   const orchestrator = createAgentOrchestrator({
     deck: deckStore,
     stage: stageActions,
@@ -612,6 +623,22 @@ export function createAppRuntime(
     skills: worktrees,
     mcpAccess: (target) => mcp.service.access(target),
     armCwd: createCwdArming({ worktrees, refusals: armRefusals, lease: askLease, release: releaseLease }),
+    planInputs: {
+      of(agent) {
+        const contribution = plugins.pluginRegistries.agents.list().find(({ entry }) => entry.id === agent);
+        return {
+          contribution: contribution ? contributionNumber(contribution.entry) : null,
+          settings: contribution ? (getSettings()?.plugins.values[contribution.pluginId] ?? null) : null,
+          mcp: mcp.service.status().socket,
+        };
+      },
+      subscribe(listener) {
+        const stops = [plugins.pluginRegistries.agents.subscribe(listener), subscribeSettings(listener), mcp.service.subscribe(listener)];
+        return () => {
+          for (const stop of stops) stop();
+        };
+      },
+    },
     lifecycle,
     transcripts: sessionIndex,
     bindings: {
@@ -640,7 +667,7 @@ export function createAppRuntime(
     // machine's snapshot — heard after it took the display's cell too.
     firstSize: {
       ask: (ws, pane) => arrangementTile(tileAskFor(ws, pane)),
-      key: (ws, pane) => JSON.stringify([sizeMoves, tileAskFor(ws, pane)]),
+      key: (ws, pane) => JSON.stringify([sizeMoves.of(pane.team.teamId), tileAskFor(ws, pane)]),
       claimed: () => terminals.claimed().then(() => {}),
       subscribe(listener) {
         const stops = [
@@ -916,7 +943,7 @@ export function createAppRuntime(
       stopStandingWords();
       lifecycleConnection.dispose();
       startFactsSender.dispose();
-      for (const stop of stopSizeMoves) stop();
+      sizeMoves.dispose();
       lifecycleSnapshot.dispose();
       deckOwner.dispose();
       savedDeck.dispose();

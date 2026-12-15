@@ -28,7 +28,7 @@ import type { SessionKey } from "../../ipc/generated/lifecycle/SessionKey";
 import type { StartResult } from "../../ipc/generated/lifecycle/StartResult";
 import type { StartTarget } from "../../ipc/generated/lifecycle/StartTarget";
 import type { TileAnswer } from "../../ipc/arrangement";
-import type { StartPlanBuilt } from "../spawnSpecs";
+import type { AskedPlan, StartPlanBuilt } from "../spawnSpecs";
 import { staleStep, type StartFactsPort } from "./startFacts";
 
 /** What a live-session registry says of a conversation: open in a process,
@@ -45,10 +45,18 @@ export interface StartStepPorts {
   /** Whether `dir` is there. */
   probe(dir: Dir): Promise<{ exists: boolean }>;
   /** Build the pane's plan in `cwd` for the machine's command `plan`: fresh,
-   * or resuming `resume`. */
-  build(args: { workspace: string; pane: string; cwd: string; resume: { source: SessionKey; origin: "restore" | "manual"; retry: boolean } | null; plan: CommandId }): Promise<StartPlanBuilt>;
-  /** The machine's command the pane's plan was built for, while it stands. */
-  planOf(pane: string): CommandId | null;
+   * or resuming `resume` — installed only while it `stands`. */
+  build(args: {
+    workspace: string;
+    pane: string;
+    cwd: string;
+    resume: { source: SessionKey; origin: "restore" | "manual"; retry: boolean } | null;
+    plan: CommandId;
+    stands: () => boolean;
+  }): Promise<StartPlanBuilt>;
+  /** The plan the machine asked for, as the pane's plan was built — by
+   * whichever command built it — while it stands. */
+  planOf(pane: string): AskedPlan | null;
   /** Settles once this page life's terminals are claimed: a session opened
    * before has no screen for good. */
   claimed(): Promise<void>;
@@ -105,16 +113,17 @@ function start(result: StartResult): Outcome {
 }
 
 export function createStartSteps(ports: StartStepPorts): StartSteps {
-  /** Each launch handed over, by pane: what its end is reported under. */
+  /** Each launch handed over, by pane, until its end is reported: what it
+   * is reported under. */
   const launches = new Map<string, { workspace: string; run: RunId; open: CommandId; postbackMark: number }>();
-  /** The plan the machine last had built for each pane, and the folder it
-   * was built in. */
-  const builtIn = new Map<string, { plan: CommandId; cwd: string }>();
 
-  /** The step goes on: its command is the machine's, its target the pane's.
-   * Otherwise its answer — stale, as of the newest facts. */
-  function held(id: CommandId, target: StartTarget): Outcome | null {
-    return staleStep(ports.facts, ports.due(id), target);
+  /** The step goes on: its command is the machine's, its target the pane's
+   * — and, for a step of a size, the pane's size still measured from the
+   * same facts. Otherwise its answer: stale, as of the newest facts. */
+  function held(id: CommandId, target: StartTarget, epoch?: number): Outcome | null {
+    const stale = staleStep(ports.facts, ports.due(id), target);
+    if (stale || epoch === undefined || ports.facts.sizeEpoch(target.pane) === epoch) return stale;
+    return start({ kind: "stale", seq: ports.facts.seq() });
   }
 
   async function probeDir(id: CommandId, target: StartTarget, dir: Dir): Promise<Outcome> {
@@ -132,22 +141,20 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
     // A fork's plan is the fork step's, built before this pane's start.
     if (mode.kind === "fork") return ownerRefused({ kind: "notAsked" });
     const resume = mode.kind === "resume" ? { source: mode.source, origin: mode.origin, retry: mode.retry } : null;
-    const built = await ports.build({ workspace: target.workspace, pane: target.pane, cwd, resume, plan: id });
+    const built = await ports.build({ workspace: target.workspace, pane: target.pane, cwd, resume, plan: id, stands: () => held(id, target) === null });
     const stale = held(id, target);
     if (stale) return stale;
     if (built === "superseded") return start({ kind: "stale", seq: ports.facts.seq() });
-    if (built === "ready") {
-      builtIn.set(target.pane, { plan: id, cwd });
-      return start({ kind: "prepared", result: { kind: "ready", plan: id } });
-    }
+    if (built === "ready") return start({ kind: "prepared", result: { kind: "ready", plan: id } });
     return start({ kind: "prepared", result: PLANNED[built] });
   }
 
-  /** The pane's first size for `epoch`. A size known before the permit
-   * waits for this page life's terminals too — a session opened before
-   * they are claimed has no screen for good — and is checked again after. */
+  /** The pane's first size for `epoch`, while the pane's size is still
+   * measured from what `epoch` names. A size known before the permit waits
+   * for this page life's terminals too — a session opened before they are
+   * claimed has no screen for good — and is checked again after. */
   async function measure(id: CommandId, target: StartTarget, before: boolean, epoch: number): Promise<Outcome> {
-    const measured = (result: MeasureResult) => held(id, target) ?? start({ kind: "measured", result });
+    const measured = (result: MeasureResult) => held(id, target, epoch) ?? start({ kind: "measured", result });
     let answer: TileAnswer;
     try {
       answer = await ports.measure(target.workspace, target.pane);
@@ -158,7 +165,7 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
     const { size } = answer;
     if (size.kind === "notYet") return measured({ kind: "notYet", missing: size.missing.kind, epoch });
     if (before) {
-      const stale = held(id, target);
+      const stale = held(id, target, epoch);
       if (stale) return stale;
       try {
         await ports.claimed();
@@ -172,23 +179,25 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
   function openPane(id: CommandId, cmd: Extract<Command, { kind: "openPane" }>): Outcome {
     const { target } = cmd;
     const pane = target.pane;
-    const built = builtIn.get(pane);
+    const plan = ports.planOf(pane);
     // Read last, with nothing between them and the open: its size still the
     // pane's, its permit still the one the machine shows, its plan still the
     // one the machine named, and its slot empty.
     const stands =
-      held(id, target) === null &&
-      ports.facts.sizeEpoch(pane) === cmd.epoch &&
+      held(id, target, cmd.epoch) === null &&
       ports.permitOf(pane) === cmd.permit &&
-      sameCommand(ports.planOf(pane), cmd.plan) &&
-      built !== undefined &&
-      sameCommand(built.plan, cmd.plan) &&
+      plan !== null &&
+      sameCommand(plan.command, cmd.plan) &&
       ports.slotFree(pane);
     const stale = start({ kind: "stale", seq: ports.facts.seq() });
-    if (!built || !stands) return stale;
+    if (!plan || !stands) return stale;
     const origin = cmd.mode.kind === "resume" ? cmd.mode.origin : null;
-    const launched = ports.launch({ workspace: target.workspace, pane, cwd: built.cwd, cols: cmd.cols, rows: cmd.rows, permit: cmd.permit, owner: cmd.owner, open: id, origin });
+    const launched = ports.launch({ workspace: target.workspace, pane, cwd: plan.cwd, cols: cmd.cols, rows: cmd.rows, permit: cmd.permit, owner: cmd.owner, open: id, origin });
     if (!launched) return stale;
+    // A launch whose slot holds another one now ended unreported.
+    for (const [other, launch] of launches) {
+      if (!sameCommand(ports.opened(other), launch.open)) launches.delete(other);
+    }
     launches.set(pane, { workspace: target.workspace, run: target.run, open: id, postbackMark: launched.postbackMark });
     return start({ kind: "handedOff", open: id });
   }
@@ -203,8 +212,9 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
     return held(id, target) ?? start({ kind: "registry", result: said === null ? "noRegistry" : REGISTRY[said] });
   }
 
-  /** A step that waits: checked before it starts too. */
-  const waits = (id: CommandId, target: StartTarget, step: () => Promise<Outcome>) => Promise.resolve(held(id, target)).then((stale) => stale ?? step());
+  /** A step that waits: checked right before it starts too. */
+  const waits = (id: CommandId, target: StartTarget, step: () => Promise<Outcome>, epoch?: number) =>
+    Promise.resolve().then(() => held(id, target, epoch) ?? step());
 
   return {
     carry({ id, cmd }) {
@@ -214,7 +224,7 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
         case "preparePlan":
           return waits(id, cmd.target, () => preparePlan(id, cmd));
         case "measure":
-          return waits(id, cmd.target, () => measure(id, cmd.target, cmd.pass.kind === "before", cmd.epoch));
+          return waits(id, cmd.target, () => measure(id, cmd.target, cmd.pass.kind === "before", cmd.epoch), cmd.epoch);
         case "openPane":
           return Promise.resolve(openPane(id, cmd));
         case "readRegistry":
@@ -225,6 +235,7 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
     },
     exitReport(pane, code) {
       const launch = launches.get(pane);
+      launches.delete(pane);
       if (!launch || !sameCommand(ports.opened(pane), launch.open)) return null;
       return { workspace: launch.workspace, pane, run: launch.run, open: launch.open, code, postbackMark: launch.postbackMark, postbacks: ports.postbacks(pane) };
     },

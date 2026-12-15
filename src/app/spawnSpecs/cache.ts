@@ -46,10 +46,23 @@ const failed = new Set<string>();
  * result after a newer manual/fresh decision. */
 const buildGenerations = new Map<string, number>();
 
-/** The machine's command each pane's plan was built for, when the machine
- * asked for it: what the machine's open names the plan by. It goes with the
- * plan — replaced, dropped, or about to be by a later build. */
-const planCommands = new Map<string, CommandId>();
+/** A plan the lifecycle machine asked for: its command — what the machine's
+ * open names the plan by — and the folder the plan was built to run in. */
+export interface AskedPlan {
+  command: CommandId;
+  cwd: string;
+}
+
+/** A build the machine asked for, and whether the command it is for still
+ * stands: asked before the plan is installed and after it is delivered. A
+ * build that says nothing of it is taken back only by a drop. */
+export interface AskedBuild extends AskedPlan {
+  stands?(): boolean;
+}
+
+/** The plan each pane's was built as, when the machine asked for it. It
+ * goes with the plan — replaced, dropped, or about to be by a later build. */
+const askedPlans = new Map<string, AskedPlan>();
 
 /**
  * Who to tell when the answer to "what does this pane run" changes.
@@ -82,23 +95,33 @@ function reserveBuild(paneId: string): number {
   const generation = (buildGenerations.get(paneId) ?? 0) + 1;
   buildGenerations.set(paneId, generation);
   pending.add(paneId);
-  planCommands.delete(paneId);
+  askedPlans.delete(paneId);
   return generation;
 }
 
 /** Build `paneId`'s plan and install it, unless a later build or a drop
- * came first — for the machine's command `plan`, when it asked. */
+ * came first — or, for a plan the machine `asked` for, its command no longer
+ * stands. */
 export async function buildAndCache(
   paneId: string,
   build: () => Promise<BuiltPlan>,
-  plan?: CommandId,
+  asked?: AskedBuild,
 ): Promise<boolean> {
   const generation = reserveBuild(paneId);
+  const ours = () => buildGenerations.get(paneId) === generation;
+  const stands = () => asked?.stands?.() ?? true;
   try {
     const built = await build();
     // A plan nobody will spawn: a fork's scaffolding it made goes with the
     // fork's rollback, the lifecycle's to run.
-    if (buildGenerations.get(paneId) !== generation) return false;
+    if (!ours()) return false;
+    // Nor one for a command the machine took back: neither installed nor
+    // delivered, and the pane is free for the next build.
+    if (!stands()) {
+      pending.delete(paneId);
+      notifySpecs();
+      return false;
+    }
     pending.delete(paneId);
     specs.set(paneId, built.plan);
     failed.delete(paneId);
@@ -114,9 +137,13 @@ export async function buildAndCache(
     // rather than trusted: the contract says it never rejects, but a rejection
     // reaching the catch below would mark this pane cached AND failed at once.
     await built.deliver().catch(() => {});
-    // Named by the machine's command only once delivered, and only while
-    // nothing overtook it on the way.
-    if (plan && buildGenerations.get(paneId) === generation) planCommands.set(paneId, plan);
+    if (asked && ours()) {
+      // Named by the machine's command only once delivered, and only while
+      // nothing overtook it on the way; taken back on the way, the plan
+      // goes again — this build's own, and nothing a later one installed.
+      if (stands()) askedPlans.set(paneId, { command: asked.command, cwd: asked.cwd });
+      else specs.delete(paneId);
+    }
     notifySpecs();
     return true;
   } catch (error) {
@@ -136,7 +163,7 @@ export async function buildAndCache(
  * path after a dead resume). */
 export function dropPaneSpawnSpec(paneId: string): void {
   specs.delete(paneId);
-  planCommands.delete(paneId);
+  askedPlans.delete(paneId);
   pending.delete(paneId);
   failed.delete(paneId);
   buildGenerations.set(paneId, (buildGenerations.get(paneId) ?? 0) + 1);
@@ -148,11 +175,11 @@ export function dropPaneSpawnSpec(paneId: string): void {
   notifySpecs();
 }
 
-/** The machine's command the pane's plan was built for, while that plan is
- * the pane's and no later build is under way: none for a plan the page
- * built by itself. */
-export function planCommandOf(paneId: string): CommandId | null {
-  return planCommands.get(paneId) ?? null;
+/** The plan the machine asked for, as the pane's plan was built, while that
+ * plan is the pane's and no later build is under way: none for a plan the
+ * page built by itself. */
+export function askedPlanOf(paneId: string): AskedPlan | null {
+  return askedPlans.get(paneId) ?? null;
 }
 
 /** The cached plan, if any (no building) — for the binding effect. */
@@ -198,7 +225,7 @@ export function peekPanePlanError(paneId: string): boolean {
 export function clearPanePlanError(paneId: string): void {
   failed.delete(paneId);
   pending.delete(paneId);
-  planCommands.delete(paneId);
+  askedPlans.delete(paneId);
   buildGenerations.set(paneId, (buildGenerations.get(paneId) ?? 0) + 1);
   // Last, so a listener that reacts by rebuilding sees the invalidation it
   // is reacting to rather than the generation it is about to replace.
@@ -213,7 +240,7 @@ export function resetPaneSpawnSpecs(): void {
   pending.clear();
   failed.clear();
   buildGenerations.clear();
-  planCommands.clear();
+  askedPlans.clear();
   specListeners.clear();
 }
 

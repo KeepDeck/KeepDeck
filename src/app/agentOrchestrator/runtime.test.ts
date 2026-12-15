@@ -134,6 +134,7 @@ function orchestratorOver(state: DeckState, store: DeckStore = createDeckStore(s
     skills: { skillsFor: async () => null },
     mcpAccess: async () => ({ entries: [] }),
     armCwd: async () => {},
+    planInputs: { of: () => null, subscribe: () => () => {} },
     lifecycle: { retire: () => {} },
     machine,
     firstSize: size.port,
@@ -142,7 +143,7 @@ function orchestratorOver(state: DeckState, store: DeckStore = createDeckStore(s
   });
   /** Each pane asked a size of, in order. */
   const asked = () => size.port.ask.mock.calls.map(([, pane]) => pane.id);
-  return { store, size, machine, sessions, orchestrator, asked };
+  return { store, size, machine, sessions, opens, orchestrator, asked };
 }
 
 /** The pane's launch as the machine is asked to lease it. */
@@ -387,9 +388,32 @@ describe("a process's end", () => {
     expect(machine.exitObserved).toHaveBeenCalledTimes(1);
     expect(machine.exitObserved).toHaveBeenCalledWith(expect.objectContaining({ workspace: "ws-1", pane: "pane-1", run: 4, open: OPENED, code: 1 }));
 
-    // Left to the page, or not answered: not taken.
-    machine.exitObserved.mockResolvedValueOnce({ kind: "answered", answer: { kind: "exitObserved", action: "leave" } });
+    // Reported once: the same launch does not end twice.
     expect(await orchestrator.exitObserved("ws-1", "pane-1", 1)).toBe(false);
-    expect(await orchestrator.exitObserved("ws-1", "pane-1", 1)).toBe(false);
+    expect(machine.exitObserved).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes nothing up the machine left to the page, did not answer, or could not be asked — and never rejects", async () => {
+    const answers: (() => Promise<Reply>)[] = [
+      () => Promise.resolve({ kind: "answered", answer: { kind: "exitObserved", action: "leave" } }),
+      () => Promise.resolve({ kind: "unavailable" }),
+      () => Promise.reject(new Error("the door failed")),
+    ];
+    for (const reply of answers) {
+      const { orchestrator, machine } = await openedByTheMachine();
+      machine.exitObserved.mockImplementationOnce(reply);
+      expect(await orchestrator.exitObserved("ws-1", "pane-1", 1)).toBe(false);
+      expect(machine.exitObserved).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("reads which launch ended as it ends, not once the ends before it are decided", async () => {
+    const { orchestrator, machine, opens } = await openedByTheMachine();
+    machine.exitObserved.mockResolvedValueOnce({ kind: "answered", answer: { kind: "exitObserved", action: "handled" } });
+    const taken = orchestrator.exitObserved("ws-1", "pane-1", 1);
+    // Its slot holds another launch before the end's turn comes.
+    opens.set("pane-1", { op: 12, index: 0 });
+    expect(await taken).toBe(true);
+    expect(machine.exitObserved).toHaveBeenCalledWith(expect.objectContaining({ open: OPENED, code: 1 }));
   });
 });

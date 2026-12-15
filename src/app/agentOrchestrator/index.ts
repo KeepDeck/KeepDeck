@@ -88,7 +88,8 @@ export interface AgentOrchestrator {
   /** A pane's process ended with `code`: whether its end is taken up — by
    * the machine, for a launch it opened; else as a rejected resume. Decided
    * in the order the ends came, so whoever speaks of them speaks in that
-   * order too. */
+   * order too. Never rejects: an end that could not be decided is not taken
+   * up. */
   exitObserved(wsId: string, paneId: string, code: number | null): Promise<boolean>;
   /** Whether this pane is being put back down after a wake that failed —
    * its suspension then is the old one restored, not the person's new
@@ -290,6 +291,19 @@ export interface LifecycleMachinePort {
   exitObserved(report: ExitReport): Promise<Reply>;
 }
 
+/** What of an agent's plugin its panes' plans are built from besides the
+ * deck — its contribution, its settings, the transport its MCP servers ride
+ * — read as it stands. What a build asks for on its own — the staged skills,
+ * the person's own servers — it reads when it is built, and keeps as it was
+ * for that plan. */
+export interface PlanInputsPort {
+  /** What of `agent`'s plugin a plan is built from, as a value that moves
+   * when it does. */
+  of(agent: string): unknown;
+  /** Be told each time it may have moved. */
+  subscribe(listener: () => void): () => void;
+}
+
 /** The size a pane's terminal starts in — its tile's, as the arrangement
  * counts it — and the facts it waits on. */
 export interface FirstSizePort {
@@ -336,6 +350,7 @@ export interface AgentOrchestratorDeps {
   mcpAccess: McpAccessAsk;
   /** Planting what an agent's plugin declares in a spawning pane's cwd. */
   armCwd: CwdArmAsk;
+  planInputs: PlanInputsPort;
   lifecycle: PaneLifecyclePort;
   machine: LifecycleMachinePort;
   /** The size a launch starts its pane's terminal in, asked before its

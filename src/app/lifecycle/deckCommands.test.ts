@@ -47,6 +47,7 @@ function rig(toTray = false) {
     agents: () => new Set(["claude"]),
     contextReady: () => true,
     parkOnLaunch: () => false,
+    planInputs: () => null,
     sizeKey: () => "",
     planOf: () => null,
     slot: () => ({ kind: "none" }),
@@ -907,5 +908,41 @@ describe("a start's change of a pane's marker", () => {
     // show it.
     expect(await deck.setWake("beginManual", { kind: "parked" })).toEqual(deck.stale());
     expect(deck.store.revision()).toBe(was);
+  });
+
+  /** The machine takes the command back right after its write is planned,
+   * while the write waits for its frames: the deck does not move. */
+  function takenBackWhileWaiting(deck: { asked: { due: boolean } }) {
+    let taken = false;
+    let asked = false;
+    Object.defineProperty(deck.asked, "due", {
+      get() {
+        if (!asked) {
+          asked = true;
+          queueMicrotask(() => (taken = true));
+        }
+        return !taken;
+      },
+    });
+  }
+
+  it("writes nothing for a command the machine took back while its write waited, though the deck did not move", async () => {
+    const deck = await wakeRig({ reason: "parked" });
+    const was = deck.store.revision();
+    takenBackWhileWaiting(deck);
+    expect(await deck.setWake("beginManual", { kind: "parked" })).toEqual(deck.stale());
+    expect(deck.store.revision()).toBe(was);
+    expect(deck.pane()?.idle).toEqual({ reason: "parked" });
+  });
+
+  it("takes a clearing for the machine's own only once it lands: one that did not leaves a later clearing a move of the plan's inputs", async () => {
+    const deck = await wakeRig(undefined, true);
+    const input = deck.target().input;
+    takenBackWhileWaiting(deck);
+    expect(await deck.setWake("clearConversation", { kind: "ready" })).toEqual(deck.stale());
+    expect(deck.pane()?.session?.id).toBe("s-1");
+    // The person resets the conversation themselves.
+    deck.actions.resetPaneSession("ws-a", "pane-1");
+    expect(deck.target().input).toBe(input + 1);
   });
 });
