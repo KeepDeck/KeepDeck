@@ -44,6 +44,7 @@ const OPEN: Snapshot = {
   panes: {},
   commands: [],
   operations: { begunBelow: 0, open: [] },
+  starts: null,
 };
 
 const ready = (cols: number, rows: number): TileAnswer => ({ kind: "answered", size: { kind: "ready", grid: { cols, rows } } });

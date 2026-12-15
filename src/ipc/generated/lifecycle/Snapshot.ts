@@ -4,6 +4,7 @@ import type { Forgotten } from "./Forgotten";
 import type { Operations } from "./Operations";
 import type { PaneId } from "./PaneId";
 import type { PanePhase } from "./PanePhase";
+import type { StartProjection } from "./StartProjection";
 import type { TeamGates } from "./TeamGates";
 import type { TeamId } from "./TeamId";
 import type { TeamPhase } from "./TeamPhase";
@@ -23,4 +24,9 @@ commands: Array<Due>,
  * Which operations of this launch are over. A snapshot of an older
  * build, without it, says no operation is.
  */
-operations: Operations, };
+operations: Operations, 
+/**
+ * How its panes are brought up: none while the page brings them up
+ * itself, and from a build before it.
+ */
+starts: StartProjection | null, };

@@ -4947,7 +4947,7 @@ fn the_wire_examples_are_written_beside_the_exported_types() {
     };
     let text = [
         "// Written by the lifecycle crate's test `the_wire_examples_are_written_beside_the_exported_types`. Do not edit.\n".to_string(),
-        "import type { Due } from \"./Due\";\nimport type { Forgotten } from \"./Forgotten\";\nimport type { Outcome } from \"./Outcome\";\nimport type { Refusal } from \"./Refusal\";\nimport type { Reply } from \"./Reply\";\nimport type { Versioned } from \"./Versioned\";\n".to_string(),
+        "import type { Due } from \"./Due\";\nimport type { Forgotten } from \"./Forgotten\";\nimport type { Outcome } from \"./Outcome\";\nimport type { Refusal } from \"./Refusal\";\nimport type { Reply } from \"./Reply\";\nimport type { StartProjection } from \"./StartProjection\";\nimport type { Versioned } from \"./Versioned\";\n".to_string(),
         typed("forgotten", "Forgotten", json!(forgotten)),
         typed(
             "verdicts",
@@ -4959,6 +4959,7 @@ fn the_wire_examples_are_written_beside_the_exported_types() {
         typed("outcomes", "Outcome[]", json!(outcomes)),
         typed("dues", "Due[]", json!(every_due())),
         typed("versioned", "Versioned", json!(versioned)),
+        typed("starts", "StartProjection", json!(shown_starts())),
     ]
     .join("\n");
     let dir = std::path::PathBuf::from(std::env::var("TS_RS_EXPORT_DIR").expect("set by .cargo/config.toml")).join("lifecycle");
@@ -6015,7 +6016,7 @@ fn a_forked_pane_waits_for_its_fork_to_bind_and_starts_from_the_plan_the_fork_ma
     // taken again, nor made here.
     sim.pane_facts(pane, |fact| fact.input = 2);
     assert_eq!(sim.stage(pane), Some(&Stage::Held { cause: Hold::Choose { mode: PlanMode::Fork } }));
-    assert_eq!(sim.cause(pane), Cause::PlanFailed);
+    assert_eq!(sim.cause(pane), Cause::Choose);
     let run = sim.row(pane).map(|row| row.run).expect("its row");
     let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(pane), run });
     assert_eq!(sim.refusal(retry), Some(Refusal::NotFound), "only its fork makes its plan");
@@ -7495,4 +7496,197 @@ fn closing_the_offer_for_a_conversation_in_use_elsewhere_launches_nothing() {
     sim.facts(on_screen);
     assert!(owed_to_one(&sim).is_empty(), "{:?}", owed_to_one(&sim));
     assert_eq!(sim.carried.iter().filter(|cmd| is_plan(cmd) && for_pane(cmd, 1)).count(), 1, "its plan made once");
+}
+
+// ------------------------------------------------------- what the page is shown of the starts
+
+use super::start::{AgentDown, AgentReach, StartView};
+
+/// Pane `pane` as the page is shown it.
+fn view(sim: &Sim, pane: u64) -> Option<StartView> {
+    snapshot(&sim.state).starts.and_then(|starts| starts.panes.get(&PaneId(pane)).cloned())
+}
+
+fn down(why: AgentDown) -> AgentReach {
+    AgentReach::Down { why }
+}
+
+fn reach_of(sim: &Sim, pane: u64) -> Option<AgentReach> {
+    view(sim, pane).map(|view| view.reach)
+}
+
+fn shown_as(sim: &Sim, pane: u64) -> Option<(AgentReach, Cause)> {
+    view(sim, pane).map(|view| (view.reach, view.cause))
+}
+
+fn live(op: u64) -> Slot {
+    Slot::Live { open: CommandId { op: OpId(op), index: 0 }, session: SessionId(7) }
+}
+
+/// The fixture's panes off screen, one of them running there.
+fn shown_starts() -> super::start::StartProjection {
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = live(90));
+    snapshot(&sim.state).starts.expect("shown")
+}
+
+#[test]
+fn the_starts_are_shown_once_the_handshake_brings_facts_and_an_older_snapshot_reads_without_them() {
+    assert_eq!(snapshot(&Sim::booted().state).starts, None, "the page brings its panes up itself");
+    let sim = Sim::starting(start_facts());
+    let starts = snapshot(&sim.state).starts.expect("shown");
+    assert_eq!(starts.seq, sim.state.starts.facts.as_ref().expect("facts").seq);
+    assert!([1, 2, 3].iter().all(|&pane| starts.panes.contains_key(&PaneId(pane))), "{starts:?}");
+    let mut old = serde_json::to_value(snapshot(&sim.state)).unwrap();
+    old.as_object_mut().unwrap().remove("starts").expect("a snapshot says its starts");
+    let read: Snapshot = serde_json::from_value(old).unwrap();
+    assert_eq!(read.starts, None);
+}
+
+#[test]
+fn a_pane_reads_as_reachable_by_what_takes_it_down_first_then_by_its_slot_then_by_why_it_waits() {
+    // Off screen: owed nothing and empty, its workspace closed; running
+    // there, running.
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = live(90));
+    assert_eq!(shown_as(&sim, 1), Some((down(AgentDown::WorkspaceClosed), Cause::Inactive)));
+    assert_eq!(reach_of(&sim, 2), Some(AgentReach::Running));
+    // Its slot over why it waits.
+    sim.facts(|facts| {
+        facts.panes.get_mut(&PaneId(1)).expect("pane 1").slot = Slot::Exited { open: CommandId { op: OpId(91), index: 0 }, session: None };
+        facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = Slot::Failed { open: CommandId { op: OpId(90), index: 0 } };
+        facts.panes.get_mut(&PaneId(3)).expect("pane 3").slot = Slot::Starting { open: CommandId { op: OpId(92), index: 0 } };
+    });
+    assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Exited)));
+    assert_eq!(reach_of(&sim, 2), Some(down(AgentDown::FailedToStart)));
+    assert_eq!(reach_of(&sim, 3), Some(AgentReach::Starting));
+    // No agent is unavailable before the catalog is read.
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| {
+        facts.catalog_ready = false;
+        facts.panes.get_mut(&PaneId(1)).expect("pane 1").available = false;
+    });
+    assert_eq!(shown_as(&sim, 1), Some((AgentReach::Starting, Cause::Catalog)));
+    sim.facts(|facts| facts.catalog_ready = true);
+    assert_eq!(shown_as(&sim, 1), Some((down(AgentDown::AgentUnavailable), Cause::AgentUnavailable)));
+    // Put down.
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| {
+        on_screen(facts);
+        facts.panes.get_mut(&PaneId(1)).expect("pane 1").idle = StartIdle::Parked;
+    });
+    assert_eq!(shown_as(&sim, 1), Some((down(AgentDown::Parked), Cause::Parked)));
+    // An archive known shows over a process still running, before its
+    // panes are marked.
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = live(90));
+    sim.intent(Intent::Archive { workspace: ws() });
+    assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::MarkArchived { .. })).is_empty());
+    assert_eq!(reach_of(&sim, 2), Some(down(AgentDown::WorkspaceArchived)));
+    // Taken down while its process still runs.
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = live(90));
+    sim.close(close_agent(2));
+    assert_eq!(reach_of(&sim, 2), Some(down(AgentDown::Leaving)));
+    // Gone: no entry, whatever the facts still say.
+    let mut sim = Sim::starting(start_facts());
+    sim.close(close_agent(1));
+    sim.drive();
+    assert_eq!(view(&sim, 1), None);
+    sim.facts(|facts| {
+        facts.panes.remove(&PaneId(1));
+    });
+    assert_eq!(view(&sim, 1), None);
+}
+
+#[test]
+fn a_pane_held_down_shows_what_the_person_needs_to_act_on_it() {
+    // Its folder gone: the path to name.
+    let mut sim = restoring_on_screen();
+    sim.reply(|cmd| is_probe(cmd) && for_pane(cmd, 1), probed(ProbeResult::Missing));
+    let shown = view(&sim, 1).expect("shown");
+    assert_eq!((shown.reach, shown.cause, shown.missing_dir), (down(AgentDown::WorktreeMissing), Cause::MissingDir, Some(Dir::new("/wt/kd-app-1"))));
+    // Its plan failed: the attempt a retry names.
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(on_screen);
+    sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), prepared(PlanResult::Failed));
+    let shown = view(&sim, 1).expect("shown");
+    assert_eq!((shown.reach, shown.cause), (down(AgentDown::FailedToStart), Cause::PlanFailed));
+    let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: shown.run.expect("its attempt") });
+    assert!(matches!(sim.answer(retry), Some(Answer::Accepted { .. })), "{:?}", sim.answer(retry));
+    // A plan nothing here makes again: the person chooses anew — no retry.
+    let (mut sim, launch, session) = resumed_and_running(WakeOrigin::Manual);
+    ended(&mut sim, &launch, session);
+    assert_eq!(exit(&mut sim, &launch, Some(1), 0, 0), ExitAction::Handled);
+    sim.reply(lets_go, Outcome::Rejected { why: why("not its launch") });
+    sim.pane_facts(1, |pane| pane.slot = Slot::Empty);
+    let shown = view(&sim, 1).expect("shown");
+    assert_eq!((shown.reach, shown.cause), (down(AgentDown::FailedToStart), Cause::Choose));
+    let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: shown.run.expect("its attempt") });
+    assert_eq!(sim.refusal(retry), Some(Refusal::NotFound));
+    // Its conversation may be in use elsewhere: what the registry said.
+    let (mut sim, launch, session) = resumed_and_running(WakeOrigin::Restore);
+    ended(&mut sim, &launch, session);
+    assert_eq!(exit(&mut sim, &launch, Some(0), 0, 0), ExitAction::Handled);
+    sim.reply(is_registry, registry(RegistryResult::Unknown));
+    let shown = view(&sim, 1).expect("shown");
+    assert_eq!((shown.reach, shown.cause, shown.occupied), (down(AgentDown::Exited), Cause::Occupied, Some(RegistryResult::Unknown)));
+    // Let in: the permit its open carries, until the page has it.
+    let (sim, _, permit) = leased_on_screen();
+    assert_eq!(view(&sim, 1).and_then(|view| view.permit), Some(permit));
+    let (sim, _, permit, _) = opening_on_screen();
+    assert_eq!(view(&sim, 1).and_then(|view| view.permit), Some(permit));
+    let (sim, _, _) = fresh_and_running();
+    let shown = view(&sim, 1).expect("shown");
+    assert_eq!((shown.reach, shown.permit), (AgentReach::Running, None));
+}
+
+#[test]
+fn a_wake_is_offered_exactly_when_asking_for_it_would_be_taken() {
+    let parked = |sim: &mut Sim, screen: bool| {
+        sim.facts(|facts| {
+            if screen {
+                on_screen(facts);
+            }
+            facts.panes.get_mut(&PaneId(1)).expect("pane 1").idle = StartIdle::Parked;
+        })
+    };
+    let cases: Vec<(&str, bool)> = vec![
+        ("parked", true),
+        ("parked off screen", true),
+        ("parked, its agent not installed", false),
+        ("parked, being closed", false),
+        ("its folder gone", true),
+        ("running", false),
+        ("ready, coming up by itself", false),
+    ];
+    for (case, offered) in cases {
+        let mut sim = match case {
+            "running" => fresh_and_running().0,
+            "its folder gone" => {
+                let mut sim = restoring_on_screen();
+                sim.reply(|cmd| is_probe(cmd) && for_pane(cmd, 1), probed(ProbeResult::Missing));
+                sim
+            }
+            _ => Sim::starting(start_facts()),
+        };
+        match case {
+            "parked" => parked(&mut sim, true),
+            "parked off screen" => parked(&mut sim, false),
+            "parked, its agent not installed" => {
+                parked(&mut sim, true);
+                sim.pane_facts(1, |pane| pane.available = false);
+            }
+            "parked, being closed" => {
+                parked(&mut sim, true);
+                sim.close(close_agent(1));
+            }
+            "ready, coming up by itself" => sim.facts(on_screen),
+            _ => {}
+        }
+        let shown = view(&sim, 1).expect("shown").can_wake;
+        assert_eq!(shown, offered, "{case}");
+        let ask = sim.intent(wake(1));
+        assert_eq!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })), shown, "{case}: {:?}", sim.answer(ask));
+    }
 }

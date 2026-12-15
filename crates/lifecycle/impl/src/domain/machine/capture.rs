@@ -506,7 +506,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             resume(state, ask, workspace, pane, fx);
         }
         Intent::Wake { workspace, pane } => {
-            if let Some(refusal) = pane_refusal(state, &workspace, pane) {
+            if let Some(refusal) = wake_blocked(state, &workspace, pane) {
                 return refuse(fx, ask, refusal);
             }
             // A wake asked for already is joined, not asked again.
@@ -516,10 +516,6 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             if suspended(state, pane) {
                 let id = resume(state, ask, workspace, pane, fx);
                 start::resuming(state, pane, RunId(id));
-            } else if state.starts.facts.is_none() {
-                // The older protocol: the page wakes what is not suspended
-                // itself.
-                refuse(fx, ask, Refusal::NotFound);
             } else {
                 start::wake(state, ask, pane, fx);
             }
@@ -561,6 +557,24 @@ fn pane_refusal(state: &State, workspace: &WorkspaceId, pane: PaneId) -> Option<
         return Some(Refusal::Archived);
     }
     conflict(state, &state.holders_of_pane(&pane))
+}
+
+/// Why a wake of the pane by name would be refused now, if it would — past
+/// the barrier: the intent's own rules, so the page's offer of it and its
+/// answer cannot disagree.
+pub fn wake_blocked(state: &State, workspace: &WorkspaceId, pane: PaneId) -> Option<Refusal> {
+    if let Some(refusal) = pane_refusal(state, workspace, pane) {
+        return Some(refusal);
+    }
+    // Joined, or resumed: taken.
+    if start::asked(state, pane).is_some() || suspended(state, pane) {
+        return None;
+    }
+    // The older protocol: the page wakes what is not suspended itself.
+    if state.starts.facts.is_none() {
+        return Some(Refusal::NotFound);
+    }
+    start::woken(state, pane).err()
 }
 
 fn suspended(state: &State, pane: PaneId) -> bool {

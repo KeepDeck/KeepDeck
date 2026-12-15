@@ -5,6 +5,7 @@
 //! answers, a deck command until it is durable or rejected.
 
 use super::boot::Boot;
+use super::start::StartProjection;
 use super::{capture, Forgotten, Kind, State, TearPhase};
 use crate::domain::command::{Cmd, Owner};
 use crate::domain::ids::{CommandId, OpId, PaneId, TeamId, WorkspaceId};
@@ -95,6 +96,10 @@ pub struct Snapshot {
     /// build, without it, says no operation is.
     #[serde(default)]
     pub operations: Operations,
+    /// How its panes are brought up: none while the page brings them up
+    /// itself, and from a build before it.
+    #[serde(default)]
+    pub starts: Option<StartProjection>,
 }
 
 /// The operations of this launch: each one it begins is numbered below
@@ -248,6 +253,7 @@ pub fn snapshot(state: &State) -> Snapshot {
         panes,
         commands,
         operations: operations(state),
+        starts: super::start::projection(state),
     }
 }
 

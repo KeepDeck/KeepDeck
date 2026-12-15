@@ -5,6 +5,7 @@ import type { Forgotten } from "./Forgotten";
 import type { Outcome } from "./Outcome";
 import type { Refusal } from "./Refusal";
 import type { Reply } from "./Reply";
+import type { StartProjection } from "./StartProjection";
 import type { Versioned } from "./Versioned";
 
 export const forgotten: Forgotten = {
@@ -1107,6 +1108,7 @@ export const versioned: Versioned = {
       "pane-3": "live"
     },
     "sessionsDown": false,
+    "starts": null,
     "teams": {
       "team-1": "live",
       "team-r": "live"
@@ -1116,4 +1118,45 @@ export const versioned: Versioned = {
     }
   },
   "version": 7
+};
+
+export const starts: StartProjection = {
+  "panes": {
+    "pane-1": {
+      "canWake": false,
+      "cause": "inactive",
+      "missingDir": null,
+      "occupied": null,
+      "permit": null,
+      "reach": {
+        "kind": "down",
+        "why": "workspace-closed"
+      },
+      "run": null
+    },
+    "pane-2": {
+      "canWake": false,
+      "cause": "running",
+      "missingDir": null,
+      "occupied": null,
+      "permit": null,
+      "reach": {
+        "kind": "running"
+      },
+      "run": null
+    },
+    "pane-3": {
+      "canWake": false,
+      "cause": "inactive",
+      "missingDir": null,
+      "occupied": null,
+      "permit": null,
+      "reach": {
+        "kind": "down",
+        "why": "workspace-closed"
+      },
+      "run": null
+    }
+  },
+  "seq": 2
 };

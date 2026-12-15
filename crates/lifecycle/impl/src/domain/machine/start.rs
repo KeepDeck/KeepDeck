@@ -253,7 +253,9 @@ pub enum Hold {
 
 /// Why a pane is not starting now, first cause first. The same order for
 /// what the machine does and for what the page is shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
 pub enum Cause {
     /// The handshake brought no facts.
     Disabled,
@@ -298,7 +300,11 @@ pub enum Cause {
     /// A session of it is still alive, or a launch of it admitted.
     Busy,
     InFlight,
+    /// Its plan could not be made: the person may ask for it again.
     PlanFailed,
+    /// The plan it was given is not the pane's any more, and nothing here
+    /// makes it again: the person chooses anew.
+    Choose,
     /// Its conversation may be in use elsewhere: the person chooses.
     Occupied,
     /// Its first size is not known yet.
@@ -521,6 +527,171 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
         return wait(Cause::InFlight);
     }
     prepare(state, pane, row, fact, cwd)
+}
+
+/// What the page is shown of bringing its panes up, as of the set of facts
+/// `seq`: an entry for each pane the machine knows of, none for one gone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct StartProjection {
+    pub seq: u32,
+    pub panes: BTreeMap<PaneId, StartView>,
+}
+
+/// One pane's start, read from the decision that moves it — the words for
+/// it are presentation's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct StartView {
+    /// Its attempt: what a retry of its plan names.
+    pub run: Option<RunId>,
+    pub reach: AgentReach,
+    /// Why it is not starting now.
+    pub cause: Cause,
+    /// A wake asked for by name would be taken.
+    pub can_wake: bool,
+    /// The folder it would wake in, gone.
+    pub missing_dir: Option<Dir>,
+    /// What the registry said of the conversation it is held down for.
+    pub occupied: Option<RegistryResult>,
+    /// The permit its launch is let in under, before the page has it.
+    pub permit: Option<PermitId>,
+}
+
+/// Whether an agent can be reached: running, on its way up by itself, or
+/// down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum AgentReach {
+    Running,
+    Starting,
+    Down { why: AgentDown },
+}
+
+/// Why an agent is down: each a different thing for somebody to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum AgentDown {
+    /// Put down: by the person, or by the launch policy.
+    Parked,
+    Suspended,
+    /// Its team's folder could not be made.
+    ProvisioningFailed,
+    /// No installed plugin provides its agent.
+    AgentUnavailable,
+    /// The folder it runs in is gone.
+    WorktreeMissing,
+    /// Its workspace is not on screen, and nothing runs or is owed there.
+    WorkspaceClosed,
+    WorkspaceArchived,
+    /// Its process ended.
+    Exited,
+    /// Its launch, or the plan for it, failed.
+    FailedToStart,
+    /// The lifecycle is taking it down.
+    Leaving,
+    Suspending,
+}
+
+/// The page's view of every pane the machine knows of, read from the same
+/// decision that moves each: none before the first set of facts.
+pub fn projection(state: &State) -> Option<StartProjection> {
+    let facts = state.starts.facts.as_ref()?;
+    let known: BTreeSet<PaneId> = state.world.panes.keys().chain(facts.panes.keys()).copied().collect();
+    let panes = known
+        .into_iter()
+        .filter_map(|pane| {
+            let cause = decide(state, pane).cause;
+            let reach = reach(state, pane, cause)?;
+            let row = state.starts.rows.get(&pane);
+            let held = row.and_then(|row| match &row.stage {
+                Stage::Held { cause } => Some(cause),
+                _ => None,
+            });
+            let view = StartView {
+                run: row.map(|row| row.run),
+                reach,
+                cause,
+                can_wake: state.open() && state.world.panes.get(&pane).is_some_and(|world| super::capture::wake_blocked(state, &world.workspace, pane).is_none()),
+                missing_dir: match held {
+                    Some(Hold::MissingDir { dir }) => Some(dir.clone()),
+                    _ => None,
+                },
+                occupied: match held {
+                    Some(Hold::Occupied { registry }) => Some(*registry),
+                    _ => None,
+                },
+                permit: row.and_then(|row| permit_of(&row.stage)),
+            };
+            Some((pane, view))
+        })
+        .collect();
+    Some(StartProjection { seq: facts.seq, panes })
+}
+
+/// Whether the pane's agent can be reached: what the lifecycle does to it
+/// first — an archive known shows even over a process still running — then
+/// what its slot holds, then why it is not starting. None once it is gone.
+fn reach(state: &State, pane: PaneId, cause: Cause) -> Option<AgentReach> {
+    if cause == Cause::Gone {
+        return None;
+    }
+    if let Some(held) = held_down(state, pane) {
+        return reached(held);
+    }
+    match state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).map(|fact| &fact.slot) {
+        Some(Slot::Live { .. }) => Some(AgentReach::Running),
+        Some(Slot::Starting { .. }) => Some(AgentReach::Starting),
+        Some(Slot::Exited { .. }) => reached(Cause::Exited),
+        Some(Slot::Failed { .. }) => reached(Cause::Failed),
+        Some(Slot::Empty) | None => reached(cause),
+    }
+}
+
+/// Whether a pane held by `cause` can be reached.
+fn reached(cause: Cause) -> Option<AgentReach> {
+    let down = |why| Some(AgentReach::Down { why });
+    match cause {
+        Cause::Gone => None,
+        Cause::Archived => down(AgentDown::WorkspaceArchived),
+        Cause::Leaving => down(AgentDown::Leaving),
+        Cause::Suspending => down(AgentDown::Suspending),
+        Cause::Suspended => down(AgentDown::Suspended),
+        Cause::ProvisionFailed => down(AgentDown::ProvisioningFailed),
+        Cause::AgentUnavailable => down(AgentDown::AgentUnavailable),
+        Cause::Parked | Cause::PolicyPark => down(AgentDown::Parked),
+        Cause::MissingDir => down(AgentDown::WorktreeMissing),
+        // Owed nothing off screen: see `inactive`.
+        Cause::Inactive => down(AgentDown::WorkspaceClosed),
+        Cause::Exited | Cause::Occupied => down(AgentDown::Exited),
+        Cause::Failed | Cause::WakeFailed | Cause::PutBackRefused | Cause::PlanFailed | Cause::Choose => down(AgentDown::FailedToStart),
+        Cause::Running => Some(AgentReach::Running),
+        // Not known yet, or on its way up by itself.
+        Cause::Disabled
+        | Cause::Barrier
+        | Cause::SessionsDown
+        | Cause::Facts
+        | Cause::Active
+        | Cause::Context
+        | Cause::Catalog
+        | Cause::Restarting
+        | Cause::Restoring
+        | Cause::Creating
+        | Cause::Placement
+        | Cause::ForkPending
+        | Cause::ForkUndo
+        | Cause::PreparedPlan
+        | Cause::Starting
+        | Cause::Busy
+        | Cause::InFlight
+        | Cause::Size
+        | Cause::Lease
+        | Cause::Ready => Some(AgentReach::Starting),
+    }
 }
 
 /// What the lifecycle is doing to the pane, its team or its workspace that
@@ -858,7 +1029,8 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
                 Hold::MissingDir { .. } => Cause::MissingDir,
                 Hold::WakeFailed => Cause::WakeFailed,
                 Hold::PutBackRefused => Cause::PutBackRefused,
-                Hold::PlanFailed { .. } | Hold::Choose { .. } => Cause::PlanFailed,
+                Hold::PlanFailed { .. } => Cause::PlanFailed,
+                Hold::Choose { .. } => Cause::Choose,
                 Hold::Occupied { .. } => Cause::Occupied,
                 Hold::OpenFailed => Cause::Failed,
             };
@@ -1756,11 +1928,35 @@ fn refusal_of(cause: Cause) -> Refusal {
 /// id is handed out that no work stands behind. What held the pane after a
 /// wake that failed holds it no more.
 pub fn wake(state: &mut State, ask: AskId, pane: PaneId, fx: &mut Fx) {
-    let Some(fact) = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)) else {
-        return fx.answer(ask, Answer::refused(Refusal::Busy));
+    let Woken { row, decision, joined } = match woken(state, pane) {
+        Ok(woken) => woken,
+        Err(refusal) => return fx.answer(ask, Answer::refused(refusal)),
     };
+    let op = match ask_step(state, pane, row.clone(), &decision) {
+        Some(op) => op,
+        None => {
+            let Some(op) = joined else { unreachable!("a wake that would only wait is refused") };
+            state.starts.rows.insert(pane, row);
+            op
+        }
+    };
+    fx.answer(ask, Answer::Accepted { op, minted: Minted::default() });
+}
+
+/// What a wake by name would leave the pane's start with: its row, the one
+/// thing to do for it, and — when that sends nothing — the id the ask is
+/// told; or why it is refused. Read, nothing changed.
+pub(super) struct Woken {
+    row: StartRow,
+    decision: Decision,
+    joined: Option<OpId>,
+}
+
+/// See [`wake`]: what it would do, or why it is refused.
+pub(super) fn woken(state: &State, pane: PaneId) -> Result<Woken, Refusal> {
+    let Some(fact) = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)) else { return Err(Refusal::Busy) };
     if fact.idle == StartIdle::Ready {
-        return fx.answer(ask, Answer::refused(Refusal::NotFound));
+        return Err(Refusal::NotFound);
     }
     let written = matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
     // A new explicit ask: a refusal it met before no longer holds it. A
@@ -1775,16 +1971,15 @@ pub fn wake(state: &mut State, ask: AskId, pane: PaneId, fx: &mut Fx) {
         row.target = None;
     }
     let decision = judge(state, pane, Some(&row));
-    if let Some(op) = ask_step(state, pane, row.clone(), &decision) {
-        return fx.answer(ask, Answer::Accepted { op, minted: Minted::default() });
-    }
-    let op = match (row.step, attempt) {
-        (Some(step), _) => step,
-        (None, Some(run)) if written => run.0,
-        (None, _) => return fx.answer(ask, Answer::refused(refusal_of(decision.cause))),
+    let joined = match (row.step, attempt) {
+        (Some(step), _) => Some(step),
+        (None, Some(run)) if written => Some(run.0),
+        (None, _) => None,
     };
-    state.starts.rows.insert(pane, row);
-    fx.answer(ask, Answer::Accepted { op, minted: Minted::default() });
+    if !decision.next.sends() && joined.is_none() {
+        return Err(refusal_of(decision.cause));
+    }
+    Ok(Woken { row, decision, joined })
 }
 
 /// The person asks again for the plan of the attempt `run` whose build
