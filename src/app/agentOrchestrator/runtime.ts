@@ -185,8 +185,9 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
       const resumed = resume && { sessionId: resume.source.session, origin: resume.origin, retry: resume.retry };
       const built = await buildStartPlan(plugins, at.pane.agentType, factsOf(at.ws, at.pane, cwd), ctx, resumed, plan, stands);
       // What the card of this attempt says, should the machine hold its
-      // wake as failed.
-      if (typeof built === "object" && built.failed !== null) runView.notePlanFailure(pane, run, built.failed);
+      // wake as failed: this build's why — none for one that gave none —
+      // and only while its command stands, never over a newer one's.
+      if (stands()) runView.notePlanFailure(pane, run, typeof built === "object" ? built.failed : null);
       return built;
     },
     planOf: askedPlanOf,
@@ -309,6 +310,9 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   // machine can have said its last before a process is up.
   machine.subscribe(() => publish());
   sessions.subscribe(() => publish());
+  // The view of the deck as it stands, before anything moves: no wake is
+  // offered on a card the machine has not said it would take.
+  publish();
   void agents.ready().then(() => {
     booted = true;
     for (const listener of [...bootListeners]) listener();

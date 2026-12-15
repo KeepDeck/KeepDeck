@@ -98,7 +98,7 @@ function orchestratorOver(state: DeckState, store: DeckStore = createDeckStore(s
       return () => told.delete(listener);
     },
     hookEnded: () => {},
-    due: () => true,
+    due: (_id: CommandId): boolean => true,
     exitObserved: vi.fn(async (_report: ExitReport): Promise<Reply> => ({ kind: "unavailable" })),
   } satisfies LifecycleMachinePort;
   const processes = new Map<string, PaneSessionState>();
@@ -157,8 +157,11 @@ describe("a pane's start", () => {
 });
 
 describe("a pane's wake", () => {
-  it("is offered on its card only where the machine would take it", () => {
+  it("is offered on its card only where the machine would take it — none before it says", () => {
     const { orchestrator, machine, machineMoved } = orchestratorOver(ONE);
+    // No start view of the pane yet: the card offers nothing, as the
+    // team's Resume does not.
+    expect(orchestrator.getView().wakeRefused.has("pane-1")).toBe(true);
     const offered = (canWake: boolean) => {
       machine.snapshot = () => ({
         ...OPEN,
@@ -190,34 +193,45 @@ describe("a card's Try again and Leave it", () => {
 });
 
 describe("a wake by request that failed", () => {
-  it("is said on its card while the machine holds it so, in the words its own attempt's build gave — and no more once it is not", async () => {
+  /** pane-1, parked, its agent's resume hook throwing — its plan asked for
+   * by the machine's command for attempt 4, and the card read as the
+   * machine's start view says. */
+  async function failedBuild(options: { takenBack?: boolean } = {}) {
     const ws = teamedWorkspace("ws-1", ["pane-1"]);
     const parked = { ...ws, panes: ws.panes.map((pane) => ({ ...pane, idle: { reason: "parked" as const } })) };
+    let taken = false;
     const throwing = agentContribution({
       id: "claude",
       hooks: {
         "resume.plan": () => {
+          // Taken back while its hook ran, if the test says so.
+          taken = options.takenBack === true;
           throw new Error("the transcript store moved");
         },
       },
     });
-    const { orchestrator, machine, machineMoved } = orchestratorOver(deckState({ workspaces: [parked], activeId: "ws-1" }), undefined, throwing);
+    const run = orchestratorOver(deckState({ workspaces: [parked], activeId: "ws-1" }), undefined, throwing);
+    const { orchestrator, machine, machineMoved } = run;
+    machine.due = () => !taken;
     const facts = orchestrator.startFacts.current();
     const pane = facts.panes["pane-1"];
     const target = { workspace: "ws-1", instance: pane.instance, pane: "pane-1", run: 4, input: pane.input };
     const resume: Cmd = { kind: "preparePlan", target, mode: { kind: "resume", source: { agent: "claude", session: "s-1" }, origin: "manual", retry: false }, cwd: "/tmp" };
-    expect(await orchestrator.runState.runState.carry({ id: { op: 4, index: 1 }, owner: "runState", cmd: resume })).toEqual({
-      kind: "start",
-      result: { kind: "prepared", result: { kind: "failed" } },
-    });
-    const held = (run: number, wakeFailed: boolean) => {
+    const carried = await orchestrator.runState.runState.carry({ id: { op: 4, index: 1 }, owner: "runState", cmd: resume });
+    const held = (attempt: number, wakeFailed: boolean) => {
       machine.snapshot = () => ({
         ...OPEN,
-        starts: { seq: facts.seq, panes: { "pane-1": { run, reach: { kind: "down", why: "parked" }, cause: "parked", canWake: true, missingDir: null, wakeFailed, occupied: null, permit: null } } },
+        starts: { seq: facts.seq, panes: { "pane-1": { run: attempt, reach: { kind: "down", why: "parked" }, cause: "parked", canWake: true, missingDir: null, wakeFailed, occupied: null, permit: null } } },
       });
       machineMoved();
       return orchestrator.getView().wakeFailed["pane-1"];
     };
+    return { ...run, carried, held };
+  }
+
+  it("is said on its card while the machine holds it so, in the words its own attempt's build gave — and no more once it is not", async () => {
+    const { carried, held } = await failedBuild();
+    expect(carried).toEqual({ kind: "start", result: { kind: "prepared", result: { kind: "failed" } } });
     // Put back down, the attempt whose build failed: its own why.
     expect(held(4, true)).toContain("the transcript store moved");
     // Another attempt's failure — its folder could not be looked at — is
@@ -227,6 +241,25 @@ describe("a wake by request that failed", () => {
     expect(another).not.toContain("the transcript store moved");
     // Asked for again: nothing failed.
     expect(held(6, false)).toBeUndefined();
+  });
+
+  it("is not said in the words of an earlier ask's build once the person asks again — the same attempt failing another way", async () => {
+    const { orchestrator, held } = await failedBuild();
+    expect(held(4, true)).toContain("the transcript store moved");
+    // Asked again; the machine wakes it under the same attempt, and its
+    // folder cannot be looked at this time.
+    await orchestrator.resume("ws-1", "pane-1");
+    const again = held(4, true);
+    expect(again).toBeDefined();
+    expect(again).not.toContain("the transcript store moved");
+  });
+
+  it("is not said in the words of a build whose command was taken back while it ran", async () => {
+    const { carried, held } = await failedBuild({ takenBack: true });
+    expect(carried).toMatchObject({ kind: "start", result: { kind: "stale" } });
+    const said = held(4, true);
+    expect(said).toBeDefined();
+    expect(said).not.toContain("the transcript store moved");
   });
 });
 

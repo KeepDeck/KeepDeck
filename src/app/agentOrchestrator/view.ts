@@ -37,9 +37,10 @@ export interface RunViewStore {
   publish(): void;
   /** A start the person asked for refused, with the reason its card shows. */
   markWakeFailed(paneId: string, why: string): void;
-  /** Why the build of the pane's plan for its attempt `run` failed: what
-   * its card says while the machine holds that attempt's wake as failed. */
-  notePlanFailure(paneId: string, run: RunId, why: string): void;
+  /** Why the newest build of the pane's plan, for its attempt `run`,
+   * failed — none when it gave no why or did not fail: what its card says
+   * while the machine holds that attempt's wake as failed. */
+  notePlanFailure(paneId: string, run: RunId, why: string | null): void;
   /** Where this pane's continuation start has got to. The note carries the
    * moment the wait began, so a terminal mounted later still counts from the
    * right one. */
@@ -95,7 +96,8 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
         if (spec) specs[pane.id] = spec;
         const start = views[pane.id];
         if (start?.missingDir) blocked[pane.id] = start.missingDir;
-        if (start && !start.canWake) wakeRefused.add(pane.id);
+        // None offered before the machine says it would take one.
+        if (!start?.canWake) wakeRefused.add(pane.id);
         // Offered by the attempt held for it: what a retry names.
         if (start?.cause === "planFailed" && start.run != null) planFailed[pane.id] = start.run;
         if (start?.wakeFailed) {
@@ -133,7 +135,8 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
       refused.set(paneId, why);
     },
     notePlanFailure: (paneId, run, why) => {
-      failures.set(paneId, { run, why });
+      if (why === null) failures.delete(paneId);
+      else failures.set(paneId, { run, why });
     },
     markStartup: (paneId, note) => {
       startup.set(paneId, note);
@@ -141,7 +144,10 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
     startupNote: (paneId) => startup.get(paneId) ?? null,
     clearStartup: (paneId) => startup.delete(paneId),
     clearNotes(paneId) {
-      let changed = refused.delete(paneId);
+      // The person asks anew: what an earlier ask's build said is not this
+      // one's.
+      let changed = failures.delete(paneId);
+      changed = refused.delete(paneId) || changed;
       changed = startup.delete(paneId) || changed;
       return changed;
     },
