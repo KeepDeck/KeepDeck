@@ -399,10 +399,17 @@ export function createDeckCommands(
           break;
         case "clearConversation": {
           const { conversation } = cmd;
-          // The pane moves on: its old conversation is history now, sealed
-          // in the journal as its header showed it.
-          deck.setPaneSession(target.workspace, target.pane, null);
-          if (conversation) deck.landing(() => ports.facts.clearing(target.pane, conversation));
+          if (conversation) {
+            // The pane moves on: its old conversation is history now, sealed
+            // in the journal as its header showed it.
+            deck.setPaneSession(target.workspace, target.pane, null);
+            deck.landing(() => ports.facts.clearing(target.pane, conversation));
+          } else {
+            // A binding no conversation of the pane's stands behind — a
+            // server pane's, left from before: let go of, and the journal's
+            // record of that id, perhaps another pane's, left as it is.
+            deck.resetPaneSession(target.workspace, target.pane);
+          }
           break;
         }
       }

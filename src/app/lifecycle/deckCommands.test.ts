@@ -875,6 +875,26 @@ describe("a start's change of a pane's marker", () => {
     expect(deck.target().input).toBe(input);
   });
 
+  it("lets go of a server pane's binding with no conversation of its own behind it, and leaves the journal's record of that id as it was", async () => {
+    const deck = rig();
+    await deck.carry(workspace);
+    await deck.carry(team([member("pane-1", "lead"), member("pane-2", "impl", { location: { kind: "remote", endpoint: "ws://vps:4500" } })]));
+    const boundAt = "2026-12-01T00:00:00Z";
+    // The server pane left bound to a conversation a local pane now runs.
+    const now = deck.store.getSnapshot();
+    const left = (pane: Pane): Pane => (pane.id === "pane-2" ? { ...pane, session: { id: "s-1", boundAt } } : pane);
+    deck.actions.hydrate({ ...now, workspaces: now.workspaces.map((ws) => ({ ...ws, panes: ws.panes.map(left) })) });
+    deck.actions.setPaneSession("ws-a", "pane-1", { id: "s-1", boundAt });
+    const record = () => deck.store.getSnapshot().journal.records["ws-a"]?.find((row) => row.sessionId === "s-1");
+    expect(record()?.state).toBe("live");
+    const pane = (id: string) => deck.ws()?.panes.find((candidate) => candidate.id === id);
+    const target = { workspace: "ws-a", instance: deck.ws()?.instance ?? "", pane: "pane-2", run: 5, input: deck.facts.current().panes["pane-2"].input };
+    expect(await deck.carry({ kind: "setWake", target, edit: "clearConversation", expected: { kind: "ready" }, conversation: null })).toMatchObject({ kind: "applied" });
+    expect(pane("pane-2")?.session).toBeUndefined();
+    expect(pane("pane-1")?.session?.id).toBe("s-1");
+    expect(record()?.state).toBe("live");
+  });
+
   it("writes nothing, and is stale as of the newest facts, when the pane is not as the machine read it", async () => {
     const deck = await wakeRig({ reason: "parked" }, true);
     const was = deck.store.revision();
