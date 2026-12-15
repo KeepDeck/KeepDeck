@@ -172,6 +172,7 @@ describe("the page's start facts", () => {
 
     // A clearing named for another conversation is not this one's.
     change((p) => ({ ...p, session: bound }));
+    expect(one().input).toBe(before + 3);
     facts.clearing("pane-1", { agent: "claude", session: "s-0" });
     change(({ session: _session, ...p }) => p);
     expect(one().input).toBe(before + 4);
