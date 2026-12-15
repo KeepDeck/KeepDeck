@@ -45,6 +45,10 @@ describe("Corner", () => {
     expect([handle().style.left, handle().style.top]).toEqual(["40px", "120px"]);
   });
 
+  it("is hidden from assistive technology: a pointer's handle, the dividers that meet there are what it moves", () => {
+    expect(handle().getAttribute("aria-hidden")).toBe("true");
+  });
+
   it("draws no mark: its zone, the tip's anchor, is empty", () => {
     expect(zone().classList.contains("kd-tip__anchor")).toBe(true);
     expect(zone().childElementCount).toBe(0);
