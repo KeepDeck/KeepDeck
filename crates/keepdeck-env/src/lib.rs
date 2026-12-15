@@ -133,12 +133,14 @@ fn login_shell_path() -> Option<String> {
 
 /// What `probe` prints, as a `PATH`, if it says it within `wait`.
 ///
-/// Started as a helper, the leader of a group of its own: a hung rc file
-/// can't leak. On timeout the group is killed — the shell and whatever its rc
-/// started, which hold its stdout too — and the shell reaped, which closes
-/// the stdout and so ends the reader thread (vs. a bare `Command::output()`,
-/// whose worker would stay blocked reading a live process). What the shell
-/// left in its group when it ended goes as the helper is let go.
+/// Started as a helper, the leader of a group of its own: an rc file that
+/// hangs before the shell's stdout closes can't leak. On timeout the group is
+/// killed — the shell and whatever its rc started, which hold its stdout too
+/// — and the shell reaped, which closes the stdout and so ends the reader
+/// thread (vs. a bare `Command::output()`, whose worker would stay blocked
+/// reading a live process). Once its stdout closed in time, the shell's end
+/// is waited for with no deadline. What the shell left in its group when it
+/// ended goes as the helper is let go.
 fn said_path(mut probe: Command, wait: Duration) -> Option<String> {
     probe
         .stdin(Stdio::null())
@@ -319,22 +321,39 @@ mod tests {
     }
 
     /// A shell whose rc hangs, having started a child of its own: the
-    /// probe's deadline takes the child with the shell.
+    /// probe's deadline kills the child with the shell, at once. A child
+    /// only asked to stop — as the helper, let go, asks what is left of its
+    /// group — would say so before it went.
     #[test]
-    fn a_probe_out_of_time_takes_what_the_shell_started_with_it() {
+    fn a_probe_out_of_time_kills_what_the_shell_started_with_it() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("child");
+        let (pid, asked) = (dir.path().join("pid"), dir.path().join("asked"));
+        // Ready once it says its pid: by then a TERM would be heard.
+        let child = dir.path().join("child.sh");
+        std::fs::write(
+            &child,
+            format!(
+                "trap 'echo > \"{}\"; exit' TERM\necho $$ > \"{}\"\nwhile :; do sleep 1; done\n",
+                asked.display(),
+                pid.display(),
+            ),
+        )
+        .unwrap();
         let mut probe = Command::new("/bin/sh");
         probe
             .arg("-c")
-            .arg(format!("sleep 30 & echo $! > '{}'; wait", file.display()));
+            .arg(format!("/bin/sh \"{}\" & wait", child.display()));
         assert_eq!(said_path(probe, Duration::from_secs(1)), None);
-        let child: i32 = std::fs::read_to_string(&file)
-            .expect("the shell started its child before the deadline")
+        let child: i32 = std::fs::read_to_string(&pid)
+            .expect("the shell's child was ready before the deadline")
             .trim()
             .parse()
             .unwrap();
         assert!(gone(child), "the shell's child {child} outlived the probe");
+        assert!(
+            !asked.exists(),
+            "the shell's child was asked to stop, not killed by the deadline"
+        );
     }
 
     #[test]
