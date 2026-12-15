@@ -194,7 +194,12 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
     const stale = start({ kind: "stale", seq: ports.facts.seq() });
     if (!plan || !stands) return stale;
     const origin = cmd.mode.kind === "resume" ? cmd.mode.origin : null;
-    const launched = ports.launch({ workspace: target.workspace, pane, cwd: plan.cwd, cols: cmd.cols, rows: cmd.rows, permit: cmd.permit, owner: cmd.owner, open: id, origin });
+    // In the folder the machine's permit is for: a continued conversation's
+    // plan is built where it was recorded, and its pane can land elsewhere.
+    // A remote pane's permit names no folder; it runs where its plan was
+    // built for.
+    const cwd = cmd.dir ?? plan.cwd;
+    const launched = ports.launch({ workspace: target.workspace, pane, cwd, cols: cmd.cols, rows: cmd.rows, permit: cmd.permit, owner: cmd.owner, open: id, origin });
     if (!launched) return stale;
     // A launch whose slot no longer holds it has ended: told or not, no
     // end of it is reported any more.

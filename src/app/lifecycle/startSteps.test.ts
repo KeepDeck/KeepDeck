@@ -187,14 +187,23 @@ describe("the start steps, as the machine commands them", () => {
     });
   });
 
-  it("opens a pane by the plan the machine asked for, whichever command built it, in the folder it was built for", async () => {
+  it("opens a pane by the plan the machine asked for, whichever command built it, in the folder its permit is for", async () => {
     // A continued pane's plan is built by its resume or its fork, never by a
-    // plan step of its start.
+    // plan step of its start — where the conversation was recorded, which
+    // the team it lands on need not share.
     const { ports, carry } = rig();
     ports.planOf.mockReturnValue({ command: PLAN, cwd: "/repo/recorded" });
     expect(await carry(open, OPEN)).toEqual({ kind: "start", result: { kind: "handedOff", open: OPEN } });
     expect(ports.build).not.toHaveBeenCalled();
-    expect(ports.launch).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/repo/recorded" }));
+    expect(ports.launch).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/wt/kd-app-1", permit: 11 }));
+  });
+
+  it("opens a remote pane, whose permit names no folder, where its plan was built for", async () => {
+    const { ports, carry } = rig();
+    ports.planOf.mockReturnValue({ command: PLAN, cwd: "/srv/remote" });
+    const remote: Cmd = { ...open, owner: { kind: "remote", pane: "pane-1" }, dir: null };
+    expect(await carry(remote, OPEN)).toEqual({ kind: "start", result: { kind: "handedOff", open: OPEN } });
+    expect(ports.launch).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/srv/remote", owner: { kind: "remote", pane: "pane-1" } }));
   });
 
   it("marks a resumed launch with whose resume it is now, and is stale when nothing was there to open", async () => {
