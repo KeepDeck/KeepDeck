@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement, Fragment } from "react";
+import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -31,7 +31,7 @@ import { frameDoor, shownFrame, type FrameDoor } from "./stageFrames.test-suppor
 import { createStageGesture, type StageGesture, type StageGestureDeps } from "./stageGesture";
 import { GESTURE_TEAM as ASK, cornerAt, trackAt, zonesDoor, type CornerTracks, type DividerTrack } from "./stageGesture.test-support";
 import { createStageMeasure, type StageMeasures } from "./stageMeasure";
-import { useDeckDragCancel } from "./useDeckDragCancel";
+import { cancelDragOnDeck } from "./deckDragCancel";
 import { useDividerDrag } from "./useDividerDrag";
 
 /** The stage's area as the surface last measured it. */
@@ -160,6 +160,7 @@ const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 describe("useDividerDrag — a divider or a corner dragged on the stage, through the app's drag manager", () => {
   let root: Root;
   let drags: DragManager;
+  let stopWatch: () => void;
   let deck: DeckStore;
   let gesture: StageGesture;
   let frames: FrameDoor;
@@ -227,19 +228,13 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
     );
   }
 
-  /** The deck's own watch over the drag, as the app runs it. */
-  function Watch() {
-    useDeckDragCancel(deck);
-    return null;
-  }
-
   /** The stage as the app mounts it: under the page's drag manager and the
-   * runtime's gesture, the deck watching the drag. */
+   * runtime's gesture. */
   const app = (mounted = true) =>
     createElement(
       AppRuntimeProvider,
       { runtime: { stageGesture: gesture } },
-      createElement(DragManagerProvider, { manager: drags }, createElement(Fragment, null, createElement(Watch), mounted ? createElement(Stage) : null)),
+      createElement(DragManagerProvider, { manager: drags }, mounted ? createElement(Stage) : null),
     );
 
   beforeEach(() => {
@@ -264,6 +259,8 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
         viewByWs: { "ws-1": { teamOpen: "team-1" } },
       }),
     );
+    // The deck's own watch over the drag, as the app runs it.
+    stopWatch = cancelDragOnDeck(deck, drags);
     disposals = [];
     frames = frameDoor();
     measure = createStageMeasure();
@@ -281,6 +278,7 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
 
   afterEach(() => {
     act(() => root.unmount());
+    stopWatch();
     // The press let go: the release a cancelled gesture swallows is spent.
     window.dispatchEvent(pointerEvent("pointerup"));
     gesture.dispose();

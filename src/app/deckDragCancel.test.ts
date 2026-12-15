@@ -1,30 +1,18 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeckAction } from "../domain/deck";
 import { deckState, workspace } from "../domain/deck/reducer.testSupport";
-import {
-  createDragManager,
-  DragManagerProvider,
-  type CancelReason,
-  type DragManager,
-} from "../ui/dragManager";
+import { createDragManager, type CancelReason, type DragManager } from "../ui/dragManager";
 import { pointerEvent } from "../ui/dragManager.test-support";
+import { cancelDragOnDeck } from "./deckDragCancel";
 import { createDeckStore, type DeckStore } from "./deckStore";
-import { useDeckDragCancel } from "./useDeckDragCancel";
 
 const AT = "2026-01-01T00:00:00Z";
 
-function Watch({ deck }: { deck: DeckStore }) {
-  useDeckDragCancel(deck);
-  return null;
-}
-
-describe("useDeckDragCancel — the deck ends the app's pointer drag when it moves what the drag stands on", () => {
-  let root: Root;
+describe("cancelDragOnDeck — the deck ends the app's pointer drag when it moves what the drag stands on", () => {
   let deck: DeckStore;
   let drags: DragManager;
+  let stop: () => void;
   let cancels: CancelReason[];
   /** How the gesture's starter ends it quietly; none for a press refused. */
   let end: (() => void) | null;
@@ -42,14 +30,11 @@ describe("useDeckDragCancel — the deck ends the app's pointer drag when it mov
       }),
     );
     drags = createDragManager();
-    root = createRoot(document.body.appendChild(document.createElement("div")));
-    act(() =>
-      root.render(createElement(DragManagerProvider, { manager: drags }, createElement(Watch, { deck }))),
-    );
+    stop = cancelDragOnDeck(deck, drags);
   });
 
   afterEach(() => {
-    act(() => root.unmount());
+    stop();
     end?.();
     // The press let go: the release a cancelled gesture swallows is spent.
     window.dispatchEvent(pointerEvent("pointerup"));
@@ -66,7 +51,7 @@ describe("useDeckDragCancel — the deck ends the app's pointer drag when it mov
       onCancel: (_frame, reason) => cancels.push(reason),
     });
   };
-  const dispatch = (action: DeckAction) => act(() => void deck.dispatch(action));
+  const dispatch = (action: DeckAction) => void deck.dispatch(action);
   const order = () => deck.getSnapshot().workspaces.map((ws) => ws.id);
 
   it("ends the drag when another workspace comes to the front", () => {
@@ -100,8 +85,8 @@ describe("useDeckDragCancel — the deck ends the app's pointer drag when it mov
     expect(drags.current()).not.toBeNull();
   });
 
-  it("stops weighing the deck once it is gone", () => {
-    act(() => root.render(createElement(DragManagerProvider, { manager: drags }, null)));
+  it("stops weighing the deck once stopped", () => {
+    stop();
     startGesture();
     dispatch({ type: "selectWorkspace", id: "ws-2" });
     expect(cancels).toEqual([]);

@@ -27,6 +27,8 @@ import { createApplicationController } from "./applicationController";
 import { createAgentDoors } from "./agentDoors";
 import { createDeckPersistence } from "./deckPersistence";
 import { createDeckStore } from "./deckStore";
+import { cancelDragOnDeck } from "./deckDragCancel";
+import { createDragManager } from "../ui/dragManager";
 import { titleAgentOf } from "./titleAgent";
 import {
   DownloadManager,
@@ -216,6 +218,11 @@ export function createAppRuntime(
    * plugin can be installed or removed while the deck is up. */
   const agentLabels = () => plugins.pluginRegistries.agents.list().map(({ entry }) => titleAgentOf(entry));
   const deckStore = createDeckStore(undefined, agentLabels);
+  // The page life's one owner of pointer drags: one session for the whole
+  // app, whichever view starts it — ended when the deck moves what it
+  // stands on.
+  const drags = createDragManager();
+  const stopDragCancel = cancelDragOnDeck(deckStore, drags);
   const paneInputFocus = createPaneInputFocusController();
   // The window's terminals, claimed at the start: what they tell reaches
   // the session registry and the panes' entry lane.
@@ -696,6 +703,7 @@ export function createAppRuntime(
     plugins,
     spawnPlugins,
     deckStore,
+    drags,
     deckPersistence,
     spawnContext,
     worktrees,
@@ -880,6 +888,7 @@ export function createAppRuntime(
       journalPersistence.dispose();
       sessionBinding?.dispose();
       deckPersistence.dispose();
+      stopDragCancel();
     },
     orchestrator,
     /** The boards as the page holds them, and the doors a person's
