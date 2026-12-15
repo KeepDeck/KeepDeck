@@ -158,8 +158,8 @@ const keepdeckV2 = (ctx: LaunchPorts): OpencodeLaunch => ({
  * in both modes, and the worker's environment carries nothing about it.
  *
  * Per pane, not per agent: the mode is a choice made at each spawn. On a
- * REMOTE pane it reaches nobody — an `attach` client does not load the
- * plugins its own config names.
+ * REMOTE pane it reaches nobody — a client of a remote server does not load
+ * the plugins its own config names.
  *
  * The flag itself is not here: it belongs to each launch's arguments, in the
  * place that launch has always put it.
@@ -268,17 +268,34 @@ const invocationV2 = part((input, draft) => {
 });
 
 /**
- * A remote pane: THIS process is the local `opencode attach` thin client (the
- * agent runs in `opencode serve` on the box). `attach` is a subcommand that
- * REPLACES the normal invocation, so the launch is settled here — no `-s`,
- * no fork surgery: session continuity is the server's job.
+ * A remote pane: THIS process is a local thin client of the opencode server
+ * on the box, where the agent runs. The client REPLACES the normal
+ * invocation, so the launch is settled here — no `-s`, no fork surgery:
+ * session continuity is the server's job.
  *
- * It gets nothing local: no config dir, no skills, no warm-up — `attach`
- * loads none of them, so they would only be a directory warmed for nothing.
+ * It gets nothing local: no config dir, no skills, no warm-up — a thin
+ * client loads none of them, so they would only be a directory warmed for
+ * nothing. Its plugin and servers are the server's, from the server's own
+ * environment.
+ *
+ * 1.x: the `attach <url>` subcommand.
  */
 const remoteAttach = (endpoint: string) =>
   part((input, draft) => {
     draft.args.push("attach", endpoint, ...yoloSwitch(input, draft, YOLO_SWITCH));
+  });
+
+/**
+ * 2.x has no `attach`: the root reads it as a directory and exits. Its
+ * client is the root itself with `--server <url>`
+ * (packages/cli/src/commands/commands.ts:22-28 at v2.5.1), never beside
+ * `--standalone`, which it refuses (services/server-connection.ts:32-33).
+ * The YOLO switch works there: the TUI answers the server's asks itself
+ * (commands/handlers/default.ts:133).
+ */
+const remoteServer = (endpoint: string) =>
+  part((input, draft) => {
+    draft.args.push("--server", endpoint, ...yoloSwitch(input, draft, YOLO_SWITCH));
   });
 
 /** Which launch this pane gets, and whether it settles the invocation whole
@@ -296,13 +313,12 @@ export function launchFor(
   input: LaunchInput,
 ): { launch: OpencodeLaunch; settles: boolean } {
   const shared = [keepdeckServerPlugin(ctx), mcpServers, permissionMode];
+  const v2 = generationOf(input.cliVersion) === 2;
   if (input.target?.kind === "nativeServer") {
-    return {
-      launch: composed(...shared, remoteAttach(input.target.endpoint)),
-      settles: true,
-    };
+    const remote = v2 ? remoteServer : remoteAttach;
+    return { launch: composed(...shared, remote(input.target.endpoint)), settles: true };
   }
-  if (generationOf(input.cliVersion) === 2) {
+  if (v2) {
     return { launch: composed(keepdeckV2(ctx), permissionMode, skillsInConfig, invocationV2), settles: false };
   }
   return {
@@ -324,7 +340,7 @@ export function render(draft: LaunchDraft, output: SpawnPlanOutput): void {
 }
 
 /** Everything a launch of this CLI carries before a session is named; true
- * when the launch is settled whole (remote attach). */
+ * when the launch is settled whole (a remote pane). */
 export async function stageLaunch(
   ctx: LaunchPorts,
   input: LaunchInput,

@@ -604,7 +604,7 @@ describe("opencode plugin hooks", () => {
   });
 
   it("gives a remote pane nothing local: no config dir, no skills, on either generation", async () => {
-    // `attach` loads none of it, so a config dir handed to a thin client was a
+    // A thin client loads none of it, so a config dir handed to one was a
     // directory nobody opens. The plugin and servers still travel (see below).
     const agent = activate("/App/resources");
     const target = { kind: "nativeServer" as const, endpoint: "http://vps:4096" };
@@ -696,6 +696,33 @@ describe("opencode plugin hooks", () => {
     // the ways. Said here rather than asserted — this test can only see the
     // envelope leave, and what happens to it was established elsewhere.
     expect(Object.fromEntries(spawn.env).OPENCODE_CONFIG_CONTENT).toBeDefined();
+  });
+
+  it("on 2.x, a nativeServer target becomes `--server <ep>` — 2.x has no `attach` — never `--standalone`", async () => {
+    const agent = activate("/App/resources");
+    const target = { kind: "nativeServer" as const, endpoint: "http://vps:4096" };
+    const v2 = { ...input, target, cliVersion: "opencode v2.5.1" };
+
+    const spawn = output();
+    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")(v2, spawn);
+    expect(spawn.args).toEqual(["--server", "http://vps:4096"]);
+
+    const resume = output();
+    await present(agent.hooks["resume.plan"], "the resume.plan hook")({ ...v2, sessionId: "ses_x" }, resume);
+    expect(resume.args).toEqual(["--server", "http://vps:4096"]);
+
+    const fork = output();
+    await present(agent.hooks["fork.plan"], "the fork.plan hook")(
+      { ...v2, cwd: "/t", sessionId: "ses_x", sourceCwd: "/src" },
+      fork,
+    );
+    expect(fork.args).toEqual(["--server", "http://vps:4096"]);
+
+    // The TUI answers the server's asks itself, so YOLO holds remotely.
+    const yolo = output();
+    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...v2, yolo: true }, yolo);
+    expect(yolo.args).toEqual(["--server", "http://vps:4096", "--dangerously-skip-permissions"]);
+    expect(yolo.yolo).toBe(true);
   });
 
   it("honors YOLO on remote attach (global flag, last)", async () => {
