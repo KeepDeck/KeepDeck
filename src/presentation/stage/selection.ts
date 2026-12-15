@@ -16,7 +16,9 @@ import { shownSelection } from "./onStage";
 /** The workspace whose selection `action` settles in `next`, the deck it
  * made — and whether the person lands on it (a workspace put on screen, a
  * team opened: given the first pane shown when it had none) — or null for
- * a transition that moves nobody off the stage. */
+ * a transition that moves nobody off the stage. A pane brought back off
+ * the shelf moves nobody: the selection stays where it stood, as an Undo
+ * that brings panes back without the keyboard leaves it. */
 function settledBy(next: DeckState, action: DeckAction): { wsId: string; landing: boolean } | null {
   switch (action.type) {
     case "selectWorkspace":
@@ -27,8 +29,9 @@ function settledBy(next: DeckState, action: DeckAction): { wsId: string; landing
       return { wsId: next.activeId, landing: true };
     case "openTeam":
       return { wsId: action.wsId, landing: true };
-    case "closeAgent":
     case "toggleMinimize":
+      return next.viewByWs[action.wsId]?.minimized?.includes(action.paneId) ? { wsId: action.wsId, landing: false } : null;
+    case "closeAgent":
     case "moveSuspendedToTray":
       return { wsId: action.wsId, landing: false };
     default:
@@ -38,14 +41,16 @@ function settledBy(next: DeckState, action: DeckAction): { wsId: string; landing
 
 /** `action` taken on `state` (`deckReducer`), and the selection of the
  * workspace it settles (`settledBy`) put among the panes the stage shows
- * after it (`shownSelection`). The same state back for a transition that
- * changed nothing. */
+ * after it (`shownSelection`). A landing settles it though the deck stood
+ * as it asks — the team opened again, its workspace on screen already; any
+ * other transition that changed nothing hands the same state back, as does
+ * a landing whose selection stands. */
 export function deckTransition(state: DeckState, action: DeckAction): DeckState {
   const next = deckReducer(state, action);
-  if (next === state) return next;
   const settled = settledBy(next, action);
-  const ws = settled === null ? undefined : findWorkspace(next.workspaces, settled.wsId);
-  if (settled === null || ws === undefined) return next;
+  if (settled === null || (next === state && !settled.landing)) return next;
+  const ws = findWorkspace(next.workspaces, settled.wsId);
+  if (ws === undefined) return next;
   const view = next.viewByWs[settled.wsId];
   return deckReducer(next, { type: "selectPane", wsId: settled.wsId, paneId: shownSelection(stagePanes(ws, view), view, settled.landing) });
 }

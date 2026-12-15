@@ -83,6 +83,8 @@ describe("deckTransition — the deck's transition with its selection settled in
     expect(selectedAfter(deckOn({ minimized: ["a-2"] }), open)).toBe("a-3");
     // Team-2's maximize, kept while team-1 was open, comes back with it.
     expect(selectedAfter(deckOn({ select: "a-2", focus: ["a-4"] }), open)).toBe("a-4");
+    // Opened again, though open already: the landing is the person's all the same.
+    expect(selectedAfter(deckOn(ON_TEAM_2), open)).toBe("a-2");
   });
 
   it("gives a workspace put on screen its first pane shown when it had none — and nothing at its cards", () => {
@@ -139,6 +141,12 @@ describe("deckTransition — the deck's transition with its selection settled in
     const start = deckOn({ ...ON_TEAM_2, minimized: ["a-3"] });
     expect(selectedAfter(start, { type: "selectPane", wsId: "a", paneId: "a-3" })).toBe("a-3");
     expect(selectedAfter(start, { type: "selectPane", wsId: "a", paneId: "a-3" }, { type: "toggleMinimize", wsId: "a", paneId: "a-3" })).toBe("a-3");
+  });
+
+  it("leaves the selection where it stood when a pane comes back off the shelf — as an Undo brings panes back without the keyboard", () => {
+    // a-2 highlighted under a-4's maximize: a-3 back on the grid moves it nowhere.
+    const start = deckOn({ ...ON_TEAM_2, select: "a-2", focus: ["a-4"], minimized: ["a-3"] });
+    expect(selectedAfter(start, { type: "toggleMinimize", wsId: "a", paneId: "a-3" })).toBe("a-2");
   });
 
   it("hands the same state back for a transition that changed nothing", () => {
