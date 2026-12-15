@@ -1,5 +1,6 @@
 //! `keepdeck-proc` — the helper processes the app starts outside its terminal
-//! sessions: git, a CLI's version probe or warm-up, a plugin's rpc server.
+//! sessions: git, a CLI's version probe or warm-up, a plugin's rpc server,
+//! the login shell asked for its `PATH`.
 //!
 //! Each one leads a process group of its own, so a kill reaches whatever it
 //! started too — a diff driver, a filter, a node child — which a kill of the
