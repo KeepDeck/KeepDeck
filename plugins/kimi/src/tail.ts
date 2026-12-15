@@ -12,21 +12,24 @@ import {
 } from "@keepdeck/plugin-api";
 import { kimiQuestionWatches } from "./questions";
 
-type WireRecord = Readonly<Record<string, unknown>>;
+export type WireRecord = Readonly<Record<string, unknown>>;
 
 /** A wire line is any JSON object. */
 function isWireRecord(value: unknown): value is WireRecord {
   return isJsonRecord(value);
 }
 
-/** Kimi 0.40.1's durable MAIN-agent lifecycle, not its ambiguous Stop hook.
- * Stop runs on children too, and is suppressed after a Stop continuation.
- * The wire records the actual ending in both cases. Never carry prompt text. */
+/** Only lifecycle metadata from the main agent. Goal objectives, reasons,
+ * tool output and prompt text stay in Kimi's journal. */
 const watches: readonly TailWatch[] = [
   { match: [{ key: "type", equals: "turn.prompt" }, { key: "agentId", equals: "main" }],
     keep: ["type", "agentId", "time"], lane: "status" },
   { match: [{ key: "type", equals: "turn.ended" }, { key: "agentId", equals: "main" }],
-    keep: ["type", "agentId", "time", "reason", "error.name", "error.message"], lane: "status" },
+    keep: ["type", "agentId", "time", "reason", "continuation", "error.name", "error.message"], lane: "status" },
+  ...["goal.create", "goal.update", "goal.clear"].map((type): TailWatch => ({
+    match: [{ key: "type", equals: type }, { key: "agentId", equals: "main" }],
+    keep: ["type", "agentId", "time", "status"], lane: "status",
+  })),
   ...["task.started", "task.terminated"].map((type): TailWatch => ({
     match: [{ key: "type", equals: type }, { key: "agentId", equals: "main" }],
     keep: ["type", "agentId", "time", "info.taskId", "info.detached"], lane: "status",
@@ -59,16 +62,21 @@ export function kimiPermissionMode(mode: unknown): AgentPermissionMode | null {
   }
 }
 
+export function mainRecordTime(record: WireRecord): number | null {
+  const at = record.time;
+  return record.agentId === "main" && typeof at === "number" && Number.isFinite(at) && at >= 0 ? at : null;
+}
+
 export const kimiRecords = {
   watches,
   read(record: WireRecord): AgentStatusEvent | null {
-    const at = record.time;
-    if (record.agentId !== "main" || typeof at !== "number" || !Number.isFinite(at) || at < 0) return null;
+    const at = mainRecordTime(record);
+    if (at === null) return null;
     switch (record.type) {
       case "turn.prompt": return { kind: "turn-observed", at };
       case "turn.ended":
         switch (record.reason) {
-          case "completed": return { kind: "turn-end", at };
+          case "completed": return record.continuation === "turn" ? { kind: "parked", at } : { kind: "turn-end", at };
           case "cancelled":
           case "blocked": return { kind: "interrupted", at, scope: "main" };
           case "failed": return turnFailedEvent(at, record["error.name"], record["error.message"]);
@@ -90,7 +98,8 @@ export const kimiRecords = {
     }
   },
   // Correlated by the status normalizer, not a stateless record reader.
-  ignores: (record: WireRecord) => record.type === "context.append_loop_event",
+  ignores: (record: WireRecord) => record.type === "context.append_loop_event" ||
+    record.type === "goal.create" || record.type === "goal.update" || record.type === "goal.clear",
 } satisfies Pick<SessionTailDialect<JsonlRequest, WireRecord>, "watches" | "read" | "ignores">;
 
 /** Reuse history's discovery for a resumed pane whose SessionStart was missed. */

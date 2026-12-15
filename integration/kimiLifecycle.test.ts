@@ -23,6 +23,42 @@ function setup() {
 }
 
 describe("Kimi lifecycle through the real status tracker", () => {
+  it("keeps an active goal open across separate polls and waits for the final notification turn", () => {
+    const { wire, activity } = setup();
+    wire({ type: "goal.create", time: 90 }, { type: "turn.prompt", time: 100 });
+    wire({ type: "goal.update", time: 150, tokensUsed: 60 },
+      { type: "turn.ended", time: 200, reason: "completed", continuation: "none" });
+    expect(activity()?.state).toBe("working");
+    wire({ type: "turn.prompt", time: 202 });
+    wire({ type: "goal.update", time: 300, status: "complete" }, { type: "goal.clear", time: 300 });
+    expect(activity()?.state).toBe("working");
+    wire({ type: "turn.ended", time: 310, reason: "completed", continuation: "turn" });
+    expect(activity()?.state).toBe("working");
+    wire({ type: "turn.prompt", time: 311 }, { type: "turn.ended", time: 400, reason: "completed" });
+    expect(activity()).toEqual({ state: "done", at: 400, interrupted: false });
+  });
+
+  it.each(["blocked", "paused", "complete", "clear"])("releases a held end when a goal becomes %s between turns", (status) => {
+    const { wire, activity } = setup();
+    wire({ type: "turn.prompt", time: 100 }, { type: "goal.update", time: 110, status: "active" });
+    wire({ type: "turn.ended", time: 200, reason: "completed" });
+    expect(activity()?.state).toBe("working");
+    wire({ type: status === "clear" ? "goal.clear" : "goal.update", time: 210, status });
+    expect(activity()).toEqual({ state: "done", at: 210, interrupted: false });
+  });
+
+  it("does not hold cancellation or failure, or carry the goal into the next request", () => {
+    const { wire, activity } = setup();
+    wire({ type: "goal.create", time: 80 }, { type: "turn.prompt", time: 100 },
+      { type: "turn.ended", time: 150, reason: "cancelled" });
+    expect(activity()).toMatchObject({ state: "done", interrupted: true });
+    wire({ type: "goal.update", time: 160, status: "active" }, { type: "turn.prompt", time: 170 },
+      { type: "turn.ended", time: 180, reason: "failed" });
+    expect(activity()?.state).toBe("failed");
+    wire({ type: "turn.prompt", time: 190 }, { type: "turn.ended", time: 200, reason: "completed" });
+    expect(activity()).toEqual({ state: "done", at: 200, interrupted: false });
+  });
+
   it("ignores Stop until the main agent's wire reports completion", () => {
     const { tracker, hook, wire, activity } = setup();
     hook("UserPromptSubmit", 100);

@@ -34,6 +34,18 @@ describe("the mode kimi's main agent says it runs in", () => {
 });
 
 describe("Kimi's main wire lifecycle", () => {
+  it("projects goal state and continuation without the objective, reasons or model output", () => {
+    for (const type of ["goal.create", "goal.update", "goal.clear"]) {
+      const row = { type, agentId: "main", time: 100, status: "paused" };
+      expect(project({ ...row, objective: "private", reason: "private", tokensUsed: 123 })).toEqual(row);
+      expect(project({ ...row, agentId: "child" })).toBeNull();
+    }
+    const end = { type: "turn.ended", agentId: "main", time: 200, reason: "completed", continuation: "turn" };
+    expect(project({ ...end, response: "private" })).toEqual(end);
+    expect(kimiRecords.read(end)).toEqual({ kind: "parked", at: 200 });
+    expect(kimiRecords.read({ ...end, reason: "cancelled" })?.kind).toBe("interrupted");
+  });
+
   it("carries only main-agent metadata, never prompts or task output", () => {
     expect(project({ type: "turn.prompt", agentId: "main", time: 100, input: ["private"] }))
       .toEqual({ type: "turn.prompt", agentId: "main", time: 100 });

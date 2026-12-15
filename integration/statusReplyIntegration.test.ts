@@ -15,6 +15,7 @@ import {
 } from "../plugins/codex/src/status";
 import { createAgentStatusTracker } from "../src/app/agentStatusTracker";
 import { activateCodex } from "../plugins/codex/src/index.testSupport";
+import { attributeKimiEvent, kimiProgram, normalizeKimiStatus } from "../plugins/kimi/src/status";
 import { activityTransition } from "../src/domain/status/transition";
 import {
   createAgentStatusChannel,
@@ -195,6 +196,93 @@ describe("Claude Code terminal lifecycle", () => {
     h.emit("Stop", 160, false, { background_tasks: [] });
     h.emit("KeepDeckTurnComplete", 170);
     expect(h.activity()).toEqual({ state: "done", at: 170, interrupted: false });
+  });
+});
+
+describe("Kimi terminal lifecycle", () => {
+  const kimi = {
+    agent: "kimi", version: "2.10.1",
+    status: { program: kimiProgram, normalize: normalizeKimiStatus, attribute: attributeKimiEvent },
+  };
+  const root = { app: "kimi-code" };
+  const session = async () => {
+    const h = await setup(kimi, false);
+    const wire = (...records: Record<string, unknown>[]) => h.tracker.report("pane", {
+      agent: "kimi", kind: "store.batch", records: records.map((r) => ({ agentId: "main", ...r })),
+    });
+    return { ...h, wire };
+  };
+
+  it("can finish and reopen foreground work on OSC alone, even two milliseconds later", async () => {
+    const h = await session();
+    h.program("idle", 100, root);
+    expect(h.activity()?.state).toBe("ready");
+    h.program("working", 110, root);
+    h.program("working", 120, root);
+    h.program("done", 130, { ...root, id: "agent" });
+    expect(h.activity()).toEqual({ state: "working", since: 110 });
+    h.program("done", 200, root);
+    expect(h.activity()?.state).toBe("done");
+    h.program("working", 202, root);
+    expect(h.activity()).toEqual({ state: "working", since: 202 });
+    h.program("idle", 250, root);
+    expect(h.activity()).toEqual({ state: "done", at: 250, interrupted: true });
+    h.program("working", 300, root);
+    h.program("error", 320, root);
+    h.program("idle", 330, root);
+    expect(h.activity()?.state).toBe("failed");
+  });
+
+  it("holds the terminal result between goal turns, then accepts the final wire ending", async () => {
+    const h = await session();
+    h.program("working", 100, root);
+    h.emit("UserPromptSubmit", 120);
+    h.wire({ type: "goal.create", time: 90 }, { type: "turn.prompt", time: 95 });
+    h.program("done", 200, root);
+    h.program("working", 202, root);
+    h.wire({ type: "turn.ended", time: 198, reason: "completed", continuation: "none" });
+    h.wire({ type: "turn.prompt", time: 201 });
+    h.program("done", 450, root);
+    expect(h.activity()?.state).toBe("working");
+    h.wire({ type: "goal.update", time: 400, status: "complete" }, { type: "goal.clear", time: 401 },
+      { type: "turn.ended", time: 440, reason: "completed" });
+    expect(h.activity()).toEqual({ state: "done", at: 440, interrupted: false });
+    expect(h.states.filter((s) => s === "done")).toHaveLength(1);
+  });
+
+  it("keeps a detached process visible when the main wire arrives after OSC done", async () => {
+    const h = await session();
+    h.program("working", 100, root);
+    h.program("done", 200, root);
+    const task = { "info.detached": true, "info.taskId": "process" };
+    h.wire({ type: "turn.prompt", time: 110 }, { type: "task.started", time: 130, ...task },
+      { type: "turn.ended", time: 195, reason: "completed", continuation: "background" });
+    expect(h.activity()?.state).toBe("working");
+    h.program("working", 320, root);
+    h.wire({ type: "task.terminated", time: 300, ...task }, { type: "turn.prompt", time: 305 });
+    expect(h.activity()?.state).toBe("working");
+    h.program("done", 500, root);
+    expect(h.activity()).toEqual({ state: "done", at: 500, interrupted: false });
+  });
+
+  it("keeps delayed question calls and endings from overruling the current terminal phase", async () => {
+    const h = await session();
+    h.program("working", 100, root);
+    h.program("blocked", 140, { ...root, reason: "question" });
+    expect(h.activity()).toMatchObject({ state: "waiting", reason: "question" });
+    h.program("working", 180, root);
+    h.wire({ type: "context.append_loop_event", time: 130, "event.type": "tool.call",
+      "event.name": "AskUserQuestion", "event.toolCallId": "q" });
+    expect(h.activity()).toEqual({ state: "working", since: 180 });
+    h.program("done", 200, root);
+    h.program("working", 210, root);
+    h.wire({ type: "turn.ended", time: 195, reason: "completed" });
+    h.program("blocked", 220, { ...root, reason: "permission" });
+    expect(h.activity()).toMatchObject({ state: "waiting", reason: "permission" });
+    h.program("clear", 225, { app: null });
+    h.emit("PermissionResult", 230, false, { agent_id: "main" });
+    h.wire({ type: "turn.ended", time: 240, reason: "completed" });
+    expect(h.activity()?.state).toBe("done");
   });
 });
 
