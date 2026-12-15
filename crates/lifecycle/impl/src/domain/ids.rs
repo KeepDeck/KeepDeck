@@ -65,6 +65,11 @@ impl Counter {
         Counter(taken.into_iter().max().map_or(1, |max| max + 1))
     }
 
+    /// The number the counter gives next: none below it is given again.
+    pub fn upcoming(self) -> u64 {
+        self.0
+    }
+
     /// The next number, and the counter past it.
     pub fn next(self) -> (u64, Counter) {
         (self.0, Counter(self.0 + 1))

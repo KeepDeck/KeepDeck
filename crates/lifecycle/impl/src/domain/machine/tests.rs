@@ -2,7 +2,7 @@
 //! plays the world: it hands the machine the events its effects and owners
 //! would send, one step at a time or all of them until nothing is owed.
 
-use super::snapshot::{snapshot, Due, PanePhase, TeamGates, TeamPhase, WorkspacePhase};
+use super::snapshot::{snapshot, Due, Operations, PanePhase, Snapshot, TeamGates, TeamPhase, WorkspacePhase};
 use super::*;
 use crate::domain::command::{Cmd, Outcome, Revision, Why};
 use crate::domain::journal::{Discard, Entry, Step, Target, Work};
@@ -74,12 +74,14 @@ struct Sim {
     /// Every cleanup step the world carried out, and every command an owner did.
     cleaned: Vec<Clean>,
     carried: Vec<Cmd>,
+    /// While set, no removal of an entry from the journal lands.
+    keep_entries: bool,
 }
 
 impl Sim {
     fn new(journal: Vec<Entry>) -> Sim {
         let disk = journal.iter().map(|entry| (entry.op, entry.clone())).collect();
-        Sim { state: State::start(journal), log: Vec::new(), asks: 0, revision: 0, sessions: 0, disk, cleaned: Vec::new(), carried: Vec::new() }
+        Sim { state: State::start(journal), log: Vec::new(), asks: 0, revision: 0, sessions: 0, disk, cleaned: Vec::new(), carried: Vec::new(), keep_entries: false }
     }
 
     fn booted_with(deck: DeckFacts, journal: Vec<Entry>) -> Sim {
@@ -200,6 +202,7 @@ impl Sim {
                     self.disk.insert(op, *entry);
                     self.send(Event::JournalWritten { op, attempt, result: Ok(()) });
                 }
+                Effect::RemoveJournal { .. } if self.keep_entries => {}
                 Effect::RemoveJournal { op, attempt } => {
                     self.disk.remove(&op);
                     self.send(Event::JournalRemoved { op, attempt, result: Ok(()) });
@@ -3857,6 +3860,114 @@ fn a_seat_on_a_team_of_another_workspace_is_refused_as_not_found() {
     let mut sim = Sim::booted();
     let ask = sim.intent(Intent::Seat { workspace: WorkspaceId("elsewhere".into()), team: team("r"), member: draft() });
     assert_eq!(sim.refusal(ask), Some(Refusal::NotFound));
+}
+
+// ---------------------------------------------------------------- which operations are over
+
+#[test]
+fn an_operation_is_over_once_its_entry_is_off_the_journal_and_not_before() {
+    let mut sim = Sim::booted();
+    let before = snapshot(&sim.state).operations;
+    let ask = sim.close(close_agent(2));
+    sim.write_journals();
+    let op = sim.accepted_op(ask);
+    // A snapshot from before it was begun says nothing of it.
+    assert!(op >= before.begun_below, "{before:?}");
+    let begun = snapshot(&sim.state).operations;
+    assert!(op < begun.begun_below, "{begun:?}");
+    assert_eq!(begun.open, [op]);
+    // Its work done, its entry still on the journal: not over.
+    sim.keep_entries = true;
+    sim.drive();
+    assert!(sim.owed().iter().any(|effect| matches!(effect, Effect::RemoveJournal { op: removing, .. } if *removing == op)), "{:?}", sim.owed());
+    assert_eq!(snapshot(&sim.state).operations.open, [op]);
+    sim.keep_entries = false;
+    sim.drive();
+    let over = snapshot(&sim.state).operations;
+    assert!(op < over.begun_below && over.open.is_empty(), "{over:?}");
+}
+
+#[test]
+fn operations_are_over_each_as_it_ends_whatever_their_order() {
+    let mut sim = Sim::booted();
+    let first = sim.close(close_agent(2));
+    let second = sim.close(close_agent(3));
+    sim.write_journals();
+    let (first, second) = (sim.accepted_op(first), sim.accepted_op(second));
+    assert!(first < second);
+    // The first waits on the deck; the second, begun after it, ends first.
+    sim.drive_leaving(&|cmd| matches!(cmd, Cmd::RemovePane { pane, .. } if *pane == PaneId(2)));
+    let operations = snapshot(&sim.state).operations;
+    assert!(second < operations.begun_below, "{operations:?}");
+    assert_eq!(operations.open, [first]);
+    sim.drive();
+    let operations = snapshot(&sim.state).operations;
+    assert!(first < operations.begun_below && operations.open.is_empty(), "{operations:?}");
+}
+
+/// An operation refused once begun — its first write failed — is over when
+/// its rollback ends; one whose rollback left its entry on the journal is
+/// not, for the next launch finishes it.
+#[test]
+fn an_operation_refused_once_begun_is_over_only_once_its_entry_is_gone() {
+    let begin = |sim: &mut Sim| {
+        let ask = sim.intent(close_agent(2));
+        let Some(Effect::WriteJournal { op, attempt, .. }) = sim.owed().into_iter().find(|effect| matches!(effect, Effect::WriteJournal { .. })) else { panic!() };
+        sim.send(Event::JournalWritten { op, attempt, result: Err("disk full".into()) });
+        let Some(Effect::RemoveJournal { attempt, .. }) = sim.owed().into_iter().find(|effect| matches!(effect, Effect::RemoveJournal { .. })) else { panic!("a rollback") };
+        assert_eq!(snapshot(&sim.state).operations.open, [op], "rolling back");
+        (ask, op, attempt)
+    };
+
+    let mut sim = Sim::booted();
+    let (ask, op, attempt) = begin(&mut sim);
+    sim.send(Event::JournalRemoved { op, attempt, result: Ok(()) });
+    assert_eq!(sim.refusal(ask), Some(Refusal::JournalUnavailable));
+    let operations = snapshot(&sim.state).operations;
+    assert!(op < operations.begun_below && operations.open.is_empty(), "{operations:?}");
+
+    let mut sim = Sim::booted();
+    let (ask, op, attempt) = begin(&mut sim);
+    sim.send(Event::JournalRemoved { op, attempt, result: Err("read-only".into()) });
+    assert_eq!(sim.refusal(ask), Some(Refusal::JournalStuck));
+    assert_eq!(snapshot(&sim.state).operations.open, [op]);
+}
+
+#[test]
+fn an_operation_restored_from_the_journal_is_open_until_it_ends() {
+    let close = Entry {
+        op: OpId(7),
+        workspace: ws(),
+        work: Work::Close {
+            target: Target::Agent { pane: PaneId(1) },
+            teams: vec![],
+            panes: vec![PaneId(1)],
+            consent: Consent::default(),
+            removals: vec![],
+            space: None,
+        },
+        joined: vec![],
+        commands: vec![],
+        done: vec![],
+    };
+    let mut sim = Sim::booted_with(deck(), vec![close]);
+    let operations = snapshot(&sim.state).operations;
+    assert!(OpId(7) < operations.begun_below, "{operations:?}");
+    assert!(operations.open.contains(&OpId(7)), "{operations:?}");
+    sim.drive();
+    let operations = snapshot(&sim.state).operations;
+    assert!(OpId(7) < operations.begun_below && operations.open.is_empty(), "{operations:?}");
+}
+
+/// A snapshot an older build sent, before it said which operations are
+/// over, still reads — as one that says none is.
+#[test]
+fn a_snapshot_without_its_operations_reads_as_saying_none_is_over() {
+    let sim = Sim::new(Vec::new());
+    let mut old = serde_json::to_value(snapshot(&sim.state)).unwrap();
+    old.as_object_mut().unwrap().remove("operations").expect("a snapshot says its operations");
+    let read: Snapshot = serde_json::from_value(old).unwrap();
+    assert_eq!(read.operations, Operations { begun_below: OpId(0), open: Vec::new() });
 }
 
 // ------------------------------------------------------- acceptance: races with Close

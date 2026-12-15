@@ -779,6 +779,12 @@ export const versioned: Versioned = {
       }
     },
     "open": true,
+    "operations": {
+      "begunBelow": 3,
+      "open": [
+        2
+      ]
+    },
     "panes": {
       "pane-1": "live",
       "pane-2": "leaving",

@@ -1,11 +1,12 @@
 //! What TS sees of the machine: one snapshot of its state — the phases, the
-//! actions each team allows, «forgotten» and the commands owed to the owners.
+//! actions each team allows, «forgotten», the commands owed to the owners and
+//! which operations are over.
 //! There is no second channel: a command is in the snapshot until its owner
 //! answers, a deck command until it is durable or rejected.
 
 use super::{capture, Forgotten, Kind, State, TearPhase};
 use crate::domain::command::{Cmd, Owner};
-use crate::domain::ids::{CommandId, PaneId, TeamId, WorkspaceId};
+use crate::domain::ids::{CommandId, OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::model::{Refusal, Teardown};
 use crate::domain::world::TeamAt;
 use serde::{Deserialize, Serialize};
@@ -89,6 +90,30 @@ pub struct Snapshot {
     pub panes: BTreeMap<PaneId, PanePhase>,
     /// Commands owed to owners, in order.
     pub commands: Vec<Due>,
+    /// Which operations of this launch are over. A snapshot of an older
+    /// build, without it, says no operation is.
+    #[serde(default)]
+    pub operations: Operations,
+}
+
+/// The operations of this launch: each numbered below `begun_below` was
+/// begun in it, or restored into it from the journal, and of those, the
+/// ones in `open` are not over — their work, or the removal of their entry
+/// from the journal, still owed. One numbered below it and not open is
+/// over, whatever its answer was: that it ended says nothing of how.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct Operations {
+    pub begun_below: OpId,
+    pub open: Vec<OpId>,
+}
+
+impl Default for Operations {
+    /// None begun: no operation is said to be over.
+    fn default() -> Operations {
+        Operations { begun_below: OpId(0), open: Vec::new() }
+    }
 }
 
 /// A command due to its owner, the owner named — so TS routes by it and
@@ -218,5 +243,6 @@ pub fn snapshot(state: &State) -> Snapshot {
         gates,
         panes,
         commands,
+        operations: Operations { begun_below: OpId(state.next.op.upcoming()), open: state.ops.keys().copied().collect() },
     }
 }
