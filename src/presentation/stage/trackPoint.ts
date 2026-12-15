@@ -2,8 +2,9 @@
  * A divider's gesture as the stage follows it: the point of the divider's
  * track the cursor stands at, and what each tile of the press's picture
  * says there. The track is laid once, at the press, by the arrangement's
- * gesture (`arrangement_track`): the stop, the least size and how far past
- * it a release minimizes are in it as travel. Here the cursor's travel is
+ * gesture (`arrangement_track`): the stop, the least size, how far past
+ * it a release minimizes and where the boundary stands its split or its
+ * pair in equal shares are in it as travel. Here the cursor's travel is
  * only looked up on it — no number of those rules is written on the page —
  * so where the boundary stands is a function of where the cursor is, and
  * going back retraces the way.
@@ -19,6 +20,7 @@ import type { CornerPast } from "../../ipc/generated/arrangement/CornerPast";
 import type { CornerTrack } from "../../ipc/generated/arrangement/CornerTrack";
 import type { Frame } from "../../ipc/generated/arrangement/Frame";
 import type { Intent } from "../../ipc/generated/arrangement/Intent";
+import type { Axis } from "../../ipc/generated/arrangement/Axis";
 import type { Toward } from "../../ipc/generated/arrangement/Toward";
 import type { Track } from "../../ipc/generated/arrangement/Track";
 import type { TrackAsk } from "../../ipc/generated/arrangement/TrackAsk";
@@ -27,9 +29,9 @@ import type { Grid } from "../../ipc/generated/terminal/Grid";
 import { gridText, leastText, pastText, stopText } from "../arrangementWords";
 
 /** What the boundary's place is: free with the cursor; held by the stop;
- * at the side's least size; or past it, where a release minimizes the
- * side. */
-export type TrackMark = "free" | "stop" | "least" | "past";
+ * held where its split or its pair stands in equal shares; at the side's
+ * least size; or past it, where a release minimizes the side. */
+export type TrackMark = "free" | "stop" | "equal" | "least" | "past";
 
 /** A point of a track. */
 export interface TrackPoint {
@@ -47,7 +49,7 @@ export interface TrackPoint {
  * the travel is on — the last one starting at or before it — the boundary
  * no further than the side's least size. */
 export function trackPoint(track: Track, travel: number): TrackPoint {
-  if (travel === 0) return { by: 0, way: null, mark: "free" };
+  if (travel === 0) return { by: 0, way: null, mark: track.before.equal.includes(0) || track.after.equal.includes(0) ? "equal" : "free" };
   const way = travel < 0 ? "before" : "after";
   const on = track[way];
   const d = Math.abs(travel);
@@ -63,6 +65,7 @@ function markOf(on: Way, d: number, boundary: number): TrackMark {
   if (d >= on.past) return "past";
   if (boundary === on.least) return "least";
   if (boundary === on.stop) return "stop";
+  if (on.equal.includes(boundary)) return "equal";
   return "free";
 }
 
@@ -168,9 +171,27 @@ function markText(track: Track, mark: TrackMark, grid: Grid): string | null {
     case "least":
       return leastText(track.axis, n);
     case "free":
+    case "equal":
     case "past":
       return null;
   }
+}
+
+/** Which of a gesture's lines are lit, by their axis: those that stand
+ * where their split or their pair is in equal shares — a release there
+ * lands them so. */
+export type LitLines = Record<Axis, boolean>;
+
+/** The lines of a divider's gesture lit at `point` of its `track`: those of
+ * the track's axis, while the point is held in equal shares. */
+export function dividerLit(track: Track, point: TrackPoint): LitLines {
+  return { across: false, down: false, [track.axis]: point.mark === "equal" };
+}
+
+/** The lines of a corner's gesture lit at `point`: each boundary's, while
+ * its own point is held in equal shares. */
+export function cornerLit(point: CornerPoint): LitLines {
+  return { across: point.across.mark === "equal", down: point.down.mark === "equal" };
 }
 
 /** The cursor's travel from the press, px: `x` across the stage, `y` down

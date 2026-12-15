@@ -228,7 +228,7 @@ describe("a divider's release, on the host", () => {
     // team, and nothing is shown — the stage's frame as it was.
     let mark = host().tape.length;
     const near = await pinned(d, pressOf(ws, team, even, divider));
-    expect(trackPoint(near.track, NEAR)).toEqual({ by: 0, way: "after", mark: "free" });
+    expect(trackPoint(near.track, NEAR)).toEqual({ by: 0, way: "after", mark: "equal" });
     await gesture.release(NEAR);
     expect(callsOf(host(), "arrangement_ask", mark)).toEqual([
       { team, intent: { kind: "resize", track: { frame: even.ask, area: STAGE, between: divider.between, alone: false }, by: 0 } },

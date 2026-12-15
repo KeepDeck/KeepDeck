@@ -56,7 +56,7 @@ describe("minimizedAsk", () => {
 describe("afterSides", () => {
   /** A way toward `side`: what a release past it minimizes is all it is
    * read for. */
-  const way = (side: string[]): Way => ({ pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 100, past: 124, side, holders: side });
+  const way = (side: string[]): Way => ({ pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 100, past: 124, side, holders: side, equal: [] });
   /** A track whose ways go toward `before` and `after`. */
   const track = (axis: Track["axis"], before: string[], after: string[]): Track => ({
     rev: 3,

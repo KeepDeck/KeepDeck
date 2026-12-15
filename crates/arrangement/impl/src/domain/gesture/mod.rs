@@ -252,6 +252,10 @@ pub struct Way {
     /// The side's tiles the stop and the least size are of, in the deck's
     /// order.
     pub holders: Vec<PaneId>,
+    /// The boundary's travels at which it stands where its split or its
+    /// pair is in equal shares, held there a while — a release there lands
+    /// them so — the nearest first.
+    pub equal: Vec<f64>,
 }
 
 /// A piece of a way: from the cursor's travel `from` on, the boundary at
@@ -1232,15 +1236,16 @@ fn way(tiles: &[Moving], axis: Axis, toward: f64, cell: &CellFacts, equal: &[f64
             .filter(|tile| travel(tile, LEAST) <= nearest + HOLDER)
             .map(|tile| tile.pane)
             .collect(),
+        equal: held,
     }
 }
 
 /// What a way whose side gets to the stop at the travel `stop` and to the
 /// least size at `least` holds at: the places of equal shares at the
-/// travels `equal` names, in its order — each at the press, 0, or clear of it
-/// by its pull and hold, clear of the least size, and clear of one held
-/// already — and the stop, if it stands clear of the press, the least size
-/// and each of them.
+/// travels `equal` names, taken in its order — each at the press, 0, or
+/// clear of it by its pull and hold, clear of the least size, and clear of
+/// one taken already — the nearest first; and the stop, if it stands clear
+/// of the press, the least size and each of them.
 fn holds(equal: &[f64], stop: f64, least: f64) -> (Vec<f64>, Option<f64>) {
     // How far each side of a place of equal shares its pull and hold reach.
     let around = EQUAL_HOLD / 2.0 + EQUAL_PULL;
@@ -1253,6 +1258,7 @@ fn holds(equal: &[f64], stop: f64, least: f64) -> (Vec<f64>, Option<f64>) {
             held.push(at);
         }
     }
+    held.sort_by(f64::total_cmp);
     let touches = |at: f64| at + around >= stop && at - around <= stop + STOP_HOLD + STOP_CATCH;
     let stands =
         stop >= STOP_CLEAR && least - stop >= STOP_CLEAR && !held.iter().any(|&at| touches(at));

@@ -16,6 +16,7 @@ import type { Intent } from "../ipc/generated/arrangement/Intent";
 import type { Outcome } from "../ipc/generated/arrangement/Outcome";
 import type { PressAsk } from "../ipc/generated/arrangement/PressAsk";
 import type { TrackAsk } from "../ipc/generated/arrangement/TrackAsk";
+import type { Way } from "../ipc/generated/arrangement/Way";
 import type { StageArea } from "../ipc/generated/terminal/StageArea";
 import type { ShapeAsk, ShapeResult } from "../presentation/stage/afterShape";
 import { boundaryStyle, cornerPlaces, dividerStyle } from "../presentation/stage/stageCss";
@@ -138,6 +139,21 @@ const nameOf = (pane: string) => NAMES[pane] ?? null;
 /** Where the press starts: on ACROSS's handle. */
 const AT = { clientX: 700, clientY: 300 };
 
+/** `way` holding the boundary where its split stands in equal shares, at
+ * 20 px: pulled in from 8 px of the cursor's travel, standing from 14 to
+ * 26, let go by 32. */
+const heldAt20 = (way: Way): Way => ({
+  ...way,
+  pieces: [
+    { from: 0, at: 0, rate: 1 },
+    { from: 8, at: 8, rate: 2 },
+    { from: 14, at: 20, rate: 0 },
+    { from: 26, at: 20, rate: 2 },
+    { from: 32, at: 32, rate: 1 },
+  ],
+  equal: [20],
+});
+
 /** Past every promise and timer queued so far. */
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -157,6 +173,8 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
   let shown: Frame;
   /** What a test started beside the stage, to go with it. */
   let disposals: (() => void)[];
+  /** What the track door answers a divider's press, and a corner's. */
+  let answers: { divider: DividerTrack; corner: CornerTracks };
 
   /** The stage's gesture as the runtime makes it: its press's picture
    * asked of the test's track and frame doors at the stage's last measure,
@@ -165,7 +183,7 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
     createStageGesture({
       track: (ask): Promise<TrackAnswer> => {
         tracks.push(ask);
-        return Promise.resolve({ kind: "answered", track: ask.kind === "divider" ? TRACK : CORNER_TRACKS });
+        return Promise.resolve({ kind: "answered", track: ask.kind === "divider" ? answers.divider : answers.corner });
       },
       frame: frames.door,
       zones: zonesDoor().door,
@@ -205,7 +223,7 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
           onDoubleClick: (event) => drag.equalizeCorner(event, shown, corner),
         }),
       ),
-      pinned && createElement(GestureLabels, { frame: pinned.frame, labelRef: drag.label }),
+      pinned && createElement(GestureLabels, { frame: pinned.frame, lines: pinned.lines, labelRef: drag.label }),
     );
   }
 
@@ -227,6 +245,7 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
   beforeEach(() => {
     renders = 0;
     shown = FRAME;
+    answers = { divider: TRACK, corner: CORNER_TRACKS };
     tracks = [];
     shapes = [];
     asked = new Map();
@@ -279,6 +298,8 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
     [...document.querySelectorAll<HTMLElement>(".deck__gesture-label")].map((label) => [label.textContent, label.hasAttribute("data-dim")]);
   /** The gesture's line, as the grid holds it. */
   const line = () => grid().style.getPropertyValue("--kd-x2");
+  /** The axes whose lines the grid says are lit. */
+  const lit = () => (["across", "down"] as const).filter((axis) => grid().hasAttribute(`data-lit-${axis}`));
 
   /** ACROSS's handle pressed, ⌥ held if `alt`. */
   const press = (alt = false, axis: "across" | "down" = "across") =>
@@ -552,6 +573,24 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
     expect(asked.size).toBe(0);
   });
 
+  it("lights the lines of the divider's axis while its line stands in equal shares, none off it, and none once the picture goes", async () => {
+    answers.divider = { ...TRACK, after: heldAt20(TRACK.after) };
+    await dragged(10);
+    expect(lit()).toEqual([]);
+    move(20);
+    paint();
+    expect(lit()).toEqual(["across"]);
+    move(40);
+    paint();
+    expect(lit()).toEqual([]);
+    move(16);
+    paint();
+    expect(lit()).toEqual(["across"]);
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    expect(gesture.getSnapshot()).toBeNull();
+    expect(lit()).toEqual([]);
+  });
+
   describe("a corner dragged", () => {
     const corner = () => present(document.querySelector<HTMLElement>(".deck__corner"), "the corner's handle");
     /** The gesture's line down, as the grid holds it. */
@@ -651,6 +690,15 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
       await settle();
       expect(shapes).toEqual([["ws-1", "team-1", { intent: { kind: "resizeCorner", corner: CORNER_ASK, by: { across: 40, down: 7 } }, asker: "divider" }]]);
       expect(asked.size).toBe(0);
+    });
+
+    it("lights the lines of each axis by its own boundary", async () => {
+      answers.corner = { ...CORNER_TRACKS, down: { ...CORNER_TRACKS.down, after: heldAt20(CORNER_TRACKS.down.after) } };
+      await draggedCorner(30, 20);
+      expect(lit()).toEqual(["down"]);
+      move(30, 10);
+      paint();
+      expect(lit()).toEqual([]);
     });
 
     it("hands both lines back to the grid as React wrote them as the picture goes", async () => {

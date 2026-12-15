@@ -1565,6 +1565,7 @@ fn walked(pieces: Vec<Piece>) -> Way {
         past: 1024.0,
         side: Vec::new(),
         holders: Vec::new(),
+        equal: Vec::new(),
     }
 }
 
@@ -1624,6 +1625,8 @@ fn a_place_of_equal_shares_is_held_clear_of_the_press_the_least_size_and_one_hel
     // Two whose pulls touch: the first, as they are given.
     assert_eq!(held(&[120.0, 100.0]), [120.0]);
     assert_eq!(held(&[100.0, 124.0]), [100.0, 124.0]);
+    // Those held, the nearest first.
+    assert_eq!(held(&[124.0, 100.0]), [100.0, 124.0]);
     // A stop whose hold and catch-up, 48 px, touch one's pull is skipped.
     assert_eq!(holds(&[300.0], 312.0, least), (vec![300.0], None));
     assert_eq!(holds(&[300.0], 312.1, least), (vec![300.0], Some(312.1)));
@@ -1665,6 +1668,9 @@ fn a_track_holds_where_its_split_and_where_its_pair_stand_in_equal_shares_and_a_
     let held = held_on(&track.before);
     assert_eq!(held.len(), 2, "{:?}", track.before);
     assert!(held_on(&track.after).is_empty(), "{:?}", track.after);
+    // The way names where it holds, as its pieces stand the boundary.
+    assert_eq!(track.before.equal, held);
+    assert!(track.after.equal.is_empty());
     let pair = release(&shape, &asked, -held[0]).expect("a tree");
     assert_eq!(weights_beside(&pair, 1), [1.5, 1.5, 1.0]);
     let thirds = release(&shape, &asked, -held[1]).expect("a tree");

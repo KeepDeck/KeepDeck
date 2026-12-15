@@ -231,6 +231,26 @@ export interface RiddenFrame {
   /** The grid's box's properties of the lines that ride the gesture's line
    * by a share of its way, over those `boundaryStyle` writes of the frame. */
   rides: LineProperty[];
+  /** The dividers the gesture moves, as the frame lays them on its lines
+   * (`gestureLines`). */
+  lines: GestureLine[];
+}
+
+/** A divider the gesture moves: on its axis, where it stands in the grid's
+ * box — a handle's box (`dividerStyle`), riding the gesture's line — known
+ * by the members it stands between. */
+export interface GestureLine {
+  key: string;
+  axis: SplitAxis;
+  style: DividerStyle;
+}
+
+/** The dividers of `frame` — laid as a gesture rides it — that move with
+ * one of its `tracks`, in the frame's order: those a track names moving. */
+function gestureLines(frame: Frame, tracks: readonly Track[]): GestureLine[] {
+  return frame.dividers
+    .filter((divider) => tracks.some((track) => track.moving.some((between) => sameBetween(between, divider.between))))
+    .map((divider) => ({ key: `${divider.axis}:${divider.between.before}:${divider.between.after}`, axis: divider.axis, style: dividerStyle(divider) }));
 }
 
 /** `tile` with its `edge` on line `line` of its axis, its px past it as it
@@ -247,7 +267,8 @@ const onLine = (tile: Tile, edge: TileEdge, line: number): Tile => ({ ...tile, [
  * stood, and riding the gesture's line by its share of its way (`rides`).
  * Every other edge and divider stands where it stood, on the press's own
  * line too: writing the gesture's line moves exactly what the track says
- * moves, as far as it says.
+ * moves, as far as it says. The dividers on the gesture's line are its
+ * `lines`.
  */
 export function riddenFrame(frame: Frame, track: Track): RiddenFrame {
   const axis = LINES_OF[track.axis];
@@ -282,7 +303,7 @@ export function riddenFrame(frame: Frame, track: Track): RiddenFrame {
     value: `calc(${String(ride.from.of)} * 100% + ${String(ride.from.px)}px + ${String(ride.share)} * (${went}))`,
   }));
   const ridden = track.axis === "across" ? { ...frame, across: laid, tiles, dividers } : { ...frame, down: laid, tiles, dividers };
-  return { frame: ridden, rides };
+  return { frame: ridden, rides, lines: gestureLines(ridden, [track]) };
 }
 
 /** The press's `frame` as a corner's gesture rides it: ridden by the
@@ -290,11 +311,11 @@ export function riddenFrame(frame: Frame, track: Track): RiddenFrame {
  * each laying its own line, the last of its axis, and moving only what is
  * on its axis, so neither moves what the other laid — and every line that
  * rides either one by a share of its way, those of the first, then those
- * of the second. */
+ * of the second — and the dividers on either gesture's line its `lines`. */
 export function cornerRidden(frame: Frame, corner: CornerTrack): RiddenFrame {
   const across = riddenFrame(frame, corner.across);
   const down = riddenFrame(across.frame, corner.down);
-  return { frame: down.frame, rides: [...across.rides, ...down.rides] };
+  return { frame: down.frame, rides: [...across.rides, ...down.rides], lines: gestureLines(down.frame, [corner.across, corner.down]) };
 }
 
 /** The gesture's line `by` px from the press, as the one property that

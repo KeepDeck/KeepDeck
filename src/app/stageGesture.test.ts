@@ -561,7 +561,7 @@ describe("a tile's move by its header over the stage", () => {
 
     deck.zones.release();
     await flush();
-    expect(deck.gesture.getSnapshot()).toEqual({ kind: "move", workspaceId: "ws-1", ask: ASK, frame: ZONES.frame, rides: [], zones: ZONES });
+    expect(deck.gesture.getSnapshot()).toEqual({ kind: "move", workspaceId: "ws-1", ask: ASK, frame: ZONES.frame, rides: [], lines: [], zones: ZONES });
     expect(deck.gesture.held()).toBe(true);
     expect(deck.zones.asked).toHaveLength(1);
     expect(deck.frames.calls).toEqual([]);

@@ -482,6 +482,30 @@ button.deck__ws-name--up:hover {
 .deck__gesture-label:empty {
   display: none;
 }
+/* A divider the gesture moves (GestureLabels.tsx), where its handle stands
+   (dividerStyle), riding the gesture's line: while the lines of its axis
+   stand where their split or their pair is in equal shares — the grid's
+   box lit for that axis by the drag — a pill in the focus colour down the
+   middle of its 6px gap, 4px across, the margin the gap less the bar,
+   halved. Else nothing. */
+.deck__gesture-line {
+  position: absolute;
+  display: none;
+  border-radius: 999px;
+  background-color: var(--kd-focus);
+}
+.deck__gesture-line--across {
+  width: 4px;
+  margin-left: 1px;
+}
+.deck__gesture-line--down {
+  height: 4px;
+  margin-top: 1px;
+}
+.deck__grid[data-lit-across] .deck__gesture-line--across,
+.deck__grid[data-lit-down] .deck__gesture-line--down {
+  display: block;
+}
 
 /* What a tile moved by its header shows over the stage while the move
    lasts (DropPreview.tsx): in the grid's box — the same inset, and no

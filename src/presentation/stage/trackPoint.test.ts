@@ -10,7 +10,9 @@ import {
   cornerPast,
   cornerPoint,
   cornerReleaseIntent,
+  cornerLit,
   cornerView,
+  dividerLit,
   gestureView,
   releaseIntent,
   trackPoint,
@@ -41,6 +43,7 @@ const AFTER: Way = {
   past: 324,
   side: ["impl", "analyst"],
   holders: ["impl"],
+  equal: [],
 };
 
 const BEFORE: Way = {
@@ -50,6 +53,7 @@ const BEFORE: Way = {
   past: 224,
   side: ["lead"],
   holders: ["lead"],
+  equal: [],
 };
 
 const grid = (cols: number, rows: number): Grid => ({ cols, rows });
@@ -230,6 +234,72 @@ describe("trackPoint", () => {
   });
 });
 
+/**
+ * The same divider where its split or its pair stands in equal shares, as
+ * the arrangement's gesture lays the places: toward the stack at 60 px —
+ * pulled in from 48 px of the cursor's travel, twice as fast, standing from
+ * 54 to 66, let go by 72 — and at the press itself toward lead, standing
+ * until 6 px and let go by 12.
+ */
+const EQUAL: Track = {
+  ...track,
+  after: {
+    ...AFTER,
+    pieces: [
+      { from: 0, at: 0, rate: 1 },
+      { from: 48, at: 48, rate: 2 },
+      { from: 54, at: 60, rate: 0 },
+      { from: 66, at: 60, rate: 2 },
+      { from: 72, at: 72, rate: 1 },
+    ],
+    stop: null,
+    equal: [60],
+  },
+  before: {
+    ...BEFORE,
+    pieces: [
+      { from: 0, at: 0, rate: 0 },
+      { from: 6, at: 0, rate: 2 },
+      { from: 12, at: 12, rate: 1 },
+    ],
+    equal: [0],
+  },
+};
+
+describe("a place of equal shares", () => {
+  it("marks the boundary equal while it stands at one, and free as it is pulled in and let go", () => {
+    expect(trackPoint(EQUAL, 53)).toEqual({ by: 58, way: "after", mark: "free" });
+    expect(trackPoint(EQUAL, 54)).toEqual({ by: 60, way: "after", mark: "equal" });
+    expect(trackPoint(EQUAL, 65.5)).toEqual({ by: 60, way: "after", mark: "equal" });
+    expect(trackPoint(EQUAL, 67)).toEqual({ by: 62, way: "after", mark: "free" });
+  });
+
+  it("marks the press equal where either way holds the boundary there, and free where none does", () => {
+    expect(trackPoint(EQUAL, 0)).toEqual({ by: 0, way: null, mark: "equal" });
+    expect(trackPoint(EQUAL, -5)).toEqual({ by: 0, way: "before", mark: "equal" });
+    expect(trackPoint(EQUAL, -7)).toEqual({ by: -2, way: "before", mark: "free" });
+    expect(trackPoint(track, 0).mark).toBe("free");
+  });
+
+  it("says no line on a tile the way's marks are of there: only its size", () => {
+    expect(viewAt(60, EQUAL).impl).toEqual(quiet("60×12"));
+  });
+
+  it("lights the lines of the track's axis while the point is equal, and none off it", () => {
+    expect(dividerLit(EQUAL, trackPoint(EQUAL, 60))).toEqual({ across: true, down: false });
+    expect(dividerLit(EQUAL, trackPoint(EQUAL, 40))).toEqual({ across: false, down: false });
+    const down: Track = { ...EQUAL, axis: "down" };
+    expect(dividerLit(down, trackPoint(down, 60))).toEqual({ across: false, down: true });
+  });
+
+  it("lights each line of a corner by its own point", () => {
+    const both: CornerTrack = { ...corner, across: EQUAL, down: { ...EQUAL, axis: "down" } };
+    expect(cornerLit(cornerPoint(both, { x: 60, y: 40 }))).toEqual({ across: true, down: false });
+    expect(cornerLit(cornerPoint(both, { x: 40, y: 60 }))).toEqual({ across: false, down: true });
+    expect(cornerLit(cornerPoint(both, { x: 60, y: 0 }))).toEqual({ across: true, down: true });
+  });
+});
+
 describe("gestureView", () => {
   it("says something of every tile of the press's picture: the moving ones in the deck's order, then the rest", () => {
     expect(gestureView(track, trackPoint(track, 0), after, nameOf).map((tile) => tile.pane)).toEqual(["lead", "impl", "analyst", "reviewer"]);
@@ -352,8 +422,9 @@ const DOWN: Track = {
     past: 144,
     side: ["impl"],
     holders: ["impl"],
+    equal: [],
   },
-  after: { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 90, past: 114, side: ["analyst"], holders: ["analyst"] },
+  after: { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 90, past: 114, side: ["analyst"], holders: ["analyst"], equal: [] },
   // impl and analyst over the whole travel, −120 to 90: their rows trade,
   // their columns as at the press.
   grids: [
@@ -513,7 +584,7 @@ describe("cornerView", () => {
   it("sizes a tile only the horizontal boundary moves by its grid on that one's track", () => {
     // The T where the vertical boundary ends on the one between the rows:
     // the lower row, reviewer's, only that one moves.
-    const free: Way = { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 200, past: 224, side: [], holders: [] };
+    const free: Way = { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 200, past: 224, side: [], holders: [], equal: [] };
     const rows: Track = {
       ...DOWN,
       line: { of: 0.5, px: -3 },

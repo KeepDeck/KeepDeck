@@ -10,7 +10,7 @@ import { GestureLabels } from "./GestureLabels";
  */
 export function gestureSides(frame: Frame): [string, Record<string, string>][] {
   const layer = document.createElement("div");
-  layer.innerHTML = renderToStaticMarkup(createElement(GestureLabels, { frame, labelRef: () => {} }));
+  layer.innerHTML = renderToStaticMarkup(createElement(GestureLabels, { frame, lines: [], labelRef: () => {} }));
   const boxes = [...layer.querySelectorAll<HTMLElement>(".deck__gesture-tile")];
   return boxes.map((box, at): [string, Record<string, string>] => [
     frame.tiles[at].pane,

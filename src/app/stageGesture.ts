@@ -67,7 +67,7 @@ import type { ShapeResult } from "../presentation/stage/afterShape";
 import type { MoveAim } from "../presentation/stage/dropZones";
 import type { StageFrame } from "../presentation/stage/frameKey";
 import { afterSides, minimizedAsk } from "../presentation/stage/minimize";
-import { cornerOwn, cornerRidden, riddenFrame, type LineProperty } from "../presentation/stage/stageCss";
+import { cornerOwn, cornerRidden, riddenFrame, type GestureLine, type LineProperty } from "../presentation/stage/stageCss";
 import { cornerReleaseIntent, releaseIntent, type Travel } from "../presentation/stage/trackPoint";
 import type { StageActions } from "./stageActions";
 import { logFrameFault, type StageFrames } from "./stageFrames";
@@ -109,11 +109,13 @@ export interface MoveGestureAsk {
 
 /** What a press's picture is of any kind: the frame of `ask` the stage
  * shows while the gesture lasts, with the grid's box's properties of the
- * lines riding the gesture's by a share of their way (`rides`, as
- * `riddenFrame` lays them — none for a move), on `workspaceId`'s stage. */
+ * lines riding the gesture's by a share of their way (`rides`) and the
+ * dividers the gesture moves (`lines`) — as `riddenFrame` lays them, none
+ * for a move — on `workspaceId`'s stage. */
 interface PinnedBase extends StageFrame {
   workspaceId: string;
   rides: readonly LineProperty[];
+  lines: readonly GestureLine[];
 }
 
 /** A divider's press's picture: the divider's `track`, and the frames a
@@ -309,7 +311,7 @@ export function createStageGesture({ track, frame, zones, stage, measure }: Stag
       become(null);
       return;
     }
-    become({ ...gesture, pinned: { kind: "move", workspaceId: ask.workspaceId, ask: ask.ask, frame: laid.zones.frame, rides: [], zones: laid.zones } });
+    become({ ...gesture, pinned: { kind: "move", workspaceId: ask.workspaceId, ask: ask.ask, frame: laid.zones.frame, rides: [], lines: [], zones: laid.zones } });
   }
 
   /** The press's picture of a divider or a corner, `gesture`, asked for

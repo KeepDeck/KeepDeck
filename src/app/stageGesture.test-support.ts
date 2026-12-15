@@ -40,8 +40,8 @@ export function trackAt(rev: number): DividerTrack {
     inner: [],
     innerDividers: [],
     moving: [PRESS.between],
-    before: { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 50, past: 74, side: ["pane-1"], holders: ["pane-1"] },
-    after: { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 100, past: 124, side: ["pane-2", "pane-3"], holders: ["pane-2"] },
+    before: { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 50, past: 74, side: ["pane-1"], holders: ["pane-1"], equal: [] },
+    after: { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 100, past: 124, side: ["pane-2", "pane-3"], holders: ["pane-2"], equal: [] },
     grids: [],
   };
 }
@@ -87,8 +87,8 @@ export function cornerAt(rev: number): CornerTracks {
       inner: [],
       innerDividers: [],
       moving: CORNER_PRESS.corner.down,
-      before: { pieces: free, stop: null, least: 40, past: 64, side: ["pane-2"], holders: ["pane-2"] },
-      after: { pieces: free, stop: null, least: 40, past: 64, side: ["pane-3"], holders: ["pane-3"] },
+      before: { pieces: free, stop: null, least: 40, past: 64, side: ["pane-2"], holders: ["pane-2"], equal: [] },
+      after: { pieces: free, stop: null, least: 40, past: 64, side: ["pane-3"], holders: ["pane-3"], equal: [] },
       grids: [],
     },
     past: [

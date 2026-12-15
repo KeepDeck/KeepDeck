@@ -563,7 +563,7 @@ export function DeckStage({
                   ))}
                 {/* What a gesture says on the tiles, while its press's
                     picture is pinned on this stage. */}
-                {picture !== null && <GestureLabels frame={picture.frame} labelRef={drag.label} />}
+                {picture !== null && <GestureLabels frame={picture.frame} lines={picture.lines} labelRef={drag.label} />}
               </div>
               {/* Over the grid, in its box: the stage a chip of this
                   workspace's shelf would make, while the pointer rests on

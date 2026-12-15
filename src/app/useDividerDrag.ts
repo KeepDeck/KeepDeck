@@ -20,14 +20,16 @@
  *   (`trackPoint`), one line; a corner's on its two (`cornerPoint`), one
  *   line for each boundary (`gestureLine`), which everything the gesture
  *   moves rides — and the labels of the tiles whose words changed
- *   (`gestureView`, `cornerView`) get their text and their dimming. Before
- *   the picture is in, the travel is kept and written once it is.
+ *   (`gestureView`, `cornerView`) get their text and their dimming, and the
+ *   grid's box says which axis's lines are lit, standing in equal shares
+ *   (`dividerLit`, `cornerLit`). Before the picture is in, the travel is
+ *   kept and written once it is.
  * - The gesture's lines are among the grid's box's own lines, which React
  *   writes from the picture and writes again only where their values
  *   change. As the picture goes, before React lays what follows, each line
  *   is handed back as React wrote it: else a frame that lays a line of its
  *   own where the gesture's stood, at the press's value, would keep the
- *   travel there.
+ *   travel there. No line is lit after it.
  * - Let go, the travel goes to the gesture's release — a divider's along
  *   its axis, a corner's both ways; called off, the gesture is cancelled;
  *   ⌥ at the press moves the divider, or the corner's boundaries, alone.
@@ -50,7 +52,7 @@ import type { Divider } from "../ipc/generated/arrangement/Divider";
 import type { Frame } from "../ipc/generated/arrangement/Frame";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
 import { cornerMembers, cornerNearest, gestureLine, lineAxis, type LineProperty } from "../presentation/stage/stageCss";
-import { cornerPoint, cornerView, gestureView, trackPoint, type GestureTile, type Travel } from "../presentation/stage/trackPoint";
+import { cornerLit, cornerPoint, cornerView, dividerLit, gestureView, trackPoint, type GestureTile, type LitLines, type Travel } from "../presentation/stage/trackPoint";
 import { useRuntimePart } from "./runtimeContext";
 import { pinnedOn, type CornerGestureAsk, type GestureAsk, type PinnedGesture, type PinnedTrack } from "./stageGesture";
 import { useStagePress } from "./useStagePress";
@@ -96,6 +98,13 @@ interface Overwritten {
 /** The cursor at the press. */
 const AT_PRESS: Travel = { x: 0, y: 0 };
 
+/** The attribute of the grid's box that says the gesture's lines of `axis`
+ * are lit. */
+const litAttribute = (axis: keyof LitLines) => `data-lit-${axis}`;
+
+/** The axes a gesture's lines lie on. */
+const AXES: readonly (keyof LitLines)[] = ["across", "down"];
+
 /** `pinned` if it is the picture of a press that rides tracks — a
  * divider's or a corner's, which this drag writes over; null for none, or
  * for a move's. */
@@ -107,12 +116,17 @@ function tracked(pinned: PinnedGesture | null): PinnedTrack | null {
  * the press: the property of each of its gesture's lines — a divider's
  * one, at its travel along its axis on its track; a corner's two, the
  * vertical boundary's, then the horizontal one's, each at its travel on
- * its own — and what each tile says there, a pane named by `nameOf`. */
-function drawn(shown: PinnedTrack, travel: Travel, nameOf: (paneId: string) => string | null): { lines: LineProperty[]; tiles: GestureTile[] } {
+ * its own — what each tile says there, a pane named by `nameOf`, and
+ * which axis's lines are lit there. */
+function drawn(shown: PinnedTrack, travel: Travel, nameOf: (paneId: string) => string | null): { lines: LineProperty[]; tiles: GestureTile[]; lit: LitLines } {
   switch (shown.kind) {
     case "divider": {
       const point = trackPoint(shown.track, travel[lineAxis(shown.track.axis)]);
-      return { lines: [gestureLine(shown.frame, shown.track, point.by)], tiles: gestureView(shown.track, point, shown.after, nameOf) };
+      return {
+        lines: [gestureLine(shown.frame, shown.track, point.by)],
+        tiles: gestureView(shown.track, point, shown.after, nameOf),
+        lit: dividerLit(shown.track, point),
+      };
     }
     case "corner": {
       const { corner } = shown;
@@ -120,6 +134,7 @@ function drawn(shown: PinnedTrack, travel: Travel, nameOf: (paneId: string) => s
       return {
         lines: [gestureLine(shown.frame, corner.across, point.across.by), gestureLine(shown.frame, corner.down, point.down.by)],
         tiles: cornerView(corner, point, shown.frame, shown.after, nameOf),
+        lit: cornerLit(point),
       };
     }
   }
@@ -155,12 +170,14 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
   const { at: travelled, begin: pressed } = useStagePress<Travel>();
   const overwritten = useRef<Overwritten | null>(null);
 
-  /** The gesture's lines handed back to the grid as React wrote them. */
+  /** The gesture's lines handed back to the grid as React wrote them,
+   * none of them lit. */
   const handBack = useCallback(() => {
     const was = overwritten.current;
     if (was === null) return;
     overwritten.current = null;
     for (const line of was.lines) was.grid.style.setProperty(line.name, line.value);
+    for (const axis of AXES) was.grid.removeAttribute(litAttribute(axis));
   }, []);
 
   /** The press's travel written on the stage, if its picture is pinned. */
@@ -173,8 +190,9 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
     const was = overwritten.current;
     if (was !== null && (was.grid !== grid || was.shown !== shown)) handBack();
     overwritten.current ??= { grid, shown, lines: drawn(shown, AT_PRESS, nameOf).lines };
-    const { lines, tiles } = drawn(shown, travel, nameOf);
+    const { lines, tiles, lit } = drawn(shown, travel, nameOf);
     for (const line of lines) grid.style.setProperty(line.name, line.value);
+    for (const axis of AXES) grid.toggleAttribute(litAttribute(axis), lit[axis]);
     for (const tile of tiles) {
       const label = labels.current.get(tile.pane);
       if (label === undefined) continue;

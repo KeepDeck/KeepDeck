@@ -260,7 +260,7 @@ const square: Frame = {
 };
 
 /** A way no test here reads: a gesture's CSS reads only what moves. */
-const WAY: Way = { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 100, past: 124, side: [], holders: [] };
+const WAY: Way = { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 100, past: 124, side: [], holders: [], equal: [] };
 
 /** The track of a divider on `axis`'s `line`, the edges of `riders` and the
  * dividers between `moving` riding it, and the edges of `inner` and the
@@ -451,6 +451,15 @@ describe("riddenFrame", () => {
       [3, 1],
     ]);
     expect(both.dividers.map((divider) => divider.line)).toEqual([2, 3, 3]);
+  });
+
+  it("names the dividers it moves, as it lays them on the gesture's line, and none it leaves", () => {
+    const { frame: ridden, lines } = riddenFrame(square, alone);
+    expect(lines).toEqual([{ key: "across:a:b", axis: "across", style: dividerStyle(ridden.dividers[1]) }]);
+    expect(lines[0].style.left).toBe("calc(var(--kd-x3) + 0px)");
+    const both = riddenFrame(square, linked);
+    expect(both.lines.map((line) => line.key)).toEqual(["across:a:b", "across:c:d"]);
+    expect(riddenFrame(three, rows).lines.map((line) => line.key)).toEqual(["down:pane-2:pane-3"]);
   });
 
   it("lands every tile where the press's frame does, the gesture's line where the press stood", () => {
@@ -780,6 +789,18 @@ describe("cornerRidden", () => {
     ]);
     expect(ridden.dividers.map((divider) => divider.line)).toEqual([3, 3, 3]);
     expect([gestureLine(ridden, cross.across, 0).name, gestureLine(ridden, cross.down, 0).name]).toEqual(["--kd-x3", "--kd-y3"]);
+  });
+
+  it("names the dividers either boundary moves, as the frame both ride lays them", () => {
+    const { frame: ridden, lines } = cornerRidden(square, cross);
+    expect(lines).toEqual(
+      [ridden.dividers[0], ridden.dividers[1], ridden.dividers[2]].map((divider) => ({
+        key: `${divider.axis}:${divider.between.before}:${divider.between.after}`,
+        axis: divider.axis,
+        style: dividerStyle(divider),
+      })),
+    );
+    expect(lines.map((line) => line.axis)).toEqual(["down", "across", "across"]);
   });
 
   it("lands every tile where the press's frame does at the press, and a tile both boundaries move at the press's place plus each one's travel", () => {

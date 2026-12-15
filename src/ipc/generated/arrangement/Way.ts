@@ -34,4 +34,10 @@ side: Array<PaneId>,
  * The side's tiles the stop and the least size are of, in the deck's
  * order.
  */
-holders: Array<PaneId>, };
+holders: Array<PaneId>, 
+/**
+ * The boundary's travels at which it stands where its split or its
+ * pair is in equal shares, held there a while — a release there lands
+ * them so — the nearest first.
+ */
+equal: Array<number>, };

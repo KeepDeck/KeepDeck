@@ -135,7 +135,7 @@ describe("arrangement ipc", () => {
   };
   const divider: PressAsk = { kind: "divider", ...trackAsk };
 
-  const way = { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 383.6, past: 407.6, side: ["pane-2"], holders: ["pane-2"] };
+  const way = { pieces: [{ from: 0, at: 0, rate: 1 }], stop: null, least: 383.6, past: 407.6, side: ["pane-2"], holders: ["pane-2"], equal: [] };
 
   it("arrangementTrack invokes arrangement_track with a divider's ask and passes its track through", async () => {
     const track: Pressed = {
