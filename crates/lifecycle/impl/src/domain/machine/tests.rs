@@ -3247,7 +3247,8 @@ fn a_fork_s_own_team_takes_nobody_else_until_the_fork_is_bound() {
     sim.reply(|cmd| matches!(cmd, Cmd::ReportBinding { .. }), Outcome::Applied { revision: None });
     assert_eq!(snapshot(&sim.state).gates[&team("f")].add_member, None, "bound");
     let seated = sim.intent(seat("f"));
-    assert_eq!(sim.refusal(seated), None, "a seat once it is bound");
+    sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
+    assert!(matches!(sim.answer(seated), Some(Answer::Accepted { .. })), "a seat once it is bound: {:?}", sim.answer(seated));
 }
 
 /// A fork turned back lets go only of a pane it removes in this launch: one
@@ -3268,8 +3269,9 @@ fn a_fork_turned_back_lets_go_only_of_a_pane_it_removed_in_this_launch() {
 /// one of them — team-1, pane 2 — the team is theirs: the fork takes back
 /// its own pane's rows only, if they are on the deck, and neither the team,
 /// its checkout nor its branch. Its team with no folder yet goes whole, as
-/// the fork's: the member with it — forgotten, out of the world, and
-/// neither let go of nor retired, for nothing in this launch holds it.
+/// the fork's, its own pane on the deck or not: the member with it —
+/// forgotten, out of the world, and neither let go of nor retired, for
+/// nothing in this launch holds it.
 #[test]
 fn a_fork_restored_at_boot_takes_its_team_only_while_the_team_is_the_fork_s() {
     let restored = |facts: DeckFacts, pane: u64, team_of: &str, path: &str| {
@@ -3311,11 +3313,72 @@ fn a_fork_restored_at_boot_takes_its_team_only_while_the_team_is_the_fork_s() {
     let mut facts = deck();
     facts.workspaces[0].teams.push(TeamFacts { id: team("p"), at: TeamAtFacts::Provisioning { path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/f".into()) } });
     facts.workspaces[0].panes.extend([pane_facts(4, "p"), pane_facts(5, "p")]);
-    let sim = restored(facts, 4, "p", "/wt/kd-app-5");
+    let sim = restored(facts.clone(), 4, "p", "/wt/kd-app-5");
     assert!(sim.carried.contains(&Cmd::RemoveTeam { workspace: ws(), team: team("p") }), "a team with no folder goes whole: {:?}", sim.carried);
     assert!(sim.state.forgotten.panes.contains(&PaneId(5)) && !sim.state.world.panes.contains_key(&PaneId(5)), "the member with it");
     assert_eq!(released(&sim), vec![], "a past launch's panes");
     assert_eq!(retired(&sim, PaneId(5)), 0);
+
+    // Its own pane gone from the deck, the team made for it still goes whole.
+    facts.workspaces[0].panes.retain(|pane| pane.id != PaneId(4));
+    let sim = restored(facts, 4, "p", "/wt/kd-app-5");
+    assert!(sim.carried.contains(&Cmd::RemoveTeam { workspace: ws(), team: team("p") }), "its own pane gone: {:?}", sim.carried);
+    assert!(sim.state.forgotten.panes.contains(&PaneId(5)) && !sim.state.world.panes.contains_key(&PaneId(5)), "the member with it");
+    assert!(!sim.state.world.teams.contains_key(&team("p")), "and the team");
+}
+
+/// A fork restored at boot with its team theirs now asks nothing more of the
+/// team, nor of a pane but its own, that a build before this one journaled
+/// while it took the team for the fork's: each lapses under its id, through
+/// one more crash too. What it asked of its own pane is asked again.
+#[test]
+fn a_fork_restored_with_a_team_no_longer_its_own_asks_nothing_more_of_it() {
+    let journaled = |index: u32, cmd: Cmd| crate::domain::journal::Sent {
+        command: crate::domain::command::Command { id: CommandId { op: OpId(6), index }, cmd },
+        settled: false,
+        rejected: None,
+    };
+    let entry = Entry {
+        op: OpId(6),
+        workspace: ws(),
+        work: Work::Fork {
+            pane: PaneId(1),
+            source: SessionKey { agent: "claude".into(), session: "s".into() },
+            team: Some(team("1")),
+            ticket: Some(Ticket { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-1"), branch: "kd/app/f".into(), base: None }),
+            discard: None,
+        },
+        joined: vec![],
+        commands: vec![
+            journaled(0, Cmd::SettleTeam { workspace: ws(), team: team("1"), cwd: Dir::new("/wt/kd-app-1"), branch: Some("kd/app/f".into()) }),
+            journaled(1, Cmd::Retire { workspace: ws(), pane: PaneId(1) }),
+            journaled(2, Cmd::RemoveTeam { workspace: ws(), team: team("1") }),
+            journaled(3, Cmd::Retire { workspace: ws(), pane: PaneId(2) }),
+            journaled(4, Cmd::Release { workspace: ws(), pane: PaneId(2), in_place: false }),
+        ],
+        done: vec![],
+    };
+    let asked = |sim: &Sim| sim.pending().into_iter().map(|due| (due.id.index, due.cmd)).collect::<Vec<_>>();
+    let theirs = |cmd: &Cmd| match cmd {
+        Cmd::SettleTeam { .. } | Cmd::RemoveTeam { .. } => true,
+        Cmd::Retire { pane, .. } | Cmd::Release { pane, .. } => *pane == PaneId(2),
+        _ => false,
+    };
+
+    let mut sim = Sim::booted_with(deck(), vec![entry]);
+    let first = asked(&sim);
+    assert!(!first.iter().any(|(_, cmd)| theirs(cmd)), "{first:?}");
+    assert!(first.contains(&(1, Cmd::Retire { workspace: ws(), pane: PaneId(1) })), "its own pane's, under its id: {first:?}");
+    // The launch dies with nothing answered; the next reads what it wrote.
+    sim.flush_journals();
+    let mut sim = Sim::booted_with(deck(), sim.disk.values().cloned().collect());
+    assert_eq!(asked(&sim), first, "the same, under the same ids");
+
+    sim.drive();
+    assert!(sim.disk.is_empty(), "the fork has ended");
+    assert!(!sim.carried.iter().any(theirs), "{:?}", sim.carried);
+    assert!(sim.carried.contains(&Cmd::RemovePane { workspace: ws(), pane: PaneId(1) }), "its own rows go: {:?}", sim.carried);
+    assert!(sim.state.world.panes.contains_key(&PaneId(2)) && sim.state.world.teams.contains_key(&team("1")), "the member and its team stay");
 }
 
 #[test]

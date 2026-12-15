@@ -191,9 +191,10 @@ impl Closing {
 /// An operation from its entry. Its restored phase asks for its work again;
 /// its commands not settled are asked again under the same ids — but a
 /// plan's build, which only the launch that asked for it could hold, lapsed
-/// with that launch and is never asked again.
+/// with that launch and is never asked again, nor is what a fork asked of a
+/// team that is no longer its own.
 fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closing) -> Option<Op> {
-    let sent = entry
+    let mut sent: Vec<Sent> = entry
         .commands
         .iter()
         .map(|sent| {
@@ -278,6 +279,14 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
                 state.world.teams.get(team).is_some_and(|row| matches!(row.at, TeamAt::Attached { .. }))
                     && state.world.members(team).iter().any(|member| member != pane)
             });
+            // What that build asked of the team, or of a pane but the fork's
+            // own, while it took the team for the fork's is not asked again:
+            // it lapses where it stands, so every other command keeps its id.
+            if let Some(team) = team.as_ref().filter(|_| shared) {
+                for sent in sent.iter_mut().filter(|sent| !sent.answered() && asks_of_others(&sent.cmd, team, *pane)) {
+                    sent.lapsed = true;
+                }
+            }
             let made = team.as_ref().filter(|_| !shared).map(|team| {
                 let mut create = Create::new(team.clone(), Draft(serde_json::Value::Null), Site::Root, Vec::new(), None, true);
                 create.ticket = ticket.clone();
@@ -299,7 +308,9 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
             // regardless.
             fork.stage = ForkStage::Undoing;
             fork.hook_ended = true;
-            fork.added = state.world.panes.contains_key(pane);
+            // Its rows are on the deck: its pane's, or those of the team made
+            // for it — with its pane gone, that team's still go whole.
+            fork.added = state.world.panes.contains_key(pane) || fork.create.as_ref().is_some_and(|create| state.world.teams.contains_key(&create.team));
             Kind::Fork(Box::new(fork))
         }
         Work::RemoveUnheld { path, tag, repo, discard } => {
@@ -313,6 +324,16 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
         }
     };
     Some(Op { workspace: entry.workspace.clone(), ask: None, book, sent, kind, owed: false })
+}
+
+/// A fork's command that asks something of `team` as a whole, or of a pane
+/// other than the fork's own `pane`. A fork asks nothing else of either.
+fn asks_of_others(cmd: &Cmd, team: &TeamId, pane: PaneId) -> bool {
+    match cmd {
+        Cmd::AddTeam { team: asked, .. } | Cmd::SettleTeam { team: asked, .. } | Cmd::RemoveTeam { team: asked, .. } => asked == team,
+        Cmd::AddPane { pane: asked, .. } | Cmd::RemovePane { pane: asked, .. } | Cmd::Retire { pane: asked, .. } | Cmd::Release { pane: asked, .. } => *asked != pane,
+        _ => false,
+    }
 }
 
 pub fn advance_reconcile(state: &mut State, id: OpId, _fx: &mut Fx) {

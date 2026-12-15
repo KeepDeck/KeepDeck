@@ -89,9 +89,10 @@ pub struct Counters {
 pub struct Sent {
     pub cmd: Cmd,
     pub outcome: Option<Outcome>,
-    /// A plan's build asked in a launch that ended before it was answered.
-    /// Nobody in this launch asked for that plan, so it is not asked again:
-    /// it is settled, with no answer.
+    /// Asked in a launch that ended before it was answered, and not asked
+    /// again: a plan's build, which nobody in this launch asked for, or what
+    /// a fork asked of a team no longer its own. It is settled, with no
+    /// answer.
     #[serde(default)]
     pub lapsed: bool,
 }
@@ -101,14 +102,14 @@ impl Sent {
         Sent { cmd, outcome: None, lapsed: false }
     }
 
-    /// No answer is awaited for it any more: its owner's came, or it is a
-    /// plan's build that lapsed with its launch and none will come.
+    /// No answer is awaited for it any more: its owner's came, or it lapsed
+    /// with its launch and none will come.
     pub fn answered(&self) -> bool {
         self.outcome.is_some() || self.lapsed
     }
 
-    /// Settled: answered — and a deck command applied, also on disk — or a
-    /// plan's build that lapsed with its launch.
+    /// Settled: answered — and a deck command applied, also on disk — or
+    /// lapsed with its launch.
     pub fn settled(&self, saved: Option<Revision>) -> bool {
         if self.lapsed {
             return true;
