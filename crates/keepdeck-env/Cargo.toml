@@ -7,3 +7,9 @@ description = "PATH augmentation and program resolution for KeepDeck (shared by 
 [dependencies]
 # The logging facade only — where lines land is the app's concern.
 log = "0.4"
+# The login shell asked for its PATH is a helper: its group goes with it.
+keepdeck-proc = { path = "../keepdeck-proc" }
+
+[dev-dependencies]
+# The tests' scripts write the pids of their children to files.
+tempfile = "3"

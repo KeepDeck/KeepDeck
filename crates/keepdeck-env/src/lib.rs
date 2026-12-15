@@ -120,21 +120,31 @@ fn add_dirs<I: IntoIterator<Item = PathBuf>>(
     }
 }
 
+/// How long the login shell has to say its `PATH`.
+const PROBE_WAIT: Duration = Duration::from_secs(3);
+
 /// Capture `PATH` from the user's login shell (`$SHELL -ilc 'printf %s "$PATH"'`).
-///
-/// Spawned with a handle so a hung rc file can't leak: on timeout we kill + reap
-/// the child, which closes its stdout and so ends the reader thread (vs. a bare
-/// `Command::output()`, whose worker would stay blocked reading a live process).
 fn login_shell_path() -> Option<String> {
     let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty())?;
-    let mut child = Command::new(&shell)
-        .arg("-ilc")
-        .arg(r#"printf %s "$PATH""#)
+    let mut probe = Command::new(&shell);
+    probe.arg("-ilc").arg(r#"printf %s "$PATH""#);
+    said_path(probe, PROBE_WAIT)
+}
+
+/// What `probe` prints, as a `PATH`, if it says it within `wait`.
+///
+/// Started as a helper, the leader of a group of its own: a hung rc file
+/// can't leak. On timeout the group is killed — the shell and whatever its rc
+/// started, which hold its stdout too — and the shell reaped, which closes
+/// the stdout and so ends the reader thread (vs. a bare `Command::output()`,
+/// whose worker would stay blocked reading a live process). What the shell
+/// left in its group when it ended goes as the helper is let go.
+fn said_path(mut probe: Command, wait: Duration) -> Option<String> {
+    probe
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::null());
+    let mut child = keepdeck_proc::spawn(&mut probe).ok()?;
 
     let mut stdout = child.stdout.take()?;
     let (tx, rx) = std::sync::mpsc::channel();
@@ -144,7 +154,7 @@ fn login_shell_path() -> Option<String> {
         let _ = tx.send(out);
     });
 
-    match rx.recv_timeout(Duration::from_secs(3)) {
+    match rx.recv_timeout(wait) {
         Ok(out) => {
             let _ = child.wait();
             let path = out.trim().to_string();
@@ -152,8 +162,8 @@ fn login_shell_path() -> Option<String> {
         }
         Err(_) => {
             // A hung rc file: agents may resolve against the bare PATH now.
-            log::warn!("login shell PATH probe timed out after 3s; using the inherited PATH");
-            let _ = child.kill();
+            log::warn!("login shell PATH probe timed out after {wait:?}; using the inherited PATH");
+            child.kill_tree();
             let _ = child.wait();
             None
         }
@@ -284,6 +294,47 @@ mod tests {
     #[test]
     fn find_program_treats_empty_as_absent() {
         assert_eq!(find_program("", OsStr::new("/usr/bin:/bin")), None);
+    }
+
+    extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+
+    /// Whether `pid` is gone, waiting up to a second for it to go: an orphan
+    /// is reaped by init, not by us, and not at once.
+    fn gone(pid: i32) -> bool {
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        loop {
+            // SAFETY: signal 0 only asks whether the process exists.
+            if unsafe { kill(pid, 0) } != 0 {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                // SAFETY: the test's own leftover, killed so it does not outlive it.
+                unsafe { kill(pid, 9) };
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A shell whose rc hangs, having started a child of its own: the
+    /// probe's deadline takes the child with the shell.
+    #[test]
+    fn a_probe_out_of_time_takes_what_the_shell_started_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("child");
+        let mut probe = Command::new("/bin/sh");
+        probe
+            .arg("-c")
+            .arg(format!("sleep 30 & echo $! > '{}'; wait", file.display()));
+        assert_eq!(said_path(probe, Duration::from_secs(1)), None);
+        let child: i32 = std::fs::read_to_string(&file)
+            .expect("the shell started its child before the deadline")
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(gone(child), "the shell's child {child} outlived the probe");
     }
 
     #[test]

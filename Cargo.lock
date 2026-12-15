@@ -3047,7 +3047,9 @@ dependencies = [
 name = "keepdeck-env"
 version = "0.1.0"
 dependencies = [
+ "keepdeck-proc",
  "log",
+ "tempfile",
 ]
 
 [[package]]
