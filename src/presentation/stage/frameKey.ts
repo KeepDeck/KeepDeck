@@ -95,12 +95,9 @@ export function tileAskOf(
 }
 
 /** The key a frame is held by: everything its ask holds, and nothing else —
- * the frame depends on the ask alone, so the workspace is not in it. An ask
- * that tells the view the team stands in now (`was`, a preview's) is keyed
- * by that view too: the tiles its frame says change depend on it. */
+ * the frame depends on the ask alone, so the workspace is not in it. */
 export function frameKey(ask: FrameAsk): string {
-  const key = [ask.team, ask.members, ask.view.hidden, ask.view.maximized];
-  return JSON.stringify(ask.was === undefined ? key : [...key, ask.was.hidden, ask.was.maximized]);
+  return JSON.stringify([ask.team, ask.members, ask.view.hidden, ask.view.maximized]);
 }
 
 /** The asks of the stage over `state`: one per workspace it keeps mounted

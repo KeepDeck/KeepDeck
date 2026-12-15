@@ -319,53 +319,6 @@ button.deck__ws-name--up:hover {
   position: absolute;
 }
 
-/* What a chip's show would make of the stage, drawn over it while the
-   pointer rests on the chip (StagePreview): in the grid's own box — the
-   same inset and padding — so the frame's lines it carries land where the
-   grid's do. Opaque: the terminals show below the page, and the stage as it
-   stands would read through. Above the grid's own layers (a starting
-   pane's veil, a find bar), and never in the pointer's way. */
-.deck__preview {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  padding: 0 6px 6px;
-  background-color: var(--kd-canvas);
-  pointer-events: none;
-}
-/* A tile as the show would lay it, named; one it leaves as it is keeps a
-   quiet rim. */
-.deck__preview-tile {
-  position: absolute;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-  border: 1px solid var(--kd-seam-strong);
-  border-radius: var(--kd-radius-tile);
-  background-color: var(--kd-tile);
-}
-/* The agent the chip shows. */
-.deck__preview-tile--shown {
-  border-color: var(--kd-focus);
-  background-color: var(--kd-selected);
-}
-/* A tile the show moves, or brings. */
-.deck__preview-tile--changed {
-  border-color: var(--kd-info);
-}
-.deck__preview-name {
-  max-width: 100%;
-  padding: 0 8px;
-  box-sizing: border-box;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--kd-font-normal);
-  color: var(--kd-text);
-}
-
 /* A divider's handle (Divider.tsx), in the gap between two parts of the
    open team's split. Where it stands along the grid's lines is the frame's
    (dividerStyle): from the line the part before it ends on, along the

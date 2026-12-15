@@ -1,23 +1,19 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
-import { isJsonRecord } from "@keepdeck/plugin-api";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { StageFrame } from "../../presentation/stage/frameKey";
 import { paneHotkeyTarget } from "../../presentation/stage/hotkeyTargets";
 import { startDeck, type Deck } from "./deck";
-import { callsOf, useHost } from "./host";
+import { useHost } from "./host";
 
 /**
- * Minimizing an agent and a chip's preview, end to end on the app itself:
- * the stage's one door minimizes a member — the deck written once the frame
- * of the grid without it is in — and refuses the last on its grid, writing
- * nothing and saying why in the hint channel; a hover on a chip of the tray
- * asks the real frame door what a show of its agent would lay, the view the
- * team stands in now as `was`, and the frame says which tiles change. What
- * is waited for is the program's own word: the door's outcome, the deck's
- * snapshot, its journal flushed, the preview laid.
+ * Minimizing an agent, end to end on the app itself: the stage's one door
+ * minimizes a member — the deck written once the frame of the grid without
+ * it is in — and refuses the last on its grid, writing nothing and saying
+ * why in the hint channel. What is waited for is the program's own word:
+ * the door's outcome, the deck's snapshot, its journal flushed.
  */
-describe("minimizing an agent and a chip's preview, on the host", () => {
+describe("minimizing an agent, on the host", () => {
   const host = useHost();
   let deck: Deck | null = null;
 
@@ -43,13 +39,6 @@ describe("minimizing an agent and a chip's preview, on the host", () => {
    * a write of its own, and the deck stands still once it is. */
   const flushed = (d: Deck) =>
     host().until("the deck's journal is flushed", () => d.runtime.deckStore.getSnapshot().journal.tail.length === 0, 15_000);
-
-  /** Every ask of the frame door from `mark` on that carries the view the
-   * team stands in now as `was` — a preview's — in their order. */
-  const previewAsks = (mark: number): unknown[] =>
-    callsOf(host(), "arrangement_frame", mark).flatMap((args) =>
-      isJsonRecord(args) && Array.isArray(args.asks) ? args.asks.filter((ask) => isJsonRecord(ask) && "was" in ask) : [],
-    );
 
   /** A team of three up and bound — its lead and two impls, in that order —
    * open on the stage, every member shown. */
@@ -130,44 +119,5 @@ describe("minimizing an agent and a chip's preview, on the host", () => {
     expect(frameOf(d, ws)?.ask.view).toEqual({ hidden: [lead], maximized: second });
     const state = d.runtime.deckStore.getSnapshot();
     expect(paneHotkeyTarget(state.workspaces, ws.id, state.viewByWs, [])?.paneId).toBe(second);
-  });
-
-  it("lays a chip's preview through the real frame door — the tiles a show of its agent would change, the deck not written — and asks the door again on the next hover", async () => {
-    const d = (deck = await startDeck(host()));
-    const { ws, team, lead, first, second } = await teamUp(d);
-    expect(await d.runtime.stageActions.minimize(ws.id, first)).toEqual(DONE);
-    // The deck's journal first: its flush is a write of its own, and the
-    // deck's revision below is read once the deck stands still.
-    await flushed(d);
-    const revision = d.runtime.deckStore.revision();
-    const view = viewOf(d, ws);
-    const tray = d.runtime.trayPreview;
-    const mark = host().tape.length;
-
-    tray.enter(ws.id, first);
-    await host().until("the chip's preview is laid", () => tray.getSnapshot() !== null, 15_000);
-    const preview = tray.getSnapshot();
-    expect(preview?.workspaceId).toBe(ws.id);
-    expect(preview?.pane).toBe(first);
-    expect(preview?.frame.tiles.map(({ pane }) => pane)).toEqual([lead, first, second]);
-    // The last chip back takes the tray's row away: every tile changes.
-    expect(preview?.frame.changed).toEqual([lead, first, second]);
-    expect(preview?.frame.tray).toBe(false);
-    // What the door was asked: the view the show would make, with the view
-    // the team stands in now as `was` — asked, and never written.
-    expect(previewAsks(mark)).toEqual([
-      { team, members: [lead, first, second], view: { hidden: [], maximized: null }, was: { hidden: [first], maximized: null } },
-    ]);
-    expect(d.runtime.deckStore.revision()).toBe(revision);
-    expect(viewOf(d, ws)).toBe(view);
-
-    tray.leave();
-    expect(tray.getSnapshot()).toBeNull();
-    // Nothing is kept: the next hover asks the door again.
-    tray.enter(ws.id, first);
-    await host().until("the chip's preview is laid again", () => tray.getSnapshot() !== null, 15_000);
-    expect(previewAsks(mark)).toHaveLength(2);
-    expect(tray.getSnapshot()?.frame).toEqual(preview?.frame);
-    expect(viewOf(d, ws)).toBe(view);
   });
 });

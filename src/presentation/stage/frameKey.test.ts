@@ -167,13 +167,4 @@ describe("frameKey", () => {
     ];
     expect(new Set(keys).size).toBe(keys.length);
   });
-
-  it("tells apart the view an ask says the team stands in now — the tiles its frame says change depend on it — and none said", () => {
-    const ask = askOf(mixed(), open());
-    if (ask === null) throw new Error("no ask for an open team");
-    const was = (hidden: string[], maximized: string | null = null) => frameKey({ ...ask, was: { hidden, maximized } });
-    const keys = [frameKey(ask), was([]), was(["pane-1"]), was([], "pane-1")];
-    expect(new Set(keys).size).toBe(keys.length);
-    expect(was(["pane-1"])).toBe(was(["pane-1"]));
-  });
 });

@@ -31,19 +31,13 @@
  * write; a divider's resize shows none, and takes its team's plaque down.
  * The plaque's Undo takes the plaque down at once, and is such an item of
  * its team's.
- *
- * What a show would lay is asked of the show itself (`showAsk`): planned on
- * a draft of the deck as it stands (`dry`) and never written, so the
- * preview of a chip follows whatever a show does.
  */
 import type { arrangementAsk, FrameFault } from "../ipc/arrangement";
-import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
 import { log } from "../ipc/log";
 import { hintOfShape, PLAQUE_UNDO, type Plaque } from "../presentation/hints";
 import { inFrontOn, revealOn, showOn, type PaneSelectionPort, type RevealSteps } from "../presentation/paneViewActions";
 import { afterShapeOn, type ShapeAsk, type ShapeResult } from "../presentation/stage/afterShape";
 import { minimizeOn, type MinimizeRefusal, type MinimizeSteps } from "../presentation/stage/minimize";
-import { showAskOn } from "../presentation/stage/showPreview";
 import { flipSpotlightOn, keepOn } from "../presentation/stage/unhide";
 import type { DeckDraft, DeckWrites } from "./deckWrites";
 import type { HintChannel } from "./hintChannel";
@@ -94,11 +88,6 @@ export interface StageActions {
   /** The plaque's Undo: the plaque down at once, then its team's change
    * taken back as an item of its shape asks it (`PLAQUE_UNDO`). */
   undoPlaque(plaque: Plaque): Promise<ShapeResult>;
-  /** The frame ask a show of a pane would make (`showAskOn`), with the view
-   * its team stands in now as `was` — the show planned on a draft of the
-   * deck as it stands and never written; null for a pane the deck does not
-   * have. */
-  showAsk(workspaceId: string, paneId: string): FrameAsk | null;
 }
 
 /** The steps a show, a reveal, a landing and a minimize take, each its
@@ -209,6 +198,5 @@ export function createStageActions(
       hints.dismiss(plaque);
       return shape(plaque.workspaceId, plaque.team, PLAQUE_UNDO);
     },
-    showAsk: (workspaceId, paneId) => writes.dry((draft) => showAskOn(stageSteps(draft), workspaceId, paneId)),
   };
 }

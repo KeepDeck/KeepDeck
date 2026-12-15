@@ -58,7 +58,6 @@ import { dockColumn, dockFactsOf } from "../presentation/stage/dockColumn";
 import { createDeckWrites } from "./deckWrites";
 import { createStageActions } from "./stageActions";
 import { createStageGesture } from "./stageGesture";
-import { createTrayPreview } from "./trayPreview";
 import { createHintChannel } from "./hintChannel";
 import {
   askLease,
@@ -254,10 +253,6 @@ export function createAppRuntime(
   // that queue.
   const stageActions = createStageActions(deckWrites, hints, { ask: arrangementAsk });
   const paneViewActions = createPaneViewActions(stageActions, paneInputFocus, deckStore);
-  // A chip's preview: the frame a show of its agent would lay, asked of the
-  // frame door while the pointer rests on the chip — and asked anew on a
-  // write of the deck that changes it.
-  const trayPreview = createTrayPreview({ stage: stageActions, door: arrangementFrame, deck: deckStore });
   // A gesture over the stage — a divider's, a corner's, a tile's moved by
   // its header: every terminal's size held while it lasts, the press's
   // picture the stage shows meanwhile — its track and frames, or a move's
@@ -709,7 +704,6 @@ export function createAppRuntime(
     stageActions,
     hints,
     paneViewActions,
-    trayPreview,
     stageGesture,
     windowPhase,
     stageMeasure,
@@ -848,7 +842,6 @@ export function createAppRuntime(
       terminals.dispose();
       deckWrites.dispose();
       hints.dispose();
-      trayPreview.dispose();
       stageGesture.dispose();
       stageFrames.dispose();
       arrangementFeed.dispose();

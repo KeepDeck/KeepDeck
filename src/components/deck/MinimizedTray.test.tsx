@@ -57,7 +57,6 @@ describe("MinimizedTray", () => {
   let observed: Element[] = [];
   let rectSpy: ReturnType<typeof vi.spyOn>;
   const shows = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
-  const hovers = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
 
   /** Agent 1 behind lead; Agents 2 and 3 minimized, one run; Agent 4
    * suspended — the runs as the stage reads them off the chips. */
@@ -82,7 +81,6 @@ describe("MinimizedTray", () => {
     label: `Show Agent ${index + 1}`,
     run: runs[index],
     onShow,
-    onHover: hovers[index],
   }));
 
   /** The words drawn before the chips, in the row and in the popover. */
@@ -98,7 +96,6 @@ describe("MinimizedTray", () => {
     viewportWidth = 640;
     measuredItemWidths = [208, 216, 224, 232];
     shows.forEach((show) => show.mockClear());
-    hovers.forEach((hover) => hover.mockClear());
 
     rectSpy = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
@@ -269,40 +266,6 @@ describe("MinimizedTray", () => {
     expect(document.activeElement).toBe(overflow);
   });
 
-  it("tells each chip's own entry of the pointer on it — in the row and in the popover", () => {
-    act(() =>
-      root.render(withRuntime(createElement(MinimizedTray, { entries, active: true }))),
-    );
-    const hoverOn = (label: string) => {
-      const chip = present(document.querySelector<HTMLButtonElement>(`[aria-label='${label}']`), label);
-      act(() => chip.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
-      act(() => chip.dispatchEvent(new MouseEvent("mouseout", { bubbles: true })));
-    };
-    hoverOn("Show Agent 2");
-    expect(hovers[1].mock.calls).toEqual([[true], [false]]);
-    act(() =>
-      present(document.querySelector<HTMLButtonElement>(".minimized-overflow__trigger"), "the +N trigger").click(),
-    );
-    hoverOn("Show Agent 4");
-    expect(hovers[3].mock.calls).toEqual([[true], [false]]);
-    for (const other of [hovers[0], hovers[2]]) expect(other).not.toHaveBeenCalled();
-  });
-
-  it("tells a chip's entry the pointer gone when Escape closes the popover under it", () => {
-    act(() =>
-      root.render(withRuntime(createElement(MinimizedTray, { entries, active: true }))),
-    );
-    act(() =>
-      present(document.querySelector<HTMLButtonElement>(".minimized-overflow__trigger"), "the +N trigger").click(),
-    );
-    const chip = present(document.querySelector<HTMLButtonElement>("[aria-label='Show Agent 4']"), "Show Agent 4");
-    act(() => chip.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
-    act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
-
-    expect(document.querySelector("[role='dialog']")).toBeNull();
-    expect(hovers[3].mock.calls).toEqual([[true], [false]]);
-  });
-
   it("repeats in the popover the reason of a run the row began, and says each run there once", () => {
     // The row draws Agents 1 and 2; Agent 3 is in the run Agent 2 began.
     act(() =>
@@ -411,7 +374,6 @@ describe("MinimizedTray", () => {
         label: "Show direct agent",
         run: ALONE,
         onShow: () => setRestored(true),
-        onHover: () => {},
       };
       return (
         <>
@@ -459,7 +421,6 @@ describe("MinimizedTray", () => {
         label: "Show shared agent",
         run: ALONE,
         onShow: () => setInTray(false),
-        onHover: () => {},
       };
       return inTray ? (
         <MinimizedTray entries={[entry]} active />
@@ -509,7 +470,6 @@ describe("MinimizedTray", () => {
         label: "Show last agent",
         run: ALONE,
         onShow: () => setRestored(true),
-        onHover: () => {},
       };
       return (
         <>
