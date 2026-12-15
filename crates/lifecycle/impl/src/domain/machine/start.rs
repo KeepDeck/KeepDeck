@@ -15,7 +15,7 @@ use crate::domain::command::{Cmd, MeasureResult, Outcome, Pass, PlanMode, PlanRe
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AskId, AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use crate::domain::model::{Answer, ExitAction, ExitReport, Minted, Refusal, RestartMode, RunId, SessionKey, StartIdle, WakeFrom, WakeOrigin};
-use crate::domain::world::{TeamAt, World};
+use crate::domain::world::TeamAt;
 use keepdeck_lifecycle_api::SessionId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -525,8 +525,15 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if !facts.catalog_ready {
         return wait(Cause::Catalog);
     }
-    let (Some(_), Some(fact)) = (world, fact) else { return wait(Cause::Gone) };
-    let Some(cwd) = placed(&state.world, pane, fact) else { return wait(Cause::Placement) };
+    let (Some(world), Some(fact)) = (world, fact) else { return wait(Cause::Gone) };
+    // Where the page would run it is where the machine has it: its team's
+    // folder — a remote pane's client too.
+    let Some(TeamAt::Attached { cwd, .. }) = state.world.teams.get(&world.team).map(|team| &team.at) else {
+        return wait(Cause::Placement);
+    };
+    if fact.workspace != world.workspace || fact.team != world.team || fact.cwd.as_ref() != Some(cwd) {
+        return wait(Cause::Placement);
+    }
     if let Some(decision) = continued(state, pane, row, fact) {
         return decision;
     }
@@ -1250,15 +1257,6 @@ fn fits(mode: &PlanMode, fact: &StartPane) -> bool {
     }
 }
 
-/// The folder the pane runs in, once where the page would run it is where
-/// the machine has it: on its team, in the team's folder — a remote pane's
-/// client too.
-fn placed<'a>(world: &'a World, pane: PaneId, fact: &StartPane) -> Option<&'a Dir> {
-    let at = world.panes.get(&pane)?;
-    let Some(TeamAt::Attached { cwd, .. }) = world.teams.get(&at.team).map(|team| &team.at) else { return None };
-    (fact.workspace == at.workspace && fact.team == at.team && fact.cwd.as_ref() == Some(cwd)).then_some(cwd)
-}
-
 /// A pane another operation brings in with a plan of its own — a fork's, a
 /// continued conversation's — starts from that plan alone, once the page
 /// holds it; a fork's, once the fork has bound it. While its fork is taken
@@ -1370,7 +1368,6 @@ pub fn reconcile(state: &mut State) {
     let left: Vec<PaneId> = state.starts.rows.keys().copied().filter(|&pane| gone(state, facts, pane)).collect();
     let live: BTreeSet<OpId> = state.ops.keys().copied().collect();
     let out: BTreeSet<PermitId> = state.permits.keys().copied().collect();
-    let world = &state.world;
     let Starts { facts: Some(facts), rows } = &mut state.starts else { return };
     let mut freed = Vec::new();
     rows.retain(|&pane, row| {
@@ -1395,10 +1392,8 @@ pub fn reconcile(state: &mut State) {
         }
         // Named from the first facts that agree with it: a pane seated with
         // a plan of another operation's has no step of its own to name it.
-        // Facts that do not place it yet — its team's folder still being
-        // made — are not its inputs: the folder coming in moves nothing.
         if row.target.is_none() && !row.ahead_of(facts, pane) {
-            if let Some(fact) = facts.panes.get(&pane).filter(|fact| placed(world, pane, fact).is_some()) {
+            if let Some(fact) = facts.panes.get(&pane) {
                 row.target = Some(target_of(fact, pane, row.run));
             }
         }

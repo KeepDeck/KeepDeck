@@ -6069,35 +6069,6 @@ fn a_forked_pane_the_page_shows_only_once_bound_starts_from_the_forks_plan_alone
     assert!(sim.carried.iter().all(|cmd| !is_probe(cmd) && !is_plan(cmd)) && sim.steps(pane).is_empty(), "nothing else is built for it");
 }
 
-/// The page shows a fork's pane before it has the folder of the pane's team
-/// — git still making its checkout — and the folder coming in moves the
-/// pane's inputs: the pane placed, not changed. It starts from the fork's
-/// plan all the same.
-#[test]
-fn a_forked_pane_the_page_shows_before_its_teams_folder_starts_from_the_forks_plan_once_the_folder_is_in() {
-    let mut sim = Sim::starting(start_facts());
-    sim.intent(fork_onto_a_new_team());
-    sim.write_journals();
-    sim.apply(|cmd| matches!(cmd, Cmd::AddTeam { .. }));
-    sim.write_journals();
-    let op = sim.state.ops.iter().find_map(|(&id, op)| matches!(op.kind, Kind::Fork(_)).then_some(id)).expect("the fork");
-    let pane = fork_pane(&sim, op);
-    sim.facts(|facts| {
-        facts.panes.insert(pane, StartPane { cwd: None, ..start_pane("f", "/repo") });
-    });
-    assert_eq!(sim.cause(pane.0), Cause::Placement);
-    let plan = sim.pending_matching(|cmd| matches!(cmd, Cmd::Fork { .. })).remove(0).id;
-    sim.pane_facts(pane.0, |fact| {
-        fact.cwd = Some(Dir::new("/repo"));
-        fact.input = 2;
-    });
-    assert_eq!(sim.stage(pane.0), Some(&Stage::AwaitPlan { plan, mode: PlanMode::Fork }), "not held for a choice");
-    sim.drive_leaving(&|cmd| matches!(cmd, Cmd::ReportBinding { .. }));
-    assert_eq!(sim.cause(pane.0), Cause::PreparedPlan);
-    sim.pane_facts(pane.0, |fact| fact.plan = Some(plan));
-    assert_eq!(sim.stage(pane.0), Some(&Stage::Built { plan, mode: PlanMode::Fork }));
-}
-
 #[test]
 fn a_forks_plan_is_not_taken_again_for_another_instance_of_its_pane() {
     let (mut sim, _, pane) = forking_onto_a_new_team();

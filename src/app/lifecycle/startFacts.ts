@@ -9,9 +9,9 @@
  * Two versions per pane move on their own: `input`, with what its plan is
  * built from — its agent, where it runs, its conversation, its mode, and
  * what of its agent's plugin the plan reads — and not with its slot, its
- * plan being ready, its marker, or the machine's own clearing of its
- * conversation; and `sizeEpoch`, with whatever its first size is measured
- * from.
+ * plan being ready, its marker, the machine's own clearing of its
+ * conversation, or the folder of a pane that had none coming in; and
+ * `sizeEpoch`, with whatever its first size is measured from.
  *
  * The sender hands the machine each newer set, one at a time: none while
  * the last is on its way, the latest one held until the machine's snapshot
@@ -141,6 +141,10 @@ interface Versions {
   inputKey: string;
   /** The same inputs, the conversation aside. */
   restKey: string;
+  /** The same inputs, where it runs aside. */
+  placeless: string;
+  /** It has a folder to run in. */
+  placed: boolean;
   input: number;
   sizeKey: string;
   sizeEpoch: number;
@@ -155,31 +159,29 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
 
   /** `pane`'s versions as its inputs stand now. */
   function versioned(ws: Workspace, pane: Pane, conversation: SessionKey | null): Versions {
-    const restKey = canonical([
-      ws.id,
-      ws.instance,
-      pane.team.teamId,
-      pane.agentType,
-      sources.planInputs(pane.agentType) ?? null,
-      paneExecutionCwd(ws, pane),
-      paneBranch(ws, pane) ?? null,
-      pane.yolo ?? null,
-      remoteEndpointOf(pane),
-    ]);
+    const cwd = paneExecutionCwd(ws, pane);
+    const built = canonical([ws.id, ws.instance, pane.team.teamId, pane.agentType, sources.planInputs(pane.agentType) ?? null, pane.yolo ?? null, remoteEndpointOf(pane)]);
+    const restKey = canonical([built, cwd, paneBranch(ws, pane) ?? null]);
     const inputKey = canonical([restKey, conversation]);
+    const placeless = canonical([built, conversation]);
     const sizeKey = sources.sizeKey(ws, pane);
     const was = versions.get(pane.id);
     let input = was?.input ?? 0;
     if (was && was.inputKey !== inputKey) {
       // The machine clearing the conversation it decided to is not a move
-      // of what the plan is built from; anything else is.
+      // of what the plan is built from; nor is the folder of a pane that had
+      // none coming in, its team made: no plan of its own is built before
+      // it, and a fork's or a continued conversation's was made for that
+      // folder, or for where the conversation was recorded, all along.
+      // Anything else is.
       const cleared = clearings.get(pane.id);
       const own = cleared !== undefined && conversation === null && was.restKey === restKey && was.inputKey === canonical([restKey, cleared]);
-      if (!own) input += 1;
+      const arrived = !was.placed && cwd !== null && was.placeless === placeless;
+      if (!own && !arrived) input += 1;
     }
     if (conversation === null) clearings.delete(pane.id);
     const sizeEpoch = was && was.sizeKey !== sizeKey ? was.sizeEpoch + 1 : (was?.sizeEpoch ?? 0);
-    const next = { inputKey, restKey, input, sizeKey, sizeEpoch };
+    const next = { inputKey, restKey, placeless, placed: cwd !== null, input, sizeKey, sizeEpoch };
     versions.set(pane.id, next);
     return next;
   }
