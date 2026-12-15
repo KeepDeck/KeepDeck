@@ -5,6 +5,7 @@ import type { Dir } from "./Dir";
 import type { PermitId } from "./PermitId";
 import type { RegistryResult } from "./RegistryResult";
 import type { RunId } from "./RunId";
+import type { WakeFailure } from "./WakeFailure";
 
 /**
  * One pane's start, read from the decision that moves it — the words for
@@ -28,11 +29,11 @@ canWake: boolean,
  */
 missingDir: Dir | null, 
 /**
- * Its wake by request failed — the attempt `run` names. Said until it
- * is asked for again, whatever holds it down now: put back down, it
- * reads as down as it was.
+ * What failed of its wake by request — the attempt `run` names. Said
+ * until it is asked for again, whatever holds it down now: put back
+ * down, it reads as down as it was.
  */
-wakeFailed: boolean, 
+wakeFailed: WakeFailure | null, 
 /**
  * What the registry said of the conversation it is held down for.
  */

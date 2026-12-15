@@ -10,6 +10,7 @@ import { TEAM_FULL_MESSAGE } from "../domain/deck";
 import { ownerRefusalOf, type IntentOutcome, type NoAnswer, type OwnerRefusal, type Refusal, type Standing } from "../domain/lifecycle";
 import { sessionHeldText } from "./resumeWords";
 import { roleRefusalWords } from "./rosterWords";
+import type { WakeFailure } from "../ipc/generated/lifecycle/WakeFailure";
 
 export function refusalText(refusal: Refusal): string {
   switch (refusal.kind) {
@@ -97,10 +98,17 @@ export function intentOutcomeText(outcome: IntentOutcome): string | null {
   }
 }
 
-/** What the card of a wake by request that failed says: its attempt's own
- * why, when the build of its plan gave one. */
-export function wakeFailedText(why: string | null): string {
-  return why ?? "Its resume plan could not be prepared.";
+/** What the card of a wake by request that failed says, by what of it
+ * failed: for its plan, its attempt's own why when the build gave one. */
+export function wakeFailedText(failed: WakeFailure, why: string | null): string {
+  switch (failed) {
+    case "plan":
+      return why ?? "Its resume plan could not be prepared.";
+    case "folder":
+      return "Its folder could not be looked at.";
+    case "folderGone":
+      return "Its folder is gone.";
+  }
 }
 
 /** What the lifecycle says once about KeepDeck's work as a whole. */

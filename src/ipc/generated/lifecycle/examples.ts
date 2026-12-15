@@ -1133,7 +1133,7 @@ export const starts: StartProjection = {
         "why": "workspace-closed"
       },
       "run": null,
-      "wakeFailed": false
+      "wakeFailed": null
     },
     "pane-2": {
       "canWake": false,
@@ -1145,7 +1145,7 @@ export const starts: StartProjection = {
         "kind": "running"
       },
       "run": null,
-      "wakeFailed": false
+      "wakeFailed": null
     },
     "pane-3": {
       "canWake": false,
@@ -1158,7 +1158,7 @@ export const starts: StartProjection = {
         "why": "workspace-closed"
       },
       "run": null,
-      "wakeFailed": false
+      "wakeFailed": null
     }
   },
   "seq": 2

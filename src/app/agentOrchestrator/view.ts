@@ -102,7 +102,7 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
         if (start?.cause === "planFailed" && start.run != null) planFailed[pane.id] = start.run;
         if (start?.wakeFailed) {
           const failure = failures.get(pane.id);
-          wakeFailed[pane.id] = wakeFailedText(failure?.run === start.run ? failure.why : null);
+          wakeFailed[pane.id] = wakeFailedText(start.wakeFailed, failure?.run === start.run ? failure.why : null);
         }
         // Held only for a conversation the registry did not call free.
         if (start?.run != null && (start.occupied === "live" || start.occupied === "unknown")) {

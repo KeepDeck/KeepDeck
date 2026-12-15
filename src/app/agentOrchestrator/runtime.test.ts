@@ -8,6 +8,8 @@ import type { ExitReport } from "../../ipc/generated/lifecycle/ExitReport";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { Snapshot } from "../../ipc/generated/lifecycle/Snapshot";
+import type { WakeFailure } from "../../ipc/generated/lifecycle/WakeFailure";
+import { wakeFailedText } from "../../presentation/lifecycleWords";
 import { createDeckStore, type DeckStore } from "../deckStore";
 import type { PaneLaunch, PaneSessionState, PaneSpawnSpec } from "../ptyManager";
 import { EMPTY_SPAWN_CONTEXT } from "../spawnSpecs";
@@ -171,14 +173,14 @@ describe("a pane's wake", () => {
     expect(empty.orchestrator.getView().wakeRefused.has("pane-1")).toBe(true);
     empty.machine.snapshot = () => ({
       ...OPEN,
-      starts: { seq: 1, panes: { "pane-1": { run: null, reach: { kind: "down", why: "parked" }, cause: "parked", canWake: true, missingDir: null, wakeFailed: false, occupied: null, permit: null } } },
+      starts: { seq: 1, panes: { "pane-1": { run: null, reach: { kind: "down", why: "parked" }, cause: "parked", canWake: true, missingDir: null, wakeFailed: null, occupied: null, permit: null } } },
     });
     empty.machineMoved();
     expect(empty.orchestrator.getView().wakeRefused.has("pane-1")).toBe(false);
     const offered = (canWake: boolean) => {
       machine.snapshot = () => ({
         ...OPEN,
-        starts: { seq: 1, panes: { "pane-1": { run: null, reach: { kind: "down", why: "parked" }, cause: "parked", canWake, missingDir: null, wakeFailed: false, occupied: null, permit: null } } },
+        starts: { seq: 1, panes: { "pane-1": { run: null, reach: { kind: "down", why: "parked" }, cause: "parked", canWake, missingDir: null, wakeFailed: null, occupied: null, permit: null } } },
       });
       machineMoved();
       return !orchestrator.getView().wakeRefused.has("pane-1");
@@ -193,7 +195,7 @@ describe("a card's Try again and Leave it", () => {
     const { orchestrator, machine } = orchestratorOver(ONE);
     machine.snapshot = () => ({
       ...OPEN,
-      starts: { seq: 1, panes: { "pane-1": { run: 7, reach: { kind: "down", why: "exited" }, cause: "occupied", canWake: false, missingDir: null, wakeFailed: false, occupied: "live", permit: null } } },
+      starts: { seq: 1, panes: { "pane-1": { run: 7, reach: { kind: "down", why: "exited" }, cause: "occupied", canWake: false, missingDir: null, wakeFailed: null, occupied: "live", permit: null } } },
     });
     orchestrator.retryPlanBuild("pane-1", 4);
     orchestrator.dismissOccupied("pane-1", 4);
@@ -231,7 +233,7 @@ describe("a wake by request that failed", () => {
     const target = { workspace: "ws-1", instance: pane.instance, pane: "pane-1", run: 4, input: pane.input };
     const resume: Cmd = { kind: "preparePlan", target, mode: { kind: "resume", source: { agent: "claude", session: "s-1" }, origin: "manual", retry: false }, cwd: "/tmp" };
     const carried = await orchestrator.runState.runState.carry({ id: { op: 4, index: 1 }, owner: "runState", cmd: resume });
-    const held = (attempt: number, wakeFailed: boolean) => {
+    const held = (attempt: number, wakeFailed: WakeFailure | null) => {
       machine.snapshot = () => ({
         ...OPEN,
         starts: { seq: facts.seq, panes: { "pane-1": { run: attempt, reach: { kind: "down", why: "parked" }, cause: "parked", canWake: true, missingDir: null, wakeFailed, occupied: null, permit: null } } },
@@ -246,23 +248,25 @@ describe("a wake by request that failed", () => {
     const { carried, held } = await failedBuild();
     expect(carried).toEqual({ kind: "start", result: { kind: "prepared", result: { kind: "failed" } } });
     // Put back down, the attempt whose build failed: its own why.
-    expect(held(4, true)).toContain("the transcript store moved");
-    // Another attempt's failure — its folder could not be looked at — is
-    // not said in this one's words.
-    const another = held(5, true);
+    expect(held(4, "plan")).toContain("the transcript store moved");
+    // Another attempt's plan that failed is not said in this one's words;
+    // nor is its folder that could not be looked at, or was gone.
+    const another = held(5, "plan");
     expect(another).toBeDefined();
     expect(another).not.toContain("the transcript store moved");
+    expect(held(4, "folder")).toBe(wakeFailedText("folder", null));
+    expect(held(4, "folderGone")).toBe(wakeFailedText("folderGone", null));
     // Asked for again: nothing failed.
-    expect(held(6, false)).toBeUndefined();
+    expect(held(6, null)).toBeUndefined();
   });
 
   it("is not said in the words of an earlier ask's build once the person asks again — the same attempt failing another way", async () => {
     const { orchestrator, held } = await failedBuild();
-    expect(held(4, true)).toContain("the transcript store moved");
+    expect(held(4, "plan")).toContain("the transcript store moved");
     // Asked again; the machine wakes it under the same attempt, and its
-    // folder cannot be looked at this time.
+    // plan fails with no why this time.
     await orchestrator.resume("ws-1", "pane-1");
-    const again = held(4, true);
+    const again = held(4, "plan");
     expect(again).toBeDefined();
     expect(again).not.toContain("the transcript store moved");
   });
@@ -270,7 +274,7 @@ describe("a wake by request that failed", () => {
   it("is not said in the words of a build whose command was taken back while it ran", async () => {
     const { carried, held } = await failedBuild({ takenBack: true });
     expect(carried).toMatchObject({ kind: "start", result: { kind: "stale" } });
-    const said = held(4, true);
+    const said = held(4, "plan");
     expect(said).toBeDefined();
     expect(said).not.toContain("the transcript store moved");
   });
@@ -289,7 +293,7 @@ describe("a process's end", () => {
     const pane = facts.panes["pane-1"];
     run.machine.snapshot = () => ({
       ...OPEN,
-      starts: { seq: facts.seq, panes: { "pane-1": { run: 4, reach: { kind: "starting" }, cause: "ready", canWake: false, missingDir: null, wakeFailed: false, occupied: null, permit: 11 } } },
+      starts: { seq: facts.seq, panes: { "pane-1": { run: 4, reach: { kind: "starting" }, cause: "ready", canWake: false, missingDir: null, wakeFailed: null, occupied: null, permit: 11 } } },
     });
     const target = { workspace: "ws-1", instance: pane.instance, pane: "pane-1", run: 4, input: pane.input };
     const carry = (id: CommandId, cmd: Cmd) => run.orchestrator.runState.runState.carry({ id, owner: "runState", cmd });

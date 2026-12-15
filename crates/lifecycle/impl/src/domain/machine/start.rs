@@ -227,16 +227,39 @@ pub struct Launch {
     pub epoch: u32,
 }
 
+/// What failed of a wake asked for: what its card says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum WakeFailure {
+    /// Its resume plan could not be made. A hold kept before the failure
+    /// was named reads as this — all it said then.
+    #[default]
+    Plan,
+    /// Its folder could not be looked at.
+    Folder,
+    /// Its folder is gone.
+    FolderGone,
+}
+
 /// What holds a pane down past its start.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Hold {
     /// The folder it wakes in is gone.
     MissingDir { dir: Dir },
-    /// Its wake by request failed: it is not brought up any other way.
-    WakeFailed,
-    /// Its wake failed, and it could not be put back down as it was.
-    PutBackRefused,
+    /// Its wake by request failed, as `failed` says: it is not brought up
+    /// any other way.
+    WakeFailed {
+        #[serde(default)]
+        failed: WakeFailure,
+    },
+    /// Its wake failed, as `failed` says, and it could not be put back down
+    /// as it was.
+    PutBackRefused {
+        #[serde(default)]
+        failed: WakeFailure,
+    },
     /// Its plan could not be made; the person may ask again.
     PlanFailed { mode: PlanMode },
     /// The plan it was given — its fork's, or a conversation chosen by name
@@ -558,10 +581,10 @@ pub struct StartView {
     pub can_wake: bool,
     /// The folder it would wake in, gone.
     pub missing_dir: Option<Dir>,
-    /// Its wake by request failed — the attempt `run` names. Said until it
-    /// is asked for again, whatever holds it down now: put back down, it
-    /// reads as down as it was.
-    pub wake_failed: bool,
+    /// What failed of its wake by request — the attempt `run` names. Said
+    /// until it is asked for again, whatever holds it down now: put back
+    /// down, it reads as down as it was.
+    pub wake_failed: Option<WakeFailure>,
     /// What the registry said of the conversation it is held down for.
     pub occupied: Option<RegistryResult>,
     /// The permit its launch is let in under, before the page has it.
@@ -630,7 +653,10 @@ pub fn projection(state: &State) -> Option<StartProjection> {
                     Some(Hold::MissingDir { dir }) => Some(dir.clone()),
                     _ => None,
                 },
-                wake_failed: matches!(held, Some(Hold::WakeFailed | Hold::PutBackRefused)),
+                wake_failed: match held {
+                    Some(Hold::WakeFailed { failed } | Hold::PutBackRefused { failed }) => Some(*failed),
+                    _ => None,
+                },
                 occupied: match held {
                     Some(Hold::Occupied { registry, dismissed: false }) => Some(*registry),
                     _ => None,
@@ -1005,7 +1031,7 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
             ProbeResult::Missing => then(Cause::MissingDir, NextStart::Move(Stage::Held { cause: Hold::MissingDir { dir: cwd.clone() } })),
             // A look that failed proves nothing gone: one asked for is not
             // brought up another way; a restore starts fresh.
-            ProbeResult::Fault if person => then(Cause::WakeFailed, NextStart::Move(Stage::Held { cause: Hold::WakeFailed })),
+            ProbeResult::Fault if person => then(Cause::WakeFailed, NextStart::Move(Stage::Held { cause: Hold::WakeFailed { failed: WakeFailure::Folder } })),
             ProbeResult::Fault => then(Cause::Ready, NextStart::Move(Stage::Build { mode: PlanMode::Fresh })),
         },
         // A restore gone fresh no longer comes back to what it was.
@@ -1029,7 +1055,7 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
         Stage::Prepared { mode: PlanMode::Resume { origin: WakeOrigin::Restore, .. }, .. } if !person && !recovering => {
             then(Cause::Ready, NextStart::Move(Stage::Build { mode: PlanMode::Fresh }))
         }
-        Stage::Prepared { mode: PlanMode::Resume { .. }, .. } if waking && !restart => then(Cause::WakeFailed, NextStart::Move(Stage::Held { cause: Hold::WakeFailed })),
+        Stage::Prepared { mode: PlanMode::Resume { .. }, .. } if waking && !restart => then(Cause::WakeFailed, NextStart::Move(Stage::Held { cause: Hold::WakeFailed { failed: WakeFailure::Plan } })),
         Stage::Prepared { mode, .. } => then(Cause::PlanFailed, NextStart::Move(Stage::Held { cause: Hold::PlanFailed { mode: mode.clone() } })),
         // Built: its first size next.
         Stage::Built { .. } => then(Cause::Ready, NextStart::Measure(Pass::Before)),
@@ -1057,8 +1083,8 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
         Stage::Held { cause } => {
             let held = match cause {
                 Hold::MissingDir { .. } => Cause::MissingDir,
-                Hold::WakeFailed => Cause::WakeFailed,
-                Hold::PutBackRefused => Cause::PutBackRefused,
+                Hold::WakeFailed { .. } => Cause::WakeFailed,
+                Hold::PutBackRefused { .. } => Cause::PutBackRefused,
                 Hold::PlanFailed { .. } => Cause::PlanFailed,
                 Hold::Choose { .. } => Cause::Choose,
                 Hold::Occupied { dismissed: false, .. } => Cause::Occupied,
@@ -1068,8 +1094,8 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
             // A wake by request that failed puts the pane back down where
             // it rose from.
             match (cause, &fact.idle) {
-                (Hold::MissingDir { .. } | Hold::WakeFailed, StartIdle::Waking { origin: WakeOrigin::Manual, from: Some(WakeFrom::Suspended { .. }) }) => then(held, NextStart::PutBack),
-                (Hold::MissingDir { .. } | Hold::WakeFailed, StartIdle::Waking { origin: WakeOrigin::Manual, .. }) => then(held, NextStart::SetWake(WakeEdit::FailWake)),
+                (Hold::MissingDir { .. } | Hold::WakeFailed { .. }, StartIdle::Waking { origin: WakeOrigin::Manual, from: Some(WakeFrom::Suspended { .. }) }) => then(held, NextStart::PutBack),
+                (Hold::MissingDir { .. } | Hold::WakeFailed { .. }, StartIdle::Waking { origin: WakeOrigin::Manual, .. }) => then(held, NextStart::SetWake(WakeEdit::FailWake)),
                 _ => wait(held),
             }
         }
@@ -1480,7 +1506,7 @@ fn moved(state: &mut State, pane: PaneId, stage: Stage) {
     let under = |permit: PermitId| matches!(step_cmd(state, row), Some(Cmd::Measure { pass: Pass::After { permit: of }, .. }) if *of == permit);
     let measure = freed.filter(|&permit| under(permit)).and(row.step);
     let Some(row) = state.starts.rows.get_mut(&pane) else { return };
-    if matches!(stage, Stage::Held { cause: Hold::MissingDir { .. } | Hold::WakeFailed | Hold::PutBackRefused } | Stage::Opening { handed: true, .. }) || given_up(&stage, row.debt) {
+    if matches!(stage, Stage::Held { cause: Hold::MissingDir { .. } | Hold::WakeFailed { .. } | Hold::PutBackRefused { .. } } | Stage::Opening { handed: true, .. }) || given_up(&stage, row.debt) {
         row.debt = None;
     }
     row.stage = stage;
@@ -1508,10 +1534,15 @@ fn put_back(state: &mut State, pane: PaneId) {
 /// asked for again. Only the hold that asked for the put-back takes it — a
 /// pane asked for since has moved on.
 pub fn put_back_refused(state: &mut State, pane: PaneId) {
-    if let Some(row) = state.starts.rows.get_mut(&pane).filter(|row| matches!(row.stage, Stage::Held { cause: Hold::MissingDir { .. } | Hold::WakeFailed })) {
-        row.debt = None;
-        row.stage = Stage::Held { cause: Hold::PutBackRefused };
-    }
+    let Some(row) = state.starts.rows.get_mut(&pane) else { return };
+    // What failed stays said: the card of a pane left as it was tells why.
+    let failed = match &row.stage {
+        Stage::Held { cause: Hold::MissingDir { .. } } => WakeFailure::FolderGone,
+        Stage::Held { cause: Hold::WakeFailed { failed } } => *failed,
+        _ => return,
+    };
+    row.debt = None;
+    row.stage = Stage::Held { cause: Hold::PutBackRefused { failed } };
 }
 
 /// The pane as `fact` has it, for the attempt `run`.

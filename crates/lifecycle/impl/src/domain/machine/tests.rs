@@ -4972,7 +4972,7 @@ fn the_wire_examples_are_written_beside_the_exported_types() {
 
 // ------------------------------------------------------------ bringing panes up
 
-use super::start::{Cause, Debt, Hold, Launch, Slot, Stage, StartFacts, StartPane};
+use super::start::{Cause, Debt, Hold, Launch, Slot, Stage, StartFacts, StartPane, WakeFailure};
 use crate::domain::command::{MeasureFault, MeasureResult, Missing, Pass, PlanMode, PlanResult, ProbeResult, StartResult, WakeEdit};
 use crate::domain::ids::PermitId;
 use crate::domain::model::{RunId, StartIdle, WakeFrom, WakeOrigin};
@@ -5824,6 +5824,7 @@ fn a_pane_woken_from_a_suspension_into_a_folder_gone_is_suspended_again_as_it_wa
             sim.drive();
             assert!(!sim.state.world.panes[&PaneId(1)].suspended, "the deck would not put it back");
             assert_eq!(sim.cause(1), Cause::PutBackRefused);
+            assert_eq!(view(&sim, 1).and_then(|view| view.wake_failed), Some(WakeFailure::FolderGone), "its card says its folder is gone");
             sim.pane_facts(1, |pane| pane.input = 2);
             assert_eq!(sim.cause(1), Cause::PutBackRefused, "held until asked for again, whatever its inputs do");
         } else {
@@ -5861,10 +5862,11 @@ fn a_wake_by_request_that_failed_puts_a_parked_pane_back_down_and_a_new_wake_sta
             assert_eq!(sim.cause(1), Cause::Parked);
         }
         assert!(sim.carried.iter().all(|cmd| !is_plan(cmd)) && sim.pending_matching(is_plan).is_empty(), "refused: {refused}: never started fresh");
-        // Its card says the wake failed, whatever holds it down now.
-        assert_eq!(view(&sim, 1).map(|view| view.wake_failed), Some(true), "refused: {refused}");
+        // Its card says what of the wake failed — its folder could not be
+        // looked at — whatever holds it down now.
+        assert_eq!(view(&sim, 1).map(|view| view.wake_failed), Some(Some(WakeFailure::Folder)), "refused: {refused}");
         let ask = sim.intent(wake(1));
-        assert_eq!(view(&sim, 1).map(|view| view.wake_failed), Some(false), "refused: {refused}: asked again, the failure is the last attempt's");
+        assert_eq!(view(&sim, 1).map(|view| view.wake_failed), Some(None), "refused: {refused}: asked again, the failure is the last attempt's");
         let step = sim.accepted_op(ask);
         let first = &sim.state.ops[&step].sent[0].cmd;
         let anew = if refused { is_probe(first) } else { matches!(first, Cmd::SetWake { edit: WakeEdit::BeginManual, .. }) };
@@ -6495,6 +6497,18 @@ fn a_second_size_that_comes_back_for_inputs_moved_since_it_was_asked_is_never_op
     let next = sim.steps(1);
     assert!(next.iter().all(|due| !matches!(due.cmd, Cmd::OpenPane { .. })), "not opened at a size it has no more: {next:?}");
     assert!(matches!(&next[..], [due] if matches!(due.cmd, Cmd::Measure { pass: Pass::Before, epoch: 2, .. })), "asked from the first: {next:?}");
+}
+
+#[test]
+fn a_failed_wake_kept_before_its_failure_was_named_still_reads_as_its_plan_failing() {
+    for kind in ["wakeFailed", "putBackRefused"] {
+        let hold: Hold = serde_json::from_value(json!({ "kind": kind })).expect("reads");
+        let failed = match hold {
+            Hold::WakeFailed { failed } | Hold::PutBackRefused { failed } => failed,
+            other => panic!("{kind} read as {other:?}"),
+        };
+        assert_eq!(failed, WakeFailure::Plan, "{kind}");
+    }
 }
 
 #[test]
@@ -7688,7 +7702,7 @@ fn a_pane_held_down_shows_what_the_person_needs_to_act_on_it() {
     sim.facts(on_screen);
     sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), prepared(PlanResult::Failed));
     let shown = view(&sim, 1).expect("shown");
-    assert_eq!((shown.reach, shown.cause, shown.wake_failed), (down(AgentDown::FailedToStart), Cause::PlanFailed, false));
+    assert_eq!((shown.reach, shown.cause, shown.wake_failed), (down(AgentDown::FailedToStart), Cause::PlanFailed, None));
     // Not offered while its slot is held: the retry would be refused.
     sim.pane_facts(1, |pane| pane.slot = Slot::Exited { open: CommandId { op: OpId(93), index: 0 }, session: None });
     assert_eq!(view(&sim, 1).map(|view| view.cause), Some(Cause::Exited));
