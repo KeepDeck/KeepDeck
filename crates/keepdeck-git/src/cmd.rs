@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -279,7 +279,11 @@ fn run(
     } else {
         deadline
     };
-    let status = match wait_until(&mut child, bound) {
+    let exited = match bound {
+        Some(bound) => child.wait_until(bound),
+        None => child.wait().ok(),
+    };
+    let status = match exited {
         Some(status) => status,
         None => {
             child.kill_tree();
@@ -323,27 +327,6 @@ fn died_of_broken_pipe(status: &ExitStatus) -> bool {
 #[cfg(not(unix))]
 fn died_of_broken_pipe(_status: &ExitStatus) -> bool {
     false
-}
-
-/// Wait for the child's exit until `deadline` — plainly, with none; `None`
-/// when it is still running then. Polling, not blocking, under a deadline:
-/// std has no bounded wait, and the intervals are short enough that a
-/// normal exit costs no visible latency.
-fn wait_until(child: &mut Child, deadline: Option<Instant>) -> Option<ExitStatus> {
-    let Some(deadline) = deadline else {
-        return child.wait().ok();
-    };
-    let mut nap = Duration::from_millis(1);
-    loop {
-        if let Ok(Some(status)) = child.try_wait() {
-            return Some(status);
-        }
-        if Instant::now() >= deadline {
-            return None;
-        }
-        std::thread::sleep(nap);
-        nap = (nap * 2).min(Duration::from_millis(20));
-    }
 }
 
 /// The head of a failed command's stderr, as the error keeps it: trimmed,
