@@ -162,3 +162,33 @@ fn missing_command_is_handled() {
     }
 }
 
+
+/// A session handle dropped while its child still runs — the app's exit
+/// lets go of a session that would not stop — writes nothing into the
+/// terminal: no end of input for the terminal to echo into the output.
+#[test]
+fn a_handle_dropped_while_the_child_runs_puts_no_echo_in_the_output() {
+    let (session, rx) = spawn(spec(
+        "sh",
+        &["-c", "printf READY; sleep 1; printf child-ok"],
+    ))
+    .expect("spawn sh");
+    let mut out = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !String::from_utf8_lossy(&out).contains("READY") {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .expect("READY in time");
+        match rx.recv_timeout(remaining) {
+            Ok(Seen::Output(bytes)) => out.extend_from_slice(&bytes),
+            other => panic!("before READY: {other:?}"),
+        }
+    }
+    drop(session);
+
+    let (rest, exit) = run_to_exit(&rx, Duration::from_secs(5));
+    let rest = String::from_utf8_lossy(&rest);
+    assert!(exit.is_some(), "the child ran to its end");
+    assert!(!rest.contains("^D"), "the output was: {rest:?}");
+    assert_eq!(rest, "child-ok");
+}
