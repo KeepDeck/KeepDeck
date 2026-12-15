@@ -1,9 +1,10 @@
 # OpenCode
 
-The integration was built for OpenCode 1.x. **OpenCode 2.x breaks it**, and
-porting it is open work. Since 2026-10-21 the plugin LOADS on both: verified
-live on 1.19.3 and 2.1.2. This document describes the 1.x integration and
-then lists what 2.x changes.
+KeepDeck ships OpenCode 1.x and 2.x adapters. Plugin loading was verified
+live on 1.19.3 and 2.1.2 on 2026-10-21. Both use a session reporter and a
+mail courier. The [2.x adapter](#what-opencode-2x-changes) also follows the
+foreground tab through the TUI plugin and handles the separate server
+process.
 
 ## Per-spawn injection (1.x)
 
@@ -217,7 +218,7 @@ are `src/forkRecipe.ts`):
 ## What OpenCode 2.x changes
 
 Read from the 2.0.32 and 2.1.2 source, and verified live on 2.1.2
-(2026-10-21) where marked. Each item is a task in the OpenCode 2.x epic.
+(2026-10-21) where marked.
 
 - **Plugins.** A plugin must export `{id, setup}` or `{id, effect}`.
   A plugin given as a FILE path is dropped; a directory is required

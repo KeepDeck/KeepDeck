@@ -24,7 +24,8 @@ Through that port the feeder carries out:
   are written at once — whether or not any view shows the terminal, and
   inside an open synchronized update too, which holds only the Frames.
 - **Facts.** What the program reported about itself — its title, its
-  directory, a prompt's marks — is handed out as `Out::Fact`, in order,
+  directory, a prompt's marks and [OSC 7501 program status](../../../docs/agents/program-status.md)
+  — is handed out as `Out::Fact`, in order,
   as read; but a title only when it is new, and of the titles one piece
   of output sets only the last (`domain::reports`): a program may name
   its terminal on every line, and only the name it has now is worth
@@ -236,7 +237,7 @@ the page's first claim, in the page's theme, each screen keeping
   thread, in order; an app built without the plugin — the host harness —
   writes nothing.
 - **Facts for the page** go out on the facts channel: of a terminal, its
-  title, its fall, its release's last word, its launch and the input
+  title, each program status record, its fall, its release's last word, its launch and the input
   written to it; of a view, where its caret stands, whether it selects
   anything, what the pointer over it shows, and what its search finds
   (`Found`: its count, the hit it stands on, whether it still reads or is

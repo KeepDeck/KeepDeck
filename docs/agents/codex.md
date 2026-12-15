@@ -1,9 +1,39 @@
 # Codex
 
-Checked 2026-10-19 against codex-cli 0.163.0 (tag `rust-v0.163.0` of
-`openai/codex`) and the installed binary. Codex's `main` branch moves fast
-and runs ahead of releases; check claims against the tag of the version you
-target.
+Terminal status and automatic turns checked 2026-12-15 against the
+[0.177.4 release](https://github.com/openai/codex/releases/tag/rust-v0.177.4)
+and the installed CLI in an isolated PTY with a local model fixture.
+Earlier hook observations below were made on 0.163.0 unless noted.
+
+## Terminal status and goals
+
+The [Codex plugin](../../plugins/codex/src/status.ts) subscribes to
+[OSC 7501](program-status.md) for `app=codex`. It reads only the root record.
+Named startup dialogs have their own lifetime and cannot end the chat.
+
+An automatic turn starts with an
+[internal input](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/ext/goal/src/steering.rs#L59-L69).
+Codex [skips UserPromptSubmit](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/core/src/hook_runtime.rs#L780-L822)
+for that input. Two turns can each send `Stop` with `stop_hook_active=false`
+while the [TUI keeps the goal working](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/tui/src/chatwidget/status_surfaces.rs#L334-L348).
+
+| Root report | What the plugin does |
+|---|---|
+| `working` | Start work once or resume a blocked chat. Keep `Stop` available for mail throughout the goal. |
+| `blocked` | Show a question for `kind=question` and an approval wait for permission or authentication. |
+| `done` / `error` | End the work successfully or report failure. The terminal supplies no error details. |
+| `idle` | Mark a fresh prompt ready. A direct return from work to idle indicates interruption. Acknowledging a previous result preserves it. |
+| `clear` | Release the terminal's claim on the ending. An editor handoff or suspension can cause this. |
+
+The terminal can report `working` before the first `SessionStart` after
+`/new`. The host reapplies the active root after the conversation changes.
+The status also works in a bare PTY without KeepDeck hook scripts.
+
+Without an active terminal record, `UserPromptSubmit` or a main-thread
+`PreModelRequest` for `sampling` opens work. Retries, tool follow-ups and
+compaction requests do not start a second clock. `Stop` ends the turn unless
+the delivered reply continues it. Hooks alone can report completion between
+automatic turns because `Stop` carries no goal verdict.
 
 ## Per-spawn injection
 
@@ -65,8 +95,9 @@ subcommand.
 |---|---|---|
 | `SessionStart` | session identity (handler 0); the brief again after a compaction (handler 1) | handler 1 |
 | `UserPromptSubmit` | turn start | yes |
+| `PreModelRequest` | detect automatic sampling when no start was reported | no |
 | `PostToolUse` | mid-turn mail, and the backstop for a resolved approval | yes |
-| `Stop` | turn end | yes |
+| `Stop` | check mail on each turn and settle hook-only turns | yes |
 | `PermissionRequest` | approval wait | no |
 | `Interrupt` | the user's Esc, at once | no |
 | `PostCompact` | the context was rebuilt, which clears a recorded failure | no |
@@ -94,9 +125,9 @@ Notes:
   opening `session_meta` as facts. `src/binding.ts` reads a thread from the
   pane's own TUI (`originator: codex-tui`, `source: cli`,
   `thread_source: user`) as the user's new conversation. A nested
-  `codex exec` stays refused. The limit: between `/new` and that first
-  prompt codex says nothing, so the pane stays on the old session, and a
-  restore in that window reopens it (task-451).
+  `codex exec` stays refused. Between `/new` and the first turn the terminal
+  can announce idle, but there is no new session id to bind. Restoring
+  the pane during that interval reopens the previous conversation.
 - **After a compaction** Codex runs SessionStart with `source: compact`
   before the next model request. For an automatic compaction that is inside
   the running turn, and the hook's `additionalContext` reaches the request
@@ -109,17 +140,16 @@ Notes:
   full text in a file. KeepDeck arms its mail hooks with
   `additionalContextLimit=0`, which keeps the context whole on
   `UserPromptSubmit` and `PostToolUse`. `Stop` ignores the limit and still
-  spills a long message; Codex drops the field there before hashing, so
+  spills a long message. Codex drops the field there before hashing, so
   `trust.ts` declares it only where Codex keeps it. Verified live.
-
-- **Twelve hook events in 0.163.** The other three, `PreToolUse`,
-  `PreCompact` and `SessionEnd`, carry nothing the pane needs. There is no
-  hook for notifications, idle or a failed turn; failures come from the
-  rollout's `task_complete`.
+- **Store records.** The plugin still reads `turn_aborted` and a
+  `task_complete` with a structured error. It ignores routine successful
+  completions and `task_started` for status. A failed model request
+  attempt can be retried.
 - **A manual compaction** after a failed turn runs no prompt or stop hook.
   `PostCompact` is the only edge that reports it. Verified live.
-- **Known limitation: background subagent work is invisible.** The main
-  agent can finish its turn (`Stop`) while a subagent keeps working, and the
+- **Background work.** The status follows the displayed chat. A shell
+  command can outlive `done`. The main agent can also finish while a subagent keeps working, and the
   subagent survives the main agent's Esc, but the pane shows "done". Hooks
   cannot bracket a subagent's work: a repeated message to it fires no new
   `SubagentStart`, closing it fires no hook, and a blocked `SubagentStop`
@@ -133,14 +163,12 @@ steer flag, but its `turn_id` is the running turn's id. Read from source.
 
 ## Sessions and fork
 
-Rollouts live at `~/.codex/sessions/YYYY/MM/DD/rollout-<stamp>-<uuid>.jsonl`;
-the uuid is the session id.
-
-An experimental, default-off feature (`local_thread_store_compression`)
-compresses rollouts older than 7 days to `.jsonl.zst`. Codex decompresses
-them on resume. KeepDeck's history only matches `.jsonl`, so with the
-feature on, old sessions would disappear from KeepDeck's history. That is
-open work.
+Rollouts live at `~/.codex/sessions/YYYY/MM/DD/rollout-<stamp>-<uuid>.jsonl`.
+The first UUID is the session id. A second UUID after an underscore identifies
+a segment. The [store reader](../../plugins/codex/src/store.ts) recognises
+plain and compressed (`.jsonl.zst`) files and prefers the plain copy when
+both exist. [History](../../plugins/codex/src/history.ts) lists one entry
+per session and follows the segment chain when reading it.
 
 Fork uses Codex's own `codex fork <id>`.
 

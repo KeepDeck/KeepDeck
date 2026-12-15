@@ -5,11 +5,9 @@ Kimi Code and OpenCode. Each one is a built-in plugin under `plugins/<cli>`.
 This directory explains how those integrations work and why. It is written
 for people and agents who change that code without the history behind it.
 
-These documents describe mechanisms and the reasons for them. They are not
-a substitute for reading the code, and they go stale: every file says which
-CLI version it was checked against and when. Where a fact was measured on a
-running CLI it says "verified live"; where it was read from the CLI's source
-or binary it says so.
+The guides distinguish checks on a running CLI from observations in source
+or a binary. Version and date notes refer to those checks. For the current
+host contract see [the plugin API](../../packages/plugin-api/src/manifest/version.ts).
 
 ## How an integration is shaped
 
@@ -106,7 +104,7 @@ core" epic.
 | Concern | What the adapter supplies |
 |---|---|
 | Launch | `spawn.plan`, `resume.plan`, `fork.plan`: args, env, env defaults; `bare.plan`: the args a launch keeps when its plan is not used (it threw, or an external plugin's command was clamped) |
-| Status | a normaliser from the CLI's hook events and store records to pane status edges |
+| Status | a normaliser for hook events and store records, plus an optional [OSC 7501 decoder](program-status.md) for terminal reports |
 | Mail | a renderer that turns waiting messages into the CLI's hook output, and the hook events that collect mail |
 | History | listing and reading the CLI's own session store |
 | Fork | moving a session into another working directory |
@@ -115,10 +113,10 @@ core" epic.
 | Skills | pointing the CLI at the staged skills, or building the layout it reads from them in the plugin's own workspace directory |
 | Cwd | `arm.plan`: what the CLI needs planted in the pane's directory, for a CLI whose only door for something is a place there |
 
-KeepDeck never edits a CLI's global configuration. Everything it injects
-travels per spawn, through flags or env, through a companion plugin that
-stays inert outside a KeepDeck pane, or through what an agent's `arm.plan`
-declares — planted by one engine for every agent (`src-tauri/src/cwd_arm/`),
+KeepDeck supplies per-launch flags and environment variables. A companion
+plugin can also live in the CLI's own plugin store, as described for
+[Kimi Code](kimi.md). It stays inert outside a KeepDeck pane. Project-local
+files come from the agent's `arm.plan` and one shared engine (`src-tauri/src/cwd_arm/`),
 which writes over, moves and removes nothing it cannot prove is its own,
 keeps git blind to exactly what it plants and takes it back with the pane's
 directory. The host names no CLI: since plugin API 73
@@ -126,10 +124,11 @@ the only CLI names in the core are migrations of what older builds wrote.
 
 ## Documents
 
+- [Program status over OSC 7501](program-status.md) covers the common terminal
+  transport, plugin registration, session scope and testing.
 - [mail-delivery.md](mail-delivery.md): how a teammate's message reaches an
   agent, and when.
 - [claude-code.md](claude-code.md): Claude Code.
 - [codex.md](codex.md): Codex.
 - [kimi.md](kimi.md): Kimi Code.
-- [opencode.md](opencode.md): OpenCode, the 1.x integration and what 2.0
-  changes.
+- [opencode.md](opencode.md) covers the OpenCode 1.x and 2.x adapters.

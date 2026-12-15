@@ -64,23 +64,42 @@ The reporter scripts are the shared ones from `resources/reporters/`.
 | `SessionStart` | session identity (session hook), and the team brief | yes |
 | `UserPromptSubmit` | turn start | yes |
 | `PostToolBatch` | mid-turn mail; fires once per batch of tool calls | yes |
-| `Stop` | turn end | yes |
+| `Stop` | collect mail and record a possible end of the main turn | yes |
 | `StopFailure` | turn failed | no |
+| `Interrupt` | cancellation of the current main prompt | no |
 | `Notification` | waits: only `permission_prompt` and `agent_needs_input` | no |
 | `PostToolUse`, `PostToolUseFailure` | an approval was resolved | no |
 | `SubagentStart`, `SubagentStop` | brackets for agents running beside the main thread | no |
 
 Notes:
 
-- **Interrupts have no hook.** The Mod reports Esc; without it, KeepDeck
-  tails the transcript for it (`src/tail.ts`).
+- **Interrupts.** The plugin checks `prompt_id` when available so an
+  asynchronous `Interrupt` for an earlier prompt cannot end a newer one.
+  The Mod also reports Esc. Without it the plugin can recover an interrupt
+  from the transcript.
 - **Subagent hooks carry `agent_id`.** A subagent's `PostToolUse` still
   clears the pane's approval wait on purpose: the wait is not tagged with who
   raised it, because `Notification` carries no agent id. Subagent events
   never collect mail.
-- **Mail continues the turn.** When a `Stop` reply hands over mail, Claude
-  continues instead of stopping. The normalizer reads the delivered reply and
-  reports the turn as still running.
+- **Mail continues the turn.** A `Stop` reply can provide more work.
+  KeepDeck can deliver mail while waiting for the actual turn result.
+
+## Confirming completion during `/goal`
+
+Claude can fire `Stop` several times in one turn while it checks a goal.
+The [status decoder](../../plugins/claude/src/status.ts) pairs a pending
+main-agent `Stop` with a later confirmation. The same completion rule applies
+to both sources, including the check for background agents that can wake
+the main thread.
+
+- **With the Mod**, a main `turn.start` and matching `turn.complete` with
+  `reason: "answer"` produce `KeepDeckTurnComplete`. An aborted turn
+  produces `KeepDeckInterrupt`. Subagent results cannot confirm the main turn.
+- **Without the Mod**, [the transcript reader](../../plugins/claude/src/tail.ts)
+  uses `system.turn_duration` to confirm the ending. A `goal_status` record
+  alone cannot settle it. If Esc interrupts goal evaluation before a
+  verdict, the reader checks the linked `stop_hook_summary` against the
+  pending goal and stop.
 
 ## Mod
 
