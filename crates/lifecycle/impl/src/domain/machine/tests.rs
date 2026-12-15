@@ -5859,6 +5859,34 @@ fn a_conversation_continued_by_name_is_not_carried_on_into_a_pane_that_has_anoth
     }
 }
 
+#[test]
+fn another_instance_of_a_pane_continued_by_name_waits_for_a_new_choice_whatever_conversation_it_has() {
+    for same_conversation in [true, false] {
+        let mut sim = Sim::starting(start_facts());
+        let ask = sim.intent(Intent::Continue { workspace: ws(), landing: Landing::Team { team: team("1") }, source: conversation(), how: Continuation::Resume, member: draft() });
+        let plan = sim.pending_matching(|cmd| matches!(cmd, Cmd::PrepareResume { .. })).remove(0).id;
+        sim.drive();
+        let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!("{:?}", sim.answer(ask)) };
+        let pane = minted.panes[0].0;
+        sim.facts(|facts| {
+            facts.panes.insert(PaneId(pane), StartPane { conversation: Some(conversation()), plan: Some(plan), ..start_pane("1", "/wt/kd-app-1") });
+        });
+        let run = sim.row(pane).map(|row| row.run).expect("its row");
+        sim.facts(|facts| {
+            on_screen(facts);
+            let fact = facts.panes.get_mut(&PaneId(pane)).expect("its pane");
+            fact.instance = "ws-a#2".into();
+            if !same_conversation {
+                fact.conversation = Some(SessionKey { agent: "cli-a".into(), session: "s-2".into() });
+            }
+        });
+        assert!(matches!(sim.stage(pane), Some(Stage::Held { cause: Hold::PlanFailed { .. } })), "same conversation: {same_conversation}: {:?}", sim.stage(pane));
+        let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(pane), run });
+        assert_eq!(sim.refusal(retry), Some(Refusal::NotFound), "same conversation: {same_conversation}: the last instance's attempt");
+        assert!(sim.steps(pane).is_empty(), "same conversation: {same_conversation}: on screen, nothing starts by itself: {:?}", sim.steps(pane));
+    }
+}
+
 /// A fork onto a team made for it at the workspace's root.
 fn fork_onto_a_new_team() -> Intent {
     Intent::Continue {
