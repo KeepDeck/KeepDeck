@@ -134,8 +134,9 @@ describe("resolveSelectedPaneId", () => {
       resolveSelectedPaneId(panes, { select: "pane-9", minimized: ["pane-1", "pane-2"] }),
     ).toBe("pane-3");
     expect(resolveSelectedPaneId(panes, { select: "pane-9" })).toBeUndefined();
-    // A selection minimized by hand is not repaired here: the reducer moved
-    // it off the pane when it went, so a stale one is stale.
+    // A selection minimized by hand is not repaired here: the deck's
+    // transition moved it off the pane when it went (`stage/selection`), so
+    // a stale one is stale.
     expect(
       resolveSelectedPaneId(panes, { select: "pane-1", minimized: ["pane-1"] }),
     ).toBeUndefined();

@@ -1,8 +1,10 @@
-import { deckReducer, initialDeckState, type DeckAction, type DeckState, type WorkspaceView } from "../domain/deck";
+import { initialDeckState, type DeckAction, type DeckState, type WorkspaceView } from "../domain/deck";
 import { team } from "../domain/deck/reducer.testSupport";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { deckTransition } from "./stage/selection";
 
-/** A deck on the real reducer: its state, and a transition taken on it. */
+/** A deck on the real transition (`deckTransition`, as the deck's store
+ * takes it): its state, and a transition taken on it. */
 export interface ReducedDeck {
   getSnapshot(): DeckState;
   dispatch(action: DeckAction): DeckState;
@@ -38,7 +40,7 @@ export function deckWith(view: WorkspaceView = {}, apart = false): ReducedDeck {
   return {
     getSnapshot: () => state,
     dispatch(action) {
-      state = deckReducer(state, action);
+      state = deckTransition(state, action);
       return state;
     },
   };

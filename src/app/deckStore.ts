@@ -1,10 +1,10 @@
 import {
-  deckReducer,
   initialDeckState,
   type DeckAction,
   type DeckState,
   type TitleAgent,
 } from "../domain/deck";
+import { deckTransition } from "../presentation/stage/selection";
 
 export interface DeckStore {
   getSnapshot(): DeckState;
@@ -38,7 +38,8 @@ export type DeckWatch = Pick<DeckStore, "getSnapshot" | "subscribe">;
  * immediately (for provisioning and same-batch ID allocation), while React
  * only needs a consistent subscription. Keeping the reducer here satisfies
  * both without replaying every action through a second render-time state
- * machine.
+ * machine. Each transition is taken with the selection it leaves settled
+ * among the panes the stage shows (`deckTransition`), in the same change.
  */
 export function createDeckStore(
   initialState: DeckState = initialDeckState,
@@ -67,7 +68,7 @@ export function createDeckStore(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    dispatch: (action) => land(deckReducer(state, action)),
-    dispatchAll: (actions) => land(actions.reduce((deck, action) => deckReducer(deck, action), state)),
+    dispatch: (action) => land(deckTransition(state, action)),
+    dispatchAll: (actions) => land(actions.reduce(deckTransition, state)),
   };
 }

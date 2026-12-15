@@ -103,6 +103,23 @@ function shownPanes(panes: Pane[], view: PaneVisibilityView | undefined): Pane[]
   return focused === null ? live : live.filter((pane) => pane.id === focused);
 }
 
+/** The selection the deck keeps once a transition may have moved who the
+ * stage shows (`shownPanes` of `panes`, the open team's): the stored one
+ * while it is shown, else the first shown — or none, when none is. A
+ * workspace or a team the person lands on (`landing`) is given the first
+ * shown when it had none; anywhere else none stays none. A pane behind a
+ * maximize is not shown, so it never keeps the selection over it. */
+export function shownSelection(
+  panes: Pane[],
+  view: PaneVisibilityView | undefined,
+  landing: boolean,
+): string | undefined {
+  const selected = view?.select;
+  const shown = shownPanes(panes, view);
+  if (shown.some((pane) => pane.id === selected)) return selected;
+  return selected === undefined && !landing ? undefined : shown[0]?.id;
+}
+
 /** Resolve the pane the UI is actually presenting as selected, among the
  * panes on screen (`shownPanes`): the stored selection while it is one of
  * them, else the first — but only when a suspended-tray transition hid the

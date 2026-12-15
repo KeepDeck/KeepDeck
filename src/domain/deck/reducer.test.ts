@@ -54,47 +54,30 @@ describe("deckReducer createTeam", () => {
 });
 
 describe("deckReducer closeAgent", () => {
-  it("removes the pane and moves selection/focus to the next when the closed one was active", () => {
+  it("removes the pane and drops its maximize — the highlight is not the deck's to move", () => {
     const next = deckReducer(
       state({
         workspaces: [tws("a", ["a-1", "a-2"])],
         activeId: "a",
-        viewByWs: { a: open({ focus: ["a-1"], select: "a-1" }) },
+        viewByWs: { a: open({ focus: ["a-1"] }) },
       }),
       { type: "closeAgent", wsId: "a", paneId: "a-1", at: "2026-01-01T00:00:00.000Z" },
     );
     expect(next.workspaces[0].panes.map((p) => p.id)).toEqual(["a-2"]);
-    // Selection moves to the survivor; the maximize (a-1) is gone.
-    expect(next.viewByWs).toEqual({ a: open({ select: "a-2" }) });
-  });
-
-  it("clears selection when the last pane is closed", () => {
-    const next = deckReducer(
-      state({
-        workspaces: [tws("a", ["a-1"])],
-        activeId: "a",
-        viewByWs: { a: open({ select: "a-1" }) },
-      }),
-      { type: "closeAgent", wsId: "a", paneId: "a-1", at: "2026-01-01T00:00:00.000Z" },
-    );
-    expect(next.workspaces[0].panes).toEqual([]);
-    // Nothing is left to highlight; the team stays open — an empty team is
-    // still a team, and leaving it is the person's own step (or a disband).
+    // The maximize (a-1) is gone; where the highlight goes is the stage's
+    // (presentation/stage/selection).
     expect(next.viewByWs).toEqual({ a: open() });
   });
 
-  it("never moves the highlight onto another team's pane", () => {
-    // The closed pane was the open team's last member; the other team's
-    // pane survives, but it is not laid out, so nothing is highlighted.
+  it("leaves the team open when its last pane is closed", () => {
     const next = deckReducer(
-      state({
-        workspaces: [twoTeams()],
-        activeId: "a",
-        viewByWs: { a: { teamOpen: "team-1", select: "a-1" } },
-      }),
+      state({ workspaces: [tws("a", ["a-1"])], activeId: "a", viewByWs: { a: open() } }),
       { type: "closeAgent", wsId: "a", paneId: "a-1", at: "2026-01-01T00:00:00.000Z" },
     );
-    expect(next.viewByWs).toEqual({ a: { teamOpen: "team-1" } });
+    expect(next.workspaces[0].panes).toEqual([]);
+    // An empty team is still a team, and leaving it is the person's own
+    // step (or a disband).
+    expect(next.viewByWs).toEqual({ a: open() });
   });
 
   it("keeps selection but clears a maximize that no longer resolves (solo survivor)", () => {
@@ -140,41 +123,24 @@ const twoTeams = (): Workspace => ({
 describe("deckReducer openTeam / closeTeam", () => {
   const at = "2026-01-01T00:00:00.000Z";
 
-  it("opens a team and lands the highlight on its first member on the grid", () => {
+  it("opens a team: the stage's level, and nothing else — where the highlight lands is the stage's", () => {
     const next = deckReducer(
-      state({ workspaces: [twoTeams()], activeId: "a", viewByWs: { a: { select: "a-1" } } }),
-      { type: "openTeam", wsId: "a", teamId: "team-2" },
-    );
-    // a-1 is another team's: the highlight moves to the first of team-2.
-    expect(next.viewByWs).toEqual({ a: { teamOpen: "team-2", select: "a-2" } });
-  });
-
-  it("keeps a highlight already on the team, and skips a minimized member for a new one", () => {
-    const kept = deckReducer(
-      state({ workspaces: [twoTeams()], activeId: "a", viewByWs: { a: { select: "a-3" } } }),
-      { type: "openTeam", wsId: "a", teamId: "team-2" },
-    );
-    expect(kept.viewByWs).toEqual({ a: { teamOpen: "team-2", select: "a-3" } });
-
-    const skipped = deckReducer(
       state({ workspaces: [twoTeams()], activeId: "a", viewByWs: { a: { minimized: ["a-2"] } } }),
       { type: "openTeam", wsId: "a", teamId: "team-2" },
     );
-    // The same repair `hidePaneView` makes: ⌘W must never target a pane
-    // the person cannot see.
-    expect(skipped.viewByWs).toEqual({ a: { teamOpen: "team-2", minimized: ["a-2"], select: "a-3" } });
+    expect(next.viewByWs).toEqual({ a: { teamOpen: "team-2", minimized: ["a-2"] } });
   });
 
   it("keeps each team's spotlight: going to another team and back finds it as it was left", () => {
     // The bug: team-1's maximized lead came back as a plain grid.
-    const start = state({ workspaces: [twoTeams()], activeId: "a", viewByWs: { a: { teamOpen: "team-1", focus: ["a-1"], select: "a-1" } } });
+    const start = state({ workspaces: [twoTeams()], activeId: "a", viewByWs: { a: { teamOpen: "team-1", focus: ["a-1"] } } });
     const away = deckReducer(start, { type: "openTeam", wsId: "a", teamId: "team-2" });
-    expect(away.viewByWs).toEqual({ a: { teamOpen: "team-2", focus: ["a-1"], select: "a-2" } });
+    expect(away.viewByWs).toEqual({ a: { teamOpen: "team-2", focus: ["a-1"] } });
     // Maximizing on team-2 is team-2's own: team-1's spotlight is not touched.
     const both = deckReducer(away, { type: "toggleFocus", wsId: "a", paneId: "a-3" });
     expect(both.viewByWs.a.focus).toEqual(["a-1", "a-3"]);
     const back = deckReducer(both, { type: "openTeam", wsId: "a", teamId: "team-1" });
-    expect(back.viewByWs).toEqual({ a: { teamOpen: "team-1", focus: ["a-1", "a-3"], select: "a-1" } });
+    expect(back.viewByWs).toEqual({ a: { teamOpen: "team-1", focus: ["a-1", "a-3"] } });
     // And by way of the cards.
     const cards = deckReducer(start, { type: "closeTeam", wsId: "a" });
     expect(deckReducer(cards, { type: "openTeam", wsId: "a", teamId: "team-1" }).viewByWs.a.focus).toEqual(["a-1"]);
@@ -431,28 +397,19 @@ describe("deckReducer moveWorkspace", () => {
 });
 
 describe("deckReducer selection", () => {
-  it("selectWorkspace defaults selection to the open team's first member only when unset", () => {
-    const fresh = deckReducer(
-      state({ workspaces: [tws("a", ["a-1", "a-2"])], viewByWs: { a: open() } }),
-      { type: "selectWorkspace", id: "a" },
-    );
-    expect(fresh.viewByWs).toEqual({ a: open({ select: "a-1" }) });
+  it("selectWorkspace puts it on screen, its view as it was — the highlight it gets is the stage's", () => {
+    const start = state({ workspaces: [tws("a", ["a-1", "a-2"]), tws("b", ["b-1"])], activeId: "b", viewByWs: { a: open() } });
+    const next = deckReducer(start, { type: "selectWorkspace", id: "a" });
+    expect([next.activeId, next.viewByWs]).toEqual(["a", { a: open() }]);
+  });
 
-    const kept = deckReducer(
-      state({
-        workspaces: [tws("a", ["a-1", "a-2"])],
-        viewByWs: { a: open({ select: "a-2" }) },
-      }),
-      { type: "selectWorkspace", id: "a" },
-    );
-    expect(kept.viewByWs).toEqual({ a: open({ select: "a-2" }) });
-
-    // At the cards level nothing is a pane to highlight.
-    const cards = deckReducer(state({ workspaces: [tws("a", ["a-1", "a-2"])] }), {
-      type: "selectWorkspace",
-      id: "a",
-    });
-    expect(cards.viewByWs).toEqual({});
+  it("selectPane highlights a pane, and highlights none when it names none", () => {
+    const start = state({ workspaces: [tws("a", ["a-1", "a-2"])], activeId: "a", viewByWs: { a: open() } });
+    const selected = deckReducer(start, { type: "selectPane", wsId: "a", paneId: "a-2" });
+    expect(selected.viewByWs).toEqual({ a: open({ select: "a-2" }) });
+    expect(deckReducer(selected, { type: "selectPane", wsId: "a" }).viewByWs).toEqual({ a: open() });
+    // The same state back when it changes nothing.
+    expect(deckReducer(selected, { type: "selectPane", wsId: "a", paneId: "a-2" })).toBe(selected);
   });
 
   it("addAgentPane appends the pane and leaves the view alone — on the open team, under its maximize, on another team", () => {
@@ -580,13 +537,12 @@ describe("deckReducer toggleMinimize", () => {
       state({
         workspaces: [tws("a", ["a-1", "a-2"])],
         activeId: "a",
-        viewByWs: { a: open({ focus: ["a-1"], select: "a-1" }) },
+        viewByWs: { a: open({ focus: ["a-1"] }) },
       }),
       { type: "toggleMinimize", wsId: "a", paneId: "a-1" },
     );
-    // You can't spotlight a hidden pane: focus is cleared, a-1 is minimized,
-    // and the stranded selection moves to the surviving visible pane.
-    expect(next.viewByWs).toEqual({ a: open({ select: "a-2", minimized: ["a-1"] }) });
+    // You can't spotlight a hidden pane: focus is cleared, a-1 is minimized.
+    expect(next.viewByWs).toEqual({ a: open({ minimized: ["a-1"] }) });
   });
 
   it("keeps a maximize when a DIFFERENT pane is minimized", () => {
@@ -601,21 +557,6 @@ describe("deckReducer toggleMinimize", () => {
     expect(next.viewByWs).toEqual({
       a: { focus: ["a-1"], select: "a-1", minimized: ["a-2"] },
     });
-  });
-
-  it("moves a selection stranded on the minimized pane to the first visible one", () => {
-    // The minimize click's own mousedown selects the pane being minimized, so
-    // this is the NORMAL post-minimize state, not an edge case — left as-is,
-    // ⌘W would target an invisible agent.
-    const next = deckReducer(
-      state({
-        workspaces: [tws("a", ["a-1", "a-2", "a-3"])],
-        activeId: "a",
-        viewByWs: { a: open({ select: "a-2" }) },
-      }),
-      { type: "toggleMinimize", wsId: "a", paneId: "a-2" },
-    );
-    expect(next.viewByWs).toEqual({ a: open({ select: "a-1", minimized: ["a-2"] }) });
   });
 
   it("restore leaves a maximize on ANOTHER pane as it is", () => {
@@ -643,34 +584,6 @@ describe("deckReducer toggleMinimize", () => {
     );
     expect(next.workspaces[0].panes.map((p) => p.id)).toEqual(["a-1", "a-3"]);
     expect(next.viewByWs).toEqual({ a: open({ select: "a-1", minimized: ["a-3"] }) });
-  });
-
-  it("closeAgent moves the highlight to a VISIBLE survivor over a minimized one", () => {
-    // Close the selected a-1 while a-2 is minimized: the highlight should land
-    // on a-3 (visible), not a-2 (a hidden pane can't usefully carry it).
-    const next = deckReducer(
-      state({
-        workspaces: [tws("a", ["a-1", "a-2", "a-3"])],
-        activeId: "a",
-        viewByWs: { a: open({ select: "a-1", minimized: ["a-2"] }) },
-      }),
-      { type: "closeAgent", wsId: "a", paneId: "a-1", at: "2026-01-01T00:00:00.000Z" },
-    );
-    expect(next.viewByWs).toEqual({ a: open({ select: "a-3", minimized: ["a-2"] }) });
-  });
-
-  it("closeAgent falls back to a minimized survivor when no visible one remains", () => {
-    // Correct for the "none" style (minimized set ignored, every pane shows);
-    // under tray/strip the hotkeys skip minimized targets anyway.
-    const next = deckReducer(
-      state({
-        workspaces: [tws("a", ["a-1", "a-2"])],
-        activeId: "a",
-        viewByWs: { a: open({ select: "a-1", minimized: ["a-2"] }) },
-      }),
-      { type: "closeAgent", wsId: "a", paneId: "a-1", at: "2026-01-01T00:00:00.000Z" },
-    );
-    expect(next.viewByWs).toEqual({ a: open({ select: "a-2", minimized: ["a-2"] }) });
   });
 });
 

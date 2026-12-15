@@ -36,7 +36,6 @@ import {
   suspendPanes,
 } from "./panes";
 import { paneBranch, paneExecutionCwd } from "./roots";
-import { stagePanes } from "./stage";
 import { findTeam, teamNameOf } from "./teams/collection";
 import {
   createTeam,
@@ -53,7 +52,6 @@ import {
   hidePaneView,
   setViewField,
   unhidePaneView,
-  withDefaultSelection,
   type WorkspaceView,
 } from "./workspaceView";
 import { liveSpotlights, toggledSpotlight } from "./spotlights";
@@ -64,9 +62,10 @@ export type { WorkspaceView, WorkspaceViewMap } from "./workspaceView";
 /**
  * The deck's interdependent state: the workspaces, which one is active, and the
  * per-workspace view state. Kept in one reducer so the close transitions clean
- * focus + selection atomically — the App's old hand-rolled "three setStates per
- * close" was the thing that, if one was missed, left the border or maximize
- * pointing at a removed pane ([S1]).
+ * focus atomically — the App's old hand-rolled "three setStates per close" was
+ * the thing that, if one was missed, left the border or maximize pointing at a
+ * removed pane ([S1]). The selection is settled in the same change by the
+ * deck's store, among the panes the stage shows (`stage/selection.ts`).
  */
 export interface DeckState {
   workspaces: Workspace[];
@@ -154,11 +153,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       // Nobody is IN an archived workspace — not a click, not a command, not
       // a deep link: restore it first. The one rule every door relies on.
       if (ws?.archived) return state;
-      return {
-        ...state,
-        activeId: action.id,
-        viewByWs: withDefaultSelection(state.viewByWs, action.id, ws),
-      };
+      return { ...state, activeId: action.id };
     }
     case "createWorkspace": {
       const { workspace } = action;
@@ -170,7 +165,6 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
         ...state,
         workspaces: [...state.workspaces, workspace],
         activeId: workspace.id,
-        viewByWs: withDefaultSelection(state.viewByWs, workspace.id, workspace),
       };
     }
     case "addAgentPane": {
@@ -235,24 +229,12 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       if (view?.focus !== undefined && survivorsWs) {
         viewByWs = setViewField(viewByWs, wsId, "focus", liveSpotlights(survivorsWs, view.focus));
       }
-      // Move the highlight off the closed pane — to the first VISIBLE
-      // survivor of the open team when one exists (a minimized survivor
-      // can't usefully carry the highlight), else the team's first survivor
-      // of any kind (correct for the "none" style, where the minimized set
-      // is ignored and every pane shows), or clear it when none remain.
-      // Never a pane of another team: it is not laid out.
-      if (view?.select === paneId) {
-        const hidden = new Set([
-          ...(view?.minimized ?? []),
-          ...(view?.suspendedTray ?? []),
-        ]);
-        const survivors = survivorsWs ? stagePanes(survivorsWs, view) : [];
-        const firstLive = survivors.find((p) => !hidden.has(p.id));
-        viewByWs = setViewField(viewByWs, wsId, "select", (firstLive ?? survivors[0])?.id);
-      }
+      // The highlight is not moved here: where it goes among the panes the
+      // stage shows now is presentation's (`stage/selection.ts`), settled in
+      // the same change by the deck's store.
       // Drop the closed pane from both hidden lists so it can't linger as a
       // stale chip/bar (the layout ignores stale ids at render, but the
-      // stored lists are kept tidy here, mirroring the focus/select cleanup).
+      // stored lists are kept tidy here, mirroring the focus cleanup).
       viewByWs = unhidePaneView(viewByWs, wsId, "minimized", [paneId]);
       viewByWs = unhidePaneView(viewByWs, wsId, "suspendedTray", [paneId]);
       return { ...state, workspaces, viewByWs, journal };
@@ -262,9 +244,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       const activeId = resolveActiveId(workspaces, state.activeId);
       // The whole view entry — focus, selection, dock, dock tab — goes with
       // the workspace in one drop.
-      const { [action.id]: _closed, ...remainingViews } = state.viewByWs;
-      const newActive = workspaces.find((w) => w.id === activeId);
-      const viewByWs = withDefaultSelection(remainingViews, activeId, newActive);
+      const { [action.id]: _closed, ...viewByWs } = state.viewByWs;
       // The workspace's journal goes with it, in the same drop.
       const journal = withJournalEvent(state.journal, {
         e: "wsDeleted",
@@ -280,8 +260,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       // It leaves the strip at once, and the person lands on the first
       // visible workspace (or none). Its own view is kept whole for restore.
       const activeId = resolveActiveId(workspaces, state.activeId);
-      const viewByWs = withDefaultSelection(state.viewByWs, activeId, findWorkspace(workspaces, activeId));
-      return { ...state, workspaces, activeId, viewByWs };
+      return { ...state, workspaces, activeId };
     }
     case "settleArchive":
       return withWorkspaces(state, settleArchive(state.workspaces, action.id, action.warnings));
@@ -289,13 +268,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       const workspaces = restoreWorkspace(state.workspaces, action.id);
       if (workspaces === state.workspaces) return state;
       // Back where it was in the strip, and in front of the person.
-      const ws = findWorkspace(workspaces, action.id);
-      return {
-        ...state,
-        workspaces,
-        activeId: action.id,
-        viewByWs: withDefaultSelection(state.viewByWs, action.id, ws),
-      };
+      return { ...state, workspaces, activeId: action.id };
     }
     case "toggleFocus": {
       const { wsId, paneId } = action;
@@ -314,13 +287,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       if (!isMinimized) {
         return withView(
           state,
-          hidePaneView(
-            state.viewByWs,
-            state.workspaces,
-            wsId,
-            paneId,
-            "minimized",
-          ),
+          hidePaneView(state.viewByWs, wsId, paneId, "minimized"),
         );
       }
       // Restoring only takes it off the list: what else a pane brought back
@@ -341,21 +308,12 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       const { wsId, teamId } = action;
       const ws = state.workspaces.find((w) => w.id === wsId);
       if (!ws || !findTeam(ws, teamId)) return state;
-      let viewByWs = setViewField(state.viewByWs, wsId, "teamOpen", teamId);
-      const view = viewByWs[wsId];
-      const roster = stagePanes(ws, view);
-      // The highlight lands on the team: kept where it already names a
-      // member on the grid, else the first member on it — the repair
-      // `hidePaneView` makes, for the same reason: ⌘W must never target a
-      // pane the person cannot see.
-      const hidden = new Set([...(view?.minimized ?? []), ...(view?.suspendedTray ?? [])]);
-      const onGrid = roster.filter((pane) => !hidden.has(pane.id));
-      if (!onGrid.some((pane) => pane.id === view?.select)) {
-        viewByWs = setViewField(viewByWs, wsId, "select", onGrid[0]?.id);
-      }
-      // Every team keeps its own spotlight (`WorkspaceView.focus`): the one
-      // this team was left with comes back, and the one just left waits.
-      return withView(state, viewByWs);
+      // Where the highlight lands on the team is presentation's
+      // (`stage/selection.ts`), settled in the same change by the deck's
+      // store. Every team keeps its own spotlight (`WorkspaceView.focus`):
+      // the one this team was left with comes back, and the one just left
+      // waits.
+      return withView(state, setViewField(state.viewByWs, wsId, "teamOpen", teamId));
     }
     case "closeTeam":
       return withView(state, backToCards(state.viewByWs, action.wsId));
@@ -431,7 +389,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       if (pane?.idle?.reason !== "suspended") return state;
       return withView(
         state,
-        hidePaneView(state.viewByWs, state.workspaces, action.wsId, action.paneId, "suspendedTray"),
+        hidePaneView(state.viewByWs, action.wsId, action.paneId, "suspendedTray"),
       );
     }
     case "requestPanesWake": {
