@@ -43,7 +43,6 @@ import {
   teamOnScreen,
   viewOnScreen,
   wideView,
-  type RowGrip,
 } from "../../presentation/tasks";
 import { recoveryOf, storeUnusable, type Recovery } from "../../presentation/tasks/boardReadModels";
 import type { Store } from "../../ipc/generated/tasks/Store";
@@ -305,24 +304,17 @@ export function useBoardDialog(
     selectTeam: (id: string) => run({ type: "team", id }),
     detail,
     /** A row was clicked: opened, or put away when it was the open one. */
-    select: (taskId: string) => {
-      // The click that follows a drop is the same press that dragged.
-      if (rowDrag.clickAfterDrag()) return;
-      run({ type: "row", id: taskId, open: focus });
-    },
+    select: (taskId: string) => run({ type: "row", id: taskId, open: focus }),
     close: () => run({ type: "close" }),
-    escape: () => {
-      if (!rowDrag.putBack()) run({ type: "escape", detailOpen: detail !== null });
-    },
+    // A drag in flight hears its Escape first: the drag manager's.
+    escape: () => run({ type: "escape", detailOpen: detail !== null }),
     drag: rowDrag.drag,
     inFlight: rowDrag.inFlight,
     hover,
     /** A row was pressed: it becomes a drag once the pointer travels. */
-    armDrag: (taskId: string, x: number, y: number, grip: RowGrip) => rowDrag.arm(taskId, x, y, grip),
+    pressRow: rowDrag.press,
     /** The pointer is over a status group, or over none. */
-    hoverGroup: (status: TaskStatus | null) => rowDrag.hover(status),
-    /** Released over a status group. */
-    dropOn: (status: TaskStatus | null) => rowDrag.drop(status),
+    hoverGroup: rowDrag.hover,
     listItems,
     /** A status group folded or unfolded; with no board held there is no
      * list, and nothing to fold. */

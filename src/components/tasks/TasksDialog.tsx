@@ -232,9 +232,8 @@ function WorkspaceBoard({
                   onFold={board.fold}
                   onFoldEpic={board.foldEpic}
                   onLabel={board.pickLabel}
-                  onArm={board.armDrag}
+                  onPress={board.pressRow}
                   onHover={board.hoverGroup}
-                  onDrop={board.dropOn}
                 />
               </div>
             )}

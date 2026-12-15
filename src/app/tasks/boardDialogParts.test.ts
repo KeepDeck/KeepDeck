@@ -1,14 +1,17 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { viewsOfTeam } from "../../presentation/tasks/boardView";
 import { listViewOf, rowInFlightOf } from "../../presentation/tasks/listView";
 import { heldAt } from "../../presentation/tasks/published.test-support";
 import { NO_QUERY } from "../../presentation/tasks/queryView";
+import { DRAG_THRESHOLD_PX } from "../../presentation/tasks/rowDrag";
 import { initialScreen } from "../../presentation/tasks/screenState";
+import { createDragManager, DragManagerProvider, type DragManager } from "../../ui/dragManager";
+import { pointerEvent } from "../../ui/dragManager.test-support";
 import { useBoardPosture, useOneCopy, useRowDrag, useRowWalk } from "./boardDialogParts";
 
 // The board dialog's board-free parts, on their own: what the dialogs'
@@ -19,24 +22,27 @@ vi.mock("../useSettings", async () => (await import("../testing")).settingsHooks
 
 let host: HTMLDivElement;
 let root: Root;
+let drags: DragManager;
 
 beforeEach(() => {
   settingsStore.current = DEFAULT_SETTINGS;
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
+  drags = createDragManager();
 });
 afterEach(() => {
   act(() => root.unmount());
 });
 
-/** Mounts `use`, handing out what it answers each render. */
+/** Mounts `use` under the page's drag manager, handing out what it
+ * answers each render. */
 function mount<T>(use: () => T): { latest: () => T; render: () => void } {
   let latest: T | null = null;
   function Probe() {
     latest = use();
     return null;
   }
-  const render = () => act(() => root.render(createElement(Probe)));
+  const render = () => act(() => root.render(createElement(DragManagerProvider, { manager: drags }, createElement(Probe))));
   render();
   return {
     latest: () => {
@@ -48,17 +54,19 @@ function mount<T>(use: () => T): { latest: () => T; render: () => void } {
 }
 
 const { board } = heldAt(1, 9);
-const pointer = (type: string, at = 0) => act(() => window.dispatchEvent(new PointerEvent(type, { clientX: at, clientY: at })));
+/** The pointer's `type` at (`x`, `y`), on the window. */
+const pointer = (type: string, x = 0, y = 0) => act(() => void window.dispatchEvent(pointerEvent(type, { clientX: x, clientY: y })));
 
 describe("the row drag", () => {
-  /** A drag over the board at 1@9, whose row may leave it on `gone`. */
-  function dragging(gone = { now: false }) {
+  /** A drag over the board at 1@9 whose task may go to `targets` — none
+   * when it is gone — and whose row may leave the board on `gone`. */
+  function dragging(gone = { now: false }, targets: ReadonlySet<TaskStatus> | null = new Set<TaskStatus>(["in-progress"])) {
     const run = vi.fn();
     const moved = vi.fn();
     const drag = mount(() =>
       useRowDrag(
         {
-          targetsOf: () => new Set<TaskStatus>(["in-progress"]),
+          targetsOf: () => targets,
           inFlightOf: (state) => (gone.now ? null : rowInFlightOf(state, board, "team-1", 0, new Set())),
           move: moved,
         },
@@ -68,58 +76,112 @@ describe("the row drag", () => {
     return { drag, run, moved };
   }
   const grip = { width: 100, offsetX: 0, offsetY: 0 };
+  /** Task-1's row pressed at (0, 0), and carried to (40, 40). */
+  const press = (drag: { latest: () => ReturnType<typeof useRowDrag> }) =>
+    act(() => drag.latest().press(pointerEvent("pointerdown"), "task-1", grip));
+  const carry = (drag: { latest: () => ReturnType<typeof useRowDrag> }) => {
+    press(drag);
+    pointer("pointermove", 40, 40);
+  };
 
-  it("hears the window only while a row is pressed or in flight", () => {
-    const { run } = dragging();
-    pointer("pointerup");
-    pointer("pointercancel");
+  it("is a click until the press travels its threshold, then flies to where its task may go", () => {
+    const { drag, run } = dragging();
+    press(drag);
+    pointer("pointermove", DRAG_THRESHOLD_PX - 1, 0);
+    expect(drag.latest().drag.kind).toBe("idle");
+    pointer("pointermove", DRAG_THRESHOLD_PX, 0);
+    expect(drag.latest().drag).toEqual({ kind: "dragging", id: "task-1", x: DRAG_THRESHOLD_PX, y: 0, grip, targets: new Set(["in-progress"]) });
+    pointer("pointermove", 40, 50);
+    expect(drag.latest().drag).toMatchObject({ kind: "dragging", x: 40, y: 50 });
     expect(run).not.toHaveBeenCalled();
   });
 
-  it("ends at a cancel as at a release, dropping nothing", () => {
-    const { drag, moved } = dragging();
-    act(() => drag.latest().arm("task-1", 0, 0, grip));
-    pointer("pointermove", 40);
-    expect(drag.latest().drag.kind).toBe("dragging");
-    pointer("pointercancel");
+  it("drops on the group the list last named, once: a target moves its task; another group, or none, moves nothing", () => {
+    const { drag, run, moved } = dragging();
+    carry(drag);
+    act(() => drag.latest().hover("in-progress"));
+    pointer("pointerup", 40, 40);
+    expect(moved.mock.calls).toEqual([["task-1", "in-progress"]]);
     expect(drag.latest().drag.kind).toBe("idle");
-    expect(moved).not.toHaveBeenCalled();
+    expect(run).toHaveBeenLastCalledWith({ type: "hover", status: null, dragging: false });
+
+    for (const over of ["todo", null] as const) {
+      carry(drag);
+      act(() => drag.latest().hover("in-progress"));
+      act(() => drag.latest().hover(over));
+      pointer("pointerup", 40, 40);
+      expect(drag.latest().drag.kind, String(over)).toBe("idle");
+    }
+    expect(moved).toHaveBeenCalledTimes(1);
   });
 
   it("says whether it is dragging as the pointer goes over a group", () => {
     const { drag, run } = dragging();
     act(() => drag.latest().hover("todo"));
     expect(run).toHaveBeenLastCalledWith({ type: "hover", status: "todo", dragging: false });
-    act(() => drag.latest().arm("task-1", 0, 0, grip));
-    pointer("pointermove", 40);
+    carry(drag);
     act(() => drag.latest().hover("in-progress"));
     expect(run).toHaveBeenLastCalledWith({ type: "hover", status: "in-progress", dragging: true });
   });
 
-  it("is put back by Escape, the hover cleared, and only while a row is pressed", () => {
-    const { drag, run } = dragging();
-    expect(drag.latest().putBack()).toBe(false);
-    act(() => drag.latest().arm("task-1", 0, 0, grip));
-    let put = false;
-    act(() => {
-      put = drag.latest().putBack();
-    });
-    expect(put).toBe(true);
-    expect(drag.latest().drag.kind).toBe("idle");
-    expect(run).toHaveBeenLastCalledWith({ type: "hover", status: null, dragging: false });
-    expect(drag.latest().clickAfterDrag()).toBe(true);
+  it("ends at whatever ends its press — dropping nothing, the hover cleared", () => {
+    const enders: [string, () => void][] = [
+      ["the pointer lost", () => window.dispatchEvent(pointerEvent("pointercancel"))],
+      ["the window's blur", () => window.dispatchEvent(new Event("blur"))],
+      ["a context menu", () => window.dispatchEvent(new MouseEvent("contextmenu"))],
+      ["the window resized", () => window.dispatchEvent(new Event("resize"))],
+      ["Escape", () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))],
+      ["another press", () => drags.start(pointerEvent("pointerdown", { pointerId: 2 }), { source: "elsewhere" })?.()],
+    ];
+    const { drag, run, moved } = dragging();
+    for (const [what, end] of enders) {
+      carry(drag);
+      act(() => drag.latest().hover("in-progress"));
+      act(end);
+      expect(drag.latest().drag.kind, what).toBe("idle");
+      expect(run, what).toHaveBeenLastCalledWith({ type: "hover", status: null, dragging: false });
+      pointer("pointerup", 40, 40);
+    }
+    expect(moved).not.toHaveBeenCalled();
   });
 
-  it("ends when its row leaves the board on screen, the hover cleared", () => {
+  it("keeps a drag's Escape from the dialog under it", () => {
+    const { drag } = dragging();
+    const heard = vi.fn();
+    window.addEventListener("keydown", heard);
+    onTestFinished(() => window.removeEventListener("keydown", heard));
+    carry(drag);
+    act(() => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(drag.latest().drag.kind).toBe("idle");
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it("ends when its row leaves the board on screen, its press with it, the hover cleared", () => {
     const gone = { now: false };
     const { drag, run } = dragging(gone);
-    act(() => drag.latest().arm("task-1", 0, 0, grip));
-    pointer("pointermove", 40);
+    carry(drag);
     expect(drag.latest().inFlight).not.toBeNull();
     gone.now = true;
     drag.render();
     expect(drag.latest().drag.kind).toBe("idle");
     expect(run).toHaveBeenLastCalledWith({ type: "hover", status: null, dragging: false });
+    expect(drags.current()).toBeNull();
+  });
+
+  it("lifts nothing when its task is gone as the drag would begin, and ends its press", () => {
+    const { drag, run } = dragging({ now: false }, null);
+    carry(drag);
+    expect(drag.latest().drag.kind).toBe("idle");
+    expect(drags.current()).toBeNull();
+    expect(run).not.toHaveBeenCalledWith(expect.objectContaining({ dragging: true }));
+  });
+
+  it("ends its press when the dialog goes", () => {
+    const { drag } = dragging();
+    carry(drag);
+    expect(drags.current()).not.toBeNull();
+    act(() => root.render(null));
+    expect(drags.current()).toBeNull();
   });
 });
 

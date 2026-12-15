@@ -3,7 +3,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 import { QUERY_WORDS } from "./queryView";
 import { taskRowViewOf } from "./taskRowView";
 import { rowInFlightOf, type RowInFlight } from "./listView";
-import { IDLE, armRow, moveRow } from "./rowDrag";
+import { IDLE, liftRow } from "./rowDrag";
 import { tasksDialogView } from "./dialogView";
 import { LADDER_WORDS, type TasksLadder } from "./ladderView";
 import { taskByKey } from "./boardView";
@@ -79,11 +79,10 @@ describe("tasksDialogView", () => {
     expect(view({ nothingFound: true }).toolbar).toBe(true);
   });
 
-  it("a row in flight is drawn as a ghost under its grip and dims the board; a mere press draws nothing", () => {
+  it("a row in flight is drawn as a ghost under its grip and dims the board; nothing in flight draws nothing", () => {
     const grip = { width: 200, offsetX: 20, offsetY: 10 };
-    const armed = armRow("task-1", 0, 0, grip);
-    expect(view({ drag: armed })).toMatchObject({ className: "form tasks", ghost: null });
-    const dragging = moveRow(armed, 50, 50, () => new Set(["done" as const]));
+    expect(view({ drag: IDLE })).toMatchObject({ className: "form tasks", ghost: null });
+    const dragging = liftRow("task-1", 50, 50, grip, new Set(["done" as const]));
     const flying = view({ drag: dragging, inFlight: rowInFlightOf(dragging, b, "team-1", 0, new Set()) });
     expect(flying.className).toBe("form tasks tasks--dragging");
     expect(flying.ghost).toEqual({
@@ -92,7 +91,7 @@ describe("tasksDialogView", () => {
     });
     // A ghost needs both its place and its row: the row gone mid-drag, or no drag, draws none.
     expect(view({ drag: dragging, inFlight: null }).ghost).toBeNull();
-    expect(view({ drag: armed, inFlight: rowInFlightOf(dragging, b, "team-1", 0, new Set()) }).ghost).toBeNull();
+    expect(view({ drag: IDLE, inFlight: rowInFlightOf(dragging, b, "team-1", 0, new Set()) }).ghost).toBeNull();
     expect(rowInFlightOf(dragging, null, "team-1", 0, new Set())).toBeNull();
   });
 });
