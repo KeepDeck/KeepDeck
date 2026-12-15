@@ -390,7 +390,10 @@ describe("buildSeed", () => {
   const pricedV2 = (/** @type {number} */ input) =>
     `schema = 2\nname = "Claude X"\n[cost.text.input]\nprice = ${input}\n[cost.text.output]\nprice = 15\n`;
 
-  it("reads the first-parent history of the makers' files, aliases resolved", () => {
+  // Some twenty git commands on a fresh repository, then the seed's own:
+  // past the default limit when the whole suite loads the machine, well
+  // inside this one.
+  it("reads the first-parent history of the makers' files, aliases resolved", { timeout: 15_000 }, () => {
     const dir = mkdtempSync(join(tmpdir(), "kd-prices-"));
     dirs.push(dir);
     git(dir, ["init", "-q", "-b", "main"]);
