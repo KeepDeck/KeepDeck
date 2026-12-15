@@ -19,9 +19,11 @@ use keepdeck_window::infrastructure::WindowFrame;
 use serde_json::{json, Value};
 use tauri::ipc::Channel;
 use tauri::test::MockRuntime;
-use tauri::{Manager, PhysicalPosition, PhysicalSize, WindowEvent};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WindowEvent};
 
-use super::{built, on_window_event, screen, window_config, window_subscribe, MainWindow, MAIN};
+use super::{
+    built, on_window_event, screen, window_config, window_subscribe, MainWindow, Page, MAIN,
+};
 use crate::test_app;
 
 /// The window tauri.conf.json declares, as Tauri reads it.
@@ -310,7 +312,8 @@ fn the_build_done_again_builds_no_second_window() {
         app,
         move |app, _| {
             let slot = app.state::<MainWindow<MockRuntime>>().inner().clone();
-            built(app, Frame::default(), &[], &slot);
+            let page: Page<MockRuntime> = Arc::new(test_app::page);
+            built(app, Frame::default(), &[], &slot, &page);
             let windows: Vec<String> = app.webview_windows().into_keys().collect();
             let slotted = slot.get().map(|window| window.label().to_owned());
             *meeting.lock().unwrap() = Some((windows, slotted));
@@ -439,12 +442,25 @@ fn after_all(machine: &WindowFrame) -> State {
 
 /// Each change of the window's size or place is read anew and told to its
 /// machine; another event of the window is not. (A change of scale cannot be
-/// made outside Tauri.)
+/// made outside Tauri.) The window is read with the measure of the page the
+/// app was given, as it was built: its page apart from its view.
 #[cfg(target_os = "macos")]
 #[test]
 fn the_window_s_changes_are_read_anew_and_told_to_its_machine() {
     let journal = tempfile::tempdir().unwrap();
-    let app = crate::tests::mock_app(journal.path(), test_app::screens);
+    let page = Size {
+        width: 800.0,
+        height: 572.0,
+    };
+    let window = |_: &AppHandle<MockRuntime>| -> Box<dyn crate::terminal_core::WindowDisplay> {
+        Box::new(crate::terminal_core::recording::RecordingWindow::new(
+            |_| (),
+        ))
+    };
+    let app =
+        crate::tests::mock_app_showing(journal.path(), window, test_app::screens, move |_, _| {
+            Ok(page)
+        });
     // Not the test runtime's window, which reads as nothing at the origin.
     let away = Seen {
         at: Point { x: 5.0, y: 5.0 },
@@ -464,6 +480,10 @@ fn the_window_s_changes_are_read_anew_and_told_to_its_machine() {
         app,
         move |app, window| {
             let machine = app.state::<WindowFrame>();
+            telling
+                .lock()
+                .unwrap()
+                .push(machine.state().borrow().value.seen);
             let window = window.as_ref().window();
             for event in [
                 WindowEvent::Focused(true),
@@ -484,15 +504,12 @@ fn the_window_s_changes_are_read_anew_and_told_to_its_machine() {
             width: 0.0,
             height: 0.0,
         },
-        page: Size {
-            width: 0.0,
-            height: 0.0,
-        },
+        page,
         fullscreen: false,
     };
     assert_eq!(
         *told.lock().unwrap(),
-        [Some(away), Some(read), Some(read)],
-        "Focused, Resized, Moved"
+        [Some(read), Some(away), Some(read), Some(read)],
+        "Built, Focused, Resized, Moved"
     );
 }

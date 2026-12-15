@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use keepdeck_window::domain::frame::Screen;
+use keepdeck_window::domain::frame::{Screen, Size};
 use keepdeck_window::infrastructure::WindowFrame;
 use tauri::test::{mock_context, noop_assets, MockRuntime};
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
@@ -32,6 +32,12 @@ pub fn context() -> tauri::Context<MockRuntime> {
 /// The screens connected, on the test runtime: none known.
 pub fn screens<R: Runtime>(_: &AppHandle<R>) -> Vec<Screen> {
     Vec::new()
+}
+
+/// The page, on the test runtime: laid out in the whole web view — its
+/// window has no title bar to leave out, nor an NSWindow to say one.
+pub fn page<R: Runtime>(_: &WebviewWindow<R>, view: Size) -> tauri::Result<Size> {
+    Ok(view)
 }
 
 /// The window the app's machine built, once the machine says so — its

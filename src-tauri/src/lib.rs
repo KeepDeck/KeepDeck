@@ -205,7 +205,7 @@ pub fn run() {
         // the catalogue once a day, off the main thread.
         price_catalogue::start(app.handle());
         Ok(())
-    }, home, terminal_core::window_display, window_frame::screens)
+    }, home, terminal_core::window_display, window_frame::screens, window_frame::page_of)
     .build(context)
     .expect("error while building tauri application")
     .run(on_run_event);
@@ -279,12 +279,22 @@ fn stop_children<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 /// app, a recording on the host harness's pipe. `screens` reads the screens
 /// connected as the app's window is built: Tauri's monitors in the windowed
 /// app; on the test runtime, which has none, the harness's own list.
+/// `page` measures the part of the window's web view its page is laid out
+/// in: AppKit's content layout rect in the windowed app; the whole view on
+/// the test runtime, whose window has no title bar.
 fn compose<R: tauri::Runtime>(
     builder: tauri::Builder<R>,
     shell: impl FnOnce(&mut tauri::App<R>) -> Result<(), Box<dyn std::error::Error>> + Send + 'static,
     home: single::Owned,
     window: impl FnOnce(&tauri::AppHandle<R>) -> Box<dyn terminal_core::WindowDisplay> + Send + 'static,
     screens: impl Fn(&tauri::AppHandle<R>) -> Vec<keepdeck_window::domain::frame::Screen>
+        + Send
+        + Sync
+        + 'static,
+    page: impl Fn(
+            &tauri::WebviewWindow<R>,
+            keepdeck_window::domain::frame::Size,
+        ) -> tauri::Result<keepdeck_window::domain::frame::Size>
         + Send
         + Sync
         + 'static,
@@ -316,7 +326,7 @@ fn compose<R: tauri::Runtime>(
             shell(app)?;
             // The window's machine, before anything that needs the window:
             // it builds the window once setup is over.
-            window_frame::start(app, screens)?;
+            window_frame::start(app, screens, page)?;
             // The arrangement's machine, with the window's least frame as
             // its reference: the page feeds it and asks it for frames.
             arrangement::start(app)?;
@@ -615,12 +625,12 @@ mod tests {
         let window = |_: &tauri::AppHandle<_>| -> Box<dyn terminal_core::WindowDisplay> {
             Box::new(terminal_core::recording::RecordingWindow::new(|_| ()))
         };
-        mock_app_showing(home, window, screens)
+        mock_app_showing(home, window, screens, test_app::page)
     }
 
     /// The app as `compose` builds it, on Tauri's test runtime, owning
-    /// `home`, its window built among `screens` and its terminals shown on
-    /// the display `window` says.
+    /// `home`, its window built among `screens`, its page measured by
+    /// `page`, and its terminals shown on the display `window` says.
     pub(crate) fn mock_app_showing(
         home: &Path,
         window: impl FnOnce(
@@ -634,6 +644,13 @@ mod tests {
             + Send
             + Sync
             + 'static,
+        page: impl Fn(
+                &tauri::WebviewWindow<tauri::test::MockRuntime>,
+                keepdeck_window::domain::frame::Size,
+            ) -> tauri::Result<keepdeck_window::domain::frame::Size>
+            + Send
+            + Sync
+            + 'static,
     ) -> tauri::App<tauri::test::MockRuntime> {
         let crate::single::Admission::This(owned) = crate::single::enter(home) else {
             panic!("a free home")
@@ -644,6 +661,7 @@ mod tests {
             owned,
             window,
             screens,
+            page,
         )
         .build(test_app::context())
         .expect("the app builds on the test runtime")

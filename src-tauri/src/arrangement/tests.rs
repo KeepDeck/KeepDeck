@@ -116,7 +116,8 @@ fn in_the_app_saying<T: Send + 'static>(
     let window = move |_: &AppHandle<MockRuntime>| -> Box<dyn WindowDisplay> {
         Box::new(Saying { said, told })
     };
-    let app = crate::tests::mock_app_showing(home.path(), window, test_app::screens);
+    let app =
+        crate::tests::mock_app_showing(home.path(), window, test_app::screens, test_app::page);
     meet(app, read)
 }
 
@@ -867,7 +868,8 @@ fn a_terminal_opened_at_its_tile_s_first_size_hears_no_size_from_its_first_layou
             let _ = tell.send(told);
         }))
     };
-    let app = crate::tests::mock_app_showing(home.path(), window, test_app::screens);
+    let app =
+        crate::tests::mock_app_showing(home.path(), window, test_app::screens, test_app::page);
     let (first, drawn, heard) = meet(app, move |app| {
         let core = app.state::<TerminalCore>().inner().clone();
         let sessions = app.state::<SessionMachine>().inner().clone();

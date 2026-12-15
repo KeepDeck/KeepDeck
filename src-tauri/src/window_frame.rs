@@ -99,10 +99,20 @@ impl<R: Runtime> Default for MainWindow<R> {
 /// is built.
 type Screens<R> = Arc<dyn Fn(&AppHandle<R>) -> Vec<Screen> + Send + Sync>;
 
+/// How the part of the window's web view its page is laid out in is
+/// measured, in points, on the main thread, from the window and the size of
+/// its view — each time the window is read.
+type Page<R> = Arc<dyn Fn(&WebviewWindow<R>, Size) -> tauri::Result<Size> + Send + Sync>;
+
+/// The page's measure, managed: the window's events read the window with
+/// it, as its build does.
+struct PageMeasure<R: Runtime>(Page<R>);
+
 /// The app's window as its machine's [`WindowControl`].
 struct TauriWindow<R: Runtime> {
     app: AppHandle<R>,
     screens: Screens<R>,
+    page: Page<R>,
     slot: MainWindow<R>,
 }
 
@@ -110,14 +120,15 @@ impl<R: Runtime> WindowControl for TauriWindow<R> {
     /// The build handed to the main thread, never waited for: it runs there
     /// once the main thread is free — after setup, which is on it now.
     fn build(&self, frame: Frame) {
-        let (app, screens, slot) = (
+        let (app, screens, page, slot) = (
             self.app.clone(),
             Arc::clone(&self.screens),
+            Arc::clone(&self.page),
             self.slot.clone(),
         );
         let asked = self
             .app
-            .run_on_main_thread(move || built(&app, frame, &screens(&app), &slot));
+            .run_on_main_thread(move || built(&app, frame, &screens(&app), &slot, &page));
         if let Err(error) = asked {
             warn_of(Fault::NotAsked, error);
         }
@@ -137,12 +148,19 @@ impl<R: Runtime> WindowControl for TauriWindow<R> {
 /// built from `frame` where its placement among `screens` puts it, and
 /// shown; put in `slot`; then told to the machine, as first read, as its
 /// `Built` — the machine is managed in setup, which is over before this
-/// runs. A window not built ends the app: there is no app without it.
+/// runs; its page measured by `page`. A window not built ends the app:
+/// there is no app without it.
 ///
 /// Done again, it builds no second window — Tauri builds none of one label
 /// — but tells the machine of the one in `slot` again, which the machine
 /// takes only once.
-fn built<R: Runtime>(app: &AppHandle<R>, frame: Frame, screens: &[Screen], slot: &MainWindow<R>) {
+fn built<R: Runtime>(
+    app: &AppHandle<R>,
+    frame: Frame,
+    screens: &[Screen],
+    slot: &MainWindow<R>,
+    page: &Page<R>,
+) {
     let window = match slot.get() {
         Some(window) => window.clone(),
         None => {
@@ -153,7 +171,7 @@ fn built<R: Runtime>(app: &AppHandle<R>, frame: Frame, screens: &[Screen], slot:
             window
         }
     };
-    match seen(&window) {
+    match seen(&window, page) {
         Ok(seen) => app.state::<WindowFrame>().built(seen),
         // The window's first change is read for it, and shows it then.
         Err(error) => warn_of(Fault::NotRead, error),
@@ -201,8 +219,9 @@ fn window_config(entry: &WindowConfig, frame: &Frame, screens: &[Screen]) -> Win
 
 /// The window as the machine reads it, in points: where its outer frame
 /// stands, the size of its web view — WKWebView's own frame, `bounds()` —
-/// the part of it the page is laid out in, and whether it is in full screen.
-fn seen<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<Seen> {
+/// the part of it the page is laid out in, as `page` measures it, and
+/// whether it is in full screen.
+fn seen<R: Runtime>(window: &WebviewWindow<R>, page: &Page<R>) -> tauri::Result<Seen> {
     let scale = window.scale_factor()?;
     let at = window.outer_position()?.to_logical::<f64>(scale);
     let webview: &Webview<R> = window.as_ref();
@@ -214,24 +233,18 @@ fn seen<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<Seen> {
     Ok(Seen {
         at: Point { x: at.x, y: at.y },
         view,
-        page: page_of(window, view)?,
+        page: page(window, view)?,
         fullscreen: window.is_fullscreen()?,
     })
 }
 
-/// The part of the web view `view` its page is laid out in, in points. The
-/// window's content is full size: the web view runs under the title bar,
-/// and the page's viewport leaves the bar out — the window's content layout
-/// rect, as AppKit says it, which is the whole view in full screen. A
-/// window of another runtime than the app's own has no NSWindow to say it —
-/// Tauri's test runtime hands none, and asking it for one crashes it — and
-/// its page is laid out in the whole view.
+/// The part of the app's window's web view its page is laid out in, in
+/// points — the windowed app's measure of the page. The window's content is
+/// full size: the web view runs under the title bar, and the page's
+/// viewport leaves the bar out — the window's content layout rect, as
+/// AppKit says it, which is the whole view in full screen.
 #[cfg(target_os = "macos")]
-fn page_of<R: Runtime>(window: &WebviewWindow<R>, view: Size) -> tauri::Result<Size> {
-    let any: &dyn std::any::Any = window;
-    let Some(window) = any.downcast_ref::<WebviewWindow<tauri::Wry>>() else {
-        return Ok(view);
-    };
+pub fn page_of(window: &WebviewWindow<tauri::Wry>, _view: Size) -> tauri::Result<Size> {
     let ns_window = window.ns_window()?.cast::<objc2_app_kit::NSWindow>();
     // SAFETY: Tauri hands over the live NSWindow of the window it holds. It
     // is read on the main thread — the build's hook and the window's events,
@@ -245,7 +258,7 @@ fn page_of<R: Runtime>(window: &WebviewWindow<R>, view: Size) -> tauri::Result<S
 
 /// Elsewhere the page is laid out in the whole web view.
 #[cfg(not(target_os = "macos"))]
-fn page_of<R: Runtime>(_window: &WebviewWindow<R>, view: Size) -> tauri::Result<Size> {
+pub fn page_of(_window: &WebviewWindow<tauri::Wry>, view: Size) -> tauri::Result<Size> {
     Ok(view)
 }
 
@@ -315,7 +328,7 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEven
     let Some(main) = window.state::<MainWindow<R>>().get().cloned() else {
         return;
     };
-    match seen(&main) {
+    match seen(&main, &window.state::<PageMeasure<R>>().0) {
         Ok(seen) => window.state::<WindowFrame>().changed(seen),
         Err(error) => warn_of(Fault::NotRead, error),
     }
@@ -325,18 +338,23 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEven
 /// anything that needs the window: the slot the hook fills, managed, and
 /// the machine, managed, reading the frame kept in the home at once and
 /// asking for the window built from it — which the main thread builds once
-/// setup is over. `screens` reads the screens connected as it is built.
-/// Each change of the displays connected the window's frame hears itself.
+/// setup is over. `screens` reads the screens connected as it is built,
+/// and `page` measures its page each time the window is read. Each change
+/// of the displays connected the window's frame hears itself.
 pub fn start<R: Runtime>(
     app: &tauri::App<R>,
     screens: impl Fn(&AppHandle<R>) -> Vec<Screen> + Send + Sync + 'static,
+    page: impl Fn(&WebviewWindow<R>, Size) -> tauri::Result<Size> + Send + Sync + 'static,
 ) -> Result<(), Fault> {
     let home = crate::paths::keepdeck_home().ok_or(Fault::NoHome)?;
     let slot = MainWindow::default();
     app.manage(slot.clone());
+    let page: Page<R> = Arc::new(page);
+    app.manage(PageMeasure(Arc::clone(&page)));
     let control = Arc::new(TauriWindow {
         app: app.handle().clone(),
         screens: Arc::new(screens),
+        page,
         slot,
     });
     let machine =
