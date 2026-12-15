@@ -31,8 +31,8 @@ running it. For a source build, see [Package (macOS)](#package-macos).
   the pane header.
 - **Mixed agents** — KeepDeck detects installed CLIs. Choose one per pane.
 - **Agent status** — the terminal supports [OSC 7501 program status](docs/agents/program-status.md)
-  even in hidden panes. The Codex plugin uses it to keep a running `/goal`
-  active across automatic turns. Other agents can opt in through their plugins.
+  even in hidden panes. Claude Code, Codex and Kimi Code use it alongside
+  their hooks and session records. Other agents can opt in through their plugins.
 - **A git worktree per agent** — an agent can run in its own worktree on its own
   branch, created (or attached to an existing one) at spawn through a path
   picker; the pane header shows the branch, and closing the agent offers to

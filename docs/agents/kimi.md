@@ -3,6 +3,7 @@
 Checked 2026-10-19 against Kimi Code 2.2.0, both the native binary and the
 source of the `MoonshotAI/kimi-code` repository. Updated 2026-11-23 against
 2.7.2 for the plugin API, launch, steering, sessions, fork and usage.
+The terminal and goal checks used native 2.10.0 and 2.10.1 on 2026-12-15.
 
 ## No per-spawn hook door
 
@@ -133,10 +134,9 @@ The renderer is `renderKimiMail` in `status.ts`.
 
 ## Subagents and the anonymous Stop
 
-`Stop` fires at the end of a subagent's turn as well as the main agent's,
-and the payload carries no agent field. The fields are only
-`hook_event_name`, `session_id`, `cwd`, `client_type` and
-`stop_hook_active`. Verified live. Mail handed out at `Stop` could reach a
+`Stop` can fire at the end of a subagent's turn as well as the main agent's.
+In 2.10.1 its payload includes a numeric `turn_id` and `stop_hook_active`
+but lacks `agent_id`. Mail handed out at `Stop` could reach a
 subagent, so `Stop` does not ask. Kimi's only mail channel is
 `UserPromptSubmit`, and a working Kimi pane is woken once its turn ends (see
 [mail-delivery.md](mail-delivery.md)). The channels are read from the
@@ -144,20 +144,33 @@ companion manifest, so the manifest is the one list.
 
 ## Status
 
-- Turn start: `UserPromptSubmit` gives `turn-start`. The session wire's
-  `turn.prompt` record, filtered to `agentId: "main"`, gives
-  `turn-observed`, which covers turns that started without a user prompt.
-- Turn end, failure, interruption: read from the wire's `turn.ended`
-  (`completed`, `cancelled`, `blocked`, `failed`), not from hooks. Hooks
-  fire for subagents too, and `Stop` is skipped after a Stop continuation.
-- Approval waits: `PermissionRequest` and `PermissionResult`. These do carry
-  `agent_id`; only `"main"` counts.
-- Background work: the wire's `task.started` and `task.terminated` for
-  detached tasks.
+The [Kimi plugin](../../plugins/kimi/src/status.ts) reads the [OSC 7501](program-status.md)
+root with `app=kimi-code`. It can show work, questions, approvals, cancellation,
+failure and completion even without the companion. This root describes the
+foreground turn. Kimi can report `done` while a detached command is running
+or just before another goal turn starts. With OSC alone a pane can briefly
+show completion, then return to working when the next report arrives.
 
-The wire's `turn.prompt` also carries `origin.kind` (`user`,
-`skill_activation`, `task`, `cron_job`, and others), meaning why a turn
-started. KeepDeck does not read it today.
+The [main journal](../../plugins/kimi/src/tail.ts) supplies additional context
+and works alongside hooks when OSC is unavailable.
+
+- `UserPromptSubmit` starts a user turn. A main `turn.prompt` also covers
+  automatic turns. `turn.ended` reports completion, cancellation, a blocked
+  prompt or failure. A completed turn with `continuation=turn` keeps work open.
+- `goal.create`, `goal.update` and `goal.clear` track the active goal.
+  Counter updates leave its status unchanged. Even `continuation=none` can
+  precede another [goal turn](https://github.com/MoonshotAI/kimi-code/blob/a0315bcad0ffa29985da02296cf2f2f53a1a45b4/packages/agent-core-v2/src/features/goal/goalService.ts#L649-L682).
+  An active goal holds successful endings. A goal that stops between turns
+  releases the held result. A goal completed inside a turn waits for the
+  remaining answer. Cancellation and failure take effect immediately.
+- `task.started` and `task.terminated` bracket detached work. If the terminal
+  finishes first, the journal can restore working while the task is still open.
+- `PermissionRequest` and `PermissionResult` identify the main agent through
+  `agent_id`. The journal matches foreground questions to their tool results.
+
+An external `Stop` hook can start a new turn after a completed one. The
+next `working` or `turn.prompt` restores activity even if a completion
+notification already went out.
 
 ## Steering
 

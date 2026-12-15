@@ -1,9 +1,7 @@
 # Claude Code
 
-Checked 2026-10-19 against Claude Code 2.1.302; the fork and Mod sections
-against 2.1.303, background workers on 2026-10-20. There is no source, so CLI
-facts come from probes and from the strings of the installed binary, and say
-which.
+Initial checks used Claude Code 2.1.302 and 2.1.303 in October 2026.
+The terminal and goal checks used the native 2.1.347 CLI on 2026-12-15.
 
 ## Per-spawn injection
 
@@ -77,20 +75,35 @@ Notes:
   asynchronous `Interrupt` for an earlier prompt cannot end a newer one.
   The Mod also reports Esc. Without it the plugin can recover an interrupt
   from the transcript.
-- **Subagent hooks carry `agent_id`.** A subagent's `PostToolUse` still
-  clears the pane's approval wait on purpose: the wait is not tagged with who
-  raised it, because `Notification` carries no agent id. Subagent events
-  never collect mail.
+- **Subagent hooks carry `agent_id`.** With hooks alone, a subagent's
+  `PostToolUse` can clear a wait because `Notification` carries no agent id.
+  An active terminal dialog keeps its wait across tool completions.
+  Subagent events never collect mail.
 - **Mail continues the turn.** A `Stop` reply can provide more work.
   KeepDeck can deliver mail while waiting for the actual turn result.
+
+## Terminal status
+
+The [Claude plugin](../../plugins/claude/src/status.ts) listens for the
+[OSC 7501](program-status.md) root with `app=claude-code`. This works even
+without the Mod and settings hooks. The terminal stays `working` while
+Claude checks a goal, retries an unmet goal or waits for a background
+command that will wake the session. A foreground answer can finish first.
+The plugin keeps that confirmation in case the terminal withdraws its report.
+A root `clear` alone supplies no verdict.
+
+`blocked` distinguishes questions from permission requests. Returning to
+`idle` during work signals interruption. An `idle` after a result preserves
+that result. Named reports, including background task cleanup, leave the
+main status alone. If the CLI never probes for support, check
+[`CLAUDE_CODE_DISABLE_TERMINAL_TITLE` and tmux](https://code.claude.com/docs/en/terminal-config#see-session-status-in-your-terminal).
 
 ## Confirming completion during `/goal`
 
 Claude can fire `Stop` several times in one turn while it checks a goal.
-The [status decoder](../../plugins/claude/src/status.ts) pairs a pending
-main-agent `Stop` with a later confirmation. The same completion rule applies
-to both sources, including the check for background agents that can wake
-the main thread.
+Each stop remains a mail opportunity. The terminal can confirm completion
+independently. The fallback pairs a main-agent `Stop` with a later
+confirmation and checks for background agents that can wake the main thread.
 
 - **With the Mod**, a main `turn.start` and matching `turn.complete` with
   `reason: "answer"` produce `KeepDeckTurnComplete`. An aborted turn

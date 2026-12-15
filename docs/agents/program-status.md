@@ -2,8 +2,19 @@
 
 KeepDeck reads [OSC 7501](https://soloterm.com/docs/terminal/program-status)
 from pane PTYs, including hidden ones. Support starts in the terminal.
-Each built-in agent plugin opts in separately. [Codex](codex.md#terminal-status-and-goals)
-uses it for the displayed chat, including automatic turns under `/goal`.
+Each built-in agent plugin opts in separately. The three integrations below
+follow the root record. A named task can finish while the pane is still busy.
+
+| Plugin | OSC `app` | What a root result covers |
+|---|---|---|
+| [Claude Code](claude-code.md#terminal-status) | `claude-code` | The session, including goal evaluation and work that wakes the agent |
+| [Codex](codex.md#terminal-status-and-goals) | `codex` | The displayed chat, including automatic turns under `/goal` |
+| [Kimi Code](kimi.md#status) | `kimi-code` | The foreground turn. The main journal adds goal and detached task state |
+
+With no terminal reports the plugins still process their hooks and store
+records. With no reporters the terminal can still show activity in a live pane.
+Kimi can briefly report completion between automatic turns before the journal
+is available.
 
 ## What reaches a plugin
 
