@@ -170,16 +170,21 @@ impl Helper {
     /// the helper, so it may well be running: either way it is the caller's
     /// to end. Polled, not blocked on: std has no bounded wait, and naps
     /// from a millisecond up to [`WAIT_NAP`] cost a quick exit no visible
-    /// latency.
+    /// latency. The last nap ends at the deadline, and one more look is
+    /// taken there.
     pub fn wait_until(&mut self, deadline: Instant) -> Option<ExitStatus> {
         let mut nap = Duration::from_millis(1);
         loop {
             match self.child.try_wait() {
                 Ok(Some(status)) => return Some(status),
-                Ok(None) if Instant::now() < deadline => {}
-                Ok(None) | Err(_) => return None,
+                Ok(None) => {}
+                Err(_) => return None,
             }
-            thread::sleep(nap);
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            thread::sleep(nap.min(left));
             nap = (nap * 2).min(WAIT_NAP);
         }
     }

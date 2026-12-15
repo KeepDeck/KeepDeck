@@ -277,8 +277,8 @@ fn a_bounded_wait_answers_an_exit_before_the_deadline() {
     assert_eq!(status.code(), Some(3));
 }
 
-/// The wait gives up at the deadline, leaving the helper to its owner,
-/// where a plain wait would stay as long as the helper runs.
+/// The wait gives up at the deadline, not before it, leaving the helper to
+/// its owner, where a plain wait would stay as long as the helper runs.
 #[test]
 fn a_bounded_wait_gives_up_on_a_helper_still_running_at_the_deadline() {
     let mut helper = register().spawn(&mut sh("sleep 30")).unwrap();
@@ -288,6 +288,10 @@ fn a_bounded_wait_gives_up_on_a_helper_still_running_at_the_deadline() {
     helper.kill_tree();
     let _ = helper.wait();
     assert_eq!(status, None, "a running helper has no exit to answer");
+    assert!(
+        waited >= Duration::from_millis(100),
+        "the wait gave up before its deadline: {waited:?}"
+    );
     assert!(
         waited < Duration::from_secs(5),
         "the wait outlived its deadline: {waited:?}"
