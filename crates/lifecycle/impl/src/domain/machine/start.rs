@@ -368,8 +368,15 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if !state.open() {
         return wait(Cause::Barrier);
     }
+    // Nothing is let in while the sessions are gone: a launch not handed
+    // over yet gives its permit back, its open left out as it was.
     if state.sessions_down {
-        return wait(Cause::SessionsDown);
+        return match row.map(|row| &row.stage) {
+            Some(Stage::Opening { launch, permit: Some(_), handed: false }) => {
+                then(Cause::SessionsDown, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: None, handed: false }))
+            }
+            _ => wait(Cause::SessionsDown),
+        };
     }
     let world = state.world.panes.get(&pane);
     let fact = facts.panes.get(&pane);
@@ -489,7 +496,7 @@ fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPan
             if !handed && fact.and_then(|fact| fact.slot.open()) == Some(launch.open) {
                 return Some(then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: *permit, handed: true })));
             }
-            let lapsed = permit.is_some() && !handed && !admissible(state, pane, row, fact, launch);
+            let lapsed = permit.is_some_and(|permit| !handed && !admissible(state, pane, row, fact, launch, permit));
             Some(if lapsed { then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: None, handed: *handed })) } else { wait(cause) })
         }
         Stage::Started { .. } => Some(wait(cause)),
@@ -524,11 +531,12 @@ fn free_for(slot: &Slot, launch: &Launch) -> bool {
 /// The pane is still the one the launch was opened for, and would still be
 /// brought up now: live, as its start named it, on screen or asked for,
 /// holding its plan, at the size its open was measured at, its slot free
-/// for it.
-fn admissible(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPane>, launch: &Launch) -> bool {
+/// for it — and let in by `permit` where it runs now.
+fn admissible(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPane>, launch: &Launch, permit: PermitId) -> bool {
     let (Some(facts), Some(fact)) = (state.starts.facts.as_ref(), fact) else { return false };
     let named = row.target.as_ref().is_some_and(|target| target.workspace == fact.workspace && target.instance == fact.instance && target.input == fact.input);
     named
+        && holds(state, permit, pane, fact)
         && free_for(&fact.slot, launch)
         && fact.plan == Some(launch.plan)
         && fact.size_epoch == launch.epoch
@@ -577,9 +585,10 @@ fn holds(state: &State, permit: PermitId, pane: PaneId, fact: &StartPane) -> boo
 /// A launch of a pane brought up here is admitted only as the launch its
 /// start hands over: under the permit the start holds for it, its slot
 /// free for it, the pane live — and, before the page is known to have it,
-/// the pane still one it would bring up, as it was opened for, in the same
-/// folder. Once the page has it, the facts moving on take nothing back.
-pub fn can_admit(state: &State, permit: PermitId, owner: &LaunchOwner, dir: Option<&Dir>) -> bool {
+/// the pane still one it would bring up, as it was opened for, where the
+/// permit lets it in. Once the page has it, the facts moving on take
+/// nothing back.
+pub fn can_admit(state: &State, permit: PermitId, owner: &LaunchOwner) -> bool {
     let Some(pane) = owner.pane() else { return true };
     let Some(row) = state.starts.rows.get(&pane) else { return false };
     let Stage::Opening { launch, permit: Some(held), handed } = &row.stage else { return false };
@@ -591,7 +600,7 @@ pub fn can_admit(state: &State, permit: PermitId, owner: &LaunchOwner, dir: Opti
         let slot = fact.is_none_or(|fact| free_for(&fact.slot, launch));
         return slot && pane_phase(state, &pane) == Some(PanePhase::Live);
     }
-    admissible(state, pane, row, fact, launch) && fact.is_some_and(|fact| launch_target(pane, fact) == (owner.clone(), dir.cloned()))
+    admissible(state, pane, row, fact, launch, permit)
 }
 
 /// The launch its start handed over was turned away at its door: it is let

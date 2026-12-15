@@ -222,7 +222,7 @@ pub fn admit(state: &mut State, ask: AskId, permit: PermitId, owner: LaunchOwner
     // A pane the machine brings up is admitted only as the launch its start
     // hands over. Two permits for one pane, both leased before either was
     // spent: only the first admission goes.
-    let refusal = if state.starts.facts.is_some() && owner.pane().is_some() && !super::start::can_admit(state, permit, &owner, dir.as_ref()) {
+    let refusal = if state.starts.facts.is_some() && owner.pane().is_some() && !super::start::can_admit(state, permit, &owner) {
         Some(Refusal::TargetLeaving)
     } else {
         blocked(state, &workspace, Some(&owner), dir.as_ref()).or_else(|| pane_busy(state, &owner).then_some(Refusal::Busy))

@@ -6709,15 +6709,18 @@ fn a_second_measure_is_not_waited_out_once_its_permit_lapses_or_its_size_moves()
 }
 
 #[test]
-fn a_launch_not_handed_over_yet_is_not_let_in_once_its_size_or_screen_moved_and_one_handed_over_is() {
-    for (case, handed) in [("size", false), ("screen", false), ("size", true), ("screen", true)] {
+fn a_launch_not_handed_over_yet_is_not_let_in_once_its_pane_moved_and_one_handed_over_is() {
+    for case in ["size", "screen", "remote", "folder"] {
+      for handed in [false, true] {
         let (mut sim, _, permit, open) = opening_on_screen();
         if handed {
             sim.apply(|cmd| is_open(cmd) && for_pane(cmd, 1));
         }
         match case {
             "size" => sim.pane_facts(1, |pane| pane.size_epoch = 2),
-            _ => sim.facts(|facts| facts.active = Some(elsewhere())),
+            "screen" => sim.facts(|facts| facts.active = Some(elsewhere())),
+            "remote" => sim.pane_facts(1, |pane| pane.remote = true),
+            _ => sim.pane_facts(1, |pane| pane.cwd = Some(Dir::new("/wt/kd-app-2"))),
         }
         if handed {
             assert!(matches!(sim.stage(1), Some(Stage::Opening { permit: Some(held), handed: true, .. }) if *held == permit), "{case}: the page has it: {:?}", sim.stage(1));
@@ -6727,7 +6730,11 @@ fn a_launch_not_handed_over_yet_is_not_let_in_once_its_size_or_screen_moved_and_
             assert!(sim.state.permits.is_empty() && permit_timers(&sim).is_empty(), "{case}: its permit taken back before the page has it");
             assert_eq!(sim.steps(1).iter().map(|due| due.id).collect::<Vec<_>>(), vec![open.id], "{case}: its open stays out, under its id");
             assert!(matches!(admit(&mut sim, permit, 1, "/wt/kd-app-1"), Answer::Refused { .. }), "{case}: not let in");
+            // The page says it has it after all: still not let in.
+            sim.apply(|cmd| is_open(cmd) && for_pane(cmd, 1));
+            assert!(matches!(admit(&mut sim, permit, 1, "/wt/kd-app-1"), Answer::Refused { .. }), "{case}: handed over late");
         }
+      }
     }
 }
 
@@ -6763,12 +6770,18 @@ fn a_permit_that_lapses_while_its_pane_waits_on_something_else_lets_its_launch_i
     for case in ["sessions gone", "pane not shown"] {
         let (mut sim, _, permit, open) = opening_on_screen();
         match case {
-            "sessions gone" => sim.send(Event::SessionsGone),
-            _ => sim.facts(|facts| {
-                facts.panes.remove(&PaneId(1));
-            }),
+            "sessions gone" => {
+                sim.send(Event::SessionsGone);
+                // Nothing is let in while they are gone: at once.
+                assert!(sim.state.permits.is_empty() && permit_timers(&sim).is_empty(), "{case}");
+            }
+            _ => {
+                sim.facts(|facts| {
+                    facts.panes.remove(&PaneId(1));
+                });
+                sim.send(Event::Timer(Timer::Permit { permit }));
+            }
         }
-        sim.send(Event::Timer(Timer::Permit { permit }));
         assert!(matches!(sim.stage(1), Some(Stage::Opening { launch, permit: None, handed: false }) if launch.open == open.id), "{case}: {:?}", sim.stage(1));
         assert_eq!(sim.steps(1).iter().map(|due| due.id).collect::<Vec<_>>(), vec![open.id], "{case}: its open stays out, under its id");
         assert!(matches!(admit(&mut sim, permit, 1, "/wt/kd-app-1"), Answer::Refused { refusal: Refusal::NotFound }), "{case}");
