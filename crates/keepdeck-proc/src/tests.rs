@@ -175,6 +175,32 @@ fn a_helper_let_go_takes_what_it_left_in_its_group_with_it() {
 }
 
 #[test]
+fn what_a_helper_let_go_left_is_asked_to_stop_before_it_is_killed() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("child");
+    let asked = dir.path().join("asked");
+    let mut helper = register()
+        .spawn(&mut sh(&format!(
+            "(trap 'echo asked > \"{}\"; exit 0' TERM; while :; do sleep 0.05; done) \
+             >/dev/null 2>&1 & echo $! > '{}'",
+            asked.display(),
+            file.display()
+        )))
+        .unwrap();
+    let _ = helper.wait();
+    let child = pid_in(&file);
+
+    drop(helper);
+
+    assert!(gone(child), "what a helper left outlived it");
+    assert_eq!(
+        fs::read_to_string(&asked).ok().as_deref(),
+        Some("asked\n"),
+        "killed without being asked"
+    );
+}
+
+#[test]
 fn kill_tree_reaches_the_children_a_helper_started() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("child");

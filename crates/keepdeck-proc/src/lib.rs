@@ -22,8 +22,12 @@ use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// How often [`stop_all`] looks whether the groups it asked to stop are gone.
+/// How often a stop looks whether the groups it asked to stop are gone.
 const STOP_POLL: Duration = Duration::from_millis(10);
+
+/// How long what a helper left in its group is given to go once asked, as
+/// the helper is let go, before it is killed.
+const LET_GO_GRACE: Duration = Duration::from_millis(250);
 
 /// The helpers running now, by their entry: each one's process group.
 struct Register {
@@ -82,27 +86,31 @@ impl Register {
     }
 
     fn stop_all(&self, grace: Duration) {
-        let mut left: Vec<u32> = {
+        let groups = {
             let mut groups = self.lock();
             groups.closed = true;
             groups.running.values().copied().collect()
         };
-        // TERM first: git, among others, takes its lock files away on it,
-        // where a KILL leaves them behind for the next run to trip on.
-        for &group in &left {
-            signal_group(group, Signal::Term);
+        stop_groups(groups, grace);
+    }
+}
+
+/// Ask every group in `left` to stop, wait until each is gone or `grace` is
+/// out, then kill what is left. TERM first: git, among others, takes its
+/// lock files away on it, where a KILL leaves them behind for the next run
+/// to trip on. A group already gone costs nothing.
+fn stop_groups(mut left: Vec<u32>, grace: Duration) {
+    left.retain(|&group| signal_group(group, Signal::Term));
+    let deadline = Instant::now() + grace;
+    loop {
+        left.retain(|&group| group_lives(group));
+        if left.is_empty() || Instant::now() >= deadline {
+            break;
         }
-        let deadline = Instant::now() + grace;
-        loop {
-            left.retain(|&group| group_lives(group));
-            if left.is_empty() || Instant::now() >= deadline {
-                break;
-            }
-            thread::sleep(STOP_POLL);
-        }
-        for &group in &left {
-            signal_group(group, Signal::Kill);
-        }
+        thread::sleep(STOP_POLL);
+    }
+    for &group in &left {
+        signal_group(group, Signal::Kill);
     }
 }
 
@@ -136,7 +144,8 @@ pub fn stop_all(grace: Duration) {
 
 /// A running helper: its [`Child`], and its place in the register, given up
 /// when it is dropped — wait for it before, as for any child. Dropped, it
-/// kills what is left in its group, a leader not waited for among it.
+/// stops what is left in its group, a leader not waited for among it: asked,
+/// then killed after a short grace.
 pub struct Helper {
     child: Child,
     entry: u64,
@@ -171,8 +180,8 @@ impl Drop for Helper {
         // own — goes now: the exit would not find it once the entry goes.
         // While any process of the group is left, its id is no other's; with
         // none, the id is free but handed out again only after every other
-        // (ids go in turn), so the kill finds no group.
-        signal_group(self.child.id(), Signal::Kill);
+        // (ids go in turn), so the ask finds no group and nothing waits.
+        stop_groups(vec![self.child.id()], LET_GO_GRACE);
         self.register.lock().running.remove(&self.entry);
     }
 }
