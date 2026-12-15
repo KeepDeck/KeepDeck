@@ -148,6 +148,19 @@ export function answersTo(host: Pick<Host, "tape">, cmd: string, mark = 0): unkn
   });
 }
 
+/** The id of the first machine command of `kind` the page heard, as the
+ * page sends it back with its answer. */
+export function commandId(host: Pick<Host, "tape">, kind: string): string {
+  for (const { way, line } of host.tape) {
+    if (way !== "← host" || !line.includes(`"kind":"${kind}"`)) continue;
+    const commands: unknown = Reflect.get(Reflect.get(Reflect.get(Reflect.get(JSON.parse(line), "message"), "versioned"), "snapshot"), "commands");
+    if (!Array.isArray(commands)) continue;
+    const due: unknown = commands.find((entry: unknown) => typeof entry === "object" && entry !== null && JSON.stringify(Reflect.get(entry, "cmd")).includes(`"kind":"${kind}"`));
+    if (typeof due === "object" && due !== null) return JSON.stringify(Reflect.get(due, "id"));
+  }
+  throw new Error(`no ${kind} command was heard`);
+}
+
 /** How long a quit has to end the app before it is killed — a little more
  * than its sessions' own stop. */
 const QUIT_WAIT_MS = 10_000;
