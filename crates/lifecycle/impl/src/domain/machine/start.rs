@@ -132,8 +132,9 @@ pub struct StartRow {
 
 /// An exit of a pane's launch as taken — its attempt and its open — and
 /// what was made of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Exit {
+    pub workspace: WorkspaceId,
     pub run: RunId,
     pub open: CommandId,
     pub action: ExitAction,
@@ -937,7 +938,18 @@ fn give_up(state: &mut State, pane: PaneId) {
     let Some(row) = state.starts.rows.get_mut(&pane) else { return };
     let Some(mode) = mode_of(&row.stage).cloned() else { return };
     row.debt = None;
-    reset(state, pane, |_| Stage::Held { cause: Hold::Choose { mode } });
+    hold(state, pane, Hold::Choose { mode });
+}
+
+/// The pane held, its step out taken back — still named by the target its
+/// last step named: another instance of it is another start, whatever the
+/// facts showed of it meanwhile.
+fn hold(state: &mut State, pane: PaneId, cause: Hold) {
+    let target = state.starts.rows.get(&pane).and_then(|row| row.target.clone());
+    reset(state, pane, |_| Stage::Held { cause });
+    if let Some(row) = state.starts.rows.get_mut(&pane) {
+        row.target = target;
+    }
 }
 
 /// The way the stage's plan is made, once it has one.
@@ -1219,7 +1231,10 @@ fn cancel(state: &mut State, pane: PaneId) {
             row.run = run;
         }
     }
-    reset(state, pane, |_| stage);
+    match stage {
+        Stage::Held { cause } if same => hold(state, pane, cause),
+        stage => reset(state, pane, |_| stage),
+    }
 }
 
 /// The fork that seated the pane is taken back: what its seat owed is
@@ -1379,9 +1394,10 @@ pub fn step_answered(state: &mut State, id: OpId) {
                 launch::release(state, permit);
             }
         }
-        // Told the pane moved, with no newer facts to show it: whatever moved
-        // is not in them, and asking again would meet the same.
-        (Cmd::ReadRegistry { .. } | Cmd::Retire { .. } | Cmd::Release { .. }, Outcome::Start { result: StartResult::Stale { seq } }) if seq <= taken => after = Registered::GiveUp,
+        // A recovery's step told the pane moved, with no newer facts to show
+        // it: whatever moved is not in them, and asking again would meet the
+        // same.
+        (_, Outcome::Start { result: StartResult::Stale { seq } }) if seq <= taken && matches!(row.stage, Stage::Registry { .. } | Stage::Releasing { .. }) => after = Registered::GiveUp,
         (_, Outcome::Start { result: StartResult::Stale { seq } }) => row.wait_seq = Some(seq),
         (Cmd::SetWake { edit, .. }, Outcome::Applied { revision } | Outcome::Unchanged { revision }) => {
             row.pending_edit = Some(*edit);
@@ -1520,14 +1536,13 @@ pub fn exit_observed(state: &mut State, ask: AskId, report: ExitReport, fx: &mut
 /// nor kept.
 fn taken_up(state: &mut State, report: &ExitReport) -> ExitAction {
     let pane = report.pane;
-    let Some(facts) = &state.starts.facts else { return ExitAction::Leave };
-    let (Some(row), Some(fact)) = (state.starts.rows.get(&pane), facts.panes.get(&pane)) else { return ExitAction::Leave };
-    if fact.workspace != report.workspace {
-        return ExitAction::Leave;
-    }
-    if let Some(exit) = row.exits.iter().find(|exit| exit.run == report.run && exit.open == report.open) {
+    let Some(row) = state.starts.rows.get(&pane) else { return ExitAction::Leave };
+    if let Some(exit) = row.exits.iter().find(|exit| exit.workspace == report.workspace && exit.run == report.run && exit.open == report.open) {
         return exit.action;
     }
+    let Some(fact) = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).filter(|fact| fact.workspace == report.workspace) else {
+        return ExitAction::Leave;
+    };
     let named = row.target.as_ref().is_some_and(|target| target.workspace == fact.workspace && target.instance == fact.instance);
     let Stage::Started { launch, .. } = &row.stage else { return ExitAction::Leave };
     if !named || row.run != report.run || launch.open != report.open {
@@ -1549,7 +1564,7 @@ fn taken_up(state: &mut State, report: &ExitReport) -> ExitAction {
         _ => {}
     }
     if let Some(row) = state.starts.rows.get_mut(&pane) {
-        row.exits.push(Exit { run: report.run, open: report.open, action });
+        row.exits.push(Exit { workspace: report.workspace.clone(), run: report.run, open: report.open, action });
     }
     action
 }

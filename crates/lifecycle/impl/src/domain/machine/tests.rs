@@ -7173,10 +7173,11 @@ fn a_pane_stopped_restarted_or_moved_while_its_registry_is_read_is_not_replaced(
             // The page saw it move before the machine did.
             _ => {}
         }
-        // Moved: given up at once, the read taken back before its answer.
+        // Moved: given up at once, the read taken back before its answer — as
+        // a restart takes it back with the start it replaces.
         let moved = matches!(how, "input" | "conversation" | "another launch");
         let stale = how.starts_with("stale");
-        assert_eq!(sim.pending_matching(is_registry).is_empty(), moved, "{how}");
+        assert_eq!(sim.pending_matching(is_registry).is_empty(), moved || how == "restart", "{how}");
         assert_eq!(sim.cause(1) == Cause::InFlight, stale, "{how}: {:?}", sim.cause(1));
         let seq = sim.state.starts.facts.as_ref().expect("facts").seq;
         let answer = match how {
@@ -7186,7 +7187,7 @@ fn a_pane_stopped_restarted_or_moved_while_its_registry_is_read_is_not_replaced(
             "another launch" => registry(RegistryResult::Live),
             _ => registry(RegistryResult::Free),
         };
-        if moved {
+        if moved || how == "restart" {
             unmoved(&mut sim, |sim| sim.send(Event::Answered { id: read.id, outcome: answer }));
         } else {
             sim.send(Event::Answered { id: read.id, outcome: answer });
@@ -7247,19 +7248,34 @@ fn a_recovery_lets_go_only_of_its_own_launchs_slot_and_a_late_answer_moves_nothi
     // launch's: the attempt is the person's, and nothing else is let go of
     // or made — not once the slot shows empty either.
     let other = CommandId { op: OpId(999), index: 0 };
-    for case in ["retire refused", "retire refused, the pane not shown", "release refused", "another launch's"] {
+    for case in ["retire refused", "retire refused, the pane not shown", "retire refused, the pane shown again as another instance", "release refused", "another launch's"] {
         let (mut sim, launch, session) = resumed_and_running(WakeOrigin::Manual);
         ended(&mut sim, &launch, session);
         let first_run = sim.row(1).expect("its row").run;
         assert_eq!(exit(&mut sim, &launch, Some(1), 0, 0), ExitAction::Handled);
         match case {
             "retire refused" => sim.reply(lets_go, Outcome::Rejected { why: why("not its launch") }),
-            "retire refused, the pane not shown" => {
-                let shown = sim.state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&PaneId(1))).cloned().expect("pane 1");
+            "retire refused, the pane not shown" | "retire refused, the pane shown again as another instance" => {
+                let mut shown = sim.state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&PaneId(1))).cloned().expect("pane 1");
                 sim.facts(|facts| {
                     facts.panes.remove(&PaneId(1));
                 });
+                // An exit taken is answered as it was, whatever the facts
+                // show of its pane.
+                let reported = ExitReport { run: first_run, ..report(&sim, &launch, Some(1), 0, 0) };
+                unmoved(&mut sim, |sim| assert_eq!(observe(sim, &reported), ExitAction::Handled, "{case}"));
                 sim.reply(lets_go, Outcome::Rejected { why: why("not its launch") });
+                if case.ends_with("another instance") {
+                    // Another instance is another start, not the refusal's.
+                    shown.instance = "ws-a#2".into();
+                    shown.slot = Slot::Empty;
+                    sim.facts(|facts| {
+                        facts.panes.insert(PaneId(1), shown);
+                    });
+                    assert!(!matches!(sim.stage(1), Some(Stage::Held { .. })), "{case}: {:?}", sim.stage(1));
+                    assert_eq!(sim.row(1).and_then(|row| row.debt), None, "{case}");
+                    continue;
+                }
                 // The same instance shown again: the refusal stands.
                 sim.facts(|facts| {
                     facts.panes.insert(PaneId(1), shown);
@@ -7346,7 +7362,7 @@ fn a_fresh_replacement_given_another_conversation_before_its_launch_waits_for_th
 #[test]
 fn a_replacement_given_a_conversation_it_was_not_asked_about_clears_none() {
     let other = SessionKey { agent: "cli-a".into(), session: "s-2".into() };
-    for when in ["retiring", "while clearing", "clearing"] {
+    for when in ["retiring", "while clearing", "clearing", "clearing, told stale on the same facts"] {
         let (mut sim, first, session) = resumed_and_running(WakeOrigin::Restore);
         ended(&mut sim, &first, session);
         assert_eq!(exit(&mut sim, &first, Some(1), 0, 0), ExitAction::Handled);
@@ -7368,11 +7384,15 @@ fn a_replacement_given_a_conversation_it_was_not_asked_about_clears_none() {
             assert!(matches!(&clears[..], [due] if matches!(&due.cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, conversation: Some(of), .. } if *of == conversation())), "{clears:?}");
             clears[0].clone()
         };
-        if when == "clearing" {
-            // The page saw the other conversation first.
-            let seq = sim.state.starts.facts.as_ref().expect("facts").seq + 1;
-            sim.reply(|cmd| is_wake(cmd) && for_pane(cmd, 1), Outcome::Start { result: StartResult::Stale { seq } });
-            sim.pane_facts(1, moved);
+        if when.starts_with("clearing") {
+            // The page saw the other conversation first — and sent it, or
+            // not yet: the same facts are not asked of again.
+            let taken = sim.state.starts.facts.as_ref().expect("facts").seq;
+            let newer = when == "clearing";
+            sim.reply(|cmd| is_wake(cmd) && for_pane(cmd, 1), Outcome::Start { result: StartResult::Stale { seq: if newer { taken + 1 } else { taken } } });
+            if newer {
+                sim.pane_facts(1, moved);
+            }
         } else {
             sim.pane_facts(1, moved);
             assert!(owed_to_one(&sim).is_empty(), "{when}: taken back before its answer: {:?}", owed_to_one(&sim));
