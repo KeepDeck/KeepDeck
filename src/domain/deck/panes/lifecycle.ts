@@ -128,9 +128,9 @@ export function paneSuspendRefusal(
  *  that are not about the pane itself. */
 export type PaneResumeBlock = Exclude<ResumeRequest, "resuming" | "gone">;
 
-/** Why a pane cannot be asked back right now, or null when it can — the one
- *  reading behind a single Resume and a team's, so the two can never disagree
- *  about a pane. `agentAvailable` is the catalog's half: whether a plugin
+/** Why a pane cannot be asked back right now, or null when it can — what a
+ *  team's Resume reads of each member; a single Resume is the machine's to
+ *  refuse, in its own code. `agentAvailable` is the catalog's half: whether a plugin
  *  provides the pane's agent, which the model cannot know. Asked in the order
  *  the person needs it: an archived workspace first (restoring it comes
  *  before anything else), then a directory still being created, then a pane

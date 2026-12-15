@@ -572,9 +572,16 @@ pub fn wake_blocked(state: &State, workspace: &WorkspaceId, pane: PaneId) -> Opt
     if let Some(refusal) = pane_refusal(state, workspace, pane) {
         return Some(refusal);
     }
-    // Joined, or resumed: taken.
-    if start::asked(state, pane).is_some() || suspended(state, pane) {
+    // Joined: taken.
+    if start::asked(state, pane).is_some() {
         return None;
+    }
+    // Resumed: taken, unless no installed plugin could start it — once the
+    // catalog says so; before, its start waits for the catalog.
+    if suspended(state, pane) {
+        let facts = state.starts.facts.as_ref();
+        let unavailable = facts.is_some_and(|facts| facts.catalog_ready && facts.panes.get(&pane).is_some_and(|fact| !fact.available));
+        return unavailable.then_some(Refusal::AgentUnavailable);
     }
     // The older protocol: the page wakes what is not suspended itself.
     if state.starts.facts.is_none() {

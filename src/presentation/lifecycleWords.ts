@@ -32,6 +32,12 @@ export function refusalText(refusal: Refusal): string {
       return "It is on its way out.";
     case "archived":
       return "Its workspace is archived.";
+    case "alreadyUp":
+      return "It is already running.";
+    case "agentUnavailable":
+      return "No installed agent can start it.";
+    case "provisioning":
+      return "Its team's folder is not made yet.";
     case "sessionsDown":
       return "KeepDeck lost control of its sessions — nothing starts until it restarts.";
     case "forkStepExpired":

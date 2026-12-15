@@ -2027,6 +2027,8 @@ fn refusal_of(cause: Cause) -> Refusal {
     match cause {
         Cause::SessionsDown => Refusal::SessionsDown,
         Cause::Gone => Refusal::NotFound,
+        Cause::AgentUnavailable => Refusal::AgentUnavailable,
+        Cause::Creating | Cause::ProvisionFailed => Refusal::Provisioning,
         _ => Refusal::Busy,
     }
 }
@@ -2068,7 +2070,7 @@ pub(super) struct Woken {
 pub(super) fn woken(state: &State, pane: PaneId) -> Result<Woken, Refusal> {
     let Some(fact) = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)) else { return Err(Refusal::Busy) };
     if fact.idle == StartIdle::Ready {
-        return Err(Refusal::NotFound);
+        return Err(Refusal::AlreadyUp);
     }
     let written = matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
     // A new explicit ask: a refusal it met before no longer holds it. A

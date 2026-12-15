@@ -15,7 +15,6 @@ import {
   findWorkspace,
   findWorkspaceByRef,
   nextAutoTeamName,
-  paneResumeBlock,
   paneSuspendRefusal,
   sessionClaimant,
   teamIdsOf,
@@ -198,13 +197,11 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     return outcome.kind === "accepted" ? null : outcome;
   }
 
-  /** Ask one stopped pane back, if its card may offer that. */
+  /** Ask one stopped pane back: whether it can rise is the machine's to
+   * say — its refusal comes back in its own code. */
   async function resumeOne(wsId: string, paneId: string): Promise<ResumeOutcome> {
     const ws = findWorkspace(workspaces(), wsId);
-    const pane = ws?.panes.find((candidate) => candidate.id === paneId);
-    if (!ws || !pane) return { kind: "blocked", why: "gone" };
-    const block = paneResumeBlock(ws, pane, deps.facts.agentAvailable(pane.agentType));
-    if (block) return { kind: "blocked", why: block };
+    if (!ws?.panes.some((candidate) => candidate.id === paneId)) return { kind: "blocked", why: "gone" };
     return (await askBack(wsId, paneId)) ?? { kind: "resuming" };
   }
 

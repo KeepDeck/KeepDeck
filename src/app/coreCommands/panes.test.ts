@@ -153,7 +153,7 @@ describe("agent.focus / agent.close / pane.write", () => {
     // Without this inverse an automation that suspends an agent strands it.
     // And the flow's own answer decides — reporting success for a resume that
     // did nothing is what the sibling command was fixed for.
-    resumeAgent.mockResolvedValueOnce({ kind: "blocked", why: "running" });
+    resumeAgent.mockResolvedValueOnce({ kind: "refused", refusal: { kind: "alreadyUp" } });
     const already = await registry.execute("agent.resume", { agent: "live" }, PERSON);
     expect(already.ok).toBe(false);
     if (!already.ok) expect(already.error.message).toContain("already running");

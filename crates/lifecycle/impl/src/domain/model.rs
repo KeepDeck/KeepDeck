@@ -382,6 +382,13 @@ pub enum Refusal {
     TargetLeaving,
     /// Its workspace is archived, or being archived.
     Archived,
+    /// The pane is not down: there is nothing to bring back.
+    AlreadyUp,
+    /// No installed plugin provides its agent.
+    AgentUnavailable,
+    /// Its team's folder is not there: being made, or its making failed and
+    /// waits for a Retry.
+    Provisioning,
     /// The sessions machine is gone: nothing launches until a restart.
     SessionsDown,
     /// The fork step did not answer within its deadline.

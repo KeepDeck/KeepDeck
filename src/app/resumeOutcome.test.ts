@@ -42,11 +42,11 @@ describe("askForPaneBack", () => {
     const workspaces = deck();
     const resume = vi.fn(async (): Promise<ResumeOutcome> => {
       workspaces[0].panes = [];
-      return { kind: "blocked", why: "unavailable" };
+      return { kind: "blocked", why: "gone" };
     });
 
     expect(await askForPaneBack(resume, workspaces, AGENTS, "ws-1", "pane-1")).toBe(
-      "No installed agent can start Claude 1.",
+      "Claude 1 is no longer open.",
     );
   });
 

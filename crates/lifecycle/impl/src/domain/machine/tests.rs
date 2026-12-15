@@ -4717,6 +4717,9 @@ fn every_refusal() -> Vec<Refusal> {
         Refusal::LocationHeld,
         Refusal::TargetLeaving,
         Refusal::Archived,
+        Refusal::AlreadyUp,
+        Refusal::AgentUnavailable,
+        Refusal::Provisioning,
         Refusal::SessionsDown,
         Refusal::ForkStepExpired,
         Refusal::PlanExpired,
@@ -4735,6 +4738,9 @@ fn every_refusal() -> Vec<Refusal> {
             | Refusal::LocationHeld
             | Refusal::TargetLeaving
             | Refusal::Archived
+            | Refusal::AlreadyUp
+            | Refusal::AgentUnavailable
+            | Refusal::Provisioning
             | Refusal::SessionsDown
             | Refusal::ForkStepExpired
             | Refusal::PlanExpired
@@ -5427,10 +5433,28 @@ fn a_new_wake_is_not_held_by_the_refusal_the_last_one_met() {
 }
 
 #[test]
+fn a_wake_of_a_pane_whose_team_has_no_folder_is_refused_as_that() {
+    let mut deck = start_deck();
+    deck.workspaces[0].teams.push(TeamFacts { id: team("p"), at: TeamAtFacts::Provisioning { path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()) } });
+    deck.workspaces[0].panes.push(pane_facts(4, "p"));
+    let mut facts = start_facts();
+    facts.panes.insert(PaneId(4), StartPane { idle: StartIdle::Parked, cwd: None, ..start_pane("p", "/wt/kd-app-5") });
+    let mut sim = Sim::new(Vec::new());
+    let ask = sim.next_ask();
+    sim.send(Event::Handshake { ask, deck, load: Load::Loaded, starts: Some(facts) });
+    sim.drive();
+    assert_eq!(snapshot(&sim.state).teams[&team("p")], TeamPhase::Failed, "its making, cut short, waits for a Retry");
+    assert_eq!(sim.cause(4), Cause::ProvisionFailed);
+    assert!(!view(&sim, 4).expect("shown").can_wake);
+    let ask = sim.intent(wake(4));
+    assert_eq!(sim.refusal(ask), Some(Refusal::Provisioning));
+}
+
+#[test]
 fn a_wake_asks_back_only_a_pane_that_is_down() {
     let mut sim = Sim::starting(start_facts());
     let ask = sim.intent(wake(1));
-    assert_eq!(sim.refusal(ask), Some(Refusal::NotFound), "a pane with no marker has nothing to wake");
+    assert_eq!(sim.refusal(ask), Some(Refusal::AlreadyUp), "a pane with no marker has nothing to wake");
 
     let mut off = Sim::booted();
     let ask = off.intent(wake(1));
@@ -7828,6 +7852,8 @@ fn a_wake_is_offered_exactly_when_asking_for_it_would_be_taken() {
         ("parked off screen", true),
         ("parked, its agent not installed", false),
         ("parked, being closed", false),
+        ("suspended", true),
+        ("suspended, its agent not installed", false),
         ("its folder gone", true),
         ("running", false),
         ("ready, coming up by itself", false),
@@ -7853,6 +7879,14 @@ fn a_wake_is_offered_exactly_when_asking_for_it_would_be_taken() {
                 parked(&mut sim, true);
                 sim.close(close_agent(1));
             }
+            "suspended" | "suspended, its agent not installed" => {
+                sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+                sim.drive();
+                sim.pane_facts(1, |pane| {
+                    pane.idle = StartIdle::Suspended { at: "2026-12-01T10:00:00Z".into() };
+                    pane.available = case == "suspended";
+                });
+            }
             "ready, coming up by itself" => sim.facts(on_screen),
             _ => {}
         }
@@ -7860,5 +7894,14 @@ fn a_wake_is_offered_exactly_when_asking_for_it_would_be_taken() {
         assert_eq!(shown, offered, "{case}");
         let ask = sim.intent(wake(1));
         assert_eq!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })), shown, "{case}: {:?}", sim.answer(ask));
+        // Refused in its own code, which the page words as it is.
+        let refused = match case {
+            "parked, its agent not installed" | "suspended, its agent not installed" => Some(Refusal::AgentUnavailable),
+            "running" | "ready, coming up by itself" => Some(Refusal::AlreadyUp),
+            _ => None,
+        };
+        if refused.is_some() {
+            assert_eq!(sim.refusal(ask), refused, "{case}");
+        }
     }
 }

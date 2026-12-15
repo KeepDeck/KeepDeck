@@ -337,7 +337,7 @@ describe("which agents rise, and when, on the host", () => {
       await host().until("put away", () => d.runtime.deckStore.getSnapshot().workspaces.find((ws) => ws.id === two.id)?.archived?.phase === "archived", 15_000);
       const launched = d.launches(there).length;
       const idle = d.pane(there).idle;
-      expect(await d.runtime.orchestrator.resume(two.id, there)).toEqual({ kind: "blocked", why: "archived" });
+      expect(await d.runtime.orchestrator.resume(two.id, there)).toEqual({ kind: "refused", refusal: { kind: "archived" } });
       expect(d.pane(there).idle).toEqual(idle);
       expect(reach(d, there)).toEqual({ kind: "down", why: "workspace-archived" });
       await raisedBeside(d, here);

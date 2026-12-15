@@ -100,6 +100,15 @@ export const refusals: Refusal[] = [
     "kind": "archived"
   },
   {
+    "kind": "alreadyUp"
+  },
+  {
+    "kind": "agentUnavailable"
+  },
+  {
+    "kind": "provisioning"
+  },
+  {
     "kind": "sessionsDown"
   },
   {
@@ -253,6 +262,33 @@ export const replies: Reply[] = [
       "kind": "refused",
       "refusal": {
         "kind": "archived"
+      }
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
+      "kind": "refused",
+      "refusal": {
+        "kind": "alreadyUp"
+      }
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
+      "kind": "refused",
+      "refusal": {
+        "kind": "agentUnavailable"
+      }
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
+      "kind": "refused",
+      "refusal": {
+        "kind": "provisioning"
       }
     },
     "kind": "answered"
