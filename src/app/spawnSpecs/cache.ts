@@ -101,7 +101,6 @@ export async function buildAndCache(
     if (buildGenerations.get(paneId) !== generation) return false;
     pending.delete(paneId);
     specs.set(paneId, built.plan);
-    if (plan) planCommands.set(paneId, plan);
     failed.delete(paneId);
     // The plan's on-disk half, and only now: the generation check above is
     // the OTHER half of "is this plan settled", and a build it discards must
@@ -115,6 +114,9 @@ export async function buildAndCache(
     // rather than trusted: the contract says it never rejects, but a rejection
     // reaching the catch below would mark this pane cached AND failed at once.
     await built.deliver().catch(() => {});
+    // Named by the machine's command only once delivered, and only while
+    // nothing overtook it on the way.
+    if (plan && buildGenerations.get(paneId) === generation) planCommands.set(paneId, plan);
     notifySpecs();
     return true;
   } catch (error) {

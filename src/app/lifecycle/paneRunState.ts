@@ -28,10 +28,10 @@ export interface RunStatePorts {
   /** Build the fork plan of `pane` from `source`, into `cwd`, as its own
    * ask's `draft` says, through the plugin's fork hook — the scaffolding it
    * declared, under its plugin; or why it was not built. */
-  buildFork(args: { workspace: string; pane: string; source: SessionKey; cwd: string; draft: unknown }): Promise<Built<Discard>>;
+  buildFork(args: { workspace: string; pane: string; source: SessionKey; cwd: string; draft: unknown; plan: CommandId }): Promise<Built<Discard>>;
   /** Build the plan that resumes `source` in `pane`, as its own ask's
    * `draft` says; or why it was not built. */
-  buildResume(args: { workspace: string; pane: string; source: SessionKey; draft: unknown }): Promise<Built<null>>;
+  buildResume(args: { workspace: string; pane: string; source: SessionKey; draft: unknown; plan: CommandId }): Promise<Built<null>>;
   /** End a pane's plan and the secrets in it; a build still running for it
    * lands nowhere. */
   dropPlan(pane: string): void;
@@ -104,7 +104,7 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
           await ports.letGo({ workspace: cmd.workspace, pane: cmd.pane, replacedInPlace: cmd.inPlace });
           return DONE;
         case "prepareResume": {
-          const built = await buildFor(id.op, cmd.pane, () => ports.buildResume({ workspace: cmd.workspace, pane: cmd.pane, source: cmd.source, draft: cmd.draft }));
+          const built = await buildFor(id.op, cmd.pane, () => ports.buildResume({ workspace: cmd.workspace, pane: cmd.pane, source: cmd.source, draft: cmd.draft, plan: id }));
           return built.kind === "refused" ? ownerRefused(built.why) : DONE;
         }
         case "dropBuild": {
@@ -129,7 +129,7 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
       // machine's rollback takes it back from these lists.
       let built: Built<Discard>;
       try {
-        built = await buildFor(id.op, cmd.pane, () => ports.buildFork({ workspace: cmd.workspace, pane: cmd.pane, source: cmd.source, cwd: cmd.cwd, draft: cmd.draft }));
+        built = await buildFor(id.op, cmd.pane, () => ports.buildFork({ workspace: cmd.workspace, pane: cmd.pane, source: cmd.source, cwd: cmd.cwd, draft: cmd.draft, plan: id }));
       } finally {
         ports.hookEnded(id.op);
       }

@@ -13,6 +13,7 @@
  * goes, under the session it continues.
  */
 import { paneDraftOf, type OwnerRefusal } from "../../domain/lifecycle";
+import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { SessionKey } from "../../ipc/generated/lifecycle/SessionKey";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { SpawnContextSource } from "../spawnContextSource";
@@ -52,8 +53,9 @@ export interface ContinuationPlans {
    * intent goes, so its command never arrives first. */
   expect(workspace: string, source: SessionKey, facts: ContinuationFacts): void;
   /** `draft`: the member the command's own ask carried. */
-  buildResume(args: { workspace: string; pane: string; source: SessionKey; draft: unknown }): Promise<Built<null>>;
-  buildFork(args: { workspace: string; pane: string; source: SessionKey; cwd: string; draft: unknown }): Promise<Built<DeclaredDiscard>>;
+  /** `plan`: the machine's command the plan is built for. */
+  buildResume(args: { workspace: string; pane: string; source: SessionKey; draft: unknown; plan: CommandId }): Promise<Built<null>>;
+  buildFork(args: { workspace: string; pane: string; source: SessionKey; cwd: string; draft: unknown; plan: CommandId }): Promise<Built<DeclaredDiscard>>;
 }
 
 const keyOf = (workspace: string, source: SessionKey) => `${workspace}\u0000${source.agent}\u0000${source.session}`;
@@ -98,7 +100,7 @@ export function createContinuationPlans(deps: ContinuationPlansDeps): Continuati
         ...(transcriptPath !== undefined && { transcriptPath }),
       });
     },
-    async buildResume({ workspace, pane, source, draft }) {
+    async buildResume({ workspace, pane, source, draft, plan }) {
       const inputs = inputsOf(workspace, source, draft);
       if ("kind" in inputs) return { kind: "refused", why: inputs };
       const { facts, yolo } = inputs;
@@ -118,11 +120,13 @@ export function createContinuationPlans(deps: ContinuationPlansDeps): Continuati
         context(),
         source.session,
         "manual",
+        false,
+        plan,
       );
       if (!built) throw new Error("the agent could not prepare a resume plan");
       return { kind: "built", value: null };
     },
-    async buildFork({ workspace, pane, source, cwd, draft }) {
+    async buildFork({ workspace, pane, source, cwd, draft, plan }) {
       const inputs = inputsOf(workspace, source, draft);
       if ("kind" in inputs) return { kind: "refused", why: inputs };
       const { facts, yolo } = inputs;
@@ -140,6 +144,7 @@ export function createContinuationPlans(deps: ContinuationPlansDeps): Continuati
         },
         context(),
         { sessionId: source.session, sourceCwd: facts.cwd, ...(facts.transcriptPath !== undefined && { transcriptPath: facts.transcriptPath }) },
+        plan,
       );
       return { kind: "built", value: discard };
     },

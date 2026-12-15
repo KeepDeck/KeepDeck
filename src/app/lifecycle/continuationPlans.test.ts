@@ -32,6 +32,8 @@ function plans(context: SpawnPlanContext | null = ctx) {
 const forks = () => builders.fork.mock.calls.map(([, , facts, , fork]) => ({ pane: facts.paneId, yolo: facts.yolo, transcript: fork.transcriptPath }));
 const resumes = () => builders.resume.mock.calls.map(([, , facts]) => ({ pane: facts.paneId, yolo: facts.yolo, branch: facts.branch }));
 
+const PLAN = { op: 6, index: 0 };
+
 describe("createContinuationPlans", () => {
   beforeEach(() => {
     builders.fork.mockReset().mockResolvedValue(DISCARD);
@@ -40,8 +42,8 @@ describe("createContinuationPlans", () => {
 
   it("refuses, as its own kind, a build nobody in this run asked for — before it reads the draft", async () => {
     const owner = plans(null);
-    expect(await owner.buildResume({ workspace: "ws-a", pane: "pane-9", source: SOURCE, draft: null })).toEqual({ kind: "refused", why: { kind: "notAsked" } });
-    expect(await owner.buildFork({ workspace: "ws-a", pane: "pane-9", source: SOURCE, cwd: "/repo", draft: asked("lead") })).toEqual({
+    expect(await owner.buildResume({ workspace: "ws-a", pane: "pane-9", source: SOURCE, draft: null, plan: PLAN })).toEqual({ kind: "refused", why: { kind: "notAsked" } });
+    expect(await owner.buildFork({ workspace: "ws-a", pane: "pane-9", source: SOURCE, cwd: "/repo", draft: asked("lead"), plan: PLAN })).toEqual({
       kind: "refused",
       why: { kind: "notAsked" },
     });
@@ -52,13 +54,13 @@ describe("createContinuationPlans", () => {
   it("refuses a draft it cannot read, and a build before the spawn context — never a plan from nothing", async () => {
     const owner = plans();
     owner.expect("ws-a", SOURCE, { workspace: W, cwd: "/repo" });
-    expect(await owner.buildResume({ workspace: "ws-a", pane: "pane-9", source: SOURCE, draft: { agentType: "cli-a" } })).toEqual({
+    expect(await owner.buildResume({ workspace: "ws-a", pane: "pane-9", source: SOURCE, draft: { agentType: "cli-a" }, plan: PLAN })).toEqual({
       kind: "refused",
       why: { kind: "unreadable", what: "agent" },
     });
     const early = plans(null);
     early.expect("ws-a", SOURCE, { workspace: W, cwd: "/repo" });
-    await expect(early.buildResume({ workspace: "ws-a", pane: "pane-9", source: SOURCE, draft: asked("lead") })).rejects.toThrow(/spawn context/);
+    await expect(early.buildResume({ workspace: "ws-a", pane: "pane-9", source: SOURCE, draft: asked("lead"), plan: PLAN })).rejects.toThrow(/spawn context/);
   });
 
   it("builds each continuation of one conversation from its own ask, and keeps what is known of the conversation for every one", async () => {
@@ -67,12 +69,15 @@ describe("createContinuationPlans", () => {
     owner.expect("ws-a", SOURCE, { workspace: W, cwd: "/repo", branch: "main", transcriptPath: "/t/s-1.jsonl" });
     owner.expect("ws-a", SOURCE, { workspace: W, cwd: "/repo" });
 
-    expect(await owner.buildFork({ workspace: "ws-a", pane: "pane-1", source: SOURCE, cwd: "/wt/1", draft: asked("impl-1") })).toEqual({ kind: "built", value: DISCARD });
-    await owner.buildFork({ workspace: "ws-a", pane: "pane-2", source: SOURCE, cwd: "/wt/2", draft: asked("impl-2", true) });
-    expect(await owner.buildResume({ workspace: "ws-a", pane: "pane-3", source: SOURCE, draft: asked("impl-3", true) })).toEqual({ kind: "built", value: null });
+    expect(await owner.buildFork({ workspace: "ws-a", pane: "pane-1", source: SOURCE, cwd: "/wt/1", draft: asked("impl-1"), plan: PLAN })).toEqual({ kind: "built", value: DISCARD });
+    await owner.buildFork({ workspace: "ws-a", pane: "pane-2", source: SOURCE, cwd: "/wt/2", draft: asked("impl-2", true), plan: PLAN });
+    expect(await owner.buildResume({ workspace: "ws-a", pane: "pane-3", source: SOURCE, draft: asked("impl-3", true), plan: PLAN })).toEqual({ kind: "built", value: null });
     // The machine's retry of a step finds the same facts.
-    await owner.buildFork({ workspace: "ws-a", pane: "pane-1", source: SOURCE, cwd: "/wt/1", draft: asked("impl-1") });
+    await owner.buildFork({ workspace: "ws-a", pane: "pane-1", source: SOURCE, cwd: "/wt/1", draft: asked("impl-1"), plan: PLAN });
 
+    // Each plan named by the machine's command it was built for.
+    expect(builders.fork.mock.calls[0][5]).toEqual(PLAN);
+    expect(builders.resume.mock.calls[0][7]).toEqual(PLAN);
     expect(forks()).toEqual([
       { pane: "pane-1", yolo: undefined, transcript: "/t/s-1.jsonl" },
       { pane: "pane-2", yolo: true, transcript: "/t/s-1.jsonl" },

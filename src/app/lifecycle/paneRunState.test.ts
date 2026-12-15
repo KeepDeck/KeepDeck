@@ -49,7 +49,7 @@ describe("the pane's run state, as the machine commands it", () => {
   it("hands the build its own ask's draft, and gives the machine a build's refusal as the owner's", async () => {
     const { ports, runState, forkStep, carry } = rig(() => Promise.resolve({ kind: "refused", why: { kind: "notAsked" } }));
     expect(await carry(forkStep, fork)).toEqual({ kind: "rejected", why: { kind: "notAsked" } });
-    expect(ports.buildFork).toHaveBeenCalledWith({ workspace: "ws-a", pane: "pane-7", source: SOURCE, cwd: "/repo", draft: DRAFT });
+    expect(ports.buildFork).toHaveBeenCalledWith({ workspace: "ws-a", pane: "pane-7", source: SOURCE, cwd: "/repo", draft: DRAFT, plan: { op: 3, index: 0 } });
     expect(ports.hookEnded).toHaveBeenCalledWith(3);
     vi.mocked(ports.buildResume).mockResolvedValue({ kind: "refused", why: { kind: "unreadable", what: "agent" } });
     expect(await carry(runState, { kind: "prepareResume", workspace: "ws-a", pane: "pane-2", source: SOURCE, draft: null })).toEqual({
@@ -102,7 +102,7 @@ describe("the pane's run state, as the machine commands it", () => {
     await carry(runState, { kind: "retire", workspace: "ws-a", pane: "pane-1" });
     expect(ports.dropPlan).toHaveBeenCalledWith("pane-1");
     await carry(runState, { kind: "prepareResume", workspace: "ws-a", pane: "pane-2", source: SOURCE, draft: DRAFT });
-    expect(ports.buildResume).toHaveBeenCalledWith({ workspace: "ws-a", pane: "pane-2", source: SOURCE, draft: DRAFT });
+    expect(ports.buildResume).toHaveBeenCalledWith({ workspace: "ws-a", pane: "pane-2", source: SOURCE, draft: DRAFT, plan: { op: 3, index: 0 } });
     expect((await carry(runState, fork)).kind).toBe("rejected");
   });
 

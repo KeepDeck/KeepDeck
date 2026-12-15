@@ -108,6 +108,7 @@ export async function buildResumeSpec(
   resumeId: string,
   origin: ResumeOrigin,
   retry = false,
+  plan?: CommandId,
 ): Promise<boolean> {
   const agent = findAgent(plugins, agentType);
   if (!agent) return false; // unavailable — the card keeps the pane idle
@@ -118,13 +119,16 @@ export async function buildResumeSpec(
     );
     return false;
   }
-  return buildAndCache(facts.paneId, () =>
-    buildPlan(plugins, agent, facts, ctx, {
-      kind: "resume",
-      sessionId: resumeId,
-      origin,
-      retry,
-    }),
+  return buildAndCache(
+    facts.paneId,
+    () =>
+      buildPlan(plugins, agent, facts, ctx, {
+        kind: "resume",
+        sessionId: resumeId,
+        origin,
+        retry,
+      }),
+    plan,
   );
 }
 
@@ -173,6 +177,7 @@ export async function buildForkSpec(
   facts: PaneSpawnFacts,
   ctx: SpawnPlanContext,
   fork: { sessionId: string; sourceCwd: string; transcriptPath?: string },
+  plan?: CommandId,
 ): Promise<DeclaredDiscard> {
   const agent = findAgent(plugins, agentType);
   if (!agent) throw new Error(`no installed plugin provides ${agentType}`);
@@ -187,7 +192,7 @@ export async function buildForkSpec(
     const built = await buildPlan(plugins, agent, facts, ctx, { kind: "fork", ...fork });
     if (built.discard) declared = built.discard;
     return built;
-  });
+  }, plan);
   return declared;
 }
 
