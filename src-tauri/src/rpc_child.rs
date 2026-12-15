@@ -720,6 +720,9 @@ impl ServerTransport for StdioTransport {
                 }
             }
         }
+        // A server that ended by itself may have left a process in its group
+        // holding its stderr open: it goes before the drain waits on it.
+        self.child.kill_tree();
         if let Some(reader) = self.stderr_reader.take() {
             let _ = reader.join();
         }
@@ -1898,6 +1901,12 @@ IFS= read -r _line
 if [ "$1" != mute ]; then
   IFS= read -r _line && printf '%s\n' '{"id":2,"result":{}}'
 fi
+if [ "$1" = leaver ]; then
+  /bin/sleep 60 &
+  printf '%s\n' $! > "${0%/*}/$2.tmp" && /bin/mv "${0%/*}/$2.tmp" "${0%/*}/$2.heir"
+  while IFS= read -r _line; do :; done
+  exit 0
+fi
 if [ "$1" = eof ]; then
   while IFS= read -r _line; do :; done
   printf '%s' 'clean' > "${0%/*}/$2.end"
@@ -2069,6 +2078,39 @@ exec /bin/sleep 60
             unsafe { libc::kill(kin, libc::SIGKILL) };
         }
         assert!(!outlived, "the server's child outlived its stop");
+    }
+
+    /// A server that ends at EOF by itself goes with what it left in its
+    /// group, at once: a leftover holding its stderr open neither outlives
+    /// it nor holds its stop.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_ends_at_eof_takes_what_it_left_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = endings_pool(dir.path());
+        pool.request("leaver", &ending("leaver", "leaver"), "read", None)
+            .unwrap();
+        let left = pid_in(dir.path(), "leaver.heir");
+
+        let since = Instant::now();
+        pool.shutdown();
+        let took = since.elapsed();
+
+        // Its orphan is reaped by init, not at once.
+        let since = Instant::now();
+        while exists(left) && since.elapsed() < Duration::from_secs(1) {
+            thread::sleep(SHUTDOWN_POLL_INTERVAL);
+        }
+        let outlived = exists(left);
+        if outlived {
+            // SAFETY: kill(2) on the process this test's server left.
+            unsafe { libc::kill(left, libc::SIGKILL) };
+        }
+        assert!(!outlived, "what the server left outlived its stop");
+        assert!(
+            took < GRACEFUL_SHUTDOWN_TIMEOUT,
+            "the stop waited {took:?} on what the server left"
+        );
     }
 
     /// The exit reaches a child already out of the pool: its plugin went
