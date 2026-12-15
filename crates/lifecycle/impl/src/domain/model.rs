@@ -250,6 +250,10 @@ pub enum Intent {
     /// The person asks again for the plan of the pane's attempt `run` whose
     /// build failed.
     RetryPlan { workspace: WorkspaceId, pane: PaneId, run: RunId },
+    /// The person closes the offer the pane's attempt `run` shows for a
+    /// conversation that may be in use elsewhere: the pane stays down, and
+    /// nothing starts it but a new choice of theirs.
+    DismissOccupied { workspace: WorkspaceId, pane: PaneId, run: RunId },
 }
 
 /// How an operation meets another over the same objects.
@@ -287,14 +291,20 @@ impl Intent {
             | Intent::Suspend { workspace, .. }
             | Intent::Resume { workspace, .. }
             | Intent::Wake { workspace, .. }
-            | Intent::RetryPlan { workspace, .. } => workspace,
+            | Intent::RetryPlan { workspace, .. }
+            | Intent::DismissOccupied { workspace, .. } => workspace,
         }
     }
 
     pub fn class(&self) -> Class {
         match self {
             Intent::Seat { .. } | Intent::Continue { .. } | Intent::Relocate { .. } => Class::Additive,
-            Intent::Suspend { .. } | Intent::Resume { .. } | Intent::Wake { .. } | Intent::RetryPlan { .. } | Intent::Describe { .. } => Class::Gated,
+            Intent::Suspend { .. }
+            | Intent::Resume { .. }
+            | Intent::Wake { .. }
+            | Intent::RetryPlan { .. }
+            | Intent::DismissOccupied { .. }
+            | Intent::Describe { .. } => Class::Gated,
             Intent::CreateWorkspace { .. }
             | Intent::CreateTeam { .. }
             | Intent::Retry { .. }
@@ -332,7 +342,8 @@ impl Intent {
             | Intent::Suspend { .. }
             | Intent::Resume { .. }
             | Intent::Wake { .. }
-            | Intent::RetryPlan { .. } => false,
+            | Intent::RetryPlan { .. }
+            | Intent::DismissOccupied { .. } => false,
         }
     }
 }
@@ -529,6 +540,7 @@ mod tests {
         assert_eq!(Intent::Resume { workspace: ws(), pane: PaneId(1) }.class(), Class::Gated);
         assert_eq!(Intent::Wake { workspace: ws(), pane: PaneId(1) }.class(), Class::Gated);
         assert_eq!(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: RunId(OpId(2)) }.class(), Class::Gated);
+        assert_eq!(Intent::DismissOccupied { workspace: ws(), pane: PaneId(1), run: RunId(OpId(2)) }.class(), Class::Gated);
         assert_eq!(Intent::Archive { workspace: ws() }.class(), Class::Exclusive);
         assert_eq!(Intent::Disband { workspace: ws(), team: team(), consent: Consent::default() }.class(), Class::Exclusive);
     }
@@ -558,6 +570,7 @@ mod tests {
         assert!(!Intent::Seat { workspace: ws(), team: team(), member: draft() }.journaled());
         assert!(!Intent::Wake { workspace: ws(), pane: PaneId(1) }.journaled(), "a wake keeps no entry");
         assert!(!Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: RunId(OpId(2)) }.journaled(), "nor a plan asked again");
+        assert!(!Intent::DismissOccupied { workspace: ws(), pane: PaneId(1), run: RunId(OpId(2)) }.journaled(), "nor an offer closed");
     }
 
     #[test]

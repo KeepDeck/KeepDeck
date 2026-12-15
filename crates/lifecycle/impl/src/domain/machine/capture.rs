@@ -529,6 +529,12 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             }
             start::retry_plan(state, ask, pane, run, fx);
         }
+        Intent::DismissOccupied { workspace, pane, run } => {
+            if let Some(refusal) = pane_refusal(state, &workspace, pane) {
+                return refuse(fx, ask, refusal);
+            }
+            start::dismiss_occupied(state, ask, pane, run, fx);
+        }
         Intent::RemoveUnheld { workspace, path, tag, discard } => {
             // A workspace that is leaving takes nothing new — its close
             // removes what it holds; a removal begun now would outlive it.

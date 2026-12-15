@@ -6478,6 +6478,29 @@ fn a_size_known_only_for_inputs_that_moved_since_is_asked_once_more_and_never_op
 }
 
 #[test]
+fn a_second_size_that_comes_back_for_inputs_moved_since_it_was_asked_is_never_opened_at() {
+    let (mut sim, _) = built_on_screen(false);
+    sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 1));
+    assert_eq!(sim.state.permits.len(), 1);
+    let after = sim.steps(1).remove(0);
+    assert!(matches!(after.cmd, Cmd::Measure { pass: Pass::After { .. }, epoch: 1, .. }), "{:?}", after.cmd);
+    // Its inputs move while the second size is out; the size comes back,
+    // ready, for the ones it was asked at.
+    sim.pane_facts(1, |pane| pane.size_epoch = 2);
+    sim.send(Event::Answered { id: after.id, outcome: grid(80, 24, 1) });
+    assert!(sim.state.permits.is_empty(), "its permit goes back");
+    let next = sim.steps(1);
+    assert!(next.iter().all(|due| !matches!(due.cmd, Cmd::OpenPane { .. })), "not opened at a size it has no more: {next:?}");
+    assert!(matches!(&next[..], [due] if matches!(due.cmd, Cmd::Measure { pass: Pass::Before, epoch: 2, .. })), "asked from the first: {next:?}");
+}
+
+#[test]
+fn an_occupied_hold_kept_before_it_could_be_closed_still_reads_as_shown() {
+    let hold: Hold = serde_json::from_value(json!({ "kind": "occupied", "registry": "live" })).expect("reads");
+    assert_eq!(hold, Hold::Occupied { registry: RegistryResult::Live, dismissed: false });
+}
+
+#[test]
 fn a_pane_is_let_in_only_once_nothing_stands_in_its_launchs_way_and_is_never_asked_for_in_a_loop() {
     // A session of its own still alive: not let in until it is over.
     let (mut sim, _) = built_on_screen(false);
@@ -7051,7 +7074,7 @@ fn a_restored_launch_that_ended_without_a_word_asks_the_registry_and_comes_back_
             sim.send(Event::Answered { id: reads[0].id, outcome: answer.clone() });
             match result {
                 RegistryResult::Live | RegistryResult::Unknown => {
-                    assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::Occupied { registry: result } }), "{label}");
+                    assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::Occupied { registry: result, dismissed: false } }), "{label}");
                     assert_eq!(sim.cause(1), Cause::Occupied, "{label}");
                     assert!(owed_to_one(&sim).is_empty(), "{label}: {:?}", owed_to_one(&sim));
                     unmoved(&mut sim, |sim| sim.facts(|_| {}));
@@ -7488,10 +7511,21 @@ fn closing_the_offer_for_a_conversation_in_use_elsewhere_launches_nothing() {
     assert_eq!(exit(&mut sim, &launch, Some(0), 0, 0), ExitAction::Handled);
     sim.reply(is_registry, registry(RegistryResult::Live));
     assert_eq!(sim.cause(1), Cause::Occupied, "shown over its exit");
-    // The offer closed, the slot let go of by the page: still the person's
-    // to choose.
+    let run = view(&sim, 1).and_then(|view| view.run).expect("its attempt");
+    // Another attempt's offer is not this one.
+    let other = sim.intent(Intent::DismissOccupied { workspace: ws(), pane: PaneId(1), run: RunId(OpId(999)) });
+    assert_eq!(sim.refusal(other), Some(Refusal::NotFound));
+    assert_eq!(view(&sim, 1).and_then(|view| view.occupied), Some(RegistryResult::Live));
+    // The offer closed: no longer shown, the pane down over its exit.
+    let closed = sim.intent(Intent::DismissOccupied { workspace: ws(), pane: PaneId(1), run });
+    assert!(matches!(sim.answer(closed), Some(Answer::Accepted { .. })), "{:?}", sim.answer(closed));
+    let shown = view(&sim, 1).expect("shown");
+    assert_eq!((shown.reach, shown.cause, shown.occupied), (down(AgentDown::Exited), Cause::Exited, None));
+    let again = sim.intent(Intent::DismissOccupied { workspace: ws(), pane: PaneId(1), run });
+    assert!(matches!(sim.answer(again), Some(Answer::Accepted { .. })), "closed again: as it was");
+    // The slot let go of by the page: still the person's to choose.
     sim.pane_facts(1, |pane| pane.slot = Slot::Empty);
-    assert_eq!(sim.cause(1), Cause::Occupied);
+    assert_eq!(sim.cause(1), Cause::Exited);
     assert!(owed_to_one(&sim).is_empty(), "{:?}", owed_to_one(&sim));
     unmoved(&mut sim, |sim| sim.facts(|_| {}));
     sim.facts(|facts| facts.active = Some(elsewhere()));

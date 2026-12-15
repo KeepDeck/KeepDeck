@@ -244,8 +244,13 @@ pub enum Hold {
     /// a new choice of the person's brings it up.
     Choose { mode: PlanMode },
     /// Its launch ended, and its conversation may be in use elsewhere, as
-    /// the registry says: the person chooses.
-    Occupied { registry: RegistryResult },
+    /// the registry says: the person chooses. `dismissed`: they closed the
+    /// offer — the pane stays down, and its choice is no longer shown.
+    Occupied {
+        registry: RegistryResult,
+        #[serde(default)]
+        dismissed: bool,
+    },
     /// Its launch was refused before the terminal had it: not opened again
     /// by itself.
     OpenFailed,
@@ -622,7 +627,7 @@ pub fn projection(state: &State) -> Option<StartProjection> {
                     _ => None,
                 },
                 occupied: match held {
-                    Some(Hold::Occupied { registry }) => Some(*registry),
+                    Some(Hold::Occupied { registry, dismissed: false }) => Some(*registry),
                     _ => None,
                 },
                 permit: row.and_then(|row| permit_of(&row.stage)),
@@ -1051,7 +1056,8 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
                 Hold::PutBackRefused => Cause::PutBackRefused,
                 Hold::PlanFailed { .. } => Cause::PlanFailed,
                 Hold::Choose { .. } => Cause::Choose,
-                Hold::Occupied { .. } => Cause::Occupied,
+                Hold::Occupied { dismissed: false, .. } => Cause::Occupied,
+                Hold::Occupied { dismissed: true, .. } => Cause::Exited,
                 Hold::OpenFailed => Cause::Failed,
             };
             // A wake by request that failed puts the pane back down where
@@ -1689,7 +1695,7 @@ fn registered(row: &mut StartRow, fact: Option<&StartPane>, held: bool, result: 
     let (previous, input) = (launch.open, *input);
     let next = match result {
         RegistryResult::Live | RegistryResult::Unknown => {
-            row.stage = Stage::Held { cause: Hold::Occupied { registry: result } };
+            row.stage = Stage::Held { cause: Hold::Occupied { registry: result, dismissed: false } };
             return Registered::Kept;
         }
         RegistryResult::Free | RegistryResult::NoRegistry if retry => (PlanMode::Fresh, Recover::Fresh),
@@ -1939,7 +1945,8 @@ fn for_the_person(row: &StartRow, fact: &StartPane) -> Option<Cause> {
     match &row.stage {
         Stage::Held { cause: Hold::PlanFailed { mode } } if retried(row, mode, Some(fact)).is_none() => Some(Cause::Choose),
         Stage::Held { cause: Hold::Choose { .. } } => Some(Cause::Choose),
-        Stage::Held { cause: Hold::Occupied { .. } } => Some(Cause::Occupied),
+        Stage::Held { cause: Hold::Occupied { dismissed: false, .. } } => Some(Cause::Occupied),
+        Stage::Held { cause: Hold::Occupied { dismissed: true, .. } } => Some(Cause::Exited),
         _ => None,
     }
 }
@@ -2059,4 +2066,21 @@ pub fn retry_plan(state: &mut State, ask: AskId, pane: PaneId, run: RunId, fx: &
         Some(op) => fx.answer(ask, Answer::Accepted { op, minted: Minted::default() }),
         None => fx.answer(ask, Answer::refused(refusal_of(decision.cause))),
     }
+}
+
+/// The person closes the offer the attempt `run` shows for a conversation
+/// that may be in use elsewhere: the pane stays held down — nothing starts
+/// it but a new choice of theirs — and the offer is no longer shown. Closed
+/// again, it is as it was; any other attempt, or one with no such offer, is
+/// not found.
+pub fn dismiss_occupied(state: &mut State, ask: AskId, pane: PaneId, run: RunId, fx: &mut Fx) {
+    let Some(row) = state.starts.rows.get_mut(&pane).filter(|row| row.run == run) else {
+        return fx.answer(ask, Answer::refused(Refusal::NotFound));
+    };
+    let Stage::Held { cause: Hold::Occupied { dismissed, .. } } = &mut row.stage else {
+        return fx.answer(ask, Answer::refused(Refusal::NotFound));
+    };
+    *dismissed = true;
+    let op = state.mint_op();
+    fx.answer(ask, Answer::Accepted { op, minted: Minted::default() });
 }
