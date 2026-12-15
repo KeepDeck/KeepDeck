@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AgentContribution, CwdArm, SpawnArmOutput } from "@keepdeck/plugin-api";
-import { buildForkSpec, buildLivePaneSpec, buildResumeSpec, dropPaneSpawnSpec } from ".";
+import { buildForkSpec, buildResumeSpec, buildStartPlan, dropPaneSpawnSpec, paneSpawnFacts } from ".";
 import {
   adopting,
   armCwd,
@@ -126,15 +126,12 @@ describe("cwd plantings through the plan", () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     h.register(arming({ "spawn.plan": async () => held }));
-    const workspaces = ws([{ id: "pane-1", agentType: "claude" }]);
-    const building = buildLivePaneSpec(plugins, workspaces[0], workspaces[0].panes[0], ctx, {
-      stagedSkills,
-      mcpAccess,
-      armCwd,
-    });
+    const [workspace] = ws([{ id: "pane-1", agentType: "claude" }]);
+    const facts = paneSpawnFacts(workspace, workspace.panes[0], "/repo", { stagedSkills, mcpAccess, armCwd });
+    const building = buildStartPlan(plugins, "claude", facts, ctx, null, { op: 1, index: 0 }, () => true);
     dropPaneSpawnSpec("pane-1");
     release();
-    expect(await building).toBe(false);
+    expect(await building).toBe("superseded");
     expect(armState.calls).toEqual([]);
   });
 });

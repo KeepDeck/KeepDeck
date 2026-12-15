@@ -1,8 +1,8 @@
 /**
  * Spawn plans: what a pane will actually run.
  *
- * This door owns the three ways a plan is asked for — a live pane, a resume,
- * a fork — and delegates the two halves they share: [`./plan`] builds one
+ * This door owns the three ways a plan is asked for — a start the lifecycle
+ * machine asks for, a resume, a fork — and delegates the two halves they share: [`./plan`] builds one
  * through the agent's hook, [`./cache`] remembers it per pane.
  */
 import type { ResumeOrigin } from "../../domain/agents";
@@ -10,14 +10,7 @@ import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import { sameCommand } from "../lifecycleSnapshot";
 import type { SpawnPlanContext } from "./plans";
-import {
-  paneHasProcess,
-  type Pane,
-  type Workspace,
-  remoteEndpointOf,
-  paneBranch,
-  paneExecutionCwd,
-} from "../../domain/deck";
+import { type Pane, type Workspace, remoteEndpointOf, paneBranch } from "../../domain/deck";
 import { log } from "../../ipc/log";
 import {
   contributionSupportsFork,
@@ -27,13 +20,7 @@ import type { AgentContribution } from "@keepdeck/plugin-api";
 import type { InstalledPlugin } from "../../plugins/model/installed";
 import type { Contribution } from "../../plugins/registries/contributions";
 import type { PluginManager } from "../pluginManager";
-import {
-  buildAndCache,
-  hasPaneSpawnSpec,
-  isPaneSpawnSpecPending,
-  peekPanePlanError,
-  askedPlanOf,
-} from "./cache";
+import { buildAndCache, askedPlanOf } from "./cache";
 import { buildPlan, findAgent, type DeclaredDiscard, type PaneSpawnFacts } from "./plan";
 import { errorMessage } from "@keepdeck/plugin-api";
 
@@ -45,12 +32,10 @@ export * from "./plans";
 export {
   bindPaneSpawnSpecSession,
   buildAndCache,
-  clearPanePlanError,
   dropPaneSpawnSpec,
   hasPaneSpawnSpec,
   isPaneSpawnSpecPending,
   markPaneResumeOrigin,
-  peekPanePlanError,
   peekPaneSpawnSpec,
   askedPlanOf,
   subscribeSpawnSpecs,
@@ -99,7 +84,8 @@ export function spawnPluginAccess(
 
 /** Build and cache an exclusive RESUME plan for an idle pane about to wake
  * or an exited pane the user explicitly restarts. Replaces any cached plan;
- * the generation reservation prevents the ordinary fresh sweep from racing.
+ * the generation reservation keeps a build begun before it from landing
+ * over it.
  * `retry` marks the one quiet retry a refused boot restore earned — its own
  * silent death is then the second, and the legacy fallback fires. */
 export async function buildResumeSpec(
@@ -222,55 +208,4 @@ export function paneSpawnFacts(
     ...asks,
     ...(endpoint !== null ? { target: { kind: "nativeServer" as const, endpoint } } : {}),
   };
-}
-
-/**
- * Build and cache the ordinary spawn plan for ONE pane, if it still needs one.
- * Resolves to whether the cache changed, so a caller that publishes a snapshot
- * knows when to republish — a FAILED build counts, or the error tile never
- * renders and the pane hangs on "Waking up…" until some unrelated change.
- *
- * Which panes qualify is decided here, once: a dormant one gets its plan at
- * wake time instead (an exclusive resume plan, not this), a provisioning one
- * has no working directory yet — building would plan a spawn into the
- * workspace cwd, exactly the fallback the provisioning cards replaced — and an
- * agent no plugin provides is blocked by its own card. A pane already holding
- * a plan, mid-build, or with a failed build is left alone: the reservation is
- * what keeps a StrictMode re-run, or a sweep racing a manual resume, from
- * building twice.
- *
- * Separated from the sweep because the two answer different questions — what
- * this pane needs, and when to look — and only the second one belongs to
- * whoever is driving.
- */
-export async function buildLivePaneSpec(
-  plugins: SpawnPluginAccess,
-  ws: Workspace,
-  pane: Pane,
-  ctx: SpawnPlanContext,
-  asks: Pick<PaneSpawnFacts, "stagedSkills" | "mcpAccess" | "armCwd">,
-): Promise<boolean> {
-  if (!paneHasProcess(ws, pane)) return false;
-  if (hasPaneSpawnSpec(pane.id) || isPaneSpawnSpecPending(pane.id) || peekPanePlanError(pane.id)) {
-    return false;
-  }
-  const agent = findAgent(plugins, pane.agentType);
-  if (!agent) return false;
-  // Where the pane runs, through the deck's one formula — null while its
-  // worktree is still being created. `paneHasProcess` already keeps such a
-  // pane out of here; the null makes that a fact the compiler holds rather
-  // than one the guard above happens to keep, because a plan built on the
-  // workspace cwd would plant a CLI's config in the project root.
-  const cwd = paneExecutionCwd(ws, pane);
-  if (cwd === null) return false;
-  try {
-    return await buildAndCache(pane.id, () => buildPlan(plugins, agent, paneSpawnFacts(ws, pane, cwd, asks), ctx));
-  } catch (error) {
-    log.error(
-      "web:agents",
-      `${pane.id} plan build failed: ${errorMessage(error)}`,
-    );
-    // `buildAndCache` recorded the pane in `failed`; the cache DID change.
-    return true;
-  }
 }
