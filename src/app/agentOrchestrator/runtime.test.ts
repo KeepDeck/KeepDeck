@@ -388,9 +388,13 @@ describe("a process's end", () => {
     expect(machine.exitObserved).toHaveBeenCalledTimes(1);
     expect(machine.exitObserved).toHaveBeenCalledWith(expect.objectContaining({ workspace: "ws-1", pane: "pane-1", run: 4, open: OPENED, code: 1 }));
 
-    // Reported once: the same launch does not end twice.
-    expect(await orchestrator.exitObserved("ws-1", "pane-1", 1)).toBe(false);
-    expect(machine.exitObserved).toHaveBeenCalledTimes(1);
+    // The same end told again, its slot still holding the launch: told
+    // the machine again under the same launch, it is decided as it was —
+    // never handed to the page's own recovery.
+    machine.exitObserved.mockResolvedValueOnce({ kind: "answered", answer: { kind: "exitObserved", action: "handled" } });
+    expect(await orchestrator.exitObserved("ws-1", "pane-1", 1)).toBe(true);
+    expect(machine.exitObserved).toHaveBeenCalledTimes(2);
+    expect(machine.exitObserved).toHaveBeenLastCalledWith(expect.objectContaining({ workspace: "ws-1", pane: "pane-1", run: 4, open: OPENED }));
   });
 
   it("takes nothing up the machine left to the page, did not answer, or could not be asked — and never rejects", async () => {

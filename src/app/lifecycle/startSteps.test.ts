@@ -207,15 +207,17 @@ describe("the start steps, as the machine commands them", () => {
     expect(steps.exitReport("pane-1", 1)).toBeNull();
   });
 
-  it("reports a launch's end once, under what the machine opened it as, while its slot still holds it", async () => {
+  it("reports a launch's end under what the machine opened it as while its slot still holds it — told again, the same — and never once the slot held another", async () => {
     const { ports, steps, carry } = rig();
     expect(steps.exitReport("pane-1", 1)).toBeNull();
     await carry(open, OPEN);
     vi.mocked(ports.opened).mockReturnValueOnce({ op: 12, index: 0 });
     expect(steps.exitReport("pane-1", 0)).toBeNull();
+    expect(steps.exitReport("pane-1", 0)).toBeNull();
     await carry(open, OPEN);
-    expect(steps.exitReport("pane-1", null)).toEqual({ workspace: "ws-a", pane: "pane-1", run: 4, open: OPEN, code: null, postbackMark: 2, postbacks: 5 });
-    expect(steps.exitReport("pane-1", null)).toBeNull();
+    const report = { workspace: "ws-a", pane: "pane-1", run: 4, open: OPEN, code: null, postbackMark: 2, postbacks: 5 };
+    expect(steps.exitReport("pane-1", null)).toEqual(report);
+    expect(steps.exitReport("pane-1", null)).toEqual(report);
   });
 
   it("forgets a launch whose slot holds another once the next launch is handed over", async () => {

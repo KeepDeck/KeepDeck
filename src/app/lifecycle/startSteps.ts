@@ -93,7 +93,9 @@ export interface StartSteps {
   carry(due: Parameters<CommandOwner["carry"]>[0]): Promise<Outcome> | null;
   /** The pane's process ended with `code`: the report of the launch the
    * machine opened it under, or none for a process the machine did not
-   * open — or one its slot no longer holds. */
+   * open — or one its slot no longer holds. The same end told again while
+   * the slot still holds its launch is reported again under that launch:
+   * the machine answers it as it did. */
   exitReport(pane: string, code: number | null): ExitReport | null;
 }
 
@@ -194,7 +196,8 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
     const origin = cmd.mode.kind === "resume" ? cmd.mode.origin : null;
     const launched = ports.launch({ workspace: target.workspace, pane, cwd: plan.cwd, cols: cmd.cols, rows: cmd.rows, permit: cmd.permit, owner: cmd.owner, open: id, origin });
     if (!launched) return stale;
-    // A launch whose slot holds another one now ended unreported.
+    // A launch whose slot no longer holds it has ended: told or not, no
+    // end of it is reported any more.
     for (const [other, launch] of launches) {
       if (!sameCommand(ports.opened(other), launch.open)) launches.delete(other);
     }
@@ -235,8 +238,11 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
     },
     exitReport(pane, code) {
       const launch = launches.get(pane);
-      launches.delete(pane);
-      if (!launch || !sameCommand(ports.opened(pane), launch.open)) return null;
+      if (!launch) return null;
+      if (!sameCommand(ports.opened(pane), launch.open)) {
+        launches.delete(pane);
+        return null;
+      }
       return { workspace: launch.workspace, pane, run: launch.run, open: launch.open, code, postbackMark: launch.postbackMark, postbacks: ports.postbacks(pane) };
     },
   };
