@@ -6,6 +6,7 @@ import { createAgentStatusTracker } from "../src/app/agentStatusTracker";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const iso = (at: number) => new Date(at).toISOString();
+const end = (at: number) => ({ type: "system", subtype: "turn_duration", timestamp: iso(at) });
 const interrupt = (at: number) => ({
   type: "user", timestamp: iso(at), interruptedMessageId: "old-message", promptId: "new-prompt",
 });
@@ -43,6 +44,7 @@ describe("Claude queued hard steering", () => {
     expect(states).toEqual(["working"]);
     hook("PostToolUse", 400);
     hook("Stop", 500);
+    tail([end(500)]);
     expect(tracker.getSnapshot().panes.get("pane")).toEqual({ state: "done", at: 500, interrupted: false });
   });
 
@@ -80,6 +82,7 @@ describe("Claude queued hard steering", () => {
     hook("UserPromptSubmit", 600);
     expect(tracker.getSnapshot().panes.get("pane")?.state).toBe("working");
     hook("Stop", 700, { background_tasks: [] });
+    tail([end(700)]);
     expect(tracker.getSnapshot().panes.get("pane")).toEqual({ state: "done", at: 700, interrupted: false });
   });
 
@@ -87,6 +90,7 @@ describe("Claude queued hard steering", () => {
     const { tracker, hook, tail } = setup();
     hook("UserPromptSubmit", 100);
     hook("Stop", 500);
+    tail([end(500)]);
     const done = tracker.getSnapshot();
     tail([accepted(200)]);
     expect(tracker.getSnapshot()).toBe(done);
@@ -102,6 +106,7 @@ describe("Claude queued hard steering", () => {
   it("rejects tool results, metadata, sidechains and queue entries as starts", () => {
     const { tracker, hook, tail } = setup();
     hook("Stop", 100);
+    tail([end(100)]);
     const before = tracker.getSnapshot();
     tail([
       { type: "user", timestamp: iso(200), message: { content: [{ type: "tool_result" }] } },

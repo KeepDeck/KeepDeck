@@ -45,6 +45,17 @@ describe("a turn that ended before its tail armed still ends", () => {
     expect(activity()).toEqual({ state: "done", at: ended, interrupted: false });
   });
 
+  it("claude: only the current Stop can be settled by a late transcript confirmation", () => {
+    const { hook, armAfter, activity } = agentPane("claude", normalizeClaudeStatus, claudeTail.watches);
+    const end = (at: number) => ({ type: "system", subtype: "turn_duration", timestamp: new Date(at).toISOString() });
+    hook("UserPromptSubmit", 100);
+    hook("Stop", 200);
+    armAfter([end(90)], 300);
+    expect(activity()).toEqual({ state: "working", since: 100 });
+    armAfter([end(250)], 400);
+    expect(activity()).toEqual({ state: "done", at: 250, interrupted: false });
+  });
+
   it("claude: an Esc's interrupt marker, which fires no Stop", () => {
     const iso = (at: number) => new Date(at).toISOString();
     const started = Date.parse("2026-10-25T18:00:00.000Z");

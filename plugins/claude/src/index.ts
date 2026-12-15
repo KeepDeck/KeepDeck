@@ -212,7 +212,7 @@ async function hookArgs(
 
 /** KeepDeck's own Mod (resources/keepdeck-mod), loaded per spawn as a second
  * local plugin — `--plugin-dir` writes nothing into `~/.claude`. It states an
- * interrupt and an accepted prompt as they happen; see `companion` below for
+ * answer, an interrupt or an accepted prompt. See `companion` below for
  * what that takes over. Missing from the bundle, the pane simply runs
  * without it and the transcript tail keeps those facts, as before. */
 async function modArgs(resources: PluginResources): Promise<string[]> {
@@ -323,9 +323,8 @@ export function registerClaude(ctx: ClaudePorts): void {
       // Woken through the Mod when this pane's process has it — it starts
       // the turn from inside — and through the terminal when it does not.
       wake: "companion",
-      // What a transcript record means, for the one edge claude pushes no
-      // hook for. The host reads the `watch` to know which records to
-      // carry; `normalize` applies the `read` to what arrives.
+      // When the Mod is absent the host projects these lifecycle records
+      // and the same normalizer joins them with the settings hooks.
       tail: claudeTail,
     },
     history: claudeHistory(ctx),

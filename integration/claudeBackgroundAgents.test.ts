@@ -3,6 +3,8 @@ import type { Workspace } from "../src/domain/deck";
 import { createWorkspaceInstance } from "../src/domain/workspaceInstance";
 import { initActivityNotifications } from "../src/app/notificationProducers";
 import { createAgentStatusTracker } from "../src/app/agentStatusTracker";
+import { watchMatches, watchProject } from "@keepdeck/plugin-api";
+import { claudeTail } from "../plugins/claude/src/tail";
 import { normalizeClaudeStatus } from "../plugins/claude/src/status";
 
 const center = vi.hoisted(() => ({
@@ -52,7 +54,7 @@ function deckWith(): Workspace[] {
  * one is the trace a background agent actually produces (captured from claude
  * 2.1.220 with every hook dumped to disk).
  */
-describe("claude background agents, replayed end to end", () => {
+describe.each(["mod", "transcript"])("Claude turn completion via %s", (source) => {
   let tracker: ReturnType<typeof createAgentStatusTracker>;
   let stop: () => void;
 
@@ -73,6 +75,36 @@ describe("claude background agents, replayed end to end", () => {
     tracker.report("pane-1", { agent: "claude", event }, at);
   const activity = () => tracker.getSnapshot().panes.get("pane-1");
 
+  const record = (at: number, fields: Record<string, unknown>) => {
+    if (source !== "transcript") return;
+    const raw = { ...fields, timestamp: new Date(at).toISOString(), isSidechain: false };
+    const records = claudeTail.watches.filter((w) => watchMatches(w, raw)).map((w) => watchProject(w, raw));
+    tracker.report("pane-1", { agent: "claude", kind: "store.batch", records }, at + 100);
+  };
+  const complete = (at: number) => {
+    if (source === "mod") hook({ hook_event_name: "KeepDeckTurnComplete" }, at);
+    else record(at, { type: "system", subtype: "turn_duration" });
+  };
+
+  it.each([true, false])("stays active across goal checks until the turn ends (met=%s)", (met) => {
+    hook({ hook_event_name: "UserPromptSubmit" }, 100);
+    const running = tracker.getSnapshot();
+    record(101, { type: "attachment", attachment: { type: "goal_status", met: false, sentinel: true } });
+    hook({ hook_event_name: "Stop", background_tasks: [] }, 200);
+    record(210, { type: "attachment", attachment: { type: "goal_status", met: false } });
+    record(211, { type: "system", subtype: "stop_hook_summary", hasOutput: true, preventedContinuation: false });
+    hook({ hook_event_name: "PostToolUse" }, 300);
+    hook({ hook_event_name: "Stop", background_tasks: [], stop_hook_active: true }, 400);
+    record(410, { type: "attachment", attachment: { type: "goal_status", met } });
+    record(411, { type: "system", subtype: "stop_hook_summary", hasOutput: !met, preventedContinuation: false });
+    expect(tracker.getSnapshot()).toBe(running);
+    expect(center.notify).not.toHaveBeenCalled();
+    complete(420);
+    complete(420);
+    expect(activity()).toEqual({ state: "done", at: 420, interrupted: false });
+    expect(center.notify).toHaveBeenCalledOnce();
+  });
+
   const runningSubagent = {
     id: "acb5bea0d1b3101fd",
     type: "subagent",
@@ -80,6 +112,40 @@ describe("claude background agents, replayed end to end", () => {
     description: "Sleep then report",
     agent_type: "general-purpose",
   };
+
+  it("keeps the most recent Stop across late records and ignores repeated confirmations", () => {
+    hook({ hook_event_name: "UserPromptSubmit" }, 100);
+    hook({ hook_event_name: "Stop", background_tasks: [] }, 200);
+    hook({ hook_event_name: "Stop", background_tasks: [runningSubagent] }, 300);
+    record(250, { type: "system", subtype: "turn_duration" });
+    complete(350);
+    complete(350);
+    expect(activity()).toEqual({ state: "working", since: 100 });
+    expect(center.notify).not.toHaveBeenCalled();
+    hook({ hook_event_name: "UserPromptSubmit" }, 400);
+    hook({ hook_event_name: "Stop", background_tasks: [] }, 500);
+    complete(510);
+    expect(center.notify).toHaveBeenCalledOnce();
+  });
+
+  it("joins a confirmation that reached the tracker while mail delivery was settling", () => {
+    hook({ hook_event_name: "UserPromptSubmit" }, 100);
+    const stop = tracker.prepare("pane-1", {
+      agent: "claude", event: { hook_event_name: "Stop", background_tasks: [runningSubagent] },
+    }, 200);
+    complete(210);
+    stop.finish();
+    expect(activity()).toEqual({ state: "working", since: 100 });
+    expect(center.notify).not.toHaveBeenCalled();
+    hook({ hook_event_name: "UserPromptSubmit" }, 400);
+    const final = tracker.prepare("pane-1", {
+      agent: "claude", event: { hook_event_name: "Stop", background_tasks: [] },
+    }, 500);
+    complete(510);
+    final.finish();
+    expect(activity()).toEqual({ state: "done", at: 510, interrupted: false });
+    expect(center.notify).toHaveBeenCalledOnce();
+  });
 
   it("stays working across the whole background window, and finishes once", () => {
     hook({ hook_event_name: "UserPromptSubmit" }, 100);
@@ -95,6 +161,7 @@ describe("claude background agents, replayed end to end", () => {
       },
       300,
     );
+    complete(301);
     // THE REGRESSION: this Stop used to read as "Done" and announce a turn
     // that had not finished. The phase must not restart either — the age is
     // "how long since you could have walked away", and the user could not.
@@ -114,7 +181,8 @@ describe("claude background agents, replayed end to end", () => {
 
     // Only now, with nothing left in flight, is the turn over.
     hook({ hook_event_name: "Stop", background_tasks: [] }, 700);
-    expect(activity()).toEqual({ state: "done", at: 700, interrupted: false });
+    complete(701);
+    expect(activity()).toEqual({ state: "done", at: 701, interrupted: false });
     expect(center.notify).toHaveBeenCalledTimes(1);
     expect(center.notify).toHaveBeenCalledWith(
       expect.objectContaining({ title: "Claude 1 finished" }),
@@ -124,6 +192,7 @@ describe("claude background agents, replayed end to end", () => {
   it("a question raised inside the background window reaches the user", () => {
     hook({ hook_event_name: "UserPromptSubmit" }, 100);
     hook({ hook_event_name: "Stop", background_tasks: [runningSubagent] }, 200);
+    complete(201);
     expect(center.notify).not.toHaveBeenCalled();
 
     // The window runs for minutes, and a background agent that needs
@@ -167,7 +236,8 @@ describe("claude background agents, replayed end to end", () => {
       },
       200,
     );
-    expect(activity()).toEqual({ state: "done", at: 200, interrupted: false });
+    complete(201);
+    expect(activity()).toEqual({ state: "done", at: 201, interrupted: false });
     expect(center.notify).toHaveBeenCalledTimes(1);
     expect(center.notify).toHaveBeenLastCalledWith(
       expect.objectContaining({ title: "Claude 1 finished" }),
@@ -191,6 +261,7 @@ describe("claude background agents, replayed end to end", () => {
     center.notify.mockClear();
     hook({ hook_event_name: "PostToolUse", agent_id: runningSubagent.id }, 300);
     hook({ hook_event_name: "Stop", background_tasks: [runningSubagent] }, 400);
+    complete(401);
     hook(
       { hook_event_name: "Notification", notification_type: "agent_needs_input" },
       500,
@@ -202,26 +273,11 @@ describe("claude background agents, replayed end to end", () => {
   it("an interrupt during the background window ends the turn honestly", () => {
     hook({ hook_event_name: "UserPromptSubmit" }, 100);
     hook({ hook_event_name: "Stop", background_tasks: [runningSubagent] }, 200);
+    complete(201);
     expect(activity()).toEqual({ state: "working", since: 100 });
 
-    // Esc pushes no hook — the edge comes out of the transcript, carried by
-    // the record claude's own dialect asked for and read by that dialect. It
-    // is stamped with the RECORD's time rather than receipt, because the
-    // tail polls. Parking makes the phase arbitrarily long, so this is the
-    // stale-marker surface the guard has to hold open across.
-    tracker.report(
-      "pane-1",
-      {
-        agent: "claude",
-        kind: "store.record",
-        record: {
-          type: "user",
-          interruptedMessageId: "msg_1",
-          timestamp: new Date(300).toISOString(),
-        },
-      },
-      350,
-    );
+    if (source === "mod") hook({ hook_event_name: "KeepDeckInterrupt" }, 300);
+    else record(300, { type: "user", interruptedMessageId: "msg_1" });
     expect(activity()).toEqual({ state: "done", at: 300, interrupted: true });
     // The user's own hand — nothing to announce.
     expect(center.notify).not.toHaveBeenCalled();

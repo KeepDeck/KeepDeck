@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 // The Mod exactly as claude loads it — plain JS beside its copy of the wire.
 import { register } from "../resources/keepdeck-mod/hooks/register.js";
-import { MOD_INTERRUPT_EVENT, MOD_PROMPT_ACCEPTED_EVENT } from "./status";
+import { MOD_COMPLETE_EVENT, MOD_INTERRUPT_EVENT, MOD_PROMPT_ACCEPTED_EVENT } from "./status";
 import { present, recordOf, stringOf } from "@keepdeck/plugin-api/testing";
 
 const BRIDGE = JSON.stringify({
@@ -217,8 +217,8 @@ describe("KeepDeck's claude Mod", () => {
       await mod.fire("turn.complete", { ...answer, turnId: "t-2", agentId: "child" });
       expect(mod.events()).toEqual([MOD_PROMPT_ACCEPTED_EVENT]);
       for (let i = 0; i < 2; i++) await mod.fire("turn.complete", { ...answer, turnId: "t-2" });
-      expect(mod.events()).toEqual([MOD_PROMPT_ACCEPTED_EVENT, "KeepDeckTurnComplete"]);
-      expect(mod.posted.at(-1)?.envelope.payload.event).toEqual({ hook_event_name: "KeepDeckTurnComplete" });
+      expect(mod.events()).toEqual([MOD_PROMPT_ACCEPTED_EVENT, MOD_COMPLETE_EVENT]);
+      expect(mod.posted[mod.posted.length - 1]?.envelope.payload.event).toEqual({ hook_event_name: MOD_COMPLETE_EVENT });
     });
 
     it.each(["error", "refusal"])("leaves %s to the typed StopFailure hook", async (reason) => {
@@ -287,7 +287,7 @@ describe("KeepDeck's claude Mod", () => {
       await start(mod, "t-2");
       await aborted(mod, "t-2");
       expect(mod.events()).toEqual([
-        MOD_PROMPT_ACCEPTED_EVENT, "KeepDeckTurnComplete", MOD_PROMPT_ACCEPTED_EVENT, MOD_INTERRUPT_EVENT,
+        MOD_PROMPT_ACCEPTED_EVENT, MOD_COMPLETE_EVENT, MOD_PROMPT_ACCEPTED_EVENT, MOD_INTERRUPT_EVENT,
       ]);
     });
 

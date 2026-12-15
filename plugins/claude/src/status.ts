@@ -119,21 +119,6 @@ function outlivesTurn(event: Record<string, unknown>): boolean {
   return tasks.some((task) => isJsonRecord(task) && wakes(task));
 }
 
-/** Stop feedback continues the SAME loop without a UserPromptSubmit hook. */
-function continuesFromReply(reply?: string): boolean {
-  if (!reply) return false;
-  try {
-    const output: unknown = JSON.parse(reply);
-    if (!isJsonRecord(output) || output.continue === false) return false;
-    if (output.decision === "block" && typeof output.reason === "string" && output.reason.trim()) return true;
-    const specific = output.hookSpecificOutput;
-    return isJsonRecord(specific) && specific.hookEventName === "Stop" &&
-      typeof specific.additionalContext === "string" && specific.additionalContext.trim() !== "";
-  } catch {
-    return false;
-  }
-}
-
 /** The two 400s claude raises when the request no longer FITS — the wording
  * of its own detector, verbatim (decompiled from 2.1.222, where the same
  * pair triggers the reactive compaction). */
@@ -182,8 +167,8 @@ function contextOverflowed(event: Record<string, unknown>): boolean {
  * shipped binary's own hook schemas (2.1.220):
  *
  * - `UserPromptSubmit` → the turn is running.
- * - `Stop` → the turn completed — or `parked`, when it left background work
- *   behind ([`outlivesTurn`]). Fires INSTEAD of `StopFailure`, never both.
+ * - `Stop` → background snapshot. Any Stop hook can continue the turn.
+ *   The Mod's main answer or the transcript confirms the last snapshot.
  * - `StopFailure` → the turn died on an API error; `error` is claude's
  *   typed reason (`rate_limit`, `authentication_failed`, …), verified to
  *   ride in the payload — no per-matcher fan-out needed. Background work is
@@ -196,7 +181,7 @@ function contextOverflowed(event: Record<string, unknown>): boolean {
  *   caveat (2.1.220): these are 6-second IDLE NUDGES, not dialog-open
  *   events — while the user keeps typing they may never fire, and even
  *   idle they run ≥6s late. The waiting edge is therefore best-effort for
- *   claude; `Stop` still settles the turn either way. `idle_prompt` and
+ *   claude; a confirmed ending still settles the turn. `idle_prompt` and
  *   the rest are not turn states — dropped.
  * - `SubagentStart`/`SubagentStop` → the open/close bracket of ONE agent
  *   turn running beside the main thread. Both a background subagent and a
@@ -214,33 +199,75 @@ function contextOverflowed(event: Record<string, unknown>): boolean {
  *
  * - `SessionStart` → a context rebuild, and ONLY for `source: "compact"`.
  *   The other four sources describe a session sitting at its prompt.
- *
- * A user interrupt (Esc) pushes NO hook — that edge arrives from the
- * host's transcript tailer as a `kind: "session.interrupt"` payload
- * (marker = the structured `interruptedMessageId` field on the transcript
- * record, so an assistant merely quoting the phrase can't trip it).
  */
-/**
- * The two facts KeepDeck's own Mod states (resources/keepdeck-mod), named
- * here once — the Mod is plain JS claude loads, so it spells them as
- * literals and scripts/reporterScripts.test.mjs holds the two in step. They
- * are the transcript tail's two edges, stated as they happen by the process
- * itself; a process whose Mod said hello has no tail for them at all.
- */
+export const MOD_COMPLETE_EVENT = "KeepDeckTurnComplete";
 export const MOD_INTERRUPT_EVENT = "KeepDeckInterrupt";
 export const MOD_PROMPT_ACCEPTED_EVENT = "KeepDeckPromptAccepted";
 
-/**
- * claude's status payloads → edges: the turn edge each one carries (below),
- * and the mode claude says it runs in, when the main agent's hook says one.
- */
+/** Decode one Stop and its later confirmation together. Keep only the
+ * disposition of the latest task list, never the hook body or assistant text.
+ * The host owns the checkpoint per pane and can replay a preview after mail. */
+type Background = "wake" | "empty" | "other";
+type Boundary =
+  | { kind: "stop"; at: number; background: Background }
+  | { kind: "answer"; at: number };
+
+function isBoundary(value: unknown): value is Boundary {
+  return isJsonRecord(value) && typeof value.at === "number" &&
+    (value.kind === "answer" || (value.kind === "stop" &&
+      (value.background === "wake" || value.background === "empty" || value.background === "other")));
+}
+
+function confirmedStop(background: Background, at: number): AgentStatusEvent {
+  if (background === "wake") return { kind: "parked", at };
+  // Only an authoritative empty list retires orphaned subagent brackets.
+  return background === "empty" ? { kind: "turn-end", at, liveAgentIds: [] } : { kind: "turn-end", at };
+}
+
 export const normalizeClaudeStatus: StatusNormalizer = (payload, at, context) => {
-  const edge = turnEdge(payload, at, context);
+  const decoded = decodeStatusPayload(payload);
+  if (!decoded) return null;
+  const previous = isBoundary(context?.state) ? context.state : undefined;
+  let state = previous;
+  let edge: AgentStatusEvent | null;
+  if (decoded.source === "hook" && decoded.event.hook_event_name === "Stop") {
+    const event = decoded.event;
+    if (event.agent_id) return null;
+    const empty = Array.isArray(event.background_tasks) && event.background_tasks.length === 0;
+    const background = outlivesTurn(event) ? "wake" : empty ? "empty" : "other";
+    if (previous?.kind === "answer" && previous.at >= at) {
+      // The confirmation overtook settlement of this hook's mail reply.
+      edge = confirmedStop(background, previous.at);
+      state = undefined;
+    } else {
+      state = { kind: "stop", at, background };
+      // Clear a stale approval for mail handover without restarting the clock.
+      // A background agent may still be asking, so leave its wait alone.
+      edge = background === "wake" ? null : { kind: "resumed", at };
+    }
+  } else {
+    edge = decoded.source === "record" ? claudeTail.read(decoded.record) : hookEdge(decoded.event, at);
+    if (edge?.kind === "turn-end") {
+      if (previous && edge.at < previous.at) return null;
+      if (previous?.kind === "stop") {
+        edge = confirmedStop(previous.background, edge.at);
+        state = undefined;
+      } else {
+        // An unpaired or repeated answer cannot end a different turn.
+        state = { kind: "answer", at: edge.at };
+        edge = null;
+      }
+    } else if (edge && previous && edge.at >= previous.at &&
+      (edge.kind === "turn-start" || edge.kind === "turn-observed" ||
+       edge.kind === "ready" || edge.kind === "interrupted" || edge.kind === "turn-failed")) {
+      state = undefined;
+    }
+  }
   const mode = modeEdge(payload, at);
-  if (!mode) return edge;
-  // Both from one report: the turn first, then the mode it ran in. The
-  // decoder's checkpoint is not this dialect's to move.
-  return { kind: "status-reduction", state: context?.state, events: edge ? [edge, mode] : [mode] };
+  if (!mode && state === previous) return edge;
+  const events = edge ? [edge] : [];
+  if (mode) events.push(mode);
+  return { kind: "status-reduction", state, events };
 };
 
 /**
@@ -281,48 +308,16 @@ function modeEdge(payload: unknown, at: number): AgentStatusEvent | null {
   return mode ? { kind: "permission-mode", at, mode } : null;
 }
 
-/** The turn edge one payload carries, if any. */
-const turnEdge = (
-  payload: unknown,
-  at: number,
-  context: Parameters<StatusNormalizer>[2],
-): AgentStatusEvent | null => {
-  const decoded = decodeStatusPayload(payload);
-  if (!decoded) return null;
-  if (decoded.source === "record") {
-    // A record the host carried because THIS plugin's watch named it. The
-    // host only matched and projected the declared metadata fields.
-    // What it means is decided here, by the dialect that wrote the watch —
-    // which is the whole of what moved.
-    //
-    // The record's own instant, not receipt: the tail polls, so receipt runs
-    // up to an interval late, and a marker stamped honestly is one the
-    // tracker can drop when it predates the turn it would end.
-    return claudeTail.read(decoded.record);
-  }
-  const event = decoded.event;
+function hookEdge(event: Record<string, unknown>, at: number): AgentStatusEvent | null {
   switch (event.hook_event_name) {
-    // The Mod's two facts — the main agent's only, by the Mod's own filter.
+    case MOD_COMPLETE_EVENT:
+      return { kind: "turn-end", at };
     case MOD_INTERRUPT_EVENT:
       return { kind: "interrupted", at, scope: "main" };
     case MOD_PROMPT_ACCEPTED_EVENT:
       return { kind: "turn-observed", at };
     case "UserPromptSubmit":
       return { kind: "turn-start", at };
-    case "Stop":
-      if (continuesFromReply(context?.reply)) return { kind: "turn-observed", at };
-      // Background work in flight means the turn is PARKED, not over: the
-      // wake it triggers arrives as a fresh `UserPromptSubmit`, so the turn
-      // re-opens on its own and only the LAST `Stop` (empty list) ends it.
-      return outlivesTurn(event)
-        ? { kind: "parked", at }
-        : {
-            kind: "turn-end", at,
-            // An empty authoritative task list retires orphaned brackets
-            // (e.g. a cancelled foreground subagent that sent no stop).
-            ...(Array.isArray(event.background_tasks) && event.background_tasks.length === 0
-              ? { liveAgentIds: [] } : {}),
-          };
     case "SubagentStart":
       // One agent loop serves both kinds of side work: a background subagent
       // and a teammate run through the same entry, which fires this on the
@@ -441,7 +436,7 @@ const turnEdge = (
     default:
       return null;
   }
-};
+}
 
 /**
  * Messages waiting for this pane, in the shape claude's hooks accept.
@@ -517,7 +512,7 @@ export const attributeClaudeEvent = (payload: unknown): EventAttribution | null 
   // The Mod states only the main agent's facts — it filters on claude's own
   // agent id before it speaks — and carries no session fields to read that
   // from here.
-  if (event === MOD_INTERRUPT_EVENT || event === MOD_PROMPT_ACCEPTED_EVENT) {
+  if (event === MOD_COMPLETE_EVENT || event === MOD_INTERRUPT_EVENT || event === MOD_PROMPT_ACCEPTED_EVENT) {
     return { event, actor: "main", status: true };
   }
   const actor = actorFromFields(decoded.event, decoded.reduced, CLAUDE_HOOK_ACTOR_FIELDS);

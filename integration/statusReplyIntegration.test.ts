@@ -47,7 +47,7 @@ const CODEX: AgentStatus = {
   mail: { channels: CODEX_MAIL_CHANNELS, render: renderCodexMail },
 };
 const dialects: { agent: string; status: AgentStatus; version: string }[] = [
-  { agent: "claude", status: CLAUDE, version: "2.1.266" },
+  { agent: "claude", status: CLAUDE, version: "2.1.347" },
   { agent: "codex", status: CODEX, version: "0.153.2" },
   { agent: "codex", status: CODEX, version: "0.146.0" },
 ];
@@ -110,10 +110,13 @@ describe("verified status → mail handover → delivered hook reply", () => {
     expect(h.released).not.toHaveBeenCalled();
     h.resolve(true);
     await flush();
-    expect(h.activity()).toEqual({ state: "working", since: 200 });
-    expect(h.states).toEqual(["working"]);
+    // Claude is still in the same turn while Stop supplies additional context.
+    const claude = dialect.agent === "claude";
+    expect(h.activity()).toEqual({ state: "working", since: claude ? 100 : 200 });
+    expect(h.states).toEqual(claude ? [] : ["working"]);
     expect(h.released).toHaveBeenCalledOnce();
     h.emit("Stop", 300);
+    if (claude) h.emit("KeepDeckTurnComplete", 300);
     expect(h.activity()).toEqual({ state: "done", at: 300, interrupted: false });
   });
 
@@ -141,7 +144,7 @@ describe("verified status → mail handover → delivered hook reply", () => {
     expect(h.manager.waiting("pane")).toBe(0);
   });
 
-  it("uses the ending preview, not a stale permission wait, for handover", async () => {
+  it("uses the Stop preview, not a stale permission wait, for handover", async () => {
     const h = await setup();
     h.emit("Notification", 150);
     h.send();
@@ -161,9 +164,12 @@ describe("verified status → mail handover → delivered hook reply", () => {
     if (outcome === "rejected") h.reject(new Error("connection lost"));
     else h.resolve(outcome === "empty");
     await flush();
-    expect(h.activity()).toEqual({ state: "done", at: 200, interrupted: false });
-    expect(h.manager.waiting("pane")).toBe(outcome === "empty" ? 0 : 1);
+    expect(h.activity()).toEqual({ state: "working", since: 100 });
     expect(h.released).toHaveBeenCalledOnce();
+    h.emit("KeepDeckTurnComplete", 201);
+    expect(h.activity()).toEqual({ state: "done", at: 201, interrupted: false });
+    expect(h.manager.waiting("pane")).toBe(outcome === "empty" ? 0 : 1);
+    expect(h.released).toHaveBeenCalledTimes(2);
   });
 
   it.each(["new-turn", "restart", "dispose", "death"])("ignores an old reply after %s", async (race) => {

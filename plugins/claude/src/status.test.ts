@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   attributeClaudeEvent,
   claudePermissionMode,
+  MOD_COMPLETE_EVENT,
   MOD_INTERRUPT_EVENT,
   MOD_PROMPT_ACCEPTED_EVENT,
   normalizeClaudeStatus,
@@ -9,6 +10,18 @@ import {
 
 /** Hook payloads as the reporter wraps them (event verbatim from stdin). */
 const wrap = (event: Record<string, unknown>) => ({ agent: "claude", event });
+
+/** Join a Stop snapshot to the later main answer, as the tracker does. */
+function confirmed(stop: unknown, at: number) {
+  const snapshot = normalizeClaudeStatus(stop, at - 1);
+  if (snapshot?.kind !== "status-reduction") throw new Error("Missing Stop snapshot");
+  const result = normalizeClaudeStatus(wrap({ hook_event_name: MOD_COMPLETE_EVENT }), at, {
+    state: snapshot.state,
+  });
+  if (result?.kind !== "status-reduction") throw new Error("Stop was not consumed");
+  expect(result.events).toHaveLength(1);
+  return result.events[0];
+}
 
 describe("the mode claude says it runs in", () => {
   it("maps claude's names onto the host's: only bypass is YOLO", () => {
@@ -59,24 +72,23 @@ describe("the mode claude says it runs in", () => {
 });
 
 describe("normalizeClaudeStatus", () => {
-  it("only a valid delivered Stop continuation changes the ending", () => {
+  it("keeps every Stop provisional, even when the mail reply is empty or lost", () => {
     const stop = wrap({ hook_event_name: "Stop" });
-    for (const reply of ["", "{", "null", "[]", "{}",
-      '{"decision":"block","reason":""}',
-      '{"continue":false,"decision":"block","reason":"continue"}',
-      '{"hookSpecificOutput":{"hookEventName":"PostToolBatch","additionalContext":"continue"}}',
+    for (const reply of [undefined, "", "{", '{"decision":"block","reason":"continue"}',
+      '{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"continue"}}',
     ]) {
-      expect(normalizeClaudeStatus(stop, 200, { reply })).toEqual({ kind: "turn-end", at: 200 });
+      expect(normalizeClaudeStatus(stop, 200, { reply })).toMatchObject({
+        kind: "status-reduction", events: [{ kind: "resumed", at: 200 }],
+      });
     }
-    expect(normalizeClaudeStatus(stop, 200, { reply: '{"decision":"block","reason":"continue"}' }))
-      .toEqual({ kind: "turn-observed", at: 200 });
   });
+
   it("maps the turn boundaries", () => {
     expect(
       normalizeClaudeStatus(wrap({ hook_event_name: "UserPromptSubmit" }), 100),
     ).toEqual({ kind: "turn-start", at: 100 });
     expect(
-      normalizeClaudeStatus(wrap({ hook_event_name: "Stop" }), 200),
+      confirmed(wrap({ hook_event_name: "Stop" }), 200),
     ).toEqual({ kind: "turn-end", at: 200 });
     // The approval-resolution stand-in: claude has no reply hook, but an
     // approved tool's completion proves the wait resolved.
@@ -197,7 +209,7 @@ describe("normalizeClaudeStatus", () => {
     // The probe-verified shape (2.1.220): the main thread replied, and a
     // background agent it launched is still running behind it.
     expect(
-      normalizeClaudeStatus(
+      confirmed(
         wrap({
           hook_event_name: "Stop",
           last_assistant_message: "LAUNCHED",
@@ -218,7 +230,7 @@ describe("normalizeClaudeStatus", () => {
     // so a future "helpful" filter on `status` has to break a test rather
     // than the contract.
     expect(
-      normalizeClaudeStatus(
+      confirmed(
         wrap({
           hook_event_name: "Stop",
           background_tasks: [{ id: "q1", type: "subagent", status: "pending" }],
@@ -238,7 +250,7 @@ describe("normalizeClaudeStatus", () => {
       { id: "m2", type: "monitor", status: "running", server: "gh", tool: "y" },
     ]) {
       expect(
-        normalizeClaudeStatus(
+        confirmed(
           wrap({ hook_event_name: "Stop", background_tasks: [task] }),
           670,
         ),
@@ -255,7 +267,7 @@ describe("normalizeClaudeStatus", () => {
     // `server`/`tool` to the MCP kind and nothing to the other, so the
     // presence of `server` IS the discriminator.
     expect(
-      normalizeClaudeStatus(
+      confirmed(
         wrap({
           hook_event_name: "Stop",
           background_tasks: [{ id: "ws", type: "monitor", status: "running" }],
@@ -268,7 +280,7 @@ describe("normalizeClaudeStatus", () => {
     // exactly the monitor this check exists to exclude.
     for (const server of [7, null, {}, ""]) {
       expect(
-        normalizeClaudeStatus(
+        confirmed(
           wrap({
             hook_event_name: "Stop",
             background_tasks: [
@@ -311,7 +323,7 @@ describe("normalizeClaudeStatus", () => {
       { id: "n1", status: "running" },
     ]) {
       expect(
-        normalizeClaudeStatus(
+        confirmed(
           wrap({ hook_event_name: "Stop", background_tasks: [task] }),
           650,
         ),
@@ -320,7 +332,7 @@ describe("normalizeClaudeStatus", () => {
     // A subagent running ALONGSIDE one still parks — the excluded entry is
     // ignored, not the whole list.
     expect(
-      normalizeClaudeStatus(
+      confirmed(
         wrap({
           hook_event_name: "Stop",
           background_tasks: [
@@ -333,7 +345,7 @@ describe("normalizeClaudeStatus", () => {
     ).toEqual({ kind: "parked", at: 655 });
     // The wake's own Stop — nothing left in flight — ends the turn for real.
     expect(
-      normalizeClaudeStatus(
+      confirmed(
         wrap({ hook_event_name: "Stop", background_tasks: [] }),
         700,
       ),
@@ -346,7 +358,7 @@ describe("normalizeClaudeStatus", () => {
     // while a turn wrongly held open strands the pane on "Working".
     for (const background_tasks of [undefined, null, {}, "running", 3, true]) {
       expect(
-        normalizeClaudeStatus(
+        confirmed(
           wrap({ hook_event_name: "Stop", background_tasks }),
           800,
         ),
@@ -355,7 +367,7 @@ describe("normalizeClaudeStatus", () => {
     // A scheduled wakeup rides the same payload but is NOT in-flight work:
     // a cron an hour out is a genuinely idle session.
     expect(
-      normalizeClaudeStatus(
+      confirmed(
         wrap({
           hook_event_name: "Stop",
           background_tasks: [],
@@ -534,13 +546,13 @@ describe("normalizeClaudeStatus", () => {
   });
 });
 
-describe("the Mod's two facts", () => {
-  it("are the transcript tail's two edges, as they happen, and the main agent's", () => {
+describe("the Mod's status reports", () => {
+  it("attributes the transcript equivalents to the main agent", () => {
     expect(normalizeClaudeStatus(wrap({ hook_event_name: MOD_INTERRUPT_EVENT }), 300))
       .toEqual({ kind: "interrupted", at: 300, scope: "main" });
     expect(normalizeClaudeStatus(wrap({ hook_event_name: MOD_PROMPT_ACCEPTED_EVENT }), 310))
       .toEqual({ kind: "turn-observed", at: 310 });
-    for (const name of [MOD_INTERRUPT_EVENT, MOD_PROMPT_ACCEPTED_EVENT]) {
+    for (const name of [MOD_INTERRUPT_EVENT, MOD_PROMPT_ACCEPTED_EVENT, MOD_COMPLETE_EVENT]) {
       expect(attributeClaudeEvent(wrap({ hook_event_name: name })))
         .toEqual({ event: name, actor: "main", status: true });
     }
