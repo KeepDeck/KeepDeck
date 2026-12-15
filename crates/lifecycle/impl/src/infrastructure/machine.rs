@@ -56,7 +56,7 @@ mod tests {
     use crate::domain::ids::{AttemptId, PaneId, TeamId, WorkspaceId};
     use crate::domain::journal::Ticket;
     use crate::domain::machine::snapshot::snapshot;
-    use crate::domain::machine::{Clean, Event, Load};
+    use crate::domain::machine::{Clean, Event, LaunchOwner, LeaseAsk, Load, PERMIT_LIFE};
     use crate::domain::model::{Answer, Consent, Draft, Intent, Place, Refusal, Site};
     use keepdeck_fsm_runtime::request::Response;
     use crate::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
@@ -255,6 +255,22 @@ mod tests {
         // here carries out: the refusal is the prompt answer.
         let reply = tokio::time::timeout(Duration::from_secs(5), requester.request(|ask| Event::Intent { ask, intent })).await;
         assert_eq!(reply.ok(), Some(Response::Replied(Answer::refused(Refusal::LocationHeld))));
+    }
+
+    /// A permit lapses on the clock the machine owes it: still out just
+    /// before its life is up, taken back once it is.
+    #[tokio::test(start_paused = true)]
+    async fn a_permit_is_taken_back_by_the_clock_once_its_life_is_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let requester = booted(dir.path(), Arc::new(FakeDoors::default())).await;
+        let lease = LeaseAsk::Launch { workspace: ws(), owner: LaunchOwner::Pane { pane: PaneId(1) }, dir: Some(Dir::new("/repo")) };
+        let reply = requester.request(|ask| Event::Lease { ask, lease }).await;
+        let Response::Replied(Answer::Leased { permit }) = reply else { panic!("{reply:?}") };
+        let held = || requester.machine().state().borrow().value.permits.contains_key(&permit);
+        tokio::time::sleep(PERMIT_LIFE - Duration::from_millis(1)).await;
+        assert!(held(), "still out just before its life is up");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        assert!(!held(), "taken back once it is up");
     }
 
     /// A journal that cannot be read is an error, never an empty journal:

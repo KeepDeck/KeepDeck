@@ -381,6 +381,50 @@ export const outcomes: Outcome[] = [
       "kind": "stale",
       "seq": 4
     }
+  },
+  {
+    "kind": "start",
+    "result": {
+      "kind": "measured",
+      "result": {
+        "cols": 120,
+        "epoch": 5,
+        "kind": "grid",
+        "rows": 40
+      }
+    }
+  },
+  {
+    "kind": "start",
+    "result": {
+      "kind": "measured",
+      "result": {
+        "epoch": 5,
+        "kind": "notYet",
+        "missing": "cell"
+      }
+    }
+  },
+  {
+    "kind": "start",
+    "result": {
+      "kind": "measured",
+      "result": {
+        "code": "claimed",
+        "epoch": 5,
+        "kind": "fault"
+      }
+    }
+  },
+  {
+    "kind": "start",
+    "result": {
+      "kind": "handedOff",
+      "open": {
+        "index": 0,
+        "op": 9
+      }
+    }
   }
 ];
 
@@ -753,13 +797,72 @@ export const dues: Due[] = [
   },
   {
     "cmd": {
+      "epoch": 5,
+      "kind": "measure",
+      "pass": {
+        "kind": "after",
+        "permit": 2
+      },
+      "plan": {
+        "index": 0,
+        "op": 4
+      },
+      "target": {
+        "input": 3,
+        "instance": "ws-a#1",
+        "pane": "pane-1",
+        "run": 2,
+        "workspace": "ws-a"
+      }
+    },
+    "id": {
+      "index": 25,
+      "op": 1
+    },
+    "owner": "runState"
+  },
+  {
+    "cmd": {
+      "cols": 120,
+      "dir": "/wt/kd-app-1",
+      "epoch": 5,
+      "kind": "openPane",
+      "mode": {
+        "kind": "fresh"
+      },
+      "owner": {
+        "kind": "pane",
+        "pane": "pane-1"
+      },
+      "permit": 2,
+      "plan": {
+        "index": 0,
+        "op": 4
+      },
+      "rows": 40,
+      "target": {
+        "input": 3,
+        "instance": "ws-a#1",
+        "pane": "pane-1",
+        "run": 2,
+        "workspace": "ws-a"
+      }
+    },
+    "id": {
+      "index": 26,
+      "op": 1
+    },
+    "owner": "runState"
+  },
+  {
+    "cmd": {
       "inPlace": true,
       "kind": "release",
       "pane": "pane-2",
       "workspace": "ws-a"
     },
     "id": {
-      "index": 25,
+      "index": 27,
       "op": 1
     },
     "owner": "runState"
@@ -778,7 +881,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 26,
+      "index": 28,
       "op": 1
     },
     "owner": "runState"
@@ -789,7 +892,7 @@ export const dues: Due[] = [
       "op": 3
     },
     "id": {
-      "index": 27,
+      "index": 29,
       "op": 1
     },
     "owner": "runState"
@@ -802,7 +905,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 28,
+      "index": 30,
       "op": 1
     },
     "owner": "runState"
@@ -815,7 +918,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 29,
+      "index": 31,
       "op": 1
     },
     "owner": "notices"
@@ -835,7 +938,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 30,
+      "index": 32,
       "op": 1
     },
     "owner": "forkStep"
@@ -846,7 +949,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 31,
+      "index": 33,
       "op": 1
     },
     "owner": "plugins"

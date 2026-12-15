@@ -3,7 +3,8 @@
 //! owner answers; it is never withdrawn.
 
 use crate::domain::dir::Dir;
-use crate::domain::ids::{CommandId, OpId, PaneId, TeamId, WorkspaceId};
+use crate::domain::ids::{CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
+use crate::domain::machine::LaunchOwner;
 use crate::domain::journal::Discard;
 use crate::domain::model::{Draft, RunId, SessionKey, StartIdle, WakeOrigin};
 use serde::{Deserialize, Serialize};
@@ -91,6 +92,16 @@ pub enum PlanMode {
     Fork,
 }
 
+/// Which of a start's two measures of its pane's first size: the one before
+/// its permit, or the one under `permit` that the launch opens at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum Pass {
+    Before,
+    After { permit: PermitId },
+}
+
 fn is_false(value: &bool) -> bool {
     !value
 }
@@ -170,6 +181,23 @@ pub enum Cmd {
     /// A start asks for the target's launch plan, kept by the page under
     /// this command's id.
     PreparePlan { target: StartTarget, mode: PlanMode, cwd: Dir },
+    /// A start asks the target's first size, as of its size inputs numbered
+    /// `epoch`, for the plan `plan`.
+    Measure { target: StartTarget, plan: CommandId, pass: Pass, epoch: u32 },
+    /// Open the target's process from the plan `plan`, at the size measured
+    /// under `permit`: the launch is handed to the terminal under this
+    /// command's id, and admitted by that permit.
+    OpenPane {
+        target: StartTarget,
+        plan: CommandId,
+        mode: PlanMode,
+        permit: PermitId,
+        owner: LaunchOwner,
+        dir: Option<Dir>,
+        cols: u16,
+        rows: u16,
+        epoch: u32,
+    },
     /// The pane's process is over: let go of what the launch holds for it —
     /// the slot a next launch of the pane would otherwise find taken.
     /// `in_place`: the pane stays and its process is replaced (a restart).
@@ -250,6 +278,8 @@ impl Cmd {
             Cmd::Retire { .. }
             | Cmd::ProbeDir { .. }
             | Cmd::PreparePlan { .. }
+            | Cmd::Measure { .. }
+            | Cmd::OpenPane { .. }
             | Cmd::Release { .. }
             | Cmd::PrepareResume { .. }
             | Cmd::DropBuild { .. }
@@ -304,7 +334,43 @@ pub enum Outcome {
 pub enum StartResult {
     Probed { result: ProbeResult },
     Prepared { result: PlanResult },
+    Measured { result: MeasureResult },
+    /// The launch is with the terminal, under the command `open`.
+    HandedOff { open: CommandId },
     Stale { seq: u32 },
+}
+
+/// A pane's first size asked for, as of its size inputs numbered `epoch`:
+/// known, not known yet without what is `missing`, or not read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum MeasureResult {
+    Grid { cols: u16, rows: u16, epoch: u32 },
+    NotYet { missing: Missing, epoch: u32 },
+    Fault { code: MeasureFault, epoch: u32 },
+}
+
+/// What a first size is not known without yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum Missing {
+    Window,
+    Area,
+    Cell,
+    Shapes,
+    Chrome,
+}
+
+/// Why a first size was not read: the ask failed, or the terminals were not
+/// ready to take it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum MeasureFault {
+    Ask,
+    Claimed,
 }
 
 /// The folder a pane wakes in: there, gone, or not known — the look failed.
@@ -373,7 +439,11 @@ mod tests {
         assert_eq!(Cmd::SetWake { target: target.clone(), edit: WakeEdit::Park, expected: StartIdle::Ready, conversation: None }.owner(), Owner::Deck);
         assert_eq!(Cmd::MarkSuspended { workspace: ws(), pane, put_back: true }.owner(), Owner::Deck);
         assert_eq!(Cmd::ProbeDir { target: target.clone(), dir: Dir::new("/wt") }.owner(), Owner::RunState);
-        assert_eq!(Cmd::PreparePlan { target, mode: PlanMode::Fresh, cwd: Dir::new("/wt") }.owner(), Owner::RunState);
+        assert_eq!(Cmd::PreparePlan { target: target.clone(), mode: PlanMode::Fresh, cwd: Dir::new("/wt") }.owner(), Owner::RunState);
+        let plan = CommandId { op: OpId(6), index: 0 };
+        assert_eq!(Cmd::Measure { target: target.clone(), plan, pass: Pass::Before, epoch: 1 }.owner(), Owner::RunState);
+        let open = Cmd::OpenPane { target, plan, mode: PlanMode::Fresh, permit: PermitId(1), owner: LaunchOwner::Pane { pane }, dir: Some(Dir::new("/wt")), cols: 80, rows: 24, epoch: 1 };
+        assert_eq!(open.owner(), Owner::RunState);
         assert_eq!(Cmd::DeleteTeamTasks { workspace: ws(), team }.owner(), Owner::Boards);
         assert_eq!(Cmd::ForgetPaneMail { workspace: ws(), pane }.owner(), Owner::Mail);
         assert_eq!(Cmd::Retire { workspace: ws(), pane }.owner(), Owner::RunState);
@@ -430,6 +500,46 @@ mod tests {
         let stale = Outcome::Start { result: StartResult::Stale { seq: 4 } };
         assert_eq!(serde_json::to_value(&stale).unwrap(), json!({ "kind": "start", "result": { "kind": "stale", "seq": 4 } }));
         assert_eq!(ready.revision(), None);
+    }
+
+    #[test]
+    fn a_size_asked_for_a_launch_opened_and_their_answers_cross_the_wire_as_the_page_spells_them() {
+        let target = StartTarget { workspace: ws(), instance: "i-1".into(), pane: PaneId(3), run: RunId(OpId(5)), input: 2 };
+        let wire_target = json!({ "workspace": "ws-a1", "instance": "i-1", "pane": "pane-3", "run": 5, "input": 2 });
+        let plan = CommandId { op: OpId(9), index: 0 };
+        let measure = Cmd::Measure { target: target.clone(), plan, pass: Pass::After { permit: PermitId(4) }, epoch: 3 };
+        let wire = json!({ "kind": "measure", "target": wire_target, "plan": { "op": 9, "index": 0 }, "pass": { "kind": "after", "permit": 4 }, "epoch": 3 });
+        assert_eq!(serde_json::to_value(&measure).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Cmd>(wire).unwrap(), measure);
+        let open = Cmd::OpenPane { target, plan, mode: PlanMode::Fresh, permit: PermitId(4), owner: LaunchOwner::Remote { pane: PaneId(3) }, dir: None, cols: 120, rows: 40, epoch: 3 };
+        let wire = json!({
+            "kind": "openPane",
+            "target": wire_target,
+            "plan": { "op": 9, "index": 0 },
+            "mode": { "kind": "fresh" },
+            "permit": 4,
+            "owner": { "kind": "remote", "pane": "pane-3" },
+            "dir": null,
+            "cols": 120,
+            "rows": 40,
+            "epoch": 3,
+        });
+        assert_eq!(serde_json::to_value(&open).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Cmd>(wire).unwrap(), open);
+        for (result, wire) in [
+            (MeasureResult::Grid { cols: 120, rows: 40, epoch: 3 }, json!({ "kind": "grid", "cols": 120, "rows": 40, "epoch": 3 })),
+            (MeasureResult::NotYet { missing: Missing::Chrome, epoch: 3 }, json!({ "kind": "notYet", "missing": "chrome", "epoch": 3 })),
+            (MeasureResult::Fault { code: MeasureFault::Claimed, epoch: 3 }, json!({ "kind": "fault", "code": "claimed", "epoch": 3 })),
+        ] {
+            let measured = Outcome::Start { result: StartResult::Measured { result } };
+            let wire = json!({ "kind": "start", "result": { "kind": "measured", "result": wire } });
+            assert_eq!(serde_json::to_value(&measured).unwrap(), wire);
+            assert_eq!(serde_json::from_value::<Outcome>(wire).unwrap(), measured);
+        }
+        let handed = Outcome::Start { result: StartResult::HandedOff { open: CommandId { op: OpId(11), index: 0 } } };
+        let wire = json!({ "kind": "start", "result": { "kind": "handedOff", "open": { "op": 11, "index": 0 } } });
+        assert_eq!(serde_json::to_value(&handed).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Outcome>(wire).unwrap(), handed);
     }
 
     #[test]

@@ -484,9 +484,7 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::StartFacts { facts } => start::observe(state, facts),
         Event::Intent { ask, intent } => capture::intent(state, ask, intent, fx),
         Event::Lease { ask, lease } => launch::lease(state, ask, lease, fx),
-        Event::Release { permit } => {
-            state.permits.remove(&permit);
-        }
+        Event::Release { permit } => launch::release(state, permit),
         Event::Admit { ask, permit, owner, dir } => launch::admit(state, ask, permit, owner, dir, fx),
         Event::NotStarted { attempt } => {
             state.attempts.remove(&attempt);
@@ -550,9 +548,7 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, fx: &mut Fx) {
 
 fn timer(state: &mut State, timer: Timer) {
     match timer {
-        Timer::Permit { permit } => {
-            state.permits.remove(&permit);
-        }
+        Timer::Permit { permit } => launch::release(state, permit),
         Timer::Retire { op } | Timer::Leases { op } => teardown::waited(state, op, &timer),
         Timer::Registration { op } => boundary::waited(state, op),
         Timer::Fork { op } => create::fork_deadline(state, op),

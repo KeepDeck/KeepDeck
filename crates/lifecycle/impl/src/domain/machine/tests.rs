@@ -229,6 +229,12 @@ impl Sim {
             // asking command's id.
             Cmd::ProbeDir { .. } => Outcome::Start { result: StartResult::Probed { result: ProbeResult::Present } },
             Cmd::PreparePlan { .. } => Outcome::Start { result: StartResult::Prepared { result: PlanResult::Ready { plan: id } } },
+            // A size is known for the inputs it was asked at; a launch is
+            // handed to the terminal under its own command's id.
+            Cmd::Measure { epoch, .. } => {
+                Outcome::Start { result: StartResult::Measured { result: crate::domain::command::MeasureResult::Grid { cols: 120, rows: 40, epoch: *epoch } } }
+            }
+            Cmd::OpenPane { .. } => Outcome::Start { result: StartResult::HandedOff { open: id } },
             Cmd::Fork { .. } => Outcome::Forked { discard: Discard { plugin: "claude".into(), once_started: vec!["/c/scratch".into()], if_never_started: vec!["/c/copy".into()] } },
             // A seat names the members it wrote, as the deck's owner answers one.
             Cmd::AddPane { pane, .. } => {
@@ -4788,6 +4794,23 @@ fn every_due() -> Vec<Due> {
             mode: crate::domain::command::PlanMode::Resume { source: SessionKey { agent: "cli-a".into(), session: "s-1".into() }, origin: model::WakeOrigin::Restore, retry: false },
             cwd: Dir::new("/wt/kd-app-1"),
         },
+        Cmd::Measure {
+            target: crate::domain::command::StartTarget { workspace: w(), instance: "ws-a#1".into(), pane: p(1), run: model::RunId(OpId(2)), input: 3 },
+            plan: crate::domain::ids::CommandId { op: OpId(4), index: 0 },
+            pass: crate::domain::command::Pass::After { permit: crate::domain::ids::PermitId(2) },
+            epoch: 5,
+        },
+        Cmd::OpenPane {
+            target: crate::domain::command::StartTarget { workspace: w(), instance: "ws-a#1".into(), pane: p(1), run: model::RunId(OpId(2)), input: 3 },
+            plan: crate::domain::ids::CommandId { op: OpId(4), index: 0 },
+            mode: crate::domain::command::PlanMode::Fresh,
+            permit: crate::domain::ids::PermitId(2),
+            owner: super::LaunchOwner::Pane { pane: p(1) },
+            dir: Some(Dir::new("/wt/kd-app-1")),
+            cols: 120,
+            rows: 40,
+            epoch: 5,
+        },
         Cmd::Release { workspace: w(), pane: p(2), in_place: true },
         Cmd::PrepareResume { workspace: w(), pane: p(2), source: SessionKey { agent: "cli-a".into(), session: "s-1".into() }, draft: draft() },
         Cmd::DropBuild { op: OpId(3) },
@@ -4822,6 +4845,8 @@ fn every_due() -> Vec<Due> {
             | Cmd::Retire { .. }
             | Cmd::ProbeDir { .. }
             | Cmd::PreparePlan { .. }
+            | Cmd::Measure { .. }
+            | Cmd::OpenPane { .. }
             | Cmd::Release { .. }
             | Cmd::PrepareResume { .. }
             | Cmd::DropBuild { .. }
@@ -4868,6 +4893,18 @@ fn the_wire_examples_are_written_beside_the_exported_types() {
         Outcome::Start { result: crate::domain::command::StartResult::Prepared { result: crate::domain::command::PlanResult::Ready { plan: crate::domain::ids::CommandId { op: OpId(9), index: 0 } } } },
         Outcome::Start { result: crate::domain::command::StartResult::Prepared { result: crate::domain::command::PlanResult::Failed } },
         Outcome::Start { result: crate::domain::command::StartResult::Stale { seq: 4 } },
+        Outcome::Start { result: crate::domain::command::StartResult::Measured { result: crate::domain::command::MeasureResult::Grid { cols: 120, rows: 40, epoch: 5 } } },
+        Outcome::Start {
+            result: crate::domain::command::StartResult::Measured {
+                result: crate::domain::command::MeasureResult::NotYet { missing: crate::domain::command::Missing::Cell, epoch: 5 },
+            },
+        },
+        Outcome::Start {
+            result: crate::domain::command::StartResult::Measured {
+                result: crate::domain::command::MeasureResult::Fault { code: crate::domain::command::MeasureFault::Claimed, epoch: 5 },
+            },
+        },
+        Outcome::Start { result: crate::domain::command::StartResult::HandedOff { open: crate::domain::ids::CommandId { op: OpId(9), index: 0 } } },
     ];
     // Rust's own verdicts on sources against a forgotten set — the page's
     // one accessor must agree with each.
@@ -4922,8 +4959,9 @@ fn the_wire_examples_are_written_beside_the_exported_types() {
 
 // ------------------------------------------------------------ bringing panes up
 
-use super::start::{Cause, Debt, Hold, Slot, Stage, StartFacts, StartPane};
-use crate::domain::command::{PlanMode, PlanResult, ProbeResult, StartResult, WakeEdit};
+use super::start::{Cause, Debt, Hold, Launch, Slot, Stage, StartFacts, StartPane};
+use crate::domain::command::{MeasureFault, MeasureResult, Missing, Pass, PlanMode, PlanResult, ProbeResult, StartResult, WakeEdit};
+use crate::domain::ids::PermitId;
 use crate::domain::model::{RunId, StartIdle, WakeFrom, WakeOrigin};
 
 /// A pane of the fixture deck as the page has it: in its team's folder,
@@ -5014,9 +5052,27 @@ fn is_plan(cmd: &Cmd) -> bool {
 /// A start's command for `pane`.
 fn for_pane(cmd: &Cmd, pane: u64) -> bool {
     match cmd {
-        Cmd::SetWake { target, .. } | Cmd::ProbeDir { target, .. } | Cmd::PreparePlan { target, .. } => target.pane == PaneId(pane),
+        Cmd::SetWake { target, .. } | Cmd::ProbeDir { target, .. } | Cmd::PreparePlan { target, .. } | Cmd::Measure { target, .. } | Cmd::OpenPane { target, .. } => {
+            target.pane == PaneId(pane)
+        }
         _ => false,
     }
+}
+
+fn is_measure(cmd: &Cmd) -> bool {
+    matches!(cmd, Cmd::Measure { .. })
+}
+
+fn is_open(cmd: &Cmd) -> bool {
+    matches!(cmd, Cmd::OpenPane { .. })
+}
+
+fn measured(result: MeasureResult) -> Outcome {
+    Outcome::Start { result: StartResult::Measured { result } }
+}
+
+fn grid(cols: u16, rows: u16, epoch: u32) -> Outcome {
+    measured(MeasureResult::Grid { cols, rows, epoch })
 }
 
 fn probed(result: ProbeResult) -> Outcome {
@@ -5585,14 +5641,18 @@ fn a_pane_down_on_screen_is_prepared_fresh_and_the_plan_the_page_shows_ends_its_
     sim.apply(|cmd| is_plan(cmd) && for_pane(cmd, 1));
     assert_eq!(sim.stage(1), Some(&Stage::Prepared { mode: PlanMode::Fresh, result: PlanResult::Ready { plan } }));
     assert_eq!(sim.cause(1), Cause::Facts, "until the page shows the plan it holds");
-    let next = sim.state.next;
     sim.pane_facts(1, |pane| pane.plan = Some(plan));
     assert_eq!(sim.stage(1), Some(&Stage::Built { plan, mode: PlanMode::Fresh }));
-    assert_eq!(sim.cause(1), Cause::Ready);
+    let measures = sim.steps(1);
+    assert!(matches!(&measures[..], [due] if matches!(due.cmd, Cmd::Measure { plan: of, pass: Pass::Before, epoch: 1, .. } if of == plan)), "built: its first size is asked: {measures:?}");
+    let next = sim.state.next;
     sim.facts(|_| {});
-    assert_eq!((sim.steps(1).len(), sim.state.next), (0, next), "built: nothing more is asked here");
+    assert_eq!((sim.steps(1).len(), sim.state.next), (1, next), "asked once");
+    // Let go of while its size is asked: whatever the size, made again.
     sim.pane_facts(1, |pane| pane.plan = None);
+    sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 1));
     assert_eq!(sim.cause(1), Cause::InFlight);
+    assert!(sim.state.permits.is_empty(), "no permit for a plan the page let go of");
     let again = sim.steps(1);
     assert!(matches!(&again[..], [due] if due.id != plan && matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "a plan the page let go of is made again: {again:?}");
 }
@@ -5631,7 +5691,7 @@ fn a_waking_pane_here_has_its_folder_looked_at_first_and_one_on_a_server_starts_
         pane.plan = Some(plan);
     });
     assert_eq!(sim.stage(1), Some(&Stage::Built { plan, mode: restore }));
-    assert_eq!(sim.cause(1), Cause::Ready);
+    assert!(matches!(&sim.steps(1)[..], [due] if matches!(due.cmd, Cmd::Measure { pass: Pass::Before, .. })), "{:?}", sim.steps(1));
 }
 
 #[test]
@@ -5811,7 +5871,7 @@ fn a_conversation_continued_onto_a_team_starts_from_the_plan_its_own_prepare_mad
     assert_eq!(sim.cause(pane), Cause::PreparedPlan, "another command's plan is none of its own");
     sim.pane_facts(pane, |fact| fact.plan = Some(plan));
     assert_eq!(sim.stage(pane), Some(&Stage::Built { plan, mode: manual.clone() }));
-    assert_eq!(sim.cause(pane), Cause::Ready);
+    assert!(matches!(&sim.steps(pane)[..], [due] if matches!(due.cmd, Cmd::Measure { plan: of, .. } if of == plan)), "{:?}", sim.steps(pane));
     assert!(sim.carried.iter().all(|cmd| !is_probe(cmd) && !is_plan(cmd)), "nothing else is built for it");
     // Named by the facts it was seated on, though no step of its own named it.
     sim.pane_facts(pane, |fact| fact.input = 2);
@@ -5930,7 +5990,7 @@ fn a_forked_pane_waits_for_its_fork_to_bind_and_starts_from_the_plan_the_fork_ma
     assert_eq!(sim.cause(pane), Cause::PreparedPlan, "bound: its plan is the fork's");
     sim.pane_facts(pane, |fact| fact.plan = Some(plan));
     assert_eq!(sim.stage(pane), Some(&Stage::Built { plan, mode: PlanMode::Fork }));
-    assert_eq!(sim.cause(pane), Cause::Ready);
+    assert!(matches!(&sim.steps(pane)[..], [due] if matches!(due.cmd, Cmd::Measure { plan: of, .. } if of == plan)), "{:?}", sim.steps(pane));
     assert!(sim.carried.iter().all(|cmd| !is_probe(cmd) && !is_plan(cmd)), "nothing else is built for it");
     // Its inputs moved: the fork's plan, made for the old ones, is not
     // taken again, nor made here.
@@ -6223,4 +6283,373 @@ fn a_fresh_restart_clears_the_conversation_first_and_its_write_stays_out_until_t
         let plans = sim.steps(1);
         assert!(matches!(&plans[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "saved first: {saved_first}: {plans:?}");
     }
+}
+
+/// Pane 1 on screen — or on a server — its fresh plan built and shown: its
+/// first size asked.
+fn built_on_screen(remote: bool) -> (Sim, CommandId) {
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| {
+        on_screen(facts);
+        facts.panes.get_mut(&PaneId(1)).expect("pane 1").remote = remote;
+    });
+    let plan = sim.steps(1).remove(0).id;
+    sim.apply(|cmd| is_plan(cmd) && for_pane(cmd, 1));
+    sim.pane_facts(1, |pane| pane.plan = Some(plan));
+    (sim, plan)
+}
+
+/// Pane 1 let in under its permit: its second size asked.
+fn leased_on_screen() -> (Sim, CommandId, PermitId) {
+    let (mut sim, plan) = built_on_screen(false);
+    sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 1));
+    let Some(Stage::Leased { permit, .. }) = sim.stage(1).cloned() else { panic!("{:?}", sim.stage(1)) };
+    (sim, plan, permit)
+}
+
+/// Pane 1's launch on its way to the terminal: its open out, under its
+/// permit.
+fn opening_on_screen() -> (Sim, CommandId, PermitId, Due) {
+    let (mut sim, plan, permit) = leased_on_screen();
+    sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 1));
+    let open = sim.steps(1).remove(0);
+    assert!(is_open(&open.cmd), "{open:?}");
+    (sim, plan, permit, open)
+}
+
+fn own(pane: u64) -> LaunchOwner {
+    LaunchOwner::Pane { pane: PaneId(pane) }
+}
+
+/// The permits the machine has a lapse owed for.
+fn permit_timers(sim: &Sim) -> Vec<PermitId> {
+    sim.timers()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Timer(Timer::Permit { permit }) => Some(permit),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A start that waits, asked again by the same input, moves nothing: no
+/// new id, no new effect, no row or permit changed, and the machine settles.
+fn unmoved(sim: &mut Sim, again: impl FnOnce(&mut Sim)) {
+    let (next, owed, permits, rows) = (sim.state.next, sim.owed(), sim.state.permits.clone(), sim.state.starts.rows.clone());
+    again(sim);
+    assert_eq!(sim.state.next, next, "no new id");
+    assert_eq!(sim.owed(), owed, "no new effect");
+    assert_eq!((&sim.state.permits, &sim.state.starts.rows), (&permits, &rows));
+    assert!(!sim.warnings().contains(&Warning::NotSettled { rounds: 64 }));
+}
+
+#[test]
+fn a_built_pane_is_let_in_by_its_first_size_and_opens_at_its_second() {
+    for remote in [false, true] {
+        let (mut sim, plan) = built_on_screen(remote);
+        let (owner, dir) = if remote { (LaunchOwner::Remote { pane: PaneId(1) }, None) } else { (own(1), Some(Dir::new("/wt/kd-app-1"))) };
+        assert!(sim.state.permits.is_empty() && permit_timers(&sim).is_empty(), "remote: {remote}: nothing let in before its size is known");
+        let first = sim.steps(1).remove(0);
+        sim.send(Event::Answered { id: first.id, outcome: grid(80, 24, 1) });
+        let Some(Stage::Leased { plan: leased, mode: PlanMode::Fresh, permit }) = sim.stage(1).cloned() else { panic!("remote: {remote}: {:?}", sim.stage(1)) };
+        assert_eq!(leased, plan);
+        assert_eq!(sim.state.permits.get(&permit), Some(&Permit { workspace: ws(), owner: Some(owner.clone()), dir: dir.clone() }), "remote: {remote}: let in as the launch it is");
+        assert_eq!(permit_timers(&sim), vec![permit], "remote: {remote}: one lapse owed for it");
+        let second = sim.steps(1);
+        assert!(
+            matches!(&second[..], [due] if matches!(due.cmd, Cmd::Measure { plan: of, pass: Pass::After { permit: under }, epoch: 1, .. } if of == plan && under == permit)),
+            "remote: {remote}: measured again under its permit: {second:?}"
+        );
+        // Its first answer said again: taken once.
+        unmoved(&mut sim, |sim| sim.send(Event::Answered { id: first.id, outcome: grid(80, 24, 1) }));
+        sim.send(Event::Answered { id: second[0].id, outcome: grid(132, 50, 1) });
+        let opens = sim.steps(1);
+        let [open] = &opens[..] else { panic!("remote: {remote}: {opens:?}") };
+        assert!(
+            matches!(&open.cmd, Cmd::OpenPane { plan: of, mode: PlanMode::Fresh, permit: under, owner: by, dir: at, cols: 132, rows: 50, epoch: 1, .. } if *of == plan && *under == permit && *by == owner && *at == dir),
+            "remote: {remote}: opened at its second size, never its first: {open:?}"
+        );
+        assert_eq!(sim.stage(1), Some(&Stage::Opening { launch: Launch { open: open.id, plan, mode: PlanMode::Fresh }, permit: Some(permit), handed: false }));
+        assert_eq!(sim.cause(1), Cause::Starting);
+        assert_eq!(permit_timers(&sim), vec![permit], "remote: {remote}: still its one lapse");
+    }
+}
+
+#[test]
+fn a_size_not_known_waits_for_its_inputs_to_move_and_a_permit_held_for_it_goes_back() {
+    let answers = [
+        measured(MeasureResult::NotYet { missing: Missing::Cell, epoch: 1 }),
+        measured(MeasureResult::Fault { code: MeasureFault::Ask, epoch: 1 }),
+        Outcome::Rejected { why: why("threw") },
+    ];
+    for after in [false, true] {
+        for answer in answers.clone() {
+            let (mut sim, plan) = built_on_screen(false);
+            if after {
+                sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 1));
+                assert_eq!(sim.state.permits.len(), 1);
+            }
+            let measure = sim.steps(1).remove(0);
+            sim.send(Event::Answered { id: measure.id, outcome: answer.clone() });
+            assert_eq!(sim.stage(1), Some(&Stage::WaitSize { plan, mode: PlanMode::Fresh, epoch: 1 }), "after: {after}: {answer:?}");
+            assert_eq!(sim.cause(1), Cause::Size);
+            assert!(sim.state.permits.is_empty() && permit_timers(&sim).is_empty(), "after: {after}: {answer:?}: its permit goes back");
+            unmoved(&mut sim, |sim| sim.facts(|_| {}));
+            unmoved(&mut sim, |sim| sim.send(Event::Answered { id: measure.id, outcome: answer.clone() }));
+            assert!(sim.steps(1).is_empty(), "after: {after}: {answer:?}: nothing asked before its size inputs move");
+            sim.pane_facts(1, |pane| pane.size_epoch = 2);
+            let again = sim.steps(1);
+            assert!(
+                matches!(&again[..], [due] if matches!(due.cmd, Cmd::Measure { pass: Pass::Before, epoch: 2, .. })),
+                "after: {after}: {answer:?}: asked from the first once they moved: {again:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_size_known_only_for_inputs_that_moved_since_is_asked_once_more_and_never_opened_at() {
+    // Answered for inputs ahead of the ones it was asked at.
+    let (mut sim, _) = built_on_screen(false);
+    sim.reply(|cmd| is_measure(cmd) && for_pane(cmd, 1), grid(80, 24, 2));
+    assert!(matches!(sim.stage(1), Some(Stage::WaitSize { epoch: 1, .. })), "{:?}", sim.stage(1));
+    assert!(sim.state.permits.is_empty());
+    sim.pane_facts(1, |pane| pane.size_epoch = 2);
+    let again = sim.steps(1);
+    assert!(matches!(&again[..], [due] if matches!(due.cmd, Cmd::Measure { pass: Pass::Before, epoch: 2, .. })), "{again:?}");
+    // Its inputs moved while it was measured: the size stands for the ones
+    // asked at, and the new ones are asked once more.
+    let (mut sim, _) = built_on_screen(false);
+    sim.pane_facts(1, |pane| pane.size_epoch = 2);
+    sim.reply(|cmd| is_measure(cmd) && for_pane(cmd, 1), grid(80, 24, 1));
+    assert!(sim.state.permits.is_empty(), "not let in on a size it has no more");
+    let again = sim.steps(1);
+    assert!(matches!(&again[..], [due] if matches!(due.cmd, Cmd::Measure { pass: Pass::Before, epoch: 2, .. })), "{again:?}");
+    // Moved under its permit: the permit goes back, and it is measured from
+    // the first.
+    let (mut sim, _, permit) = leased_on_screen();
+    sim.pane_facts(1, |pane| pane.size_epoch = 2);
+    sim.reply(|cmd| is_measure(cmd) && for_pane(cmd, 1), grid(132, 50, 1));
+    assert!(!sim.state.permits.contains_key(&permit) && permit_timers(&sim).is_empty(), "its permit goes back");
+    let again = sim.steps(1);
+    assert!(matches!(&again[..], [due] if matches!(due.cmd, Cmd::Measure { pass: Pass::Before, epoch: 2, .. })), "{again:?}");
+    assert!(sim.pending_matching(is_open).is_empty(), "never opened at a size it has no more");
+}
+
+#[test]
+fn a_pane_is_let_in_only_once_nothing_stands_in_its_launchs_way_and_is_never_asked_for_in_a_loop() {
+    // A session of its own still alive: not let in until it is over.
+    let (mut sim, _) = built_on_screen(false);
+    let session = sim.appear(own(1), None, Some("/wt/kd-app-1"));
+    sim.reply(|cmd| is_measure(cmd) && for_pane(cmd, 1), grid(80, 24, 1));
+    assert!(matches!(sim.stage(1), Some(Stage::Sized { epoch: 1, .. })), "{:?}", sim.stage(1));
+    assert_eq!(sim.cause(1), Cause::Busy);
+    assert!(sim.state.permits.is_empty());
+    unmoved(&mut sim, |sim| sim.facts(|_| {}));
+    sim.send(Event::SessionEnded { session });
+    assert_eq!(sim.state.permits.len(), 1, "let in once it is over");
+    assert!(matches!(&sim.steps(1)[..], [due] if matches!(due.cmd, Cmd::Measure { pass: Pass::After { .. }, .. })), "{:?}", sim.steps(1));
+    // Its folder going with its team: no permit is taken for it, and one
+    // held goes back.
+    for leased in [false, true] {
+        let (mut sim, _) = built_on_screen(false);
+        if leased {
+            sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 1));
+            assert_eq!(sim.state.permits.len(), 1);
+        }
+        sim.close(disband("1", consent_for_team_1()));
+        sim.drive_leaving(&|cmd| is_plan(cmd) || is_measure(cmd) || is_open(cmd));
+        assert!(sim.state.permits.is_empty() && permit_timers(&sim).is_empty(), "leased: {leased}: {:?}", sim.state.permits);
+        assert!(sim.row(1).is_none() && sim.steps(1).is_empty(), "leased: {leased}: {:?}", sim.row(1));
+    }
+}
+
+#[test]
+fn a_launch_whose_plan_or_owner_changed_under_its_permit_gives_the_permit_back() {
+    for case in ["plan", "remote", "folder"] {
+        let (mut sim, _, permit) = leased_on_screen();
+        sim.pane_facts(1, |pane| match case {
+            "plan" => pane.plan = None,
+            "remote" => pane.remote = true,
+            _ => pane.cwd = Some(Dir::new("/wt/kd-app-2")),
+        });
+        sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 1));
+        assert!(!sim.state.permits.contains_key(&permit), "{case}: its permit goes back");
+        assert!(sim.pending_matching(is_open).is_empty(), "{case}: nothing opened as the launch it was let in as");
+        let next = sim.steps(1);
+        match case {
+            "plan" => assert!(matches!(&next[..], [due] if is_plan(&due.cmd)), "{case}: made again: {next:?}"),
+            "remote" => {
+                assert!(matches!(&next[..], [due] if matches!(due.cmd, Cmd::Measure { pass: Pass::Before, .. })), "{case}: {next:?}");
+                sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 1));
+                let remote = Permit { workspace: ws(), owner: Some(LaunchOwner::Remote { pane: PaneId(1) }), dir: None };
+                assert_eq!(sim.state.permits.values().collect::<Vec<_>>(), vec![&remote], "{case}: let in anew as the launch it is now");
+            }
+            _ => assert!(next.is_empty(), "{case}: not placed where its team is: {next:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_permit_that_lapses_before_its_launch_is_handed_over_starts_it_over_only_once_the_page_says_it_never_took_it() {
+    // Lapsed while its second size is asked: measured anew from the first.
+    let (mut sim, _, permit) = leased_on_screen();
+    sim.send(Event::Timer(Timer::Permit { permit }));
+    assert!(sim.state.permits.is_empty() && permit_timers(&sim).is_empty());
+    sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 1));
+    assert!(matches!(&sim.steps(1)[..], [due] if matches!(due.cmd, Cmd::Measure { pass: Pass::Before, .. })), "{:?}", sim.steps(1));
+    assert!(sim.pending_matching(is_open).is_empty() && sim.state.permits.is_empty(), "the late size lets nothing in");
+    // Lapsed once its open is out: the permit goes, the link to the open
+    // stays, and its open stays out as it was.
+    let (mut sim, _, permit, open) = opening_on_screen();
+    sim.send(Event::Timer(Timer::Permit { permit }));
+    let Some(Stage::Opening { launch, permit: None, handed: false }) = sim.stage(1).cloned() else { panic!("{:?}", sim.stage(1)) };
+    assert_eq!(launch.open, open.id);
+    assert_eq!(sim.steps(1).iter().map(|due| due.id).collect::<Vec<_>>(), vec![open.id], "its open stays out, under its id");
+    assert!(matches!(admit(&mut sim, permit, 1, "/wt/kd-app-1"), Answer::Refused { refusal: Refusal::NotFound }), "its permit is gone");
+    // No answer proves nothing: nothing is measured anew.
+    unmoved(&mut sim, |sim| sim.facts(|_| {}));
+    // The page says it never took it: measured anew from the first.
+    let seq = sim.state.starts.facts.as_ref().expect("facts").seq;
+    sim.reply(|cmd| is_open(cmd) && for_pane(cmd, 1), Outcome::Start { result: StartResult::Stale { seq } });
+    assert!(matches!(&sim.steps(1)[..], [due] if matches!(due.cmd, Cmd::Measure { pass: Pass::Before, .. })), "{:?}", sim.steps(1));
+    assert!(sim.state.permits.is_empty());
+}
+
+#[test]
+fn a_launch_is_admitted_whichever_comes_first_its_admission_or_the_pages_hand_off_and_only_once() {
+    for order in ["admit", "handed", "slot"] {
+        let (mut sim, plan, permit, open) = opening_on_screen();
+        let launch = Launch { open: open.id, plan, mode: PlanMode::Fresh };
+        match order {
+            "handed" => {
+                sim.apply(|cmd| is_open(cmd) && for_pane(cmd, 1));
+                assert_eq!(sim.stage(1), Some(&Stage::Opening { launch: launch.clone(), permit: Some(permit), handed: true }));
+                assert!(sim.state.permits.contains_key(&permit), "held until admitted");
+            }
+            "slot" => {
+                // Its own slot shows the page has it, its answer not in yet.
+                sim.pane_facts(1, |pane| pane.slot = Slot::Starting { open: open.id });
+                assert_eq!(sim.stage(1), Some(&Stage::Opening { launch: launch.clone(), permit: Some(permit), handed: true }));
+            }
+            _ => {}
+        }
+        let Answer::Admitted { attempt } = admit(&mut sim, permit, 1, "/wt/kd-app-1") else { panic!("{order}: {:?}", sim.state.permits) };
+        assert_eq!(sim.stage(1), Some(&Stage::Started { launch: launch.clone(), attempt }), "{order}");
+        assert!(sim.state.permits.is_empty() && permit_timers(&sim).is_empty(), "{order}: spent");
+        if order == "admit" {
+            // The page's word on the open, late, only confirms it.
+            assert_eq!(sim.steps(1).iter().map(|due| due.id).collect::<Vec<_>>(), vec![open.id]);
+            sim.apply(|cmd| is_open(cmd) && for_pane(cmd, 1));
+            assert_eq!(sim.stage(1), Some(&Stage::Started { launch: launch.clone(), attempt }));
+        }
+        assert!(matches!(admit(&mut sim, permit, 1, "/wt/kd-app-1"), Answer::Refused { refusal: Refusal::NotFound }), "{order}: a second admission");
+        unmoved(&mut sim, |sim| sim.facts(|_| {}));
+        assert!(sim.steps(1).iter().all(|due| due.id == open.id), "{order}: nothing more is asked: {:?}", sim.steps(1));
+    }
+}
+
+#[test]
+fn a_launch_its_start_has_not_handed_over_is_not_admitted_and_an_open_refused_is_not_tried_again() {
+    // Let in, not handed over yet.
+    let (mut sim, _, permit) = leased_on_screen();
+    assert!(matches!(admit(&mut sim, permit, 1, "/wt/kd-app-1"), Answer::Refused { refusal: Refusal::TargetLeaving }), "not the launch its start hands over");
+    assert!(sim.state.permits.contains_key(&permit), "its start's permit stands");
+    // Handed over, the slot another launch's: its permit is taken back.
+    let (mut sim, _, permit, open) = opening_on_screen();
+    sim.pane_facts(1, |pane| pane.slot = Slot::Starting { open: CommandId { op: OpId(999), index: 0 } });
+    assert!(matches!(sim.stage(1), Some(Stage::Opening { permit: None, handed: false, .. })), "{:?}", sim.stage(1));
+    assert!(sim.state.permits.is_empty());
+    assert!(matches!(admit(&mut sim, permit, 1, "/wt/kd-app-1"), Answer::Refused { refusal: Refusal::NotFound }));
+    // The page refused the open: held, and not opened again.
+    sim.send(Event::Answered { id: open.id, outcome: Outcome::Rejected { why: why("threw") } });
+    assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::OpenFailed }));
+    sim.pane_facts(1, |pane| pane.slot = Slot::Empty);
+    assert_eq!(sim.cause(1), Cause::Failed);
+    assert!(sim.steps(1).is_empty(), "{:?}", sim.steps(1));
+    unmoved(&mut sim, |sim| sim.facts(|_| {}));
+}
+
+#[test]
+fn an_admitted_launch_is_its_sessions_to_follow_and_its_pane_is_not_opened_again() {
+    for after in ["not started", "appeared", "ended", "sessions gone"] {
+        let (mut sim, _, permit, _) = opening_on_screen();
+        let Answer::Admitted { attempt } = admit(&mut sim, permit, 1, "/wt/kd-app-1") else { panic!("{after}") };
+        match after {
+            "not started" => sim.send(Event::NotStarted { attempt }),
+            "appeared" => {
+                sim.appear(own(1), Some(attempt), Some("/wt/kd-app-1"));
+            }
+            "ended" => {
+                let session = sim.appear(own(1), Some(attempt), Some("/wt/kd-app-1"));
+                sim.send(Event::SessionEnded { session });
+            }
+            _ => sim.send(Event::SessionsGone),
+        }
+        // The page's word on the open comes last.
+        sim.apply(|cmd| is_open(cmd) && for_pane(cmd, 1));
+        assert!(matches!(sim.stage(1), Some(Stage::Started { attempt: started, .. }) if *started == attempt), "{after}: {:?}", sim.stage(1));
+        unmoved(&mut sim, |sim| sim.facts(|_| {}));
+        assert!(sim.steps(1).is_empty() && sim.state.permits.is_empty(), "{after}: {:?}", sim.steps(1));
+    }
+}
+
+#[test]
+fn a_seated_pane_is_owed_nothing_once_the_page_has_its_launch_and_neither_its_seat_said_again_nor_its_exit_opens_it_again() {
+    let mut sim = Sim::starting(start_facts());
+    let ask = sim.intent(Intent::Continue { workspace: ws(), landing: Landing::Team { team: team("1") }, source: conversation(), how: Continuation::Resume, member: draft() });
+    let plan = sim.pending_matching(|cmd| matches!(cmd, Cmd::PrepareResume { .. })).remove(0).id;
+    sim.drive_leaving(&|cmd| matches!(cmd, Cmd::AddPane { .. }));
+    let seat = sim.pending_matching(|cmd| matches!(cmd, Cmd::AddPane { .. })).remove(0);
+    sim.drive();
+    let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!("{:?}", sim.answer(ask)) };
+    let pane = minted.panes[0].0;
+    sim.facts(|facts| {
+        facts.panes.insert(PaneId(pane), StartPane { conversation: Some(conversation()), plan: Some(plan), ..start_pane("1", "/wt/kd-app-1") });
+    });
+    for _ in 0..2 {
+        sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, pane));
+    }
+    let Some(Stage::Opening { launch, permit: Some(permit), handed: false }) = sim.stage(pane).cloned() else { panic!("{:?}", sim.stage(pane)) };
+    assert_eq!(sim.row(pane).and_then(|row| row.debt), Some(Debt::Seated), "owed until the page has it");
+    sim.apply(|cmd| is_open(cmd) && for_pane(cmd, pane));
+    assert_eq!(sim.row(pane).and_then(|row| row.debt), None, "the page has it: owed nothing more");
+    let Answer::Admitted { attempt } = admit(&mut sim, permit, pane, "/wt/kd-app-1") else { panic!("{:?}", sim.stage(pane)) };
+    assert_eq!(sim.stage(pane), Some(&Stage::Started { launch: launch.clone(), attempt }));
+    unmoved(&mut sim, |sim| sim.send(Event::Answered { id: seat.id, outcome: Outcome::Seated { revision: Some(Revision(sim.revision)), panes: vec![PaneId(pane)] } }));
+    // It runs, and ends as a launch does.
+    let session = sim.appear(own(pane), Some(attempt), Some("/wt/kd-app-1"));
+    sim.pane_facts(pane, |fact| fact.slot = Slot::Live { open: launch.open, session });
+    assert_eq!(sim.cause(pane), Cause::Running);
+    sim.send(Event::SessionEnded { session });
+    sim.pane_facts(pane, |fact| fact.slot = Slot::Exited { open: launch.open, session: Some(session) });
+    assert_eq!(sim.cause(pane), Cause::Exited);
+    sim.drive();
+    assert!(sim.steps(pane).is_empty(), "{:?}", sim.steps(pane));
+    assert_eq!(sim.carried.iter().filter(|cmd| is_open(cmd)).count(), 1, "opened once");
+}
+
+#[test]
+fn a_pane_the_machine_brings_up_is_not_let_in_from_outside_and_other_launches_keep_their_door() {
+    let mut sim = Sim::starting(start_facts());
+    for owner in [own(1), LaunchOwner::Remote { pane: PaneId(3) }] {
+        let ask = sim.next_ask();
+        sim.send(Event::Lease { ask, lease: LeaseAsk::Launch { workspace: ws(), owner: owner.clone(), dir: None } });
+        assert_eq!(sim.refusal(ask), Some(Refusal::Busy), "{owner:?}: only its own start lets it in");
+    }
+    assert!(sim.state.permits.is_empty());
+    let plugin = LaunchOwner::Plugin { plugin: "kit".into(), workspace: ws() };
+    let ask = sim.next_ask();
+    sim.send(Event::Lease { ask, lease: LeaseAsk::Launch { workspace: ws(), owner: plugin.clone(), dir: Some(Dir::new("/repo")) } });
+    let Some(Answer::Leased { permit }) = sim.answer(ask) else { panic!("{:?}", sim.answer(ask)) };
+    let ask = sim.next_ask();
+    sim.send(Event::Admit { ask, permit, owner: plugin, dir: Some(Dir::new("/repo")) });
+    assert!(matches!(sim.answer(ask), Some(Answer::Admitted { .. })), "{:?}", sim.answer(ask));
+    let ask = sim.next_ask();
+    sim.send(Event::Lease { ask, lease: LeaseAsk::Arm { workspace: ws(), dir: Dir::new("/wt/kd-app-1") } });
+    assert!(matches!(sim.answer(ask), Some(Answer::Leased { .. })), "{:?}", sim.answer(ask));
+    // Booted without facts, a pane is let in and admitted at the door.
+    let mut sim = Sim::booted();
+    let Answer::Leased { permit } = lease(&mut sim, 1, "/wt/kd-app-1") else { panic!() };
+    assert!(matches!(admit(&mut sim, permit, 1, "/wt/kd-app-1"), Answer::Admitted { .. }));
 }
