@@ -4,7 +4,7 @@ import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
 import type { Pressed } from "../../ipc/generated/arrangement/Pressed";
 import type { Track } from "../../ipc/generated/arrangement/Track";
 import type { Way } from "../../ipc/generated/arrangement/Way";
-import { deckWith, stepsOn, type ReducedDeck } from "../deckSteps.test-support";
+import { deckWith } from "../deckSteps.test-support";
 import { afterSides, minimizedAsk, minimizeOn, minimizeRefusal, type MinimizeSteps } from "./minimize";
 
 const ask = (members: string[], hidden: string[] = [], maximized: string | null = null): FrameAsk => ({
@@ -90,15 +90,17 @@ describe("afterSides", () => {
   });
 });
 
-/** ws-1's deck as `view` leaves it (deckWith: pane-1..3 on team-1, open),
- * its spotlight and selection taken on it, and the panes a minimize step was
- * asked for, in order. */
-function minimizing(view: WorkspaceView = {}, apart = false): { deck: ReducedDeck; steps: MinimizeSteps; asked: string[] } {
+/** Steps over ws-1's deck as `view` leaves it (deckWith: pane-1..3 on
+ * team-1, open), and the panes a minimize step was asked for, in order — a
+ * spotlight or a selection is asked of none of these. */
+function minimizing(view: WorkspaceView = {}, apart = false): { steps: MinimizeSteps; asked: string[] } {
   const deck = deckWith(view, apart);
   const asked: string[] = [];
+  const unasked = (step: string) => () => {
+    throw new Error(`no ${step} is asked`);
+  };
   return {
-    deck,
-    steps: { ...stepsOn(deck), minimize: (wsId, paneId) => asked.push(`${wsId}/${paneId}`) },
+    steps: { getSnapshot: deck.getSnapshot, minimize: (wsId, paneId) => asked.push(`${wsId}/${paneId}`), spotlight: unasked("spotlight"), selectPane: unasked("selection") },
     asked,
   };
 }
@@ -149,38 +151,5 @@ describe("minimizeOn", () => {
     expect(minimizeOn(steps, "ws-1", "pane-9")).toBeNull();
     expect(minimizeOn(steps, "ws-9", "pane-2")).toBeNull();
     expect(asked).toEqual([]);
-  });
-});
-
-describe("minimizeOn a member on loan to the maximize", () => {
-  it("ends the loan: the maximize ended, the member back on the shelf for the reason it kept, no minimize asked", () => {
-    // pane-3 minimized, on loan to team-1's maximize, and selected.
-    const { deck, steps, asked } = minimizing({ select: "pane-3", focus: ["pane-3"], minimized: ["pane-3"] });
-
-    expect(minimizeOn(steps, "ws-1", "pane-3")).toBeNull();
-
-    expect(asked).toEqual([]);
-    // The selection goes to the first member on the grid, in the deck's
-    // order, as a member minimized away leaves it.
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-3"] });
-  });
-
-  it("keeps a sleeper's reason: it goes back to the shelf asleep", () => {
-    const { deck, steps, asked } = minimizing({ select: "pane-1", focus: ["pane-3"], suspendedTray: ["pane-3"] });
-
-    expect(minimizeOn(steps, "ws-1", "pane-3")).toBeNull();
-
-    expect(asked).toEqual([]);
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", suspendedTray: ["pane-3"] });
-  });
-
-  it("refuses it as the last on its grid, the others off it", () => {
-    const { deck, steps, asked } = minimizing({ focus: ["pane-3"], minimized: ["pane-1", "pane-2", "pane-3"] });
-    const before = deck.getSnapshot();
-
-    expect(minimizeOn(steps, "ws-1", "pane-3")).toEqual(LAST_VISIBLE);
-
-    expect(asked).toEqual([]);
-    expect(deck.getSnapshot()).toBe(before);
   });
 });

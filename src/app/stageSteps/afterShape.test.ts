@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { WorkspaceView } from "../../domain/deck";
 import type { Outcome } from "../../ipc/generated/arrangement/Outcome";
-import { deckWith, minimizeStepsOn } from "../deckSteps.test-support";
-import { afterShapeOn } from "./afterShape";
+import { deckWith } from "../../presentation/deckSteps.test-support";
+import { stageDeck } from "../deckWrites.test-support";
+import { afterShapeOn } from "../../presentation/stage/afterShape";
 
 type Shaped = Exclude<Outcome, { kind: "refused" }>;
 
@@ -30,49 +31,49 @@ const leadHidden: [string, WorkspaceView][] = [
 ];
 
 describe("afterShapeOn", () => {
-  it("opens the team when its card asked — before its lead comes back, so the selection lands as the team then stands", () => {
+  it("opens the team when its card asked — before its lead comes back, so the selection lands as the team then stands", async () => {
     // The cards level: team-1 (pane-1, the lead, and pane-3) and team-2;
     // team-1's lead minimized.
-    const deck = deckWith({ teamOpen: undefined, minimized: ["pane-1"] }, true);
+    const deck = stageDeck(deckWith({ teamOpen: undefined, minimized: ["pane-1"] }, true));
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", leadOthers, "card");
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", leadOthers, "card"));
 
     // The opening put the highlight on the member then on the grid; the
     // lead came back after, without the keyboard.
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
   });
 
-  it.each(["crumb", "divider", "plaque"] as const)("opens nothing when the %s asked", (asker) => {
-    const deck = deckWith({ teamOpen: "team-2", select: "pane-2" }, true);
+  it.each(["crumb", "divider", "plaque"] as const)("opens nothing when the %s asked", async (asker) => {
+    const deck = stageDeck(deckWith({ teamOpen: "team-2", select: "pane-2" }, true));
     const before = deck.getSnapshot();
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", { kind: "unchanged" }, asker);
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", { kind: "unchanged" }, asker));
 
     expect(deck.getSnapshot()).toBe(before);
   });
 
-  it.each(["crumb", "divider", "plaque"] as const)("opens nothing from the cards level when the %s asked — only a card opens its team", (asker) => {
-    const deck = deckWith({ teamOpen: undefined }, true);
+  it.each(["crumb", "divider", "plaque"] as const)("opens nothing from the cards level when the %s asked — only a card opens its team", async (asker) => {
+    const deck = stageDeck(deckWith({ teamOpen: undefined }, true));
     const before = deck.getSnapshot();
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", { kind: "unchanged" }, asker);
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", { kind: "unchanged" }, asker));
 
     expect(deck.getSnapshot()).toBe(before);
   });
 
-  it("opens nothing when its card asked but the person has opened a team since — the one they look at stays", () => {
-    const deck = deckWith({ teamOpen: "team-2", select: "pane-2" }, true);
+  it("opens nothing when its card asked but the person has opened a team since — the one they look at stays", async () => {
+    const deck = stageDeck(deckWith({ teamOpen: "team-2", select: "pane-2" }, true));
     const before = deck.getSnapshot();
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", { kind: "unchanged" }, "card");
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", { kind: "unchanged" }, "card"));
 
     expect(deck.getSnapshot()).toBe(before);
   });
 
-  it("opens nothing when its card asked but the person started a rename on the cards since — the rest of the view is written", () => {
-    const deck = deckWith({ teamOpen: undefined, minimized: ["pane-1"] }, true);
+  it("opens nothing when its card asked but the person started a rename on the cards since — the rest of the view is written", async () => {
+    const deck = stageDeck(deckWith({ teamOpen: undefined, minimized: ["pane-1"] }, true));
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", leadOthers, "card", true);
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", leadOthers, "card", true));
 
     const view = deck.getSnapshot().viewByWs["ws-1"];
     expect(view?.teamOpen).toBeUndefined();
@@ -80,120 +81,120 @@ describe("afterShapeOn", () => {
     expect(view?.minimized ?? []).toEqual([]);
   });
 
-  it("ends the maximize a team was left with once its card opened it", () => {
+  it("ends the maximize a team was left with once its card opened it", async () => {
     // Every team keeps its own spotlight: team-1's comes back as it opens.
-    const deck = deckWith({ teamOpen: undefined, focus: ["pane-1"] }, true);
+    const deck = stageDeck(deckWith({ teamOpen: undefined, focus: ["pane-1"] }, true));
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", { kind: "applied", step: { kind: "evenGrid" } }, "card");
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", { kind: "applied", step: { kind: "evenGrid" } }, "card"));
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
   });
 
-  it("ends the maximize of the plaque's team without opening it", () => {
-    const deck = deckWith({ teamOpen: "team-2", select: "pane-2", focus: ["pane-1"] }, true);
+  it("ends the maximize of the plaque's team without opening it", async () => {
+    const deck = stageDeck(deckWith({ teamOpen: "team-2", select: "pane-2", focus: ["pane-1"] }, true));
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", { kind: "undone", unhide: [] }, "plaque");
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", { kind: "undone", unhide: [] }, "plaque"));
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-2", select: "pane-2" });
   });
 
   it.each(leadHidden)(
     "shows a lead hidden by %s that lead + others stands around, without the keyboard, and ends the maximize",
-    (_, hidden) => {
-      const deck = deckWith({ select: "pane-2", focus: ["pane-2"], ...hidden });
+    async (_, hidden) => {
+      const deck = stageDeck(deckWith({ select: "pane-2", focus: ["pane-2"], ...hidden }));
 
-      afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", leadOthers, "crumb");
+      await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", leadOthers, "crumb"));
 
       expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2" });
     },
   );
 
-  it("shows every member Undo unhides, without the keyboard", () => {
-    const deck = deckWith({ select: "pane-1", minimized: ["pane-2"], suspendedTray: ["pane-3"] });
+  it("shows every member Undo unhides, without the keyboard", async () => {
+    const deck = stageDeck(deckWith({ select: "pane-1", minimized: ["pane-2"], suspendedTray: ["pane-3"] }));
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", { kind: "undone", unhide: ["pane-2", "pane-3"] }, "crumb");
-
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
-  });
-
-  it.each(nobodyBack)("ends the team's maximize after %s, so the shape is seen", (_, outcome) => {
-    const deck = deckWith({ select: "pane-1", focus: ["pane-1"] });
-
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", outcome, "crumb");
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", { kind: "undone", unhide: ["pane-2", "pane-3"] }, "crumb"));
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
   });
 
-  it.each(nobodyBack)("writes nothing after %s when no maximize is up", (_, outcome) => {
-    const deck = deckWith({ select: "pane-2" });
+  it.each(nobodyBack)("ends the team's maximize after %s, so the shape is seen", async (_, outcome) => {
+    const deck = stageDeck(deckWith({ select: "pane-1", focus: ["pane-1"] }));
+
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", outcome, "crumb"));
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
+  });
+
+  it.each(nobodyBack)("writes nothing after %s when no maximize is up", async (_, outcome) => {
+    const deck = stageDeck(deckWith({ select: "pane-2" }));
     const before = deck.getSnapshot();
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", outcome, "crumb");
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", outcome, "crumb"));
 
     expect(deck.getSnapshot()).toBe(before);
   });
 });
 
 describe("afterShapeOn after a divider's release past the minimum", () => {
-  it("minimizes each member of the side the machine answered, the selection on the first member left on the grid", () => {
-    const deck = deckWith({ select: "pane-1" });
+  it("minimizes each member of the side the machine answered, the selection on the first member left on the grid", async () => {
+    const deck = stageDeck(deckWith({ select: "pane-1" }));
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", minimized("pane-1", "pane-2"), "divider");
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", minimized("pane-1", "pane-2"), "divider"));
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: ["pane-1", "pane-2"] });
   });
 
-  it("leaves the selection where it is when the member minimized was not selected", () => {
-    const deck = deckWith({ select: "pane-1" });
+  it("leaves the selection where it is when the member minimized was not selected", async () => {
+    const deck = stageDeck(deckWith({ select: "pane-1" }));
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", minimized("pane-3"), "divider");
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", minimized("pane-3"), "divider"));
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-3"] });
   });
 
-  it("keeps the last member on its grid by the one rule a minimize goes by — no other check", () => {
+  it("keeps the last member on its grid by the one rule a minimize goes by — no other check", async () => {
     // Every member answered: the grid keeps the last of them, as View ▸
     // Minimize Agent would.
-    const deck = deckWith({ select: "pane-2" });
+    const deck = stageDeck(deckWith({ select: "pane-2" }));
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", minimized("pane-1", "pane-2", "pane-3"), "divider");
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", minimized("pane-1", "pane-2", "pane-3"), "divider"));
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: ["pane-1", "pane-2"] });
   });
 
-  it("minimizes no one off the grid already, and no one the deck does not have", () => {
-    const deck = deckWith({ select: "pane-1", minimized: ["pane-2"] });
+  it("minimizes no one off the grid already, and no one the deck does not have", async () => {
+    const deck = stageDeck(deckWith({ select: "pane-1", minimized: ["pane-2"] }));
     const before = deck.getSnapshot();
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", minimized("pane-2", "pane-9"), "divider");
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", minimized("pane-2", "pane-9"), "divider"));
 
     expect(deck.getSnapshot()).toBe(before);
   });
 
-  it.each(nobodyBack)("minimizes no one after %s", (_, outcome) => {
-    const deck = deckWith({ select: "pane-1" });
+  it.each(nobodyBack)("minimizes no one after %s", async (_, outcome) => {
+    const deck = stageDeck(deckWith({ select: "pane-1" }));
     const before = deck.getSnapshot();
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", outcome, "divider");
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", outcome, "divider"));
 
     expect(deck.getSnapshot()).toBe(before);
   });
 });
 
 describe("afterShapeOn with a member on loan to the maximize", () => {
-  it("ends the loan with the maximize: the member back on the shelf, the selection off it", () => {
+  it("ends the loan with the maximize: the member back on the shelf, the selection off it", async () => {
     // pane-3 minimized, on loan to team-1's maximize, and selected.
-    const deck = deckWith({ select: "pane-3", focus: ["pane-3"], minimized: ["pane-3"] });
+    const deck = stageDeck(deckWith({ select: "pane-3", focus: ["pane-3"], minimized: ["pane-3"] }));
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", { kind: "applied", step: { kind: "evenGrid" } }, "crumb");
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", { kind: "applied", step: { kind: "evenGrid" } }, "crumb"));
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-3"] });
   });
 
-  it("brings back the lead lead + others stands around though it was on loan, and ends the maximize", () => {
-    const deck = deckWith({ select: "pane-1", focus: ["pane-1"], minimized: ["pane-1"] });
+  it("brings back the lead lead + others stands around though it was on loan, and ends the maximize", async () => {
+    const deck = stageDeck(deckWith({ select: "pane-1", focus: ["pane-1"], minimized: ["pane-1"] }));
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", leadOthers, "crumb");
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", leadOthers, "crumb"));
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
   });
@@ -203,15 +204,15 @@ describe("afterShapeOn beside a member on loan to the maximize, alone on its gri
   /** pane-3 minimized, on loan to team-1's maximize and selected, standing
    * alone — pane-1 and pane-2 minimized: its maximize masked, a plain tile
    * to the person. */
-  const lone = () => deckWith({ select: "pane-3", focus: ["pane-3"], minimized: ["pane-1", "pane-2", "pane-3"] });
+  const lone = () => stageDeck(deckWith({ select: "pane-3", focus: ["pane-3"], minimized: ["pane-1", "pane-2", "pane-3"] }));
 
   it.each<[string, Shaped, string]>([
     ["lead + others stands its lead", leadOthers, "pane-2"],
     ["Undo unhides a member", { kind: "undone", unhide: ["pane-2"] }, "pane-1"],
-  ])("keeps it on the stage when %s beside it — no maximize the person never saw springs up only to send it to the shelf", (_, outcome, still) => {
+  ])("keeps it on the stage when %s beside it — no maximize the person never saw springs up only to send it to the shelf", async (_, outcome, still) => {
     const deck = lone();
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", outcome, "crumb");
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", outcome, "crumb"));
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: [still] });
   });
@@ -221,10 +222,10 @@ describe("afterShapeOn after a tile moved by its header", () => {
   it.each([
     ["moved beside another", { kind: "moved", pane: "pane-3" }],
     ["swapped with another", { kind: "swapped", pane: "pane-3" }],
-  ] as const)("gives the keyboard to the tile %s", (_, step) => {
-    const deck = deckWith({ select: "pane-1" });
+  ] as const)("gives the keyboard to the tile %s", async (_, step) => {
+    const deck = stageDeck(deckWith({ select: "pane-1" }));
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", { kind: "applied", step }, "divider");
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", { kind: "applied", step }, "divider"));
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
   });
@@ -232,11 +233,11 @@ describe("afterShapeOn after a tile moved by its header", () => {
   it.each([
     ["unchanged", { kind: "unchanged" }],
     ["undone", { kind: "undone", unhide: [] }],
-  ] as [string, Shaped][])("leaves the keyboard where it is when the move came back %s", (_, outcome) => {
-    const deck = deckWith({ select: "pane-1" });
+  ] as [string, Shaped][])("leaves the keyboard where it is when the move came back %s", async (_, outcome) => {
+    const deck = stageDeck(deckWith({ select: "pane-1" }));
     const before = deck.getSnapshot();
 
-    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", outcome, "divider");
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", outcome, "divider"));
 
     expect(deck.getSnapshot()).toBe(before);
   });

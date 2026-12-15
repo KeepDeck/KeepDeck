@@ -1,0 +1,37 @@
+import { describe, expect, it } from "vitest";
+import { deckWith } from "../../presentation/deckSteps.test-support";
+import { minimizeOn } from "../../presentation/stage/minimize";
+import { stageDeck } from "../deckWrites.test-support";
+
+const LAST_VISIBLE = { kind: "lastVisible" } as const;
+
+describe("minimizeOn a member on loan to the maximize", () => {
+  it("ends the loan: the maximize ended, the member back on the shelf for the reason it kept, no minimize asked", async () => {
+    // pane-3 minimized, on loan to team-1's maximize, and selected.
+    const deck = stageDeck(deckWith({ select: "pane-3", focus: ["pane-3"], minimized: ["pane-3"] }));
+
+    expect(await deck.write((steps) => minimizeOn(steps, "ws-1", "pane-3"))).toBeNull();
+
+    // The selection goes to the first member on the grid, in the deck's
+    // order, as a member minimized away leaves it. Still minimized: a
+    // minimize asked of it would have taken its reason off.
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-3"] });
+  });
+
+  it("keeps a sleeper's reason: it goes back to the shelf asleep, and only asleep", async () => {
+    const deck = stageDeck(deckWith({ select: "pane-1", focus: ["pane-3"], suspendedTray: ["pane-3"] }));
+
+    expect(await deck.write((steps) => minimizeOn(steps, "ws-1", "pane-3"))).toBeNull();
+
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", suspendedTray: ["pane-3"] });
+  });
+
+  it("refuses it as the last on its grid, the others off it", async () => {
+    const deck = stageDeck(deckWith({ focus: ["pane-3"], minimized: ["pane-1", "pane-2", "pane-3"] }));
+    const before = deck.getSnapshot();
+
+    expect(await deck.write((steps) => minimizeOn(steps, "ws-1", "pane-3"))).toEqual(LAST_VISIBLE);
+
+    expect(deck.getSnapshot()).toBe(before);
+  });
+});
