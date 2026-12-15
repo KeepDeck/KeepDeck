@@ -971,9 +971,12 @@ fn cancel(state: &mut State, pane: PaneId) {
         Stage::Held { .. } => Stage::Check,
         stage => again(stage, same.then_some(fact), chose(Some(row))),
     };
+    // A new attempt, too: an ask about the last instance's finds nothing.
     if !same {
+        let run = RunId(state.mint_op());
         if let Some(row) = state.starts.rows.get_mut(&pane) {
             row.debt = None;
+            row.run = run;
         }
     }
     reset(state, pane, |_| stage);
@@ -1336,9 +1339,9 @@ pub fn wake(state: &mut State, ask: AskId, pane: PaneId, fx: &mut Fx) {
 /// The person asks again for the plan of the attempt `run` whose build
 /// failed: built again, as before — for the pane as it is now, and its way
 /// only while that way still fits it. Asked while a step of that attempt is
-/// out, the ask joins it; any other attempt, one not held by its plan, a
-/// fork's plan, which only its fork makes, a conversation chosen by name
-/// that the pane no longer has, or one nothing owes the pane any more, is
+/// out, the ask joins it; any other attempt — the last instance's among
+/// them — one not held by its plan, a fork's plan, which only its fork
+/// makes, or a conversation chosen by name that the pane no longer has, is
 /// not found.
 pub fn retry_plan(state: &mut State, ask: AskId, pane: PaneId, run: RunId, fx: &mut Fx) {
     let Some(known) = state.starts.rows.get(&pane).filter(|row| row.run == run).cloned() else {
@@ -1350,10 +1353,8 @@ pub fn retry_plan(state: &mut State, ask: AskId, pane: PaneId, run: RunId, fx: &
     let Stage::Held { cause: Hold::PlanFailed { mode } } = &known.stage else {
         return fx.answer(ask, Answer::refused(Refusal::NotFound));
     };
-    // A fork's plan is the fork's to make: nothing here makes it again. One
-    // carrying a conversation on that nothing owes the pane any more — the
-    // last instance's — waits for a new choice.
-    if *mode == PlanMode::Fork || (matches!(mode, PlanMode::Resume { .. }) && known.debt.is_none()) {
+    // A fork's plan is the fork's to make: nothing here makes it again.
+    if *mode == PlanMode::Fork {
         return fx.answer(ask, Answer::refused(Refusal::NotFound));
     }
     // Built again for the pane as it is now, its way only while it still

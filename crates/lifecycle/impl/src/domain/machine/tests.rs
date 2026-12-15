@@ -5943,6 +5943,7 @@ fn another_instance_of_a_pane_continued_by_name_waits_for_a_new_choice_whatever_
         assert!(matches!(sim.stage(pane), Some(Stage::Held { cause: Hold::PlanFailed { .. } })), "same conversation: {same_conversation}: {:?}", sim.stage(pane));
         let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(pane), run });
         assert_eq!(sim.refusal(retry), Some(Refusal::NotFound), "same conversation: {same_conversation}: the last instance's attempt");
+        assert_ne!(sim.row(pane).map(|row| row.run), Some(run), "same conversation: {same_conversation}: another attempt");
         assert!(sim.steps(pane).is_empty(), "same conversation: {same_conversation}: on screen, nothing starts by itself: {:?}", sim.steps(pane));
     }
 }
@@ -6101,6 +6102,36 @@ fn a_plan_made_again_carries_on_only_a_conversation_the_pane_still_has_here() {
         let plans = sim.steps(1);
         assert!(matches!(&plans[..], [due] if matches!(&due.cmd, Cmd::PreparePlan { mode, .. } if *mode == wanted)), "{case}: decided again by the pane as it is: {plans:?}");
     }
+}
+
+#[test]
+fn a_plan_carrying_its_conversation_on_that_failed_is_built_again_when_asked_though_nothing_is_owed() {
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| {
+        on_screen(facts);
+        let pane = facts.panes.get_mut(&PaneId(1)).expect("pane 1");
+        pane.idle = StartIdle::Waking { origin: WakeOrigin::Manual, from: None };
+        pane.conversation = Some(conversation());
+    });
+    sim.apply(|cmd| is_probe(cmd) && for_pane(cmd, 1));
+    let plan = sim.steps(1).remove(0).id;
+    sim.apply(|cmd| is_plan(cmd) && for_pane(cmd, 1));
+    sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 1));
+    sim.pane_facts(1, |pane| {
+        pane.idle = StartIdle::Ready;
+        pane.plan = Some(plan);
+    });
+    let manual = resumed_by(WakeOrigin::Manual);
+    assert_eq!(sim.stage(1), Some(&Stage::Built { plan, mode: manual.clone() }));
+    assert_eq!(sim.row(1).and_then(|row| row.debt), None, "woken without its start owing it");
+    sim.pane_facts(1, |pane| pane.input = 2);
+    sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), prepared(PlanResult::Failed));
+    assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::PlanFailed { mode: manual.clone() } }));
+    let run = sim.row(1).map(|row| row.run).expect("its row");
+    let ask = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run });
+    let retry = sim.accepted_op(ask);
+    let plans = sim.steps(1);
+    assert!(matches!(&plans[..], [due] if due.id.op == retry && matches!(&due.cmd, Cmd::PreparePlan { mode, .. } if *mode == manual)), "the same conversation: {plans:?}");
 }
 
 #[test]
