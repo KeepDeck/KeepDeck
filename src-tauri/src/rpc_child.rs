@@ -1883,8 +1883,9 @@ printf '%s\n' 'not-json'
     /// A server that ends as its first argument says — `eof`: when its stdin
     /// closes, saying so in `<tag>.end`; `deaf`: never by itself; `mute`:
     /// never, and its request gets no answer; `heir`: never, and it leaves a
-    /// process holding its stderr open, that process's pid in `<tag>.heir` —
-    /// with its own pid in `<tag>.pid`.
+    /// process holding its stderr open, that process's pid in `<tag>.heir`,
+    /// written by that process once it has left the server's group — with
+    /// the server's own pid in `<tag>.pid`.
     const ENDINGS: &str = r#"#!/bin/sh
 printf '%s\n' $$ > "${0%/*}/$2.tmp" && /bin/mv "${0%/*}/$2.tmp" "${0%/*}/$2.pid"
 IFS= read -r _line && printf '%s\n' '{"id":1,"result":{}}'
@@ -1904,12 +1905,10 @@ if [ "$1" = eof ]; then
   exit 0
 fi
 if [ "$1" = heir ]; then
-  /usr/bin/perl -e 'setpgrp(0, 0); exec @ARGV' /bin/sleep 5 &
+  /usr/bin/perl -e 'setpgrp(0, 0); open(my $f, ">", "$ARGV[0].tmp") or die; print $f "$$\n"; close $f; rename("$ARGV[0].tmp", $ARGV[0]) or die; exec "/bin/sleep", "30"' "${0%/*}/$2.heir" &
 fi
 if [ "$1" = kin ]; then
   /bin/sleep 60 &
-fi
-if [ "$1" = heir ] || [ "$1" = kin ]; then
   printf '%s\n' $! > "${0%/*}/$2.tmp" && /bin/mv "${0%/*}/$2.tmp" "${0%/*}/$2.heir"
 fi
 exec /bin/sleep 60
