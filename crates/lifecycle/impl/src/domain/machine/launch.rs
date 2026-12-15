@@ -220,17 +220,16 @@ pub fn admit(state: &mut State, ask: AskId, permit: PermitId, owner: LaunchOwner
     }
     let workspace = given.workspace.clone();
     // A pane the machine brings up is admitted only as the launch its start
-    // hands over.
-    if state.starts.facts.is_some() && owner.pane().is_some() && !super::start::can_admit(state, permit, &owner, dir.as_ref()) {
-        return refused(fx, ask, Refusal::TargetLeaving);
-    }
-    if let Some(refusal) = blocked(state, &workspace, Some(&owner), dir.as_ref()) {
+    // hands over. Two permits for one pane, both leased before either was
+    // spent: only the first admission goes.
+    let refusal = if state.starts.facts.is_some() && owner.pane().is_some() && !super::start::can_admit(state, permit, &owner, dir.as_ref()) {
+        Some(Refusal::TargetLeaving)
+    } else {
+        blocked(state, &workspace, Some(&owner), dir.as_ref()).or_else(|| pane_busy(state, &owner).then_some(Refusal::Busy))
+    };
+    if let Some(refusal) = refusal {
+        super::start::turned_away(state, permit);
         return refused(fx, ask, refusal);
-    }
-    // Two permits for one pane, both leased before either was spent: only
-    // the first admission goes.
-    if pane_busy(state, &owner) {
-        return refused(fx, ask, Refusal::Busy);
     }
     state.permits.remove(&permit);
     let (n, next) = state.next.attempt.next();

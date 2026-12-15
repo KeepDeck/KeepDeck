@@ -179,13 +179,15 @@ pub enum Stage {
 }
 
 /// A launch handed to the terminal: by the command `open`, from the plan
-/// `plan` made `mode`'s way.
+/// `plan` made `mode`'s way, at the size measured for the pane's size
+/// inputs numbered `epoch`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Launch {
     pub open: CommandId,
     pub plan: CommandId,
     pub mode: PlanMode,
+    pub epoch: u32,
 }
 
 /// What holds a pane down past its start.
@@ -200,6 +202,10 @@ pub enum Hold {
     PutBackRefused,
     /// Its plan could not be made; the person may ask again.
     PlanFailed { mode: PlanMode },
+    /// The plan it was given — its fork's, or a conversation chosen by name
+    /// — is not the pane's any more, and nothing here makes it again: only
+    /// a new choice of the person's brings it up.
+    Choose { mode: PlanMode },
     /// Its launch was refused before the terminal had it: not opened again
     /// by itself.
     OpenFailed,
@@ -373,7 +379,7 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if unseen || row.is_some_and(|row| row.ahead_of(facts, pane)) {
         return wait(Cause::Facts);
     }
-    if let Some(decision) = row.and_then(|row| launching(state, pane, row, fact)) {
+    if let Some(decision) = row.and_then(|row| launching(state, pane, row, fact).or_else(|| unheld(state, pane, row, fact))) {
         return decision;
     }
     // Whatever else holds it, what was asked or made for a pane that is not
@@ -451,8 +457,7 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if let Some((cause, edit)) = edit {
         return if in_flight { wait(Cause::InFlight) } else { then(cause, NextStart::SetWake(edit)) };
     }
-    let asked = debt.is_some() || matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
-    if facts.active.as_ref() != Some(&fact.workspace) && !asked && fact.slot == Slot::Empty {
+    if inactive(facts, row, fact) {
         return wait(Cause::Inactive);
     }
     if let Some(cause) = shown(&fact.slot) {
@@ -470,11 +475,11 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
 /// A launch being handed to the page, or admitted, goes on as the launch it
 /// is, whatever would hold a new start back. Its own slot shows the page
 /// has it, whatever its answer says yet. Before the page has it, a launch
-/// whose permit lapsed, or whose pane is no longer the one it was opened
-/// for, has its permit taken back; the link to its open stays until the
-/// open's outcome, so no second launch goes out before it. Once the page
-/// has it, another instance of the pane is another pane: its start begins
-/// anew.
+/// whose pane is no longer the one it was opened for has its permit taken
+/// back — a permit given back otherwise is let go of by [`reconcile`]; the
+/// link to its open stays until the open's outcome, so no second launch
+/// goes out before it. Once the page has it, another instance of the pane
+/// is another pane: its start begins anew.
 fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPane>) -> Option<Decision> {
     let cause = fact.and_then(|fact| shown(&fact.slot)).unwrap_or(Cause::Starting);
     let another = fact.is_some_and(|fact| row.target.as_ref().is_some_and(|target| target.workspace != fact.workspace || target.instance != fact.instance));
@@ -484,7 +489,7 @@ fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPan
             if !handed && fact.and_then(|fact| fact.slot.open()) == Some(launch.open) {
                 return Some(then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: *permit, handed: true })));
             }
-            let lapsed = permit.is_some_and(|permit| !state.permits.contains_key(&permit) || (!handed && !admissible(state, pane, row, fact, launch)));
+            let lapsed = permit.is_some() && !handed && !admissible(state, pane, row, fact, launch);
             Some(if lapsed { then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: None, handed: *handed })) } else { wait(cause) })
         }
         Stage::Started { .. } => Some(wait(cause)),
@@ -503,14 +508,54 @@ fn shown(slot: &Slot) -> Option<Cause> {
     }
 }
 
-/// The pane is still the one the launch was opened for: live, as its start
-/// named it, holding its plan, its slot free — facts that do not show the
-/// hand-off yet read it free — or the launch's own.
+/// Nothing asked for the pane, its slot empty, and its workspace not the
+/// one on screen: it waits to be.
+fn inactive(facts: &StartFacts, row: Option<&StartRow>, fact: &StartPane) -> bool {
+    let asked = row.is_some_and(|row| row.debt.is_some()) || matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
+    facts.active.as_ref() != Some(&fact.workspace) && !asked && fact.slot == Slot::Empty
+}
+
+/// The slot is free for the launch: empty — facts that do not show the
+/// hand-off yet read it so — or its own, starting.
+fn free_for(slot: &Slot, launch: &Launch) -> bool {
+    *slot == Slot::Empty || *slot == Slot::Starting { open: launch.open }
+}
+
+/// The pane is still the one the launch was opened for, and would still be
+/// brought up now: live, as its start named it, on screen or asked for,
+/// holding its plan, at the size its open was measured at, its slot free
+/// for it.
 fn admissible(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPane>, launch: &Launch) -> bool {
-    let Some(fact) = fact else { return false };
+    let (Some(facts), Some(fact)) = (state.starts.facts.as_ref(), fact) else { return false };
     let named = row.target.as_ref().is_some_and(|target| target.workspace == fact.workspace && target.instance == fact.instance && target.input == fact.input);
-    let slot = fact.slot == Slot::Empty || fact.slot.open() == Some(launch.open);
-    named && slot && fact.plan == Some(launch.plan) && pane_phase(state, &pane) == Some(PanePhase::Live)
+    named
+        && free_for(&fact.slot, launch)
+        && fact.plan == Some(launch.plan)
+        && fact.size_epoch == launch.epoch
+        && !inactive(facts, Some(row), fact)
+        && pane_phase(state, &pane) == Some(PanePhase::Live)
+}
+
+/// A permit is held only for the launch it was taken for, at the size that
+/// launch is measured at: once it lapsed, or the pane's plan or owner moved
+/// under it, or its size inputs moved since it was measured — or since its
+/// second measure was asked — it goes back, the measure asked under it with
+/// it, and the start is measured anew from the first. Its own measure out
+/// does not keep it.
+fn unheld(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPane>) -> Option<Decision> {
+    let (Stage::Leased { plan, mode, permit } | Stage::Measured { plan, mode, permit, .. }) = &row.stage else { return None };
+    let fact = fact?;
+    let sized = match (&row.stage, step_cmd(state, row)) {
+        (Stage::Measured { epoch, .. }, _) | (_, Some(Cmd::Measure { epoch, .. })) => Some(*epoch),
+        _ => None,
+    };
+    let stands = holds(state, *permit, pane, fact) && fact.plan == Some(*plan) && fits(mode, fact) && sized.is_none_or(|epoch| epoch == fact.size_epoch);
+    (!stands).then(|| then(Cause::Ready, NextStart::Move(Stage::Built { plan: *plan, mode: mode.clone() })))
+}
+
+/// The command the row's step has out.
+fn step_cmd<'a>(state: &'a State, row: &StartRow) -> Option<&'a Cmd> {
+    row.step.and_then(|step| state.ops.get(&step)).and_then(|op| op.sent.first()).map(|sent| &sent.cmd)
 }
 
 /// Who the pane's launch is for, and the folder it is let into: its own
@@ -531,9 +576,9 @@ fn holds(state: &State, permit: PermitId, pane: PaneId, fact: &StartPane) -> boo
 
 /// A launch of a pane brought up here is admitted only as the launch its
 /// start hands over: under the permit the start holds for it, its slot
-/// free or its own, the pane live — and, before the page is known to have
-/// it, the pane, its plan and its folder still the ones it was opened for.
-/// Once the page has it, the facts moving on take nothing back.
+/// free for it, the pane live — and, before the page is known to have it,
+/// the pane still one it would bring up, as it was opened for, in the same
+/// folder. Once the page has it, the facts moving on take nothing back.
 pub fn can_admit(state: &State, permit: PermitId, owner: &LaunchOwner, dir: Option<&Dir>) -> bool {
     let Some(pane) = owner.pane() else { return true };
     let Some(row) = state.starts.rows.get(&pane) else { return false };
@@ -543,10 +588,20 @@ pub fn can_admit(state: &State, permit: PermitId, owner: &LaunchOwner, dir: Opti
         return false;
     }
     if *handed {
-        let slot = fact.is_none_or(|fact| fact.slot == Slot::Empty || fact.slot.open() == Some(launch.open));
+        let slot = fact.is_none_or(|fact| free_for(&fact.slot, launch));
         return slot && pane_phase(state, &pane) == Some(PanePhase::Live);
     }
     admissible(state, pane, row, fact, launch) && fact.is_some_and(|fact| launch_target(pane, fact) == (owner.clone(), dir.cloned()))
+}
+
+/// The launch its start handed over was turned away at its door: it is let
+/// in at once or never, so its permit is spent — a knock later finds none.
+/// A permit no start holds for its launch is not spent here.
+pub fn turned_away(state: &mut State, permit: PermitId) {
+    let holds = |row: &StartRow| matches!(row.stage, Stage::Opening { permit: Some(held), .. } if held == permit);
+    if state.starts.rows.values().any(holds) {
+        launch::release(state, permit);
+    }
 }
 
 /// The launch its start handed over is admitted, as `attempt`: the pane is
@@ -632,15 +687,9 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
                 None => then(Cause::Ready, NextStart::Lease),
             }
         }
-        // A permit lapsed, or one for another launch than the pane's now,
-        // goes back: measured anew from the first.
-        Stage::Leased { plan, mode, permit } | Stage::Measured { plan, mode, permit, .. } if !holds(state, *permit, pane, fact) => {
-            then(Cause::Ready, NextStart::Move(Stage::Built { plan: *plan, mode: mode.clone() }))
-        }
+        // Under a permit that stands — see `unheld`: measured again, then
+        // opened.
         Stage::Leased { permit, .. } => then(Cause::Ready, NextStart::Measure(Pass::After { permit: *permit })),
-        // Its size moved since it was measured under its permit: the permit
-        // goes back, and it is measured anew.
-        Stage::Measured { plan, mode, epoch, .. } if fact.size_epoch != *epoch => then(Cause::Ready, NextStart::Move(Stage::Built { plan: *plan, mode: mode.clone() })),
         Stage::Measured { .. } => then(Cause::Ready, NextStart::Open),
         // Read before anything else of the pane: see `launching`.
         Stage::Opening { .. } | Stage::Started { .. } => wait(Cause::Starting),
@@ -649,7 +698,7 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
                 Hold::MissingDir { .. } => Cause::MissingDir,
                 Hold::WakeFailed => Cause::WakeFailed,
                 Hold::PutBackRefused => Cause::PutBackRefused,
-                Hold::PlanFailed { .. } => Cause::PlanFailed,
+                Hold::PlanFailed { .. } | Hold::Choose { .. } => Cause::PlanFailed,
                 Hold::OpenFailed => Cause::Failed,
             };
             // A wake by request that failed puts the pane back down where
@@ -700,9 +749,9 @@ fn asked_by(mode: &PlanMode, person: bool) -> PlanMode {
 /// is looked at anew.
 fn again(stage: &Stage, fact: Option<&StartPane>, chosen: bool) -> Stage {
     match mode_of(stage) {
-        Some(PlanMode::Fork) => Stage::Held { cause: Hold::PlanFailed { mode: PlanMode::Fork } },
+        Some(PlanMode::Fork) => Stage::Held { cause: Hold::Choose { mode: PlanMode::Fork } },
         Some(mode) if fact.is_some_and(|fact| fits(mode, fact)) => Stage::Build { mode: mode.clone() },
-        Some(mode @ PlanMode::Resume { .. }) if chosen => Stage::Held { cause: Hold::PlanFailed { mode: mode.clone() } },
+        Some(mode @ PlanMode::Resume { .. }) if chosen => Stage::Held { cause: Hold::Choose { mode: mode.clone() } },
         _ => Stage::Check,
     }
 }
@@ -867,6 +916,7 @@ pub fn reconcile(state: &mut State) {
     let Some(facts) = &state.starts.facts else { return };
     let left: Vec<PaneId> = state.starts.rows.keys().copied().filter(|&pane| gone(state, facts, pane)).collect();
     let live: BTreeSet<OpId> = state.ops.keys().copied().collect();
+    let out: BTreeSet<PermitId> = state.permits.keys().copied().collect();
     let Starts { facts: Some(facts), rows } = &mut state.starts else { return };
     let mut freed = Vec::new();
     rows.retain(|&pane, row| {
@@ -880,6 +930,14 @@ pub fn reconcile(state: &mut State) {
         // A step kept past its answer ends with its operation.
         if row.step.is_some_and(|step| !live.contains(&step)) {
             row.step = None;
+        }
+        // A permit given back — lapsed, let go of by its holder, taken with
+        // its pane's team — lets the launch in no more, whatever holds the
+        // pane: its open stays out as it was.
+        if let Stage::Opening { permit, .. } = &mut row.stage {
+            if permit.is_some_and(|held| !out.contains(&held)) {
+                *permit = None;
+            }
         }
         // Named from the first facts that agree with it: a pane seated with
         // a plan of another operation's has no step of its own to name it.
@@ -1011,16 +1069,26 @@ fn reset(state: &mut State, pane: PaneId, to: impl FnOnce(&Stage) -> Stage) {
 
 /// The start moves on by what its last step found. A hold that only a new
 /// ask lifts, or a launch the page has, ends what the pane was owed; a
-/// permit the start no longer holds goes back.
+/// permit the start no longer holds goes back, and the measure asked under
+/// it with it: an answer that comes anyway finds no step.
 fn moved(state: &mut State, pane: PaneId, stage: Stage) {
+    let Some(row) = state.starts.rows.get(&pane) else { return };
+    let freed = permit_of(&row.stage).filter(|&permit| permit_of(&stage) != Some(permit));
+    let under = |permit: PermitId| matches!(step_cmd(state, row), Some(Cmd::Measure { pass: Pass::After { permit: of }, .. }) if *of == permit);
+    let measure = freed.filter(|&permit| under(permit)).and(row.step);
     let Some(row) = state.starts.rows.get_mut(&pane) else { return };
     if matches!(stage, Stage::Held { cause: Hold::MissingDir { .. } | Hold::WakeFailed | Hold::PutBackRefused } | Stage::Opening { handed: true, .. }) {
         row.debt = None;
     }
-    let held = permit_of(&row.stage);
     row.stage = stage;
-    if let Some(permit) = held.filter(|&permit| permit_of(&row.stage) != Some(permit)) {
+    if measure.is_some() {
+        row.step = None;
+    }
+    if let Some(permit) = freed {
         launch::release(state, permit);
+    }
+    if let Some(step) = measure {
+        super::finish(state, step);
     }
 }
 
@@ -1073,7 +1141,7 @@ fn issue(state: &mut State, pane: PaneId, id: OpId, next: &NextStart) {
         NextStart::Open => {
             let Stage::Measured { plan, mode, permit, cols, rows: lines, epoch } = row.stage.clone() else { unreachable!("opened once measured") };
             let (owner, dir) = launch_target(pane, fact);
-            row.stage = Stage::Opening { launch: Launch { open: CommandId { op: id, index: 0 }, plan, mode: mode.clone() }, permit: Some(permit), handed: false };
+            row.stage = Stage::Opening { launch: Launch { open: CommandId { op: id, index: 0 }, plan, mode: mode.clone(), epoch }, permit: Some(permit), handed: false };
             Cmd::OpenPane { target, plan, mode, permit, owner, dir, cols, rows: lines, epoch }
         }
         NextStart::Wait | NextStart::Cancel | NextStart::Drop | NextStart::PutBack | NextStart::Lease | NextStart::Move(_) => unreachable!("not a command: {next:?}"),
@@ -1144,10 +1212,12 @@ pub fn step_answered(state: &mut State, id: OpId) {
 /// The answer to a measure of the pane's first size, as of its size inputs
 /// numbered `epoch`. Before its permit, a size known for that epoch lets it
 /// be let in; under its permit — still out — a size known for that epoch is
-/// the one it opens at, and one lapsed starts it over from the first.
-/// Anything else — not known yet, not read, for another epoch, refused —
-/// waits for its size inputs to move, its permit going back. A measure of a
-/// plan or a permit the start has left moves nothing. The permit it frees.
+/// the one it opens at, and one lapsed starts it over from the first. Not
+/// carried out, it waits for the facts that show why — under its permit,
+/// the permit going back and the start over from the first. Anything else —
+/// not known yet, not read, for another epoch, refused — waits for its size
+/// inputs to move, its permit going back. A measure of a plan or a permit
+/// the start has left moves nothing. The permit it frees.
 fn measured(row: &mut StartRow, plan: CommandId, pass: Pass, epoch: u32, outcome: Outcome, permits: &BTreeMap<PermitId, Permit>) -> Option<PermitId> {
     let (at, mode) = planned(&row.stage)?;
     let mode = mode.clone();
@@ -1163,7 +1233,9 @@ fn measured(row: &mut StartRow, plan: CommandId, pass: Pass, epoch: u32, outcome
     let grid = match outcome {
         Outcome::Start { result: StartResult::Stale { seq } } => {
             row.wait_seq = Some(seq);
-            return None;
+            held?;
+            row.stage = Stage::Built { plan, mode };
+            return held;
         }
         Outcome::Start { result: StartResult::Measured { result: MeasureResult::Grid { cols, rows, epoch: measured } } } if measured == epoch => Some((cols, rows)),
         _ => None,
@@ -1337,9 +1409,8 @@ pub fn wake(state: &mut State, ask: AskId, pane: PaneId, fx: &mut Fx) {
 /// failed: built again, as before — for the pane as it is now, and its way
 /// only while that way still fits it. Asked while a step of that attempt is
 /// out, the ask joins it; any other attempt — the last instance's among
-/// them — one not held by its plan, a fork's plan, which only its fork
-/// makes, or a conversation chosen by name that the pane no longer has, is
-/// not found.
+/// them — one not held by its failed plan, one held for a new choice, or a
+/// conversation chosen by name that the pane no longer has, is not found.
 pub fn retry_plan(state: &mut State, ask: AskId, pane: PaneId, run: RunId, fx: &mut Fx) {
     let Some(known) = state.starts.rows.get(&pane).filter(|row| row.run == run).cloned() else {
         return fx.answer(ask, Answer::refused(Refusal::NotFound));
@@ -1350,10 +1421,6 @@ pub fn retry_plan(state: &mut State, ask: AskId, pane: PaneId, run: RunId, fx: &
     let Stage::Held { cause: Hold::PlanFailed { mode } } = &known.stage else {
         return fx.answer(ask, Answer::refused(Refusal::NotFound));
     };
-    // A fork's plan is the fork's to make: nothing here makes it again.
-    if *mode == PlanMode::Fork {
-        return fx.answer(ask, Answer::refused(Refusal::NotFound));
-    }
     // Built again for the pane as it is now, its way only while it still
     // fits; a conversation chosen by name and gone waits for a new choice.
     let still = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).is_some_and(|fact| fits(mode, fact));
