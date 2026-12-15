@@ -167,13 +167,15 @@ fn missing_command_is_handled() {
 /// terminal: no end of input for the terminal to echo into the output.
 #[test]
 fn a_handle_dropped_while_the_child_runs_puts_no_echo_in_the_output() {
-    // The child runs on until the test lets it go, by a file it waits for.
+    // The child runs on until the test lets it go, by a file it waits for —
+    // ten seconds at most, should the test fail before it writes it.
     let go = std::env::temp_dir().join(format!("keepdeck-pty-go-{}", std::process::id()));
+    let _ = std::fs::remove_file(&go);
     let (session, rx) = spawn(spec(
         "sh",
         &[
             "-c",
-            r#"printf READY; while [ ! -e "$1" ]; do sleep 0.05; done; printf child-ok"#,
+            r#"printf READY; i=0; while [ ! -e "$1" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; printf child-ok"#,
             "sh",
             go.to_str().expect("a UTF-8 temp path"),
         ],
