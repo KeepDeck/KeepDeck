@@ -13,7 +13,7 @@
  */
 import { findPane, findWorkspace, hiddenBy, stagePanes, type DeckState } from "../../domain/deck";
 import { teamAsk } from "./frameKey";
-import { loneLoan, onLoan, resolveSelectedPaneId, standsOnGrid, visiblePanes } from "./onStage";
+import { loneLoan, onLoan, resolveSelectedPaneId } from "./onStage";
 
 /** The steps a pane is brought back by, over the deck they are taken on:
  * each reason it is hidden taken off, the spotlight given back, the pane
@@ -92,23 +92,13 @@ export function endMaximizeOn(steps: SpotlightSteps, workspaceId: string, teamId
  * `paneId`'s grid's spotlight flipped: taken, or given back when it holds
  * it. A member on loan to the maximize (`onLoan`) whose loan this ends —
  * the spotlight given back, or taken by another — goes back to the shelf
- * for the reasons it kept; when it held the selection, the selection goes
- * to the first member standing on the grid in the deck's order, as a
- * member minimized away leaves it, so the keys go where the person sees.
- * The one way the stage moves a spotlight: no end of a loan is left to a
- * caller to repair.
+ * for the reasons it kept; the selection goes where the stage then shows,
+ * in the same change (`stage/selection.ts`), so the keys go where the
+ * person sees. The one way the stage moves a spotlight: no end of a loan
+ * is left to a caller to repair.
  */
 export function flipSpotlightOn(steps: SpotlightSteps, workspaceId: string, paneId: string): void {
-  const before = steps.getSnapshot().viewByWs[workspaceId];
   steps.spotlight(workspaceId, paneId);
-  const { workspaces, viewByWs } = steps.getSnapshot();
-  const view = viewByWs[workspaceId];
-  const selected = before?.select;
-  const ws = findWorkspace(workspaces, workspaceId);
-  // Only a loan this flip ended takes the selected member off its grid.
-  if (selected === undefined || ws === undefined || !standsOnGrid(before, selected) || standsOnGrid(view, selected)) return;
-  const first = visiblePanes(stagePanes(ws, view), view)[0];
-  if (first !== undefined) steps.selectPane(workspaceId, first.id);
 }
 
 /** Keep a member on loan to its grid's maximize (`onLoan`) on the stage:

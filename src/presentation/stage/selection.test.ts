@@ -136,6 +136,15 @@ describe("deckTransition — the deck's transition with its selection settled in
     expect(selectedAfter(deckOn({ ...ON_TEAM_2, select: "a-4", minimized: ["a-2", "a-3"] }), ...tray)).toBeUndefined();
   });
 
+  it("moves the highlight to the maximize taken over it, off a loan the maximize given back ends, and leaves one still shown", () => {
+    const flip = (paneId: string) => ({ type: "toggleFocus", wsId: "a", paneId }) as const;
+    expect(selectedAfter(deckOn({ ...ON_TEAM_2, select: "a-2" }), flip("a-3"))).toBe("a-3");
+    // a-3 on loan to its own maximize: given back, it goes to the shelf.
+    expect(selectedAfter(deckOn({ ...ON_TEAM_2, select: "a-3", focus: ["a-3"], minimized: ["a-3"] }), flip("a-3"))).toBe("a-2");
+    expect(selectedAfter(deckOn({ ...ON_TEAM_2, select: "a-3", focus: ["a-3"] }), flip("a-3"))).toBe("a-3");
+    expect(selectedAfter(deckOn(ON_TEAM_2), flip("a-3"))).toBeUndefined();
+  });
+
   it("keeps the selection a step wrote before the transition that shows it — a pane highlighted while still minimized, then brought back", () => {
     // A step may highlight a pane still minimized, then bring it back.
     const start = deckOn({ ...ON_TEAM_2, minimized: ["a-3"] });

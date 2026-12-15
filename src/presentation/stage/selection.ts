@@ -16,9 +16,11 @@ import { shownSelection } from "./onStage";
 /** The workspace whose selection `action` settles in `next`, the deck it
  * made — and whether the person lands on it (a workspace put on screen, a
  * team opened: given the first pane shown when it had none) — or null for
- * a transition that moves nobody off the stage. A pane brought back off
- * the shelf moves nobody: the selection stays where it stood, as an Undo
- * that brings panes back without the keyboard leaves it. */
+ * a transition that moves nobody off the stage. A maximize taken moves
+ * the rest of its grid off it, and one given back ends a loan it held; a
+ * pane brought back off the shelf moves nobody: the selection stays where
+ * it stood, as an Undo that brings panes back without the keyboard leaves
+ * it. */
 function settledBy(next: DeckState, action: DeckAction): { wsId: string; landing: boolean } | null {
   switch (action.type) {
     case "selectWorkspace":
@@ -33,6 +35,7 @@ function settledBy(next: DeckState, action: DeckAction): { wsId: string; landing
       return next.viewByWs[action.wsId]?.minimized?.includes(action.paneId) ? { wsId: action.wsId, landing: false } : null;
     case "closeAgent":
     case "moveSuspendedToTray":
+    case "toggleFocus":
       return { wsId: action.wsId, landing: false };
     default:
       return null;
