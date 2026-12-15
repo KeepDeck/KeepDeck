@@ -10,6 +10,8 @@ description = "Git worktree provisioning for KeepDeck agent isolation."
 keepdeck-env = { path = "../keepdeck-env" }
 # The durable write of the user's exclude file, shared with the app.
 keepdeck-fs = { path = "../keepdeck-fs" }
+# Each git runs as a helper: its own process group, stopped at the app's exit.
+keepdeck-proc = { path = "../keepdeck-proc" }
 
 [dev-dependencies]
 # Integration tests pin the augmented PATH before mutating the process PATH.

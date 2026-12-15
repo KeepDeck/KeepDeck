@@ -196,9 +196,11 @@ where
 /// Both pipes are read on their own threads: reading stdout on this thread
 /// would block for as long as a stuck child keeps the pipe open, past any
 /// deadline; the threads block instead, and this thread only waits on
-/// channels with timeouts. The child leads its own process group so a kill
-/// reaches git's children too — a diff driver, a filter, a hook — which a
-/// kill of git alone left running, holding the pipes open.
+/// channels with timeouts. The child is a helper ([`keepdeck_proc`]): it
+/// leads its own process group, so a kill reaches git's children too — a
+/// diff driver, a filter, a hook — which a kill of git alone left running,
+/// holding the pipes open; and the app's exit stops it, as it stops a
+/// provisioning run on no clock.
 fn run(
     mut command: Command,
     shown: Vec<String>,
@@ -210,12 +212,7 @@ fn run(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    let mut child = command.spawn().map_err(GitError::Spawn)?;
+    let mut child = keepdeck_proc::spawn(&mut command).map_err(GitError::Spawn)?;
     let started = Instant::now();
 
     let mut stderr = child.stderr.take().expect("stderr was piped");
@@ -249,7 +246,7 @@ fn run(
         None => Some(stdout_rx.recv().unwrap_or((Vec::new(), None))),
     };
     let Some((mut buf, read_error)) = streamed else {
-        kill_tree(&mut child);
+        child.kill_tree();
         let _ = child.wait();
         return Err(GitError::Timeout {
             args: shown,
@@ -285,7 +282,7 @@ fn run(
     let status = match wait_until(&mut child, bound) {
         Some(status) => status,
         None => {
-            kill_tree(&mut child);
+            child.kill_tree();
             let _ = child.wait();
             if truncated {
                 // Ours to forgive: the child was cut off, not failing.
@@ -347,29 +344,6 @@ fn wait_until(child: &mut Child, deadline: Option<Instant>) -> Option<ExitStatus
         std::thread::sleep(nap);
         nap = (nap * 2).min(Duration::from_millis(20));
     }
-}
-
-/// Kill the child and everything in its process group. Whether the child
-/// was there to kill: `false` means it had already gone, and its own exit
-/// counts.
-#[cfg(unix)]
-fn kill_tree(child: &mut Child) -> bool {
-    extern "C" {
-        fn kill(pid: i32, sig: i32) -> i32;
-    }
-    const SIGKILL: i32 = 9;
-    // The child leads its group (`process_group(0)` at spawn): the negative
-    // pid names the whole group — git and whatever it spawned.
-    let group = -(child.id() as i32);
-    // SAFETY: `kill(2)` with a pid we own; no pointers, no invariants beyond
-    // the pid being ours, which `child.id()` guarantees for a live child.
-    let group_signalled = unsafe { kill(group, SIGKILL) } == 0;
-    child.kill().is_ok() || group_signalled
-}
-
-#[cfg(not(unix))]
-fn kill_tree(child: &mut Child) -> bool {
-    child.kill().is_ok()
 }
 
 /// The head of a failed command's stderr, as the error keeps it: trimmed,

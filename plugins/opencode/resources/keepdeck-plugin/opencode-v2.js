@@ -11,10 +11,11 @@
  * the pane's session, the wire, the mail ask and the doorbell, and the deck's
  * tools (deck-tools.js), which only 2.x has.
  *
- * Every 2.x pane runs with `--standalone`, so this process serves one pane:
- * the TUI spawns it as `opencode serve`, and that TUI is its parent process
- * — whose screen the follower reads (tui.js writes it; task-436), and through
- * which the deck places this process as the pane's.
+ * Every local 2.x pane runs with `--standalone`, so this process serves one
+ * pane: the TUI spawns it as `opencode serve`, and that TUI is its parent
+ * process — whose screen the follower reads (tui.js writes it; task-436), and
+ * through which the deck places this process as the pane's. A remote pane is
+ * a `--server` client and loads no plugin.
  */
 import { startComponents } from "./components.js";
 import { startDeckTools } from "./deck-tools.js";

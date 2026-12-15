@@ -211,22 +211,13 @@ fn save_head(repo: &Path, path: &Path, name: &str) -> Result<String, String> {
         .and_then(|row| row.head)
         .ok_or_else(|| format!("{} is not a checkout of this repository with a commit", path.display()))?;
     let reference = format!("refs/tags/{name}");
-    // `update-ref` with an all-zero old value creates the ref only if it does
-    // not exist yet: a name in use is refused, never moved.
-    let zero = "0".repeat(head.len());
-    let status = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(["update-ref", &reference, &head, &zero])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !status.status.success() {
-        return Err(format!(
-            "could not keep {} as tag {name}: {}",
-            &head[..head.len().min(7)],
-            String::from_utf8_lossy(&status.stderr).trim()
-        ));
-    }
+    // A name in use is refused, never moved.
+    keepdeck_git::repo::create_ref(repo, &reference, &head).map_err(|e| {
+        format!(
+            "could not keep {} as tag {name}: {e}",
+            &head[..head.len().min(7)]
+        )
+    })?;
     Ok(reference)
 }
 

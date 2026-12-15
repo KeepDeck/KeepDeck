@@ -14,7 +14,7 @@ use std::path::Path;
 /// Bump on ANY schema change — the opener wipes and recreates. Also the
 /// lever for content-derivation fixes (e.g. title heuristics): stamped rows
 /// never refresh while their file is unchanged, a rebuild re-derives all.
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 /// One indexed session (an upsert row). `content` is the extracted
 /// searchable text (user+assistant turns), plugin-provided.

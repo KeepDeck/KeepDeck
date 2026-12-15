@@ -53,6 +53,17 @@ const V2_SCHEMA = `
   );
 `;
 
+/** What 2.4 on adds: an assistant's content as rows of its own (v2.5.1's
+ * `session_part`, whole). */
+const PARTS_SCHEMA = `
+  CREATE TABLE session_part (
+    message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
+    type TEXT NOT NULL, call_id TEXT, time_created INTEGER NOT NULL,
+    time_updated INTEGER NOT NULL, data TEXT NOT NULL,
+    PRIMARY KEY (message_id, ordinal)
+  );
+`;
+
 const json = (value: unknown) => `'${JSON.stringify(value)}'`;
 const text = (t: string) => json({ type: "text", text: t });
 
@@ -277,6 +288,52 @@ describe("opencode history over a real 2.x store", () => {
       shortfall: [{ kind: "parts", unreadableParts: 2 }],
     });
     expect(await history.content("ses_2")).toBe("hi\ntoo long\none\ntwo");
+    db.close();
+  });
+});
+
+describe("opencode history over a 2.x store that keeps an assistant's content in parts", () => {
+  it("reads an assistant's text from its parts in their order, then from what its row still holds inline", async () => {
+    const db = open(V2_SCHEMA, PARTS_SCHEMA);
+    const part = (message: string, ordinal: number, type: string, data: string) =>
+      `INSERT INTO session_part VALUES ('${message}', 'ses_p', ${String(ordinal)}, '${type}', NULL, 1, 1, ${data});`;
+    db.exec(`
+      INSERT INTO session_v2 VALUES ('ses_p', '/repo', 'parts', 1, 4000, NULL);
+      INSERT INTO event_sequence VALUES ('ses_p', 6);
+      INSERT INTO session_message VALUES ('a', 'ses_p', 'user', 0, ${json({ text: "hi" })});
+      INSERT INTO session_message VALUES ('b', 'ses_p', 'assistant', 1, ${json({ content: [] })});
+      ${part("b", 4, "text", text("second"))}
+      ${part("b", 0, "reasoning", json({ type: "reasoning", text: "thinking" }))}
+      ${part("b", 3, "tool", json({ type: "tool", state: { status: "completed", output: "a whole file" } }))}
+      ${part("b", 2, "text", text("  "))}
+      ${part("b", 1, "text", text("first"))}
+      INSERT INTO session_message VALUES ('c', 'ses_p', 'assistant', 2, ${json({ content: [{ type: "text", text: "inline after" }] })});
+      ${part("c", 0, "text", text("part before"))}
+      INSERT INTO session_message VALUES ('d', 'ses_p', 'assistant', 3, ${json({ content: [] })});
+      ${part("d", 0, "text", `'{"type": "te'`)}
+      ${part("d", 1, "tool", `'{"type": "to'`)}
+      ${part("d", 2, "text", text("kept"))}
+      INSERT INTO session_message VALUES ('e', 'ses_p', 'assistant', 4, '{"content": [');
+      ${part("e", 0, "text", text("still read"))}
+      INSERT INTO session_message VALUES ('f', 'ses_p', 'assistant', 5, ${json({ content: [{ type: "text", text: "inline only" }] })});
+    `);
+    const history = opencodeHistory(portsOver(db));
+
+    // Parts by ordinal, reasoning and tools left out, a blank part dropped;
+    // a torn text part and a torn row are losses told of, a torn tool part
+    // is not read at all; a torn row's parts still read.
+    expect(await present(history.transcriptPage, "the transcript page")("ses_p", { offset: 0, limit: 10 })).toEqual({
+      entries: [
+        { role: "user", text: "hi" },
+        { role: "assistant", text: "first\nsecond" },
+        { role: "assistant", text: "part before\ninline after" },
+        { role: "assistant", text: "kept" },
+        { role: "assistant", text: "still read" },
+        { role: "assistant", text: "inline only" },
+      ],
+      shortfall: [{ kind: "parts", unreadableParts: 2 }],
+    });
+    expect(await history.content("ses_p")).toBe("hi\nfirst\nsecond\npart before\ninline after\nkept\nstill read\ninline only");
     db.close();
   });
 });

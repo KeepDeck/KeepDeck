@@ -20,7 +20,9 @@
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{ChildStdin, Command, Stdio};
+
+use keepdeck_proc::Helper;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::thread::{self, JoinHandle};
@@ -614,11 +616,12 @@ impl ServerLauncher for StdioLauncher {
             // into a bounded diagnostic tail so a verbose child cannot block
             // and startup/version/auth failures keep their useful context.
             .stderr(Stdio::piped());
-        let mut child = command
-            .spawn()
+        // A helper: its kill reaches the children it started, and the app's
+        // exit stops one this pool let go of still running.
+        let mut child = keepdeck_proc::spawn(&mut command)
             .map_err(|error| format!("could not start {label}: {error}"))?;
-        let kill = |child: &mut Child| {
-            let _ = child.kill();
+        let kill = |child: &mut Helper| {
+            child.kill_tree();
             let _ = child.wait();
         };
         let Some(stdin) = child.stdin.take() else {
@@ -677,7 +680,7 @@ impl ServerLauncher for StdioLauncher {
 
 struct StdioTransport {
     label: String,
-    child: Child,
+    child: Helper,
     stdin: Option<ChildStdin>,
     stderr_reader: Option<JoinHandle<()>>,
     stderr_tail: StderrTail,
@@ -711,12 +714,15 @@ impl ServerTransport for StdioTransport {
                     thread::sleep(SHUTDOWN_POLL_INTERVAL);
                 }
                 Ok(None) | Err(_) => {
-                    let _ = self.child.kill();
+                    self.child.kill_tree();
                     let _ = self.child.wait();
                     break;
                 }
             }
         }
+        // A server that ended by itself may have left a process in its group
+        // holding its stderr open: it goes before the drain waits on it.
+        self.child.kill_tree();
         if let Some(reader) = self.stderr_reader.take() {
             let _ = reader.join();
         }
@@ -1895,13 +1901,24 @@ IFS= read -r _line
 if [ "$1" != mute ]; then
   IFS= read -r _line && printf '%s\n' '{"id":2,"result":{}}'
 fi
+if [ "$1" = leaver ]; then
+  /bin/sleep 60 &
+  printf '%s\n' $! > "${0%/*}/$2.tmp" && /bin/mv "${0%/*}/$2.tmp" "${0%/*}/$2.heir"
+  while IFS= read -r _line; do :; done
+  exit 0
+fi
 if [ "$1" = eof ]; then
   while IFS= read -r _line; do :; done
   printf '%s' 'clean' > "${0%/*}/$2.end"
   exit 0
 fi
 if [ "$1" = heir ]; then
-  /bin/sleep 5 &
+  /usr/bin/perl -e 'setpgrp(0, 0); exec @ARGV' /bin/sleep 5 &
+fi
+if [ "$1" = kin ]; then
+  /bin/sleep 60 &
+fi
+if [ "$1" = heir ] || [ "$1" = kin ]; then
   printf '%s\n' $! > "${0%/*}/$2.tmp" && /bin/mv "${0%/*}/$2.tmp" "${0%/*}/$2.heir"
 fi
 exec /bin/sleep 60
@@ -1998,9 +2015,10 @@ exec /bin/sleep 60
     }
 
     /// The quit's wait has a bound. A server deaf to EOF that left a process
-    /// holding its stderr open is killed and reaped after the grace, but its
-    /// stderr stays open as long as that process lives: the stop does not
-    /// wait for it.
+    /// out of its group holding its stderr open — gone its own way, as a
+    /// daemon goes, where the group's kill does not reach — is killed and
+    /// reaped after the grace, but its stderr stays open as long as that
+    /// process lives: the stop does not wait for it.
     #[cfg(unix)]
     #[test]
     fn the_exit_does_not_wait_for_what_a_server_left_behind() {
@@ -2033,6 +2051,66 @@ exec /bin/sleep 60
             "the left process ended first: nothing was proved"
         );
         assert!(!server_left, "the server is killed and reaped all the same");
+    }
+
+    /// The stop of a server deaf to EOF is its group's: the process it
+    /// started goes with it, where a kill of the server alone left it running
+    /// — holding the server's stderr open, too.
+    #[cfg(unix)]
+    #[test]
+    fn the_exit_takes_what_a_deaf_server_started_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = endings_pool(dir.path());
+        pool.request("kin", &ending("kin", "kin"), "read", None)
+            .unwrap();
+        let kin = pid_in(dir.path(), "kin.heir");
+
+        pool.shutdown();
+
+        // Its orphan is reaped by init, not at once.
+        let since = Instant::now();
+        while exists(kin) && since.elapsed() < Duration::from_secs(1) {
+            thread::sleep(SHUTDOWN_POLL_INTERVAL);
+        }
+        let outlived = exists(kin);
+        if outlived {
+            // SAFETY: kill(2) on the process this test's server started.
+            unsafe { libc::kill(kin, libc::SIGKILL) };
+        }
+        assert!(!outlived, "the server's child outlived its stop");
+    }
+
+    /// A server that ends at EOF by itself goes with what it left in its
+    /// group, at once: a leftover holding its stderr open neither outlives
+    /// it nor holds its stop.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_ends_at_eof_takes_what_it_left_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = endings_pool(dir.path());
+        pool.request("leaver", &ending("leaver", "leaver"), "read", None)
+            .unwrap();
+        let left = pid_in(dir.path(), "leaver.heir");
+
+        let since = Instant::now();
+        pool.shutdown();
+        let took = since.elapsed();
+
+        // Its orphan is reaped by init, not at once.
+        let since = Instant::now();
+        while exists(left) && since.elapsed() < Duration::from_secs(1) {
+            thread::sleep(SHUTDOWN_POLL_INTERVAL);
+        }
+        let outlived = exists(left);
+        if outlived {
+            // SAFETY: kill(2) on the process this test's server left.
+            unsafe { libc::kill(left, libc::SIGKILL) };
+        }
+        assert!(!outlived, "what the server left outlived its stop");
+        assert!(
+            took < GRACEFUL_SHUTDOWN_TIMEOUT,
+            "the stop waited {took:?} on what the server left"
+        );
     }
 
     /// The exit reaches a child already out of the pool: its plugin went

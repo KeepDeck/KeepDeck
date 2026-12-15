@@ -38,8 +38,8 @@ export function registerOpencode(ctx: OpencodePorts): void {
     presentation: opencodePresentation,
     binding: opencodeBinding,
     // opencode has a native client/server split: the host can run this pane
-    // as a local `opencode attach <ep>` thin client against an `opencode
-    // serve` on a VPS. Support and http/https schemes are declared once in
+    // as a local thin client (`attach <ep>` on 1.x, `--server <ep>` on 2.x)
+    // against an opencode server on a VPS. Support and http/https schemes are declared once in
     // the manifest; the hooks only implement the behavior.
     history: opencodeHistory(ctx),
     // Pane usage from the injected reporter's `message.updated` envelopes.
@@ -78,7 +78,7 @@ export function registerOpencode(ctx: OpencodePorts): void {
         // Both ask the store first where the session lives, and refuse one
         // this pane's opencode would open as something else (opening.ts).
         // A fork copies the session INTO the pane's directory (fork.ts), or
-        // refuses. Remote never gets here: `stage` attached to the server.
+        // refuses. Remote never gets here: `stage` settled it as a client.
         resume: (input) => opening.resume(input),
         fork: (input) => opening.fork(input),
       }),

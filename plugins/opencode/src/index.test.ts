@@ -328,18 +328,20 @@ describe("opencode plugin hooks", () => {
    */
   it("tells the reporter when this pane's approvals are answered for it", async () => {
     const agent = activate("/App/resources");
-    const skipped = output();
-    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, yolo: true }, skipped);
-    expect(skipped.env).toContainEqual([
-      "KEEPDECK_OPENCODE_SKIPS_APPROVALS",
-      "1",
-    ]);
+    for (const cliVersion of [undefined, "opencode v2.1.2"]) {
+      const skipped = output();
+      await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, cliVersion, yolo: true }, skipped);
+      expect(skipped.env).toContainEqual([
+        "KEEPDECK_OPENCODE_SKIPS_APPROVALS",
+        "1",
+      ]);
 
-    const normal = output();
-    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, yolo: false }, normal);
-    expect(normal.env.map(([key]) => key)).not.toContain(
-      "KEEPDECK_OPENCODE_SKIPS_APPROVALS",
-    );
+      const normal = output();
+      await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, cliVersion, yolo: false }, normal);
+      expect(normal.env.map(([key]) => key)).not.toContain(
+        "KEEPDECK_OPENCODE_SKIPS_APPROVALS",
+      );
+    }
   });
 
   it("carries the servers even when the reporter file is missing", async () => {
@@ -604,7 +606,7 @@ describe("opencode plugin hooks", () => {
   });
 
   it("gives a remote pane nothing local: no config dir, no skills, on either generation", async () => {
-    // `attach` loads none of it, so a config dir handed to a thin client was a
+    // A thin client loads none of it, so a config dir handed to one was a
     // directory nobody opens. The plugin and servers still travel (see below).
     const agent = activate("/App/resources");
     const target = { kind: "nativeServer" as const, endpoint: "http://vps:4096" };
@@ -656,7 +658,7 @@ describe("opencode plugin hooks", () => {
     ]);
   });
 
-  it("on a nativeServer target, spawn/resume/fork become `attach <ep>` (drop -s/--fork)", async () => {
+  it("on 1.x, a nativeServer target makes spawn/resume/fork `attach <ep>` (drop -s/--fork)", async () => {
     const agent = activate("/App/resources");
     const target = { kind: "nativeServer" as const, endpoint: "http://vps:4096" };
 
@@ -698,16 +700,45 @@ describe("opencode plugin hooks", () => {
     expect(Object.fromEntries(spawn.env).OPENCODE_CONFIG_CONTENT).toBeDefined();
   });
 
-  it("honors YOLO on remote attach (global flag, last)", async () => {
+  it("on 2.x, a nativeServer target becomes `--server <ep>` — 2.x has no `attach` — never `--standalone`", async () => {
     const agent = activate("/App/resources");
     const target = { kind: "nativeServer" as const, endpoint: "http://vps:4096" };
+    const v2 = { ...input, target, cliVersion: "opencode v2.5.1" };
+
     const spawn = output();
-    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, target, yolo: true }, spawn);
-    expect(spawn.args).toEqual([
-      "attach",
-      "http://vps:4096",
-      "--dangerously-skip-permissions",
-    ]);
+    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")(v2, spawn);
+    expect(spawn.args).toEqual(["--server", "http://vps:4096"]);
+
+    const resume = output();
+    await present(agent.hooks["resume.plan"], "the resume.plan hook")({ ...v2, sessionId: "ses_x" }, resume);
+    expect(resume.args).toEqual(["--server", "http://vps:4096"]);
+
+    const fork = output();
+    await present(agent.hooks["fork.plan"], "the fork.plan hook")(
+      { ...v2, cwd: "/t", sessionId: "ses_x", sourceCwd: "/src" },
+      fork,
+    );
+    expect(fork.args).toEqual(["--server", "http://vps:4096"]);
+
+    // The TUI answers the server's asks itself, so YOLO holds remotely.
+    const yolo = output();
+    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...v2, yolo: true }, yolo);
+    expect(yolo.args).toEqual(["--server", "http://vps:4096", "--dangerously-skip-permissions"]);
+    expect(yolo.yolo).toBe(true);
+  });
+
+  it("on 1.x, a remote pane asked for YOLO attaches without the switch `attach` refuses, and says so", async () => {
+    // 1.x parses strictly and `attach` knows no YOLO switch: handed one, it
+    // prints its help and exits. A pane that starts beats one that does not.
+    const agent = activate("/App/resources");
+    const target = { kind: "nativeServer" as const, endpoint: "http://vps:4096" };
+    for (const cliVersion of ["1.19.3", undefined]) {
+      const spawn = output();
+      await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, target, cliVersion, yolo: true }, spawn);
+      expect(spawn.args).toEqual(["attach", "http://vps:4096"]);
+      expect(spawn.yolo).toBeUndefined();
+      expect(spawn.env.map(([key]) => key)).not.toContain("KEEPDECK_OPENCODE_SKIPS_APPROVALS");
+    }
   });
 });
 

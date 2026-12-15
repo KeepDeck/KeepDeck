@@ -55,6 +55,14 @@ pub fn resolve_commit(repo: &Path, rev: &str) -> Result<String, GitError> {
     Ok(out.trim().to_string())
 }
 
+/// Make `reference` point at `commit` only if no such ref exists yet: a name
+/// already in use is refused, never moved. `update-ref` with an all-zero old
+/// value is git's own create-only write.
+pub fn create_ref(repo: &Path, reference: &str, commit: &str) -> Result<(), GitError> {
+    let missing = "0".repeat(commit.len());
+    run_git(repo, ["update-ref", reference, commit, &missing]).map(drop)
+}
+
 /// Resolve `rev` to its full local branch ref, when it names one directly.
 ///
 /// A commit SHA, tag, remote-tracking branch, detached `HEAD`, derived

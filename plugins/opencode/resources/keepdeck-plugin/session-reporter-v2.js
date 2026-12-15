@@ -39,7 +39,7 @@ import {
 /** @typedef {{ id?: string, providerID?: string }} Model */
 /** @typedef {{ input?: number, output?: number, reasoning?: number, cache?: { read?: number, write?: number } }} Tokens */
 /** @typedef {{ content?: unknown, output?: unknown }} ToolResult */
-/** @typedef {{ sessionID?: string, parentID?: string, assistantMessageID?: string, started?: number, model?: Model, tokens?: Tokens, cost?: number, prompt?: { text?: string }, metadata?: Record<string, unknown>, status?: string, result?: ToolResult }} EventData */
+/** @typedef {{ id?: string, requestID?: string, sessionID?: string, parentID?: string, assistantMessageID?: string, started?: number, model?: Model, tokens?: Tokens, cost?: number, prompt?: { text?: string }, metadata?: Record<string, unknown>, status?: string, result?: ToolResult }} EventData */
 /** @typedef {import("./pane-report.js").Step} Step */
 /** @typedef {{ type?: string, data?: EventData }} BusEvent */
 /** @typedef {{ model: { list: () => Promise<{ data?: Array<{ providerID: string, id: string, limit?: { context?: number } }> }> }, session: { get: (query: { sessionID: string }) => Promise<{ agent?: unknown, model?: unknown } | undefined>, create: (query: Record<string, unknown>) => Promise<{ id?: string } | undefined>, synthetic: (input: { sessionID: string, text: string, resume: boolean }) => Promise<unknown>, prompt: (input: { sessionID: string, text: string, metadata: Record<string, unknown> }) => Promise<unknown>, hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> }, tool: { hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> } }} Context */
@@ -88,6 +88,10 @@ export async function startReporterV2({ context, bridge, pane }) {
     model = undefined;
     sequence = 0;
     publish("session.bound", boundReport(root, continuing, switched));
+    // The deck starts a conversation it is newly told of from calm: a
+    // required ask standing in it is said again.
+    waitTold = false;
+    tellWait();
   };
 
   /** Whether the TUI reports its screen — then the screen, not the bus,
@@ -107,6 +111,70 @@ export async function startReporterV2({ context, bridge, pane }) {
       pane.bindFromChain(pane.rootOf(sessionID), pane.chain(sessionID));
     }
     serve();
+  };
+
+  /** The pane's conversation a session belongs to — the root itself or one
+   * of its subagents, whose asks the TUI shows under it
+   * (packages/tui/src/routes/session/index.tsx:220-229 at v2.5.1) — or
+   * undefined for a tab the pane does not show. The same test as a turn
+   * event's, asked of the session's root.
+   * @param {string | undefined} sessionID */
+  const conversationOf = (sessionID) => {
+    if (!sessionID) return undefined;
+    const root = pane.rootOf(sessionID);
+    return pane.concernsPane(root) && (pane.bound || !screenDecides()) ? root : undefined;
+  };
+
+  /** The asks of a pane that skips approvals which a person must still
+   * answer, by request id, whichever tab asked. A managed policy marks such
+   * an ask `required`, and the TUI answers every ask for itself but that one
+   * (packages/core/src/permission.ts:307-319,
+   * tui/src/routes/session/index.tsx:309-319 at v2.5.1).
+   * @type {Map<string, EventData>} */
+  const requiredAsks = new Map();
+  /** Whether the deck was told the pane waits on one of them. */
+  let waitTold = false;
+
+  /** Tell the deck whether the pane waits on a required ask, when that
+   * changed: whether one stands in the conversation on screen — the TUI
+   * shows a tab's asks only while it is open — however the change came: an
+   * ask, its reply, a turn that ended without one, another tab opened.
+   * Never per event: one reply among several asks ends no wait, and a
+   * background tab's ask or reply changes nothing on screen.
+   * @param {EventData} [answer] the reply that changed it, if one did */
+  const tellWait = (answer) => {
+    const standing = [...requiredAsks.values()].find((ask) => conversationOf(ask.sessionID));
+    if (standing && !waitTold) publish("agent.status", { event: { type: "permission.asked", properties: standing } });
+    if (!standing && waitTold) {
+      publish("agent.status", { event: { type: "permission.replied", properties: answer ?? {} } });
+    }
+    waitTold = !!standing;
+  };
+
+  /** A pane that skips approvals hears its approval events here.
+   * @param {string} type @param {EventData} data */
+  const approvalHeard = (type, data) => {
+    if (type === "permission.asked") {
+      if (data.metadata?.required === true && data.id && data.sessionID) requiredAsks.set(data.id, data);
+    } else if (data.requestID) {
+      requiredAsks.delete(data.requestID);
+    }
+    tellWait(type === "permission.replied" ? data : undefined);
+  };
+
+  /** A session's turn is over, in any tab: its asks and its subagents' went
+   * with it — an interrupted ask vanishes without a reply
+   * (packages/core/src/permission.ts:363-374).
+   * @param {string} sessionID */
+  const turnEnded = (sessionID) => {
+    /** @type {EventData | undefined} */
+    let gone;
+    for (const [request, ask] of requiredAsks) {
+      if (!ask.sessionID || (ask.sessionID !== sessionID && pane.rootOf(ask.sessionID) !== sessionID)) continue;
+      requiredAsks.delete(request);
+      gone = { sessionID: ask.sessionID, requestID: request };
+    }
+    if (gone) tellWait(gone);
   };
 
   /** Whose turn event this is — the only question answered on this side. */
@@ -187,6 +255,14 @@ export async function startReporterV2({ context, bridge, pane }) {
       return;
     }
 
+    if (SKIPS_APPROVALS && (type === "permission.asked" || type === "permission.replied")) {
+      approvalHeard(type, data);
+      return;
+    }
+    if (type.startsWith("session.execution.") && type !== "session.execution.started" && data.sessionID) {
+      turnEnded(data.sessionID);
+    }
+
     if (belongsHere(type, data)) {
       if (type.startsWith("session.execution.")) await bindThrough(data.sessionID);
       publish("agent.status", { event: { type, properties: data } });
@@ -237,6 +313,7 @@ export async function startReporterV2({ context, bridge, pane }) {
     enqueue,
     onLetGo: () => {
       servedRoot = undefined;
+      waitTold = false;
     },
   });
   follower().onLeave(leaving.leave);

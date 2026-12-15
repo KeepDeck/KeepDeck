@@ -158,14 +158,17 @@ const keepdeckV2 = (ctx: LaunchPorts): OpencodeLaunch => ({
  * in both modes, and the worker's environment carries nothing about it.
  *
  * Per pane, not per agent: the mode is a choice made at each spawn. On a
- * REMOTE pane it reaches nobody — an `attach` client does not load the
- * plugins its own config names.
+ * REMOTE pane it reaches nobody — a client of a remote server does not load
+ * the plugins its own config names.
  *
  * The flag itself is not here: it belongs to each launch's arguments, in the
- * place that launch has always put it.
+ * place that launch has always put it. The mode said is the one the plan
+ * starts in, so this part comes after the arguments: a pane asked for YOLO
+ * whose launch cannot carry the switch (a 1.x remote pane) is not told its
+ * approvals are skipped.
  */
-const permissionMode = part((input, draft) => {
-  if (input.yolo) draft.env.push(["KEEPDECK_OPENCODE_SKIPS_APPROVALS", "1"]);
+const permissionMode = part((_input, draft) => {
+  if (draft.yolo) draft.env.push(["KEEPDECK_OPENCODE_SKIPS_APPROVALS", "1"]);
 });
 
 /** opencode's YOLO switch: auto-allows every ask prompt while explicit deny
@@ -268,17 +271,40 @@ const invocationV2 = part((input, draft) => {
 });
 
 /**
- * A remote pane: THIS process is the local `opencode attach` thin client (the
- * agent runs in `opencode serve` on the box). `attach` is a subcommand that
- * REPLACES the normal invocation, so the launch is settled here — no `-s`,
- * no fork surgery: session continuity is the server's job.
+ * A remote pane: THIS process is a local thin client of the opencode server
+ * on the box, where the agent runs. The client REPLACES the normal
+ * invocation, so the launch is settled here — no `-s`, no fork surgery:
+ * session continuity is the server's job.
  *
- * It gets nothing local: no config dir, no skills, no warm-up — `attach`
- * loads none of them, so they would only be a directory warmed for nothing.
+ * It gets nothing local: no config dir, no skills, no warm-up — a thin
+ * client loads none of them, so they would only be a directory warmed for
+ * nothing. Its plugin and servers are the server's, from the server's own
+ * environment.
+ *
+ * 1.x: the `attach <url>` subcommand, and never with the YOLO switch. 1.x
+ * knows `--dangerously-skip-permissions` only on the TUI and `run`, and
+ * parses strictly: `attach` handed it prints its help and exits
+ * (packages/opencode/src/cli/cmd/attach.ts:7-61, index.ts:104-116 at
+ * v1.19.6). So a 1.x remote pane asked for YOLO starts without it and says
+ * so — its asks are the server's config to settle — rather than not
+ * starting at all.
  */
 const remoteAttach = (endpoint: string) =>
+  part((_input, draft) => {
+    draft.args.push("attach", endpoint);
+  });
+
+/**
+ * 2.x has no `attach`: the root reads it as a directory and exits. Its
+ * client is the root itself with `--server <url>`
+ * (packages/cli/src/commands/commands.ts:22-28 at v2.5.1), never beside
+ * `--standalone`, which it refuses (services/server-connection.ts:32-33).
+ * The YOLO switch works there: the TUI answers the server's asks itself
+ * (commands/handlers/default.ts:133).
+ */
+const remoteServer = (endpoint: string) =>
   part((input, draft) => {
-    draft.args.push("attach", endpoint, ...yoloSwitch(input, draft, YOLO_SWITCH));
+    draft.args.push("--server", endpoint, ...yoloSwitch(input, draft, YOLO_SWITCH));
   });
 
 /** Which launch this pane gets, and whether it settles the invocation whole
@@ -295,18 +321,17 @@ export function launchFor(
   ctx: LaunchPorts,
   input: LaunchInput,
 ): { launch: OpencodeLaunch; settles: boolean } {
-  const shared = [keepdeckServerPlugin(ctx), mcpServers, permissionMode];
+  const shared = [keepdeckServerPlugin(ctx), mcpServers];
+  const v2 = generationOf(input.cliVersion) === 2;
   if (input.target?.kind === "nativeServer") {
-    return {
-      launch: composed(...shared, remoteAttach(input.target.endpoint)),
-      settles: true,
-    };
+    const remote = v2 ? remoteServer : remoteAttach;
+    return { launch: composed(...shared, remote(input.target.endpoint), permissionMode), settles: true };
   }
-  if (generationOf(input.cliVersion) === 2) {
-    return { launch: composed(keepdeckV2(ctx), permissionMode, skillsInConfig, invocationV2), settles: false };
+  if (v2) {
+    return { launch: composed(keepdeckV2(ctx), skillsInConfig, invocationV2, permissionMode), settles: false };
   }
   return {
-    launch: composed(...shared, skillsConfigDir(ctx), tuiObserver(ctx), invocationV1),
+    launch: composed(...shared, skillsConfigDir(ctx), tuiObserver(ctx), invocationV1, permissionMode),
     settles: false,
   };
 }
@@ -324,7 +349,7 @@ export function render(draft: LaunchDraft, output: SpawnPlanOutput): void {
 }
 
 /** Everything a launch of this CLI carries before a session is named; true
- * when the launch is settled whole (remote attach). */
+ * when the launch is settled whole (a remote pane). */
 export async function stageLaunch(
   ctx: LaunchPorts,
   input: LaunchInput,

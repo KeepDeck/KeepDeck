@@ -20,13 +20,16 @@ export interface StoreShape {
   v2: boolean;
   /** Where the migration keeps its progress marker. */
   kv: boolean;
+  /** 2.x keeps an assistant's content in rows of its own (2.4 on). */
+  parts: boolean;
 }
 
 /**
  * The shape, from the store's table names.
  *
  * `session_message` alone is not 2.x: 1.19.3 creates it too, empty, beside
- * its own tables. `session_v2` is what only 2.x makes.
+ * its own tables. `session_v2` is what only 2.x makes. `session_part` comes
+ * with 2.4; a store an older 2.x left has none.
  */
 export function storeShape(tables: readonly string[]): StoreShape {
   const has = (...names: string[]) => names.every((name) => tables.includes(name));
@@ -34,6 +37,7 @@ export function storeShape(tables: readonly string[]): StoreShape {
     v1: has("session", "message", "part"),
     v2: has("session_v2", "session_message", "event_sequence"),
     kv: has("kv"),
+    parts: has("session_part"),
   };
 }
 

@@ -123,3 +123,19 @@ fn a_branch_and_a_detached_head_read_as_themselves() {
 
     fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn a_ref_is_created_where_none_is_and_never_moved_once_there() {
+    let dir = init_unborn();
+    commit_readme(&dir);
+    let first = repo::resolve_commit(&dir, "HEAD").unwrap();
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "next"]);
+    let next = repo::resolve_commit(&dir, "HEAD").unwrap();
+
+    repo::create_ref(&dir, "refs/tags/kept", &first).expect("created");
+    assert_eq!(repo::resolve_commit(&dir, "refs/tags/kept").unwrap(), first);
+
+    assert!(repo::create_ref(&dir, "refs/tags/kept", &next).is_err());
+    assert_eq!(repo::resolve_commit(&dir, "refs/tags/kept").unwrap(), first);
+    let _ = fs::remove_dir_all(&dir);
+}

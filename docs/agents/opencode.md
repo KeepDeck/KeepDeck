@@ -59,19 +59,28 @@ nothing is installed on the user's side.
   install tree is rebuilt by the first warm-up. On 2.x they
   come as `skills: [<the host's bare skills dir>]` in
   `OPENCODE_CONFIG_CONTENT` instead, with no config dir and no warming.
-- `KEEPDECK_OPENCODE_SKIPS_APPROVALS` is set for permission-skipping panes.
-- Remote panes use `opencode attach <endpoint>`.
+- `KEEPDECK_OPENCODE_SKIPS_APPROVALS` is set for permission-skipping panes;
+  their reporter drops approval prompts. On 2.x it keeps the asks a managed
+  policy marks `required` — the TUI does not answer those — from every tab,
+  and tells the deck only when the conversation on screen (or its
+  subagents) starts or stops standing on one: on an ask, its reply, a turn
+  that ends without one, or another tab opened.
+- Remote panes use `opencode attach <endpoint>` on 1.x, never with the YOLO
+  switch (1.x `attach` refuses it, so such a pane starts without YOLO), and
+  `opencode --server <endpoint>` on 2.x, never with `--standalone`.
 
 `stageLaunch` in `src/launch.ts` is what every launch carries, through the
 shared `launchPlans`. A launch is one interface, `OpencodeLaunch`, with a
 whole launch per case composed from parts:
-- shared parts: KeepDeck's plugin and the permission mode;
+- shared parts: KeepDeck's plugin and the permission mode, the latter last,
+  as the plan's word on YOLO;
 - 1.x: the MCP servers, the plugin-built config dir (skills, warm-up) and
   its flags;
 - 2.x: the MCP servers except KeepDeck's own, whose socket and secret go to
   the plugin instead (`KEEPDECK_OPENCODE_DECK`, read by `deck-tools.js`),
   the `skills` config key and `--standalone`;
-- remote: the MCP servers, `attach <endpoint>` and nothing local.
+- remote: the MCP servers, `attach <endpoint>` (1.x) or `--server
+  <endpoint>` (2.x) and nothing local.
 
 `launchFor` is the only place that reads the version and the target. An
 unknown version runs as 1.x. The draft a launch fills holds only what every
