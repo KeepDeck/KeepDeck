@@ -64,6 +64,15 @@ use crate::session_machine::SessionMachine;
 pub enum TerminalFact {
     /// The program named its terminal (OSC 0 or 2) — shown or hidden.
     Title { session: SessionId, title: String },
+    /// OSC 7501, scoped to the PTY that emitted it, even when hidden.
+    ProgramStatus {
+        session: SessionId,
+        state: String,
+        app: Option<String>,
+        id: Option<String>,
+        reason: Option<String>,
+        progress: Option<u8>,
+    },
     /// A panic took the terminal's screen down: its last Frame stays, and
     /// no Frame or fact comes from it any more.
     Fell { session: SessionId },
@@ -386,6 +395,14 @@ fn outlet(facts: Arc<Mutex<FactSink>>) -> impl Fn(SessionId, Out) + Send + Sync 
     move |session, out| {
         let fact = match out {
             Out::Fact(Fact::Title(title)) => TerminalFact::Title { session, title },
+            Out::Fact(Fact::ProgramStatus(status)) => TerminalFact::ProgramStatus {
+                session,
+                state: status.state,
+                app: status.app,
+                id: status.id,
+                reason: status.reason,
+                progress: status.progress,
+            },
             Out::Fell => TerminalFact::Fell { session },
             Out::Freed => TerminalFact::Freed { session },
             Out::Launched => TerminalFact::Launched { session },

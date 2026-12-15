@@ -44,7 +44,9 @@ pub fn told(told: &mut Option<String>, facts: Vec<Fact>) -> Vec<Report> {
             }
             Fact::Title(_) => None,
             Fact::Clipboard(request) => osc52(request).map(Report::Clipboard),
-            Fact::Cwd(_) | Fact::Prompt { .. } | Fact::IconName(_) => Some(Report::Out(fact)),
+            Fact::Cwd(_) | Fact::Prompt { .. } | Fact::IconName(_) | Fact::ProgramStatus(_) => {
+                Some(Report::Out(fact))
+            }
         })
         .collect()
 }

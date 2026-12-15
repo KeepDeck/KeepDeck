@@ -1,7 +1,7 @@
 //! What the program reports about itself (OSC 0/1/2, 7, 133 and 52), queued
 //! as facts the caller takes, and how an OSC ends.
 
-use keepdeck_vt::{Clipboard, Fact, LineNo, PromptMark, VtEmulator};
+use keepdeck_vt::{Clipboard, Fact, LineNo, ProgramStatus, PromptMark, VtEmulator};
 
 use crate::support::{emulator, feed, row_text};
 
@@ -56,6 +56,63 @@ fn osc_7_gives_cwd_fact() {
         facts_of(b"\x1b]7;file://host/Users/me\x1b\\"),
         [Fact::Cwd("file://host/Users/me".to_string())]
     );
+}
+
+#[test]
+fn program_status_survives_split_writes_and_keeps_only_lifecycle_fields() {
+    let mut em = emulator(10, 3, 5);
+    for byte in b"\x1b]7501;app=build:state=blocked:id=test/ui:kind=question:progress=42:msg=YWJj\x1b\\\x1b]7501;state=clear\x07" {
+        feed(&mut em, &[*byte]);
+    }
+    assert_eq!(
+        em.take_facts(),
+        [
+            Fact::ProgramStatus(ProgramStatus {
+                state: "blocked".into(),
+                app: Some("build".into()),
+                id: Some("test/ui".into()),
+                reason: Some("question".into()),
+                progress: Some(42),
+            }),
+            Fact::ProgramStatus(ProgramStatus {
+                state: "clear".into(),
+                app: None,
+                id: None,
+                reason: None,
+                progress: None,
+            }),
+        ]
+    );
+    assert!(em.take_responses().is_empty());
+}
+
+#[test]
+fn invalid_program_reports_cannot_become_root_status() {
+    for data in [
+        "state=finished",
+        "app=build",
+        "state=working:state=done",
+        "state=done:id=",
+        "state=done:id=a//b",
+        "state=working:progress=101",
+        "state=done:kind=permission",
+        "state=idle:app=123456789012345678901234567890123",
+        "state=idle:app=a:app=b",
+    ] {
+        assert!(
+            facts_of(format!("\x1b]7501;{data}\x07").as_bytes()).is_empty(),
+            "{data}"
+        );
+    }
+}
+
+#[test]
+fn program_status_query_answers_in_kind_without_a_report() {
+    let mut em = emulator(10, 3, 5);
+    let queries = b"\x1b]7501;?\x07\x1b]7501;?\x1b\\";
+    feed(&mut em, queries);
+    assert!(em.take_facts().is_empty());
+    assert_eq!(em.take_responses(), queries);
 }
 
 #[test]

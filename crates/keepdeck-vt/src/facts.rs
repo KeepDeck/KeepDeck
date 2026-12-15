@@ -3,6 +3,9 @@
 //! the clipboard. The emulator queues them; the caller takes them.
 
 mod base64;
+mod program_status;
+
+pub use program_status::ProgramStatus;
 
 use crate::LineNo;
 
@@ -13,6 +16,8 @@ pub enum Fact {
     Title(String),
     /// OSC 7: the working directory, as sent (a `file://` URI).
     Cwd(String),
+    /// OSC 7501, including changes to named records.
+    ProgramStatus(ProgramStatus),
     /// OSC 133: a mark of the shell's prompt, at the cursor's line and its
     /// cell offset in that line.
     Prompt {
