@@ -211,6 +211,11 @@ pub struct Revision(pub u64);
 #[ts(export, export_to = "lifecycle/")]
 pub enum Outcome {
     Applied { revision: Option<Revision> },
+    /// A seat — `AddPane`, `AddTeam` — applied: `panes`, the members this
+    /// answer wrote, the command's own; of a repeat, only those it found
+    /// missing. A success as `Applied` is, the one that names who was seated:
+    /// an `Applied` of an older page says it was written, never who.
+    Seated { revision: Option<Revision>, panes: Vec<PaneId> },
     /// What the command does was already there — a repeat after a restart.
     Unchanged { revision: Option<Revision> },
     Rejected { why: Why },
@@ -238,7 +243,7 @@ impl Outcome {
     /// The deck revision this answer must reach on disk to count, if any.
     pub fn revision(&self) -> Option<Revision> {
         match self {
-            Outcome::Applied { revision } | Outcome::Unchanged { revision } => *revision,
+            Outcome::Applied { revision } | Outcome::Seated { revision, .. } | Outcome::Unchanged { revision } => *revision,
             Outcome::Rejected { .. } | Outcome::Forked { .. } => None,
         }
     }
@@ -266,6 +271,17 @@ mod tests {
         assert_eq!(Cmd::WorktreeNotDeleted { workspace: ws(), path: path.clone(), reason: "busy".into() }.owner(), Owner::Notices);
         let source = SessionKey { agent: "claude".into(), session: "s".into() };
         assert_eq!(Cmd::Fork { workspace: ws(), pane, source, cwd: path, draft: crate::domain::model::Draft::default() }.owner(), Owner::ForkStep);
+    }
+
+    #[test]
+    fn a_seat_answers_who_it_wrote_and_an_older_pages_applied_still_reads() {
+        let seated = Outcome::Seated { revision: Some(Revision(7)), panes: vec![PaneId(3)] };
+        let wire = json!({ "kind": "seated", "revision": 7, "panes": ["pane-3"] });
+        assert_eq!(serde_json::to_value(&seated).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Outcome>(wire).unwrap(), seated);
+        assert_eq!(seated.revision(), Some(Revision(7)), "durable once a deck at its revision is saved");
+        let older = serde_json::from_value::<Outcome>(json!({ "kind": "applied", "revision": 7 })).unwrap();
+        assert_eq!(older, Outcome::Applied { revision: Some(Revision(7)) });
     }
 
     #[test]

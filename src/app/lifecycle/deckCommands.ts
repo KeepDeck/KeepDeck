@@ -244,13 +244,16 @@ export function createDeckCommands(
     return seat(deck, wsId, teamId, members) ? null : { kind: "notTaken", what: "agent" };
   }
 
-  /** The write of a step that seats `members` through `plan`: once it has
-   * landed, they are told as seated — after the write, never in its plan,
-   * which may be judged again on a deck written past the queue. */
+  /** The write of a step that seats `members` through `plan`, answered
+   * seated with them once it has landed: they are told as seated then —
+   * after the write, never in its plan, which may be judged again on a deck
+   * written past the queue. */
   async function seatWritten(members: readonly Member[], plan: (deck: DeckDraft) => OwnerRefusal | null): Promise<Outcome> {
     const outcome = await written(plan);
-    if (outcome.kind === "applied") ports.seated(members.map((member) => member.pane));
-    return outcome;
+    if (outcome.kind !== "applied") return outcome;
+    const panes = members.map((member) => member.pane);
+    ports.seated(panes);
+    return { kind: "seated", revision: outcome.revision, panes };
   }
 
   async function addTeam(cmd: Extract<Cmd, { kind: "addTeam" }>): Promise<Outcome> {

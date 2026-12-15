@@ -225,6 +225,15 @@ impl Sim {
     fn outcome_for(&mut self, cmd: &Cmd) -> Outcome {
         match cmd {
             Cmd::Fork { .. } => Outcome::Forked { discard: Discard { plugin: "claude".into(), once_started: vec!["/c/scratch".into()], if_never_started: vec!["/c/copy".into()] } },
+            // A seat names the members it wrote, as the deck's owner answers one.
+            Cmd::AddPane { pane, .. } => {
+                self.revision += 1;
+                Outcome::Seated { revision: Some(Revision(self.revision)), panes: vec![*pane] }
+            }
+            Cmd::AddTeam { members, .. } => {
+                self.revision += 1;
+                Outcome::Seated { revision: Some(Revision(self.revision)), panes: members.iter().map(|member| member.pane).collect() }
+            }
             cmd if cmd.owner() == crate::domain::command::Owner::Deck => {
                 self.revision += 1;
                 Outcome::Applied { revision: Some(Revision(self.revision)) }
@@ -1634,6 +1643,22 @@ fn a_seat_the_role_rule_refuses_hears_the_owners_own_kind() {
     sim.reply(|cmd| matches!(cmd, Cmd::AddPane { .. }), Outcome::Rejected { why: why("role") });
     assert_eq!(sim.refusal(ask), Some(Refusal::Rejected { why: why("role") }));
     assert_eq!(sim.state.world.members(&team("1")).len(), 2, "no pane was added");
+    sim.drive();
+    assert!(sim.state.ops.is_empty());
+}
+
+/// An older page answers a seat «applied», naming no one: it is seated all
+/// the same, and durable once a deck at its revision is saved.
+#[test]
+fn a_seat_an_older_page_answers_applied_is_taken_as_seated() {
+    let mut sim = Sim::booted();
+    let ask = sim.intent(seat("1"));
+    sim.reply(|cmd| matches!(cmd, Cmd::AddPane { .. }), Outcome::Applied { revision: Some(Revision(1)) });
+    assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })), "{:?}", sim.answer(ask));
+    assert_eq!(sim.state.world.members(&team("1")).len(), 3, "the pane is on the team");
+    assert!(!sim.state.ops.is_empty(), "not durable before the save");
+    sim.revision = 1;
+    sim.save();
     sim.drive();
     assert!(sim.state.ops.is_empty());
 }
@@ -4811,6 +4836,7 @@ fn the_wire_examples_are_written_beside_the_exported_types() {
     replies.push(model::Reply::Unknown);
     let outcomes = vec![
         Outcome::Applied { revision: Some(Revision(4)) },
+        Outcome::Seated { revision: Some(Revision(5)), panes: vec![PaneId(4), PaneId(6)] },
         Outcome::Unchanged { revision: None },
         Outcome::Rejected { why: Why(json!({ "kind": "role", "why": "taken", "role": "lead" })) },
         Outcome::Forked { discard: Discard { plugin: "keepdeck.cli-a".into(), once_started: vec!["/kd/spec.json".into()], if_never_started: vec!["/store/fork.jsonl".into()] } },

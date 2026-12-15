@@ -284,7 +284,7 @@ describe("a member seated in a workspace not on screen", () => {
     await flush();
     expect(asked()).toEqual([]);
     queue.door.release();
-    expect(await seating).toMatchObject({ kind: "applied" });
+    expect(await seating).toMatchObject({ kind: "seated", panes: ["pane-bg"] });
     // Written with the frame of the deck it made already in: the seat's
     // revision is not one the deck reached unframed, as a write of the old
     // plan, landing before that frame was asked, would be.

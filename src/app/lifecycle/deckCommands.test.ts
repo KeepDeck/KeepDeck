@@ -109,10 +109,10 @@ describe("the deck's owner of lifecycle commands", () => {
   });
 
   it("asks the catalog for a new team's first members together, on a team holding nobody, and writes the addresses it gives", async () => {
-    const { carry, roster, ws } = rig();
+    const { store, carry, roster, ws } = rig();
     await carry(workspace);
     roster.admit.mockResolvedValueOnce(judged<Seating>({ kind: "seated", seats: [at("lead"), at("reviewer-1")] }));
-    expect((await carry(team([member("pane-1", "lead"), member("pane-2", "reviewer")]))).kind).toBe("applied");
+    expect(await carry(team([member("pane-1", "lead"), member("pane-2", "reviewer")]))).toEqual({ kind: "seated", revision: store.revision(), panes: ["pane-1", "pane-2"] });
     expect(roster.admit).toHaveBeenLastCalledWith([], ["lead", "reviewer"]);
     expect(ws()?.panes.map((pane) => [pane.id, pane.team])).toEqual([
       ["pane-1", { teamId: "team-n", role: "lead", roleId: null }],
@@ -125,7 +125,7 @@ describe("the deck's owner of lifecycle commands", () => {
     const { carry, roster, ws } = rig();
     await carry(workspace);
     roster.admit.mockResolvedValueOnce(judged<Seating>({ kind: "seated", seats: [{ address: "lead", roleId: "chief" }, at("impl-1")] }));
-    expect((await carry(team([member("pane-1", "chief"), member("pane-2", "impl")]))).kind).toBe("applied");
+    expect((await carry(team([member("pane-1", "chief"), member("pane-2", "impl")]))).kind).toBe("seated");
     expect(ws()?.panes.map((pane) => pane.team)).toEqual([
       { teamId: "team-n", role: "lead", roleId: "chief" },
       { teamId: "team-n", role: "impl-1", roleId: null },
@@ -153,7 +153,7 @@ describe("the deck's owner of lifecycle commands", () => {
     const before = ws();
     expect(before && findTeam(before, "team-n")).toBeUndefined();
     answer.give(judged<Seating>({ kind: "seated", seats: [at("lead")] }));
-    expect((await landing).kind).toBe("applied");
+    expect((await landing).kind).toBe("seated");
     const after = ws();
     expect(after && findTeam(after, "team-n")).toBeDefined();
   });
@@ -220,7 +220,7 @@ describe("the deck's owner of lifecycle commands", () => {
     expect(await deck.carry(seat("pane-2", "impl-1"))).toEqual({ kind: "rejected", why: { kind: "failed" } });
     expect(deck.store.getSnapshot()).toBe(before);
     expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining('"noChrome"'));
-    expect((await deck.carry(seat("pane-2", "impl-1"))).kind).toBe("applied");
+    expect((await deck.carry(seat("pane-2", "impl-1"))).kind).toBe("seated");
   });
 
   it("answers the revision its write landed at, not one a write past the queue moved the deck to after it", async () => {
@@ -233,19 +233,19 @@ describe("the deck's owner of lifecycle commands", () => {
       // A rename right after the write, before its answer is read.
       queueMicrotask(() => deck.actions.renameTeam("ws-a", "team-n", "platform"));
     });
-    expect(await deck.carry(team([member("pane-1", "lead")]))).toEqual({ kind: "applied", revision: landed });
+    expect(await deck.carry(team([member("pane-1", "lead")]))).toEqual({ kind: "seated", revision: landed, panes: ["pane-1"] });
     expect(deck.store.revision()).toBe((landed ?? 0) + 1);
     // A write that changes nothing: unchanged, at the revision it was planned on.
     expect(await deck.carry({ kind: "retryTeam", workspace: "ws-a", team: "team-n" })).toEqual({ kind: "unchanged", revision: deck.store.revision() });
   });
 
   it("seats the first members a team asked again is missing, asked against what it holds, and answers unchanged only when none is", async () => {
-    const { carry, roster, ws } = rig();
+    const { store, carry, roster, ws } = rig();
     await carry(workspace);
     // A deck that kept the team with only part of its first members.
     await carry(team([member("pane-1", "lead")]));
     const whole = team([member("pane-1", "lead"), member("pane-2", "reviewer-1")]);
-    expect((await carry(whole)).kind).toBe("applied");
+    expect(await carry(whole)).toEqual({ kind: "seated", revision: store.revision(), panes: ["pane-2"] });
     expect(roster.admit).toHaveBeenLastCalledWith([at("lead")], ["reviewer-1"]);
     expect(ws()?.panes.map((pane) => [pane.id, pane.team.teamId])).toEqual([
       ["pane-1", "team-n"],
@@ -255,11 +255,11 @@ describe("the deck's owner of lifecycle commands", () => {
   });
 
   it("seats a pane under the catalog's address for the team as it holds, refuses one it refuses, and answers a repeat unchanged", async () => {
-    const { carry, roster, ws } = rig();
+    const { store, carry, roster, ws } = rig();
     await carry(workspace);
     await carry(team([member("pane-1", "lead")]));
     roster.admit.mockResolvedValueOnce(judged<Seating>({ kind: "seated", seats: [at("reviewer-1")] }));
-    expect((await carry(seat("pane-2", "reviewer"))).kind).toBe("applied");
+    expect(await carry(seat("pane-2", "reviewer"))).toEqual({ kind: "seated", revision: store.revision(), panes: ["pane-2"] });
     expect(roster.admit).toHaveBeenLastCalledWith([at("lead")], ["reviewer"]);
     expect(ws()?.panes.find((pane) => pane.id === "pane-2")?.team.role).toBe("reviewer-1");
     expect((await carry(seat("pane-2", "reviewer"))).kind).toBe("unchanged");
@@ -438,7 +438,7 @@ describe("a member's landing, in the step that seats it", () => {
     expect(ask?.view.maximized).toBe("pane-3");
     expect(deck.ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1", "pane-2"]);
     deck.door.release();
-    expect((await seating).kind).toBe("applied");
+    expect((await seating).kind).toBe("seated");
     expect(viewOf(deck)).toEqual({ activeId: "ws-a", viewByWs: { "ws-a": { teamOpen: "team-n", select: "pane-3", focus: ["pane-3"] } } });
     expect(deck.queue.unframed).toEqual([]);
   });
@@ -451,7 +451,7 @@ describe("a member's landing, in the step that seats it", () => {
       const deck = rig();
       await teamBehind(deck);
       const before = viewOf(deck);
-      expect((await deck.carry(seat("pane-3", "impl-2", extra))).kind, who).toBe("applied");
+      expect((await deck.carry(seat("pane-3", "impl-2", extra))).kind, who).toBe("seated");
       expect(deck.ws()?.panes.map((pane) => pane.id), who).toEqual(["pane-1", "pane-2", "pane-3"]);
       expect(viewOf(deck), who).toEqual(before);
     }
@@ -495,7 +495,7 @@ describe("a member's landing, in the step that seats it", () => {
       // pane-2 minimized: the grid shows pane-1 alone, its maximize masked.
       await deck.queue.writes.write((draft) => draft.toggleMinimize("ws-a", "pane-2"));
       expect(viewOf(deck), who).toEqual({ activeId: "ws-b", viewByWs: { "ws-a": { teamOpen: "team-n", select: "pane-1", focus: ["pane-1"], minimized: ["pane-2"] } } });
-      expect((await deck.carry(seat("pane-3", "impl-2", extra))).kind, who).toBe("applied");
+      expect((await deck.carry(seat("pane-3", "impl-2", extra))).kind, who).toBe("seated");
       expect(viewOf(deck), who).toEqual(
         extra === PERSON
           ? { activeId: "ws-a", viewByWs: { "ws-a": { teamOpen: "team-n", select: "pane-3", minimized: ["pane-2"] } } }
@@ -509,7 +509,7 @@ describe("a member's landing, in the step that seats it", () => {
     await deck.carry(workspace);
     await deck.carry(elsewhere);
     const members = [member("pane-1", "lead", AGENT), member("pane-2", "impl-1", PERSON), member("pane-3", "impl-2", PERSON)];
-    expect((await deck.carry(team(members))).kind).toBe("applied");
+    expect((await deck.carry(team(members))).kind).toBe("seated");
     expect(viewOf(deck)).toEqual({ activeId: "ws-a", viewByWs: { "ws-a": { teamOpen: "team-n", select: "pane-2" } } });
   });
 
@@ -540,7 +540,7 @@ describe("the members a step seated, told once its write landed", () => {
     expect((await deck.carry(seat("pane-3", "impl-2"))).kind).toBe("unchanged");
     // A deck that kept a team with only part of its first members.
     await deck.carry(team([member("pane-4", "lead")], "team-m", 2));
-    expect((await deck.carry(team([member("pane-4", "lead"), member("pane-5", "impl-1")], "team-m", 2))).kind).toBe("applied");
+    expect((await deck.carry(team([member("pane-4", "lead"), member("pane-5", "impl-1")], "team-m", 2))).kind).toBe("seated");
     expect((await deck.carry(team([member("pane-4", "lead"), member("pane-5", "impl-1")], "team-m", 2))).kind).toBe("unchanged");
     expect(deck.seated.mock.calls).toEqual([[["pane-1", "pane-2"]], [["pane-3"]], [["pane-4"]], [["pane-5"]]]);
   });
@@ -554,7 +554,7 @@ describe("the members a step seated, told once its write landed", () => {
     await flush();
     expect(deck.seated).not.toHaveBeenCalled();
     deck.door.release();
-    expect((await seating).kind).toBe("applied");
+    expect((await seating).kind).toBe("seated");
     expect(deck.seated.mock.calls).toEqual([[["pane-2"]]]);
   });
 
@@ -668,7 +668,7 @@ describe("the owner's one queue", () => {
     await carry(team([member("pane-1", "lead")]));
     roster.admit.mockRejectedValueOnce(new Error("the door broke"));
     await expect(carry(seat("pane-2", "impl-1"))).rejects.toThrow("the door broke");
-    expect((await carry(seat("pane-3", "impl-1"))).kind).toBe("applied");
+    expect((await carry(seat("pane-3", "impl-1"))).kind).toBe("seated");
   });
 
   it("writes nothing for a step still asking when the runtime goes, and runs none after", async () => {

@@ -315,6 +315,14 @@ export const outcomes: Outcome[] = [
     "revision": 4
   },
   {
+    "kind": "seated",
+    "panes": [
+      "pane-4",
+      "pane-6"
+    ],
+    "revision": 5
+  },
+  {
     "kind": "unchanged",
     "revision": null
   },
