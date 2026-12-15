@@ -39,7 +39,7 @@ import {
 /** @typedef {{ id?: string, providerID?: string }} Model */
 /** @typedef {{ input?: number, output?: number, reasoning?: number, cache?: { read?: number, write?: number } }} Tokens */
 /** @typedef {{ content?: unknown, output?: unknown }} ToolResult */
-/** @typedef {{ sessionID?: string, parentID?: string, assistantMessageID?: string, started?: number, model?: Model, tokens?: Tokens, cost?: number, prompt?: { text?: string }, metadata?: Record<string, unknown>, status?: string, result?: ToolResult }} EventData */
+/** @typedef {{ id?: string, requestID?: string, sessionID?: string, parentID?: string, assistantMessageID?: string, started?: number, model?: Model, tokens?: Tokens, cost?: number, prompt?: { text?: string }, metadata?: Record<string, unknown>, status?: string, result?: ToolResult }} EventData */
 /** @typedef {import("./pane-report.js").Step} Step */
 /** @typedef {{ type?: string, data?: EventData }} BusEvent */
 /** @typedef {{ model: { list: () => Promise<{ data?: Array<{ providerID: string, id: string, limit?: { context?: number } }> }> }, session: { get: (query: { sessionID: string }) => Promise<{ agent?: unknown, model?: unknown } | undefined>, create: (query: Record<string, unknown>) => Promise<{ id?: string } | undefined>, synthetic: (input: { sessionID: string, text: string, resume: boolean }) => Promise<unknown>, prompt: (input: { sessionID: string, text: string, metadata: Record<string, unknown> }) => Promise<unknown>, hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> }, tool: { hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> } }} Context */
@@ -109,13 +109,34 @@ export async function startReporterV2({ context, bridge, pane }) {
     serve();
   };
 
+  /** The asks of a pane that skips approvals which a person must still
+   * answer, by request id, so that their reply travels too. A managed policy
+   * marks such an ask `required`, and the TUI does not answer it for itself
+   * (packages/core/src/permission.ts:307-319 and
+   * packages/tui/src/routes/session/index.tsx:312 at v2.5.1): the terminal
+   * stands on it as on any other.
+   * @type {Set<string>} */
+  const requiredAsks = new Set();
+
+  /** Whether an approval event travels: always, unless the pane skips
+   * approvals — then only a required ask and its reply (see the 1.x
+   * reporter's `belongsHere` for why the rest do not).
+   * @param {string} type @param {EventData} data */
+  const approvalTravels = (type, data) => {
+    if (!SKIPS_APPROVALS) return true;
+    if (type === "permission.replied") return !!data.requestID && requiredAsks.delete(data.requestID);
+    if (data.metadata?.required !== true || !data.id) return false;
+    requiredAsks.add(data.id);
+    return true;
+  };
+
   /** Whose turn event this is — the only question answered on this side. */
   /** @param {string} type @param {EventData} data */
   const belongsHere = (type, data) => {
     if (type.startsWith("session.execution.")) {
       return !!data.sessionID && pane.concernsPane(data.sessionID) && (pane.bound || !screenDecides());
     }
-    if (type === "permission.asked" || type === "permission.replied") return !SKIPS_APPROVALS;
+    if (type === "permission.asked" || type === "permission.replied") return approvalTravels(type, data);
     // A form parks the terminal whichever session put it up (see the 1.x
     // reporter's questions): the pane is waiting either way.
     return type === "form.created" || type === "form.replied" || type === "form.cancelled";

@@ -59,7 +59,9 @@ nothing is installed on the user's side.
   install tree is rebuilt by the first warm-up. On 2.x they
   come as `skills: [<the host's bare skills dir>]` in
   `OPENCODE_CONFIG_CONTENT` instead, with no config dir and no warming.
-- `KEEPDECK_OPENCODE_SKIPS_APPROVALS` is set for permission-skipping panes.
+- `KEEPDECK_OPENCODE_SKIPS_APPROVALS` is set for permission-skipping panes;
+  their reporter drops approval prompts, except on 2.x an ask a managed
+  policy marks `required` and its reply — the TUI does not answer those.
 - Remote panes use `opencode attach <endpoint>` on 1.x, never with the YOLO
   switch (1.x `attach` refuses it, so such a pane starts without YOLO), and
   `opencode --server <endpoint>` on 2.x, never with `--standalone`.

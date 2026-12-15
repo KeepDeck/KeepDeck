@@ -371,6 +371,27 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       // A form has no default answer to pick, so it still parks the pane.
       expect(ofType(await reported(), "agent.status").map((e) => e.payload.event.type)).toEqual(["form.created"]);
     });
+
+    it("forwards the ask a policy requires of a person, and its reply, for a pane that skips the rest", async () => {
+      // The TUI answers every ask for itself but a required one: the terminal
+      // stands on that one, so the pane waits.
+      process.env.KEEPDECK_OPENCODE_SKIPS_APPROVALS = "1";
+      const skipping = createContext();
+      await setup(skipping.context);
+      skipping.bus.push("permission.asked", { sessionID: "ses_a", id: "per_1" });
+      skipping.bus.push("permission.replied", { sessionID: "ses_a", requestID: "per_1", reply: "once" });
+      skipping.bus.push("permission.asked", { sessionID: "ses_a", id: "per_2", metadata: { required: true } });
+      skipping.bus.push("permission.replied", { sessionID: "ses_a", requestID: "per_2", reply: "reject" });
+      // A reply heard twice, or to an ask never heard, is not a resume.
+      skipping.bus.push("permission.replied", { sessionID: "ses_a", requestID: "per_2", reply: "reject" });
+      skipping.bus.push("permission.replied", { sessionID: "ses_a", reply: "once" });
+
+      const travelled = ofType(await reported(), "agent.status").map((e) => e.payload.event);
+      expect(travelled.map((e) => [e.type, e.properties.id ?? e.properties.requestID])).toEqual([
+        ["permission.asked", "per_2"],
+        ["permission.replied", "per_2"],
+      ]);
+    });
   });
 
   describe("usage", () => {
