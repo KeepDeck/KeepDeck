@@ -443,15 +443,18 @@ fn after_all(machine: &WindowFrame) -> State {
 /// Each change of the window's size or place is read anew and told to its
 /// machine; another event of the window is not. (A change of scale cannot be
 /// made outside Tauri.) The window is read with the measure of the page the
-/// app was given, as it was built: its page apart from its view.
+/// app was given, as it was built: its page apart from its view, and
+/// measured anew on each read — the measure here gives a page a pixel
+/// taller each time it is asked.
 #[cfg(target_os = "macos")]
 #[test]
 fn the_window_s_changes_are_read_anew_and_told_to_its_machine() {
     let journal = tempfile::tempdir().unwrap();
-    let page = Size {
+    let page = |taller: u32| Size {
         width: 800.0,
-        height: 572.0,
+        height: 572.0 + f64::from(taller),
     };
+    let measured = std::sync::atomic::AtomicU32::new(0);
     let window = |_: &AppHandle<MockRuntime>| -> Box<dyn crate::terminal_core::WindowDisplay> {
         Box::new(crate::terminal_core::recording::RecordingWindow::new(
             |_| (),
@@ -459,7 +462,9 @@ fn the_window_s_changes_are_read_anew_and_told_to_its_machine() {
     };
     let app =
         crate::tests::mock_app_showing(journal.path(), window, test_app::screens, move |_, _| {
-            Ok(page)
+            Ok(page(
+                measured.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
+            ))
         });
     // Not the test runtime's window, which reads as nothing at the origin.
     let away = Seen {
@@ -498,18 +503,18 @@ fn the_window_s_changes_are_read_anew_and_told_to_its_machine() {
         |_, _| (),
     );
 
-    let read = Seen {
+    let read = |taller| Seen {
         at: Point { x: 0.0, y: 0.0 },
         view: Size {
             width: 0.0,
             height: 0.0,
         },
-        page,
+        page: page(taller),
         fullscreen: false,
     };
     assert_eq!(
         *told.lock().unwrap(),
-        [Some(read), Some(away), Some(read), Some(read)],
+        [Some(read(0)), Some(away), Some(read(1)), Some(read(2))],
         "Built, Focused, Resized, Moved"
     );
 }
