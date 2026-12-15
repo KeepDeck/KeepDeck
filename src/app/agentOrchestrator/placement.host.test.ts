@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { claimsOn } from "../../ipc/lifecycle";
-import { useHost } from "../../testing/host/host";
+import { callsOf, commandsHeard, useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
 
 /**
@@ -184,6 +184,7 @@ describe("where a team runs, on the host", () => {
     const ws = await d.workspaceUp();
     // The page has not yet said the team's row landed: no worktree is made
     // before the deck holds its place.
+    const mark = host().tape.length;
     const landing = host().hold({ request: "lifecycle_applied" });
     const asked = d.addAgent({ role: "lead", site: { kind: "new", place: null, base: null } }).catch((error: unknown) => error);
     await landing.caught;
@@ -195,6 +196,9 @@ describe("where a team runs, on the host", () => {
     landing.release();
     await asked;
     await host().until("the workspace is gone, its team never made", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0 && onlyTheRepo(), 15_000);
+    // Its seating late, its agent was never started.
+    expect(commandsHeard(host(), "openPane", mark)).toEqual([]);
+    expect(callsOf(host(), "pty_open", mark)).toEqual([]);
   });
 
   it("closes a workspace while its team's worktree stands but has not landed: the worktree and its branch go with it", async () => {

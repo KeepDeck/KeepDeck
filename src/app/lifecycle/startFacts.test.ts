@@ -289,6 +289,21 @@ describe("sending the start facts", () => {
     expect(sent).toEqual([2, 3]);
   });
 
+  it("sends a set again after the wait when its send failed: an answer lost is no take", async () => {
+    const { made, sent, send, moved } = sender(1);
+    send.mockImplementationOnce((facts: StartFacts) => {
+      sent.push(facts.seq);
+      return Promise.reject(new Error("the IPC failed"));
+    });
+    made.seq = 2;
+    await moved();
+    expect(sent).toEqual([2]);
+    await vi.advanceTimersByTimeAsync(99);
+    expect(sent).toEqual([2]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent).toEqual([2, 2]);
+  });
+
   it("sends the newest set again while the machine does not take it, waiting longer each time up to the last", async () => {
     const { made, sent, moved } = sender(1);
     made.seq = 2;

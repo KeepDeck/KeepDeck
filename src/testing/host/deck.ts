@@ -203,6 +203,9 @@ export interface Deck {
   /** Whether the machine, as the page last heard it, has no operation's
    * command still out to the page. */
   settled(): boolean;
+  /** Whether the machine, as the page last heard it, holds the newest set
+   * of facts the page made of its panes. */
+  factsTaken(): boolean;
   /** Whether every operation the machine took from `mark` on the tape is
    * over, as the page last heard the machine say it: its work done and its
    * entry off the journal. One taken before the app's current launch counts
@@ -944,6 +947,12 @@ export async function startDeck(
       const snapshot = lastSnapshot(host);
       const commands = snapshot ? Reflect.get(snapshot, "commands") : null;
       return Array.isArray(commands) && commands.length === 0;
+    },
+    factsTaken() {
+      const snapshot = lastSnapshot(host);
+      const starts = snapshot ? Reflect.get(snapshot, "starts") : null;
+      const seq = typeof starts === "object" && starts !== null ? Reflect.get(starts, "seq") : null;
+      return seq === runtime.orchestrator.startFacts.current().seq;
     },
     over(mark) {
       const snapshot = lastSnapshot(host);

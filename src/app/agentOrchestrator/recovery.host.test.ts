@@ -217,11 +217,11 @@ describe("a rejected resume the person asked for, on the host", () => {
   }
 
   /** The `launch`-th process of the pane exited, having reported nothing —
-   * whether the machine takes its end up when the window's terminal hears
-   * it. */
-  async function exitedSilently(d: Deck, paneId: string, launch: number): Promise<boolean> {
+   * with `code`, none for a signal — whether the machine takes its end up
+   * when the window's terminal hears it. */
+  async function exitedSilently(d: Deck, paneId: string, launch: number, code: number | null = 1): Promise<boolean> {
     await host().until(`launch ${launch} rejected`, () => d.launches(paneId).length === launch && d.slot(paneId) === "exited", 15_000);
-    return d.runtime.orchestrator.exitObserved(d.workspace().id, paneId, 1);
+    return d.runtime.orchestrator.exitObserved(d.workspace().id, paneId, code);
   }
 
   it("is retried once, quietly, on its own conversation", async () => {
@@ -230,6 +230,14 @@ describe("a rejected resume the person asked for, on the host", () => {
     await host().until("resumed again, and up", () => d.launches(paneId).length === launched + 2 && d.slot(paneId) === "live", 15_000);
     expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));
     expect(d.runtime.orchestrator.getView().specs[paneId]).toMatchObject({ resumeRetry: true, resumeOrigin: "manual" });
+    expect(d.pane(paneId).session?.id).toBe(session);
+  });
+
+  it("is retried once just the same when a signal ended it: no code is no clean end", async () => {
+    const { d, paneId, session, launched } = await askedBack({ rejectResumes: 1 });
+    expect(await exitedSilently(d, paneId, launched + 1, null)).toBe(true);
+    await host().until("resumed again, and up", () => d.launches(paneId).length === launched + 2 && d.slot(paneId) === "live", 15_000);
+    expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));
     expect(d.pane(paneId).session?.id).toBe(session);
   });
 

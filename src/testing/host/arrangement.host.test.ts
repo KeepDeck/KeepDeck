@@ -353,6 +353,28 @@ describe("a tile's size, on the host", () => {
     const answers = answersTo(host(), "arrangement_tile", mark);
     expect(answers.filter((answer) => !isJsonRecord(answer) || answer.kind !== "ready")).toEqual([]);
 
+    // Each once, under a plan of its own, and then the page goes quiet.
+    const up = (paneId: string) => d.launches(paneId).length === 1 && d.slot(paneId) === "live" && d.pane(paneId).session !== undefined;
+    await host().until("every one up and bound, the machine settled on the newest facts", () => panes.every(up) && d.settled() && d.factsTaken(), 15_000);
+    expect(commandsHeard(host(), "openPane", mark)).toHaveLength(panes.length);
+    expect(panes.filter((paneId) => !d.holdsPlan(paneId))).toEqual([]);
+    // The fact sets it sent, each newer than the last: changes close
+    // together went as one set.
+    const sets = callsOf(host(), "lifecycle_start_facts", mark);
+    const seqs = sets.flatMap((args) => (isJsonRecord(args) && isJsonRecord(args.facts) && typeof args.facts.seq === "number" ? [args.facts.seq] : []));
+    expect(seqs).toHaveLength(sets.length);
+    expect(seqs.every((seq, at) => at === 0 || seq > seqs[at - 1])).toBe(true);
+    // Settled, nothing moves: no set goes out and the view is published no
+    // more.
+    const quiet = host().tape.length;
+    let published = 0;
+    const stop = d.runtime.orchestrator.subscribe(() => (published += 1));
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    stop();
+    expect(callsOf(host(), "lifecycle_start_facts", quiet)).toEqual([]);
+    expect(commandsHeard(host(), "openPane", quiet)).toEqual([]);
+    expect(published).toBe(0);
+
     await enterTeamOf(d, ws, panes[0]);
     for (const paneId of panes) await shownInItsTile(d, paneId);
   });
