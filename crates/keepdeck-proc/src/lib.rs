@@ -6,7 +6,9 @@
 //! process alone left running. And each one is held in one register while it
 //! runs, so the app's exit ([`stop_all`]) stops every one still running,
 //! children and all: the app ends by `process::exit`, and the threads that
-//! own these processes — their deadlines, their kills — die with it.
+//! own these processes — their deadlines, their kills — die with it. A
+//! helper that ended by itself and is let go takes with it what it left in
+//! its group: once out of the register, nothing would stop that.
 //!
 //! A process that leaves its group itself (`setsid`, a daemon) is beyond the
 //! group's reach; nothing here follows it.
@@ -112,14 +114,15 @@ pub fn spawn(command: &mut Command) -> io::Result<Helper> {
 
 /// The app is going: every helper still running is asked to stop, its group
 /// with it, then killed once `grace` is out; nothing starts after this.
-/// Returns once each group is gone or killed. Asked again, it finds the
-/// groups the first asking left, if any, and kills them sooner.
+/// Returns once each group is gone or killed. Asked again, it does the same
+/// for whatever the first asking left, if anything.
 pub fn stop_all(grace: Duration) {
     REGISTER.stop_all(grace);
 }
 
 /// A running helper: its [`Child`], and its place in the register, given up
-/// when it is dropped — wait for it before, as for any child.
+/// when it is dropped — wait for it before, as for any child. Dropped, it
+/// kills what is left in its group, a leader not waited for among it.
 pub struct Helper {
     child: Child,
     entry: u64,
@@ -150,6 +153,12 @@ impl DerefMut for Helper {
 
 impl Drop for Helper {
     fn drop(&mut self) {
+        // What the helper left — a child that outlived it, its streams its
+        // own — goes now: the exit would not find it once the entry goes.
+        // While any process of the group is left, its id is no other's; with
+        // none, the id is free but handed out again only after every other
+        // (ids go in turn), so the kill finds no group.
+        signal_group(self.child.id(), Signal::Kill);
         self.register.lock().running.remove(&self.entry);
     }
 }

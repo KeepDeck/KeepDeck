@@ -151,6 +151,25 @@ fn a_helper_gives_its_place_up_when_dropped() {
 }
 
 #[test]
+fn a_helper_let_go_takes_what_it_left_in_its_group_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("child");
+    let mut helper = register()
+        .spawn(&mut sh(&format!(
+            "sleep 30 >/dev/null 2>&1 & echo $! > '{}'",
+            file.display()
+        )))
+        .unwrap();
+    // The helper ends first, its child running on, streams its own.
+    let _ = helper.wait();
+    let child = pid_in(&file);
+
+    drop(helper);
+
+    assert!(gone(child), "what a helper left outlived it");
+}
+
+#[test]
 fn kill_tree_reaches_the_children_a_helper_started() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("child");
