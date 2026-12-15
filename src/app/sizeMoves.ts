@@ -1,51 +1,33 @@
 /**
  * SizeMoves: what a tile's first size is measured by beyond its ask, as
- * moves of it are heard. Each team's shape as the arrangement shows it moves
- * that team's tiles alone; every other move moves every tile — the window's
- * phase and the shell laid by it, the shapes' file read, and any state of
- * the arrangement no team's shape shows (its chrome, the display's cell).
+ * moves of it are heard — the window's phase and the shell laid by it, and
+ * every state of the arrangement. Each arrangement state moves every tile:
+ * its snapshot shows the teams' shapes but not its chrome or the display's
+ * cell, and two states can reach the page as one, so a state that moved a
+ * team's shape may also have moved what every tile is measured by.
  */
-import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
-
 export interface SizeMovesSources {
   /** The window's phase, and the shell laid by it. */
   window: { subscribe(listener: () => void): () => void };
   /** The arrangement's state as the page hears it. */
-  arrangement: { snapshot(): Snapshot | null; subscribe(listener: () => void): () => void };
+  arrangement: { subscribe(listener: () => void): () => void };
 }
 
 export interface SizeMoves {
-  /** What a tile of `team` is measured by beyond its ask: a value that
-   * moves when it does. */
-  of(team: string): unknown;
+  /** What every tile is measured by beyond its ask: a value that moves when
+   * it does. */
+  current(): number;
   dispose(): void;
 }
 
 export function createSizeMoves(sources: SizeMovesSources): SizeMoves {
-  let others = 0;
-  let read = false;
-  let shapes = new Map<string, string>();
-
-  const heard = () => {
-    const snapshot = sources.arrangement.snapshot();
-    const nextRead = snapshot?.read ?? false;
-    const next = new Map((snapshot?.teams ?? []).map((shape) => [shape.team, JSON.stringify(shape)]));
-    const teams = new Set([...next.keys(), ...shapes.keys()]);
-    const shaped = [...teams].some((team) => next.get(team) !== shapes.get(team));
-    if (!shaped || nextRead !== read) others += 1;
-    read = nextRead;
-    shapes = next;
+  let moves = 0;
+  const moved = () => {
+    moves += 1;
   };
-
-  const stops = [
-    sources.window.subscribe(() => {
-      others += 1;
-    }),
-    sources.arrangement.subscribe(heard),
-  ];
-
+  const stops = [sources.window.subscribe(moved), sources.arrangement.subscribe(moved)];
   return {
-    of: (team) => [others, shapes.get(team) ?? null],
+    current: () => moves,
     dispose() {
       for (const stop of stops.splice(0)) stop();
     },

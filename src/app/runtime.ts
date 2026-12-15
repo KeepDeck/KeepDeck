@@ -667,7 +667,7 @@ export function createAppRuntime(
     // machine's snapshot — heard after it took the display's cell too.
     firstSize: {
       ask: (ws, pane) => arrangementTile(tileAskFor(ws, pane)),
-      key: (ws, pane) => JSON.stringify([sizeMoves.of(pane.team.teamId), tileAskFor(ws, pane)]),
+      key: (ws, pane) => JSON.stringify([sizeMoves.current(), tileAskFor(ws, pane)]),
       claimed: () => terminals.claimed().then(() => {}),
       subscribe(listener) {
         const stops = [
