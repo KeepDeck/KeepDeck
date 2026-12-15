@@ -3,10 +3,9 @@
  * KeepDeck's claude Mod — loaded per spawn with `--plugin-dir`, never
  * installed, inert outside a KeepDeck pane.
  *
- * It does what claude's hooks cannot: states, as it happens, the user's Esc
- * ending the main turn and a prompt the user typed or queued being taken
- * into the conversation (the deck used to read both from the transcript
- * after the fact); and answers the deck's doorbell by starting a turn from
+ * It reports the main turn's actual end (including Esc) and a prompt the
+ * user typed or queued being taken into the conversation. It also answers
+ * the deck's doorbell by starting a turn from
  * inside (the deck used to type a line into the terminal) — or says it could
  * not, so the deck types the line after all. Everything the hooks DO report
  * stays with the hooks — the mail itself included.
@@ -239,37 +238,41 @@ export function register(on) {
     return next(e);
   });
 
-  /** The main turn last started, and the one a prompt taken in while it ran
-   * has superseded. A turn that ended never ends again, so neither needs
-   * clearing. While this Mod hooks `session.append`, claude settles a
+  /** While this Mod hooks `session.append`, claude settles a
    * turn's own prompt rows before it raises that turn's `turn.start`, so a
    * prompt accepted while a turn is open belongs to the NEXT turn — one sent
    * while a tool ran, which cuts the running turn. That prompt can reach this
    * Mod before the cut turn's `turn.complete`, which waits in claude's serial
-   * turn-event queue; its abort is then the hand-over, not the user stopping,
-   * and stating it would end the turn now running. A mid-turn fold of a
+   * turn-event queue. Either outcome would end the new turn. A mid-turn fold of a
    * queued prompt is an attachment, not an accepted prompt, so an Esc after
    * one still interrupts. */
   /** @type {string | null} */
   let lastTurn = null;
-  /** @type {string | null} */
-  let supersededTurn = null;
+  let closed = false;
 
   on("turn.start", async (_$, e, next) => {
-    if (e.agentId === undefined && typeof e.turnId === "string") lastTurn = e.turnId;
+    if (e.agentId === undefined && typeof e.turnId === "string" && e.turnId) {
+      lastTurn = e.turnId;
+      closed = false;
+    }
     return next(e);
   });
 
   on("turn.complete", async (_$, e, next) => {
-    const superseded = e.turnId !== undefined && e.turnId === supersededTurn;
-    if (e.reason === "aborted" && e.agentId === undefined && !superseded) state("KeepDeckInterrupt");
+    // Stop runs *inside* the turn, possibly many times under /goal.
+    // Only the paired answer confirms it. StopFailure owns error/refusal.
+    if (e.agentId === undefined && !closed && (lastTurn === null || e.turnId === lastTurn)) {
+      closed = true;
+      if (e.reason === "aborted") state("KeepDeckInterrupt");
+      if (e.reason === "answer" && lastTurn !== null) state("KeepDeckTurnComplete");
+    }
     return next(e);
   });
 
   on("session.append", async (_$, e, next) => {
     const result = await next(e);
     if (acceptedPrompt(e, result)) {
-      if (lastTurn !== null) supersededTurn = lastTurn;
+      if (lastTurn !== null) closed = true;
       state("KeepDeckPromptAccepted");
     }
     return result;
