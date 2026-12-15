@@ -85,6 +85,7 @@ describe("which agents rise, and when, on the host", () => {
       await d.upAndBound(there);
       expect(d.launches(there)).toHaveLength(1);
       expect(activeId(d)).toBe(one.id);
+      await host().until("the machine took the facts of the one that rose", () => d.factsTaken(), 15_000);
       expect(reach(d, there)).toEqual({ kind: "running" });
       expect(reach(d, here)).toEqual({ kind: "running" });
     });
@@ -351,6 +352,7 @@ describe("which agents rise, and when, on the host", () => {
       // kill, so its process outlives the archive's marker.
       const d = await open({ deaf: true });
       const { ws, paneId } = await d.agentUp();
+      await host().until("the machine took the facts of the one that rose", () => d.factsTaken(), 15_000);
       expect(reach(d, paneId)).toEqual({ kind: "running" });
       expect((await d.runtime.orchestrator.archive(ws)).kind).toBe("accepted");
       await host().until("marked archived", () => d.workspace().archived !== undefined);
