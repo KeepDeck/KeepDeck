@@ -32,6 +32,7 @@ import { probeChrome } from "../../app/arrangementFeed";
 import type { AppRuntime } from "../../app/runtime";
 import { shownFrame } from "../../app/stageGesture";
 import { dockColumn, dockFactsOf } from "../../presentation/stage/dockColumn";
+import { layoutOf, sends } from "../../presentation/terminal/surfaceLayout";
 import { BRIDGE_ENV, type SpawnPlan } from "../../app/spawnSpecs/plans";
 import { px, readStyles, ruleBody, styledDocument } from "../../styles/testSupport";
 import { answersTo, callsOf, type Host } from "./host";
@@ -726,25 +727,32 @@ export async function startDeck(
       })
       .map((laid, i) => ({ ...laid, rect: { x: 0, y: i * area.height, ...boxOf(laid.form, area) } }));
   };
-  // None until a pane has a terminal: a scenario that lays out terminals
-  // of its own is not laid over.
-  let laidOut: string | null = null;
+  /** The key of the layout sent last; none until a pane has a terminal: a
+   * scenario that lays out terminals of its own is not laid over. */
+  let sent: string | null = null;
   let epoch = 0;
   /** Lay out the deck's panes' terminals as `lay` says — under `"tiles"`
    * with the stage's area as measured — held while a divider's gesture
-   * holds them, as the page's surface does, whenever that changes: the
-   * display shows what each prints. */
+   * holds them, whenever that changes: the display shows what each prints.
+   * The page's surface makes and sends the layout: each view's hole as
+   * this measures it — shown, off any stage, taking input — and nothing
+   * over them. */
   const layOut = () => {
     const area = lay === "tiles" ? (runtime.stageMeasure.current()?.area ?? null) : null;
     const views = lay === "tiles" ? onTiles(area) : inRects();
-    const held = runtime.stageGesture.held();
-    const key = JSON.stringify([views, area, held]);
-    if (key === laidOut || (laidOut === null && views.length === 0)) return;
-    laidOut = key;
+    if (sent === null && views.length === 0) return;
+    const layout = layoutOf(
+      views.map(({ view, session, form, rect }) => ({ view, session, form, input: true, rect, visibility: "visible", staged: false, docked: false })),
+      { blur: 0, cut: null },
+      { box: area === null ? null : { x: 0, y: 0, ...area }, held: runtime.stageGesture.held() },
+      [],
+    );
+    if (!sends(layout, sent)) return;
+    sent = layout.key;
     epoch += 1;
     void layoutTerminals(
-      { epoch, shown: views.map(({ view, rect }) => ({ view, rect, clip: null })), ghost: null, blur: 0, held, stage: area },
-      views.map(({ view, session, form }) => ({ view, session, form, input: true })),
+      { epoch, shown: layout.shown, ghost: null, blur: layout.blur, gone: [...layout.gone], held: layout.held, stage: layout.stage },
+      layout.terminals,
     );
   };
   /** The last title each session's program gave its terminal, as the
