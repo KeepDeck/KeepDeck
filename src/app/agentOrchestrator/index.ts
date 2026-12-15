@@ -5,6 +5,7 @@ import type { AgentDraft, Consent, IntentOutcome, MemberAnswer, MemberAsker, Res
 import type { SessionHandle } from "../../domain/journal";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { TileAnswer } from "../../ipc/arrangement";
+import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { LeaseAsk } from "../../ipc/generated/lifecycle/LeaseAsk";
 import type { PermitId } from "../../ipc/generated/lifecycle/PermitId";
@@ -248,6 +249,9 @@ export interface SessionRegistryPort {
    * promise are independent notifications with no guaranteed order. */
   isLaunched(paneId: string): boolean;
   acquire(paneId: string, spec: PaneSpawnSpec, launch: PaneLaunch): void;
+  /** The machine's command that opened the pane's process, while the page
+   * holds it. */
+  opened(paneId: string): CommandId | null;
   /** Let go of what the page holds for a pane whose process is over. */
   close(paneId: string): Promise<void>;
 }

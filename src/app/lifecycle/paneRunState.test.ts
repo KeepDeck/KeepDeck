@@ -19,6 +19,7 @@ function rig(build: () => Promise<Built<Discard>> = () => Promise.resolve({ kind
     buildResume: vi.fn(() => Promise.resolve(BUILT)),
     dropPlan: vi.fn(),
     letGo: vi.fn(() => Promise.resolve()),
+    opened: vi.fn(() => null),
     bindings: {
       subscribe(listener) {
         accept = listener;
@@ -103,6 +104,25 @@ describe("the pane's run state, as the machine commands it", () => {
     await carry(runState, { kind: "prepareResume", workspace: "ws-a", pane: "pane-2", source: SOURCE, draft: DRAFT });
     expect(ports.buildResume).toHaveBeenCalledWith({ workspace: "ws-a", pane: "pane-2", source: SOURCE, draft: DRAFT });
     expect((await carry(runState, fork)).kind).toBe("rejected");
+  });
+
+  it("ends only the launch a command names, and leaves a launch that replaced it alone", async () => {
+    const { ports, runState, carry } = rig();
+    const old = { op: 4, index: 2 };
+    const retire: Cmd = { kind: "retire", workspace: "ws-a", pane: "pane-1", expectedOpen: old };
+    const release: Cmd = { kind: "release", workspace: "ws-a", pane: "pane-1", inPlace: true, expectedOpen: old };
+    for (const now of [null, { op: 9, index: 0 }, { op: 4, index: 0 }]) {
+      vi.mocked(ports.opened).mockReturnValue(now);
+      expect(await carry(runState, retire)).toEqual({ kind: "unchanged", revision: null });
+      expect(await carry(runState, release)).toEqual({ kind: "unchanged", revision: null });
+    }
+    expect(ports.dropPlan).not.toHaveBeenCalled();
+    expect(ports.letGo).not.toHaveBeenCalled();
+    vi.mocked(ports.opened).mockReturnValue({ ...old });
+    expect(await carry(runState, retire)).toEqual({ kind: "applied", revision: null });
+    expect(await carry(runState, release)).toEqual({ kind: "applied", revision: null });
+    expect(ports.dropPlan).toHaveBeenCalledWith("pane-1");
+    expect(ports.letGo).toHaveBeenCalledWith({ workspace: "ws-a", pane: "pane-1", replacedInPlace: true });
   });
 
   it("lets go of a stopped pane's process as the machine says, and answers once it has", async () => {

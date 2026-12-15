@@ -110,6 +110,7 @@ import {
   isPaneLaunched,
   paneLaunched,
   paneOfSession,
+  paneOpened,
   paneSessionState,
   subscribeSessions,
 } from "./ptyManager";
@@ -582,6 +583,7 @@ export function createAppRuntime(
       state: paneSessionState,
       isLaunched: isPaneLaunched,
       acquire: acquirePane,
+      opened: paneOpened,
       close: closePane,
     },
     plugins: spawnPlugins,

@@ -111,6 +111,7 @@ function orchestratorOver(state: DeckState, store: DeckStore = createDeckStore(s
     acquire: vi.fn((paneId: string, _spec: PaneSpawnSpec, _launch: PaneLaunch) => {
       processes.set(paneId, { kind: "starting" });
     }),
+    opened: () => null,
     close: async () => {},
   } satisfies SessionRegistryPort;
   const orchestrator = createAgentOrchestratorRuntime({

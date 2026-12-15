@@ -280,6 +280,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
       deps.lifecycle.retire(pane);
     },
     letGo,
+    opened: sessions.opened,
     bindings: deps.bindings,
     hookEnded: machine.hookEnded,
   });

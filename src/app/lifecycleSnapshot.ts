@@ -84,6 +84,12 @@ function nameOf(id: CommandId): string {
   return `${id.op}:${id.index}`;
 }
 
+/** Whether `a` names the command `b` does: the same operation's same
+ * command. */
+export function sameCommand(a: CommandId | null, b: CommandId): boolean {
+  return a !== null && nameOf(a) === nameOf(b);
+}
+
 export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleSnapshot {
   /** An owner's carrying-out that threw: the machine hears it failed; what
    * was thrown goes to the log. */

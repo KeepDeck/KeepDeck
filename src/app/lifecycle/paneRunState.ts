@@ -17,10 +17,11 @@
  * - Whether a fork's launch is bound is the binding lane's verdict: the
  *   first binding it accepts for the pane, before or after the question.
  */
+import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { Discard } from "../../ipc/generated/lifecycle/Discard";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
 import type { SessionKey } from "../../ipc/generated/lifecycle/SessionKey";
-import { ownerRefused, type CommandOwner } from "../lifecycleSnapshot";
+import { ownerRefused, sameCommand, type CommandOwner } from "../lifecycleSnapshot";
 import type { Built } from "./continuationPlans";
 
 export interface RunStatePorts {
@@ -38,6 +39,9 @@ export interface RunStatePorts {
    * over: its session slot, and — for a process replaced in place — the
    * terminal it was shown in. */
   letGo(args: { workspace: string; pane: string; replacedInPlace: boolean }): Promise<void>;
+  /** The machine's command that opened the pane's process, while the page
+   * holds it. */
+  opened(pane: string): CommandId | null;
   /** The bindings the binding lane accepted. */
   bindings: { subscribe(listener: (bound: { paneId: string }) => void): () => void };
   /** Tell the machine the fork step's hook call has ended. */
@@ -52,6 +56,8 @@ export interface PaneRunState {
 }
 
 const DONE: Outcome = { kind: "applied", revision: null };
+/** Nothing of what the command names was there to act on. */
+const UNCHANGED: Outcome = { kind: "unchanged", revision: null };
 
 export function createPaneRunState(ports: RunStatePorts): PaneRunState {
   /** Each build's pane, by the operation's id. */
@@ -82,13 +88,19 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
     return built;
   }
 
+  /** A command named by the launch it ends acts only on that launch: one
+   * that replaced it is left alone. */
+  const ownsSlot = (pane: string, expected: CommandId | undefined) => expected === undefined || sameCommand(ports.opened(pane), expected);
+
   const runState: CommandOwner = {
     async carry({ id, cmd }) {
       switch (cmd.kind) {
         case "retire":
+          if (!ownsSlot(cmd.pane, cmd.expectedOpen)) return UNCHANGED;
           ports.dropPlan(cmd.pane);
           return DONE;
         case "release":
+          if (!ownsSlot(cmd.pane, cmd.expectedOpen)) return UNCHANGED;
           await ports.letGo({ workspace: cmd.workspace, pane: cmd.pane, replacedInPlace: cmd.inPlace });
           return DONE;
         case "prepareResume": {
