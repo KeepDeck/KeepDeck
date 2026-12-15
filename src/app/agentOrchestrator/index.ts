@@ -79,13 +79,14 @@ export interface AgentOrchestrator {
    * speaks of them speaks in that order too. Never rejects: an end that
    * could not be decided is not taken up. */
   exitObserved(wsId: string, paneId: string, code: number | null): Promise<boolean>;
-  /** Ask the machine again for the plan of the pane's attempt whose build
-   * failed. */
-  retryPlanBuild(paneId: string): void;
+  /** Ask the machine again for the plan of the pane's attempt `run`, whose
+   * build failed — the attempt the card showed: a click on a card shown
+   * before names no newer attempt. */
+  retryPlanBuild(paneId: string, run: RunId): void;
   /** Close the offer the pane's card shows for a conversation that may be
-   * in use elsewhere: the pane stays down, visible and bound, nothing is
-   * erased — the ordinary exit card takes over. */
-  dismissOccupied(paneId: string): void;
+   * in use elsewhere, of its attempt `run`: the pane stays down, visible and
+   * bound, nothing is erased — the ordinary exit card takes over. */
+  dismissOccupied(paneId: string, run: RunId): void;
   /** Continue a journal session in a new pane on the team it names. `role`
    * is the pane's address on that team. */
   resumeSession(wsId: string, record: SessionHandle, opts: ContinueOptions): Promise<IntentOutcome>;
@@ -128,8 +129,9 @@ export interface AgentRunView {
   startup: Record<string, StartupNote>;
   /** Current cached spawn plans. */
   specs: Record<string, SpawnPlan>;
-  /** Panes whose plan build failed before a process started. */
-  planFailed: ReadonlySet<string>;
+  /** paneId → the attempt the machine holds for its plan having failed
+   * before a process started: what the card's Try again names. */
+  planFailed: Record<string, RunId>;
   /** paneId → terminal mount generation. */
   epochs: Record<string, number>;
 }

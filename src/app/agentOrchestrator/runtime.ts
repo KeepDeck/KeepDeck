@@ -9,7 +9,6 @@ import { createDeckActions, type DeckActions } from "../deckActions";
 import {
   askedPlanOf,
   buildStartPlan,
-  clearPanePlanError,
   dropPaneSpawnSpec,
   markPaneResumeOrigin,
   paneSpawnFacts,
@@ -277,15 +276,15 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   });
 
   /** Ask the machine, about a pane the deck holds, `intent` — said in the
-   * log when it is not taken; `taken` runs when it is. */
-  function askAbout(paneId: string, intent: (workspace: string) => Intent | null, taken?: () => void): void {
+   * log when it is not taken. What it changes, the machine's snapshot says. */
+  function askAbout(paneId: string, intent: (workspace: string) => Intent): void {
     const ws = workspaceOf(paneId);
-    const ask = ws && intent(ws.id);
-    if (!ask) return;
+    if (!ws) return;
+    const ask = intent(ws.id);
     void machine.send(ask).then(
       (reply) => {
         const outcome = intentOutcomeOf(reply);
-        if (outcome.kind === "accepted") return taken?.();
+        if (outcome.kind === "accepted") return;
         const why = intentOutcomeText(outcome);
         if (why !== null) log.warn("web:orchestrator", `${paneId}: ${ask.kind} not taken — ${why}`);
       },
@@ -332,21 +331,14 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
       exits = taken;
       return taken;
     },
-    retryPlanBuild(paneId) {
-      const run = startView(paneId)?.run;
-      if (run == null) return;
-      // Its failure goes once the machine takes the retry: the card waits on
-      // the plan made again.
-      askAbout(paneId, (workspace) => ({ kind: "retryPlan", workspace, pane: paneId, run }), () => {
-        clearPanePlanError(paneId);
-        publish();
-      });
+    // Each by the attempt the card showed: a click on a card shown before
+    // names no newer one, and the machine refuses it. Its plan made again
+    // is the machine's to ask for — nothing of the page's own is undone
+    // when the answer comes.
+    retryPlanBuild(paneId, run) {
+      askAbout(paneId, (workspace) => ({ kind: "retryPlan", workspace, pane: paneId, run }));
     },
-    dismissOccupied(paneId) {
-      // The offer the card shows, by its attempt: a click on a card shown
-      // before cannot close a newer one.
-      const run = runView.get().occupied[paneId]?.run;
-      if (run === undefined) return;
+    dismissOccupied(paneId, run) {
       askAbout(paneId, (workspace) => ({ kind: "dismissOccupied", workspace, pane: paneId, run }));
     },
     teamActs,

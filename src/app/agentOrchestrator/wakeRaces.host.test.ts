@@ -76,7 +76,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
       // Nobody asked for this wake: nothing is said on the card, and the
       // plan's failure does not stand in for the terminal.
       expect(view(d).wakeFailed).toEqual({});
-      expect(view(d).planFailed.has(paneId)).toBe(false);
+      expect(view(d).planFailed[paneId]).toBeUndefined();
       await host().until("a new conversation bound", () => d.pane(paneId).session !== undefined && d.pane(paneId).session?.id !== session);
     });
 

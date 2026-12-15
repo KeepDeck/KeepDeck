@@ -118,7 +118,7 @@ export const deckStageProps = <Case extends DeckStageCase>(
   startupPanes: {},
   onForkStalled: () => {},
   onDismissOccupied: () => {},
-  failedPanes: new Set<string>(),
+  failedPanes: {},
   restartEpochs: {},
   frameOf,
   teamActsOf: teamActsIn(stageCase.workspaces),

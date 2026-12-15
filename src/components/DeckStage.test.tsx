@@ -283,6 +283,25 @@ describe("DeckStage — exited agents across layouts", () => {
     expect(terminalProps("pane-2").keyboardFocusEnabled).toBe(false);
   });
 
+  it("names, on a card's Try again and Leave it, the attempt the card showed — never one published since", () => {
+    const onDismissOccupied = vi.fn();
+    const offer = (run: number) => ({ registry: "live" as const, name: null, run });
+    render({ failedPanes: { "pane-1": 4 }, occupiedPanes: { "pane-2": offer(4) }, onDismissOccupied });
+    const { onRetryPlan } = paneProps("pane-1");
+    const { onDismissOccupied: leave } = paneProps("pane-2");
+    render({ failedPanes: { "pane-1": 7 }, occupiedPanes: { "pane-2": offer(7) }, onDismissOccupied });
+    act(() => {
+      onRetryPlan?.();
+      leave?.();
+    });
+    expect(callbacks.onRetryPlanBuild).toHaveBeenCalledWith("pane-1", 4);
+    expect(onDismissOccupied).toHaveBeenCalledWith("pane-2", 4);
+    // Nothing held for either: neither click is offered.
+    render();
+    expect(paneProps("pane-1").onRetryPlan).toBeUndefined();
+    expect(paneProps("pane-2").onDismissOccupied).toBeUndefined();
+  });
+
   it("gives each terminal pane its working directory, which its path links open relative to", () => {
     render();
 

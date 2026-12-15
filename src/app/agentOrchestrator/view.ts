@@ -12,7 +12,7 @@
  * the one thing a render snapshot cannot survive.
  */
 import type { SpawnPlan } from "../spawnSpecs";
-import { peekPanePlanError, peekPaneSpawnSpec } from "../spawnSpecs";
+import { peekPaneSpawnSpec } from "../spawnSpecs";
 import type { DeckStore } from "../deckStore";
 import type { RunId } from "../../ipc/generated/lifecycle/RunId";
 import type { StartProjection } from "../../ipc/generated/lifecycle/StartProjection";
@@ -25,7 +25,7 @@ const EMPTY_VIEW: AgentRunView = {
   occupied: {},
   startup: {},
   specs: {},
-  planFailed: new Set(),
+  planFailed: {},
   epochs: {},
 };
 
@@ -82,7 +82,7 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
     // resume and fork plans are written there by other paths, and a second
     // copy here would be a second answer to "what does this pane run".
     const specs: Record<string, SpawnPlan> = {};
-    const planFailed = new Set<string>();
+    const planFailed: Record<string, RunId> = {};
     const blocked: Record<string, string> = {};
     const wakeFailed: Record<string, string> = {};
     const occupied: Record<string, OccupiedNote> = {};
@@ -91,9 +91,10 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
       for (const pane of ws.panes) {
         const spec = peekPaneSpawnSpec(pane.id);
         if (spec) specs[pane.id] = spec;
-        if (peekPanePlanError(pane.id)) planFailed.add(pane.id);
         const start = views[pane.id];
         if (start?.missingDir) blocked[pane.id] = start.missingDir;
+        // Offered by the attempt held for it: what a retry names.
+        if (start?.cause === "planFailed" && start.run != null) planFailed[pane.id] = start.run;
         if (start?.wakeFailed) {
           const failure = failures.get(pane.id);
           wakeFailed[pane.id] = wakeFailedText(failure?.run === start.run ? failure.why : null);

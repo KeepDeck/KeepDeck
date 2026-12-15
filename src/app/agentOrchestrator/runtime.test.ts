@@ -5,6 +5,7 @@ import type { TileAnswer } from "../../ipc/arrangement";
 import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { ExitReport } from "../../ipc/generated/lifecycle/ExitReport";
+import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { Snapshot } from "../../ipc/generated/lifecycle/Snapshot";
 import { createDeckStore, type DeckStore } from "../deckStore";
@@ -90,7 +91,7 @@ function orchestratorOver(state: DeckState, store: DeckStore = createDeckStore(s
   const size = sizeDoor();
   const told = new Set<() => void>();
   const machine = {
-    send: vi.fn(async (): Promise<Reply> => ({ kind: "unavailable" })),
+    send: vi.fn(async (_intent: Intent): Promise<Reply> => ({ kind: "unavailable" })),
     snapshot: () => OPEN,
     subscribe(listener: () => void) {
       told.add(listener);
@@ -152,6 +153,23 @@ describe("a pane's start", () => {
     await flush();
     expect(asked()).toEqual([]);
     expect(sessions.acquire).not.toHaveBeenCalled();
+  });
+});
+
+describe("a card's Try again and Leave it", () => {
+  it("ask the machine for the attempt the card showed, whatever its start view shows since", async () => {
+    const { orchestrator, machine } = orchestratorOver(ONE);
+    machine.snapshot = () => ({
+      ...OPEN,
+      starts: { seq: 1, panes: { "pane-1": { run: 7, reach: { kind: "down", why: "exited" }, cause: "occupied", canWake: false, missingDir: null, wakeFailed: false, occupied: "live", permit: null } } },
+    });
+    orchestrator.retryPlanBuild("pane-1", 4);
+    orchestrator.dismissOccupied("pane-1", 4);
+    await flush();
+    expect(machine.send.mock.calls.map(([intent]) => intent)).toEqual([
+      { kind: "retryPlan", workspace: "ws-1", pane: "pane-1", run: 4 },
+      { kind: "dismissOccupied", workspace: "ws-1", pane: "pane-1", run: 4 },
+    ]);
   });
 });
 
