@@ -83,10 +83,12 @@ describe("the app launched again on the same home", () => {
     const removing = host().hold({ heard: '"kind":"removeWorkspace"' });
     const consent = await first.consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } }, true);
     const mark = host().tape.length;
-    expect((await first.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
+    const closed = await first.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent });
+    if (closed.kind !== "accepted") throw new Error(`no close: ${JSON.stringify(closed)}`);
     await removing.caught;
 
     const d = await again("crash");
+    await host().until("the next launch took the close up again", () => d.restored()?.includes(closed.op) === true);
     await host().until("the workspace, its worktree and its branch are gone, and the close is over", () =>
       d.runtime.deckStore.getSnapshot().workspaces.length === 0 && !existsSync(made) && git(host().work, "branch", "--list", branch) === "" && d.over(mark), 15_000);
     expect(d.launches(paneId)).toHaveLength(1);

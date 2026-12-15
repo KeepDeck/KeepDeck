@@ -2,10 +2,13 @@
 import type { OpId } from "./OpId";
 
 /**
- * The operations of this launch: each numbered below `begun_below` was
- * begun in it, or restored into it from the journal, and of those, the
- * ones in `open` are not over — their work, or the removal of their entry
- * from the journal, still owed. One numbered below it and not open is
- * over, whatever its answer was: that it ended says nothing of how.
+ * The operations of this launch: each one it begins is numbered below
+ * `begun_below` from then on, as is each its boot restored from the journal
+ * (`Answer::Booted`'s `finishing`), and is in `open` until it is over — its
+ * work, and the removal of its entry from the journal, done. Such an
+ * operation below the bound and not open is over, whatever its answer was:
+ * that it ended says nothing of how. A number below the bound that names
+ * none of them — an earlier launch's, or an entry the boot did not restore
+ * — says nothing.
  */
 export type Operations = { begunBelow: OpId, open: Array<OpId>, };

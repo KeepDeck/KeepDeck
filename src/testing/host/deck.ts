@@ -208,6 +208,9 @@ export interface Deck {
    * only if that launch restored it — over before, or never journaled, it
    * is not owed. Over says nothing of how it went. */
   over(mark: number): boolean;
+  /** The operations the app's current launch restored from the journal, as
+   * its boot answered — null until it has. */
+  restored(): number[] | null;
   /** The first workspace's phase as the page last heard the machine say it. */
   workspacePhase(): string | null;
   /** The window's phase as the harness last heard the window's machine say
@@ -346,21 +349,30 @@ function opTaken(reply: unknown): number[] {
   return typeof op === "number" ? [op] : [];
 }
 
+/** The operations the app's current launch restored from the journal, as
+ * its boot answered — null until it has. */
+function restoredBy(host: Host): number[] | null {
+  for (const reply of answersTo(host, "lifecycle_boot_handshake", host.launchedAt())) {
+    const answer = typeof reply === "object" && reply !== null && Reflect.get(reply, "kind") === "answered" ? Reflect.get(reply, "answer") : null;
+    const finishing = typeof answer === "object" && answer !== null && Reflect.get(answer, "kind") === "booted" ? Reflect.get(answer, "finishing") : null;
+    if (Array.isArray(finishing)) return finishing.filter((op): op is number => typeof op === "number");
+  }
+  return null;
+}
+
 /** The operations the machine took from `mark` on the tape, by the numbers
  * the app's current launch knows them by: one taken in an earlier launch
- * only if this one restored it from the journal, under the number it had. */
-function takenSince(host: Host, mark: number): number[] {
+ * only if this one restored it from the journal, under the number it had —
+ * null while the launch has not said what it restored. */
+function takenSince(host: Host, mark: number): number[] | null {
   const taken = (from: number) => answersTo(host, "lifecycle_intent", from).flatMap(opTaken);
   const launched = host.launchedAt();
   if (mark >= launched) return taken(mark);
+  const restored = restoredBy(host);
+  if (restored === null) return null;
   const now = taken(launched);
   const since = taken(mark);
   const before = since.slice(0, since.length - now.length);
-  const restored = answersTo(host, "lifecycle_boot_handshake", launched).flatMap((reply) => {
-    const answer = typeof reply === "object" && reply !== null ? Reflect.get(reply, "answer") : null;
-    const finishing = typeof answer === "object" && answer !== null ? Reflect.get(answer, "finishing") : null;
-    return Array.isArray(finishing) ? finishing.filter((op): op is number => typeof op === "number") : [];
-  });
   return [...before.filter((op) => restored.includes(op)), ...now];
 }
 
@@ -930,9 +942,11 @@ export async function startDeck(
       const operations = snapshot ? Reflect.get(snapshot, "operations") : null;
       const below = typeof operations === "object" && operations !== null ? Reflect.get(operations, "begunBelow") : null;
       const open = typeof operations === "object" && operations !== null ? Reflect.get(operations, "open") : null;
-      if (typeof below !== "number" || !Array.isArray(open)) return false;
-      return takenSince(host, mark).every((op) => op < below && !open.includes(op));
+      const taken = takenSince(host, mark);
+      if (typeof below !== "number" || !Array.isArray(open) || taken === null) return false;
+      return taken.every((op) => op < below && !open.includes(op));
     },
+    restored: () => restoredBy(host),
     workspacePhase() {
       const snapshot = lastSnapshot(host);
       const phases = snapshot ? Reflect.get(snapshot, "workspaces") : null;
