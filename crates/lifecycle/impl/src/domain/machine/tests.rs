@@ -5591,10 +5591,14 @@ fn a_pane_down_on_screen_is_prepared_fresh_and_the_plan_the_page_shows_ends_its_
     assert_eq!(sim.cause(1), Cause::Ready);
     sim.facts(|_| {});
     assert_eq!((sim.steps(1).len(), sim.state.next), (0, next), "built: nothing more is asked here");
+    sim.pane_facts(1, |pane| pane.plan = None);
+    assert_eq!(sim.cause(1), Cause::InFlight);
+    let again = sim.steps(1);
+    assert!(matches!(&again[..], [due] if due.id != plan && matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "a plan the page let go of is made again: {again:?}");
 }
 
 #[test]
-fn a_waking_pane_here_has_its_folder_looked_at_first_and_one_on_a_server_goes_straight_to_its_plan() {
+fn a_waking_pane_here_has_its_folder_looked_at_first_and_one_on_a_server_starts_there_anew() {
     let mut sim = Sim::starting(start_facts());
     sim.facts(|facts| {
         on_screen(facts);
@@ -5609,7 +5613,7 @@ fn a_waking_pane_here_has_its_folder_looked_at_first_and_one_on_a_server_goes_st
     let looks = sim.steps(1);
     assert!(matches!(&looks[..], [due] if matches!(&due.cmd, Cmd::ProbeDir { dir, .. } if *dir == Dir::new("/wt/kd-app-1"))), "{looks:?}");
     let remote = sim.steps(3);
-    assert!(matches!(&remote[..], [due] if matches!(&due.cmd, Cmd::PreparePlan { mode, .. } if *mode == restore)), "{remote:?}");
+    assert!(matches!(&remote[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "its conversation is its endpoint's: {remote:?}");
     sim.apply(|cmd| is_probe(cmd) && for_pane(cmd, 1));
     let builds = sim.steps(1);
     assert!(matches!(&builds[..], [due] if matches!(&due.cmd, Cmd::PreparePlan { mode, .. } if *mode == restore)), "the folder stands: {builds:?}");
@@ -5628,6 +5632,19 @@ fn a_waking_pane_here_has_its_folder_looked_at_first_and_one_on_a_server_goes_st
     });
     assert_eq!(sim.stage(1), Some(&Stage::Built { plan, mode: restore }));
     assert_eq!(sim.cause(1), Cause::Ready);
+}
+
+#[test]
+fn a_pane_on_a_server_restarted_to_its_conversation_starts_there_anew() {
+    let mut sim = Sim::starting(start_facts());
+    sim.pane_facts(3, |pane| {
+        pane.remote = true;
+        pane.conversation = Some(conversation());
+    });
+    sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(3), mode: RestartMode::Resume });
+    sim.drive_leaving(&is_plan);
+    let plans = sim.steps(3);
+    assert!(matches!(&plans[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "{plans:?}");
 }
 
 #[test]
@@ -5695,6 +5712,16 @@ fn a_wake_asked_while_a_restore_looks_or_builds_joins_that_step_and_carries_it_o
         }
         let calls = sim.carried.iter().filter(|cmd| (is_probe(cmd) || is_plan(cmd)) && for_pane(cmd, 1)).count();
         assert_eq!(calls, if building { 2 } else { 1 }, "building: {building}: each asked once");
+        if building {
+            // Its marker cleared, its plan's way is its own to keep.
+            sim.pane_facts(1, |pane| pane.input = 2);
+            let again = sim.steps(1);
+            let manual = resumed_by(WakeOrigin::Manual);
+            assert!(
+                matches!(&again[..], [due] if matches!(&due.cmd, Cmd::PreparePlan { mode, target, .. } if *mode == manual && target.input == 2)),
+                "made again to the same conversation, not started fresh: {again:?}"
+            );
+        }
     }
 }
 
@@ -5721,6 +5748,8 @@ fn a_pane_woken_from_a_suspension_into_a_folder_gone_is_suspended_again_as_it_wa
             sim.drive();
             assert!(!sim.state.world.panes[&PaneId(1)].suspended, "the deck would not put it back");
             assert_eq!(sim.cause(1), Cause::PutBackRefused);
+            sim.pane_facts(1, |pane| pane.input = 2);
+            assert_eq!(sim.cause(1), Cause::PutBackRefused, "held until asked for again, whatever its inputs do");
         } else {
             sim.apply(marked);
             sim.save();
@@ -5748,6 +5777,8 @@ fn a_wake_by_request_that_failed_puts_a_parked_pane_back_down_and_a_new_wake_sta
         if refused {
             sim.reply(|cmd| is_wake(cmd) && for_pane(cmd, 1), Outcome::Rejected { why: why("changed") });
             assert_eq!(sim.cause(1), Cause::PutBackRefused);
+            sim.pane_facts(1, |pane| pane.input = 2);
+            assert_eq!(sim.cause(1), Cause::PutBackRefused, "held until asked for again, whatever its inputs do");
         } else {
             sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 1));
             sim.pane_facts(1, |pane| pane.idle = StartIdle::Parked);
@@ -5779,9 +5810,16 @@ fn a_conversation_continued_onto_a_team_starts_from_the_plan_its_own_prepare_mad
     sim.pane_facts(pane, |fact| fact.plan = Some(CommandId { op: plan.op, index: 1 }));
     assert_eq!(sim.cause(pane), Cause::PreparedPlan, "another command's plan is none of its own");
     sim.pane_facts(pane, |fact| fact.plan = Some(plan));
-    assert_eq!(sim.stage(pane), Some(&Stage::Built { plan, mode: manual }));
+    assert_eq!(sim.stage(pane), Some(&Stage::Built { plan, mode: manual.clone() }));
     assert_eq!(sim.cause(pane), Cause::Ready);
     assert!(sim.carried.iter().all(|cmd| !is_probe(cmd) && !is_plan(cmd)), "nothing else is built for it");
+    // Named by the facts it was seated on, though no step of its own named it.
+    sim.pane_facts(pane, |fact| fact.input = 2);
+    let again = sim.steps(pane);
+    assert!(
+        matches!(&again[..], [due] if matches!(&due.cmd, Cmd::PreparePlan { mode, target, .. } if *mode == manual && target.input == 2)),
+        "its inputs moved: made again to the same conversation: {again:?}"
+    );
 }
 
 /// A fork onto a team made for it at the workspace's root.
@@ -5849,11 +5887,66 @@ fn a_pane_whose_fork_is_taken_back_is_not_brought_up_and_the_hooks_late_answer_b
     let (mut sim, op, pane) = forking_onto_a_new_team();
     sim.send(Event::Timer(Timer::Fork { op }));
     assert_eq!(sim.cause(pane), Cause::ForkUndo, "taken back by its deadline, its hook still out");
+    assert!(sim.row(pane).is_none(), "what its seat owed it is dropped at once: {:?}", sim.row(pane));
     sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
     sim.send(Event::HookEnded { op });
     sim.drive();
     assert_ne!(sim.cause(pane), Cause::Ready);
     assert!(sim.carried.iter().all(|cmd| !is_probe(cmd) && !is_plan(cmd)), "nothing is built for it");
+}
+
+#[test]
+fn a_restart_over_a_forked_pane_before_its_binding_brings_it_up_its_own_way_and_the_fork_waits_for_that_launch() {
+    for mode in [RestartMode::Fresh, RestartMode::Resume] {
+        let (mut sim, op, pane) = forking_onto_a_new_team();
+        let plan = sim.pending_matching(|cmd| matches!(cmd, Cmd::Fork { .. })).remove(0).id;
+        sim.drive_leaving(&|cmd| matches!(cmd, Cmd::ReportBinding { .. }));
+        sim.pane_facts(pane, |fact| fact.plan = Some(plan));
+        assert_eq!(sim.stage(pane), Some(&Stage::Built { plan, mode: PlanMode::Fork }));
+        sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(pane), mode });
+        sim.drive_leaving(&|cmd| matches!(cmd, Cmd::ReportBinding { .. }) || is_plan(cmd));
+        assert!(sim.carried.iter().any(|cmd| matches!(cmd, Cmd::Retire { pane: retired, .. } if *retired == PaneId(pane))), "{mode:?}: the fork's plan is let go");
+        sim.pane_facts(pane, |fact| fact.plan = None);
+        let plans = sim.steps(pane);
+        assert!(matches!(&plans[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "{mode:?}: {plans:?}");
+        assert!(matches!(&sim.state.ops[&op].kind, Kind::Fork(fork) if fork.stage == ForkStage::Binding), "{mode:?}: the fork waits for the binding of that launch");
+    }
+}
+
+#[test]
+fn a_look_or_a_build_the_page_refused_counts_as_one_that_failed() {
+    let mut sim = restoring_on_screen();
+    sim.reply(|cmd| is_probe(cmd) && for_pane(cmd, 1), Outcome::Rejected { why: why("threw") });
+    let clears = sim.steps(1);
+    assert!(matches!(&clears[..], [due] if matches!(due.cmd, Cmd::SetWake { edit: WakeEdit::ClearIdle, .. })), "a restore whose look failed starts fresh: {clears:?}");
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(on_screen);
+    sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), Outcome::Rejected { why: why("threw") });
+    assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::PlanFailed { mode: PlanMode::Fresh } }));
+    let run = sim.row(1).map(|row| row.run).expect("its row");
+    let ask = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run });
+    let retry = sim.accepted_op(ask);
+    let plans = sim.steps(1);
+    assert!(matches!(&plans[..], [due] if due.id.op == retry && is_plan(&due.cmd)), "asked again, built again: {plans:?}");
+}
+
+#[test]
+fn a_restart_to_its_conversation_whose_plan_failed_waits_to_be_asked_again_for_the_same_conversation() {
+    let mut sim = Sim::starting(start_facts());
+    sim.pane_facts(1, |pane| pane.conversation = Some(conversation()));
+    let ask = sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume });
+    let by = sim.accepted_op(ask);
+    sim.drive_leaving(&is_plan);
+    let manual = resumed_by(WakeOrigin::Manual);
+    sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), prepared(PlanResult::Unavailable));
+    assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::PlanFailed { mode: manual.clone() } }));
+    assert_eq!(sim.row(1).and_then(|row| row.debt), Some(Debt::Restart { by, mode: RestartMode::Resume }), "still owed its restart");
+    assert!(sim.steps(1).is_empty(), "not started fresh");
+    let run = sim.row(1).map(|row| row.run).expect("its row");
+    let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run });
+    sim.accepted_op(retry);
+    let plans = sim.steps(1);
+    assert!(matches!(&plans[..], [due] if matches!(&due.cmd, Cmd::PreparePlan { mode, .. } if *mode == manual)), "the same conversation: {plans:?}");
 }
 
 #[test]
@@ -5962,18 +6055,27 @@ fn a_restart_over_a_pane_put_down_marks_it_asked_for_and_resumes_it_its_way() {
 
 #[test]
 fn a_fresh_restart_clears_the_conversation_first_and_its_write_stays_out_until_the_deck_is_saved() {
-    let mut sim = Sim::starting(start_facts());
-    sim.pane_facts(1, |pane| pane.conversation = Some(conversation()));
-    sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh });
-    sim.drive_leaving(&is_wake);
-    let clears = sim.steps(1);
-    assert!(matches!(&clears[..], [due] if matches!(&due.cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, conversation: Some(_), .. })), "{clears:?}");
-    let step = clears[0].id.op;
-    sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 1));
-    assert!(sim.state.ops.contains_key(&step), "answered, not yet on disk: the old conversation would come back from it");
-    sim.save();
-    assert!(!sim.state.ops.contains_key(&step));
-    sim.pane_facts(1, |pane| pane.conversation = None);
-    let plans = sim.steps(1);
-    assert!(matches!(&plans[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "{plans:?}");
+    for saved_first in [true, false] {
+        let mut sim = Sim::starting(start_facts());
+        sim.pane_facts(1, |pane| pane.conversation = Some(conversation()));
+        sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh });
+        sim.drive_leaving(&is_wake);
+        let clears = sim.steps(1);
+        assert!(matches!(&clears[..], [due] if matches!(&due.cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, conversation: Some(_), .. })), "{clears:?}");
+        let step = clears[0].id.op;
+        sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 1));
+        assert!(sim.state.ops.contains_key(&step), "answered, not yet on disk: the old conversation would come back from it");
+        if saved_first {
+            sim.save();
+            sim.pane_facts(1, |pane| pane.conversation = None);
+        } else {
+            sim.pane_facts(1, |pane| pane.conversation = None);
+            assert_eq!(sim.cause(1), Cause::InFlight, "shown cleared, not yet on disk");
+            assert!(sim.steps(1).is_empty(), "nothing is built before the deck is saved");
+            sim.save();
+        }
+        assert!(!sim.state.ops.contains_key(&step));
+        let plans = sim.steps(1);
+        assert!(matches!(&plans[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "saved first: {saved_first}: {plans:?}");
+    }
 }
