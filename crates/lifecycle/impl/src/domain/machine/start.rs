@@ -472,16 +472,20 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
 /// has it, whatever its answer says yet. Before the page has it, a launch
 /// whose permit lapsed, or whose pane is no longer the one it was opened
 /// for, has its permit taken back; the link to its open stays until the
-/// open's outcome, so no second launch goes out before it.
+/// open's outcome, so no second launch goes out before it. Once the page
+/// has it, another instance of the pane is another pane: its start begins
+/// anew.
 fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPane>) -> Option<Decision> {
     let cause = fact.and_then(|fact| shown(&fact.slot)).unwrap_or(Cause::Starting);
+    let another = fact.is_some_and(|fact| row.target.as_ref().is_some_and(|target| target.workspace != fact.workspace || target.instance != fact.instance));
     match &row.stage {
+        Stage::Opening { handed: true, .. } | Stage::Started { .. } if another => Some(then(cause, NextStart::Cancel)),
         Stage::Opening { launch, permit, handed } => {
             if !handed && fact.and_then(|fact| fact.slot.open()) == Some(launch.open) {
                 return Some(then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: *permit, handed: true })));
             }
             let lapsed = permit.is_some_and(|permit| !state.permits.contains_key(&permit) || (!handed && !admissible(state, pane, row, fact, launch)));
-            Some(if lapsed { then(cause, NextStart::Cancel) } else { wait(cause) })
+            Some(if lapsed { then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: None, handed: *handed })) } else { wait(cause) })
         }
         Stage::Started { .. } => Some(wait(cause)),
         _ => None,
@@ -955,20 +959,13 @@ fn lease(state: &mut State, pane: PaneId) {
 /// The pane changed under its start: its step is taken back, and what was
 /// found or made for it — or what held it — counts no more.
 fn cancel(state: &mut State, pane: PaneId) {
-    // A launch on its way to the page keeps the link to its open until the
-    // open's outcome: only its permit is taken back.
-    if let Some(Stage::Opening { permit, .. }) = state.starts.rows.get_mut(&pane).map(|row| &mut row.stage) {
-        if let Some(permit) = permit.take() {
-            launch::release(state, permit);
-        }
-        return;
-    }
     let (Some(fact), Some(row)) = (state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)), state.starts.rows.get(&pane)) else { return };
     // Another instance is another pane: what the last one was owed goes, and
     // nothing made for it carries over.
     let same = row.target.as_ref().is_some_and(|target| target.workspace == fact.workspace && target.instance == fact.instance);
+    // A launch the page has is spent: the pane is decided anew.
     let stage = match &row.stage {
-        Stage::Held { .. } => Stage::Check,
+        Stage::Held { .. } | Stage::Opening { .. } | Stage::Started { .. } => Stage::Check,
         stage => again(stage, same.then_some(fact), chose(Some(row))),
     };
     // A new attempt, too: an ask about the last instance's finds nothing.

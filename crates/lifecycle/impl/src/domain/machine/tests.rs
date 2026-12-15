@@ -6661,6 +6661,36 @@ fn a_seated_pane_is_owed_nothing_once_the_page_has_its_launch_and_neither_its_se
 }
 
 #[test]
+fn another_instance_of_a_pane_whose_launch_the_page_has_starts_anew_once_the_last_launch_is_over() {
+    for admitted in [false, true] {
+        let (mut sim, _, permit, _) = opening_on_screen();
+        let attempt = if admitted {
+            let Answer::Admitted { attempt } = admit(&mut sim, permit, 1, "/wt/kd-app-1") else { panic!() };
+            Some(attempt)
+        } else {
+            sim.apply(|cmd| is_open(cmd) && for_pane(cmd, 1));
+            None
+        };
+        let run = sim.row(1).map(|row| row.run);
+        sim.pane_facts(1, |pane| {
+            pane.instance = "ws-a#2".into();
+            pane.plan = None;
+        });
+        assert!(sim.state.permits.is_empty(), "admitted: {admitted}: nothing more of the last instance's launch is let in");
+        assert_ne!(sim.row(1).map(|row| row.run), run, "admitted: {admitted}: another attempt");
+        if let Some(attempt) = attempt {
+            assert_eq!(sim.cause(1), Cause::Busy, "its last launch not over yet");
+            assert!(sim.steps(1).is_empty());
+            sim.send(Event::NotStarted { attempt });
+        } else {
+            assert!(matches!(admit(&mut sim, permit, 1, "/wt/kd-app-1"), Answer::Refused { .. }), "the last instance's launch is not admitted");
+        }
+        let plans = sim.steps(1);
+        assert!(matches!(&plans[..], [due] if matches!(&due.cmd, Cmd::PreparePlan { target, .. } if target.instance == "ws-a#2")), "admitted: {admitted}: {plans:?}");
+    }
+}
+
+#[test]
 fn a_pane_the_machine_brings_up_is_not_let_in_from_outside_and_other_launches_keep_their_door() {
     let mut sim = Sim::starting(start_facts());
     for owner in [own(1), LaunchOwner::Remote { pane: PaneId(3) }] {
