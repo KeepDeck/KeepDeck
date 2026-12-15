@@ -145,7 +145,8 @@ pub fn stop_all(grace: Duration) {
 /// A running helper: its [`Child`], and its place in the register, given up
 /// when it is dropped — wait for it before, as for any child. Dropped, it
 /// stops what is left in its group, a leader not waited for among it: asked,
-/// then killed after a short grace.
+/// then killed after a short grace — or, once the app's exit is under way,
+/// as the exit stops it.
 pub struct Helper {
     child: Child,
     entry: u64,
@@ -181,7 +182,13 @@ impl Drop for Helper {
         // While any process of the group is left, its id is no other's; with
         // none, the id is free but handed out again only after every other
         // (ids go in turn), so the ask finds no group and nothing waits.
-        stop_groups(vec![self.child.id()], LET_GO_GRACE);
+        // Once the exit is under way the group is the exit's: it was in the
+        // exit's sweep before it closed the register, and keeps the exit's
+        // grace, which a stop here would cut short.
+        let exiting = self.register.lock().closed;
+        if !exiting {
+            stop_groups(vec![self.child.id()], LET_GO_GRACE);
+        }
         self.register.lock().running.remove(&self.entry);
     }
 }

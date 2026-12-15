@@ -174,29 +174,76 @@ fn a_helper_let_go_takes_what_it_left_in_its_group_with_it() {
     assert!(gone(child), "what a helper left outlived it");
 }
 
+/// A script in `dir` that a helper leaves running: it sets `on_term` as its
+/// TERM handler, then says its pid in `<script>.pid` — so a TERM after the
+/// pid is read meets the handler — and waits to be stopped.
+fn leftover(dir: &Path, on_term: &str) -> std::path::PathBuf {
+    let script = dir.join("leftover");
+    fs::write(
+        &script,
+        format!("trap '{on_term}' TERM\necho $$ > \"$0.pid\"\nwhile :; do sleep 0.05; done\n"),
+    )
+    .unwrap();
+    script
+}
+
 #[test]
 fn what_a_helper_let_go_left_is_asked_to_stop_before_it_is_killed() {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("child");
-    let asked = dir.path().join("asked");
+    let script = leftover(dir.path(), r#"echo asked > "$0.asked"; exit 0"#);
     let mut helper = register()
         .spawn(&mut sh(&format!(
-            "(trap 'echo asked > \"{}\"; exit 0' TERM; while :; do sleep 0.05; done) \
-             >/dev/null 2>&1 & echo $! > '{}'",
-            asked.display(),
-            file.display()
+            "/bin/sh '{}' >/dev/null 2>&1 &",
+            script.display()
         )))
         .unwrap();
     let _ = helper.wait();
-    let child = pid_in(&file);
+    let child = pid_in(&dir.path().join("leftover.pid"));
 
     drop(helper);
 
     assert!(gone(child), "what a helper left outlived it");
     assert_eq!(
-        fs::read_to_string(&asked).ok().as_deref(),
+        fs::read_to_string(dir.path().join("leftover.asked"))
+            .ok()
+            .as_deref(),
         Some("asked\n"),
         "killed without being asked"
+    );
+}
+
+/// A helper let go while the exit is under way leaves what it left to the
+/// exit, with the exit's grace: its own shorter one would cut a child's
+/// cleanup short.
+#[test]
+fn what_a_helper_let_go_during_the_exit_left_keeps_the_exit_s_grace() {
+    let dir = tempfile::tempdir().unwrap();
+    // Half a second of cleanup on the first TERM, deaf to the next.
+    let script = leftover(
+        dir.path(),
+        r#"trap "" TERM; sleep 0.5; echo done > "$0.done"; exit 0"#,
+    );
+    let register = register();
+    let helper = register
+        .spawn(&mut sh(&format!(
+            "/bin/sh '{}' >/dev/null 2>&1 & wait",
+            script.display()
+        )))
+        .unwrap();
+    let child = pid_in(&dir.path().join("leftover.pid"));
+    // Reaps the helper as it ends on the exit's TERM, and lets it go.
+    let owner = owned(helper);
+
+    register.stop_all(Duration::from_secs(5));
+
+    owner.join().unwrap();
+    assert!(gone(child), "what the helper left outlived the exit");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("leftover.done"))
+            .ok()
+            .as_deref(),
+        Some("done\n"),
+        "its cleanup was cut short"
     );
 }
 
