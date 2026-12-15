@@ -162,7 +162,6 @@ fn missing_command_is_handled() {
     }
 }
 
-
 /// A session handle dropped while its child still runs — the app's exit
 /// lets go of a session that would not stop — writes nothing into the
 /// terminal: no end of input for the terminal to echo into the output.
