@@ -725,16 +725,17 @@ describe("opencode plugin hooks", () => {
     expect(yolo.yolo).toBe(true);
   });
 
-  it("honors YOLO on remote attach (global flag, last)", async () => {
+  it("on 1.x, a remote pane asked for YOLO attaches without the switch `attach` refuses, and says so", async () => {
+    // 1.x parses strictly and `attach` knows no YOLO switch: handed one, it
+    // prints its help and exits. A pane that starts beats one that does not.
     const agent = activate("/App/resources");
     const target = { kind: "nativeServer" as const, endpoint: "http://vps:4096" };
-    const spawn = output();
-    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, target, yolo: true }, spawn);
-    expect(spawn.args).toEqual([
-      "attach",
-      "http://vps:4096",
-      "--dangerously-skip-permissions",
-    ]);
+    for (const cliVersion of ["1.19.3", undefined]) {
+      const spawn = output();
+      await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, target, cliVersion, yolo: true }, spawn);
+      expect(spawn.args).toEqual(["attach", "http://vps:4096"]);
+      expect(spawn.yolo).toBeUndefined();
+    }
   });
 });
 

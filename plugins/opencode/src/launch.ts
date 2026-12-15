@@ -278,11 +278,17 @@ const invocationV2 = part((input, draft) => {
  * nothing. Its plugin and servers are the server's, from the server's own
  * environment.
  *
- * 1.x: the `attach <url>` subcommand.
+ * 1.x: the `attach <url>` subcommand, and never with the YOLO switch. 1.x
+ * knows `--dangerously-skip-permissions` only on the TUI and `run`, and
+ * parses strictly: `attach` handed it prints its help and exits
+ * (packages/opencode/src/cli/cmd/attach.ts:7-61, index.ts:104-116 at
+ * v1.19.6). So a 1.x remote pane asked for YOLO starts without it and says
+ * so — its asks are the server's config to settle — rather than not
+ * starting at all.
  */
 const remoteAttach = (endpoint: string) =>
-  part((input, draft) => {
-    draft.args.push("attach", endpoint, ...yoloSwitch(input, draft, YOLO_SWITCH));
+  part((_input, draft) => {
+    draft.args.push("attach", endpoint);
   });
 
 /**
