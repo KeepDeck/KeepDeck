@@ -9,7 +9,10 @@
  * is apart from the carrying-out: it is sent, and sent again on its own
  * timer, for as long as its command stays in the snapshot — the machine
  * drops a command once it has its answer (a deck command, once the deck is
- * also saved), so an answer lost on the way is never the end of it.
+ * also saved), so an answer lost on the way is never the end of it. An
+ * answer that lands after its command left the snapshot is not kept: the
+ * machine took the command back, and the answer speaks of nothing it still
+ * asks.
  */
 import { isForgotten, type OwnerRefusal, type WriteSource } from "../domain/lifecycle";
 import type { CommandId } from "../ipc/generated/lifecycle/CommandId";
@@ -116,8 +119,9 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
 
   function answer(id: CommandId, outcome: Outcome): void {
     const name = nameOf(id);
+    if (!due(name)) return;
     answered.set(name, outcome);
-    if (due(name) && !sending.has(name)) send(id, outcome, backoff.firstMs);
+    if (!sending.has(name)) send(id, outcome, backoff.firstMs);
   }
 
   function carry(command: Due): void {
