@@ -122,6 +122,31 @@ describe("the queue", () => {
     expect(deck.unframed).toEqual([]);
   });
 
+  it("plans a step again whose basis moved while it waited, though the deck did not, and writes the repeat's deck with its frame in", async () => {
+    const deck = await rig();
+    deck.door.hold();
+    let hidden = "pane-2";
+    const planned: string[] = [];
+    const written = deck.writes.write(
+      (draft) => {
+        planned.push(hidden);
+        draft.toggleMinimize("ws-1", hidden);
+        return hidden;
+      },
+      undefined,
+      () => hidden,
+    );
+    await flush();
+    expect(planned).toEqual(["pane-2"]);
+
+    hidden = "pane-3";
+    deck.door.release();
+    expect(await written).toEqual({ kind: "written", value: "pane-3", changed: true, revision: 1 });
+    expect(planned).toEqual(["pane-2", "pane-3"]);
+    expect(minimizedIn(deck.store.getSnapshot())).toEqual(["pane-3"]);
+    expect(deck.unframed).toEqual([]);
+  });
+
   it("writes nothing on the door's fault, answers it, and goes on to the next step", async () => {
     const deck = await rig();
     deck.door.hold();

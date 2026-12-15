@@ -1302,6 +1302,20 @@ describe("DeckStage — the teams level", () => {
     expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
   });
 
+  it("tells the workspace's stage of a rename started on a card, from its menu and from its name", () => {
+    render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
+    act(() => present(card("team-1").querySelector<HTMLButtonElement>("button[aria-label='Team api actions']"), "the api menu").click());
+    act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][1].click());
+    expect(callbacks.onRenameTeamStart).toHaveBeenCalledWith("ws-1");
+    const field = present(card("team-1").querySelector<HTMLInputElement>(".team-card__rename"), "the rename field");
+    act(() => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+    const name = present(card("team-1").querySelector<HTMLButtonElement>(".team-card__open"), "the team's name");
+    act(() => void name.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    expect(callbacks.onRenameTeamStart.mock.calls).toEqual([["ws-1"], ["ws-1"]]);
+    expect(card("team-1").querySelector(".team-card__rename")).not.toBeNull();
+  });
+
   it("renames inline from the menu: Enter commits the trimmed draft to the team by id", () => {
     render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
     act(() => present(card("team-1").querySelector<HTMLButtonElement>("button[aria-label='Team api actions']"), "the button[aria-label='Team api actions'] element").click());

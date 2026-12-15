@@ -69,6 +69,17 @@ describe("afterShapeOn", () => {
     expect(deck.getSnapshot()).toBe(before);
   });
 
+  it("opens nothing when its card asked but the person started a rename on the cards since — the rest of the view is written", () => {
+    const deck = deckWith({ teamOpen: undefined, minimized: ["pane-1"] }, true);
+
+    afterShapeOn(minimizeStepsOn(deck), "ws-1", "team-1", leadOthers, "card", true);
+
+    const view = deck.getSnapshot().viewByWs["ws-1"];
+    expect(view?.teamOpen).toBeUndefined();
+    // The lead the outcome stands around came back all the same.
+    expect(view?.minimized ?? []).toEqual([]);
+  });
+
   it("ends the maximize a team was left with once its card opened it", () => {
     // Every team keeps its own spotlight: team-1's comes back as it opens.
     const deck = deckWith({ teamOpen: undefined, focus: ["pane-1"] }, true);

@@ -40,6 +40,7 @@ export const deckStageCallbacks = () => ({
   onResumeTeam: vi.fn(),
   onSuspendTeam: vi.fn(),
   onShapeTeam: vi.fn(),
+  onRenameTeamStart: vi.fn(),
   onPaneTitle: vi.fn(),
   onStartFresh: vi.fn(),
   onResumeAgent: vi.fn(),

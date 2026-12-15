@@ -370,6 +370,43 @@ describe("a team's shape, from the stage's writer", () => {
     expect(deck.hints.current()).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-2", step: { kind: "evenGrid" } });
   });
 
+  it("opens no team over a rename started on the cards while its card's answer was on the way — the rest written; one started before the ask stops nothing", async () => {
+    const deck = await rig(deckWith({ teamOpen: undefined }));
+    deck.answer(2, { kind: "applied", step: { kind: "evenGrid" } });
+    const shaped = deck.stage.shape("ws-1", "team-2", { intent: { kind: "evenGrid" }, asker: "card" });
+    deck.stage.renameStarted("ws-1");
+    expect((await shaped).kind).toBe("done");
+    expect(viewOf(deck.store)?.teamOpen).toBeUndefined();
+    expect(deck.unframed).toEqual([]);
+    expect(deck.hints.current()).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-2", step: { kind: "evenGrid" } });
+
+    // The rename done with, the next item its card asks opens the team; so
+    // does one asked while another workspace's cards start a rename.
+    deck.answer(3, { kind: "unchanged" });
+    const next = deck.stage.shape("ws-1", "team-2", { intent: { kind: "evenGrid" }, asker: "card" });
+    deck.stage.renameStarted("ws-2");
+    expect((await next).kind).toBe("done");
+    expect(viewOf(deck.store)?.teamOpen).toBe("team-2");
+  });
+
+  it("opens no team over a rename started while the frame of the view it planned was on the way: planned anew, without the team", async () => {
+    const deck = await rig(deckWith({ teamOpen: undefined }));
+    deck.answer(2, { kind: "applied", step: { kind: "evenGrid" } });
+    deck.door.hold();
+    const asked = deck.door.calls.length;
+    const shaped = deck.stage.shape("ws-1", "team-2", { intent: { kind: "evenGrid" }, asker: "card" });
+    await flush();
+    // Planned with team-2 open: its frame asked, the deck not yet written.
+    expect(deck.door.calls.length).toBeGreaterThan(asked);
+    expect(viewOf(deck.store)?.teamOpen).toBeUndefined();
+
+    deck.stage.renameStarted("ws-1");
+    deck.door.release();
+    expect((await shaped).kind).toBe("done");
+    expect(viewOf(deck.store)?.teamOpen).toBeUndefined();
+    expect(deck.unframed).toEqual([]);
+  });
+
   it("takes the team's plaque down when its ⋯ takes the change back — another team's stays", async () => {
     const deck = await rig(deckWith());
     const plaque: Plaque = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "evenGrid" } };

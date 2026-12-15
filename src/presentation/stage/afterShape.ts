@@ -63,13 +63,17 @@ export function afterShapeOn(
   team: string,
   outcome: Exclude<Outcome, { kind: "refused" }>,
   asker: ShapeAsker,
+  /** A rename started on the workspace's team cards since the item was
+   * asked. */
+  renamed = false,
 ): void {
   // The team first, as a show opens it: a team keeps its own maximize, and
   // the one it is opened with is ended below; the selection the opening
   // repairs lands on the team then in view. Only from the cards level: a
   // team the person opened while the answer was on its way is the one
-  // they are looking at.
-  if (asker === "card" && steps.getSnapshot().viewByWs[workspaceId]?.teamOpen === undefined) steps.open(workspaceId, team);
+  // they are looking at. Nor over a rename they started meanwhile: the
+  // team opened would take its field, and the keyboard, from them.
+  if (asker === "card" && !renamed && steps.getSnapshot().viewByWs[workspaceId]?.teamOpen === undefined) steps.open(workspaceId, team);
   // Before anyone comes back beside a loan the grid shows no maximize for:
   // that maximize would spring up, and its end below send the member to
   // the shelf the person never saw it leave.

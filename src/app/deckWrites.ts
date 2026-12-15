@@ -66,10 +66,12 @@ export interface DeckWrites {
    * and the frames of the deck it makes are in — with `renew`, those of the
    * renewed team laid on its `rev` or a newer state, even when the plan
    * changes nothing. The plan
-   * is synchronous, reads and writes only the draft, and may be run more
-   * than once; what it returns is answered with the write. A plan that
-   * throws answers its own caller, and the queue goes on. */
-  write<T>(plan: (draft: DeckDraft) => T, renew?: Renew): Promise<Written<T>>;
+   * is synchronous, reads and writes only the draft — and `basis`, what it
+   * reads besides — and may be run more than once; what it returns is
+   * answered with the write. A plan that throws answers its own caller, and
+   * the queue goes on. A plan whose deck or basis moved while its frames
+   * were on the way is planned again. */
+  write<T>(plan: (draft: DeckDraft) => T, renew?: Renew, basis?: () => unknown): Promise<Written<T>>;
   /** The runtime is going: a step still waiting for its frames writes
    * nothing, and no step runs after — each answers gone. */
   dispose(): void;
@@ -114,10 +116,11 @@ export function createDeckWrites(
   });
   let tail: Promise<unknown> = Promise.resolve();
 
-  async function step<T>(plan: (draft: DeckDraft) => T, renew: Renew | undefined): Promise<Written<T>> {
+  async function step<T>(plan: (draft: DeckDraft) => T, renew: Renew | undefined, basis: (() => unknown) | undefined): Promise<Written<T>> {
     for (;;) {
       if (disposed) return GONE;
       const before = store.revision();
+      const read = basis?.();
       const { draft, kept, arrivals } = draftOf(store);
       const value = plan(draft);
       if (kept.length === 0 && renew === undefined) return { kind: "written", value, changed: false, revision: before };
@@ -129,7 +132,7 @@ export function createDeckWrites(
       const prepared = await Promise.race([frames.prepare(draft.getSnapshot(), renew), gone]);
       if (disposed || prepared.kind === "gone") return GONE;
       if (prepared.kind === "failed") return { kind: "failed", fault: prepared.fault };
-      if (store.revision() !== before) continue;
+      if (store.revision() !== before || basis?.() !== read) continue;
       if (kept.length === 0) return { kind: "written", value, changed: false, revision: before };
       store.dispatchAll(kept);
       return { kind: "written", value, changed: true, revision: store.revision() };
@@ -137,8 +140,8 @@ export function createDeckWrites(
   }
 
   return {
-    write(plan, renew) {
-      const run = tail.then(() => step(plan, renew));
+    write(plan, renew, basis) {
+      const run = tail.then(() => step(plan, renew, basis));
       tail = run.catch(() => undefined);
       return run;
     },

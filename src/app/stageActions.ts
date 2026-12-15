@@ -88,6 +88,10 @@ export interface StageActions {
   /** The plaque's Undo: the plaque down at once, then its team's change
    * taken back as an item of its shape asks it (`PLAQUE_UNDO`). */
   undoPlaque(plaque: Plaque): Promise<ShapeResult>;
+  /** A rename started on a team card of the workspace: a team an item of a
+   * card's shape asked before it is not opened over the field
+   * (`afterShapeOn`). */
+  renameStarted(workspaceId: string): void;
 }
 
 /** The steps a show, a reveal, a landing and a minimize take, each its
@@ -117,11 +121,16 @@ export function createStageActions(
   /** The arrangement's door a team's shape is asked through. */
   arrangement: { ask: typeof arrangementAsk },
 ): StageActions {
+  /** The renames started on each workspace's team cards, counted. */
+  const renames = new Map<string, number>();
+  const renamesOn = (workspaceId: string) => renames.get(workspaceId) ?? 0;
+
   /** One write of the queue, planned by `plan` on its draft — with
-   * `renew`, once the frames of the renewed team are of its state — and,
-   * once written, what the plan answered; the frames' fault logged. */
-  async function wrote<T>(plan: (draft: DeckDraft) => T, renew?: Renew): Promise<Wrote<T>> {
-    const done = await writes.write(plan, renew);
+   * `renew`, once the frames of the renewed team are of its state, and
+   * `basis`, what the plan reads besides — and, once written, what the plan
+   * answered; the frames' fault logged. */
+  async function wrote<T>(plan: (draft: DeckDraft) => T, renew?: Renew, basis?: () => unknown): Promise<Wrote<T>> {
+    const done = await writes.write(plan, renew, basis);
     if (done.kind === "written") return { kind: "done", value: done.value };
     if (done.kind === "gone") return done;
     logFrameFault("the stage wrote nothing", done.fault);
@@ -157,6 +166,7 @@ export function createStageActions(
    * written as one write — with the team renewed at the state the outcome
    * was answered in. */
   async function shaped(workspaceId: string, team: string, { intent, asker }: ShapeAsk): Promise<ShapeResult> {
+    const asked = renamesOn(workspaceId);
     const answer = await arrangement.ask(team, intent);
     if (answer.kind === "fault") {
       log.warn("web:stage", `the layout's ask got no answer: ${intent.kind} of ${team}: ${answer.fault.error}`);
@@ -164,7 +174,14 @@ export function createStageActions(
     }
     const { rev, outcome } = answer.answered;
     if (outcome.kind === "refused") return { kind: "refused", refusal: outcome.refusal };
-    const view = await wrote((draft) => afterShapeOn(stageSteps(draft), workspaceId, team, outcome, asker), { team, rev });
+    // A rename started meanwhile is read as the view is planned — and, as
+    // its basis, again once its frames are in: one started while they were
+    // on the way has it planned anew.
+    const view = await wrote(
+      (draft) => afterShapeOn(stageSteps(draft), workspaceId, team, outcome, asker, renamesOn(workspaceId) !== asked),
+      { team, rev },
+      () => renamesOn(workspaceId),
+    );
     switch (view.kind) {
       case "done":
         return { kind: "done", outcome };
@@ -197,6 +214,9 @@ export function createStageActions(
     undoPlaque(plaque) {
       hints.dismiss(plaque);
       return shape(plaque.workspaceId, plaque.team, PLAQUE_UNDO);
+    },
+    renameStarted(workspaceId) {
+      renames.set(workspaceId, renamesOn(workspaceId) + 1);
     },
   };
 }

@@ -58,6 +58,8 @@ export interface TeamCardsProps {
   onSuspend(teamId: string): void;
   /** Ask the team's arrangement what a line of its shape asks. */
   onShapeTeam(teamId: string, ask: ShapeAsk): void;
+  /** A rename started on a card, from its menu or its name. */
+  onRenameStart(): void;
 }
 
 export function TeamCards({
@@ -75,6 +77,7 @@ export function TeamCards({
   onResume,
   onSuspend,
   onShapeTeam,
+  onRenameStart,
 }: TeamCardsProps) {
   const tasks = useRuntimePart("tasks");
   const board = useHeldBoard(tasks.feed, workspace.id);
@@ -88,7 +91,14 @@ export function TeamCards({
   );
   // One rename behaviour for every surface that has one ([F11]); an empty
   // commit is "back to the auto name", which renameTeam implements.
-  const rename = useInlineRename((teamId, name) => onRename(teamId, name), keyboardFocusEnabled);
+  const inline = useInlineRename((teamId, name) => onRename(teamId, name), keyboardFocusEnabled);
+  const rename: InlineRename = {
+    ...inline,
+    start(teamId, current) {
+      onRenameStart();
+      inline.start(teamId, current);
+    },
+  };
   return (
     <div className="deck__teams" role="list" aria-label="Teams">
       {cards.map((card) => (

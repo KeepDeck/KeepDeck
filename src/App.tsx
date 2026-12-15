@@ -245,6 +245,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onSuspendTeam={teamSuspendFlow.request}
               arrangement={arrangement}
               onShapeTeam={runtime.paneViewActions.shapeTeam}
+              onRenameTeamStart={runtime.stageActions.renameStarted}
               onPaneTitle={deck.setPaneAutoTitle}
               idleBlocked={runView.blocked}
               wakeFailed={runView.wakeFailed}

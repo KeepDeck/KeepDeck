@@ -138,6 +138,8 @@ interface DeckStageProps {
   arrangement: Snapshot | null;
   /** Ask a team's arrangement what a line of its card's shape asks. */
   onShapeTeam(wsId: string, teamId: string, ask: ShapeAsk): void;
+  /** A rename started on one of the workspace's team cards. */
+  onRenameTeamStart(wsId: string): void;
   /** Terminal title changed (OSC) — feeds auto-naming ([F11]). */
   onPaneTitle(wsId: string, paneId: string, title: string): void;
   /** Idle panes blocked from waking: paneId → the missing directory
@@ -259,6 +261,7 @@ export function DeckStage({
   onSuspendTeam,
   arrangement,
   onShapeTeam,
+  onRenameTeamStart,
   onPaneTitle,
   idleBlocked,
   wakeFailed,
@@ -612,6 +615,7 @@ export function DeckStage({
                   onResume={(teamId) => onResumeTeam(ws.id, teamId)}
                   onSuspend={(teamId) => onSuspendTeam(ws.id, teamId)}
                   onShapeTeam={(teamId, ask) => onShapeTeam(ws.id, teamId, ask)}
+                  onRenameStart={() => onRenameTeamStart(ws.id)}
                 />
               )}
             </div>
