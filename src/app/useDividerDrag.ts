@@ -140,18 +140,16 @@ function drawn(shown: PinnedTrack, travel: Travel, nameOf: (paneId: string) => s
   }
 }
 
-/** What `divider` pressed or double-clicked asks of the gesture's owner on
- * `workspaceId`'s stage, its open team framed as `ask` — nothing at the
- * cards level, none framed — ⌥ held moving it alone. */
-function gestureAsk({ workspaceId, ask }: { workspaceId: string; ask: FrameAsk | null }, divider: Divider, alt: boolean): GestureAsk | null {
-  return ask === null ? null : { workspaceId, team: ask.team, ask, between: divider.between, alone: alt };
-}
-
-/** What `corner` pressed or double-clicked asks of the gesture's owner on
- * `workspaceId`'s stage, its open team framed as `ask` — nothing at the
- * cards level, none framed — ⌥ held moving its boundaries alone. */
-function cornerGestureAsk({ workspaceId, ask }: { workspaceId: string; ask: FrameAsk | null }, corner: Corner, alt: boolean): CornerGestureAsk | null {
-  return ask === null ? null : { workspaceId, team: ask.team, ask, corner, alone: alt };
+/** What a handle pressed or double-clicked — a divider's, named by the
+ * members it stands `between`, or a `corner`'s — asks of the gesture's owner
+ * on `workspaceId`'s stage, its open team framed as `ask`: nothing at the
+ * cards level, none framed; ⌥ held moving it alone. */
+function gestureAsk<Handle extends Pick<GestureAsk, "between"> | Pick<CornerGestureAsk, "corner">>(
+  { workspaceId, ask }: { workspaceId: string; ask: FrameAsk | null },
+  handle: Handle,
+  alt: boolean,
+): (Handle & Omit<GestureAsk, "between">) | null {
+  return ask === null ? null : { ...handle, workspaceId, team: ask.team, ask, alone: alt };
 }
 
 /**
@@ -215,7 +213,7 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
 
   const press = useCallback(
     (event: ReactPointerEvent, divider: Divider) => {
-      const asked = gestureAsk(latest.current, divider, event.altKey);
+      const asked = gestureAsk(latest.current, { between: divider.between }, event.altKey);
       if (asked === null) return;
       const along = lineAxis(divider.axis);
       begin(
@@ -231,7 +229,7 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
 
   const equalize = useCallback(
     (event: ReactMouseEvent, divider: Divider) => {
-      const asked = gestureAsk(latest.current, divider, event.altKey);
+      const asked = gestureAsk(latest.current, { between: divider.between }, event.altKey);
       if (asked !== null) void gesture.equalize(asked);
     },
     [gesture],
@@ -252,7 +250,7 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
   const pressCorner = useCallback(
     (event: ReactPointerEvent, frame: Frame, pressed: Corner) => {
       const corner = cornerOf(event, frame, pressed);
-      const asked = cornerGestureAsk(latest.current, corner, event.altKey);
+      const asked = gestureAsk(latest.current, { corner }, event.altKey);
       if (asked === null) return;
       begin(
         event,
@@ -267,7 +265,7 @@ export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf
 
   const equalizeCorner = useCallback(
     (event: ReactMouseEvent, frame: Frame, pressed: Corner) => {
-      const asked = cornerGestureAsk(latest.current, cornerOf(event, frame, pressed), event.altKey);
+      const asked = gestureAsk(latest.current, { corner: cornerOf(event, frame, pressed) }, event.altKey);
       if (asked !== null) void gesture.equalizeCorner(asked);
     },
     [cornerOf, gesture],

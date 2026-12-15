@@ -1,4 +1,4 @@
-import { paneFolders, panesRunningIn } from "../domain/deck";
+import { paneFolders, panesRunningIn, type Pane, type Workspace } from "../domain/deck";
 import { deliversMcpByCwd } from "../domain/agents";
 import { listApplications, openPath, openUrl } from "../ipc/app";
 import { readImageTempPath, readText, writeText } from "../ipc/clipboard";
@@ -27,6 +27,8 @@ import { createApplicationController } from "./applicationController";
 import { createAgentDoors } from "./agentDoors";
 import { createDeckPersistence } from "./deckPersistence";
 import { createDeckStore } from "./deckStore";
+import { cancelDragOnDeck } from "./deckDragCancel";
+import { createDragManager } from "../ui/dragManager";
 import { titleAgentOf } from "./titleAgent";
 import {
   DownloadManager,
@@ -66,10 +68,15 @@ import {
   releaseLease,
   reportApplied,
   reportDeckSaved,
+  reportExit,
   reportHookEnded,
   sendIntent,
+  sendStartFacts,
   subscribeLifecycle,
 } from "../ipc/lifecycle";
+import { createStartFactsSender } from "./lifecycle/startFacts";
+import { createSizeMoves } from "./sizeMoves";
+import { createPlanInputs } from "./planInputs";
 import { claimingTeams, type DeckLoad } from "../domain/lifecycle";
 import { createLifecycleSnapshot } from "./lifecycleSnapshot";
 import { connectLifecycle } from "./lifecycle/connection";
@@ -108,6 +115,7 @@ import {
   isPaneLaunched,
   paneLaunched,
   paneOfSession,
+  paneOpened,
   paneSessionState,
   subscribeSessions,
 } from "./ptyManager";
@@ -216,6 +224,11 @@ export function createAppRuntime(
    * plugin can be installed or removed while the deck is up. */
   const agentLabels = () => plugins.pluginRegistries.agents.list().map(({ entry }) => titleAgentOf(entry));
   const deckStore = createDeckStore(undefined, agentLabels);
+  // The page life's one owner of pointer drags: one session for the whole
+  // app, whichever view starts it — ended when the deck moves what it
+  // stands on.
+  const drags = createDragManager();
+  const stopDragCancel = cancelDragOnDeck(deckStore, drags);
   const paneInputFocus = createPaneInputFocusController();
   // The window's terminals, claimed at the start: what they tell reaches
   // the session registry and the panes' entry lane.
@@ -236,6 +249,16 @@ export function createAppRuntime(
   // it once per page life, the deck's members and the forks' arrivals, and
   // its snapshot heard from the start on.
   const arrangementFeed = createArrangementFeed({ feed: feedArrangement, subscribe: arrangementSubscribe, deck: deckStore });
+  /** What a pane's first size is asked by: its tile in its team's frame —
+   * open on the stage or not — at the stage as last measured, with the
+   * docked panel's column as it stands in the pane's workspace. */
+  const tileAskFor = (ws: Workspace, pane: Pane) => {
+    const view = deckStore.getSnapshot().viewByWs[ws.id];
+    const dock = dockColumn(dockFactsOf(view, plugins.pluginRegistries.dockTabs.list().length, getSettings()));
+    return tileAskOf(ws, view, pane, stageMeasure.current(), dock);
+  };
+  /** What a first size is measured by beyond its ask. */
+  const sizeMoves = createSizeMoves({ window: windowPhase, arrangement: arrangementFeed });
   // The frames the stage lays its teams in, by key: those of every
   // workspace on the stage filled once the machine took this page's deck,
   // so a workspace is shown at once; those of a deck about to be written
@@ -451,12 +474,17 @@ export function createAppRuntime(
   // change an agent asks run in its one queue, each judged by the role
   // catalog before it writes, and writes through the deck's one queue of
   // writes. The orchestrator is built below; the tray question is asked per
-  // suspend, and the members a step seats are told it as a command is
-  // carried, which is only once this runtime is whole — so the forward
-  // reference is never read early.
+  // suspend, and the start facts are read as a command is carried, which is
+  // only once this runtime is whole — so the forward reference is never read
+  // early.
   const deckOwner = createDeckCommands(deckStore, deckWrites, rosterDoors, {
-    suspendedToTray: (paneId) => getSettings()?.suspendedAgentPlacement === "tray" && !orchestrator.puttingBack(paneId),
-    seated: (paneIds) => orchestrator.seated(paneIds),
+    suspendedToTray: () => getSettings()?.suspendedAgentPlacement === "tray",
+    facts: {
+      names: (target) => orchestrator.startFacts.names(target),
+      seq: () => orchestrator.startFacts.seq(),
+      clearing: (pane, conversation) => orchestrator.startFacts.clearing(pane, conversation),
+    },
+    due: (id) => lifecycleSnapshot.due(id),
   });
   const mail = createMailService(
     {
@@ -561,9 +589,15 @@ export function createAppRuntime(
   /** The plugin side of launching a pane, through its own narrow port —
    * built once, shared by everything that launches or asks about panes. */
   const spawnPlugins = spawnPluginAccess(plugins);
+  /** What a plan for an agent is built from beyond the deck and its pane. */
+  const planInputs = createPlanInputs({
+    agents: plugins.pluginRegistries.agents,
+    settings: { of: (pluginId) => getSettings()?.plugins.values[pluginId], subscribe: subscribeSettings },
+    mcp: { socket: () => mcp.service.status().socket, subscribe: mcp.service.subscribe },
+    library: mcp.library,
+  });
   const orchestrator = createAgentOrchestrator({
     deck: deckStore,
-    stage: stageActions,
     spawnContext,
     agents: agentCatalogPort(plugins),
     launchPolicy: {
@@ -575,6 +609,7 @@ export function createAppRuntime(
       state: paneSessionState,
       isLaunched: isPaneLaunched,
       acquire: acquirePane,
+      opened: paneOpened,
       close: closePane,
     },
     plugins: spawnPlugins,
@@ -582,6 +617,7 @@ export function createAppRuntime(
     skills: worktrees,
     mcpAccess: (target) => mcp.service.access(target),
     armCwd: createCwdArming({ worktrees, refusals: armRefusals, lease: askLease, release: releaseLease }),
+    planInputs,
     lifecycle,
     transcripts: sessionIndex,
     bindings: {
@@ -592,13 +628,11 @@ export function createAppRuntime(
     },
     machine: {
       send: sendIntent,
-      // A pane's session opened before this page life's claim would have no
-      // screen for good: its launch waits for the claim's answer.
-      lease: (ask) => terminals.claimed().then(() => askLease(ask)),
-      release: releaseLease,
       snapshot: lifecycleSnapshot.current,
       subscribe: lifecycleSnapshot.subscribe,
       hookEnded: lifecycleSnapshot.hookEnded,
+      due: lifecycleSnapshot.due,
+      exitObserved: reportExit,
     },
     // A pane's first size, as the arrangement counts it: its tile in its
     // team's frame — open on the stage or not — at the stage as last
@@ -607,13 +641,16 @@ export function createAppRuntime(
     // window's phase and the shell laid by it, the stage's measure, and the
     // machine's snapshot — heard after it took the display's cell too.
     firstSize: {
-      ask(ws, pane) {
-        const view = deckStore.getSnapshot().viewByWs[ws.id];
-        const dock = dockColumn(dockFactsOf(view, plugins.pluginRegistries.dockTabs.list().length, getSettings()));
-        return arrangementTile(tileAskOf(ws, view, pane, stageMeasure.current(), dock));
-      },
+      ask: (ws, pane) => arrangementTile(tileAskFor(ws, pane)),
+      key: (ws, pane) => JSON.stringify([sizeMoves.current(), tileAskFor(ws, pane)]),
+      claimed: () => terminals.claimed().then(() => {}),
       subscribe(listener) {
-        const stops = [windowPhase.subscribe(listener), stageMeasure.subscribe(listener), arrangementFeed.subscribe(listener)];
+        const stops = [
+          windowPhase.subscribe(listener),
+          stageMeasure.subscribe(listener),
+          arrangementFeed.subscribe(listener),
+          plugins.pluginRegistries.dockTabs.subscribe(listener),
+        ];
         return () => {
           for (const stop of stops) stop();
         };
@@ -633,8 +670,23 @@ export function createAppRuntime(
       return load === null ? null : { workspaces: deckStore.getSnapshot().workspaces, load };
     },
     subscribeLoaded: deckPersistence.subscribe,
+    starts: () => orchestrator.startFacts.current(),
     booted: () => savedDeck.again(),
     stopped: () => standing.stopped(),
+    warn: (message) => log.warn("web:lifecycle", message),
+  });
+  // The page's start facts, to the machine once it holds the page's first
+  // set: the newest each time it moves, until it is taken.
+  const startFactsSender = createStartFactsSender({
+    facts: orchestrator.startFacts,
+    send: sendStartFacts,
+    taken: () => lifecycleSnapshot.current()?.starts?.seq ?? null,
+    subscribe(listener) {
+      const stops = [orchestrator.startFacts.subscribe(listener), lifecycleSnapshot.subscribe(listener)];
+      return () => {
+        for (const stop of stops) stop();
+      };
+    },
     warn: (message) => log.warn("web:lifecycle", message),
   });
   const stopStanding = lifecycleSnapshot.subscribe(() => {
@@ -696,6 +748,7 @@ export function createAppRuntime(
     plugins,
     spawnPlugins,
     deckStore,
+    drags,
     deckPersistence,
     spawnContext,
     worktrees,
@@ -865,6 +918,9 @@ export function createAppRuntime(
       stopStanding();
       stopStandingWords();
       lifecycleConnection.dispose();
+      startFactsSender.dispose();
+      sizeMoves.dispose();
+      planInputs.dispose();
       lifecycleSnapshot.dispose();
       deckOwner.dispose();
       savedDeck.dispose();
@@ -880,6 +936,7 @@ export function createAppRuntime(
       journalPersistence.dispose();
       sessionBinding?.dispose();
       deckPersistence.dispose();
+      stopDragCancel();
     },
     orchestrator,
     /** The boards as the page holds them, and the doors a person's

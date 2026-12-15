@@ -17,7 +17,7 @@ import type {
   WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import { EMPTY_SPAWN_CONTEXT, type SpawnPlan } from "./plans";
-import type { Team, Workspace } from "../../domain/deck";
+import { paneExecutionCwd, type Team, type Workspace } from "../../domain/deck";
 import { seatOnRoot, type SeatedPane } from "../../domain/deck/teams/testSupport";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import type { InstalledPlugin } from "../../plugins/model/installed";
@@ -25,8 +25,9 @@ import {
   createContributionRegistries,
   type ContributionRegistries,
 } from "../../plugins/registries/contributions";
-import { buildLivePaneSpec, peekPaneSpawnSpec, type SpawnPluginAccess } from ".";
-import type { CwdArmAsk, McpAccess } from "./plan";
+import { buildStartPlan, paneSpawnFacts, peekPaneSpawnSpec, type SpawnPluginAccess } from ".";
+import type { CwdArmAsk, McpAccess, PaneSpawnFacts } from "./plan";
+import type { SpawnPlanContext } from "./plans";
 // Straight from the module: the barrel deliberately does not carry it.
 import { resetPaneSpawnSpecs } from "./cache";
 
@@ -180,6 +181,26 @@ export const settle = async () => {
   for (let i = 0; i < 4; i++) await act(async () => {});
 };
 
+/** Build each pane's plan fresh, as the lifecycle machine asks for a
+ * pane's start — under a command of its own, which stands — wherever the
+ * pane's folder is known. */
+export async function buildFreshPlans(
+  access: SpawnPluginAccess,
+  workspaces: Workspace[],
+  context: SpawnPlanContext,
+  asks: Pick<PaneSpawnFacts, "stagedSkills" | "mcpAccess" | "armCwd">,
+): Promise<void> {
+  let op = 0;
+  for (const workspace of workspaces) {
+    for (const pane of workspace.panes) {
+      const cwd = paneExecutionCwd(workspace, pane);
+      if (cwd === null) continue;
+      op += 1;
+      await buildStartPlan(access, pane.agentType, paneSpawnFacts(workspace, pane, cwd, asks), context, null, { op, index: 0 }, () => true);
+    }
+  }
+}
+
 /** One suite's host: registers agents for its tests, builds panes, and
  * collects what landed in the cache. `reset` before each test, `teardown`
  * after. */
@@ -197,19 +218,10 @@ export function planHarness() {
       for (const d of registered) d.dispose();
       registered = [];
     },
-    /** Build every live pane's plan, the way the orchestrator's reconcile
-     * does, and collect what landed in the cache. No render: deciding what
-     * a pane runs stopped needing one. */
+    /** Build every pane's plan fresh, as the machine asks for a start,
+     * and collect what landed in the cache. */
     async mount(workspaces: Workspace[], context: typeof ctx = ctx) {
-      for (const workspace of workspaces) {
-        for (const pane of workspace.panes) {
-          await buildLivePaneSpec(plugins, workspace, pane, context, {
-            stagedSkills,
-            mcpAccess,
-            armCwd,
-          });
-        }
-      }
+      await buildFreshPlans(plugins, workspaces, context, { stagedSkills, mcpAccess, armCwd });
       harness.seen = {};
       for (const workspace of workspaces) {
         for (const pane of workspace.panes) {

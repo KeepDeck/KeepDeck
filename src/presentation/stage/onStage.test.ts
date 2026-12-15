@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Pane, Workspace } from "../../domain/deck";
 import { team, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
-import { deckWith, minimizeStepsOn, type ReducedDeck } from "../deckSteps.test-support";
+import { deckWith, type ReducedDeck } from "../deckSteps.test-support";
 import { askOf } from "./frameKey";
 import { minimizeOn, minimizeRefusal } from "./minimize";
 import { loneLoan, onLoan, onShownLoan, paneInFront, paneOnScreen, resolveSelectedPaneId, visiblePanes } from "./onStage";
@@ -134,8 +134,9 @@ describe("resolveSelectedPaneId", () => {
       resolveSelectedPaneId(panes, { select: "pane-9", minimized: ["pane-1", "pane-2"] }),
     ).toBe("pane-3");
     expect(resolveSelectedPaneId(panes, { select: "pane-9" })).toBeUndefined();
-    // A selection minimized by hand is not repaired here: the reducer moved
-    // it off the pane when it went, so a stale one is stale.
+    // A selection minimized by hand is not repaired here: the deck's
+    // transition moved it off the pane when it went (`stage/selection`), so
+    // a stale one is stale.
     expect(
       resolveSelectedPaneId(panes, { select: "pane-1", minimized: ["pane-1"] }),
     ).toBeUndefined();
@@ -228,10 +229,15 @@ describe("the stage around a loan, as the others leave the grid", () => {
 
   it("keeps it on the stage when the person minimizes the last other", () => {
     const deck = around();
-    const steps = minimizeStepsOn(deck);
+    const asked: string[] = [];
+    const unasked = () => {
+      throw new Error("only a minimize is asked");
+    };
 
     // Not refused: the member on loan stands on the grid beside it.
-    expect(minimizeOn(steps, "ws-1", "pane-2")).toBeNull();
+    expect(minimizeOn({ getSnapshot: deck.getSnapshot, minimize: (wsId, paneId) => asked.push(`${wsId}/${paneId}`), spotlight: unasked, selectPane: unasked }, "ws-1", "pane-2")).toBeNull();
+    expect(asked).toEqual(["ws-1/pane-2"]);
+    deck.dispatch({ type: "toggleMinimize", wsId: "ws-1", paneId: "pane-2" });
 
     keptAlone(deck, ["pane-1", "pane-2", "pane-3"]);
   });

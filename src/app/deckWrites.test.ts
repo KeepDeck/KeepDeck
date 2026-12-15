@@ -122,6 +122,87 @@ describe("the queue", () => {
     expect(deck.unframed).toEqual([]);
   });
 
+  it("plans a step again whose basis moved while it waited, though the deck did not, and writes the repeat's deck with its frame in", async () => {
+    const deck = await rig();
+    deck.door.hold();
+    let moved = false;
+    const planned: boolean[] = [];
+    const hide = () => (moved ? "pane-3" : "pane-2");
+    const written = deck.writes.write(
+      (draft) => {
+        planned.push(moved);
+        draft.toggleMinimize("ws-1", hide());
+        return hide();
+      },
+      undefined,
+      () => moved,
+    );
+    await flush();
+    expect(planned).toEqual([false]);
+
+    moved = true;
+    deck.door.release();
+    expect(await written).toEqual({ kind: "written", value: "pane-3", changed: true, revision: 1 });
+    expect(planned).toEqual([false, true]);
+    expect(minimizedIn(deck.store.getSnapshot())).toEqual(["pane-3"]);
+    expect(deck.unframed).toEqual([]);
+  });
+
+  it("plans a step again whose basis moved while it waited even when the frames it no longer needs failed", async () => {
+    const deck = await rig();
+    deck.door.hold();
+    deck.door.fail({ kind: "unreachable" });
+    let moved = false;
+    const written = deck.writes.write(
+      (draft) => {
+        if (!moved) draft.toggleMinimize("ws-1", "pane-2");
+      },
+      undefined,
+      () => moved,
+    );
+    await flush();
+
+    moved = true;
+    deck.door.release();
+    expect(await written).toEqual({ kind: "written", value: undefined, changed: false, revision: 0 });
+    expect(minimizedIn(deck.store.getSnapshot())).toBeUndefined();
+  });
+
+  it("does what a write does as it lands right before its deck is heard: only the plan that lands, and none that writes nothing", async () => {
+    const deck = await rig();
+    const said: string[] = [];
+    deck.store.subscribe(() => said.push("heard"));
+    deck.door.hold();
+    let moved = false;
+    const written = deck.writes.write(
+      (draft) => {
+        const plan = moved ? "again" : "first";
+        draft.toggleMinimize("ws-1", "pane-2");
+        draft.landing(() => said.push(`landed ${plan}`));
+      },
+      undefined,
+      () => moved,
+    );
+    await flush();
+    moved = true;
+    deck.door.release();
+    await written;
+    expect(said).toEqual(["landed again", "heard"]);
+
+    said.length = 0;
+    // Changing nothing, or failing at the door, it does not land.
+    await deck.writes.write((draft) => draft.landing(() => said.push("landed unchanged")));
+    deck.door.hold();
+    deck.door.fail({ kind: "unreachable" });
+    const failed = deck.writes.write((draft) => {
+      draft.toggleMinimize("ws-1", "pane-3");
+      draft.landing(() => said.push("landed failed"));
+    });
+    deck.door.release();
+    expect(await failed).toMatchObject({ kind: "failed" });
+    expect(said).toEqual([]);
+  });
+
   it("writes nothing on the door's fault, answers it, and goes on to the next step", async () => {
     const deck = await rig();
     deck.door.hold();

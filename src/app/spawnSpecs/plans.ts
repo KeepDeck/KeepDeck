@@ -103,8 +103,7 @@ export interface SpawnPlan {
    * only on resume plans — the resume-failure detector keys off it. */
   resumeOf?: string;
   /** Host bookkeeping: this plan IS the one quiet retry a refused resume
-   * earned. Its own silent death is then the SECOND, and the pane goes the
-   * way `decideRejectedResume` says for a resume already retried. */
+   * earned — the machine's. */
   resumeRetry?: boolean;
   /** Host bookkeeping: the source session cloned by a FORK plan. */
   forkOf?: string;
@@ -118,7 +117,7 @@ export interface SpawnPlan {
   resumeOrigin?: ResumeOrigin;
   /** Host bookkeeping: the pane's accepted-postback count when this plan
    * was built. An exit with the count still here means the resume never
-   * became a session (see [`resumeDiedSilently`]). */
+   * became a session — the machine reads it off the launch's exit report. */
   postbackMark?: number;
   /** Why the deck cannot hear this plan's agent — set on a launch that fell
    * back to the bare floor (the plugin's plan threw, or an external plan
@@ -134,7 +133,7 @@ export const BRIDGE_ENV = "KEEPDECK_BRIDGE";
 /** Whether a plan's process can report to the deck at all: its environment
  * carries the bridge. A bare launch (task-572) does not, and neither does a
  * plan whose pane directory could not be made — a token alone is no lane.
- * Beside the shape it reads, like [`resumeDiedSilently`]. */
+ * Beside the shape it reads. */
 export function planReports(plan: SpawnPlan | undefined): boolean {
   return plan?.env.some(([key]) => key === BRIDGE_ENV) ?? false;
 }
@@ -147,24 +146,4 @@ export function planReports(plan: SpawnPlan | undefined): boolean {
  * is the sessions machine's to say. */
 export function planSecrets(plan: SpawnPlan): SpawnSecrets {
   return { mcp: plan.mcpToken, bridge: plan.token };
-}
-
-/** Whether a pane's RESUME died before ever becoming a session: its plan is
- * a resume, and not one accepted postback has arrived since it was built — a
- * working resume always reports first (every agent's startup hook posts
- * through the bridge). Such an exit is the CLI refusing the recorded id, for
- * good (deleted, GC'd, never materialized) or for a moment: what follows is
- * `decideRejectedResume`'s, by who asked for the resume. A stop the deck
- * itself asked for never reads as one: the machine drops the pane's plan
- * before each stop, so its exit finds no resume plan here.
- *
- * Here, beside the shape it reads, rather than in the cache's barrel: it holds
- * no cache state, and living there meant every suite that mocks the barrel had
- * to hand-copy it — so they went on asserting that auto-recovery is wired to a
- * rule the production code could have changed underneath them. */
-export function resumeDiedSilently(
-  spec: SpawnPlan | undefined,
-  currentPostbacks: number,
-): boolean {
-  return !!spec?.resumeOf && spec.postbackMark === currentPostbacks;
 }

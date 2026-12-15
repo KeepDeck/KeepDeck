@@ -1,27 +1,32 @@
 /**
  * The render snapshot the deck reads, and the notes that go into it.
  *
- * Kept apart from the reconcile loop because the two answer different
- * questions: the loop decides what should happen to a pane, this decides what
- * the UI is currently told. The maps live here so "drop notes about panes
- * that are gone" is one operation rather than three places remembering to do
- * it — and they stay here: every collaborator gets the QUESTION it asks
- * (`isBlocked`) or the CHANGE it makes (`bumpEpoch`), never the map. Handing
+ * What should happen to a pane is the machine's; this decides what the UI is
+ * currently told — what the machine's start views hold a pane down for, read
+ * off them, and the page's own notes. The notes live here so "drop notes
+ * about panes that are gone" is one operation rather than several places
+ * remembering to do it — and they stay here: every collaborator gets the
+ * QUESTION it asks (`startupNote`) or the CHANGE it makes (`bumpEpoch`),
+ * never the map. Handing
  * out the map hands out the ability to write it without publishing, which is
  * the one thing a render snapshot cannot survive.
  */
 import type { SpawnPlan } from "../spawnSpecs";
-import { peekPanePlanError, peekPaneSpawnSpec } from "../spawnSpecs";
+import { peekPaneSpawnSpec } from "../spawnSpecs";
 import type { DeckStore } from "../deckStore";
-import type { AgentRunView, OccupiedNote, StartupNote } from ".";
+import type { RunId } from "../../ipc/generated/lifecycle/RunId";
+import type { StartProjection } from "../../ipc/generated/lifecycle/StartProjection";
+import { wakeFailedText } from "../../presentation/lifecycleWords";
+import type { AgentRunView, FailedPlan, OccupiedNote, StartupNote } from ".";
 
 const EMPTY_VIEW: AgentRunView = {
   blocked: {},
   wakeFailed: {},
+  wakeRefused: new Set(),
   occupied: {},
   startup: {},
   specs: {},
-  planFailed: new Set(),
+  planFailed: {},
   epochs: {},
 };
 
@@ -30,30 +35,24 @@ export interface RunViewStore {
   subscribe(listener: () => void): () => void;
   /** Recompute the snapshot and tell every listener. */
   publish(): void;
-  /** The pane's directory is gone; the card says so until it is relocated. */
-  markBlocked(paneId: string, dir: string): void;
-  /** A manual wake refused, with the reason its card shows. */
+  /** A start the person asked for refused, with the reason its card shows. */
   markWakeFailed(paneId: string, why: string): void;
-  /** The pane's refused resume turned out to be a LIVE outside session:
-   * the binding stays and the card offers the choice (fork, dismiss).
-   * `registry` names whether the registry PROVED it live or merely failed
-   * to answer — the card words the difference. */
-  markOccupied(paneId: string, note: OccupiedNote): void;
+  /** Why the newest build of the pane's plan, for its attempt `run`,
+   * failed — none when it gave no why or did not fail: what its card says
+   * while the machine holds that attempt's wake as failed. */
+  notePlanFailure(paneId: string, run: RunId, why: string | null): void;
   /** Where this pane's continuation start has got to. The note carries the
    * moment the wait began, so a terminal mounted later still counts from the
    * right one. */
   markStartup(paneId: string, note: StartupNote): void;
-  blockedDir(paneId: string): string | null;
-  /** Whether this pane's directory is gone — the question the suspend refusal
-   * and the resume claimant both ask. */
-  isBlocked(paneId: string): boolean;
   /** This pane's continuation-start note, while it is waiting. */
   startupNote(paneId: string): StartupNote | null;
   /** Forget this pane's start; `true` when there was one. Narrower than
    * [`clearNotes`] on purpose — a start that came good says nothing about a
-   * missing directory or a live outside session. */
+   * refusal the person was shown. */
   clearStartup(paneId: string): boolean;
-  /** Forget both notes for one pane; `true` when anything was there. */
+  /** Forget what the page noted of the person's earlier asks for one pane —
+   * not the start under way; `true` when anything was there. */
   clearNotes(paneId: string): boolean;
   /** Re-mount this pane's terminal: a restart bumps its mount generation.
    * Publishes, because a generation nobody was told about re-mounts nothing —
@@ -64,10 +63,17 @@ export interface RunViewStore {
   forgetGone(live: Set<string>): boolean;
 }
 
-export function createRunViewStore(deck: DeckStore): RunViewStore {
-  const blocked = new Map<string, string>();
-  const wakeFailed = new Map<string, string>();
-  const occupied = new Map<string, OccupiedNote>();
+/**
+ * `starts`: the machine's start views, the newest — what holds a pane down
+ * for a person to act on is its, and read off it rather than mirrored: a
+ * folder gone, a wake by request that failed, a conversation that may be in
+ * use elsewhere.
+ */
+export function createRunViewStore(deck: DeckStore, starts: () => StartProjection | null): RunViewStore {
+  /** Starts the person asked for, refused before the machine took them. */
+  const refused = new Map<string, string>();
+  /** Each pane's last plan build that failed: its attempt, and why. */
+  const failures = new Map<string, { run: RunId; why: string }>();
   const startup = new Map<string, StartupNote>();
   const epochs = new Map<string, number>();
   const listeners = new Set<() => void>();
@@ -78,18 +84,38 @@ export function createRunViewStore(deck: DeckStore): RunViewStore {
     // resume and fork plans are written there by other paths, and a second
     // copy here would be a second answer to "what does this pane run".
     const specs: Record<string, SpawnPlan> = {};
-    const planFailed = new Set<string>();
+    const planFailed: Record<string, FailedPlan> = {};
+    const blocked: Record<string, string> = {};
+    const wakeFailed: Record<string, string> = {};
+    const wakeRefused = new Set<string>();
+    const occupied: Record<string, OccupiedNote> = {};
+    const views = starts()?.panes ?? {};
     for (const ws of deck.getSnapshot().workspaces) {
       for (const pane of ws.panes) {
         const spec = peekPaneSpawnSpec(pane.id);
         if (spec) specs[pane.id] = spec;
-        if (peekPanePlanError(pane.id)) planFailed.add(pane.id);
+        const start = views[pane.id];
+        if (start?.missingDir) blocked[pane.id] = start.missingDir;
+        // None offered before the machine says it would take one.
+        if (!start?.canWake) wakeRefused.add(pane.id);
+        // Offered by the attempt held for it: what a retry names.
+        if (start?.cause === "planFailed" && start.run != null) planFailed[pane.id] = { run: start.run, build: start.failedBuild };
+        if (start?.wakeFailed) {
+          const failure = failures.get(pane.id);
+          wakeFailed[pane.id] = wakeFailedText(start.wakeFailed, failure?.run === start.run ? failure.why : null);
+        }
+        // Held only for a conversation the registry did not call free.
+        if (start?.run != null && (start.occupied === "live" || start.occupied === "unknown")) {
+          occupied[pane.id] = { registry: start.occupied, name: null, run: start.run };
+        }
       }
     }
     view = {
-      blocked: Object.fromEntries(blocked),
-      wakeFailed: Object.fromEntries(wakeFailed),
-      occupied: Object.fromEntries(occupied),
+      blocked,
+      // A refusal is the person's newest ask: it speaks over the machine's.
+      wakeFailed: { ...wakeFailed, ...Object.fromEntries(refused) },
+      wakeRefused,
+      occupied,
       startup: Object.fromEntries(startup),
       specs,
       planFailed,
@@ -105,27 +131,24 @@ export function createRunViewStore(deck: DeckStore): RunViewStore {
       return () => listeners.delete(listener);
     },
     publish,
-    markBlocked: (paneId, dir) => {
-      blocked.set(paneId, dir);
-    },
     markWakeFailed: (paneId, why) => {
-      wakeFailed.set(paneId, why);
+      refused.set(paneId, why);
     },
-    markOccupied: (paneId, note) => {
-      occupied.set(paneId, note);
+    notePlanFailure: (paneId, run, why) => {
+      if (why === null) failures.delete(paneId);
+      else failures.set(paneId, { run, why });
     },
     markStartup: (paneId, note) => {
       startup.set(paneId, note);
     },
-    blockedDir: (paneId) => blocked.get(paneId) ?? null,
-    isBlocked: (paneId) => blocked.has(paneId),
     startupNote: (paneId) => startup.get(paneId) ?? null,
     clearStartup: (paneId) => startup.delete(paneId),
     clearNotes(paneId) {
-      let changed = blocked.delete(paneId);
-      changed = wakeFailed.delete(paneId) || changed;
-      changed = occupied.delete(paneId) || changed;
-      changed = startup.delete(paneId) || changed;
+      // The person asks anew: what an earlier ask's build said is not this
+      // one's. A start still under way is not an ask's: its note goes when
+      // its process paints or ends, asked about or not.
+      let changed = failures.delete(paneId);
+      changed = refused.delete(paneId) || changed;
       return changed;
     },
     bumpEpoch(paneId) {
@@ -134,7 +157,7 @@ export function createRunViewStore(deck: DeckStore): RunViewStore {
     },
     forgetGone(live) {
       let dropped = false;
-      for (const map of [blocked, wakeFailed, occupied, startup, epochs]) {
+      for (const map of [refused, failures, startup, epochs]) {
         for (const paneId of [...map.keys()]) {
           if (!live.has(paneId)) {
             map.delete(paneId);

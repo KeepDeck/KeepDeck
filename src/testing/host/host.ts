@@ -161,6 +161,54 @@ export function commandId(host: Pick<Host, "tape">, kind: string): string {
   throw new Error(`no ${kind} command was heard`);
 }
 
+/** The machine's commands in a line the page heard — none in a line that
+ * is not its snapshot. */
+function commandsIn(line: string): unknown[] {
+  let at: unknown = JSON.parse(line);
+  for (const key of ["message", "versioned", "snapshot", "commands"]) at = typeof at === "object" && at !== null ? field(at, key) : undefined;
+  return Array.isArray(at) ? at : [];
+}
+
+/** Every machine command of `kind` the page heard from `mark` on, with
+ * its id, once each — a command stays in each snapshot until it is
+ * answered — in the order they first came. */
+export function commandsHeardById(host: Pick<Host, "tape">, kind: string, mark = 0): { id: unknown; cmd: object }[] {
+  const heard = new Map<string, { id: unknown; cmd: object }>();
+  for (const { way, line } of host.tape.slice(mark)) {
+    if (way !== "← host" || !line.includes(`"kind":"${kind}"`)) continue;
+    for (const entry of commandsIn(line)) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const id = field(entry, "id");
+      const cmd = field(entry, "cmd");
+      if (typeof cmd === "object" && cmd !== null && field(cmd, "kind") === kind) heard.set(JSON.stringify(id), { id, cmd });
+    }
+  }
+  return [...heard.values()];
+}
+
+/** Every second measure of a pane's start the page heard from `mark` on —
+ * one taken with the permit in hand — with its id. */
+export function afterMeasuresHeard(host: Pick<Host, "tape">, mark = 0): { id: unknown; cmd: object }[] {
+  return commandsHeardById(host, "measure", mark).filter(({ cmd }) => {
+    const pass = field(cmd, "pass");
+    return typeof pass === "object" && pass !== null && field(pass, "kind") === "after";
+  });
+}
+
+/** Every machine command of `kind` the page heard from `mark` on, once
+ * each, in the order they first came. */
+export function commandsHeard(host: Pick<Host, "tape">, kind: string, mark = 0): unknown[] {
+  return commandsHeardById(host, kind, mark).map(({ cmd }) => cmd);
+}
+
+/** What the page answered the machine's command `id` with, from `mark` on
+ * — undefined while it has not. */
+export function outcomeOf(host: Pick<Host, "tape">, id: unknown, mark = 0): unknown {
+  const said = JSON.stringify(id);
+  const applied = callsOf(host, "lifecycle_applied", mark).find((args) => typeof args === "object" && args !== null && JSON.stringify(field(args, "id")) === said);
+  return typeof applied === "object" && applied !== null ? field(applied, "outcome") : undefined;
+}
+
 /** How long a quit has to end the app before it is killed — a little more
  * than its sessions' own stop. */
 const QUIT_WAIT_MS = 10_000;

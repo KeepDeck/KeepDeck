@@ -59,7 +59,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
       // The person's resume: a rejection is tried once more on the same
       // conversation, still as the person's — never quietly started over.
       expect(view(d).specs[paneId]?.resumeOrigin).toBe("manual");
-      expect(d.runtime.orchestrator.recoverRejectedResume(d.workspace().id, paneId, 1)).toBe(true);
+      expect(await d.runtime.orchestrator.exitObserved(d.workspace().id, paneId, 1)).toBe(true);
       await host().until("resumed again, and up", () => d.launches(paneId).length === launched + 2 && d.slot(paneId) === "live", 15_000);
       expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));
       expect(view(d).specs[paneId]).toMatchObject({ resumeOrigin: "manual", resumeRetry: true });
@@ -76,7 +76,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
       // Nobody asked for this wake: nothing is said on the card, and the
       // plan's failure does not stand in for the terminal.
       expect(view(d).wakeFailed).toEqual({});
-      expect(view(d).planFailed.has(paneId)).toBe(false);
+      expect(view(d).planFailed[paneId]).toBeUndefined();
       await host().until("a new conversation bound", () => d.pane(paneId).session !== undefined && d.pane(paneId).session?.id !== session);
     });
 
@@ -239,7 +239,10 @@ describe("wakes and the requests that overtake them, on the host", () => {
     const d = await open();
     const before = d.pane(paneId).idle;
     expect(before).toMatchObject({ reason: "suspended" });
-    expect(await d.runtime.orchestrator.resume(d.workspace().id, paneId)).toEqual({ kind: "blocked", why: "unavailable" });
+    // The machine knows its catalog, and so that nothing provides the agent.
+    await host().until("the machine has the catalog", () => d.runtime.orchestrator.startFacts.current().catalogReady && d.factsTaken() && d.settled(), 15_000);
+    expect(view(d).wakeRefused.has(paneId)).toBe(true);
+    expect(await d.runtime.orchestrator.resume(d.workspace().id, paneId)).toEqual({ kind: "refused", refusal: { kind: "agentUnavailable" } });
     expect(d.pane(paneId).idle).toEqual(before);
   });
 });

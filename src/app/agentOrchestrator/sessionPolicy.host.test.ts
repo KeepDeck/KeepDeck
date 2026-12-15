@@ -2,7 +2,7 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { callsOf, useHost } from "../../testing/host/host";
+import { callsOf, commandsHeard, useHost } from "../../testing/host/host";
 import { bindOnDisk, quitAfter, retireOnDisk, startDeck, type Deck, type DeckStart } from "../../testing/host/deck";
 import type { StubAgentControl } from "../../testing/host/stubPlugin";
 
@@ -48,7 +48,7 @@ describe("how an agent comes up, on the host", () => {
   const goneWhileDown = () =>
     quitAfter(host(), inFolder, (onDisk, { session }) => onDisk.includes(session), ({ folder }) => rmSync(folder, { recursive: true, force: true }));
 
-  it("starts nothing while the machine's barrier is up — not even a lease — and the agent once it lifts", async () => {
+  it("starts nothing while the machine's barrier is up — not even an open asked — and the agent once it lifts", async () => {
     const { paneId } = await restoredOne();
     // The machine has not reconciled the deck yet: its handshake is held.
     const booting = host().hold({ request: "lifecycle_boot_handshake" });
@@ -56,14 +56,16 @@ describe("how an agent comes up, on the host", () => {
     const d = await open({}, { waitForOpen: false });
     await booting.caught;
     await aWhile();
-    expect(callsOf(host(), "lifecycle_lease", mark)).toEqual([]);
+    expect(commandsHeard(host(), "openPane", mark)).toEqual([]);
+    expect(callsOf(host(), "pty_open", mark)).toEqual([]);
     expect(d.launches(paneId)).toHaveLength(1);
     booting.release();
     await host().until("it rises once the barrier lifts", () => d.slot(paneId) === "live", 15_000);
-    expect(callsOf(host(), "lifecycle_lease", mark)).toHaveLength(1);
+    expect(commandsHeard(host(), "openPane", mark)).toHaveLength(1);
+    expect(callsOf(host(), "pty_open", mark)).toHaveLength(1);
   });
 
-  it("resumes a restored agent into the conversation it recorded, in its team's folder, leased there as its own — and shows its plan", async () => {
+  it("resumes a restored agent into the conversation it recorded, in its team's folder, opened there as its own — and shows its plan", async () => {
     const { ws, paneId, folder, session } = await quitAfter(
       host(),
       async (d) => {
@@ -92,7 +94,9 @@ describe("how an agent comes up, on the host", () => {
         skills: expect.objectContaining({ dir: expect.stringContaining(ws.id), skills: expect.arrayContaining([expect.objectContaining({ name: "deploy" })]) }),
       }),
     ]);
-    expect(callsOf(host(), "lifecycle_lease", mark)).toEqual([{ lease: { kind: "launch", workspace: ws.id, owner: { kind: "pane", pane: paneId }, dir: folder } }]);
+    const owner = { kind: "pane", pane: paneId };
+    expect(commandsHeard(host(), "openPane", mark)).toEqual([expect.objectContaining({ target: expect.objectContaining({ workspace: ws.id, pane: paneId }), owner, dir: folder })]);
+    expect(callsOf(host(), "pty_open", mark)).toEqual([expect.objectContaining({ owner, spec: expect.objectContaining({ cwd: folder }) })]);
     // Its plan is published: the deck mounts a terminal for it.
     expect(view(d).specs[paneId]).toMatchObject({ resumeOf: session });
   });
@@ -136,8 +140,14 @@ describe("how an agent comes up, on the host", () => {
     await host().until("it rises", () => d.slot(paneId) === "live" && d.pane(paneId).idle === undefined, 15_000);
     expect(d.launches(paneId)).toHaveLength(2);
     expect(d.launches(paneId)[1]?.args).not.toContain("--resume");
+    // The binding it was left with is let go of before it starts anew: no
+    // other pane is kept from that conversation by it.
+    expect(commandsHeard(host(), "setWake", mark)).toContainEqual(expect.objectContaining({ edit: "clearConversation", conversation: null }));
+    expect(d.pane(paneId).session).toBeUndefined();
     expect(callsOf(host(), "worktree_probe", mark)).toEqual([]);
-    expect(callsOf(host(), "lifecycle_lease", mark)).toEqual([{ lease: { kind: "launch", workspace: d.workspace().id, owner: { kind: "remote", pane: paneId }, dir: null } }]);
+    const owner = { kind: "remote", pane: paneId };
+    expect(commandsHeard(host(), "openPane", mark)).toEqual([expect.objectContaining({ target: expect.objectContaining({ workspace: d.workspace().id, pane: paneId }), owner, dir: null })]);
+    expect(callsOf(host(), "pty_open", mark)).toEqual([expect.objectContaining({ owner })]);
   });
 
   it("neither looks at nor starts a restored agent whose team's worktree is still being made — and starts it there once it stands", async () => {

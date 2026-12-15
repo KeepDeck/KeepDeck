@@ -86,7 +86,9 @@ pub struct ExitInfo {
 ///
 /// Dropping the handle leaves the child running until it exits on its own
 /// (whoever owns its [`PtyOutput`] reads to the end and reaps it); call
-/// [`kill`] to terminate it.
+/// [`kill`] to terminate it. Nor does it write the end of input into the
+/// terminal: the writer is the output's too, and goes with whichever goes
+/// last.
 ///
 /// All methods take `&self` and each control surface guards only its own
 /// state: a `write_all` blocked on a full PTY input buffer (a child that
@@ -98,8 +100,9 @@ pub struct ExitInfo {
 pub struct PtySession {
     /// Resize path — independent of the writer.
     master: Mutex<Box<dyn MasterPty + Send>>,
-    /// Write path — the only lock a blocking `write_all` holds.
-    writer: Mutex<Box<dyn Write + Send>>,
+    /// Write path — the only lock a blocking `write_all` holds. Shared
+    /// with the session's [`PtyOutput`] (see [`Writer`]).
+    writer: Writer,
     /// Kill fallback (non-Unix / no pid); the Unix path needs no lock at all.
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     /// Child pid — the group id every signal below is aimed at (Unix).
@@ -173,10 +176,11 @@ impl PtySession {
         };
 
         let exited = Arc::new(AtomicBool::new(false));
+        let writer: Writer = Arc::new(Mutex::new(writer));
         Ok((
             Self {
                 master: Mutex::new(pair.master),
-                writer: Mutex::new(writer),
+                writer: Arc::clone(&writer),
                 killer: Mutex::new(killer),
                 pid,
                 exited: exited.clone(),
@@ -185,6 +189,7 @@ impl PtySession {
                 reader,
                 child,
                 exited,
+                _writer: writer,
             },
         ))
     }
@@ -300,7 +305,19 @@ pub struct PtyOutput {
     child: Box<dyn Child + Send + Sync>,
     /// Shared with the [`PtySession`]: set once the child is reaped.
     exited: Arc<AtomicBool>,
+    /// Kept, never written: the session's writer lives as long as its
+    /// output is read (see [`Writer`]).
+    _writer: Writer,
 }
+
+/// A session's writer, shared by its [`PtySession`] and its [`PtyOutput`].
+/// Dropped, the writer of a Unix terminal writes the end of input into it —
+/// a newline and EOF — and a terminal still open on its other side echoes
+/// them back as output (`\r\n^D\b\b`). A session handle dropped while its
+/// child still runs, at the app's exit, put that echo in the pane's output;
+/// held by the output too, the writer goes once the output is read to its
+/// end, when nothing is left to echo it.
+type Writer = Arc<Mutex<Box<dyn Write + Send>>>;
 
 impl PtyOutput {
     /// Read the next output into `buf`, waiting for some. `Ok(0)` once the

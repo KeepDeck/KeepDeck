@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
-import { useHost } from "../../testing/host/host";
+import { afterMeasuresHeard, callsOf, commandsHeard, commandsHeardById, outcomeOf, useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
 
 /**
@@ -30,6 +30,7 @@ describe("an agent's operations on the host", () => {
     d.launches(paneId).length === launches && d.slot(paneId) === "live" && d.pane(paneId).session !== undefined;
   /** The pane's terminal mount generation: what a remount moves on. */
   const epoch = (d: Deck, paneId: string) => d.runtime.orchestrator.getView().epochs[paneId] ?? 0;
+  const aWhile = () => new Promise((resolve) => setTimeout(resolve, 500));
 
   it("suspends an agent, and resumes it into its own conversation", async () => {
     const d = await open();
@@ -85,6 +86,7 @@ describe("an agent's operations on the host", () => {
     // back from any folder while it stands.
     mkdirSync(join(host().home, "cwd-arms"), { recursive: true });
     writeFileSync(join(host().home, "cwd-arms", "ws-unreadable.json"), "not json");
+    const mark = host().tape.length;
     expect((await d.runtime.orchestrator.archive(ws)).kind).toBe("accepted");
     // Put away as the deck shows it — owing its plantings — and as the
     // machine says it: the page offers Restore on that word.
@@ -98,8 +100,7 @@ describe("an agent's operations on the host", () => {
 
     // The owed archive does not keep the workspace away: Restore takes it over.
     expect((await d.runtime.orchestrator.restore(ws)).kind).toBe("accepted");
-    await host().until("restored, its archive's entry gone", () =>
-      d.workspace().archived === undefined && d.workspacePhase() === "live" && d.settled() && host().journalEmpty());
+    await host().until("restored, the archive and the restore over", () => d.workspace().archived === undefined && d.workspacePhase() === "live" && d.over(mark));
     expect(await d.runtime.orchestrator.resume(ws.id, paneId)).toMatchObject({ kind: "resuming" });
     await host().until("it is back", backUp(d, paneId, 2));
   });
@@ -115,19 +116,71 @@ describe("an agent's operations on the host", () => {
     expect(epoch(d, paneId)).toBeGreaterThan(before);
   });
 
-  it("remounts a restarted agent when its old process is let go of, before the new one can start", async () => {
+  it("keeps a fresh restart's old conversation until the machine clears it, its process over — and then it is history", async () => {
+    const d = await open();
+    const { ws, paneId, session } = await d.agentUp();
+    // The machine's clearing of the conversation is held on its way.
+    const clearing = host().hold({ heard: '"edit":"clearConversation"' });
+    expect((await d.runtime.orchestrator.restart(ws.id, paneId, "fresh")).kind).toBe("accepted");
+    await clearing.caught;
+    // Taken, its old process on its way out: still in its conversation —
+    // nothing but the machine clears it.
+    expect(d.pane(paneId).session?.id).toBe(session);
+    clearing.release();
+    await host().until("a new process, a new conversation", () => backUp(d, paneId, 2)() && d.pane(paneId).session?.id !== session);
+    // The old one sealed in the journal: the pane moved on.
+    const record = d.runtime.deckStore.getSnapshot().journal.records[ws.id]?.find((row) => row.sessionId === session);
+    expect(record?.state).toBe("closed");
+  });
+
+  it("keeps a fresh restart's new conversation, however late the restart's answer reaches the page", async () => {
+    const d = await open();
+    const { ws, paneId, session } = await d.agentUp();
+    const answer = host().hold({ reply: "lifecycle_intent" });
+    const restarted = d.runtime.orchestrator.restart(ws.id, paneId, "fresh");
+    await answer.caught;
+    await host().until("a new process, a new conversation", () => backUp(d, paneId, 2)() && d.pane(paneId).session?.id !== session);
+    const fresh = d.pane(paneId).session?.id;
+    answer.release();
+    expect((await restarted).kind).toBe("accepted");
+    await aWhile();
+    expect(d.pane(paneId).session?.id).toBe(fresh);
+  });
+
+  it("remounts a restarted agent once, when its old process is let go of, and starts the next one once, in a settled window", async () => {
     const d = await open();
     const { ws, paneId } = await d.agentUp();
-    // The next process's lease is not answered yet: nothing new starts.
-    const leasing = host().hold({ request: "lifecycle_lease" });
+    const mark = host().tape.length;
+    // The next process's second measure is held on its way to the page:
+    // nothing new starts.
+    const measuring = host().hold({ heard: '"pass":{"kind":"after"' });
     const before = epoch(d, paneId);
     expect((await d.runtime.orchestrator.restart(ws.id, paneId, "fresh")).kind).toBe("accepted");
     // The remount belongs to the letting go, not to the launch: the card is
     // freed with nothing started yet.
     await host().until("let go of and remounted", () => d.slot(paneId) === "none" && epoch(d, paneId) > before);
+    await measuring.caught;
     expect(d.launches(paneId)).toHaveLength(1);
-    leasing.release();
+    const after = afterMeasuresHeard(host(), mark);
+    expect(after).toHaveLength(1);
+    // While the measure is on its way, the shell stands in no settled
+    // window's view: nothing opens.
+    const settled = d.runtime.stageMeasure.current();
+    if (settled === null) throw new Error("the stage was never measured");
+    d.runtime.stageMeasure.set({ ...settled, n: null });
+    const out = host().tape.length;
+    measuring.release();
+    // The measure held is of a size no longer the pane's: answered stale.
+    await host().until("the held measure answered", () => outcomeOf(host(), after[0].id, out) !== undefined);
+    expect(outcomeOf(host(), after[0].id, out)).toMatchObject({ kind: "start", result: { kind: "stale" } });
+    await host().until("measured again, no size, and the machine waits", () => d.settled());
+    expect(callsOf(host(), "pty_open", mark)).toEqual([]);
+    // The window settled again: the next one starts, once, with no second
+    // remount.
+    d.runtime.stageMeasure.set(settled);
     await host().until("then the new one starts", backUp(d, paneId, 2));
+    expect(callsOf(host(), "pty_open", mark)).toHaveLength(1);
+    expect(epoch(d, paneId)).toBe(before + 1);
   });
 
   it("restarts an agent into the conversation it was in", async () => {
@@ -182,11 +235,12 @@ describe("an agent's operations on the host", () => {
     const d = await open();
     const { ws, paneId } = await d.agentUp();
     const consent = await d.consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } });
+    const mark = host().tape.length;
     expect((await d.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
     await host().until("the workspace is gone", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0 && d.slot(paneId) === "none");
     // All of it done on a default install — artifacts and tasks off: nothing
     // owed to a next launch.
-    await host().until("its close is off the journal", () => host().journalEmpty());
+    await host().until("its close is over", () => d.over(mark));
   });
 
   it("forks an agent's conversation into a new agent of its team: a new conversation, copied from it", async () => {
@@ -213,6 +267,7 @@ describe("an agent's operations on the host", () => {
     const teamId = d.pane(paneId).team.teamId;
     // The fork's first process is not opened: its pane is never bound by it.
     const starting = host().hold({ request: "pty_open" });
+    const mark = host().tape.length;
     const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { role: "impl-1", team: teamId, asker: "agent" });
     if (forked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(forked)}`);
     const fork = forked.minted.panes[0];
@@ -221,7 +276,7 @@ describe("an agent's operations on the host", () => {
     expect((await d.runtime.orchestrator.restart(ws.id, fork, "fresh")).kind).toBe("accepted");
     starting.release();
     await d.upAndBound(fork);
-    await host().until("nothing holds the pane: the restart and the fork are over", () => d.settled() && host().journalEmpty(), 15_000);
+    await host().until("nothing holds the pane: the restart and the fork are over", () => d.over(mark), 15_000);
     // Nothing refuses a close of it afterwards.
     await d.closeAgent(fork);
   });
@@ -261,24 +316,57 @@ describe("an agent's operations on the host", () => {
     expect(d.pane(paneId).session?.id).toBe(session);
   });
 
-  it("asks a launch lease that failed again only once the machine's state moves — never in a loop", async () => {
+  it("resumes an agent once though the page's answer to its open is lost on the way: it is sent again until the machine has it", async () => {
+    const d = await open();
+    const { ws, paneId, session } = await d.agentUp();
+    await d.runtime.orchestrator.suspend(ws.id, paneId);
+    await host().until("suspended", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none");
+    const mark = host().tape.length;
+    // The open reaches the page only once every answer to the machine
+    // fails on its way.
+    const opening = host().hold({ heard: '"kind":"openPane"' });
+    expect(await d.runtime.orchestrator.resume(ws.id, paneId)).toMatchObject({ kind: "resuming" });
+    await opening.caught;
+    const [opened] = commandsHeardById(host(), "openPane", mark);
+    const restore = host().fail("lifecycle_applied");
+    const lostAt = host().tape.length;
+    const lost = () => host().tape.slice(lostAt).filter(({ line }) => line.includes('"cmd":"lifecycle_applied","failed"')).length;
+    opening.release();
+    await host().until("opened, its answer lost on the way", () => d.launches(paneId).length === 2 && lost() > 0, 15_000);
+    // Nothing of the open's answer reached the machine.
+    expect(outcomeOf(host(), opened.id, lostAt)).toBeUndefined();
+    restore();
+    await host().until("back in its conversation", backUp(d, paneId, 2), 15_000);
+    await host().until("settled", () => d.settled());
+    // The open's answer, sent again; the open itself, once.
+    expect(outcomeOf(host(), opened.id, lostAt)).toMatchObject({ kind: "start", result: { kind: "handedOff" } });
+    expect(d.pane(paneId).session?.id).toBe(session);
+    expect(commandsHeard(host(), "openPane", mark)).toHaveLength(1);
+    expect(callsOf(host(), "pty_open", mark)).toHaveLength(1);
+  });
+
+  it("measures a size the host refused again only once a fact it waits on moves — never in a loop", async () => {
     const d = await open();
     const { ws, paneId } = await d.agentUp();
     await d.runtime.orchestrator.suspend(ws.id, paneId);
     await host().until("suspended", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none");
-    const leases = () => host().tape.filter(({ line }) => line.includes('"cmd":"lifecycle_lease"')).length;
-    const before = leases();
-    const restore = host().fail("lifecycle_lease");
+    const measures = () => host().tape.filter(({ line }) => line.includes('"cmd":"arrangement_tile"')).length;
+    const before = measures();
+    const restore = host().fail("arrangement_tile");
     await d.runtime.orchestrator.resume(ws.id, paneId);
-    // The machine's part is over at once; the page's — its plan, then its
-    // lease — is what the broken IPC fails.
-    await host().until("the resume is over, and its lease was asked", () => d.phase(paneId) === "live" && d.settled() && leases() > before, 15_000);
+    // The machine's part is over at once; the page's measure of the size
+    // is what the broken IPC fails, and the machine waits on it.
+    await host().until("the resume is over, and its size was measured", () => d.phase(paneId) === "live" && d.settled() && measures() > before, 15_000);
     await new Promise((resolve) => setTimeout(resolve, 500));
-    // Asked again once per state of the machine, not as fast as it fails.
-    expect(leases() - before).toBeLessThan(10);
+    // Measured again once per move of what the size waits on, not as fast
+    // as it fails.
+    expect(measures() - before).toBeLessThan(10);
+    expect(d.slot(paneId)).toBe("none");
     restore();
-    // The next move of the machine's state asks again, and it comes up.
-    await d.runtime.orchestrator.restart(ws.id, paneId, "resume");
+    // The stage moves: measured again, and it comes up.
+    const settled = d.runtime.stageMeasure.current();
+    if (settled === null) throw new Error("the stage was never measured");
+    d.runtime.stageMeasure.set({ ...settled, area: { width: settled.area.width + 40, height: settled.area.height } });
     await host().until("it is back", () => d.slot(paneId) === "live");
   });
 

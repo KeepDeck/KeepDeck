@@ -1,0 +1,350 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Pane, PaneIdle, Workspace } from "../../domain/deck";
+import { deckState, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
+import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
+import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
+import { createDeckActions } from "../deckActions";
+import { createDeckStore } from "../deckStore";
+import type { PaneSessionState } from "../ptyManager";
+import { conversationOf, createStartFacts, createStartFactsSender, sameFact, slotOf, startIdleOf, type StartFactsSources } from "./startFacts";
+
+const OPEN: CommandId = { op: 4, index: 0 };
+const PLAN: CommandId = { op: 3, index: 0 };
+
+const pane = (extra: Partial<Pane> = {}): Pane => ({ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead", roleId: null }, ...extra });
+
+describe("a pane's facts, as the machine reads them", () => {
+  it("reads each marker as it is held, and what a wake rose from with it", () => {
+    const idles: [PaneIdle | undefined, unknown][] = [
+      [undefined, { kind: "ready" }],
+      [{ reason: "parked" }, { kind: "parked" }],
+      [{ reason: "suspended", at: "2026-12-01T10:00:00Z" }, { kind: "suspended", at: "2026-12-01T10:00:00Z" }],
+      [{ reason: "waking", origin: "restore" }, { kind: "waking", origin: "restore", from: null }],
+      [{ reason: "waking", origin: "manual", from: { reason: "parked" } }, { kind: "waking", origin: "manual", from: { kind: "parked" } }],
+      [
+        { reason: "waking", origin: "manual", from: { reason: "suspended", at: "2026-12-01T10:00:00Z" } },
+        { kind: "waking", origin: "manual", from: { kind: "suspended", at: "2026-12-01T10:00:00Z" } },
+      ],
+    ];
+    for (const [idle, read] of idles) expect(startIdleOf(idle)).toEqual(read);
+  });
+
+  it("names the conversation a pane comes back to by its agent — none for a remote one", () => {
+    const session = { id: "s-1", boundAt: "2026-12-01T10:00:00Z" };
+    expect(conversationOf(pane({ session }))).toEqual({ agent: "claude", session: "s-1" });
+    expect(conversationOf(pane())).toBeNull();
+    expect(conversationOf(pane({ session, location: { kind: "remote", endpoint: "http://vps" } }))).toBeNull();
+  });
+
+  it("shows a process only as the launch the machine opened it under — one it did not open is no launch of its own", () => {
+    const states: [PaneSessionState, unknown][] = [
+      [{ kind: "none" }, { kind: "empty" }],
+      [{ kind: "starting" }, { kind: "starting", open: OPEN }],
+      [{ kind: "live", session: 21 }, { kind: "live", open: OPEN, session: 21 }],
+      [{ kind: "exited", code: 1, session: 21 }, { kind: "exited", open: OPEN, session: 21 }],
+      [{ kind: "exited", code: null, session: null }, { kind: "exited", open: OPEN, session: null }],
+      [{ kind: "failed", message: "no such file" }, { kind: "failed", open: OPEN }],
+    ];
+    for (const [state, slot] of states) expect(slotOf(state, OPEN)).toEqual(slot);
+    expect(slotOf({ kind: "live", session: 21 }, null)).toEqual({ kind: "empty" });
+  });
+
+  it("compares facts by what they hold, not by the order they were built in", () => {
+    expect(sameFact({ kind: "waking", origin: "manual", from: null }, { from: null, origin: "manual", kind: "waking" })).toBe(true);
+    expect(sameFact({ kind: "waking", origin: "manual", from: null }, { kind: "waking", origin: "restore", from: null })).toBe(false);
+  });
+});
+
+/** A deck of `ws-1` holding pane-1 and pane-2, and the sources a set is made
+ * of — each settable. */
+function rig() {
+  const store = createDeckStore(deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2"])], activeId: "ws-1" }));
+  const actions = createDeckActions(store);
+  const world = {
+    catalogReady: true,
+    contextReady: true,
+    parkOnLaunch: false,
+    agents: new Set(["claude"]),
+    pluginInputs: new Map<string, unknown>(),
+    sizes: new Map<string, string>(),
+    plans: new Map<string, CommandId>(),
+    slots: new Map<string, PaneSessionState>(),
+    opens: new Map<string, CommandId>(),
+  };
+  const sources: StartFactsSources = {
+    deck: store,
+    catalogReady: () => world.catalogReady,
+    agents: () => world.agents,
+    contextReady: () => world.contextReady,
+    parkOnLaunch: () => world.parkOnLaunch,
+    planInputs: (agent) => world.pluginInputs.get(agent),
+    sizeKey: (_ws: Workspace, p: Pane) => world.sizes.get(p.id) ?? "",
+    planOf: (id) => world.plans.get(id) ?? null,
+    slot: (id) => world.slots.get(id) ?? { kind: "none" },
+    opened: (id) => world.opens.get(id) ?? null,
+    subscribe: () => () => {},
+  };
+  const facts = createStartFacts(sources);
+  /** Change pane-1 as the deck holds it. */
+  const change = (edit: (p: Pane) => Pane) => {
+    const now = store.getSnapshot();
+    actions.hydrate({ ...now, workspaces: now.workspaces.map((ws) => ({ ...ws, panes: ws.panes.map((p) => (p.id === "pane-1" ? edit(p) : p)) })) });
+  };
+  const one = () => facts.current().panes["pane-1"];
+  return { store, actions, world, facts, change, one };
+}
+
+describe("the page's start facts", () => {
+  it("makes one whole set of every pane the deck holds, numbered anew only when what it holds moves", () => {
+    const { store, world, facts, one } = rig();
+    const first = facts.current();
+    expect(first).toMatchObject({ seq: 1, deckRev: store.revision(), active: "ws-1", catalogReady: true, contextReady: true, parkOnLaunch: false });
+    expect(Object.keys(first.panes)).toEqual(["pane-1", "pane-2"]);
+    expect(one()).toMatchObject({
+      workspace: "ws-1",
+      instance: store.getSnapshot().workspaces[0].instance,
+      team: "team-1",
+      agent: "claude",
+      available: true,
+      remote: false,
+      cwd: "/tmp",
+      idle: { kind: "ready" },
+      conversation: null,
+      input: 0,
+      sizeEpoch: 0,
+      plan: null,
+      slot: { kind: "empty" },
+    });
+    // Read again with nothing moved: the same set.
+    expect(facts.current()).toBe(first);
+    expect(facts.seq()).toBe(1);
+
+    world.plans.set("pane-1", PLAN);
+    world.slots.set("pane-1", { kind: "starting" });
+    world.opens.set("pane-1", OPEN);
+    world.agents = new Set();
+    const next = facts.current();
+    expect(next.seq).toBe(2);
+    expect(next.panes["pane-1"]).toMatchObject({ available: false, plan: PLAN, slot: { kind: "starting", open: OPEN } });
+    world.parkOnLaunch = true;
+    expect(facts.current().seq).toBe(3);
+  });
+
+  it("moves a pane's input with what its plan is built from — not with its marker, its slot or its plan", () => {
+    const { world, facts, change, one } = rig();
+    expect(one().input).toBe(0);
+    change((p) => ({ ...p, idle: { reason: "parked" } }));
+    world.plans.set("pane-1", PLAN);
+    world.slots.set("pane-1", { kind: "live", session: 21 });
+    world.opens.set("pane-1", OPEN);
+    expect(one().input).toBe(0);
+    change((p) => ({ ...p, yolo: true }));
+    expect(one().input).toBe(1);
+    change((p) => ({ ...p, session: { id: "s-1", boundAt: "2026-12-01T10:00:00Z" } }));
+    expect(one().input).toBe(2);
+    change((p) => ({ ...p, agentType: "codex" }));
+    expect(one().input).toBe(3);
+    // Its neighbour's moves are not its own.
+    expect(facts.current().panes["pane-2"].input).toBe(0);
+    // What of its agent's plugin the plan reads — its contribution, its
+    // settings — moves it; another agent's does not.
+    world.pluginInputs.set("codex", { contribution: 2, settings: { model: "o" } });
+    expect(one().input).toBe(4);
+    world.pluginInputs.set("claude", { contribution: 5, settings: {} });
+    expect(one().input).toBe(4);
+    expect(facts.current().panes["pane-2"].input).toBe(1);
+  });
+
+  it("does not move a pane's input for the machine's own clearing of its conversation — only of that one", () => {
+    const { facts, change, one } = rig();
+    const bound = { id: "s-1", boundAt: "2026-12-01T10:00:00Z" };
+    change((p) => ({ ...p, session: bound }));
+    const before = one().input;
+    facts.clearing("pane-1", { agent: "claude", session: "s-1" });
+    change(({ session: _session, ...p }) => p);
+    expect(one()).toMatchObject({ conversation: null, input: before });
+
+    // A conversation cleared by anything else moves it.
+    change((p) => ({ ...p, session: bound }));
+    expect(one().input).toBe(before + 1);
+    change(({ session: _session, ...p }) => p);
+    expect(one().input).toBe(before + 2);
+
+    // A clearing named for another conversation is not this one's.
+    change((p) => ({ ...p, session: bound }));
+    facts.clearing("pane-1", { agent: "claude", session: "s-0" });
+    change(({ session: _session, ...p }) => p);
+    expect(one().input).toBe(before + 4);
+  });
+
+  it("tells the machine a pane's binding — a remote one's too, which names no conversation — and moves no input with it", () => {
+    const { change, one } = rig();
+    expect(one().bound).toBe(false);
+    const remote = { kind: "remote" as const, endpoint: "http://vps" };
+    change((p) => ({ ...p, location: remote }));
+    const before = one().input;
+    change((p) => ({ ...p, session: { id: "s-1", boundAt: "2026-12-01T10:00:00Z" } }));
+    expect(one()).toMatchObject({ conversation: null, bound: true, input: before });
+    change(({ session: _session, ...p }) => p);
+    expect(one()).toMatchObject({ conversation: null, bound: false, input: before });
+  });
+
+  it("moves a pane's size epoch with what its first size is measured from, and only its own", () => {
+    const { world, facts, one } = rig();
+    expect(one().sizeEpoch).toBe(0);
+    world.sizes.set("pane-1", "tile-a");
+    expect(one().sizeEpoch).toBe(1);
+    expect(one().sizeEpoch).toBe(1);
+    world.sizes.set("pane-1", "tile-b");
+    expect(facts.sizeEpoch("pane-1")).toBe(2);
+    expect(facts.sizeEpoch("pane-2")).toBe(0);
+    expect(facts.sizeEpoch("pane-9")).toBeNull();
+    // The epoch is not a plan input.
+    expect(one().input).toBe(0);
+  });
+
+  it("names a step's pane only while it is that pane: its workspace's life and the inputs its plan is built from", () => {
+    const { store, facts, change, one } = rig();
+    const target = { workspace: "ws-1", instance: store.getSnapshot().workspaces[0].instance, pane: "pane-1", run: 7, input: one().input };
+    expect(facts.names(target)).toBe(true);
+    expect(facts.names({ ...target, instance: "another-life" })).toBe(false);
+    expect(facts.names({ ...target, workspace: "ws-2" })).toBe(false);
+    expect(facts.names({ ...target, pane: "pane-9" })).toBe(false);
+    change((p) => ({ ...p, yolo: true }));
+    expect(facts.names(target)).toBe(false);
+    expect(facts.names({ ...target, input: one().input })).toBe(true);
+  });
+});
+
+describe("sending the start facts", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function sender(taken: number | null) {
+    vi.useFakeTimers();
+    const made = { seq: 1 };
+    const listeners = new Set<() => void>();
+    const machine = { taken };
+    const sent: number[] = [];
+    const send = vi.fn((facts: StartFacts) => {
+      sent.push(facts.seq);
+      return Promise.resolve();
+    });
+    const handle = createStartFactsSender({
+      facts: { current: (): StartFacts => ({ seq: made.seq, deckRev: 0, active: null, catalogReady: true, contextReady: true, parkOnLaunch: false, panes: {} }) },
+      send,
+      taken: () => machine.taken,
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      warn: () => {},
+      backoff: { firstMs: 100, maxMs: 400 },
+    });
+    /** Something a set is made of, or the machine's snapshot, moved. */
+    const moved = async () => {
+      for (const listener of [...listeners]) listener();
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    return { made, machine, sent, send, handle, moved, listeners };
+  }
+
+  it("sends nothing while the machine holds no facts of the page: the handshake brings the first set", async () => {
+    const { made, sent, moved } = sender(null);
+    made.seq = 4;
+    await moved();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sent).toEqual([]);
+  });
+
+  it("sends the newest set one at a time, and the next only once the machine took the last or the wait ran out", async () => {
+    const { made, machine, sent, moved } = sender(1);
+    expect(sent).toEqual([]);
+    made.seq = 2;
+    await moved();
+    expect(sent).toEqual([2]);
+    // Newer sets while one is out: nothing more goes.
+    made.seq = 3;
+    await moved();
+    made.seq = 4;
+    await moved();
+    expect(sent).toEqual([2]);
+    // Taken: the newest goes, the ones between never.
+    machine.taken = 2;
+    await moved();
+    expect(sent).toEqual([2, 4]);
+    machine.taken = 4;
+    await moved();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sent).toEqual([2, 4]);
+  });
+
+  it("sends nothing while the last set is on its way, and the newest once it landed", async () => {
+    const { made, machine, sent, send, moved } = sender(1);
+    let land = () => {};
+    send.mockImplementationOnce((facts: StartFacts) => {
+      sent.push(facts.seq);
+      return new Promise<void>((resolve) => (land = resolve));
+    });
+    made.seq = 2;
+    await moved();
+    expect(sent).toEqual([2]);
+    // Taken before its send came back, a newer set made, a long wait.
+    machine.taken = 2;
+    made.seq = 3;
+    await moved();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sent).toEqual([2]);
+    land();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toEqual([2, 3]);
+  });
+
+  it("sends a set again after the wait when its send failed: an answer lost is no take", async () => {
+    const { made, sent, send, moved } = sender(1);
+    send.mockImplementationOnce((facts: StartFacts) => {
+      sent.push(facts.seq);
+      return Promise.reject(new Error("the IPC failed"));
+    });
+    made.seq = 2;
+    await moved();
+    expect(sent).toEqual([2]);
+    await vi.advanceTimersByTimeAsync(99);
+    expect(sent).toEqual([2]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent).toEqual([2, 2]);
+  });
+
+  it("sends the newest set again while the machine does not take it, waiting longer each time up to the last", async () => {
+    const { made, sent, moved } = sender(1);
+    made.seq = 2;
+    await moved();
+    await vi.advanceTimersByTimeAsync(99);
+    expect(sent).toEqual([2]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent).toEqual([2, 2]);
+    made.seq = 3;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(sent).toEqual([2, 2, 3]);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(sent).toEqual([2, 2, 3, 3]);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(sent).toEqual([2, 2, 3, 3, 3]);
+  });
+
+  it("makes one set of changes close together, and stops for good once disposed", async () => {
+    const { made, sent, handle, moved, listeners } = sender(1);
+    made.seq = 2;
+    for (const listener of [...listeners]) listener();
+    for (const listener of [...listeners]) listener();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toEqual([2]);
+    handle.dispose();
+    made.seq = 3;
+    await moved();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sent).toEqual([2]);
+    expect(listeners.size).toBe(0);
+  });
+});

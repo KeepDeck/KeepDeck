@@ -9,8 +9,9 @@ use keepdeck_lifecycle::domain::ids::{CommandId, OpId, PermitId, WorkspaceId};
 use keepdeck_lifecycle::domain::machine::queries::{self, Claim, Location, PlaceHeld, Preview};
 use keepdeck_fsm_runtime::At;
 use keepdeck_lifecycle::domain::machine::snapshot::{snapshot, Heard, Versioned};
+use keepdeck_lifecycle::domain::machine::start::StartFacts;
 use keepdeck_lifecycle::domain::machine::{Event, LeaseAsk, Load, State};
-use keepdeck_lifecycle::domain::model::{Intent, Place, Reply};
+use keepdeck_lifecycle::domain::model::{ExitReport, Intent, Place, Reply};
 use keepdeck_lifecycle::domain::world::DeckFacts;
 use keepdeck_lifecycle::infrastructure::requester::reply;
 use tauri::ipc::Channel;
@@ -56,11 +57,16 @@ pub(super) async fn publish(mut states: watch::Receiver<At<State>>, carried: &[O
 }
 
 #[tauri::command]
-pub async fn lifecycle_boot_handshake(lifecycle: tauri::State<'_, Lifecycle>, mut deck: DeckFacts, load: Load) -> Result<Reply, String> {
+pub async fn lifecycle_boot_handshake(
+    lifecycle: tauri::State<'_, Lifecycle>,
+    mut deck: DeckFacts,
+    load: Load,
+    starts: Option<StartFacts>,
+) -> Result<Reply, String> {
     for workspace in &mut deck.workspaces {
         workspace.repo = repo_of(&workspace.cwd);
     }
-    Ok(reply(lifecycle.requester().request(|ask| Event::Handshake { ask, deck, load }).await))
+    Ok(reply(lifecycle.requester().request(|ask| Event::Handshake { ask, deck, load, starts }).await))
 }
 
 #[tauri::command]
@@ -83,6 +89,20 @@ fn repo_of(cwd: &Dir) -> Option<Dir> {
 #[tauri::command]
 pub async fn lifecycle_lease(lifecycle: tauri::State<'_, Lifecycle>, lease: LeaseAsk) -> Result<Reply, String> {
     Ok(reply(lifecycle.requester().request(|ask| Event::Lease { ask, lease }).await))
+}
+
+/// The page's facts of its panes, a whole newer set: the machine takes it,
+/// and says which set it took in its snapshot.
+#[tauri::command]
+pub fn lifecycle_start_facts(lifecycle: tauri::State<'_, Lifecycle>, facts: StartFacts) {
+    lifecycle.requester().send(Event::StartFacts { facts });
+}
+
+/// A pane's process ended, as the page saw it: what the machine makes of
+/// it, answered in the same step.
+#[tauri::command]
+pub async fn lifecycle_exit_observed(lifecycle: tauri::State<'_, Lifecycle>, report: ExitReport) -> Result<Reply, String> {
+    Ok(reply(lifecycle.requester().request(|ask| Event::ExitObserved { ask, report }).await))
 }
 
 #[tauri::command]

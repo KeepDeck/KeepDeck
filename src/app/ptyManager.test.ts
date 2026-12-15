@@ -26,6 +26,22 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
  * never to the page: the registry hears that it spoke from the terminal's
  * own word, by session — and says whose pane a session is.
  */
+describe("the session registry, as the machine launches", () => {
+  it("keeps the machine's open with the session it launched, until the pane lets it go", async () => {
+    const door = createSessionDoor();
+    const registry = createPtyManager(door.open);
+    registry.acquire("pane-1", PANE, LAUNCH);
+    expect(registry.opened("pane-1")).toBeNull();
+    await registry.close("pane-1");
+    registry.acquire("pane-1", PANE, { ...LAUNCH, open: { op: 7, index: 1 } });
+    expect(registry.opened("pane-1")).toEqual({ op: 7, index: 1 });
+    door.spawns[1].onEvent(exitEvent(0));
+    expect(registry.opened("pane-1")).toEqual({ op: 7, index: 1 });
+    await registry.close("pane-1");
+    expect(registry.opened("pane-1")).toBeNull();
+  });
+});
+
 describe("the session registry, told by the terminals", () => {
   it("counts a pane launched once its session's terminal says its program spoke, and tells its view once", async () => {
     const door = createSessionDoor();

@@ -236,7 +236,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onShowPane={runtime.application.showPane}
               onCloseAgent={closeFlow.requestCloseAgent}
               onRenamePane={deck.renamePane}
-              onEnterTeam={runtime.stageActions.enterTeam}
+              onEnterTeam={runtime.stageActions.enterFromCard}
               onAddTeamMember={addTeamMember}
               onRenameTeam={deck.renameTeam}
               onDisbandTeam={closeFlow.requestDisbandTeam}
@@ -245,9 +245,11 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onSuspendTeam={teamSuspendFlow.request}
               arrangement={arrangement}
               onShapeTeam={runtime.paneViewActions.shapeTeam}
+              onRenameTeamStart={runtime.stageActions.renameStarted}
               onPaneTitle={deck.setPaneAutoTitle}
               idleBlocked={runView.blocked}
               wakeFailed={runView.wakeFailed}
+              wakeRefused={runView.wakeRefused}
               occupiedPanes={runView.occupied}
               onForkOccupied={agentFlow.forkPaneSession}
               onDismissOccupied={orchestrator.dismissOccupied}
@@ -267,14 +269,11 @@ function App({ runtime }: { runtime: AppRuntime }) {
                 // channel watches the session registry and clears a dead
                 // pane's activity itself — before this callback can even
                 // fire, and even when the terminal is unmounted.
-                const recovering = orchestrator.recoverRejectedResume(
-                  wsId,
-                  paneId,
-                  code,
-                );
-                if (!recovering && code !== 0) {
-                  notifyAgentCrashed(deck.workspaces, wsId, paneId, code, agents);
-                }
+                void orchestrator.exitObserved(wsId, paneId, code).then((taken) => {
+                  if (!taken && code !== 0) {
+                    notifyAgentCrashed(deck.workspaces, wsId, paneId, code, agents);
+                  }
+                });
               }}
               onAgentSpawnFailed={(wsId, paneId, message) =>
                 notifyAgentSpawnFailed(

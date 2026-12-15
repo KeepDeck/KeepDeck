@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { isDeepStrictEqual } from "node:util";
+import { act, createElement, useCallback, useSyncExternalStore } from "react";
 import { afterEach, describe, expect, it } from "vitest";
+import { present } from "@keepdeck/plugin-api/testing";
 import type { CornerGestureAsk, GestureAsk, PinnedCorner, PinnedDivider, PinnedGesture } from "../../app/stageGesture";
 import { gestureSides } from "../../components/deck/GestureLabels.test-support";
 import { startTerminalSurface } from "../../app/terminalSurface";
@@ -17,12 +18,14 @@ import type { Size } from "../../ipc/generated/window/Size";
 import { openSession } from "../../ipc/session";
 import { inputTerminal } from "../../ipc/terminal";
 import type { StageFrame } from "../../presentation/stage/frameKey";
-import { boundaryStyle, dividerStyle, gestureLine, tileStyle } from "../../presentation/stage/stageCss";
+import { boundaryStyle, cornerPlaces, dividerStyle, gestureLine, tileStyle } from "../../presentation/stage/stageCss";
 import { cssPx } from "../../presentation/stage/stageCss.test-support";
 import { cornerPast, cornerPoint, gestureView, trackPoint } from "../../presentation/stage/trackPoint";
 import { boxOf, startDeck, type Deck } from "./deck";
 import { answersTo, callsOf, useHost } from "./host";
 import { boxesAt, flushed, gridsOf, pictureOf, resizesFrom, saidAt, shapeMovedFrom, shapeOf, shownNow, WIDE } from "./stage";
+import { pointerEvent } from "../../ui/dragManager.test-support";
+import { renderInPage } from "./page";
 import { STUB_AGENT } from "./stubPlugin";
 import { displayed, heardFrom, laid, paneShell, type Laid } from "./terminals";
 
@@ -285,12 +288,13 @@ describe("a divider's release, on the host", () => {
    *  and the stage showing it under `source` — halved with it. */
   async function forkedUnder(d: Deck, ws: WorkspaceRef, team: string, source: string): Promise<string> {
     const sessionId = await d.upAndBound(source);
+    const mark = host().tape.length;
     const asked = await d.runtime.orchestrator.forkSession(ws.id, { agent: STUB_AGENT, sessionId, cwd: host().work }, { role: "impl-4", team, asker: "agent" });
     if (asked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(asked)}`);
     const fork = asked.minted.panes[0];
     if (!fork) throw new Error("the fork minted no pane");
     await d.upAndBound(fork);
-    await host().until("the fork is over, nothing of it owed", () => d.settled() && host().journalEmpty(), 15_000);
+    await host().until("the fork is over, nothing of it owed", () => d.over(mark), 15_000);
     await host().until(
       "the stage shows the fork under its source",
       () => shownNow(d, ws).frame.dividers.some(({ between, axis }) => between.before === source && between.after === fork && axis === "down"),
@@ -565,8 +569,18 @@ describe("a divider's hold on the terminals, on the host", () => {
   let deck: Deck | null = null;
   /** What the scenario put on the test's page. */
   let onPage: HTMLElement | null = null;
+  /** How the stage the scenario drew goes. */
+  let unmountStage: (() => void) | null = null;
+  /** How the hole the scenario made on the page's surface goes: before
+   * the stage it measures its box on, so a scenario that failed with its
+   * hole still there asks no frame of a stage gone. */
+  let releaseHole: (() => void) | null = null;
 
   afterEach(() => {
+    releaseHole?.();
+    releaseHole = null;
+    unmountStage?.();
+    unmountStage = null;
     onPage?.remove();
     onPage = null;
     deck?.dispose();
@@ -607,15 +621,22 @@ describe("a divider's hold on the terminals, on the host", () => {
     return said;
   }
 
-  /** The layout the page sent from `mark` on that shows a view at `rect`,
-   * holding every terminal's size or not as `held` says, once the display
-   * placed it. */
+  /** Whether `a` and `b` are one box to a hundredth of a px: the grid's
+   * lines, read as written over the press's picture and then over the
+   * frame the release made, may part by less. */
+  const near = (a: CssRect, b: CssRect) => (["x", "y", "width", "height"] as const).every((side) => Math.abs(a[side] - b[side]) < 0.01);
+
+  /** The layout the page sent from `mark` on that shows a view at `rect` —
+   * to a hundredth of a px: the grid's lines, read as written over the
+   * press's picture and then over the frame the release made, may part by
+   * less — holding every terminal's size or not as `held` says, once the
+   * display placed it. */
   async function laidAt(mark: number, rect: CssRect, held: boolean): Promise<Laid> {
     let found: Laid | undefined;
     await host().until(
       `a layout ${held ? "held" : "not held"} at ${JSON.stringify(rect)} was placed`,
       () => {
-        found = laid(host(), mark).find(({ layout }) => layout.held === held && layout.shown.some((hole) => isDeepStrictEqual(hole.rect, rect)));
+        found = laid(host(), mark).find(({ layout }) => layout.held === held && layout.shown.some((hole) => near(hole.rect, rect)));
         return found !== undefined && displayed(host(), mark).some((call) => call.display === "place" && call.epoch === found?.layout.epoch);
       },
       15_000,
@@ -624,16 +645,131 @@ describe("a divider's hold on the terminals, on the host", () => {
     return found;
   }
 
+  /** The box `view` is shown at by the first layout the page sent from
+   * `mark` on that shows it holding no terminal's size, once the display
+   * placed it. */
+  async function firstFreed(mark: number, view: number): Promise<CssRect> {
+    let found: Laid | undefined;
+    await host().until(
+      `the first layout showing view ${view} not held was placed`,
+      () => {
+        found = laid(host(), mark).find(({ layout }) => !layout.held && layout.shown.some((hole) => hole.view === view));
+        return found !== undefined && displayed(host(), mark).some((call) => call.display === "place" && call.epoch === found?.layout.epoch);
+      },
+      15_000,
+    );
+    const shown = found?.layout.shown.find((hole) => hole.view === view);
+    if (shown === undefined) throw new Error("no layout");
+    return shown.rect;
+  }
+
+  /**
+   * `wsId`'s stage as the page draws it, under the app's drag manager: the
+   * grid of the frame its stage shows — the press's picture while a
+   * gesture is pinned there — its lines as that frame lays them, and the
+   * handles of its dividers and of its corners, each pressed into the
+   * stage's own drag (`useDividerDrag`), which writes the gesture's lines
+   * on the grid. `boxOf` a pane is its tile's box as a browser lays the
+   * tile's sides over the grid's lines as they stand.
+   */
+  async function stageOn(d: Deck, wsId: string) {
+    // The deck's own modules: loaded after it started.
+    const { useDividerDrag } = await import("../../app/useDividerDrag");
+    const { useStageFrame } = await import("../../app/useStageFrame");
+    const { Divider: DividerHandle } = await import("../../components/deck/Divider");
+    const { Corner: CornerHandle } = await import("../../components/deck/Corner");
+    let drawn: StageFrame | null = null;
+    let grid: HTMLElement | null = null;
+    function Stage() {
+      const now = useSyncExternalStore(d.runtime.deckStore.subscribe, d.runtime.deckStore.getSnapshot);
+      const frames = useStageFrame(true);
+      const ws = now.workspaces.find((one) => one.id === wsId);
+      const shown = ws === undefined ? null : frames.of(ws, now.viewByWs[wsId]);
+      const drag = useDividerDrag(wsId, shown?.ask ?? null, () => null);
+      const onGrid = drag.grid;
+      const held = useCallback(
+        (element: HTMLDivElement | null) => {
+          grid = element;
+          onGrid(element);
+        },
+        [onGrid],
+      );
+      drawn = shown;
+      if (shown === null) return null;
+      const picture = drag.pinnedOn(wsId);
+      return createElement(
+        "div",
+        { className: "deck__grid", ref: held, style: boundaryStyle(shown.frame, picture?.rides) },
+        shown.frame.dividers.map((divider) =>
+          createElement(DividerHandle, {
+            key: `${divider.axis}:${divider.between.before}:${divider.between.after}`,
+            style: dividerStyle(divider),
+            axis: divider.axis,
+            hint: "",
+            onPointerDown: (event) => drag.press(event, divider),
+            onDoubleClick: () => {},
+          }),
+        ),
+        cornerPlaces(shown.frame).map(({ corner, key, style }) =>
+          createElement(CornerHandle, { key, style, hint: "", onPointerDown: (event) => drag.pressCorner(event, shown.frame, corner), onDoubleClick: () => {} }),
+        ),
+      );
+    }
+    unmountStage = await renderInPage(d, Stage);
+    return {
+      boxOf(pane: string): CssRect {
+        const tile = drawn?.frame.tiles.find((one) => one.pane === pane);
+        if (tile === undefined || grid === null) throw new Error(`${pane} stands on no tile of the stage drawn`);
+        const style = tileStyle(tile);
+        const lines = grid.style;
+        const line = (name: string) => lines.getPropertyValue(name) || undefined;
+        return {
+          x: cssPx(style.left, line, STAGE.width),
+          y: cssPx(style.top, line, STAGE.height),
+          width: cssPx(style.width, line, STAGE.width),
+          height: cssPx(style.height, line, STAGE.height),
+        };
+      },
+    };
+  }
+
+  /** The point a handle is pressed at. */
+  const AT = { clientX: 100, clientY: 100 };
+  /** `handle` pressed at AT, the button held. */
+  const pressOn = (handle: HTMLElement) => act(() => void handle.dispatchEvent(pointerEvent("pointerdown", { ...AT, buttons: 1 })));
+  /** The pointer moved `x`, `y` px from AT, the button held. */
+  const moveTo = (x: number, y: number) =>
+    act(() => void window.dispatchEvent(pointerEvent("pointermove", { clientX: AT.clientX + x, clientY: AT.clientY + y, buttons: 1 })));
+  /** The pointer let go `x`, `y` px from AT. */
+  const letGoAt = (x: number, y: number) =>
+    act(() => void window.dispatchEvent(pointerEvent("pointerup", { clientX: AT.clientX + x, clientY: AT.clientY + y })));
+
+  /** The pointer let go `x`, `y` px from AT, the ask door's answer to the
+   * release held on its way to the page until the hold is seen standing:
+   * `gesture` still holds, and so does every layout sent from `mark` on. */
+  async function letGoHeld(gesture: Deck["runtime"]["stageGesture"], mark: number, x: number, y: number) {
+    const answering = host().hold({ reply: "arrangement_ask" });
+    try {
+      letGoAt(x, y);
+      await answering.caught;
+      expect(gesture.held()).toBe(true);
+      expect(laid(host(), mark).map(({ layout }) => layout.held)).not.toContain(false);
+    } finally {
+      answering.release();
+    }
+  }
+
   /** A team open on the stage — its lead, then a member of each of `roles`
    * — whose agents never start: the stage is measured in no settled
    * window, so their first sizes wait for one and no terminal of theirs is
-   * laid out. The one terminal on the page is the program `HOLDING` runs,
-   * in a hole of the page's own surface — held by the gesture's owner, as
-   * the page starts it — where the lead's tile stands on the stage's grid:
-   * the hole's box `box.rect`, as the scenario moves it, its `view`, and
-   * the stage's `grid`, where the gesture's lines are written. Ready once
-   * the program heard the hole's size — its one resize, as it said it
-   * (`pressed`); `end` lets its hole and its session go. */
+   * laid out. The stage is drawn as the page draws it (`stageOn`). The one
+   * terminal on the page is the program `HOLDING` runs, in a hole of the
+   * page's own surface — held by the gesture's owner, as the page starts
+   * it — filling the lead's tile on that stage: its box the tile's as the
+   * grid's lines stand when it is measured, `rest` before any press, and
+   * its `view`. Ready once the program heard the hole's size — its one
+   * resize, as it said it (`pressed`); `end` lets its hole and its session
+   * go. */
   async function holdingOn(roles: readonly string[]) {
     const d = (deck = await startDeck(host(), {}, { measured: false }));
     const ws = await d.workspaceUp();
@@ -644,38 +780,36 @@ describe("a divider's hold on the terminals, on the host", () => {
     for (const role of roles) members.push(await d.addAgent({ role, team }));
     expect(await d.runtime.stageActions.enterTeam(ws.id, team)).toEqual(DONE);
     const shown = shownNow(d, ws);
-    const tile = shown.frame.tiles.find(({ pane }) => pane === lead);
-    if (tile === undefined) throw new Error("the lead is on no tile");
+    const stage = await stageOn(d, ws.id);
 
     // The page's surface, held by the gesture's owner, as the page starts it.
     const surface = startTerminalSurface(d.runtime.terminals, { phase: d.runtime.windowPhase, measure: d.runtime.stageMeasure, gesture: d.runtime.stageGesture }, d.runtime.hints);
     const launch = await d.leaseLaunch();
     const session = await openSession(paneShell(HOLDING), launch.permit, launch.owner, () => {});
     await host().until("its program is ready", () => saidFrom(session.id, 0).some(({ word }) => word === "ready"), 15_000);
-    // The hole where the lead's tile stands on the stage's grid.
-    const box: { rect: CssRect } = { rect: { x: 0, y: 0, ...boxOf(tile.hole, STAGE) } };
+    // The hole filling the lead's tile.
     const page = (onPage = document.body.appendChild(document.createElement("div")));
     page.style.visibility = "visible";
-    const grid = page.appendChild(document.createElement("div"));
-    grid.className = "deck__grid";
-    const element = grid.appendChild(document.createElement("div"));
-    element.getBoundingClientRect = () => new DOMRect(box.rect.x, box.rect.y, box.rect.width, box.rect.height);
+    const element = page.appendChild(document.createElement("div"));
+    element.getBoundingClientRect = () => {
+      const { x, y, width, height } = stage.boxOf(lead);
+      return new DOMRect(x, y, width, height);
+    };
+    const rest = stage.boxOf(lead);
     const mark = host().tape.length;
     const hole = surface.hole(element, session.id, NO_CALLS);
-    const [{ view }] = (await laidAt(mark, box.rect, false)).layout.shown;
+    releaseHole = () => hole.release();
+    const [{ view }] = (await laidAt(mark, rest, false)).layout.shown;
     const pressed = await heard(session.id, 1);
     expect(pressed.resized).toBe(1);
     return {
       d,
-      ws,
-      team,
       lead,
       members,
       shown,
       session: session.id,
-      box,
+      rest,
       view,
-      grid,
       pressed,
       async end() {
         hole.release();
@@ -685,91 +819,90 @@ describe("a divider's hold on the terminals, on the host", () => {
   }
 
   it("holds every terminal's size from a divider's press until its release is written — the hole moved, its program hearing no size — and then gives it one resize, to the hole's size", async () => {
-    const { d, ws, team, lead, members, shown, session, box, view, grid, pressed, end } = await holdingOn(["impl-1"]);
+    const { d, lead, members, shown, session, rest, view, pressed, end } = await holdingOn(["impl-1"]);
     const divider = dividerOf(shown, lead, members[0]);
     const gesture = d.runtime.stageGesture;
+    const handle = present(document.querySelector<HTMLElement>(`.deck__divider--${divider.axis}`), "the divider's handle");
 
-    // Pressed: every terminal's size held at once, the hole where it was.
-    let mark = host().tape.length;
-    gesture.start(pressOf(ws, team, shown, divider));
-    await laidAt(mark, box.rect, true);
-    expect(laid(host(), mark)[0]?.layout).toMatchObject({ held: true, shown: [{ view, rect: box.rect, clip: null }] });
+    // Pressed and dragged away: every terminal's size held, and the
+    // gesture's line, as the drag writes it on the grid, puts the hole's
+    // right edge on it — wider by the boundary's travel, laid out still
+    // held. The program hears no size: its word after its sleep, longer
+    // than a terminal waits for quiet, says what it said.
+    const mark = host().tape.length;
+    pressOn(handle);
+    moveTo(FAR, 0);
     const picture = dividerPicture(await pictureOf(host(), d));
-
-    // The cursor away: the gesture's line written on the grid, and the
-    // hole, its right edge on that line, wider by the boundary's travel —
-    // laid out still held. The program hears no size: its word after its
-    // sleep, longer than a terminal waits for quiet, says what it said.
-    const point = trackPoint(picture.track, FAR);
-    expect(point).toEqual({ by: FAR, way: "after", mark: "free" });
+    expect(trackPoint(picture.track, FAR)).toEqual({ by: FAR, way: "after", mark: "free" });
     expect(picture.track.riders).toContainEqual({ pane: lead, edge: "right" });
-    mark = host().tape.length;
-    box.rect = { ...box.rect, width: box.rect.width + point.by };
-    const line = gestureLine(picture.frame, picture.track, point.by);
-    grid.style.setProperty(line.name, line.value);
-    await laidAt(mark, box.rect, true);
+    const wider = { ...rest, width: rest.width + FAR };
+    expect((await laidAt(mark, wider, true)).layout.shown).toMatchObject([{ view }]);
+    expect(laid(host(), mark).map(({ layout }) => layout.held)).not.toContain(false);
     expect(await word(session)).toEqual(pressed);
 
-    // Released: once its item has ended the hold goes, and the program
-    // hears one resize, to the hole's size — five cells wider — and no
-    // other after it.
-    mark = host().tape.length;
-    await gesture.release(FAR);
-    expect([gesture.getSnapshot(), gesture.held()]).toEqual([null, false]);
-    await laidAt(mark, box.rect, false);
-    const released = await heard(session, pressed.resized + 1);
-    expect(released).toEqual({ resized: pressed.resized + 1, grid: { rows: pressed.grid.rows, cols: pressed.grid.cols + FAR / CELL_WIDTH } });
-    expect(await word(session)).toEqual(released);
+    // Released, the ask door's answer held on its way to the page: the
+    // hold stands, and every layout since the release holds.
+    const released = host().tape.length;
+    await letGoHeld(gesture, released, FAR, 0);
+
+    // Its answer in: once its item has ended the hold goes, the first
+    // layout that holds no size lays the hole at the size the release
+    // wrote, and the program hears one resize, to the hole's size — five
+    // cells wider — and no other after it.
+    await host().until("the release is written and the hold gone", () => gesture.getSnapshot() === null && !gesture.held(), 15_000);
+    const freed = await firstFreed(released, view);
+    expect(near(freed, wider), `the first layout let go laid the hole at ${JSON.stringify(freed)}`).toBe(true);
+    const after = await heard(session, pressed.resized + 1);
+    expect(after).toEqual({ resized: pressed.resized + 1, grid: { rows: pressed.grid.rows, cols: pressed.grid.cols + FAR / CELL_WIDTH } });
+    expect(await word(session)).toEqual(after);
 
     await end();
   });
 
   it("holds every terminal's size from a corner's press until its release is written — the hole moved by both boundaries, its program hearing no size — and then gives it one resize, to the hole's size", async () => {
-    const { d, ws, team, lead, members, shown, session, box, view, grid, pressed, end } = await holdingOn(["impl-1", "impl-2"]);
+    const { d, lead, members, shown, session, rest, view, pressed, end } = await holdingOn(["impl-1", "impl-2"]);
     // The even grid of three: the boundary between the lead and the first
     // ends on the one over the second — a T, at the lead's corner.
     expect(shown.frame.corners).toEqual([{ across: [{ before: lead, after: members[0] }], down: [{ before: members[0], after: members[1] }] }]);
-    const [corner] = shown.frame.corners;
     const gesture = d.runtime.stageGesture;
+    const handle = present(document.querySelector<HTMLElement>(".deck__corner"), "the corner's handle");
 
-    // Pressed: every terminal's size held at once, the hole where it was.
-    let mark = host().tape.length;
-    gesture.startCorner(cornerPressOf(ws, team, shown, corner));
-    await laidAt(mark, box.rect, true);
-    expect(laid(host(), mark)[0]?.layout).toMatchObject({ held: true, shown: [{ view, rect: box.rect, clip: null }] });
+    // Pressed and dragged away across and down: every terminal's size
+    // held, and both of the gesture's lines, as the drag writes them on the
+    // grid, put the hole's right edge on the one across and its bottom on
+    // the one down — wider and taller by their travels, laid out still
+    // held. The program hears no size: its word after its sleep says what
+    // it said.
+    const mark = host().tape.length;
+    pressOn(handle);
+    moveTo(FAR, FAR_DOWN);
     const picture = cornerPicture(await pictureOf(host(), d));
-
-    // The cursor away across and down: both of the gesture's lines written
-    // on the grid, and the hole — its right edge on the one across, its
-    // bottom on the one down — wider and taller by their travels, laid out
-    // still held. The program hears no size: its word after its sleep says
-    // what it said.
-    const travel = { x: FAR, y: FAR_DOWN };
-    const point = cornerPoint(picture.corner, travel);
-    expect(point).toEqual({ across: { by: FAR, way: "after", mark: "free" }, down: { by: FAR_DOWN, way: "after", mark: "free" } });
+    expect(cornerPoint(picture.corner, { x: FAR, y: FAR_DOWN })).toEqual({ across: { by: FAR, way: "after", mark: "free" }, down: { by: FAR_DOWN, way: "after", mark: "free" } });
     expect(picture.corner.across.riders).toContainEqual({ pane: lead, edge: "right" });
     expect(picture.corner.down.riders).toContainEqual({ pane: lead, edge: "bottom" });
-    mark = host().tape.length;
-    box.rect = { ...box.rect, width: box.rect.width + point.across.by, height: box.rect.height + point.down.by };
-    for (const line of [gestureLine(picture.frame, picture.corner.across, point.across.by), gestureLine(picture.frame, picture.corner.down, point.down.by)]) {
-      grid.style.setProperty(line.name, line.value);
-    }
-    await laidAt(mark, box.rect, true);
+    const grown = { ...rest, width: rest.width + FAR, height: rest.height + FAR_DOWN };
+    expect((await laidAt(mark, grown, true)).layout.shown).toMatchObject([{ view }]);
+    expect(laid(host(), mark).map(({ layout }) => layout.held)).not.toContain(false);
     expect(await word(session)).toEqual(pressed);
 
-    // Released: once its item has ended the hold goes, and the program
-    // hears one resize, to the hole's size — five cells wider, two taller —
-    // and no other after it.
-    mark = host().tape.length;
-    await gesture.releaseCorner(travel);
-    expect([gesture.getSnapshot(), gesture.held()]).toEqual([null, false]);
-    await laidAt(mark, box.rect, false);
-    const released = await heard(session, pressed.resized + 1);
-    expect(released).toEqual({
+    // Released, the ask door's answer held on its way to the page: the
+    // hold stands, and every layout since the release holds.
+    const released = host().tape.length;
+    await letGoHeld(gesture, released, FAR, FAR_DOWN);
+
+    // Its answer in: once its item has ended the hold goes, the first
+    // layout that holds no size lays the hole at the size the release
+    // wrote, and the program hears one resize, to the hole's size — five
+    // cells wider, two taller — and no other after it.
+    await host().until("the release is written and the hold gone", () => gesture.getSnapshot() === null && !gesture.held(), 15_000);
+    const freed = await firstFreed(released, view);
+    expect(near(freed, grown), `the first layout let go laid the hole at ${JSON.stringify(freed)}`).toBe(true);
+    const after = await heard(session, pressed.resized + 1);
+    expect(after).toEqual({
       resized: pressed.resized + 1,
       grid: { rows: pressed.grid.rows + FAR_DOWN / CELL_HEIGHT, cols: pressed.grid.cols + FAR / CELL_WIDTH },
     });
-    expect(await word(session)).toEqual(released);
+    expect(await word(session)).toEqual(after);
 
     await end();
   });

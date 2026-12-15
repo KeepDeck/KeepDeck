@@ -73,7 +73,7 @@ pub fn claimed(home: &std::path::Path) -> crate::single::Owned {
 
 pub async fn booted(home: &std::path::Path, doors: Arc<FakeDoors>) -> Lifecycle {
     let lifecycle = Lifecycle::start(doors, claimed(home));
-    let response = lifecycle.requester().request(|ask| Event::Handshake { ask, deck: deck(), load: Load::Loaded }).await;
+    let response = lifecycle.requester().request(|ask| Event::Handshake { ask, deck: deck(), load: Load::Loaded, starts: None }).await;
     assert!(matches!(response, Response::Replied(Answer::Booted { .. })), "{response:?}");
     lifecycle
 }

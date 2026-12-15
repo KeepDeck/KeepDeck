@@ -190,7 +190,7 @@ describe("deckReducer restore actions ([F7])", () => {
         workspaces: [idleWs],
         activeId: "ws-1",
         viewByWs: {
-          "ws-1": open({ focus: ["pane-2"], select: "pane-2" }),
+          "ws-1": open({ focus: ["pane-2"] }),
         },
       }),
     );
@@ -198,8 +198,10 @@ describe("deckReducer restore actions ([F7])", () => {
       reason: "suspended",
       at: "2026-07-25T10:00:00.000Z",
     });
+    // On the tray, its maximize ended; where the highlight goes is the
+    // stage's (presentation/stage/selection).
     expect(suspended.viewByWs).toEqual({
-      "ws-1": open({ select: "pane-1", suspendedTray: ["pane-2"] }),
+      "ws-1": open({ suspendedTray: ["pane-2"] }),
     });
 
     const restored = deckReducer(suspended, {
@@ -210,7 +212,7 @@ describe("deckReducer restore actions ([F7])", () => {
     // Only the tray placement comes off: selecting the pane is the "back"
     // of presentation's, when it takes the keyboard.
     expect(restored.viewByWs).toEqual({
-      "ws-1": open({ select: "pane-1" }),
+      "ws-1": open(),
     });
     expect(restored.workspaces[0].panes[1].idle).toEqual({
       reason: "suspended",
@@ -224,35 +226,15 @@ describe("deckReducer restore actions ([F7])", () => {
         workspaces: [idleWs],
         activeId: "ws-1",
         viewByWs: {
-          "ws-1": open({ select: "pane-2", minimized: ["pane-2"] }),
+          "ws-1": open({ minimized: ["pane-2"] }),
         },
       }),
     );
     expect(next.viewByWs).toEqual({
       "ws-1": open({
-        select: "pane-1",
         minimized: ["pane-2"],
         suspendedTray: ["pane-2"],
       }),
-    });
-  });
-
-  it("repairs a selection against BOTH hidden sets when a pane joins the tray", () => {
-    // A minimized pane is off the grid as surely as a suspended one, so a
-    // selection stranded on it does not survive the transition; with nothing
-    // left on the grid there is no pane to move it to.
-    const next = suspendToTray(
-      state({
-        workspaces: [idleWs],
-        activeId: "ws-1",
-        viewByWs: {
-          "ws-1": { select: "pane-1", minimized: ["pane-1"] },
-        },
-      }),
-    );
-    expect(next.viewByWs["ws-1"]).toEqual({
-      minimized: ["pane-1"],
-      suspendedTray: ["pane-2"],
     });
   });
 

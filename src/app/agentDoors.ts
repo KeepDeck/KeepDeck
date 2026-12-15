@@ -12,10 +12,11 @@
  */
 import type { AgentDialogResult, AgentDialogTarget } from "../domain/agents";
 import type { SessionHandle } from "../domain/journal";
-import { findTeam, findWorkspaceByRef, NO_AGENT_MESSAGE, WORKSPACE_GONE_MESSAGE, type DirectoryHolder, type Workspace } from "../domain/deck";
+import { findTeam, findWorkspaceByRef, NO_AGENT_MESSAGE, recordedOnTeam, WORKSPACE_GONE_MESSAGE, type DirectoryHolder, type Workspace } from "../domain/deck";
 import { agentDraftFromRequest, siteFromAgentRequest, type IntentOutcome, type Site } from "../domain/lifecycle";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
+import { resumeBlockReason } from "../presentation/sessionResumeView";
 import type { AgentOrchestrator, ContinueOptions } from "./agentOrchestrator";
 import type { StageActions } from "./stageActions";
 import { teamBirthBlock } from "./teamBirth";
@@ -96,16 +97,25 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
 
   /** A recorded session continued onto a member's team — resumed in place,
    * or forked INTO the team's directory. Both land on THIS team, by id: two
-   * teams can share a directory. The role rides along, and the landing
+   * teams can share a directory. Its directory is read as the team stands
+   * now, not as a dialog saw it. The role rides along, and the landing
    * honours it or refuses it. The person asked for it. */
   async function continueOnto(
     workspace: WorkspaceRef,
-    team: { teamId: string; cwd: string | null },
+    teamId: string,
     session: ContinueRequest["session"],
     opts: { name?: string; yolo?: boolean; role: string },
   ): Promise<DoorOutcome> {
-    const options: ContinueOptions = { ...opts, team: team.teamId, asker: "user" };
+    const ws = findWorkspaceByRef(deck.workspaces(), workspace);
+    const live = ws ? findTeam(ws, teamId) : undefined;
+    if (!live) return refused(session.mode, WORKSPACE_GONE_MESSAGE);
+    const team = { cwd: live.location.kind === "attached" ? live.location.cwd : null };
+    const options: ContinueOptions = { ...opts, team: teamId, asker: "user" };
     if (session.mode === "resume") {
+      // Re-asked at the landing: a surface's offer is only advice, and a
+      // resume runs where it was recorded.
+      const elsewhere = recordedOnTeam(session.handle.cwd, team) ? null : resumeBlockReason("elsewhere");
+      if (elsewhere !== null) return refused("resume", elsewhere);
       return answered("resume", await orchestrator.resumeSession(workspace.id, session.handle, options));
     }
     if (team.cwd === null) return refused("fork", "the team's directory is not there yet");
@@ -113,13 +123,7 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
   }
 
   return {
-    async continueSession({ workspace, teamId, session, role }) {
-      const ws = findWorkspaceByRef(deck.workspaces(), workspace);
-      const team = ws ? findTeam(ws, teamId) : undefined;
-      if (!team) return refused(session.mode, WORKSPACE_GONE_MESSAGE);
-      const cwd = team.location.kind === "attached" ? team.location.cwd : null;
-      return continueOnto(workspace, { teamId, cwd }, session, { role });
-    },
+    continueSession: ({ workspace, teamId, session, role }) => continueOnto(workspace, teamId, session, { role }),
 
     async confirm({ workspace, target, result }) {
       const ws = findWorkspaceByRef(deck.workspaces(), workspace);
@@ -141,7 +145,7 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
       // session INTO that directory.
       const { session } = result;
       if (session) {
-        return continueOnto(workspace, target, session, {
+        return continueOnto(workspace, target.teamId, session, {
           name: result.name,
           yolo: result.yolo,
           role,

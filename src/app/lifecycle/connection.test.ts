@@ -4,12 +4,14 @@ import type { Workspace } from "../../domain/deck";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import { versioned } from "../../ipc/generated/lifecycle/examples";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
+import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
 import { connectLifecycle, type LifecycleConnectionPorts } from "./connection";
 
 const settled = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const BOOTED: Reply = { kind: "answered", answer: { kind: "booted", finishing: [] } };
 
 const ws: Workspace = { id: "ws-a", instance: createWorkspaceInstance(), name: "web", cwd: "/repo", worktreeBaseDir: null, panes: [] };
+const STARTS: StartFacts = { seq: 3, deckRev: 1, active: "ws-a", catalogReady: false, contextReady: true, parkOnLaunch: false, panes: {} };
 
 function rig() {
   const order: string[] = [];
@@ -36,6 +38,7 @@ function rig() {
       loadListeners.add(listener);
       return () => loadListeners.delete(listener);
     },
+    starts: () => STARTS,
     booted,
     stopped,
     warn,
@@ -65,9 +68,11 @@ describe("connectLifecycle", () => {
     r.load("quarantined");
     await settled();
     expect(r.order).toEqual(["subscribe", "handshake"]);
-    const [facts, load] = r.ports.handshake.mock.calls[0];
+    const [facts, load, starts] = r.ports.handshake.mock.calls[0];
     expect(load).toBe("quarantined");
     expect(facts.workspaces.map((w) => w.id)).toEqual(["ws-a"]);
+    // The page's first facts about its panes go with it.
+    expect(starts).toBe(STARTS);
   });
 
   it("hands every snapshot to the store, and none after it is disposed", async () => {

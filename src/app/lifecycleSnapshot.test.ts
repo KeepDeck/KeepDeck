@@ -99,6 +99,31 @@ describe("the lifecycle snapshot", () => {
     expect(answer).toHaveBeenCalledTimes(5);
   });
 
+  it("keeps no answer that lands after its command was taken back: asked again, it is carried anew", async () => {
+    let finish: (outcome: Outcome) => void = () => {};
+    const { store, carried, answer } = rig(() => new Promise((resolve) => (finish = resolve)));
+    store.receive(at(1, [removePane]));
+    store.receive(at(2, []));
+    finish(APPLIED);
+    await vi.advanceTimersByTimeAsync(BACKOFF.maxMs);
+    expect(answer).not.toHaveBeenCalled();
+    store.receive(at(3, [removePane]));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(carried).toEqual([removePane, removePane]);
+  });
+
+  it("keeps an answer only while its command is shown: once the command is gone, nothing of it is held", async () => {
+    const { store, carried } = rig();
+    store.receive(at(1, [removePane]));
+    await vi.advanceTimersByTimeAsync(0);
+    store.receive(at(2, []));
+    // Shown again — as no machine does — it is carried anew, not answered
+    // from what was kept.
+    store.receive(at(3, [removePane]));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(carried).toEqual([removePane, removePane]);
+  });
+
   it("answers an owner that failed with the failed kind, and logs what it threw — never words for the person", async () => {
     const { store, answers, warn } = rig(() => Promise.reject(new Error("the deck could not take it")));
     store.receive(at(1, [removePane]));

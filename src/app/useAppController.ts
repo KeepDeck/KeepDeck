@@ -13,7 +13,6 @@ import type { AppRuntime } from "./runtime";
 import { useAppCloseFlow, useApplicationUiBinding } from "./useApplicationUi";
 import { useContributions, useInstalledPlugins, unavailableAgentReasons } from "../plugins";
 import { useDeck } from "./useDeck";
-import { useDeckDragCancel } from "./useDeckDragCancel";
 import { useDragDrop } from "./useDragDrop";
 import { useGitHead } from "./useGitHead";
 import { useMenuHotkeys } from "./useMenuHotkeys";
@@ -214,7 +213,6 @@ export function useAppController(runtime: AppRuntime) {
     deck.selectPane(deck.activeId, paneId);
   useDragDrop(focusDroppedPane);
   usePaneDrag(focusDroppedPane);
-  useDeckDragCancel(runtime.deckStore);
   const active = findWorkspace(deck.workspaces, deck.activeId) ?? null;
   const activeView = deck.viewOf(deck.activeId);
   // The active workspace's dock, read as whoever asks of a workspace's

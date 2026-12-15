@@ -23,6 +23,23 @@ use tauri::ipc::Channel;
 
 use crate::downloads;
 
+/// `ALL`, every variant of the enum, from one list — with the match that
+/// fails to compile while the list misses one, so a new variant cannot go
+/// unlisted. A check the compiler runs, so nothing calls the match, and an
+/// unnamed const is not dead. The lists hold the wire to its contract in
+/// the tests.
+#[cfg(test)]
+macro_rules! every_variant {
+    ($ty:ident { $($variant:ident),+ $(,)? }) => {
+        impl $ty {
+            const ALL: &'static [$ty] = &[$($ty::$variant),+];
+        }
+        const _: fn($ty) = |value| match value {
+            $($ty::$variant)|+ => {}
+        };
+    };
+}
+
 mod capture_slot;
 mod error;
 mod permission;
@@ -330,24 +347,13 @@ enum SilenceReasonDto {
     NoSpeech,
 }
 
-impl SilenceReasonDto {
-    /// Every reason — a new variant fails the match below until it is listed,
-    /// so the contract test cannot miss it.
-    #[cfg(test)]
-    const ALL: [SilenceReasonDto; 3] = [
-        SilenceReasonDto::NoAudio,
-        SilenceReasonDto::DeadSignal,
-        SilenceReasonDto::NoSpeech,
-    ];
-}
-
-/// The reminder `ALL` relies on: a new reason fails this match to compile
-/// until it is listed here, beside the list it belongs in. A check the
-/// compiler runs, so nothing calls it — and an unnamed const is not dead.
+// Every reason, so the contract test cannot miss one.
 #[cfg(test)]
-const _: fn(SilenceReasonDto) = |reason| match reason {
-    SilenceReasonDto::NoAudio | SilenceReasonDto::DeadSignal | SilenceReasonDto::NoSpeech => {}
-};
+every_variant!(SilenceReasonDto {
+    NoAudio,
+    DeadSignal,
+    NoSpeech,
+});
 
 impl From<SilenceReason> for SilenceReasonDto {
     fn from(r: SilenceReason) -> Self {

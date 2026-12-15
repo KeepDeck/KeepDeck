@@ -1,10 +1,9 @@
 /**
  * Dragging a task between the list's status groups, as a machine with no
- * DOM in it: what a press, a move and a release DO. The hook feeds it
- * pointer facts and applies what it answers; the groups read
- * `dropStateOf` for their look.
- * Every threshold and every rule about a drag lives here and is tested
- * without a browser.
+ * DOM in it: what a drag's start, its moves and its release DO. The app's
+ * drag manager owns the press — its threshold, what ends it, the click
+ * after it — and the hook feeds this its facts and applies what it
+ * answers; the groups read `dropStateOf` for their look.
  */
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
@@ -12,9 +11,6 @@ import { taskByKey, type HeldBoard } from "./boardView";
 
 /** How far a pressed row travels before it is a drag and not a click. */
 export const DRAG_THRESHOLD_PX = 6;
-/** The click the browser fires after a release must not open the task
- * that was just dropped; this is how long such a click is disbelieved. */
-export const CLICK_AFTER_DRAG_MS = 250;
 
 /** Where the press landed on the row, and how wide the row was: the
  * ghost is drawn at exactly that size, under exactly that point. */
@@ -26,8 +22,6 @@ export interface RowGrip {
 
 export type DragState =
   | { kind: "idle" }
-  /** Pressed, not yet travelled: a click until proven otherwise. */
-  | { kind: "armed"; id: string; x: number; y: number; grip: RowGrip }
   | {
       kind: "dragging";
       id: string;
@@ -56,60 +50,34 @@ export function dragOutlived(state: DragState, carried: unknown): DragState | nu
   return state.kind === "dragging" && carried === null ? IDLE : null;
 }
 
-/** Escape while a row is pressed or in flight puts it back — the key
- * peels the drag before any layer under it. Null when there is no drag:
- * the key is the screen's to read. */
-export function escapeDrag(state: DragState): DragState | null {
-  return state.kind === "idle" ? null : IDLE;
-}
-
-/** Whether a press may pick a row up: the main button only — another opens
- * no drag. */
-export function armsOn(button: number): boolean {
-  return button === 0;
-}
-
 /** Where a dragged row is held: the row whole, at the point pressed — the
  * ghost is the row itself, its width the list's. */
 export function rowGrip(row: { left: number; top: number; width: number }, x: number, y: number): RowGrip {
   return { width: row.width, offsetX: x - row.left, offsetY: y - row.top };
 }
 
-export function armRow(id: string, x: number, y: number, grip: RowGrip): DragState {
-  return { kind: "armed", id, x, y, grip };
+/**
+ * Row `id`, pressed, travelled far enough to be a drag: it flies from
+ * (`x`, `y`), held by `grip`, to the groups `targets` names — or to none,
+ * its task gone (null), and nothing flies.
+ */
+export function liftRow(id: string, x: number, y: number, grip: RowGrip, targets: ReadonlySet<TaskStatus> | null): DragState {
+  return targets === null ? IDLE : { kind: "dragging", id, x, y, grip, targets };
+}
+
+/** The pointer moved: a drag follows it; nothing else moves. */
+export function moveRow(state: DragState, x: number, y: number): DragState {
+  return state.kind === "dragging" ? { ...state, x, y } : state;
 }
 
 /**
- * The pointer moved. An armed row becomes a drag past the threshold —
- * `targetsOf` answers where it may land, or null when the task is gone —
- * and a drag follows the pointer.
+ * The drag was released over a status group, or over nothing: over a
+ * target, its task moves there; anything else moves nothing. Either way
+ * the drag is over.
  */
-export function moveRow(
-  state: DragState,
-  x: number,
-  y: number,
-  targetsOf: (id: string) => ReadonlySet<TaskStatus> | null,
-): DragState {
-  if (state.kind === "dragging") return { ...state, x, y };
-  if (state.kind !== "armed") return state;
-  if (Math.hypot(x - state.x, y - state.y) < DRAG_THRESHOLD_PX) return state;
-  const targets = targetsOf(state.id);
-  if (targets === null) return IDLE;
-  return { kind: "dragging", id: state.id, x, y, grip: state.grip, targets };
-}
-
-/**
- * The pointer was released — over a status group, or over nothing. A drag over
- * a target is a move; anything else is nothing. `dragged` says whether a
- * drag (not a mere press) just ended, for the click that follows.
- */
-export function releaseRow(
-  state: DragState,
-  over: TaskStatus | null,
-): { state: DragState; move: { id: string; to: TaskStatus } | null; dragged: boolean } {
-  if (state.kind !== "dragging") return { state: IDLE, move: null, dragged: false };
-  const move = over !== null && state.targets.has(over) ? { id: state.id, to: over } : null;
-  return { state: IDLE, move, dragged: true };
+export function releaseRow(state: DragState, over: TaskStatus | null): { id: string; to: TaskStatus } | null {
+  if (state.kind !== "dragging") return null;
+  return over !== null && state.targets.has(over) ? { id: state.id, to: over } : null;
 }
 
 /** What a status group is to the drag in flight: a target, the target
@@ -122,12 +90,6 @@ export function dropStateOf(
   if (state.kind !== "dragging") return null;
   if (!state.targets.has(status)) return "no";
   return hover === status ? "over" : "ok";
-}
-
-/** Whether a click arriving `now` is the tail of a drag that ended at
- * `dragEndedAt`, and must not select anything. */
-export function clickDisbelieved(dragEndedAt: number | null, now: number): boolean {
-  return dragEndedAt !== null && now - dragEndedAt < CLICK_AFTER_DRAG_MS;
 }
 
 /** Where the ghost is drawn: the row's box, under the grip point. */

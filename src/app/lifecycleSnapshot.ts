@@ -9,7 +9,10 @@
  * is apart from the carrying-out: it is sent, and sent again on its own
  * timer, for as long as its command stays in the snapshot — the machine
  * drops a command once it has its answer (a deck command, once the deck is
- * also saved), so an answer lost on the way is never the end of it.
+ * also saved), so an answer lost on the way is never the end of it. An
+ * answer that lands after its command left the snapshot is not kept: the
+ * machine took the command back, and the answer speaks of nothing it still
+ * asks.
  */
 import { isForgotten, type OwnerRefusal, type WriteSource } from "../domain/lifecycle";
 import type { CommandId } from "../ipc/generated/lifecycle/CommandId";
@@ -61,6 +64,9 @@ export interface LifecycleSnapshot {
   /** Whether a write from `source` is refused now. Nothing is, before the
    * first snapshot: the machine has forgotten nothing it has said. */
   forgotten(source: WriteSource): boolean;
+  /** Whether the machine still asks for `id`: in its newest snapshot. A
+   * command it took back is carried no further. */
+  due(id: CommandId): boolean;
   /** A snapshot off the channel; an older one than held is let go. */
   receive(versioned: Versioned): void;
   /** A fork step's hook call has ended — its outcome or not: told to the
@@ -81,6 +87,12 @@ function nameOf(id: CommandId): string {
   return `${id.op}:${id.index}`;
 }
 
+/** Whether `a` names the command `b` does: the same operation's same
+ * command. */
+export function sameCommand(a: CommandId | null, b: CommandId): boolean {
+  return a !== null && nameOf(a) === nameOf(b);
+}
+
 export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleSnapshot {
   /** An owner's carrying-out that threw: the machine hears it failed; what
    * was thrown goes to the log. */
@@ -92,7 +104,8 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
   const backoff = deps.backoff ?? BACKOFF;
   let held: Versioned | null = null;
   const listeners = new Set<() => void>();
-  /** What owners answered this run, by command name. */
+  /** What owners answered, by command name: kept while the machine still
+   * shows the command — its repeat gets the same answer — and no longer. */
   const answered = new Map<string, Outcome>();
   const carrying = new Set<string>();
   /** The answers being sent, by command name: the next send's timer. */
@@ -116,8 +129,9 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
 
   function answer(id: CommandId, outcome: Outcome): void {
     const name = nameOf(id);
+    if (!due(name)) return;
     answered.set(name, outcome);
-    if (due(name) && !sending.has(name)) send(id, outcome, backoff.firstMs);
+    if (!sending.has(name)) send(id, outcome, backoff.firstMs);
   }
 
   function carry(command: Due): void {
@@ -154,6 +168,7 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
       return () => listeners.delete(listener);
     },
     forgotten: (source) => (held ? isForgotten(held.snapshot.forgotten, source) : false),
+    due: (id) => due(nameOf(id)),
     receive(versioned) {
       if (disposed || (held && versioned.version <= held.version)) return;
       held = versioned;
@@ -162,6 +177,9 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
           clearTimeout(timer);
           sending.delete(name);
         }
+      }
+      for (const name of answered.keys()) {
+        if (!due(name)) answered.delete(name);
       }
       for (const command of versioned.snapshot.commands) carry(command);
       for (const listener of listeners) listener();

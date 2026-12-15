@@ -1,5 +1,6 @@
 import type { AgentInfo, AgentRestartMode } from "../domain/agents";
 import type { SpawnPlan } from "../app/spawnSpecs";
+import type { FailedPlan } from "../app/agentOrchestrator";
 import {
   paneDisplayTitle,
   paneExecutionCwd,
@@ -48,6 +49,7 @@ import { paneYoloStart } from "../presentation/paneYolo";
 import { TeamSessions } from "./deck/TeamSessions";
 import type { IntentOutcome } from "../domain/lifecycle";
 import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
+import type { RunId } from "../ipc/generated/lifecycle/RunId";
 
 /** No catalog yet: no labels to give. */
 const NO_ROLES: readonly { id: string; label: string }[] = [];
@@ -138,6 +140,8 @@ interface DeckStageProps {
   arrangement: Snapshot | null;
   /** Ask a team's arrangement what a line of its card's shape asks. */
   onShapeTeam(wsId: string, teamId: string, ask: ShapeAsk): void;
+  /** A rename started on one of the workspace's team cards. */
+  onRenameTeamStart(wsId: string): void;
   /** Terminal title changed (OSC) — feeds auto-naming ([F11]). */
   onPaneTitle(wsId: string, paneId: string, title: string): void;
   /** Idle panes blocked from waking: paneId → the missing directory
@@ -147,12 +151,15 @@ interface DeckStageProps {
    * They stayed stopped; their cards explain instead of coming up as a
    * different conversation. */
   wakeFailed: Record<string, string>;
+  /** Panes the machine would refuse a wake by name for now: their cards
+   * offer none. */
+  wakeRefused: ReadonlySet<string>;
   /** Panes whose refused resume holds a LIVE outside session: paneId → the
    * note their cards offer a choice on (fork a copy, leave it). The binding
    * is intact; nothing was erased. */
   occupiedPanes: Record<
     string,
-    { registry: "live" | "unknown"; name: string | null }
+    { registry: "live" | "unknown"; name: string | null; run: RunId }
   >;
   /** Fork the occupied card's live session — the member dialog, the session
    * picked, the role to choose. */
@@ -163,16 +170,16 @@ interface DeckStageProps {
   /** Fork the session of a pane whose start has gone quiet — the member
    * dialog, the session picked, nothing killed. */
   onForkStalled(wsId: string, paneId: string): void;
-  /** Stop offering the occupied choice (pane stays visible and bound). */
-  onDismissOccupied(paneId: string): void;
+  /** Stop offering the occupied choice (pane stays visible and bound) — the
+   * offer of attempt `run`, the one the card showed. */
+  onDismissOccupied(paneId: string, run: RunId): void;
   /** Spawn plan per live pane — args + env carrying its session identity
    * ([F7]/[F8] v2: assigned id or armed reporter, resume recipe). */
   specByPane: Record<string, SpawnPlan>;
-  /** Panes whose spawn plan last failed to build — the deck shows them an
-   *  error tile (with retry) instead of "Waking up…". Surfaced through the
-   *  spawn-specs snapshot so a failure re-renders the deck with the set in
-   *  hand (no module-state side-channel). */
-  failedPanes: ReadonlySet<string>;
+  /** Panes whose spawn plan failed to build, as the machine holds them —
+   *  the deck shows them an error tile (with retry) instead of "Waking
+   *  up…": paneId → the attempt the retry names. */
+  failedPanes: Record<string, FailedPlan>;
   /** Detach a blocked pane from its gone worktree and start it fresh —
    * under `role` when its own could not come along. */
   onStartFresh(wsId: string, paneId: string, role?: string): void;
@@ -194,8 +201,8 @@ interface DeckStageProps {
   /** Bumped after the old PTY entry is retired to remount the same pane. */
   restartEpochs: Record<string, number>;
   /** Retry a pane whose spawn plan failed to build (no PTY was spawned) —
-   *  drops the failure and re-runs the build. */
-  onRetryPlanBuild(paneId: string): void;
+   *  its attempt `run`, the one the tile showed. */
+  onRetryPlanBuild(paneId: string, failed: FailedPlan): void;
 }
 
 /**
@@ -259,9 +266,11 @@ export function DeckStage({
   onSuspendTeam,
   arrangement,
   onShapeTeam,
+  onRenameTeamStart,
   onPaneTitle,
   idleBlocked,
   wakeFailed,
+  wakeRefused,
   occupiedPanes,
   onForkOccupied,
   startupPanes,
@@ -378,7 +387,7 @@ export function DeckStage({
         const stoppedById = new Map(
           ws.panes.map((pane) => [
             pane.id,
-            idleReadsAsStopped(pane.idle, !!idleBlocked[pane.id]),
+            idleReadsAsStopped(pane.idle, !!idleBlocked[pane.id] || wakeFailed[pane.id] !== undefined),
           ]),
         );
         const entryOf = (
@@ -433,12 +442,16 @@ export function DeckStage({
                     : { kind: "no-plugin", agent: agentType };
                 })()
               : null;
+          // The attempt each offer is shown for: its click names that one,
+          // never a newer one published since.
+          const retry: FailedPlan | undefined = failedPanes[pane.id];
+          const offer = occupiedPanes[pane.id] ?? null;
           // One question, one answer — the conjunction used to be spelled
           // out here and again inside the pane.
           const body = paneBody(ws, pane, {
             agentAvailable: !unavailableAgent,
             hasPlan: !!spec,
-            planFailed: failedPanes.has(pane.id),
+            planFailed: retry !== undefined,
           });
           const displayTitle = titleOf(pane);
           return (
@@ -452,7 +465,7 @@ export function DeckStage({
               unconnected={spec?.unconnected}
               cwd={paneExecutionCwd(ws, pane)}
               body={body}
-              onRetryPlan={() => onRetryPlanBuild(pane.id)}
+              onRetryPlan={retry === undefined ? undefined : () => onRetryPlanBuild(pane.id, retry)}
               yolo={paneYoloStart(pane.yolo, spec)}
               team={teamOf(ws, pane)}
               showTeamName={teamsHere > 1}
@@ -472,9 +485,9 @@ export function DeckStage({
               idle={pane.idle}
               wakeError={wakeFailed[pane.id] ?? null}
               blockedDir={idleBlocked[pane.id] ?? null}
-              occupied={occupiedPanes[pane.id] ?? null}
+              occupied={offer}
               onForkOccupied={() => onForkOccupied(ws.id, pane.id)}
-              onDismissOccupied={() => onDismissOccupied(pane.id)}
+              onDismissOccupied={offer === null ? undefined : () => onDismissOccupied(pane.id, offer.run)}
               startup={startupPanes[pane.id] ?? null}
               onForkStalled={() => onForkStalled(ws.id, pane.id)}
               provisioning={paneProvisioning(ws, pane)}
@@ -497,7 +510,7 @@ export function DeckStage({
                 idleBlocked[pane.id] ? startFreshRolesOf(carried.get(pane.id), roles) : null
               }
               onStartFresh={(role) => onStartFresh(ws.id, pane.id, role)}
-              onResume={() => onResumeAgent(ws.id, pane.id)}
+              onResume={wakeRefused.has(pane.id) ? undefined : () => onResumeAgent(ws.id, pane.id)}
               onRetryProvision={() => {
                 // The card, and its Retry, are the team's.
                 onRetryProvision(ws.id, pane.team.teamId);
@@ -612,6 +625,7 @@ export function DeckStage({
                   onResume={(teamId) => onResumeTeam(ws.id, teamId)}
                   onSuspend={(teamId) => onSuspendTeam(ws.id, teamId)}
                   onShapeTeam={(teamId, ask) => onShapeTeam(ws.id, teamId, ask)}
+                  onRenameStart={() => onRenameTeamStart(ws.id)}
                 />
               )}
             </div>

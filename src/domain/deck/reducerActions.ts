@@ -27,8 +27,9 @@ export type DeckAction =
   | { type: "toggleFocus"; wsId: string; paneId: string }
   | { type: "toggleMinimize"; wsId: string; paneId: string }
   | { type: "restoreSuspendedPane"; wsId: string; paneId: string }
-  | { type: "selectPane"; wsId: string; paneId: string }
-  /** Drill into a team on the stage; the highlight lands on its members. */
+  /** Highlight `paneId` — none, when absent. */
+  | { type: "selectPane"; wsId: string; paneId?: string }
+  /** Drill into a team on the stage. */
   | { type: "openTeam"; wsId: string; teamId: string }
   /** Back to the workspace's team cards; nothing is highlighted there. */
   | { type: "closeTeam"; wsId: string }

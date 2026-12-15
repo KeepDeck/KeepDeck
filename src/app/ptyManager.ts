@@ -1,4 +1,5 @@
 import { openSession, type Session, type SpawnSecrets } from "../ipc/session";
+import type { CommandId } from "../ipc/generated/lifecycle/CommandId";
 import type { LaunchOwner } from "../ipc/generated/lifecycle/LaunchOwner";
 import type { PermitId } from "../ipc/generated/lifecycle/PermitId";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
@@ -60,6 +61,9 @@ export interface PaneSpawnSpec {
 export interface PaneLaunch {
   permit: PermitId;
   owner: LaunchOwner;
+  /** The machine's command that opens it, when the machine launches it:
+   * what the machine's later commands name the launch by. */
+  open?: CommandId;
 }
 
 /** A view's ears: everything a session reports back to its pane. */
@@ -106,6 +110,9 @@ interface Entry {
    * reasoning, same once-per-failure guarantee. */
   failedAnnounced: boolean;
   closed: boolean;
+  /** The machine's command that opened it — none for a launch the page
+   * made itself. */
+  open: CommandId | null;
   /** The process has emitted at least one output chunk — the "CLI launched"
    * signal. Lives on the entry (not the view) so it survives a re-attach: a
    * workspace switch back to a running agent must not replay the launch
@@ -192,6 +199,10 @@ export interface PtyManager {
   launched(session: SessionId): void;
   /** The pane whose session `session` is, while the registry holds it. */
   paneOf(session: SessionId): string | null;
+  /** The machine's command that opened the pane's session, while the
+   * registry holds it: none for a launch the page made itself, or no
+   * session. */
+  opened(paneId: string): CommandId | null;
   /**
    * Write keystrokes/text into the pane's PTY, IN ORDER. No-op without a live
    * session (writes racing a close are normal noise, deliberately unlogged).
@@ -327,6 +338,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
       failed: null,
       failedAnnounced: false,
       closed: false,
+      open: launch.open ?? null,
       launched: false,
       writes: Promise.resolve(),
     };
@@ -532,7 +544,9 @@ export function createPtyManager(open: OpenSession): PtyManager {
     return stopped.then(() => release(paneId, session));
   }
 
-  return { state, subscribe, acquire, attach, isLaunched, launched, paneOf, write, resize, close };
+  const opened = (paneId: string): CommandId | null => entries.get(paneId)?.open ?? null;
+
+  return { state, subscribe, acquire, attach, isLaunched, launched, paneOf, opened, write, resize, close };
 }
 
 /** The app's registry: its processes open through the sessions machine. */
@@ -545,6 +559,7 @@ export const attachPane = app.attach;
 export const isPaneLaunched = app.isLaunched;
 export const paneLaunched = app.launched;
 export const paneOfSession = app.paneOf;
+export const paneOpened = app.opened;
 
 /** The session `paneId`'s program runs in, while it runs: the one whose
  * terminal takes what is written into the pane. */

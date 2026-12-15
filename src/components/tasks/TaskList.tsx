@@ -1,4 +1,4 @@
-import type { PointerEvent } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import { DisclosureChevron } from "@keepdeck/ui-kit/DisclosureChevron";
 import { pictureProps } from "@keepdeck/ui-kit/pictureProps";
 import { StatusBar } from "@keepdeck/ui-kit/StatusBar";
@@ -11,7 +11,6 @@ import {
   isListHeading,
   listHeadingDropClassName,
   listRowClassName,
-  armsOn,
   rowGrip,
   LIST_HEAD_ESTIMATE_PX,
   listItemEstimate,
@@ -32,9 +31,9 @@ interface TaskListProps {
   drag: DragState;
   /** The group the pointer is over while a task is in flight. */
   hover: TaskStatus | null;
-  onArm(id: string, x: number, y: number, grip: RowGrip): void;
+  /** Row `id` pressed by `event`, held at `grip`. */
+  onPress(event: PointerEvent, id: string, grip: RowGrip): void;
   onHover(status: TaskStatus | null): void;
-  onDrop(status: TaskStatus): void;
   /** The open task's row, kept in view as J / K move it. */
   openId: string | null;
   onSelect(id: string): void;
@@ -51,13 +50,12 @@ interface TaskListProps {
 
 /** The tracker's list: a heading per status — pinned while its rows
  * scroll — and one line per task. Windowed. */
-export function TaskList({ items, openId, drag, hover, folds, onSelect, onFold, onFoldEpic, onLabel, onArm, onHover, onDrop }: TaskListProps) {
+export function TaskList({ items, openId, drag, hover, folds, onSelect, onFold, onFoldEpic, onLabel, onPress, onHover }: TaskListProps) {
   // A group answers the pointer wherever it is under it: its heading, or
-  // one of its rows.
+  // one of its rows. A release drops on the group it last named.
   const dropTarget = (status: TaskStatus) => ({
     onPointerOver: () => onHover(status),
     onPointerLeave: () => onHover(null),
-    onPointerUp: () => onDrop(status),
   });
   return (
     <VirtualList
@@ -116,11 +114,10 @@ export function TaskList({ items, openId, drag, hover, folds, onSelect, onFold, 
               open={{
                 pressed: item.open,
                 onPointerDown: (event) => {
-                  if (!armsOn(event.button)) return;
                   // The ghost is the row whole: measured from the row, not
                   // from its open control.
                   const row = event.currentTarget.parentElement ?? event.currentTarget;
-                  onArm(item.line.id, event.clientX, event.clientY, rowGrip(row.getBoundingClientRect(), event.clientX, event.clientY));
+                  onPress(event.nativeEvent, item.line.id, rowGrip(row.getBoundingClientRect(), event.clientX, event.clientY));
                 },
                 onClick: () => onSelect(item.line.id),
               }}
@@ -212,7 +209,7 @@ export function TaskRowLine({
   /** The row's own control — absent on the ghost, a picture. */
   open?: {
     pressed: boolean;
-    onPointerDown(event: PointerEvent<HTMLButtonElement>): void;
+    onPointerDown(event: ReactPointerEvent<HTMLButtonElement>): void;
     onClick(): void;
   };
   onLabel?(label: string): void;

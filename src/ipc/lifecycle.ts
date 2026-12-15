@@ -14,6 +14,7 @@ import type { Claim } from "./generated/lifecycle/Claim";
 import type { CommandId } from "./generated/lifecycle/CommandId";
 import type { DeckFacts } from "./generated/lifecycle/DeckFacts";
 import type { Dir } from "./generated/lifecycle/Dir";
+import type { ExitReport } from "./generated/lifecycle/ExitReport";
 import type { Heard } from "./generated/lifecycle/Heard";
 import type { Intent } from "./generated/lifecycle/Intent";
 import type { LeaseAsk } from "./generated/lifecycle/LeaseAsk";
@@ -25,6 +26,7 @@ import type { PermitId } from "./generated/lifecycle/PermitId";
 import type { Place } from "./generated/lifecycle/Place";
 import type { Preview } from "./generated/lifecycle/Preview";
 import type { Reply } from "./generated/lifecycle/Reply";
+import type { StartFacts } from "./generated/lifecycle/StartFacts";
 import type { Revision } from "./generated/lifecycle/Revision";
 import type { WorkspaceId } from "./generated/lifecycle/WorkspaceId";
 
@@ -36,9 +38,10 @@ export async function subscribeLifecycle(onHeard: (heard: Heard) => void): Promi
   await invoke("lifecycle_subscribe", { onHeard: channel });
 }
 
-/** The deck as loaded, and how it loaded: the barrier comes down on it. */
-export function bootHandshake(deck: DeckFacts, load: Load): Promise<Reply> {
-  return invoke<Reply>("lifecycle_boot_handshake", { deck, load });
+/** The deck as loaded, and how it loaded, with the page's first facts
+ * about its panes: the barrier comes down on it. */
+export function bootHandshake(deck: DeckFacts, load: Load, starts: StartFacts): Promise<Reply> {
+  return invoke<Reply>("lifecycle_boot_handshake", { deck, load, starts });
 }
 
 export function sendIntent(intent: Intent): Promise<Reply> {
@@ -47,6 +50,18 @@ export function sendIntent(intent: Intent): Promise<Reply> {
 
 export function askLease(lease: LeaseAsk): Promise<Reply> {
   return invoke<Reply>("lifecycle_lease", { lease });
+}
+
+/** The page's facts of its panes, a whole newer set: which set the machine
+ * took, its snapshot says. */
+export function sendStartFacts(facts: StartFacts): Promise<void> {
+  return invoke("lifecycle_start_facts", { facts });
+}
+
+/** A pane's process ended, as the page saw it: what the machine makes of
+ * it. */
+export function reportExit(report: ExitReport): Promise<Reply> {
+  return invoke<Reply>("lifecycle_exit_observed", { report });
 }
 
 export function releaseLease(permit: PermitId): Promise<void> {

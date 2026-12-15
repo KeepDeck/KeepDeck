@@ -28,6 +28,7 @@ import { BranchBadge } from "../../ui/badges";
 import { RenameInput } from "../../ui/RenameInput";
 import { MenuButton } from "../../ui/MenuButton";
 import { useInlineRename, type InlineRename } from "../../ui/useInlineRename";
+import { useSingleClick } from "../../ui/useSingleClick";
 import { teamMenuActions } from "./teamMenuActions";
 
 export interface TeamCardsProps {
@@ -58,6 +59,8 @@ export interface TeamCardsProps {
   onSuspend(teamId: string): void;
   /** Ask the team's arrangement what a line of its shape asks. */
   onShapeTeam(teamId: string, ask: ShapeAsk): void;
+  /** A rename started on a card, from its menu or its name. */
+  onRenameStart(): void;
 }
 
 export function TeamCards({
@@ -75,6 +78,7 @@ export function TeamCards({
   onResume,
   onSuspend,
   onShapeTeam,
+  onRenameStart,
 }: TeamCardsProps) {
   const tasks = useRuntimePart("tasks");
   const board = useHeldBoard(tasks.feed, workspace.id);
@@ -88,7 +92,14 @@ export function TeamCards({
   );
   // One rename behaviour for every surface that has one ([F11]); an empty
   // commit is "back to the auto name", which renameTeam implements.
-  const rename = useInlineRename((teamId, name) => onRename(teamId, name), keyboardFocusEnabled);
+  const inline = useInlineRename((teamId, name) => onRename(teamId, name), keyboardFocusEnabled);
+  const rename: InlineRename = {
+    ...inline,
+    start(teamId, current) {
+      onRenameStart();
+      inline.start(teamId, current);
+    },
+  };
   return (
     <div className="deck__teams" role="list" aria-label="Teams">
       {cards.map((card) => (
@@ -96,6 +107,7 @@ export function TeamCards({
           key={card.id}
           card={card}
           rename={rename}
+          live={keyboardFocusEnabled && inline.editing === null}
           onEnter={onEnter}
           onAddMember={onAddMember}
           onDisband={onDisband}
@@ -112,6 +124,7 @@ export function TeamCards({
 function TeamCard({
   card,
   rename,
+  live,
   onEnter,
   onAddMember,
   onDisband,
@@ -122,6 +135,9 @@ function TeamCard({
 }: {
   card: TeamCardView;
   rename: InlineRename;
+  /** The layer may hold the keyboard and no rename is under way: a click on
+   * the name may open the team. */
+  live: boolean;
   onEnter(teamId: string): void;
   onAddMember(teamId: string): void;
   onDisband(teamId: string): void;
@@ -140,6 +156,10 @@ function TeamCard({
     shape: (ask) => onShape(card.id, ask),
   });
   const editing = rename.editing === card.id;
+  // The name opens on a click that stood alone: a double click on it is a
+  // rename, and the team it would open covers the card it renames. One still
+  // waiting opens nothing once a rename begins or the layer goes.
+  const openByName = useSingleClick(() => onEnter(card.id), live);
   return (
     <article
       className={card.className}
@@ -170,7 +190,7 @@ function TeamCard({
             title={TEAM_CARD_WORDS.openHint}
             onClick={(event) => {
               event.stopPropagation();
-              onEnter(card.id);
+              openByName(event);
             }}
             onDoubleClick={(event) => {
               event.stopPropagation();

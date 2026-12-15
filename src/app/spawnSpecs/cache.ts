@@ -1,12 +1,14 @@
 /**
- * The per-pane spawn-plan cache: what each pane's plan currently is, whether
- * one is being built, and whether the last build failed.
+ * The per-pane spawn-plan cache: what each pane's plan currently is, and
+ * whether one is being built. Whether a pane's plan failed is the lifecycle
+ * machine's to hold, told by the build's outcome.
  *
  * Module state on purpose — the plans outlive any component, and a build
  * generation per pane is what makes invalidation real (dropping a spec while
  * its build is in flight must make that build land nowhere).
  */
 import type { ResumeOrigin } from "../../domain/agents";
+import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { BuiltPlan } from "./plan";
 import type { SpawnPlan } from "./plans";
 
@@ -29,27 +31,38 @@ import type { SpawnPlan } from "./plans";
 const specs = new Map<string, SpawnPlan>();
 
 /** Panes whose CURRENT build is in flight — a StrictMode re-run must not
- * build a second time. A manual resume reserves the same slot before its
- * first await, so the ordinary fresh-plan sweep cannot race it. */
+ * build a second time. A resume reserves the same slot before its first
+ * await. */
 const pending = new Set<string>();
-
-/** Panes whose last plan build FAILED (a remote spawn.plan threw, which
- * propagates instead of silently degrading to a local spawn). The deck shows
- * an error tile rather than leaving the pane on "Waking up…" forever, and the
- * sweep skips them so a persistent error doesn't loop. Cleared by an explicit
- * retry (`clearPanePlanError`). */
-const failed = new Set<string>();
 
 /** Per-pane build generations make invalidation real: dropping a spec while
  * an async hook is running prevents that stale promise from installing its
  * result after a newer manual/fresh decision. */
 const buildGenerations = new Map<string, number>();
 
+/** A plan the lifecycle machine asked for: its command — what the machine's
+ * open names the plan by — and the folder the plan was built to run in. */
+export interface AskedPlan {
+  command: CommandId;
+  cwd: string;
+}
+
+/** A build the machine asked for, and whether the command it is for still
+ * stands: asked before the plan is installed and after it is delivered. A
+ * build that says nothing of it is taken back only by a drop. */
+export interface AskedBuild extends AskedPlan {
+  stands?(): boolean;
+}
+
+/** The plan each pane's was built as, when the machine asked for it. It
+ * goes with the plan — replaced, dropped, or about to be by a later build. */
+const askedPlans = new Map<string, AskedPlan>();
+
 /**
  * Who to tell when the answer to "what does this pane run" changes.
  *
- * This cache has several writers — the ordinary sweep, a manual resume, a
- * fork's surgery, a retry — and one of them landing is exactly what a pane
+ * This cache has several writers — a start the machine asks for, a resume,
+ * a fork's surgery — and one of them landing is exactly what a pane
  * waiting to start, or a card waiting to stop saying "Waking up…", is waiting
  * FOR. Without a notification each writer had to remember to poke whoever
  * cared, and the ones reached through an await did not: a resumed pane got a
@@ -76,22 +89,35 @@ function reserveBuild(paneId: string): number {
   const generation = (buildGenerations.get(paneId) ?? 0) + 1;
   buildGenerations.set(paneId, generation);
   pending.add(paneId);
+  askedPlans.delete(paneId);
   return generation;
 }
 
+/** Build `paneId`'s plan and install it, unless a later build or a drop
+ * came first — or, for a plan the machine `asked` for, its command no longer
+ * stands. */
 export async function buildAndCache(
   paneId: string,
   build: () => Promise<BuiltPlan>,
+  asked?: AskedBuild,
 ): Promise<boolean> {
   const generation = reserveBuild(paneId);
+  const ours = () => buildGenerations.get(paneId) === generation;
+  const stands = () => asked?.stands?.() ?? true;
   try {
     const built = await build();
     // A plan nobody will spawn: a fork's scaffolding it made goes with the
     // fork's rollback, the lifecycle's to run.
-    if (buildGenerations.get(paneId) !== generation) return false;
+    if (!ours()) return false;
+    // Nor one for a command the machine took back: neither installed nor
+    // delivered, and the pane is free for the next build.
+    if (!stands()) {
+      pending.delete(paneId);
+      notifySpecs();
+      return false;
+    }
     pending.delete(paneId);
     specs.set(paneId, built.plan);
-    failed.delete(paneId);
     // The plan's on-disk half, and only now: the generation check above is
     // the OTHER half of "is this plan settled", and a build it discards must
     // not have written a config naming a secret this cache never holds.
@@ -102,17 +128,24 @@ export async function buildAndCache(
     // correct; a delivery that could not land costs the pane its servers,
     // never its process — and the delivery reports its own reasons. Guarded
     // rather than trusted: the contract says it never rejects, but a rejection
-    // reaching the catch below would mark this pane cached AND failed at once.
-    await built.deliver().catch(() => {});
+    // reaching the catch below would leave this pane cached and its build
+    // failed at once.
+    await built.deliver(() => ours() && stands()).catch(() => {});
+    if (asked && ours()) {
+      // Named by the machine's command only once delivered, and only while
+      // nothing overtook it on the way; taken back on the way, the plan
+      // goes again — this build's own, and nothing a later one installed.
+      if (stands()) askedPlans.set(paneId, { command: asked.command, cwd: asked.cwd });
+      else specs.delete(paneId);
+    }
     notifySpecs();
     return true;
   } catch (error) {
-    if (buildGenerations.get(paneId) === generation) {
+    if (ours()) {
+      // Nothing is installed: a remote spawn that can't build its plan must
+      // not silently become a local one (the reason buildPlan rethrows) —
+      // the failure is the caller's to report.
       pending.delete(paneId);
-      // Record the failure so the deck can surface an error tile instead of
-      // hanging on "Waking up…" — a remote spawn that can't build its plan
-      // must not silently become a local one (the reason buildPlan rethrows).
-      failed.add(paneId);
       notifySpecs();
     }
     throw error;
@@ -123,15 +156,22 @@ export async function buildAndCache(
  * path after a dead resume). */
 export function dropPaneSpawnSpec(paneId: string): void {
   specs.delete(paneId);
+  askedPlans.delete(paneId);
   pending.delete(paneId);
-  failed.delete(paneId);
   buildGenerations.set(paneId, (buildGenerations.get(paneId) ?? 0) + 1);
-  // Last, for the same reason as its sibling below: a listener that reacts by
-  // starting a build must see the invalidation it is reacting to. Notifying
-  // first would let that build reserve a generation this line then bumps past,
-  // and a build that loses its generation never leaves `pending` — the pane
-  // would be skipped by every later sweep.
+  // Last: a listener that reacts by starting a build must see the
+  // invalidation it is reacting to. Notifying first would let that build
+  // reserve a generation this line then bumps past, and a build that loses
+  // its generation never leaves `pending` — the pane would read as being
+  // built for good.
   notifySpecs();
+}
+
+/** The plan the machine asked for, as the pane's plan was built, while that
+ * plan is the pane's and no later build is under way: none for a plan the
+ * page built by itself. */
+export function askedPlanOf(paneId: string): AskedPlan | null {
+  return askedPlans.get(paneId) ?? null;
 }
 
 /** The cached plan, if any (no building) — for the binding effect. */
@@ -165,32 +205,14 @@ export function markPaneResumeOrigin(paneId: string, origin: ResumeOrigin): void
 }
 
 
-/** Whether this pane's last plan build FAILED (a remote spawn.plan threw).
- *  The deck renders an error tile instead of "Waking up…" — the build won't
- *  be retried until the user asks (`clearPanePlanError`). */
-export function peekPanePlanError(paneId: string): boolean {
-  return failed.has(paneId);
-}
-
-/** Clear a pane's failed-plan flag and invalidate any in-flight build so the
- *  next sweep rebuilds it (the retry button on the error tile). */
-export function clearPanePlanError(paneId: string): void {
-  failed.delete(paneId);
-  pending.delete(paneId);
-  buildGenerations.set(paneId, (buildGenerations.get(paneId) ?? 0) + 1);
-  // Last, so a listener that reacts by rebuilding sees the invalidation it
-  // is reacting to rather than the generation it is about to replace.
-  notifySpecs();
-}
-
 /** Test isolation. Listeners go with the rest of the state: a subscriber
  * outliving the cache it watches would keep reacting to a later test's
  * writes. */
 export function resetPaneSpawnSpecs(): void {
   specs.clear();
   pending.clear();
-  failed.clear();
   buildGenerations.clear();
+  askedPlans.clear();
   specListeners.clear();
 }
 

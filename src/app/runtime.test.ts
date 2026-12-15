@@ -144,6 +144,34 @@ describe("createAppRuntime", () => {
     runtime.dispose();
   });
 
+  it("ends the app's pointer drag when the deck moves what it stands on, until disposed", () => {
+    const runtime = createAppRuntime(backend(), createCommandRegistry());
+    const actions = createDeckActions(runtime.deckStore);
+    for (const id of ["ws-1", "ws-2"]) {
+      actions.createWorkspace(
+        seatOnRoot({
+          id,
+          instance: createWorkspaceInstance(),
+          name: id,
+          cwd: `/repo/${id}`,
+          worktreeBaseDir: null,
+          panes: [{ id: `${id}-pane`, agentType: "kimi" }],
+        }),
+      );
+    }
+    // A drag holding nothing: only the deck's change can end it.
+    vi.spyOn(runtime.drags, "current").mockReturnValue({ tiles: [] });
+    const cancel = vi.spyOn(runtime.drags, "cancel");
+    const other = () => (runtime.deckStore.getSnapshot().activeId === "ws-1" ? "ws-2" : "ws-1");
+
+    runtime.deckStore.dispatch({ type: "selectWorkspace", id: other() });
+    expect(cancel.mock.calls).toEqual([["deck"]]);
+
+    runtime.dispose();
+    runtime.deckStore.dispatch({ type: "selectWorkspace", id: other() });
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps what was said about the deck only while what it is about stands", () => {
     // The lifecycle takes a closed team's plantings back and forgets a
     // closed workspace; what the page said about them — an arming pass's

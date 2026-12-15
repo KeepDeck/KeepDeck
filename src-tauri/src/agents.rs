@@ -86,12 +86,9 @@ fn version_of(bin: &str, path: &std::ffi::OsStr, budget: std::time::Duration) ->
     probe_version(&keepdeck_env::find_program(bin, path)?, path, budget)
 }
 
-/// How long a `--version` probe may take before it is killed, and how often
-/// it is checked. Two seconds is generous for a program that answers by
-/// printing one line; the poll is short enough that a normal probe adds
-/// nothing measurable to boot.
+/// How long a `--version` probe may take before it is killed. Two seconds is
+/// generous for a program that answers by printing one line.
 const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
-const PROBE_POLL: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// Ask a resolved binary what version it is, best-effort.
 ///
@@ -115,13 +112,7 @@ fn probe_version(
     command.arg("--version").env("PATH", path);
     // A version banner is printed immediately or not at all; anything slower
     // than the budget is not answering.
-    let output = crate::run_bounded::run_bounded(
-        &mut command,
-        budget,
-        PROBE_POLL,
-        MAX_VERSION_BYTES,
-    )
-    .ok()?;
+    let output = crate::run_bounded::run_bounded(&mut command, budget, MAX_VERSION_BYTES).ok()?;
     // Lossy: see the discipline's own comment — a stray non-UTF-8 byte must
     // not cost the version printed before it. The exit status is ignored on
     // purpose, as it always was: a banner printed by a failing run is still

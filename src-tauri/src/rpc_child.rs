@@ -706,19 +706,10 @@ impl ServerTransport for StdioTransport {
         // grace period to release its own resources before the hard kill
         // fallback, then always reap it — no zombies.
         self.stdin.take();
-        let deadline = Instant::now() + GRACEFUL_SHUTDOWN_TIMEOUT;
-        loop {
-            match self.child.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) if Instant::now() < deadline => {
-                    thread::sleep(SHUTDOWN_POLL_INTERVAL);
-                }
-                Ok(None) | Err(_) => {
-                    self.child.kill_tree();
-                    let _ = self.child.wait();
-                    break;
-                }
-            }
+        let graceful = Instant::now() + GRACEFUL_SHUTDOWN_TIMEOUT;
+        if self.child.wait_until(graceful).is_none() {
+            self.child.kill_tree();
+            let _ = self.child.wait();
         }
         // A server that ended by itself may have left a process in its group
         // holding its stderr open: it goes before the drain waits on it.

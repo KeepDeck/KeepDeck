@@ -267,3 +267,33 @@ fn kill_tree_reaches_the_children_a_helper_started() {
         "a kill of the helper alone left its child running"
     );
 }
+
+#[test]
+fn a_bounded_wait_answers_an_exit_before_the_deadline() {
+    let mut helper = register().spawn(&mut sh("exit 3")).unwrap();
+    let status = helper
+        .wait_until(Instant::now() + Duration::from_secs(5))
+        .expect("an exiting helper is waited for");
+    assert_eq!(status.code(), Some(3));
+}
+
+/// The wait gives up at the deadline, not before it, leaving the helper to
+/// its owner, where a plain wait would stay as long as the helper runs.
+#[test]
+fn a_bounded_wait_gives_up_on_a_helper_still_running_at_the_deadline() {
+    let mut helper = register().spawn(&mut sh("sleep 30")).unwrap();
+    let started = Instant::now();
+    let status = helper.wait_until(started + Duration::from_millis(100));
+    let waited = started.elapsed();
+    helper.kill_tree();
+    let _ = helper.wait();
+    assert_eq!(status, None, "a running helper has no exit to answer");
+    assert!(
+        waited >= Duration::from_millis(100),
+        "the wait gave up before its deadline: {waited:?}"
+    );
+    assert!(
+        waited < Duration::from_secs(5),
+        "the wait outlived its deadline: {waited:?}"
+    );
+}

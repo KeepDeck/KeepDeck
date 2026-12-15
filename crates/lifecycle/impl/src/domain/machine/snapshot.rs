@@ -1,11 +1,14 @@
 //! What TS sees of the machine: one snapshot of its state — the phases, the
-//! actions each team allows, «forgotten» and the commands owed to the owners.
+//! actions each team allows, «forgotten», the commands owed to the owners and
+//! which operations are over.
 //! There is no second channel: a command is in the snapshot until its owner
 //! answers, a deck command until it is durable or rejected.
 
+use super::boot::Boot;
+use super::start::StartProjection;
 use super::{capture, Forgotten, Kind, State, TearPhase};
 use crate::domain::command::{Cmd, Owner};
-use crate::domain::ids::{CommandId, PaneId, TeamId, WorkspaceId};
+use crate::domain::ids::{CommandId, OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::model::{Refusal, Teardown};
 use crate::domain::world::TeamAt;
 use serde::{Deserialize, Serialize};
@@ -89,6 +92,37 @@ pub struct Snapshot {
     pub panes: BTreeMap<PaneId, PanePhase>,
     /// Commands owed to owners, in order.
     pub commands: Vec<Due>,
+    /// Which operations of this launch are over. A snapshot of an older
+    /// build, without it, says no operation is.
+    #[serde(default)]
+    pub operations: Operations,
+    /// How its panes are brought up: none while the page brings them up
+    /// itself, and from a build before it.
+    #[serde(default)]
+    pub starts: Option<StartProjection>,
+}
+
+/// The operations of this launch: each one it begins is numbered below
+/// `begun_below` from then on, as is each its boot restored from the journal
+/// (`Answer::Booted`'s `finishing`), and is in `open` until it is over — its
+/// work, and the removal of its entry from the journal, done. Such an
+/// operation below the bound and not open is over, whatever its answer was:
+/// that it ended says nothing of how. Before the boot, every entry on the
+/// journal is open. A number below the bound that names none of them — an
+/// earlier launch's, or an entry the boot did not restore — says nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct Operations {
+    pub begun_below: OpId,
+    pub open: Vec<OpId>,
+}
+
+impl Default for Operations {
+    /// None begun: no operation is said to be over.
+    fn default() -> Operations {
+        Operations { begun_below: OpId(0), open: Vec::new() }
+    }
 }
 
 /// A command due to its owner, the owner named — so TS routes by it and
@@ -218,5 +252,19 @@ pub fn snapshot(state: &State) -> Snapshot {
         gates,
         panes,
         commands,
+        operations: operations(state),
+        starts: super::start::projection(state),
     }
+}
+
+/// The operations of this launch, as `Operations` says them: before the
+/// boot, the journal's entries are not restored yet, and are open.
+fn operations(state: &State) -> Operations {
+    let mut open: Vec<OpId> = state.ops.keys().copied().collect();
+    if let Boot::Waiting { journal } = &state.boot {
+        open.extend(journal.iter().map(|entry| entry.op));
+        open.sort();
+        open.dedup();
+    }
+    Operations { begun_below: OpId(state.next.op.upcoming()), open }
 }

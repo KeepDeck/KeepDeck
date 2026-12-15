@@ -11,12 +11,11 @@ import { createSpawnPluginsFake, ws } from "./planTestSupport";
 import {
   buildForkSpec,
   buildResumeSpec,
-  clearPanePlanError,
+  buildStartPlan,
   dropPaneSpawnSpec,
   markPaneResumeOrigin,
-  peekPanePlanError,
+  paneSpawnFacts,
   peekPaneSpawnSpec,
-  buildLivePaneSpec,
   subscribeSpawnSpecs,
 } from ".";
 // Straight from the module: the barrel deliberately does not carry it.
@@ -59,11 +58,11 @@ const adopting: AgentContribution = {
 };
 
 describe("subscribeSpawnSpecs — the cache tells its readers", () => {
-  // Tested against the REAL module deliberately. The orchestrator's own suite
-  // replaces this module with a fake, so nothing there can prove a writer
-  // notifies — and the writers reached through an await are exactly the ones
-  // that silently did not, leaving a resumed pane with a live process and a
-  // view that never learned its plan existed.
+  // Tested here, writer by writer: the orchestrator's own suite only sees a
+  // plan it built reach a launch, so nothing there can prove each writer
+  // notifies — and the writers reached through an await are exactly the
+  // ones that silently did not, leaving a resumed pane with a live process
+  // and a view that never learned its plan existed.
   let registered: Disposable[] = [];
   let heard: number;
   let stop: () => void;
@@ -86,9 +85,9 @@ describe("subscribeSpawnSpecs — the cache tells its readers", () => {
 
   const facts = { paneId: "pane-1", workspace: W1, cwd: "/repo" };
 
-  it("announces a plan built by the ordinary sweep", async () => {
+  it("announces a plan built for the machine's start", async () => {
     const [workspace] = ws([{ id: "pane-1", agentType: "claude" }]);
-    await buildLivePaneSpec(plugins, workspace, workspace.panes[0], ctx, { stagedSkills });
+    await buildStartPlan(plugins, "claude", paneSpawnFacts(workspace, workspace.panes[0], "/repo", { stagedSkills }), ctx, null, { op: 1, index: 0 }, () => true);
     expect(heard).toBeGreaterThan(0);
   });
 
@@ -139,7 +138,7 @@ describe("subscribeSpawnSpecs — the cache tells its readers", () => {
     expect(heard).toBe(1);
   });
 
-  it("announces a build FAILURE, so the error tile can replace the placeholder", async () => {
+  it("announces a build FAILURE: the plan it was waiting on is no longer coming", async () => {
     registered.push(
       pluginRegistries.agents.add("test-plugin", {
         id: "throws",
@@ -155,29 +154,7 @@ describe("subscribeSpawnSpecs — the cache tells its readers", () => {
     await expect(
       buildResumeSpec(plugins, "throws", { ...facts, paneId: "pane-2" }, ctx, "s-2", "manual"),
     ).rejects.toThrow("hook exploded");
-    expect(peekPanePlanError("pane-2")).toBe(true);
     expect(heard).toBeGreaterThan(0);
-  });
-
-  it("announces a failure being cleared, so a retry can rebuild", async () => {
-    registered.push(
-      pluginRegistries.agents.add("test-plugin", {
-        id: "throws2",
-        label: "Throws",
-        detect: { bin: "throws2" },
-        hooks: {
-          "resume.plan": () => {
-            throw new Error("boom");
-          },
-        },
-      }),
-    );
-    await expect(
-      buildResumeSpec(plugins, "throws2", { ...facts, paneId: "pane-3" }, ctx, "s-3", "manual"),
-    ).rejects.toThrow();
-    heard = 0;
-    clearPanePlanError("pane-3");
-    expect(heard).toBe(1);
   });
 
   it("announces a re-stamped resume origin", async () => {

@@ -13,7 +13,7 @@ use crate::domain::command::{Cmd, Member, Outcome, Revision, TeamPlace};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AttemptId, OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Discard, Step, Ticket, Work};
-use crate::domain::model::{Answer, Draft, Folder, Minted, Refusal, SessionKey, Site};
+use crate::domain::model::{Answer, Draft, Folder, Minted, Refusal, RunId, SessionKey, Site};
 use crate::domain::places::{self, Held};
 use crate::domain::world::{Pane, Team, TeamAt};
 use keepdeck_fsm::Owed;
@@ -318,6 +318,15 @@ pub fn touched_teams(op: &Op) -> Vec<TeamId> {
         Kind::Relocate(relocate) => vec![relocate.from.clone(), relocate.to.clone()],
         _ => Vec::new(),
     }
+}
+
+/// Whether a fork not bound yet makes `team`: until it is bound, a fork
+/// that does not finish takes back the team made for it whole.
+pub fn unbound_fork_makes(state: &State, team: &TeamId) -> bool {
+    state.ops.values().any(|op| match &op.kind {
+        Kind::Fork(fork) => fork.stage != ForkStage::Finishing && fork.create.as_ref().is_some_and(|create| &create.team == team),
+        _ => false,
+    })
 }
 
 /// The conversation an operation holds for a resume, while it goes.
@@ -931,7 +940,7 @@ pub fn advance_seat(state: &mut State, id: OpId, fx: &mut Fx) {
             if let Some(refusal) = refused(outcome) {
                 if op.ask.is_some() && seat.resume.is_some() {
                     // The plan built for it has nowhere to run.
-                    op.send(Cmd::Retire { workspace, pane: seat.pane });
+                    op.send(Cmd::Retire { workspace, pane: seat.pane, expected_open: None });
                 }
                 answer_op(op, fx, Answer::refused(refusal));
             } else if op.ask.is_some() {
@@ -1009,6 +1018,9 @@ pub fn advance_flag(state: &mut State, id: OpId, _fx: &mut Fx) {
             }
             _ => {}
         }
+    }
+    if matches!(state.ops[&id].kind, Kind::Resume { .. }) {
+        super::start::resumed(state, RunId(id), rejected);
     }
     finish(state, id);
 }
@@ -1344,8 +1356,9 @@ fn hook_settled(op: &Op, fork: &Fork) -> bool {
 }
 
 /// The panes a fork taken back removes: its own, and — when the rows of the
-/// team made for it go — every member that team took while the fork ran,
-/// for the deck removes the team whole.
+/// team made for it go — every member that team took before the fork was
+/// bound, for the deck removes the team whole. None lands on it now until
+/// then; a fork restored from a build that let them in may find some.
 fn undone_panes(state: &State, fork: &Fork, made_team: Option<&TeamId>) -> Vec<PaneId> {
     let mut panes = vec![fork.pane];
     if let Some(team) = made_team.filter(|_| fork.added) {
@@ -1357,7 +1370,7 @@ fn undone_panes(state: &State, fork: &Fork, made_team: Option<&TeamId>) -> Vec<P
 /// A fork that did not finish takes back all it made, once its hook has
 /// really ended and nothing of its launch runs: both discard lists, the
 /// worktree of the team made for it, its rows on the deck — and with the
-/// team made for it, every member that team took meanwhile.
+/// team made for it, every member that team took before the fork was bound.
 fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
     let saved = state.saved;
     take_to_boundary(state, id);
@@ -1389,7 +1402,7 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
     // process of the pane runs in the slot let go of.
     if fork.hook_sent {
         let op = state.ops.get_mut(&id).expect("the op");
-        op.send_once(Cmd::Retire { workspace: workspace.clone(), pane: fork.pane });
+        op.send_once(Cmd::Retire { workspace: workspace.clone(), pane: fork.pane, expected_open: None });
     }
     // Its rows on the deck go: its pane's, or the team made for it whole.
     let leaving = undone_panes(state, &fork, made_team.as_ref());
@@ -1415,8 +1428,8 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
                     continue;
                 }
                 let op = state.ops.get_mut(&id).expect("the op");
-                op.send_once(Cmd::Retire { workspace: workspace.clone(), pane });
-                op.send_once(Cmd::Release { workspace: workspace.clone(), pane, in_place: false });
+                op.send_once(Cmd::Retire { workspace: workspace.clone(), pane, expected_open: None });
+                op.send_once(Cmd::Release { workspace: workspace.clone(), pane, in_place: false, expected_open: None });
             }
         }
     }

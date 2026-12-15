@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::ops::{Deref, DerefMut};
-use std::process::{Child, Command};
+use std::process::{Child, Command, ExitStatus};
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -29,6 +29,9 @@ const STOP_POLL: Duration = Duration::from_millis(10);
 /// How long what a helper left in its group is given to go once asked, as
 /// the helper is let go, before it is killed.
 const LET_GO_GRACE: Duration = Duration::from_millis(250);
+
+/// The longest nap of a bounded wait between two looks at the helper.
+const WAIT_NAP: Duration = Duration::from_millis(20);
 
 /// The helpers running now, by their entry: each one's process group.
 struct Register {
@@ -160,6 +163,30 @@ impl Helper {
     pub fn kill_tree(&mut self) -> bool {
         let group_signalled = signal_group(self.child.id(), Signal::Kill);
         self.child.kill().is_ok() || group_signalled
+    }
+
+    /// Wait for the helper's exit until `deadline`. `None` when it is still
+    /// running then — or when the wait itself failed, which says nothing of
+    /// the helper, so it may well be running: either way it is the caller's
+    /// to end. Polled, not blocked on: std has no bounded wait, and naps
+    /// from a millisecond up to [`WAIT_NAP`] cost a quick exit no visible
+    /// latency. The last nap ends at the deadline, and one more look is
+    /// taken there.
+    pub fn wait_until(&mut self, deadline: Instant) -> Option<ExitStatus> {
+        let mut nap = Duration::from_millis(1);
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => return Some(status),
+                Ok(None) => {}
+                Err(_) => return None,
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            thread::sleep(nap.min(left));
+            nap = (nap * 2).min(WAIT_NAP);
+        }
     }
 }
 

@@ -5,13 +5,13 @@ import type { Workspace } from "./workspaces";
  * What a pane's BODY shows — one answer to "is this thing running", for every
  * surface that asks.
  *
- * The sibling of [`paneRunIntent`]: that one decides whether a process should
- * exist, this one decides what the user sees while it does or doesn't. They
- * are deliberately separate — a pane can legitimately have no process and
- * still show a terminal's scrollback, and a hold reason the run sweep keeps
- * waiting on is not always a card — but they must agree on PRECEDENCE, and
- * they did not: the render rebuilt the whole conjunction by hand at two more
- * sites, each spelling out `!spec && !idle && !provisioning && !unavailable`.
+ * Whether a process should exist is the lifecycle machine's to decide; this
+ * decides what the user sees while it does or doesn't. They are deliberately
+ * separate — a pane can legitimately have no process and still show a
+ * terminal's scrollback, and a reason the machine keeps a pane waiting on is
+ * not always a card. The render once rebuilt the whole conjunction by hand
+ * at two more sites, each spelling out
+ * `!spec && !idle && !provisioning && !unavailable`.
  *
  * Being a hand-written ladder is what made it silently incomplete. A new hold
  * reason — a quota gate, an unreachable endpoint — had no rung, so every pane
@@ -42,7 +42,7 @@ export interface PaneBodyEnv {
   agentAvailable: boolean;
   /** Its spawn plan is built and published. */
   hasPlan: boolean;
-  /** Its last plan build FAILED. */
+  /** The machine holds its plan as failed, for the attempt it shows now. */
   planFailed: boolean;
 }
 
@@ -55,10 +55,12 @@ export function paneBody(
   // everything else moot, an absent agent explains the pane whatever else is
   // true, and a marker means someone put it down.
   const block = paneBlock(ws, pane, env.agentAvailable);
+  // A failed plan the machine holds now is the newest answer: over a marker
+  // still saying the pane rises — its plan failed before the marker was
+  // cleared — and over a plan left from before it was made again. A pane put
+  // down stays down by its marker.
+  const rising = block === null || (block.kind === "stopped" && block.by.reason === "waking");
+  if (env.planFailed && rising) return "plan-failed";
   if (block) return block.kind === "stopped" ? "stopped" : block.kind;
-  // A plan outranks a past failure: a rebuild that succeeded is the newer
-  // answer, and leaving the error tile up would offer a retry for something
-  // that already worked.
-  if (env.hasPlan) return "terminal";
-  return env.planFailed ? "plan-failed" : "waiting";
+  return env.hasPlan ? "terminal" : "waiting";
 }

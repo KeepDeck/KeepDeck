@@ -98,7 +98,7 @@ async fn rig() -> Rig {
     let doors = AppDoors::new(sessions.clone(), crate::worktree::RepoLocks::default(), Arc::new(NoStores));
     let lifecycle = Lifecycle::start(Arc::new(doors), claimed(journal.path()));
     link(&sessions, lifecycle.requester());
-    let response = lifecycle.requester().request(|ask| Event::Handshake { ask, deck: deck(&cwd), load: Load::Loaded }).await;
+    let response = lifecycle.requester().request(|ask| Event::Handshake { ask, deck: deck(&cwd), load: Load::Loaded, starts: None }).await;
     assert!(matches!(response, Response::Replied(Answer::Booted { .. })), "{response:?}");
     Rig { sessions, lifecycle, cwd, _journal: journal, _work: work }
 }

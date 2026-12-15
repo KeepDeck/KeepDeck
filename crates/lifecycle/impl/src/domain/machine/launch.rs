@@ -163,28 +163,54 @@ fn unseen_blocked(state: &State, pane: &PaneId) -> Option<Refusal> {
 /// stopping, too — or a launch of it is admitted, no second launch is let
 /// in. A restart with resume waits for the old process to be gone, at most
 /// the stop's own bound. Read at the lease and again at the admission.
-fn pane_busy(state: &State, owner: &LaunchOwner) -> bool {
+pub(super) fn pane_busy(state: &State, owner: &LaunchOwner) -> bool {
     let Some(pane) = owner.pane() else { return false };
     state.sessions.values().any(|row| !row.ended && row.owner.pane() == Some(pane))
         || state.attempts.values().any(|attempt| attempt.owner.pane() == Some(pane))
 }
 
-pub fn lease(state: &mut State, ask: AskId, lease: LeaseAsk, fx: &mut Fx) {
+/// Why a lease for this target would be refused now, if it would: where
+/// the target stands, and — for a launch — the one session its pane may
+/// have at a time.
+pub(super) fn lease_refusal(state: &State, workspace: &WorkspaceId, owner: Option<&LaunchOwner>, dir: Option<&Dir>) -> Option<Refusal> {
+    if let Some(refusal) = blocked(state, workspace, owner, dir) {
+        return Some(refusal);
+    }
+    owner.is_some_and(|owner| pane_busy(state, owner)).then_some(Refusal::Busy)
+}
+
+/// A permit for the lease, if its target may be let in now.
+pub(super) fn try_lease(state: &mut State, lease: LeaseAsk) -> Result<PermitId, Refusal> {
     let (workspace, owner, dir) = match lease {
         LeaseAsk::Launch { workspace, owner, dir } => (workspace, Some(owner), dir),
         LeaseAsk::Arm { workspace, dir } => (workspace, None, Some(dir)),
     };
-    if let Some(refusal) = blocked(state, &workspace, owner.as_ref(), dir.as_ref()) {
-        return refused(fx, ask, refusal);
-    }
-    if owner.as_ref().is_some_and(|owner| pane_busy(state, owner)) {
-        return refused(fx, ask, Refusal::Busy);
+    if let Some(refusal) = lease_refusal(state, &workspace, owner.as_ref(), dir.as_ref()) {
+        return Err(refusal);
     }
     let (n, next) = state.next.permit.next();
     state.next.permit = next;
     let permit = PermitId(n);
     state.permits.insert(permit, Permit { workspace, owner, dir });
-    fx.answer(ask, Answer::Leased { permit });
+    Ok(permit)
+}
+
+/// A lease asked at the door. A pane the machine brings up is let in by its
+/// own start: a lease asked for it from outside would go around it.
+pub fn lease(state: &mut State, ask: AskId, lease: LeaseAsk, fx: &mut Fx) {
+    if state.starts.facts.is_some() && matches!(&lease, LeaseAsk::Launch { owner, .. } if owner.pane().is_some()) {
+        return refused(fx, ask, Refusal::Busy);
+    }
+    match try_lease(state, lease) {
+        Ok(permit) => fx.answer(ask, Answer::Leased { permit }),
+        Err(refusal) => refused(fx, ask, refusal),
+    }
+}
+
+/// A permit given back unspent — by its holder, by its timer, or by the
+/// start that held it.
+pub(super) fn release(state: &mut State, permit: PermitId) {
+    state.permits.remove(&permit);
 }
 
 pub fn admit(state: &mut State, ask: AskId, permit: PermitId, owner: LaunchOwner, dir: Option<Dir>, fx: &mut Fx) {
@@ -193,19 +219,24 @@ pub fn admit(state: &mut State, ask: AskId, permit: PermitId, owner: LaunchOwner
         return refused(fx, ask, Refusal::NotFound);
     }
     let workspace = given.workspace.clone();
-    if let Some(refusal) = blocked(state, &workspace, Some(&owner), dir.as_ref()) {
+    // A pane the machine brings up is admitted only as the launch its start
+    // hands over. Two permits for one pane, both leased before either was
+    // spent: only the first admission goes.
+    let refusal = if state.starts.facts.is_some() && owner.pane().is_some() && !super::start::can_admit(state, permit, &owner) {
+        Some(Refusal::TargetLeaving)
+    } else {
+        blocked(state, &workspace, Some(&owner), dir.as_ref()).or_else(|| pane_busy(state, &owner).then_some(Refusal::Busy))
+    };
+    if let Some(refusal) = refusal {
+        super::start::turned_away(state, permit);
         return refused(fx, ask, refusal);
-    }
-    // Two permits for one pane, both leased before either was spent: only
-    // the first admission goes.
-    if pane_busy(state, &owner) {
-        return refused(fx, ask, Refusal::Busy);
     }
     state.permits.remove(&permit);
     let (n, next) = state.next.attempt.next();
     state.next.attempt = next;
     let attempt = AttemptId(n);
     state.attempts.insert(attempt, Attempt { workspace, owner, dir, by: None });
+    super::start::admitted(state, permit, attempt);
     fx.answer(ask, Answer::Admitted { attempt });
 }
 

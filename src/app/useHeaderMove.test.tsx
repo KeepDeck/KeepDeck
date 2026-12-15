@@ -10,7 +10,7 @@ import { shownFrame } from "./stageFrames.test-support";
 import { createStageGesture, type StageGesture } from "./stageGesture";
 import { GESTURE_TEAM as ASK, trackDoor, zonesDoor, type ZonesDoor } from "./stageGesture.test-support";
 import { createStageMeasure } from "./stageMeasure";
-import { useDeckDragCancel } from "./useDeckDragCancel";
+import { cancelDragOnDeck } from "./deckDragCancel";
 import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
 import type { ZonesAsk } from "../ipc/generated/arrangement/ZonesAsk";
 import type { StageArea } from "../ipc/generated/terminal/StageArea";
@@ -60,6 +60,7 @@ const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 describe("useHeaderMove — a tile moved by its header on the stage, through the app's drag manager", () => {
   let root: Root;
   let drags: DragManager;
+  let stopWatch: () => void;
   let deck: DeckStore;
   let gesture: StageGesture;
   /** Where a pane is asked to take the keyboard. */
@@ -108,17 +109,11 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     );
   }
 
-  /** The deck's own watch over the drag, as the app runs it. */
-  function Watch() {
-    useDeckDragCancel(deck);
-    return null;
-  }
-
   const app = (mounted = true) =>
     createElement(
       AppRuntimeProvider,
       { runtime: { stageGesture: gesture, paneInputFocus: focus } },
-      createElement(DragManagerProvider, { manager: drags }, createElement(Fragment, null, createElement(Watch), mounted ? createElement(Stage) : null)),
+      createElement(DragManagerProvider, { manager: drags }, mounted ? createElement(Stage) : null),
     );
 
   beforeEach(() => {
@@ -144,6 +139,8 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
         viewByWs: { "ws-1": { teamOpen: "team-1" } },
       }),
     );
+    // The deck's own watch over the drag, as the app runs it.
+    stopWatch = cancelDragOnDeck(deck, drags);
     zones = zonesDoor();
     const measure = createStageMeasure();
     measure.set({ area: AREA, n: 1, dock: false });
@@ -169,6 +166,7 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
 
   afterEach(() => {
     act(() => root.unmount());
+    stopWatch();
     // The press let go: the release a cancelled gesture swallows is spent.
     window.dispatchEvent(pointerEvent("pointerup"));
     gesture.dispose();

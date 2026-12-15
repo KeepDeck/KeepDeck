@@ -52,6 +52,20 @@ describe("createCwdArming", () => {
     ]);
   });
 
+  it("plants nothing once the plan it is for no longer stands by the time the lease is in, and lets the lease go", async () => {
+    const r = rig({ kind: "answered", answer: { kind: "leased", permit: 7 } });
+    let stands = true;
+    r.deps.lease.mockImplementationOnce(async () => {
+      r.order.push("lease");
+      stands = false;
+      return { kind: "answered", answer: { kind: "leased", permit: 7 } };
+    });
+    await r.arm("agent-a", REQUEST, () => stands);
+    expect(r.order).toEqual(["lease", "release"]);
+    expect(r.deps.worktrees.armCwd).not.toHaveBeenCalled();
+    expect(r.deps.refusals.record).not.toHaveBeenCalled();
+  });
+
   it("lets the lease go even when the planting throws", async () => {
     const r = rig({ kind: "answered", answer: { kind: "leased", permit: 6 } });
     r.deps.worktrees.armCwd.mockRejectedValueOnce(new Error("disk"));

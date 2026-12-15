@@ -43,6 +43,13 @@ export function pointerOnWindow(): Promise<PointerOnWindow | null> {
   return invoke<PointerOnWindow | null>("pointer_on_window");
 }
 
+/** The person's double-click interval in milliseconds — how long the OS
+ * waits for a click's second (Rust `double_click_interval`, AppKit's own
+ * setting). Null where the OS cannot say. */
+export function doubleClickInterval(): Promise<number | null> {
+  return invoke<number | null>("double_click_interval");
+}
+
 /** The window's phase, as its machine (keepdeck-window) publishes it — Rust
  * `window_subscribe` — on one channel from now: as it stands, then each
  * change of it. Once per page life. */

@@ -1,9 +1,10 @@
 /**
  * The page's connection to the lifecycle machine: the subscription first,
  * then — once the deck has loaded — the boot handshake with the deck as it
- * loaded. The barrier comes down on the handshake; until then the snapshot
- * says it is up, and whatever waits on it waits silently. The app runs one
- * machine for its whole life, so the page connects once.
+ * loaded, and the page's first facts about its panes, which turn the
+ * machine's starts on. The barrier comes down on the handshake; until then
+ * the snapshot says it is up, and whatever waits on it waits silently. The
+ * app runs one machine for its whole life, so the page connects once.
  *
  * The order is the rule this owner exists for: a snapshot the machine
  * sends in answer to the handshake must find the subscription already
@@ -13,11 +14,12 @@ import { deckFactsOf, type DeckFacts, type DeckLoad } from "../../domain/lifecyc
 import type { Workspace } from "../../domain/deck";
 import type { Heard } from "../../ipc/generated/lifecycle/Heard";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
+import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
 import type { LifecycleSnapshot } from "../lifecycleSnapshot";
 
 export interface LifecycleConnectionPorts {
   subscribe(onHeard: (heard: Heard) => void): Promise<void>;
-  handshake(deck: DeckFacts, load: DeckLoad): Promise<Reply>;
+  handshake(deck: DeckFacts, load: DeckLoad, starts: StartFacts): Promise<Reply>;
 }
 
 export interface LifecycleConnectionDeps {
@@ -27,6 +29,9 @@ export interface LifecycleConnectionDeps {
   loaded(): { workspaces: readonly Workspace[]; load: DeckLoad } | null;
   /** Be told when the load settles. */
   subscribeLoaded(listener: () => void): () => void;
+  /** The page's facts about its panes as they stand: read beside the deck
+   * as it loaded. */
+  starts(): StartFacts;
   /** The machine took the handshake: it is up, and has heard the deck. */
   booted(): void;
   /** The machine the page listens to stopped: nothing starts or closes
@@ -66,7 +71,7 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
     });
     const { workspaces, load } = await whenLoaded();
     if (disposed) return;
-    const reply = await deps.ports.handshake(deckFactsOf(workspaces), load);
+    const reply = await deps.ports.handshake(deckFactsOf(workspaces), load, deps.starts());
     if (reply.kind !== "answered") {
       deps.warn(`lifecycle: the boot handshake got no answer (${reply.kind})`);
     } else if (reply.answer.kind === "refused") {

@@ -126,6 +126,29 @@ pub fn pointer_on_window<R: tauri::Runtime>(window: tauri::WebviewWindow<R>) -> 
     })
 }
 
+/// The person's double-click interval, in seconds, as AppKit has it set.
+#[cfg(target_os = "macos")]
+fn double_click_seconds() -> Option<f64> {
+    use objc2::{class, msg_send};
+    let seconds: f64 = unsafe { msg_send![class!(NSEvent), doubleClickInterval] };
+    (seconds.is_finite() && seconds > 0.0).then_some(seconds)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn double_click_seconds() -> Option<f64> {
+    None
+}
+
+/// How long the OS waits for a click's second, in milliseconds — the
+/// person's own setting, for a control whose click and double click do two
+/// things. `None` where the OS cannot say.
+///
+/// SYNC ON PURPOSE, as `pointer_in_window`: AppKit is main-thread only.
+#[tauri::command]
+pub fn double_click_interval() -> Option<f64> {
+    double_click_seconds().map(|seconds| seconds * 1000.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{content_point, within};

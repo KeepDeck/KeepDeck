@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement, Fragment } from "react";
+import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -31,7 +31,7 @@ import { frameDoor, shownFrame, type FrameDoor } from "./stageFrames.test-suppor
 import { createStageGesture, type StageGesture, type StageGestureDeps } from "./stageGesture";
 import { GESTURE_TEAM as ASK, cornerAt, trackAt, zonesDoor, type CornerTracks, type DividerTrack } from "./stageGesture.test-support";
 import { createStageMeasure, type StageMeasures } from "./stageMeasure";
-import { useDeckDragCancel } from "./useDeckDragCancel";
+import { cancelDragOnDeck } from "./deckDragCancel";
 import { useDividerDrag } from "./useDividerDrag";
 
 /** The stage's area as the surface last measured it. */
@@ -160,6 +160,7 @@ const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 describe("useDividerDrag — a divider or a corner dragged on the stage, through the app's drag manager", () => {
   let root: Root;
   let drags: DragManager;
+  let stopWatch: () => void;
   let deck: DeckStore;
   let gesture: StageGesture;
   let frames: FrameDoor;
@@ -227,19 +228,13 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
     );
   }
 
-  /** The deck's own watch over the drag, as the app runs it. */
-  function Watch() {
-    useDeckDragCancel(deck);
-    return null;
-  }
-
   /** The stage as the app mounts it: under the page's drag manager and the
-   * runtime's gesture, the deck watching the drag. */
+   * runtime's gesture. */
   const app = (mounted = true) =>
     createElement(
       AppRuntimeProvider,
       { runtime: { stageGesture: gesture } },
-      createElement(DragManagerProvider, { manager: drags }, createElement(Fragment, null, createElement(Watch), mounted ? createElement(Stage) : null)),
+      createElement(DragManagerProvider, { manager: drags }, mounted ? createElement(Stage) : null),
     );
 
   beforeEach(() => {
@@ -264,6 +259,8 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
         viewByWs: { "ws-1": { teamOpen: "team-1" } },
       }),
     );
+    // The deck's own watch over the drag, as the app runs it.
+    stopWatch = cancelDragOnDeck(deck, drags);
     disposals = [];
     frames = frameDoor();
     measure = createStageMeasure();
@@ -281,6 +278,7 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
 
   afterEach(() => {
     act(() => root.unmount());
+    stopWatch();
     // The press let go: the release a cancelled gesture swallows is spent.
     window.dispatchEvent(pointerEvent("pointerup"));
     gesture.dispose();
@@ -435,7 +433,27 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
     expect(asked.size).toBe(0);
   });
 
-  it("leaves the keyboard in the terminal that held it through a drag and after it: resized, called off, its neighbours minimized", async () => {
+  it("leaves the keyboard in the terminal that held it through a drag and after it: resized, called off, its neighbours minimized by the stage's writer", async () => {
+    // The stage's writer the app runs, over the deck's one queue of
+    // writes, each item asked of an ask door that answers as the machine
+    // does: the resize applied, then the stack's two minimized.
+    const queue = deckQueue(deck);
+    const hints = createHintChannel();
+    disposals.push(queue.dispose, hints.dispose);
+    const outcomes: Outcome[] = [
+      { kind: "applied", step: { kind: "resized" } },
+      { kind: "applied", step: { kind: "minimized", panes: ["pane-2", "pane-3"] } },
+    ];
+    const intents: Intent[] = [];
+    const ask = (_team: string, intent: Intent): Promise<AskAnswer> => {
+      intents.push(intent);
+      const outcome = outcomes.shift();
+      return Promise.resolve(outcome === undefined ? { kind: "fault", fault: { kind: "unreachable", error: "no answer" } } : { kind: "answered", answered: { rev: queue.door.rev, outcome } });
+    };
+    gesture.dispose();
+    gesture = gestureOver(createStageActions(queue.writes, hints, { ask }));
+    act(() => root.render(app()));
+    await settle();
     // The selected member's terminal holds the keyboard: a key is its while
     // its input has the focus.
     const input = document.body.appendChild(document.createElement("textarea"));
@@ -471,16 +489,13 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
     key("Escape");
     expect(gesture.getSnapshot()).toBeNull();
     key("Escape");
-    // Past the stack's least size: its two minimized, as the stage writes
-    // the release's step.
+    // Past the stack's least size: its two minimized by the release's
+    // step, as the stage's writer takes it.
     await draggedTo(160);
     release(160);
     await settle();
-    expect(shapes.map(([, , { intent }]) => intent.kind)).toEqual(["resize", "gestureMinimized"]);
-    act(() => {
-      deck.dispatch({ type: "toggleMinimize", wsId: "ws-1", paneId: "pane-2" });
-      deck.dispatch({ type: "toggleMinimize", wsId: "ws-1", paneId: "pane-3" });
-    });
+    expect(intents.map((intent) => intent.kind)).toEqual(["resize", "gestureMinimized"]);
+    expect(deck.getSnapshot().viewByWs["ws-1"]?.minimized).toEqual(["pane-2", "pane-3"]);
     key("b");
     expect([document.activeElement, typed]).toEqual([input, ["a", "Escape", "b"]]);
   });

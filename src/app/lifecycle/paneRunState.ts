@@ -17,20 +17,22 @@
  * - Whether a fork's launch is bound is the binding lane's verdict: the
  *   first binding it accepts for the pane, before or after the question.
  */
+import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { Discard } from "../../ipc/generated/lifecycle/Discard";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
 import type { SessionKey } from "../../ipc/generated/lifecycle/SessionKey";
-import { ownerRefused, type CommandOwner } from "../lifecycleSnapshot";
+import { ownerRefused, sameCommand, type CommandOwner } from "../lifecycleSnapshot";
 import type { Built } from "./continuationPlans";
+import type { StartSteps } from "./startSteps";
 
 export interface RunStatePorts {
   /** Build the fork plan of `pane` from `source`, into `cwd`, as its own
    * ask's `draft` says, through the plugin's fork hook — the scaffolding it
    * declared, under its plugin; or why it was not built. */
-  buildFork(args: { workspace: string; pane: string; source: SessionKey; cwd: string; draft: unknown }): Promise<Built<Discard>>;
+  buildFork(args: { workspace: string; pane: string; source: SessionKey; cwd: string; draft: unknown; plan: CommandId }): Promise<Built<Discard>>;
   /** Build the plan that resumes `source` in `pane`, as its own ask's
    * `draft` says; or why it was not built. */
-  buildResume(args: { workspace: string; pane: string; source: SessionKey; draft: unknown }): Promise<Built<null>>;
+  buildResume(args: { workspace: string; pane: string; source: SessionKey; draft: unknown; plan: CommandId }): Promise<Built<null>>;
   /** End a pane's plan and the secrets in it; a build still running for it
    * lands nowhere. */
   dropPlan(pane: string): void;
@@ -38,10 +40,17 @@ export interface RunStatePorts {
    * over: its session slot, and — for a process replaced in place — the
    * terminal it was shown in. */
   letGo(args: { workspace: string; pane: string; replacedInPlace: boolean }): Promise<void>;
+  /** The machine's command that opened the pane's process, while the page
+   * holds it. */
+  opened(pane: string): CommandId | null;
+  /** Whether the pane's slot holds no process at all. */
+  slotFree(pane: string): boolean;
   /** The bindings the binding lane accepted. */
   bindings: { subscribe(listener: (bound: { paneId: string }) => void): () => void };
   /** Tell the machine the fork step's hook call has ended. */
   hookEnded(op: number): void;
+  /** The owner of a start's steps. */
+  steps: Pick<StartSteps, "carry">;
 }
 
 export interface PaneRunState {
@@ -52,6 +61,10 @@ export interface PaneRunState {
 }
 
 const DONE: Outcome = { kind: "applied", revision: null };
+/** Nothing of what the command names was there to act on. */
+const UNCHANGED: Outcome = { kind: "unchanged", revision: null };
+/** The launch the command ends is not the slot's: another took its place. */
+const REPLACED: Outcome = ownerRefused({ kind: "gone", what: "agent" });
 
 export function createPaneRunState(ports: RunStatePorts): PaneRunState {
   /** Each build's pane, by the operation's id. */
@@ -82,17 +95,34 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
     return built;
   }
 
+  /** What a command named by the launch it ends finds in the pane's slot,
+   * to act on only that launch: none, when no process is there at all —
+   * nothing to act on; or the refusal of one another launch replaced. */
+  function notOwn(pane: string, expected: CommandId | undefined): Outcome | null {
+    if (expected === undefined || sameCommand(ports.opened(pane), expected)) return null;
+    return ports.slotFree(pane) ? UNCHANGED : REPLACED;
+  }
+
   const runState: CommandOwner = {
-    async carry({ id, cmd }) {
+    async carry(due) {
+      const step = ports.steps.carry(due);
+      if (step) return step;
+      const { id, cmd } = due;
       switch (cmd.kind) {
-        case "retire":
+        case "retire": {
+          const other = notOwn(cmd.pane, cmd.expectedOpen);
+          if (other) return other;
           ports.dropPlan(cmd.pane);
           return DONE;
-        case "release":
+        }
+        case "release": {
+          const other = notOwn(cmd.pane, cmd.expectedOpen);
+          if (other) return other;
           await ports.letGo({ workspace: cmd.workspace, pane: cmd.pane, replacedInPlace: cmd.inPlace });
           return DONE;
+        }
         case "prepareResume": {
-          const built = await buildFor(id.op, cmd.pane, () => ports.buildResume({ workspace: cmd.workspace, pane: cmd.pane, source: cmd.source, draft: cmd.draft }));
+          const built = await buildFor(id.op, cmd.pane, () => ports.buildResume({ workspace: cmd.workspace, pane: cmd.pane, source: cmd.source, draft: cmd.draft, plan: id }));
           return built.kind === "refused" ? ownerRefused(built.why) : DONE;
         }
         case "dropBuild": {
@@ -117,7 +147,7 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
       // machine's rollback takes it back from these lists.
       let built: Built<Discard>;
       try {
-        built = await buildFor(id.op, cmd.pane, () => ports.buildFork({ workspace: cmd.workspace, pane: cmd.pane, source: cmd.source, cwd: cmd.cwd, draft: cmd.draft }));
+        built = await buildFor(id.op, cmd.pane, () => ports.buildFork({ workspace: cmd.workspace, pane: cmd.pane, source: cmd.source, cwd: cmd.cwd, draft: cmd.draft, plan: id }));
       } finally {
         ports.hookEnded(id.op);
       }

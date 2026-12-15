@@ -5,6 +5,7 @@ import type { Forgotten } from "./Forgotten";
 import type { Outcome } from "./Outcome";
 import type { Refusal } from "./Refusal";
 import type { Reply } from "./Reply";
+import type { StartProjection } from "./StartProjection";
 import type { Versioned } from "./Versioned";
 
 export const forgotten: Forgotten = {
@@ -99,6 +100,15 @@ export const refusals: Refusal[] = [
     "kind": "archived"
   },
   {
+    "kind": "alreadyUp"
+  },
+  {
+    "kind": "agentUnavailable"
+  },
+  {
+    "kind": "provisioning"
+  },
+  {
     "kind": "sessionsDown"
   },
   {
@@ -158,6 +168,20 @@ export const replies: Reply[] = [
         1
       ],
       "kind": "booted"
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
+      "action": "handled",
+      "kind": "exitObserved"
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
+      "action": "leave",
+      "kind": "exitObserved"
     },
     "kind": "answered"
   },
@@ -246,6 +270,33 @@ export const replies: Reply[] = [
     "answer": {
       "kind": "refused",
       "refusal": {
+        "kind": "alreadyUp"
+      }
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
+      "kind": "refused",
+      "refusal": {
+        "kind": "agentUnavailable"
+      }
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
+      "kind": "refused",
+      "refusal": {
+        "kind": "provisioning"
+      }
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
+      "kind": "refused",
+      "refusal": {
         "kind": "sessionsDown"
       }
     },
@@ -315,6 +366,14 @@ export const outcomes: Outcome[] = [
     "revision": 4
   },
   {
+    "kind": "seated",
+    "panes": [
+      "pane-4",
+      "pane-6"
+    ],
+    "revision": 5
+  },
+  {
     "kind": "unchanged",
     "revision": null
   },
@@ -337,6 +396,100 @@ export const outcomes: Outcome[] = [
       "plugin": "keepdeck.cli-a"
     },
     "kind": "forked"
+  },
+  {
+    "kind": "start",
+    "result": {
+      "kind": "probed",
+      "result": "missing"
+    }
+  },
+  {
+    "kind": "start",
+    "result": {
+      "kind": "prepared",
+      "result": {
+        "kind": "ready",
+        "plan": {
+          "index": 0,
+          "op": 9
+        }
+      }
+    }
+  },
+  {
+    "kind": "start",
+    "result": {
+      "kind": "prepared",
+      "result": {
+        "kind": "failed"
+      }
+    }
+  },
+  {
+    "kind": "start",
+    "result": {
+      "kind": "stale",
+      "seq": 4
+    }
+  },
+  {
+    "kind": "start",
+    "result": {
+      "kind": "measured",
+      "result": {
+        "cols": 120,
+        "epoch": 5,
+        "kind": "grid",
+        "rows": 40
+      }
+    }
+  },
+  {
+    "kind": "start",
+    "result": {
+      "kind": "measured",
+      "result": {
+        "epoch": 5,
+        "kind": "notYet",
+        "missing": "cell"
+      }
+    }
+  },
+  {
+    "kind": "start",
+    "result": {
+      "kind": "measured",
+      "result": {
+        "code": "claimed",
+        "epoch": 5,
+        "kind": "fault"
+      }
+    }
+  },
+  {
+    "kind": "start",
+    "result": {
+      "kind": "handedOff",
+      "open": {
+        "index": 0,
+        "op": 9
+      }
+    }
+  },
+  {
+    "kind": "start",
+    "result": {
+      "kind": "registry",
+      "result": "live"
+    }
+  },
+  {
+    "kind": "start",
+    "result": {
+      "kind": "registry",
+      "result": "noRegistry"
+    }
   }
 ];
 
@@ -539,12 +692,50 @@ export const dues: Due[] = [
   },
   {
     "cmd": {
+      "kind": "markSuspended",
+      "pane": "pane-1",
+      "putBack": true,
+      "workspace": "ws-a"
+    },
+    "id": {
+      "index": 14,
+      "op": 1
+    },
+    "owner": "deck"
+  },
+  {
+    "cmd": {
       "kind": "clearSuspended",
       "pane": "pane-1",
       "workspace": "ws-a"
     },
     "id": {
-      "index": 14,
+      "index": 15,
+      "op": 1
+    },
+    "owner": "deck"
+  },
+  {
+    "cmd": {
+      "conversation": {
+        "agent": "cli-a",
+        "session": "s-1"
+      },
+      "edit": "beginManual",
+      "expected": {
+        "kind": "parked"
+      },
+      "kind": "setWake",
+      "target": {
+        "input": 3,
+        "instance": "ws-a#1",
+        "pane": "pane-1",
+        "run": 2,
+        "workspace": "ws-a"
+      }
+    },
+    "id": {
+      "index": 16,
       "op": 1
     },
     "owner": "deck"
@@ -556,7 +747,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 15,
+      "index": 17,
       "op": 1
     },
     "owner": "boards"
@@ -567,7 +758,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 16,
+      "index": 18,
       "op": 1
     },
     "owner": "boards"
@@ -581,7 +772,7 @@ export const dues: Due[] = [
       ]
     },
     "id": {
-      "index": 17,
+      "index": 19,
       "op": 1
     },
     "owner": "boards"
@@ -593,7 +784,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 18,
+      "index": 20,
       "op": 1
     },
     "owner": "mail"
@@ -607,7 +798,7 @@ export const dues: Due[] = [
       ]
     },
     "id": {
-      "index": 19,
+      "index": 21,
       "op": 1
     },
     "owner": "mail"
@@ -619,7 +810,111 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 20,
+      "index": 22,
+      "op": 1
+    },
+    "owner": "runState"
+  },
+  {
+    "cmd": {
+      "dir": "/wt/kd-app-1",
+      "kind": "probeDir",
+      "target": {
+        "input": 3,
+        "instance": "ws-a#1",
+        "pane": "pane-1",
+        "run": 2,
+        "workspace": "ws-a"
+      }
+    },
+    "id": {
+      "index": 23,
+      "op": 1
+    },
+    "owner": "runState"
+  },
+  {
+    "cmd": {
+      "cwd": "/wt/kd-app-1",
+      "kind": "preparePlan",
+      "mode": {
+        "kind": "resume",
+        "origin": "restore",
+        "retry": false,
+        "source": {
+          "agent": "cli-a",
+          "session": "s-1"
+        }
+      },
+      "target": {
+        "input": 3,
+        "instance": "ws-a#1",
+        "pane": "pane-1",
+        "run": 2,
+        "workspace": "ws-a"
+      }
+    },
+    "id": {
+      "index": 24,
+      "op": 1
+    },
+    "owner": "runState"
+  },
+  {
+    "cmd": {
+      "epoch": 5,
+      "kind": "measure",
+      "pass": {
+        "kind": "after",
+        "permit": 2
+      },
+      "plan": {
+        "index": 0,
+        "op": 4
+      },
+      "target": {
+        "input": 3,
+        "instance": "ws-a#1",
+        "pane": "pane-1",
+        "run": 2,
+        "workspace": "ws-a"
+      }
+    },
+    "id": {
+      "index": 25,
+      "op": 1
+    },
+    "owner": "runState"
+  },
+  {
+    "cmd": {
+      "cols": 120,
+      "dir": "/wt/kd-app-1",
+      "epoch": 5,
+      "kind": "openPane",
+      "mode": {
+        "kind": "fresh"
+      },
+      "owner": {
+        "kind": "pane",
+        "pane": "pane-1"
+      },
+      "permit": 2,
+      "plan": {
+        "index": 0,
+        "op": 4
+      },
+      "rows": 40,
+      "target": {
+        "input": 3,
+        "instance": "ws-a#1",
+        "pane": "pane-1",
+        "run": 2,
+        "workspace": "ws-a"
+      }
+    },
+    "id": {
+      "index": 26,
       "op": 1
     },
     "owner": "runState"
@@ -632,7 +927,65 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 21,
+      "index": 27,
+      "op": 1
+    },
+    "owner": "runState"
+  },
+  {
+    "cmd": {
+      "expectedOpen": {
+        "index": 0,
+        "op": 6
+      },
+      "kind": "retire",
+      "pane": "pane-1",
+      "workspace": "ws-a"
+    },
+    "id": {
+      "index": 28,
+      "op": 1
+    },
+    "owner": "runState"
+  },
+  {
+    "cmd": {
+      "expectedOpen": {
+        "index": 0,
+        "op": 6
+      },
+      "inPlace": true,
+      "kind": "release",
+      "pane": "pane-1",
+      "workspace": "ws-a"
+    },
+    "id": {
+      "index": 29,
+      "op": 1
+    },
+    "owner": "runState"
+  },
+  {
+    "cmd": {
+      "kind": "readRegistry",
+      "open": {
+        "index": 0,
+        "op": 6
+      },
+      "source": {
+        "agent": "cli-a",
+        "session": "s-1"
+      },
+      "target": {
+        "input": 3,
+        "instance": "ws-a#1",
+        "pane": "pane-1",
+        "run": 2,
+        "workspace": "ws-a"
+      }
+    },
+    "id": {
+      "index": 30,
       "op": 1
     },
     "owner": "runState"
@@ -651,7 +1004,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 22,
+      "index": 31,
       "op": 1
     },
     "owner": "runState"
@@ -662,7 +1015,7 @@ export const dues: Due[] = [
       "op": 3
     },
     "id": {
-      "index": 23,
+      "index": 32,
       "op": 1
     },
     "owner": "runState"
@@ -675,7 +1028,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 24,
+      "index": 33,
       "op": 1
     },
     "owner": "runState"
@@ -688,7 +1041,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 25,
+      "index": 34,
       "op": 1
     },
     "owner": "notices"
@@ -708,7 +1061,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 26,
+      "index": 35,
       "op": 1
     },
     "owner": "forkStep"
@@ -719,7 +1072,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 27,
+      "index": 36,
       "op": 1
     },
     "owner": "plugins"
@@ -779,12 +1132,19 @@ export const versioned: Versioned = {
       }
     },
     "open": true,
+    "operations": {
+      "begunBelow": 3,
+      "open": [
+        2
+      ]
+    },
     "panes": {
       "pane-1": "live",
       "pane-2": "leaving",
       "pane-3": "live"
     },
     "sessionsDown": false,
+    "starts": null,
     "teams": {
       "team-1": "live",
       "team-r": "live"
@@ -794,4 +1154,51 @@ export const versioned: Versioned = {
     }
   },
   "version": 7
+};
+
+export const starts: StartProjection = {
+  "panes": {
+    "pane-1": {
+      "canWake": false,
+      "cause": "inactive",
+      "failedBuild": null,
+      "missingDir": null,
+      "occupied": null,
+      "permit": null,
+      "reach": {
+        "kind": "down",
+        "why": "workspace-closed"
+      },
+      "run": null,
+      "wakeFailed": null
+    },
+    "pane-2": {
+      "canWake": false,
+      "cause": "running",
+      "failedBuild": null,
+      "missingDir": null,
+      "occupied": null,
+      "permit": null,
+      "reach": {
+        "kind": "running"
+      },
+      "run": null,
+      "wakeFailed": null
+    },
+    "pane-3": {
+      "canWake": false,
+      "cause": "inactive",
+      "failedBuild": null,
+      "missingDir": null,
+      "occupied": null,
+      "permit": null,
+      "reach": {
+        "kind": "down",
+        "why": "workspace-closed"
+      },
+      "run": null,
+      "wakeFailed": null
+    }
+  },
+  "seq": 2
 };

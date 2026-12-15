@@ -6,12 +6,14 @@ import { act, createElement, type FunctionComponent } from "react";
 import { createRoot } from "react-dom/client";
 import type { Deck } from "./deck";
 
-/** Render `View` in the deck's page, inside its runtime's provider, as the
- * app's root does; how to take it down. */
+/** Render `View` in the deck's page, inside its runtime's provider and its
+ * drag manager's, as the app's root does; how to take it down. */
 export async function renderInPage(d: Deck, View: FunctionComponent): Promise<() => void> {
   const { AppRuntimeProvider } = await import("../../app/runtimeContext");
+  const { DragManagerProvider } = await import("../../ui/dragManager");
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () => root.render(createElement(AppRuntimeProvider, { runtime: d.runtime }, createElement(View))));
+  const page = createElement(DragManagerProvider, { manager: d.runtime.drags }, createElement(View));
+  await act(async () => root.render(createElement(AppRuntimeProvider, { runtime: d.runtime }, page)));
   return () => act(() => root.unmount());
 }
 

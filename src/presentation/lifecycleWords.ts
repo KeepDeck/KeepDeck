@@ -10,6 +10,7 @@ import { TEAM_FULL_MESSAGE } from "../domain/deck";
 import { ownerRefusalOf, type IntentOutcome, type NoAnswer, type OwnerRefusal, type Refusal, type Standing } from "../domain/lifecycle";
 import { sessionHeldText } from "./resumeWords";
 import { roleRefusalWords } from "./rosterWords";
+import type { WakeFailure } from "../ipc/generated/lifecycle/WakeFailure";
 
 export function refusalText(refusal: Refusal): string {
   switch (refusal.kind) {
@@ -31,6 +32,12 @@ export function refusalText(refusal: Refusal): string {
       return "It is on its way out.";
     case "archived":
       return "Its workspace is archived.";
+    case "alreadyUp":
+      return "It is already running.";
+    case "agentUnavailable":
+      return "No installed agent can start it.";
+    case "provisioning":
+      return "Its team's folder is not made yet.";
     case "sessionsDown":
       return "KeepDeck lost control of its sessions — nothing starts until it restarts.";
     case "forkStepExpired":
@@ -94,6 +101,20 @@ export function intentOutcomeText(outcome: IntentOutcome): string | null {
       return refusalText(outcome.refusal);
     case "unanswered":
       return noAnswerText(outcome.reply);
+  }
+}
+
+/** What the card of a wake by request that failed says, by what of it
+ * failed: for its plan, its attempt's own why when the build gave one that
+ * says anything — a blank one is no why. */
+export function wakeFailedText(failed: WakeFailure, why: string | null): string {
+  switch (failed) {
+    case "plan":
+      return why !== null && why.trim() !== "" ? why : "Its resume plan could not be prepared.";
+    case "folder":
+      return "Its folder could not be looked at.";
+    case "folderGone":
+      return "Its folder is gone.";
   }
 }
 

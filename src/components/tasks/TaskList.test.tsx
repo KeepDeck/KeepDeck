@@ -46,9 +46,8 @@ function drawn(
         hover: null,
         folds: null,
         onFoldEpic: vi.fn(),
-        onArm: vi.fn(),
+        onPress: vi.fn(),
         onHover: vi.fn(),
-        onDrop: vi.fn(),
         onSelect: vi.fn(),
         onFold: vi.fn(),
         onLabel: vi.fn(),
@@ -94,19 +93,15 @@ describe("TaskList", () => {
     expect(onFold).toHaveBeenCalledWith("todo");
   });
 
-  it("takes a drop on the pinned heading as its group does, and keeps it the pointer's alone", () => {
-    const onDrop = vi.fn();
+  it("names its group to a drop from the pinned heading as the group does, and keeps it the pointer's alone", () => {
     const onHover = vi.fn();
-    drawn(waiting(), { onDrop, onHover });
-    // At the top it lies right over the first heading, so a release there
-    // reaches it, not the heading under it.
+    drawn(waiting(), { onHover });
+    // At the top it lies right over the first heading, so the pointer there
+    // is over it, not over the heading under it — and a release drops on
+    // the group it names.
     const pinned = present(host.querySelector<HTMLButtonElement>(".tasks__list-pinned .tasks__group"), "element \".tasks__list-pinned .tasks__group\"");
-    act(() => {
-      pinned.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
-      pinned.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
-    });
+    act(() => void pinned.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));
     expect(onHover).toHaveBeenCalledWith("blocked");
-    expect(onDrop).toHaveBeenCalledWith("blocked");
     // The real heading is the one the keyboard and a reader reach.
     expect(pinned.getAttribute("aria-hidden")).toBe("true");
     expect(pinned.tabIndex).toBe(-1);

@@ -119,7 +119,6 @@ impl OnceRunner {
         args: &[String],
         env: &[(String, String)],
         budget: Duration,
-        poll: Duration,
     ) -> OnceOutcome {
         let before = self.seen(key).map(|last| last.count).unwrap_or(0);
         let lock = self.locks.for_key(key.to_string());
@@ -134,12 +133,7 @@ impl OnceRunner {
         for (name, value) in env {
             command.env(name, value);
         }
-        let (ok, said) = match crate::run_bounded::run_bounded(
-            &mut command,
-            budget,
-            poll,
-            16 * 1024,
-        ) {
+        let (ok, said) = match crate::run_bounded::run_bounded(&mut command, budget, 16 * 1024) {
             // Told apart on purpose: a refusal is instant and names a bad
             // request, while a timeout means it ran and would not stop.
             // Reporting the first as the second sends a reader hunting a
@@ -250,11 +244,10 @@ pub(crate) fn refuse_command(command: &str) -> Option<String> {
     None
 }
 
-/// How long one handed-over run may take, and how often its exit is polled.
+/// How long one handed-over run may take.
 /// Generous on purpose: the host cannot know what the caller asked for, and
 /// a kill here should mean "hung", never "slower than we guessed".
 const RUN_BUDGET: Duration = Duration::from_secs(120);
-const RUN_POLL: Duration = Duration::from_millis(250);
 
 /// Perform work a plugin handed over: run `command` once per `key` at a
 /// time, and answer how it went.
@@ -290,7 +283,7 @@ pub async fn exec_run_once(
     // State because a State cannot cross into a blocking task.
     let runner = runner.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        runner.run(&key, &program, &args, &env, RUN_BUDGET, RUN_POLL)
+        runner.run(&key, &program, &args, &env, RUN_BUDGET)
     })
     .await
     .map_err(|e| e.to_string())
@@ -311,12 +304,11 @@ mod tests {
     }
 
     const BUDGET: Duration = Duration::from_secs(20);
-    const POLL: Duration = Duration::from_millis(10);
 
     #[test]
     fn a_run_reports_what_it_did() {
         let runner = OnceRunner::new();
-        let out = runner.run("k", &sh(), &args("exit 0"), &[], BUDGET, POLL);
+        let out = runner.run("k", &sh(), &args("exit 0"), &[], BUDGET);
         assert!(out.ran, "the only caller must have run it");
         assert!(out.ok);
         assert_eq!(out.said, "", "a successful run says nothing back");
@@ -325,7 +317,7 @@ mod tests {
     #[test]
     fn a_failing_run_carries_its_tail_back() {
         let runner = OnceRunner::new();
-        let out = runner.run("k", &sh(), &args("echo nope >&2; exit 3"), &[], BUDGET, POLL);
+        let out = runner.run("k", &sh(), &args("echo nope >&2; exit 3"), &[], BUDGET);
         assert!(out.ran);
         assert!(!out.ok);
         assert!(out.said.contains("nope"), "tail lost: {:?}", out.said);
@@ -341,7 +333,6 @@ mod tests {
             &args(r#"[ "$KD_PROBE" = here ] || exit 7"#),
             &env,
             BUDGET,
-            POLL,
         );
         assert!(out.ok, "env did not reach the child: {:?}", out.said);
     }
@@ -365,7 +356,7 @@ mod tests {
             let started = started.clone();
             hands.push(std::thread::spawn(move || {
                 started.fetch_add(1, Ordering::SeqCst);
-                runner.run("same", &sh(), &args(&script), &[], BUDGET, POLL)
+                runner.run("same", &sh(), &args(&script), &[], BUDGET)
             }));
         }
         let outcomes: Vec<OnceOutcome> = hands.into_iter().map(|h| h.join().expect("thread")).collect();
@@ -386,8 +377,8 @@ mod tests {
         // Single-flight, not run-once-ever: the caller re-judged the world
         // before asking, and this module has no standing to refuse it.
         let runner = OnceRunner::new();
-        let first = runner.run("k", &sh(), &args("exit 0"), &[], BUDGET, POLL);
-        let second = runner.run("k", &sh(), &args("exit 0"), &[], BUDGET, POLL);
+        let first = runner.run("k", &sh(), &args("exit 0"), &[], BUDGET);
+        let second = runner.run("k", &sh(), &args("exit 0"), &[], BUDGET);
         assert!(first.ran && second.ran, "a finished run must not block a later one");
     }
 
@@ -431,8 +422,8 @@ mod tests {
     #[test]
     fn different_keys_do_not_wait_for_each_other() {
         let runner = OnceRunner::new();
-        let a = runner.run("a", &sh(), &args("exit 0"), &[], BUDGET, POLL);
-        let b = runner.run("b", &sh(), &args("exit 0"), &[], BUDGET, POLL);
+        let a = runner.run("a", &sh(), &args("exit 0"), &[], BUDGET);
+        let b = runner.run("b", &sh(), &args("exit 0"), &[], BUDGET);
         assert!(a.ran && b.ran);
     }
 }

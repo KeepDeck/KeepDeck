@@ -9,13 +9,14 @@ import type { Published } from "../../ipc/generated/tasks/Published";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { TasksDialog } from "./TasksDialog";
-import { CLICK_AFTER_DRAG_MS } from "../../presentation/tasks/rowDrag";
 import { heldAt, publishedFacts, shownAt } from "../../presentation/tasks/published.test-support";
 import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
 import { FIELD_WORDS, LADDER_WORDS, POOL_LABEL } from "../../presentation/tasks";
 import type { Workspace } from "../../domain/deck";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
+import { createDragManager, DragManagerProvider } from "../../ui/dragManager";
+import { pointerEvent } from "../../ui/dragManager.test-support";
 
 // The dialog over the boards as the page holds them: a feed shown what the
 // boards' machines published (`feedExamples.ts`), the doors doubled at the
@@ -104,7 +105,7 @@ const groupHeading = (label: string) =>
     (h) => h.querySelector(".tasks__group-label")?.textContent === label,
   ), "task group matching label");
 const pointerAt = (type: string, target: EventTarget, x: number, y: number) =>
-  target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 }));
+  target.dispatchEvent(pointerEvent(type, { clientX: x, clientY: y }));
 const menuOf = (id: string) => present(document.querySelector<HTMLButtonElement>(`aside[aria-label="Task ${id}"] button[aria-label="More for ${id}"]`), `${id}'s menu`);
 const menuItem = (label: string) =>
   present(Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((b) => b.textContent?.includes(label)), `menu item "${label}"`);
@@ -150,6 +151,8 @@ function heardDelta(n: number, life: number, from: number): Published {
  * which takes the next workspace. The boards are on. */
 function mount(rig: ReturnType<typeof boardRig>, initial: Workspace | null = teamedWorkspaces()[0], strict = false, onClose = vi.fn()) {
   let workspace = initial;
+  // The page's one drag manager, as the app's root hands it.
+  const drags = createDragManager();
   const render = (next?: Workspace) => {
     if (next) workspace = next;
     const dialog = createElement(TasksDialog, {
@@ -165,7 +168,8 @@ function mount(rig: ReturnType<typeof boardRig>, initial: Workspace | null = tea
       onClose,
       epicFolds: epicFolds(() => void render()),
     });
-    return act(() => root.render(strict ? createElement(StrictMode, null, dialog) : dialog));
+    const page = createElement(DragManagerProvider, { manager: drags }, dialog);
+    return act(() => root.render(strict ? createElement(StrictMode, null, page) : page));
   };
   return render;
 }
@@ -692,11 +696,6 @@ describe("TasksDialog", () => {
   it("a release after a drag opens nothing; a press that does not travel is a click that opens the row", async () => {
     const rig = boardRig();
     await shown(shownAt(1, 9), rig);
-    vi.useFakeTimers({ toFake: ["Date"] });
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
-    vi.setSystemTime(new Date(1_000));
     act(() => void pointerAt("pointerdown", rowOpen("Write the whole brief"), 10, 10));
     await flush();
     act(() => void pointerAt("pointermove", window, 40, 40));
@@ -704,30 +703,41 @@ describe("TasksDialog", () => {
     act(() => void pointerAt("pointerover", groupHeading("In progress"), 40, 300));
     await flush();
     // Release over In progress: the move is asked, the flight ends, the
-    // click that follows the release opens nothing.
-    act(() => void pointerAt("pointerup", groupHeading("In progress"), 40, 300));
-    await flush();
-    act(() => rowOpen("Write the whole brief").click());
+    // click the release makes opens nothing.
+    act(() => {
+      pointerAt("pointerup", groupHeading("In progress"), 40, 300);
+      rowOpen("Write the whole brief").click();
+    });
     await flush();
     expect(rig.intents).toEqual([{ kind: "change", id: "task-1", changes: [{ kind: "status", to: "in-progress" }] }]);
     expect(document.querySelector(".tasks__ghost")).toBeNull();
     expect(focus).toBeNull();
 
     // A press that does not travel is a click: the row opens.
-    vi.setSystemTime(new Date(1_000 + CLICK_AFTER_DRAG_MS));
     act(() => {
       pointerAt("pointerdown", rowOpen("Review the brief"), 10, 10);
       pointerAt("pointerup", rowOpen("Review the brief"), 10, 10);
+      rowOpen("Review the brief").click();
     });
-    await flush();
-    act(() => rowOpen("Review the brief").click());
     await flush();
     expect(focus).toBe("task-2");
   });
 
+  it("a press not yet a drag leaves Escape to the dialog: it peels the dialog's layer, and nothing flies", async () => {
+    const onClose = vi.fn();
+    await shown(shownAt(1, 9), boardRig(), teamedWorkspaces()[0], false, onClose);
+    act(() => void pointerAt("pointerdown", rowOpen("Review the brief"), 10, 10));
+    await flush();
+    escapeOn();
+    await flush();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(document.querySelector(".tasks__ghost")).toBeNull();
+  });
+
   it("Escape puts a drag back — nothing moves, nothing closes, and the release's click opens nothing", async () => {
     const rig = boardRig();
-    await shown(shownAt(1, 9), rig);
+    const onClose = vi.fn();
+    await shown(shownAt(1, 9), rig, teamedWorkspaces()[0], false, onClose);
     act(() => void pointerAt("pointerdown", rowOpens()[0], 10, 10));
     await flush();
     act(() => void pointerAt("pointermove", window, 40, 40));
@@ -743,6 +753,7 @@ describe("TasksDialog", () => {
     await flush();
     expect(focus).toBeNull();
     expect(rig.intents).toEqual([]);
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("under StrictMode one release is one move: the drop's IO runs outside any React updater", async () => {
@@ -757,6 +768,7 @@ describe("TasksDialog", () => {
     });
     await flush();
     act(() => {
+      pointerAt("pointerover", groupHeading("Done"), 300, 40);
       pointerAt("pointerup", groupHeading("Done"), 300, 40);
     });
     await flush();

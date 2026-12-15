@@ -32,9 +32,10 @@ import { probeChrome } from "../../app/arrangementFeed";
 import type { AppRuntime } from "../../app/runtime";
 import { shownFrame } from "../../app/stageGesture";
 import { dockColumn, dockFactsOf } from "../../presentation/stage/dockColumn";
+import { layoutOf, sends } from "../../presentation/terminal/surfaceLayout";
 import { BRIDGE_ENV, type SpawnPlan } from "../../app/spawnSpecs/plans";
 import { px, readStyles, ruleBody, styledDocument } from "../../styles/testSupport";
-import { callsOf, type Host } from "./host";
+import { answersTo, callsOf, type Host } from "./host";
 import { STUB_AGENT, STUB_PLUGIN_ID, stubPlugin, type StubAgentControl } from "./stubPlugin";
 import { displayed } from "./terminals";
 
@@ -202,6 +203,18 @@ export interface Deck {
   /** Whether the machine, as the page last heard it, has no operation's
    * command still out to the page. */
   settled(): boolean;
+  /** Whether the machine, as the page last heard it, holds the newest set
+   * of facts the page made of its panes. */
+  factsTaken(): boolean;
+  /** Whether every operation the machine took from `mark` on the tape is
+   * over, as the page last heard the machine say it: its work done and its
+   * entry off the journal. One taken before the app's current launch counts
+   * only if that launch restored it — over before, or never journaled, it
+   * is not owed. Over says nothing of how it went. */
+  over(mark: number): boolean;
+  /** The operations the app's current launch restored from the journal, as
+   * its boot answered — null until it has. */
+  restored(): number[] | null;
   /** The first workspace's phase as the page last heard the machine say it. */
   workspacePhase(): string | null;
   /** The window's phase as the harness last heard the window's machine say
@@ -331,6 +344,40 @@ function lastSnapshot(host: Host): object | null {
     if (typeof snapshot === "object" && snapshot !== null) return snapshot;
   }
   return null;
+}
+
+/** The operation an answer of the machine's says it took, if it took one. */
+function opTaken(reply: unknown): number[] {
+  const answer = typeof reply === "object" && reply !== null && Reflect.get(reply, "kind") === "answered" ? Reflect.get(reply, "answer") : null;
+  const op = typeof answer === "object" && answer !== null && Reflect.get(answer, "kind") === "accepted" ? Reflect.get(answer, "op") : null;
+  return typeof op === "number" ? [op] : [];
+}
+
+/** The operations the app's current launch restored from the journal, as
+ * its boot answered — null until it has. */
+function restoredBy(host: Host): number[] | null {
+  for (const reply of answersTo(host, "lifecycle_boot_handshake", host.launchedAt())) {
+    const answer = typeof reply === "object" && reply !== null && Reflect.get(reply, "kind") === "answered" ? Reflect.get(reply, "answer") : null;
+    const finishing = typeof answer === "object" && answer !== null && Reflect.get(answer, "kind") === "booted" ? Reflect.get(answer, "finishing") : null;
+    if (Array.isArray(finishing)) return finishing.filter((op): op is number => typeof op === "number");
+  }
+  return null;
+}
+
+/** The operations the machine took from `mark` on the tape, by the numbers
+ * the app's current launch knows them by: one taken in an earlier launch
+ * only if this one restored it from the journal, under the number it had —
+ * null while the launch has not said what it restored. */
+function takenSince(host: Host, mark: number): number[] | null {
+  const taken = (from: number) => answersTo(host, "lifecycle_intent", from).flatMap(opTaken);
+  const launched = host.launchedAt();
+  if (mark >= launched) return taken(mark);
+  const restored = restoredBy(host);
+  if (restored === null) return null;
+  const now = taken(launched);
+  const since = taken(mark);
+  const before = since.slice(0, since.length - now.length);
+  return [...before.filter((op) => restored.includes(op)), ...now];
 }
 
 /** Whether `value` reads as a team's shape, as the arrangement's snapshot
@@ -683,25 +730,32 @@ export async function startDeck(
       })
       .map((laid, i) => ({ ...laid, rect: { x: 0, y: i * area.height, ...boxOf(laid.form, area) } }));
   };
-  // None until a pane has a terminal: a scenario that lays out terminals
-  // of its own is not laid over.
-  let laidOut: string | null = null;
+  /** The key of the layout sent last; none until a pane has a terminal: a
+   * scenario that lays out terminals of its own is not laid over. */
+  let sent: string | null = null;
   let epoch = 0;
   /** Lay out the deck's panes' terminals as `lay` says — under `"tiles"`
    * with the stage's area as measured — held while a divider's gesture
-   * holds them, as the page's surface does, whenever that changes: the
-   * display shows what each prints. */
+   * holds them, whenever that changes: the display shows what each prints.
+   * The page's surface makes and sends the layout: each view's hole as
+   * this measures it — shown, off any stage, taking input — and nothing
+   * over them. */
   const layOut = () => {
     const area = lay === "tiles" ? (runtime.stageMeasure.current()?.area ?? null) : null;
     const views = lay === "tiles" ? onTiles(area) : inRects();
-    const held = runtime.stageGesture.held();
-    const key = JSON.stringify([views, area, held]);
-    if (key === laidOut || (laidOut === null && views.length === 0)) return;
-    laidOut = key;
+    if (sent === null && views.length === 0) return;
+    const layout = layoutOf(
+      views.map(({ view, session, form, rect }) => ({ view, session, form, input: true, rect, visibility: "visible", staged: false, docked: false })),
+      { blur: 0, cut: null },
+      { box: area === null ? null : { x: 0, y: 0, ...area }, held: runtime.stageGesture.held() },
+      [],
+    );
+    if (!sends(layout, sent)) return;
+    sent = layout.key;
     epoch += 1;
     void layoutTerminals(
-      { epoch, shown: views.map(({ view, rect }) => ({ view, rect, clip: null })), ghost: null, blur: 0, held, stage: area },
-      views.map(({ view, session, form }) => ({ view, session, form, input: true })),
+      { epoch, shown: layout.shown, ghost: null, blur: layout.blur, gone: [...layout.gone], held: layout.held, stage: layout.stage },
+      layout.terminals,
     );
   };
   /** The last title each session's program gave its terminal, as the
@@ -894,6 +948,22 @@ export async function startDeck(
       const commands = snapshot ? Reflect.get(snapshot, "commands") : null;
       return Array.isArray(commands) && commands.length === 0;
     },
+    factsTaken() {
+      const snapshot = lastSnapshot(host);
+      const starts = snapshot ? Reflect.get(snapshot, "starts") : null;
+      const seq = typeof starts === "object" && starts !== null ? Reflect.get(starts, "seq") : null;
+      return seq === runtime.orchestrator.startFacts.current().seq;
+    },
+    over(mark) {
+      const snapshot = lastSnapshot(host);
+      const operations = snapshot ? Reflect.get(snapshot, "operations") : null;
+      const below = typeof operations === "object" && operations !== null ? Reflect.get(operations, "begunBelow") : null;
+      const open = typeof operations === "object" && operations !== null ? Reflect.get(operations, "open") : null;
+      const taken = takenSince(host, mark);
+      if (typeof below !== "number" || !Array.isArray(open) || taken === null) return false;
+      return taken.every((op) => op < below && !open.includes(op));
+    },
+    restored: () => restoredBy(host),
     workspacePhase() {
       const snapshot = lastSnapshot(host);
       const phases = snapshot ? Reflect.get(snapshot, "workspaces") : null;

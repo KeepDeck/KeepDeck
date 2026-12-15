@@ -348,7 +348,7 @@ mod tests {
             }],
         };
         let state = crate::domain::machine::State::start(Vec::new());
-        let next = update(&state, Event::Handshake { ask: crate::domain::ids::AskId(1), deck, load: Load::Loaded });
+        let next = update(&state, Event::Handshake { ask: crate::domain::ids::AskId(1), deck, load: Load::Loaded, starts: None });
         next.state.expect("booted")
     }
 

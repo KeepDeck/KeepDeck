@@ -29,8 +29,9 @@
  * a new member is written in the step that seats it, by who asked for it;
  * a fork's arrival right after the member it names is declared in that
  * step too, so the queue tells the arrangement before the deck is written;
- * that it was seated is told once the step's write has landed — its asker
- * waits for its process, whichever workspace is on screen.
+ * that it was seated is answered once the step's write has landed — its
+ * asker waits for its process, whichever workspace is on screen, and the
+ * machine owes it a first start from that answer.
  */
 import {
   findTeam,
@@ -49,6 +50,7 @@ import { paneDraftOf, roleRefused, teamDraftOf, workspaceDraftOf, type MemberLan
 import { seatOf, seatsOnTeam, type ReassignRefusal } from "../../domain/mail";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
+import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
 import type { TeamPlace } from "../../ipc/generated/lifecycle/TeamPlace";
 import type { Admission } from "../../ipc/generated/roles/Admission";
@@ -64,6 +66,7 @@ import { stageSteps } from "../stageActions";
 import { logFrameFault } from "../stageFrames";
 import { ownerRefused, type CommandOwner } from "../lifecycleSnapshot";
 import { landingOf } from "./landingOf";
+import { conversationOf, sameFact, staleStep, startIdleOf, type StartFactsOwner } from "./startFacts";
 
 /** A member being seated: its pane, its draft — whose role is the ask until
  * the catalog answers, then the address it gave — the role the catalog
@@ -108,15 +111,13 @@ export function createDeckCommands(
   writes: DeckWrites,
   doors: RosterDoors,
   ports: {
-    /** Whether this pane's suspension goes to the tray: where the person
-     * keeps suspended agents, read at each suspend — and never for a pane
-     * put back after a wake that failed, which stays where it rose, with its
-     * card. */
+    /** Whether a pane the person suspends goes to the tray: where they keep
+     * suspended agents, read at each suspend. */
     suspendedToTray(paneId: string): boolean;
-    /** The members an add seated, told once the write that seats them has
-     * landed — never for one refused, failed or taken back: each is a
-     * process whoever asked for it waits for. */
-    seated(paneIds: readonly string[]): void;
+    /** The page's facts of its panes, as a start's step is judged by. */
+    facts: Pick<StartFactsOwner, "names" | "seq" | "clearing">;
+    /** The machine still asks for `id`. */
+    due(id: CommandId): boolean;
   },
 ): DeckOwner {
   const answer = (kind: "applied" | "unchanged"): Outcome => ({ kind, revision: store.revision() });
@@ -152,10 +153,12 @@ export function createDeckCommands(
    * by whether it changed the deck — at the revision the write landed at.
    * The frames' fault wrote nothing: the command is refused as failed, the
    * fault's code logged. A write the runtime outlived wrote nothing either:
-   * the step ends as every step of this owner does once it is gone.
+   * the step ends as every step of this owner does once it is gone. With
+   * `basis`, the one fact `plan` reads besides the deck, it is planned again
+   * when that moved while it waited.
    */
-  async function written(plan: (deck: DeckDraft) => OwnerRefusal | null): Promise<Outcome> {
-    const done = await writes.write(plan);
+  async function written(plan: (deck: DeckDraft) => OwnerRefusal | null, basis?: () => boolean): Promise<Outcome> {
+    const done = await writes.write(plan, undefined, basis);
     if (done.kind === "gone") throw new Disposed();
     if (done.kind === "failed") {
       logFrameFault("the deck's owner wrote nothing", done.fault);
@@ -244,13 +247,14 @@ export function createDeckCommands(
     return seat(deck, wsId, teamId, members) ? null : { kind: "notTaken", what: "agent" };
   }
 
-  /** The write of a step that seats `members` through `plan`: once it has
-   * landed, they are told as seated — after the write, never in its plan,
-   * which may be judged again on a deck written past the queue. */
+  /** The write of a step that seats `members` through `plan`, answered
+   * seated with them once it has landed — after the write, never in its
+   * plan, which may be judged again on a deck written past the queue: the
+   * machine owes each a first start from that answer. */
   async function seatWritten(members: readonly Member[], plan: (deck: DeckDraft) => OwnerRefusal | null): Promise<Outcome> {
     const outcome = await written(plan);
-    if (outcome.kind === "applied") ports.seated(members.map((member) => member.pane));
-    return outcome;
+    if (outcome.kind !== "applied") return outcome;
+    return { kind: "seated", revision: outcome.revision, panes: members.map((member) => member.pane) };
   }
 
   async function addTeam(cmd: Extract<Cmd, { kind: "addTeam" }>): Promise<Outcome> {
@@ -360,7 +364,61 @@ export function createDeckCommands(
     });
   }
 
-  function carry(cmd: Cmd): Outcome | Promise<Outcome> {
+  /**
+   * A start's change of a pane's marker, or of its conversation: written
+   * only while the machine still asks it, of the pane its facts named, the
+   * marker and the conversation as the machine read them — judged on the
+   * deck the write is planned on, and judged again if that deck, the
+   * command or the facts moved before it landed. Otherwise nothing is
+   * written, and the step is stale as of the newest facts: one written
+   * before a restart shows in them. A conversation cleared is the machine's
+   * own once the write lands, and only then.
+   */
+  async function setWake(id: CommandId, cmd: Extract<Cmd, { kind: "setWake" }>): Promise<Outcome> {
+    const { target } = cmd;
+    const judged: { stale: Outcome | null } = { stale: null };
+    const stands = () => ports.due(id) && ports.facts.names(target);
+    const done = await written((deck) => {
+      const ws = workspace(target.workspace, deck);
+      const pane = ws?.instance === target.instance ? ws.panes.find((candidate) => candidate.id === target.pane) : undefined;
+      const read = pane !== undefined && sameFact(startIdleOf(pane.idle), cmd.expected) && sameFact(conversationOf(pane), cmd.conversation);
+      judged.stale = staleStep(ports.facts, ports.due(id) && read, target);
+      if (judged.stale) return null;
+      switch (cmd.edit) {
+        case "beginManual":
+          deck.requestPanesWake(target.workspace, [target.pane]);
+          break;
+        case "park":
+          deck.parkPane(target.workspace, target.pane);
+          break;
+        case "clearIdle":
+          deck.clearPaneIdle(target.workspace, target.pane);
+          break;
+        case "failWake":
+          deck.failPaneWake(target.workspace, target.pane);
+          break;
+        case "clearConversation": {
+          const { conversation } = cmd;
+          if (conversation) {
+            // The pane moves on: its old conversation is history now, sealed
+            // in the journal as its header showed it.
+            deck.setPaneSession(target.workspace, target.pane, null);
+            deck.landing(() => ports.facts.clearing(target.pane, conversation));
+          } else {
+            // A binding no conversation of the pane's stands behind — a
+            // server pane's, left from before: let go of, and the journal's
+            // record of that id, perhaps another pane's, left as it is.
+            deck.resetPaneSession(target.workspace, target.pane);
+          }
+          break;
+        }
+      }
+      return null;
+    }, stands);
+    return judged.stale ?? done;
+  }
+
+  function carry(id: CommandId, cmd: Cmd): Outcome | Promise<Outcome> {
     switch (cmd.kind) {
       case "addWorkspace": {
         if (workspace(cmd.workspace)) return answer("unchanged");
@@ -402,13 +460,16 @@ export function createDeckCommands(
         return through((deck) => deck.restoreWorkspace(cmd.workspace));
       case "markSuspended":
         // The marker first; the tray entry only ever follows a marker that
-        // landed.
+        // landed — and never for a pane put back after a wake that failed,
+        // which stays where it rose, with its card.
         return through((deck) => {
           deck.suspendPanes(cmd.workspace, [cmd.pane]);
-          if (ports.suspendedToTray(cmd.pane)) deck.moveSuspendedToTray(cmd.workspace, cmd.pane);
+          if (cmd.putBack !== true && ports.suspendedToTray(cmd.pane)) deck.moveSuspendedToTray(cmd.workspace, cmd.pane);
         });
       case "clearSuspended":
         return through((deck) => deck.requestPanesWake(cmd.workspace, [cmd.pane]));
+      case "setWake":
+        return setWake(id, cmd);
       default:
         return rejected({ kind: "wrongOwner", command: cmd.kind });
     }
@@ -457,7 +518,7 @@ export function createDeckCommands(
   }
 
   return {
-    carry: (due) => queued(() => carry(due.cmd)),
+    carry: (due) => queued(() => carry(due.id, due.cmd)),
     reassign: (workspaceId, caller, target, role) => queued(() => reassign(workspaceId, caller, target, role)),
     dispose() {
       disposed = true;

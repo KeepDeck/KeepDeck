@@ -136,6 +136,7 @@ import { NO_TEAMS_WORD } from "../presentation/stageView";
 import { SHAPE_WORDS } from "../presentation/arrangementWords";
 import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 import { present } from "@keepdeck/plugin-api/testing";
+import { DOUBLE_CLICK_WINDOW_MS } from "../ui/useSingleClick";
 import { statusEdge } from "../testing/values.test-support";
 import type { SessionHandle } from "../domain/journal";
 import type { Workspace, WorkspaceView } from "../domain/deck";
@@ -280,6 +281,27 @@ describe("DeckStage — exited agents across layouts", () => {
 
     expect(terminalProps("pane-1").keyboardFocusEnabled).toBe(false);
     expect(terminalProps("pane-2").keyboardFocusEnabled).toBe(false);
+  });
+
+  it("names, on a card's Try again and Leave it, the failure and the attempt the card showed — never one published since", () => {
+    const onDismissOccupied = vi.fn();
+    const offer = (run: number) => ({ registry: "live" as const, name: null, run });
+    const failed = (op: number) => ({ run: 4, build: { op, index: 0 } });
+    render({ failedPanes: { "pane-1": failed(5) }, occupiedPanes: { "pane-2": offer(4) }, onDismissOccupied });
+    const { onRetryPlan } = paneProps("pane-1");
+    const { onDismissOccupied: leave } = paneProps("pane-2");
+    // The same attempt's plan failed again since, under another build.
+    render({ failedPanes: { "pane-1": failed(8) }, occupiedPanes: { "pane-2": offer(7) }, onDismissOccupied });
+    act(() => {
+      onRetryPlan?.();
+      leave?.();
+    });
+    expect(callbacks.onRetryPlanBuild).toHaveBeenCalledWith("pane-1", failed(5));
+    expect(onDismissOccupied).toHaveBeenCalledWith("pane-2", 4);
+    // Nothing held for either: neither click is offered.
+    render();
+    expect(paneProps("pane-1").onRetryPlan).toBeUndefined();
+    expect(paneProps("pane-2").onDismissOccupied).toBeUndefined();
   });
 
   it("gives each terminal pane its working directory, which its path links open relative to", () => {
@@ -1300,6 +1322,72 @@ describe("DeckStage — the teams level", () => {
     pick("Suspend team");
     expect(callbacks.onSuspendTeam).toHaveBeenCalledWith("ws-1", "team-1");
     expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
+  });
+
+  it("tells the workspace's stage of a rename started on a card, from its menu and from its name", async () => {
+    render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
+    act(() => present(card("team-1").querySelector<HTMLButtonElement>("button[aria-label='Team api actions']"), "the api menu").click());
+    act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][1].click());
+    expect(callbacks.onRenameTeamStart).toHaveBeenCalledWith("ws-1");
+    const field = present(card("team-1").querySelector<HTMLInputElement>(".team-card__rename"), "the rename field");
+    act(() => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+    // A double click on the name, as the browser delivers it: two clicks,
+    // then the double click that starts the rename — and the team is not
+    // opened over it, though its window passes.
+    vi.useFakeTimers();
+    try {
+      const name = present(card("team-1").querySelector<HTMLButtonElement>(".team-card__open"), "the team's name");
+      for (const detail of [1, 2]) act(() => void name.dispatchEvent(new MouseEvent("click", { bubbles: true, detail })));
+      act(() => void name.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 })));
+      await act(() => vi.advanceTimersByTimeAsync(DOUBLE_CLICK_WINDOW_MS));
+      expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
+      expect(callbacks.onRenameTeamStart.mock.calls).toEqual([["ws-1"], ["ws-1"]]);
+      const renaming = present(card("team-1").querySelector<HTMLInputElement>(".team-card__rename"), "the rename field");
+      expect(document.activeElement).toBe(renaming);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens a team by its name on a click that stood alone, once no second click came", async () => {
+    render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
+    vi.useFakeTimers();
+    try {
+      const name = present(card("team-1").querySelector<HTMLButtonElement>(".team-card__open"), "the team's name");
+      act(() => void name.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+      await act(() => vi.advanceTimersByTimeAsync(DOUBLE_CLICK_WINDOW_MS - 1));
+      expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(callbacks.onEnterTeam.mock.calls).toEqual([["ws-1", "team-1"]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens nothing for a click on the name still waiting once a rename begins, or once the layer may no longer hold the keyboard", async () => {
+    render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
+    vi.useFakeTimers();
+    try {
+      const name = () => present(card("team-1").querySelector<HTMLButtonElement>(".team-card__open"), "the team's name");
+      // A rename begun from the card's menu inside the window.
+      act(() => void name().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+      act(() => present(card("team-1").querySelector<HTMLButtonElement>("button[aria-label='Team api actions']"), "the api menu").click());
+      act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][1].click());
+      await act(() => vi.advanceTimersByTimeAsync(DOUBLE_CLICK_WINDOW_MS));
+      expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
+      const field = present(card("team-1").querySelector<HTMLInputElement>(".team-card__rename"), "the rename field");
+      act(() => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+      // A dialog over the stage — or its workspace off screen — inside the
+      // window.
+      act(() => void name().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+      render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } }, keyboardFocusEnabled: false });
+      await act(() => vi.advanceTimersByTimeAsync(DOUBLE_CLICK_WINDOW_MS));
+      expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("renames inline from the menu: Enter commits the trimmed draft to the team by id", () => {

@@ -14,13 +14,14 @@ mod create;
 mod launch;
 pub mod queries;
 pub mod snapshot;
+pub mod start;
 mod teardown;
 
-use crate::domain::command::{Cmd, Command, Outcome, Owner, Revision, Why};
+use crate::domain::command::{Cmd, Command, Outcome, Owner, Revision, WakeEdit, Why};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AskId, AttemptId, CommandId, Counter, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use crate::domain::journal::{Entry, Step, Ticket};
-use crate::domain::model::{Answer, Intent, Refusal};
+use crate::domain::model::{Answer, ExitReport, Intent, Refusal, RunId};
 use crate::domain::world::{DeckFacts, World};
 use keepdeck_fsm::{stay, to, Next, Owed, Work as Owe};
 use keepdeck_lifecycle_api::SessionId;
@@ -89,9 +90,10 @@ pub struct Counters {
 pub struct Sent {
     pub cmd: Cmd,
     pub outcome: Option<Outcome>,
-    /// A plan's build asked in a launch that ended before it was answered.
-    /// Nobody in this launch asked for that plan, so it is not asked again:
-    /// it is settled, with no answer.
+    /// Asked in a launch that ended before it was answered, and not asked
+    /// again: a plan's build, which nobody in this launch asked for, or what
+    /// a fork asked of a team no longer its own. It is settled, with no
+    /// answer.
     #[serde(default)]
     pub lapsed: bool,
 }
@@ -101,14 +103,14 @@ impl Sent {
         Sent { cmd, outcome: None, lapsed: false }
     }
 
-    /// No answer is awaited for it any more: its owner's came, or it is a
-    /// plan's build that lapsed with its launch and none will come.
+    /// No answer is awaited for it any more: its owner's came, or it lapsed
+    /// with its launch and none will come.
     pub fn answered(&self) -> bool {
         self.outcome.is_some() || self.lapsed
     }
 
-    /// Settled: answered — and a deck command applied, also on disk — or a
-    /// plan's build that lapsed with its launch.
+    /// Settled: answered — and a deck command applied, also on disk — or
+    /// lapsed with its launch.
     pub fn settled(&self, saved: Option<Revision>) -> bool {
         if self.lapsed {
             return true;
@@ -172,6 +174,8 @@ pub enum Kind {
     Resume { pane: PaneId },
     RemoveUnheld(teardown::Unheld),
     Reconcile(boot::Reconcile),
+    /// One step of bringing a pane up, while its command is out.
+    Start { pane: PaneId, run: RunId },
 }
 
 impl Op {
@@ -207,9 +211,13 @@ impl Op {
             Kind::Fork(fork) => fork.journaled(),
             Kind::Teardown(teardown) => teardown.journaled()?,
             Kind::RemoveUnheld(unheld) => unheld.journaled(),
-            Kind::CreateWorkspace | Kind::Seat(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) => {
-                return None
-            }
+            Kind::CreateWorkspace
+            | Kind::Seat(_)
+            | Kind::Relocate(_)
+            | Kind::Restore
+            | Kind::Resume { .. }
+            | Kind::Reconcile(_)
+            | Kind::Start { .. } => return None,
         };
         let commands = self
             .sent
@@ -250,6 +258,8 @@ pub struct State {
     /// The highest deck revision reported saved.
     pub saved: Option<Revision>,
     pub next: Counters,
+    #[serde(default)]
+    pub starts: start::Starts,
 }
 
 /// A timer of the machine.
@@ -272,8 +282,20 @@ pub type StepResult = Result<(), String>;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Event {
-    /// The boot handshake: the deck's facts, and how it loaded.
-    Handshake { ask: AskId, deck: DeckFacts, load: Load },
+    /// The boot handshake: the deck's facts, and how it loaded — and the
+    /// page's first facts about its panes, which turn the starts on.
+    Handshake {
+        ask: AskId,
+        deck: DeckFacts,
+        load: Load,
+        #[serde(default)]
+        starts: Option<start::StartFacts>,
+    },
+    /// A newer whole set of the page's facts about its panes.
+    StartFacts { facts: start::StartFacts },
+    /// The page saw a pane's process end: what the machine makes of it is
+    /// the one answer.
+    ExitObserved { ask: AskId, report: ExitReport },
     Intent { ask: AskId, intent: Intent },
     Lease { ask: AskId, lease: LeaseAsk },
     /// A planting lease handed back, or a launch that did not start.
@@ -356,6 +378,9 @@ pub enum Warning {
     WorktreeNotCreated { op: OpId, path: Dir, reason: String },
     /// The workspace an operation adds to is gone: nothing more is added.
     WorkspaceGone { op: OpId },
+    /// A seat's answer named panes its command did not add, or one twice:
+    /// it was taken for a refusal.
+    SeatStrayed { command: CommandId, panes: Vec<PaneId> },
 }
 
 /// What a cleanup step needs to be done.
@@ -402,6 +427,7 @@ impl State {
             sessions: BTreeMap::new(),
             saved: None,
             next,
+            starts: start::Starts::default(),
         }
     }
 
@@ -457,25 +483,17 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
 
 fn step(state: &mut State, event: Event, fx: &mut Fx) {
     match event {
-        Event::Handshake { ask, deck, load } => boot::handshake(state, ask, deck, load, fx),
+        Event::Handshake { ask, deck, load, starts } => boot::handshake(state, ask, deck, load, starts, fx),
+        Event::StartFacts { facts } => start::observe(state, facts),
+        Event::ExitObserved { ask, report } => start::exit_observed(state, ask, report, fx),
         Event::Intent { ask, intent } => capture::intent(state, ask, intent, fx),
         Event::Lease { ask, lease } => launch::lease(state, ask, lease, fx),
-        Event::Release { permit } => {
-            state.permits.remove(&permit);
-        }
+        Event::Release { permit } => launch::release(state, permit),
         Event::Admit { ask, permit, owner, dir } => launch::admit(state, ask, permit, owner, dir, fx),
         Event::NotStarted { attempt } => {
             state.attempts.remove(&attempt);
         }
-        Event::Answered { id, outcome } => {
-            if let Some(op) = state.ops.get_mut(&id.op) {
-                if let Some(sent) = op.sent.get_mut(id.index as usize) {
-                    if sent.outcome.is_none() {
-                        sent.outcome = Some(outcome);
-                    }
-                }
-            }
-        }
+        Event::Answered { id, outcome } => answered(state, id, outcome, fx),
         Event::DeckSaved { revision } => {
             state.saved = state.saved.max(Some(revision));
         }
@@ -508,11 +526,33 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
     }
 }
 
+/// An owner's answer, taken once — the first; one for a command already
+/// answered, or lapsed, changes nothing. A seat's answer owes the panes it
+/// names their start; one naming a pane its command did not add, or one
+/// twice, is not taken for a seat at all: the command reads refused. A
+/// start's step moves its row.
+fn answered(state: &mut State, id: CommandId, outcome: Outcome, fx: &mut Fx) {
+    let Some(sent) = state.ops.get_mut(&id.op).and_then(|op| op.sent.get_mut(id.index as usize)) else { return };
+    if sent.answered() {
+        return;
+    }
+    let revision = outcome.revision();
+    let seat = start::seat(&sent.cmd, &outcome);
+    sent.outcome = Some(match &seat {
+        Some(Err(_)) => Outcome::Rejected { why: Why(serde_json::json!({ "kind": "failed" })) },
+        _ => outcome,
+    });
+    start::step_answered(state, id.op);
+    match seat {
+        Some(Ok(panes)) => start::seated(state, id.op, panes, revision),
+        Some(Err(panes)) => fx.warn(Warning::SeatStrayed { command: id, panes }),
+        None => {}
+    }
+}
+
 fn timer(state: &mut State, timer: Timer) {
     match timer {
-        Timer::Permit { permit } => {
-            state.permits.remove(&permit);
-        }
+        Timer::Permit { permit } => launch::release(state, permit),
         Timer::Retire { op } | Timer::Leases { op } => teardown::waited(state, op, &timer),
         Timer::Registration { op } => boundary::waited(state, op),
         Timer::Fork { op } => create::fork_deadline(state, op),
@@ -548,7 +588,7 @@ fn rollback(op: &mut Op) {
         Kind::Create(create) => create.stage = CreateStage::RollingBack,
         Kind::Fork(fork) => fork.stage = ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back = true,
-        Kind::CreateWorkspace | Kind::Seat(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) => {}
+        Kind::CreateWorkspace | Kind::Seat(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
     }
 }
 
@@ -558,7 +598,7 @@ fn rolling_back(op: &Op) -> bool {
         Kind::Create(create) => create.stage == CreateStage::RollingBack,
         Kind::Fork(fork) => fork.stage == ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back,
-        Kind::CreateWorkspace | Kind::Seat(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) => false,
+        Kind::CreateWorkspace | Kind::Seat(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => false,
     }
 }
 
@@ -587,8 +627,9 @@ fn journal_removed(state: &mut State, id: OpId, attempt: u32, result: StepResult
     }
 }
 
-/// Let every operation go as far as the state allows, then keep each
-/// journal in step with its operation.
+/// Let every operation go as far as the state allows, and each pane on its
+/// way up take its next step, then keep each journal in step with its
+/// operation.
 fn settle(state: &mut State, fx: &mut Fx) {
     const ROUNDS: u32 = 64;
     for _ in 0..ROUNDS {
@@ -597,6 +638,7 @@ fn settle(state: &mut State, fx: &mut Fx) {
         for id in ids {
             advance(state, id, fx);
         }
+        start::reconcile(state);
         let saved = state.saved;
         for (&id, op) in state.ops.iter_mut() {
             sync_journal(id, op, saved);
@@ -623,6 +665,17 @@ fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
         Kind::Restore | Kind::Resume { .. } => create::advance_flag(state, id, fx),
         Kind::RemoveUnheld(_) => teardown::advance_unheld(state, id, fx),
         Kind::Reconcile(_) => boot::advance_reconcile(state, id, fx),
+        // A step ends with its command's answer: what it moved, its row took
+        // when the answer came, and the facts confirm what it wrote. A
+        // conversation cleared is the one write kept until the deck is saved:
+        // carried on from disk, the old one would come back.
+        Kind::Start { .. } => {
+            let clears = op.sent.iter().any(|sent| matches!(sent.cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, .. }));
+            let over = if clears { op.all_settled(state.saved) } else { op.sent.iter().all(Sent::answered) };
+            if over {
+                finish(state, id);
+            }
+        }
     }
 }
 
@@ -688,7 +741,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
             Kind::RemoveUnheld(unheld) => teardown::work_unheld(state, id, unheld, owed),
             Kind::Reconcile(reconcile) => boot::work(id, reconcile, owed),
             Kind::Seat(seat) => create::owe_plan_deadline(id, op, seat.plan_expired, owed),
-            Kind::CreateWorkspace | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } => owed,
+            Kind::CreateWorkspace | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Start { .. } => owed,
         };
     }
     removals_only_once_loaded(state, launch::work(state, owed))

@@ -45,7 +45,7 @@ pub(crate) struct BoundedOutput {
 }
 
 /// Run `command` with its stdin closed and both output streams captured into
-/// one temporary file; wait up to `timeout` (polling every `poll`), kill on
+/// one temporary file; wait up to `timeout`, kill on
 /// expiry, and return up to `max_bytes` of what it said on either stream.
 ///
 /// The two failures are told APART, because they mean opposite things to a
@@ -68,7 +68,6 @@ pub(crate) enum RunFailure {
 pub(crate) fn run_bounded(
     command: &mut Command,
     timeout: Duration,
-    poll: Duration,
     max_bytes: u64,
 ) -> Result<BoundedOutput, RunFailure> {
     let refused = |e: std::io::Error| RunFailure::Refused(e.to_string());
@@ -84,21 +83,14 @@ pub(crate) fn run_bounded(
             .stderr(err),
     )
     .map_err(refused)?;
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(poll),
-            // Out of time, or the wait itself failed — which says nothing
-            // about the child, so it may well still be running. One exit, so
-            // the kill cannot be right on one path and missing on the other:
-            // that is exactly how a process was left behind here.
-            Ok(None) | Err(_) => {
-                child.kill_tree();
-                let _ = child.wait();
-                return Err(RunFailure::TimedOut);
-            }
-        }
+    // Out of time, or the wait itself failed — which says nothing about the
+    // child, so it may well still be running. One exit, so the kill cannot
+    // be right on one path and missing on the other: that is exactly how a
+    // process was left behind here.
+    let Some(status) = child.wait_until(Instant::now() + timeout) else {
+        child.kill_tree();
+        let _ = child.wait();
+        return Err(RunFailure::TimedOut);
     };
     use std::io::{Read as _, Seek as _};
     // The child has EXITED by here, so a failure reading back what it said
@@ -129,13 +121,8 @@ mod tests {
     #[test]
     fn captures_what_a_timely_program_says() {
         let mut command = sh("echo out; echo err >&2");
-        let output = run_bounded(
-            &mut command,
-            Duration::from_secs(5),
-            Duration::from_millis(5),
-            8 * 1024,
-        )
-        .expect("a timely sh answers");
+        let output = run_bounded(&mut command, Duration::from_secs(5), 8 * 1024)
+            .expect("a timely sh answers");
         assert!(output.success);
         let text = String::from_utf8_lossy(&output.said);
         assert!(text.contains("out"), "stdout lost: {text:?}");
@@ -145,13 +132,8 @@ mod tests {
     #[test]
     fn a_program_that_never_exits_is_reported_as_timed_out() {
         let mut command = sh("sleep 30");
-        let failure = run_bounded(
-            &mut command,
-            Duration::from_millis(150),
-            Duration::from_millis(10),
-            8 * 1024,
-        )
-        .expect_err("a sleeping program must not answer");
+        let failure = run_bounded(&mut command, Duration::from_millis(150), 8 * 1024)
+            .expect_err("a sleeping program must not answer");
         assert!(
             matches!(failure, RunFailure::TimedOut),
             "a hang must not read as a refusal: {failure:?}",
@@ -165,13 +147,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("child");
         let mut command = sh(&format!("sleep 30 & echo $! > '{}'; wait", file.display()));
-        let failure = run_bounded(
-            &mut command,
-            Duration::from_millis(300),
-            Duration::from_millis(10),
-            8 * 1024,
-        )
-        .expect_err("a waiting program must not answer");
+        let failure = run_bounded(&mut command, Duration::from_millis(300), 8 * 1024)
+            .expect_err("a waiting program must not answer");
         assert!(matches!(failure, RunFailure::TimedOut), "{failure:?}");
 
         let child: libc::pid_t = std::fs::read_to_string(&file)
@@ -198,13 +175,8 @@ mod tests {
     #[test]
     fn what_a_program_says_goes_to_a_file_with_no_name() {
         let mut command = sh("perl -e 'print((stat(STDOUT))[3])'");
-        let output = run_bounded(
-            &mut command,
-            Duration::from_secs(5),
-            Duration::from_millis(5),
-            8 * 1024,
-        )
-        .expect("a timely perl answers");
+        let output = run_bounded(&mut command, Duration::from_secs(5), 8 * 1024)
+            .expect("a timely perl answers");
         assert_eq!(
             String::from_utf8_lossy(&output.said),
             "0",
@@ -215,13 +187,8 @@ mod tests {
     #[test]
     fn the_cap_truncates_rather_than_fails() {
         let mut command = sh("echo out; yes x | head -c 100000");
-        let output = run_bounded(
-            &mut command,
-            Duration::from_secs(5),
-            Duration::from_millis(5),
-            1024,
-        )
-        .expect("output under the deadline");
+        let output = run_bounded(&mut command, Duration::from_secs(5), 1024)
+            .expect("output under the deadline");
         assert_eq!(output.said.len(), 1024);
     }
 
@@ -231,13 +198,8 @@ mod tests {
         // never started, so nobody should go looking for a hang.
         let mut command = Command::new("/nonexistent/keepdeck/nothing");
         command.env("PATH", OsStr::new("/usr/bin:/bin"));
-        let failure = run_bounded(
-            &mut command,
-            Duration::from_secs(1),
-            Duration::from_millis(5),
-            8 * 1024,
-        )
-        .expect_err("a missing program cannot answer");
+        let failure = run_bounded(&mut command, Duration::from_secs(1), 8 * 1024)
+            .expect_err("a missing program cannot answer");
         assert!(
             matches!(failure, RunFailure::Refused(_)),
             "a refusal must not read as a hang: {failure:?}",

@@ -15,7 +15,7 @@ import type { StageArea } from "../../ipc/generated/terminal/StageArea";
 import { tileAskOf, type StageFrame } from "../../presentation/stage/frameKey";
 import { maximizedOn } from "../../presentation/stage/unhide";
 import { boxOf, deckOnDisk, quitAfter, startDeck, type Deck } from "./deck";
-import { answersTo, callsOf, repliedTo, useHost } from "./host";
+import { afterMeasuresHeard, answersTo, callsOf, commandsHeard, outcomeOf, repliedTo, useHost } from "./host";
 import { STUB_AGENT } from "./stubPlugin";
 import { displayed, laid } from "./terminals";
 
@@ -209,10 +209,11 @@ describe("a tile's size, on the host", () => {
       expect(leadAsks() - askedThen).toBeLessThanOrEqual(moved - movedThen);
       await host().until("the tile door answered for the impl", () => tileAsks(mark, true).includes(impl), 15_000);
       // The door's word: each size waits for the stage's measure. Nothing
-      // was leased, nothing started.
+      // was let in, nothing started.
       const answers = answersTo(host(), "arrangement_tile", mark);
       expect(answers).toEqual(answers.map(() => ({ kind: "notYet", missing: { kind: "area" } })));
-      expect(callsOf(host(), "lifecycle_lease", mark)).toEqual([]);
+      expect(commandsHeard(host(), "openPane", mark)).toEqual([]);
+      expect(callsOf(host(), "pty_open", mark)).toEqual([]);
       expect([d.slot(lead), d.slot(impl), d.launches(lead), d.launches(impl)]).toEqual(["none", "none", [], []]);
 
       d.runtime.stageMeasure.set(measured(d));
@@ -223,31 +224,79 @@ describe("a tile's size, on the host", () => {
     }
   });
 
-  it("gives the permit back when the size is not known right after the lease, and starts the pane in its tile's size once it is", async () => {
+  /** The machine's second measure of a pane's size — the one under its
+   *  permit — held on its way to the page, and every word of the machine's
+   *  after it. */
+  const secondMeasure = () => host().hold({ heard: '"pass":{"kind":"after"' });
+  /** The second measure the page heard from `mark` on: its id. */
+  const secondMeasureId = (mark: number) => {
+    const after = afterMeasuresHeard(host(), mark);
+    expect(after).toHaveLength(1);
+    return after[0].id;
+  };
+
+  it("gives the permit back when the stage moves out of the settled window while the second measure is on its way, and starts the pane once, in its tile's size, once it is back", async () => {
     const d = (deck = await startDeck(host(), { sizes: true }, { measured: false, lay: "tiles" }));
     d.runtime.stageMeasure.set(measured(d));
     const mark = host().tape.length;
-    const leasing = host().hold({ reply: "lifecycle_lease" });
+    const measuring = secondMeasure();
     await d.workspaceUp();
     const lead = await d.addAgent({ role: "lead" });
-    await leasing.caught;
-    // While the lease is out, the shell stands in no settled window's view:
+    await measuring.caught;
+    const after = secondMeasureId(mark);
+    // While it is on its way, the shell stands in no settled window's view:
     // the stage is measured, marked by none.
     d.runtime.stageMeasure.set({ ...measured(d), n: null });
-    const leased = host().tape.length;
-    leasing.release();
-    const [reply] = answersTo(host(), "lifecycle_lease", mark);
-    const permit = isJsonRecord(reply) && isJsonRecord(reply.answer) ? reply.answer.permit : null;
-    if (typeof permit !== "number") throw new Error(`the lead was leased no permit: ${JSON.stringify(reply)}`);
-    await host().until("the lead's permit went back", () => repliedTo(host(), "lifecycle_release", mark).some((args) => isJsonRecord(args) && args.permit === permit));
-    // Asked again right after the lease, the door said the window: the lead
-    // waits, nothing started.
-    expect(answersTo(host(), "arrangement_tile", leased)).toContainEqual({ kind: "notYet", missing: { kind: "window" } });
+    const lost = host().tape.length;
+    measuring.release();
+    // That measure is of a size no longer the pane's: answered stale, never
+    // asked of the door. Measured again, the door says the window: the lead
+    // waits, its permit given back, nothing opened.
+    await host().until("the second measure answered", () => outcomeOf(host(), after, lost) !== undefined);
+    expect(outcomeOf(host(), after, lost)).toMatchObject({ kind: "start", result: { kind: "stale" } });
+    await host().until("measured again, the door found no size", () =>
+      answersTo(host(), "arrangement_tile", lost).some((answer) => isDeepStrictEqual(answer, { kind: "notYet", missing: { kind: "window" } })),
+    );
+    await host().until("the machine took the permit back", () => d.settled());
+    expect(callsOf(host(), "pty_open", mark)).toEqual([]);
     expect([d.slot(lead), d.launches(lead)]).toEqual(["none", []]);
 
-    // The shell stands in the settled window's view again.
+    // The shell stands in the settled window's view again: one start, in
+    // the size measured second.
     d.runtime.stageMeasure.set(measured(d));
     await startedInItsTile(d, lead);
+    expect(callsOf(host(), "pty_open", mark)).toHaveLength(1);
+    expect(d.launches(lead)).toHaveLength(1);
+  });
+
+  it("never opens a pane at a second size that comes back for a stage moved while it was measured — only at the size measured anew", async () => {
+    const d = (deck = await startDeck(host(), { sizes: true }, { measured: false, lay: "tiles" }));
+    d.runtime.stageMeasure.set(measured(d));
+    const mark = host().tape.length;
+    const measuring = secondMeasure();
+    await d.workspaceUp();
+    const lead = await d.addAgent({ role: "lead" });
+    await measuring.caught;
+    const before = await doorGrid(d, lead);
+    const after = secondMeasureId(mark);
+    // The second measure reaches the page, and the door's answer to it is
+    // held: the stage grows while it is out.
+    const answering = host().hold({ reply: "arrangement_tile" });
+    const out = host().tape.length;
+    measuring.release();
+    await answering.caught;
+    // The answer held is the second measure's: nothing else asked the door.
+    expect(callsOf(host(), "arrangement_tile", out)).toHaveLength(1);
+    d.runtime.stageMeasure.set({ ...measured(d), area: { width: STAGE.width + 240, height: STAGE.height + 160 } });
+    answering.release();
+    // Its size came back for a stage no longer there: answered stale.
+    await host().until("the second measure answered", () => outcomeOf(host(), after, out) !== undefined);
+    expect(outcomeOf(host(), after, out)).toMatchObject({ kind: "start", result: { kind: "stale" } });
+    // Measured again for the stage as it stands, and opened once, at that.
+    await startedInItsTile(d, lead);
+    expect(d.ptySize(lead)?.grid).not.toEqual(before);
+    expect(callsOf(host(), "pty_open", mark)).toHaveLength(1);
+    expect(d.launches(lead)).toHaveLength(1);
   });
 
   it("starts an agent resumed before the display said its cell in its tile's size once it has, and its program hears no other size", async () => {
@@ -321,8 +370,36 @@ describe("a tile's size, on the host", () => {
     const answers = answersTo(host(), "arrangement_tile", mark);
     expect(answers.filter((answer) => !isJsonRecord(answer) || answer.kind !== "ready")).toEqual([]);
 
+    // Each once, under a plan of its own, and then the page goes quiet.
+    const up = (paneId: string) => d.launches(paneId).length === 1 && d.slot(paneId) === "live" && d.pane(paneId).session !== undefined;
+    await host().until("every one up and bound, the machine settled on the newest facts", () => panes.every(up) && d.settled() && d.factsTaken(), 15_000);
+    expect(commandsHeard(host(), "openPane", mark)).toHaveLength(panes.length);
+    expect(panes.filter((paneId) => !d.holdsPlan(paneId))).toEqual([]);
+    // The fact sets it sent, each newer than the last: changes close
+    // together went as one set.
+    const sets = callsOf(host(), "lifecycle_start_facts", mark);
+    const seqs = sets.flatMap((args) => (isJsonRecord(args) && isJsonRecord(args.facts) && typeof args.facts.seq === "number" ? [args.facts.seq] : []));
+    expect(seqs).toHaveLength(sets.length);
+    expect(seqs.every((seq, at) => at === 0 || seq > seqs[at - 1])).toBe(true);
+    // Settled, nothing moves: no set goes out and the view is published no
+    // more.
+    const quiet = host().tape.length;
+    let published = 0;
+    const stop = d.runtime.orchestrator.subscribe(() => (published += 1));
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    stop();
+    expect(callsOf(host(), "lifecycle_start_facts", quiet)).toEqual([]);
+    expect(commandsHeard(host(), "openPane", quiet)).toEqual([]);
+    expect(published).toBe(0);
+
     await enterTeamOf(d, ws, panes[0]);
     for (const paneId of panes) await shownInItsTile(d, paneId);
+
+    // Closed, each lets go of its plan with its process.
+    const consent = await d.consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } });
+    expect((await d.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
+    await host().until("the workspace closed, the machine settled", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0 && d.settled(), 30_000);
+    expect(panes.filter((paneId) => d.holdsPlan(paneId))).toEqual([]);
   });
 
   it("starts sixteen agents on tiles that hold no whole cell at the floor of one cell, shows none of their views, and resizes each once its tile holds one", async () => {
@@ -650,7 +727,7 @@ describe("a team's shape, on the host", () => {
     await d.upAndBound(fork);
     // The fork is over, nothing of it owed: a launch after a crash finds it
     // done, and takes nothing of it back.
-    await host().until("the fork is over, nothing of it owed", () => d.settled() && host().journalEmpty(), 15_000);
+    await host().until("the fork is over, nothing of it owed", () => d.over(mark), 15_000);
     await d.deckSaved();
     // The step that seated it told the machine the fork stands after its
     // source, and the machine answered once that was on disk.

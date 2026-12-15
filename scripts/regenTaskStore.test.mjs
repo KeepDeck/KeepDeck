@@ -38,7 +38,9 @@ describe("regen-task-store", () => {
       rmSync(bin, { recursive: true, force: true });
     }
   });
-  it("checks all wire directories from one fresh export without running Cargo again", () => {
+  // The script and its subprocesses over every wire directory: past the
+  // default limit when the whole suite loads the machine, well inside this one.
+  it("checks all wire directories from one fresh export without running Cargo again", { timeout: 15_000 }, () => {
     const dir = mkdtempSync(join(tmpdir(), "kd-exports-"));
     const fresh = join(dir, "generated");
     try {

@@ -1,6 +1,8 @@
+import type { ReducedDeck } from "../presentation/deckSteps.test-support";
 import type { ArrangementFeed, ArrivedAnswer, ForkArrival } from "./arrangementFeed";
-import type { DeckStore } from "./deckStore";
-import { createDeckWrites, type DeckWrites } from "./deckWrites";
+import { createDeckStore, type DeckStore } from "./deckStore";
+import { createDeckWrites, type DeckDraft, type DeckWrites } from "./deckWrites";
+import { stageSteps } from "./stageActions";
 import { createStageFrames, type StageFrames } from "./stageFrames";
 import { frameDoor, type FrameDoor } from "./stageFrames.test-support";
 
@@ -105,6 +107,37 @@ export function deckQueue(store: DeckStore, door: FrameDoor = frameDoor()): Deck
       stop();
       writes.dispose();
       frames.dispose();
+    },
+  };
+}
+
+/** The steps of the stage's writer on a draft. */
+export type StageSteps = ReturnType<typeof stageSteps>;
+
+/** A deck on the real store, written as the stage writes it. */
+export interface StageDeck extends ReducedDeck {
+  /** Plan `act` on the stage's steps over a draft of the deck's one queue —
+   * the draft too, for a write that seats a pane before it lands it — and
+   * write it: what it answered. */
+  write<T>(act: (steps: StageSteps, draft: DeckDraft) => T): Promise<T>;
+}
+
+/** `deck`'s state on the real store, each write of it through the deck's
+ * one queue over the real frames, as the stage's writer takes it. */
+export function stageDeck(deck: ReducedDeck): StageDeck {
+  const store = createDeckStore(deck.getSnapshot());
+  return {
+    getSnapshot: store.getSnapshot,
+    dispatch: (action) => store.dispatch(action),
+    async write(act) {
+      const queue = deckQueue(store);
+      try {
+        const written = await queue.writes.write((draft) => act(stageSteps(draft), draft));
+        if (written.kind !== "written") throw new Error(`the stage's write was not written: ${JSON.stringify(written)}`);
+        return written.value;
+      } finally {
+        queue.dispose();
+      }
     },
   };
 }

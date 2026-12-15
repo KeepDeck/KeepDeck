@@ -100,11 +100,11 @@ describe("a recorded conversation continued, on the host", () => {
       await host().until("its agent rejected the conversation", () => d.launches(pane).length === 1 && d.slot(pane) === "exited", 15_000);
       // Heard as the window hears an exit: one quiet retry, on the same
       // conversation…
-      expect(d.runtime.orchestrator.recoverRejectedResume(ws.id, pane, 1)).toBe(true);
+      expect(await d.runtime.orchestrator.exitObserved(ws.id, pane, 1)).toBe(true);
       await host().until("resumed again, and rejected again", () => d.launches(pane).length === 2 && d.slot(pane) === "exited", 15_000);
       expect(d.launches(pane)[1]?.args).toEqual(expect.arrayContaining(["--resume", record().sessionId]));
       // …and no further: no fresh conversation in its place.
-      expect(d.runtime.orchestrator.recoverRejectedResume(ws.id, pane, 1)).toBe(false);
+      expect(await d.runtime.orchestrator.exitObserved(ws.id, pane, 1)).toBe(false);
       await new Promise((resolve) => setTimeout(resolve, 300));
       expect(d.launches(pane)).toHaveLength(2);
     });

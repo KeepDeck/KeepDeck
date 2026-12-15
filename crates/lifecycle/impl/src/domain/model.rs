@@ -3,7 +3,7 @@
 
 use crate::domain::command::Why;
 use crate::domain::dir::Dir;
-use crate::domain::ids::{AttemptId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
+use crate::domain::ids::{AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -53,6 +53,84 @@ pub enum Continuation {
     Resume,
     /// A copy, carried into the target team's folder by the plugin's hook.
     Fork,
+}
+
+/// How a restarted pane comes back: on the conversation it holds, or fresh,
+/// its conversation let go. A restart an older page asked names none, and
+/// keeps the conversation: resumed when the pane holds one, else fresh.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum RestartMode {
+    Fresh,
+    #[default]
+    Resume,
+}
+
+/// One attempt to bring a pane up: the number of the operation that began
+/// it — a seat, a resume, a restart — or of its first step of its own. A
+/// new attempt is a new number: an answer for an older one moves nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lifecycle/", type = "number")]
+pub struct RunId(pub OpId);
+
+/// What the machine makes of a pane's process that ended: taken up — the
+/// machine brings the pane back — or left to the page to say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum ExitAction {
+    Handled,
+    Leave,
+}
+
+/// A pane's process ended, as the page saw it: the launch `open` of the
+/// attempt `run`, its exit code — none for a signal — and the pane's own
+/// messages counted when the launch opened and now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct ExitReport {
+    pub workspace: WorkspaceId,
+    pub pane: PaneId,
+    pub run: RunId,
+    pub open: CommandId,
+    pub code: Option<i32>,
+    pub postback_mark: u32,
+    pub postbacks: u32,
+}
+
+/// Who asked a pane back up: a launch bringing back what it held, or the
+/// person, by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum WakeOrigin {
+    Restore,
+    Manual,
+}
+
+/// Where a pane on its way up rose from: what a wake that fails puts it
+/// back to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum WakeFrom {
+    Parked,
+    Suspended { at: String },
+}
+
+/// A pane's idle marker, as the deck holds it: none, down by a decision, or
+/// on its way up.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum StartIdle {
+    Ready,
+    /// Held down by the launch policy, or put back after a wake that failed.
+    Parked,
+    Suspended { at: String },
+    Waking { origin: WakeOrigin, from: Option<WakeFrom> },
 }
 
 /// The team a continued conversation lands on.
@@ -148,7 +226,12 @@ pub enum Intent {
     CloseWorkspace { workspace: WorkspaceId, consent: Consent },
     Archive { workspace: WorkspaceId },
     Restore { workspace: WorkspaceId },
-    Restart { workspace: WorkspaceId, pane: PaneId },
+    Restart {
+        workspace: WorkspaceId,
+        pane: PaneId,
+        #[serde(default)]
+        mode: RestartMode,
+    },
     /// A checkout nobody holds goes. `discard`: the person agreed to lose its
     /// uncommitted work — without it, a checkout found dirty is not removed.
     RemoveUnheld {
@@ -160,6 +243,24 @@ pub enum Intent {
     },
     Suspend { workspace: WorkspaceId, pane: PaneId },
     Resume { workspace: WorkspaceId, pane: PaneId },
+    /// The person asks a stopped pane back by name — a single one, or each
+    /// of a team's: a suspended one is resumed, one parked or waiting is
+    /// marked asked for, and either is owed a start.
+    Wake { workspace: WorkspaceId, pane: PaneId },
+    /// The person asks again for the plan of the pane's attempt `run` whose
+    /// build `failed_build` failed — the one its card showed. None from a
+    /// page that named no build.
+    RetryPlan {
+        workspace: WorkspaceId,
+        pane: PaneId,
+        run: RunId,
+        #[serde(default)]
+        failed_build: Option<CommandId>,
+    },
+    /// The person closes the offer the pane's attempt `run` shows for a
+    /// conversation that may be in use elsewhere: the pane stays down, and
+    /// nothing starts it but a new choice of theirs.
+    DismissOccupied { workspace: WorkspaceId, pane: PaneId, run: RunId },
 }
 
 /// How an operation meets another over the same objects.
@@ -195,14 +296,22 @@ impl Intent {
             | Intent::Restart { workspace, .. }
             | Intent::RemoveUnheld { workspace, .. }
             | Intent::Suspend { workspace, .. }
-            | Intent::Resume { workspace, .. } => workspace,
+            | Intent::Resume { workspace, .. }
+            | Intent::Wake { workspace, .. }
+            | Intent::RetryPlan { workspace, .. }
+            | Intent::DismissOccupied { workspace, .. } => workspace,
         }
     }
 
     pub fn class(&self) -> Class {
         match self {
             Intent::Seat { .. } | Intent::Continue { .. } | Intent::Relocate { .. } => Class::Additive,
-            Intent::Suspend { .. } | Intent::Resume { .. } | Intent::Describe { .. } => Class::Gated,
+            Intent::Suspend { .. }
+            | Intent::Resume { .. }
+            | Intent::Wake { .. }
+            | Intent::RetryPlan { .. }
+            | Intent::DismissOccupied { .. }
+            | Intent::Describe { .. } => Class::Gated,
             Intent::CreateWorkspace { .. }
             | Intent::CreateTeam { .. }
             | Intent::Retry { .. }
@@ -238,7 +347,10 @@ impl Intent {
             | Intent::Restore { .. }
             | Intent::Restart { .. }
             | Intent::Suspend { .. }
-            | Intent::Resume { .. } => false,
+            | Intent::Resume { .. }
+            | Intent::Wake { .. }
+            | Intent::RetryPlan { .. }
+            | Intent::DismissOccupied { .. } => false,
         }
     }
 }
@@ -270,6 +382,13 @@ pub enum Refusal {
     TargetLeaving,
     /// Its workspace is archived, or being archived.
     Archived,
+    /// The pane is not down: there is nothing to bring back.
+    AlreadyUp,
+    /// No installed plugin provides its agent.
+    AgentUnavailable,
+    /// Its team's folder is not there: being made, or its making failed and
+    /// waits for a Retry.
+    Provisioning,
     /// The sessions machine is gone: nothing launches until a restart.
     SessionsDown,
     /// The fork step did not answer within its deadline.
@@ -309,6 +428,8 @@ pub enum Answer {
     Admitted { attempt: AttemptId },
     /// The boot handshake: the operations the journal left, now finishing.
     Booted { finishing: Vec<OpId> },
+    /// What the machine makes of a pane's process that ended.
+    ExitObserved { action: ExitAction },
     Refused { refusal: Refusal },
 }
 
@@ -431,6 +552,9 @@ mod tests {
         assert!(additive.iter().all(|intent| intent.class() == Class::Additive));
         assert_eq!(Intent::Suspend { workspace: ws(), pane: PaneId(1) }.class(), Class::Gated);
         assert_eq!(Intent::Resume { workspace: ws(), pane: PaneId(1) }.class(), Class::Gated);
+        assert_eq!(Intent::Wake { workspace: ws(), pane: PaneId(1) }.class(), Class::Gated);
+        assert_eq!(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: RunId(OpId(2)), failed_build: None }.class(), Class::Gated);
+        assert_eq!(Intent::DismissOccupied { workspace: ws(), pane: PaneId(1), run: RunId(OpId(2)) }.class(), Class::Gated);
         assert_eq!(Intent::Archive { workspace: ws() }.class(), Class::Exclusive);
         assert_eq!(Intent::Disband { workspace: ws(), team: team(), consent: Consent::default() }.class(), Class::Exclusive);
     }
@@ -456,8 +580,28 @@ mod tests {
 
         assert!(Intent::CloseAgent { workspace: ws(), pane: PaneId(1), consent: Consent::default() }.journaled());
         assert!(Intent::RemoveUnheld { workspace: ws(), path: Dir::new("/repo/wt"), tag: None, discard: false }.journaled());
-        assert!(!Intent::Restart { workspace: ws(), pane: PaneId(1) }.journaled(), "a restart keeps no entry");
+        assert!(!Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh }.journaled(), "a restart keeps no entry");
         assert!(!Intent::Seat { workspace: ws(), team: team(), member: draft() }.journaled());
+        assert!(!Intent::Wake { workspace: ws(), pane: PaneId(1) }.journaled(), "a wake keeps no entry");
+        assert!(!Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: RunId(OpId(2)), failed_build: None }.journaled(), "nor a plan asked again");
+        assert!(!Intent::DismissOccupied { workspace: ws(), pane: PaneId(1), run: RunId(OpId(2)) }.journaled(), "nor an offer closed");
+    }
+
+    #[test]
+    fn a_restart_carries_how_the_pane_comes_back_and_an_older_pages_keeps_its_conversation() {
+        let fresh = json!({ "kind": "restart", "workspace": "ws-a1", "pane": "pane-1", "mode": "fresh" });
+        assert_eq!(serde_json::from_value::<Intent>(fresh).unwrap(), Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh });
+        let older = json!({ "kind": "restart", "workspace": "ws-a1", "pane": "pane-1" });
+        assert_eq!(serde_json::from_value::<Intent>(older).unwrap(), Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume });
+    }
+
+    #[test]
+    fn a_panes_idle_marker_and_its_run_cross_the_wire_as_the_page_spells_them() {
+        let waking = StartIdle::Waking { origin: WakeOrigin::Manual, from: Some(WakeFrom::Suspended { at: "2026-12-01T10:00:00Z".into() }) };
+        let wire = json!({ "kind": "waking", "origin": "manual", "from": { "kind": "suspended", "at": "2026-12-01T10:00:00Z" } });
+        assert_eq!(serde_json::to_value(&waking).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<StartIdle>(wire).unwrap(), waking);
+        assert_eq!(serde_json::to_value(RunId(OpId(7))).unwrap(), json!(7), "a run is its operation's number");
     }
 
     #[test]

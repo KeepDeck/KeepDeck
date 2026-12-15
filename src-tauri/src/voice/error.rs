@@ -30,37 +30,19 @@ pub enum VoiceErrorKind {
     Internal,
 }
 
-impl VoiceErrorKind {
-    /// Every kind — a new variant fails the match below until it is listed.
-    #[cfg(test)]
-    const ALL: [VoiceErrorKind; 9] = [
-        VoiceErrorKind::Permission,
-        VoiceErrorKind::NoDevice,
-        VoiceErrorKind::Device,
-        VoiceErrorKind::UnsupportedFormat,
-        VoiceErrorKind::Busy,
-        VoiceErrorKind::NoCapture,
-        VoiceErrorKind::ModelMissing,
-        VoiceErrorKind::Engine,
-        VoiceErrorKind::Internal,
-    ];
-}
-
-/// The reminder `ALL` relies on: a new kind fails this match to compile
-/// until it is listed here, beside the list it belongs in. A check the
-/// compiler runs, so nothing calls it — and an unnamed const is not dead.
+// Every kind, so the contract test cannot miss one.
 #[cfg(test)]
-const _: fn(VoiceErrorKind) = |kind| match kind {
-    VoiceErrorKind::Permission
-    | VoiceErrorKind::NoDevice
-    | VoiceErrorKind::Device
-    | VoiceErrorKind::UnsupportedFormat
-    | VoiceErrorKind::Busy
-    | VoiceErrorKind::NoCapture
-    | VoiceErrorKind::ModelMissing
-    | VoiceErrorKind::Engine
-    | VoiceErrorKind::Internal => {}
-};
+every_variant!(VoiceErrorKind {
+    Permission,
+    NoDevice,
+    Device,
+    UnsupportedFormat,
+    Busy,
+    NoCapture,
+    ModelMissing,
+    Engine,
+    Internal,
+});
 
 /// The error every voice command rejects with: `{ kind, message }` on the
 /// wire.

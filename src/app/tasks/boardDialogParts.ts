@@ -9,17 +9,17 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { artifactChanges } from "../artifacts/changes";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { useSettings, useSettingsNow, useSettingsWrite } from "../useSettings";
+import { useDragManager } from "../../ui/dragManager";
 import { isTypingTarget } from "../../ui/typingTarget";
 import { DEFAULT_SETTINGS, type TasksBoardSettings } from "../../domain/settings";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
+  DRAG_THRESHOLD_PX,
   IDLE,
-  armRow,
   boardFolded,
-  clickDisbelieved,
   dragOutlived,
-  escapeDrag,
   initialScreen,
+  liftRow,
   moveRow,
   releaseRow,
   rowStepOf,
@@ -156,87 +156,89 @@ export interface RowDragBoard {
 /**
  * A row dragged the way a pane is: pointer events, not HTML5 drag — the
  * webview hands the deck no native drags (the OS drop router owns them).
- * What a press, a move and a release DO is the presentation machine's
- * (`rowDrag`); this feeds it pointer facts. The ref is the state read by
- * handlers — never a React updater, which StrictMode runs twice and which
- * must not perform IO.
+ * The press is the app's drag manager's: its threshold, what ends it — an
+ * Escape, the window lost — and the click after it. What a drag's start,
+ * its moves and its release DO is the presentation machine's (`rowDrag`);
+ * this feeds it the manager's facts. A release drops on the group the list
+ * last said the pointer is over — the one the drag shows as under it. The
+ * ref is the state read by handlers — never a React updater, which
+ * StrictMode runs twice and which must not perform IO.
  */
 export function useRowDrag(board: RowDragBoard, run: (action: ScreenAction) => unknown) {
+  const drags = useDragManager();
   const [drag, setDrag] = useState<DragState>(IDLE);
   const dragRef = useRef<DragState>(IDLE);
   const updateDrag = useCallback((next: DragState) => {
     dragRef.current = next;
     setDrag(next);
   }, []);
-  const dragEndedAt = useRef<number | null>(null);
-  // The window's listeners read the board and the release as they stand
-  // when the pointer moves, taken once each render is kept.
-  const latest = useRef({ board, release: (_over: TaskStatus | null) => {} });
-
-  /** The pointer was released over `over` (a status group, or nothing). One
-   * release is one outcome: decided from the ref, applied once, here. */
-  const release = (over: TaskStatus | null) => {
-    const outcome = releaseRow(dragRef.current, over);
-    updateDrag(outcome.state);
-    if (outcome.dragged) dragEndedAt.current = Date.now();
-    // The group it goes into keeps its fold: the person's own act, never a
-    // drop's (user) — a folded one counts the task in its heading.
-    if (outcome.move) board.move(outcome.move.id, outcome.move.to);
-    run({ type: "hover", status: null, dragging: false });
-  };
+  // The group the pointer is over, as the list last said it: what the
+  // drag shows under it and drops on, one fact.
+  const overRef = useRef<TaskStatus | null>(null);
+  // The press this hook handed the manager: how it ends it quietly.
+  const endRef = useRef<(() => void) | null>(null);
+  // The manager's callbacks read the board and the screen as they stand
+  // when they run, taken once each render is kept.
+  const latest = useRef({ board, run });
   useEffect(() => {
-    latest.current = { board, release };
+    latest.current = { board, run };
   });
 
-  // The window's listeners live only while a row is pressed or in flight.
-  useEffect(() => {
-    if (drag.kind === "idle") return;
-    const onMove = (event: PointerEvent) =>
-      updateDrag(moveRow(dragRef.current, event.clientX, event.clientY, (id) => latest.current.board.targetsOf(id)));
-    // A release anywhere ends the drag; a group's own release handler (the
-    // drop) runs first, in the bubble phase before the window's.
-    const onUp = () => latest.current.release(null);
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-    };
-  }, [drag.kind, updateDrag]);
+  /** The drag is over, however it ended: nothing flies, no group is under it. */
+  const settle = useCallback(() => {
+    updateDrag(IDLE);
+    latest.current.run({ type: "hover", status: null, dragging: false });
+  }, [updateDrag]);
 
   const inFlight = board.inFlightOf(drag);
-  // The task in flight left the board on screen: the drag has nothing to drop.
+  // The task in flight left the board on screen: the drag has nothing to
+  // drop, and its press ends.
   useEffect(() => {
-    const ended = dragOutlived(dragRef.current, inFlight);
-    if (ended === null) return;
-    updateDrag(ended);
-    run({ type: "hover", status: null, dragging: false });
-  }, [inFlight, updateDrag, run]);
+    if (dragOutlived(dragRef.current, inFlight) === null) return;
+    endRef.current?.();
+    settle();
+  }, [inFlight, settle]);
+
+  // Unmounted, the dialog ends the press it holds.
+  useEffect(() => () => endRef.current?.(), []);
 
   return {
     drag,
     inFlight,
-    /** A row was pressed: it becomes a drag once the pointer travels. */
-    arm: (taskId: string, x: number, y: number, grip: RowGrip) => updateDrag(armRow(taskId, x, y, grip)),
-    /** The pointer is over a status group, or over none. */
-    hover: (status: TaskStatus | null) => run({ type: "hover", status, dragging: dragRef.current.kind === "dragging" }),
-    /** Released over a status group. */
-    drop: release,
-    /** An Escape while a row is pressed or in flight puts it back — the
-     * release that follows is the same press, and its click opens nothing.
-     * Answers whether it did; the screen peels its own layer otherwise. */
-    putBack: (): boolean => {
-      const back = escapeDrag(dragRef.current);
-      if (back === null) return false;
-      updateDrag(back);
-      dragEndedAt.current = Date.now();
-      run({ type: "hover", status: null, dragging: false });
-      return true;
+    /** Row `taskId` was pressed by `event`, held at `grip`: it becomes a
+     * drag once the pointer travels. */
+    press: (event: PointerEvent, taskId: string, grip: RowGrip) => {
+      const end = drags.start(event, {
+        source: taskId,
+        startThresholdPx: DRAG_THRESHOLD_PX,
+        onStart: ({ current }) => {
+          const lifted = liftRow(taskId, current.x, current.y, grip, latest.current.board.targetsOf(taskId));
+          updateDrag(lifted);
+          // Its task is gone: nothing to carry, and the press is over.
+          if (lifted.kind === "idle") endRef.current?.();
+          // In flight, it shows the group the pointer is over as under it —
+          // the one it drops on — though the list named it before the drag.
+          else latest.current.run({ type: "hover", status: overRef.current, dragging: true });
+        },
+        onMove: ({ current }) => updateDrag(moveRow(dragRef.current, current.x, current.y)),
+        onDrop: () => {
+          // One release is one outcome: decided from the refs, applied once, here.
+          const move = releaseRow(dragRef.current, overRef.current);
+          settle();
+          // The group it goes into keeps its fold: the person's own act, never a
+          // drop's (user) — a folded one counts the task in its heading.
+          if (move) latest.current.board.move(move.id, move.to);
+        },
+        onCancel: settle,
+      });
+      // A press refused leaves the hook's own press, and its end, as they were.
+      if (end) endRef.current = end;
     },
-    /** Whether a click now is the press that just dragged. */
-    clickAfterDrag: () => clickDisbelieved(dragEndedAt.current, Date.now()),
+    /** The pointer is over a status group, or over none. */
+    hover: (status: TaskStatus | null) => {
+      overRef.current = status;
+      run({ type: "hover", status, dragging: dragRef.current.kind === "dragging" });
+    },
   };
 }
 

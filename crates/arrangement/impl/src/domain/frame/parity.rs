@@ -5,10 +5,11 @@
 //! stage's area is its tile's size there, the tray's row given up.
 
 use keepdeck_lifecycle_api::{PaneId, TeamId};
+use keepdeck_terminal_api::StageArea;
 use serde::Deserialize;
 
 use super::tests::{boxes, parity_fixture};
-use super::{frame, FrameAsk, StageView};
+use super::{frame, shelf_of, FrameAsk, StageView};
 use crate::domain::chrome::{Chrome, Padding};
 use crate::domain::shape::Shape;
 
@@ -82,8 +83,10 @@ fn the_frame_lays_every_tile_where_the_grid_before_it_did() {
         };
         // The grid's box starts at the stage's top left; the tray's row,
         // while it shows, is the stage's bottom.
-        let tray = if case.tray { grid.tray_row } else { 0.0 };
-        let (width, height) = (case.stage.width, case.stage.height - tray);
+        let (width, height) = (
+            case.stage.width,
+            case.stage.height - shelf_of(&chrome, case.tray),
+        );
         let laid = frame(&chrome, &ask, &Shape::Even);
         let at = format!(
             "{width}×{} with tray {}, n = {}",
@@ -105,12 +108,11 @@ fn the_frame_lays_every_tile_where_the_grid_before_it_did() {
         // No border and no header in the reference's chrome: a hole at the
         // stage's area is its tile's size.
         for (i, (tile, want)) in laid.tiles.iter().zip(&case.tiles).enumerate() {
-            let hole = tile.hole;
-            let got = [
-                hole.width_of * case.stage.width + hole.width_px,
-                hole.height_of * case.stage.height + hole.height_px,
-            ];
-            let off = (got[0] - want[2]).abs().max((got[1] - want[3]).abs());
+            let got = tile.hole.at(&StageArea {
+                width: case.stage.width,
+                height: case.stage.height,
+            });
+            let off = (got.0 - want[2]).abs().max((got.1 - want[3]).abs());
             assert!(
                 off <= reference.tolerance_px,
                 "{at}, hole {i}: {got:?} against {want:?}"

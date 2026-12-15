@@ -7,7 +7,7 @@
  * (`idle`, `provisioning`) and answering one of them differently from another
  * is exactly how a pane ends up both "stopped" and "waking".
  */
-import type { AgentType, ResumeOrigin } from "../../agents";
+import type { AgentType } from "../../agents";
 import type { SessionHandle } from "../../journal";
 import { paneBranch, paneExecutionCwd, panePlacement } from "../roots";
 import { createFailed } from "../teams/placement";
@@ -128,9 +128,9 @@ export function paneSuspendRefusal(
  *  that are not about the pane itself. */
 export type PaneResumeBlock = Exclude<ResumeRequest, "resuming" | "gone">;
 
-/** Why a pane cannot be asked back right now, or null when it can — the one
- *  reading behind a single Resume and a team's, so the two can never disagree
- *  about a pane. `agentAvailable` is the catalog's half: whether a plugin
+/** Why a pane cannot be asked back right now, or null when it can — what a
+ *  team's Resume reads of each member; a single Resume is the machine's to
+ *  refuse, in its own code. `agentAvailable` is the catalog's half: whether a plugin
  *  provides the pane's agent, which the model cannot know. Asked in the order
  *  the person needs it: an archived workspace first (restoring it comes
  *  before anything else), then a directory still being created, then a pane
@@ -155,11 +155,8 @@ export function paneResumeBlock(
  * agent no plugin provides explains itself whatever else is true, and a pane
  * carrying an idle marker is down by a decision someone made.
  *
- * Shared because both ladders that consume it — [`paneRunIntent`] and
- * [`paneBody`] — had this prefix written out separately, each restating the
- * order and the reasons in a comment. They diverge legitimately AFTER it (one
- * asks whether a process belongs, the other what the user sees, and a running
- * background pane needs opposite answers), so only the head is shared.
+ * Its one ladder is [`paneBody`], what the user sees; whether a process
+ * belongs is the lifecycle machine's, decided on the facts the page hands it.
  */
 export type PaneBlock =
   /** `failed`: its team's create failed and waits for Retry — nothing brings
@@ -249,10 +246,8 @@ function idleWakesAutomatically(idle: PaneIdle): boolean {
   return idle.reason === "waking";
 }
 
-/** Whether the revive sweep may wake this pane on its own — the boolean form
- *  of [`paneWakeOrigin`], which is what the sweep itself reads (it needs WHO
- *  asked, not just whether). Kept for the callers that only need the yes/no:
- *  the close dialog's "is it starting up" sentence. */
+/** Whether this pane is on its way up by itself, whoever asked: the close
+ *  dialog's "is it starting up" sentence. */
 export function paneWakesAutomatically(pane: Pane): boolean {
   return !!pane.idle && idleWakesAutomatically(pane.idle);
 }
@@ -280,25 +275,16 @@ export function paneIsSuspended(pane: Pane): boolean {
   return pane.idle?.reason === "suspended";
 }
 
-/** WHO asked for this pane to come up, or null when it isn't coming up at
- *  all. The sweep's one reader: taking the origin from an accessor rather
- *  than re-deriving `pane.idle?.reason === "waking" ? … : "restore"` at each
- *  site means a future reason that also wakes automatically cannot silently
- *  answer "restore" — the origin that lets a rejected session id become a
- *  different conversation. */
-export function paneWakeOrigin(pane: Pane): ResumeOrigin | null {
-  return pane.idle?.reason === "waking" ? pane.idle.origin : null;
-}
-
 /** Whether a pane READS as stopped to the user — no process, and nothing
  *  bringing it back on its own. One exported rule rather than a boolean
  *  passed down, because two surfaces ask it about the same pane (its tile
  *  dims, its minimized stand-in gets a marker) and they must not be able to
  *  disagree — nor to be handed a combination that contradicts itself.
  *
- *  `blocked` is the sweep's runtime verdict that the pane's directory is
- *  gone: such a pane is technically still rising, but it is stuck there until
- *  someone relocates it, so it reads as stopped like any other. */
+ *  `blocked` is the runtime verdict that the pane is stuck where it is — its
+ *  directory gone, or its wake failed and it could not be put back down: such
+ *  a pane is technically still rising, but nothing brings it up until
+ *  someone acts, so it reads as stopped like any other. */
 export function idleReadsAsStopped(
   idle: PaneIdle | undefined,
   blocked: boolean,

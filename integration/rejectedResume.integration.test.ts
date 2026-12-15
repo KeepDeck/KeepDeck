@@ -8,7 +8,6 @@ import {
   askBackgroundCarriers,
   askLiveRegistry,
 } from "../src/app/liveSessions";
-import { decideRejectedResume } from "../src/domain/agents";
 import { closeMessageFor } from "../src/presentation/closeWords";
 import type { SpawnPluginAccess } from "../src/app/spawnSpecs";
 import {
@@ -20,9 +19,10 @@ import {
 /**
  * The return path's spine, end to end with REAL pieces: the claude plugin's
  * own registry implementation (over a session-service double that speaks the
- * documented --json shape), the REAL application seam, and the REAL rule.
- * What stays doubled is the process itself — the double replaces a PTY, not
- * any of the decisions under test.
+ * documented --json shape) and the REAL application seam — the answer the
+ * lifecycle machine decides a refused resume on. What stays doubled is the
+ * process itself — the double replaces a PTY, not any of the decisions under
+ * test.
  */
 function claudeWithAgentsJson(
   rows: unknown,
@@ -61,50 +61,34 @@ function claudeWithAgentsJson(
   return { plugins, spawns };
 }
 
-describe("the refused-resume return path (real plugin, real seam, real rule)", () => {
-  it("a session the CLI reports live survives to a kept binding", async () => {
+describe("the refused-resume return path (real plugin, real seam)", () => {
+  it("a session the CLI reports live reads live", async () => {
     const { plugins, spawns } = claudeWithAgentsJson([
       { sessionId: "s-1", kind: "background", name: "Fix the build", state: "working" },
     ]);
     const answer = await askLiveRegistry(plugins, "claude", "s-1");
     expect(answer).toBe("live");
     expect(spawns[0]).toEqual({ args: ["agents", "--json"] });
-    expect(decideRejectedResume(answer, false)).toEqual({
-      kind: "keep",
-      registry: "live",
-    });
   });
 
-  it("a session absent from the registry earns the one retry — and only one", async () => {
+  it("a session missing from the registry reads absent", async () => {
     const { plugins } = claudeWithAgentsJson([
       { sessionId: "other", kind: "interactive" },
     ]);
     const answer = await askLiveRegistry(plugins, "claude", "s-1");
     expect(answer).toBe("absent");
-    expect(decideRejectedResume(answer, false)).toEqual({ kind: "retry-once" });
-    expect(decideRejectedResume(answer, true)).toEqual({
-      kind: "legacy-fresh",
-    });
   });
 
-  it("a CLI that cannot answer reads UNKNOWN, and unknown keeps the binding", async () => {
+  it("a CLI that cannot answer reads UNKNOWN", async () => {
     const { plugins } = claudeWithAgentsJson([], 2); // the query itself dies
     const answer = await askLiveRegistry(plugins, "claude", "s-1");
     expect(answer).toBe("unknown");
-    expect(decideRejectedResume(answer, false)).toEqual({
-      kind: "keep",
-      registry: "unknown",
-    });
   });
 
-  it("an agent without the capability never runs the query — one quiet retry, then the legacy path", async () => {
+  it("an agent without the capability never runs the query: no answer at all", async () => {
     const { plugins } = createSpawnPluginsFake();
     const answer = await askLiveRegistry(plugins, "codex", "s-1");
     expect(answer).toBe(null);
-    expect(decideRejectedResume(answer, false)).toEqual({ kind: "retry-once" });
-    expect(decideRejectedResume(answer, true)).toEqual({
-      kind: "legacy-fresh",
-    });
   });
 
   it("the close-flow carrier fact rides the same real registry", async () => {

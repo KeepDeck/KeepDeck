@@ -28,21 +28,20 @@ const ACCEPTED: Reply = { kind: "answered", answer: { kind: "accepted", op: 1, m
 
 /** The lifecycle's doors over the deck as a snapshot, their ports stubs:
  * `send` hears each intent the doors ask the machine. */
-function doors() {
-  const store = createDeckStore(deckState({ workspaces: [deck()], activeId: "ws-1" }));
+function doors(ws: Workspace = deck()) {
+  const store = createDeckStore(deckState({ workspaces: [ws], activeId: "ws-1" }));
   const send = vi.fn(async (_intent: Intent): Promise<Reply> => ACCEPTED);
+  const askedBack = vi.fn<(paneIds: readonly string[]) => void>();
   const lifecycle = createLifecycleDoors({
     deck: store,
     actions: createDeckActions(store),
-    stage: { wakePanes: vi.fn() },
     send,
     opened: () => Promise.resolve(),
     continuations: { expect: vi.fn() },
     transcripts: { locateTranscript: async () => null },
     teamActs: () => null,
-    facts: { blocked: () => false, agentAvailable: () => true, suspending: () => false, reach: () => null, gates: () => null },
-    askedBack: vi.fn(),
-    restarting: vi.fn(),
+    facts: { blocked: () => false, agentAvailable: () => true, suspending: () => false, reach: () => null, canWake: () => true, gates: () => null },
+    askedBack,
     startRefused: vi.fn(),
   });
   /** The landing of the member the last intent asked for, as the step
@@ -51,7 +50,7 @@ function doors() {
     const intent = send.mock.lastCall?.[0];
     return intent?.kind === "continue" || intent?.kind === "seat" ? landingOf(intent.member) : undefined;
   };
-  return { store, lifecycle, send, landingAsked };
+  return { store, lifecycle, send, askedBack, landingAsked };
 }
 
 /** A recorded conversation of claude's. */
@@ -86,5 +85,34 @@ describe("the member a continued session lands as", () => {
     await lifecycle.createPane({ workspace: { id: ws.id, instance: ws.instance }, pane: { agentType: "claude" }, role: "impl-9", team: "team-1", asker: "user" });
     expect(send.mock.lastCall?.[0].kind).toBe("seat");
     expect(landingAsked()).toStrictEqual({ asker: "user" });
+  });
+});
+
+describe("a stopped pane asked back", () => {
+  it("is the machine's wake, whatever stopped it — the page's old notes about it gone before it is asked", async () => {
+    for (const idle of [{ reason: "parked" as const }, { reason: "suspended" as const, at: "2026-12-01T00:00:00Z" }]) {
+      const ws = deck();
+      const stopped = { ...ws, panes: ws.panes.map((pane) => (pane.id === "pane-2" ? { ...pane, idle } : pane)) };
+      const { lifecycle, send, askedBack } = doors(stopped);
+      const order: string[] = [];
+      askedBack.mockImplementation(() => order.push("notes"));
+      send.mockImplementation(async (intent) => {
+        order.push(intent.kind);
+        return ACCEPTED;
+      });
+      expect(await lifecycle.resume("ws-1", "pane-2")).toEqual({ kind: "resuming" });
+      expect(send.mock.calls.map(([intent]) => intent)).toEqual([{ kind: "wake", workspace: "ws-1", pane: "pane-2" }]);
+      expect(order).toEqual(["notes", "wake"]);
+    }
+  });
+
+  it("restarts by the machine alone: the conversation is the machine's to clear, never written at the door", async () => {
+    for (const mode of ["fresh", "resume"] as const) {
+      const { store, lifecycle, send } = doors();
+      const before = store.getSnapshot();
+      expect((await lifecycle.restart("ws-1", "pane-1", mode)).kind).toBe("accepted");
+      expect(send.mock.calls.map(([intent]) => intent)).toEqual([{ kind: "restart", workspace: "ws-1", pane: "pane-1", mode }]);
+      expect(store.getSnapshot()).toBe(before);
+    }
   });
 });

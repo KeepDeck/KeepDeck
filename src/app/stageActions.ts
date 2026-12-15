@@ -36,7 +36,7 @@ import type { arrangementAsk, FrameFault } from "../ipc/arrangement";
 import { log } from "../ipc/log";
 import { hintOfShape, PLAQUE_UNDO, type Plaque } from "../presentation/hints";
 import { inFrontOn, revealOn, showOn, type PaneSelectionPort, type RevealSteps } from "../presentation/paneViewActions";
-import { afterShapeOn, type ShapeAsk, type ShapeResult } from "../presentation/stage/afterShape";
+import { afterShapeOn, openFromCardOn, type ShapeAsk, type ShapeResult } from "../presentation/stage/afterShape";
 import { minimizeOn, type MinimizeRefusal, type MinimizeSteps } from "../presentation/stage/minimize";
 import { flipSpotlightOn, keepOn } from "../presentation/stage/unhide";
 import type { DeckDraft, DeckWrites } from "./deckWrites";
@@ -54,6 +54,9 @@ export type MinimizeOutcome = StageOutcome | { kind: "refused"; refusal: Minimiz
 export interface StageActions {
   /** Open `team` on the workspace's stage. */
   enterTeam(workspaceId: string, team: string): Promise<StageOutcome>;
+  /** Open `team` from its card (`openFromCardOn`): as `enterTeam`, unless
+   * a rename started on the workspace's cards before it is written. */
+  enterFromCard(workspaceId: string, team: string): Promise<StageOutcome>;
   /** Back from the open team to the workspace's team cards. */
   leaveTeam(workspaceId: string): Promise<StageOutcome>;
   /** Minimize a pane (`minimizeOn`) as one write; refused while it is the
@@ -68,8 +71,6 @@ export interface StageActions {
    * the reasons it was hidden by taken off, the maximize left as it is —
    * as one write. */
   keep(workspaceId: string, paneId: string): Promise<StageOutcome>;
-  /** Ask panes to wake. */
-  wakePanes(workspaceId: string, paneIds: readonly string[]): Promise<StageOutcome>;
   /** Show a pane to the person (`inFrontOn` with `showOn`) — its workspace
    * on screen, its team open, in the maximize when one is up on its grid
    * (on loan to it, its reasons kept), else every reason it is hidden off,
@@ -88,6 +89,10 @@ export interface StageActions {
   /** The plaque's Undo: the plaque down at once, then its team's change
    * taken back as an item of its shape asks it (`PLAQUE_UNDO`). */
   undoPlaque(plaque: Plaque): Promise<ShapeResult>;
+  /** A rename started on a team card of the workspace: a team an item of a
+   * card's shape asked before it is not opened over the field
+   * (`afterShapeOn`). */
+  renameStarted(workspaceId: string): void;
 }
 
 /** The steps a show, a reveal, a landing and a minimize take, each its
@@ -117,11 +122,24 @@ export function createStageActions(
   /** The arrangement's door a team's shape is asked through. */
   arrangement: { ask: typeof arrangementAsk },
 ): StageActions {
+  /** The renames started on each workspace's team cards, counted. */
+  const renames = new Map<string, number>();
+  const renamesOn = (workspaceId: string) => renames.get(workspaceId) ?? 0;
+  /** Whether a rename started on the workspace's cards since now: what an
+   * open asked from its cards reads as it is planned, and — as its write's
+   * basis — again once its frames are in, so one started while they were
+   * on the way has it planned anew. */
+  const renamedSince = (workspaceId: string) => {
+    const asked = renamesOn(workspaceId);
+    return () => renamesOn(workspaceId) !== asked;
+  };
+
   /** One write of the queue, planned by `plan` on its draft — with
-   * `renew`, once the frames of the renewed team are of its state — and,
-   * once written, what the plan answered; the frames' fault logged. */
-  async function wrote<T>(plan: (draft: DeckDraft) => T, renew?: Renew): Promise<Wrote<T>> {
-    const done = await writes.write(plan, renew);
+   * `renew`, once the frames of the renewed team are of its state, and
+   * `basis`, what the plan reads besides — and, once written, what the plan
+   * answered; the frames' fault logged. */
+  async function wrote<T>(plan: (draft: DeckDraft) => T, renew?: Renew, basis?: () => boolean): Promise<Wrote<T>> {
+    const done = await writes.write(plan, renew, basis);
     if (done.kind === "written") return { kind: "done", value: done.value };
     if (done.kind === "gone") return done;
     logFrameFault("the stage wrote nothing", done.fault);
@@ -130,15 +148,15 @@ export function createStageActions(
 
   /** One write of the queue (`wrote`), the frames' fault said in the hint
    * channel. */
-  async function written<T>(plan: (draft: DeckDraft) => T): Promise<Wrote<T>> {
-    const outcome = await wrote(plan);
+  async function written<T>(plan: (draft: DeckDraft) => T, basis?: () => boolean): Promise<Wrote<T>> {
+    const outcome = await wrote(plan, undefined, basis);
     if (outcome.kind === "failed") hints.show({ kind: "stageFailed", fault: outcome.fault });
     return outcome;
   }
 
   /** An action of one write (`written`) whose plan answers nothing. */
-  async function act(plan: (draft: DeckDraft) => void): Promise<StageOutcome> {
-    const outcome = await written(plan);
+  async function act(plan: (draft: DeckDraft) => void, basis?: () => boolean): Promise<StageOutcome> {
+    const outcome = await written(plan, basis);
     return outcome.kind === "done" ? DONE : outcome;
   }
 
@@ -157,6 +175,7 @@ export function createStageActions(
    * written as one write — with the team renewed at the state the outcome
    * was answered in. */
   async function shaped(workspaceId: string, team: string, { intent, asker }: ShapeAsk): Promise<ShapeResult> {
+    const renamed = asker === "card" ? renamedSince(workspaceId) : undefined;
     const answer = await arrangement.ask(team, intent);
     if (answer.kind === "fault") {
       log.warn("web:stage", `the layout's ask got no answer: ${intent.kind} of ${team}: ${answer.fault.error}`);
@@ -164,7 +183,11 @@ export function createStageActions(
     }
     const { rev, outcome } = answer.answered;
     if (outcome.kind === "refused") return { kind: "refused", refusal: outcome.refusal };
-    const view = await wrote((draft) => afterShapeOn(stageSteps(draft), workspaceId, team, outcome, asker), { team, rev });
+    const view = await wrote(
+      (draft) => afterShapeOn(stageSteps(draft), workspaceId, team, outcome, asker, renamed?.() ?? false),
+      { team, rev },
+      renamed,
+    );
     switch (view.kind) {
       case "done":
         return { kind: "done", outcome };
@@ -186,17 +209,23 @@ export function createStageActions(
 
   return {
     enterTeam: (workspaceId, team) => act((draft) => draft.openTeam(workspaceId, team)),
+    enterFromCard(workspaceId, team) {
+      const renamed = renamedSince(workspaceId);
+      return act((draft) => openFromCardOn(stageSteps(draft), workspaceId, team, renamed()), renamed);
+    },
     leaveTeam: (workspaceId) => act((draft) => draft.closeTeam(workspaceId)),
     minimize,
     flipMaximized: (workspaceId, paneId) => act((draft) => flipSpotlightOn(stageSteps(draft), workspaceId, paneId)),
     keep: (workspaceId, paneId) => act((draft) => keepOn(stageSteps(draft), workspaceId, paneId)),
-    wakePanes: (workspaceId, paneIds) => act((draft) => draft.requestPanesWake(workspaceId, paneIds)),
     show: (workspaceId, paneId) => act((draft) => inFrontOn(stageSteps(draft), workspaceId, paneId, showOn)),
     reveal: (workspaceId, paneId) => act((draft) => inFrontOn(stageSteps(draft), workspaceId, paneId, revealOn)),
     shape,
     undoPlaque(plaque) {
       hints.dismiss(plaque);
       return shape(plaque.workspaceId, plaque.team, PLAQUE_UNDO);
+    },
+    renameStarted(workspaceId) {
+      renames.set(workspaceId, renamesOn(workspaceId) + 1);
     },
   };
 }

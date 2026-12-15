@@ -17,7 +17,7 @@ use crate::domain::command::Cmd;
 use crate::domain::dir::Dir;
 use crate::domain::ids::{OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Removal, Step, Target, Work};
-use crate::domain::model::{self, Answer, Consent, Forget, Minted, Rows};
+use crate::domain::model::{self, Answer, Consent, Forget, Minted, RestartMode, Rows};
 use crate::domain::world::{TeamAt, World};
 use keepdeck_fsm::Owed;
 use serde::{Deserialize, Serialize};
@@ -75,6 +75,13 @@ pub struct Teardown {
     /// Restored from the journal at boot: no session of a past launch is
     /// waited for.
     pub restored: bool,
+    /// How a restart brings the pane back.
+    #[serde(default)]
+    pub restart_mode: RestartMode,
+    /// A suspend the machine made of a pane whose wake failed: put back down
+    /// as it was, its start's hold kept.
+    #[serde(default)]
+    pub put_back: bool,
 }
 
 impl Teardown {
@@ -96,7 +103,14 @@ impl Teardown {
             boundary: Boundary::default(),
             waited: Waited::default(),
             restored: false,
+            restart_mode: RestartMode::default(),
+            put_back: false,
         }
+    }
+
+    /// A restart or a suspend of one pane.
+    pub fn of_pane(kind: model::Teardown, pane: PaneId) -> Teardown {
+        Teardown::new(kind, Target::Agent { pane }, Vec::new(), vec![pane], Consent::default())
     }
 
     pub fn whole_workspace(&self) -> bool {
@@ -327,7 +341,20 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
     if teardown.journals() {
         teardown.phase = TearPhase::Journaling;
     } else {
+        // Accepted here, past its conflicts and with its target taken: a
+        // restart owes the pane its start back, a suspend owes it nothing —
+        // one putting back a failed wake keeps what holds the pane.
+        let (kind, panes, mode, put_back) = (teardown.kind, teardown.panes.clone(), teardown.restart_mode, teardown.put_back);
         answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::Accepted { op: id, minted: Minted::default() });
+        match kind {
+            model::Teardown::Restart => {
+                for pane in panes {
+                    super::start::restarted(state, pane, id, mode);
+                }
+            }
+            _ if put_back => {}
+            _ => super::start::stopping(state, &panes),
+        }
         begin_retiring(state, id);
     }
 }
@@ -344,15 +371,16 @@ fn accepted(state: &mut State, id: OpId, fx: &mut Fx) {
         model::Teardown::CloseWorkspace => {
             state.forgotten.workspaces.insert(workspace);
             state.forgotten.teams.extend(teams);
-            state.forgotten.panes.extend(panes);
+            state.forgotten.panes.extend(panes.iter().copied());
         }
         model::Teardown::Disband => {
             state.forgotten.teams.extend(teams);
-            state.forgotten.panes.extend(panes);
+            state.forgotten.panes.extend(panes.iter().copied());
         }
-        model::Teardown::CloseAgent => state.forgotten.panes.extend(panes),
+        model::Teardown::CloseAgent => state.forgotten.panes.extend(panes.iter().copied()),
         model::Teardown::Archive | model::Teardown::Restart | model::Teardown::Suspend => {}
     }
+    super::start::stopping(state, &panes);
     begin_retiring(state, id);
 }
 
@@ -367,7 +395,7 @@ fn begin_retiring(state: &mut State, id: OpId) {
         return;
     }
     for pane in teardown.panes.clone() {
-        op.send(Cmd::Retire { workspace: workspace.clone(), pane });
+        op.send(Cmd::Retire { workspace: workspace.clone(), pane, expected_open: None });
     }
 }
 
@@ -409,7 +437,7 @@ fn begin_stopping(state: &mut State, id: OpId) {
         Rows::RemoveWorkspace => vec![Cmd::RemoveWorkspace { workspace: workspace.clone() }],
         Rows::MarkArchived if marked => Vec::new(),
         Rows::MarkArchived => vec![Cmd::MarkArchived { workspace: workspace.clone(), panes: suspends }],
-        Rows::MarkSuspended => panes.iter().map(|&pane| Cmd::MarkSuspended { workspace: workspace.clone(), pane }).collect(),
+        Rows::MarkSuspended => panes.iter().map(|&pane| Cmd::MarkSuspended { workspace: workspace.clone(), pane, put_back: teardown.put_back }).collect(),
         Rows::Keep => Vec::new(),
     };
     for cmd in deck {
@@ -520,7 +548,7 @@ fn release(state: &mut State, id: OpId) {
     let in_place = teardown.strategy().rows == Rows::Keep;
     let plugins = teardown.strategy().forget == Forget::Workspace;
     for pane in teardown.panes.clone() {
-        op.send(Cmd::Release { workspace: workspace.clone(), pane, in_place });
+        op.send(Cmd::Release { workspace: workspace.clone(), pane, in_place, expected_open: None });
     }
     if plugins {
         op.send(Cmd::ReleasePlugins { workspace });
@@ -713,8 +741,20 @@ fn apply_world(state: &mut State, id: OpId) {
             }
         }
         Rows::MarkSuspended => {
+            // A pane the deck would not put back down stays up, held.
+            let refused: Vec<PaneId> = op
+                .sent
+                .iter()
+                .filter(|sent| teardown.put_back && sent.rejected().is_some())
+                .filter_map(|sent| match sent.cmd {
+                    Cmd::MarkSuspended { pane, .. } => Some(pane),
+                    _ => None,
+                })
+                .collect();
             for pane in teardown.panes.clone() {
-                if let Some(row) = state.world.panes.get_mut(&pane) {
+                if refused.contains(&pane) {
+                    super::start::put_back_refused(state, pane);
+                } else if let Some(row) = state.world.panes.get_mut(&pane) {
                     row.suspended = true;
                 }
             }

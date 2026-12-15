@@ -4,6 +4,7 @@ import { NO_AGENT_MESSAGE, TEAM_FULL_MESSAGE, WORKSPACE_GONE_MESSAGE, type Works
 import type { IntentOutcome, OwnerRefusal } from "../domain/lifecycle";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { intentOutcomeText, ownerRefusalText } from "../presentation/lifecycleWords";
+import { resumeBlockReason } from "../presentation/sessionResumeView";
 import type { CreatePaneRequest, CreateTeamRequest } from "./agentOrchestrator";
 import { createAgentDoors } from "./agentDoors";
 
@@ -186,12 +187,25 @@ describe("agent doors — a member", () => {
       asker: "user",
     });
 
-    expect(await h.member({ role: "impl-1", session: { mode: "fork", handle } }, null)).toEqual({
+    // The team's directory as it stands now — not as the dialog saw it.
+    const making = setup({ ...workspace(), teams: [{ id: "team-1", name: "api", location: { kind: "provisioning", intent: { repo: "/repo", path: "/base/w", index: 2 } } }] });
+    expect(await making.member({ role: "impl-1", session: { mode: "fork", handle } })).toEqual({
       kind: "refused",
       door: "fork",
       message: "the team's directory is not there yet",
     });
-    expect(h.forkSession).toHaveBeenCalledTimes(1);
+    expect(making.forkSession).not.toHaveBeenCalled();
+  });
+
+  it("resumes only onto the directory the team works in now — a dialog opened before it moved is only advice", async () => {
+    const h = setup({ ...workspace(), teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo/b" } }] });
+    // The dialog still shows the team where the session was recorded.
+    expect(await h.member({ role: "impl-1", session: { mode: "resume", handle } }, "/repo")).toEqual({
+      kind: "refused",
+      door: "resume",
+      message: resumeBlockReason("elsewhere"),
+    });
+    expect(h.resumeSession).not.toHaveBeenCalled();
   });
 
   it("reports a continuation the machine refused, by the door it came through", async () => {
@@ -244,8 +258,16 @@ describe("agent doors — an empty team's sessions list", () => {
 
   it("resumes onto THIS team, by id, under the role picked — asked for by the person", async () => {
     const h = setup(empty());
-    expect(await continued(h, "team-1", "resume")).toEqual({ kind: "done" });
-    expect(h.resumeSession).toHaveBeenCalledWith("ws-1", handle, { team: "team-1", role: "lead", asker: "user" });
+    const here = { ...handle, cwd: "/repo/wt/" };
+    expect(await h.doors.continueSession({ workspace: h.ref, teamId: "team-1", session: { mode: "resume", handle: here }, role: "lead" })).toEqual({ kind: "done" });
+    expect(h.resumeSession).toHaveBeenCalledWith("ws-1", here, { team: "team-1", role: "lead", asker: "user" });
+  });
+
+  it("refuses to resume onto a team a session was not recorded on, whatever offered it — a fork goes there", async () => {
+    const h = setup(empty());
+    expect(await continued(h, "team-1", "resume")).toEqual({ kind: "refused", door: "resume", message: resumeBlockReason("elsewhere") });
+    expect(h.resumeSession).not.toHaveBeenCalled();
+    expect(await continued(h, "team-1", "fork")).toEqual({ kind: "done" });
   });
 
   it("forks INTO the team's directory, on the team by id — asked for by the person", async () => {

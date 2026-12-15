@@ -766,40 +766,24 @@ fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State
             let by = Change::LeadOthers { lead };
             reshape(state, ask, team, current(), shape, by)
         }),
-        Intent::Resize { track, by } => offers::read_first(read).map(|()| {
-            let current = current();
-            let laid = state
-                .chrome
-                .as_ref()
-                .zip(state.cell.as_ref())
-                .and_then(|(chrome, cell)| released(&current, chrome, cell, &track, by));
-            resized(state, ask, team, current, laid, &panes, Change::Resized)
+        Intent::Resize { track, by } => {
+            resized(state, ask, team, &panes, |current, chrome, cell| {
+                released(current, chrome, cell?, &track, by)
+            })
+        }
+        Intent::Equalize { track } => resized(state, ask, team, &panes, |current, chrome, _| {
+            equalized(current, chrome, &track)
         }),
-        Intent::Equalize { track } => offers::read_first(read).map(|()| {
-            let current = current();
-            let laid = state
-                .chrome
-                .as_ref()
-                .and_then(|chrome| equalized(&current, chrome, &track));
-            resized(state, ask, team, current, laid, &panes, Change::Resized)
-        }),
-        Intent::ResizeCorner { corner, by } => offers::read_first(read).map(|()| {
-            let current = current();
-            let laid = state
-                .chrome
-                .as_ref()
-                .zip(state.cell.as_ref())
-                .and_then(|(chrome, cell)| corner_released(&current, chrome, cell, &corner, by));
-            resized(state, ask, team, current, laid, &panes, Change::Resized)
-        }),
-        Intent::EqualizeCorner { corner } => offers::read_first(read).map(|()| {
-            let current = current();
-            let laid = state
-                .chrome
-                .as_ref()
-                .and_then(|chrome| corner_equalized(&current, chrome, &corner));
-            resized(state, ask, team, current, laid, &panes, Change::Resized)
-        }),
+        Intent::ResizeCorner { corner, by } => {
+            resized(state, ask, team, &panes, |current, chrome, cell| {
+                corner_released(current, chrome, cell?, &corner, by)
+            })
+        }
+        Intent::EqualizeCorner { corner } => {
+            resized(state, ask, team, &panes, |current, chrome, _| {
+                corner_equalized(current, chrome, &corner)
+            })
+        }
         Intent::GestureMinimized { panes: minimized } => offers::read_first(read)
             .map(|()| gesture_minimized(state, ask, team, &minimized, &panes)),
         Intent::Move { zones, target, how } => offers::read_first(read)
@@ -821,24 +805,32 @@ fn unchanged(ask: AskId) -> Next<State, Effect> {
     })
 }
 
-/// `team`'s shape, `current`, as a divider's or a corner's gesture leaves
-/// it: the tree it `laid`, reconciled with the team's members `panes` —
-/// the even grid, if it is — and the change `by` it, which a step Undo
-/// takes back. A gesture that laid no tree changes nothing.
+/// `team`'s shape as a divider's or a corner's gesture leaves it, once the
+/// shapes' file is read: the tree `lay` lays on the shape as it stands, with
+/// the chrome held and the cell, if one is — a release needs it, an
+/// equalize does not — reconciled with the team's members `panes` — the
+/// even grid, if it is — its step the shape before it, which Undo takes
+/// back. A gesture that lays no tree, or finds no chrome held, changes
+/// nothing.
 fn resized(
     state: &State,
     ask: AskId,
     team: &TeamId,
-    current: Shape,
-    laid: Option<Tree>,
     panes: &[PaneId],
-    by: Change,
-) -> Next<State, Effect> {
-    let Some(tree) = laid else {
-        return unchanged(ask);
-    };
-    let shape = state.reconciled(team, &Shape::Custom(tree), panes);
-    reshape(state, ask, team, current, shape, by)
+    lay: impl FnOnce(&Shape, &Chrome, Option<&CellFacts>) -> Option<Tree>,
+) -> Result<Next<State, Effect>, Refusal> {
+    offers::read_first(state.read()).map(|()| {
+        let current = state.shape_of(team, panes);
+        let laid = state
+            .chrome
+            .as_ref()
+            .and_then(|chrome| lay(&current, chrome, state.cell.as_ref()));
+        let Some(tree) = laid else {
+            return unchanged(ask);
+        };
+        let shape = state.reconciled(team, &Shape::Custom(tree), panes);
+        reshape(state, ask, team, current, shape, Change::Resized)
+    })
 }
 
 /// The tile `zones` names, moved by its header, released on `target`'s

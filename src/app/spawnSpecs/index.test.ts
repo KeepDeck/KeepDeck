@@ -10,9 +10,8 @@ import type {
   WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import { EMPTY_SPAWN_CONTEXT, type SpawnPlan } from "./plans";
-import { rejectedResumeNext } from "../../domain/agents";
 import type { Workspace } from "../../domain/deck";
-import { createSpawnPluginsFake, installedPlugin, ws } from "./planTestSupport";
+import { buildFreshPlans, createSpawnPluginsFake, installedPlugin, ws } from "./planTestSupport";
 import {
   bindPaneSpawnSpecSession,
   buildForkSpec,
@@ -20,11 +19,12 @@ import {
   dropPaneSpawnSpec,
   markPaneResumeOrigin,
   peekPaneSpawnSpec,
-  resumeDiedSilently,
-  buildLivePaneSpec,
+  buildStartPlan,
+  askedPlanOf,
+  paneSpawnFacts,
 } from ".";
 // Straight from the module: the barrel deliberately does not carry it.
-import { peekPanePlanError, resetPaneSpawnSpecs } from "./cache";
+import { isPaneSpawnSpecPending, resetPaneSpawnSpecs } from "./cache";
 import { present } from "@keepdeck/plugin-api/testing";
 
 
@@ -55,6 +55,8 @@ const ctx = {
   paneBridgeDir: (paneId: string) => Promise.resolve(`/bridge/run-1/${paneId}`),
 };
 const W1: WorkspaceRef = { id: "ws-1", instance: "workspace-instance-1" };
+/** The machine's command still stands. */
+const STANDS = () => true;
 
 /** A claude-shaped agent: reporter args on spawn, --resume on resume. */
 const adopting: AgentContribution = {
@@ -100,21 +102,10 @@ describe("the plan builders — live pane, resume, fork", () => {
     registered = [];
   });
 
-  /** Build every live pane's plan, the way the orchestrator's reconcile does,
-   *  and collect what landed in the cache. No render: deciding what a pane
-   *  runs stopped needing one. */
+  /** Build every pane's plan fresh, as the machine asks for a start, and
+   *  collect what landed in the cache. */
   const mount = async (workspaces: Workspace[]) => {
-    for (const workspace of workspaces) {
-      for (const pane of workspace.panes) {
-        await buildLivePaneSpec(
-          plugins,
-          workspace,
-          pane,
-          ctx,
-          { stagedSkills },
-        );
-      }
-    }
+    await buildFreshPlans(plugins, workspaces, ctx, { stagedSkills });
     seen = {};
     for (const workspace of workspaces) {
       for (const pane of workspace.panes) {
@@ -125,26 +116,6 @@ describe("the plan builders — live pane, resume, fork", () => {
   };
 
 
-
-  it("builds no plan for a pane whose worktree is still being created", async () => {
-    // The plan plants a CLI's config in the directory it names. With no
-    // directory resolved yet, a plan built on the workspace cwd would put it
-    // in the project root — so there is no plan until the worktree exists.
-    register(adopting);
-    await mount(
-      ws(
-        [{ id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } }],
-        [
-          {
-            id: "team-1",
-            name: "making",
-            location: { kind: "provisioning", intent: { repo: "/repo", path: "/wt/ws-1", index: 1 } },
-          },
-        ],
-      ),
-    );
-    expect(seen).toEqual({});
-  });
 
   it("every member of a team plans in the team's directory — one cwd for the whole team", async () => {
     // The hook sees the directory the plan is built for; a plugin that
@@ -175,9 +146,9 @@ describe("the plan builders — live pane, resume, fork", () => {
   });
 
   it("a resume whose plan cannot be built is never degraded to a fresh conversation", async () => {
-    // H6b: the conversation is the point. A resume.plan that throws marks the
-    // pane failed and caches nothing — and the fresh-plan sweep leaves a
-    // failed pane alone, so no bare spawn args ever reach its terminal.
+    // H6b: the conversation is the point. A resume.plan that throws caches
+    // nothing, so no bare spawn args ever reach its terminal; what comes of
+    // the pane is the machine's.
     register({
       ...adopting,
       hooks: {
@@ -191,11 +162,7 @@ describe("the plan builders — live pane, resume, fork", () => {
       buildResumeSpec(plugins, "claude", { paneId: "pane-9", workspace: W1, cwd: "/repo" }, ctx, "old-id", "manual"),
     ).rejects.toThrow("the transcript store moved");
     expect(peekPaneSpawnSpec("pane-9")).toBeUndefined();
-    expect(peekPanePlanError("pane-9")).toBe(true);
-
-    await mount(ws([{ id: "pane-9", agentType: "claude" }]));
-    expect(seen["pane-9"]).toBeUndefined();
-    expect(peekPaneSpawnSpec("pane-9")).toBeUndefined();
+    expect(isPaneSpawnSpecPending("pane-9")).toBe(false);
   });
 
   it("buildResumeSpec caches a resume plan the wake can read back", async () => {
@@ -353,53 +320,146 @@ describe("the plan builders — live pane, resume, fork", () => {
     expect(peekPaneSpawnSpec("pane-unsupported")).toBeUndefined();
   });
 
-  it("reserves a manual resume so the fresh-plan sweep cannot overwrite it", async () => {
-    let releaseResume!: () => void;
-    let spawnCalls = 0;
+  it("builds a plan for the machine's command, names it by that command, and says what it came to", async () => {
+    const facts = { paneId: "pane-4", workspace: W1, cwd: "/repo" };
+    const asked = { op: 5, index: 0 };
+    const resume = { sessionId: "old-id", origin: "restore" as const, retry: false };
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, null, asked, STANDS)).toBe("unavailable");
+    const spawnOnly = pluginRegistries.agents.add("test-plugin", { ...adopting, hooks: { "spawn.plan": adopting.hooks?.["spawn.plan"] } });
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, resume, asked, STANDS)).toBe("unsupported");
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, null, asked, STANDS)).toBe("ready");
+    expect(askedPlanOf("pane-4")).toEqual({ command: asked, cwd: "/repo" });
+    spawnOnly.dispose();
+    register(adopting);
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, resume, { op: 6, index: 0 }, STANDS)).toBe("ready");
+    expect(peekPaneSpawnSpec("pane-4")?.args).toEqual(["--resume", "old-id"]);
+    expect(askedPlanOf("pane-4")).toEqual({ command: { op: 6, index: 0 }, cwd: "/repo" });
+    // A plan the page builds by itself is no command's.
+    await buildResumeSpec(plugins, "claude", facts, ctx, "old-id", "manual");
+    expect(askedPlanOf("pane-4")).toBeNull();
+    dropPaneSpawnSpec("pane-4");
+  });
+
+  it("names a continued pane's plan by the command that built it, in the folder it runs in — the same way as a start's", async () => {
+    register(adopting);
+    const recorded = { paneId: "pane-6", workspace: W1, cwd: "/repo/recorded" };
+    expect(await buildResumeSpec(plugins, "claude", recorded, ctx, "old-id", "manual", false, { op: 9, index: 1 })).toBe(true);
+    expect(askedPlanOf("pane-6")).toEqual({ command: { op: 9, index: 1 }, cwd: "/repo/recorded" });
+    dropPaneSpawnSpec("pane-6");
+  });
+
+  it("installs nothing for a command taken back while its plan was built, and takes its own plan back when that happened while it was delivered", async () => {
+    let taken = false;
+    /** Each held spawn hook's go-ahead, in the order they were entered. */
+    const releases: (() => void)[] = [];
+    const entered = (count: number) =>
+      vi.waitFor(() => {
+        if (releases.length < count) throw new Error("hook not entered yet");
+      });
     register({
       ...adopting,
       hooks: {
+        ...adopting.hooks,
         "spawn.plan": async (_input, output) => {
-          spawnCalls += 1;
-          // A racy second fresh build stays pending long enough to overwrite
-          // the manual plan after it lands; the reservation prevents it from
-          // starting in the first place.
-          if (spawnCalls > 1) await new Promise<void>(() => {});
+          await new Promise<void>((resolve) => releases.push(resolve));
           output.args = ["--settings", "{hook}"];
         },
+        "arm.plan": () => {},
+      },
+    });
+    const facts = { paneId: "pane-7", workspace: W1, cwd: "/repo" };
+    const building = buildStartPlan(plugins, "claude", facts, ctx, null, { op: 10, index: 0 }, () => !taken);
+    await entered(1);
+    taken = true;
+    present(releases[0], "the held spawn hook")();
+    expect(await building).toBe("superseded");
+    expect(peekPaneSpawnSpec("pane-7")).toBeUndefined();
+    expect(isPaneSpawnSpecPending("pane-7")).toBe(false);
+    expect(askedPlanOf("pane-7")).toBeNull();
+
+    // Taken back while its plantings are put down: the plan goes again.
+    taken = false;
+    const delivering = buildStartPlan(plugins, "claude", {
+      ...facts,
+      armCwd: () => {
+        taken = true;
+        return Promise.resolve();
+      },
+    }, ctx, null, { op: 11, index: 0 }, () => !taken);
+    await entered(2);
+    present(releases[1], "the held spawn hook")();
+    expect(await delivering).toBe("superseded");
+    expect(peekPaneSpawnSpec("pane-7")).toBeUndefined();
+    expect(askedPlanOf("pane-7")).toBeNull();
+  });
+
+  it("tells a planting its plan no longer stands once a drop overtook the build on its way — a continuation's too", async () => {
+    register({ ...adopting, hooks: { ...adopting.hooks, "arm.plan": () => {} } });
+    let standsAtPlanting: boolean | null = null;
+    const facts = {
+      paneId: "pane-11",
+      workspace: W1,
+      cwd: "/repo",
+      armCwd: (_agent: string, _request: unknown, stands?: () => boolean) => {
+        dropPaneSpawnSpec("pane-11");
+        standsAtPlanting = stands ? stands() : null;
+        return Promise.resolve();
+      },
+    };
+    await buildResumeSpec(plugins, "claude", facts, ctx, "old-id", "manual", false, { op: 13, index: 0 });
+    expect(standsAtPlanting).toBe(false);
+    expect(askedPlanOf("pane-11")).toBeNull();
+  });
+
+  it("publishes no failure of a build whose command was taken back while it was built", async () => {
+    let taken = false;
+    register({
+      ...adopting,
+      hooks: {
+        ...adopting.hooks,
+        "resume.plan": () => {
+          taken = true;
+          throw new Error("the transcript store moved");
+        },
+      },
+    });
+    const facts = { paneId: "pane-10", workspace: W1, cwd: "/repo" };
+    const resume = { sessionId: "old-id", origin: "manual" as const, retry: false };
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, resume, { op: 12, index: 0 }, () => !taken)).toEqual({ failed: expect.stringContaining("the transcript store moved") });
+    expect(isPaneSpawnSpecPending("pane-10")).toBe(false);
+  });
+
+  it("builds a remote pane's plan for its remote, never as a local one", () => {
+    const [workspace] = ws([{ id: "pane-8", agentType: "claude", location: { kind: "remote", endpoint: "https://host:7" } }]);
+    const pane = present(workspace.panes[0], "the remote pane");
+    expect(paneSpawnFacts(workspace, pane, "/repo", { stagedSkills }).target).toEqual({ kind: "nativeServer", endpoint: "https://host:7" });
+    const [local] = ws([{ id: "pane-9", agentType: "claude" }]);
+    expect(paneSpawnFacts(local, present(local.panes[0], "the local pane"), "/repo", {}).target).toBeUndefined();
+  });
+
+  it("says a plan the machine asked for failed, or was overtaken before it was delivered", async () => {
+    let release: (() => void) | undefined;
+    register({
+      ...adopting,
+      hooks: {
         "resume.plan": async (input, output) => {
-          await new Promise<void>((resolve) => (releaseResume = resolve));
+          if (input.sessionId === "gone") throw new Error("the transcript store moved");
+          await new Promise<void>((resolve) => (release = resolve));
           output.args = ["--resume", input.sessionId];
         },
       },
     });
-    const workspaces = ws([{ id: "pane-1", agentType: "claude" }]);
-    await mount(workspaces);
-    await settle();
-    expect(spawnCalls).toBe(1);
-
-    dropPaneSpawnSpec("pane-1");
-    const manual = buildResumeSpec(
-      plugins,
-      "claude",
-      { paneId: "pane-1", workspace: W1, cwd: "/repo" },
-      ctx,
-      "old-id",
-      "manual",
-    );
-    // An unrelated deck render re-runs the ordinary plan sweep while the
-    // plugin's async resume hook is still waiting.
-    await mount([...workspaces]);
-    expect(spawnCalls).toBe(1);
-
-    releaseResume();
-    await manual;
-    await settle();
-    expect(peekPaneSpawnSpec("pane-1")).toMatchObject({
-      args: ["--resume", "old-id"],
-      resumeOf: "old-id",
-      resumeOrigin: "manual",
+    const facts = { paneId: "pane-5", workspace: W1, cwd: "/repo" };
+    // Its why, the hook's own words: what the card of a wake it fails says.
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, { sessionId: "gone", origin: "manual", retry: false }, { op: 7, index: 0 }, STANDS)).toEqual({ failed: expect.stringContaining("the transcript store moved") });
+    const building = buildStartPlan(plugins, "claude", facts, ctx, { sessionId: "old-id", origin: "manual", retry: false }, { op: 8, index: 0 }, STANDS);
+    await vi.waitFor(() => {
+      if (!release) throw new Error("hook not entered yet");
     });
+    dropPaneSpawnSpec("pane-5");
+    present(release, "the held resume hook")();
+    expect(await building).toBe("superseded");
+    expect(askedPlanOf("pane-5")).toBeNull();
   });
 
   it("does not install an async resume plan invalidated while it was building", async () => {
@@ -434,26 +494,6 @@ describe("the plan builders — live pane, resume, fork", () => {
     expect(peekPaneSpawnSpec("pane-1")).toBeUndefined();
   });
 
-  it("resumeDiedSilently: a resume with ZERO new postbacks, whoever asked for it", () => {
-    const restored = {
-      args: [],
-      env: [],
-      resumeOf: "old",
-      resumeOrigin: "restore" as const,
-      postbackMark: 2,
-    };
-    // Exited with the count unmoved — the CLI refused the id.
-    expect(resumeDiedSilently(restored, 2)).toBe(true);
-    // A postback arrived — the session really started; a later exit is real.
-    expect(resumeDiedSilently(restored, 3)).toBe(false);
-    // A resume the person asked for died the same way: what it then earns
-    // is the decision's, by its origin — not this reading's.
-    expect(resumeDiedSilently({ ...restored, resumeOrigin: "manual" }, 2)).toBe(true);
-    // Fresh plans and unknown panes never count.
-    expect(resumeDiedSilently({ args: [], env: [] }, 0)).toBe(false);
-    expect(resumeDiedSilently(undefined, 0)).toBe(false);
-  });
-
   it("re-stamps a cached RESUME plan and leaves everything else about it alone", async () => {
     // The origin arms (or disarms) the one-shot fall back to a fresh
     // conversation, and it is the only field a mid-build change of requester
@@ -482,11 +522,6 @@ describe("the plan builders — live pane, resume, fork", () => {
     expect(after.args).toEqual(before.args);
     expect(after.token).toBe(before.token);
     expect(after.resumeOf).toBe(before.resumeOf);
-    // And the flip disarms the auto-fresh fallback, which is the point: a
-    // retried resume the person asked for is left down, where a restore
-    // would have gone to the registry and on to a fresh start.
-    expect(rejectedResumeNext(after.resumeOrigin ?? "manual", true, true)).toEqual({ kind: "leave" });
-    expect(rejectedResumeNext(before.resumeOrigin ?? "manual", true, true)).toEqual({ kind: "ask-registry" });
   });
 
   it("refuses a plan that is not a resume, and a pane with no plan at all", async () => {

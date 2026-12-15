@@ -267,8 +267,9 @@ export function AgentPane({
   // mode once it said one, else its launch, settled by the presentation.
   const runsYolo = usePaneRunsYolo(paneId, yolo ?? NOT_ASKED_YOLO);
   // Asked, not re-derived: the deck asks the same question about the same
-  // pane for the tray's marker, and the two must not be able to disagree.
-  const stopped = idleReadsAsStopped(idle, !!blockedDir);
+  // pane for the tray's marker, and the two must not be able to disagree. A
+  // wake that failed and was not put back down stays down too.
+  const stopped = idleReadsAsStopped(idle, !!blockedDir || !!wakeError);
   // The PTY process has exited (terminal end-state); shows the [U4] placeholder.
   // Read from the session registry rather than remembered here: a pane that
   // exited, was suspended and then resumed kept a local copy alive and painted

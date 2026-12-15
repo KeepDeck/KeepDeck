@@ -11,7 +11,6 @@ import {
   paneResumeBlock,
   paneResumeSessionId,
   paneSessionHandle,
-  paneWakeOrigin,
   paneWakesAutomatically,
   sessionClaimant,
   type Pane,
@@ -224,34 +223,17 @@ describe("paneIdleIsDurable", () => {
   });
 });
 
-describe("paneWakeOrigin / paneWakesAutomatically", () => {
-  it("names WHO asked, and answers null when nobody is bringing the pane up", () => {
-    // The accessor exists so the sweep never re-derives the origin with a
-    // `: "restore"` fallback: that fallback would hand a future auto-waking
-    // reason the one origin allowed to become a different conversation.
-    expect(
-      paneWakeOrigin({ id: "p", agentType: "claude", team: ON_ROOT, idle: { reason: "waking", origin: "restore" } }),
-    ).toBe("restore");
-    expect(
-      paneWakeOrigin({ id: "p", agentType: "claude", team: ON_ROOT, idle: { reason: "waking", origin: "manual" } }),
-    ).toBe("manual");
-    expect(paneWakeOrigin({ id: "p", agentType: "claude", team: ON_ROOT, idle: { reason: "parked" } })).toBeNull();
-    expect(
-      paneWakeOrigin({ id: "p", agentType: "claude", team: ON_ROOT, idle: { reason: "suspended", at: "t" } }),
-    ).toBeNull();
-    expect(paneWakeOrigin({ id: "p", agentType: "claude", team: ON_ROOT })).toBeNull();
-  });
-
-  it("agrees with the predicate the sweep guards on", () => {
-    for (const idle of [
-      undefined,
-      { reason: "waking", origin: "restore" },
-      { reason: "waking", origin: "manual" },
-      { reason: "parked" },
-      { reason: "suspended", at: "t" },
+describe("paneWakesAutomatically", () => {
+  it("answers whether the pane is on its way up by itself, whoever asked", () => {
+    for (const [idle, rising] of [
+      [undefined, false],
+      [{ reason: "waking", origin: "restore" }, true],
+      [{ reason: "waking", origin: "manual" }, true],
+      [{ reason: "parked" }, false],
+      [{ reason: "suspended", at: "t" }, false],
     ] as const) {
       const pane = { id: "p", agentType: "claude" as const, team: ON_ROOT, ...(idle && { idle }) };
-      expect(paneWakeOrigin(pane) !== null).toBe(paneWakesAutomatically(pane));
+      expect(paneWakesAutomatically(pane)).toBe(rising);
     }
   });
 

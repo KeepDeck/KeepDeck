@@ -1,6 +1,4 @@
 import { withoutSpotlight } from "./spotlights";
-import { stagePanes } from "./stage";
-import type { Workspace } from "./workspaces";
 
 /** One workspace's sparse persisted and session-only UI state. */
 export interface WorkspaceView {
@@ -16,9 +14,9 @@ export interface WorkspaceView {
   suspendedTray?: string[];
   /** The team the stage has open, by id; absent at the cards level. A
    * LEVEL, not a hide reason: the panes of every other team stay mounted
-   * and merely are not laid out (`stage.ts`). `select` is always one of
-   * the open team's members, or nothing — every writer that repairs it
-   * repairs it within the slice. */
+   * and merely are not laid out (`stage.ts`). After a transition that
+   * moves who the stage shows, `select` is one of the panes it shows, or
+   * nothing — presentation's settling (`stage/selection.ts`). */
   teamOpen?: string;
   /** The epics whose tasks the Tasks list folds away on this workspace's
    * board, by uid — absent, every epic shows its tasks. Written whole by
@@ -73,10 +71,11 @@ export function setViewField<K extends keyof WorkspaceView>(
   return { ...viewByWs, [wsId]: next };
 }
 
-/** Add a pane to one hidden-placement set and move selection off hidden panes. */
+/** Add a pane to one hidden-placement set, and end the maximize it held.
+ * Where the highlight goes once the pane is off the grid is presentation's
+ * (`stage/selection.ts`), settled in the same change by the deck's store. */
 export function hidePaneView(
   viewByWs: WorkspaceViewMap,
-  workspaces: Workspace[],
   wsId: string,
   paneId: string,
   field: HiddenViewField,
@@ -84,28 +83,9 @@ export function hidePaneView(
   const view = viewByWs[wsId];
   const current = view?.[field] ?? [];
   const next = current.includes(paneId) ? current : [...current, paneId];
-  let result =
+  const result =
     next === current ? viewByWs : setViewField(viewByWs, wsId, field, next);
-  result = setViewField(result, wsId, "focus", withoutSpotlight(view?.focus, paneId));
-  const selected = view?.select;
-  // Both placements hide a pane from the grid, so selection is repaired
-  // against their union — the set this pane just joined, and the other one.
-  const hidden = new Set([
-    ...next,
-    ...(field === "minimized"
-      ? (view?.suspendedTray ?? [])
-      : (view?.minimized ?? [])),
-  ]);
-  if (selected !== undefined && hidden.has(selected)) {
-    // ...and within the open team: a pane of another team is not laid out,
-    // so it can no more carry the highlight than a hidden one can.
-    const workspace = workspaces.find((candidate) => candidate.id === wsId);
-    const firstVisible = workspace
-      ? stagePanes(workspace, view).find((pane) => !hidden.has(pane.id))?.id
-      : undefined;
-    result = setViewField(result, wsId, "select", firstVisible);
-  }
-  return result;
+  return setViewField(result, wsId, "focus", withoutSpotlight(view?.focus, paneId));
 }
 
 /** Take `paneIds` off one hidden-placement list — the inverse of
@@ -124,16 +104,4 @@ export function unhidePaneView(
   if (!current?.some((id) => paneIds.includes(id))) return viewByWs;
   const next = current.filter((id) => !paneIds.includes(id));
   return setViewField(viewByWs, wsId, field, next.length > 0 ? next : undefined);
-}
-
-/** Give a workspace with no highlight one: the open team's first member.
- * Nothing at the cards level — no pane is in front of the person there. */
-export function withDefaultSelection(
-  viewByWs: WorkspaceViewMap,
-  wsId: string,
-  workspace: Workspace | undefined,
-): WorkspaceViewMap {
-  const first = workspace ? stagePanes(workspace, viewByWs[wsId])[0]?.id : undefined;
-  if (viewByWs[wsId]?.select || !first) return viewByWs;
-  return setViewField(viewByWs, wsId, "select", first);
 }

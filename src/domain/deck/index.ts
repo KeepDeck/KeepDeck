@@ -14,7 +14,7 @@ export * from "./paneVisibility";
 export * from "./persist";
 export * from "./stripDnd";
 export * from "./reducer";
-export * from "./runIntent";
+export * from "./agentReach";
 export * from "./spotlights";
 export * from "./stage";
 export * from "./teams";

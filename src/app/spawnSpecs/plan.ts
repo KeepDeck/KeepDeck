@@ -77,9 +77,10 @@ export interface PaneSpawnFacts extends SpawnPlanInput {
 }
 
 /** Plant one plugin's complete set in a pane's cwd, and say what could not
- * be planted, under the agent's name. Never rejects: a planting that failed
- * costs the pane what it was for, never its process. */
-export type CwdArmAsk = (agentId: string, request: CwdArmRequest) => Promise<void>;
+ * be planted, under the agent's name — nothing, once the plan it is for no
+ * longer `stands`. Never rejects: a planting that failed costs the pane what
+ * it was for, never its process. */
+export type CwdArmAsk = (agentId: string, request: CwdArmRequest, stands?: () => boolean) => Promise<void>;
 
 /**
  * One built plan, and the on-disk half it still owes.
@@ -93,10 +94,10 @@ export type CwdArmAsk = (agentId: string, request: CwdArmRequest) => Promise<voi
  */
 export interface BuiltPlan {
   plan: SpawnPlan;
-  /** Plant what the agent's plugin declared for the pane's cwd (`arm.plan`).
-   * Never rejects — a planting that failed costs the pane what it was for,
-   * never its process. */
-  deliver(): Promise<void>;
+  /** Plant what the agent's plugin declared for the pane's cwd (`arm.plan`)
+   * — nothing, once the plan no longer `stands`. Never rejects — a planting
+   * that failed costs the pane what it was for, never its process. */
+  deliver(stands?: () => boolean): Promise<void>;
   /** What a fork plan declared its scaffolding to be — absent for any other
    * plan. Data, never an act: the lifecycle removes it, as the plugin, once
    * the fork's session binds or when the fork rolls back. */
@@ -248,7 +249,7 @@ export async function buildPlan(
   const mcpEnv = injected.flatMap((item) => item.env);
   /** Owed by every exit that produces a plan, and by none that throws: a
    * rejected resume or fork must plant nothing. */
-  const deliver = () => armCwd();
+  const deliver = (stands?: () => boolean) => armCwd(stands);
   // Asked before the hook runs, because what it decides — argv — cannot be
   // corrected once the process has started (opencode 2.x needs a flag 1.x
   // does not have). Remembered per binary, so only an agent's first pane in
@@ -270,7 +271,7 @@ export async function buildPlan(
    * host, and a planting here would be a file nothing reads. A hook that
    * throws plants nothing new and takes nothing back — the earlier set stays,
    * which is the safer of the two wrongs. */
-  async function armCwd(): Promise<void> {
+  async function armCwd(stands?: () => boolean): Promise<void> {
     const hook = entry.hooks["arm.plan"];
     if (facts.target || !facts.armCwd || typeof hook !== "function") return;
     const arms: SpawnArmOutput = { cwd: [] };
@@ -280,13 +281,18 @@ export async function buildPlan(
       log.warn("web:agents", `${entry.id} arm.plan failed — the cwd keeps what it had: ${errorMessage(e)}`);
       return;
     }
-    await facts.armCwd(entry.id, {
-      pluginId,
-      workspaceId: facts.workspace.id,
-      cwd: facts.cwd,
-      arms: arms.cwd,
-      skillsDir: skills?.dir ?? null,
-    });
+    if (stands && !stands()) return;
+    await facts.armCwd(
+      entry.id,
+      {
+        pluginId,
+        workspaceId: facts.workspace.id,
+        cwd: facts.cwd,
+        arms: arms.cwd,
+        skillsDir: skills?.dir ?? null,
+      },
+      stands,
+    );
   }
   if (
     variant.kind === "spawn" &&

@@ -16,6 +16,8 @@ import { storeErrorWords } from "../../presentation/tasks/boardWords";
 import { notReadWords, refusalWords } from "../../presentation/tasks/refusalWords";
 import { restoreView, savingBanner } from "../../presentation/tasks/words";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
+import { createDragManager, DragManagerProvider } from "../../ui/dragManager";
+import { pointerEvent } from "../../ui/dragManager.test-support";
 import { createBoardFeed } from "./boardFeed";
 import { teamedWorkspaces } from "./testSupport";
 import { useBoardDialog, type BoardAccess, type BoardDialog, type BoardDoors } from "./useBoardDialog";
@@ -136,7 +138,9 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
     frames.push({ id: shown.detail?.id ?? null, body: shown.detail?.body ?? null });
     return null;
   }
-  const render = () => act(() => root.render(createElement(Probe)));
+  // The page's one drag manager, as the app's root hands it.
+  const drags = createDragManager();
+  const render = () => act(() => root.render(createElement(DragManagerProvider, { manager: drags }, createElement(Probe))));
   const send = (message: Published) => act(() => channel.send?.(message));
   render();
   return { feed, send, opens, intents, reads, warn, render, onClose };
@@ -235,8 +239,8 @@ describe("the board dialog over the feed", () => {
     send(shownAt(1, 9));
     const { moves } = taskOneAt9().facts;
     expect(moves.length).toBeGreaterThan(1);
-    act(() => dialog().armDrag("task-1", 0, 0, { width: 100, offsetX: 0, offsetY: 0 }));
-    act(() => window.dispatchEvent(new PointerEvent("pointermove", { clientX: 40, clientY: 40 })));
+    act(() => dialog().pressRow(pointerEvent("pointerdown"), "task-1", { width: 100, offsetX: 0, offsetY: 0 }));
+    act(() => void window.dispatchEvent(pointerEvent("pointermove", { clientX: 40, clientY: 40 })));
     const drag = dialog().drag;
     expect(drag.kind).toBe("dragging");
     expect(drag.kind === "dragging" ? [...drag.targets] : null).toEqual(moves);

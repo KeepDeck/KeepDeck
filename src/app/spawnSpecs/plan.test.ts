@@ -3,13 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { log } from "../../ipc/log";
 import { MIN_COMPATIBLE_API_VERSION, type AgentHooks, type SpawnSkillsInput } from "@keepdeck/plugin-api";
 import { BRIDGE_ENV, BRIDGE_PROTOCOL_VERSION, planReports } from "./plans";
-import {
-  buildResumeSpec,
-  clearPanePlanError,
-  peekPanePlanError,
-  peekPaneSpawnSpec,
-  buildLivePaneSpec,
-} from ".";
+import { buildResumeSpec, peekPaneSpawnSpec } from ".";
 import {
   hostState,
   skillsState,
@@ -323,41 +317,6 @@ describe("building one plan through the agent hook", () => {
     expect(sawKey).toEqual([false]);
   });
 
-  it("builds each pane ONCE — a re-render must not re-mint", async () => {
-    h.register(adopting);
-    const workspaces = ws([{ id: "pane-1", agentType: "claude" }]);
-    await h.mount(workspaces);
-    await settle();
-    const first = h.seen["pane-1"];
-
-    await h.mount([...workspaces]); // new array identity → effect re-runs
-    await settle();
-    expect(h.seen["pane-1"]).toBe(first);
-  });
-
-  it("skips idle, provisioning and unknown-agent panes", async () => {
-    h.register(adopting);
-    await h.mount(
-      ws([
-        {
-          id: "pane-d",
-          agentType: "claude",
-          idle: { reason: "waking", origin: "restore" },
-        },
-        { id: "pane-p", agentType: "claude", team: { roleId: null, teamId: "team-p", role: "lead" } },
-        { id: "pane-u", agentType: "gemini" },
-      ], [
-        {
-          id: "team-p",
-          name: "making",
-          location: { kind: "provisioning", intent: { repo: "/r", path: "/b/w-1", index: 1 } },
-        },
-      ]),
-    );
-    await settle();
-    expect(h.seen).toEqual({});
-  });
-
   it("a throwing hook degrades to a bare spawn, not a dead pane", async () => {
     h.register({
       ...adopting,
@@ -484,42 +443,6 @@ describe("building one plan through the agent hook", () => {
     await settle();
 
     expect(h.seen["pane-1"]).toBeUndefined();
-    // The failure is recorded so the deck can show an error tile (with a
-    // retry) instead of hanging on "Waking up…" forever.
-    expect(peekPanePlanError("pane-1")).toBe(true);
-    clearPanePlanError("pane-1");
-    expect(peekPanePlanError("pane-1")).toBe(false);
-  });
-
-  it("reports a failed build as a CHANGE, so the error tile can replace the spinner", async () => {
-    // The failure has to count as a cache change: its consumer decides
-    // between the error tile and "Waking up…" from what the cache says, and a
-    // build that failed silently would leave the pane on the spinner until
-    // some unrelated event happened along.
-    h.register({
-      ...adopting,
-      hooks: {
-        "spawn.plan": () => {
-          throw new Error("boom");
-        },
-      },
-    });
-    const workspaces = ws([
-      { id: "pane-1", agentType: "claude", location: { kind: "remote", endpoint: "ws://vps:4500" } },
-    ]);
-    const changed = await buildLivePaneSpec(
-      plugins,
-      workspaces[0],
-      workspaces[0].panes[0],
-      ctx,
-      { stagedSkills, mcpAccess },
-    );
-
-    // A failure is a CHANGE, and saying so is what gets the error tile drawn:
-    // reported as "nothing happened", the pane would sit on "Waking up…" until
-    // something unrelated redrew the deck.
-    expect(changed).toBe(true);
-    expect(peekPanePlanError("pane-1")).toBe(true);
   });
 
   it("an EXTERNAL plugin's off-capability command is clamped to its binary", async () => {

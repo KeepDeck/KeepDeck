@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IDLE, armRow, dragOutlived, escapeDrag, moveRow } from "./rowDrag";
+import { IDLE, dragOutlived, liftRow } from "./rowDrag";
 import { DIALOG_WORDS, escapeTarget, selectionAfterClick, teamControlView } from "./dialogState";
 
 describe("dialogState", () => {
@@ -8,13 +8,10 @@ describe("dialogState", () => {
     expect(escapeTarget({ composing: false, wide: true, detailOpen: true })).toBe("wide");
     expect(escapeTarget({ composing: false, wide: false, detailOpen: true })).toBe("detail");
     expect(escapeTarget({ composing: false, wide: false, detailOpen: false })).toBe("dialog");
-    // A drag is peeled before any layer: it goes back, and nothing closes.
-    expect(escapeDrag(armRow("task-1", 0, 0, { width: 1, offsetX: 0, offsetY: 0 }))).toEqual(IDLE);
-    expect(escapeDrag(IDLE)).toBeNull();
   });
 
   it("a drag that outlived its task ends", () => {
-    const flying = moveRow(armRow("task-1", 0, 0, { width: 1, offsetX: 0, offsetY: 0 }), 50, 50, () => new Set());
+    const flying = liftRow("task-1", 50, 50, { width: 1, offsetX: 0, offsetY: 0 }, new Set());
     expect(dragOutlived(flying, null)).toEqual(IDLE);
     expect(dragOutlived(flying, { id: "task-1" })).toBeNull();
     expect(dragOutlived(IDLE, null)).toBeNull();

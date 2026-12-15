@@ -27,6 +27,13 @@ export type Refusal =
   | { kind: "locationHeld" }
   | { kind: "targetLeaving" }
   | { kind: "archived" }
+  /** The pane is not down: there is nothing to bring back. */
+  | { kind: "alreadyUp" }
+  /** No installed plugin provides its agent. */
+  | { kind: "agentUnavailable" }
+  /** Its team's folder is not there: being made, or its making failed and
+   * waits for a Retry. */
+  | { kind: "provisioning" }
   | { kind: "sessionsDown" }
   | { kind: "forkStepExpired" }
   /** The agent's plan for a resume did not come within its deadline. */

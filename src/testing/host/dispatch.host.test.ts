@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, it } from "vitest";
 import { fetchAppInfo } from "../../ipc/app";
 import type { Heard } from "../../ipc/generated/lifecycle/Heard";
+import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
 import type { Versioned } from "../../ipc/generated/lifecycle/Versioned";
 import type { WorkspaceFacts } from "../../ipc/generated/lifecycle/WorkspaceFacts";
 import type { NotDriven } from "../../ipc/generated/pty/NotDriven";
@@ -32,6 +33,10 @@ describe("the host harness — the page's IPC against the app itself", () => {
     panes: [{ id: "pane-1", team: "team-1", remote: false, suspended: false }],
   });
 
+  /** The page's first facts of its panes: its catalog not read yet, so the
+   * machine starts nothing of its own. */
+  const STARTS: StartFacts = { seq: 1, deckRev: 0, active: "ws-1", catalogReady: false, contextReady: false, parkOnLaunch: false, panes: {} };
+
   it("answers a command the page calls by its name", async () => {
     expect(await fetchAppInfo()).toMatchObject({ name: "KeepDeck" });
   });
@@ -58,7 +63,7 @@ describe("the host harness — the page's IPC against the app itself", () => {
     await subscribeLifecycle((message) => heard.push(message));
     await host().until("the first snapshot", () => snapshots(heard).length > 0);
     expect(snapshots(heard)[0]?.snapshot.open).toBe(false);
-    await bootHandshake({ workspaces: [workspace(host().work)] }, "loaded");
+    await bootHandshake({ workspaces: [workspace(host().work)] }, "loaded", STARTS);
     await host().until("the barrier down", () => snapshots(heard).some(({ snapshot }) => snapshot.open));
     const versions = snapshots(heard).map(({ version }) => version);
     expect(versions).toEqual([...versions].sort((a, b) => a - b));
@@ -85,8 +90,10 @@ describe("the host harness — the page's IPC against the app itself", () => {
 
   it("starts a real process on the machine's lease, and the page's registry hears it speak and end", async () => {
     await subscribeLifecycle(() => {});
-    await bootHandshake({ workspaces: [workspace(host().work)] }, "loaded");
-    const owner = { kind: "pane", pane: "pane-1" } as const;
+    await bootHandshake({ workspaces: [workspace(host().work)] }, "loaded", STARTS);
+    // A pane's process is let in by the machine's own start: a plugin's is
+    // leased at the door.
+    const owner = { kind: "plugin", plugin: "host-harness", workspace: "ws-1" } as const;
     const lease = await askLease({ kind: "launch", workspace: "ws-1", owner, dir: host().work });
     if (lease.kind !== "answered" || lease.answer.kind !== "leased") throw new Error(`no lease: ${JSON.stringify(lease)}`);
     const registry = createPtyManager(openSession);
