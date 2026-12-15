@@ -28,6 +28,12 @@ canWake: boolean,
  */
 missingDir: Dir | null, 
 /**
+ * Its wake by request failed — the attempt `run` names. Said until it
+ * is asked for again, whatever holds it down now: put back down, it
+ * reads as down as it was.
+ */
+wakeFailed: boolean, 
+/**
  * What the registry said of the conversation it is held down for.
  */
 occupied: RegistryResult | null, 

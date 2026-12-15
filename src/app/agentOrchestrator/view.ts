@@ -14,7 +14,9 @@
 import type { SpawnPlan } from "../spawnSpecs";
 import { peekPanePlanError, peekPaneSpawnSpec } from "../spawnSpecs";
 import type { DeckStore } from "../deckStore";
+import type { RunId } from "../../ipc/generated/lifecycle/RunId";
 import type { StartProjection } from "../../ipc/generated/lifecycle/StartProjection";
+import { wakeFailedText } from "../../presentation/lifecycleWords";
 import type { AgentRunView, OccupiedNote, StartupNote } from ".";
 
 const EMPTY_VIEW: AgentRunView = {
@@ -34,6 +36,9 @@ export interface RunViewStore {
   publish(): void;
   /** A start the person asked for refused, with the reason its card shows. */
   markWakeFailed(paneId: string, why: string): void;
+  /** Why the build of the pane's plan for its attempt `run` failed: what
+   * its card says while the machine holds that attempt's wake as failed. */
+  notePlanFailure(paneId: string, run: RunId, why: string): void;
   /** Where this pane's continuation start has got to. The note carries the
    * moment the wait began, so a terminal mounted later still counts from the
    * right one. */
@@ -59,10 +64,14 @@ export interface RunViewStore {
 /**
  * `starts`: the machine's start views, the newest — what holds a pane down
  * for a person to act on is its, and read off it rather than mirrored: a
- * folder gone, a conversation that may be in use elsewhere.
+ * folder gone, a wake by request that failed, a conversation that may be in
+ * use elsewhere.
  */
 export function createRunViewStore(deck: DeckStore, starts: () => StartProjection | null): RunViewStore {
-  const wakeFailed = new Map<string, string>();
+  /** Starts the person asked for, refused before the machine took them. */
+  const refused = new Map<string, string>();
+  /** Each pane's last plan build that failed: its attempt, and why. */
+  const failures = new Map<string, { run: RunId; why: string }>();
   const startup = new Map<string, StartupNote>();
   const epochs = new Map<string, number>();
   const listeners = new Set<() => void>();
@@ -75,6 +84,7 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
     const specs: Record<string, SpawnPlan> = {};
     const planFailed = new Set<string>();
     const blocked: Record<string, string> = {};
+    const wakeFailed: Record<string, string> = {};
     const occupied: Record<string, OccupiedNote> = {};
     const views = starts()?.panes ?? {};
     for (const ws of deck.getSnapshot().workspaces) {
@@ -84,6 +94,10 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
         if (peekPanePlanError(pane.id)) planFailed.add(pane.id);
         const start = views[pane.id];
         if (start?.missingDir) blocked[pane.id] = start.missingDir;
+        if (start?.wakeFailed) {
+          const failure = failures.get(pane.id);
+          wakeFailed[pane.id] = wakeFailedText(failure?.run === start.run ? failure.why : null);
+        }
         // Held only for a conversation the registry did not call free.
         if (start?.run != null && (start.occupied === "live" || start.occupied === "unknown")) {
           occupied[pane.id] = { registry: start.occupied, name: null, run: start.run };
@@ -92,7 +106,8 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
     }
     view = {
       blocked,
-      wakeFailed: Object.fromEntries(wakeFailed),
+      // A refusal is the person's newest ask: it speaks over the machine's.
+      wakeFailed: { ...wakeFailed, ...Object.fromEntries(refused) },
       occupied,
       startup: Object.fromEntries(startup),
       specs,
@@ -110,7 +125,10 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
     },
     publish,
     markWakeFailed: (paneId, why) => {
-      wakeFailed.set(paneId, why);
+      refused.set(paneId, why);
+    },
+    notePlanFailure: (paneId, run, why) => {
+      failures.set(paneId, { run, why });
     },
     markStartup: (paneId, note) => {
       startup.set(paneId, note);
@@ -118,7 +136,7 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
     startupNote: (paneId) => startup.get(paneId) ?? null,
     clearStartup: (paneId) => startup.delete(paneId),
     clearNotes(paneId) {
-      let changed = wakeFailed.delete(paneId);
+      let changed = refused.delete(paneId);
       changed = startup.delete(paneId) || changed;
       return changed;
     },
@@ -128,7 +146,7 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
     },
     forgetGone(live) {
       let dropped = false;
-      for (const map of [wakeFailed, startup, epochs]) {
+      for (const map of [refused, failures, startup, epochs]) {
         for (const paneId of [...map.keys()]) {
           if (!live.has(paneId)) {
             map.delete(paneId);

@@ -137,7 +137,9 @@ export async function buildResumeSpec(
 /** What a plan the machine asked for came to: built and delivered for its
  * command; no agent to build it; an agent that cannot resume; a build that
  * failed; or one a later build or a drop overtook. */
-export type StartPlanBuilt = "ready" | "unavailable" | "unsupported" | "failed" | "superseded";
+/** What came of a start plan's build: a failed one with its why, the
+ * hook's own words — none when nothing was asked of a hook. */
+export type StartPlanBuilt = "ready" | "unavailable" | "unsupported" | "superseded" | { failed: string | null };
 
 /** Build `facts.paneId`'s plan for the machine's command `plan`: fresh, or
  * resuming a conversation. Ready only once it is built and delivered for
@@ -158,8 +160,9 @@ export async function buildStartPlan(
   try {
     await buildAndCache(facts.paneId, () => buildPlan(plugins, agent, facts, ctx, resume ? { kind: "resume", ...resume } : undefined), { command: plan, cwd: facts.cwd, stands });
   } catch (error) {
-    log.error("web:agents", `${facts.paneId} plan build failed: ${errorMessage(error)}`);
-    return "failed";
+    const why = errorMessage(error);
+    log.error("web:agents", `${facts.paneId} plan build failed: ${why}`);
+    return { failed: why };
   }
   return sameCommand(askedPlanOf(facts.paneId)?.command ?? null, plan) ? "ready" : "superseded";
 }

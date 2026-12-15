@@ -177,13 +177,17 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     due: (id) => machine.due(id),
     permitOf: (pane) => startView(pane)?.permit ?? null,
     probe,
-    async build({ workspace, pane, cwd, resume, plan, stands }) {
+    async build({ workspace, pane, run, cwd, resume, plan, stands }) {
       const at = paneAt(workspace, pane);
       if (!at) return "superseded";
       const ctx = spawnContext.get();
-      if (!ctx) return "failed";
+      if (!ctx) return { failed: null };
       const resumed = resume && { sessionId: resume.source.session, origin: resume.origin, retry: resume.retry };
-      return buildStartPlan(plugins, at.pane.agentType, factsOf(at.ws, at.pane, cwd), ctx, resumed, plan, stands);
+      const built = await buildStartPlan(plugins, at.pane.agentType, factsOf(at.ws, at.pane, cwd), ctx, resumed, plan, stands);
+      // What the card of this attempt says, should the machine hold its
+      // wake as failed.
+      if (typeof built === "object" && built.failed !== null) runView.notePlanFailure(pane, run, built.failed);
+      return built;
     },
     planOf: askedPlanOf,
     claimed: () => firstSize.claimed(),

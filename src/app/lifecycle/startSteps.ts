@@ -44,11 +44,13 @@ export interface StartStepPorts {
   permitOf(pane: string): PermitId | null;
   /** Whether `dir` is there. */
   probe(dir: Dir): Promise<{ exists: boolean }>;
-  /** Build the pane's plan in `cwd` for the machine's command `plan`: fresh,
-   * or resuming `resume` — installed only while it `stands`. */
+  /** Build the pane's plan in `cwd` for the machine's command `plan`, of
+   * its attempt `run`: fresh, or resuming `resume` — installed only while
+   * it `stands`. */
   build(args: {
     workspace: string;
     pane: string;
+    run: RunId;
     cwd: string;
     resume: { source: SessionKey; origin: "restore" | "manual"; retry: boolean } | null;
     plan: CommandId;
@@ -101,10 +103,9 @@ export interface StartSteps {
 
 const REGISTRY: Record<Exclude<RegistryAnswer, null>, RegistryResult> = { live: "live", absent: "free", unknown: "unknown" };
 
-const PLANNED: Record<Exclude<StartPlanBuilt, "ready" | "superseded">, PlanResult> = {
+const PLANNED: Record<Extract<StartPlanBuilt, "unavailable" | "unsupported">, PlanResult> = {
   unavailable: { kind: "unavailable" },
   unsupported: { kind: "unsupported" },
-  failed: { kind: "failed" },
 };
 
 /** A command the machine sends a data owner. */
@@ -143,11 +144,12 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
     // A fork's plan is the fork step's, built before this pane's start.
     if (mode.kind === "fork") return ownerRefused({ kind: "notAsked" });
     const resume = mode.kind === "resume" ? { source: mode.source, origin: mode.origin, retry: mode.retry } : null;
-    const built = await ports.build({ workspace: target.workspace, pane: target.pane, cwd, resume, plan: id, stands: () => held(id, target) === null });
+    const built = await ports.build({ workspace: target.workspace, pane: target.pane, run: target.run, cwd, resume, plan: id, stands: () => held(id, target) === null });
     const stale = held(id, target);
     if (stale) return stale;
     if (built === "superseded") return start({ kind: "stale", seq: ports.facts.seq() });
     if (built === "ready") return start({ kind: "prepared", result: { kind: "ready", plan: id } });
+    if (typeof built === "object") return start({ kind: "prepared", result: { kind: "failed" } });
     return start({ kind: "prepared", result: PLANNED[built] });
   }
 

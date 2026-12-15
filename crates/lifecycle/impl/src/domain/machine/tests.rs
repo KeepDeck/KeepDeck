@@ -5861,7 +5861,10 @@ fn a_wake_by_request_that_failed_puts_a_parked_pane_back_down_and_a_new_wake_sta
             assert_eq!(sim.cause(1), Cause::Parked);
         }
         assert!(sim.carried.iter().all(|cmd| !is_plan(cmd)) && sim.pending_matching(is_plan).is_empty(), "refused: {refused}: never started fresh");
+        // Its card says the wake failed, whatever holds it down now.
+        assert_eq!(view(&sim, 1).map(|view| view.wake_failed), Some(true), "refused: {refused}");
         let ask = sim.intent(wake(1));
+        assert_eq!(view(&sim, 1).map(|view| view.wake_failed), Some(false), "refused: {refused}: asked again, the failure is the last attempt's");
         let step = sim.accepted_op(ask);
         let first = &sim.state.ops[&step].sent[0].cmd;
         let anew = if refused { is_probe(first) } else { matches!(first, Cmd::SetWake { edit: WakeEdit::BeginManual, .. }) };
@@ -7685,7 +7688,7 @@ fn a_pane_held_down_shows_what_the_person_needs_to_act_on_it() {
     sim.facts(on_screen);
     sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), prepared(PlanResult::Failed));
     let shown = view(&sim, 1).expect("shown");
-    assert_eq!((shown.reach, shown.cause), (down(AgentDown::FailedToStart), Cause::PlanFailed));
+    assert_eq!((shown.reach, shown.cause, shown.wake_failed), (down(AgentDown::FailedToStart), Cause::PlanFailed, false));
     // Not offered while its slot is held: the retry would be refused.
     sim.pane_facts(1, |pane| pane.slot = Slot::Exited { open: CommandId { op: OpId(93), index: 0 }, session: None });
     assert_eq!(view(&sim, 1).map(|view| view.cause), Some(Cause::Exited));

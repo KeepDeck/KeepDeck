@@ -119,7 +119,8 @@ export interface AgentOrchestrator {
 export interface AgentRunView {
   /** paneId → missing directory. */
   blocked: Record<string, string>;
-  /** paneId → manual wake-plan failure. */
+  /** paneId → why a start the person asked for failed: a wake the machine
+   * holds as failed, in its attempt's words, or a start refused. */
   wakeFailed: Record<string, string>;
   /** paneId → the live-outside note whose choice the pane's card offers. */
   occupied: Record<string, OccupiedNote>;

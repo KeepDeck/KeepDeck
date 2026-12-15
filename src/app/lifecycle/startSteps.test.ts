@@ -94,14 +94,15 @@ describe("the start steps, as the machine commands them", () => {
   it("builds a plan fresh or resuming, ready under its own command, and says why none was made", async () => {
     const { ports, carry } = rig();
     expect(await carry(fresh, { op: 9, index: 0 })).toEqual({ kind: "start", result: { kind: "prepared", result: { kind: "ready", plan: { op: 9, index: 0 } } } });
-    expect(ports.build).toHaveBeenCalledWith({ workspace: "ws-a", pane: "pane-1", cwd: "/wt/kd-app-1", resume: null, plan: { op: 9, index: 0 }, stands: expect.any(Function) });
+    expect(ports.build).toHaveBeenCalledWith({ workspace: "ws-a", pane: "pane-1", run: 4, cwd: "/wt/kd-app-1", resume: null, plan: { op: 9, index: 0 }, stands: expect.any(Function) });
     const resume: Cmd = { ...fresh, mode: { kind: "resume", source: SOURCE, origin: "restore", retry: true } };
     await carry(resume);
     expect(ports.build).toHaveBeenLastCalledWith(expect.objectContaining({ resume: { source: SOURCE, origin: "restore", retry: true } }));
     for (const [built, result] of [
       ["unavailable", { kind: "unavailable" }],
       ["unsupported", { kind: "unsupported" }],
-      ["failed", { kind: "failed" }],
+      [{ failed: "the plugin cannot plan it" }, { kind: "failed" }],
+      [{ failed: null }, { kind: "failed" }],
     ] as const) {
       vi.mocked(ports.build).mockResolvedValueOnce(built);
       expect(await carry(fresh)).toEqual({ kind: "start", result: { kind: "prepared", result } });

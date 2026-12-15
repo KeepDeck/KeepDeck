@@ -97,6 +97,12 @@ export function intentOutcomeText(outcome: IntentOutcome): string | null {
   }
 }
 
+/** What the card of a wake by request that failed says: its attempt's own
+ * why, when the build of its plan gave one. */
+export function wakeFailedText(why: string | null): string {
+  return why ?? "Its resume plan could not be prepared.";
+}
+
 /** What the lifecycle says once about KeepDeck's work as a whole. */
 export function standingNotice(standing: Standing): { title: string; body: string } {
   switch (standing) {

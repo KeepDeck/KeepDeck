@@ -558,6 +558,10 @@ pub struct StartView {
     pub can_wake: bool,
     /// The folder it would wake in, gone.
     pub missing_dir: Option<Dir>,
+    /// Its wake by request failed — the attempt `run` names. Said until it
+    /// is asked for again, whatever holds it down now: put back down, it
+    /// reads as down as it was.
+    pub wake_failed: bool,
     /// What the registry said of the conversation it is held down for.
     pub occupied: Option<RegistryResult>,
     /// The permit its launch is let in under, before the page has it.
@@ -626,6 +630,7 @@ pub fn projection(state: &State) -> Option<StartProjection> {
                     Some(Hold::MissingDir { dir }) => Some(dir.clone()),
                     _ => None,
                 },
+                wake_failed: matches!(held, Some(Hold::WakeFailed | Hold::PutBackRefused)),
                 occupied: match held {
                     Some(Hold::Occupied { registry, dismissed: false }) => Some(*registry),
                     _ => None,

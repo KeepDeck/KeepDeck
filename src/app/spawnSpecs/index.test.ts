@@ -510,7 +510,7 @@ describe("the plan builders — live pane, resume, fork", () => {
     });
     const facts = { paneId: "pane-10", workspace: W1, cwd: "/repo" };
     const resume = { sessionId: "old-id", origin: "manual" as const, retry: false };
-    expect(await buildStartPlan(plugins, "claude", facts, ctx, resume, { op: 12, index: 0 }, () => !taken)).toBe("failed");
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, resume, { op: 12, index: 0 }, () => !taken)).toEqual({ failed: expect.stringContaining("the transcript store moved") });
     expect(peekPanePlanError("pane-10")).toBe(false);
     expect(isPaneSpawnSpecPending("pane-10")).toBe(false);
   });
@@ -536,7 +536,8 @@ describe("the plan builders — live pane, resume, fork", () => {
       },
     });
     const facts = { paneId: "pane-5", workspace: W1, cwd: "/repo" };
-    expect(await buildStartPlan(plugins, "claude", facts, ctx, { sessionId: "gone", origin: "manual", retry: false }, { op: 7, index: 0 }, STANDS)).toBe("failed");
+    // Its why, the hook's own words: what the card of a wake it fails says.
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, { sessionId: "gone", origin: "manual", retry: false }, { op: 7, index: 0 }, STANDS)).toEqual({ failed: expect.stringContaining("the transcript store moved") });
     const building = buildStartPlan(plugins, "claude", facts, ctx, { sessionId: "old-id", origin: "manual", retry: false }, { op: 8, index: 0 }, STANDS);
     await vi.waitFor(() => {
       if (!release) throw new Error("hook not entered yet");
