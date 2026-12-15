@@ -22,7 +22,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The augmented `PATH` for spawned children and agent detection, computed once.
 pub fn augmented_path() -> &'static OsStr {
@@ -131,21 +131,23 @@ fn login_shell_path() -> Option<String> {
     said_path(probe, PROBE_WAIT)
 }
 
-/// What `probe` prints, as a `PATH`, if it says it within `wait`.
+/// What `probe` prints, as a `PATH`, if it says it and ends within `wait`.
 ///
 /// Started as a helper, the leader of a group of its own: an rc file that
-/// hangs before the shell's stdout closes can't leak. On timeout the group is
-/// killed — the shell and whatever its rc started, which hold its stdout too
-/// — and the shell reaped, which closes the stdout and so ends the reader
-/// thread (vs. a bare `Command::output()`, whose worker would stay blocked
-/// reading a live process). Once its stdout closed in time, the shell's end
-/// is waited for with no deadline. What the shell left in its group when it
-/// ended goes as the helper is let go.
+/// hangs can't leak. One deadline holds both the shell's stdout and its end
+/// — an rc that sent the shell's output elsewhere and waits closes the one
+/// and never reaches the other. At the deadline the group is killed — the
+/// shell and whatever its rc started, which hold its stdout too — and the
+/// shell reaped, which closes the stdout and so ends the reader thread (vs. a
+/// bare `Command::output()`, whose worker would stay blocked reading a live
+/// process). What the shell left in its group when it ended goes as the
+/// helper is let go.
 fn said_path(mut probe: Command, wait: Duration) -> Option<String> {
     probe
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    let deadline = Instant::now() + wait;
     let mut child = keepdeck_proc::spawn(&mut probe).ok()?;
 
     let mut stdout = child.stdout.take()?;
@@ -156,20 +158,19 @@ fn said_path(mut probe: Command, wait: Duration) -> Option<String> {
         let _ = tx.send(out);
     });
 
-    match rx.recv_timeout(wait) {
-        Ok(out) => {
-            let _ = child.wait();
-            let path = out.trim().to_string();
-            (!path.is_empty()).then_some(path)
-        }
-        Err(_) => {
-            // A hung rc file: agents may resolve against the bare PATH now.
-            log::warn!("login shell PATH probe timed out after {wait:?}; using the inherited PATH");
-            child.kill_tree();
-            let _ = child.wait();
-            None
-        }
+    let said = rx
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .ok();
+    let ended = said.is_some() && child.wait_until(deadline).is_some();
+    if !ended {
+        // A hung rc file: agents may resolve against the bare PATH now.
+        log::warn!("login shell PATH probe timed out after {wait:?}; using the inherited PATH");
+        child.kill_tree();
+        let _ = child.wait();
+        return None;
     }
+    let path = said.unwrap_or_default().trim().to_string();
+    (!path.is_empty()).then_some(path)
 }
 
 /// Common install dirs that a stripped `PATH` misses (Homebrew, Cargo, npm/bun,
@@ -354,6 +355,38 @@ mod tests {
             !asked.exists(),
             "the shell's child was asked to stop, not killed by the deadline"
         );
+    }
+
+    /// The deadline holds the shell's end too, not only its stdout: a shell
+    /// whose rc sent its output elsewhere and hangs is killed at it, where
+    /// the wait for its end had none.
+    #[test]
+    fn a_shell_hanging_after_its_stdout_closed_is_killed_at_the_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid = dir.path().join("pid");
+        let mut probe = Command::new("/bin/sh");
+        probe.arg("-c").arg(format!(
+            "exec >/dev/null; echo $$ > \"{}\"; while :; do sleep 1; done",
+            pid.display()
+        ));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(said_path(probe, Duration::from_secs(1)));
+        });
+        let said = rx.recv_timeout(Duration::from_secs(10));
+        let shell: i32 = std::fs::read_to_string(&pid)
+            .expect("the shell was ready before the deadline")
+            .trim()
+            .parse()
+            .unwrap();
+        if said.is_err() {
+            // SAFETY: the test's own hung shell, killed with its group so it
+            // does not outlive the test.
+            unsafe { kill(-shell, 9) };
+            panic!("the probe waited for the hung shell past its deadline");
+        }
+        assert_eq!(said.unwrap(), None);
+        assert!(gone(shell), "the hung shell {shell} outlived the probe");
     }
 
     #[test]
