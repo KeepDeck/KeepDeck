@@ -1,0 +1,172 @@
+//! On real processes: `sh` scripts that start children of their own, read
+//! back through files they write.
+
+use super::*;
+use std::fs;
+use std::path::Path;
+
+extern "C" {
+    fn getpgid(pid: i32) -> i32;
+}
+
+/// A register of the test's own: the exit closes a register for good, and
+/// the app's is shared by every test in this binary.
+fn register() -> &'static Register {
+    Box::leak(Box::new(Register::new()))
+}
+
+fn sh(script: &str) -> Command {
+    let mut command = Command::new("/bin/sh");
+    command.arg("-c").arg(script);
+    command
+}
+
+/// The pid a script wrote to `file`, once it has.
+fn pid_in(file: &Path) -> i32 {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(pid) = fs::read_to_string(file)
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+        {
+            return pid;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the script never wrote {}",
+            file.display()
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Whether `pid` is gone, waiting up to a second for it to go: an orphan is
+/// reaped by init, not by us, and not at once.
+fn gone(pid: i32) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        // SAFETY: signal 0 only asks whether the process exists.
+        if unsafe { kill(pid, 0) } != 0 {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            // SAFETY: a test's own leftover, killed so it does not outlive it.
+            unsafe { kill(pid, 9) };
+            return false;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The helper's owner, as git's engine or a bounded run is: it reaps its
+/// child once the child exits.
+fn owned(helper: Helper) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let mut helper = helper;
+        let _ = helper.wait();
+    })
+}
+
+#[test]
+fn a_helper_leads_a_process_group_of_its_own() {
+    let mut helper = register().spawn(&mut sh("sleep 30")).unwrap();
+    let pid = helper.id() as i32;
+    // SAFETY: getpgid(2) on our own child.
+    assert_eq!(unsafe { getpgid(pid) }, pid);
+    helper.kill_tree();
+    let _ = helper.wait();
+}
+
+#[test]
+fn the_exit_stops_a_helper_with_the_children_it_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("child");
+    let register = register();
+    let helper = register
+        .spawn(&mut sh(&format!(
+            "sleep 30 & echo $! > '{}'; wait",
+            file.display()
+        )))
+        .unwrap();
+    let child = pid_in(&file);
+    let owner = owned(helper);
+
+    let started = Instant::now();
+    register.stop_all(Duration::from_secs(5));
+
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "a helper that took TERM was waited out"
+    );
+    assert!(gone(child), "the helper's own child outlived the exit");
+    owner.join().unwrap();
+}
+
+#[test]
+fn the_exit_kills_a_helper_that_ignores_the_ask_once_the_grace_is_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("child");
+    let register = register();
+    // An ignored TERM is inherited: the child ignores it too.
+    let helper = register
+        .spawn(&mut sh(&format!(
+            "trap '' TERM; sleep 30 & echo $! > '{}'; wait",
+            file.display()
+        )))
+        .unwrap();
+    let child = pid_in(&file);
+    let owner = owned(helper);
+
+    let started = Instant::now();
+    register.stop_all(Duration::from_millis(200));
+
+    assert!(
+        started.elapsed() >= Duration::from_millis(200),
+        "the grace was not given"
+    );
+    // Looked at before the owner is joined: the helper waits on its child.
+    assert!(gone(child), "a child that ignored TERM outlived the exit");
+    owner.join().unwrap();
+}
+
+#[test]
+fn nothing_starts_once_the_exit_began() {
+    let register = register();
+    register.stop_all(Duration::from_millis(10));
+    let refused = register
+        .spawn(&mut sh("true"))
+        .err()
+        .expect("a spawn after the exit is refused");
+    assert!(refused.to_string().contains("quitting"), "{refused}");
+}
+
+#[test]
+fn a_helper_gives_its_place_up_when_dropped() {
+    let register = register();
+    let mut helper = register.spawn(&mut sh("true")).unwrap();
+    let _ = helper.wait();
+    assert_eq!(register.lock().running.len(), 1);
+    drop(helper);
+    assert!(register.lock().running.is_empty());
+}
+
+#[test]
+fn kill_tree_reaches_the_children_a_helper_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("child");
+    let mut helper = register()
+        .spawn(&mut sh(&format!(
+            "sleep 30 & echo $! > '{}'; wait",
+            file.display()
+        )))
+        .unwrap();
+    let child = pid_in(&file);
+
+    assert!(helper.kill_tree());
+    let _ = helper.wait();
+
+    assert!(
+        gone(child),
+        "a kill of the helper alone left its child running"
+    );
+}

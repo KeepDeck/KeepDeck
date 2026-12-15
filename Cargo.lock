@@ -3075,6 +3075,7 @@ version = "0.1.0"
 dependencies = [
  "keepdeck-env",
  "keepdeck-fs",
+ "keepdeck-proc",
  "tempfile",
 ]
 
@@ -3110,6 +3111,13 @@ dependencies = [
  "serde",
  "serde_json",
  "ts-rs",
+]
+
+[[package]]
+name = "keepdeck-proc"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]

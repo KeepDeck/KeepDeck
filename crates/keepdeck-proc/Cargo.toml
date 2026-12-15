@@ -1,0 +1,11 @@
+[package]
+name = "keepdeck-proc"
+version = "0.1.0"
+edition = "2021"
+description = "The helper processes KeepDeck starts, each leading its own group, stopped together with their children when the app exits."
+
+[dependencies]
+
+[dev-dependencies]
+# The tests' scripts write the pids of their children to files.
+tempfile = "3"

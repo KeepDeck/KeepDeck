@@ -1,0 +1,212 @@
+//! `keepdeck-proc` — the helper processes the app starts outside its terminal
+//! sessions: git, a CLI's version probe or warm-up, a plugin's rpc server.
+//!
+//! Each one leads a process group of its own, so a kill reaches whatever it
+//! started too — a diff driver, a filter, a node child — which a kill of the
+//! process alone left running. And each one is held in one register while it
+//! runs, so the app's exit ([`stop_all`]) stops every one still running,
+//! children and all: the app ends by `process::exit`, and the threads that
+//! own these processes — their deadlines, their kills — die with it.
+//!
+//! A process that leaves its group itself (`setsid`, a daemon) is beyond the
+//! group's reach; nothing here follows it.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::ops::{Deref, DerefMut};
+use std::process::{Child, Command};
+use std::sync::{Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// How often [`stop_all`] looks whether the groups it asked to stop are gone.
+const STOP_POLL: Duration = Duration::from_millis(10);
+
+/// The helpers running now, by their entry: each one's process group.
+struct Register {
+    groups: Mutex<Groups>,
+}
+
+struct Groups {
+    /// Set by the exit: nothing starts after it.
+    closed: bool,
+    next: u64,
+    running: BTreeMap<u64, u32>,
+}
+
+/// The app's one register.
+static REGISTER: Register = Register::new();
+
+impl Register {
+    const fn new() -> Self {
+        Register {
+            groups: Mutex::new(Groups {
+                closed: false,
+                next: 0,
+                running: BTreeMap::new(),
+            }),
+        }
+    }
+
+    /// A lock a panic poisoned still holds whole entries: none is half
+    /// written.
+    fn lock(&self) -> MutexGuard<'_, Groups> {
+        self.groups
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn spawn(&'static self, command: &mut Command) -> io::Result<Helper> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        // Started under the lock, so the exit either refuses it or sees it.
+        let mut groups = self.lock();
+        if groups.closed {
+            return Err(io::Error::other("refused: the app is quitting"));
+        }
+        let child = command.spawn()?;
+        let entry = groups.next;
+        groups.next += 1;
+        groups.running.insert(entry, child.id());
+        Ok(Helper {
+            child,
+            entry,
+            register: self,
+        })
+    }
+
+    fn stop_all(&self, grace: Duration) {
+        let mut left: Vec<u32> = {
+            let mut groups = self.lock();
+            groups.closed = true;
+            groups.running.values().copied().collect()
+        };
+        // TERM first: git, among others, takes its lock files away on it,
+        // where a KILL leaves them behind for the next run to trip on.
+        for &group in &left {
+            signal_group(group, Signal::Term);
+        }
+        let deadline = Instant::now() + grace;
+        loop {
+            left.retain(|&group| group_lives(group));
+            if left.is_empty() || Instant::now() >= deadline {
+                break;
+            }
+            thread::sleep(STOP_POLL);
+        }
+        for &group in &left {
+            signal_group(group, Signal::Kill);
+        }
+    }
+}
+
+/// Start `command` as a helper: the leader of a process group of its own,
+/// held in the register until it is dropped. Refused once the app's exit has
+/// begun.
+pub fn spawn(command: &mut Command) -> io::Result<Helper> {
+    REGISTER.spawn(command)
+}
+
+/// The app is going: every helper still running is asked to stop, its group
+/// with it, then killed once `grace` is out; nothing starts after this.
+/// Returns once each group is gone or killed. Asked again, it finds the
+/// groups the first asking left, if any, and kills them sooner.
+pub fn stop_all(grace: Duration) {
+    REGISTER.stop_all(grace);
+}
+
+/// A running helper: its [`Child`], and its place in the register, given up
+/// when it is dropped — wait for it before, as for any child.
+pub struct Helper {
+    child: Child,
+    entry: u64,
+    register: &'static Register,
+}
+
+impl Helper {
+    /// Kill the helper and everything in its process group. Whether it was
+    /// there to kill: `false` means it had already gone.
+    pub fn kill_tree(&mut self) -> bool {
+        let group_signalled = signal_group(self.child.id(), Signal::Kill);
+        self.child.kill().is_ok() || group_signalled
+    }
+}
+
+impl Deref for Helper {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        &self.child
+    }
+}
+
+impl DerefMut for Helper {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.child
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        self.register.lock().running.remove(&self.entry);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Signal {
+    Term,
+    Kill,
+}
+
+#[cfg(unix)]
+extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+
+/// Send `signal` to the process group `group` leads. Whether any process of
+/// it was there to take it.
+#[cfg(unix)]
+fn signal_group(group: u32, signal: Signal) -> bool {
+    const SIGTERM: i32 = 15;
+    const SIGKILL: i32 = 9;
+    let number = match signal {
+        Signal::Term => SIGTERM,
+        Signal::Kill => SIGKILL,
+    };
+    let Ok(group) = i32::try_from(group) else {
+        return false;
+    };
+    // SAFETY: kill(2) on a group a helper of ours leads: no pointers, and the
+    // negative pid names the whole group.
+    unsafe { kill(-group, number) == 0 }
+}
+
+#[cfg(not(unix))]
+fn signal_group(_group: u32, _signal: Signal) -> bool {
+    false
+}
+
+/// Whether any process of the group is still there — one a helper's owner
+/// has not reaped yet among them.
+#[cfg(unix)]
+fn group_lives(group: u32) -> bool {
+    let Ok(group) = i32::try_from(group) else {
+        return false;
+    };
+    // SAFETY: as above; signal 0 only asks whether the group exists.
+    if unsafe { kill(-group, 0) } == 0 {
+        return true;
+    }
+    // A group we may not signal still lives; only "no such process" is gone.
+    io::Error::last_os_error().raw_os_error() != Some(3)
+}
+
+#[cfg(not(unix))]
+fn group_lives(_group: u32) -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests;
