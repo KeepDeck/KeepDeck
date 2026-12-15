@@ -97,6 +97,8 @@ pub struct StartRow {
     pub debt: Option<Debt>,
     /// The step out, by its operation: one at a time.
     pub step: Option<OpId>,
+    /// The number of the facts the last step was decided on.
+    pub asked_at: u32,
     /// A change of the marker the deck took and the facts do not show yet.
     pub pending_edit: Option<WakeEdit>,
     /// The deck's revision that has this row's last write — a seat, a change
@@ -180,7 +182,7 @@ fn wait(cause: Cause) -> Decision {
 
 impl StartRow {
     fn new(run: RunId, debt: Option<Debt>) -> StartRow {
-        StartRow { run, debt, step: None, pending_edit: None, need_rev: None, wait_seq: None }
+        StartRow { run, debt, step: None, asked_at: 0, pending_edit: None, need_rev: None, wait_seq: None }
     }
 
     /// The facts are behind this row: a write it made, or a refusal it met.
@@ -286,16 +288,18 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if !fact.available {
         return wait(Cause::AgentUnavailable);
     }
-    let manual = row.is_some_and(|row| row.debt == Some(Debt::Manual));
+    let debt = row.and_then(|row| row.debt);
+    let manual = debt == Some(Debt::Manual);
     // Its marker allows only the write that fits it: asked for by name, a
     // pane put down or rising on its own is marked asked for; rising on its
-    // own under the policy, it is put down.
+    // own under the policy, and owed nothing, it is put down — a restart
+    // that took it over brings it up.
     let edit = match &fact.idle {
         StartIdle::Parked if manual => Some((Cause::Parked, WakeEdit::BeginManual)),
         StartIdle::Waking { origin: WakeOrigin::Restore, .. } if manual => Some((Cause::Ready, WakeEdit::BeginManual)),
         StartIdle::Parked => return wait(Cause::Parked),
         StartIdle::Suspended { .. } => return wait(Cause::Suspended),
-        StartIdle::Waking { origin: WakeOrigin::Restore, .. } if facts.park_on_launch => Some((Cause::PolicyPark, WakeEdit::Park)),
+        StartIdle::Waking { origin: WakeOrigin::Restore, .. } if facts.park_on_launch && debt.is_none() => Some((Cause::PolicyPark, WakeEdit::Park)),
         StartIdle::Ready | StartIdle::Waking { .. } => None,
     };
     let in_flight = row.is_some_and(|row| row.step.is_some());
@@ -376,6 +380,7 @@ fn issue(state: &mut State, pane: PaneId, id: OpId, edit: WakeEdit) {
     let fact = &facts.as_ref().expect("decided on facts").panes[&pane];
     let row = rows.entry(pane).or_insert_with(|| StartRow::new(RunId(id), None));
     row.step = Some(id);
+    row.asked_at = facts.as_ref().expect("decided on facts").seq;
     let target = StartTarget { workspace: fact.workspace.clone(), instance: fact.instance.clone(), pane, run: row.run, input: fact.input };
     let cmd = Cmd::SetWake { target, edit, expected: fact.idle.clone() };
     let op = Op { workspace: fact.workspace.clone(), ask: None, book: None, sent: vec![Sent::new(cmd)], kind: Kind::Start { pane, run: row.run }, owed: false };
@@ -384,14 +389,13 @@ fn issue(state: &mut State, pane: PaneId, id: OpId, edit: WakeEdit) {
 
 /// A step's answer, taken once: the row it is still the step of moves on —
 /// a write taken waits to be seen in the facts; one refused is not asked
-/// again on the same facts, and a wake it refused is dropped. A step no
-/// longer its row's moves nothing.
+/// again on the facts it was decided on, and a wake it refused is dropped.
+/// A step no longer its row's moves nothing.
 pub fn step_answered(state: &mut State, id: OpId) {
     let Some(op) = state.ops.get(&id) else { return };
     let (Kind::Start { pane, .. }, Some(sent)) = (&op.kind, op.sent.first()) else { return };
     let (Cmd::SetWake { edit, .. }, Some(outcome)) = (&sent.cmd, &sent.outcome) else { return };
-    let Starts { facts, rows } = &mut state.starts;
-    let Some(row) = rows.get_mut(pane).filter(|row| row.step == Some(id)) else { return };
+    let Some(row) = state.starts.rows.get_mut(pane).filter(|row| row.step == Some(id)) else { return };
     row.step = None;
     match outcome {
         Outcome::Applied { revision } | Outcome::Unchanged { revision } => {
@@ -399,7 +403,7 @@ pub fn step_answered(state: &mut State, id: OpId) {
             row.need_rev = *revision;
         }
         _ => {
-            row.wait_seq = facts.as_ref().map(|facts| facts.seq.saturating_add(1));
+            row.wait_seq = Some(row.asked_at.saturating_add(1));
             if *edit == WakeEdit::BeginManual && row.debt == Some(Debt::Manual) {
                 row.debt = None;
             }
@@ -442,9 +446,10 @@ pub fn stopping(state: &mut State, panes: &[PaneId]) {
     }
 }
 
-/// A wake asked for already, by the id an ask joining it is told.
+/// A wake asked for already, by the id an ask joining it is told — not one
+/// held by a refusal: asking again is asking anew.
 pub fn asked(state: &State, pane: PaneId) -> Option<OpId> {
-    state.starts.rows.get(&pane).filter(|row| row.debt == Some(Debt::Manual)).map(StartRow::joined)
+    state.starts.rows.get(&pane).filter(|row| row.debt == Some(Debt::Manual) && row.wait_seq.is_none()).map(StartRow::joined)
 }
 
 /// A suspended pane asked for by name: its resume is the attempt.

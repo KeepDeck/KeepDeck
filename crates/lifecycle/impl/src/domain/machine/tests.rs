@@ -5383,7 +5383,7 @@ fn a_restart_accepted_owes_its_pane_the_start_back_and_one_refused_owes_nothing(
 }
 
 #[test]
-fn a_restart_takes_back_the_step_of_the_attempt_it_replaces() {
+fn a_restart_takes_back_the_step_of_the_attempt_it_replaces_and_brings_up_the_pane_the_policy_held() {
     let mut sim = Sim::starting(start_facts());
     sim.facts(|facts| {
         facts.park_on_launch = true;
@@ -5394,9 +5394,44 @@ fn a_restart_takes_back_the_step_of_the_attempt_it_replaces() {
     let by = sim.accepted_op(ask);
     assert!(!sim.state.ops.contains_key(&old) && sim.pending_matching(is_wake).is_empty(), "the old step is taken back");
     sim.drive_leaving(&is_wake);
+    assert!(sim.pending_matching(is_wake).is_empty(), "the restart is not put down by the policy");
+    assert_eq!(sim.cause(1), Cause::Ready);
+    assert_eq!(sim.row(1).map(|row| (row.run, row.debt)), Some((RunId(by), Some(Debt::Restart { by, mode: RestartMode::Resume }))));
+}
+
+#[test]
+fn a_wake_that_joined_a_refused_put_down_asks_anew_when_asked_again() {
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| {
+        facts.park_on_launch = true;
+        facts.panes.get_mut(&PaneId(1)).expect("pane 1").idle = restoring();
+    });
+    let park = sim.pending_matching(is_wake).remove(0).id.op;
+    let ask = sim.intent(wake(1));
+    assert_eq!(sim.accepted_op(ask), park, "a wake during the put-down joins it");
+    sim.reply(is_wake, Outcome::Rejected { why: why("changed") });
+    assert_eq!(sim.cause(1), Cause::Facts);
+    let ask = sim.intent(wake(1));
+    let step = sim.accepted_op(ask);
+    assert!(sim.state.ops.contains_key(&step), "a step that stands behind the id");
     let wakes = sim.pending_matching(is_wake);
-    assert_eq!(wakes.len(), 1, "one step, the new attempt's: {wakes:?}");
-    assert!(matches!(&wakes[0].cmd, Cmd::SetWake { target, .. } if target.run == RunId(by)));
+    assert!(matches!(&wakes[..], [due] if due.id.op == step && matches!(due.cmd, Cmd::SetWake { edit: WakeEdit::BeginManual, .. })), "{wakes:?}");
+}
+
+#[test]
+fn a_refused_step_waits_only_for_the_set_after_the_one_it_was_decided_on() {
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| {
+        facts.park_on_launch = true;
+        facts.panes.get_mut(&PaneId(1)).expect("pane 1").idle = restoring();
+    });
+    assert_eq!(sim.pending_matching(is_wake).len(), 1);
+    // The page sees the pane change before it answers the put-down.
+    sim.pane_facts(1, |pane| pane.idle = StartIdle::Ready);
+    sim.reply(is_wake, Outcome::Rejected { why: why("changed") });
+    assert_eq!(sim.cause(1), Cause::Ready, "the facts after its own are here already");
+    assert_eq!(sim.row(1), None);
+    assert!(sim.pending_matching(is_wake).is_empty());
 }
 
 #[test]
