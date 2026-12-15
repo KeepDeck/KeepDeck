@@ -31,6 +31,12 @@ function sheets(): [string, string][] {
  * and the burn chart's tooltip takes its colours from the chart palette. */
 const NOT_SHELLS = [".dock--floating", ".strip--revealed .strip__col", ".usage-burn-tooltip"];
 
+/** The selectors float.css names as the shell's wearers. */
+function shellWearers(): string[] {
+  const head = present(/([^{}]+)\{[^{}]*box-shadow:\s*var\(--kd-shadow-float\)/.exec(readStyles("float.css")), "the float shell rule");
+  return head[1].split(",").map((selector) => selector.trim());
+}
+
 describe("the float shell", () => {
   it("is float surface, seam edge and float shadow", () => {
     const shell = ruleBody(readStyles("float.css"), ".pane-drag-ghost");
@@ -57,19 +63,18 @@ describe("the float shell", () => {
   });
 
   it("is worn by the find bar floating over a terminal", () => {
-    const head = present(/([^{}]+)\{[^{}]*box-shadow:\s*var\(--kd-shadow-float\)/.exec(readStyles("float.css")), "the float shell rule");
-    expect(head[1].split(",").map((selector) => selector.trim())).toContain(".find-bar");
+    expect(shellWearers()).toContain(".find-bar");
+  });
+
+  it("is worn by the chip that follows a tile moved by its header", () => {
+    expect(shellWearers()).toContain(".deck__move-chip");
   });
 
   it("is not restated by any of its wearers — surface, edge or shadow", () => {
     // The drift this shell ended was RESTATED parts: tooltips on tile, edges
     // on seam-strong. A rule for a shell selector anywhere else that sets
     // any part of the shell is that drift coming back.
-    const head = present(
-      /([^{}]+)\{[^{}]*box-shadow:\s*var\(--kd-shadow-float\)/.exec(readStyles("float.css")),
-      "the float shell rule",
-    );
-    const wearers = head[1].split(",").map((selector) => selector.trim());
+    const wearers = shellWearers();
     const parts = /(?:^|;)\s*(border|border-color|border-width|border-style|background|background-color|box-shadow)\s*:/;
     const restated = sheets()
       .filter(([file]) => file !== "float.css")

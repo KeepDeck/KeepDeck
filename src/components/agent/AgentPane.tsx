@@ -1,3 +1,4 @@
+import type { PointerEvent as ReactPointerEvent } from "react";
 import { useRestart } from "./useRestart";
 import type { StartFreshRoles } from "../../presentation/startFreshView";
 import type { AgentRestartMode, UnconnectedLaunch } from "../../domain/agents";
@@ -13,6 +14,10 @@ import {
   type PaneFramePlace,
 } from "../../domain/status";
 import { activityBadge } from "../../presentation/activityBadge";
+import type { HoleForm } from "../../ipc/generated/terminal/HoleForm";
+import type { MinimizeRefusal } from "../../presentation/stage/minimize";
+import { holeForm } from "../../presentation/stage/holeForm";
+import type { TileStyle } from "../../presentation/stage/stageCss";
 import { useWallClock } from "../../ui/useWallClock";
 import { usePaneActivity } from "../../app/usePaneActivity";
 import { usePaneRunsYolo } from "../../app/usePaneRunsYolo";
@@ -21,10 +26,11 @@ import { usePaneContextPct } from "../../app/usePaneContextPct";
 import { usePaneSessionState } from "../../app/usePaneSessionState";
 import { AgentTerminal } from "./AgentTerminal";
 import { AgentPaneHeader } from "./AgentPaneHeader";
-import { paneHeaderView } from "../../presentation/paneHeaderView";
+import { keyboardMark, paneHeaderView } from "../../presentation/paneHeaderView";
 import { paneExitView, type PaneExitAct } from "../../presentation/paneExitView";
 import { shownSession } from "../../presentation/terminal/paneTerminalView";
 import { PaneExitStrip } from "./PaneExitStrip";
+import { useFocusInside } from "./useFocusInside";
 import type { AgentGlyphIcon } from "../../ui/AgentGlyph";
 import { ProvisioningBody } from "./bodies/ProvisioningBody";
 import { StoppedBody } from "./bodies/StoppedBody";
@@ -75,6 +81,11 @@ export interface AgentPaneProps {
   selected: boolean;
   /** Whether global presentation surfaces allow terminal keyboard focus. */
   keyboardFocusEnabled: boolean;
+  /** Whether the app's window has the OS's focus — the person is in it. */
+  windowFocused: boolean;
+  /** It stands alone on its grid (`aloneOnGrid`): its title has nothing
+   * to tell apart. */
+  alone: boolean;
   /** The only pane in its workspace: no maximize control ([U1]). Chrome
    * vocabulary only — a list row reads `solo: true` as well, so the frame
    * ladder must not learn "fills the stage" from it (that fact is
@@ -123,14 +134,30 @@ export interface AgentPaneProps {
   onRetryPlan?(): void;
   /** Re-issue the failed create from its stored intent. */
   onRetryProvision?(): void;
-  /** Grid columns this pane spans (>1 lets a partial last row fill the width). */
-  colSpan: number;
+  /** Where the pane's tile lies on the grid — its sides read off the lines
+   * of the stage's frame; null for a pane with no tile, which is hidden. */
+  place: TileStyle | null;
+  /** The pane's tile's hole as a form of the stage's area, as the frame
+   * gives it; null for a pane with no tile. */
+  form: HoleForm | null;
+  /** Select the tile: a press in its body, the focus coming into it, or a
+   * click on its header. */
   onSelect(): void;
+  /** Its header pressed to grab the tile, to be moved. */
+  onGrab(event: ReactPointerEvent): void;
   onToggleFocus(): void;
-  /** Minimize this agent out of the grid; the button shows only when set (the
-   * tray/strip minimize styles). The session keeps running — it's re-mounted
-   * on restore. */
-  onMinimize?(): void;
+  /** Why this agent may not be minimized (`minimizeRefusal`) — null when it
+   * may: its header's control shows, and its menu's line is greyed with
+   * why, by it. */
+  minimize: MinimizeRefusal | null;
+  /** Minimize this agent out of the grid. The session keeps running — the
+   * pane stays mounted, hidden, until it is shown again. */
+  onMinimize(): void;
+  /** On loan to the maximize the stage shows (`onShownLoan`): shown into
+   * it with its reason kept — its header offers Keep on the stage. */
+  keep: boolean;
+  /** Keep this agent on the stage once the maximize ends. */
+  onKeep(): void;
   onClose(): void;
   /** Set a manual name ([F11]); an empty name reverts to auto/derived. */
   onRename(name: string): void;
@@ -191,6 +218,8 @@ export function AgentPane({
   hidden,
   selected,
   keyboardFocusEnabled,
+  windowFocused,
+  alone,
   solo,
   framePlace,
   idle,
@@ -200,10 +229,15 @@ export function AgentPane({
   unavailableAgent,
   body,
   onRetryPlan,
-  colSpan,
+  place,
+  form,
   onSelect,
+  onGrab,
   onToggleFocus,
+  minimize,
   onMinimize,
+  keep,
+  onKeep,
   onClose,
   onRename,
   onTitle,
@@ -262,6 +296,9 @@ export function AgentPane({
     restart: onRestart ? { restarting, failed: restartFailed, refusal: restartRefusal } : null,
     canLeave: !!onDismissOccupied,
   });
+  // What its terminal is counted in cells by: its tile's form, or its
+  // hole's box while the strip stands under it.
+  const terminalForm = holeForm(form, exit);
   const actOnExit = (act: PaneExitAct) => {
     switch (act.kind) {
       case "restart":
@@ -293,6 +330,23 @@ export function AgentPane({
   // full-bleed gate, selection and the activity tail. This view contributes
   // only facts: its live activity, and the place the stage stated.
   const frame = paneFrame({ activity, ...framePlace });
+  // The session whose terminal the pane shows, if any.
+  const shown = shownSession(session);
+  // Whether the page's focus is in this tile — watched, never moved.
+  const focus = useFocusInside();
+  // Where the keys go, as the title says it — from the facts their holders
+  // keep: the hole's input is there once the terminal body shows a session
+  // (the hole mounts it with the session's terminal), as its keyboard reads
+  // it.
+  const mark = keyboardMark({
+    input: body === "terminal" && shown !== null,
+    visible,
+    selected,
+    keyboardFocusEnabled,
+    windowFocused,
+    focusInside: focus.inside,
+    alone,
+  });
   return (
     <section
       data-pane-id={paneId}
@@ -301,9 +355,12 @@ export function AgentPane({
       // ones are actually running is otherwise only visible by looking into
       // each body.
       className={`pane${hidden ? " pane--hidden" : ""}${frame === "none" ? "" : ` pane--frame-${frame}`}${stopped ? " pane--idle" : ""}`}
-      style={colSpan > 1 ? { gridColumn: `span ${colSpan}` } : undefined}
-      onMouseDown={onSelect}
-      onFocus={onSelect}
+      style={place ?? undefined}
+      onFocus={(event) => {
+        onSelect();
+        focus.onFocus(event);
+      }}
+      onBlur={focus.onBlur}
     >
       <AgentPaneHeader
         paneId={paneId}
@@ -322,13 +379,21 @@ export function AgentPane({
           showTeamName,
         })}
         keyboardFocusEnabled={keyboardFocusEnabled}
+        mark={mark}
         yolo={runsYolo}
+        minimize={minimize}
+        keep={keep}
         onRename={onRename}
         onMinimize={onMinimize}
+        onKeep={onKeep}
         onToggleFocus={onToggleFocus}
         onClose={onClose}
+        onSelect={onSelect}
+        onGrab={onGrab}
       />
-      <div className="pane__body">
+      {/* A press in the body selects the tile; one on its header does not
+          (its header selects it by a click). */}
+      <div className="pane__body" onMouseDown={onSelect}>
         {body === "provisioning" && provisioning ? (
           <ProvisioningBody
             provisioning={provisioning}
@@ -376,8 +441,9 @@ export function AgentPane({
         ) : body === "terminal" ? (
           <AgentTerminal
             paneId={paneId}
-            session={shownSession(session)}
+            session={shown}
             cwd={cwd}
+            form={terminalForm}
             visible={visible}
             selected={selected === true}
             keyboardFocusEnabled={keyboardFocusEnabled ?? true}

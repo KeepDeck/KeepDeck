@@ -2,8 +2,12 @@ import { describe, expect, it } from "vitest";
 import { MAX_PANES, TEAM_FULL_MESSAGE, type Team, type TeamActs, type Workspace } from "../domain/deck";
 import type { TeamGates } from "../domain/lifecycle";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import type { Offer } from "../ipc/generated/arrangement/Offer";
+import type { Refusal } from "../ipc/generated/arrangement/Refusal";
+import type { TeamShape } from "../ipc/generated/arrangement/TeamShape";
+import { SHAPE_WORDS, shapeRefusalText } from "./arrangementWords";
 import { refusalText } from "./lifecycleWords";
-import { teamMenuView, type TeamMenuItem } from "./teamMenuView";
+import { teamMenuView as teamMenuViewOf, teamShapeOf, type TeamMenuItem, type TeamMenuSurface } from "./teamMenuView";
 
 const attached: Team = { id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo/.wt/api" } };
 const failed: Team = {
@@ -39,8 +43,27 @@ const acts = (
 
 const line = (items: TeamMenuItem[], action: TeamMenuItem["action"]) => items.find((item) => item.action === action);
 
+const OPEN: Offer = { kind: "open" };
+const refused = (refusal: Refusal): Offer => ({ kind: "refused", refusal });
+
+/** team-1's shape as the arrangement's snapshot says it: the even grid of
+ * p1, its lead, and p2 — nothing to undo — unless `over` says otherwise. */
+const shape = (over: Partial<TeamShape> = {}): TeamShape => ({
+  team: "team-1",
+  custom: false,
+  places: ["p1", "p2"],
+  lead: "p1",
+  offers: { even: refused({ kind: "alreadyEven" }), leadOthers: OPEN, undo: refused({ kind: "nothingToUndo" }) },
+  undo: null,
+  ...over,
+});
+
+/** A team's ⋯ over its even grid — the lines of its acts are the question. */
+const teamMenuView = (w: Workspace, team: Team, a: TeamActs | null, surface: TeamMenuSurface) =>
+  teamMenuViewOf(w, team, a, surface, shape());
+
 describe("teamMenuView — one line-set for the card's ⋯ and the crumb's", () => {
-  it("offers every line on both surfaces, the card leading with the team and the crumb with its agents", () => {
+  it("offers every line on both surfaces, the card leading with the team and the crumb with its agents, the team's shape after", () => {
     const live = acts({ take: ["p1"] }, { skip: ["running"] });
     expect(teamMenuView(ws(), attached, live, "card").map((item) => item.action)).toEqual([
       "add-member",
@@ -48,6 +71,9 @@ describe("teamMenuView — one line-set for the card's ⋯ and the crumb's", () 
       "resume",
       "suspend",
       "disband",
+      "even-grid",
+      "lead-others",
+      "undo",
     ]);
     expect(teamMenuView(ws(), attached, live, "crumb").map((item) => item.action)).toEqual([
       "resume",
@@ -55,20 +81,25 @@ describe("teamMenuView — one line-set for the card's ⋯ and the crumb's", () 
       "add-member",
       "rename",
       "disband",
+      "even-grid",
+      "lead-others",
+      "undo",
     ]);
   });
 
-  it("adds Retry last after a failed create, on both surfaces", () => {
+  it("adds Retry last among the team's acts after a failed create, on both surfaces — the team's shape still after it", () => {
     for (const surface of ["card", "crumb"] as const) {
       const items = teamMenuView(ws(), failed, acts({ skip: ["provisioning"] }), surface);
-      expect(items[items.length - 1]).toEqual({ action: "retry", label: "Retry the worktree", refusal: null });
+      const at = items.findIndex((item) => item.action === "retry");
+      expect(items[at]).toEqual({ action: "retry", label: "Retry the worktree", refusal: null, separatorBefore: false });
+      expect(items.slice(at + 1).map((item) => item.action)).toEqual(["even-grid", "lead-others", "undo"]);
     }
   });
 
   it("counts whom Resume takes, and keeps Suspend plain — the confirm carries its numbers", () => {
     const items = teamMenuView(ws(), attached, acts({ take: ["p1"] }, { take: ["p2", "p3", "p4"] }), "card");
-    expect(line(items, "resume")).toEqual({ action: "resume", label: "Resume 3 stopped agents", refusal: null });
-    expect(line(items, "suspend")).toEqual({ action: "suspend", label: "Suspend team", refusal: null });
+    expect(line(items, "resume")).toEqual({ action: "resume", label: "Resume 3 stopped agents", refusal: null, separatorBefore: false });
+    expect(line(items, "suspend")).toEqual({ action: "suspend", label: "Suspend team", refusal: null, separatorBefore: false });
     const one = teamMenuView(ws(), attached, acts({}, { take: ["p2"] }), "card");
     expect(line(one, "resume")?.label).toBe("Resume 1 stopped agent");
   });
@@ -82,6 +113,7 @@ describe("teamMenuView — one line-set for the card's ⋯ and the crumb's", () 
         action: "resume",
         label: "Resume team",
         refusal: "No agent on this team is stopped.",
+        separatorBefore: false,
       });
     });
 
@@ -135,11 +167,13 @@ describe("teamMenuView — one line-set for the card's ⋯ and the crumb's", () 
         action: "resume",
         label: "Resume team",
         refusal: "An agent on this team is still starting or stopping.",
+        separatorBefore: false,
       });
       expect(line(items, "suspend")).toEqual({
         action: "suspend",
         label: "Suspend team",
         refusal: "An agent on this team is still starting or stopping.",
+        separatorBefore: false,
       });
     }
   });
@@ -178,5 +212,96 @@ describe("teamMenuView — one line-set for the card's ⋯ and the crumb's", () 
       expect(line(items, "disband")?.refusal).toBeNull();
       expect(line(items, "retry")?.refusal).toBeNull();
     });
+  });
+});
+
+describe("the lines of a team's shape", () => {
+  const live = acts({ take: ["p1"] });
+
+  it("stand as a group of their own after the team's acts on both surfaces: a rule before the first, and before no other line", () => {
+    for (const surface of ["card", "crumb"] as const) {
+      for (const team of [attached, failed]) {
+        const items = teamMenuViewOf(ws(), team, live, surface, shape());
+        expect(items.slice(-3).map((item) => item.action), surface).toEqual(["even-grid", "lead-others", "undo"]);
+        expect(items.filter((item) => item.separatorBefore).map((item) => item.action), surface).toEqual(["even-grid"]);
+      }
+    }
+  });
+
+  it("word each line by the layout, never a pane or a role — a pane's name may be its terminal's title — and Undo by what it takes back", () => {
+    const labels = (heard: TeamShape) => teamMenuViewOf(ws(), attached, live, "crumb", heard).slice(-3).map((item) => item.label);
+    expect(labels(shape())).toEqual(["Even grid", "Focus", "Undo"]);
+    // No lead, or one that left the team: the same words.
+    expect(labels(shape({ lead: null }))[1]).toBe("Focus");
+    expect(labels(shape({ lead: "gone" }))[1]).toBe("Focus");
+    expect(labels(shape({ undo: { kind: "leadOthers", lead: "p2" } }))[2]).toBe("Undo Focus");
+    expect(labels(shape({ undo: { kind: "minimized", panes: ["p2"] } }))[2]).toBe("Undo Minimized");
+    expect(labels(shape({ undo: { kind: "evenGrid" } }))[2]).toBe("Undo Even grid");
+    expect(labels(shape({ undo: { kind: "moved", pane: "p2" } }))[2]).toBe("Undo Moved");
+    expect(labels(shape({ undo: { kind: "swapped", pane: "p2" } }))[2]).toBe("Undo Swapped");
+  });
+
+  it("say why each is refused in the words of the machine's code, and nothing for one it offers", () => {
+    const refusals = (offers: TeamShape["offers"]) =>
+      teamMenuViewOf(ws(), attached, live, "card", shape({ offers })).slice(-3).map((item) => item.refusal);
+    const codes: Refusal[] = [
+      { kind: "notRead" },
+      { kind: "alreadyEven" },
+      { kind: "noLead" },
+      { kind: "tooFew", least: 2 },
+      { kind: "tooMany", most: 7 },
+      { kind: "nothingToUndo" },
+    ];
+    for (const code of codes) {
+      expect(refusals({ even: refused(code), leadOthers: refused(code), undo: refused(code) }), code.kind).toEqual([
+        shapeRefusalText(code),
+        shapeRefusalText(code),
+        shapeRefusalText(code),
+      ]);
+    }
+    const tooMany: Refusal = { kind: "tooMany", most: 7 };
+    expect(refusals({ even: OPEN, leadOthers: refused(tooMany), undo: OPEN })).toEqual([null, shapeRefusalText(tooMany), null]);
+    expect(refusals({ even: refused({ kind: "alreadyEven" }), leadOthers: OPEN, undo: refused({ kind: "nothingToUndo" }) })).toEqual([
+      shapeRefusalText({ kind: "alreadyEven" }),
+      null,
+      shapeRefusalText({ kind: "nothingToUndo" }),
+    ]);
+  });
+
+  it("are all refused as not ready while the team's shape is not heard", () => {
+    expect(teamMenuViewOf(ws(), attached, live, "crumb", null).slice(-3)).toEqual([
+      { action: "even-grid", label: "Even grid", refusal: SHAPE_WORDS.notReady, separatorBefore: true, ask: { intent: { kind: "evenGrid" }, asker: "crumb" } },
+      { action: "lead-others", label: "Focus", refusal: SHAPE_WORDS.notReady, separatorBefore: false, ask: { intent: { kind: "leadOthers" }, asker: "crumb" } },
+      { action: "undo", label: "Undo", refusal: SHAPE_WORDS.notReady, separatorBefore: false, ask: { intent: { kind: "undo" }, asker: "crumb" } },
+    ]);
+  });
+
+  it("each ask its own intent, from the ⋯ they are on — the card's opens the team by it", () => {
+    for (const surface of ["card", "crumb"] as const) {
+      const asks = teamMenuViewOf(ws(), attached, live, surface, shape())
+        .slice(-3)
+        .map((item) => ("ask" in item ? item.ask : null));
+      expect(asks, surface).toEqual([
+        { intent: { kind: "evenGrid" }, asker: surface },
+        { intent: { kind: "leadOthers" }, asker: surface },
+        { intent: { kind: "undo" }, asker: surface },
+      ]);
+    }
+  });
+
+  it("are not offered for a team the orchestrator no longer holds, its shape heard or not", () => {
+    expect(teamMenuViewOf(ws(), attached, null, "crumb", shape())).toEqual([]);
+    expect(teamMenuViewOf(ws(), attached, null, "card", null)).toEqual([]);
+  });
+});
+
+describe("teamShapeOf", () => {
+  it("reads a team's shape off the arrangement's snapshot, its file read or not — the machine's offers say whether it is", () => {
+    const heard = { seen: 3, read: true, teams: [shape(), shape({ team: "team-2" })] };
+    expect(teamShapeOf(heard, "team-1")).toBe(heard.teams[0]);
+    expect(teamShapeOf(heard, "team-2")).toBe(heard.teams[1]);
+    expect(teamShapeOf(heard, "team-3")).toBeNull();
+    expect(teamShapeOf({ ...heard, read: false }, "team-1")).toBe(heard.teams[0]);
+    expect(teamShapeOf(null, "team-1")).toBeNull();
   });
 });

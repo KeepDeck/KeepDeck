@@ -104,7 +104,7 @@ describe("team.create", () => {
       workspace: { id: "ws-1", instance: ws.instance },
       name: "api",
       site: { kind: "new", place: null, base: null },
-      member: { pane: expect.objectContaining({ name: "planner" }), role: "lead" },
+      member: { pane: expect.objectContaining({ name: "planner" }), role: "lead", asker: "user" },
     });
     expect(ws.panes).toHaveLength(1);
     expect(member).toMatchObject({ name: "planner", team: { teamId: "team-1", role: "lead" } });

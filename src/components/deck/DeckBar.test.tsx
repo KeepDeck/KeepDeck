@@ -27,23 +27,28 @@ const TEAM: Extract<BarLevel, { kind: "team" }> = {
   kind: "team",
   teamId: "team-1",
   name: "api",
+  mark: null,
   branch: "kd/api",
   canAddMember: true,
   addMemberTitle: "Add a member",
   onAddMember: () => {},
   // The crumb's lines as `teamMenuView` describes them for a running team.
   menu: [
-    { action: "resume", label: "Resume team", refusal: "No agent on this team is stopped." },
-    { action: "suspend", label: "Suspend team", refusal: null },
-    { action: "add-member", label: "Add member", refusal: null },
-    { action: "rename", label: "Rename", refusal: null },
-    { action: "disband", label: "Disband", refusal: null },
+    { action: "resume", label: "Resume team", refusal: "No agent on this team is stopped.", separatorBefore: false },
+    { action: "suspend", label: "Suspend team", refusal: null, separatorBefore: false },
+    { action: "add-member", label: "Add member", refusal: null, separatorBefore: false },
+    { action: "rename", label: "Rename", refusal: null, separatorBefore: false },
+    { action: "disband", label: "Disband", refusal: null, separatorBefore: false },
+    { action: "even-grid", label: "Even grid", refusal: "Already an even grid", separatorBefore: true, ask: { intent: { kind: "evenGrid" }, asker: "crumb" } },
+    { action: "lead-others", label: "Focus", refusal: null, separatorBefore: false, ask: { intent: { kind: "leadOthers" }, asker: "crumb" } },
+    { action: "undo", label: "Undo", refusal: "Nothing to undo", separatorBefore: false, ask: { intent: { kind: "undo" }, asker: "crumb" } },
   ],
   onRename: () => {},
   onResume: () => {},
   onSuspend: () => {},
   onDisband: () => {},
   onRetry: () => {},
+  onShape: () => {},
 };
 
 const WORKSPACE: NonNullable<DeckBarProps["workspace"]> = {
@@ -295,6 +300,30 @@ describe("DeckBar", () => {
     }
   });
 
+  it("marks the team's name while the person's own layout stands, the mark telling what it is — and not on the even grid", () => {
+    render({ level: { ...TEAM, mark: { glyph: "◧", tip: "Custom layout" } } });
+    const mark = present(host.querySelector(".deck__team-mark"), "the layout's mark");
+    expect(mark.textContent).toBe("◧");
+    expect(mark.getAttribute("aria-label")).toBe("Custom layout");
+    // Right after the name.
+    expect(present(host.querySelector(".deck__team-name"), "the team's name").closest(".kd-tip__anchor")?.nextElementSibling).toBe(
+      mark.closest(".kd-tip__anchor"),
+    );
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        present(mark.closest(".kd-tip__anchor"), "the mark's anchor").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      });
+      act(() => void vi.advanceTimersByTime(BAR_TIP_DELAY_MS));
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Custom layout");
+    } finally {
+      vi.useRealTimers();
+    }
+
+    render({ level: { ...TEAM, mark: null } });
+    expect(host.querySelector(".deck__team-mark")).toBeNull();
+  });
+
   it("carries the update control's own words and its own action", () => {
     // The bar decides nothing about updates — it is handed a view and hands
     // back the action by name. Which means the whole seam is: does the label
@@ -422,11 +451,14 @@ describe("DeckBar", () => {
       "Add member",
       "Rename",
       "Disband",
+      "Even gridAlready an even grid",
+      "Focus",
+      "UndoNothing to undo",
     ]);
     // A refused line says why and does nothing — the menu stays open on it.
     act(() => items()[0].click());
     expect(calls).toEqual([]);
-    expect(items()).toHaveLength(5);
+    expect(items()).toHaveLength(8);
     act(() => items()[1].click());
     open();
     act(() => items()[2].click());
@@ -442,6 +474,42 @@ describe("DeckBar", () => {
     });
     act(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     expect(calls).toEqual([["suspend"], ["add-member"], ["disband"], ["rename", "platform"]]);
+  });
+
+  it("asks the team's arrangement what a line of its crumb's ⋯ asks — a refused line, grey with why, asks nothing", () => {
+    const asked: unknown[] = [];
+    render({ level: { ...TEAM, onShape: (ask) => asked.push(ask) } });
+    const items = () => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")];
+    const open = () => act(() => present(byLabel("Team api actions"), "the team crumb's menu").click());
+    open();
+    // The shape's lines stand apart from the team's acts, behind one rule.
+    const separators = [...document.querySelectorAll("[role='separator']")];
+    expect(separators).toHaveLength(1);
+    expect(separators[0].nextElementSibling?.textContent).toBe("Even gridAlready an even grid");
+    for (const at of [5, 7]) {
+      expect(items()[at].getAttribute("aria-disabled")).toBe("true");
+      act(() => items()[at].click());
+    }
+    expect(asked).toEqual([]);
+    act(() => items()[6].click());
+    expect(asked).toEqual([{ intent: { kind: "leadOthers" }, asker: "crumb" }]);
+    // Each line asks its own.
+    render({
+      level: {
+        ...TEAM,
+        menu: TEAM.menu.map((item) => ({ ...item, refusal: null })),
+        onShape: (ask) => asked.push(ask),
+      },
+    });
+    open();
+    act(() => items()[5].click());
+    open();
+    act(() => items()[7].click());
+    expect(asked).toEqual([
+      { intent: { kind: "leadOthers" }, asker: "crumb" },
+      { intent: { kind: "evenGrid" }, asker: "crumb" },
+      { intent: { kind: "undo" }, asker: "crumb" },
+    ]);
   });
 
   it("drops a team rename left open when another team comes on screen", () => {

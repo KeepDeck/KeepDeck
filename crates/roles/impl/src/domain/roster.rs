@@ -102,8 +102,9 @@ pub(crate) fn named(seat: &Seat) -> Named {
     Named { id, stem, numbered }
 }
 
-/// Whether `seat` is the head's place.
-fn at_head(seat: &Seat) -> bool {
+/// Whether `seat` is the head's place: the one answer to who leads a team,
+/// for the catalog's own judges and the glue's alike.
+pub fn at_head(seat: &Seat) -> bool {
     typed(&seat.address) == HEAD
 }
 

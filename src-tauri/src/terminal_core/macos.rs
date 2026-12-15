@@ -15,10 +15,11 @@ use objc2::rc::Retained;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSView, NSWindow};
 use tauri::webview::PlatformWebview;
-use tauri::{AppHandle, Manager, Runtime, Webview, WebviewWindow};
+use tauri::{Manager, Runtime, Webview, WebviewWindow, Wry};
 
 use super::window::{WindowDisplay, WindowFacts};
 use super::{lock, TerminalCore};
+use crate::window_frame::MainWindow;
 
 /// The log's target for the display's codes.
 const LOG: &str = "terminal-display";
@@ -29,7 +30,7 @@ const LOG: &str = "terminal-display";
 pub(super) enum Unattached {
     /// Not asked on the main thread, where the window's views live.
     NotMain,
-    /// The app has no window named `main`.
+    /// The app's window is not built yet.
     NoWindow,
     /// Tauri handed over no webview or no window — or never handed the
     /// webview over at all: it did not take the ask, or its runtime found
@@ -46,14 +47,15 @@ fn warn(code: impl std::fmt::Debug) {
     log::warn!(target: LOG, "{code:?}");
 }
 
-/// The app's window, where its display is attached.
+/// The app's window, where its display is attached: the one the hook
+/// built and put in its slot.
 pub struct MacWindow {
-    app: AppHandle,
+    window: MainWindow<Wry>,
 }
 
 impl MacWindow {
-    pub fn new(app: AppHandle) -> MacWindow {
-        MacWindow { app }
+    pub fn new(window: MainWindow<Wry>) -> MacWindow {
+        MacWindow { window }
     }
 }
 
@@ -82,11 +84,11 @@ impl WindowDisplay for MacWindow {
             warn(Unattached::NotMain);
             return None;
         };
-        let Some(window) = self.app.get_webview_window("main") else {
+        let Some(window) = self.window.get() else {
             warn(Unattached::NoWindow);
             return None;
         };
-        match handed_over(&window, taken) {
+        match handed_over(window, taken) {
             Ok(Some(taken)) => below(mtm, taken, text, told, terminals),
             Ok(None) => {
                 warn(Unattached::NoWebview);

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCommandRegistry } from "../domain/commands";
 import {
   initialDeckState,
@@ -10,19 +10,19 @@ import type { Notification } from "../domain/notifications";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
 import { resumeOutcomeText } from "../presentation/resumeWords";
 import { createDeckStore } from "./deckStore";
-import { createDeckActions } from "./deckActions";
+import { deckQueue } from "./deckWrites.test-support";
+import { createHintChannel } from "./hintChannel";
 import {
   createApplicationController,
   type ApplicationOrchestrator,
   type ApplicationPlugins,
 } from "./applicationController";
 import type { PaneInputFocusPort } from "../presentation/paneInputFocusController";
-import type { PaneViewPort } from "../presentation/paneViewActions";
 import { shipped } from "../ipc/generated/roles/catalogExamples";
 import type { RoleCommandPort } from "./coreCommands/roles";
 import { fakeMcpLibrary } from "./mcpLibrary.fake";
 import { fakeSkillsLibrary } from "./skillsLibrary.fake";
-import { createPaneViewActions } from "../presentation/paneViewActions";
+import { createStageActions, type StageActions, type StageOutcome } from "./stageActions";
 
 const workspace = (): Workspace => ({
   id: "ws-1",
@@ -54,6 +54,7 @@ function dependencies() {
     createWorkspace: vi.fn<ApplicationOrchestrator["createWorkspace"]>(async () => accepted),
     reachOf: vi.fn<ApplicationOrchestrator["reachOf"]>(() => ({ kind: "running" })),
     updateWorkspace: vi.fn<ApplicationOrchestrator["updateWorkspace"]>(() => ({ ok: false, refusal: { kind: "unknown-workspace" } })),
+    startFresh: vi.fn<ApplicationOrchestrator["startFresh"]>(async () => accepted),
   } satisfies ApplicationOrchestrator;
   return { plugins, orchestrator };
 }
@@ -75,9 +76,36 @@ function paneInputFocus(): PaneInputFocusPort {
   return { requestFocus: vi.fn() };
 }
 
-function paneView(): PaneViewPort {
-  return { revealPane: vi.fn() };
+const DONE: StageOutcome = { kind: "done" };
+
+/** The stage's writer as a conduit: every action written. */
+function stage(): Pick<StageActions, "enterTeam" | "show" | "reveal" | "minimize"> {
+  return {
+    enterTeam: vi.fn(async () => DONE),
+    show: vi.fn(async () => DONE),
+    reveal: vi.fn(async () => DONE),
+    minimize: vi.fn(async () => DONE),
+  };
 }
+
+const disposals: (() => void)[] = [];
+afterEach(() => {
+  for (const dispose of disposals.splice(0)) dispose();
+});
+
+/** The real stage's writer over `deck`, through the deck's one queue of
+ * writes and a test frame door, saying its faults in the real hint channel. */
+function stageOver(deck: ReturnType<typeof createDeckStore>) {
+  const queue = deckQueue(deck);
+  const hints = createHintChannel();
+  disposals.push(queue.dispose, hints.dispose);
+  // No item of a team's shape is chosen here: its ask answers nothing.
+  const arrangement = { ask: async () => ({ kind: "fault" as const, fault: { kind: "unreachable" as const, error: "not asked here" } }) };
+  return { stage: createStageActions(queue.writes, hints, arrangement), door: queue.door, hints };
+}
+
+/** Past every promise and timer queued so far. */
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /** These cases are about registration and lifetime, not about either library
  * — each is a conduit here, and the `skills.*` / `mcp.*` sets have their own
@@ -97,7 +125,7 @@ describe("application controller", () => {
       plugins,
       orchestrator,
       paneInputFocus: paneInputFocus(),
-      paneView: paneView(),
+      stage: stage(),
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry,
@@ -125,32 +153,36 @@ describe("application controller", () => {
     expect(registry.has("settings.open")).toBe(false);
   });
 
-  it("reveals a command-addressed pane before requesting its input focus", async () => {
-    // A maximize lives on a team's grid, so both panes are on one team.
+  /** The core commands, registered by a controller over a deck whose
+   * team-1 holds pane-1 maximized, pane-2 behind it and pane-3 minimized —
+   * where the person's show and an agent's reveal part — and the real
+   * stage's writer, its show and reveal watched. */
+  function commandsUnderMaximize() {
     const target: Workspace = {
       ...workspace(),
-      teams: [{ id: "team-1", name: "team-1", location: { kind: "attached", cwd: "/repo" } }],
       panes: [
-        { id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
-        { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-1" } },
+        ...workspace().panes,
+        { id: "pane-3", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-2" } },
       ],
     };
     const deck = createDeckStore({
       ...initialDeckState,
       workspaces: [target],
       activeId: "ws-1",
-      viewByWs: { "ws-1": { select: "pane-1", focus: ["pane-1"] } },
+      viewByWs: { "ws-1": { teamOpen: "team-1", select: "pane-1", focus: ["pane-1"], minimized: ["pane-3"] } },
     });
     const registry = createCommandRegistry();
     const { plugins, orchestrator } = dependencies();
     const focus = paneInputFocus();
-    const paneView = createPaneViewActions(deck, createDeckActions(deck), focus);
+    const { stage } = stageOver(deck);
+    const show = vi.spyOn(stage, "show");
+    const reveal = vi.spyOn(stage, "reveal");
     const controller = createApplicationController({
       deck,
       plugins,
       orchestrator,
       paneInputFocus: focus,
-      paneView,
+      stage,
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry,
@@ -158,28 +190,114 @@ describe("application controller", () => {
       roles: noRoles,
       teamsIn: async () => [],
     });
-    controller.bindUi(ui());
+    const view = ui();
+    controller.bindUi(view);
     controller.start();
+    disposals.push(() => controller.dispose());
+    return { deck, registry, focus, show, reveal, view };
+  }
+
+  it("shows a pane the person addresses through a plugin — the voice — as a tray chip does: into the maximize up on its grid, on loan to it, then selected and given the keyboard", async () => {
+    const { deck, registry, focus, show, reveal } = commandsUnderMaximize();
+
+    const result = await registry.execute("agent.focus", { agent: "pane-3" }, { kind: "plugin", pluginId: "keepdeck.voice" });
+
+    expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "pane-3" } });
+    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-3"));
+    // Minimized still: the maximize ending puts it back on the shelf.
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
+      teamOpen: "team-1",
+      select: "pane-3",
+      focus: ["pane-3"],
+      minimized: ["pane-3"],
+    });
+    expect(show).toHaveBeenCalledWith("ws-1", "pane-3");
+    expect(reveal).not.toHaveBeenCalled();
+  });
+
+  it("reveals a pane an agent addresses from its pane, as an agent's tool always has: the maximize comes down, then selected and given the keyboard, the form of a new workspace closed", async () => {
+    const { deck, registry, focus, show, reveal, view } = commandsUnderMaximize();
 
     const result = await registry.execute(
       "agent.focus",
-      { agent: "pane-2" },
-      { kind: "plugin", pluginId: "keepdeck.voice" },
+      { agent: "pane-3" },
+      { kind: "external", client: "mcp", pane: { id: "pane-1", workspaceId: "ws-1", label: "Claude" } },
     );
 
-    expect(result).toEqual({
-      ok: true,
-      value: { workspaceId: "ws-1", paneId: "pane-2" },
-    });
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
-      teamOpen: "team-1",
-      select: "pane-2",
-      focus: ["pane-2"],
-    });
-    expect(focus.requestFocus).toHaveBeenCalledWith("pane-2");
+    expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "pane-3" } });
+    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-3"));
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
+    expect(view.setCreating).toHaveBeenCalledExactlyOnceWith(false);
+    expect(reveal).toHaveBeenCalledWith("ws-1", "pane-3");
+    expect(show).not.toHaveBeenCalled();
   });
 
-  it("applies pane-notification navigation in one ordered policy operation", () => {
+  describe("View ▸ Minimize Agent", () => {
+    /** A controller over ws-1 — its team-1 open, pane-1 and pane-2 on it,
+     * the view `view` — and the real stage's writer, its minimize watched. */
+    function minimizing(view: { select?: string; minimized?: string[] }) {
+      const deck = createDeckStore({
+        ...initialDeckState,
+        workspaces: [workspace()],
+        activeId: "ws-1",
+        viewByWs: { "ws-1": { teamOpen: "team-1", ...view } },
+      });
+      const { plugins, orchestrator } = dependencies();
+      const { stage, hints } = stageOver(deck);
+      const minimize = vi.spyOn(stage, "minimize");
+      const controller = createApplicationController({
+        deck,
+        plugins,
+        orchestrator,
+        paneInputFocus: paneInputFocus(),
+        stage,
+        skills: noSkills(),
+        mcpLibrary: noMcp(),
+        registry: createCommandRegistry(),
+        judgeSpawn: async () => null,
+        roles: noRoles,
+        teamsIn: async () => [],
+      });
+      controller.bindUi(ui());
+      disposals.push(() => controller.dispose());
+      return { deck, controller, minimize, hints };
+    }
+
+    it("minimizes the agent the chords act on — the selected one — through the stage's one door", async () => {
+      const { deck, controller, minimize, hints } = minimizing({ select: "pane-2" });
+
+      controller.minimizeAgent();
+
+      expect(minimize).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
+      await vi.waitFor(() => expect(deck.getSnapshot().viewByWs["ws-1"]?.minimized).toEqual(["pane-2"]));
+      expect(hints.current()).toBeNull();
+    });
+
+    it("refuses the last agent on its grid, as the door does: nothing written, the refusal said in the hint channel", async () => {
+      const { deck, controller, minimize, hints } = minimizing({ select: "pane-2", minimized: ["pane-1"] });
+      const view = deck.getSnapshot().viewByWs["ws-1"];
+
+      controller.minimizeAgent();
+
+      expect(minimize).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
+      await vi.waitFor(() => expect(hints.current()).toEqual({ kind: "minimizeRefused", refusal: { kind: "lastVisible" } }));
+      expect(deck.getSnapshot().viewByWs["ws-1"]).toBe(view);
+    });
+
+    it("asks nothing with no agent the chords act on: several on the grid, none selected", async () => {
+      const { deck, controller, minimize, hints } = minimizing({});
+      const view = deck.getSnapshot().viewByWs["ws-1"];
+
+      controller.minimizeAgent();
+      await flush();
+
+      expect(minimize).not.toHaveBeenCalled();
+      expect(deck.getSnapshot().viewByWs["ws-1"]).toBe(view);
+      expect(hints.current()).toBeNull();
+    });
+  });
+
+  it("shows the pane a notification is about, in one ordered policy operation", async () => {
     const target = workspace();
     const deck = createDeckStore({
       ...initialDeckState,
@@ -195,14 +313,15 @@ describe("application controller", () => {
     });
     const { plugins, orchestrator } = dependencies();
     const focus = paneInputFocus();
-    const paneView = createPaneViewActions(deck, createDeckActions(deck), focus);
-    const revealPane = vi.spyOn(paneView, "revealPane");
+    const { stage } = stageOver(deck);
+    const show = vi.spyOn(stage, "show");
+    const reveal = vi.spyOn(stage, "reveal");
     const controller = createApplicationController({
       deck,
       plugins,
       orchestrator,
       paneInputFocus: focus,
-      paneView,
+      stage,
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
@@ -225,15 +344,131 @@ describe("application controller", () => {
     };
 
     controller.openNotification(notification);
+    expect(show).toHaveBeenCalledWith("ws-1", "pane-2");
+    expect(reveal).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-2"));
+    expect(view.setCreating).toHaveBeenCalledWith(false);
 
     // The pane is on a team: reaching it opens that team's grid.
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
       select: "pane-2",
       teamOpen: "team-1",
     });
-    expect(view.setCreating).toHaveBeenCalledWith(false);
-    expect(revealPane).toHaveBeenCalledWith("ws-1", "pane-2");
-    expect(focus.requestFocus).toHaveBeenCalledWith("pane-2");
+  });
+
+  it("goes no further than the stage wrote: a team or a show it kept back neither brings the workspace forward nor selects and focuses the pane, and the form of a new workspace stays", async () => {
+    const target = workspace();
+    const other: Workspace = { ...workspace(), id: "ws-2", instance: createWorkspaceInstance(), panes: [] };
+    const deck = createDeckStore({
+      ...initialDeckState,
+      workspaces: [other, target],
+      activeId: "ws-2",
+      viewByWs: { "ws-1": { select: "pane-1", minimized: ["pane-2"] } },
+    });
+    const { plugins, orchestrator } = dependencies();
+    const focus = paneInputFocus();
+    const { stage, door } = stageOver(deck);
+    const controller = createApplicationController({
+      deck,
+      plugins,
+      orchestrator,
+      paneInputFocus: focus,
+      stage,
+      skills: noSkills(),
+      mcpLibrary: noMcp(),
+      registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
+      roles: noRoles,
+      teamsIn: async () => [],
+    });
+    const view = ui();
+    controller.bindUi(view);
+    await flush();
+
+    door.fail({ kind: "unreachable" });
+    controller.activateTeam("ws-1", "team-1");
+    await flush();
+    expect(deck.getSnapshot().activeId).toBe("ws-2");
+    expect(deck.getSnapshot().viewByWs["ws-1"]?.teamOpen).toBeUndefined();
+
+    door.fail({ kind: "unreachable" });
+    controller.showPane("ws-1", "pane-2");
+    await flush();
+    // The pane, kept hidden, neither brings its workspace forward nor is
+    // selected and given the keyboard.
+    expect(deck.getSnapshot().activeId).toBe("ws-2");
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ select: "pane-1", minimized: ["pane-2"] });
+    expect(focus.requestFocus).not.toHaveBeenCalled();
+    expect(view.setCreating).not.toHaveBeenCalled();
+  });
+
+  /** A controller over ws-1 (pane-1, pane-2 on team-1) behind ws-2, on
+   * screen; the real stage's writer, its show and reveal watched; the
+   * machine's answer to a Start fresh `answered`. */
+  function startingFresh(answered: Promise<IntentOutcome>) {
+    const target = workspace();
+    const other: Workspace = { ...workspace(), id: "ws-2", instance: createWorkspaceInstance(), panes: [] };
+    const deck = createDeckStore({ ...initialDeckState, workspaces: [other, target], activeId: "ws-2" });
+    const { plugins, orchestrator } = dependencies();
+    orchestrator.startFresh.mockReturnValue(answered);
+    const focus = paneInputFocus();
+    const { stage: writer } = stageOver(deck);
+    vi.spyOn(writer, "show");
+    vi.spyOn(writer, "reveal");
+    const controller = createApplicationController({
+      deck,
+      plugins,
+      orchestrator,
+      paneInputFocus: focus,
+      stage: writer,
+      skills: noSkills(),
+      mcpLibrary: noMcp(),
+      registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
+      roles: noRoles,
+      teamsIn: async () => [],
+    });
+    controller.bindUi(ui());
+    return { deck, orchestrator, focus, writer, controller };
+  }
+
+  it("starts a pane afresh, and shows it to the person once the machine took it onto the root's team", async () => {
+    let answer: (outcome: IntentOutcome) => void = () => {};
+    const { deck, orchestrator, focus, writer, controller } = startingFresh(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+
+    controller.startFresh("ws-1", "pane-2", "reviewer");
+    await flush();
+    expect(orchestrator.startFresh).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2", "reviewer");
+    // The machine answers once the pane is on the root's team: no show
+    // before it.
+    expect(writer.show).not.toHaveBeenCalled();
+
+    answer({ kind: "accepted", op: 2, minted: { workspace: null, team: null, panes: [] } });
+    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-2"));
+    expect(writer.show).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
+    expect(writer.reveal).not.toHaveBeenCalled();
+    expect(deck.getSnapshot().activeId).toBe("ws-1");
+    expect(deck.getSnapshot().viewByWs["ws-1"]?.select).toBe("pane-2");
+  });
+
+  it.each<[string, IntentOutcome]>([
+    ["refused", { kind: "refused", refusal: { kind: "barrierUp" } }],
+    ["unanswered", { kind: "unanswered", reply: { kind: "unavailable" } }],
+  ])("shows nothing of a Start fresh the machine did not take: %s", async (_, outcome) => {
+    const { deck, focus, writer, controller } = startingFresh(Promise.resolve(outcome));
+    const before = deck.getSnapshot();
+
+    controller.startFresh("ws-1", "pane-2");
+    await flush();
+
+    expect(writer.show).not.toHaveBeenCalled();
+    expect(writer.reveal).not.toHaveBeenCalled();
+    expect(focus.requestFocus).not.toHaveBeenCalled();
+    expect(deck.getSnapshot()).toBe(before);
   });
 
   it("routes a tasks notification to its workspace and opens the dialog on the task — silently when the workspace is gone", () => {
@@ -250,7 +485,7 @@ describe("application controller", () => {
       plugins,
       orchestrator,
       paneInputFocus: paneInputFocus(),
-      paneView: paneView(),
+      stage: stage(),
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
@@ -298,7 +533,7 @@ describe("application controller", () => {
       plugins,
       orchestrator,
       paneInputFocus: paneInputFocus(),
-      paneView: paneView(),
+      stage: stage(),
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
@@ -314,6 +549,32 @@ describe("application controller", () => {
     expect(view.openUsage).toHaveBeenLastCalledWith("weekly", 1_000);
   });
 
+  it("puts a chosen workspace on screen and closes the form of a new workspace, as a pane shown in it does", () => {
+    const other: Workspace = { ...workspace(), id: "ws-2", instance: createWorkspaceInstance(), panes: [] };
+    const deck = createDeckStore({ ...initialDeckState, workspaces: [workspace(), other], activeId: "ws-1" });
+    const { plugins, orchestrator } = dependencies();
+    const controller = createApplicationController({
+      deck,
+      plugins,
+      orchestrator,
+      paneInputFocus: paneInputFocus(),
+      stage: stage(),
+      skills: noSkills(),
+      mcpLibrary: noMcp(),
+      registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
+      roles: noRoles,
+      teamsIn: async () => [],
+    });
+    const view = ui();
+    controller.bindUi(view);
+
+    controller.selectWorkspace("ws-2");
+
+    expect(deck.getSnapshot().activeId).toBe("ws-2");
+    expect(view.setCreating).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
   it("asks for the workspace and closes the form, and says the machine's refusal", async () => {
     const deck = createDeckStore();
     const { plugins, orchestrator } = dependencies();
@@ -322,7 +583,7 @@ describe("application controller", () => {
       plugins,
       orchestrator,
       paneInputFocus: paneInputFocus(),
-      paneView: paneView(),
+      stage: stage(),
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
@@ -355,7 +616,7 @@ describe("application controller", () => {
       plugins,
       orchestrator,
       paneInputFocus: paneInputFocus(),
-      paneView: paneView(),
+      stage: stage(),
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
@@ -385,7 +646,7 @@ describe("application controller", () => {
       plugins,
       orchestrator,
       paneInputFocus: paneInputFocus(),
-      paneView: paneView(),
+      stage: stage(),
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
@@ -425,7 +686,7 @@ describe("application controller", () => {
       plugins,
       orchestrator,
       paneInputFocus: paneInputFocus(),
-      paneView: paneView(),
+      stage: stage(),
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),

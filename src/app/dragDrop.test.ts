@@ -19,7 +19,7 @@ vi.mock("../ipc/terminal", () => ({
   },
 }));
 
-import { deliverPathsToPoint } from "./dragDrop";
+import { deliverPathsToPoint, dropBlockers } from "./dragDrop";
 
 /** happy-dom lays nothing out, so a fixture states its own geometry. */
 function place(
@@ -202,5 +202,27 @@ describe("deliverPathsToPoint — the whole drop, for both entry points", () => 
       throw new Error("sniff failed");
     });
     expect(debug).toHaveBeenCalledWith("web:dnd", expect.stringContaining("sniff failed"));
+  });
+});
+
+describe("dropBlockers — the surfaces over the stage, for every drop", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+  });
+
+  it("reads each surface that declares itself, by its live rect, and nothing else", () => {
+    deck();
+    cover();
+    cover({ left: 0, top: 400, right: 300, bottom: 500 });
+    expect(dropBlockers()).toEqual([
+      { left: 100, top: 0, right: 200, bottom: 100 },
+      { left: 0, top: 400, right: 300, bottom: 500 },
+    ]);
+  });
+
+  it("reads none where no surface covers the stage — a docked dock takes a column", () => {
+    deck();
+    expect(dropBlockers()).toEqual([]);
   });
 });

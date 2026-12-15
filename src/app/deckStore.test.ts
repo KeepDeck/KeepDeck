@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import type { Workspace } from "../domain/deck";
-import { createDeckActions } from "./deckActions";
+import { createDeckActions, draftActions } from "./deckActions";
 import { createDeckStore } from "./deckStore";
 
 const workspace = (id: string): Workspace => ({
@@ -17,7 +17,7 @@ describe("the sealed journal title", () => {
   /** A deck with one bound pane whose terminal title is decorated. */
   function boundDeck(titleAgents: () => { id: string; label: string; titleGlyphs?: string[] }[]) {
     const store = createDeckStore(undefined, titleAgents);
-    const actions = createDeckActions(store);
+    const actions = draftActions(store);
     store.dispatch({
       type: "createWorkspace",
       workspace: {
@@ -89,6 +89,36 @@ describe("DeckStore", () => {
     expect(store.revision()).toBe(1);
   });
 
+  it("applies a run of actions as one change: one revision, its listeners told once, of the last deck only", () => {
+    const store = createDeckStore();
+    const heard: string[][] = [];
+    store.subscribe(() => heard.push(store.getSnapshot().workspaces.map((ws) => ws.id)));
+
+    const next = store.dispatchAll([
+      { type: "createWorkspace", workspace: workspace("ws-1"), at: "2026-01-01T00:00:00.000Z" },
+      { type: "createWorkspace", workspace: workspace("ws-2"), at: "2026-01-01T00:00:00.000Z" },
+    ]);
+
+    expect(store.getSnapshot()).toBe(next);
+    expect(next.workspaces.map((ws) => ws.id)).toEqual(["ws-1", "ws-2"]);
+    expect(store.revision()).toBe(1);
+    expect(heard).toEqual([["ws-1", "ws-2"]]);
+  });
+
+  it("publishes nothing, and counts no revision, for a run that changes nothing", () => {
+    const store = createDeckStore();
+    store.dispatch({ type: "createWorkspace", workspace: workspace("ws-1"), at: "2026-01-01T00:00:00.000Z" });
+    const listener = vi.fn();
+    store.subscribe(listener);
+    const before = store.getSnapshot();
+
+    expect(store.dispatchAll([{ type: "createWorkspace", workspace: workspace("ws-1"), at: "2026-01-01T00:00:00.000Z" }])).toBe(before);
+    expect(store.dispatchAll([])).toBe(before);
+
+    expect(store.revision()).toBe(1);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
   it("stops publishing after unsubscribe", () => {
     const store = createDeckStore();
     const listener = vi.fn();
@@ -154,7 +184,7 @@ describe("updateWorkspace", () => {
       teams: [{ id: "team-1", name: "web", location: { kind: "attached", cwd: "/repo" } }],
     };
     actions.createWorkspace(ws);
-    actions.addAgentPane(ws.id, { id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } });
+    draftActions(store).addAgentPane(ws.id, { id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } });
     const listener = vi.fn();
     store.subscribe(listener);
     const before = store.getSnapshot();

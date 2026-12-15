@@ -8,6 +8,7 @@ members = [
     "crates/keepdeck-fsm-runtime",
     "crates/lifecycle/api",
     "crates/lifecycle/impl",
+    "crates/terminal/api",
     "crates/terminal/impl",
     "crates/keepdeck-pty",
     "crates/pty/impl",
@@ -17,6 +18,8 @@ members = [
     "crates/keepdeck-vt",
     "crates/tasks/impl",
     "crates/roles/impl",
+    "crates/window/impl",
+    "crates/arrangement/impl",
     "crates/keepdeck-usage",
     "crates/keepdeck-voice",
 ]

@@ -116,6 +116,17 @@ describe("createAppRuntime", () => {
     });
   });
 
+  it("takes the hint over the deck down with the runtime", () => {
+    const runtime = createAppRuntime(backend(), createCommandRegistry());
+    runtime.hints.show({ kind: "stageFailed", fault: { kind: "unreachable" } });
+    expect(runtime.hints.current()).not.toBeNull();
+
+    // The dispose chain reaches the channel: the hint goes now, and its
+    // timer does not outlive the runtime to tell anyone later.
+    runtime.dispose();
+    expect(runtime.hints.current()).toBeNull();
+  });
+
   it("forgets what staging said under the old artifacts claim when the claim flips", async () => {
     // The claim gates the bundled skills tier, which takes room in a view:
     // what a stage said it could not hand out whole was said under the claim

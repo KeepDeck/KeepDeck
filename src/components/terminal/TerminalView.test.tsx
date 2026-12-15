@@ -10,19 +10,20 @@ import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import { TerminalView } from "./TerminalView";
 
 /** A surface that keeps the holes it was handed, what each calls on, and
- * what each was told of its input. */
+ * what each was told of its input and its form. */
 function recordingSurface() {
   const holes: HTMLElement[] = [];
   const calls: HoleCalls[] = [];
   const inputs: boolean[] = [];
+  const forms: unknown[] = [];
   const surface: TerminalSurface = {
     hole(element: HTMLElement, _session: SessionId, handed: HoleCalls) {
       holes.push(element);
       calls.push(handed);
-      return { search: () => {}, input: (on) => inputs.push(on), release: () => {} };
+      return { search: () => {}, input: (on) => inputs.push(on), form: (form) => forms.push(form), release: () => {} };
     },
   };
-  return { surface, holes, calls, inputs };
+  return { surface, holes, calls, inputs, forms };
 }
 
 const openUrl = vi.fn(async (_url: string) => {});
@@ -67,6 +68,13 @@ describe("TerminalView", () => {
     render(surface, true);
     expect(inputs[inputs.length - 1]).toBe(true);
     expect(holes).toHaveLength(1);
+  });
+
+  it("is no tile's: its terminal is counted by its box", () => {
+    const { surface, forms } = recordingSurface();
+    render(surface, true);
+    expect(forms.length).toBeGreaterThan(0);
+    expect([...new Set(forms)]).toEqual([null]);
   });
 
   it("takes the keyboard when it starts to take input, shown so or armed, and not when it is read-only", () => {

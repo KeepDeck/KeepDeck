@@ -779,10 +779,10 @@ describe("hydrateDeck — unusable input", () => {
     ).toBe("corrupt");
   });
 
-  it("rejects a workspace with more panes than the grid can render", () => {
-    // paneGrid throws past MAX_PANES and there is no error boundary: a
-    // hand-edited oversized deck would otherwise blank the app on EVERY
-    // launch. Unusable → quarantine, like any malformed shape.
+  it("rejects a workspace with more panes on a team than a team holds", () => {
+    // Every way onto a team stops at MAX_PANES, so a team past it is a
+    // hand-edited deck no build wrote. Unusable → quarantine, like any
+    // malformed shape.
     const panes = Array.from({ length: 17 }, (_, i) => ({
       id: `pane-${i + 1}`,
       agentType: "claude",

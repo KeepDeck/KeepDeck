@@ -242,6 +242,22 @@ describe("MenuButton", () => {
     }
   });
 
+  it("draws its whole menu, bounded by the viewport alone — not scrolled under a listbox's cap", () => {
+    // A menu taller than 240px — a team's, with a refusal under each act.
+    Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, value: 800 });
+    Object.defineProperty(HTMLUListElement.prototype, "scrollHeight", { configurable: true, get: () => 400 });
+    try {
+      render({ actions: ACTIONS([]) });
+      act(() => trigger().click());
+      // Below the trigger, drawn at the top: 800 less the 8px margin and the
+      // 4px gap.
+      expect(present(document.querySelector<HTMLElement>('[role="menu"]'), "the menu").style.maxHeight).toBe("788px");
+    } finally {
+      Reflect.deleteProperty(document.documentElement, "clientHeight");
+      Reflect.deleteProperty(HTMLUListElement.prototype, "scrollHeight");
+    }
+  });
+
   it("is walked by the keyboard: opened on its first item, arrows step and wrap, Home and End go to the ends", () => {
     const calls: string[] = [];
     render({ actions: ACTIONS(calls) });

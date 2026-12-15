@@ -48,6 +48,14 @@ Through that port the feeder carries out:
   arose. A fallen screen takes no input.
 - **Size.** After the resize-end wait the terminal's machine gives the size
   to the screen and the PTY together: the screen is resized, then the PTY.
+  While the size is frozen (`Event::Freeze { by, on }`) — by the person's
+  gesture over the deck's layout (`Gesture`, as the layout holds it), or
+  by a window that is not settled (`Window`) — a new size is only
+  remembered: no wait runs, and neither the screen nor the PTY takes it.
+  Once the last reason is lifted, the size remembered waits for quiet and
+  is taken once; the size the terminal already has changes nothing. A
+  terminal whose program ended is frozen too, and, lifted, its screen
+  takes the size at once: there is no PTY to tell.
 
 At most 256 KiB of a terminal's output (`OUTPUT_IN_FLIGHT`) is handed to
 its feeder and not read yet. `Terminals::output` waits past that, so a
@@ -82,10 +90,17 @@ stage's next pass, in order, before Core Animation's commit; a view the
 page let go leaves the stage nothing — its Frame forgotten, its panes go
 as the layouts that list it go.
 
-The page's layout says which view shows which terminal at what size in
-cells (`ViewTerminal`, in the domain's layout), and `Routes` keep which
-terminal each view shows: the one it is listed with first, still while it
-is hidden. A hole that leaves the page — let go, not merely hidden — is
+The page's layout says which view shows which terminal (`ViewTerminal`,
+in the domain's layout), and what its cells are counted from: a tile's
+view by its hole's form (`ViewTerminal.form`) at the stage's area the
+layout carries (`Layout.stage`) — the form and the area its tile's first
+size was counted from, by the same rule (`cells_in`, in the terminal's
+api), so a terminal started at that size hears no other once its tile is
+laid — and any other view by its hole's box (`cells_of`). The layout says
+too whether the person's gesture holds every terminal's size
+(`Layout.held`). `Routes` keep which terminal each view shows: the one it
+is listed with first, still while it is hidden — and, for each listed
+view, what its cells are counted from (`Measure`). A hole that leaves the page — let go, not merely hidden — is
 said in the next layout (`Layout.gone`), and its view is gone for the rest
 of the page life: in that layout's step the routes forget its route and
 the display its Frame — its panes go in the commit that places that
@@ -99,9 +114,13 @@ ids, so a hole remounted on every switch costs nothing per switch. Which
 Frame each view is shown, and when, is the views machine's
 (`domain::views`), one per terminal:
 
-- A terminal is drawn only in the views that show it — one no view shows
-  hands out no Frame — at the size of the first one listed, each view at
-  its own height.
+- A view counts its own cells, by what they are counted from, with the
+  display's cell, its scale and the scrollbar's track (`CellFacts`). A
+  view whose hole holds no whole cell is not shown: one that loses its
+  whole cell is let go on the display, and drawn anew once it holds one
+  again. A terminal is drawn only in the views that show it — one no view
+  shows hands out no Frame — at the size of the first one shown, each
+  view at its own height.
 - A view follows the newest output, or is pinned to a row of the history.
   Output never moves a pinned view; the person's keys and paste bring
   every view back to the bottom, the deck's text moves none. Where a view
@@ -188,9 +207,10 @@ the page's first claim, in the page's theme, each screen keeping
   one facts channel, answered with the epoch marker's format; a claim after
   the first is a new page life, and every terminal of the one before is
   freed (`page_gone`), as it is when the page goes; `term_layout` — which
-  terminal each shown view shows, at what size, for the views to decide
-  what each terminal takes and draws, and the views the page let go since
-  its layout before; `term_input` — «paste and send»;
+  terminal each shown view shows, with a tile's hole's form, the stage's
+  area and whether a gesture holds the sizes, for the views to count what
+  each terminal takes and draws, and the views the page let go since its
+  layout before; `term_input` — «paste and send»;
   `term_copy` — the terminal's whole shown buffer copied from the core
   straight to the clipboard, answered with its lines and bytes once it is
   (`Copied`); `term_select` — a view's selection the page asks for: all of

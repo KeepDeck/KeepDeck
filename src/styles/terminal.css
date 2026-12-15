@@ -215,27 +215,12 @@ html[data-terminals="below"] .pane__body {
 /* Transient notice over a terminal surface ([F16]) — e.g. "File not found"
    after a Cmd+click on a stale path. Shared by every terminal surface (agent
    panes' holes, the Run log — PaneHint.tsx). Anchored next to the clicked link (left/top set
-   from hintPosition.ts), auto-hides, and never intercepts clicks; long paths
-   ellipsize. */
+   from hintPosition.ts), auto-hides; long paths ellipsize. Its look is a
+   hint's (hint.css). */
 .pane-hint {
   position: absolute;
   max-width: calc(100% - 16px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 7px 14px;
-  border-radius: var(--kd-radius-pop);
-  color: var(--kd-text-2);
-  font-size: var(--kd-font-normal);
-  pointer-events: none;
-  animation: hint-fade-in 120ms ease-out;
-}
-
-@keyframes hint-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
 }

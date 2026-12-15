@@ -28,7 +28,7 @@ describe("the page on the host", () => {
       workspace: { id: ws.id, instance: ws.instance },
       name: "",
       site: { kind: "root" },
-      member: { pane: { agentType: STUB_AGENT }, role: "lead" },
+      member: { pane: { agentType: STUB_AGENT }, role: "lead", asker: "agent" },
     });
     expect(added.kind).toBe("accepted");
     await host().until("the agent bound its conversation", () => runtime.deckStore.getSnapshot().workspaces[0]?.panes[0]?.session !== undefined, 15_000);

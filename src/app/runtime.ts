@@ -6,7 +6,7 @@ import { log } from "../ipc/log";
 import { pendingIpcCallbacks } from "../ipc/ipcCallbacks";
 import { ensureNotificationPermission, notificationPermissionGranted } from "../ipc/notify";
 import { rolesResolve, rolesSpawn, rosterDoors } from "../ipc/roles";
-import { pointerInWindow, pointerOnWindow } from "../ipc/window";
+import { pointerInWindow, pointerOnWindow, windowSubscribe } from "../ipc/window";
 import { probeWorktree } from "../ipc/worktree";
 import {
   loadNotifiedAchievements,
@@ -25,7 +25,6 @@ import {
 import { createAgentStatusChannel } from "./agentStatusChannel";
 import { createApplicationController } from "./applicationController";
 import { createAgentDoors } from "./agentDoors";
-import { createDeckActions } from "./deckActions";
 import { createDeckPersistence } from "./deckPersistence";
 import { createDeckStore } from "./deckStore";
 import { titleAgentOf } from "./titleAgent";
@@ -49,6 +48,18 @@ import { artifactChanges } from "./artifacts/changes";
 import { artifactsEnableStatus } from "./artifacts/enableStatus";
 import { announceArtifact } from "./artifacts/producers";
 import { artifactsDisable, artifactsEnable } from "../ipc/artifacts";
+import { arrangementAsk, arrangementFeed as feedArrangement, arrangementFrame, arrangementSubscribe, arrangementTile, arrangementTrack, arrangementZones } from "../ipc/arrangement";
+import { createArrangementFeed, probeChrome } from "./arrangementFeed";
+import { createStageFrames } from "./stageFrames";
+import { createWindowPhase } from "./windowPhase";
+import { createStageMeasure } from "./stageMeasure";
+import { tileAskOf } from "../presentation/stage/frameKey";
+import { dockColumn, dockFactsOf } from "../presentation/stage/dockColumn";
+import { createDeckWrites } from "./deckWrites";
+import { createStageActions } from "./stageActions";
+import { createStageGesture } from "./stageGesture";
+import { createTrayPreview } from "./trayPreview";
+import { createHintChannel } from "./hintChannel";
 import {
   askLease,
   bootHandshake,
@@ -60,7 +71,7 @@ import {
   sendIntent,
   subscribeLifecycle,
 } from "../ipc/lifecycle";
-import { claimingTeams } from "../domain/lifecycle";
+import { claimingTeams, type DeckLoad } from "../domain/lifecycle";
 import { createLifecycleSnapshot } from "./lifecycleSnapshot";
 import { connectLifecycle } from "./lifecycle/connection";
 import { createSavedDeckReporter } from "./lifecycle/savedDeck";
@@ -205,7 +216,6 @@ export function createAppRuntime(
    * plugin can be installed or removed while the deck is up. */
   const agentLabels = () => plugins.pluginRegistries.agents.list().map(({ entry }) => titleAgentOf(entry));
   const deckStore = createDeckStore(undefined, agentLabels);
-  const deckActions = createDeckActions(deckStore);
   const paneInputFocus = createPaneInputFocusController();
   // The window's terminals, claimed at the start: what they tell reaches
   // the session registry and the panes' entry lane.
@@ -216,7 +226,44 @@ export function createAppRuntime(
     sessions: { launched: paneLaunched, paneOf: paneOfSession },
     entered: reportPaneEntry,
   });
-  const paneViewActions = createPaneViewActions(deckStore, deckActions, paneInputFocus);
+  // The window's phase, heard from the start on, and the page's shell laid
+  // by it, with the fact of the settled window the shell stands in.
+  const windowPhase = createWindowPhase({ subscribe: windowSubscribe });
+  // The stage as the page last measured it, in the shell the window's phase
+  // lays: the terminal surface measures it in each frame.
+  const stageMeasure = createStageMeasure();
+  // The page's half of the arrangement's machine: the stage's chrome fed to
+  // it once per page life, the deck's members and the forks' arrivals, and
+  // its snapshot heard from the start on.
+  const arrangementFeed = createArrangementFeed({ feed: feedArrangement, subscribe: arrangementSubscribe, deck: deckStore });
+  // The frames the stage lays its teams in, by key: those of every
+  // workspace on the stage filled once the machine took this page's deck,
+  // so a workspace is shown at once; those of a deck about to be written
+  // prepared before it is.
+  const stageFrames = createStageFrames({ deck: deckStore, door: arrangementFrame, feed: arrangementFeed });
+  // The deck's one queue of writes: its writers write through it one step at
+  // a time, each step only once the forks it seats are answered by the
+  // arrangement and the frames of the deck it makes are in.
+  const deckWrites = createDeckWrites(deckStore, stageFrames, arrangementFeed);
+  // The page's one hint over the deck: the hint shown now and the timer that
+  // takes it down; HintHost draws it.
+  const hints = createHintChannel();
+  // The stage's writer: the view's actions that move a frame's key — a team
+  // entered or left, a pane minimized, back from the tray, maximized, woken,
+  // revealed, a team's shape asked of the arrangement — each one write of
+  // that queue.
+  const stageActions = createStageActions(deckWrites, hints, { ask: arrangementAsk });
+  const paneViewActions = createPaneViewActions(stageActions, paneInputFocus, deckStore);
+  // A chip's preview: the frame a show of its agent would lay, asked of the
+  // frame door while the pointer rests on the chip — and asked anew on a
+  // write of the deck that changes it.
+  const trayPreview = createTrayPreview({ stage: stageActions, door: arrangementFrame, deck: deckStore });
+  // A gesture over the stage — a divider's, a corner's, a tile's moved by
+  // its header: every terminal's size held while it lasts, the press's
+  // picture the stage shows meanwhile — its track and frames, or a move's
+  // zones, asked of the arrangement at the stage's last measure — and its
+  // release and double-click asked as items of the team's shape.
+  const stageGesture = createStageGesture({ track: arrangementTrack, frame: arrangementFrame, zones: arrangementZones, stage: stageActions, measure: stageMeasure });
   // A deck command is durable only once a saved deck at or past its
   // revision is on disk: the machine hears every save — again after a
   // report that failed, and again whenever it starts over.
@@ -232,6 +279,16 @@ export function createAppRuntime(
     (notice) => notify({ ...deckNoticeWords(notice), source: { type: "app" } }),
     (revision) => savedDeck.saved(revision),
   );
+  // How the deck loaded, once it has — what the lifecycle's handshake waits
+  // for too: the arrangement is told the deck's members with it.
+  const deckLoaded = new Promise<DeckLoad>((resolve) => {
+    const stop = deckPersistence.subscribe(() => {
+      const { load } = deckPersistence.getSnapshot();
+      if (load === null) return;
+      stop();
+      resolve(load);
+    });
+  });
   // The MCP feature: the transport service and the user's library, wired to
   // each other once behind one door.
   const mcp = createMcp({
@@ -396,11 +453,14 @@ export function createAppRuntime(
       .find(({ entry }) => entry.id === agentId)?.entry;
   // The deck's owner: every lifecycle command it carries and the one roster
   // change an agent asks run in its one queue, each judged by the role
-  // catalog before it writes. The orchestrator is built below; the tray
-  // question is asked per suspend, so the forward reference is never read
-  // early.
-  const deckOwner = createDeckCommands(deckStore, deckActions, rosterDoors, {
+  // catalog before it writes, and writes through the deck's one queue of
+  // writes. The orchestrator is built below; the tray question is asked per
+  // suspend, and the members a step seats are told it as a command is
+  // carried, which is only once this runtime is whole — so the forward
+  // reference is never read early.
+  const deckOwner = createDeckCommands(deckStore, deckWrites, rosterDoors, {
     suspendedToTray: (paneId) => getSettings()?.suspendedAgentPlacement === "tray" && !orchestrator.puttingBack(paneId),
+    seated: (paneIds) => orchestrator.seated(paneIds),
   });
   const mail = createMailService(
     {
@@ -506,6 +566,7 @@ export function createAppRuntime(
   const spawnPlugins = spawnPluginAccess(plugins);
   const orchestrator = createAgentOrchestrator({
     deck: deckStore,
+    stage: stageActions,
     spawnContext,
     agents: agentCatalogPort(plugins),
     launchPolicy: {
@@ -541,6 +602,25 @@ export function createAppRuntime(
       snapshot: lifecycleSnapshot.current,
       subscribe: lifecycleSnapshot.subscribe,
       hookEnded: lifecycleSnapshot.hookEnded,
+    },
+    // A pane's first size, as the arrangement counts it: its tile in its
+    // team's frame — open on the stage or not — at the stage as last
+    // measured, with the docked panel's column as it stands in the pane's
+    // workspace. Asked again on each move of a fact it waits on: the
+    // window's phase and the shell laid by it, the stage's measure, and the
+    // machine's snapshot — heard after it took the display's cell too.
+    firstSize: {
+      ask(ws, pane) {
+        const view = deckStore.getSnapshot().viewByWs[ws.id];
+        const dock = dockColumn(dockFactsOf(view, plugins.pluginRegistries.dockTabs.list().length, getSettings()));
+        return arrangementTile(tileAskOf(ws, view, pane, stageMeasure.current(), dock));
+      },
+      subscribe(listener) {
+        const stops = [windowPhase.subscribe(listener), stageMeasure.subscribe(listener), arrangementFeed.subscribe(listener)];
+        return () => {
+          for (const stop of stops) stop();
+        };
+      },
     },
   });
   // What the lifecycle says about KeepDeck's work as a whole — it lost its
@@ -582,7 +662,7 @@ export function createAppRuntime(
     plugins,
     orchestrator,
     paneInputFocus,
-    paneView: paneViewActions,
+    stage: stageActions,
     skills,
     mcpLibrary: mcp.library,
     activityOf: (paneId) => statusTracker.getSnapshot().panes.get(paneId),
@@ -626,7 +706,15 @@ export function createAppRuntime(
     application,
     terminals,
     paneInputFocus,
+    stageActions,
+    hints,
     paneViewActions,
+    trayPreview,
+    stageGesture,
+    windowPhase,
+    stageMeasure,
+    arrangementFeed,
+    stageFrames,
     mcp: mcp.service,
     mcpLibrary: mcp.library,
     mail,
@@ -642,9 +730,25 @@ export function createAppRuntime(
     notificationPermission,
     directoryProbe,
     windowPointer,
-    start() {
+    /** Start the runtime on `page`: the document whose cascade holds the
+     *  stage's chrome, and whose shell the window's phase lays. */
+    start(page: Document) {
       if (disposed) return;
+      windowPhase.start(page);
       void terminals.claim();
+      arrangementFeed.start();
+      // The stage's chrome, as the page's styles hold it, measured once per
+      // page life: the arrangement lays every frame from it. Unread, the log
+      // says which number, nothing is fed, and nothing waits for it.
+      arrangementFeed.chrome(probeChrome(page));
+      // The deck's members, once the window's terminals are claimed — the
+      // display told the machine its cell inside the claim, so the cell is
+      // the machine's before any member — and the deck has loaded.
+      void terminals
+        .claimed()
+        .then(() => deckLoaded)
+        .then((load) => arrangementFeed.members(load));
+      stageFrames.start();
       // The binding lane first, and the usage channel over it: the tails lane
       // follows the bindings this one ACCEPTED rather than judging the same
       // event a second time. The verdict pins a generation to a process, so
@@ -742,6 +846,13 @@ export function createAppRuntime(
       disposed = true;
       application.dispose();
       terminals.dispose();
+      deckWrites.dispose();
+      hints.dispose();
+      trayPreview.dispose();
+      stageGesture.dispose();
+      stageFrames.dispose();
+      arrangementFeed.dispose();
+      windowPhase.dispose();
       sessionIndex.dispose();
       paneInputFocus.dispose();
       activityWitness.dispose();
@@ -786,8 +897,8 @@ export function createAppRuntime(
       orchestrator,
       deck: {
         workspaces: () => deckStore.getSnapshot().workspaces,
-        openTeam: deckActions.openTeam,
       },
+      stage: stageActions,
       teamsIn,
     }),
     fileOpen: createFileOpenManager(

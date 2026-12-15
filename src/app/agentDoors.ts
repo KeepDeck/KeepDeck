@@ -16,7 +16,8 @@ import { findTeam, findWorkspaceByRef, NO_AGENT_MESSAGE, WORKSPACE_GONE_MESSAGE,
 import { agentDraftFromRequest, siteFromAgentRequest, type IntentOutcome, type Site } from "../domain/lifecycle";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
-import type { AgentOrchestrator } from "./agentOrchestrator";
+import type { AgentOrchestrator, ContinueOptions } from "./agentOrchestrator";
+import type { StageActions } from "./stageActions";
 import { teamBirthBlock } from "./teamBirth";
 
 /** A confirmed dialog: what it was opened for, and what the person chose. */
@@ -58,9 +59,10 @@ export interface AgentDoorsDeps {
   orchestrator: Pick<AgentOrchestrator, "createTeam" | "createPane" | "resumeSession" | "forkSession">;
   deck: {
     workspaces(): Workspace[];
-    /** Enter the team just made — where the person's attention is. */
-    openTeam(workspaceId: string, teamId: string): void;
   };
+  /** The stage's writer: the team just made is entered — where the
+   * person's attention is. */
+  stage: Pick<StageActions, "enterTeam">;
   /** The teams the lifecycle machine says work in a folder. */
   teamsIn(path: string): Promise<string[]>;
 }
@@ -75,13 +77,13 @@ function answered(door: DoorName, outcome: IntentOutcome): DoorOutcome {
 }
 
 export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
-  const { orchestrator, deck } = deps;
+  const { orchestrator, deck, stage } = deps;
 
   /** The "+ Team" door: a team and nothing else — no agent lands here. */
   async function makeTeam(ws: Workspace, workspace: WorkspaceRef, name: string, site: Site): Promise<DoorOutcome> {
     const make = async (): Promise<DoorOutcome> => {
       const made = await orchestrator.createTeam({ workspace, name, site });
-      if (made.kind === "accepted" && made.minted.team !== null) deck.openTeam(workspace.id, made.minted.team);
+      if (made.kind === "accepted" && made.minted.team !== null) void stage.enterTeam(workspace.id, made.minted.team);
       return answered("team", made);
     };
     const block = await teamBirthBlock({ ws, workspaces: deck.workspaces(), name, site, teamsIn: deps.teamsIn });
@@ -95,19 +97,19 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
   /** A recorded session continued onto a member's team — resumed in place,
    * or forked INTO the team's directory. Both land on THIS team, by id: two
    * teams can share a directory. The role rides along, and the landing
-   * honours it or refuses it. */
+   * honours it or refuses it. The person asked for it. */
   async function continueOnto(
     workspace: WorkspaceRef,
     team: { teamId: string; cwd: string | null },
     session: ContinueRequest["session"],
     opts: { name?: string; yolo?: boolean; role: string },
   ): Promise<DoorOutcome> {
-    const landing = { ...opts, team: team.teamId };
+    const options: ContinueOptions = { ...opts, team: team.teamId, asker: "user" };
     if (session.mode === "resume") {
-      return answered("resume", await orchestrator.resumeSession(workspace.id, session.handle, landing));
+      return answered("resume", await orchestrator.resumeSession(workspace.id, session.handle, options));
     }
     if (team.cwd === null) return refused("fork", "the team's directory is not there yet");
-    return answered("fork", await orchestrator.forkSession(workspace.id, session.handle, landing));
+    return answered("fork", await orchestrator.forkSession(workspace.id, session.handle, options));
   }
 
   return {
@@ -146,12 +148,13 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
         });
       }
       // A fresh member, joining its team by id — the directory is the
-      // team's, not the dialog's to choose.
+      // team's, not the dialog's to choose. The person asked for it.
       const seated = await orchestrator.createPane({
         workspace,
         pane: agentDraftFromRequest(agentType, result),
         team: target.teamId,
         role,
+        asker: "user",
       });
       return answered("member", seated);
     },

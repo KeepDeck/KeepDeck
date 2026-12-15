@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { findTeam, findWorkspace, MAX_PANES } from "../../domain/deck";
 import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
@@ -7,9 +7,12 @@ import type { Judged } from "../../ipc/generated/roles/Judged";
 import type { Reassignment } from "../../ipc/generated/roles/Reassignment";
 import type { Seat } from "../../ipc/generated/roles/Seat";
 import type { Seating } from "../../ipc/generated/roles/Seating";
+import { log } from "../../ipc/log";
 import type { RosterDoors } from "../../ipc/roles";
 import { createDeckActions } from "../deckActions";
 import { createDeckStore } from "../deckStore";
+import { deckQueue } from "../deckWrites.test-support";
+import { frameDoor } from "../stageFrames.test-support";
 import { createDeckCommands } from "./deckCommands";
 
 const judged = <T,>(verdict: T): Judged<T> => ({ catalog: "c-1", verdict });
@@ -33,15 +36,41 @@ function doors() {
   } satisfies RosterDoors;
 }
 
-/** The real deck, its real actions, and the owner over them. */
+const disposals: (() => void)[] = [];
+afterEach(() => {
+  for (const dispose of disposals.splice(0)) dispose();
+  vi.restoreAllMocks();
+});
+
+/** Past every promise and timer queued so far. */
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+/** The real deck, the actions written past the owner's queue — a session
+ * bound, a rename — the deck's one queue of writes over the real frames
+ * through a test frame door, and the owner over them; `seated` hears the
+ * members each step told as seated. */
 function rig(toTray = false) {
   const store = createDeckStore();
   const roster = doors();
   const actions = createDeckActions(store);
-  const owner = createDeckCommands(store, actions, roster, { suspendedToTray: () => toTray });
+  const door = frameDoor();
+  const queue = deckQueue(store, door);
+  disposals.push(queue.dispose);
+  const seated = vi.fn<(paneIds: readonly string[]) => void>();
+  const owner = createDeckCommands(store, queue.writes, roster, { suspendedToTray: () => toTray, seated });
   const carry = (cmd: Cmd): Promise<Outcome> => owner.carry({ id: { op: 1, index: 0 }, owner: "deck", cmd });
   const ws = () => findWorkspace(store.getSnapshot().workspaces, "ws-a");
-  return { store, actions, roster, owner, carry, ws };
+  return { store, actions, roster, owner, carry, ws, door, queue, seated };
+}
+
+/** A workspace, its team holding `pane-1`, and the team open on the stage —
+ * so a member seated on it moves its frame's key, and its write waits for
+ * the frame. */
+async function onStage(deck: ReturnType<typeof rig>) {
+  await deck.carry(workspace);
+  await deck.carry(team([member("pane-1", "lead")]));
+  deck.store.dispatch({ type: "openTeam", wsId: "ws-a", teamId: "team-n" });
+  await flush();
 }
 
 /** An answer held back until the test lets it go. */
@@ -185,47 +214,51 @@ describe("the deck's owner of lifecycle commands", () => {
     expect(ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1"]);
   });
 
-  it("asks the claim rule and writes in one run after the answer: a conversation bound right after the check lands after the write", async () => {
-    // The claim is read off the deck at the check; were anything awaited
-    // between it and the write, a binding could land in between and two
-    // panes would hold one conversation.
-    const real = createDeckStore();
-    const actions = createDeckActions(real);
-    const roster = doors();
-    let armed = false;
-    const order: string[] = [];
-    const store = {
-      ...real,
-      getSnapshot: () => {
-        if (armed) {
-          armed = false;
-          queueMicrotask(() => {
-            actions.setPaneSession("ws-a", "pane-1", { id: "s-1", boundAt: "now" });
-            order.push("bound");
-          });
-        }
-        return real.getSnapshot();
-      },
-    };
-    const owner = createDeckCommands(store, actions, roster);
-    const carry = (cmd: Cmd): Promise<Outcome> => owner.carry({ id: { op: 1, index: 0 }, owner: "deck", cmd });
-    await carry(workspace);
-    await carry(team([member("pane-1", "lead")]));
-    const answer = held<Judged<Seating>>();
-    roster.admit.mockReturnValueOnce(answer.promise);
-    const landing = carry(seat("pane-2", "reviewer-1", { session: { id: "s-1" } }));
-    await Promise.resolve();
-    // Each write as it lands: the seat, then — the check having passed —
-    // the binding after it, never between.
-    real.subscribe(() => {
-      const seated = findWorkspace(real.getSnapshot().workspaces, "ws-a")?.panes.some((pane) => pane.id === "pane-2");
-      if (seated && !order.includes("seated")) order.push("seated");
+  it("judges the claim on the deck it writes: a conversation bound while the seat waited for its frame is held, and nothing lands", async () => {
+    // The claim guards the seat's write: were it judged before the wait for
+    // the frame, a binding landing in that wait would leave two panes
+    // holding one conversation.
+    const deck = rig();
+    await onStage(deck);
+    deck.door.hold();
+    const asked = deck.door.calls.length;
+    const landing = deck.carry(seat("pane-2", "reviewer-1", { session: { id: "s-1" } }));
+    await flush();
+    expect(deck.door.calls).toHaveLength(asked + 1);
+    // While the seat waits, another pane binds the conversation — a writer
+    // of sessions that is not the deck's queue.
+    deck.actions.setPaneSession("ws-a", "pane-1", { id: "s-1", boundAt: "now" });
+    deck.door.release();
+    expect(await landing).toEqual({ kind: "rejected", why: { kind: "sessionHeld" } });
+    expect(deck.ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1"]);
+  });
+
+  it("refuses a command as failed when the frame of the deck it writes does not come, writes nothing, and goes on", async () => {
+    const warn = vi.spyOn(log, "warn");
+    const deck = rig();
+    await onStage(deck);
+    const before = deck.store.getSnapshot();
+    deck.door.fail({ kind: "refused", why: { kind: "noChrome" } });
+    expect(await deck.carry(seat("pane-2", "impl-1"))).toEqual({ kind: "rejected", why: { kind: "failed" } });
+    expect(deck.store.getSnapshot()).toBe(before);
+    expect(warn).toHaveBeenCalledWith("web:stage", expect.stringContaining('"noChrome"'));
+    expect((await deck.carry(seat("pane-2", "impl-1"))).kind).toBe("applied");
+  });
+
+  it("answers the revision its write landed at, not one a write past the queue moved the deck to after it", async () => {
+    const deck = rig();
+    await deck.carry(workspace);
+    let landed: number | null = null;
+    deck.store.subscribe(() => {
+      if (landed !== null || !deck.ws()?.panes.some((pane) => pane.id === "pane-1")) return;
+      landed = deck.store.revision();
+      // A rename right after the write, before its answer is read.
+      queueMicrotask(() => deck.actions.renameTeam("ws-a", "team-n", "platform"));
     });
-    armed = true;
-    answer.give(judged<Seating>({ kind: "seated", seats: [at("reviewer-1")] }));
-    expect((await landing).kind).toBe("applied");
-    for (let i = 0; i < 5; i += 1) await Promise.resolve();
-    expect(order).toEqual(["seated", "bound"]);
+    expect(await deck.carry(team([member("pane-1", "lead")]))).toEqual({ kind: "applied", revision: landed });
+    expect(deck.store.revision()).toBe((landed ?? 0) + 1);
+    // A write that changes nothing: unchanged, at the revision it was planned on.
+    expect(await deck.carry({ kind: "retryTeam", workspace: "ws-a", team: "team-n" })).toEqual({ kind: "unchanged", revision: deck.store.revision() });
   });
 
   it("seats the first members a team asked again is missing, asked against what it holds, and answers unchanged only when none is", async () => {
@@ -381,6 +414,257 @@ describe("the deck's owner of lifecycle commands", () => {
   });
 });
 
+/** Who asked for a member, as its door writes it in the member's draft. */
+const PERSON = { landing: { asker: "user" } };
+const AGENT = { landing: { asker: "agent" } };
+/** Another workspace, ws-b: on screen once added. */
+const elsewhere: Cmd = { kind: "addWorkspace", workspace: "ws-b", draft: { name: "site", cwd: "/site", worktreeBaseDir: null } };
+
+/**
+ * ws-a, its team holding pane-1 and pane-2 open on the stage, pane-1
+ * selected — and maximized, unless `maximized` is false — then ws-b on
+ * screen in front of it. Every step written through the deck's queue, so
+ * each frame is in before its deck.
+ */
+async function teamBehind(deck: ReturnType<typeof rig>, maximized = true) {
+  await deck.carry(workspace);
+  await deck.carry(team([member("pane-1", "lead"), member("pane-2", "impl-1")]));
+  await deck.queue.writes.write((draft) => {
+    draft.openTeam("ws-a", "team-n");
+    if (maximized) draft.toggleFocus("ws-a", "pane-1");
+  });
+  await deck.carry(elsewhere);
+}
+
+/** What the person sees: the workspace on screen, and each one's view. */
+const viewOf = (deck: ReturnType<typeof rig>) => {
+  const { activeId, viewByWs } = deck.store.getSnapshot();
+  return { activeId, viewByWs };
+};
+
+describe("a member's landing, in the step that seats it", () => {
+  it("shows a member the person asked for in the write that seats it, the frame of that view prepared before the deck is written", async () => {
+    const deck = rig();
+    await teamBehind(deck);
+    expect(viewOf(deck)).toEqual({ activeId: "ws-b", viewByWs: { "ws-a": { teamOpen: "team-n", select: "pane-1", focus: ["pane-1"] } } });
+    deck.door.hold();
+    const asked = deck.door.calls.length;
+    const seating = deck.carry(seat("pane-3", "impl-2", PERSON));
+    await flush();
+    // The frame asked is the one of the view the person will see — the
+    // newcomer in the maximize — so its first size is the stage's; and the
+    // deck does not hold it yet.
+    expect(deck.door.calls).toHaveLength(asked + 1);
+    const ask = deck.door.calls[deck.door.calls.length - 1]?.find((one) => one.team === "team-n");
+    expect(ask?.members).toEqual(["pane-1", "pane-2", "pane-3"]);
+    expect(ask?.view.maximized).toBe("pane-3");
+    expect(deck.ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1", "pane-2"]);
+    deck.door.release();
+    expect((await seating).kind).toBe("applied");
+    expect(viewOf(deck)).toEqual({ activeId: "ws-a", viewByWs: { "ws-a": { teamOpen: "team-n", select: "pane-3", focus: ["pane-3"] } } });
+    expect(deck.queue.unframed).toEqual([]);
+  });
+
+  it("changes nothing of the view for a member an agent asked for, or one whose draft was written before landings were", async () => {
+    for (const [who, extra] of [
+      ["an agent", AGENT],
+      ["an old draft", {}],
+    ] as const) {
+      const deck = rig();
+      await teamBehind(deck);
+      const before = viewOf(deck);
+      expect((await deck.carry(seat("pane-3", "impl-2", extra))).kind, who).toBe("applied");
+      expect(deck.ws()?.panes.map((pane) => pane.id), who).toEqual(["pane-1", "pane-2", "pane-3"]);
+      expect(viewOf(deck), who).toEqual(before);
+    }
+  });
+
+  it("writes no landing on the pane: it is the view's, not the row's", async () => {
+    const deck = rig();
+    await teamBehind(deck);
+    await deck.carry(seat("pane-3", "impl-2", PERSON));
+    expect(deck.ws()?.panes.find((pane) => pane.id === "pane-3")).not.toHaveProperty("landing");
+  });
+
+  it("lands nothing when the frame of the deck it writes does not come: no member, the view as it was", async () => {
+    vi.spyOn(log, "warn");
+    const deck = rig();
+    await teamBehind(deck);
+    const before = deck.store.getSnapshot();
+    deck.door.fail({ kind: "refused", why: { kind: "noChrome" } });
+    expect(await deck.carry(seat("pane-3", "impl-2", PERSON))).toEqual({ kind: "rejected", why: { kind: "failed" } });
+    expect(deck.store.getSnapshot()).toBe(before);
+  });
+
+  it("leaves the view alone when the member is asked again and is there", async () => {
+    const deck = rig();
+    await teamBehind(deck);
+    await deck.carry(seat("pane-3", "impl-2", PERSON));
+    deck.actions.selectPane("ws-a", "pane-1");
+    deck.actions.selectWorkspace("ws-b");
+    const before = viewOf(deck);
+    expect((await deck.carry(seat("pane-3", "impl-2", PERSON))).kind).toBe("unchanged");
+    expect(viewOf(deck)).toEqual(before);
+  });
+
+  it("takes off a maximize the stage did not show on the grid a member is seated on, whoever asked: the person's stands in its place", async () => {
+    for (const [who, extra] of [
+      ["an agent", AGENT],
+      ["the person", PERSON],
+    ] as const) {
+      const deck = rig();
+      await teamBehind(deck);
+      // pane-2 minimized: the grid shows pane-1 alone, its maximize masked.
+      await deck.queue.writes.write((draft) => draft.toggleMinimize("ws-a", "pane-2"));
+      expect(viewOf(deck), who).toEqual({ activeId: "ws-b", viewByWs: { "ws-a": { teamOpen: "team-n", select: "pane-1", focus: ["pane-1"], minimized: ["pane-2"] } } });
+      expect((await deck.carry(seat("pane-3", "impl-2", extra))).kind, who).toBe("applied");
+      expect(viewOf(deck), who).toEqual(
+        extra === PERSON
+          ? { activeId: "ws-a", viewByWs: { "ws-a": { teamOpen: "team-n", select: "pane-3", minimized: ["pane-2"] } } }
+          : { activeId: "ws-b", viewByWs: { "ws-a": { teamOpen: "team-n", select: "pane-1", minimized: ["pane-2"] } } },
+      );
+    }
+  });
+
+  it("shows the first of a new team's first members the person asked for", async () => {
+    const deck = rig();
+    await deck.carry(workspace);
+    await deck.carry(elsewhere);
+    const members = [member("pane-1", "lead", AGENT), member("pane-2", "impl-1", PERSON), member("pane-3", "impl-2", PERSON)];
+    expect((await deck.carry(team(members))).kind).toBe("applied");
+    expect(viewOf(deck)).toEqual({ activeId: "ws-a", viewByWs: { "ws-a": { teamOpen: "team-n", select: "pane-2" } } });
+  });
+
+  it("lands nothing of first members the deck takes back, and takes back none of the panes it held", async () => {
+    const deck = rig();
+    await teamBehind(deck, false);
+    const before = viewOf(deck);
+    const held = deck.ws()?.panes;
+    // The one way the deck does not take a member: a pane id the workspace
+    // already holds, on another team.
+    const refused = await deck.carry(team([member("pane-7", "lead", PERSON), member("pane-2", "impl-1", PERSON)], "team-m", 2));
+    expect(refused).toEqual({ kind: "rejected", why: { kind: "notTaken", what: "agent" } });
+    const after = deck.ws();
+    expect(after && findTeam(after, "team-m")).toBeUndefined();
+    expect(after?.panes).toEqual(held);
+    expect(viewOf(deck)).toEqual(before);
+  });
+});
+
+describe("the members a step seated, told once its write landed", () => {
+  it("tells a new team's first members, a seated pane, and the ones a team asked again was missing — none a repeat finds there", async () => {
+    const deck = rig();
+    await deck.carry(workspace);
+    await deck.carry(team([member("pane-1", "lead"), member("pane-2", "impl-1")]));
+    expect(deck.seated.mock.calls).toEqual([[["pane-1", "pane-2"]]]);
+    await deck.carry(seat("pane-3", "impl-2"));
+    expect(deck.seated).toHaveBeenLastCalledWith(["pane-3"]);
+    expect((await deck.carry(seat("pane-3", "impl-2"))).kind).toBe("unchanged");
+    // A deck that kept a team with only part of its first members.
+    await deck.carry(team([member("pane-4", "lead")], "team-m", 2));
+    expect((await deck.carry(team([member("pane-4", "lead"), member("pane-5", "impl-1")], "team-m", 2))).kind).toBe("applied");
+    expect((await deck.carry(team([member("pane-4", "lead"), member("pane-5", "impl-1")], "team-m", 2))).kind).toBe("unchanged");
+    expect(deck.seated.mock.calls).toEqual([[["pane-1", "pane-2"]], [["pane-3"]], [["pane-4"]], [["pane-5"]]]);
+  });
+
+  it("tells them only once the write is in: not while its frame is asked", async () => {
+    const deck = rig();
+    await onStage(deck);
+    deck.seated.mockClear();
+    deck.door.hold();
+    const seating = deck.carry(seat("pane-2", "impl-1"));
+    await flush();
+    expect(deck.seated).not.toHaveBeenCalled();
+    deck.door.release();
+    expect((await seating).kind).toBe("applied");
+    expect(deck.seated.mock.calls).toEqual([[["pane-2"]]]);
+  });
+
+  it("tells none of a step the catalog refuses, the frames fail, or the deck takes back", async () => {
+    vi.spyOn(log, "warn");
+    const deck = rig();
+    await onStage(deck);
+    const held = deck.ws()?.panes;
+    deck.seated.mockClear();
+    deck.roster.admit.mockResolvedValueOnce(judged(refusal("taken", "lead")));
+    expect((await deck.carry(seat("pane-2", "lead"))).kind).toBe("rejected");
+    deck.roster.admit.mockResolvedValueOnce(judged(refusal("taken", "lead")));
+    expect((await deck.carry(team([member("pane-3", "lead")], "team-m", 2))).kind).toBe("rejected");
+    deck.door.fail({ kind: "refused", why: { kind: "noChrome" } });
+    expect(await deck.carry(seat("pane-2", "impl-1"))).toEqual({ kind: "rejected", why: { kind: "failed" } });
+    // The one way the deck does not take a member: a pane id the workspace
+    // already holds, on another team.
+    expect(await deck.carry(team([member("pane-7", "lead"), member("pane-1", "impl-1")], "team-m", 2))).toEqual({
+      kind: "rejected",
+      why: { kind: "notTaken", what: "agent" },
+    });
+    expect(deck.seated).not.toHaveBeenCalled();
+    expect(deck.ws()?.panes).toEqual(held);
+  });
+});
+
+/** A fork the person asked for, right after pane-1. */
+const FORK = { landing: { asker: "user", after: "pane-1" } };
+
+describe("a fork's arrival, in the step that seats it", () => {
+  it("is declared for a member whose landing names the member it stands after: the arrangement is told before the frames are asked and the deck written", async () => {
+    const deck = rig();
+    await onStage(deck);
+    const asked = deck.door.calls.length;
+    deck.seated.mockClear();
+    deck.queue.arrivals.hold();
+    const seating = deck.carry(seat("pane-2", "impl-1", FORK));
+    await flush();
+    expect(deck.queue.arrivals.told).toEqual([{ team: "team-n", pane: "pane-2", after: "pane-1" }]);
+    expect(deck.door.calls).toHaveLength(asked);
+    expect(deck.ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1"]);
+    expect(deck.seated).not.toHaveBeenCalled();
+
+    deck.queue.arrivals.release();
+    expect((await seating).kind).toBe("applied");
+    expect(deck.door.calls).toHaveLength(asked + 1);
+    expect(deck.ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1", "pane-2"]);
+    expect(deck.seated.mock.calls).toEqual([[["pane-2"]]]);
+  });
+
+  it("is declared for none whose landing names no member, nor one whose draft was written before landings were", async () => {
+    const deck = rig();
+    await onStage(deck);
+    expect((await deck.carry(seat("pane-2", "impl-1", PERSON))).kind).toBe("applied");
+    expect((await deck.carry(seat("pane-3", "impl-2"))).kind).toBe("applied");
+    expect(deck.queue.arrivals.told).toEqual([]);
+  });
+
+  it("is declared for none the catalog refuses, the deck takes back, or a repeat finds there", async () => {
+    const deck = rig();
+    await onStage(deck);
+    deck.roster.admit.mockResolvedValueOnce(judged(refusal("taken", "lead")));
+    expect((await deck.carry(seat("pane-2", "lead", FORK))).kind).toBe("rejected");
+    // The one way the deck does not take a member: a pane id the workspace
+    // already holds, on another team.
+    expect(await deck.carry(team([member("pane-7", "lead", FORK), member("pane-1", "impl-1")], "team-m", 2))).toEqual({
+      kind: "rejected",
+      why: { kind: "notTaken", what: "agent" },
+    });
+    expect(deck.queue.arrivals.told).toEqual([]);
+    expect((await deck.carry(seat("pane-2", "impl-1", FORK))).kind).toBe("applied");
+    expect((await deck.carry(seat("pane-2", "impl-1", FORK))).kind).toBe("unchanged");
+    expect(deck.queue.arrivals.told).toEqual([{ team: "team-n", pane: "pane-2", after: "pane-1" }]);
+  });
+
+  it("refuses the member as failed when its arrival gets no answer: nothing written, nobody told as seated", async () => {
+    vi.spyOn(log, "warn");
+    const deck = rig();
+    await onStage(deck);
+    const before = deck.store.getSnapshot();
+    deck.seated.mockClear();
+    deck.queue.arrivals.answer({ kind: "fault", fault: { kind: "unreachable" } });
+    expect(await deck.carry(seat("pane-2", "impl-1", FORK))).toEqual({ kind: "rejected", why: { kind: "failed" } });
+    expect(deck.store.getSnapshot()).toBe(before);
+    expect(deck.seated).not.toHaveBeenCalled();
+  });
+});
+
 describe("the owner's one queue", () => {
   it("runs a step only once the one before it is done, the catalog's answer included", async () => {
     const { carry, roster, ws } = rig();
@@ -422,6 +706,17 @@ describe("the owner's one queue", () => {
     await expect(seating).rejects.toThrow("gone");
     await expect(carry({ kind: "removeTeam", workspace: "ws-a", team: "team-n" })).rejects.toThrow("gone");
     expect(ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1"]);
+  });
+
+  it("ends a step as gone when the deck's queue goes while its write waits for the frame", async () => {
+    const deck = rig();
+    await onStage(deck);
+    deck.door.hold();
+    const seating = deck.carry(seat("pane-2", "impl-1"));
+    await flush();
+    deck.queue.writes.dispose();
+    await expect(seating).rejects.toThrow("gone");
+    expect(deck.ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1"]);
   });
 
   it("writes nothing for a move or a new role still asking when the runtime goes", async () => {

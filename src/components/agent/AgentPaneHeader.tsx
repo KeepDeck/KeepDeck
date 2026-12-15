@@ -1,14 +1,22 @@
+import { useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
   PANE_HEADER_WORDS,
-  paneControlsView,
+  headerPressAct,
+  opensHeaderMenu,
+  paneTitleClass,
+  paneWindowView,
+  type HeaderPress,
+  type KeyboardMark,
   type PaneHeaderView,
 } from "../../presentation/paneHeaderView";
+import type { MinimizeRefusal } from "../../presentation/stage/minimize";
 import { RenameInput } from "../../ui/RenameInput";
 import { useInlineRename } from "../../ui/useInlineRename";
 import { MaximizeIcon, MinimizeIcon, RestoreIcon } from "../../ui/icons";
 import { YoloBadge } from "../../ui/badges";
 import { CloseButton } from "../../ui/CloseButton";
 import { AgentGlyph, type AgentGlyphIcon } from "../../ui/AgentGlyph";
+import { PaneHeaderMenu } from "./PaneHeaderMenu";
 
 export interface AgentPaneHeaderProps {
   /** Rename key — the editor survives a title change to the same pane. */
@@ -25,19 +33,53 @@ export interface AgentPaneHeaderProps {
   /** False while a modal or covering dock owns keyboard interaction — an
    * inline rename must not be left in flight underneath one. */
   keyboardFocusEnabled: boolean;
+  /** How the title says where the keys go (`keyboardMark`). */
+  mark: KeyboardMark;
+  /** Why the pane may not be minimized (`minimizeRefusal`) — null when it
+   * may. */
+  minimize: MinimizeRefusal | null;
+  /** On loan to the maximize the stage shows (`onShownLoan`): Keep on the
+   * stage is offered. */
+  keep: boolean;
   onRename(name: string): void;
-  onMinimize?(): void;
+  onMinimize(): void;
+  onKeep(): void;
   onToggleFocus(): void;
   onClose(): void;
+  /** The tile selected: a click on the bar that grabbed it, let go where
+   * it was pressed. */
+  onSelect(): void;
+  /** The tile grabbed, to be moved: a press on the bar that grabs it. */
+  onGrab(event: ReactPointerEvent): void;
+}
+
+/** The class of the field the name is renamed in. */
+const RENAME_FIELD = "pane__rename";
+
+/** A press on the bar as `headerPressAct` reads it: its button, whether
+ * Control is held, and where it fell — on one of the bar's controls, or in
+ * the field its name is renamed in. */
+function pressOf(event: ReactMouseEvent): HeaderPress {
+  const at = event.target instanceof Element ? event.target : null;
+  return {
+    button: event.button,
+    ctrlKey: event.ctrlKey,
+    onControl: at !== null && at.closest("button") !== null,
+    inRename: at !== null && at.closest(`.${RENAME_FIELD}`) !== null,
+  };
 }
 
 /**
  * One pane's header bar: the status dot, identity (glyph, inline-renamable
  * title, then the role after a quiet separator), and the cluster — the
  * state in words when it needs a person, context as plain text, YOLO, and
- * the window actions. Dumb by contract — the
- * view arrives settled; the only state here is the rename editor, which
- * means nothing while the header is unmounted.
+ * the window actions — and, at any width, the same acts in the menu a right
+ * click on the bar opens (`paneWindowView`). A press on the bar selects
+ * nothing and leaves the keys where they are; one that grabs the tile is
+ * handed on to move it, and selects it once let go in place, as a click
+ * (`headerPressAct`). Dumb by contract — the view arrives settled; the only
+ * state here is the rename editor and where the menu was opened, which mean
+ * nothing while the header is unmounted.
  */
 export function AgentPaneHeader({
   paneId,
@@ -49,19 +91,51 @@ export function AgentPaneHeader({
   view,
   yolo,
   keyboardFocusEnabled,
+  mark,
+  minimize,
+  keep,
   onRename,
   onMinimize,
+  onKeep,
   onToggleFocus,
   onClose,
+  onSelect,
+  onGrab,
 }: AgentPaneHeaderProps) {
   // Inline rename of the header title ([F11]); empty commit = back to auto.
   const rename = useInlineRename(
     (_key, name) => onRename(name),
     keyboardFocusEnabled,
   );
-  const controls = paneControlsView({ title, focused, solo, canMinimize: onMinimize !== undefined });
+  const windowView = paneWindowView({ title, focused, solo, minimize, keep, renaming: rename.editing !== null });
+  const { controls } = windowView;
+  // Where a right click opened the menu, while it is open.
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   return (
-    <header className="pane__bar">
+    <header
+      className="pane__bar"
+      // What a press on the bar does is `headerPressAct`'s: one that grabs
+      // the tile hands it on to be moved.
+      onPointerDown={(event) => {
+        if (headerPressAct(pressOf(event)) === "grab") onGrab(event);
+      }}
+      // A press on the bar selects nothing and moves no focus — the keys
+      // stay where they are; the menu, let go, puts the focus back where it
+      // found it. Only the name's field takes it, as a field does.
+      onMouseDown={(event) => {
+        if (headerPressAct(pressOf(event)) !== "rename") event.preventDefault();
+      }}
+      // A grab let go where it was pressed is a click, which selects the
+      // tile; one that moved it ends in a drop, whose click the drag
+      // manager swallows.
+      onClick={(event) => {
+        if (headerPressAct(pressOf(event)) === "grab") onSelect();
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        if (windowView.menuOpens) setMenuAt({ x: event.clientX, y: event.clientY });
+      }}
+    >
       <div className="pane__identity">
         {view.status && (
           <span
@@ -77,13 +151,13 @@ export function AgentPaneHeader({
         {rename.editing !== null ? (
           <RenameInput
             rename={rename}
-            className="pane__rename"
+            className={RENAME_FIELD}
             label={PANE_HEADER_WORDS.renameField}
             contained
           />
         ) : (
           <span
-            className="pane__title"
+            className={paneTitleClass(mark)}
             title={PANE_HEADER_WORDS.renameHint}
             onDoubleClick={() => rename.start(paneId, title)}
           >
@@ -102,7 +176,16 @@ export function AgentPaneHeader({
           </span>
         )}
       </div>
-      <div className="pane__actions">
+      <div
+        className="pane__actions"
+        // The press that opens the menu is the menu's alone: on a control,
+        // its click does not do the control's act as well.
+        onClickCapture={(event) => {
+          if (!opensHeaderMenu(event)) return;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+      >
         {view.status && view.stateWord && (
           <span className={`pane__state pane__state--${view.status.tone}`}>
             {view.stateWord}
@@ -127,6 +210,16 @@ export function AgentPaneHeader({
             <MinimizeIcon />
           </button>
         )}
+        {controls.keep && (
+          <button
+            type="button"
+            className="pane__action pane__action--keep"
+            onClick={onKeep}
+            title={controls.keep.tip}
+          >
+            {controls.keep.label}
+          </button>
+        )}
         {controls.spotlight && (
           <button
             type="button"
@@ -140,6 +233,14 @@ export function AgentPaneHeader({
         )}
         <CloseButton label={controls.close.label} onClick={onClose} />
       </div>
+      {menuAt && (
+        <PaneHeaderMenu
+          view={windowView}
+          at={menuAt}
+          acts={{ maximize: onToggleFocus, minimize: onMinimize, close: onClose }}
+          onClose={() => setMenuAt(null)}
+        />
+      )}
     </header>
   );
 }

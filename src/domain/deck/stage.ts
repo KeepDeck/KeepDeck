@@ -6,14 +6,14 @@
  * (`view.teamOpen`) it lays out that team's members and nothing else.
  * Opening a team is a LEVEL, not a reason a pane is hidden — the maximize
  * spotlight's precedent (`paneVisibility.ts`): every pane of every team
- * stays mounted, and `hiddenBy` / `visiblePanes` / the shelf read the same
- * view over this slice. Everything that asks "which panes are in front of
- * the person" — the selection and its repairs, the hotkeys, the
- * notification probe, the shelf — asks here first, so a level the stage
- * learns is never one a reader forgets.
+ * stays mounted, and `hiddenBy` and who the stage shows of it
+ * (presentation/stage/onStage.ts) read the same view over this slice.
+ * Everything that asks "which panes are in front of the person" — the
+ * selection and its repairs, the hotkeys, the notification probe, the
+ * shelf — asks here first, so a level the stage learns is never one a
+ * reader forgets.
  */
 import type { Pane } from "./panes";
-import { paneOnScreen, type PaneVisibilityView } from "./paneVisibility";
 import { findTeam, membersOf } from "./teams/collection";
 import type { Team } from "./teams/model";
 import type { Workspace } from "./workspaces";
@@ -41,17 +41,4 @@ export function stagePanes(
 ): Pane[] {
   const team = openTeamOf(ws, view);
   return team ? membersOf(ws, team.id) : [];
-}
-
-/** Whether a pane's BODY is in front of the person on this workspace's
- * stage: its team is the open one, and it is on that team's grid
- * (`paneOnScreen` over the slice). False at the cards level and for every
- * pane of a team that is not open — the notification probe's half of "on
- * screen"; the workspace/modal/overlay half is the caller's. */
-export function paneInFront(
-  ws: Pick<Workspace, "panes" | "teams">,
-  view: (StageLevelView & PaneVisibilityView) | undefined,
-  paneId: string,
-): boolean {
-  return paneOnScreen(stagePanes(ws, view), view, paneId);
 }

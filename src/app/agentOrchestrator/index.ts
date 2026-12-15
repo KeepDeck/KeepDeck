@@ -1,9 +1,10 @@
 import type { AgentRestartMode } from "../../domain/agents";
 import type { CwdArmAsk, McpAccessAsk, SpawnPlan } from "../spawnSpecs";
-import type { AgentReach, SpawnConfig, TeamActs, UnheldRemovalRequest, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
-import type { AgentDraft, Consent, IntentOutcome, MemberAnswer, ResumeOutcome, Site, SuspendResult } from "../../domain/lifecycle";
+import type { AgentReach, Pane, SpawnConfig, TeamActs, UnheldRemovalRequest, Workspace, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
+import type { AgentDraft, Consent, IntentOutcome, MemberAnswer, MemberAsker, ResumeOutcome, Site, SuspendResult } from "../../domain/lifecycle";
 import type { SessionHandle } from "../../domain/journal";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { TileAnswer } from "../../ipc/arrangement";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { LeaseAsk } from "../../ipc/generated/lifecycle/LeaseAsk";
 import type { PermitId } from "../../ipc/generated/lifecycle/PermitId";
@@ -14,6 +15,7 @@ import type { PaneRunState } from "../lifecycle/paneRunState";
 import type { PaneLaunch, PaneSessionState, PaneSpawnSpec } from "../ptyManager";
 import type { SpawnContextSource } from "../spawnContextSource";
 import type { SpawnPluginAccess } from "../spawnSpecs";
+import type { StageActions } from "../stageActions";
 import type { StagedSkills } from "../worktrees";
 import { createAgentOrchestratorRuntime } from "./runtime";
 
@@ -43,6 +45,10 @@ export interface AgentOrchestrator {
   /** Make a team that holds a place — with its first member, or nobody yet
    * for the "+ Team" door. */
   createTeam(request: CreateTeamRequest): Promise<IntentOutcome>;
+  /** Members an add seated, the write that seats them landed: each is a
+   * process whoever asked for it waits for, so its first start is owed —
+   * whichever workspace is on screen. */
+  seated(paneIds: readonly string[]): void;
   /** Make a workspace, born empty. */
   createWorkspace(config: SpawnConfig): Promise<IntentOutcome>;
   /** Ask again for a team's worktree whose creation failed. */
@@ -166,6 +172,8 @@ export interface CreatePaneRequest {
   role: string;
   /** The team it joins, by id. */
   team: string;
+  /** Who asked for it: what the person sees of it once seated is theirs. */
+  asker: MemberAsker;
 }
 
 /** A team born with its place: with its first member — the team lands with
@@ -176,8 +184,8 @@ export interface CreateTeamRequest {
   /** What the team is called; blank takes the deck's auto name. */
   name: string;
   site: Site;
-  /** The first member, under the role it asks for. */
-  member?: { pane: AgentDraft; role: string };
+  /** The first member, under the role it asks for, and who asked for it. */
+  member?: { pane: AgentDraft; role: string; asker: MemberAsker };
 }
 
 /** How a continued session lands: its name, mode and role in the new pane,
@@ -189,6 +197,8 @@ export interface ContinueOptions {
   /** The team it lands on, by id — the team whose directory the record was
    * made in, or the one it is forked into. */
   team: string;
+  /** Who asked for it: what the person sees of it once seated is theirs. */
+  asker: MemberAsker;
 }
 
 /**
@@ -261,6 +271,16 @@ export interface LifecycleMachinePort {
   hookEnded(op: number): void;
 }
 
+/** The size a pane's terminal starts in — its tile's, as the arrangement
+ * counts it — and the facts it waits on. */
+export interface FirstSizePort {
+  /** The first size of `pane`'s tile in `ws` as the facts stand now: its
+   * grid, the fact it is not yet known without, or why none came. */
+  ask(ws: Workspace, pane: Pane): Promise<TileAnswer>;
+  /** Be told each time a fact a first size waits on may have moved. */
+  subscribe(listener: () => void): () => void;
+}
+
 /** Where a recorded session's transcript file is, when the journal never
  * learned it — the session index's answer. */
 export interface TranscriptLocatorPort {
@@ -275,6 +295,9 @@ export interface BindingsPort {
 
 export interface AgentOrchestratorDeps {
   deck: DeckStore;
+  /** The stage's writer: a pane asked back by the page's own ask wakes
+   * through it — a wake moves the frame of the pane's team. */
+  stage: Pick<StageActions, "wakePanes">;
   spawnContext: SpawnContextSource;
   agents: AgentCatalogPort;
   launchPolicy: LaunchPolicyPort;
@@ -290,6 +313,9 @@ export interface AgentOrchestratorDeps {
   armCwd: CwdArmAsk;
   lifecycle: PaneLifecyclePort;
   machine: LifecycleMachinePort;
+  /** The size a launch starts its pane's terminal in, asked before its
+   * lease and again right after it. */
+  firstSize: FirstSizePort;
   transcripts: TranscriptLocatorPort;
   bindings: BindingsPort;
 }

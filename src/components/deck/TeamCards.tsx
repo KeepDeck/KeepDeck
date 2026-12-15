@@ -20,8 +20,10 @@ import { useRuntimePart } from "../../app/runtimeContext";
 import { useHeldBoard } from "../../app/tasks/useHeldBoard";
 import type { GitPosition, TeamActs, Workspace } from "../../domain/deck";
 import type { PaneActivity } from "../../domain/status";
+import type { Snapshot } from "../../ipc/generated/arrangement/Snapshot";
+import type { ShapeAsk } from "../../presentation/stage/afterShape";
 import { TEAM_CARD_WORDS, teamCardsViewOn, type TeamCardView } from "../../presentation/teamCardView";
-import { TEAM_MENU_WORDS } from "../../presentation/teamMenuView";
+import { TEAM_MENU_WORDS, teamShapeOf } from "../../presentation/teamMenuView";
 import { BranchBadge } from "../../ui/badges";
 import { RenameInput } from "../../ui/RenameInput";
 import { MenuButton } from "../../ui/MenuButton";
@@ -37,6 +39,9 @@ export interface TeamCardsProps {
   gitHeads: ReadonlyMap<string, GitPosition>;
   /** Whom each team's Suspend and Resume would take right now. */
   actsOf(teamId: string): TeamActs | null;
+  /** The arrangement's last snapshot — each team's shape, which its menu
+   * offers the shape's lines by — or null before the first. */
+  arrangement: Snapshot | null;
   /** Whether this layer may hold the keyboard; a rename in flight is
    * dropped the moment it may not (a dialog over it, another workspace). */
   keyboardFocusEnabled: boolean;
@@ -51,6 +56,8 @@ export interface TeamCardsProps {
   onResume(teamId: string): void;
   /** Ask to stop the team's running agents — its confirm decides. */
   onSuspend(teamId: string): void;
+  /** Ask the team's arrangement what a line of its shape asks. */
+  onShapeTeam(teamId: string, ask: ShapeAsk): void;
 }
 
 export function TeamCards({
@@ -58,6 +65,7 @@ export function TeamCards({
   activities,
   gitHeads,
   actsOf,
+  arrangement,
   keyboardFocusEnabled,
   onEnter,
   onAddMember,
@@ -66,10 +74,18 @@ export function TeamCards({
   onRetry,
   onResume,
   onSuspend,
+  onShapeTeam,
 }: TeamCardsProps) {
   const tasks = useRuntimePart("tasks");
   const board = useHeldBoard(tasks.feed, workspace.id);
-  const cards = teamCardsViewOn(workspace, activities, gitHeads, board, actsOf);
+  const cards = teamCardsViewOn(
+    workspace,
+    activities,
+    gitHeads,
+    board,
+    actsOf,
+    (teamId) => teamShapeOf(arrangement, teamId),
+  );
   // One rename behaviour for every surface that has one ([F11]); an empty
   // commit is "back to the auto name", which renameTeam implements.
   const rename = useInlineRename((teamId, name) => onRename(teamId, name), keyboardFocusEnabled);
@@ -86,6 +102,7 @@ export function TeamCards({
           onRetry={onRetry}
           onResume={onResume}
           onSuspend={onSuspend}
+          onShape={onShapeTeam}
         />
       ))}
     </div>
@@ -101,6 +118,7 @@ function TeamCard({
   onRetry,
   onResume,
   onSuspend,
+  onShape,
 }: {
   card: TeamCardView;
   rename: InlineRename;
@@ -110,6 +128,7 @@ function TeamCard({
   onRetry(teamId: string): void;
   onResume(teamId: string): void;
   onSuspend(teamId: string): void;
+  onShape(teamId: string, ask: ShapeAsk): void;
 }) {
   const actions = teamMenuActions(card.menu, {
     addMember: () => onAddMember(card.id),
@@ -118,6 +137,7 @@ function TeamCard({
     suspend: () => onSuspend(card.id),
     disband: () => onDisband(card.id),
     retry: () => onRetry(card.id),
+    shape: (ask) => onShape(card.id, ask),
   });
   const editing = rename.editing === card.id;
   return (

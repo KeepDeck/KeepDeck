@@ -1,0 +1,45 @@
+[package]
+name = "keepdeck-arrangement"
+version = "0.1.0"
+edition = "2021"
+description = "How a team's panes are laid out on the stage: the even grid and the frame of a team — its tiles and the lines they stand on, as forms of the box's size the page's CSS resolves — and the app's one arrangement machine on keepdeck-fsm, holding the chrome the page fed it, the cell the window's display told it, the reference window, and each team's shape with its Undo step and the forks heard arriving, read from and written to KeepDeck's home behind its store port."
+
+[dependencies]
+# The arrangement's machine is written against it.
+keepdeck-fsm = { path = "../../keepdeck-fsm" }
+# The pane and team ids a frame is asked for.
+keepdeck-lifecycle-api = { path = "../../lifecycle/api" }
+# The cell the window's display measures, which the machine holds, and the
+# form of a tile's hole, which its terminal's cells are counted in.
+keepdeck-terminal-api = { path = "../../terminal/api" }
+serde = { version = "1", features = ["derive"] }
+# The TS side of the types that cross IPC, written into the webview's source
+# by `cargo test` (TS_RS_EXPORT_DIR, .cargo/config.toml), as keepdeck-window
+# does.
+ts-rs = "12"
+# The infrastructure only — the domain names neither, and a test holds it
+# to that: the machine run with its handler, and the stream of its states.
+keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
+tokio = { version = "1", features = ["sync"] }
+# The infrastructure only, as the two above: why the shapes' store gave no
+# answer, refused a write, or dropped a row of the file, said in the app's
+# log.
+log = "0.4"
+# The infrastructure only, as the two above: the shapes' file in KeepDeck's
+# home, written atomically and moved aside into the quarantine lane when it
+# cannot be read; and its JSON, a team's row this build cannot read kept as
+# its text, byte for byte. The frame's parity test reads its step-0 fixture
+# with it too.
+keepdeck-fs = { path = "../../keepdeck-fs" }
+serde_json = { version = "1", features = ["raw_value"] }
+
+[dev-dependencies]
+# The domain held pure, read from its source.
+keepdeck-purity = { path = "../../keepdeck-purity" }
+# The shapes' file, kept in a home of its own.
+tempfile = "3"
+# The frame's property: no holes, whatever the box, the chrome and the view.
+proptest = { version = "1", default-features = false, features = ["std"] }
+# The machine run on the runtime; time paused, so a state that never comes
+# fails the wait for it at once.
+tokio = { version = "1", features = ["macros", "rt", "test-util"] }

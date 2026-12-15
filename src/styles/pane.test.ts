@@ -8,7 +8,7 @@ import { MinimizedItem } from "../components/deck/MinimizedItem";
 import { AppRuntimeProvider } from "../app/runtimeContext";
 import { createAgentStatusTracker } from "../app/agentStatusTracker";
 import { appCss, px, readStyles, ruleBody } from "./testSupport";
-import { paneHeaderView } from "../presentation/paneHeaderView";
+import { paneHeaderView, type KeyboardMark } from "../presentation/paneHeaderView";
 import { present } from "@keepdeck/plugin-api/testing";
 import { instanceOf } from "../testing/values.test-support";
 
@@ -60,8 +60,9 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-/** The shipped pane header, with every badge the cluster can hold. */
-function renderHeader(): void {
+/** The shipped pane header, with every badge the cluster can hold, its
+ * title marked `mark`. */
+function renderHeader(mark: KeyboardMark = "plain"): void {
   act(() =>
     root.render(
       createElement(AgentPaneHeader, {
@@ -84,10 +85,16 @@ function renderHeader(): void {
           showTeamName: true,
         }),
         yolo: true,
+        mark,
+        minimize: null,
+        keep: false,
         onRename: () => {},
         onMinimize: () => {},
+        onKeep: () => {},
         onToggleFocus: () => {},
         onClose: () => {},
+        onSelect: () => {},
+        onGrab: () => {},
       }),
     ),
   );
@@ -297,6 +304,25 @@ describe("pane header", () => {
     expect(stateRung).toBeGreaterThanOrEqual(width([state, yolo, button, button, close]));
     // And context goes first: the state word says a person is needed.
     expect(ctxRung).toBeGreaterThan(stateRung);
+  });
+
+  it("says where the keys go by the title's font alone — no bar, no fill, no rim, no width", () => {
+    const paneCss = readStyles("pane.css");
+    expect(ruleBody(paneCss, ".pane__title--dim")).toEqual({ color: "var(--kd-text-2)" });
+    expect(ruleBody(paneCss, ".pane__title--here")).toEqual({ "font-weight": "700" });
+    expect(ruleBody(paneCss, ".pane__title--away")).toEqual({
+      "font-weight": "700",
+      color: "var(--kd-text-2)",
+      "text-decoration": "underline dashed",
+      "text-underline-offset": "3px",
+    });
+    // Through the real cascade, on the shipped header.
+    renderHeader("here");
+    expect(styleOf(".pane__title").fontWeight).toBe("700");
+    renderHeader("plain");
+    expect(styleOf(".pane__title").fontWeight).toBe("500");
+    renderHeader("away");
+    expect(styleOf(".pane__title").textDecoration).toContain("dashed");
   });
 
   it("never squeezes a badge below its own glyph", () => {

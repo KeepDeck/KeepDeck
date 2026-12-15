@@ -1,5 +1,6 @@
 mod agents;
 mod apps;
+mod arrangement;
 mod asker;
 mod app_updater;
 mod artifacts;
@@ -58,10 +59,13 @@ mod session_machine;
 mod single;
 mod state;
 mod terminal_core;
+#[cfg(any(test, feature = "host-harness"))]
+mod test_app;
 mod jsonl_log;
 mod price_catalogue;
 mod usage_ledger;
 mod usage_reports;
+mod window_frame;
 mod worktree;
 mod worktree_arm;
 
@@ -145,14 +149,15 @@ pub fn run() {
         logging::banner();
         // The notification stack gets exactly one chance to resolve who we
         // are and takes it lazily, on the first banner (see
-        // `notify_identity`). Tauri has ALREADY built the config-declared
-        // window and its webview by the time this closure runs, so being
-        // early in `setup` is not what keeps us ahead of that first
-        // banner — the main thread simply has not yielded to the run loop
-        // yet, so no frontend code has executed. Anything added above this
-        // line that pumps the run loop (a modal, a main-thread drain)
-        // would let the webview reach `sendNotification` first and burn
-        // the attempt.
+        // `notify_identity`). The window and its webview are not built yet:
+        // the window's machine asks the main thread to build them
+        // (`window_frame`), and the main thread is in `setup` until it
+        // ends. So being early in `setup` is not what keeps us ahead of
+        // that first banner — the main thread has not yielded to the run
+        // loop yet, so no frontend code has executed. Anything added above
+        // this line that pumps the run loop (a modal, a main-thread drain)
+        // would let the window be built and its webview reach
+        // `sendNotification` first and burn the attempt.
         #[cfg(target_os = "macos")]
         notify_identity::prepare(&app.config().identifier);
         // The updater's config (pubkey + endpoints) lives only in the
@@ -200,7 +205,7 @@ pub fn run() {
         // the catalogue once a day, off the main thread.
         price_catalogue::start(app.handle());
         Ok(())
-    }, home, terminal_core::window_display)
+    }, home, terminal_core::window_display, window_frame::screens)
     .build(context)
     .expect("error while building tauri application")
     .run(on_run_event);
@@ -263,12 +268,18 @@ fn stop_children<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 /// owns — its claim and its lifecycle journal — taken before anything else
 /// ran ([`single`]): there is no app without it. `window` says how the
 /// window's terminal display is attached: below the page in the windowed
-/// app, a recording on the host harness's pipe.
+/// app, a recording on the host harness's pipe. `screens` reads the screens
+/// connected as the app's window is built: Tauri's monitors in the windowed
+/// app; on the test runtime, which has none, the harness's own list.
 fn compose<R: tauri::Runtime>(
     builder: tauri::Builder<R>,
     shell: impl FnOnce(&mut tauri::App<R>) -> Result<(), Box<dyn std::error::Error>> + Send + 'static,
     home: single::Owned,
     window: impl FnOnce(&tauri::AppHandle<R>) -> Box<dyn terminal_core::WindowDisplay> + Send + 'static,
+    screens: impl Fn(&tauri::AppHandle<R>) -> Vec<keepdeck_window::domain::frame::Screen>
+        + Send
+        + Sync
+        + 'static,
 ) -> tauri::Builder<R> {
     builder
         .manage(history::HistoryIndex::default())
@@ -291,8 +302,16 @@ fn compose<R: tauri::Runtime>(
         .manage(mcp::server::McpServer::default())
         .manage(mcp::bridge::McpBridge::default())
         .manage(mcp::library::McpLibraryLock::default())
+        // The app's window's changes, told to its machine.
+        .on_window_event(window_frame::on_window_event)
         .setup(move |app| {
             shell(app)?;
+            // The window's machine, before anything that needs the window:
+            // it builds the window once setup is over.
+            window_frame::start(app, screens)?;
+            // The arrangement's machine, with the window's least frame as
+            // its reference: the page feeds it and asks it for frames.
+            arrangement::start(app)?;
             let gate_app = app.handle().clone();
             app.manage(skills::GateRegistry::new(move || {
                 gate_app
@@ -339,12 +358,25 @@ fn compose<R: tauri::Runtime>(
             // The terminal core writes a Pane session's PTY through the
             // sessions machine's doors, and the clipboard through its
             // plugin; it attaches the window's display at the page's claim.
+            // What the display says a hole's cells are counted with goes to
+            // the arrangement's machine, in the call the display says it in.
             let clipboard = terminal_core::PluginClipboard::start(app.handle().clone())?;
-            app.manage(terminal_core::TerminalCore::new(
+            let cell_app = app.handle().clone();
+            let core = terminal_core::TerminalCore::new(
                 sessions.clone(),
                 std::sync::Arc::new(clipboard),
                 window(app.handle()),
-            ));
+                Box::new(move |cell| {
+                    cell_app
+                        .state::<keepdeck_arrangement::infrastructure::Arrangement>()
+                        .cell(cell)
+                }),
+            );
+            // While the window is not settled, the terminals keep their
+            // sizes: told at once, before the page's first claim.
+            let frame = app.state::<keepdeck_window::infrastructure::WindowFrame>();
+            window_frame::freeze_terminals(&frame, core.clone());
+            app.manage(core);
             app.manage(sessions);
             app.manage(roles);
             // The CLI bridge: agents report their session ids through this
@@ -362,6 +394,14 @@ fn compose<R: tauri::Runtime>(
             app_updater::app_update_check,
             app_updater::app_update_install,
             app_updater::app_update_discard,
+            arrangement::arrangement_feed,
+            arrangement::arrangement_ask,
+            arrangement::arrangement_subscribe,
+            arrangement::arrangement_frame,
+            arrangement::arrangement_tile,
+            arrangement::arrangement_track,
+            arrangement::arrangement_zones,
+            window_frame::window_subscribe,
             agents::agents_detect,
             agents::agents_probe_version,
             artifacts::artifacts_enable,
@@ -550,20 +590,55 @@ mod tests {
     #[test]
     fn the_app_composes_on_the_test_runtime() {
         let home = tempfile::tempdir().unwrap();
-        mock_app(home.path());
+        mock_app(home.path(), test_app::screens);
     }
 
-    /// The app as `compose` builds it, on Tauri's test runtime, owning `home`.
-    fn mock_app(home: &Path) -> tauri::App<tauri::test::MockRuntime> {
-        let crate::single::Admission::This(owned) = crate::single::enter(home) else {
-            panic!("a free home")
-        };
+    /// The app as `compose` builds it, on Tauri's test runtime, owning
+    /// `home`, its window built among `screens`.
+    pub(crate) fn mock_app(
+        home: &Path,
+        screens: impl Fn(
+                &tauri::AppHandle<tauri::test::MockRuntime>,
+            ) -> Vec<keepdeck_window::domain::frame::Screen>
+            + Send
+            + Sync
+            + 'static,
+    ) -> tauri::App<tauri::test::MockRuntime> {
         let window = |_: &tauri::AppHandle<_>| -> Box<dyn terminal_core::WindowDisplay> {
             Box::new(terminal_core::recording::RecordingWindow::new(|_| ()))
         };
-        compose(tauri::test::mock_builder(), |_| Ok(()), owned, window)
-            .build(tauri::test::mock_context(tauri::test::noop_assets()))
-            .expect("the app builds on the test runtime")
+        mock_app_showing(home, window, screens)
+    }
+
+    /// The app as `compose` builds it, on Tauri's test runtime, owning
+    /// `home`, its window built among `screens` and its terminals shown on
+    /// the display `window` says.
+    pub(crate) fn mock_app_showing(
+        home: &Path,
+        window: impl FnOnce(
+                &tauri::AppHandle<tauri::test::MockRuntime>,
+            ) -> Box<dyn terminal_core::WindowDisplay>
+            + Send
+            + 'static,
+        screens: impl Fn(
+                &tauri::AppHandle<tauri::test::MockRuntime>,
+            ) -> Vec<keepdeck_window::domain::frame::Screen>
+            + Send
+            + Sync
+            + 'static,
+    ) -> tauri::App<tauri::test::MockRuntime> {
+        let crate::single::Admission::This(owned) = crate::single::enter(home) else {
+            panic!("a free home")
+        };
+        compose(
+            tauri::test::mock_builder(),
+            |_| Ok(()),
+            owned,
+            window,
+            screens,
+        )
+        .build(test_app::context())
+        .expect("the app builds on the test runtime")
     }
 
     /// The app's exit stops the plugins' rpc servers with the rest of what it
@@ -574,19 +649,12 @@ mod tests {
     #[test]
     fn the_app_s_exit_stops_the_plugins_rpc_servers() {
         let home = tempfile::tempdir().unwrap();
-        let app = mock_app(home.path());
+        let app = mock_app(home.path(), test_app::screens);
         let handle = app.handle().clone();
-        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
-            .build()
-            .expect("the window");
 
-        app.run(move |app, event| {
-            if let tauri::RunEvent::Ready = event {
-                // Its one window goes: the test runtime's way out.
-                window.destroy().expect("the window goes");
-            }
-            on_run_event(app, event);
-        });
+        // Its one window, the one its machine built, goes: the test
+        // runtime's way out.
+        test_app::run_with_main_window(app, |_, _| (), on_run_event);
 
         let server = serde_json::from_value(serde_json::json!({
             "id": "server",
@@ -805,7 +873,7 @@ mod tests {
         "Lifecycle",
         // `let sessions = … SessionMachine::start() …; app.manage(sessions);`
         "SessionMachine",
-        // `app.manage(terminal_core::TerminalCore::new(sessions.clone(), …));`
+        // `let core = terminal_core::TerminalCore::new(sessions.clone(), …); … app.manage(core);`
         "TerminalCore",
         // `let gate = forgotten::Gate::new(forgetting); … app.manage(gate);`
         "Gate",
@@ -813,6 +881,10 @@ mod tests {
         "TasksState",
         // `let roles = … roles::RolesState::start() …; app.manage(roles);`
         "RolesState",
+        // `arrangement::start(app)?`: `app.manage(… Arrangement::start_at(&home, reference()) …)`
+        "Arrangement",
+        // `window_frame::start(app, screens)?`: `app.manage(machine)` of `WindowFrame::start_at(&home, control)`
+        "WindowFrame",
     ];
 
     /// The final path segment of a type expression: `crate::artifacts::

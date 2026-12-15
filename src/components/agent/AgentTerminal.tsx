@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
+import type { HoleForm } from "../../ipc/generated/terminal/HoleForm";
 import { useTerminalTitle } from "../../app/useTerminalTitle";
 import { TerminalHole } from "../terminal/TerminalHole";
 import { TerminalLaunching } from "../terminal/TerminalLaunching";
@@ -14,6 +15,9 @@ export interface AgentTerminalProps {
   /** The pane's working directory, which a path link in its terminal opens
    * relative to: none for the app's. */
   cwd?: string | null;
+  /** The form its terminal is counted in cells by — its tile's hole's —
+   * or none, counted by its hole's box. */
+  form: HoleForm | null;
   /** Whether this pane is currently on screen (active workspace, not hidden). */
   visible: boolean;
   /** The highlighted pane — its terminal takes the keyboard while on screen. */
@@ -50,6 +54,7 @@ export function AgentTerminal({
   paneId,
   session,
   cwd = null,
+  form,
   visible,
   selected,
   keyboardFocusEnabled,
@@ -71,7 +76,7 @@ export function AgentTerminal({
 
   return (
     <>
-      {session !== null && <TerminalHole key={session} session={session} input keyboard={keyboard} cwd={cwd} />}
+      {session !== null && <TerminalHole key={session} session={session} input form={form} keyboard={keyboard} cwd={cwd} />}
       {launching && <TerminalLaunching startupSince={startupSince} startupSlow={startupSlow} onForkStalled={onForkStalled} />}
     </>
   );

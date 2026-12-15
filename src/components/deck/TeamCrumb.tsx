@@ -9,14 +9,15 @@ import { useInlineRename } from "../../ui/useInlineRename";
 import { teamMenuActions } from "./teamMenuActions";
 
 /**
- * The bar's crumb for the team on screen: its name, the branch it works on,
- * and its ⋯ — the very lines its card's menu offers (`teamMenuView`),
- * performed through the same mapping, so the two cannot drift. A rename
- * from the menu (or a double-click, as on the card) edits the name where it
- * stands.
+ * The bar's crumb for the team on screen: its name, the mark of the
+ * person's own layout while it stands, the branch it works on, and its ⋯ —
+ * the very lines its card's menu offers (`teamMenuView`), performed through
+ * the same mapping, so the two cannot drift. A rename from the menu (or a
+ * double-click, as on the card) edits the name where it stands.
  */
 export function TeamCrumb({
   name,
+  mark,
   branch,
   menu,
   onAddMember,
@@ -25,6 +26,7 @@ export function TeamCrumb({
   onSuspend,
   onDisband,
   onRetry,
+  onShape,
 }: Extract<BarLevel, { kind: "team" }>) {
   // One crumb, one team: the key is constant, the caller keys the crumb.
   const rename = useInlineRename((_key, next) => onRename(next));
@@ -35,6 +37,7 @@ export function TeamCrumb({
     suspend: onSuspend,
     disband: onDisband,
     retry: onRetry,
+    shape: onShape,
   });
   return (
     <>
@@ -51,6 +54,13 @@ export function TeamCrumb({
             onDoubleClick={() => rename.start("team", name)}
           >
             {name}
+          </span>
+        </Tooltip>
+      )}
+      {mark !== null && (
+        <Tooltip tip={mark.tip} delayMs={BAR_TIP_DELAY_MS}>
+          <span className="deck__team-mark" role="img" aria-label={mark.tip}>
+            {mark.glyph}
           </span>
         </Tooltip>
       )}

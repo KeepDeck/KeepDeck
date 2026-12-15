@@ -8,10 +8,12 @@ import {
 import { useAgentDialog } from "./useAgentDialog";
 import { useAgentRunView } from "./useAgentRunView";
 import { useAgents } from "./useAgents";
+import { useArrangementSnapshot } from "./useArrangementSnapshot";
 import type { AppRuntime } from "./runtime";
 import { useAppCloseFlow, useApplicationUiBinding } from "./useApplicationUi";
 import { useContributions, useInstalledPlugins, unavailableAgentReasons } from "../plugins";
 import { useDeck } from "./useDeck";
+import { useDeckDragCancel } from "./useDeckDragCancel";
 import { useDragDrop } from "./useDragDrop";
 import { useGitHead } from "./useGitHead";
 import { useMenuHotkeys } from "./useMenuHotkeys";
@@ -39,12 +41,8 @@ import { tasksDoorOpen } from "./tasks/door";
 import {
   closeHotkeyTarget,
   findWorkspace,
-  maximizeHotkeyTarget,
   paneHasProcess,
-  paneHotkeyTarget,
   openTeamOf,
-  paneInFront,
-  resolveSelectedPaneId,
   stagePanes,
   visibleWorkspaces,
   type SpawnConfig,
@@ -57,17 +55,21 @@ import type { AppInfo } from "../ipc/app";
 import { previewIntent } from "../ipc/lifecycle";
 import { readAppInfo } from "./appInfo";
 import { layering, statsDeepLinkOnScreen, tasksBoardOnScreen } from "../presentation/layering";
+import type { ShapeAsk } from "../presentation/stage/afterShape";
+import { dockFactsOf, dockShown } from "../presentation/stage/dockColumn";
+import { maximizeHotkeyTarget, paneHotkeyTarget } from "../presentation/stage/hotkeyTargets";
+import { paneInFront, resolveSelectedPaneId } from "../presentation/stage/onStage";
 import { anyOverlayCovers, subscribeOverlayCover } from "./overlayCover";
 import { log } from "../ipc/log";
 import { pluginCrashes, subscribePluginCrashes } from "./pluginHealth";
 import { usePluginSurfaces } from "./usePluginSurfaces";
 import { addTeamDoorOpen, bellDoorOpen, dockDoorOpen, memberDoor } from "./doors";
 import { BAR_WORDS, type BarLevel } from "../presentation/barView";
-import type { WorkspaceCrumbView } from "../presentation/workspaceCrumbView";
+import { layoutMark, type WorkspaceCrumbView } from "../presentation/workspaceCrumbView";
 import { stripView } from "../presentation/stripView";
 import { needsYouRows, type NeedsYouRow } from "../presentation/needsYouView";
 import { teamBranchOf, teamHead } from "../presentation/teamCardView";
-import { teamMenuView } from "../presentation/teamMenuView";
+import { teamMenuView, teamShapeOf } from "../presentation/teamMenuView";
 import { pickFolder } from "../ipc/dialogs";
 import { useWelcomeFlow } from "./useWelcomeFlow";
 import { useArchiveFlow } from "./useArchiveFlow";
@@ -93,6 +95,9 @@ export function useAppController(runtime: AppRuntime) {
       });
   }, []);
   const deck = useDeck(runtime.deckStore);
+  // The arrangement machine's last snapshot: each team's shape, which a
+  // team's ⋯ offers the shape's lines by.
+  const arrangement = useArrangementSnapshot(runtime.arrangementFeed);
   const paneViewActions = runtime.paneViewActions;
   const { agents, loading: agentsLoading } = useAgents();
   const installedPlugins = useInstalledPlugins(pluginHost);
@@ -101,7 +106,6 @@ export function useAppController(runtime: AppRuntime) {
     [installedPlugins],
   );
   const settings = useSettings();
-  const dockMode = settings?.dockMode ?? DEFAULT_SETTINGS.dockMode;
   const { restoring, frozen } = usePersistence(runtime.deckPersistence);
   const [frozenAck, setFrozenAck] = useState(false);
   const spawnCtx = useSpawnContext(runtime.spawnContext);
@@ -210,9 +214,14 @@ export function useAppController(runtime: AppRuntime) {
     deck.selectPane(deck.activeId, paneId);
   useDragDrop(focusDroppedPane);
   usePaneDrag(focusDroppedPane);
+  useDeckDragCancel(runtime.deckStore);
   const active = findWorkspace(deck.workspaces, deck.activeId) ?? null;
   const activeView = deck.viewOf(deck.activeId);
-  const dockOpen = activeView.dock ?? false;
+  // The active workspace's dock, read as whoever asks of a workspace's
+  // dock reads it (`dockFactsOf`): its tabs are the ones plugins
+  // contribute.
+  const dockFacts = dockFactsOf(activeView, pluginDockTabs.length, settings);
+  const dockOpen = dockFacts.open;
   const showForm = presence.formOpen;
   // Resolved over the stage's slice: a highlight is only ever on a pane of
   // the open team.
@@ -227,6 +236,9 @@ export function useAppController(runtime: AppRuntime) {
     selectedPaneId,
     open: dockOpen,
   });
+  // How the active workspace's dock is drawn — beside the stage, over it, or
+  // not at all — for the render and for `layering` alike.
+  const dock = dockShown(dockFacts);
   const activeCount = active?.panes.length ?? 0;
   // The team in front of the person, or none at the team cards.
   const openTeam = active ? openTeamOf(active, activeView) : undefined;
@@ -239,9 +251,7 @@ export function useAppController(runtime: AppRuntime) {
     statsOpen: modal.statsOpen,
     statsTab: modal.statsTab,
     tasksOpen: modal.tasksOpen,
-    dockMode,
-    dockTabs: dockTabs.length,
-    hasActive: !!active,
+    dock,
     overlayCovers,
   });
   // The one door to another member, for the bar, ⌘T and the cards alike.
@@ -317,7 +327,7 @@ export function useAppController(runtime: AppRuntime) {
   const needsYou = {
     rows: needsYouRows(shownWorkspaces, paneActivities, agents),
     onOpen: (row: NeedsYouRow) =>
-      runtime.application.activatePane(row.wsId, row.paneId),
+      runtime.application.showPane(row.wsId, row.paneId),
   };
   useMenuHotkeys({
     newWorkspace: () => {
@@ -342,8 +352,7 @@ export function useAppController(runtime: AppRuntime) {
       const target = closeHotkeyTarget(
         deck.workspaces,
         deck.activeId,
-        deck.viewByWs,
-        agents,
+        paneHotkeyTarget(deck.workspaces, deck.activeId, deck.viewByWs, agents),
       );
       if (!target) return;
       if (target.kind === "workspace")
@@ -364,6 +373,12 @@ export function useAppController(runtime: AppRuntime) {
         const why = suspendResultText(result, target.label);
         if (why !== null) pushAlert("Can't suspend this agent", why);
       });
+    },
+    // The agent a chord acts on, minimized by the one door every minimize
+    // goes through — the application's to ask.
+    minimizeAgent: () => {
+      if (windows.modal) return;
+      runtime.application.minimizeAgent();
     },
     toggleMaximize: () => {
       if (windows.modal) return;
@@ -389,7 +404,7 @@ export function useAppController(runtime: AppRuntime) {
     workspaces: () => deck.workspaces,
     blocked: (paneId) => paneId in runView.blocked,
     closeStats: modal.closeStats,
-    activatePane: runtime.application.activatePane,
+    showPane: runtime.application.showPane,
   });
   /** A team row of the slid-open strip: that team, in its workspace. */
   const handleEnterTeam = runtime.application.activateTeam;
@@ -419,12 +434,14 @@ export function useAppController(runtime: AppRuntime) {
     renameAsked: renameAsk === shownWs.id,
     onRenameAsked: () => setRenameAsk(null),
     // Inside a team the name is the way back up to the cards.
-    onUp: openTeam ? () => deck.closeTeam(shownWs.id) : null,
+    onUp: openTeam ? () => void runtime.stageActions.leaveTeam(shownWs.id) : null,
   };
 
   if (restoring || !spawnCtx || !settings) {
     return { ready: false as const };
   }
+  /** The open team's shape, as the arrangement's snapshot says it. */
+  const openShape = openTeam ? teamShapeOf(arrangement, openTeam.id) : null;
   /** The bar's level, composed HERE like every other door: whether a
    * control exists is a policy about the app's state, and the bar's whole
    * say in it is a null check. */
@@ -434,6 +451,7 @@ export function useAppController(runtime: AppRuntime) {
           kind: "team",
           teamId: openTeam.id,
           name: openTeam.name,
+          mark: layoutMark(openShape),
           branch: teamBranchOf(openTeam, teamHead(openTeam, gitHeads)),
           canAddMember,
           addMemberTitle: barMemberDoor?.refusal ?? BAR_WORDS.addMemberLabel,
@@ -441,12 +459,19 @@ export function useAppController(runtime: AppRuntime) {
             if (canAddMember) void agentFlow.openFor(active, { kind: "member", teamId: openTeam.id });
           },
           // The card's very lines, through the same doors the card's take.
-          menu: teamMenuView(active, openTeam, orchestrator.teamActs(active.id, openTeam.id), "crumb"),
+          menu: teamMenuView(
+            active,
+            openTeam,
+            orchestrator.teamActs(active.id, openTeam.id),
+            "crumb",
+            openShape,
+          ),
           onRename: (name: string) => deck.renameTeam(active.id, openTeam.id, name),
           onResume: () => runtime.application.resumeTeam(active.id, openTeam.id),
           onSuspend: () => teamSuspendFlow.request(active.id, openTeam.id),
           onDisband: () => closeFlow.requestDisbandTeam(active.id, openTeam.id),
           onRetry: () => runtime.application.retryProvisioning(active.id, openTeam.id),
+          onShape: (ask: ShapeAsk) => void paneViewActions.shapeTeam(active.id, openTeam.id, ask),
         }
       : {
           kind: "teams",
@@ -462,11 +487,16 @@ export function useAppController(runtime: AppRuntime) {
     agents,
     agentsLoading,
     alertSeq,
+    arrangement,
     barLevel,
     canOpenDialog,
     closeFlow,
     archiveFlow,
     teamSuspendFlow,
+    /** The hint over the deck: the plaque's Undo, the stage's writer's. */
+    hintHost: {
+      onUndo: runtime.stageActions.undoPlaque,
+    },
     /** A mark's right-click menu: the crumb's acts, for any workspace in
      * the strip — a rename goes to the crumb, where the name is. */
     markActs: {
@@ -510,14 +540,13 @@ export function useAppController(runtime: AppRuntime) {
         deck.selectWorkspace(ws.id);
         void agentFlow.openFor(ws, { kind: "new-team" });
       },
-      /** A worktree's team, from its row: its workspace on screen, the team
-       * open, the window let go. */
+      /** A worktree's team, from its row: the window let go, the team
+       * open, its workspace on screen — as any team is activated. */
       onOpenTeam: (wsId: string, teamId: string) => {
         const ws = findWorkspace(deck.workspaces, wsId);
         if (!ws || ws.archived) return;
         modal.closeWorkspaces();
-        deck.selectWorkspace(wsId);
-        deck.openTeam(wsId, teamId);
+        runtime.application.activateTeam(wsId, teamId);
       },
       onUpdate: (wsId: string, patch: WorkspacePatch): WorkspaceUpdateResult => {
         const ws = findWorkspace(deck.workspaces, wsId);
@@ -527,7 +556,7 @@ export function useAppController(runtime: AppRuntime) {
     },
     deck,
     dismissAlert,
-    dockMode,
+    dock,
     dockOpen,
     dockTabs,
     error,

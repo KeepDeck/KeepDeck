@@ -12,10 +12,7 @@
     "windows": [
       {
         "title": "KeepDeck",
-        "width": 1280,
-        "height": 800,
-        "minWidth": 800,
-        "minHeight": 500,
+        "create": false,
         "backgroundColor": "#0a0a0b"
       }
     ],

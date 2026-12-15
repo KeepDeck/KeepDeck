@@ -21,9 +21,11 @@ import {
 } from "./notificationNavigation";
 import type { AgentOrchestrator } from "./agentOrchestrator";
 import type { PaneInputFocusPort } from "../presentation/paneInputFocusController";
-import type { PaneViewPort } from "../presentation/paneViewActions";
+import { createPaneActivation } from "../presentation/paneViewActions";
+import { paneHotkeyTarget } from "../presentation/stage/hotkeyTargets";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
 import { askForTeamBack } from "./resumeOutcome";
+import type { StageActions } from "./stageActions";
 
 /** The plugin side the controller drives: the one bootstrap at start, and
  * a plugin's dock tab revealed for its notification. */
@@ -44,6 +46,7 @@ export type ApplicationOrchestrator = Pick<
   | "restore"
   | "reachOf"
   | "updateWorkspace"
+  | "startFresh"
 >;
 
 export interface ApplicationUi {
@@ -66,12 +69,24 @@ export interface ApplicationController {
   selectWorkspace(id: string): void;
   /** Put the person inside a team: its workspace on screen, the team open
    * on the stage. One named operation rather than two calls from a view —
-   * the `activatePane` precedent — because the order is policy, not
-   * rendering. */
+   * the `showPane` precedent — because the order is policy, not
+   * rendering. The workspace comes forward once the team is open; a team
+   * the stage did not open brings nothing forward. */
   activateTeam(wsId: string, teamId: string): void;
-  /** Bring one agent in front of the person: its workspace on screen, the
-   * pane revealed, selected and taking the keyboard. */
-  activatePane(wsId: string, paneId: string): void;
+  /** Show one agent to the person, on every path a person takes to it — a
+   * tray chip, a notification, needs-you, statistics, the voice: the pane
+   * shown on its stage, then its workspace on screen and the pane selected
+   * and taking the keyboard — once the show is written; a show the stage
+   * did not write goes no further. */
+  showPane(wsId: string, paneId: string): void;
+  /** View ▸ Minimize Agent: the agent the chords act on
+   * (`paneHotkeyTarget`) minimized through the stage's one door, which says
+   * its own refusal in the hint channel. Nothing with no agent to act on. */
+  minimizeAgent(): void;
+  /** Start a pane whose team's folder is gone afresh on the workspace's
+   * root team, and show it to the person once the machine took it there.
+   * A refusal shows nothing: the pane's card already says why. */
+  startFresh(wsId: string, paneId: string, role?: string): void;
   openNotification(notification: Notification): void;
   createWorkspace(config: SpawnConfig): void;
   /** Retry a team's failed worktree create, saying the machine's refusal. */
@@ -100,7 +115,9 @@ export interface ApplicationControllerDeps {
   plugins: ApplicationPlugins;
   orchestrator: ApplicationOrchestrator;
   paneInputFocus: PaneInputFocusPort;
-  paneView: PaneViewPort;
+  /** The stage's writer: a team entered, a pane shown, revealed or
+   * minimized. */
+  stage: Pick<StageActions, "enterTeam" | "show" | "reveal" | "minimize">;
   skills: SkillsLibrary;
   mcpLibrary: McpLibrary;
   /** The registry to contribute the core command set to; the process-wide one
@@ -123,7 +140,7 @@ export function createApplicationController({
   plugins,
   orchestrator,
   paneInputFocus,
-  paneView,
+  stage,
   skills,
   mcpLibrary,
   registry = commands,
@@ -150,25 +167,27 @@ export function createApplicationController({
     if (why !== null) ui?.pushAlert(title, why);
   };
 
+  /** A workspace came on screen — chosen, or brought by the stage's write
+   * that shows a pane in it, once that write is done (`onScreen`): the form
+   * of a new workspace closes. */
+  const cameOnScreen = (onScreen: boolean) => {
+    if (onScreen) ui?.setCreating(false);
+  };
+
   const selectWorkspace = (id: string) => {
     actions.selectWorkspace(id);
-    ui?.setCreating(false);
+    cameOnScreen(true);
   };
 
-  // The team opens FIRST, then its workspace comes forward: `openTeam`
-  // names the workspace it acts on, so the right team is already open when
-  // the stage appears and no frame shows another on the way through.
-  const activateTeam = (wsId: string, teamId: string) => {
-    actions.openTeam(wsId, teamId);
-    selectWorkspace(wsId);
-  };
-
-  const activatePane = (wsId: string, paneId: string) => {
-    selectWorkspace(wsId);
-    paneView.revealPane(wsId, paneId);
-    actions.selectPane(wsId, paneId);
-    paneInputFocus.requestFocus(paneId);
-  };
+  // The order a team or a pane comes in front of the person in is the
+  // presentation's; this owner only gives it the stage and the workspace on
+  // screen.
+  const activation = createPaneActivation(stage, { selectWorkspace }, paneInputFocus);
+  const activateTeam = (wsId: string, teamId: string) => void activation.activateTeam(wsId, teamId);
+  // A pane's workspace comes on screen by the stage's write that brings the
+  // pane, as a chosen one does.
+  const showPane = (wsId: string, paneId: string) => void activation.showPane(wsId, paneId).then(cameOnScreen);
+  const revealPane = (wsId: string, paneId: string) => void activation.revealPane(wsId, paneId).then(cameOnScreen);
 
   return {
     start() {
@@ -180,7 +199,8 @@ export function createApplicationController({
         agents: () => ui?.agents() ?? [],
         activityOf,
         reachOf: orchestrator.reachOf,
-        activatePane,
+        showPane,
+        revealPane,
         requestCloseAgent: (wsId, paneId, label) =>
           requireUi().requestCloseAgent(wsId, paneId, label),
         suspendAgent: orchestrator.suspend,
@@ -214,7 +234,21 @@ export function createApplicationController({
 
     activateTeam,
 
-    activatePane,
+    showPane,
+
+    minimizeAgent() {
+      const { workspaces, activeId, viewByWs } = deck.getSnapshot();
+      const target = paneHotkeyTarget(workspaces, activeId, viewByWs, ui?.agents() ?? []);
+      if (target) void stage.minimize(target.wsId, target.paneId);
+    },
+
+    // The machine answers once the pane is on the root's team: the show
+    // finds it there.
+    startFresh(wsId, paneId, role) {
+      void orchestrator.startFresh(wsId, paneId, role).then((outcome) => {
+        if (outcome.kind === "accepted") showPane(wsId, paneId);
+      });
+    },
 
     openNotification(notification) {
       switch (notification.source.type) {
@@ -227,7 +261,7 @@ export function createApplicationController({
           );
           if (!target) return;
           if (target.panes.some((pane) => pane.id === paneId)) {
-            activatePane(target.id, paneId);
+            showPane(target.id, paneId);
           } else {
             selectWorkspace(target.id);
           }

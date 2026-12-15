@@ -1,9 +1,10 @@
 /* THE float shell — the one look of everything that floats over the deck:
-   dialogs, popovers, menus, tooltips, the hint and the find bar over a
-   terminal, a drag's label. Float surface, the seam edge, and the float
-   shadow (whose black ring outside the edge is the other half of it,
-   tokens.css). Radius is NOT here: it is the kind's (dialog, pop, control),
-   stated by each site.
+   dialogs, popovers, menus, tooltips, the hint over the deck, the hint and
+   the find bar over a terminal, a drag's label, the chip of a tile moved
+   by its header. Float surface, the seam edge, and the float shadow (whose
+   black ring outside the edge is the other half of it, tokens.css). Radius
+   is NOT here: it is the kind's (dialog, pop, control), stated by each
+   site.
 
    It was hand-copied into thirteen sheets and drifted — two tooltips on
    tile, two edges on seam-strong. Host shells are named here; plugins and
@@ -24,7 +25,9 @@
 .tasks__row--ghost,
 .stats__chart-tip,
 .pane-hint,
+.hint-host__hint,
 .find-bar,
+.deck__move-chip,
 .pane-drag-ghost {
   border: 1px solid var(--kd-seam);
   background-color: var(--kd-float);

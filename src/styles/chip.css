@@ -13,8 +13,8 @@
    that sits beside centered pills/glyphs: chip labels and the bare
    pane/stand-in titles (.pane__title, .minimized__title consume it from
    their sheets). Two kinds of neighbors stay un-nudged ON PURPOSE:
-   uppercase-only labels (.deck__tray-label — cap height has no x-height
-   droop to compensate) and boxed controls (.pane__rename — its text must
+   uppercase-only labels (.minimized-overflow__header — cap height has no
+   x-height droop to compensate) and boxed controls (.pane__rename — its text must
    stay centered inside its own symmetric border, not the row's). */
 :root {
   --text-optical-nudge: -1px;

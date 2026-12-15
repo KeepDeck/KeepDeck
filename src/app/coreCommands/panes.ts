@@ -1,9 +1,11 @@
-import type { CommandRegistry } from "../../domain/commands";
+import type { CommandRegistry, CommandSource } from "../../domain/commands";
 import { paneDisplayTitle, teamOfPane } from "../../domain/deck";
 import { inputTerminal } from "../../ipc/terminal";
+import { commandAsker } from "../asker";
 import { livePaneSession } from "../ptyManager";
 import { refusalText } from "../../presentation/lifecycleWords";
 import { resumeOutcomeText } from "../../presentation/resumeWords";
+import { personAsked } from "../../presentation/stage/landing";
 import { suspendResultText } from "../../presentation/suspendWords";
 import { requiredStr, str, text } from "./args";
 import type { CoreCommandDeps } from ".";
@@ -16,8 +18,16 @@ import { targetPane, targetWorkspace } from "./targets";
  */
 export function registerPaneCommands(
   registry: CommandRegistry,
-  deps: Pick<CoreCommandDeps, "deck" | "agents" | "activatePane" | "requestCloseAgent" | "suspendAgent" | "resumeAgent" | "reachOf">,
+  deps: Pick<CoreCommandDeps, "deck" | "agents" | "showPane" | "revealPane" | "requestCloseAgent" | "suspendAgent" | "resumeAgent" | "reachOf">,
 ): (() => void)[] {
+  /** A pane brought in front of the person as its caller asks: the
+   * person's call — through a plugin, the voice — shows it, as a tray chip
+   * does; an agent's, or an outside call no pane on the deck holds,
+   * reveals it. */
+  const bringForward = (source: CommandSource, wsId: string, paneId: string) => {
+    const shown = personAsked(commandAsker(source, deps.deck().workspaces)?.kind);
+    (shown ? deps.showPane : deps.revealPane)(wsId, paneId);
+  };
   return [
     registry.register({
       id: "pane.target",
@@ -52,14 +62,14 @@ export function registerPaneCommands(
           description: "Workspace name or id; the active one when omitted",
         },
       ],
-      run: (args) => {
+      run: (args, source) => {
         const deck = deps.deck();
         const ws = targetWorkspace(deck, str(args, "workspace"));
         // `agent` is required here (unlike every other command in this set,
         // where the selected pane is the default), so a blank one must be
         // refused rather than resolve to the pane already focused.
         const pane = targetPane(deck, deps.agents(), ws, requiredStr(args, "agent"));
-        deps.activatePane(ws.id, pane.id);
+        bringForward(source, ws.id, pane.id);
         return { workspaceId: ws.id, paneId: pane.id };
       },
     }),
@@ -182,7 +192,7 @@ export function registerPaneCommands(
           description: "Select the target pane and return keyboard focus to it",
         },
       ],
-      run: async (args) => {
+      run: async (args, source) => {
         // Validate the mode up front: a misspelled value must NOT silently
         // fall through to paste — that is the exact [Pasted…] collapse this
         // command's type mode exists to avoid (args-validation philosophy,
@@ -216,7 +226,7 @@ export function registerPaneCommands(
             ? "noTerminal"
             : await inputTerminal(session, mode === "type" ? { kind: "text", text: payload, submit, by: "deck" } : { kind: "paste", text: payload, submit, by: "deck" });
         if (took !== "taken") throw new Error("the pane has no live session");
-        if (args.focusInput === true) deps.activatePane(ws.id, pane.id);
+        if (args.focusInput === true) bringForward(source, ws.id, pane.id);
         return { workspaceId: ws.id, paneId: pane.id };
       },
     }),

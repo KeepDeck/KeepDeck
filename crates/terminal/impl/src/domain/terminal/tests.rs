@@ -399,6 +399,160 @@ fn after_an_exit_a_resize_shows_and_waits_for_nothing() {
     assert_eq!(settle_timer(&terminal), None);
 }
 
+/// `by` freezes the size, or no longer.
+fn freeze(by: FreezeBy, on: bool) -> Event {
+    Event::Freeze { by, on }
+}
+
+#[test]
+fn a_frozen_size_is_only_remembered_and_the_program_hears_nothing() {
+    for by in [FreezeBy::Window, FreezeBy::Gesture] {
+        let mut terminal = started();
+        assert_eq!(on(&mut terminal, freeze(by, true)), [], "{by:?}");
+        assert_eq!(on(&mut terminal, Event::Resized(WIDE)), [], "{by:?}");
+        assert_eq!(on(&mut terminal, Event::Resized(NARROW)), [], "{by:?}");
+        assert_eq!(settle_timer(&terminal), None, "{by:?}: nothing waits");
+    }
+
+    // Frozen while a size waits: its wait is no longer owed.
+    let mut terminal = started();
+    on(&mut terminal, Event::Resized(WIDE));
+    assert!(settle_timer(&terminal).is_some());
+    assert_eq!(on(&mut terminal, freeze(FreezeBy::Window, true)), []);
+    assert_eq!(settle_timer(&terminal), None, "the wait is dropped");
+}
+
+#[test]
+fn the_last_reason_lifted_waits_for_quiet_anew_then_resizes_once() {
+    let mut terminal = started();
+    on(&mut terminal, freeze(FreezeBy::Window, true));
+    on(&mut terminal, Event::Resized(WIDE));
+    on(&mut terminal, Event::Resized(NARROW));
+    assert_eq!(on(&mut terminal, freeze(FreezeBy::Window, false)), []);
+    let attempt = settle_timer(&terminal).expect("the size remembered waits");
+    assert_eq!(
+        on(&mut terminal, Event::Settled(attempt)),
+        [
+            Effect::Resize(NARROW),
+            Effect::PtySize(NARROW),
+            Effect::Show
+        ],
+        "the last size, once"
+    );
+    assert_eq!(settle_timer(&terminal), None);
+}
+
+#[test]
+fn a_lift_at_the_size_the_terminal_has_does_nothing() {
+    let mut terminal = started();
+    on(&mut terminal, freeze(FreezeBy::Gesture, true));
+    on(&mut terminal, Event::Resized(WIDE));
+    on(&mut terminal, Event::Resized(START));
+    assert_eq!(on(&mut terminal, freeze(FreezeBy::Gesture, false)), []);
+    assert_eq!(settle_timer(&terminal), None, "nothing to wait for");
+}
+
+#[test]
+fn two_reasons_hold_until_both_are_lifted() {
+    let mut terminal = started();
+    on(&mut terminal, freeze(FreezeBy::Window, true));
+    on(&mut terminal, freeze(FreezeBy::Gesture, true));
+    on(&mut terminal, Event::Resized(WIDE));
+    assert_eq!(on(&mut terminal, freeze(FreezeBy::Window, false)), []);
+    assert_eq!(settle_timer(&terminal), None, "the gesture still holds");
+    on(&mut terminal, Event::Resized(NARROW));
+    assert_eq!(settle_timer(&terminal), None, "the gesture still holds");
+    assert_eq!(on(&mut terminal, freeze(FreezeBy::Gesture, false)), []);
+    let attempt = settle_timer(&terminal).expect("both lifted");
+    assert_eq!(
+        on(&mut terminal, Event::Settled(attempt)),
+        [
+            Effect::Resize(NARROW),
+            Effect::PtySize(NARROW),
+            Effect::Show
+        ]
+    );
+}
+
+#[test]
+fn the_same_reason_again_or_one_not_given_lifted_changes_nothing() {
+    let mut terminal = started();
+    on(&mut terminal, freeze(FreezeBy::Window, true));
+    on(&mut terminal, Event::Resized(WIDE));
+    let before = terminal;
+    assert_eq!(on(&mut terminal, freeze(FreezeBy::Window, true)), []);
+    assert_eq!(terminal, before, "frozen once");
+    assert_eq!(on(&mut terminal, freeze(FreezeBy::Gesture, false)), []);
+    assert_eq!(terminal, before, "the gesture never froze it");
+    assert_eq!(settle_timer(&terminal), None, "the window still holds");
+
+    // Nothing frozen: a lift leaves the wait running as it runs.
+    let mut terminal = started();
+    on(&mut terminal, Event::Resized(WIDE));
+    let before = terminal;
+    assert_eq!(on(&mut terminal, freeze(FreezeBy::Window, false)), []);
+    assert_eq!(terminal, before, "the wait goes on, not anew");
+}
+
+#[test]
+fn a_wait_s_timer_that_fires_while_frozen_changes_nothing() {
+    let mut terminal = started();
+    on(&mut terminal, Event::Resized(WIDE));
+    let first = settle_timer(&terminal).expect("a wait runs");
+    on(&mut terminal, freeze(FreezeBy::Window, true));
+    let before = terminal;
+    assert_eq!(on(&mut terminal, Event::Settled(first)), [], "frozen");
+    assert_eq!(terminal, before);
+    on(&mut terminal, freeze(FreezeBy::Window, false));
+    let second = settle_timer(&terminal).expect("the lift's own wait");
+    assert_ne!(second, first, "a new wait, counted from the lift");
+    assert_eq!(on(&mut terminal, Event::Settled(first)), [], "a late one");
+    assert_eq!(
+        on(&mut terminal, Event::Settled(second)),
+        [Effect::Resize(WIDE), Effect::PtySize(WIDE), Effect::Show]
+    );
+}
+
+#[test]
+fn an_exited_terminal_holds_too_and_takes_the_size_at_once_on_the_lift() {
+    let mut terminal = started();
+    on(&mut terminal, Event::Exited);
+    on(&mut terminal, freeze(FreezeBy::Gesture, true));
+    assert_eq!(on(&mut terminal, Event::Resized(WIDE)), [], "held");
+    assert_eq!(settle_timer(&terminal), None, "no PTY to wait for");
+    assert_eq!(
+        on(&mut terminal, freeze(FreezeBy::Gesture, false)),
+        [Effect::Resize(WIDE), Effect::Show],
+        "at once: no PTY to tell"
+    );
+    assert_eq!(settle_timer(&terminal), None);
+
+    // While an update is held, nothing is shown: its Show does.
+    let mut terminal = held();
+    on(&mut terminal, Event::Exited);
+    on(&mut terminal, freeze(FreezeBy::Window, true));
+    on(&mut terminal, Event::Resized(WIDE));
+    assert_eq!(
+        on(&mut terminal, freeze(FreezeBy::Window, false)),
+        [Effect::Resize(WIDE)]
+    );
+}
+
+#[test]
+fn an_exit_while_frozen_keeps_the_size_remembered() {
+    let mut terminal = started();
+    on(&mut terminal, freeze(FreezeBy::Window, true));
+    on(&mut terminal, Event::Resized(WIDE));
+    assert_eq!(on(&mut terminal, Event::Exited), [], "no resize while held");
+    assert!(matches!(terminal, Terminal::Running { exited: true, .. }));
+    assert_eq!(settle_timer(&terminal), None, "no PTY to wait for");
+    assert_eq!(
+        on(&mut terminal, freeze(FreezeBy::Window, false)),
+        [Effect::Resize(WIDE), Effect::Show],
+        "the size remembered, at once"
+    );
+}
+
 #[test]
 fn a_second_exit_changes_nothing() {
     let mut terminal = Terminal::new(START);
@@ -436,6 +590,7 @@ fn a_released_terminal_takes_no_event() {
         Event::HoldOver(open),
         Event::Resized(WIDE),
         Event::Settled(open),
+        freeze(FreezeBy::Window, true),
         Event::Exited,
         Event::Release,
         Event::PageGone,

@@ -22,7 +22,7 @@ import {
   type Workspace,
 } from "../../domain/deck";
 import { seatOnRoot, testTeamId, type SeatedPane } from "../../domain/deck/teams/testSupport";
-import { memberDraft, roleRefused, type AgentDraft, type IntentOutcome, type Minted, type OwnerRefusal, type ResumeOutcome, type Site, type SuspendResult } from "../../domain/lifecycle";
+import { memberDraft, roleRefused, type AgentDraft, type IntentOutcome, type MemberAsker, type Minted, type OwnerRefusal, type ResumeOutcome, type Site, type SuspendResult } from "../../domain/lifecycle";
 import { seatsOnTeam, type TeamSeat } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
@@ -163,7 +163,6 @@ function fakeDeck(workspaces: Workspace[]) {
     activeId: workspaces[0]?.id ?? "",
     viewOf: vi.fn<CommandDeck["viewOf"]>(() => ({})),
     selectWorkspace: vi.fn<CommandDeck["selectWorkspace"]>(),
-    selectPane: vi.fn<CommandDeck["selectPane"]>(),
     renameTeam: vi.fn<CommandDeck["renameTeam"]>(),
   } satisfies CommandDeck;
   return deck;
@@ -184,10 +183,8 @@ export function setup(workspaces: Workspace[]) {
   const deck = fakeDeck(workspaces);
   const updateWorkspace = editDoor(deck);
   const requestCloseAgent = vi.fn();
-  const activatePane = vi.fn((wsId: string, paneId: string) => {
-    deck.selectWorkspace(wsId);
-    deck.selectPane(wsId, paneId);
-  });
+  const showPane = vi.fn<CoreCommandDeps["showPane"]>();
+  const revealPane = vi.fn<CoreCommandDeps["revealPane"]>();
   const activateTeam = vi.fn();
   const requestDisbandTeam = vi.fn();
   const retryProvisioning = vi.fn(
@@ -224,7 +221,7 @@ export function setup(workspaces: Workspace[]) {
   /** `pane` seated under `role` on team `teamId` of `landing` — the team
    * a new one when `fresh` — as the deck's cap and the catalog allow,
    * written into `ws`; or the refusal, with nothing written. */
-  const seat = (ws: Workspace, landing: Workspace, teamId: string, fresh: string | null, pane: AgentDraft, role: string): IntentOutcome => {
+  const seat = (ws: Workspace, landing: Workspace, teamId: string, fresh: string | null, pane: AgentDraft, role: string, asker: MemberAsker): IntentOutcome => {
     if (teamFull(landing, teamId)) return rejected({ kind: "teamFull" });
     const seated = roster.admit(seatsOnTeam(landing, teamId), [role]);
     if (seated.kind === "refused") {
@@ -235,16 +232,17 @@ export function setup(workspaces: Workspace[]) {
     const id = nextPaneId();
     ws.teams = landing.teams;
     // The member as the real door writes it — trimmed and sparse — under
-    // the address the catalog seated it with.
-    const { role: _asked, session: _none, ...kept } = memberDraft(pane, address);
+    // the address the catalog seated it with; its landing is the view's,
+    // never the pane's row.
+    const { role: _asked, session: _none, landing: _view, ...kept } = memberDraft(pane, address, asker);
     ws.panes.push({ id, ...kept, team: { teamId, role: address, roleId: seated.seats[0].roleId } });
     return accepted({ team: fresh, panes: [id] });
   };
-  const createPane = vi.fn(async ({ workspace: ref, pane, team, role }: CreatePaneRequest): Promise<IntentOutcome> => {
+  const createPane = vi.fn(async ({ workspace: ref, pane, team, role, asker }: CreatePaneRequest): Promise<IntentOutcome> => {
     const ws = lifetime(ref);
     if (!ws) return GONE;
     if (!ws.teams?.some((candidate) => candidate.id === team)) return rejected({ kind: "gone", what: "team" });
-    return seat(ws, ws, team, null, pane, role);
+    return seat(ws, ws, team, null, pane, role, asker);
   });
   /**
    * The team door, as a double: a team made at the site it asked for,
@@ -259,7 +257,7 @@ export function setup(workspaces: Workspace[]) {
     if (teamNameTaken(ws, teamName)) return rejected({ kind: "notTaken", what: "team" });
     const id = testTeamId(teamIdsOf(workspaces));
     const landing: Workspace = { ...ws, teams: [...(ws.teams ?? []), { id, name: teamName, location: locationAt(ws, site) }] };
-    if (member) return seat(ws, landing, id, id, member.pane, member.role);
+    if (member) return seat(ws, landing, id, id, member.pane, member.role, member.asker);
     ws.teams = landing.teams;
     return accepted({ team: id });
   });
@@ -302,7 +300,8 @@ export function setup(workspaces: Workspace[]) {
     agents: () => AGENTS,
     activityOf,
     reachOf,
-    activatePane,
+    showPane,
+    revealPane,
     requestCloseAgent,
     suspendAgent,
     resumeAgent,
@@ -328,7 +327,8 @@ export function setup(workspaces: Workspace[]) {
     roles,
     activityOf,
     reachOf,
-    activatePane,
+    showPane,
+    revealPane,
     requestCloseAgent,
     suspendAgent,
     resumeAgent,

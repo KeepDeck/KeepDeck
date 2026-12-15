@@ -1,8 +1,9 @@
 //! The app's terminal core: the window's terminals, which a Pane session's
 //! output is read into, the window's display they are shown on, and its
 //! doors for the page — the claim of a page life, the layout, the input,
-//! the copy, a view's search, the history's limit, the release. One for the app, managed;
-//! the spawn door hands it to the PTY feature as its `Screens`
+//! the copy, a view's search, the history's limit, the release — and what
+//! freezes the terminals' sizes, for the links that tell it. One for the
+//! app, managed; the spawn door hands it to the PTY feature as its `Screens`
 //! (`screens.rs`), the terminals write the clipboard through the clipboard
 //! plugin (`clipboard.rs`), and the display is attached below the window's
 //! page (`window.rs`; on macOS, `macos.rs`).
@@ -44,9 +45,10 @@ use keepdeck_terminal::domain::metrics::{CellMetrics, TextSize};
 use keepdeck_terminal::domain::pointer::CursorKind;
 use keepdeck_terminal::domain::search::{Findings, Search};
 use keepdeck_terminal::domain::selection::Select;
-use keepdeck_terminal::domain::terminal::HISTORY_ROWS;
+use keepdeck_terminal::domain::terminal::{FreezeBy, Frozen, HISTORY_ROWS};
 use keepdeck_terminal::domain::theme::TerminalTheme;
 use keepdeck_terminal::infrastructure::terminals::{Out, Terminals, Took};
+use keepdeck_terminal_api::CellFacts;
 use keepdeck_vt::Fact;
 use serde::Serialize;
 use tokio::sync::oneshot;
@@ -128,6 +130,10 @@ pub enum Unclaimed {
 /// it last.
 type FactSink = Box<dyn Fn(TerminalFact) + Send + Sync>;
 
+/// Where what the window's display says a hole's cells are counted with
+/// goes: in the app, the arrangement's machine.
+type CellSink = dyn Fn(CellFacts) + Send + Sync;
+
 /// The app's terminal core. Cheap to clone: every clone is the same core.
 #[derive(Clone)]
 pub struct TerminalCore {
@@ -137,8 +143,13 @@ pub struct TerminalCore {
     clipboard: Arc<dyn Clipboard>,
     /// How the window's display is attached, at the first claim.
     display: Arc<dyn WindowDisplay>,
+    /// Where what the display says a hole's cells are counted with goes.
+    cell_to: Arc<CellSink>,
     /// The window's terminals, once a page has claimed them.
     window: Arc<Mutex<Option<Window>>>,
+    /// What freezes the terminals' sizes, kept for the terminals the first
+    /// claim builds. Taken under the window's lock, after it.
+    frozen: Arc<Mutex<Frozen>>,
 }
 
 /// The window's terminals, where their facts go, and what the window's
@@ -152,26 +163,32 @@ struct Window {
 impl TerminalCore {
     /// No window's terminals yet: a Pane session opened before the page's
     /// claim is refused. Once built, they write `clipboard`, and are shown
-    /// on the display `display` attaches.
+    /// on the display `display` attaches; what that display says a hole's
+    /// cells are counted with goes to `cell_to`, in the call it says it in.
     pub fn new(
         sessions: SessionMachine,
         clipboard: Arc<dyn Clipboard>,
         display: Box<dyn WindowDisplay>,
+        cell_to: Box<CellSink>,
     ) -> TerminalCore {
         TerminalCore {
             sessions,
             clipboard,
             display: Arc::from(display),
+            cell_to: Arc::from(cell_to),
             window: Arc::default(),
+            frozen: Arc::default(),
         }
     }
 
     /// A page life claims the window's terminals, and every claim makes
     /// `facts` the window's one facts channel. The first claim builds them
-    /// in `theme`'s colours, with the default history, and attaches the
-    /// window's display to them at `text` — before it answers, so before
+    /// in `theme`'s colours, with the default history, frozen by what
+    /// freezes their sizes so far ([`TerminalCore::freeze`]), and attaches
+    /// the window's display to them at `text` — before it answers, so before
     /// the page's first layout; what the display says of itself as it
-    /// attaches goes to `facts`. Its failure is logged, and final: the
+    /// attaches goes to `facts`, and what a hole's cells are counted with
+    /// to where the core sends it. Its failure is logged, and final: the
     /// terminals run with no display. Every claim after it is a new page
     /// life, whose views are its own, and it hears what the display said
     /// as it stands; its theme and text are the first's, which no page life
@@ -203,8 +220,15 @@ impl TerminalCore {
                     outlet(Arc::clone(&facts)),
                 )
                 .map_err(|_| Unclaimed::NoThread)?;
+                for by in lock(&self.frozen).reasons() {
+                    terminals.freeze(by, true);
+                }
                 let terminals = Arc::new(terminals);
-                let told = WindowFacts::new(Arc::clone(&facts), Arc::clone(&terminals));
+                let told = WindowFacts::new(
+                    Arc::clone(&facts),
+                    Arc::clone(&terminals),
+                    Arc::clone(&self.cell_to),
+                );
                 if let Some(port) = self.display.attach(text, told.clone(), &terminals) {
                     terminals.attach(port);
                 }
@@ -225,6 +249,19 @@ impl TerminalCore {
     pub fn layout(&self, layout: Layout, views: &[ViewTerminal]) {
         if let Some(terminals) = self.terminals() {
             terminals.layout(layout, views);
+        }
+    }
+
+    /// `by` freezes the terminals' sizes from now, or no longer, as `on`
+    /// says: the window's terminals hear it once a page has claimed them,
+    /// and those the first claim builds start with every reason told
+    /// before it. What a frozen size means is the terminal feature's.
+    pub fn freeze(&self, by: FreezeBy, on: bool) {
+        let window = lock(&self.window);
+        let mut frozen = lock(&self.frozen);
+        *frozen = frozen.with(by, on);
+        if let Some(window) = &*window {
+            window.terminals.freeze(by, on);
         }
     }
 
@@ -377,12 +414,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// How the app's window attaches its display: below its page on macOS, and
-/// nowhere elsewhere.
+/// How the app's window attaches its display: below its page on macOS — the
+/// window the hook built, from its slot in `app`'s state — and nowhere
+/// elsewhere.
 pub fn window_display(app: &tauri::AppHandle) -> Box<dyn WindowDisplay> {
     #[cfg(target_os = "macos")]
     {
-        Box::new(macos::MacWindow::new(app.clone()))
+        use tauri::Manager as _;
+        let window = app.state::<crate::window_frame::MainWindow<tauri::Wry>>();
+        Box::new(macos::MacWindow::new(window.inner().clone()))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -411,9 +451,10 @@ pub fn term_claim(
     )
 }
 
-/// The page's layout of the terminal views, and each view's terminal and
-/// size in cells. A sync command: layouts reach the display in the order
-/// the page sends them.
+/// The page's layout of the terminal views, and each view's terminal and,
+/// for a tile's view, its hole's form — counted at the layout's stage area
+/// by the views themselves. A sync command: layouts reach the display in
+/// the order the page sends them.
 #[tauri::command]
 pub fn term_layout(
     core: tauri::State<'_, TerminalCore>,

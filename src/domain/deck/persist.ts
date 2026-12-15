@@ -453,10 +453,9 @@ function readWorkspace(value: unknown): Workspace | null {
     if (!pane) return null;
     panes.push(pane);
   }
-  // Every creation path clamps a TEAM to MAX_PANES and the grid renderer
-  // throws past it — the grid is the team's. An oversized (hand-edited)
-  // roster is an unusable document, so it quarantines like any other
-  // malformed shape instead of blanking the app on every launch.
+  // Every creation path clamps a TEAM to MAX_PANES, so an oversized
+  // (hand-edited) roster is a document no build wrote: it quarantines like
+  // any other malformed shape.
   const rosterSizes = new Map<string, number>();
   for (const pane of panes) {
     rosterSizes.set(pane.team.teamId, (rosterSizes.get(pane.team.teamId) ?? 0) + 1);

@@ -102,15 +102,17 @@ export interface PaneRunEnv {
   /**
    * A start is OWED to this pane and has not happened yet.
    *
-   * Two kinds of debt, one rule. Something was asked for it by name — a
-   * clicked Resume, `agent.resume` with a workspace argument, a Start fresh —
-   * or its process was deliberately retired on the promise of another: a
-   * restart, or the one-shot recovery for a boot resume the CLI rejected.
+   * Three kinds of debt, one rule. Something was asked for it by name — a
+   * clicked Resume, `agent.resume` with a workspace argument, a Start fresh;
+   * its process was deliberately retired on the promise of another — a
+   * restart, or the one-shot recovery for a boot resume the CLI rejected;
+   * or it is a newcomer an add door asked for — a member an agent's
+   * `team.add` or the person's "+ Member" seated.
    *
    * The unopened-workspace economy governs panes that would rise on their
    * OWN. None of these would: each is a process the app has already taken
-   * away, or one a user is waiting for. Holding them would leave a pane
-   * neither running nor durably stopped.
+   * away, or one a user — or the agent that asked for it — is waiting for.
+   * Holding them would leave a pane neither running nor durably stopped.
    *
    * Separate from the pane's own `waking` origin because that marker is
    * cleared the moment a wake succeeds, one pass BEFORE the process is

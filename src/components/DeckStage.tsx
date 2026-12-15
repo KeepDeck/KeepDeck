@@ -1,16 +1,10 @@
 import type { AgentInfo, AgentRestartMode } from "../domain/agents";
 import type { SpawnPlan } from "../app/spawnSpecs";
 import {
-  gridTracks,
-  paneColumnSpan,
   paneDisplayTitle,
   paneExecutionCwd,
-  paneGrid,
-  paneGridTrackColumns,
   idleReadsAsStopped,
   paneResumeSessionId,
-  resolveFocus,
-  visiblePanes,
   type GitPosition,
   type Pane,
   type TeamActs,
@@ -21,42 +15,55 @@ import {
   stagePanes,
   visibleWorkspaces,
 } from "../domain/deck";
-import type { PaneActivity, PaneFramePlace } from "../domain/status";
+import type { PaneActivity } from "../domain/status";
 import { teamNamesIn, teamOf } from "../domain/mail";
 import { Button } from "../ui/Button";
 import { gitBadge } from "../ui/gitBadge";
 import { AgentPane, type UnavailableAgent } from "./agent/AgentPane";
+import { Corner } from "./deck/Corner";
+import { Divider } from "./deck/Divider";
+import { DropPreview, MoveChip } from "./deck/DropPreview";
+import { GestureLabels } from "./deck/GestureLabels";
 import { MinimizedTray, type MinimizedTrayEntry } from "./deck/MinimizedTray";
+import { StagePreview } from "./deck/StagePreview";
 import { TeamCards } from "./deck/TeamCards";
-import { trayEntryLabel, trayView, type ShelfEntry } from "../presentation/trayView";
+import { TRAY_LABELS, trayChips, trayEntryLabel, trayRuns, type TrayRun } from "../presentation/trayView";
+import { teamShapeOf } from "../presentation/teamMenuView";
 import type { JournalRecords, SessionHandle } from "../domain/journal";
 import type { BrowserSharedSeam } from "../app/useSessionsBrowser";
 import { stageContent } from "../presentation/stageView";
+import type { ShapeAsk } from "../presentation/stage/afterShape";
+import { aloneOnGrid, type StageFrame } from "../presentation/stage/frameKey";
+import { dropPreview } from "../presentation/stage/dropZones";
+import { minimizeRefusal } from "../presentation/stage/minimize";
+import { onShownLoan, visiblePanes } from "../presentation/stage/onStage";
+import { boundaryStyle, cornerPlaces, dividerStyle, OFF_GRID, placesOf } from "../presentation/stage/stageCss";
+import { CORNER_WORDS, DIVIDER_WORDS } from "../presentation/arrangementWords";
 import { startFreshAsks, startFreshRolesOf } from "../presentation/startFreshView";
 import { useCarried } from "../app/useRosterAnswers";
 import { useRoleCatalog } from "../app/useRoleCatalog";
+import { useTrayPreview } from "../app/useTrayPreview";
+import { useWindowFocused } from "../app/useWindowFocused";
+import { useDividerDrag } from "../app/useDividerDrag";
+import { useHeaderMove } from "../app/useHeaderMove";
 import { paneYoloStart } from "../presentation/paneYolo";
 import { TeamSessions } from "./deck/TeamSessions";
 import type { IntentOutcome } from "../domain/lifecycle";
+import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 
 /** No catalog yet: no labels to give. */
 const NO_ROLES: readonly { id: string; label: string }[] = [];
 
-/** The per-pane positioning the grid resolves to; the rest of a pane's props
- * (spec, badge) are the same everywhere. */
-interface PaneLayout {
-  colSpan: number;
-  visible: boolean;
-  focused: boolean;
-  /** Hidden (display:none) but mounted — maximized-away, or minimized. */
-  hidden: boolean;
-  solo: boolean;
-  /** The pane's place as the frame ladder sees it — stated HERE, the one
-   * surface that knows what is rendering (`solo` is chrome vocabulary; the
-   * ladder asks whether the pane fills the stage). */
-  framePlace: PaneFramePlace;
-  onMinimize?: () => void;
-}
+/** A pane of a workspace's `panes` by the name its header gives it; one
+ * that is none of them by its id. Titles number by the pane's ORIGINAL
+ * position, so minimizing one doesn't renumber the rest ("Claude 3" stays
+ * "Claude 3"). */
+const nameIn =
+  (panes: readonly Pane[], agents: AgentInfo[]) =>
+  (paneId: string): string => {
+    const at = panes.findIndex((pane) => pane.id === paneId);
+    return at < 0 ? paneId : paneDisplayTitle(panes[at], at, agents);
+  };
 
 interface DeckStageProps {
   workspaces: Workspace[];
@@ -64,6 +71,10 @@ interface DeckStageProps {
   /** Per-workspace view state — read for each workspace's maximized pane and
    * its minimized set. */
   viewByWs: Record<string, WorkspaceView>;
+  /** The frame each workspace's open team is laid in, as its view shows it —
+   * the arrangement's, in before the deck it is for was written; null at the
+   * cards level, or while it is not in. */
+  frameOf(ws: Workspace, view: WorkspaceView | undefined): StageFrame | null;
   /** The active workspace's highlighted pane (pane ids are app-unique). */
   selectedPaneId: string | null;
   /** Whether a terminal may receive keyboard focus above global UI surfaces. */
@@ -98,10 +109,15 @@ interface DeckStageProps {
   browserShared: BrowserSharedSeam;
   onSelectPane(wsId: string, paneId: string): void;
   onToggleFocus(wsId: string, paneId: string): void;
-  /** Minimize a pane out of the grid, or restore it (grid layout only). */
-  onToggleMinimize(wsId: string, paneId: string): void;
-  /** Return a suspended pane from its tray placement without resuming it. */
-  onRestoreSuspendedPane(wsId: string, paneId: string): void;
+  /** Minimize a pane out of the grid — its header's control and its menu's
+   * line alike; the way back is a show. */
+  onMinimize(wsId: string, paneId: string): void;
+  /** Keep a pane on loan to its grid's maximize on the stage — its
+   * header's offer. */
+  onKeep(wsId: string, paneId: string): void;
+  /** Show a pane to the person — a tray chip's one act, whatever put the
+   * pane on the shelf. It is not resumed. */
+  onShowPane(wsId: string, paneId: string): void;
   /** Ask to close a pane; `label` is its display title for the confirm. */
   onCloseAgent(wsId: string, paneId: string, label: string): void;
   onRenamePane(wsId: string, paneId: string, name: string): void;
@@ -119,6 +135,11 @@ interface DeckStageProps {
   onResumeTeam(wsId: string, teamId: string): void;
   /** Ask to stop a team's running agents — through its confirm. */
   onSuspendTeam(wsId: string, teamId: string): void;
+  /** The arrangement's last snapshot — each team's shape, which a card's
+   * menu offers the shape's lines by — or null before the first. */
+  arrangement: Snapshot | null;
+  /** Ask a team's arrangement what a line of its card's shape asks. */
+  onShapeTeam(wsId: string, teamId: string, ask: ShapeAsk): void;
   /** Terminal title changed (OSC) — feeds auto-naming ([F11]). */
   onPaneTitle(wsId: string, paneId: string, title: string): void;
   /** Idle panes blocked from waking: paneId → the missing directory
@@ -185,22 +206,35 @@ interface DeckStageProps {
  * Every pane stays MOUNTED at all times — across workspace switches,
  * maximize, and minimize — so a PTY's terminal is never torn down and
  * re-attached (which would flicker and replay its scrollback). What changes is
- * only CSS and props: the grid retiles, a pane is hidden (display:none).
- * Nothing unmounts, so switching any of it is seamless.
+ * only CSS and props: the tiles take the places of a new frame, a pane is
+ * hidden (display:none). Nothing unmounts, so switching any of it is
+ * seamless.
  *
- * The square grid: an agent can be minimized out of it (its tile is hidden
- * and the grid retiles to fill the space); it's shown as a chip in the tray
- * below, which restores it. Maximize still spotlights one live tile, and the
- * tiles it hides are listed in that same tray as if minimized — restoring
- * one of them switches the spotlight to it instead of exiting maximize.
+ * The tiles stand where the open team's frame puts them — the arrangement's,
+ * as CSS (`stageCss`): the grid's box holds the frame's lines, each tile its
+ * edges over them, so the box's size is CSS's alone and a resize renders
+ * nothing. An agent can be minimized out of the grid (its tile goes and the
+ * frame lays the rest over the space); it's shown as a chip in the tray
+ * below, which shows it again. Maximize spotlights one tile, and the tiles
+ * it hides are listed in that same tray, behind it — showing one of them
+ * brings it into the spotlight instead of exiting maximize.
+ * In each gap the frame lays between two parts of the open team's split
+ * stands a divider's handle, and where the gaps of two boundaries cross a
+ * corner's; their drag (`useDividerDrag`) writes the gesture's lines on the
+ * grid's box and the gesture's labels over the tiles of the press's
+ * picture, with no render. A tile's header grabs the tile to move it
+ * (`useHeaderMove`): while the move lasts the tile moved is dimmed, what a
+ * release where it is aimed lays is outlined over the grid, and a chip names
+ * it beside the pointer.
  * Under the optional Tray placement, explicitly suspended agents use the
- * same bottom shelf. What goes over the grid — the team cards, an empty
+ * same bottom shelf; each chip says why it is there. What goes over the grid — the team cards, an empty
  * team's sessions, a word — is the stage model's answer ([`stageContent`]).
  */
 export function DeckStage({
   workspaces,
   activeId,
   viewByWs,
+  frameOf,
   selectedPaneId,
   keyboardFocusEnabled,
   agents,
@@ -213,8 +247,9 @@ export function DeckStage({
   browserShared,
   onSelectPane,
   onToggleFocus,
-  onToggleMinimize,
-  onRestoreSuspendedPane,
+  onMinimize,
+  onKeep,
+  onShowPane,
   onCloseAgent,
   onRenamePane,
   onEnterTeam,
@@ -224,6 +259,8 @@ export function DeckStage({
   teamActsOf,
   onResumeTeam,
   onSuspendTeam,
+  arrangement,
+  onShapeTeam,
   onPaneTitle,
   idleBlocked,
   wakeFailed,
@@ -249,6 +286,19 @@ export function DeckStage({
   // move.
   const carried = useCarried(startFreshAsks(shown, idleBlocked));
   const roles = useRoleCatalog()?.roles ?? NO_ROLES;
+  // What a chip's show would make of the stage, while the pointer rests on
+  // the chip — asked as it comes onto a chip, dropped as it leaves.
+  const { preview, enter, leave } = useTrayPreview();
+  // Whether the person is in the window, for every title's keyboard mark.
+  const windowFocused = useWindowFocused();
+  // A divider's drag, and a corner's, and a tile's move by its header, on
+  // the stage in front: its open team as the stage shows it, each member by
+  // its header's name.
+  const front = shown.find((ws) => ws.id === activeId);
+  const frontFrame = front === undefined ? null : frameOf(front, viewByWs[front.id]);
+  const frontName = nameIn(front?.panes ?? [], agents);
+  const drag = useDividerDrag(activeId, frontFrame?.ask ?? null, frontName);
+  const move = useHeaderMove(activeId, frontFrame, frontName, drag.grid);
   return (
     <>
       {/* An archived workspace is not on the stage, not even hidden: nothing
@@ -289,91 +339,42 @@ export function DeckStage({
           );
         }
 
-        // Titles number by the pane's ORIGINAL position, so minimizing one
-        // doesn't renumber the rest ("Claude 3" stays "Claude 3").
-        const titleOf = (pane: Pane) =>
-          paneDisplayTitle(pane, ws.panes.indexOf(pane), agents);
+        /** A member by the name its header gives it. */
+        const nameOf = nameIn(ws.panes, agents);
+        const titleOf = (pane: Pane) => nameOf(pane.id);
         const badgeOf = (pane: Pane) => {
           const cwd = paneExecutionCwd(ws, pane);
           return gitBadge(cwd ? gitHeads.get(cwd) : undefined);
         };
 
-        // ── Per-pane layout, resolved once per workspace. ─────────────────
-        const liveIndex = new Map(live.map((p, i) => [p.id, i] as const));
-        const focusedHere = resolveFocus(live, view?.focus);
-        const soloGrid = live.length === 1;
-        const trackColumns =
-          live.length === 0 ? 1 : focusedHere ? 1 : paneGridTrackColumns(live.length);
-        const rowCount =
-          live.length === 0 ? 1 : focusedHere ? 1 : paneGrid(live.length).rows;
-
-        const layoutFor = (pane: Pane): PaneLayout => {
-          const at = liveIndex.get(pane.id);
-          if (at === undefined) {
-            // Hidden from the grid, but still mounted. In addition to
-            // explicit minimizes this includes suspended panes while the
-            // global placement is Tray and its suspend transition put it in
-            // the existing minimized set — and every pane of a team that is
-            // not the open one. A hidden pane is never the selected one —
-            // selection resolves to a live, visible pane (the same contract
-            // MinimizedItem documents for its chip).
-            return {
-              colSpan: 1,
-              visible: false,
-              focused: false,
-              hidden: true,
-              solo: false,
-              framePlace: { selected: false, fullBleed: false },
-            };
-          }
-          const isFocused = pane.id === focusedHere;
-          const hiddenByMaximize = focusedHere !== null && !isFocused;
-          return {
-            colSpan: focusedHere ? 1 : paneColumnSpan(at, live.length),
-            visible: isActive && !hiddenByMaximize,
-            focused: isFocused,
-            hidden: hiddenByMaximize,
-            solo: soloGrid,
-            // Only a grid pane can fill the stage: maximized by hand, or the
-            // one live pane left. Selection stays truthful — the ladder's
-            // full-bleed gate decides whether it ever wears.
-            framePlace: {
-              selected: pane.id === selectedPaneId,
-              fullBleed: isFocused || soloGrid,
-            },
-            // No minimizing the last visible agent — that would leave an empty
-            // grid; hide the control until there's more than one live pane.
-            onMinimize: soloGrid
-              ? undefined
-              : () => onToggleMinimize(ws.id, pane.id),
-          };
-        };
+        // ── Where each pane stands, from the open team's frame. ───────────
+        // A pane the frame gives no tile — minimized, asleep in the tray,
+        // behind a maximized one, on a team that is not open — is hidden,
+        // still mounted. A workspace whose frame is not in shows no tile:
+        // an empty grid, never a hole or another deck's frame.
+        const shown = frameOf(ws, view);
+        const places = placesOf(shown, isActive);
+        // The press's picture of a divider's or a corner's gesture, and a
+        // tile's move, while one is pinned on this stage.
+        const picture = drag.pinnedOn(ws.id);
+        const moving = move.pinnedOn(ws.id);
+        const maximized = shown?.ask.view.maximized ?? null;
+        // No minimizing the last agent on the grid — that would leave it
+        // empty: the rule's answer, which each header shows by.
+        const minimize = shown === null ? null : minimizeRefusal(shown.ask);
+        // Alone on the grid, as the same rule counts it: a title marks
+        // where the keys go only among two or more.
+        const alone = shown === null || aloneOnGrid(shown.ask);
 
         // ── Tray entries. ─────────────────────────────────────────────────
-        // Who is on the shelf and why is the projection's answer; what each
-        // reason DOES is this component's, because it owns the callbacks. The
-        // switch is exhaustive: a reason the shelf learns to report cannot be
-        // one the stage forgets to honour.
-        const shelf = trayView(panes, view, focusedHere);
-        const restoreFor = (entry: ShelfEntry): (() => void) => {
-          switch (entry.reason) {
-            case "minimized":
-              return () => onToggleMinimize(ws.id, entry.paneId);
-            case "suspendedTray":
-              return () => onRestoreSuspendedPane(ws.id, entry.paneId);
-            case "maximized":
-              // Not the minimized-restore (that exits maximize): switch the
-              // spotlight to this pane, keeping the fullscreen mode.
-              return () => {
-                onSelectPane(ws.id, entry.paneId);
-                onToggleFocus(ws.id, entry.paneId);
-              };
-            default: {
-              const unhandled: never = entry.reason;
-              throw new Error(`unhandled shelf reason: ${String(unhandled)}`);
-            }
-          }
-        };
+        // Whether the shelf stands is the frame's word (`frame.tray`): its
+        // row is what every tile's hole gave up, so the shelf is drawn
+        // exactly where the holes left it room. Who is on the shelf, why and
+        // in what order — the team's places, as the arrangement's snapshot
+        // says them — is the projection's answer; a chip, whatever the
+        // reason, asks for one thing — its pane shown to the person.
+        const shape = shown === null ? null : teamShapeOf(arrangement, shown.ask.team);
+        const chips = trayChips(panes, view, maximized, shape?.places ?? null);
         // "Reads as stopped", decided once per pane and shared by the tile and
         // the tray stand-in. A pane on its way up is excluded (it resolves in
         // milliseconds and would only flicker) — but one BLOCKED on a missing
@@ -385,12 +386,10 @@ export function DeckStage({
             idleReadsAsStopped(pane.idle, !!idleBlocked[pane.id]),
           ]),
         );
-        // Pane order, so an explicit minimize and a maximize-hidden pane sit
-        // where their tiles were.
         const entryOf = (
           pane: Pane,
-          label: string,
-          onRestore: () => void,
+          run: TrayRun,
+          onShow: () => void,
         ): MinimizedTrayEntry => {
           const title = titleOf(pane);
           const team = teamOf(ws, pane);
@@ -404,17 +403,19 @@ export function DeckStage({
             team,
             yolo: paneYoloStart(pane.yolo, specByPane[pane.id]),
             stopped: stoppedById.get(pane.id) ?? false,
-            label: trayEntryLabel(label, title, team),
-            onRestore,
+            label: trayEntryLabel(TRAY_LABELS.show, title, team),
+            run,
+            onShow,
+            onHover: (on) => (on ? enter(ws.id, pane.id) : leave()),
           };
         };
         const paneById = new Map(ws.panes.map((pane) => [pane.id, pane]));
-        // The shelf was read off these panes, so every entry finds its own.
-        const trayEntries = shelf.entries.flatMap((entry) => {
-          const pane = paneById.get(entry.paneId);
-          return pane ? [entryOf(pane, "Restore", restoreFor(entry))] : [];
+        const runs = trayRuns(chips, nameOf);
+        // The shelf was read off these panes, so every chip finds its own.
+        const trayEntries = chips.flatMap((chip, at) => {
+          const pane = paneById.get(chip.paneId);
+          return pane ? [entryOf(pane, runs[at], () => onShowPane(ws.id, chip.paneId))] : [];
         });
-        const trayStateLabel = shelf.stateLabel;
 
         // Asked once for the deck, not once per pane: a role is only an
         // identity while ONE team holds it, and with a second team running
@@ -423,9 +424,9 @@ export function DeckStage({
         const teamsHere = teamNamesIn(ws).length;
 
         // Resolve one pane into a full AgentPane. The catalog / spec / badge
-        // resolution lives in ONE place; `layout` carries positioning.
+        // resolution lives in ONE place; `place` carries positioning.
         const renderPane = (pane: Pane) => {
-          const layout = layoutFor(pane);
+          const place = places.get(pane.id) ?? OFF_GRID;
           const agentType = pane.agentType;
           const agentInfo = agents.find((a) => a.id === agentType);
           const spec = specByPane[pane.id];
@@ -461,13 +462,19 @@ export function DeckStage({
               yolo={paneYoloStart(pane.yolo, spec)}
               team={teamOf(ws, pane)}
               showTeamName={teamsHere > 1}
-              visible={layout.visible}
-              focused={layout.focused}
-              hidden={layout.hidden}
+              visible={place.visible}
+              focused={place.focused}
+              hidden={place.hidden}
               selected={pane.id === selectedPaneId}
               keyboardFocusEnabled={keyboardFocusEnabled}
-              solo={layout.solo}
-              framePlace={layout.framePlace}
+              windowFocused={windowFocused}
+              alone={alone}
+              solo={place.solo}
+              // Only a pane on the grid can fill the stage: maximized by
+              // hand, or the one left on it. Selection stays truthful — a
+              // hidden pane is never the selected one, and the ladder's
+              // full-bleed gate decides whether it ever wears.
+              framePlace={{ selected: pane.id === selectedPaneId, fullBleed: place.fullBleed }}
               idle={pane.idle}
               wakeError={wakeFailed[pane.id] ?? null}
               blockedDir={idleBlocked[pane.id] ?? null}
@@ -478,10 +485,17 @@ export function DeckStage({
               onForkStalled={() => onForkStalled(ws.id, pane.id)}
               provisioning={paneProvisioning(ws, pane)}
               unavailableAgent={unavailableAgent}
-              colSpan={layout.colSpan}
+              place={place.style}
+              form={place.form}
               onSelect={() => onSelectPane(ws.id, pane.id)}
+              // A tile is moved only where the move may take it: on the
+              // open team's stage in front.
+              onGrab={(event) => move.press(event, pane.id)}
               onToggleFocus={() => onToggleFocus(ws.id, pane.id)}
-              onMinimize={layout.onMinimize}
+              minimize={minimize}
+              onMinimize={() => onMinimize(ws.id, pane.id)}
+              keep={onShownLoan(view, maximized, pane.id)}
+              onKeep={() => onKeep(ws.id, pane.id)}
               onClose={() => onCloseAgent(ws.id, pane.id, displayTitle)}
               onRename={(name) => onRenamePane(ws.id, pane.id, name)}
               onTitle={(t) => onPaneTitle(ws.id, pane.id, t)}
@@ -513,13 +527,52 @@ export function DeckStage({
             <div className="deck__gridwrap">
               <div
                 className="deck__grid"
-                style={{
-                  gridTemplateColumns: gridTracks(trackColumns),
-                  gridTemplateRows: gridTracks(rowCount),
-                }}
+                ref={isActive ? move.grid : undefined}
+                style={shown === null ? undefined : boundaryStyle(shown.frame, picture?.rides)}
               >
                 {ws.panes.map(renderPane)}
+                {/* A handle in each gap the open team's frame lays between
+                    two parts, on the stage in front; a frame of one tile —
+                    a maximize, one on the grid — lays none. */}
+                {isActive &&
+                  shown?.frame.dividers.map((divider) => (
+                    <Divider
+                      key={`${divider.axis}:${divider.between.before}:${divider.between.after}`}
+                      style={dividerStyle(divider)}
+                      axis={divider.axis}
+                      hint={DIVIDER_WORDS.hint}
+                      onPointerDown={(event) => drag.press(event, divider)}
+                      onDoubleClick={(event) => drag.equalize(event, divider)}
+                    />
+                  ))}
+                {/* A handle where the gaps of two boundaries of the open
+                    team's frame cross, after the dividers' — over them in
+                    its square — on the stage in front; a frame of one tile
+                    lays no corner. A press on any of them belongs to the
+                    corner nearest it, whichever handle lies on top. */}
+                {isActive &&
+                  shown !== null &&
+                  cornerPlaces(shown.frame).map(({ corner, key, style }) => (
+                    <Corner
+                      key={key}
+                      style={style}
+                      hint={CORNER_WORDS.hint}
+                      onPointerDown={(event) => drag.pressCorner(event, shown.frame, corner)}
+                      onDoubleClick={(event) => drag.equalizeCorner(event, shown.frame, corner)}
+                    />
+                  ))}
+                {/* What a gesture says on the tiles, while its press's
+                    picture is pinned on this stage. */}
+                {picture !== null && <GestureLabels frame={picture.frame} lines={picture.lines} labelRef={drag.label} />}
               </div>
+              {/* Over the grid, in its box: the stage a chip of this
+                  workspace's shelf would make, while the pointer rests on
+                  it. */}
+              {preview?.workspaceId === ws.id && <StagePreview frame={preview.frame} pane={preview.pane} nameOf={nameOf} />}
+              {/* Over the grid, in its box: what a tile's move shows while
+                  it lasts on this stage — the tile moved dimmed, and what a
+                  release where it is aimed lays. */}
+              {moving !== null && <DropPreview view={dropPreview(moving.zones, move.aim, nameOf)} />}
               {content.kind === "word" && (
                 <div className="deck__grid-empty" role="status">
                   <span className="deck__grid-empty-title">{content.word.title}</span>
@@ -559,6 +612,7 @@ export function DeckStage({
                   activities={activities}
                   gitHeads={gitHeads}
                   actsOf={(teamId) => teamActsOf(ws.id, teamId)}
+                  arrangement={arrangement}
                   keyboardFocusEnabled={keyboardFocusEnabled && isActive}
                   onEnter={(teamId) => onEnterTeam(ws.id, teamId)}
                   onAddMember={(teamId) => onAddTeamMember(ws.id, teamId)}
@@ -567,19 +621,19 @@ export function DeckStage({
                   onRetry={(teamId) => onRetryProvision(ws.id, teamId)}
                   onResume={(teamId) => onResumeTeam(ws.id, teamId)}
                   onSuspend={(teamId) => onSuspendTeam(ws.id, teamId)}
+                  onShapeTeam={(teamId, ask) => onShapeTeam(ws.id, teamId, ask)}
                 />
               )}
             </div>
-            {trayEntries.length > 0 && (
-              <MinimizedTray
-                active={isActive}
-                entries={trayEntries}
-                stateLabel={trayStateLabel}
-              />
+            {shown?.frame.tray && (
+              <MinimizedTray active={isActive} entries={trayEntries} />
             )}
           </main>
         );
       })}
+      {/* The chip naming the tile moved, beside the pointer while the move
+          lasts: over the stage's layers. */}
+      {move.chip !== null && <MoveChip name={move.chip.name} chipRef={move.chipRef} />}
     </>
   );
 }

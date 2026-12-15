@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use keepdeck_terminal_api::CellFacts;
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -95,5 +96,18 @@ impl ScrollerStyle {
             ScrollerStyle::Overlay => 0.0,
             ScrollerStyle::Legacy => 15.0,
         }
+    }
+}
+
+/// What a hole's cells are counted with, as the display tells it: its
+/// `cell` at the `scale` it was measured at, and the track the scrollbar of
+/// its `style` takes beside the grid. The views count their holes with it,
+/// and the deck's arrangement a tile's first size: one reading of the same
+/// facts for both.
+pub fn cell_facts(cell: CellMetrics, scale: f64, style: ScrollerStyle) -> CellFacts {
+    CellFacts {
+        cell,
+        scale,
+        track: style.track(),
     }
 }

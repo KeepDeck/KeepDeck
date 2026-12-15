@@ -2,6 +2,8 @@
 
 use keepdeck_fsm::{Next, Owed, Work};
 use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 pub mod request;
 mod timers;
@@ -68,6 +70,53 @@ pub async fn supervised<T: Send + 'static>(work: impl FnOnce() -> Result<T, Stri
         Ok(result) => result,
         Err(error) if error.is_panic() => Err("the work panicked".into()),
         Err(_) => Err("the work was cancelled".into()),
+    }
+}
+
+/// `work`, or why it has no answer once `limit` has passed. The work itself
+/// is not stopped — blocking work cannot be — so what it still does lands
+/// as it would have; only its answer is no longer waited for.
+pub async fn within<T>(
+    limit: std::time::Duration,
+    work: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    tokio::time::timeout(limit, work)
+        .await
+        .unwrap_or_else(|_| Err(format!("not done within {} s", limit.as_secs())))
+}
+
+/// Writes that land latest-asked-last. Each write is numbered as it is
+/// asked, and each runs as blocking work of its own — so two of them start
+/// in no set order: unordered, a write asked earlier could land after a
+/// later one and store what the later one replaced.
+#[derive(Default)]
+pub struct Latest {
+    /// The number of the last write asked.
+    asked: AtomicU64,
+    /// The number of the last write that ran.
+    ran: Mutex<u64>,
+}
+
+/// A write's place in the order writes were asked; only [`Latest::ask`]
+/// gives one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Asked(u64);
+
+impl Latest {
+    /// The next write's place. Asked where the write is — on the handler,
+    /// as its effect comes — and run later, wherever the work goes.
+    pub fn ask(&self) -> Asked {
+        Asked(self.asked.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+
+    /// Run `write`, asked at `asked`, unless a later one ran already; one at
+    /// a time.
+    pub fn run(&self, asked: Asked, write: impl FnOnce()) {
+        let mut ran = self.ran.lock().unwrap_or_else(PoisonError::into_inner);
+        if asked.0 > *ran {
+            write();
+            *ran = asked.0;
+        }
     }
 }
 

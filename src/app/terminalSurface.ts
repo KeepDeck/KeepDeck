@@ -3,6 +3,7 @@ import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
 import type { CssPoint } from "../ipc/generated/terminal/CssPoint";
 import type { CssRect } from "../ipc/generated/terminal/CssRect";
 import type { Findings } from "../ipc/generated/terminal/Findings";
+import type { HoleForm } from "../ipc/generated/terminal/HoleForm";
 import type { Input } from "../ipc/generated/terminal/Input";
 import type { Link } from "../ipc/generated/terminal/Link";
 import type { MarkerFormat } from "../ipc/generated/terminal/MarkerFormat";
@@ -13,13 +14,17 @@ import type { ViewId } from "../ipc/generated/terminal/ViewId";
 import { log } from "../ipc/log";
 import { claimTerminalWheel, copyTerminal, inputTerminal, layoutTerminals, searchTerminal, selectTerminal, terminalLink } from "../ipc/terminal";
 import { cellBox } from "../presentation/arrangement/geometry";
-import { blurOf, FLOATING, FLOOR, floorCut, SCRIM_FILTERS, SCRIMS, STAGE, stageCut, type MeasuredScrim, type StageCut } from "../presentation/terminal/covers";
+import type { PersonInput } from "../presentation/hints";
+import { blurOf, DOCKED, FLOATING, FLOOR, floorCut, SCRIM_FILTERS, SCRIMS, STAGE, stageCut, type MeasuredScrim, type StageCut } from "../presentation/terminal/covers";
 import { createHolePointer, type PointerEventFields } from "../presentation/terminal/holePointer";
 import { createKeyClassifier, typesText, type KeyEventFields, type KeyVerdict } from "../presentation/terminal/keyClassifier";
 import { pointerCursor } from "../presentation/terminal/pointerCursor";
-import { resizesHoles, rootSurface, type SurfaceFacts } from "../presentation/terminal/surfaceFacts";
+import { rootSurface, type SurfaceFacts } from "../presentation/terminal/surfaceFacts";
 import { layoutOf, markerTransform, sends, type MeasuredHole } from "../presentation/terminal/surfaceLayout";
+import type { StageGesture } from "./stageGesture";
+import type { StageMeasures } from "./stageMeasure";
 import type { TerminalWindow } from "./terminalWindow";
+import type { WindowPhaseOnPage } from "./windowPhase";
 
 /** The page's half of the window's terminals: the holes they show through. */
 export interface TerminalSurface {
@@ -43,15 +48,34 @@ export interface HoleCalls {
 }
 
 /** A hole as its view's: `search` in it, whether the person's input
- * through it reaches its program — every hole's does until it says — until
- * `release` lets it go. */
+ * through it reaches its program — every hole's does until it says — its
+ * form when it is a tile's — none until it says one — until `release` lets
+ * it go. */
 export interface Hole {
   search(search: Search): void;
   input(on: boolean): void;
+  form(form: HoleForm | null): void;
   /** The hole leaves the page: called once its element is taken out of
    * it, never to hide it. The core then forgets its view — where it
    * stands, its selection, its search — which a hole only hidden keeps. */
   release(): void;
+}
+
+/** What the surface measures the stage by and for: the window's phase on
+ * the page, whose fact names the settled window the shell stands in the view
+ * of, the owner of the stage's last measure, and the divider's gesture,
+ * which holds every terminal's size while it lasts. */
+export interface StageMeasuring {
+  phase: Pick<WindowPhaseOnPage, "inView" | "subscribe">;
+  measure: Pick<StageMeasures, "set">;
+  gesture: Pick<StageGesture, "held" | "subscribe">;
+}
+
+/** Who is told of the person's input a hole hands its agent — a key sent,
+ * Cmd held or not, text typed, a composition begun — as it goes: told,
+ * never asked, so nothing it does holds the input back. */
+export interface PersonHeard {
+  heard(input: PersonInput): void;
 }
 
 /** The root's attribute that says how the page sits over the display
@@ -81,13 +105,15 @@ function measureScrims(): MeasuredScrim[] {
 
 /** A hole as the surface holds it: its box, the terminal it shows, its
  * text input, if it has one, whether the person's input through it reaches
- * the program, what it calls on, and whether its view selects anything and
- * has a link under the pointer, as the view last said. */
+ * the program, its form when it is a tile's, what it calls on, and whether
+ * its view selects anything and has a link under the pointer, as the view
+ * last said. */
 interface HeldHole {
   element: HTMLElement;
   session: SessionId;
   textarea: HTMLTextAreaElement | null;
   input: boolean;
+  form: HoleForm | null;
   calls: HoleCalls;
   selects: boolean;
   link: boolean;
@@ -98,13 +124,21 @@ interface HeldHole {
  * claimed — once, at the page's start — and from the claim's answer on keep
  * the display placing each view under its hole. Whatever may have moved a
  * hole (a hole registered or let go, a hole resized, the window resized,
- * the screen's resolution, anything on the page that changed, a fact that
- * resizes holes) asks for one frame. That frame measures every hole, the
- * scrims shown — a dialog's backdrop, a peek — the stage and the dock
- * floating over it, and the dock's floor, and cuts the stage where the dock
- * covers it and the floor where a terminal shows in the dock; when the
- * layout — the holes, each as the dock cuts it and taking input as it says,
- * and the blur the scrims put over them — differs from the last one sent —
+ * the screen's resolution, anything on the page that changed) asks for one
+ * frame; so does the stage resized, each time the window's phase lays
+ * the shell anew, and each change of `gesture`. That frame measures every
+ * hole, the scrims shown — a
+ * dialog's backdrop, a peek — the stage and the dock floating over it, and
+ * the dock's floor, and cuts the stage where the dock covers it and the floor
+ * where a terminal shows in the dock. It hands `measure` the stage's
+ * measure: its area, the settled window the shell stands in the view of as
+ * `phase` says it then — none while it says none; the viewport is never
+ * compared with the view here — and whether the docked dock's column stands
+ * in the page that frame. When the layout — the holes, each as
+ * the dock cuts it, taking input and of the form it says, the blur the
+ * scrims put over them, whether a divider's gesture holds every terminal's
+ * size, as `gesture` says then, and the stage's area — differs from the
+ * last one sent —
  * the first always does, so the display's start check has a layout to wait
  * on — or a hole was let go since, it is a new epoch: the marker moved to
  * it, and the layout sent unawaited, in the same frame, so the display
@@ -124,7 +158,10 @@ interface HeldHole {
  * method's candidates show at the cursor. While its view says it selects,
  * the copy chord and a copy copy the selection. Its Cmd+F calls its find;
  * its searches go to its view in the order of its input, and what its view
- * says its search finds goes to its `found`.
+ * says its search finds goes to its `found`. Each key it sends its agent,
+ * each text it types and each composition begun is told `person` as it
+ * goes; a copy, a select all, a find and a paste give the agent no key, and
+ * are not.
  *
  * The pointer over each hole is its view's too: a press, the moves of a
  * drag — inside the hole or out of it — and of a hover, at most one a
@@ -134,7 +171,7 @@ interface HeldHole {
  * window's scroll gesture for its view, at most once a frame, at the
  * pointer's point.
  */
-export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface {
+export function startTerminalSurface(terminals: TerminalWindow, { phase, measure, gesture }: StageMeasuring, person: PersonHeard): TerminalSurface {
   const holes = new Map<ViewId, HeldHole>();
   let claimed: Claimed | null = null;
   let nextView: ViewId = 1;
@@ -147,6 +184,8 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
   // The clip-path the surface last cut each of the stage and the dock's
   // floor by. Only the surface cuts them: one it has not cut is whole.
   const cuts = new WeakMap<HTMLElement, string>();
+  // The stage whose resizes ask for a frame: the one the last frame found.
+  let watched: HTMLElement | null = null;
 
   function request(): void {
     if (claimed === null || requested) return;
@@ -162,15 +201,26 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
     cuts.set(element, clipPath);
   }
 
+  /** Watch `stage` resize from now on, and no other: the stage a frame
+   * found, a new one or none. */
+  function watch(stage: HTMLElement | null): void {
+    if (stage === watched) return;
+    if (watched !== null) resized.unobserve(watched);
+    if (stage !== null) resized.observe(stage);
+    watched = stage;
+  }
+
   function frame(): void {
     requested = false;
     if (claimed === null) return;
     const stage = document.querySelector<HTMLElement>(STAGE);
+    watch(stage);
     const floor = document.querySelector<HTMLElement>(FLOOR);
     const dock = floor?.parentElement ?? null;
-    const measured: MeasuredHole[] = Array.from(holes, ([view, { element, session, input }]) => ({
+    const measured: MeasuredHole[] = Array.from(holes, ([view, { element, session, input, form }]) => ({
       view,
       session,
+      form,
       input,
       rect: rectOf(element),
       visibility: getComputedStyle(element).visibility,
@@ -178,20 +228,25 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
       docked: dock?.contains(element) ?? false,
     }));
     const blur = blurOf(measureScrims());
+    let box: CssRect | null = null;
     let staged: StageCut | null = null;
+    let inView: number | null = null;
     if (stage !== null) {
+      box = rectOf(stage);
+      inView = phase.inView();
       const floating = document.querySelector(FLOATING);
-      staged = stageCut(rectOf(stage), floating === null ? null : rectOf(floating));
+      staged = stageCut(box, floating === null ? null : rectOf(floating));
       cut(stage, staged.clipPath);
     }
-    const layout = layoutOf(measured, terminals.facts(), { blur, cut: staged }, gone);
+    const layout = layoutOf(measured, { blur, cut: staged }, { box, held: gesture.held() }, gone);
+    if (layout.stage !== null) measure.set({ area: layout.stage, n: inView, dock: document.querySelector(DOCKED) !== null });
     if (floor !== null) cut(floor, floorCut(rectOf(floor), layout.docked));
     if (!sends(layout, sent)) return;
     sent = layout.key;
     gone = [];
     epoch += 1;
     claimed.marker.style.transform = markerTransform(epoch, claimed.format);
-    layoutTerminals({ epoch, shown: layout.shown, ghost: null, blur: layout.blur, gone: [...layout.gone] }, layout.terminals).catch((thrown: unknown) => log.warn("web:terminal", `layout: ${errorMessage(thrown)}`));
+    layoutTerminals({ epoch, shown: layout.shown, ghost: null, blur: layout.blur, gone: [...layout.gone], held: layout.held, stage: layout.stage }, layout.terminals).catch((thrown: unknown) => log.warn("web:terminal", `layout: ${errorMessage(thrown)}`));
   }
 
   function showThrough(facts: SurfaceFacts): void {
@@ -214,7 +269,6 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
 
   function hear(fact: TerminalFact): void {
     showThrough(terminals.facts());
-    if (resizesHoles(fact)) request();
     if (fact.kind === "caret") placeInput(fact.view, fact.col, fact.row);
     if (fact.kind === "selected") {
       const hole = holes.get(fact.view);
@@ -234,6 +288,8 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
     if (records.some((record) => record.target !== claimed?.marker)) request();
   }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
   window.addEventListener("resize", request);
+  phase.subscribe(request);
+  gesture.subscribe(request);
   // The ratio only arms the query: what a hole holds in cells is sized by
   // the display's own Scale fact.
   const watchResolution = (): void => {
@@ -264,10 +320,10 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
     hole(element, session, calls) {
       const view = nextView++;
       const textarea = element.querySelector("textarea");
-      const hole: HeldHole = { element, session, textarea, input: true, calls, selects: false, link: false };
+      const hole: HeldHole = { element, session, textarea, input: true, form: null, calls, selects: false, link: false };
       holes.set(view, hole);
       resized.observe(element);
-      const letInputGo = textarea ? takeInput(textarea, view, hole) : () => {};
+      const letInputGo = textarea ? takeInput(textarea, view, hole, person) : () => {};
       // A view's pointer shows text until the view says otherwise.
       element.style.cursor = pointerCursor("text");
       const letPointerGo = takePointer(hole, view);
@@ -279,6 +335,11 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
         input(on) {
           if (!holes.has(view) || hole.input === on) return;
           hole.input = on;
+          request();
+        },
+        form(form) {
+          if (!holes.has(view) || hole.form === form) return;
+          hole.form = form;
           request();
         },
         release() {
@@ -331,9 +392,10 @@ function copy(session: SessionId, view: ViewId): void {
  * other input put in (an undo, a drop) is dropped. The input is emptied of
  * whatever it is sent, so it only ever holds what is not sent yet. A paste
  * reads the pasteboard in the terminal, and the input's focus is the view's
- * — let go with the input.
+ * — let go with the input. Each key sent, Cmd held or not, each text sent
+ * and each composition begun is told `person` beside what it sends.
  */
-function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole): () => void {
+function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole, person: PersonHeard): () => void {
   const { session } = hole;
   const classifier = createKeyClassifier();
   let composing = false;
@@ -358,6 +420,7 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole):
       case "send":
         if (verdict.cancel) cancel(event);
         send(session, { kind: "key", view, press: verdict.press });
+        person.heard({ kind: "key", meta: verdict.press.meta });
         return;
       case "copy":
         cancel(event);
@@ -377,7 +440,9 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole):
   function flush(): void {
     const text = textarea.value;
     textarea.value = "";
-    if (text !== "") send(session, { kind: "text", text, submit: false, by: "person", view });
+    if (text === "") return;
+    send(session, { kind: "text", text, submit: false, by: "person", view });
+    person.heard({ kind: "text" });
   }
 
   function endComposition(): void {
@@ -397,6 +462,7 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole):
     if (ending !== null) endComposition();
     composing = true;
     send(session, { kind: "compose", view, text: event.data });
+    person.heard({ kind: "text" });
   });
   on("compositionupdate", (event) => send(session, { kind: "compose", view, text: event.data }));
   on("compositionend", () => (ending = setTimeout(endComposition, 0)));

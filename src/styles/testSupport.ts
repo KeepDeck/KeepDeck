@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Window } from "happy-dom";
 
 /** Found from this file, not from the working directory: a test that reads
  *  the tree must not care where the runner was started. The module URL goes
@@ -108,6 +109,32 @@ export const pageCss = (() => {
   if (!inline) throw new Error("index.html has no inline style");
   return inline[1];
 })();
+
+/** The DOM's own word that a node is a document (`Node.DOCUMENT_NODE`). */
+const DOCUMENT_NODE = 9;
+
+/** Whether `node` is a document, by the DOM's own word — how happy-dom's
+ *  document becomes the DOM's type: its typings leave out the legacy members
+ *  lib.dom lists (`alinkColor`, `all`, `applets`…), so no cast reaches it. */
+const isDocument = (node: { nodeType: number }): node is Document => node.nodeType === DOCUMENT_NODE;
+
+/**
+ * A document of its own under the app's styles — the shipped sheets, then
+ * index.html's first paint, as the app stacks them (mountStage) — for a
+ * reader of the cascade with no global DOM to read it in: the host harness
+ * runs in node, and the chrome's probe reads the stage's numbers from what
+ * ships.
+ */
+export function styledDocument(): Document {
+  const { document } = new Window();
+  for (const css of [appCss, pageCss]) {
+    const sheet = document.createElement("style");
+    sheet.textContent = css;
+    document.head.append(sheet);
+  }
+  if (!isDocument(document)) throw new Error("happy-dom built no document");
+  return document;
+}
 
 /** Whether a box paints no background — as happy-dom spells it: an unset
  *  colour reads "", a cleared one `none`. */

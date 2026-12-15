@@ -5,10 +5,12 @@ import { artifactsRegistryReads } from "./app/artifacts/registryRead";
 import { restartToUpdate } from "./app/updateManager";
 import { updateActionView } from "./app/updateAction";
 import { useAppController } from "./app/useAppController";
+import { useStageFrame } from "./app/useStageFrame";
 import type { AppRuntime } from "./app/runtime";
 import { DeckBar } from "./components/deck/DeckBar";
 import { DeckStage } from "./components/DeckStage";
 import { DockPanel } from "./components/dock/DockPanel";
+import { HintHost } from "./components/HintHost";
 import { notificationCenter } from "./app/notificationCenter";
 import { PluginOverlays } from "./components/PluginOverlays";
 import { SettingsDialog } from "./components/settings/SettingsDialog";
@@ -58,6 +60,9 @@ function AgentDialogOnTeam({ held, ...props }: Omit<AgentDialogProps, "roles"> &
 
 function App({ runtime }: { runtime: AppRuntime }) {
   const controller = useAppController(runtime);
+  // The frames the stage lays its teams in: the stage shows once the deck is
+  // ready and they are in for it.
+  const frames = useStageFrame(controller.ready);
   const { spawnPlugins, tasks } = runtime;
   // The resume picker's advisory live-registry ask — handed to the dialog
   // READY-MADE (the same seam the session search uses; a view never
@@ -75,17 +80,19 @@ function App({ runtime }: { runtime: AppRuntime }) {
     agents,
     agentsLoading,
     alertSeq,
+    arrangement,
     barLevel,
     canOpenDialog,
     canCloseDialog,
     closeFlow,
     archiveFlow,
     teamSuspendFlow,
+    hintHost,
     markActs,
     workspacesWindow,
     deck,
     dismissAlert,
-    dockMode,
+    dock,
     dockTabs,
     error,
     failedPanes,
@@ -201,80 +208,88 @@ function App({ runtime }: { runtime: AppRuntime }) {
       />
       <div className="deck__body">
         <div className="deck__stage">
-          <DeckStage
-            workspaces={deck.workspaces}
-            activeId={deck.activeId}
-            viewByWs={deck.viewByWs}
-            selectedPaneId={selectedPaneId}
-            keyboardFocusEnabled={keyboardFocusEnabled}
-            agents={agents}
-            agentsReady={!agentsLoading}
-            unavailableAgentReasons={unavailableReasons}
-            gitHeads={gitHeads}
-            activities={paneActivities}
-            journal={deck.journal.records}
-            onContinueSession={(wsId, teamId, mode, record, role) => {
-              const ws = findWorkspace(deck.workspaces, wsId);
-              if (ws) agentFlow.continueSession(ws, teamId, { mode, handle: record }, role);
-            }}
-            browserShared={browserShared}
-            onSelectPane={deck.selectPane}
-            onToggleFocus={paneViewActions.toggleMaximize}
-            onToggleMinimize={deck.toggleMinimize}
-            onRestoreSuspendedPane={deck.restoreSuspendedPane}
-            onCloseAgent={closeFlow.requestCloseAgent}
-            onRenamePane={deck.renamePane}
-            onEnterTeam={deck.openTeam}
-            onAddTeamMember={addTeamMember}
-            onRenameTeam={deck.renameTeam}
-            onDisbandTeam={closeFlow.requestDisbandTeam}
-            teamActsOf={orchestrator.teamActs}
-            onResumeTeam={runtime.application.resumeTeam}
-            onSuspendTeam={teamSuspendFlow.request}
-            onPaneTitle={deck.setPaneAutoTitle}
-            idleBlocked={runView.blocked}
-            wakeFailed={runView.wakeFailed}
-            occupiedPanes={runView.occupied}
-            onForkOccupied={agentFlow.forkPaneSession}
-            onDismissOccupied={orchestrator.dismissOccupied}
-            startupPanes={runView.startup}
-            onForkStalled={agentFlow.forkPaneSession}
-            specByPane={specByPane}
-            failedPanes={failedPanes}
-            onStartFresh={orchestrator.startFresh}
-            onResumeAgent={(wsId, paneId) => {
-              void askForPaneBack(orchestrator.resume, deck.workspaces, agents, wsId, paneId).then((refused) => {
-                if (refused) pushAlert("Can't resume this agent", refused);
-              });
-            }}
-            onRetryProvision={runtime.application.retryProvisioning}
-            onAgentExited={(wsId, paneId, code) => {
-              // Activity cleanup is NOT wired here on purpose: the status
-              // channel watches the session registry and clears a dead
-              // pane's activity itself — before this callback can even
-              // fire, and even when the terminal is unmounted.
-              const recovering = orchestrator.recoverRejectedResume(
-                wsId,
-                paneId,
-                code,
-              );
-              if (!recovering && code !== 0) {
-                notifyAgentCrashed(deck.workspaces, wsId, paneId, code, agents);
+          {/* No stage until the frames of every workspace on it are in: the
+              bar, the strip and the dock stand meanwhile. */}
+          {frames.shows && (
+            <DeckStage
+              workspaces={deck.workspaces}
+              activeId={deck.activeId}
+              viewByWs={deck.viewByWs}
+              frameOf={frames.of}
+              selectedPaneId={selectedPaneId}
+              keyboardFocusEnabled={keyboardFocusEnabled}
+              agents={agents}
+              agentsReady={!agentsLoading}
+              unavailableAgentReasons={unavailableReasons}
+              gitHeads={gitHeads}
+              activities={paneActivities}
+              journal={deck.journal.records}
+              onContinueSession={(wsId, teamId, mode, record, role) => {
+                const ws = findWorkspace(deck.workspaces, wsId);
+                if (ws) agentFlow.continueSession(ws, teamId, { mode, handle: record }, role);
+              }}
+              browserShared={browserShared}
+              onSelectPane={deck.selectPane}
+              onToggleFocus={paneViewActions.toggleMaximize}
+              onMinimize={runtime.stageActions.minimize}
+              onKeep={paneViewActions.keep}
+              onShowPane={runtime.application.showPane}
+              onCloseAgent={closeFlow.requestCloseAgent}
+              onRenamePane={deck.renamePane}
+              onEnterTeam={runtime.stageActions.enterTeam}
+              onAddTeamMember={addTeamMember}
+              onRenameTeam={deck.renameTeam}
+              onDisbandTeam={closeFlow.requestDisbandTeam}
+              teamActsOf={orchestrator.teamActs}
+              onResumeTeam={runtime.application.resumeTeam}
+              onSuspendTeam={teamSuspendFlow.request}
+              arrangement={arrangement}
+              onShapeTeam={runtime.paneViewActions.shapeTeam}
+              onPaneTitle={deck.setPaneAutoTitle}
+              idleBlocked={runView.blocked}
+              wakeFailed={runView.wakeFailed}
+              occupiedPanes={runView.occupied}
+              onForkOccupied={agentFlow.forkPaneSession}
+              onDismissOccupied={orchestrator.dismissOccupied}
+              startupPanes={runView.startup}
+              onForkStalled={agentFlow.forkPaneSession}
+              specByPane={specByPane}
+              failedPanes={failedPanes}
+              onStartFresh={runtime.application.startFresh}
+              onResumeAgent={(wsId, paneId) => {
+                void askForPaneBack(orchestrator.resume, deck.workspaces, agents, wsId, paneId).then((refused) => {
+                  if (refused) pushAlert("Can't resume this agent", refused);
+                });
+              }}
+              onRetryProvision={runtime.application.retryProvisioning}
+              onAgentExited={(wsId, paneId, code) => {
+                // Activity cleanup is NOT wired here on purpose: the status
+                // channel watches the session registry and clears a dead
+                // pane's activity itself — before this callback can even
+                // fire, and even when the terminal is unmounted.
+                const recovering = orchestrator.recoverRejectedResume(
+                  wsId,
+                  paneId,
+                  code,
+                );
+                if (!recovering && code !== 0) {
+                  notifyAgentCrashed(deck.workspaces, wsId, paneId, code, agents);
+                }
+              }}
+              onAgentSpawnFailed={(wsId, paneId, message) =>
+                notifyAgentSpawnFailed(
+                  deck.workspaces,
+                  wsId,
+                  paneId,
+                  message,
+                  agents,
+                )
               }
-            }}
-            onAgentSpawnFailed={(wsId, paneId, message) =>
-              notifyAgentSpawnFailed(
-                deck.workspaces,
-                wsId,
-                paneId,
-                message,
-                agents,
-              )
-            }
-            onRestartAgent={orchestrator.restart}
-            restartEpochs={runView.epochs}
-            onRetryPlanBuild={orchestrator.retryPlanBuild}
-          />
+              onRestartAgent={orchestrator.restart}
+              restartEpochs={runView.epochs}
+              onRetryPlanBuild={orchestrator.retryPlanBuild}
+            />
+          )}
           {showForm && (
             <ModalOverlay>
               <WorkspaceForm
@@ -526,15 +541,16 @@ function App({ runtime }: { runtime: AppRuntime }) {
             </ConfirmDialog>
           )}
         </div>
-        {dockTabs.length > 0 && active && (
+        {dock !== null && active && (
           <DockPanel
             key={active.instance}
             tabs={dockTabs}
             activeTab={activeView.dockTab ?? null}
             onSelectTab={(id) => deck.setDockTab(active.id, id)}
-            mode={dockMode}
+            mode={dock}
           />
         )}
+        <HintHost channel={runtime.hints} onUndo={hintHost.onUndo} />
       </div>
       </div>
       <PluginOverlays />

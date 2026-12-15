@@ -5,6 +5,7 @@ import { startDeck, type AgentAsk, type Deck } from "../testing/host/deck";
 import type { StubAgentControl } from "../testing/host/stubPlugin";
 import { present } from "@keepdeck/plugin-api/testing";
 import { BRIDGE_ENV } from "./spawnSpecs/plans";
+import { styledDocument } from "../styles/testSupport";
 
 /**
  * What a pane's agent says through the deck's bridge, end to end on the app
@@ -356,7 +357,7 @@ describe("a pane's reports through the bridge, on the host", () => {
       const { createAppRuntime } = await import("./runtime");
       const { createCommandRegistry } = await import("../domain/commands/registry");
       const runtime = createAppRuntime(undefined, createCommandRegistry(), () => Promise.resolve([]));
-      runtime.start();
+      runtime.start(styledDocument());
       runtime.dispose();
       await aWhile();
       expect(host().tape.slice(mark).some(({ line }) => line.startsWith('{"cmd":"plugin:event|listen"'))).toBe(true);

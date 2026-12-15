@@ -8,6 +8,7 @@ import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import type { Deck } from "./useDeck";
 import { useDeck } from "./useDeck";
+import { draftActions, type AllDeckActions } from "./deckActions";
 import { createDeckStore } from "./deckStore";
 import type {
   DeckPersistence,
@@ -43,6 +44,9 @@ const storedLine = (wsId: string, sessionId: string): string =>
   } satisfies JournalEvent);
 
 let deck: Deck;
+/** Every transition of the deck over the probe's store — those that move
+ * a frame's key included, which the app writes through its two writers. */
+let transitions: AllDeckActions;
 let journalPersistence: JournalPersistence;
 
 function mutablePersistence(initial: DeckPersistenceSnapshot): {
@@ -90,6 +94,7 @@ function Probe({ restoring, frozen }: { restoring: boolean; frozen: boolean }) {
   }, [frozen, owners, restoring]);
   journalPersistence = owners.journal;
   deck = useDeck(owners.store);
+  transitions = draftActions(owners.store);
   return null;
 }
 
@@ -203,7 +208,7 @@ describe("useJournalPersistence", () => {
     expect(deck.journal.tail).toHaveLength(1);
 
     // The next event retries the whole queue in order.
-    act(() => deck.closeAgent("ws-1", "ws-1-pane-1"));
+    act(() => transitions.closeAgent("ws-1", "ws-1-pane-1"));
     await act(async () => {});
     expect(deck.journal.tail).toEqual([]);
     const calls = ipc.appendJournal.mock.calls;

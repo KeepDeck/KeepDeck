@@ -5,22 +5,35 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { Window as HappyWindow } from "happy-dom";
 import { inject, vi } from "vitest";
 import { isJsonRecord } from "@keepdeck/plugin-api";
 import type { JournalEntry, RawArgs } from "../../domain/commands";
 import { INVALID_PARAMS, toolNameOf } from "../../domain/mcp";
 import type { Pane, Workspace } from "../../domain/deck";
-import type { Site } from "../../domain/lifecycle";
+import type { MemberAsker, Site } from "../../domain/lifecycle";
 import type { Settings } from "../../domain/settings/types";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { Snapshot as Arrangement } from "../../ipc/generated/arrangement/Snapshot";
+import type { TeamShape } from "../../ipc/generated/arrangement/TeamShape";
 import type { Consent } from "../../ipc/generated/lifecycle/Consent";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { Preview } from "../../ipc/generated/lifecycle/Preview";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
+import type { CssRect } from "../../ipc/generated/terminal/CssRect";
+import type { Grid } from "../../ipc/generated/terminal/Grid";
+import type { HoleForm } from "../../ipc/generated/terminal/HoleForm";
 import type { Press } from "../../ipc/generated/terminal/Press";
+import type { StageArea } from "../../ipc/generated/terminal/StageArea";
+import type { Size } from "../../ipc/generated/window/Size";
+import type { WindowPhase } from "../../ipc/generated/window/WindowPhase";
 import type { PaneLaunch, PaneSessionState, PaneSpawnSpec, PtyManager } from "../../app/ptyManager";
+import { probeChrome } from "../../app/arrangementFeed";
 import type { AppRuntime } from "../../app/runtime";
+import { shownFrame } from "../../app/stageGesture";
+import { dockColumn, dockFactsOf } from "../../presentation/stage/dockColumn";
 import { BRIDGE_ENV, type SpawnPlan } from "../../app/spawnSpecs/plans";
+import { px, readStyles, ruleBody, styledDocument } from "../../styles/testSupport";
 import { callsOf, type Host } from "./host";
 import { STUB_AGENT, STUB_PLUGIN_ID, stubPlugin, type StubAgentControl } from "./stubPlugin";
 import { displayed } from "./terminals";
@@ -47,6 +60,10 @@ export interface AgentAsk {
   workspace?: WorkspaceRef;
   /** It runs with its permission prompts off. */
   yolo?: boolean;
+  /** Who asked for it. Absent: an agent — it lands quietly, and the view
+   * stays as the scenario set it; a scenario of the person's door says
+   * `user`. */
+  asker?: MemberAsker;
 }
 
 /** One envelope a pane's reporter sends through the bridge: what it leaves
@@ -63,15 +80,64 @@ export interface Envelope {
  * carried out with, or why it was not. */
 export type Answer = { ok: true; value: unknown } | { ok: false; error: { message: string } };
 
-/** The size, in cells, of the view the deck shows each pane's terminal in:
- * wide and tall enough that a scenario's lines are all on screen. */
-const VIEW = { cols: 120, rows: 200 };
+/** The box, in CSS px, of the view the deck shows each pane's terminal in:
+ * wide and tall enough that a scenario's lines are all on screen — 120 ×
+ * 200 cells on the host's display. */
+const VIEW = { width: 960, height: 3200 };
+
+/** How many columns the deck's view holds on the host's display: its
+ * width at 2×, over a cell 16 px wide, beside overlay scrollbars. */
+const VIEW_COLS = (VIEW.width * 2) / 16;
 
 /** A view's text with the rows a line wrapped onto joined back into it: a
  * row as wide as the view went on in the next. */
 function unwrapped(text: string): string {
   const rows = text.split("\n");
-  return rows.map((row, i) => (i < rows.length - 1 && Array.from(row).length !== VIEW.cols ? `${row}\n` : row)).join("");
+  return rows.map((row, i) => (i < rows.length - 1 && Array.from(row).length !== VIEW_COLS ? `${row}\n` : row)).join("");
+}
+
+/** The app's chrome beside and over the stage, as its styles size it: the
+ * left strip's width and the bar's height. */
+const STRIP = px(ruleBody(readStyles("strip.css"), ".strip").width);
+const BAR = px(ruleBody(readStyles("deck.css"), ".deck__bar").height);
+
+/** The stage of a shell standing in `view`: the view less the strip beside
+ * it and the bar over it — none of it where the view is smaller, as the
+ * page's flex lays it. */
+function stageIn(view: Size): StageArea {
+  return { width: Math.max(0, view.width - STRIP), height: Math.max(0, view.height - BAR) };
+}
+
+/** The stage `area` leaves beside the docked dock's column of `dock` px,
+ * where the column stands: narrower by it — none of it where the area is
+ * smaller, as the page's flex lays it. */
+function besideDock(area: StageArea, dock: number | null): StageArea {
+  return dock === null ? area : { width: Math.max(0, area.width - dock), height: area.height };
+}
+
+/** The box of a tile's hole of `form` at the stage's `area`, as the page's
+ * styles lay it: its share of each side of the area, plus its pixels. */
+export function boxOf(form: HoleForm, area: StageArea): Size {
+  return { width: form.widthOf * area.width + form.widthPx, height: form.heightOf * area.height + form.heightPx };
+}
+
+/** Size `page`'s viewport as `size` — happy-dom's own setter: the test's
+ * environment, no API of the app's. The page hears it resized. */
+function sizeViewport(page: Document, size: Size): void {
+  const view = page.defaultView;
+  if (!(view instanceof HappyWindow)) throw new Error("the harness's page is no happy-dom window");
+  view.happyDOM.setViewport({ width: size.width, height: size.height });
+}
+
+/** What a stub agent told `sizes` names its terminal: `size <resized>
+ * <rows> <cols>`. */
+const SIZE_TITLE = /^size (\d+) (\d+) (\d+)$/;
+
+/** A pane's program's own word on its terminal's size: its grid, and how
+ * many times it heard it change since it started. */
+export interface PtySaid {
+  grid: Grid;
+  resized: number;
 }
 
 /** Whether the page's channel heard, from `mark` on, that a person entered
@@ -138,6 +204,9 @@ export interface Deck {
   settled(): boolean;
   /** The first workspace's phase as the page last heard the machine say it. */
   workspacePhase(): string | null;
+  /** The window's phase as the harness last heard the window's machine say
+   * it, on a subscription of its own — none before the first. */
+  windowPhase(): WindowPhase | null;
   /** Type a line into the pane's terminal, as a person's text — dictation,
    * an input method — then Enter: its process reads it. No key a person
    * pressed. Nothing, for a pane with no live session. */
@@ -152,6 +221,9 @@ export interface Deck {
   /** The session the pane's program runs in, or ran in while its terminal
    * is kept. */
   session(paneId: string): SessionId | null;
+  /** What the program of the pane's session last said of its terminal's
+   * size — its stub agent told `sizes` — or null before it said any. */
+  ptySize(paneId: string): PtySaid | null;
   /** Send one report for the pane through the bridge, and wait for the
    * bridge's answer — and, when the bridge took it, for the page to have
    * heard it. The answer's HTTP status. */
@@ -206,6 +278,11 @@ export interface Deck {
   /** Wait until the page has told the machine that the deck as it stands
    * now is on disk. */
   deckSaved(): Promise<void>;
+  /** Wait until the arrangement's machine has read its shapes' file and
+   * taken everything the page fed it, from its deck's members on, as of
+   * the call — the page's own gate, opened by the machine's snapshot — and
+   * the machine's snapshot the page heard last, on its own channel. */
+  arrangement(): Promise<Arrangement>;
   /** A stub agent run outside the deck, holding `sessionId` as a CLI's own
    * interactive run would — in its registry while it runs; ended by the
    * answer. */
@@ -252,6 +329,49 @@ function lastSnapshot(host: Host): object | null {
     const versioned = typeof message === "object" && message !== null ? Reflect.get(message, "versioned") : null;
     const snapshot = typeof versioned === "object" && versioned !== null ? Reflect.get(versioned, "snapshot") : null;
     if (typeof snapshot === "object" && snapshot !== null) return snapshot;
+  }
+  return null;
+}
+
+/** Whether `value` reads as a team's shape, as the arrangement's snapshot
+ * says it. */
+function isTeamShape(value: unknown): value is TeamShape {
+  if (!isJsonRecord(value)) return false;
+  const places: unknown = value.places;
+  const offers: unknown = value.offers;
+  return (
+    typeof value.team === "string" &&
+    typeof value.custom === "boolean" &&
+    Array.isArray(places) &&
+    places.every((place: unknown) => typeof place === "string") &&
+    (value.lead === null || typeof value.lead === "string") &&
+    isJsonRecord(offers) &&
+    [offers.even, offers.leadOthers, offers.undo].every(isJsonRecord) &&
+    (value.undo === null || isJsonRecord(value.undo))
+  );
+}
+
+/** Whether `value` reads as the arrangement's snapshot. */
+function isArrangement(value: unknown): value is Arrangement {
+  if (!isJsonRecord(value)) return false;
+  const teams: unknown = value.teams;
+  return typeof value.seen === "number" && typeof value.read === "boolean" && Array.isArray(teams) && teams.every(isTeamShape);
+}
+
+/** The arrangement's last snapshot the page started at `from` on the tape
+ * heard on its own channels — those it subscribed with from there: a page
+ * before it, gone, is still told on its own — or null before any. */
+function lastArrangement(host: Host, from: number): Arrangement | null {
+  const channels = callsOf(host, "arrangement_subscribe", from).flatMap((args) => {
+    const channel = isJsonRecord(args) ? args.onSnapshot : null;
+    return typeof channel === "string" ? [Number(channel.replace("__CHANNEL__:", ""))] : [];
+  });
+  for (let at = host.tape.length - 1; at >= from; at -= 1) {
+    const { way, line } = host.tape[at];
+    if (way !== "← host" || !line.startsWith('{"channel"')) continue;
+    const said: unknown = JSON.parse(line);
+    if (!isJsonRecord(said) || typeof said.channel !== "number" || !channels.includes(said.channel)) continue;
+    if (isArrangement(said.message)) return said.message;
   }
   return null;
 }
@@ -360,12 +480,29 @@ export async function quitAfter<T>(
   return made;
 }
 
-/** How a deck starts: by default it is up once the machine has opened and
- * its plugins are active; a test of the page before either asks for it at
- * once. */
+/** How the deck lays out its panes' terminals: `"rects"`, each in a view of
+ * its own as large as `VIEW`, every pane with a terminal shown; or
+ * `"tiles"`, as the page does — each pane on a tile of the workspace on
+ * screen in its tile's hole, of the form the frame gives it, at the stage's
+ * area as measured, and no other shown. Under `"tiles"`, `output` joins no
+ * row a line wrapped onto: its views are as wide as their tiles. */
+export type Lay = "rects" | "tiles";
+
+/** How a deck starts: by default it is up once its shell stands in the
+ * settled window's view, the stage measured in it, the machine has opened
+ * and its plugins are active; a test of the page before the machine or its
+ * plugins asks for it at once. The stage the page measures is the one the
+ * window's view holds, unless `stage` says another — less the docked
+ * dock's column wherever the app draws one in the workspace on screen; a
+ * test of the page before its stage is measured asks for none (`measured:
+ * false`) and measures it itself, through the runtime's own measure. Its
+ * panes' terminals are laid out in rects, unless `lay` says otherwise. */
 export interface DeckStart {
   waitForOpen?: boolean;
   waitForPlugins?: boolean;
+  stage?: StageArea;
+  measured?: boolean;
+  lay?: Lay;
 }
 
 /** The MCP calls the deck's agents were cued to make: each one's JSON-RPC
@@ -373,10 +510,16 @@ export interface DeckStart {
  * launches, so no call's answer is another's. */
 let mcpCalls = 0;
 
-/** Start the page's runtime on `host`, and wait for the machine to open and
- * the stub plugin to be active — its stub agent told `told` from the first
- * plan on (a launch's boot resumes are planned before this answers). */
-export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}, { waitForOpen = true, waitForPlugins = true }: DeckStart = {}): Promise<Deck> {
+/** Start the page's runtime on `host`, and wait for its shell to stand in
+ * the settled window's view, the stage measured in it, the machine to open
+ * and the stub plugin to be active — its stub agent told `told` from the
+ * first plan on (a launch's boot resumes are planned before this answers),
+ * its panes' terminals laid out as `lay` says. */
+export async function startDeck(
+  host: Host,
+  told: Partial<StubAgentControl> = {},
+  { waitForOpen = true, waitForPlugins = true, stage, measured = true, lay = "rects" }: DeckStart = {},
+): Promise<Deck> {
   vi.resetModules();
   const { createAppRuntime } = await import("../../app/runtime");
   const { createCommandRegistry } = await import("../../domain/commands/registry");
@@ -384,6 +527,7 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
   const { askLease, previewIntent } = await import("../../ipc/lifecycle");
   const { openSession } = await import("../../ipc/session");
   const { inputTerminal, layoutTerminals } = await import("../../ipc/terminal");
+  const { windowSubscribe } = await import("../../ipc/window");
   const { pluginLaunch } = await import("../../app/plugins/pluginSessions");
   const { peekPaneSpawnSpec } = await import("../../app/spawnSpecs");
   const settings = await import("../../app/settingsManager");
@@ -395,9 +539,11 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
     deaf: false,
     unbound: false,
     startsWaiting: false,
+    sizes: false,
     resumes: true,
     storeDir: join(host.home, "stub-store"),
     sessions: null,
+    commands: null,
     spawnPlanFails: null,
     programGone: false,
     voiceless: false,
@@ -413,6 +559,7 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
     statusWatchesCalls: false,
     yolo: false,
     history: false,
+    dockTab: false,
     liveRegistry: "files",
     liveDir: join(host.home, "stub-live"),
     ...told,
@@ -424,42 +571,154 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
   const runtime = await makeRuntimeOnRoles(() => createAppRuntime(undefined, registry, () => Promise.resolve([stubPlugin(stub)])));
   // What the display shows from here on is this page life's.
   const shownFrom = host.tape.length;
-  // As the app starts: the runtime claims the window's terminals.
-  runtime.start();
+  // The app's styles in a document of their own: the host's page loads none
+  // of them. It is shown in the window's view, as a window shows its web
+  // view: the harness hears the window's machine itself, on a subscription
+  // of its own, and sizes the viewport as the view each phase says; the
+  // window's phase on the page hears the same machine, lays the shell by
+  // the phase and the viewport and says whether the shell stands in that
+  // view. The stage is measured as the page's surface measures it in each
+  // frame: its area — the window's view's, unless the scenario names
+  // another, less the docked dock's column where the app draws one in the
+  // workspace on screen — whether that column stands, and the settled
+  // window the shell stands in the view of, as the phase's own fact says it
+  // then — unless the scenario measures it itself.
+  const page = styledDocument();
+  /** The docked dock's column, as the page's styles size it. */
+  const dockWidth = probeChrome(page)?.dock ?? 0;
+  /** Whether the app draws the docked dock's column in the workspace on
+   * screen: open there, with tabs to show, docked as the settings pick. */
+  const dockStands = (): boolean => {
+    const { activeId, viewByWs } = runtime.deckStore.getSnapshot();
+    return dockColumn(dockFactsOf(viewByWs[activeId], runtime.plugins.pluginRegistries.dockTabs.list().length, settings.getSettings()));
+  };
+  /** The window's phase as the harness last heard it. */
+  let windowPhase: WindowPhase | null = null;
+  let hearing = true;
+  const measureStage = () => {
+    const view = windowPhase?.view ?? null;
+    if (view === null || !measured) return;
+    const dock = dockStands();
+    const area = besideDock(stage ?? stageIn(view), dock ? dockWidth : null);
+    runtime.stageMeasure.set({ area, n: runtime.windowPhase.inView(), dock });
+  };
+  await windowSubscribe((phase) => {
+    if (!hearing) return;
+    windowPhase = phase;
+    if (phase.view === null) return;
+    sizeViewport(page, phase.view);
+    measureStage();
+  });
+  // Shown in each window's phase's view, and measured anew then, on each
+  // shell the page lays and on each move of what stands beside the stage —
+  // before a layout of the same move is laid.
+  const stopMeasuring = [
+    () => {
+      hearing = false;
+    },
+    runtime.windowPhase.subscribe(measureStage),
+    runtime.deckStore.subscribe(measureStage),
+    runtime.plugins.pluginRegistries.dockTabs.subscribe(measureStage),
+    settings.subscribeSettings(measureStage),
+  ];
+  // As the app starts: the runtime hears the window's phase, claims the
+  // window's terminals, and feeds the arrangement the stage's chrome off the
+  // page it starts on.
+  runtime.start(page);
 
   /** The view each session of the deck's panes is shown in, from the
    * moment it is seen; the views of each pane, oldest first. */
   const viewOf = new Map<SessionId, number>();
   const viewsOfPane = new Map<string, number[]>();
+  /** The view `session`, `paneId`'s, is shown in. */
+  const viewFor = (paneId: string, session: SessionId): number => {
+    let view = viewOf.get(session);
+    if (view === undefined) {
+      view = viewOf.size + 1;
+      viewOf.set(session, view);
+      viewsOfPane.set(paneId, [...(viewsOfPane.get(paneId) ?? []), view]);
+    }
+    return view;
+  };
+  /** The session the pane's program runs in, or ran in while its terminal
+   * is kept. */
+  const sessionOf = (paneId: string): SessionId | null => {
+    const state = sessions.paneSessionState(paneId);
+    return state.kind === "live" || state.kind === "exited" ? state.session : null;
+  };
+  /** One view laid out: the terminal it shows, its hole's box, and its
+   * hole's form when it is a tile's. */
+  interface Laid {
+    view: number;
+    session: SessionId;
+    rect: CssRect;
+    form: HoleForm | null;
+  }
+  /** Every terminal of the deck's panes, each in a view of its own as large
+   * as `VIEW`, one under another — as the page's holes would show them, by
+   * their boxes. */
+  const inRects = (): Laid[] =>
+    runtime.deckStore
+      .getSnapshot()
+      .workspaces.flatMap((ws) => ws.panes)
+      .flatMap(({ id }) => {
+        const session = sessionOf(id);
+        return session === null ? [] : [{ view: viewFor(id, session), session, form: null }];
+      })
+      .map((shown, i) => ({ ...shown, rect: { x: 0, y: i * VIEW.height, ...VIEW } }));
+  /** The terminal of each pane on a tile of the workspace on screen, in its
+   * tile's hole as the frame its stage shows gives it (`shownFrame`: the
+   * press's picture while a divider's gesture is pinned there) — its form,
+   * its box at the stage's `area` — one under another; none without an
+   * area measured. */
+  const onTiles = (area: StageArea | null): Laid[] => {
+    const deck = runtime.deckStore.getSnapshot();
+    const ws = deck.workspaces.find((candidate) => candidate.id === deck.activeId);
+    const shown = ws && area ? shownFrame(runtime.stageFrames, runtime.stageGesture, ws, deck.viewByWs[ws.id]) : null;
+    if (shown === null || area === null) return [];
+    return shown.frame.tiles
+      .flatMap(({ pane, hole }) => {
+        const session = sessionOf(pane);
+        return session === null ? [] : [{ view: viewFor(pane, session), session, form: hole }];
+      })
+      .map((laid, i) => ({ ...laid, rect: { x: 0, y: i * area.height, ...boxOf(laid.form, area) } }));
+  };
   // None until a pane has a terminal: a scenario that lays out terminals
   // of its own is not laid over.
-  let laidOut = "[]";
+  let laidOut: string | null = null;
   let epoch = 0;
-  /** Lay out every terminal of the deck's panes, each in a view of its own
-   * as large as `VIEW` — as the page's holes would show them — whenever
-   * that changes: the display shows what each prints. */
+  /** Lay out the deck's panes' terminals as `lay` says — under `"tiles"`
+   * with the stage's area as measured — held while a divider's gesture
+   * holds them, as the page's surface does, whenever that changes: the
+   * display shows what each prints. */
   const layOut = () => {
-    const shown: [SessionId, number][] = [];
-    for (const { id } of runtime.deckStore.getSnapshot().workspaces.flatMap((ws) => ws.panes)) {
-      const state = sessions.paneSessionState(id);
-      const session = state.kind === "live" || state.kind === "exited" ? state.session : null;
-      if (session === null) continue;
-      let view = viewOf.get(session);
-      if (view === undefined) {
-        view = viewOf.size + 1;
-        viewOf.set(session, view);
-        viewsOfPane.set(id, [...(viewsOfPane.get(id) ?? []), view]);
-      }
-      shown.push([session, view]);
-    }
-    const key = JSON.stringify(shown);
-    if (key === laidOut) return;
+    const area = lay === "tiles" ? (runtime.stageMeasure.current()?.area ?? null) : null;
+    const views = lay === "tiles" ? onTiles(area) : inRects();
+    const held = runtime.stageGesture.held();
+    const key = JSON.stringify([views, area, held]);
+    if (key === laidOut || (laidOut === null && views.length === 0)) return;
     laidOut = key;
     epoch += 1;
-    const rects = shown.map(([, view], i) => ({ view, rect: { x: 0, y: i * 3200, width: 960, height: 3200 }, clip: null }));
-    void layoutTerminals({ epoch, shown: rects, ghost: null, blur: 0 }, shown.map(([session, view]) => ({ view, session, ...VIEW, input: true })));
+    void layoutTerminals(
+      { epoch, shown: views.map(({ view, rect }) => ({ view, rect, clip: null })), ghost: null, blur: 0, held, stage: area },
+      views.map(({ view, session, form }) => ({ view, session, form, input: true })),
+    );
   };
-  const stopLayingOut = [sessions.subscribeSessions(layOut), runtime.deckStore.subscribe(layOut)];
+  /** The last title each session's program gave its terminal, as the
+   * window's terminals told the page. */
+  const titles = new Map<SessionId, string>();
+  const stopHearingTitles = runtime.terminals.subscribe((fact) => {
+    if (fact.kind === "title") titles.set(fact.session, fact.title);
+  });
+  const stopLayingOut = [
+    stopHearingTitles,
+    ...stopMeasuring,
+    sessions.subscribeSessions(layOut),
+    runtime.deckStore.subscribe(layOut),
+    runtime.stageFrames.subscribe(layOut),
+    runtime.stageGesture.subscribe(layOut),
+    runtime.stageMeasure.subscribe(layOut),
+  ];
   /** The last text each view was shown, read off the tape as it grows. */
   const shows = new Map<number, string>();
   let shownTo = shownFrom;
@@ -473,6 +732,17 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
     const session = sessions.livePaneSession(paneId);
     if (session !== null) await inputTerminal(session, { kind: "text", text: line, submit: true, by: "person" });
   }
+  // The page's own word: the window it heard is settled, the shell stands in
+  // that window's view, and the stage is measured there — if the harness
+  // measures it.
+  await host.until(
+    "the shell stands in the settled window's view, the stage measured in it",
+    () => {
+      const phase = windowPhase;
+      return phase?.settled === true && runtime.windowPhase.inView() === phase.n && (!measured || runtime.stageMeasure.current()?.n === phase.n);
+    },
+    15_000,
+  );
   if (waitForOpen) await host.until("the machine opened its barrier", () => heardOpen(host), 15_000);
   // A page is up once its plugins are: a plan asked before the stub's
   // activation finds no agent to build it.
@@ -594,15 +864,15 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
     if (!isJsonRecord(reply) || reply.id !== call) throw new Error(`${what} answered another call: ${JSON.stringify(reply)}`);
     return reply;
   }
-  async function addAgent({ endpoint, workspace: into, yolo, role, team, site }: AgentAsk): Promise<string> {
+  async function addAgent({ endpoint, workspace: into, yolo, role, team, site, asker = "agent" }: AgentAsk): Promise<string> {
     const draft = { agentType: STUB_AGENT, ...(endpoint !== undefined && { location: { kind: "remote" as const, endpoint } }), yolo };
     const ref = into ?? (await workspaceUp());
     // As the app does it: onto the team named, or as a new team's first
     // agent, where `team.create` puts one.
     const added =
       team !== undefined
-        ? await runtime.orchestrator.createPane({ workspace: ref, pane: draft, team, role })
-        : await runtime.orchestrator.createTeam({ workspace: ref, name: "", site: site ?? { kind: "root" }, member: { pane: draft, role } });
+        ? await runtime.orchestrator.createPane({ workspace: ref, pane: draft, team, role, asker })
+        : await runtime.orchestrator.createTeam({ workspace: ref, name: "", site: site ?? { kind: "root" }, member: { pane: draft, role, asker } });
     if (added.kind !== "accepted") throw new Error(`no agent: ${JSON.stringify(added)}`);
     const paneId = added.minted.panes[0];
     if (!paneId) throw new Error("the machine minted no pane");
@@ -630,6 +900,7 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
       const phase = typeof phases === "object" && phases !== null ? Reflect.get(phases, workspace().id) : null;
       return typeof phase === "string" ? phase : null;
     },
+    windowPhase: () => windowPhase,
     type,
     holdsPlan: (paneId) => peekPaneSpawnSpec(paneId) !== undefined,
     plan: (paneId) => peekPaneSpawnSpec(paneId),
@@ -641,9 +912,11 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
       if (took === "taken") await host.until(`${paneId}'s key was entered`, () => enteredSince(host, mark, session));
     },
     output,
-    session(paneId) {
-      const state = sessions.paneSessionState(paneId);
-      return state.kind === "live" || state.kind === "exited" ? state.session : null;
+    session: sessionOf,
+    ptySize(paneId) {
+      const session = sessionOf(paneId);
+      const said = session === null ? null : SIZE_TITLE.exec(titles.get(session) ?? "");
+      return said ? { grid: { cols: Number(said[3]), rows: Number(said[2]) }, resized: Number(said[1]) } : null;
     },
     report,
     launches,
@@ -731,6 +1004,14 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
     async deckSaved() {
       const revision = runtime.deckStore.revision();
       await host.until(`the deck at revision ${revision} is saved`, () => savedRevision(host) >= revision, 15_000);
+    },
+    async arrangement() {
+      let taken = false;
+      void runtime.arrangementFeed.taken().then(() => (taken = true));
+      await host.until("the arrangement's machine read its shapes and took what the page fed it", () => taken, 15_000);
+      const heard = lastArrangement(host, shownFrom);
+      if (heard === null) throw new Error("the page heard no snapshot of the arrangement");
+      return heard;
     },
     async ask(paneId, id, args) {
       return answerOf(await mcpAsk(paneId, "tools/call", { name: toolNameOf(id), arguments: args }, id), id);

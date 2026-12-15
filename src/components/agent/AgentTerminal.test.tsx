@@ -6,6 +6,7 @@ import type { PaneSink } from "../../app/usePaneRun";
 import { present } from "@keepdeck/plugin-api/testing";
 import { AppRuntimeProvider } from "../../app/runtimeContext";
 import type { HoleCalls, TerminalSurface } from "../../app/terminalSurface";
+import type { HoleForm } from "../../ipc/generated/terminal/HoleForm";
 import { createFileOpenManager, TerminalSurfaceProvider } from "../../app/testing";
 import { createPaneInputFocusController } from "../../presentation/paneInputFocusController";
 
@@ -41,11 +42,13 @@ import { AgentTerminal, type AgentTerminalProps } from "./AgentTerminal";
 const holes: number[] = [];
 // What each hole calls on, the latest last: its Cmd+F opens its find bar.
 const calls: HoleCalls[] = [];
+// What the holes were told of their form, in order.
+const forms: (HoleForm | null)[] = [];
 const surface: TerminalSurface = {
   hole: (_element, session, handed) => {
     holes.push(session);
     calls.push(handed);
-    return { search() {}, input() {}, release() {} };
+    return { search() {}, input() {}, form: (form) => forms.push(form), release() {} };
   },
 };
 const paneInputFocus = createPaneInputFocusController();
@@ -60,6 +63,7 @@ beforeEach(() => {
   titles.current = null;
   holes.splice(0);
   calls.splice(0);
+  forms.splice(0);
   document.body.innerHTML = "";
   root = createRoot(document.body.appendChild(document.createElement("div")));
 });
@@ -68,6 +72,7 @@ afterEach(() => act(() => root.unmount()));
 const props = (over: Partial<AgentTerminalProps> = {}): AgentTerminalProps => ({
   paneId: "pane-1",
   session: 4,
+  form: null,
   visible: true,
   selected: false,
   keyboardFocusEnabled: true,
@@ -95,6 +100,15 @@ describe("AgentTerminal — an agent's terminal in its pane", () => {
     expect(hole()).toBeNull();
     mount({ session: 4 });
     expect(hole()).not.toBeNull();
+    expect(holes).toEqual([4]);
+  });
+
+  it("counts its terminal by the form the pane gives it, told to its hole", () => {
+    const form: HoleForm = { widthOf: 0.5, widthPx: -11, heightOf: 1, heightPx: -36 };
+    mount({ form });
+    expect(forms[forms.length - 1]).toBe(form);
+    mount({ form: null });
+    expect(forms[forms.length - 1]).toBeNull();
     expect(holes).toEqual([4]);
   });
 

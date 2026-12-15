@@ -50,10 +50,9 @@ fn link(terminals: &Terminals, view: ViewId, x: f64, y: f64) -> Option<Link> {
     link.recv_timeout(WAIT).expect("the link answers")
 }
 
-/// A shown on a view at `grid`, the display's metrics known.
+/// A shown on a view at `grid`.
 pub(super) fn shown(grid: Grid) -> (Terminals, Ears) {
     let (terminals, mut ears) = terminals();
-    terminals.metrics(CELL, SCALE);
     terminals.open(A, grid, ears.pty(A)).expect("A opens");
     lay(&terminals, &[view(A, grid)]);
     let _ = ears.frame(A);

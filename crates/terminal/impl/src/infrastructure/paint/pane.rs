@@ -72,13 +72,11 @@ impl Pane {
     /// shown in, so a hole that changes size redraws nothing and is never
     /// stretched.
     pub fn size_for(&self, frame: &Frame) -> PixelSize {
-        let columns = frame.rows.first().map_or(0, |row| row.cells.len());
-        let extra = usize::from(frame.offset_px > 0.0);
-        let rows = frame.rows.len().saturating_sub(extra);
+        let grid = frame.grid();
         let CellMetrics { width, height } = self.cell.metrics;
         PixelSize {
-            width: columns as u32 * width + frame.bar.track_px,
-            height: rows as u32 * height,
+            width: u32::from(grid.cols) * width + frame.bar.track_px,
+            height: u32::from(grid.rows) * height,
         }
     }
 }

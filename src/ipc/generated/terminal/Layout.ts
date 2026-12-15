@@ -2,6 +2,7 @@
 import type { Epoch } from "./Epoch";
 import type { Ghost } from "./Ghost";
 import type { Placed } from "./Placed";
+import type { StageArea } from "./StageArea";
 import type { ViewId } from "./ViewId";
 
 /**
@@ -28,4 +29,16 @@ blur: number,
  * the page — not hidden — and a view let go is never named again in
  * this page life. A layout written without it names none.
  */
-gone?: Array<ViewId>, };
+gone?: Array<ViewId>, 
+/**
+ * The person holds a gesture over the deck's layout: every terminal's
+ * size stays as it is until it is let go. A layout written without it
+ * holds none.
+ */
+held?: boolean, 
+/**
+ * The stage's area, measured in the frame the holes were: what a
+ * tile's hole is a form of. A layout written without it, or with no
+ * stage on the page, has none.
+ */
+stage?: StageArea | null, };

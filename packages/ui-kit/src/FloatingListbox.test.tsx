@@ -176,12 +176,13 @@ describe("FloatingListbox", () => {
 
   const mount = (
     listRef?: (node: HTMLUListElement | null) => void | (() => void),
+    { contentHeight = 180, maxHeight }: { contentHeight?: number; maxHeight?: number } = {},
   ) => {
     const setListRef = (node: HTMLUListElement | null) => {
       if (node) {
         Object.defineProperty(node, "scrollHeight", {
           configurable: true,
-          value: 180,
+          value: contentHeight,
         });
       }
       return listRef?.(node);
@@ -195,6 +196,7 @@ describe("FloatingListbox", () => {
             listRef: setListRef,
             id: "branches",
             "aria-label": "Branches",
+            maxHeight,
           },
           createElement("li", null, "main"),
         ),
@@ -301,6 +303,19 @@ describe("FloatingListbox", () => {
     root = null;
     expect(cleanup).toHaveBeenCalledOnce();
     expect(externalRef).toHaveBeenCalledTimes(1);
+  });
+
+  it("scrolls a list taller than the shared cap under it, and draws one with a cap of its own to that cap and the viewport", () => {
+    mount(undefined, { contentHeight: 400 });
+    const list = () => present(document.querySelector<HTMLUListElement>("#branches"), "the #branches element");
+    expect(list().style.maxHeight).toBe("240px");
+
+    act(() => present(root, "the root element").unmount());
+    root = createRoot(host);
+    mount(undefined, { contentHeight: 400, maxHeight: Infinity });
+    // Below the anchor: 500 less the 8px margin, the anchor's 132 and the
+    // 4px gap.
+    expect(list().style.maxHeight).toBe("356px");
   });
 
   it("repositions on captured ancestor scroll and window resize", () => {

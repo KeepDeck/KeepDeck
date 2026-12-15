@@ -86,6 +86,7 @@ fn core(sessions: &SessionMachine) -> Arc<TerminalCore> {
         sessions.clone(),
         Arc::new(NoClipboard),
         window,
+        Box::new(|_| ()),
     ))
 }
 

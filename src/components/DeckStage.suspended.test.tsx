@@ -1,31 +1,8 @@
 // @vitest-environment happy-dom
-import { act, createElement, type ReactElement } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
-import type { Workspace } from "../domain/deck";
-import { teamActsIn } from "../domain/deck/reducer.testSupport";
-import {
-  boardsOff,
-  createAgentStatusTracker,
-  createUsageManager,
-} from "../app/testing";
-import { AppRuntimeProvider } from "../app/runtimeContext";
-
-/** The runtime slice the panes under DeckStage read (activity + ctx%). */
-const withRuntime = (el: ReactElement) =>
-  createElement(
-    AppRuntimeProvider,
-    {
-      runtime: {
-        statusTracker: createAgentStatusTracker(),
-        usageManager: createUsageManager(),
-        // The team cards read the boards' feed; off here, so no board.
-        tasks: boardsOff(),
-      },
-    },
-    el,
-  );
 
 vi.mock("./agent/AgentTerminal", () => ({
   AgentTerminal: vi.fn(() => null),
@@ -36,8 +13,13 @@ vi.mock("../app/usePaneSessionState", () => ({
 }));
 
 import { AgentTerminal } from "./agent/AgentTerminal";
-import { DeckStage } from "./DeckStage";
 import { present } from "@keepdeck/plugin-api/testing";
+import {
+  deckStageCallbacks,
+  deckStageProps,
+  stageElement,
+  type DeckStageOverrides,
+} from "./DeckStage.testSupport";
 
 // Every pane on the workspace's one team, which the view below keeps open:
 // the stage lays out the open team's members and nothing else.
@@ -66,87 +48,18 @@ const openView = (viewByWs: Record<string, Record<string, unknown>> = {}) => ({
   "ws-1": { teamOpen: "team-1", ...viewByWs["ws-1"] },
 });
 
-const callbacks = {
-  onEnterTeam: vi.fn(),
-  onAddTeamMember: vi.fn(),
-  onRenameTeam: vi.fn(),
-  onDisbandTeam: vi.fn(),
-  onResumeTeam: vi.fn(),
-  onSuspendTeam: vi.fn(),
-  onContinueSession: vi.fn(),
-  onSelectPane: vi.fn(),
-  onToggleFocus: vi.fn(),
-  onToggleMinimize: vi.fn(),
-  onRestoreSuspendedPane: vi.fn(),
-  onCloseAgent: vi.fn(),
-  onRenamePane: vi.fn(),
-  onPaneTitle: vi.fn(),
-  onStartFresh: vi.fn(),
-  onResumeAgent: vi.fn(),
-  onRetryProvision: vi.fn(),
-  onRetryPlanBuild: vi.fn(),
-  onAgentExited: vi.fn(),
-  onAgentSpawnFailed: vi.fn(),
-  onRestartAgent: vi.fn(async () => ({ kind: "accepted" as const, op: 1, minted: { workspace: null, team: null, panes: [] } })),
-};
+const callbacks = deckStageCallbacks();
 
-const browser = {
-  scanning: false,
-  revision: 1,
-  invalidated: new Set<string>(),
-  enrichment: {
-    entries: new Map(),
-    pending: false,
-    declare: vi.fn(),
-  },
-  ensureFresh: vi.fn(),
-  transcript: vi.fn(() => Promise.resolve({ entries: [] })),
-};
-
-interface DeckPropsOverrides extends Record<string, unknown> {
-  viewByWs?: Record<string, Record<string, unknown>>;
-  workspaces?: Workspace[];
-}
-
-const props = (overrides: DeckPropsOverrides = {}) => ({
-  journal: {},
-  browserShared: browser,
-  workspaces,
-  activeId: "ws-1",
-  selectedPaneId: null,
-  keyboardFocusEnabled: true,
-  agents: [
-    {
-      id: "codex",
-      label: "Codex",
-      command: "codex",
-      features: [],
-      installed: true,
-      path: null,
+const props = (overrides: DeckStageOverrides = {}) =>
+  deckStageProps(callbacks, {
+    workspaces,
+    specByPane: {
+      "pane-1": { command: "codex", args: [], env: [] },
+      "pane-2": { command: "codex", args: [], env: [] },
     },
-  ],
-  agentsReady: true,
-  unavailableAgentReasons: new Map(),
-  gitHeads: new Map(),
-  activities: new Map(),
-  idleBlocked: {},
-  wakeFailed: {},
-  occupiedPanes: {},
-  onForkOccupied: () => {},
-  startupPanes: {},
-  onForkStalled: () => {},
-  onDismissOccupied: () => {},
-  specByPane: {
-    "pane-1": { command: "codex", args: [], env: [] },
-    "pane-2": { command: "codex", args: [], env: [] },
-  },
-  failedPanes: new Set<string>(),
-  restartEpochs: {},
-  teamActsOf: teamActsIn(overrides.workspaces ?? workspaces),
-  ...callbacks,
-  ...overrides,
-  viewByWs: openView(overrides.viewByWs),
-});
+    ...overrides,
+    viewByWs: openView(overrides.viewByWs),
+  });
 
 describe("DeckStage — suspended agents", () => {
   let root: Root;
@@ -175,7 +88,7 @@ describe("DeckStage — suspended agents", () => {
   });
 
   const render = (overrides: Record<string, unknown> = {}) =>
-    act(() => root.render(withRuntime(createElement(DeckStage, props(overrides)))));
+    act(() => root.render(stageElement(props(overrides))));
 
   const openOnlyTrayEntry = () => {
     act(() =>
@@ -209,17 +122,11 @@ describe("DeckStage — suspended agents", () => {
         .querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element")
         .classList.contains("pane--hidden"),
     ).toBe(true);
-    expect(document.querySelector(".deck__tray-label")?.textContent).toBe(
-      "Suspended · 1",
-    );
-
     const trayEntry = openOnlyTrayEntry();
-    expect(trayEntry.getAttribute("aria-label")).toContain("Restore");
+    expect(present(trayEntry.previousElementSibling, "the chip's reason").textContent).toBe("Suspended:");
+    expect(trayEntry.getAttribute("aria-label")).toBe("Show Codex 1, lead on team team-1");
     act(() => trayEntry.click());
-    expect(callbacks.onRestoreSuspendedPane).toHaveBeenCalledWith(
-      "ws-1",
-      "pane-1",
-    );
+    expect(callbacks.onShowPane).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-1");
     expect(callbacks.onResumeAgent).not.toHaveBeenCalled();
 
     render({
@@ -257,15 +164,11 @@ describe("DeckStage — suspended agents", () => {
         .querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element")
         .classList.contains("pane--hidden"),
     ).toBe(true);
-    expect(document.querySelector(".deck__tray-label")?.textContent).toBe(
-      "Hidden · 1",
-    );
+    // Where it is — asleep in the tray — whatever it is doing.
     const trayEntry = openOnlyTrayEntry();
+    expect(present(trayEntry.previousElementSibling, "the chip's reason").textContent).toBe("Suspended:");
     act(() => trayEntry.click());
-    expect(callbacks.onRestoreSuspendedPane).toHaveBeenCalledWith(
-      "ws-1",
-      "pane-1",
-    );
+    expect(callbacks.onShowPane).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-1");
   });
 
   it("does not derive tray placement from the suspended marker alone", () => {
@@ -278,9 +181,10 @@ describe("DeckStage — suspended agents", () => {
     expect(document.querySelector(".deck__tray")).toBeNull();
   });
 
-  it("uses hidden wording when minimized and suspended agents share the tray", () => {
-    // One shelf for both: naming it Suspended would call a merely minimized
-    // agent stopped, naming it Minimized would hide that one has no process.
+  it("says each chip's own reason when minimized and suspended agents share the tray", () => {
+    // One shelf for both: each run says why its agents are there, so a
+    // merely minimized agent is not called stopped, nor a stopped one
+    // merely minimized.
     render({
       workspaces: suspended,
       viewByWs: {
@@ -293,9 +197,12 @@ describe("DeckStage — suspended agents", () => {
     expect(document.querySelector(".deck__grid-empty-title")?.textContent).toBe(
       "Every agent on this team is hidden",
     );
-    expect(document.querySelector(".deck__tray-label")?.textContent).toBe(
-      "Hidden · 2",
+    act(() =>
+      present(document.querySelector<HTMLButtonElement>(".minimized-overflow__trigger"), "the +N trigger").click(),
     );
+    const list = present(document.querySelector("[role='dialog'] .minimized-overflow__list"), "the popover's list");
+    expect([...list.children].map((row) => row.textContent)).toEqual(["Suspended:", "Codex 1", "Minimized:", "Codex 2"]);
+    expect(document.querySelector(".deck__tray")?.textContent).not.toContain("Hidden");
   });
 
   it("asks the whole team back from the empty grid once every agent is in the tray", () => {
@@ -327,18 +234,18 @@ describe("DeckStage — suspended agents", () => {
     expect(document.querySelector(".deck__grid-empty-act")).toBeNull();
   });
 
-  it("delegates tray restore to the dedicated transition", () => {
+  it("asks for a suspended pane's chip shown — one act, as every chip — and nothing else", () => {
     render({
       workspaces: suspended,
       viewByWs: { "ws-1": { suspendedTray: ["pane-1"] } },
     });
     const trayEntry = openOnlyTrayEntry();
     act(() => trayEntry.click());
-    expect(callbacks.onRestoreSuspendedPane).toHaveBeenCalledWith(
-      "ws-1",
-      "pane-1",
-    );
+    expect(callbacks.onShowPane).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-1");
     expect(callbacks.onResumeAgent).not.toHaveBeenCalled();
+    expect(callbacks.onMinimize).not.toHaveBeenCalled();
+    expect(callbacks.onToggleFocus).not.toHaveBeenCalled();
+    expect(callbacks.onSelectPane).not.toHaveBeenCalled();
   });
 
   it("marks a durable stopped stand-in", () => {

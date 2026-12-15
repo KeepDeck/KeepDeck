@@ -1,0 +1,102 @@
+/**
+ * The view after a team's shape changed, or was asked to: what the person
+ * sees once the arrangement answered an item of the team's ⋯, a divider's
+ * release or double-click, a tile's release by its header, or the plaque's
+ * Undo — the team opened when its card asked, the members the outcome
+ * brings back shown, those a divider's release took past their minimum
+ * minimized, the team's maximize ended, so the shape is seen, and the tile
+ * moved given the keyboard. The machine decides the shape; this decides the
+ * view around it, and the stage's writer takes the steps.
+ */
+import type { Intent } from "../../ipc/generated/arrangement/Intent";
+import type { Outcome } from "../../ipc/generated/arrangement/Outcome";
+import type { Refusal } from "../../ipc/generated/arrangement/Refusal";
+import type { FrameFaultCode } from "../arrangementWords";
+import type { RevealSteps } from "../paneViewActions";
+import { afterMoveOn } from "./afterMove";
+import { minimizeOn, type MinimizeSteps } from "./minimize";
+import { endMaximizeOn, settleLoneLoanOn, unhideOn, type UnhideSteps } from "./unhide";
+
+/** Where a shape's item was chosen: a team card's ⋯ (the team is not
+ * open), the crumb's ⋯, a divider between the open team's tiles, or the
+ * plaque's Undo. */
+export type ShapeAsker = "card" | "crumb" | "divider" | "plaque";
+
+/** What an item of a team's shape asks: its `intent`, and where it was
+ * chosen. */
+export interface ShapeAsk {
+  intent: Intent;
+  asker: ShapeAsker;
+}
+
+/** How an item of a team's shape ended, as the stage's writer answers it
+ * (app/stageActions.ts): the machine's outcome, its view written with the
+ * frame of the new shape in; refused by the machine, with why, nothing
+ * written; no answer to its ask, nothing written; failed — the frames'
+ * fault kept the view back, as it keeps any action of the stage's, after
+ * the machine's `outcome` stood; or outlived by the runtime. */
+export type ShapeResult =
+  | { kind: "done"; outcome: Exclude<Outcome, { kind: "refused" }> }
+  | { kind: "refused"; refusal: Refusal }
+  | { kind: "unanswered" }
+  | { kind: "failed"; fault: FrameFaultCode; outcome: Exclude<Outcome, { kind: "refused" }> }
+  | { kind: "gone" };
+
+/** The steps the view after a shape is taken by: a pane brought back, a
+ * pane minimized, and the team opened. */
+export type ShapeSteps = UnhideSteps & MinimizeSteps & Pick<RevealSteps, "open">;
+
+/** The view after an outcome the machine did not refuse: the team opened
+ * when its card asked — unless the person has opened a team since; a
+ * member on loan standing alone on its grid kept on the stage
+ * (`settleLoneLoanOn`), as a show keeps it; the members it brings back
+ * shown without the keyboard — the lead of lead + others, those Undo
+ * unhides; the side a divider's release took past its minimum minimized,
+ * each member as View ▸ Minimize Agent minimizes it (`minimizeOn`) — by its
+ * one rule, the last on its grid kept there — the keyboard of one selected
+ * going to the first member left on the grid; the team's maximize ended,
+ * so the shape is seen; and the keyboard given to a tile moved by its
+ * header (`afterMoveOn`), last, so nothing after takes it away. */
+export function afterShapeOn(
+  steps: ShapeSteps,
+  workspaceId: string,
+  team: string,
+  outcome: Exclude<Outcome, { kind: "refused" }>,
+  asker: ShapeAsker,
+): void {
+  // The team first, as a show opens it: a team keeps its own maximize, and
+  // the one it is opened with is ended below; the selection the opening
+  // repairs lands on the team then in view. Only from the cards level: a
+  // team the person opened while the answer was on its way is the one
+  // they are looking at.
+  if (asker === "card" && steps.getSnapshot().viewByWs[workspaceId]?.teamOpen === undefined) steps.open(workspaceId, team);
+  // Before anyone comes back beside a loan the grid shows no maximize for:
+  // that maximize would spring up, and its end below send the member to
+  // the shelf the person never saw it leave.
+  settleLoneLoanOn(steps, workspaceId, team);
+  for (const paneId of shownBy(outcome)) unhideOn(steps, workspaceId, paneId, "leave");
+  for (const paneId of minimizedBy(outcome)) minimizeOn(steps, workspaceId, paneId);
+  // Every outcome, unchanged too: each item ends the maximize, so what it
+  // made — or kept — is seen.
+  endMaximizeOn(steps, workspaceId, team);
+  afterMoveOn(steps, workspaceId, outcome);
+}
+
+/** The members `outcome` brings back onto the grid: the lead lead + others
+ * stands around, the members Undo unhides — no one else. */
+function shownBy(outcome: Exclude<Outcome, { kind: "refused" }>): readonly string[] {
+  switch (outcome.kind) {
+    case "applied":
+      return outcome.step.kind === "leadOthers" ? [outcome.step.lead] : [];
+    case "undone":
+      return outcome.unhide;
+    case "unchanged":
+      return [];
+  }
+}
+
+/** The members `outcome` minimizes: the side a divider's release took past
+ * its minimum — no one else. */
+function minimizedBy(outcome: Exclude<Outcome, { kind: "refused" }>): readonly string[] {
+  return outcome.kind === "applied" && outcome.step.kind === "minimized" ? outcome.step.panes : [];
+}

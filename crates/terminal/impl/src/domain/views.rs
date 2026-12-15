@@ -2,17 +2,23 @@
 //! its history, and when each is drawn. One row per view.
 //!
 //! - **Shown or hidden.** The page's layout lists the views that show the
-//!   terminal ([`Event::Laid`]); a view it no longer lists is hidden and
-//!   keeps its place until the page lets it go ([`Event::Gone`]) or the
-//!   terminal is freed. A view is drawn only while it is shown, so a
-//!   terminal no view shows hands out no Frame — its program is still read
-//!   and answered.
+//!   terminal ([`Event::Laid`]), each with what its cells are counted from;
+//!   the views count each in cells themselves, with the display's cell,
+//!   scale and scrollbar track, and anew whenever one of those changes. A
+//!   listed view is shown once it holds a whole cell either way; a view
+//!   not listed, or listed and holding none — or listed before the display
+//!   says its cell — is hidden and keeps its place until the page lets it
+//!   go ([`Event::Gone`]) or the terminal is freed. A shown view that comes
+//!   to hold no whole cell is let go on the display, which keeps nothing of
+//!   it in its hole, and is drawn anew once it holds one again. A view is
+//!   drawn only while it is shown, so a terminal no view shows hands out no
+//!   Frame — its program is still read and answered.
 //! - **An open update.** While the terminal holds an update open
 //!   ([`Event::Held`]) its screen is half built and its history may be set
 //!   aside: no view is drawn, nor seated against it. What moves a view
 //!   meanwhile is kept in its row, and the screen's change that shows the
 //!   update ([`Event::Changed`]) draws every shown view as it stands then.
-//! - **The size.** The terminal takes the size of the view listed first: a
+//! - **The size.** The terminal takes the size of the view shown first: a
 //!   hidden view never sizes it, and it keeps one screen, which takes that
 //!   size together with its program, once the size settles. Every view is
 //!   drawn at its own size: the history laid out at its width, the screen
@@ -113,7 +119,7 @@ use std::time::Duration;
 use keepdeck_fsm::{stay, to, Next, Owed};
 use keepdeck_vt::{LineNo, Mods, MouseAction, MouseButton, MouseEvent, RenderView, RowId, Toward};
 
-use super::display::ScrollerStyle;
+use super::display::{cell_facts, ScrollerStyle};
 use super::frame::{
     self, Bar, Caret, CursorLook, Highlight, HighlightKind, Shape, TextPoint, Thumb, Viewport,
 };
@@ -188,6 +194,10 @@ pub const LEAST_THUMB: f64 = 20.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Views {
     rows: BTreeMap<ViewId, Row>,
+    /// The views the layout listed last, in its order, each with what its
+    /// cells are counted from: laid out anew when the facts it is counted
+    /// with change.
+    laid: Vec<Listed>,
     /// The shown views, in the layout's order; the other rows are hidden.
     listed: Vec<ViewId>,
     /// The size asked of the terminal: its screen's once the size settles.
@@ -325,7 +335,8 @@ struct Glide {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     /// The page's layout lists these views of the terminal, in its order,
-    /// each at its size, taking input or not; every other view is hidden.
+    /// each with what its cells are counted from, taking input or not;
+    /// every other view is hidden.
     Laid(Vec<Listed>),
     /// The page let these views go: their holes left the page, and no
     /// layout lists them again.
@@ -462,7 +473,8 @@ pub enum Effect {
         by: f64,
         at: Duration,
     },
-    /// The view is gone with its terminal: let it go.
+    /// The view is gone with its terminal, or shown no more as it holds no
+    /// whole cell: let it go.
     Release(ViewId),
     /// The page let the view go: the screen keeps none of the rows it
     /// showed from packing any more, though no frame closes.
@@ -542,6 +554,7 @@ impl Views {
     pub fn new(size: Grid) -> Views {
         Views {
             rows: BTreeMap::new(),
+            laid: Vec::new(),
             listed: Vec::new(),
             size,
             metrics: None,
@@ -781,11 +794,11 @@ impl Views {
 }
 
 impl Row {
-    /// A view newly listed as `listed`: at the bottom.
-    fn new(listed: Listed) -> Row {
+    /// A view newly shown at `grid`, taking `input` or not: at the bottom.
+    fn new(grid: Grid, input: bool) -> Row {
         Row {
-            grid: listed.grid,
-            input: listed.input,
+            grid,
+            input,
             position: Position::Follow,
             owed: 0.0,
             partial: 0.0,
@@ -906,7 +919,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
 
 fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
     match event {
-        Event::Laid(listed) => laid(state, &listed),
+        Event::Laid(listed) => laid(state, state.clone(), listed, false),
         Event::Gone(views) => gone(state, &views),
         Event::Metrics(metrics) if state.metrics == Some(metrics) => stay(),
         Event::Metrics(metrics) => {
@@ -914,8 +927,8 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 metrics: Some(metrics),
                 ..state.clone()
             };
-            let shown = next.listed.clone();
-            next.drawn(shown)
+            let listed = next.laid.clone();
+            laid(state, next, listed, true)
         }
         Event::Changed { at } => {
             let mut next = state.clone();
@@ -1283,8 +1296,8 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 style,
                 ..state.clone()
             };
-            let shown = next.listed.clone();
-            next.drawn(shown)
+            let listed = next.laid.clone();
+            laid(state, next, listed, true)
         }
         Event::Dragging { view, attempt } => press::tick(state, view, attempt),
         Event::Lapsed { view, attempt } => match state.rows.get(&view).and_then(|row| row.press) {
@@ -1315,6 +1328,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             let released: Vec<Effect> = state.rows.keys().copied().map(Effect::Release).collect();
             let freed = Views {
                 rows: BTreeMap::new(),
+                laid: Vec::new(),
                 listed: Vec::new(),
                 ..state.clone()
             };
@@ -1323,34 +1337,58 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
     }
 }
 
-/// The views `listed` shown, in order — as the routes lay them out, none
-/// twice — the others hidden, under no pointer, each taking input or not:
-/// one that takes none any more composes nothing, and the program is told
-/// of the focus anew when the focused view's input changes. The first
-/// sizes the terminal: at another size than the terminal's, the terminal
-/// takes it once the size settles, and its screen's change draws every
-/// shown view then. Each view newly shown, of a new size or whose
-/// composition went is drawn now — with the screen as it stands, cut or
-/// with room to spare.
-fn laid(state: &Views, listed: &[Listed]) -> Next<Views, Effect> {
-    let mut next = state.clone();
-    let mut order = Vec::new();
-    let mut fresh = Vec::new();
+/// The views `listed` laid out on `next` — `state` with the facts it is
+/// counted with as they are now — as the routes lay them out, none twice:
+/// each counted in cells from what it is measured by, with the display's
+/// cell, scale and scrollbar track; shown, in order, each that holds a whole
+/// cell either way, once the cell is known; every other view hidden, under
+/// no pointer. A view shown that holds no whole cell any more is let go on
+/// the display. Each view shown takes input or not: one that takes none any
+/// more composes nothing, and the program is told of the focus anew when
+/// the focused view's input changes. The first view shown sizes the
+/// terminal: at another size than the terminal's, the terminal takes it
+/// once the size settles, and its screen's change draws every shown view
+/// then. Each view newly shown, of a new size or whose composition went is
+/// drawn now — every shown one when `all` the facts it is drawn with
+/// changed — with the screen as it stands, cut or with room to spare.
+fn laid(state: &Views, mut next: Views, listed: Vec<Listed>, all: bool) -> Next<Views, Effect> {
+    let facts = next
+        .metrics
+        .map(|metrics| cell_facts(metrics.cell, metrics.scale, next.style));
+    let whole: Vec<(Listed, Grid)> = listed
+        .iter()
+        .filter_map(|&listed| {
+            let fit = listed.measure.fit(&facts?);
+            fit.whole.then_some((listed, fit.grid))
+        })
+        .collect();
+    let shows = |view: ViewId| whole.iter().any(|(listed, _)| listed.view == view);
+    let released: Vec<Effect> = listed
+        .iter()
+        .map(|listed| listed.view)
+        .filter(|&view| state.shown(view) && !shows(view))
+        .map(Effect::Release)
+        .collect();
+    next.laid = listed;
     // A view hidden is under no pointer: shown again, it takes none until
     // the pointer moves over it.
-    for (view, row) in &mut next.rows {
-        if !listed.iter().any(|listed| listed.view == *view) {
+    for (&view, row) in &mut next.rows {
+        if !shows(view) {
             row.hovering = None;
             row.link = None;
             row.hover = Hover::default();
         }
     }
-    for &listed in listed {
-        let Listed { view, grid, input } = listed;
+    let mut order = Vec::new();
+    let mut fresh = Vec::new();
+    for &(Listed { view, input, .. }, grid) in &whole {
         order.push(view);
-        let row = next.rows.entry(view).or_insert_with(|| Row::new(listed));
+        let row = next
+            .rows
+            .entry(view)
+            .or_insert_with(|| Row::new(grid, input));
         let composed = !input && row.preedit.take().is_some();
-        if !state.shown(view) || row.grid != grid || composed {
+        if all || !state.shown(view) || row.grid != grid || composed {
             fresh.push(view);
         }
         row.grid = grid;
@@ -1371,13 +1409,14 @@ fn laid(state: &Views, listed: &[Listed]) -> Next<Views, Effect> {
     } = next.drawn(fresh);
     state.focus_told(Next {
         state: moved,
-        effects: sized.into_iter().chain(effects).collect(),
+        effects: released.into_iter().chain(sized).chain(effects).collect(),
     })
 }
 
 /// The views `views` forgotten whole: each one's row — its place, its
 /// selection, its search, its glide and whatever the pointer holds in it —
-/// and the screen's rows kept for it, its place in the layout's order, and
+/// and the screen's rows kept for it, its place in the layout's order and
+/// in the list laid out anew as the display's facts change, and
 /// the focus and the caret, when it had them; the program hears the focus
 /// lost when it heard it. Nothing is drawn or told of them, and nothing let
 /// go on the display: the routes let it go. A view the terminal holds
@@ -1392,6 +1431,7 @@ fn gone(state: &Views, views: &[ViewId]) -> Next<Views, Effect> {
         .filter(|&view| named(view))
         .collect();
     let holds = !rows.is_empty()
+        || state.laid.iter().any(|listed| named(listed.view))
         || state.focused.is_some_and(named)
         || state.caret.is_some_and(|(view, _)| named(view));
     if !holds {
@@ -1399,6 +1439,7 @@ fn gone(state: &Views, views: &[ViewId]) -> Next<Views, Effect> {
     }
     let mut next = state.clone();
     next.rows.retain(|&view, _| !named(view));
+    next.laid.retain(|listed| !named(listed.view));
     next.listed.retain(|&view| !named(view));
     next.focused = next.focused.filter(|&view| !named(view));
     next.caret = next.caret.filter(|&(view, _)| !named(view));

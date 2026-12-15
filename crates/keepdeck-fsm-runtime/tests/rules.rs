@@ -1,7 +1,7 @@
 //! The runtime's rules, each on the smallest machine that shows it. Every rule
 //! in the README names its test here.
 use keepdeck_fsm::{stay, to, Next, Owed};
-use keepdeck_fsm_runtime::{supervised, At, Effects, Events, Runtime};
+use keepdeck_fsm_runtime::{supervised, within, At, Effects, Events, Latest, Runtime};
 use std::future::Future;
 use std::sync::{mpsc as std_mpsc, Arc, Mutex, OnceLock};
 use std::task::{Context, Waker};
@@ -517,4 +517,47 @@ async fn supervised_work_ends_in_an_outcome_a_panic_included() {
     assert_eq!(supervised(|| Ok(7)).await, Ok(7));
     assert_eq!(supervised(|| Err::<u8, _>("refused".to_string())).await, Err("refused".to_string()));
     assert_eq!(supervised(|| -> Result<u8, String> { panic!("inside the work") }).await, Err("the work panicked".to_string()));
+}
+
+#[test]
+fn a_write_asked_earlier_that_comes_after_a_later_one_does_not_run() {
+    let latest = Latest::default();
+    let (first, second) = (latest.ask(), latest.ask());
+    let ran = Mutex::new(Vec::new());
+    latest.run(second, || ran.lock().unwrap().push(2));
+    latest.run(first, || ran.lock().unwrap().push(1));
+    assert_eq!(*ran.lock().unwrap(), [2], "the earlier write came last");
+}
+
+#[test]
+fn writes_that_come_in_the_order_asked_all_run() {
+    let latest = Latest::default();
+    let asked = [latest.ask(), latest.ask(), latest.ask()];
+    let ran = Mutex::new(Vec::new());
+    for (n, at) in asked.into_iter().enumerate() {
+        latest.run(at, || ran.lock().unwrap().push(n + 1));
+    }
+    assert_eq!(*ran.lock().unwrap(), [1, 2, 3]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn work_past_its_limit_has_no_answer_and_work_within_it_has_its_own() {
+    let limit = Duration::from_secs(5);
+    let started = tokio::time::Instant::now();
+    let stuck = within(limit, std::future::pending::<Result<u8, String>>());
+    // Only a guard against a hang: the limit is held by the moment it ends.
+    let stuck = tokio::time::timeout(limit * 10, stuck).await;
+    assert_eq!(stuck, Ok(Err("not done within 5 s".to_string())));
+    assert_eq!(started.elapsed(), limit, "ended at its own limit");
+    let late = within(limit, async {
+        tokio::time::sleep(limit - Duration::from_millis(1)).await;
+        Ok(7)
+    });
+    assert_eq!(
+        late.await,
+        Ok(7),
+        "an answer just inside the limit is its own"
+    );
+    let refused = within(limit, async { Err::<u8, _>("refused".to_string()) });
+    assert_eq!(refused.await, Err("refused".to_string()));
 }

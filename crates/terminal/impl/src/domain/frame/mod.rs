@@ -12,6 +12,7 @@ pub use glide::glide_at;
 
 use std::time::Duration;
 
+use keepdeck_terminal_api::Grid;
 use keepdeck_vt::{LineNo, RowId};
 
 use crate::domain::scroll::Segment;
@@ -310,6 +311,19 @@ pub enum HighlightKind {
 pub struct TextPoint {
     pub line: LineNo,
     pub col: u32,
+}
+
+impl Frame {
+    /// The grid it is drawn at, in whole cells: the columns of its first row
+    /// by the screen's rows, without the extra row a sub-row offset adds.
+    pub fn grid(&self) -> Grid {
+        let cols = self.rows.first().map_or(0, |row| row.cells.len());
+        let extra = usize::from(self.offset_px > 0.0);
+        Grid {
+            cols: build::to_u16(cols),
+            rows: build::to_u16(self.rows.len().saturating_sub(extra)),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { TERMINAL_FONT_SIZE, TERMINAL_THEME } from "@keepdeck/terminal-kit";
 import * as chart from "../domain/usage/chartPalette";
+import { SHELL_HEIGHT, SHELL_WIDTH } from "../app/windowPhase";
 import { readStyles, ruleBody, STYLES_DIR, stripComments } from "./testSupport";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -108,6 +109,17 @@ describe("the design tokens", () => {
     expect(declared(status, "--status-failed")).toBe("var(--kd-err)");
     expect(declared(status, "--status-done")).toBe("var(--kd-ok)");
     expect(declared(tokens, "--kd-info")).toBe("var(--kd-working)");
+  });
+
+  it("blend every status tint at the one tint share over the tile, so a hue seen through at that share reads as its tint", () => {
+    const share = Number.parseFloat(declared(tokens, "--kd-tint-share")) / 100;
+    const channels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const tile = channels(declared(tokens, "--kd-tile"));
+    for (const status of ["ok", "err", "warn", "working"]) {
+      const hue = channels(declared(tokens, `--kd-${status}`));
+      const blended = hue.map((channel, i) => Math.round(tile[i] + share * (channel - tile[i])));
+      expect(channels(declared(tokens, `--kd-${status}-tint`)), status).toEqual(blended);
+    }
   });
 
   it("keep hover and the seam a step apart the eye can see", () => {
@@ -275,12 +287,15 @@ describe("the design tokens", () => {
     // An undefined var() falls back to nothing, silently: a colour becomes
     // transparent, a size the inherited one.
     // A sheet may declare a local one of its own (a rule's parameter, like
-    // a menu's slide-in offset); anything else must come from tokens.css.
-    const declaredNames = new Set(
-      [tokens, ...allSheets().map(([, css]) => css)].flatMap((css) =>
+    // a menu's slide-in offset), and the page sets the shell's size on the
+    // root by the window's phase; anything else must come from tokens.css.
+    const declaredNames = new Set([
+      ...[tokens, ...allSheets().map(([, css]) => css)].flatMap((css) =>
         [...css.matchAll(/(--kd-[\w-]+)\s*:/g)].map(([, name]) => name),
       ),
-    );
+      SHELL_WIDTH,
+      SHELL_HEIGHT,
+    ]);
     const undefinedRefs = allSheets().flatMap(([file, css]) =>
       [...css.matchAll(/var\((--kd-[\w-]+)/g)]
         .map(([, name]) => name)

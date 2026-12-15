@@ -1,16 +1,18 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import type { GitBadge } from "../../ui/gitBadge";
 import type { AgentGlyphIcon } from "../../ui/AgentGlyph";
 import type { PaneYoloStart } from "../../presentation/paneYolo";
-import { byCount } from "../../presentation/countWords";
+import { TRAY_LABELS, trayLabel, type TrayRun } from "../../presentation/trayView";
 import { MinimizedItem, MinimizedItemMeasure } from "./MinimizedItem";
 import { isBehindModalLayer } from "../../ui/inertBackground";
 
@@ -42,10 +44,18 @@ export interface MinimizedTrayEntry {
    * has no process, and only the chip is on screen to say so. */
   stopped?: boolean;
   label: string;
-  onRestore(): void;
+  /** Why it is on the shelf, in words, and whether it begins a run of chips
+   * on the shelf for one reason (`trayRuns`). */
+  run: TrayRun;
+  /** Show the agent: the chip's one act. */
+  onShow(): void;
+  /** The pointer came onto the chip, or left it: what the show would make
+   * of the stage is drawn meanwhile. */
+  onHover(on: boolean): void;
 }
 
-/** How many direct restore items fit while reserving a final +N control. */
+/** How many direct items fit while reserving a final +N control — an item
+ * being a chip with the words of its run, when it begins one. */
 export function visibleTrayItemCount(
   availableWidth: number,
   naturalWidths: readonly number[],
@@ -123,6 +133,17 @@ function popoverPosition(
   };
 }
 
+/** A chip in the row, and the reason it begins a run with, when it does —
+ * one slot, measured and drawn as one. */
+function TraySlot({ reason, children }: { reason: string | null; children: ReactNode }) {
+  return (
+    <span className="deck__tray-slot">
+      {reason !== null && <span className="deck__tray-reason">{reason}</span>}
+      {children}
+    </span>
+  );
+}
+
 function focusAfterRestore(anchor: HTMLButtonElement, paneId: string) {
   const ownerDocument = anchor.ownerDocument;
   const focusTarget = () => {
@@ -162,19 +183,23 @@ function MinimizedOverflow({
   anchor,
   id,
   entries,
-  stateLabel,
+  from,
   popoverWidth,
   onClose,
 }: {
   anchor: HTMLButtonElement;
   id: string;
+  /** Every chip of the shelf; the overflow draws those from `from` on. */
   entries: MinimizedTrayEntry[];
-  stateLabel: string;
+  /** The first chip the row did not draw. */
+  from: number;
   popoverWidth: number;
   onClose(): void;
 }) {
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState<PopoverPosition | null>(null);
+  const hidden = entries.slice(from);
+  const runs = runsOf(entries);
 
   const recompute = useCallback(() => {
     const popover = popoverRef.current;
@@ -246,7 +271,7 @@ function MinimizedOverflow({
       id={id}
       role="dialog"
       aria-modal={false}
-      aria-label={`${stateLabel} agents`}
+      aria-label={TRAY_LABELS.overflow}
       tabIndex={-1}
       className="minimized-overflow"
       style={{
@@ -258,56 +283,63 @@ function MinimizedOverflow({
       }}
     >
       <div className="minimized-overflow__header">
-        <span>{stateLabel} agents</span>
-        <span>{entries.length}</span>
+        <span>{TRAY_LABELS.overflow}</span>
+        <span>{hidden.length}</span>
       </div>
       <div className="minimized-overflow__list">
-        {entries.map((entry) => (
-          <MinimizedItem
-            key={entry.id}
-            paneId={entry.id}
-            title={entry.title}
-            icon={entry.icon}
-            failureLabels={entry.failureLabels}
-            gitBadge={entry.gitBadge}
-            team={entry.team}
-            yolo={entry.yolo}
-            stopped={entry.stopped}
-            label={entry.label}
-            active
-            restorePaneId={entry.id}
-            onClick={() => {
-              onClose();
-              entry.onRestore();
-              // Wait for the restore commit: the overflow trigger may remain,
-              // or it may disappear when the final hidden pane returns.
-              focusAfterRestore(anchor, entry.id);
-            }}
-          />
-        ))}
+        {hidden.map((entry, at) => {
+          // Its first chip says the reason of a run the row began.
+          const reason = trayLabel(runs, from + at, from);
+          return (
+            <Fragment key={entry.id}>
+              {reason !== null && <span className="deck__tray-reason">{reason}</span>}
+              <MinimizedItem
+                paneId={entry.id}
+                title={entry.title}
+                icon={entry.icon}
+                failureLabels={entry.failureLabels}
+                gitBadge={entry.gitBadge}
+                team={entry.team}
+                yolo={entry.yolo}
+                stopped={entry.stopped}
+                label={entry.label}
+                active
+                restorePaneId={entry.id}
+                onHover={entry.onHover}
+                onClick={() => {
+                  onClose();
+                  entry.onShow();
+                  // Wait for the show's commit: the overflow trigger may
+                  // remain, or it may disappear when the final hidden pane
+                  // returns.
+                  focusAfterRestore(anchor, entry.id);
+                }}
+              />
+            </Fragment>
+          );
+        })}
       </div>
     </div>,
     anchor.ownerDocument.body,
   );
 }
 
+/** The runs of the chips, as their entries carry them. */
+const runsOf = (entries: readonly MinimizedTrayEntry[]) => entries.map((entry) => entry.run);
+
 /**
- * One fixed-height minimized-agent shelf. Direct restore targets keep pane
- * order; if they do not all fit, the last slot becomes an explicit +N control
- * whose popover exposes exactly the overflowed remainder without growing the
- * deck.
+ * One fixed-height shelf of the agents off the grid, in the order it is
+ * given, each run of one reason said once, before its first chip. If they
+ * do not all fit, the last slot becomes an explicit +N control whose
+ * popover exposes exactly the overflowed remainder without growing the deck
+ * — its first chip saying the reason of a run the row began.
  */
 export function MinimizedTray({
   entries,
   active,
-  stateLabel = "Minimized",
 }: {
   entries: MinimizedTrayEntry[];
   active: boolean;
-  /** Describes why these panes are represented here. Kept generic so the
-   * same bottom shelf can hold suspended agents without calling them
-   * minimized, and can describe a mixed shelf as Hidden. */
-  stateLabel?: string;
 }) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const sizerRef = useRef<HTMLDivElement | null>(null);
@@ -360,7 +392,7 @@ export function MinimizedTray({
       ? entries.length
       : visibleTrayItemCount(availableWidth, resolvedWidths);
   const visibleEntries = entries.slice(0, visibleCount);
-  const hiddenEntries = entries.slice(visibleCount);
+  const runs = runsOf(entries);
   const hiddenCount = entries.length - visibleCount;
   const hiddenWidths = resolvedWidths.slice(visibleCount);
   const popoverWidth = Math.max(
@@ -378,47 +410,47 @@ export function MinimizedTray({
 
   return (
     <div className="deck__tray">
-      <span className="deck__tray-label">
-        {stateLabel} · {entries.length}
-      </span>
       <div ref={sizerRef} className="deck__tray-sizer" aria-hidden>
-        {entries.map((entry) => (
-          <MinimizedItemMeasure
-            key={entry.id}
-            paneId={entry.id}
-            title={entry.title}
-            icon={entry.icon}
-            yolo={entry.yolo}
-          />
+        {entries.map((entry, i) => (
+          <TraySlot key={entry.id} reason={trayLabel(runs, i, 0)}>
+            <MinimizedItemMeasure
+              paneId={entry.id}
+              title={entry.title}
+              icon={entry.icon}
+              yolo={entry.yolo}
+            />
+          </TraySlot>
         ))}
       </div>
       <div ref={viewportRef} className="deck__tray-items">
-        {visibleEntries.map((entry) => (
-          <MinimizedItem
-            key={entry.id}
-            paneId={entry.id}
-            title={entry.title}
-            icon={entry.icon}
-            failureLabels={entry.failureLabels}
-            gitBadge={entry.gitBadge}
-            team={entry.team}
-            yolo={entry.yolo}
-            stopped={entry.stopped}
-            label={entry.label}
-            active={active}
-            restorePaneId={entry.id}
-            onClick={(event) => {
-              entry.onRestore();
-              focusAfterRestore(event.currentTarget, entry.id);
-            }}
-          />
+        {visibleEntries.map((entry, i) => (
+          <TraySlot key={entry.id} reason={trayLabel(runs, i, 0)}>
+            <MinimizedItem
+              paneId={entry.id}
+              title={entry.title}
+              icon={entry.icon}
+              failureLabels={entry.failureLabels}
+              gitBadge={entry.gitBadge}
+              team={entry.team}
+              yolo={entry.yolo}
+              stopped={entry.stopped}
+              label={entry.label}
+              active={active}
+              restorePaneId={entry.id}
+              onHover={entry.onHover}
+              onClick={(event) => {
+                entry.onShow();
+                focusAfterRestore(event.currentTarget, entry.id);
+              }}
+            />
+          </TraySlot>
         ))}
         {hiddenCount > 0 && (
           <button
             ref={overflowRef}
             type="button"
             className="minimized-overflow__trigger"
-            aria-label={`Show ${hiddenCount} more ${stateLabel.toLowerCase()} ${byCount(hiddenCount, "agent", "agents")}`}
+            aria-label={TRAY_LABELS.more(hiddenCount)}
             aria-haspopup="dialog"
             aria-expanded={active && overflowOpen}
             aria-controls={active && overflowOpen ? popoverId : undefined}
@@ -434,8 +466,8 @@ export function MinimizedTray({
         <MinimizedOverflow
           anchor={overflowRef.current}
           id={popoverId}
-          entries={hiddenEntries}
-          stateLabel={stateLabel}
+          entries={entries}
+          from={visibleCount}
           popoverWidth={popoverWidth}
           onClose={closeOverflow}
         />

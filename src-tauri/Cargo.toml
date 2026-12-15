@@ -48,6 +48,10 @@ keepdeck-pty-sessions = { path = "../crates/pty/impl" }
 # is read into, and the facts its programs report (keepdeck-vt's), which the
 # glue hands to the page.
 keepdeck-terminal = { path = "../crates/terminal/impl" }
+# What the terminal offers other features: the cell a hole's cells are
+# counted with, which the glue hands from the window's display to the
+# arrangement.
+keepdeck-terminal-api = { path = "../crates/terminal/api" }
 keepdeck-vt = { path = "../crates/keepdeck-vt" }
 keepdeck-git = { path = "../crates/keepdeck-git" }
 keepdeck-fsm-runtime = { path = "../crates/keepdeck-fsm-runtime" }
@@ -56,6 +60,13 @@ keepdeck-lifecycle-api = { path = "../crates/lifecycle/api" }
 keepdeck-index = { path = "../crates/keepdeck-index" }
 keepdeck-tasks = { path = "../crates/tasks/impl" }
 keepdeck-roles = { path = "../crates/roles/impl" }
+# The app's window: the frame it keeps and its machine, whose build the
+# glue carries out on the main thread (window_frame.rs).
+keepdeck-window = { path = "../crates/window/impl" }
+# How a team's panes are laid out: the arrangement's machine, built with the
+# window's least frame as its reference, and the frames the page asks of it
+# (arrangement/).
+keepdeck-arrangement = { path = "../crates/arrangement/impl" }
 keepdeck-usage = { path = "../crates/keepdeck-usage" }
 keepdeck-env = { path = "../crates/keepdeck-env" }
 keepdeck-fs = { path = "../crates/keepdeck-fs" }
@@ -135,6 +146,11 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 tokio = { version = "1", features = ["macros", "test-util"] }
 # Tauri's test runtime: the app composes on it as it does on the window's.
 tauri = { version = "2", features = ["test"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The glue's tests post macOS's word that the displays connected changed
+# (NSApplication's notification), which the window's machine hears.
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication"] }
 
 [features]
 # The host harness: the app on Tauri's test runtime, serving the page's tests

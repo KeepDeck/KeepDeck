@@ -6,7 +6,10 @@
 //! The pipe is JSON lines on stdin and stdout:
 //! - in: `{"id", "cmd", "args"}` — a command, by the name the page invokes it
 //!   by; `{"watch": name}` — forward the app's events of that name;
-//! - out: `{"ready": true}` once the app's setup has run; `{"id", "ok"}` or
+//!   `{"menu": id}` — the native menu's item `id` chosen, into the entry the
+//!   app's menu event takes;
+//! - out: `{"ready": true}` once the app's setup has run and its window's
+//!   machine has built the window; `{"id", "ok"}` or
 //!   `{"id", "error"}` per command; `{"channel", "index", "message"}` per
 //!   message of any channel a command was handed; `{"event", "payload"}` per
 //!   watched event; `{"display", …}` per call the window's terminal display
@@ -16,8 +19,8 @@
 //!   `{"display": "connect"}`, `{"display": "place", "epoch", "shown":
 //!   [{"view", "rect", "clip"}], "blur"}` (a hole's `clip` only when it is
 //!   clipped, `blur` only when the layout blurs), `{"display": "show",
-//!   "view", "text"}` (the Frame's rows as text), `{"display": "release",
-//!   "view"}`.
+//!   "view", "text", "grid"}` (the Frame's rows as text, and the grid it is
+//!   drawn at: its view's), `{"display": "release", "view"}`.
 //!
 //! Each request enters [`tauri::Webview::on_message`], the same entry a
 //! window's IPC takes, so the app's generated command wrappers run as they
@@ -33,7 +36,7 @@ use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use std::io::BufRead;
 use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponse, InvokeResponseBody};
-use tauri::test::{mock_builder, mock_context, noop_assets, INVOKE_KEY};
+use tauri::test::{mock_builder, INVOKE_KEY};
 use tauri::webview::InvokeRequest;
 use tauri::Listener;
 
@@ -127,7 +130,7 @@ fn displayed(told: Told) {
             place
         }
         Told::Show(view, frame) => {
-            json!({ "display": "show", "view": view.0, "text": text(&frame) })
+            json!({ "display": "show", "view": view.0, "text": text(&frame), "grid": frame.grid() })
         }
         Told::Release(view) => json!({ "display": "release", "view": view.0 }),
         Told::Forget(view) => json!({ "display": "forget", "view": view.0 }),
@@ -162,7 +165,7 @@ pub fn serve() {
     let window = |_: &tauri::AppHandle<_>| -> Box<dyn WindowDisplay> {
         Box::new(RecordingWindow::new(displayed))
     };
-    let app = crate::compose(mock_builder(), |_| Ok(()), owned, window)
+    let app = crate::compose(mock_builder(), |_| Ok(()), owned, window, crate::test_app::screens)
         .channel_interceptor(|_webview, callback, index, message| {
             match body(message) {
                 Ok(message) => say(Message { channel: callback.0, index, message: &message }),
@@ -170,7 +173,7 @@ pub fn serve() {
             }
             true
         })
-        .build(mock_context(noop_assets()))
+        .build(crate::test_app::context())
         .expect("the app builds on the test runtime");
     // The app's setup runs once the runtime is ready, inside its loop — so
     // the loop runs on this thread, as in the app, and the pipe beside it.
@@ -180,7 +183,8 @@ pub fn serve() {
         if when_ready.recv().is_err() {
             return;
         }
-        let webview = tauri::WebviewWindowBuilder::new(&handle, "main", Default::default()).build().expect("the page's webview");
+        // The page's window is the app's own, built by its machine.
+        let webview = crate::test_app::main_window(&handle);
         say(json!({ "ready": true }));
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
@@ -197,6 +201,10 @@ pub fn serve() {
                     let payload = serde_json::from_str::<&RawValue>(heard.payload()).ok();
                     say(Heard { event: &event, payload });
                 });
+                continue;
+            }
+            if let Some(item) = request.get("menu").and_then(Value::as_str) {
+                crate::menu::handle_event(&handle, item);
                 continue;
             }
             let id = request["id"].clone();

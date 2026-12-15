@@ -23,6 +23,10 @@ export { createAgentStatusTracker, type AgentStatusTracker } from "./agentStatus
 export { createUsageManager, type UsageManager } from "./usageManager";
 export { createFileOpenManager, type FileOpenManager } from "./fileOpenManager";
 export { createNotificationCenter, type NotificationCenter, type NotifyInput } from "./notificationCenter";
+export { createHintChannel, type HintChannel } from "./hintChannel";
+export { createTrayPreview, type TrayPreview } from "./trayPreview";
+export { createStageGesture, type StageGesture } from "./stageGesture";
+export { createStageMeasure } from "./stageMeasure";
 export {
   createSessionIndexManager,
   type SessionIndexManager,
@@ -45,6 +49,8 @@ export { TerminalSurfaceProvider } from "./terminalSurfaceContext";
 
 // Doubles.
 export { sharedOf } from "./browserShared.test-support";
+export { frameDoor, shownFrame } from "./stageFrames.test-support";
+export { trackDoor, zonesDoor } from "./stageGesture.test-support";
 export { appliedAs, boardRig, boardsOff, exampleDetails, teamedWorkspaces } from "./tasks/testSupport";
 
 /** Where a view test keeps the settings its view reads. */

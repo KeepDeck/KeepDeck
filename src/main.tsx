@@ -15,6 +15,7 @@ import { TerminalSurfaceProvider } from "./app/terminalSurfaceContext";
 import { initLogging, log } from "./ipc/log";
 import { bootRefusalWords } from "./presentation/bootWords";
 import { suppressNativeContextMenu } from "./ui/contextMenu";
+import { createDragManager, DragManagerProvider } from "./ui/dragManager";
 import { errorMessage } from "@keepdeck/plugin-api";
 
 initLogging();
@@ -47,7 +48,8 @@ function startApp(runtime: AppRuntime): void {
   // until CLIs speak. Before start(): hydration is freshest-wins either way,
   // but there is no reason to let a live report race an unhydrated store.
   initUsagePersistence(runtime.usageManager);
-  runtime.start();
+  // On this page: its styles hold the stage's chrome.
+  runtime.start(document);
   window.addEventListener("beforeunload", () => runtime.dispose(), { once: true });
   void initUpdates(runtime.downloads);
   // Notifications: track OS window focus for the banner rule, and announce a
@@ -55,9 +57,14 @@ function startApp(runtime: AppRuntime): void {
   void initWindowFocus();
   initUpdateNotifications();
   // The page's half of the window's terminals the runtime claimed at its
-  // start, once per page life: it keeps every terminal hole placed and hands
-  // each hole's input to its terminal.
-  const terminalSurface = startTerminalSurface(runtime.terminals);
+  // start, once per page life: it keeps every terminal hole placed, hands
+  // each hole's input to its terminal, tells the hint channel of the input it
+  // hands an agent, measures the stage in the shell the window's phase
+  // lays, and holds every terminal's size while a divider's gesture lasts.
+  const terminalSurface = startTerminalSurface(runtime.terminals, { phase: runtime.windowPhase, measure: runtime.stageMeasure, gesture: runtime.stageGesture }, runtime.hints);
+  // The page life's one owner of pointer drags: one session for the whole
+  // app, whichever view starts it.
+  const drags = createDragManager();
 
   const rootElement = document.getElementById("root");
   if (!rootElement) throw new Error("index.html has no #root to render into");
@@ -65,7 +72,9 @@ function startApp(runtime: AppRuntime): void {
     <React.StrictMode>
       <AppRuntimeProvider runtime={runtime}>
         <TerminalSurfaceProvider surface={terminalSurface}>
-          <App runtime={runtime} />
+          <DragManagerProvider manager={drags}>
+            <App runtime={runtime} />
+          </DragManagerProvider>
         </TerminalSurfaceProvider>
       </AppRuntimeProvider>
     </React.StrictMode>,

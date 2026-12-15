@@ -19,7 +19,7 @@ vi.mock("./AgentTerminal", () => ({
 const sessions = vi.hoisted(() => {
   // `message` carries a failed spawn's reason — the pane's only clue about a
   // program that never launched, so the stand-in has to be able to hold it.
-  type State = { kind: string; code?: number | null; message?: string };
+  type State = { kind: string; code?: number | null; message?: string; session?: string | null };
   let state: State = { kind: "none" };
   const listeners = new Set<() => void>();
   return {
@@ -76,11 +76,19 @@ const baseProps = {
   hidden: false,
   selected: false,
   keyboardFocusEnabled: true,
+  windowFocused: true,
+  alone: true,
   solo: false,
   framePlace: { selected: false, fullBleed: false },
-  colSpan: 1,
+  place: null,
+  form: null,
   onSelect: () => {},
+  onGrab: () => {},
   onToggleFocus: () => {},
+  minimize: null,
+  onMinimize: () => {},
+  keep: false,
+  onKeep: () => {},
   onClose: () => {},
   onRename: () => {},
   onTitle: () => {},
@@ -771,6 +779,181 @@ describe("AgentPane — the unavailable-agent card", () => {
   });
 });
 
+describe("AgentPane — its place on the grid", () => {
+  let root: Root;
+
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+  });
+
+  it("stands its tile where its place says, and takes no box without one", () => {
+    const place = { left: "6px", top: "0px", width: "362px", height: "464px" };
+    act(() => root.render(createElement(PaneUnderTest, { ...baseProps, place })));
+    const pane = present(document.querySelector<HTMLElement>("[data-pane-id='ws:1']"), "the pane");
+    expect([pane.style.left, pane.style.top, pane.style.width, pane.style.height]).toEqual(["6px", "0px", "362px", "464px"]);
+
+    act(() => root.render(createElement(PaneUnderTest, { ...baseProps, place: null, hidden: true })));
+    expect([pane.style.left, pane.style.top, pane.style.width, pane.style.height]).toEqual(["", "", "", ""]);
+    expect(pane.classList.contains("pane--hidden")).toBe(true);
+  });
+});
+
+describe("AgentPane — where the keys go, said by its title", () => {
+  let host: HTMLElement;
+  let root: Root;
+  /** Somewhere on the page outside the pane: a field of the bar, say. */
+  let outside: HTMLButtonElement;
+
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    host = document.createElement("div");
+    outside = document.createElement("button");
+    document.body.append(host, outside);
+    root = createRoot(host);
+    // The terminal stands in by its hole's input: what the keys go to.
+    vi.mocked(AgentTerminal).mockImplementation(() => createElement("textarea", { "aria-label": "the hole's input" }));
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    vi.mocked(AgentTerminal).mockReset();
+  });
+
+  /** The pane selected, one of two on the grid, the window the person's. */
+  const render = (overrides: Partial<AgentPaneProps> = {}) =>
+    act(() =>
+      root.render(
+        createElement(PaneUnderTest, { ...baseProps, selected: true, alone: false, ...overrides }),
+      ),
+    );
+  const pane = () => present(document.querySelector<HTMLElement>("[data-pane-id='ws:1']"), "the pane");
+  const input = () => present(document.querySelector<HTMLElement>("[aria-label=\"the hole's input\"]"), "the hole's input");
+  const bar = () => present(document.querySelector<HTMLElement>(".pane__bar"), "the bar");
+  const mark = () => present(document.querySelector(".pane__title"), "the title").className;
+  /** A press on the bar, by `button`: whether it was let move the focus. */
+  const press = (button: number, ctrlKey = false) =>
+    bar().dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button, ctrlKey }));
+
+  describe("on a pane whose terminal shows a session — its hole's input there to hold the keys", () => {
+    beforeEach(() => sessions.put({ kind: "live", session: "session-1" }));
+
+    it("is bold while the page's focus is in the pane, and dashed once it went out — and bold again when it comes back", () => {
+      render();
+      act(() => input().focus());
+      expect(mark()).toBe("pane__title pane__title--here");
+
+      act(() => outside.focus());
+      expect(mark()).toBe("pane__title pane__title--away");
+
+      act(() => input().focus());
+      expect(mark()).toBe("pane__title pane__title--here");
+    });
+
+    it("keeps the focus in while it moves within the pane", () => {
+      render();
+      const title = present(document.querySelector<HTMLElement>(".pane__title"), "the title");
+      title.tabIndex = -1;
+      act(() => input().focus());
+      act(() => title.focus());
+      expect(mark()).toBe("pane__title pane__title--here");
+    });
+
+    it("is dashed while the focus is on the tile itself — where a press on its frame puts it, and a key reaches no terminal", () => {
+      render();
+      act(() => input().focus());
+      act(() => pane().focus());
+      expect(mark()).toBe("pane__title pane__title--away");
+
+      act(() => input().focus());
+      act(() => outside.focus());
+      act(() => pane().focus());
+      expect(mark()).toBe("pane__title pane__title--away");
+    });
+
+    it("is dashed while its header's menu holds the keys — laid over the page, out of the pane — and bold once Escape puts them back where they were", () => {
+      render();
+      act(() => input().focus());
+      // The press that opens the menu leaves the focus where it is.
+      expect(press(2)).toBe(false);
+      act(() => {
+        bar().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      });
+      // The menu takes the keys by itself, drawn: nothing here puts them there.
+      const item = present(document.querySelector<HTMLElement>("[role='menuitem']"), "the menu's first line");
+      expect(document.activeElement).toBe(item);
+      expect(mark()).toBe("pane__title pane__title--away");
+
+      act(() => item.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      expect(document.querySelector("[role='menu']")).toBeNull();
+      expect(document.activeElement).toBe(input());
+      expect(mark()).toBe("pane__title pane__title--here");
+    });
+
+    it("is dashed when the focus goes nowhere the page names — the window or a plugin's frame took it", () => {
+      render();
+      act(() => input().focus());
+      act(() => input().blur());
+      expect(mark()).toBe("pane__title pane__title--away");
+    });
+
+    it("is dashed while the window is not the person's, or something covers the stage, the focus in the pane", () => {
+      render({ windowFocused: false });
+      act(() => input().focus());
+      expect(mark()).toBe("pane__title pane__title--away");
+      render({ windowFocused: true, keyboardFocusEnabled: false });
+      expect(mark()).toBe("pane__title pane__title--away");
+      render();
+      expect(mark()).toBe("pane__title pane__title--here");
+    });
+  });
+
+  it("keeps the focus where it is on every press on its header — the one that opens its menu, the right button or Control with the left, and one that grabs the tile", () => {
+    render();
+    expect(press(2)).toBe(false);
+    expect(press(0, true)).toBe(false);
+    expect(press(0)).toBe(false);
+    expect(press(1)).toBe(false);
+  });
+
+  it("leaves the keys in the terminal through a press on its header, and a key after it goes there", () => {
+    sessions.put({ kind: "live", session: "session-1" });
+    render();
+    act(() => input().focus());
+    /** A press on the title as a browser presses it: unless its mousedown
+     * is cancelled, the focus leaves the input for the tile. */
+    const title = present(document.querySelector<HTMLElement>(".pane__title"), "the title");
+    act(() => {
+      title.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+      const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
+      if (title.dispatchEvent(down)) pane().focus();
+    });
+    expect(document.activeElement).toBe(input());
+    expect(mark()).toBe("pane__title pane__title--here");
+  });
+
+  it("is bold on a selected pane with no input while the window is the person's and nothing covers it — wherever the page's focus is", () => {
+    render();
+    act(() => outside.focus());
+    expect(mark()).toBe("pane__title pane__title--here");
+    render({ keyboardFocusEnabled: false });
+    expect(mark()).toBe("pane__title pane__title--away");
+  });
+
+  it("is quiet on a pane not selected, and plain with fewer than two on the grid", () => {
+    render({ selected: false });
+    expect(mark()).toBe("pane__title pane__title--dim");
+    render({ alone: true });
+    expect(mark()).toBe("pane__title");
+  });
+});
+
 describe("AgentPane — minimize control", () => {
   let host: HTMLElement;
   let root: Root;
@@ -789,8 +972,8 @@ describe("AgentPane — minimize control", () => {
   const minimizeBtn = () =>
     document.querySelector<HTMLButtonElement>('[aria-label="Minimize Claude 1"]');
 
-  it("shows the button only when onMinimize is provided, and fires it on click", () => {
-    act(() => root.render(createElement(PaneUnderTest,{ ...baseProps })));
+  it("shows the button only while the minimize rule refuses nothing, and fires it on click", () => {
+    act(() => root.render(createElement(PaneUnderTest,{ ...baseProps, minimize: { kind: "lastVisible" } })));
     expect(minimizeBtn()).toBeNull();
 
     const onMinimize = vi.fn();
@@ -809,18 +992,89 @@ describe("AgentPane — minimize control", () => {
     );
     expect(minimizeBtn()).toBeNull();
   });
+});
 
-  it("selects on mousedown anywhere on the pane, header included", () => {
+describe("AgentPane — what a press on its header does", () => {
+  let host: HTMLElement;
+  let root: Root;
+
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+  });
+
+  const minimizeBtn = () => document.querySelector<HTMLButtonElement>('[aria-label="Minimize Claude 1"]');
+  /** The first `selector` of the pane. */
+  const at = (selector: string) => present(document.querySelector<HTMLElement>(selector), selector);
+  /** A press on `target` by `button`, as the browser sends it: the pointer
+   * down, then its mousedown. */
+  const pressOn = (target: HTMLElement, init: MouseEventInit = {}) =>
+    act(() => {
+      target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, ...init }));
+      target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, ...init }));
+    });
+  const clickOn = (target: HTMLElement) => act(() => void target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 })));
+  /** A mouse press on `target`: whether its default — the focus it moves — was kept from it. */
+  const focusKept = (target: HTMLElement) => {
+    const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
+    act(() => void target.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+
+  it("selects nothing on a press on its header, and the tile on a click there; a press in its body selects it", () => {
     const onSelect = vi.fn();
-    act(() =>
-      root.render(createElement(PaneUnderTest,{ ...baseProps, onSelect })),
-    );
-    act(() =>
-      present(document
-        .querySelector<HTMLElement>(".pane__bar"), "the .pane__bar element")
-        .dispatchEvent(new MouseEvent("mousedown", { bubbles: true })),
-    );
-    expect(onSelect).toHaveBeenCalled();
+    act(() => root.render(createElement(PaneUnderTest, { ...baseProps, onSelect })));
+    pressOn(at(".pane__bar"));
+    pressOn(at(".pane__title"));
+    expect(onSelect).not.toHaveBeenCalled();
+    clickOn(at(".pane__title"));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    pressOn(at(".pane__body"));
+    expect(onSelect).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the selection where it is through a press and a click on its minimize, which minimizes", () => {
+    const onSelect = vi.fn();
+    const onMinimize = vi.fn();
+    act(() => root.render(createElement(PaneUnderTest, { ...baseProps, onSelect, onMinimize })));
+    const minimize = present(minimizeBtn(), "minimize");
+    pressOn(minimize);
+    clickOn(minimize);
+    expect(onMinimize).toHaveBeenCalledTimes(1);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("hands its header's grab on — a left press off its controls — and no other press", () => {
+    const onGrab = vi.fn();
+    act(() => root.render(createElement(PaneUnderTest, { ...baseProps, onGrab })));
+    pressOn(at(".pane__title"));
+    expect(onGrab).toHaveBeenCalledTimes(1);
+    expect(onGrab.mock.calls[0][0]).toMatchObject({ type: "pointerdown", target: at(".pane__title") });
+    pressOn(present(minimizeBtn(), "minimize"));
+    pressOn(at(".pane__bar"), { button: 2 });
+    pressOn(at(".pane__bar"), { ctrlKey: true });
+    pressOn(at(".pane__body"));
+    expect(onGrab).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the field its name is renamed in take the focus, and a press there grabs nothing", () => {
+    const onGrab = vi.fn();
+    act(() => root.render(createElement(PaneUnderTest, { ...baseProps, onGrab })));
+    act(() => void at(".pane__title").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    const field = at(".pane__rename");
+    expect(document.activeElement).toBe(field);
+    pressOn(field);
+    expect(onGrab).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field);
+    // The field's own press keeps its default, the bar's does not.
+    expect(focusKept(field)).toBe(false);
+    expect(focusKept(at(".pane__identity"))).toBe(true);
   });
 });
 
@@ -881,6 +1135,21 @@ describe("AgentPane — manual restart after exit", () => {
       // Back to the stand-in's own nothing for the cases after this one.
       vi.mocked(AgentTerminal).mockReset();
     }
+  });
+
+  it("counts its terminal by its tile's form, and by its box while the exit strip stands under it", () => {
+    const form = { widthOf: 0.5, widthPx: -11, heightOf: 1, heightPx: -36 };
+    const lastForm = () => {
+      const calls = vi.mocked(AgentTerminal).mock.calls;
+      return calls[calls.length - 1][0].form;
+    };
+    mount({ onRestart: vi.fn(), form });
+    expect(lastForm()).toBe(form);
+    // The strip takes a row the tile's form does not know: counted by the
+    // form, the last lines would go under it.
+    reportExit(0);
+    expect(document.querySelector(".pane__exit")).not.toBeNull();
+    expect(lastForm()).toBeNull();
   });
 
   it("offers a way back from a spawn that FAILED, not just one that exited", () => {

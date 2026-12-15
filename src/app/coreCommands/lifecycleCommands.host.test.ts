@@ -199,6 +199,33 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(d.workspace().panes).toHaveLength(panes);
   });
 
+  it("team.add from an agent's pane brings the newcomer up in a workspace not on screen, and leaves the person's view as it was: the selection, the maximize, the workspace on screen", async () => {
+    const d = await open();
+    const { ws, paneId: lead } = await d.agentUp();
+    const teamId = d.pane(lead).team.teamId;
+    const impl = await d.memberUp(teamId, "impl-1");
+    await uiOn(d);
+    // The person's view: the team open, impl-1 maximized, the lead
+    // selected — and another workspace on screen.
+    expect(await d.runtime.stageActions.enterTeam(ws.id, teamId)).toEqual({ kind: "done" });
+    expect(await d.runtime.stageActions.flipMaximized(ws.id, impl)).toEqual({ kind: "done" });
+    d.runtime.deckStore.dispatch({ type: "selectPane", wsId: ws.id, paneId: lead });
+    await d.anotherWorkspace("two", host().trees);
+    const seen = () => {
+      const { activeId, viewByWs } = d.runtime.deckStore.getSnapshot();
+      return { activeId, view: viewByWs[ws.id] };
+    };
+    const before = seen();
+    expect(before.activeId).not.toBe(ws.id);
+    expect(before.view).toMatchObject({ teamOpen: teamId, focus: [impl], select: lead });
+
+    const added = text(answered(await asAgent(d, lead)("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "impl-2" })), "paneId");
+    // Its asker waits for it: it starts though its workspace is not open.
+    await d.upAndBound(added);
+    expect(d.pane(added).team.teamId).toBe(teamId);
+    expect(seen()).toEqual(before);
+  });
+
   it("two team.add of one role asked at once land under two addresses: judged one after another, each with the team as the one before left it", async () => {
     const d = await open();
     const { ws, paneId: lead } = await d.agentUp();

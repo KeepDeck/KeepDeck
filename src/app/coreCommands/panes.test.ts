@@ -1,6 +1,7 @@
 // FIRST, before anything that reaches the mocked IPC — see testSupport.
 import { PERSON, paneTerminals, resetCoreCommandTestState, setup, workspace } from "./testSupport";
 import { beforeEach, describe, expect, it } from "vitest";
+import type { CommandSource } from "../../domain/commands";
 import { intentOutcomeText } from "../../presentation/lifecycleWords";
 import { workspaceArchivedMessage } from "./targets";
 
@@ -17,15 +18,65 @@ describe("agent.focus / agent.close / pane.write", () => {
       ],
     });
 
-  it("focuses a pane by name in the active workspace", async () => {
-    const { registry, deck, activatePane } = setup([twoPanes()]);
-    const result = await registry.execute("agent.focus", { agent: "reviewer" }, PERSON);
-    expect(result).toEqual({
-      ok: true,
-      value: { workspaceId: "ws-1", paneId: "p2" },
-    });
-    expect(deck.selectPane).toHaveBeenCalledWith("ws-1", "p2");
-    expect(activatePane).toHaveBeenCalledWith("ws-1", "p2");
+  /** The agent in p1, calling from its pane. */
+  const FROM_AGENT: CommandSource = { kind: "external", client: "mcp", pane: { id: "p1", workspaceId: "ws-1", label: "Claude" } };
+  /** An outside call from a pane no workspace on the deck holds — closed
+   * since it called. */
+  const FROM_NO_PANE: CommandSource = { kind: "external", client: "mcp", pane: { id: "p9", workspaceId: "ws-1", label: "Claude" } };
+  /** The two commands that bring the pane they address in front of the
+   * person: a focus, and a write asked to hand the pane the keyboard. */
+  const bringingForward: [string, Record<string, unknown>][] = [
+    ["agent.focus", { agent: "reviewer" }],
+    ["pane.write", { agent: "reviewer", text: "dictated", mode: "type", focusInput: true }],
+  ];
+
+  it.each(bringingForward)("%s from the person, through a plugin — the voice — shows the pane, as a tray chip does", async (id, args) => {
+    const { registry, showPane, revealPane } = setup([twoPanes()]);
+    paneTerminals.sessions.set("p2", 2);
+
+    const result = await registry.execute(id, args, PERSON);
+
+    expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "p2" } });
+    expect(showPane).toHaveBeenCalledExactlyOnceWith("ws-1", "p2");
+    expect(revealPane).not.toHaveBeenCalled();
+  });
+
+  it.each(bringingForward)("%s from an agent's pane reveals the pane, as it always has", async (id, args) => {
+    const { registry, showPane, revealPane } = setup([twoPanes()]);
+    paneTerminals.sessions.set("p2", 2);
+
+    const result = await registry.execute(id, args, FROM_AGENT);
+
+    expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "p2" } });
+    expect(revealPane).toHaveBeenCalledExactlyOnceWith("ws-1", "p2");
+    expect(showPane).not.toHaveBeenCalled();
+  });
+
+  it.each(bringingForward)("%s from a pane the deck no longer holds reveals the pane: no person asked", async (id, args) => {
+    const { registry, showPane, revealPane } = setup([twoPanes()]);
+    paneTerminals.sessions.set("p2", 2);
+
+    const result = await registry.execute(id, args, FROM_NO_PANE);
+
+    expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "p2" } });
+    expect(revealPane).toHaveBeenCalledExactlyOnceWith("ws-1", "p2");
+    expect(showPane).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the person", PERSON],
+    ["an agent's pane", FROM_AGENT],
+  ] as const)("pane.write not asked to hand over the keyboard brings nothing forward, called from %s", async (_who, source) => {
+    const { registry, showPane, revealPane } = setup([twoPanes()]);
+    paneTerminals.sessions.set("p2", 2);
+
+    for (const focusInput of [undefined, false]) {
+      const result = await registry.execute("pane.write", { agent: "reviewer", text: "hi", focusInput }, source);
+      expect(result.ok).toBe(true);
+    }
+
+    expect(showPane).not.toHaveBeenCalled();
+    expect(revealPane).not.toHaveBeenCalled();
   });
 
   it("refuses a blank agent instead of focusing whatever was selected", async () => {
@@ -33,13 +84,14 @@ describe("agent.focus / agent.close / pane.write", () => {
     // selected pane is the default. Read with the OPTIONAL reader, a blank one
     // meant "omitted" and resolved to the pane already focused — so the caller
     // was told its focus request succeeded, naming a pane it never asked for.
-    const { registry, activatePane } = setup([twoPanes()]);
+    const { registry, showPane, revealPane } = setup([twoPanes()]);
 
     const blank = await registry.execute("agent.focus", { agent: "" }, PERSON);
 
     expect(blank.ok).toBe(false);
     if (!blank.ok) expect(blank.error.message).toBe('argument "agent" must not be blank');
-    expect(activatePane).not.toHaveBeenCalled();
+    expect(showPane).not.toHaveBeenCalled();
+    expect(revealPane).not.toHaveBeenCalled();
   });
 
   it("close opens the confirm dialog with the header's label", async () => {
@@ -181,26 +233,6 @@ describe("agent.focus / agent.close / pane.write", () => {
     expect(sentToP2()).toEqual([{ kind: "text", text: "line one\r\nline two\rthird", submit: true, by: "deck" }]);
   });
 
-  it("can activate the exact pane after a successful write", async () => {
-    const { registry, activatePane } = setup([twoPanes()]);
-    paneTerminals.sessions.set("p2", 2);
-
-    const result = await registry.execute(
-      "pane.write",
-      {
-        workspace: "ws-1",
-        agent: "p2",
-        text: "dictated",
-        mode: "type",
-        focusInput: true,
-      },
-      PERSON,
-    );
-
-    expect(result.ok).toBe(true);
-    expect(activatePane).toHaveBeenCalledWith("ws-1", "p2");
-  });
-
   it("explicit mode:'paste' is the paste", async () => {
     const { registry } = setup([twoPanes()]);
     paneTerminals.sessions.set("p2", 2);
@@ -242,8 +274,8 @@ describe("agent.focus / agent.close / pane.write", () => {
       expect(unaddressed.error.message).toBe('no agent selected in workspace "web"');
   });
 
-  it("fails when the pane's session has no terminal to take it, activating nothing", async () => {
-    const { registry, activatePane } = setup([twoPanes()]);
+  it("fails when the pane's session has no terminal to take it, bringing nothing forward", async () => {
+    const { registry, showPane, revealPane } = setup([twoPanes()]);
     paneTerminals.sessions.set("p2", 2);
     paneTerminals.took = "noTerminal";
     const result = await registry.execute(
@@ -253,6 +285,7 @@ describe("agent.focus / agent.close / pane.write", () => {
     );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.message).toBe("the pane has no live session");
-    expect(activatePane).not.toHaveBeenCalled();
+    expect(showPane).not.toHaveBeenCalled();
+    expect(revealPane).not.toHaveBeenCalled();
   });
 });

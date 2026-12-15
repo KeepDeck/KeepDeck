@@ -61,7 +61,7 @@ describe("where a team runs, on the host", () => {
 
   /** A fork of the agent's conversation onto `team` under `role`, asked. */
   const forkOnto = (d: Deck, ws: { id: string }, session: string, team: string, role: string) =>
-    d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { role, team });
+    d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { role, team, asker: "agent" });
 
   for (const ticked of [true, false]) {
     it(`closes a workspace while a fork onto a team in a worktree is planning: the worktree ${ticked ? "goes, with its branch, as the person ticked" : "stays, unticked"}, nothing left owed`, async () => {

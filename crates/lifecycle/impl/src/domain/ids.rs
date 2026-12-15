@@ -14,19 +14,14 @@ use ts_rs::TS;
 // A newtype is its inner value on the wire — serde's own default — so the
 // ids below need no attribute for it.
 
-// The PTY feature keys on a pane and an attempt too, so they are the api
-// crate's.
-pub use keepdeck_lifecycle_api::{AttemptId, PaneId};
+// The PTY feature keys on a pane and an attempt too, and the arrangement's
+// frame door on a team and its panes, so they are the api crate's.
+pub use keepdeck_lifecycle_api::{AttemptId, PaneId, TeamId};
 
 /// `ws-` and a random token; older decks hold `ws-N`, which stays valid.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "lifecycle/")]
 pub struct WorkspaceId(pub String);
-
-/// `team-` and a random token; older decks hold `team-N`, which stays valid.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "lifecycle/")]
-pub struct TeamId(pub String);
 
 /// One operation of the machine; its journal entry is `op-N.json`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]

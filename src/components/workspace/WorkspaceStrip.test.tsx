@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement, useState } from "react";
+import { act, createElement, useState, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StripTeam, StripView, WorkspaceMark } from "../../presentation/stripView";
@@ -13,6 +13,8 @@ import {
 } from "../../presentation/stripReveal";
 import { present } from "@keepdeck/plugin-api/testing";
 import { instanceOf } from "../../testing/values.test-support";
+import { createDragManager, DragManagerProvider, type DragManager } from "../../ui/dragManager";
+import { pointerEvent } from "../../ui/dragManager.test-support";
 
 // Where the OS says the pointer is — in the window unless a test moves it.
 // `answer`, when set, is the one the next ask gets — a test holds it to
@@ -36,6 +38,14 @@ vi.mock("../../app/runtimeContext", async () =>
       pointerOnWindow: () => os.pointAnswer ?? Promise.resolve(os.point),
     },
   }));
+
+// Each test's own drag manager, handed to the strip as the app hands it.
+let drags: DragManager;
+beforeEach(() => {
+  drags = createDragManager();
+});
+const inDrags = (strip: ReactElement) =>
+  createElement(DragManagerProvider, { manager: drags }, strip);
 
 const mark = (id: string, name: string, extra: Partial<WorkspaceMark> = {}): WorkspaceMark => ({
   id,
@@ -89,12 +99,14 @@ describe("WorkspaceStrip", () => {
   const render = (props: Record<string, unknown> = {}) =>
     act(() =>
       root.render(
-        createElement(WorkspaceStrip, {
-          view: VIEW,
-          version: null,
-          ...callbacks,
-          ...props,
-        }),
+        inDrags(
+          createElement(WorkspaceStrip, {
+            view: VIEW,
+            version: null,
+            ...callbacks,
+            ...props,
+          }),
+        ),
       ),
     );
   const byLabel = (label: string) =>
@@ -197,31 +209,18 @@ describe("WorkspaceStrip", () => {
   });
 });
 
-function pointerEvent(
-  type: string,
-  init: { clientY?: number; button?: number } = {},
-): PointerEvent {
-  const event = new PointerEvent(type, { bubbles: true, cancelable: true });
-  Object.defineProperties(event, {
-    button: { value: init.button ?? 0 },
-    clientX: { value: 10 },
-    clientY: { value: init.clientY ?? 0 },
-    isPrimary: { value: true },
-    pointerId: { value: 1 },
-  });
-  return event;
-}
-
 const MARK_HEIGHT = 50;
 
 function Harness() {
   const [marks, setMarks] = useState(VIEW.marks);
-  return createElement(WorkspaceStrip, {
-    view: { ...VIEW, marks },
-    version: null,
-    ...callbacks,
-    onReorder: (id: string, place: WorkspacePlace) => setMarks((current) => moveWorkspace([...current], id, place)),
-  });
+  return inDrags(
+    createElement(WorkspaceStrip, {
+      view: { ...VIEW, marks },
+      version: null,
+      ...callbacks,
+      onReorder: (id: string, place: WorkspacePlace) => setMarks((current) => moveWorkspace([...current], id, place)),
+    }),
+  );
 }
 
 describe("WorkspaceStrip drag reorder", () => {
@@ -380,6 +379,28 @@ describe("WorkspaceStrip drag reorder", () => {
     act(() => window.dispatchEvent(pointerEvent("pointerup", { clientY: 60 })));
   });
 
+  it("drops the ghost when Escape cancels a mark's drag, the order it reached kept", () => {
+    act(() => root.render(createElement(Harness)));
+    act(() => {
+      markEl("b").dispatchEvent(pointerEvent("pointerdown", { clientY: 70 }));
+      vi.advanceTimersByTime(300);
+    });
+    act(() => window.dispatchEvent(pointerEvent("pointermove", { clientY: 175 })));
+    expect(document.querySelector(".strip__marks--reordering")).not.toBeNull();
+    act(() =>
+      void document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      ),
+    );
+    expect(document.querySelector(".strip__marks--reordering")).toBeNull();
+    expect(document.querySelector(".strip__ghost")).toBeNull();
+    expect(order()).toEqual(["a", "c", "d", "b"]);
+    // The press let go: the rest the cancelled drag kept is spent, and the
+    // order stays.
+    act(() => window.dispatchEvent(pointerEvent("pointerup", { clientY: 175 })));
+    expect(order()).toEqual(["a", "c", "d", "b"]);
+  });
+
   it("selects on a plain click, without starting a drag", () => {
     act(() => root.render(createElement(Harness)));
     act(() => {
@@ -397,7 +418,7 @@ describe("WorkspaceStrip «+»", () => {
     const root = createRoot(document.body.appendChild(document.createElement("div")));
     act(() =>
       root.render(
-        createElement(WorkspaceStrip, { view: VIEW, version: null, ...callbacks }),
+        inDrags(createElement(WorkspaceStrip, { view: VIEW, version: null, ...callbacks })),
       ),
     );
     const tile = present(document.querySelector('button[aria-label="New workspace"] .strip__tile'), "element 'button[aria-label=\"New workspace\"] .strip__tile'");
@@ -412,7 +433,7 @@ describe("WorkspaceStrip opening on approach", () => {
   let root: Root;
   const render = () =>
     act(() =>
-      root.render(createElement(WorkspaceStrip, { view: VIEW, version: null, ...callbacks })),
+      root.render(inDrags(createElement(WorkspaceStrip, { view: VIEW, version: null, ...callbacks }))),
     );
   const col = () => present(host.querySelector<HTMLElement>(".strip__col"), "element \".strip__col\"");
   const revealed = () => host.querySelector(".strip--revealed") !== null;
@@ -528,7 +549,7 @@ describe("WorkspaceStrip as the team switcher", () => {
   };
   const render = () =>
     act(() =>
-      root.render(createElement(WorkspaceStrip, { view: TEAMED, version: null, ...callbacks })),
+      root.render(inDrags(createElement(WorkspaceStrip, { view: TEAMED, version: null, ...callbacks }))),
     );
   const col = () => present(host.querySelector<HTMLElement>(".strip__col"), "element \".strip__col\"");
   const revealed = () => host.querySelector(".strip--revealed") !== null;
@@ -969,12 +990,14 @@ describe("WorkspaceStrip dragging from the open strip", () => {
       mark("c", "Gamma"),
       mark("d", "Delta"),
     ]);
-    return createElement(WorkspaceStrip, {
-      view: { marks, active: { id: "a", name: "Alpha", moveUp: null, moveDown: { after: "b" } }, archivedDoor: null },
-      version: null,
-      ...callbacks,
-      onReorder: (id: string, place: WorkspacePlace) => setMarks((current) => moveWorkspace([...current], id, place)),
-    });
+    return inDrags(
+      createElement(WorkspaceStrip, {
+        view: { marks, active: { id: "a", name: "Alpha", moveUp: null, moveDown: { after: "b" } }, archivedDoor: null },
+        version: null,
+        ...callbacks,
+        onReorder: (id: string, place: WorkspacePlace) => setMarks((current) => moveWorkspace([...current], id, place)),
+      }),
+    );
   }
 
   beforeEach(() => {

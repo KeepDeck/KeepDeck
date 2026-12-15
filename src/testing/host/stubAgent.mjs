@@ -20,6 +20,11 @@
 //                  agent
 //   --store <dir>  keep the conversation's file there, `<id>.jsonl`, as a
 //                  CLI keeps its transcript, and name it in its binding
+//   --sizes        name its terminal by its size as `stty size` says it,
+//                  after how many times it was resized since it started —
+//                  `size <resized> <rows> <cols>` (OSC 2) — at start and on
+//                  each resize: what its terminal heard, whichever of its
+//                  titles the page is told
 //   --linger <socket> <file> <agent pid>
 //                  the daemon a `linger` cue starts: nothing else
 //   --hook <json> <agent pid>
@@ -252,6 +257,16 @@ function toHelper(cue) {
 }
 
 process.on("SIGTERM", () => (flag("--deaf") ? print("stub: not stopping") : process.exit(143)));
+
+if (!child && flag("--sizes")) {
+  let resized = 0;
+  const sayIt = () => process.stdout.write(`\u001b]2;size ${resized} ${process.stdout.rows} ${process.stdout.columns}\u0007`);
+  sayIt();
+  process.stdout.on("resize", () => {
+    resized += 1;
+    sayIt();
+  });
+}
 
 const cues = createInterface({ input: process.stdin });
 cues.on("line", (line) => {

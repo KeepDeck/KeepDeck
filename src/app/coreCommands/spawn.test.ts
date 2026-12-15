@@ -17,6 +17,7 @@ import {
   WORKSPACE_GONE_MESSAGE,
   paneProvisioning,
 } from "../../domain/deck";
+import type { CommandSource } from "../../domain/commands";
 import { intentOutcomeText } from "../../presentation/lifecycleWords";
 import { deliverTask } from "./deliverTask";
 import { workspaceArchivedMessage } from "./targets";
@@ -31,11 +32,11 @@ afterEach(() => {
 
 /**
  * What every door that starts an agent shares — the agent and its mode, its
- * pane, the task, the landing and its refusals, the selection — asked here
- * of `team.create`, whose first agent goes through it as `team.add`'s does.
+ * pane, the task, the landing and its refusals — asked here of
+ * `team.create`, whose first agent goes through it as `team.add`'s does.
  */
 describe("a new agent, as a door starts it", () => {
-  it("starts a pane in a non-repo workspace and selects it", async () => {
+  it("starts a pane in a non-repo workspace, and selects nothing itself — the step that seats it lands it", async () => {
     const { registry, deck } = setup([workspace({})]);
     const result = await registry.execute(
       "team.create",
@@ -49,8 +50,27 @@ describe("a new agent, as a door starts it", () => {
     const ws = deck.workspaces[0];
     expect(ws.panes).toHaveLength(1);
     expect(ws.panes[0]).toMatchObject({ agentType: "codex", name: "helper" });
-    expect(deck.selectWorkspace).toHaveBeenCalledWith("ws-1");
-    expect(deck.selectPane).toHaveBeenCalledWith("ws-1", stringOf(value.paneId, "pane id"));
+    expect(ws.panes[0].id).toBe(stringOf(value.paneId, "pane id"));
+    expect(deck.selectWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("says who asked for the agent it lands: the person for a plugin, the agent in the pane that called", async () => {
+    const { registry, createTeam, createPane } = setup([
+      workspace({
+        teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } }],
+        panes: [{ id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } }],
+      }),
+    ]);
+    const lead: CommandSource = { kind: "external", client: "mcp", pane: { id: "p1", workspaceId: "ws-1", label: "Claude" } };
+    const results = [
+      await registry.execute("team.create", { role: "lead", workspace: "web", directory: "/elsewhere" }, PERSON),
+      await registry.execute("team.create", { role: "lead", workspace: "web", directory: "/apart" }, lead),
+      await registry.execute("team.add", { role: "impl-1", workspace: "web", team: "team-1" }, PERSON),
+      await registry.execute("team.add", { role: "impl-2", workspace: "web", team: "team-1" }, lead),
+    ];
+    expect(results.map((result) => result.ok)).toEqual([true, true, true, true]);
+    expect(createTeam.mock.calls.map(([request]) => request.member?.asker)).toEqual(["user", "agent"]);
+    expect(createPane.mock.calls.map(([request]) => request.asker)).toEqual(["user", "agent"]);
   });
 
   it("asks for a new worktree at the machine's next free place in a repo workspace with a base dir", async () => {

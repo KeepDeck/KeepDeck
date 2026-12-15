@@ -8,18 +8,20 @@ import type { HoleCalls, TerminalSurface } from "../../app/terminalSurface";
 import { createFileOpenManager, TerminalSurfaceProvider } from "../../app/testing";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { Findings } from "../../ipc/generated/terminal/Findings";
+import type { HoleForm } from "../../ipc/generated/terminal/HoleForm";
 import type { Search } from "../../ipc/generated/terminal/Search";
 import { TerminalHole, type HoleKeyboard } from "./TerminalHole";
 
 /** A surface that keeps what the holes did with it, in order, what each
  * was handed to call on, what each searched, and what each was told of its
- * input. */
+ * input and its form. */
 function recordingSurface() {
   const said: string[] = [];
   const holes: HTMLElement[] = [];
   const calls: HoleCalls[] = [];
   const searched: Search[] = [];
   const inputs: string[] = [];
+  const forms: (HoleForm | null)[] = [];
   const surface: TerminalSurface = {
     hole(element: HTMLElement, session: SessionId, handed: HoleCalls) {
       holes.push(element);
@@ -28,11 +30,12 @@ function recordingSurface() {
       return {
         search: (search) => searched.push(search),
         input: (on) => inputs.push(`${String(session)} ${String(on)}`),
+        form: (form) => forms.push(form),
         release: () => said.push(`let go ${String(session)}`),
       };
     },
   };
-  return { surface, said, holes, calls, searched, inputs };
+  return { surface, said, holes, calls, searched, inputs, forms };
 }
 
 // The app's openers: a URL's browser, and the file-open chain, whose one
@@ -64,13 +67,13 @@ describe("TerminalHole", () => {
     document.body.innerHTML = "";
   });
 
-  const render = (surface: TerminalSurface, session: SessionId, cwd: string | null = null, input = true) =>
+  const render = (surface: TerminalSurface, session: SessionId, cwd: string | null = null, input = true, form: HoleForm | null = null) =>
     act(() =>
       root.render(
         createElement(
           AppRuntimeProvider,
           { runtime: { fileOpen, shell: { openUrl, listApplications: async () => [] } } },
-          createElement(TerminalSurfaceProvider, { surface }, createElement(TerminalHole, { session, input, keyboard, cwd })),
+          createElement(TerminalSurfaceProvider, { surface }, createElement(TerminalHole, { session, input, form, keyboard, cwd })),
         ),
       ),
     );
@@ -111,6 +114,18 @@ describe("TerminalHole", () => {
     render(surface, 8, null, false);
     expect(inputs.filter((told, at) => told !== inputs[at - 1])).toEqual(["7 false", "7 true", "7 false", "8 false"]);
     expect(said).toEqual(["hole 7", "let go 7", "hole 8"]);
+  });
+
+  it("tells its hole the form its terminal is counted by, from the start and as it changes, in the same hole", () => {
+    const { surface, said, forms } = recordingSurface();
+    const tile: HoleForm = { widthOf: 0.5, widthPx: -11, heightOf: 1, heightPx: -36 };
+    render(surface, 7, null, true, tile);
+    expect(forms[0]).toBe(tile);
+    // Its box, then the tile's form again: the same hole is told each.
+    render(surface, 7, null, true, null);
+    render(surface, 7, null, true, tile);
+    expect(forms.filter((told, at) => told !== forms[at - 1])).toEqual([tile, null, tile]);
+    expect(said).toEqual(["hole 7"]);
   });
 
   it("opens its terminal's links — a path relative to its cwd — and shows over itself what comes of a click", async () => {

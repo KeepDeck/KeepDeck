@@ -79,22 +79,14 @@ describe("which agents rise, and when, on the host", () => {
     );
 
   describe("a workspace nobody has open", () => {
-    it("starts the agent on screen and leaves the one in a workspace nobody has opened alone", async () => {
+    it("starts an agent asked for there all the same — whoever asked waits for it — and leaves the person on the one they have open", async () => {
       const d = await open();
-      const { here, there } = await oneOpen(d);
-      await raisedBeside(d, here);
-      expect(d.launches(there)).toEqual([]);
-      expect(reach(d, there)).toEqual({ kind: "down", why: "workspace-closed" });
+      const { one, here, there } = await oneOpen(d);
+      await d.upAndBound(there);
+      expect(d.launches(there)).toHaveLength(1);
+      expect(activeId(d)).toBe(one.id);
+      expect(reach(d, there)).toEqual({ kind: "running" });
       expect(reach(d, here)).toEqual({ kind: "running" });
-    });
-
-    it("starts the other one when its workspace is opened, and only then", async () => {
-      const d = await open();
-      const { two, here, there } = await oneOpen(d);
-      await raisedBeside(d, here);
-      expect(d.launches(there)).toEqual([]);
-      await select(d, two);
-      await host().until("it rises as its workspace opens", () => d.launches(there).length === 1 && d.slot(there) === "live", 15_000);
     });
 
     it("starts no second process for an agent that has one, whatever the deck does", async () => {
@@ -172,6 +164,8 @@ describe("which agents rise, and when, on the host", () => {
       const team = await d.teamUp("api", { kind: "existing", cwd: folder });
       const paneId = await d.addAgent({ role: "lead", team });
       const session = await d.upAndBound(paneId);
+      // The launch holds the pane until the deck that binds it is saved.
+      await d.deckSaved();
       expect(await d.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });
       await host().until("suspended", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none", 15_000);
       return { ws, team, paneId, session, folder, suspended: d.pane(paneId).idle, launched: d.launches(paneId).length };
@@ -288,6 +282,8 @@ describe("which agents rise, and when, on the host", () => {
           const team = d.pane(running).team.teamId;
           const suspended = await d.addAgent({ role: "impl-1", team });
           await d.upAndBound(suspended);
+          // The launch holds the pane until the deck that binds it is saved.
+          await d.deckSaved();
           expect(await d.runtime.orchestrator.suspend(one.id, suspended)).toEqual({ kind: "suspending" });
           await host().until("suspended", () => d.phase(suspended) === "suspended" && d.settled() && d.slot(suspended) === "none", 15_000);
           const lost = await d.addAgent({ role: "reviewer-1", team });
@@ -332,18 +328,21 @@ describe("which agents rise, and when, on the host", () => {
   describe("an archive", () => {
     it("starts nothing in an archived workspace — not even a resume asked for by name", async () => {
       const d = await open();
-      const { two, there } = await oneOpen(d);
-      // The agent's seat is over before the archive is asked for.
+      const { two, here, there } = await oneOpen(d);
+      // Asked for, it is up — and its seat over — before the archive is
+      // asked for; the archive stops it.
+      await d.upAndBound(there);
       await host().until("settled", () => d.settled());
       expect((await d.runtime.orchestrator.archive(two)).kind).toBe("accepted");
       await host().until("put away", () => d.runtime.deckStore.getSnapshot().workspaces.find((ws) => ws.id === two.id)?.archived?.phase === "archived", 15_000);
+      const launched = d.launches(there).length;
       const idle = d.pane(there).idle;
       expect(await d.runtime.orchestrator.resume(two.id, there)).toEqual({ kind: "blocked", why: "archived" });
       expect(d.pane(there).idle).toEqual(idle);
       expect(reach(d, there)).toEqual({ kind: "down", why: "workspace-archived" });
-      await aWhile();
-      expect(d.launches(there)).toEqual([]);
-      // No plan is even built there: a plan's delivery arms the folder.
+      await raisedBeside(d, here);
+      expect(d.launches(there)).toHaveLength(launched);
+      // No plan is built there again: a plan's delivery arms the folder.
       expect(view(d).specs[there]).toBeUndefined();
     });
 

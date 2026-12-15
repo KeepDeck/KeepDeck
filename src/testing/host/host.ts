@@ -19,11 +19,12 @@ export interface TapeLine {
   line: string;
 }
 
-/** What to hold: a request by its command before it reaches the host; the
- * host's reply to a command before it reaches the page; or the first
- * message on a channel that carries `heard` — and, the channel delivering in
- * order, every later one on it with it. */
-export type Hold = { request: string } | { reply: string } | { heard: string };
+/** What to hold: a request by its command before it reaches the host — of
+ * those whose line carries `carrying`, with it; the host's reply to a
+ * command before it reaches the page; or the first message on a channel
+ * that carries `heard` — and, the channel delivering in order, every later
+ * one on it with it. */
+export type Hold = { request: string; carrying?: string } | { reply: string } | { heard: string };
 
 /** Messages held until released, in their order. */
 export interface Held {
@@ -54,6 +55,9 @@ export interface Host {
   /** Fail every call of `cmd` at the transport — the IPC broken under it,
    * the app never reached — until the answer is called. */
   fail(cmd: string): () => void;
+  /** Choose the native menu's item `id`, as the person does: the app takes
+   * it in where its menu's events come in. */
+  menu(id: string): void;
   /** Wait for `ok` to hold, polling — a question to the app is awaited
    * before the next; fail as "never: `label`" past `ms`. */
   until(label: string, ok: () => boolean | Promise<boolean>, ms?: number): Promise<void>;
@@ -308,7 +312,7 @@ export async function startHost(): Promise<Host> {
       // JSON.stringify writes a Channel as "__CHANNEL__:<id>", as Tauri's IPC does.
       const line = JSON.stringify({ id, cmd, args: payload });
       through(
-        (what) => "request" in what && what.request === cmd,
+        (what) => "request" in what && what.request === cmd && line.includes(what.carrying ?? ""),
         () => {
           note("page →", line);
           // An app that is down answers nothing: said as the failure it is.
@@ -345,6 +349,11 @@ export async function startHost(): Promise<Host> {
     fail(cmd) {
       failing.add(cmd);
       return () => failing.delete(cmd);
+    },
+    menu(id) {
+      const line = JSON.stringify({ menu: id });
+      note("page →", line);
+      if (!write(line)) throw new Error(`the app is not running: menu ${id}`);
     },
     async until(label, ok, ms = 5000) {
       const start = performance.now();

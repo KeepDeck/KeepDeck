@@ -1,9 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { px, readStyles, ruleBody } from "./testSupport";
 import { STRIP_MOTION_MS } from "../ui/stripTeamsMotion";
+import { SHELL_HEIGHT, SHELL_WIDTH } from "../app/windowPhase";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const deck = readStyles("deck.css");
+
+describe("the shell", () => {
+  it("stands in the size the window's phase sets on the root, and follows the viewport without it", () => {
+    // Without the variables, as before them: the width of the page, the
+    // height of the viewport.
+    expect(ruleBody(deck, ".deck")).toMatchObject({
+      width: `var(${SHELL_WIDTH}, auto)`,
+      height: `var(${SHELL_HEIGHT}, 100vh)`,
+    });
+  });
+});
 
 describe("the bar's team", () => {
   it("sheds the branch before the name when the window narrows", () => {
@@ -170,6 +182,34 @@ describe("the bar's height", () => {
   });
 });
 
+describe("a chip's preview", () => {
+  it("stands in the grid's own box, so the frame's lines land where the grid's do", () => {
+    const grid = ruleBody(deck, ".deck__grid");
+    const preview = ruleBody(deck, ".deck__preview");
+    for (const property of ["position", "inset", "padding"]) expect(preview[property], property).toBe(grid[property]);
+  });
+
+  it("covers the stage as it stands — opaque, above the grid's own layers — and is never in the pointer's way", () => {
+    const preview = ruleBody(deck, ".deck__preview");
+    expect(preview["background-color"]).toBe("var(--kd-canvas)");
+    // A starting pane's veil and a find bar stand at 1 in the grid.
+    expect(ruleBody(readStyles("terminal.css"), ".terminal-pane__launching")["z-index"]).toBe("1");
+    expect(ruleBody(readStyles("terminal.css"), ".find-bar")["z-index"]).toBe("1");
+    expect(preview["z-index"]).toBe("1");
+    expect(preview["pointer-events"]).toBe("none");
+  });
+
+  it("marks the agent shown, the tiles that change, and the rest by their rims, in the chrome's tokens", () => {
+    expect(ruleBody(deck, ".deck__preview-tile").border).toBe("1px solid var(--kd-seam-strong)");
+    expect(ruleBody(deck, ".deck__preview-tile--shown")).toEqual({
+      "border-color": "var(--kd-focus)",
+      "background-color": "var(--kd-selected)",
+    });
+    expect(ruleBody(deck, ".deck__preview-tile--changed")).toEqual({ "border-color": "var(--kd-info)" });
+    expect(ruleBody(deck, ".deck__preview-name").color).toBe("var(--kd-text)");
+  });
+});
+
 describe("the breadcrumb", () => {
   it("draws the workspace's name in one box, link or not, so a team opening moves nothing", () => {
     // The name is a span at the cards and a button inside a team; a button
@@ -279,5 +319,175 @@ describe("the workspace strip's open column", () => {
     const inset = px(col.padding.split(/\s+/)[3]);
     const nameStart = inset + px(ruleBody(strip, ".strip__name").left);
     expect(nameStart).toBeGreaterThanOrEqual(px(col.width));
+  });
+});
+
+/** A length in px, its sign kept; a bare 0 is none. */
+const length = (value: string) => (value === "0" ? 0 : Number(/^(-?\d+(?:\.\d+)?)px$/.exec(value)?.[1]));
+/** The gap the grid lays between two tiles. */
+const gap = length(ruleBody(deck, ".deck__grid").gap);
+
+describe("a divider's handle", () => {
+  it("catches a press in a zone 10px deep, centred in the gap between two tiles", () => {
+    // Its place along the lines is the frame's (dividerStyle): its line is
+    // where the part before it ends, the gap past it. The margin centres the
+    // zone in the gap, whatever the gap.
+    expect(ruleBody(deck, ".deck__divider")).toMatchObject({ position: "absolute", display: "flex" });
+    const across = ruleBody(deck, ".deck__divider--across");
+    expect(length(across.width)).toBe(10);
+    expect(length(across["margin-left"]) + length(across.width) / 2).toBe(gap / 2);
+    const down = ruleBody(deck, ".deck__divider--down");
+    expect(length(down.height)).toBe(10);
+    expect(length(down["margin-top"]) + length(down.height) / 2).toBe(gap / 2);
+  });
+
+  it("stands over the tiles' rims it reaches, and says which way it drags", () => {
+    expect(Number(ruleBody(deck, ".deck__divider")["z-index"])).toBeGreaterThanOrEqual(1);
+    expect(ruleBody(deck, ".deck__divider--across").cursor).toBe("col-resize");
+    expect(ruleBody(deck, ".deck__divider--down").cursor).toBe("row-resize");
+  });
+
+  it("shows its dots only under the pointer and while it is pressed, along its line", () => {
+    expect(ruleBody(deck, ".deck__divider-zone")).toMatchObject({ flex: "1", opacity: "0" });
+    expect(ruleBody(deck, ".deck__divider:hover .deck__divider-zone,\n.deck__divider:active .deck__divider-zone").opacity).toBe("1");
+    expect(ruleBody(deck, ".deck__divider--across .deck__divider-zone")["flex-direction"]).toBe("column");
+    expect(ruleBody(deck, ".deck__divider-dot")["background-color"]).toBe("var(--kd-text-3)");
+  });
+});
+
+describe("a corner's handle", () => {
+  const corner = ruleBody(deck, ".deck__corner");
+
+  it("catches a press in a square twice a divider's depth, centred in the square the two gaps share", () => {
+    // Its place is the frame's (cornerPlaces): on the line of each boundary,
+    // the gaps past them. A point is a smaller target than a line, so its
+    // zone is twice a divider's depth; the margin centres it in their square.
+    expect(corner).toMatchObject({ position: "absolute", display: "flex" });
+    const [top, right, bottom, left] = corner.margin.split(/\s+/).map(length);
+    expect([right, bottom]).toEqual([0, 0]);
+    const depth = length(ruleBody(deck, ".deck__divider--across").width);
+    expect(length(corner.width)).toBe(2 * depth);
+    expect(left + length(corner.width) / 2).toBe(gap / 2);
+    expect(length(corner.height)).toBe(2 * depth);
+    expect(top + length(corner.height) / 2).toBe(gap / 2);
+    expect(ruleBody(deck, ".deck__corner-zone").flex).toBe("1");
+  });
+
+  it("stands over the dividers' handles it crosses, and says it drags every way", () => {
+    expect(Number(corner["z-index"])).toBeGreaterThan(Number(ruleBody(deck, ".deck__divider")["z-index"]));
+    expect(corner.cursor).toBe("move");
+  });
+});
+
+describe("a divider's gesture on the tiles", () => {
+  it("stands in the grid's own box, over its layers, and is never in the pointer's way", () => {
+    const grid = ruleBody(deck, ".deck__grid");
+    const layer = ruleBody(deck, ".deck__gesture");
+    for (const property of ["position", "inset"]) expect(layer[property], property).toBe(grid[property]);
+    expect(layer["z-index"]).toBe("1");
+    expect(layer["pointer-events"]).toBe("none");
+  });
+
+  it("darkens a tile a release would minimize, by its label's word", () => {
+    expect(ruleBody(deck, ".deck__gesture-tile:has(> .deck__gesture-label[data-dim])")["background-color"]).toBe("var(--kd-scrim)");
+    expect(ruleBody(deck, ".deck__gesture-tile")).toMatchObject({ position: "absolute", "border-radius": "var(--kd-radius-tile)" });
+  });
+
+  it("writes a label's lines as lines, readable over a terminal, and drops one that says nothing", () => {
+    expect(ruleBody(deck, ".deck__gesture-label")).toMatchObject({
+      "white-space": "pre-line",
+      "background-color": "var(--kd-float)",
+      color: "var(--kd-text)",
+      "font-size": "var(--kd-font-small)",
+    });
+    expect(ruleBody(deck, ".deck__gesture-label:empty").display).toBe("none");
+  });
+});
+
+describe("a move's preview", () => {
+  it("stands in the grid's own box with no padding — its rects count from the box's corner — over its layers, never in the pointer's way", () => {
+    const grid = ruleBody(deck, ".deck__grid");
+    const layer = ruleBody(deck, ".deck__drop");
+    for (const property of ["position", "inset"]) expect(layer[property], property).toBe(grid[property]);
+    expect(layer.padding).toBeUndefined();
+    // A starting pane's veil and a find bar stand at 1 in the grid.
+    expect(ruleBody(readStyles("terminal.css"), ".terminal-pane__launching")["z-index"]).toBe("1");
+    expect(layer["z-index"]).toBe("1");
+    expect(layer["pointer-events"]).toBe("none");
+  });
+
+  it("darkens the tile moved with a layer of its own, the scrim, rounded as a tile", () => {
+    expect(ruleBody(deck, ".deck__drop-dim")).toEqual({
+      position: "absolute",
+      "border-radius": "var(--kd-radius-tile)",
+      "background-color": "var(--kd-scrim)",
+    });
+  });
+
+  it("frames each tile it marks in one box, 2 px and rounded as a tile", () => {
+    expect(ruleBody(deck, ".deck__drop-tile")).toMatchObject({
+      position: "absolute",
+      "box-sizing": "border-box",
+      "border-width": "2px",
+      "border-style": "solid",
+      "border-radius": "var(--kd-radius-tile)",
+    });
+  });
+
+  it("outlines a tile laid anew in the working hue, seen through at the tint's share so the terminal under it reads", () => {
+    expect(ruleBody(deck, ".deck__drop-tile--lands")).toEqual({
+      "border-color": "var(--kd-working)",
+      "background-color": "color-mix(in srgb, var(--kd-working) var(--kd-tint-share), transparent)",
+    });
+  });
+
+  it("frames a target with no room in the warning's line, with no fill", () => {
+    expect(ruleBody(deck, ".deck__drop-tile--noroom")).toEqual({ "border-color": "var(--kd-warn-line)" });
+  });
+
+  it("names a tile on a pill readable over a terminal; the moved one's rimmed in the working line, no room's in the warning", () => {
+    expect(ruleBody(deck, ".deck__drop-label")).toMatchObject({
+      "text-overflow": "ellipsis",
+      "white-space": "nowrap",
+      border: "1px solid var(--kd-seam)",
+      "background-color": "var(--kd-float)",
+      color: "var(--kd-text)",
+      "font-size": "var(--kd-font-small)",
+    });
+    expect(ruleBody(deck, ".deck__drop-label--source")).toEqual({ "border-color": "var(--kd-working-line)" });
+    expect(ruleBody(deck, ".deck__drop-label--noroom")).toEqual({
+      "border-color": "var(--kd-warn-line)",
+      "background-color": "var(--kd-warn-tint)",
+      color: "var(--kd-warn)",
+    });
+  });
+});
+
+describe("a move's chip", () => {
+  it("stands at the window's corner for the wiring's transform to take it beside the pointer, never in the pointer's way", () => {
+    expect(ruleBody(deck, ".deck__move-chip")).toMatchObject({
+      position: "fixed",
+      top: "0",
+      left: "0",
+      "pointer-events": "none",
+    });
+  });
+
+  it("stands above every layer of the stage", () => {
+    const chip = Number(ruleBody(deck, ".deck__move-chip")["z-index"]);
+    for (const layer of [".deck__corner", ".deck__divider", ".deck__gesture", ".deck__preview", ".deck__drop"]) {
+      expect(chip, layer).toBeGreaterThan(Number(ruleBody(deck, layer)["z-index"]));
+    }
+  });
+
+  it("names the tile on a pill of a control's radius in the small type, a long name cut short at 200px", () => {
+    expect(ruleBody(deck, ".deck__move-chip")).toMatchObject({
+      "max-width": "200px",
+      overflow: "hidden",
+      "text-overflow": "ellipsis",
+      "white-space": "nowrap",
+      "border-radius": "var(--kd-radius-control)",
+      "font-size": "var(--kd-font-small)",
+    });
   });
 });

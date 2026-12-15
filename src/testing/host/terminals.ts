@@ -7,6 +7,7 @@
 import type { PaneSpawnSpec } from "../../app/ptyManager";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { CssRect } from "../../ipc/generated/terminal/CssRect";
+import type { Grid } from "../../ipc/generated/terminal/Grid";
 import type { Layout } from "../../ipc/generated/terminal/Layout";
 import type { Rgba } from "../../ipc/generated/terminal/Rgba";
 import type { TerminalFact } from "../../ipc/generated/terminal/TerminalFact";
@@ -76,15 +77,15 @@ export async function claimTerminals(theme: TerminalTheme = hostTheme, text: Tex
  * attached at a claim's text, a new page life, a layout placed — each view
  * it shows at its hole, and the part of it that shows when it is clipped,
  * and the blur over them when there is one — a view's Frame shown, as its
- * rows' text, a view let go with its terminal, a view the page let go
- * forgotten. The host's display attaches at the first claim
- * and says then that the page shows it through, at scale 2, with a cell of
- * 16 × 32 and overlay scrollers. */
+ * rows' text and the grid it is drawn at, its view's, a view let go with
+ * its terminal, a view the page let go forgotten. The host's display
+ * attaches at the first claim and says then that the page shows it
+ * through, at scale 2, with a cell of 16 × 32 and overlay scrollers. */
 export type Displayed =
   | { display: "attached"; text: TextSize }
   | { display: "connect" }
   | { display: "place"; epoch: number; shown: { view: number; rect: CssRect; clip?: CssRect }[]; blur?: number }
-  | { display: "show"; view: number; text: string }
+  | { display: "show"; view: number; text: string; grid: Grid }
   | { display: "release"; view: number }
   | { display: "forget"; view: number };
 

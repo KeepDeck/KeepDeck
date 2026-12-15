@@ -1,41 +1,48 @@
 // @vitest-environment happy-dom
-import { act, createElement, type ReactElement } from "react";
+import { act, createElement, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentStatusEvent } from "@keepdeck/plugin-api";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
-import type { Workspace } from "../domain/deck";
-import { teamActsIn } from "../domain/deck/reducer.testSupport";
 import {
-  boardsOff,
   createAgentStatusTracker,
-  createUsageManager,
+  createStageGesture,
+  createStageMeasure,
+  createTrayPreview,
+  frameDoor,
+  shownFrame,
+  trackDoor,
+  zonesDoor,
+  type StageGesture,
 } from "../app/testing";
-import { AppRuntimeProvider } from "../app/runtimeContext";
 
-/** The runtime slice the panes under DeckStage read (activity + ctx%). The
- * tracker is a mutable binding so the frames describe can report live
- * activity; that describe takes a fresh instance in its beforeEach AND
- * restores a clean one in afterEach, so the frame-agnostic describes never
- * observe reported edges whatever order they run in. */
+/** The tracker the panes under DeckStage read activity from. A mutable
+ * binding so the frames describe can report live activity; that describe
+ * takes a fresh instance in its beforeEach AND restores a clean one in
+ * afterEach, so the frame-agnostic describes never observe reported edges
+ * whatever order they run in. */
 let statusTracker = createAgentStatusTracker();
-const withRuntime = (el: ReactElement) =>
-  createElement(
-    AppRuntimeProvider,
-    {
-      runtime: {
-        statusTracker,
-        usageManager: createUsageManager(),
-        // The team cards read the boards' feed; off here, so no board.
-        tasks: boardsOff(),
-      },
-    },
-    el,
-  );
 
 vi.mock("./agent/AgentTerminal", () => ({
   AgentTerminal: vi.fn(() => null),
 }));
+// The real pane, its props recorded: the place a tile is given is CSS the
+// test DOM will not hold — it drops a `left` it cannot resolve, and a line
+// is resolved only in a laid-out box.
+vi.mock("./agent/AgentPane", async (importOriginal) => {
+  const real = await importOriginal<typeof AgentPaneModule>();
+  return { ...real, AgentPane: vi.fn(real.AgentPane) };
+});
+// The real handle, its props recorded: where it stands is CSS the test DOM
+// will not hold either.
+vi.mock("./deck/Divider", async (importOriginal) => {
+  const real = await importOriginal<typeof DividerModule>();
+  return { ...real, Divider: vi.fn(real.Divider) };
+});
+vi.mock("./deck/Corner", async (importOriginal) => {
+  const real = await importOriginal<typeof CornerModule>();
+  return { ...real, Corner: vi.fn(real.Corner) };
+});
 
 // A pane READS its process state from the session registry; stand in for it so
 // a test can kill one pane's process without spawning anything.
@@ -116,12 +123,35 @@ vi.mock("../app/useRoleCatalog", async () => {
 });
 
 import { AgentTerminal } from "./agent/AgentTerminal";
-import { DeckStage } from "./DeckStage";
+import { AgentPane } from "./agent/AgentPane";
+import type * as AgentPaneModule from "./agent/AgentPane";
+import { Corner } from "./deck/Corner";
+import type * as CornerModule from "./deck/Corner";
+import { Divider } from "./deck/Divider";
+import type * as DividerModule from "./deck/Divider";
+import { CORNER_WORDS, DIVIDER_WORDS } from "../presentation/arrangementWords";
+import { cornerPlaces, dividerStyle } from "../presentation/stage/stageCss";
+import { pointerEvent } from "../ui/dragManager.test-support";
+import type { Divider as DividerAt } from "../ipc/generated/arrangement/Divider";
 import { NO_TEAMS_WORD } from "../presentation/stageView";
+import { SHAPE_WORDS } from "../presentation/arrangementWords";
+import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 import { present } from "@keepdeck/plugin-api/testing";
 import { statusEdge } from "../testing/values.test-support";
 import type { SessionHandle } from "../domain/journal";
-import { appCss, pageCss, paintsNothing } from "../styles/testSupport";
+import type { Workspace, WorkspaceView } from "../domain/deck";
+import type { Frame } from "../ipc/generated/arrangement/Frame";
+import { askOf } from "../presentation/stage/frameKey";
+import { paintsNothing } from "../styles/testSupport";
+import {
+  deckStageCallbacks,
+  deckStageProps,
+  mountStage,
+  stageElement,
+  type DeckStageOverrides,
+} from "./DeckStage.testSupport";
+import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
+import type { ShapeAsk } from "../presentation/stage/afterShape";
 
 /** A team on the workspace root: what every fixture pane is on, since the
  * stage lays out the OPEN team's members and nothing else. */
@@ -184,87 +214,18 @@ const openView = (viewByWs: Record<string, Record<string, unknown>> = {}) =>
     ]),
   );
 
-const callbacks = {
-  onContinueSession: vi.fn(),
-  onSelectPane: vi.fn(),
-  onToggleFocus: vi.fn(),
-  onToggleMinimize: vi.fn(),
-  onRestoreSuspendedPane: vi.fn(),
-  onCloseAgent: vi.fn(),
-  onRenamePane: vi.fn(),
-  onEnterTeam: vi.fn(),
-  onAddTeamMember: vi.fn(),
-  onRenameTeam: vi.fn(),
-  onDisbandTeam: vi.fn(),
-  onResumeTeam: vi.fn(),
-  onSuspendTeam: vi.fn(),
-  onPaneTitle: vi.fn(),
-  onStartFresh: vi.fn(),
-  onResumeAgent: vi.fn(),
-  onRetryProvision: vi.fn(),
-  onRetryPlanBuild: vi.fn(),
-  onAgentExited: vi.fn(),
-  onAgentSpawnFailed: vi.fn(),
-  onRestartAgent: vi.fn(async () => ({ kind: "accepted" as const, op: 1, minted: { workspace: null, team: null, panes: [] } })),
-};
+const callbacks = deckStageCallbacks();
 
-const browser = {
-  scanning: false,
-  revision: 1,
-  invalidated: new Set<string>(),
-  enrichment: {
-    entries: new Map(),
-    pending: false,
-    declare: vi.fn(),
-  },
-  ensureFresh: vi.fn(),
-  transcript: vi.fn(() => Promise.resolve({ entries: [] })),
-};
-
-interface DeckPropsOverrides extends Record<string, unknown> {
-  viewByWs?: Record<string, Record<string, unknown>>;
-  workspaces?: Workspace[];
-}
-
-const props = (overrides: DeckPropsOverrides = {}) => ({
-  journal: {},
-  browserShared: browser,
-  workspaces,
-  activeId: "ws-1",
-  selectedPaneId: null,
-  keyboardFocusEnabled: true,
-  agents: [
-    {
-      id: "codex",
-      label: "Codex",
-      command: "codex",
-      features: [],
-      installed: true,
-      path: null,
+const props = (overrides: DeckStageOverrides = {}) =>
+  deckStageProps(callbacks, {
+    workspaces,
+    specByPane: {
+      "pane-1": { command: "codex", args: [], env: [] },
+      "pane-2": { command: "codex", args: [], env: [] },
     },
-  ],
-  agentsReady: true,
-  unavailableAgentReasons: new Map(),
-  gitHeads: new Map(),
-  activities: new Map(),
-  idleBlocked: {},
-  wakeFailed: {},
-  occupiedPanes: {},
-  onForkOccupied: () => {},
-  startupPanes: {},
-  onForkStalled: () => {},
-  onDismissOccupied: () => {},
-  specByPane: {
-    "pane-1": { command: "codex", args: [], env: [] },
-    "pane-2": { command: "codex", args: [], env: [] },
-  },
-  failedPanes: new Set<string>(),
-  restartEpochs: {},
-  teamActsOf: teamActsIn(overrides.workspaces ?? workspaces),
-  ...callbacks,
-  ...overrides,
-  viewByWs: openView(overrides.viewByWs),
-});
+    ...overrides,
+    viewByWs: openView(overrides.viewByWs),
+  });
 
 function terminalProps(paneId: string) {
   const call = [...vi.mocked(AgentTerminal).mock.calls]
@@ -272,6 +233,27 @@ function terminalProps(paneId: string) {
     .find(([terminal]) => terminal.paneId === paneId);
   if (!call) throw new Error(`Terminal ${paneId} was not rendered`);
   return call[0];
+}
+
+/** The props `paneId`'s pane was last rendered with. */
+function paneProps(paneId: string) {
+  const call = [...vi.mocked(AgentPane).mock.calls].reverse().find(([pane]) => pane.paneId === paneId);
+  if (!call) throw new Error(`Pane ${paneId} was not rendered`);
+  return call[0];
+}
+
+/** What the shelf says, row by row, as a person reads it: happy-dom
+ * reports zero widths, so the row draws no chip and every one is in the +N
+ * popover — each run's words, then its chips' titles. */
+function shelfRows(): (string | null)[] {
+  act(() => present(document.querySelector<HTMLButtonElement>(".minimized-overflow__trigger"), "the +N trigger").click());
+  const list = present(document.querySelector("[role='dialog'] .minimized-overflow__list"), "the popover's list");
+  const rows = [...list.children].map((row) =>
+    row.classList.contains("deck__tray-reason") ? row.textContent : (row.querySelector(".minimized__title")?.textContent ?? null),
+  );
+  // Closed again, as it was.
+  act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+  return rows;
 }
 
 // A death recorded by one test is not a fact about the next one.
@@ -292,7 +274,7 @@ describe("DeckStage — exited agents across layouts", () => {
   });
 
   const render = (overrides: Record<string, unknown> = {}) =>
-    act(() => root.render(withRuntime(createElement(DeckStage, props(overrides)))));
+    act(() => root.render(stageElement(props(overrides), statusTracker)));
 
   it("forwards global keyboard-focus eligibility to terminal panes", () => {
     render({ keyboardFocusEnabled: false, selectedPaneId: "pane-1" });
@@ -403,7 +385,7 @@ describe("DeckStage — the open team's slice", () => {
   });
 
   const render = (overrides: Record<string, unknown> = {}) =>
-    act(() => root.render(withRuntime(createElement(DeckStage, props(overrides)))));
+    act(() => root.render(stageElement(props(overrides), statusTracker)));
 
   const paneEl = (paneId: string) =>
     present(document.querySelector<HTMLElement>(`[data-pane-id='${paneId}']`), "the element matching `[data-pane-id='${paneId}']`");
@@ -454,7 +436,7 @@ describe("DeckStage — the open team's slice", () => {
     expect(present(document.querySelector(".deck__grid-empty-title"), "the .deck__grid-empty-title element").textContent).toBe(
       "Every agent on this team is minimized",
     );
-    expect(present(document.querySelector(".deck__tray-label"), "the .deck__tray-label element").textContent).toBe("Minimized · 2");
+    expect(shelfRows()).toEqual(["Minimized:", "Codex 2", "Codex 3"]);
   });
 
   it("lays out nothing at the cards level, and says nothing about an empty grid", () => {
@@ -498,6 +480,666 @@ describe("DeckStage — the open team's slice", () => {
   });
 });
 
+describe("DeckStage — the tiles stand where the frame puts them", () => {
+  let root: Root;
+
+  beforeEach(() => {
+    document.body.innerHTML = "<div id='host'></div>";
+    root = createRoot(present(document.getElementById("host"), "the #host element"));
+    vi.mocked(AgentTerminal).mockClear();
+    vi.mocked(AgentPane).mockClear();
+    for (const callback of Object.values(callbacks)) callback.mockClear();
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+  });
+
+  const render = (overrides: Record<string, unknown> = {}) =>
+    act(() => root.render(stageElement(props(overrides), statusTracker)));
+
+  const paneEl = (paneId: string) =>
+    present(document.querySelector<HTMLElement>(`[data-pane-id='${paneId}']`), "the element matching `[data-pane-id='${paneId}']`");
+  const grid = () => present(document.querySelector<HTMLElement>(".deck__grid"), "the .deck__grid element");
+
+  /** pane-1, pane-2 and pane-3 on team-1. */
+  const three = [
+    {
+      ...workspaces[0],
+      panes: [
+        { id: "pane-1", agentType: "codex", ...on("team-1", "lead") },
+        { id: "pane-2", agentType: "codex", ...on("team-1", "impl-1") },
+        { id: "pane-3", agentType: "codex", ...on("team-1", "impl-2") },
+      ],
+    },
+  ];
+  const specs = {
+    "pane-1": { command: "codex", args: [], env: [] },
+    "pane-2": { command: "codex", args: [], env: [] },
+    "pane-3": { command: "codex", args: [], env: [] },
+  };
+
+  /** Two tiles side by side, as the arrangement lays them under a gap of 6
+   * and a padding of 0/6/6/6: one boundary, at half the width less 3. Each
+   * hole is its tile inside a border of 1 and under a header of 28, and the
+   * tray stands under them as `tray` says. */
+  const sideBySide = (left: string, right: string, tray: boolean): Frame => ({
+    across: [
+      { of: 0, px: 0 },
+      { of: 1, px: 0 },
+      { of: 0.5, px: -3 },
+    ],
+    down: [
+      { of: 0, px: 0 },
+      { of: 1, px: 0 },
+    ],
+    tiles: [
+      {
+        pane: left,
+        left: { line: 0, px: 6 },
+        right: { line: 2, px: 0 },
+        top: { line: 0, px: 0 },
+        bottom: { line: 1, px: -6 },
+        hole: { widthOf: 0.5, widthPx: -11, heightOf: 1, heightPx: -36 },
+      },
+      {
+        pane: right,
+        left: { line: 2, px: 6 },
+        right: { line: 1, px: -6 },
+        top: { line: 0, px: 0 },
+        bottom: { line: 1, px: -6 },
+        hole: { widthOf: 0.5, widthPx: -11, heightOf: 1, heightPx: -36 },
+      },
+    ],
+    dividers: [],
+    corners: [],
+    tray,
+  });
+  /** The stage over the frame `frame` gives each open team. */
+  const framedBy = (frame: (ws: Workspace) => Frame) => (ws: Workspace, view: WorkspaceView | undefined) => {
+    const ask = askOf(ws, view);
+    return ask === null ? null : { ask, frame: frame(ws) };
+  };
+
+  /** A tile's side: a line of the frame, its px past it, and for a span
+   * less another line and its px — nothing measured. */
+  const SIDE = /^calc\(var\(--kd-[xy]\d+\) \+ -?[\d.e+-]+px( - var\(--kd-[xy]\d+\) - -?[\d.e+-]+px)?\)$/;
+  /** A line: a share of the grid's box and a px, as the frame gives them. */
+  const LINE = /^calc\(-?[\d.e+-]+ \* 100% \+ -?[\d.e+-]+px\)$/;
+
+  it("stands each member the frame shows on its tile, and hides the rest, still mounted", () => {
+    render({
+      workspaces: three,
+      specByPane: specs,
+      viewByWs: { "ws-1": { minimized: ["pane-2"] } },
+      frameOf: framedBy(() => sideBySide("pane-1", "pane-3", true)),
+    });
+    expect(grid().style.getPropertyValue("--kd-x2")).toBe("calc(0.5 * 100% + -3px)");
+    expect(paneEl("pane-1").classList.contains("pane--hidden")).toBe(false);
+    expect(paneProps("pane-1").place?.left).toBe("calc(var(--kd-x0) + 6px)");
+    expect(paneEl("pane-3").classList.contains("pane--hidden")).toBe(false);
+    expect(paneProps("pane-3").place).toMatchObject({
+      left: "calc(var(--kd-x2) + 6px)",
+      width: "calc(var(--kd-x1) + -6px - var(--kd-x2) - 6px)",
+    });
+    expect(paneEl("pane-2").classList.contains("pane--hidden")).toBe(true);
+    expect(paneProps("pane-2").place).toBeNull();
+    expect(terminalProps("pane-2").paneId).toBe("pane-2");
+  });
+
+  it("hands each member on a tile its tile's hole's form, the frame's own, down to its terminal, and one off the grid none", () => {
+    const frame = sideBySide("pane-1", "pane-3", true);
+    render({
+      workspaces: three,
+      specByPane: specs,
+      viewByWs: { "ws-1": { minimized: ["pane-2"] } },
+      frameOf: framedBy(() => frame),
+    });
+    for (const tile of frame.tiles) {
+      expect(paneProps(tile.pane).form).toBe(tile.hole);
+      expect(terminalProps(tile.pane).form).toBe(tile.hole);
+    }
+    expect(paneProps("pane-2").form).toBeNull();
+    expect(terminalProps("pane-2").form).toBeNull();
+  });
+
+  it("stands the tray's shelf where the frame says it stands, and nowhere else", () => {
+    // pane-2 minimized has its entry; whether a shelf stands under the
+    // grid is the frame's word all the same — the row its holes gave up.
+    const minimized = { "ws-1": { minimized: ["pane-2"] } };
+    render({ workspaces: three, specByPane: specs, viewByWs: minimized, frameOf: framedBy(() => sideBySide("pane-1", "pane-3", false)) });
+    expect(document.querySelector(".deck__tray")).toBeNull();
+    render({ workspaces: three, specByPane: specs, viewByWs: minimized, frameOf: framedBy(() => sideBySide("pane-1", "pane-3", true)) });
+    expect(shelfRows()).toEqual(["Minimized:", "Codex 2"]);
+  });
+
+  it("orders the shelf by the team's places as the arrangement's snapshot says them, not by the deck", () => {
+    const viewByWs = { "ws-1": { minimized: ["pane-2", "pane-3"] } };
+    const shaped = (places: string[]): Snapshot => ({
+      seen: 1,
+      read: true,
+      teams: [
+        {
+          team: "team-1",
+          custom: true,
+          places,
+          lead: null,
+          offers: { even: { kind: "open" }, leadOthers: { kind: "open" }, undo: { kind: "refused", refusal: { kind: "nothingToUndo" } } },
+          undo: null,
+        },
+      ],
+    });
+    render({ workspaces: three, specByPane: specs, viewByWs });
+    expect(shelfRows()).toEqual(["Minimized:", "Codex 2", "Codex 3"]);
+    render({ workspaces: three, specByPane: specs, viewByWs, arrangement: shaped(["pane-3", "pane-1", "pane-2"]) });
+    expect(shelfRows()).toEqual(["Minimized:", "Codex 3", "Codex 2"]);
+  });
+
+  it("offers Keep on the stage on the header of a member on loan to the maximize, and of no other", () => {
+    render({ workspaces: three, specByPane: specs, viewByWs: { "ws-1": { focus: ["pane-3"], minimized: ["pane-3"] } } });
+    expect(paneProps("pane-3").keep).toBe(true);
+    expect(paneProps("pane-1").keep).toBe(false);
+    paneProps("pane-3").onKeep();
+    expect(callbacks.onKeep).toHaveBeenCalledWith("ws-1", "pane-3");
+  });
+
+  it("offers no Keep on the stage to a member on loan standing alone — its maximize masked, a plain tile with no maximize to end", () => {
+    render({ workspaces: three, specByPane: specs, viewByWs: { "ws-1": { focus: ["pane-3"], minimized: ["pane-1", "pane-2", "pane-3"] } } });
+    expect(paneProps("pane-3").keep).toBe(false);
+  });
+
+  it("styles a tile only by the frame's lines, and the lines only by the box's share and px", () => {
+    render({ workspaces: three, specByPane: specs, frameOf: framedBy(() => sideBySide("pane-1", "pane-2", false)) });
+    const lines = grid().style;
+    const names = Array.from({ length: lines.length }, (_, at) => lines.item(at));
+    expect(names.sort()).toEqual(["--kd-x0", "--kd-x1", "--kd-x2", "--kd-y0", "--kd-y1"]);
+    for (const name of names) expect(lines.getPropertyValue(name)).toMatch(LINE);
+    for (const pane of ["pane-1", "pane-2"]) {
+      const tile = present(paneProps(pane).place, `${pane}'s place`);
+      expect(Object.keys(tile).sort()).toEqual(["height", "left", "top", "width"]);
+      for (const side of Object.values(tile)) expect(side).toMatch(SIDE);
+    }
+  });
+
+  it("offers minimize while more than one member is on the grid — a maximized one too — and not on the last", () => {
+    render();
+    expect(paneProps("pane-1").minimize).toBeNull();
+    expect(paneEl("pane-1").querySelector(".pane__action--minimize")).not.toBeNull();
+    act(() => present(paneEl("pane-2").querySelector<HTMLButtonElement>(".pane__action--minimize"), "pane-2's minimize").click());
+    expect(callbacks.onMinimize).toHaveBeenCalledWith("ws-1", "pane-2");
+
+    // One tile, two on the grid: still minimizable, and not solo — the
+    // way back out of the spotlight stays on its header.
+    render({ viewByWs: { "ws-1": { focus: ["pane-1"] } } });
+    expect(paneProps("pane-1").minimize).toBeNull();
+    expect(paneProps("pane-1").solo).toBe(false);
+    expect(paneEl("pane-1").querySelector("[aria-label='Restore Codex 1']")).not.toBeNull();
+
+    // The last on the grid: no control, the rule's refusal handed down for
+    // its menu to say — and its menu's door still wired.
+    render({ viewByWs: { "ws-1": { minimized: ["pane-2"] } } });
+    expect(paneEl("pane-1").querySelector(".pane__action--minimize")).toBeNull();
+    expect(paneProps("pane-1").minimize).toEqual({ kind: "lastVisible" });
+    callbacks.onMinimize.mockClear();
+    paneProps("pane-1").onMinimize();
+    expect(callbacks.onMinimize).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-1");
+  });
+
+  it("marks on the titles where the keys go: the selected one's bold, the rest quiet — and none with one on the grid", () => {
+    const title = (paneId: string) => present(paneEl(paneId).querySelector(".pane__title"), `${paneId}'s title`).className;
+    render({ selectedPaneId: "pane-1" });
+    // The person is in the window; two are on the grid, as the rule counts.
+    expect(paneProps("pane-1").windowFocused).toBe(true);
+    expect(paneProps("pane-1").alone).toBe(false);
+    expect(title("pane-1")).toBe("pane__title pane__title--here");
+    expect(title("pane-2")).toBe("pane__title pane__title--dim");
+
+    render({ selectedPaneId: "pane-1", viewByWs: { "ws-1": { minimized: ["pane-2"] } } });
+    expect(paneProps("pane-1").alone).toBe(true);
+    expect(title("pane-1")).toBe("pane__title");
+  });
+
+  it("greys its header menu's Minimize on the last on the grid, saying why — the same rule the control shows by", () => {
+    render({ viewByWs: { "ws-1": { minimized: ["pane-2"] } } });
+    act(() =>
+      present(paneEl("pane-1").querySelector(".pane__bar"), "pane-1's bar").dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+      ),
+    );
+    const minimize = present(
+      [...document.querySelectorAll<HTMLElement>("[role='menuitem']")].find((item) => item.textContent?.startsWith("Minimize")),
+      "the menu's Minimize",
+    );
+    expect(minimize.getAttribute("aria-disabled")).toBe("true");
+    expect(minimize.textContent).toBe("MinimizeCan't minimize the last agent on the stage.");
+    act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+  });
+
+  it("hides every tile of a workspace whose frame is not in — an empty grid, never a hole", () => {
+    render({ frameOf: () => null });
+    for (const pane of ["pane-1", "pane-2"]) expect(paneEl(pane).classList.contains("pane--hidden")).toBe(true);
+    expect(grid().getAttribute("style")).toBeNull();
+  });
+
+  it("renders nothing when the window resizes: the grid's box is CSS's", () => {
+    const commits: string[] = [];
+    const profiled = () =>
+      createElement(Profiler, { id: "stage", onRender: (_id, phase) => commits.push(phase) }, stageElement(props(), statusTracker));
+    act(() => root.render(profiled()));
+    expect(commits).not.toHaveLength(0);
+    const before = commits.length;
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(commits).toHaveLength(before);
+  });
+});
+
+describe("DeckStage — a divider's handles on the open team's stage", () => {
+  let root: Root;
+
+  beforeEach(() => {
+    document.body.innerHTML = "<div id='host'></div>";
+    root = createRoot(present(document.getElementById("host"), "the #host element"));
+    vi.mocked(Divider).mockClear();
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    // The press let go, whatever a case left of it.
+    window.dispatchEvent(pointerEvent("pointerup"));
+    vi.unstubAllGlobals();
+  });
+
+  /** The divider between each two neighbours a frame shows, side by side,
+   * on its third line across. */
+  const between = (before: string, after: string): DividerAt => ({
+    between: { before, after },
+    axis: "across",
+    line: 2,
+    from: { line: 0, px: 0 },
+    to: { line: 1, px: -6 },
+  });
+  /** The frame of `ask` as the arrangement lays its gaps: a divider between
+   * each two members it shows — none for a frame of one tile, a maximize
+   * among them. */
+  const divided = (ask: FrameAsk): Frame => {
+    const frame = shownFrame(ask);
+    const panes = frame.tiles.map((tile) => tile.pane);
+    return {
+      ...frame,
+      across: [...frame.across, { of: 0.5, px: -3 }],
+      dividers: panes.slice(1).map((after, at) => between(panes[at], after)),
+    };
+  };
+  const frameOf = (ws: Workspace, view: WorkspaceView | undefined) => {
+    const ask = askOf(ws, view);
+    return ask === null ? null : { ask, frame: divided(ask) };
+  };
+
+  const render = (overrides: DeckStageOverrides = {}, gesture?: Parameters<typeof stageElement>[3]) =>
+    act(() => root.render(stageElement(props({ workspaces: twoWorkspaces, frameOf, ...overrides }), statusTracker, undefined, gesture)));
+
+  const handles = (wsId: string) => [...document.querySelectorAll<HTMLElement>(`main:nth-of-type(${wsId === "ws-1" ? 1 : 2}) .deck__grid > .deck__divider`)];
+  /** The props of each handle the last render drew. */
+  const drawn = () => vi.mocked(Divider).mock.calls.slice(-handles("ws-1").length).map(([handle]) => handle);
+
+  it("draws a handle in each gap of the open team's frame, where the frame puts it, with the handle's hint", () => {
+    render();
+    expect(handles("ws-1")).toHaveLength(1);
+    expect(handles("ws-1")[0].getAttribute("role")).toBe("separator");
+    expect(drawn()).toEqual([
+      expect.objectContaining({ style: dividerStyle(between("pane-1", "pane-2")), axis: "across", hint: DIVIDER_WORDS.hint }),
+    ]);
+  });
+
+  it("draws none on a workspace behind the one in front", () => {
+    render();
+    expect(handles("ws-2")).toEqual([]);
+    render({ activeId: "ws-2" });
+    expect(handles("ws-1")).toEqual([]);
+    expect(handles("ws-2")).toHaveLength(1);
+  });
+
+  it("draws none under a maximize: its frame is one tile", () => {
+    render({ viewByWs: { "ws-1": { focus: ["pane-1"] } } });
+    expect(handles("ws-1")).toEqual([]);
+  });
+
+  it("draws none at the cards level: there is no frame", () => {
+    render({ viewByWs: { "ws-1": { teamOpen: undefined } } });
+    expect(document.querySelector(".team-card")).not.toBeNull();
+    expect(handles("ws-1")).toEqual([]);
+  });
+
+  it("drags a handle on the stage in front: the gesture's line on its grid, its labels over its tiles, each member by its header's name", async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => frames.push(run));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const measure = createStageMeasure();
+    measure.set({ area: { width: 1440, height: 860 }, n: 1, dock: false });
+    const gesture = createStageGesture({
+      track: trackDoor().door,
+      frame: frameDoor().door,
+      zones: zonesDoor().door,
+      stage: { shape: () => Promise.resolve({ kind: "unanswered" }) },
+      measure,
+    });
+    render({}, gesture);
+    const [handle] = handles("ws-1");
+    act(() => void handle.dispatchEvent(pointerEvent("pointerdown", { clientX: 700, clientY: 300, buttons: 1 })));
+    // Toward pane-1, past its least size (trackAt): 50 px on, a release
+    // there minimizing it.
+    act(() => void window.dispatchEvent(pointerEvent("pointermove", { clientX: 620, clientY: 300, buttons: 1 })));
+    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    act(() => {
+      for (const run of frames.splice(0)) run(0);
+    });
+    const grid = present(document.querySelector<HTMLElement>("main:nth-of-type(1) .deck__grid"), "ws-1's grid");
+    expect(grid.style.getPropertyValue("--kd-x2")).toBe("calc(0.5 * 100% + -53px)");
+    const labels = [...grid.querySelectorAll<HTMLElement>(":scope > .deck__gesture .deck__gesture-label")];
+    // pane-1 by its header's name: the first Codex.
+    expect(labels.map((label) => [label.textContent, label.hasAttribute("data-dim")])).toEqual([
+      ["Release to minimize Codex 1", true],
+      ["", false],
+    ]);
+    expect(document.querySelector("main:nth-of-type(2) .deck__gesture")).toBeNull();
+    gesture.dispose();
+  });
+
+  it("holds on its grid the lines its press's picture rides by a share of the gesture's way, over the frame's own, while the picture is pinned there", async () => {
+    const measure = createStageMeasure();
+    measure.set({ area: { width: 1440, height: 860 }, n: 1, dock: false });
+    // pane-2's far edge goes half the boundary's way, as an edge inside a
+    // part that moves does.
+    const doors = trackDoor();
+    const gesture = createStageGesture({
+      track: async (ask) => {
+        const answer = await doors.door(ask);
+        return answer.kind === "answered" ? { ...answer, track: { ...answer.track, inner: [{ pane: "pane-2", edge: "right", share: 0.5 }] } } : answer;
+      },
+      frame: frameDoor().door,
+      zones: zonesDoor().door,
+      stage: { shape: () => Promise.resolve({ kind: "unanswered" }) },
+      measure,
+    });
+    render({}, gesture);
+    const grid = present(document.querySelector<HTMLElement>("main:nth-of-type(1) .deck__grid"), "ws-1's grid");
+    const own = grid.style.getPropertyValue("--kd-x0");
+    // Pressed and moved past the start of a drag: the gesture starts.
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    act(() => void handles("ws-1")[0].dispatchEvent(pointerEvent("pointerdown", { clientX: 700, clientY: 300, buttons: 1 })));
+    act(() => void window.dispatchEvent(pointerEvent("pointermove", { clientX: 680, clientY: 300, buttons: 1 })));
+    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    const { rides } = present(gesture.getSnapshot(), "the press's picture");
+    expect(rides).toHaveLength(1);
+    for (const ride of rides) expect(grid.style.getPropertyValue(ride.name)).toBe(ride.value);
+    expect(grid.style.getPropertyValue("--kd-x0")).toBe(own);
+    gesture.dispose();
+  });
+});
+
+describe("DeckStage — a corner's handles on the open team's stage", () => {
+  let root: Root;
+
+  beforeEach(() => {
+    document.body.innerHTML = "<div id='host'></div>";
+    root = createRoot(present(document.getElementById("host"), "the #host element"));
+    vi.mocked(Corner).mockClear();
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    // The press let go, whatever a case left of it.
+    window.dispatchEvent(pointerEvent("pointerup"));
+    vi.unstubAllGlobals();
+  });
+
+  /** ws-1 with a third member on its team, and ws-2 behind it. */
+  const threeAndTwo = [
+    { ...workspaces[0], panes: [...workspaces[0].panes, { id: "pane-5", agentType: "codex", ...on("team-1", "impl-2") }] },
+    twoWorkspaces[1],
+  ];
+  /** The frame of `ask` as the arrangement lays a team of three: the first
+   * member beside the stack of the other two, their boundary ending on the
+   * stack's — a T — each divider on a line of its own. A frame of fewer
+   * tiles — two side by side, a maximize — lays no corner. */
+  const cornered = (ask: FrameAsk): Frame => {
+    const frame = shownFrame(ask);
+    const [first, second, third] = frame.tiles.map((tile) => tile.pane);
+    if (third === undefined) return frame;
+    const across: DividerAt = { between: { before: first, after: second }, axis: "across", line: 2, from: { line: 0, px: 0 }, to: { line: 1, px: 0 } };
+    const down: DividerAt = { between: { before: second, after: third }, axis: "down", line: 2, from: { line: 2, px: 6 }, to: { line: 1, px: 0 } };
+    return {
+      ...frame,
+      across: [...frame.across, { of: 0.5, px: -3 }],
+      down: [...frame.down, { of: 0.5, px: -3 }],
+      dividers: [across, down],
+      corners: [{ across: [across.between], down: [down.between] }],
+    };
+  };
+  const frameOf = (ws: Workspace, view: WorkspaceView | undefined) => {
+    const ask = askOf(ws, view);
+    return ask === null ? null : { ask, frame: cornered(ask) };
+  };
+
+  const render = (overrides: DeckStageOverrides = {}, gesture?: Parameters<typeof stageElement>[3]) =>
+    act(() => root.render(stageElement(props({ workspaces: threeAndTwo, frameOf, ...overrides }), statusTracker, undefined, gesture)));
+
+  /** `wsId`'s grid's handles, the dividers' and the corners', in the
+   * document's order. */
+  const handlesOf = (wsId: string) => [
+    ...document.querySelectorAll<HTMLElement>(`main:nth-of-type(${wsId === "ws-1" ? 1 : 2}) .deck__grid > :is(.deck__divider, .deck__corner)`),
+  ];
+  const corners = (wsId: string) => handlesOf(wsId).filter((handle) => handle.classList.contains("deck__corner"));
+
+  it("draws a handle at each corner of the open team's frame, after the dividers' handles, where the frame puts it, with the corner's hint", () => {
+    render();
+    expect(handlesOf("ws-1").map((handle) => handle.classList.contains("deck__corner"))).toEqual([false, false, true]);
+    const [place] = cornerPlaces(present(frameOf(threeAndTwo[0], OPEN["ws-1"]), "ws-1's frame").frame);
+    expect(vi.mocked(Corner).mock.calls.slice(-corners("ws-1").length).map(([handle]) => handle)).toEqual([
+      expect.objectContaining({ style: place.style, hint: CORNER_WORDS.hint }),
+    ]);
+  });
+
+  it("draws none on a workspace behind the one in front", () => {
+    render();
+    expect(corners("ws-2")).toEqual([]);
+    render({ activeId: "ws-2" });
+    expect(corners("ws-1")).toEqual([]);
+  });
+
+  it("draws none under a maximize: its frame is one tile", () => {
+    render({ viewByWs: { "ws-1": { focus: ["pane-1"] } } });
+    expect(corners("ws-1")).toEqual([]);
+  });
+
+  it("draws none at the cards level: there is no frame", () => {
+    render({ viewByWs: { "ws-1": { teamOpen: undefined } } });
+    expect(document.querySelector(".team-card")).not.toBeNull();
+    expect(corners("ws-1")).toEqual([]);
+  });
+
+  /** The corner's gesture as the runtime makes it, over the test's track
+   * and frame doors at the stage's measure, its shapes asked of `shapes`. */
+  const cornerGesture = () => {
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const measure = createStageMeasure();
+    measure.set({ area: { width: 1440, height: 860 }, n: 1, dock: false });
+    const doors = trackDoor();
+    const shapes: ShapeAsk[] = [];
+    const gesture = createStageGesture({
+      track: doors.door,
+      frame: frameDoor().door,
+      zones: zonesDoor().door,
+      stage: {
+        shape: (_ws, _team, ask) => {
+          shapes.push(ask);
+          return Promise.resolve({ kind: "unanswered" });
+        },
+      },
+      measure,
+    });
+    return { gesture, doors, shapes };
+  };
+
+  it("starts the corner's gesture on a press of its handle, and asks both its splits equal on a double-click", async () => {
+    const { gesture, doors, shapes } = cornerGesture();
+    render({}, gesture);
+    const [handle] = corners("ws-1");
+    const ask = present(askOf(threeAndTwo[0], OPEN["ws-1"]), "ws-1's open team");
+    const corner = { frame: ask, area: { width: 1440, height: 860 }, across: { before: "pane-1", after: "pane-2" }, down: { before: "pane-2", after: "pane-5" }, alone: false };
+
+    act(() => void handle.dispatchEvent(pointerEvent("pointerdown", { clientX: 700, clientY: 300, buttons: 1 })));
+    act(() => void window.dispatchEvent(pointerEvent("pointermove", { clientX: 710, clientY: 320, buttons: 1 })));
+    expect(gesture.held()).toBe(true);
+    expect(doors.asked).toEqual([{ kind: "corner", ...corner }]);
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    expect(gesture.held()).toBe(false);
+    // The press let go: the release the gesture called off swallows, and
+    // the click after it, are spent before the case ends.
+    act(() => void window.dispatchEvent(pointerEvent("pointerup", { clientX: 710, clientY: 320 })));
+
+    act(() => void handle.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    expect(shapes).toEqual([{ intent: { kind: "equalizeCorner", corner }, asker: "divider" }]);
+    gesture.dispose();
+  });
+
+  it("hands each handle's press and double-click the corner it stands for", async () => {
+    // A second T, far down the first's boundary across: its own divider
+    // down, between pane-5 and pane-2, on a line of its own.
+    const twoCornered = (ask: FrameAsk): Frame => {
+      const frame = cornered(ask);
+      const [across] = frame.dividers;
+      if (across === undefined) return frame;
+      const lower: DividerAt = { between: { before: "pane-5", after: "pane-2" }, axis: "down", line: frame.down.length, from: { line: 2, px: 6 }, to: { line: 1, px: 0 } };
+      return {
+        ...frame,
+        down: [...frame.down, { of: 0.75, px: 0 }],
+        dividers: [...frame.dividers, lower],
+        corners: [...frame.corners, { across: [across.between], down: [lower.between] }],
+      };
+    };
+    const { gesture, doors, shapes } = cornerGesture();
+    const twoCorneredOf = (ws: Workspace, view: WorkspaceView | undefined) => {
+      const asked = askOf(ws, view);
+      return asked === null ? null : { ask: asked, frame: twoCornered(asked) };
+    };
+    render({ frameOf: twoCorneredOf }, gesture);
+    const [, second] = corners("ws-1");
+    const ask = present(askOf(threeAndTwo[0], OPEN["ws-1"]), "ws-1's open team");
+    const corner = { frame: ask, area: { width: 1440, height: 860 }, across: { before: "pane-1", after: "pane-2" }, down: { before: "pane-5", after: "pane-2" }, alone: false };
+
+    act(() => void second.dispatchEvent(pointerEvent("pointerdown", { buttons: 1 })));
+    act(() => void window.dispatchEvent(pointerEvent("pointermove", { clientX: 10, clientY: 20, buttons: 1 })));
+    expect(doors.asked).toEqual([{ kind: "corner", ...corner }]);
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    act(() => void window.dispatchEvent(pointerEvent("pointerup", { clientX: 10, clientY: 20 })));
+
+    act(() => void second.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    expect(shapes).toEqual([{ intent: { kind: "equalizeCorner", corner }, asker: "divider" }]);
+    gesture.dispose();
+  });
+});
+
+describe("DeckStage — a tile moved by its header on the open team's stage", () => {
+  let root: Root;
+  let gesture: StageGesture;
+  let zones: ReturnType<typeof zonesDoor>;
+  let shapes: [string, string, ShapeAsk][];
+  /** The frames asked for, run as the next paint runs them. */
+  let frames: FrameRequestCallback[];
+
+  beforeEach(() => {
+    document.body.innerHTML = "<div id='host'></div>";
+    root = createRoot(present(document.getElementById("host"), "the #host element"));
+    callbacks.onSelectPane.mockClear();
+    frames = [];
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => frames.push(run));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const measure = createStageMeasure();
+    measure.set({ area: { width: 1440, height: 860 }, n: 1, dock: false });
+    zones = zonesDoor();
+    shapes = [];
+    gesture = createStageGesture({
+      track: trackDoor().door,
+      frame: frameDoor().door,
+      zones: zones.door,
+      stage: {
+        shape: (workspaceId, teamId, ask) => {
+          shapes.push([workspaceId, teamId, ask]);
+          return Promise.resolve({ kind: "unanswered" });
+        },
+      },
+      measure,
+    });
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    // The press let go, whatever a case left of it.
+    window.dispatchEvent(pointerEvent("pointerup"));
+    gesture.dispose();
+    vi.unstubAllGlobals();
+  });
+
+  const render = (overrides: DeckStageOverrides = {}) =>
+    act(() => root.render(stageElement(props({ workspaces: twoWorkspaces, ...overrides }), statusTracker, undefined, gesture)));
+  const title = (pane: string) => present(document.querySelector<HTMLElement>(`[data-pane-id='${pane}'] .pane__title`), `${pane}'s title`);
+  /** `pane`'s header pressed, and the pointer moved past the start of a
+   * drag to `to`, the zones in. */
+  const grabbed = async (pane: string, to: { clientX: number; clientY: number }) => {
+    act(() => void title(pane).dispatchEvent(pointerEvent("pointerdown", { clientX: 600, clientY: 300, buttons: 1 })));
+    act(() => void window.dispatchEvent(pointerEvent("pointermove", { ...to, buttons: 1 })));
+    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    act(() => {
+      for (const run of frames.splice(0)) run(0);
+    });
+  };
+
+  it("grabs a tile of the stage in front by its header: its zones asked, its preview over its grid alone, the chip naming it, nothing selected", async () => {
+    render();
+    // On pane-1's strip on its right (ZONES), the grid's box at the
+    // viewport's corner: a release there lays three tiles anew.
+    await grabbed("pane-2", { clientX: 480, clientY: 300 });
+    const ask = askOf(twoWorkspaces[0], openView()["ws-1"]);
+    expect(zones.asked).toEqual([{ frame: ask, area: { width: 1440, height: 860 }, source: "pane-2" }]);
+    expect(document.querySelector("main:nth-of-type(1) .deck__gridwrap > .deck__drop")).not.toBeNull();
+    expect(document.querySelector("main:nth-of-type(2) .deck__drop")).toBeNull();
+    expect([...document.querySelectorAll(".deck__drop-tile--lands")].map((outline) => outline.textContent)).toEqual(["Codex 1 29×35", "Codex 2 61×35", "pane-3 29×35"]);
+    expect(document.querySelector(".deck__move-chip")?.textContent).toBe("Codex 2");
+    expect(callbacks.onSelectPane).not.toHaveBeenCalled();
+
+    act(() => void window.dispatchEvent(pointerEvent("pointerup", { clientX: 480, clientY: 300 })));
+    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    expect(shapes).toEqual([["ws-1", "team-1", { intent: { kind: "move", zones: { frame: ask, area: { width: 1440, height: 860 }, source: "pane-2" }, target: "pane-1", how: "right" }, asker: "divider" }]]);
+    expect(document.querySelector(".deck__move-chip")).toBeNull();
+    expect(document.querySelector(".deck__drop")).toBeNull();
+    expect(callbacks.onSelectPane).not.toHaveBeenCalled();
+  });
+
+  it("selects a tile by a click on its header, let go where it was pressed", () => {
+    render();
+    act(() => void title("pane-2").dispatchEvent(pointerEvent("pointerdown", { clientX: 600, clientY: 300, buttons: 1 })));
+    act(() => void window.dispatchEvent(pointerEvent("pointerup", { clientX: 602, clientY: 300 })));
+    act(() => void title("pane-2").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
+    expect(zones.asked).toEqual([]);
+    expect(callbacks.onSelectPane).toHaveBeenCalledWith("ws-1", "pane-2");
+  });
+
+  it("grabs nothing under a maximize: its frame is one tile", async () => {
+    render({ viewByWs: { "ws-1": { focus: ["pane-1"] } } });
+    await grabbed("pane-1", { clientX: 480, clientY: 300 });
+    expect(zones.asked).toEqual([]);
+    expect(gesture.held()).toBe(false);
+    expect(document.querySelector(".deck__move-chip")).toBeNull();
+  });
+});
+
 describe("DeckStage — the teams level", () => {
   let root: Root;
 
@@ -513,7 +1155,7 @@ describe("DeckStage — the teams level", () => {
   });
 
   const render = (overrides: Record<string, unknown> = {}) =>
-    act(() => root.render(withRuntime(createElement(DeckStage, props(overrides)))));
+    act(() => root.render(stageElement(props(overrides), statusTracker)));
 
   const card = (teamId: string) =>
     present(document.querySelector<HTMLElement>(`[data-team-id='${teamId}']`), "the element matching `[data-team-id='${teamId}']`");
@@ -578,12 +1220,16 @@ describe("DeckStage — the teams level", () => {
     // No "Open" line: the whole card is the way in. Opening the menu is not
     // entering the team either.
     // Every line is there; one that cannot act says why under it.
+    // The team's shape follows its acts; not heard yet, its lines wait.
     expect(menuItems()).toEqual([
       "Add member",
       "Rename",
       "Resume teamNo agent on this team is stopped.",
       "Suspend team",
       "Disband",
+      `Even grid${SHAPE_WORDS.notReady}`,
+      `Focus${SHAPE_WORDS.notReady}`,
+      `Undo${SHAPE_WORDS.notReady}`,
     ]);
     expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
     act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][4].click());
@@ -597,6 +1243,9 @@ describe("DeckStage — the teams level", () => {
       "Suspend teamThis team has no agents.",
       "Disband",
       "Retry the worktree",
+      `Even grid${SHAPE_WORDS.notReady}`,
+      `Focus${SHAPE_WORDS.notReady}`,
+      `Undo${SHAPE_WORDS.notReady}`,
     ]);
     act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][5].click());
     expect(callbacks.onRetryProvision).toHaveBeenCalledWith("ws-1", "team-2");
@@ -604,6 +1253,37 @@ describe("DeckStage — the teams level", () => {
     menuOf("team-2");
     act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][0].click());
     expect(callbacks.onAddTeamMember).toHaveBeenCalledWith("ws-1", "team-2");
+    expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
+  });
+
+  it("asks a team's arrangement for the shape a line of its card's ⋯ names, as the snapshot offers it — without opening the team itself", () => {
+    const arrangement: Snapshot = {
+      seen: 1,
+      read: true,
+      teams: [
+        {
+          team: "team-1",
+          custom: false,
+          places: ["pane-1", "pane-2"],
+          lead: "pane-1",
+          offers: { even: { kind: "refused", refusal: { kind: "alreadyEven" } }, leadOthers: { kind: "open" }, undo: { kind: "refused", refusal: { kind: "nothingToUndo" } } },
+          undo: null,
+        },
+      ],
+    };
+    render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } }, arrangement });
+    const open = () => act(() => present(card("team-1").querySelector<HTMLButtonElement>("button[aria-label='Team api actions']"), "the api menu").click());
+    open();
+    const items = () => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")];
+    // The layout's own words, no pane's or role's; a rule before the
+    // shape's lines.
+    expect(menuItems().slice(-3)).toEqual(["Even gridAlready an even grid", "Focus", "UndoNothing to undo"]);
+    expect(document.querySelectorAll("[role='separator']")).toHaveLength(1);
+    act(() => items()[items().length - 3].click());
+    expect(callbacks.onShapeTeam).not.toHaveBeenCalled();
+    act(() => items()[items().length - 2].click());
+    expect(callbacks.onShapeTeam).toHaveBeenCalledWith("ws-1", "team-1", { intent: { kind: "leadOthers" }, asker: "card" });
+    // The outcome opens the team, not the card's own click.
     expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
   });
 
@@ -765,7 +1445,7 @@ describe("DeckStage — agent identity on the pane header", () => {
   });
 
   const render = (overrides: Record<string, unknown> = {}) =>
-    act(() => root.render(withRuntime(createElement(DeckStage, props(overrides)))));
+    act(() => root.render(stageElement(props(overrides), statusTracker)));
 
   it("draws the catalog's brand mark with the agent label as tooltip", () => {
     const mark = { viewBox: "0 0 24 24", paths: [{ d: "M0 0h24v24H0z" }] };
@@ -899,9 +1579,7 @@ describe("DeckStage — agent identity on the pane header", () => {
     const chip = present(document.querySelector<HTMLButtonElement>(
       "[role='dialog'] .minimized--chip",
     ), "the [role='dialog'] .minimized--chip element");
-    expect(chip.getAttribute("aria-label")).toContain(
-      "impl-1 on team team-1",
-    );
+    expect(chip.getAttribute("aria-label")).toBe("Show Codex 2, impl-1 on team team-1");
 
     act(() => chip.focus());
     expect(
@@ -926,7 +1604,7 @@ describe("DeckStage — a maximized pane minimizes the rest", () => {
   });
 
   const render = (overrides: Record<string, unknown> = {}) =>
-    act(() => root.render(withRuntime(createElement(DeckStage, props(overrides)))));
+    act(() => root.render(stageElement(props(overrides), statusTracker)));
 
   // happy-dom reports zero widths, so every tray chip lands in the +N
   // popover — the click target for a restore is the popover item.
@@ -948,27 +1626,33 @@ describe("DeckStage — a maximized pane minimizes the rest", () => {
         .querySelector<HTMLElement>("[data-pane-id='pane-2']"), "the [data-pane-id='pane-2'] element")
         .classList.contains("pane--hidden"),
     ).toBe(true);
-    expect(present(document.querySelector(".deck__tray-label"), "the .deck__tray-label element").textContent).toBe(
-      "Minimized · 1",
-    );
+    // Behind the one shown alone, by the name its header gives it.
+    expect(shelfRows()).toEqual(["Behind Codex 1:", "Codex 2"]);
 
     render({ viewByWs: { "ws-1": {} } });
     expect(document.querySelector(".deck__tray")).toBeNull();
   });
 
-  it("switches the spotlight when a maximize-hidden entry is restored (tray)", () => {
+  /** The chip asked for its pane shown, and for nothing else the stage
+   * emits for a pane: no maximize, no minimize, no selection of its own. */
+  const shownOnly = (paneId: string) => {
+    expect(callbacks.onShowPane).toHaveBeenCalledExactlyOnceWith("ws-1", paneId);
+    expect(callbacks.onMinimize).not.toHaveBeenCalled();
+    expect(callbacks.onToggleFocus).not.toHaveBeenCalled();
+    expect(callbacks.onSelectPane).not.toHaveBeenCalled();
+  };
+
+  it("asks for a maximize-hidden entry shown (tray), and nothing else", () => {
     render({ viewByWs: { "ws-1": { focus: ["pane-1"] } } });
     openOverflow();
     expect(overflowItems()).toHaveLength(1);
     expect(overflowItems()[0].textContent).toContain("Codex 2");
 
     act(() => overflowItems()[0].click());
-    expect(callbacks.onSelectPane).toHaveBeenCalledWith("ws-1", "pane-2");
-    expect(callbacks.onToggleFocus).toHaveBeenCalledWith("ws-1", "pane-2");
-    expect(callbacks.onToggleMinimize).not.toHaveBeenCalled();
+    shownOnly("pane-2");
   });
 
-  it("mixes explicit minimizes and maximize-hidden panes in pane order, each with its own restore", () => {
+  it("mixes explicit minimizes and maximize-hidden panes in the places' order, each chip asking for its own pane shown", () => {
     render({
       workspaces: [
         {
@@ -987,28 +1671,145 @@ describe("DeckStage — a maximized pane minimizes the rest", () => {
       },
       viewByWs: { "ws-1": { focus: ["pane-1"], minimized: ["pane-2"] } },
     });
-    expect(present(document.querySelector(".deck__tray-label"), "the .deck__tray-label element").textContent).toBe(
-      "Minimized · 2",
-    );
+    // Each says why it is there, its run's words once.
+    expect(shelfRows()).toEqual(["Minimized:", "Codex 2", "Behind Codex 1:", "Codex 3"]);
 
     openOverflow();
     expect(overflowItems()).toHaveLength(2);
     expect(overflowItems()[0].textContent).toContain("Codex 2");
     expect(overflowItems()[1].textContent).toContain("Codex 3");
 
-    // The explicit minimize keeps its classic restore...
+    // One act for either reason: the explicit minimize...
     act(() => overflowItems()[0].click());
-    expect(callbacks.onToggleMinimize).toHaveBeenCalledWith("ws-1", "pane-2");
-    expect(callbacks.onSelectPane).not.toHaveBeenCalled();
-    expect(callbacks.onToggleFocus).not.toHaveBeenCalled();
+    shownOnly("pane-2");
 
-    // ...the maximize-hidden one switches the spotlight.
+    // ...and the maximize-hidden one.
+    callbacks.onShowPane.mockClear();
     openOverflow();
     act(() => overflowItems()[1].click());
-    expect(callbacks.onSelectPane).toHaveBeenCalledWith("ws-1", "pane-3");
-    expect(callbacks.onToggleFocus).toHaveBeenCalledWith("ws-1", "pane-3");
+    shownOnly("pane-3");
   });
 
+});
+
+describe("DeckStage — what a chip's show would make of the stage", () => {
+  let root: Root;
+
+  beforeEach(() => {
+    document.body.innerHTML = "<div id='host'></div>";
+    root = createRoot(present(document.getElementById("host"), "the #host element"));
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+  });
+
+  /** The frame the show of pane-2 would lay: both tiles, pane-1's moved. */
+  const FRAME: Frame = {
+    across: [
+      { of: 0, px: 0 },
+      { of: 1, px: 0 },
+      { of: 0.5, px: -3 },
+    ],
+    down: [
+      { of: 0, px: 0 },
+      { of: 1, px: 0 },
+    ],
+    tiles: ["pane-1", "pane-2"].map((pane, at) => ({
+      pane,
+      left: { line: at === 0 ? 0 : 2, px: 6 },
+      right: { line: at === 0 ? 2 : 1, px: at === 0 ? 0 : -6 },
+      top: { line: 0, px: 0 },
+      bottom: { line: 1, px: -6 },
+      hole: { widthOf: 0.5, widthPx: -11, heightOf: 1, heightPx: -36 },
+    })),
+    dividers: [],
+    corners: [],
+    tray: false,
+    changed: ["pane-1", "pane-2"],
+  };
+
+  /**
+   * The stage under the page's owner of a chip's preview, the show's view
+   * asked of a stand-in stage writer and the frame of a stand-in door —
+   * which views and frames they are is theirs, held by their own tests.
+   */
+  function rig() {
+    const asked: [string, string][] = [];
+    const ask: FrameAsk = { team: "team-1", members: ["pane-1", "pane-2"], view: { maximized: null, hidden: [] } };
+    const preview = createTrayPreview({
+      stage: {
+        showAsk: (workspaceId, paneId) => {
+          asked.push([workspaceId, paneId]);
+          return ask;
+        },
+      },
+      door: () => Promise.resolve({ kind: "framed" as const, framed: { rev: 1, frames: [FRAME] } }),
+      deck: { subscribe: () => () => {} },
+    });
+    const render = (overrides: DeckStageOverrides = {}) =>
+      act(() =>
+        root.render(
+          stageElement(
+            props({ workspaces: twoWorkspaces, viewByWs: { "ws-1": { minimized: ["pane-2"] }, "ws-2": { minimized: ["pane-4"] } }, ...overrides }),
+            statusTracker,
+            preview,
+          ),
+        ),
+      );
+    return { asked, preview, render };
+  }
+
+  const workspaceEl = (wsId: string) =>
+    present(
+      [...document.querySelectorAll<HTMLElement>(".deck__workspace")].find((main) =>
+        main.querySelector(`[data-pane-id='${wsId === "ws-1" ? "pane-1" : "pane-3"}']`),
+      ),
+      `${wsId}'s workspace`,
+    );
+  /** Over `wsId`'s shelf, the pointer on its chip: in the +N popover, as
+   * happy-dom reports zero widths. */
+  const chipOf = (wsId: string) => {
+    act(() => present(workspaceEl(wsId).querySelector<HTMLButtonElement>(".minimized-overflow__trigger"), "the +N trigger").click());
+    return present(document.querySelector<HTMLButtonElement>("[role='dialog'] .minimized--chip"), "the chip");
+  };
+
+  it("draws over the active workspace's grid the frame its chip's show would lay, while the pointer rests on the chip", async () => {
+    const stage = rig();
+    stage.render();
+    const chip = chipOf("ws-1");
+
+    await act(async () => {
+      chip.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(stage.asked).toEqual([["ws-1", "pane-2"]]);
+    const layer = present(workspaceEl("ws-1").querySelector<HTMLElement>(".deck__gridwrap > .deck__preview"), "the preview");
+    // In the grid's box, after the grid: over it.
+    expect(layer.previousElementSibling?.classList.contains("deck__grid")).toBe(true);
+    expect(layer.getAttribute("aria-hidden")).toBe("true");
+    expect([...layer.querySelectorAll(".deck__preview-tile")].map((tile) => [tile.className, tile.textContent])).toEqual([
+      ["deck__preview-tile deck__preview-tile--changed", "Codex 1"],
+      ["deck__preview-tile deck__preview-tile--shown", "Codex 2"],
+    ]);
+    expect(workspaceEl("ws-2").querySelector(".deck__preview")).toBeNull();
+
+    act(() => chip.dispatchEvent(new MouseEvent("mouseout", { bubbles: true })));
+    expect(document.querySelector(".deck__preview")).toBeNull();
+  });
+
+  it("draws the preview over the grid of the workspace its chip is on, and no other", async () => {
+    const stage = rig();
+    stage.render({ activeId: "ws-2" });
+    const chip = chipOf("ws-2");
+    await act(async () => {
+      chip.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(stage.asked).toEqual([["ws-2", "pane-4"]]);
+    expect(workspaceEl("ws-2").querySelector(".deck__preview")).not.toBeNull();
+    expect(workspaceEl("ws-1").querySelector(".deck__preview")).toBeNull();
+  });
 });
 
 describe("DeckStage — status frames across layouts", () => {
@@ -1032,7 +1833,7 @@ describe("DeckStage — status frames across layouts", () => {
   });
 
   const render = (overrides: Record<string, unknown> = {}) =>
-    act(() => root.render(withRuntime(createElement(DeckStage, props(overrides)))));
+    act(() => root.render(stageElement(props(overrides), statusTracker)));
 
   const paneEl = (paneId: string) =>
     present(document.querySelector<HTMLElement>(`[data-pane-id='${paneId}']`), "the element matching `[data-pane-id='${paneId}']`");
@@ -1066,35 +1867,21 @@ describe("DeckStage — status frames across layouts", () => {
 });
 
 describe("DeckStage — the page over the terminals", () => {
-  let sheets: HTMLStyleElement[];
-  let root: Root;
+  let stage: ReturnType<typeof mountStage>;
 
-  // The shipped sheets and index.html's own first paint, and the shell
-  // App.tsx mounts the stage in — App itself has no rig: its controller
-  // needs the whole runtime. Everything from the stage down is the tree.
   beforeEach(() => {
-    sheets = [appCss, pageCss].map((css) => {
-      const sheet = document.createElement("style");
-      sheet.textContent = css;
-      document.head.append(sheet);
-      return sheet;
-    });
-    document.body.innerHTML = `
-      <div id="root"><div class="deck"><div class="deck__main"><div class="deck__body"><div class="deck__stage"></div></div></div></div></div>
-    `;
-    root = createRoot(present(document.querySelector<HTMLElement>(".deck__stage"), "the stage"));
+    stage = mountStage();
   });
 
   afterEach(() => {
-    act(() => root.unmount());
-    for (const sheet of sheets) sheet.remove();
+    stage.unmount();
     delete document.documentElement.dataset.terminals;
   });
 
   it("paints nothing from a pane's body up to the root once the terminals show below the page", () => {
     // One box painted anywhere on that path covers the terminals beneath
     // every pane: a wrapper the stage or a pane gains is caught here.
-    act(() => root.render(withRuntime(createElement(DeckStage, props({ selectedPaneId: "pane-1" })))));
+    act(() => stage.root.render(stageElement(props({ selectedPaneId: "pane-1" }), statusTracker)));
     document.documentElement.dataset.terminals = "below";
     const bodies = [...document.querySelectorAll<HTMLElement>(".pane__body")];
     expect(bodies).toHaveLength(2);

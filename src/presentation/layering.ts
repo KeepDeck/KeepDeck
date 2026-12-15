@@ -22,8 +22,8 @@
  *   it on top. Deliberately NOT `modal`: that contains the stats dialog
  *   itself and would make its own branch always false. And NOT the
  *   welcome screen, which sits UNDER the portaled dialog.
- * - A floating dock covers the panes only while it has tabs to show and a
- *   workspace to show them for.
+ * - A floating dock covers the panes only while it is drawn floating
+ *   (`dockShown`).
  */
 import type { DockMode } from "../domain/settings";
 
@@ -40,9 +40,9 @@ export interface LayeringInput {
   statsOpen: boolean;
   statsTab: string | null;
   tasksOpen: boolean;
-  dockMode: DockMode;
-  dockTabs: number;
-  hasActive: boolean;
+  /** How the dock is drawn: beside the stage, over it, or not at all
+   * (`dockShown`). */
+  dock: DockMode | null;
   /** A plugin overlay says it is painted over the whole window — a
    * full-window peek (`ui.setOverlayCovers`). */
   overlayCovers: boolean;
@@ -101,8 +101,7 @@ export function layering(input: LayeringInput): WindowLayering {
   // What paints over a router dialog: a transaction, or the CREATE form
   // (see the z-order note) — never the router dialog itself.
   const dialogCovered = input.dialogOpen || input.formOpen;
-  const dockCovers =
-    input.dockMode === "floating" && input.dockTabs > 0 && input.hasActive;
+  const dockCovers = input.dock === "floating";
   return {
     modal,
     dockCovers,

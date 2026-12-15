@@ -17,6 +17,7 @@ import {
   nextAutoTeamName,
   paneResumeBlock,
   paneSuspendRefusal,
+  sessionClaimant,
   teamIdsOf,
   teamWorkingIn,
   workspaceName,
@@ -35,6 +36,7 @@ import type { DeckStore } from "../deckStore";
 import { mintTeamId, mintWorkspaceId } from "../ids";
 import type { ContinuationPlans } from "../lifecycle/continuationPlans";
 import { intentOutcomeOf } from "../lifecycle/outcome";
+import type { StageActions } from "../stageActions";
 import { log } from "../../ipc/log";
 import { intentOutcomeText } from "../../presentation/lifecycleWords";
 import type {
@@ -48,6 +50,8 @@ import type {
 export interface LifecycleDoorsDeps {
   deck: DeckStore;
   actions: DeckActions;
+  /** The stage's writer: a wake by the page's own ask goes through it. */
+  stage: Pick<StageActions, "wakePanes">;
   send(intent: Intent): Promise<Reply>;
   /** Settles once the machine has opened its barrier: an edit made before
    * that is told it then, instead of being refused and lost for the launch. */
@@ -136,19 +140,27 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
   async function createPane(request: CreatePaneRequest): Promise<IntentOutcome> {
     const ws = lifetime(request.workspace);
     if (!ws) return GONE;
-    return ask({ kind: "seat", workspace: ws.id, team: request.team, member: memberDraft(request.pane, request.role) });
+    return ask({ kind: "seat", workspace: ws.id, team: request.team, member: memberDraft(request.pane, request.role, request.asker) });
   }
 
   async function createTeam(request: CreateTeamRequest): Promise<IntentOutcome> {
     const ws = lifetime(request.workspace);
     if (!ws) return GONE;
     const name = request.name.trim() || nextAutoTeamName(ws);
-    const members = request.member ? [memberDraft(request.member.pane, request.member.role)] : [];
+    const members = request.member ? [memberDraft(request.member.pane, request.member.role, request.member.asker)] : [];
     return ask({ kind: "createTeam", workspace: ws.id, team: newTeamId(), site: request.site, draft: { name }, members });
   }
 
+  /** The member of `team` in `ws` holding the conversation `record` is —
+   * the one a fork of it stands right after — or none: a conversation no
+   * member of that team holds. The arrangement checks the member again. */
+  function holderOn(ws: Workspace, team: string, record: SessionHandle): string | undefined {
+    const holder = sessionClaimant([ws], { agent: record.agent, sessionId: record.sessionId }, () => false);
+    return holder?.pane.team.teamId === team ? holder.pane.id : undefined;
+  }
+
   /** A journal session continued into a new pane of `wsId`, on the team
-   * it names. */
+   * it names — a fork right after the member of that team holding it. */
   async function continueSession(wsId: string, record: SessionHandle, how: "resume" | "fork", opts: ContinueOptions): Promise<IntentOutcome> {
     const ws = findWorkspace(workspaces(), wsId);
     if (!ws) return GONE;
@@ -156,7 +168,9 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     const member = memberDraft(
       { agentType: record.agent, name: opts.name, yolo },
       opts.role,
+      opts.asker,
       how === "resume" ? record.sessionId : undefined,
+      how === "fork" ? holderOn(ws, opts.team, record) : undefined,
     );
     const transcriptPath = how === "fork" ? await forkTranscriptOf(record, deps.transcripts.locateTranscript) : undefined;
     const source = { agent: record.agent, session: record.sessionId };
@@ -182,7 +196,8 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
    * is the machine's to bring back: the suspension is its flag, and a wake
    * past it would leave the machine calling a running agent suspended. One
    * parked by the launch policy, or whose wake failed, rises by the page's
-   * own ask, as wake and park always were. The machine's refusal, or null. */
+   * own ask, as wake and park always were — written by the stage, whose
+   * fault is logged there. The machine's refusal, or null. */
   async function askBack(wsId: string, paneId: string): Promise<Exclude<IntentOutcome, { kind: "accepted" }> | null> {
     // The old notes go and a start is owed BEFORE the pane can rise: the
     // machine's command may reach the deck, and the funnel act on it, before
@@ -194,7 +209,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       const outcome = await ask({ kind: "resume", workspace: wsId, pane: paneId });
       return outcome.kind === "accepted" ? null : outcome;
     }
-    deps.actions.requestPanesWake(wsId, [paneId]);
+    await deps.stage.wakePanes(wsId, [paneId]);
     return null;
   }
 

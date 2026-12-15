@@ -4,7 +4,6 @@ import { activityBadge } from "../../presentation/activityBadge";
 import { usePaneActivity } from "../../app/usePaneActivity";
 import { usePaneRunsYolo } from "../../app/usePaneRunsYolo";
 import { NOT_ASKED_YOLO, type PaneYoloStart } from "../../presentation/paneYolo";
-import { RestoreUpIcon } from "../../ui/icons";
 import { YoloBadge } from "../../ui/badges";
 import { trayChipFrame, trayChipStatus, type TrayChipStatus } from "../../presentation/trayView";
 import type { GitBadge } from "../../ui/gitBadge";
@@ -33,13 +32,16 @@ interface MinimizedItemProps {
   yolo?: PaneYoloStart;
   /** The pane behind this stand-in has no process ([`MinimizedTrayEntry`]). */
   stopped?: boolean;
-  /** Accessible action label for the whole control, e.g. "Restore Claude 1". */
+  /** Accessible action label for the whole control, e.g. "Show Claude 1". */
   label: string;
   /** False while the source workspace is mounted but inactive. */
   active: boolean;
   /** Stable focus target when one stand-in is replaced by another. */
   restorePaneId?: string;
   onClick(event: MouseEvent<HTMLButtonElement>): void;
+  /** The pointer came onto the chip (`true`) or left it (`false`) — told
+   * only of a chip whose workspace is on screen. */
+  onHover?(on: boolean): void;
 }
 
 interface MinimizedItemContentProps {
@@ -72,9 +74,6 @@ export function MinimizedItemContent({
       {yolo && (
         <YoloBadge size="sm" decorative className="minimized__yolo" />
       )}
-      <span className="minimized__restore" aria-hidden>
-        <RestoreUpIcon />
-      </span>
     </>
   );
 }
@@ -107,9 +106,10 @@ export function MinimizedItemMeasure({
 }
 
 /**
- * The stand-in a minimized agent shows below the grid — a compact chip in the
- * tray. It carries no terminal; the real pane is hidden but still mounted in
- * the grid, so restoring is instant (no re-attach, no scrollback replay).
+ * The stand-in an agent off the grid shows below it — a compact chip in the
+ * tray, whose click shows the agent. It carries no terminal; the real pane is
+ * hidden but still mounted in the grid, so showing it is instant (no
+ * re-attach, no scrollback replay).
  */
 export function MinimizedItem({
   paneId,
@@ -124,6 +124,7 @@ export function MinimizedItem({
   active,
   restorePaneId,
   onClick,
+  onHover,
 }: MinimizedItemProps) {
   // The stand-in wears the pane's status frame — attention must survive
   // minimizing, and working/done stay worth a chip (`trayChipFrame`).
@@ -154,18 +155,36 @@ export function MinimizedItem({
     cancelHover();
     setTooltipAnchor(buttonRef.current);
   };
+  // Read at the moment it is told, so the leave below stays one callback.
+  const hover = useRef(onHover);
+  hover.current = onHover;
+  /** The pointer is on the chip, as `onHover` was told. */
+  const pointerOn = useRef(false);
   // The cursor leaving — off the chip, or the overflow list scrolled out
   // from under it (useScrollExit): the cursor's details go; focus keeps its.
   const pointerLeft = useCallback(() => {
     cancelHover();
     setHovered(false);
+    pointerOn.current = false;
+    hover.current?.(false);
     if (!focused.current) setTooltipAnchor(null);
   }, [cancelHover]);
   useScrollExit(hovered, buttonRef, pointerLeft);
   useEffect(() => cancelHover, [cancelHover]);
+  // A chip that goes from under the pointer with no leave to hear — its
+  // popover closed, it moved into the overflow, its workspace off screen —
+  // tells the pointer gone all the same: what it was told on would stand.
+  useEffect(
+    () => () => {
+      if (pointerOn.current) hover.current?.(false);
+    },
+    [],
+  );
   useEffect(() => {
-    if (!active) closeTooltip();
-  }, [active, closeTooltip]);
+    if (active) return;
+    closeTooltip();
+    if (pointerOn.current) pointerLeft();
+  }, [active, closeTooltip, pointerLeft]);
 
   return (
     <>
@@ -176,6 +195,8 @@ export function MinimizedItem({
         onMouseEnter={() => {
           if (!active) return;
           setHovered(true);
+          pointerOn.current = true;
+          onHover?.(true);
           cancelHover();
           hoverTimer.current = window.setTimeout(
             openTooltip,

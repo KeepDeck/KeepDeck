@@ -2971,6 +2971,7 @@ dependencies = [
  "flate2",
  "image",
  "infer",
+ "keepdeck-arrangement",
  "keepdeck-env",
  "keepdeck-fs",
  "keepdeck-fsm-runtime",
@@ -2983,9 +2984,11 @@ dependencies = [
  "keepdeck-roles",
  "keepdeck-tasks",
  "keepdeck-terminal",
+ "keepdeck-terminal-api",
  "keepdeck-usage",
  "keepdeck-voice",
  "keepdeck-vt",
+ "keepdeck-window",
  "libc",
  "log",
  "minisign-verify",
@@ -3021,6 +3024,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "keepdeck-arrangement"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-fs",
+ "keepdeck-fsm",
+ "keepdeck-fsm-runtime",
+ "keepdeck-lifecycle-api",
+ "keepdeck-purity",
+ "keepdeck-terminal-api",
+ "log",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "ts-rs",
+]
+
+[[package]]
 name = "keepdeck-env"
 version = "0.1.0"
 dependencies = [
@@ -3031,6 +3053,7 @@ dependencies = [
 name = "keepdeck-fs"
 version = "0.1.0"
 dependencies = [
+ "log",
  "tempfile",
 ]
 
@@ -3171,6 +3194,7 @@ dependencies = [
  "keepdeck-fsm-runtime",
  "keepdeck-lifecycle-api",
  "keepdeck-purity",
+ "keepdeck-terminal-api",
  "keepdeck-vt",
  "libc",
  "objc2",
@@ -3186,6 +3210,16 @@ dependencies = [
  "serde_json",
  "ts-rs",
  "wgpu",
+]
+
+[[package]]
+name = "keepdeck-terminal-api"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-purity",
+ "proptest",
+ "serde",
+ "ts-rs",
 ]
 
 [[package]]
@@ -3218,6 +3252,26 @@ dependencies = [
  "serde_json",
  "unicode-segmentation",
  "unicode-width",
+]
+
+[[package]]
+name = "keepdeck-window"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "keepdeck-fs",
+ "keepdeck-fsm",
+ "keepdeck-fsm-runtime",
+ "keepdeck-purity",
+ "log",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "ts-rs",
 ]
 
 [[package]]

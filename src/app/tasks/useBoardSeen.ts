@@ -1,11 +1,11 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect } from "react";
 import {
   isTaskNotificationOf,
   seenInPlace,
   type Notification,
   type NotificationWorkspace,
 } from "../../domain/notifications";
-import { isWindowFocused, subscribeWindowFocus } from "../windowFocus";
+import { useWindowFocused } from "../useWindowFocused";
 
 /**
  * Showing the person a workspace's boards answers what the notification
@@ -21,7 +21,7 @@ export function useBoardSeen(
   shown: NotificationWorkspace | null,
   markReadWhere: (match: (n: Notification) => boolean) => void,
 ): void {
-  const focused = useSyncExternalStore(subscribeWindowFocus, isWindowFocused);
+  const focused = useWindowFocused();
   const seen = seenInPlace({ windowFocused: focused, sourceVisible: shown !== null });
   const id = seen ? shown?.id : undefined;
   const instance = seen ? shown?.instance : undefined;

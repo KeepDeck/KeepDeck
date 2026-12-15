@@ -8,7 +8,8 @@ import { useViewKeyboard } from "./useViewKeyboard";
  * its find bar over it and its links opened relative to `cwd`. The
  * keyboard is its own (`useViewKeyboard`), since no pane holds it; what the
  * person does in it reaches the program only while `input` says so — off,
- * it still selects, copies, finds and scrolls.
+ * it still selects, copies, finds and scrolls. It is no tile's: its
+ * terminal is counted by its box.
  *
  * The terminal is drawn below the page: whatever holds the view paints
  * nothing over it.
@@ -17,7 +18,7 @@ export function TerminalView({ session, input, cwd }: { session: SessionId; inpu
   const keyboard = useViewKeyboard(input);
   return (
     <div className="terminal-view">
-      <TerminalHole session={session} input={input} keyboard={keyboard} cwd={cwd} />
+      <TerminalHole session={session} input={input} form={null} keyboard={keyboard} cwd={cwd} />
     </div>
   );
 }

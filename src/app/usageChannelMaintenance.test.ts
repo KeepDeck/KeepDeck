@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import { createDeckStore } from "./deckStore";
-import { createDeckActions } from "./deckActions";
+import { draftActions } from "./deckActions";
 import { createPaneAttribution } from "./paneAttribution";
 import { createUsageManager } from "./usageManager";
 import { createUsageSightings } from "./usageSightings";
@@ -16,7 +16,7 @@ import { createUsageMaintenanceLane } from "./usageChannelMaintenance";
 describe("usage maintenance", () => {
   it("forgets when it saw the sessions of panes that left the deck, and only theirs", () => {
     const store = createDeckStore();
-    const deck = createDeckActions(store);
+    const deck = draftActions(store);
     deck.createWorkspace(
       seatOnRoot({
         id: "ws-1",

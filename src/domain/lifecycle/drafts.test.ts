@@ -2,20 +2,50 @@ import { describe, expect, it } from "vitest";
 import { memberDraft, paneDraftOf, teamDraftOf, workspaceDraftOf } from "./drafts";
 
 describe("the member a door asks for", () => {
+  /** The pane's row of a member's draft, its landing set aside. */
+  const row = (draft: ReturnType<typeof memberDraft>) => {
+    const { landing: _landing, ...kept } = draft;
+    return kept;
+  };
+
   it("is written as a pane is kept: the name trimmed, a blank one none", () => {
-    expect(memberDraft({ agentType: "claude", name: " api " }, "impl-1")).toEqual({ agentType: "claude", role: "impl-1", name: "api" });
-    expect(memberDraft({ agentType: "claude", name: "   " }, "impl-1")).toEqual({ agentType: "claude", role: "impl-1" });
-    expect(memberDraft({ agentType: "claude" }, "impl-1")).toEqual({ agentType: "claude", role: "impl-1" });
+    expect(row(memberDraft({ agentType: "claude", name: " api " }, "impl-1", "user"))).toEqual({ agentType: "claude", role: "impl-1", name: "api" });
+    expect(row(memberDraft({ agentType: "claude", name: "   " }, "impl-1", "user"))).toEqual({ agentType: "claude", role: "impl-1" });
+    expect(row(memberDraft({ agentType: "claude" }, "impl-1", "user"))).toEqual({ agentType: "claude", role: "impl-1" });
   });
 
   it("carries YOLO only when it is on — an explicit false is none", () => {
-    expect(memberDraft({ agentType: "claude", yolo: true }, "impl-1")).toEqual({ agentType: "claude", role: "impl-1", yolo: true });
-    expect(memberDraft({ agentType: "claude", yolo: false }, "impl-1")).toEqual({ agentType: "claude", role: "impl-1" });
+    expect(row(memberDraft({ agentType: "claude", yolo: true }, "impl-1", "user"))).toEqual({ agentType: "claude", role: "impl-1", yolo: true });
+    expect(row(memberDraft({ agentType: "claude", yolo: false }, "impl-1", "user"))).toEqual({ agentType: "claude", role: "impl-1" });
   });
 
   it("carries a remote agent's location and the session it resumes as they are", () => {
     const location = { kind: "remote" as const, endpoint: "wss://vps" };
-    expect(memberDraft({ agentType: "claude", location }, "lead", "s-1")).toEqual({ agentType: "claude", role: "lead", location, session: { id: "s-1" } });
+    expect(row(memberDraft({ agentType: "claude", location }, "lead", "user", "s-1"))).toEqual({ agentType: "claude", role: "lead", location, session: { id: "s-1" } });
+  });
+
+  it("carries who asked for it as its landing — the person or an agent — beside a row written the same either way", () => {
+    const agent = { agentType: "claude", name: " api ", yolo: true };
+    const person = memberDraft(agent, "impl-1", "user", "s-1");
+    const other = memberDraft(agent, "impl-1", "agent", "s-1");
+    expect(person).toEqual({ agentType: "claude", role: "impl-1", name: "api", yolo: true, session: { id: "s-1" }, landing: { asker: "user" } });
+    expect(other.landing).toEqual({ asker: "agent" });
+    expect(row(other)).toEqual(row(person));
+  });
+
+  it("carries the member it stands after in its landing only when one is given", () => {
+    const fork = memberDraft({ agentType: "claude" }, "impl-2", "user", undefined, "pane-1");
+    expect(fork.landing).toEqual({ asker: "user", after: "pane-1" });
+    expect(row(fork)).toEqual({ agentType: "claude", role: "impl-2" });
+    expect(memberDraft({ agentType: "claude" }, "impl-2", "user", "s-1").landing).not.toHaveProperty("after");
+  });
+
+  it("lands nothing of its landing on the pane: the row read back from the machine has none", () => {
+    const location = { kind: "remote" as const, endpoint: "wss://vps" };
+    const draft = memberDraft({ agentType: "claude", name: "api", yolo: true, location }, "lead", "user", "s-1");
+    const read = paneDraftOf(draft);
+    expect(read).toEqual(row(draft));
+    expect(read).not.toHaveProperty("landing");
   });
 });
 

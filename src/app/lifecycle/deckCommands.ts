@@ -1,10 +1,13 @@
 /**
  * The deck's owner for the lifecycle machine's commands, and for the one
  * roster change an agent asks (`team.role`). Each command is one change to
- * the deck, made through the deck's own actions, and its answer names the
- * deck revision the change landed at: the machine holds it durable once a
- * save reaches that revision. A command whose change is already there —
- * asked again after a restart — answers unchanged.
+ * the deck, written through the deck's one queue of writes (deckWrites) —
+ * planned on a draft of the deck, and written only once the frames of the
+ * deck it makes are in — and its answer names the deck revision the write
+ * landed at: the machine holds it durable once a save reaches that
+ * revision. A command whose change is already there — asked again after a
+ * restart — answers unchanged. A write the frames' fault kept from landing
+ * changed nothing, and is refused as failed, its code logged.
  *
  * Who may stand on a team, at which seat, and which seat a role change
  * comes to are the role catalog's, in Rust: asked through its doors with
@@ -12,14 +15,22 @@
  * reading the deck and writing it — and every step of this owner runs in
  * ONE queue, one at a time, so what was read is still the deck when the
  * answer lands. Nothing is written before a step's last answer: a step
- * judges first (a team it is about to make holds nobody), then writes.
+ * judges first (a team it is about to make holds nobody), then writes. The
+ * deck's checks that guard a write are made in the write's own plan, on the
+ * deck it is planned on: a deck written past the queue while the write
+ * waited for its frames has the plan judged again.
  *
  * A new pane is admitted in the step it is written: its team's cap, its
  * role by the catalog, the conversation it resumes by the one claim rule —
  * the claim asked after the catalog answered, since conversations change
  * outside this queue. A refusal is answered as that rule's kind — never
  * words: the page says it — and nothing of the pane is written. A new team
- * lands with its first members whole or not at all.
+ * lands with its first members whole or not at all. What the person sees of
+ * a new member is written in the step that seats it, by who asked for it;
+ * a fork's arrival right after the member it names is declared in that
+ * step too, so the queue tells the arrangement before the deck is written;
+ * that it was seated is told once the step's write has landed — its asker
+ * waits for its process, whichever workspace is on screen.
  */
 import {
   findTeam,
@@ -34,7 +45,7 @@ import {
   type TeamLocation,
   type Workspace,
 } from "../../domain/deck";
-import { paneDraftOf, roleRefused, teamDraftOf, workspaceDraftOf, type OwnerRefusal, type PaneDraft } from "../../domain/lifecycle";
+import { paneDraftOf, roleRefused, teamDraftOf, workspaceDraftOf, type MemberLanding, type OwnerRefusal, type PaneDraft } from "../../domain/lifecycle";
 import { seatOf, seatsOnTeam, type ReassignRefusal } from "../../domain/mail";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
@@ -46,14 +57,19 @@ import type { RoleRefusal } from "../../ipc/generated/roles/RoleRefusal";
 import type { Seat } from "../../ipc/generated/roles/Seat";
 import type { Seating } from "../../ipc/generated/roles/Seating";
 import type { RosterDoors } from "../../ipc/roles";
-import type { DeckActions } from "../deckActions";
 import type { DeckStore } from "../deckStore";
+import { landOn } from "../../presentation/stage/landing";
+import type { DeckDraft, DeckWrites } from "../deckWrites";
+import { stageSteps } from "../stageActions";
+import { logFrameFault } from "../stageFrames";
 import { ownerRefused, type CommandOwner } from "../lifecycleSnapshot";
+import { landingOf } from "./landingOf";
 
 /** A member being seated: its pane, its draft — whose role is the ask until
- * the catalog answers, then the address it gave — and the role the catalog
- * named beside that address. */
-type Member = { pane: string; draft: PaneDraft; roleId: string | null };
+ * the catalog answers, then the address it gave — the role the catalog
+ * named beside that address, and its landing, read off the command's draft
+ * (landingOf): who asked for it, or null. */
+type Member = { pane: string; draft: PaneDraft; roleId: string | null; landing: MemberLanding | null };
 
 export type Reassigned =
   | { ok: true; role: string; roleId: string | null; team: { id: string; name: string } }
@@ -82,19 +98,30 @@ class Disposed extends Error {
   }
 }
 
+/** A deck as a check reads it: the deck as it stands, or a draft of it. */
+type DeckRead = Pick<DeckStore, "getSnapshot">;
+
 export function createDeckCommands(
-  store: DeckStore,
-  actions: DeckActions,
+  /** The deck as it stands: what a step reads before it asks the catalog. */
+  store: Pick<DeckStore, "getSnapshot" | "revision">,
+  /** The deck's one queue of writes: every write of a step goes through it. */
+  writes: DeckWrites,
   doors: RosterDoors,
-  /** Whether this pane's suspension goes to the tray: where the person keeps
-   * suspended agents, read at each suspend — and never for a pane put back
-   * after a wake that failed, which stays where it rose, with its card. */
-  placement: { suspendedToTray(paneId: string): boolean } = { suspendedToTray: () => false },
+  ports: {
+    /** Whether this pane's suspension goes to the tray: where the person
+     * keeps suspended agents, read at each suspend — and never for a pane
+     * put back after a wake that failed, which stays where it rose, with its
+     * card. */
+    suspendedToTray(paneId: string): boolean;
+    /** The members an add seated, told once the write that seats them has
+     * landed — never for one refused, failed or taken back: each is a
+     * process whoever asked for it waits for. */
+    seated(paneIds: readonly string[]): void;
+  },
 ): DeckOwner {
   const answer = (kind: "applied" | "unchanged"): Outcome => ({ kind, revision: store.revision() });
-  const changed = (before: number): Outcome => answer(store.revision() === before ? "unchanged" : "applied");
   const rejected = ownerRefused;
-  const workspace = (id: string): Workspace | undefined => findWorkspace(store.getSnapshot().workspaces, id);
+  const workspace = (id: string, deck: DeckRead = store): Workspace | undefined => findWorkspace(deck.getSnapshot().workspaces, id);
 
   let disposed = false;
   let tail: Promise<unknown> = Promise.resolve();
@@ -119,25 +146,45 @@ export function createDeckCommands(
   }
 
   /**
-   * After the catalog's `seated` answer — called in the same synchronous run
-   * as the write that follows it, nothing awaited between: still the
-   * runtime's, the members at the seats the catalog gave, and the claim rule
-   * asked against the deck as it stands now, with the members ahead of each
-   * on the team. Why not, or null. Writes nothing.
+   * One write of a step, through the deck's one queue of writes: `plan`
+   * judges and writes on the draft it is given, and answers why not, or
+   * null. Its refusal is answered as it stands; else applied or unchanged —
+   * by whether it changed the deck — at the revision the write landed at.
+   * The frames' fault wrote nothing: the command is refused as failed, the
+   * fault's code logged. A write the runtime outlived wrote nothing either:
+   * the step ends as every step of this owner does once it is gone.
    */
-  function settled(wsId: string, teamId: string, members: readonly Member[], seated: Seating): OwnerRefusal | null {
+  async function written(plan: (deck: DeckDraft) => OwnerRefusal | null): Promise<Outcome> {
+    const done = await writes.write(plan);
+    if (done.kind === "gone") throw new Disposed();
+    if (done.kind === "failed") {
+      logFrameFault("the deck's owner wrote nothing", done.fault);
+      return rejected({ kind: "failed" });
+    }
+    if (done.value !== null) return rejected(done.value);
+    return { kind: done.changed ? "applied" : "unchanged", revision: done.revision };
+  }
+
+  /**
+   * After the catalog's `seated` answer — called in the plan of the write
+   * that follows it, on the deck it is planned on: still the runtime's, the
+   * members at the seats the catalog gave, and the claim rule asked against
+   * that deck, with the members ahead of each on the team. Why not, or
+   * null. Writes nothing.
+   */
+  function settled(on: DeckRead, wsId: string, teamId: string, members: readonly Member[], seated: Seating): OwnerRefusal | null {
     live();
     if (seated.kind === "refused") return refusedFor(seated.refusal);
     members.forEach((member, i) => {
       member.draft.role = seated.seats[i].address;
       member.roleId = seated.seats[i].roleId;
     });
-    const ws = workspace(wsId);
+    const ws = workspace(wsId, on);
     if (!ws) return { kind: "gone", what: "workspace" };
     let prospective = ws;
     for (const member of members) {
       const resumes = member.draft.session;
-      const deck = store.getSnapshot().workspaces.map((other) => (other.id === ws.id ? prospective : other));
+      const deck = on.getSnapshot().workspaces.map((other) => (other.id === ws.id ? prospective : other));
       if (resumes && sessionClaimant(deck, { agent: member.draft.agentType, sessionId: resumes.id }, () => false)) {
         return { kind: "sessionHeld" };
       }
@@ -156,20 +203,54 @@ export function createDeckCommands(
     };
   }
 
-  /** Write `members` onto the team; if the deck refuses any of them, take
-   * back every one this call wrote. Whether all landed. */
-  function seat(wsId: string, teamId: string, members: readonly Member[]): boolean {
+  /** Write `members` onto the team, on `deck`; if it refuses any of them,
+   * or the workspace holds a pane under one's id already — another's, never
+   * written over — take back every one this call wrote, and only those.
+   * Once every one landed, what the person sees of them, by who asked for
+   * each (stage/landing), over the deck as it stood before them — on the
+   * same draft, so the view is written in the same step as the members, and
+   * the frame of the deck the step makes, prepared before the deck is
+   * written, is the frame of that view: a member's first size is read off
+   * it. And each fork's arrival after the member its landing names,
+   * declared on the draft: the queue tells the arrangement of it before
+   * the frames are prepared. Whether all landed. */
+  function seat(deck: DeckDraft, wsId: string, teamId: string, members: readonly Member[]): boolean {
+    const before = deck.getSnapshot();
     const written: string[] = [];
+    const takeBack = (): false => {
+      for (const pane of written) deck.closeAgent(wsId, pane);
+      return false;
+    };
     for (const member of members) {
-      actions.addAgentPane(wsId, paneOf(member, teamId));
-      const landed = findWorkspace(store.getSnapshot().workspaces, wsId)?.panes.find((pane) => pane.id === member.pane);
-      if (landed?.team.teamId !== teamId) {
-        for (const pane of [...written, member.pane]) actions.closeAgent(wsId, pane);
-        return false;
-      }
+      const ws = workspace(wsId, deck);
+      if (!ws || ws.panes.some((pane) => pane.id === member.pane)) return takeBack();
+      deck.addAgentPane(wsId, paneOf(member, teamId));
       written.push(member.pane);
+      const landed = workspace(wsId, deck)?.panes.find((pane) => pane.id === member.pane);
+      if (landed?.team.teamId !== teamId) return takeBack();
+    }
+    landOn(stageSteps(deck), wsId, before, members);
+    for (const member of members) {
+      const after = member.landing?.after;
+      if (after !== undefined) deck.arrive({ team: teamId, pane: member.pane, after });
     }
     return true;
+  }
+
+  /** `members` settled and seated on the team, on `deck`: why not, or null. */
+  function seatSettled(deck: DeckDraft, wsId: string, teamId: string, members: readonly Member[], seated: Seating): OwnerRefusal | null {
+    const refusal = settled(deck, wsId, teamId, members, seated);
+    if (refusal !== null) return refusal;
+    return seat(deck, wsId, teamId, members) ? null : { kind: "notTaken", what: "agent" };
+  }
+
+  /** The write of a step that seats `members` through `plan`: once it has
+   * landed, they are told as seated — after the write, never in its plan,
+   * which may be judged again on a deck written past the queue. */
+  async function seatWritten(members: readonly Member[], plan: (deck: DeckDraft) => OwnerRefusal | null): Promise<Outcome> {
+    const outcome = await written(plan);
+    if (outcome.kind === "applied") ports.seated(members.map((member) => member.pane));
+    return outcome;
   }
 
   async function addTeam(cmd: Extract<Cmd, { kind: "addTeam" }>): Promise<Outcome> {
@@ -179,7 +260,7 @@ export function createDeckCommands(
     for (const member of cmd.members) {
       const draft = paneDraftOf(member.draft);
       if (!draft) return rejected({ kind: "unreadable", what: "agent" });
-      members.push({ pane: member.pane, draft, roleId: null });
+      members.push({ pane: member.pane, draft, roleId: null, landing: landingOf(member.draft) });
     }
     if (findTeam(ws, cmd.team)) {
       // Asked again: the team is there. Unchanged only if its first members
@@ -189,28 +270,26 @@ export function createDeckCommands(
       if (missing.length === 0) return answer("unchanged");
       if (!teamTakes(ws, cmd.team, missing.length)) return rejected({ kind: "teamFull" });
       const seated = await seating(seatsOnTeam(ws, cmd.team), missing);
-      const refusal = settled(cmd.workspace, cmd.team, missing, seated);
-      if (refusal !== null) return rejected(refusal);
-      const before = store.revision();
-      return seat(cmd.workspace, cmd.team, missing) ? changed(before) : rejected({ kind: "notTaken", what: "agent" });
+      return seatWritten(missing, (deck) => seatSettled(deck, cmd.workspace, cmd.team, missing, seated));
     }
     const team = teamDraftOf(cmd.draft);
     if (!team) return rejected({ kind: "unreadable", what: "team" });
     // Judged before the team is drawn: it holds nobody yet.
     if (!teamTakes({ panes: [] }, cmd.team, members.length)) return rejected({ kind: "teamFull" });
     const seated = await seating([], members);
-    const refusal = settled(cmd.workspace, cmd.team, members, seated);
-    if (refusal !== null) return rejected(refusal);
-    const now = workspace(cmd.workspace);
-    if (!now) return rejected({ kind: "gone", what: "workspace" });
-    const before = store.revision();
-    actions.createTeam(cmd.workspace, { id: cmd.team, name: team.name, location: locationOf(now, cmd.place) });
-    const created = workspace(cmd.workspace);
-    if (!created || !findTeam(created, cmd.team) || !seat(cmd.workspace, cmd.team, members)) {
-      actions.dissolveTeam(cmd.workspace, cmd.team);
-      return rejected({ kind: "notTaken", what: created && findTeam(created, cmd.team) ? "agent" : "team" });
-    }
-    return changed(before);
+    return seatWritten(members, (deck) => {
+      const refusal = settled(deck, cmd.workspace, cmd.team, members, seated);
+      if (refusal !== null) return refusal;
+      const now = workspace(cmd.workspace, deck);
+      if (!now) return { kind: "gone", what: "workspace" };
+      deck.createTeam(cmd.workspace, { id: cmd.team, name: team.name, location: locationOf(now, cmd.place) });
+      const created = workspace(cmd.workspace, deck);
+      if (!created || !findTeam(created, cmd.team) || !seat(deck, cmd.workspace, cmd.team, members)) {
+        deck.dissolveTeam(cmd.workspace, cmd.team);
+        return { kind: "notTaken", what: created && findTeam(created, cmd.team) ? "agent" : "team" };
+      }
+      return null;
+    });
   }
 
   async function addPane(cmd: Extract<Cmd, { kind: "addPane" }>): Promise<Outcome> {
@@ -222,12 +301,9 @@ export function createDeckCommands(
     if (!draft) return rejected({ kind: "unreadable", what: "agent" });
     // The team's own cap, before the role is asked.
     if (teamFull(ws, cmd.team)) return rejected({ kind: "teamFull" });
-    const member: Member = { pane: cmd.pane, draft, roleId: null };
+    const member: Member = { pane: cmd.pane, draft, roleId: null, landing: landingOf(cmd.draft) };
     const seated = await seating(seatsOnTeam(ws, cmd.team), [member]);
-    const refusal = settled(cmd.workspace, cmd.team, [member], seated);
-    if (refusal !== null) return rejected(refusal);
-    const before = store.revision();
-    return seat(cmd.workspace, cmd.team, [member]) ? changed(before) : rejected({ kind: "notTaken", what: "agent" });
+    return seatWritten([member], (deck) => seatSettled(deck, cmd.workspace, cmd.team, [member], seated));
   }
 
   /** A member to the workspace's root team — the team made here under the
@@ -248,36 +324,40 @@ export function createDeckCommands(
       cmd.role !== null ? admission((await doors.admit(held, [cmd.role])).verdict) : (await doors.carry(held, seatOf(pane))).verdict;
     live();
     if (admitted.kind === "refused") return rejected(refusedFor(admitted.refusal));
-    const now = workspace(cmd.workspace);
-    if (!now) return rejected({ kind: "gone", what: "agent" });
-    const before = store.revision();
-    if (mints) {
-      actions.createTeam(cmd.workspace, { id: cmd.to, name: nextAutoTeamName(now), location: { kind: "attached", cwd: now.cwd } });
-    }
-    actions.joinTeam(cmd.workspace, cmd.pane, cmd.to, admitted.seat.address, admitted.seat.roleId);
-    const moved = workspace(cmd.workspace)?.panes.find((candidate) => candidate.id === cmd.pane)?.team.teamId === cmd.to;
-    if (!moved) {
-      if (mints) actions.dissolveTeam(cmd.workspace, cmd.to);
-      return rejected({ kind: "notTaken", what: "move" });
-    }
-    actions.resetPaneSession(cmd.workspace, cmd.pane);
-    return changed(before);
+    return written((deck) => {
+      const now = workspace(cmd.workspace, deck);
+      if (!now) return { kind: "gone", what: "agent" };
+      if (mints) {
+        deck.createTeam(cmd.workspace, { id: cmd.to, name: nextAutoTeamName(now), location: { kind: "attached", cwd: now.cwd } });
+      }
+      deck.joinTeam(cmd.workspace, cmd.pane, cmd.to, admitted.seat.address, admitted.seat.roleId);
+      const moved = workspace(cmd.workspace, deck)?.panes.find((candidate) => candidate.id === cmd.pane)?.team.teamId === cmd.to;
+      if (!moved) {
+        if (mints) deck.dissolveTeam(cmd.workspace, cmd.to);
+        return { kind: "notTaken", what: "move" };
+      }
+      deck.resetPaneSession(cmd.workspace, cmd.pane);
+      return null;
+    });
   }
 
-  function removeTeam(wsId: string, teamId: string): Outcome {
+  function removeTeam(wsId: string, teamId: string): Outcome | Promise<Outcome> {
     const ws = workspace(wsId);
     if (!ws || !findTeam(ws, teamId)) return answer("unchanged");
-    const before = store.revision();
-    for (const member of membersOf(ws, teamId)) actions.closeAgent(wsId, member.id);
-    actions.dissolveTeam(wsId, teamId);
-    return changed(before);
+    return through((deck) => {
+      const now = workspace(wsId, deck);
+      for (const member of now ? membersOf(now, teamId) : []) deck.closeAgent(wsId, member.id);
+      deck.dissolveTeam(wsId, teamId);
+    });
   }
 
-  /** One change through `act`, answered by whether the deck moved. */
-  function through(act: () => void): Outcome {
-    const before = store.revision();
-    act();
-    return changed(before);
+  /** One change through `act` on the draft, answered by whether the deck
+   * moved. */
+  function through(act: (deck: DeckDraft) => void): Promise<Outcome> {
+    return written((deck) => {
+      act(deck);
+      return null;
+    });
   }
 
   function carry(cmd: Cmd): Outcome | Promise<Outcome> {
@@ -286,49 +366,49 @@ export function createDeckCommands(
         if (workspace(cmd.workspace)) return answer("unchanged");
         const draft = workspaceDraftOf(cmd.draft);
         if (!draft) return rejected({ kind: "unreadable", what: "workspace" });
-        return through(() => actions.createWorkspace({ id: cmd.workspace, instance: createWorkspaceInstance(), ...draft, panes: [] }));
+        return through((deck) => deck.createWorkspace({ id: cmd.workspace, instance: createWorkspaceInstance(), ...draft, panes: [] }));
       }
       case "addTeam":
         return addTeam(cmd);
       case "retryTeam":
-        return through(() => actions.setTeamProvisioningError(cmd.workspace, cmd.team, null));
+        return through((deck) => deck.setTeamProvisioningError(cmd.workspace, cmd.team, null));
       case "settleTeam": {
         const branch = cmd.branch;
         if (branch === null) return rejected({ kind: "noBranch" });
-        return through(() => actions.resolveTeamProvisioning(cmd.workspace, cmd.team, { cwd: cmd.cwd, branch }));
+        return through((deck) => deck.resolveTeamProvisioning(cmd.workspace, cmd.team, { cwd: cmd.cwd, branch }));
       }
       case "failTeam":
-        return through(() => actions.setTeamProvisioningError(cmd.workspace, cmd.team, cmd.reason));
+        return through((deck) => deck.setTeamProvisioningError(cmd.workspace, cmd.team, cmd.reason));
       case "addPane":
         return addPane(cmd);
       case "movePane":
         return movePane(cmd);
       case "removePane":
         if (!workspace(cmd.workspace)?.panes.some((pane) => pane.id === cmd.pane)) return answer("unchanged");
-        return through(() => actions.closeAgent(cmd.workspace, cmd.pane));
+        return through((deck) => deck.closeAgent(cmd.workspace, cmd.pane));
       case "removeTeam":
         return removeTeam(cmd.workspace, cmd.team);
       case "removeWorkspace":
         if (!workspace(cmd.workspace)) return answer("unchanged");
-        return through(() => actions.closeWorkspace(cmd.workspace));
+        return through((deck) => deck.closeWorkspace(cmd.workspace));
       case "markArchived":
-        return through(() => actions.archiveWorkspace(cmd.workspace, cmd.panes));
+        return through((deck) => deck.archiveWorkspace(cmd.workspace, cmd.panes));
       case "settleArchive":
         // Put away, no longer being put away — owing, when the machine says
         // so, what its next launch tries again. Every agent the archive stops
         // the machine stops: no reap is ever owed.
-        return through(() => actions.settleArchive(cmd.workspace, { reaps: [], disarm: cmd.disarmOwed }));
+        return through((deck) => deck.settleArchive(cmd.workspace, { reaps: [], disarm: cmd.disarmOwed }));
       case "clearArchived":
-        return through(() => actions.restoreWorkspace(cmd.workspace));
+        return through((deck) => deck.restoreWorkspace(cmd.workspace));
       case "markSuspended":
         // The marker first; the tray entry only ever follows a marker that
         // landed.
-        return through(() => {
-          actions.suspendPanes(cmd.workspace, [cmd.pane]);
-          if (placement.suspendedToTray(cmd.pane)) actions.moveSuspendedToTray(cmd.workspace, cmd.pane);
+        return through((deck) => {
+          deck.suspendPanes(cmd.workspace, [cmd.pane]);
+          if (ports.suspendedToTray(cmd.pane)) deck.moveSuspendedToTray(cmd.workspace, cmd.pane);
         });
       case "clearSuspended":
-        return through(() => actions.requestPanesWake(cmd.workspace, [cmd.pane]));
+        return through((deck) => deck.requestPanesWake(cmd.workspace, [cmd.pane]));
       default:
         return rejected({ kind: "wrongOwner", command: cmd.kind });
     }
@@ -336,8 +416,9 @@ export function createDeckCommands(
 
   /** The caller's team as it stands when the step runs: the seat `target`
    * takes under `role`, asked of the catalog beside every other member as it
-   * sits, then written as one change — under the team's name as it is then
-   * — and answered by what landed. */
+   * sits, then written as one change through the deck's queue — under the
+   * team's name as it is then — and answered by what landed. A write the
+   * frames' fault kept from landing is not taken, its code logged. */
   async function reassign(workspaceId: string, caller: string, target: string, role: string): Promise<Reassigned> {
     const gone: Reassigned = { ok: false, refusal: { kind: "gone" } };
     const ws = workspace(workspaceId);
@@ -356,17 +437,23 @@ export function createDeckCommands(
     live();
     if (verdict.kind === "refused") return { ok: false, refusal: { kind: "refused", refusal: verdict.refusal } };
     if (verdict.kind === "power") return { ok: false, refusal: { kind: "power", refusal: verdict.refusal } };
-    const team = findTeam(workspace(workspaceId) ?? ws, teamId);
-    if (!team) return gone;
     // Only the target's seat is new; every other member keeps its own as it
     // is held — an address is what the board and mail know it by.
-    const written = verdict.seat;
-    const seatOn = (pane: Pane) => (pane.id === target ? written : { address: pane.team.role, roleId: pane.team.roleId });
+    const given = verdict.seat;
+    const seatOn = (pane: Pane) => (pane.id === target ? given : { address: pane.team.role, roleId: pane.team.roleId });
     const roster = members.map((pane) => ({ paneId: pane.id, role: seatOn(pane).address, roleId: seatOn(pane).roleId }));
-    actions.settleRoster(workspaceId, teamId, team.name, roster);
-    const landed = workspace(workspaceId)?.panes.find((pane) => pane.id === target)?.team;
-    if (landed?.teamId !== teamId || landed.role !== written.address || landed.roleId !== written.roleId) return { ok: false, refusal: { kind: "notTaken" } };
-    return { ok: true, role: written.address, roleId: written.roleId, team: { id: teamId, name: team.name } };
+    const done = await writes.write((deck): Reassigned => {
+      const team = findTeam(workspace(workspaceId, deck) ?? ws, teamId);
+      if (!team) return gone;
+      deck.settleRoster(workspaceId, teamId, team.name, roster);
+      const landed = workspace(workspaceId, deck)?.panes.find((pane) => pane.id === target)?.team;
+      if (landed?.teamId !== teamId || landed.role !== given.address || landed.roleId !== given.roleId) return { ok: false, refusal: { kind: "notTaken" } };
+      return { ok: true, role: given.address, roleId: given.roleId, team: { id: teamId, name: team.name } };
+    });
+    if (done.kind === "written") return done.value;
+    if (done.kind === "gone") throw new Disposed();
+    logFrameFault("the deck's owner wrote no role", done.fault);
+    return { ok: false, refusal: { kind: "notTaken" } };
   }
 
   return {

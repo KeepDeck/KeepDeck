@@ -1,4 +1,6 @@
+import type { ShapeAsk } from "./stage/afterShape";
 import type { TeamMenuItem } from "./teamMenuView";
+import type { LayoutMark } from "./workspaceCrumbView";
 
 /**
  * What the deck bar says about the stage's level, decided apart from the
@@ -19,6 +21,9 @@ export type BarLevel =
       /** Which team — a rename left open on one must not survive a switch. */
       teamId: string;
       name: string;
+      /** The mark beside the name while the person's own layout stands
+       * (`layoutMark`); null for the even grid. */
+      mark: LayoutMark | null;
       branch: string | null;
       canAddMember: boolean;
       /** The add control's tooltip, which is also where a refusal is explained. */
@@ -31,6 +36,8 @@ export type BarLevel =
       onSuspend(): void;
       onDisband(): void;
       onRetry(): void;
+      /** Ask the team's arrangement what a line of its shape asks. */
+      onShape(ask: ShapeAsk): void;
     };
 
 /** The bar's words for its level controls. */

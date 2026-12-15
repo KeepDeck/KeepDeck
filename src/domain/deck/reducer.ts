@@ -56,7 +56,7 @@ import {
   withDefaultSelection,
   type WorkspaceView,
 } from "./workspaceView";
-import { liveSpotlights, toggledSpotlight, withSpotlight } from "./spotlights";
+import { liveSpotlights, toggledSpotlight } from "./spotlights";
 
 export type { DeckAction } from "./reducerActions";
 export type { WorkspaceView, WorkspaceViewMap } from "./workspaceView";
@@ -147,17 +147,6 @@ function withView(
   return viewByWs === state.viewByWs ? state : { ...state, viewByWs };
 }
 
-/** `viewByWs` with the maximize of `paneId`'s grid in `ws` exited; every
- * other team's spotlight stays. */
-function dropSpotlightOf(
-  viewByWs: Record<string, WorkspaceView>,
-  ws: Workspace | undefined,
-  paneId: string,
-): Record<string, WorkspaceView> {
-  if (!ws) return viewByWs;
-  return setViewField(viewByWs, ws.id, "focus", withSpotlight(ws, viewByWs[ws.id]?.focus, paneId));
-}
-
 export function deckReducer(state: DeckState, action: DeckAction): DeckState {
   switch (action.type) {
     case "selectWorkspace": {
@@ -186,26 +175,15 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
     }
     case "addAgentPane": {
       const workspaces = addAgentPane(state.workspaces, action.id, action.pane);
-      // Only select it if it was actually appended (the cap wasn't hit).
+      // The deck only adds the pane: what the person sees of it — the
+      // selection, the maximize, the workspace on screen — is its landing's
+      // (presentation/stage/landing), by who asked for it, written in the
+      // same step by the deck's owner of the lifecycle's commands.
       const appended = workspaces
         .find((w) => w.id === action.id)
         ?.panes.some((p) => p.id === action.pane.id);
       if (!appended) return { ...state, workspaces };
       const ws = findWorkspace(workspaces, action.id);
-      // Select the appended pane, and exit any maximize so it isn't left
-      // hidden and invisible behind the old maximized pane (resolveFocus
-      // still points at the old pane) — the mirror of closeAgent's guard.
-      // Only when it lands on the OPEN team: a pane arriving on another
-      // team (an agent's team.add, a resume) is not laid out, and the
-      // person's view of the team in front of them must not move for it.
-      let viewByWs = state.viewByWs;
-      const onStage =
-        !!ws &&
-        stagePanes(ws, state.viewByWs[action.id]).some((pane) => pane.id === action.pane.id);
-      if (onStage) {
-        viewByWs = setViewField(viewByWs, action.id, "select", action.pane.id);
-        viewByWs = dropSpotlightOf(viewByWs, ws, action.pane.id);
-      }
       // A pane arriving WITH a session (journal resume) claims its record:
       // the reporter's later same-id re-report is a binding no-op, so this
       // is the transition that flips the row back to live.
@@ -216,7 +194,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
           boundEventFor(ws, action.pane, action.pane.session),
         );
       }
-      return { ...state, workspaces, viewByWs, journal };
+      return { ...state, workspaces, journal };
     }
     case "updateWorkspace": {
       // A refused edit changes nothing: the caller learns why from the same
@@ -345,34 +323,15 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
           ),
         );
       }
-      const next = current.filter((id) => id !== paneId);
-      let viewByWs = setViewField(
-        state.viewByWs,
-        wsId,
-        "minimized",
-        next.length > 0 ? next : undefined,
-      );
-      // Restoring: highlight it where it reappears on the grid, and exit its
-      // grid's maximize — a maximized OTHER pane would keep the restored one
-      // hidden the moment its chip disappears (the addAgentPane guard's reason).
-      viewByWs = setViewField(viewByWs, wsId, "select", paneId);
-      viewByWs = dropSpotlightOf(viewByWs, findWorkspace(state.workspaces, wsId), paneId);
-      return withView(state, viewByWs);
+      // Restoring only takes it off the list: what else a pane brought back
+      // changes — the selection, its grid's maximize — is the "back" of
+      // presentation (`stage/unhide.ts`).
+      return withView(state, unhidePaneView(state.viewByWs, wsId, "minimized", [paneId]));
     }
-    case "restoreSuspendedPane": {
-      const { wsId, paneId } = action;
-      const view = state.viewByWs[wsId];
-      if (!view?.suspendedTray?.includes(paneId)) return state;
-      let viewByWs = unhidePaneView(state.viewByWs, wsId, "suspendedTray", [paneId]);
-      // Manual minimize placement is independent and can coexist after a
-      // Grid→List suspend. Do not strand selection on a pane that remains
-      // hidden when Grid applies that marker.
-      if (!view?.minimized?.includes(paneId)) {
-        viewByWs = setViewField(viewByWs, wsId, "select", paneId);
-        viewByWs = dropSpotlightOf(viewByWs, findWorkspace(state.workspaces, wsId), paneId);
-      }
-      return withView(state, viewByWs);
-    }
+    case "restoreSuspendedPane":
+      // Only the tray placement comes off — a manual minimize is its own
+      // and stays; the rest of a "back" is presentation's (`stage/unhide.ts`).
+      return withView(state, unhidePaneView(state.viewByWs, action.wsId, "suspendedTray", [action.paneId]));
     case "selectPane":
       return withView(
         state,

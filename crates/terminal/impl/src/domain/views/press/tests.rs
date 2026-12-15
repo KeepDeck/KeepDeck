@@ -6,6 +6,7 @@ use keepdeck_vt::{LineNo, Mods, MouseAction, MouseButton, MouseEvent};
 
 use super::super::*;
 use crate::domain::frame::TextPoint;
+use crate::domain::layout::Measure;
 use crate::domain::links::{Found, Link, LinkKind};
 use crate::domain::pointer::{Action, Button, CursorKind, Hit, Pointer, TextHit};
 use crate::domain::selection::{Kind, Word, LINE_END};
@@ -40,14 +41,25 @@ fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
 
-/// The layout lists `listed`, each view at its size, taking input.
-fn laid(listed: Vec<(ViewId, Grid)>) -> Event {
+/// A hole that holds `grid` exactly on [`METRICS`]' cells, beside the
+/// track of a scrollbar of `style`.
+fn hole(grid: Grid, style: ScrollerStyle) -> Measure {
+    let cell = |px: u32| f64::from(px) / METRICS.scale;
+    Measure::Rect {
+        width: f64::from(grid.cols) * cell(METRICS.cell.width) + style.track(),
+        height: f64::from(grid.rows) * cell(METRICS.cell.height),
+    }
+}
+
+/// The layout lists `listed`, each view in a hole that holds its size
+/// beside a scrollbar of `style`, taking input.
+fn laid(style: ScrollerStyle, listed: Vec<(ViewId, Grid)>) -> Event {
     Event::Laid(
         listed
             .into_iter()
             .map(|(view, grid)| Listed {
                 view,
-                grid,
+                measure: hole(grid, style),
                 input: true,
             })
             .collect(),
@@ -92,7 +104,7 @@ fn shown(style: ScrollerStyle) -> Views {
     let mut views = Views::new(SIZE);
     on(&mut views, Event::Metrics(METRICS));
     on(&mut views, Event::Scroller(style));
-    let effects = on(&mut views, laid(vec![(V, SIZE)]));
+    let effects = on(&mut views, laid(style, vec![(V, SIZE)]));
     seat(&mut views, &effects);
     views
 }
@@ -457,7 +469,7 @@ fn the_person_s_input_clears_the_selection_and_the_deck_s_does_not() {
 fn a_resize_keeps_the_selection_and_a_copy_reads_it_at_the_new_width() {
     let mut views = selecting();
     let narrow = Grid { cols: 40, rows: 24 };
-    on(&mut views, laid(vec![(V, narrow)]));
+    on(&mut views, laid(ScrollerStyle::Legacy, vec![(V, narrow)]));
     assert_eq!(
         selection_of(&views).map(|s| s.range()),
         Some((point(3, 0), point(5, 2)))
@@ -784,7 +796,7 @@ fn thumbless() -> Views {
     let mut views = Views::new(SIZE);
     on(&mut views, Event::Metrics(METRICS));
     on(&mut views, Event::Scroller(ScrollerStyle::Overlay));
-    let effects = on(&mut views, laid(vec![(V, SIZE)]));
+    let effects = on(&mut views, laid(ScrollerStyle::Overlay, vec![(V, SIZE)]));
     seat_with(&mut views, &effects, None);
     views
 }
@@ -930,7 +942,7 @@ fn a_drag_past_a_hidden_view_scrolls_nothing() {
     on(&mut views, down(1, NONE, text(3, 5, 0)));
     on(&mut views, drag(text(26, 0, 3)));
     let (_, attempt) = timer(&views, dragging).expect("a tick owed");
-    on(&mut views, laid(Vec::new()));
+    on(&mut views, laid(ScrollerStyle::Legacy, Vec::new()));
     let effects = on(&mut views, Event::Dragging { view: V, attempt });
     assert!(effects.is_empty(), "{effects:?}");
     assert_eq!(views.rows[&V].owed, 0.0);
@@ -1091,9 +1103,29 @@ fn a_gliding_view_underlines_no_link_until_it_stops() {
 fn a_hidden_view_forgets_the_pointer_over_it() {
     let mut views = legacy();
     hover(&mut views, NONE, 10.0, true, false);
-    let effects = on(&mut views, laid(Vec::new()));
+    let effects = on(&mut views, laid(ScrollerStyle::Legacy, Vec::new()));
     assert_eq!(hovered(&effects), Some(Hover::default()));
-    let effects = on(&mut views, laid(vec![(V, SIZE)]));
+    let effects = on(&mut views, laid(ScrollerStyle::Legacy, vec![(V, SIZE)]));
+    assert!(draw_of(&effects).highlights.is_empty(), "no underline");
+    assert!(!asks_under(&effects));
+}
+
+#[test]
+fn a_view_that_comes_to_hold_no_whole_cell_forgets_the_pointer_over_it() {
+    let mut views = legacy();
+    hover(&mut views, NONE, 10.0, true, false);
+    // Listed still, in a hole under one row's 5 points.
+    let sliver = Listed {
+        view: V,
+        measure: Measure::Rect {
+            width: 400.0,
+            height: 4.9,
+        },
+        input: true,
+    };
+    let effects = on(&mut views, Event::Laid(vec![sliver]));
+    assert_eq!(hovered(&effects), Some(Hover::default()));
+    let effects = on(&mut views, laid(ScrollerStyle::Legacy, vec![(V, SIZE)]));
     assert!(draw_of(&effects).highlights.is_empty(), "no underline");
     assert!(!asks_under(&effects));
 }
@@ -1105,7 +1137,7 @@ fn without_input() -> Views {
     let mut views = legacy();
     let listed = Listed {
         view: V,
-        grid: SIZE,
+        measure: hole(SIZE, ScrollerStyle::Legacy),
         input: false,
     };
     on(&mut views, Event::Laid(vec![listed]));

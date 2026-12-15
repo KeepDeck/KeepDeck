@@ -33,6 +33,7 @@ import {
   type ForkPlanInput,
   type KeepDeckPlugin,
   type NormalizedUsage,
+  type PluginCommands,
   type PluginManifest,
   type PluginSessions,
   type ResumePlanInput,
@@ -50,6 +51,8 @@ export const STUB_PLUGIN_ID = "keepdeck.test-stub";
 /** The command the stub plugin registers, by its entry id: the registry
  * holds it as `<plugin id>.ping`. */
 export const STUB_COMMAND = "ping";
+/** The dock tab the stub plugin contributes, when told to. */
+const STUB_DOCK_TAB = "stub-tab";
 
 /** One plan a hook of the stub plugin was asked for, as the page asked it —
  * and whether the folder it is for stood when it was asked. */
@@ -85,6 +88,9 @@ export interface StubAgentControl {
    * it is at its prompt — from its terminal, as an agent's hook can before
    * the spawn's answer reaches the page. */
   startsWaiting: boolean;
+  /** The agent names its terminal by its size, at start and on each
+   * resize: how the page hears the size its terminal was given. */
+  sizes: boolean;
   /** The agent can resume a recorded conversation: its manifest says so,
    * and its plugin has the hook. Read once, at activation. */
   resumes: boolean;
@@ -94,6 +100,10 @@ export interface StubAgentControl {
   /** The process door the stub plugin was handed at activation — the app's
    * own, for a plugin's processes — once it is active. */
   sessions: PluginSessions | null;
+  /** The command door the stub plugin was handed at activation — a plugin
+   * calls the deck's commands through it for the person, as the voice
+   * does — once it is active. */
+  commands: PluginCommands | null;
   /** A spawn's plan cannot be built: its hook throws this, and the pane is
    * launched bare — the agent's bin, with no bridge to report through. */
   spawnPlanFails: string | null;
@@ -136,6 +146,10 @@ export interface StubAgentControl {
   /** The agent declares its history: the conversations its store holds,
    * which the deck's index reads. Read when the plugin is installed. */
   history: boolean;
+  /** The plugin contributes a tab of its own to the dock, as a plugin
+   * contributes one: the dock has something to show, docked beside the
+   * stage or floating over it. Read when the plugin is installed. */
+  dockTab: boolean;
 }
 
 /** What a stub's status report or record says: an edge by its own name and,
@@ -285,11 +299,17 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
     description: "The agent of the page's tests on the host harness.",
     // An agent's bin is run only under an exec capability that names it — and
     // the user's shell, which a plugin's own run (the Run plugin's) goes
-    // through; a history reads its store under a read capability, as a CLI's
-    // does.
-    capabilities: [{ kind: "exec", commands: ["node", "$SHELL"] }, ...(control.history ? [{ kind: "fs" as const, scope: "everywhere" as const }] : [])],
+    // through; a deck's command it calls for the person, under a commands
+    // capability that covers it, as the voice's; a history reads its store
+    // under a read capability, as a CLI's does.
+    capabilities: [
+      { kind: "exec", commands: ["node", "$SHELL"] },
+      { kind: "commands", execute: ["agent.focus"] },
+      ...(control.history ? [{ kind: "fs" as const, scope: "everywhere" as const }] : []),
+    ],
     contributes: {
       commands: [{ id: STUB_COMMAND, label: "Ping" }],
+      ...(control.dockTab && { dockTabs: [{ id: STUB_DOCK_TAB, label: "Stub" }] }),
       agents: [
         {
           id: STUB_AGENT,
@@ -314,7 +334,7 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
   const run = (output: SpawnPlanOutput, args: string[]) => {
     // A program gone from where the plan names it: the spawn finds nothing.
     output.command = control.programGone ? join(control.storeDir, "gone", "node") : process.execPath;
-    output.args = [program, ...args, ...(control.keepsStore ? ["--store", control.storeDir] : []), ...(control.deaf ? ["--deaf"] : []), ...(control.unbound ? ["--unbound"] : []), ...(control.startsWaiting ? ["--waiting"] : [])];
+    output.args = [program, ...args, ...(control.keepsStore ? ["--store", control.storeDir] : []), ...(control.deaf ? ["--deaf"] : []), ...(control.unbound ? ["--unbound"] : []), ...(control.startsWaiting ? ["--waiting"] : []), ...(control.sizes ? ["--sizes"] : [])];
   };
   /** The stub's search of its own store for a conversation's file — what a
    * CLI's rollout search is — for a pane's own conversation and for one its
@@ -337,8 +357,11 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
   const plugin: KeepDeckPlugin = {
     activate(ctx) {
       control.sessions = ctx.services.sessions;
+      control.commands = ctx.commands;
       // A command of its own, as a plugin registers one: the person's.
       ctx.commands.register({ id: STUB_COMMAND, title: "Answer pong", args: [], run: () => "pong" });
+      // Its dock tab, when it contributes one: a page of its own bundle.
+      if (control.dockTab) ctx.ui.registerDockTab({ id: STUB_DOCK_TAB, label: "Stub", iframe: "dock.html" });
       // What this activation says a turn starts with, and whether it speaks
       // of its turns at all: read once, as a plugin's version is.
       const turnStart = control.turnStartWord;

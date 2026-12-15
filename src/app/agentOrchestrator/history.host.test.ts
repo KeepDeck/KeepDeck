@@ -48,7 +48,7 @@ describe("a recorded conversation continued, on the host", () => {
       const d = await open();
       const { ws, paneId } = await d.agentUp();
       const team = d.pane(paneId).team.teamId;
-      const pane = minted(await d.runtime.orchestrator.resumeSession(ws.id, record({ yolo: true }), { role: "reviewer-1", yolo: false, team }));
+      const pane = minted(await d.runtime.orchestrator.resumeSession(ws.id, record({ yolo: true }), { role: "reviewer-1", yolo: false, team, asker: "agent" }));
       // One intent, the member the machine is to make: the override is the
       // person's, and it reaches the member.
       expect(continued(d)).toEqual({
@@ -57,7 +57,7 @@ describe("a recorded conversation continued, on the host", () => {
         landing: { kind: "team", team },
         source: { agent: STUB_AGENT, session: "s-1" },
         how: "resume",
-        member: { agentType: STUB_AGENT, role: "reviewer-1", session: { id: "s-1" } },
+        member: { agentType: STUB_AGENT, role: "reviewer-1", session: { id: "s-1" }, landing: { asker: "agent" } },
       });
       expect(await d.upAndBound(pane)).toBe("s-1");
       expect(d.pane(pane).team).toEqual({ teamId: team, role: "reviewer-1", roleId: null });
@@ -73,7 +73,7 @@ describe("a recorded conversation continued, on the host", () => {
       const shared = folder("shared");
       await d.teamUp("api", { kind: "existing", cwd: shared });
       const web = await d.teamUp("web", { kind: "existing", cwd: shared });
-      minted(await d.runtime.orchestrator.resumeSession(ws.id, record({ cwd: shared }), { team: web, role: "lead" }));
+      minted(await d.runtime.orchestrator.resumeSession(ws.id, record({ cwd: shared }), { team: web, role: "lead", asker: "agent" }));
       expect(continued(d).landing).toEqual({ kind: "team", team: web });
     });
 
@@ -82,7 +82,7 @@ describe("a recorded conversation continued, on the host", () => {
       const ws = await d.workspaceUp();
       const team = await d.teamUp("api", { kind: "root" });
       d.stub.resumePlanFails = "the plugin cannot open s-1";
-      const outcome = await d.runtime.orchestrator.resumeSession(ws.id, record(), { role: "lead", team });
+      const outcome = await d.runtime.orchestrator.resumeSession(ws.id, record(), { role: "lead", team, asker: "agent" });
       // The plan is the machine's to ask for: its failure is the step's,
       // and the member never lands.
       await host().until("the continue is over", () => d.settled());
@@ -96,7 +96,7 @@ describe("a recorded conversation continued, on the host", () => {
       const ws = await d.workspaceUp();
       const team = await d.teamUp("api", { kind: "root" });
       d.stub.rejectResumes = 2;
-      const pane = minted(await d.runtime.orchestrator.resumeSession(ws.id, record(), { role: "lead", team }));
+      const pane = minted(await d.runtime.orchestrator.resumeSession(ws.id, record(), { role: "lead", team, asker: "agent" }));
       await host().until("its agent rejected the conversation", () => d.launches(pane).length === 1 && d.slot(pane) === "exited", 15_000);
       // Heard as the window hears an exit: one quiet retry, on the same
       // conversation…
@@ -115,7 +115,7 @@ describe("a recorded conversation continued, on the host", () => {
       const before = { panes: d.workspace().panes, teams: d.workspace().teams };
       // The conversation runs in an agent already: the machine refuses a
       // second one into it.
-      const outcome = await d.runtime.orchestrator.resumeSession(ws.id, record({ sessionId: session }), { role: "impl-1", team: d.pane(paneId).team.teamId });
+      const outcome = await d.runtime.orchestrator.resumeSession(ws.id, record({ sessionId: session }), { role: "impl-1", team: d.pane(paneId).team.teamId, asker: "agent" });
       expect(outcome.kind).toBe("refused");
       expect({ panes: d.workspace().panes, teams: d.workspace().teams }).toEqual(before);
       // Nothing rose in it: the one process is the agent's own.
@@ -130,11 +130,11 @@ describe("a recorded conversation continued, on the host", () => {
       const target = folder("elsewhere");
       const team = await d.teamUp("api", { kind: "existing", cwd: target });
       const source = record({ cwd: folder("old"), transcriptPath: "/t/s-1.jsonl" });
-      const pane = minted(await d.runtime.orchestrator.forkSession(ws.id, source, { role: "lead", team }));
+      const pane = minted(await d.runtime.orchestrator.forkSession(ws.id, source, { role: "lead", team, asker: "agent" }));
       const intent = continued(d);
       expect(intent.how).toBe("fork");
       // The fork's new conversation arrives later, by its binding.
-      expect(intent.member).toEqual({ agentType: STUB_AGENT, role: "lead" });
+      expect(intent.member).toEqual({ agentType: STUB_AGENT, role: "lead", landing: { asker: "agent" } });
       expect(intent.landing).toEqual({ kind: "team", team });
       const conversation = await d.upAndBound(pane);
       expect(conversation).not.toBe("s-1");
@@ -152,7 +152,7 @@ describe("a recorded conversation continued, on the host", () => {
       const d = await open();
       const ws = await d.workspaceUp();
       const team = await d.teamUp("api", { kind: "existing", cwd: folder("elsewhere") });
-      const pane = minted(await d.runtime.orchestrator.forkSession(ws.id, record(), { role: "lead", team }));
+      const pane = minted(await d.runtime.orchestrator.forkSession(ws.id, record(), { role: "lead", team, asker: "agent" }));
       await d.upAndBound(pane);
       const plan = d.stub.plans.find((asked) => asked.hook === "fork");
       expect(plan && "transcriptPath" in plan.input).toBe(false);
@@ -163,7 +163,7 @@ describe("a recorded conversation continued, on the host", () => {
       const ws = await d.workspaceUp();
       const team = await d.teamUp("api", { kind: "existing", cwd: folder("elsewhere") });
       await d.upAndBound(await d.addAgent({ role: "lead", team }));
-      const pane = minted(await d.runtime.orchestrator.forkSession(ws.id, record(), { role: "reviewer-1", yolo: true, team }));
+      const pane = minted(await d.runtime.orchestrator.forkSession(ws.id, record(), { role: "reviewer-1", yolo: true, team, asker: "agent" }));
       expect(continued(d).landing).toEqual({ kind: "team", team });
       await d.upAndBound(pane);
       expect(d.pane(pane).team).toEqual({ teamId: team, role: "reviewer-1", roleId: null });
