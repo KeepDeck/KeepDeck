@@ -187,12 +187,25 @@ describe("agent doors — a member", () => {
       asker: "user",
     });
 
-    expect(await h.member({ role: "impl-1", session: { mode: "fork", handle } }, null)).toEqual({
+    // The team's directory as it stands now — not as the dialog saw it.
+    const making = setup({ ...workspace(), teams: [{ id: "team-1", name: "api", location: { kind: "provisioning", intent: { repo: "/repo", path: "/base/w", index: 2 } } }] });
+    expect(await making.member({ role: "impl-1", session: { mode: "fork", handle } })).toEqual({
       kind: "refused",
       door: "fork",
       message: "the team's directory is not there yet",
     });
-    expect(h.forkSession).toHaveBeenCalledTimes(1);
+    expect(making.forkSession).not.toHaveBeenCalled();
+  });
+
+  it("resumes only onto the directory the team works in now — a dialog opened before it moved is only advice", async () => {
+    const h = setup({ ...workspace(), teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo/b" } }] });
+    // The dialog still shows the team where the session was recorded.
+    expect(await h.member({ role: "impl-1", session: { mode: "resume", handle } }, "/repo")).toEqual({
+      kind: "refused",
+      door: "resume",
+      message: resumeBlockReason("elsewhere"),
+    });
+    expect(h.resumeSession).not.toHaveBeenCalled();
   });
 
   it("reports a continuation the machine refused, by the door it came through", async () => {
