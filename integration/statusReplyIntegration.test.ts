@@ -80,8 +80,10 @@ async function setup(dialect = dialects[0], prompt = true) {
   const released = vi.fn();
   let live = true;
   let tell: (fact: TerminalFact) => void = () => {};
+  let began: (paneId: string) => void = () => {};
   const channel = createAgentStatusChannel(deck, agents, tracker,
-    { state: () => ({ kind: live ? "live" : "exited", session: 9 }), subscribe: () => () => {}, canReport: () => true },
+    { state: () => ({ kind: live ? "live" : "exited", session: 9 }), subscribe: () => () => {}, canReport: () => true,
+      onSessionBegan(fn) { began = fn; return () => { began = () => {}; }; } },
     createPaneAttribution({ workspaces: () => deck.getSnapshot().workspaces, reports: () => true, swapSources: () => [] }),
     { subscribe: () => () => {} }, replies.answer, () => released,
     { subscribe(fn) { tell = fn; return () => { tell = () => {}; }; } });
@@ -104,7 +106,8 @@ async function setup(dialect = dialects[0], prompt = true) {
   tracker.subscribe(() => states.push(activity()?.state ?? "absent"));
   const send = () => manager.send({ roleId: null, team: [], from:{ paneId: "lead", workspaceId: "ws", label: "Lead", role: "lead", team: { id: "team-1" } },
     toPaneId: "pane", kind: "task", body: "Check the parser" });
-  return { tracker, activity, manager, reply, emit, program, states, send, resolve, reject,
+  const rebind = () => { tracker.sessionChanged("pane"); began("pane"); };
+  return { tracker, activity, manager, reply, emit, program, rebind, states, send, resolve, reject,
     released, channel, die: () => { live = false; } };
 }
 
@@ -139,6 +142,21 @@ describe("Codex terminal lifecycle", () => {
   const codex = {
     agent: "codex", status: present(activateCodex(null).status, "registered Codex status"), version: "0.177.4",
   };
+
+  it("keeps the active PTY record when /new binds after /goal starts, without replaying a result", async () => {
+    const h = await setup(codex);
+    h.emit("Stop", 110);
+    h.program("working", 120);
+    h.emit("SessionStart", 125);
+    h.rebind();
+    h.emit("PreModelRequest", 130, false, { kind: "sampling" });
+    h.emit("Stop", 140);
+    expect(h.activity()?.state).toBe("working");
+    h.program("done", 150);
+    expect(h.activity()?.state).toBe("done");
+    h.rebind();
+    expect(h.activity()?.state).toBe("started");
+  });
 
   it("announces once across automatic /goal turns and delivers mail at the intermediate Stop", async () => {
     const h = await setup(codex, false);

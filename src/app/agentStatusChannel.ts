@@ -42,6 +42,8 @@ export interface StatusDeclarationsPort {
  * change, whether one is dead — and whether it can speak at all. */
 export interface SessionLivenessPort {
   subscribe(listener: () => void): () => void;
+  /** After replacing a conversation inside the same terminal. */
+  onSessionBegan?(listener: (paneId: string) => void): () => void;
   state(paneId: string): { kind: PaneSessionState["kind"]; session?: SessionId | null };
   /** Whether the pane's process was launched able to report: its plan armed
    * the bridge (`planReports`). A bare launch (task-572) was not, and says
@@ -189,6 +191,18 @@ export function createAgentStatusChannel(
     },
   });
 
+  // A root record belongs to the PTY. It can beat both the spawn reply and
+  // the binding of a new conversation, which resets the plugin checkpoint.
+  // Keep only the live root, never replay a result into another conversation.
+  const roots = new Map<SessionId, { record: ProgramStatus; delivered: boolean }>();
+  function deliver(id: string, agentType: string, record: ProgramStatus): void {
+    const program = declaring.get(agentType)?.program;
+    if (!program) return;
+    if (record.app === program.app || (record.app === null && record.state === "clear")) {
+      tracker.report(id, new ProgramReport(agentType, record));
+    }
+  }
+
   // What a pane's process tells the tracker, in both directions.
   //
   // A dead process's activity is no longer a fact about the pane — clear
@@ -204,37 +218,48 @@ export function createAgentStatusChannel(
   // plan armed to report. `started` promises that a turn, when one comes,
   // will report itself, and an agent that reports nothing would read
   // "Started" through every turn it ever ran.
-  function syncProcesses(): void {
+  function syncProcesses(rebound?: string): void {
     // Metadata can exist before a published activity. Sweep the pane roster,
     // not the activity snapshot, or a restarted pane inherits the old mode.
     for (const workspace of deck.getSnapshot().workspaces) {
       for (const { id, agentType } of workspace.panes) {
-        const kind = sessions.state(id).kind;
+        const { kind, session } = sessions.state(id);
         if (kind === "exited" || kind === "failed") tracker.clear(id);
-        else if (kind === "live" && declaring.has(agentType) && sessions.canReport(id)) {
-          tracker.started(id);
+        else if (kind === "live" && declaring.has(agentType)) {
+          if (sessions.canReport(id)) tracker.started(id);
+          const root = session == null ? undefined : roots.get(session);
+          if (root && (!root.delivered || rebound === id)) {
+            root.delivered = true;
+            deliver(id, agentType, root.record);
+          }
         }
       }
     }
   }
-  const unsubscribeSessions = sessions.subscribe(syncProcesses);
+  const unsubscribeSessions = sessions.subscribe(() => syncProcesses());
+  const unsubscribeBegun = sessions.onSessionBegan?.(syncProcesses);
   syncProcesses();
 
   // PTY ids are unique per launch. Even a late fact from the same pane's
   // previous process cannot name its replacement. A bare launch can speak
   // this protocol without a bridge.
   const unsubscribePrograms = terminals?.subscribe((fact) => {
-    if (disposed || fact.kind !== "programStatus") return;
+    if (disposed) return;
+    if (fact.kind === "freed" || fact.kind === "fell") roots.delete(fact.session);
+    if (fact.kind !== "programStatus") return;
+    const { app, state, id: recordId, reason, progress } = fact;
+    const record = { app, state, id: recordId, reason, progress };
+    const root = { record, delivered: false };
+    if (recordId === null) {
+      if (state === "working" || state === "blocked") roots.set(fact.session, root);
+      else roots.delete(fact.session);
+    }
     for (const workspace of deck.getSnapshot().workspaces) {
       for (const { id, agentType } of workspace.panes) {
-        const program = declaring.get(agentType)?.program;
-        if (!program) continue;
         const process = sessions.state(id);
         if (process.kind !== "live" || process.session !== fact.session) continue;
-        const { app, state, id: recordId, reason, progress } = fact;
-        if (app === program.app || (app === null && state === "clear")) {
-          tracker.report(id, new ProgramReport(agentType, { app, state, id: recordId, reason, progress }));
-        }
+        root.delivered = true;
+        deliver(id, agentType, record);
         return;
       }
     }
@@ -280,7 +305,9 @@ export function createAgentStatusChannel(
       disposed = true;
       unsubscribeAgents();
       unsubscribeSessions();
+      unsubscribeBegun?.();
       unsubscribePrograms?.();
+      roots.clear();
       unsubscribeKeys();
       reports.dispose();
       for (const unregister of normalizerDisposers) unregister();
