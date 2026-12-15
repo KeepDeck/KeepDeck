@@ -5825,6 +5825,40 @@ fn a_conversation_continued_onto_a_team_starts_from_the_plan_its_own_prepare_mad
     assert!(sim.steps(pane).is_empty());
 }
 
+#[test]
+fn a_conversation_continued_by_name_is_not_carried_on_into_a_pane_that_has_another() {
+    for later in [false, true] {
+        let mut sim = Sim::starting(start_facts());
+        let ask = sim.intent(Intent::Continue { workspace: ws(), landing: Landing::Team { team: team("1") }, source: conversation(), how: Continuation::Resume, member: draft() });
+        let plan = sim.pending_matching(|cmd| matches!(cmd, Cmd::PrepareResume { .. })).remove(0).id;
+        sim.drive();
+        let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!("{:?}", sim.answer(ask)) };
+        let pane = minted.panes[0].0;
+        let manual = resumed_by(WakeOrigin::Manual);
+        let other = SessionKey { agent: "cli-a".into(), session: "s-2".into() };
+        let shown = |conversation| StartPane { conversation: Some(conversation), plan: Some(plan), ..start_pane("1", "/wt/kd-app-1") };
+        if later {
+            sim.facts(|facts| {
+                facts.panes.insert(PaneId(pane), shown(conversation()));
+            });
+            assert_eq!(sim.stage(pane), Some(&Stage::Built { plan, mode: manual.clone() }));
+            sim.pane_facts(pane, |fact| {
+                fact.input = 2;
+                fact.conversation = Some(other.clone());
+            });
+        } else {
+            sim.facts(|facts| {
+                facts.panes.insert(PaneId(pane), shown(other.clone()));
+            });
+        }
+        assert_eq!(sim.stage(pane), Some(&Stage::Held { cause: Hold::PlanFailed { mode: manual } }), "later: {later}");
+        assert!(sim.steps(pane).is_empty(), "later: {later}: neither the old conversation nor a fresh start");
+        let run = sim.row(pane).map(|row| row.run).expect("its row");
+        let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(pane), run });
+        assert_eq!(sim.refusal(retry), Some(Refusal::NotFound), "later: {later}: only a new choice brings it up");
+    }
+}
+
 /// A fork onto a team made for it at the workspace's root.
 fn fork_onto_a_new_team() -> Intent {
     Intent::Continue {
@@ -5892,6 +5926,34 @@ fn a_forked_pane_the_page_shows_only_once_bound_starts_from_the_forks_plan_alone
     assert_eq!(sim.stage(pane), Some(&Stage::AwaitPlan { plan, mode: PlanMode::Fork }));
     assert_eq!(sim.cause(pane), Cause::PreparedPlan);
     assert!(sim.carried.iter().all(|cmd| !is_probe(cmd) && !is_plan(cmd)) && sim.steps(pane).is_empty(), "nothing else is built for it");
+}
+
+#[test]
+fn a_forks_plan_is_not_taken_again_for_another_instance_of_its_pane() {
+    let (mut sim, _, pane) = forking_onto_a_new_team();
+    let plan = sim.pending_matching(|cmd| matches!(cmd, Cmd::Fork { .. })).remove(0).id;
+    sim.drive_leaving(&|cmd| matches!(cmd, Cmd::ReportBinding { .. }));
+    sim.pane_facts(pane, |fact| fact.plan = Some(plan));
+    assert_eq!(sim.stage(pane), Some(&Stage::Built { plan, mode: PlanMode::Fork }));
+    sim.pane_facts(pane, |fact| fact.instance = "ws-a#2".into());
+    assert_eq!(sim.stage(pane), Some(&Stage::Held { cause: Hold::PlanFailed { mode: PlanMode::Fork } }), "the same key, made for the last instance");
+    assert!(sim.steps(pane).is_empty() && sim.carried.iter().all(|cmd| !is_plan(cmd)));
+}
+
+#[test]
+fn another_instance_of_a_restarted_pane_is_owed_nothing_of_the_restart() {
+    let mut sim = Sim::starting(start_facts());
+    sim.pane_facts(1, |pane| pane.conversation = Some(conversation()));
+    sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh });
+    sim.drive_leaving(&is_wake);
+    let clear = sim.steps(1).remove(0).id;
+    sim.pane_facts(1, |pane| {
+        pane.instance = "ws-a#2".into();
+        pane.conversation = Some(SessionKey { agent: "cli-a".into(), session: "s-2".into() });
+    });
+    assert!(!sim.state.ops.contains_key(&clear.op), "its step is taken back");
+    assert!(sim.steps(1).is_empty(), "nothing of the restart is asked of the new instance: {:?}", sim.steps(1));
+    assert_eq!(sim.row(1).and_then(|row| row.debt), None);
 }
 
 #[test]
@@ -6097,6 +6159,15 @@ fn a_restart_over_a_pane_put_down_marks_it_asked_for_and_resumes_it_its_way() {
     assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::PlanFailed { mode: manual } }), "the restart waits to be asked again, not put back down");
     assert_eq!(sim.row(1).and_then(|row| row.debt), Some(Debt::Restart { by, mode: RestartMode::Resume }));
     assert!(sim.steps(1).is_empty());
+    // Its conversation is not the one it was built for any more: asked
+    // again, it is decided anew, and an ask while that is out joins it.
+    sim.pane_facts(1, |pane| pane.conversation = Some(SessionKey { agent: "cli-a".into(), session: "s-2".into() }));
+    let run = sim.row(1).map(|row| row.run).expect("its row");
+    let first = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run });
+    let step = sim.accepted_op(first);
+    assert!(is_probe(&sim.state.ops[&step].sent[0].cmd), "looked at anew, its marker waking: {:?}", sim.state.ops[&step].sent[0].cmd);
+    let second = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run });
+    assert_eq!(sim.accepted_op(second), step, "the second ask joins the step the first one sent");
 }
 
 #[test]

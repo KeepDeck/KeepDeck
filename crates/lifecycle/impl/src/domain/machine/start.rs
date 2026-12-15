@@ -423,6 +423,7 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
 fn prepare(row: Option<&StartRow>, fact: &StartPane, cwd: &Dir) -> Decision {
     let debt = row.and_then(|row| row.debt);
     let restart = matches!(debt, Some(Debt::Restart { .. }));
+    let chosen = chose(row);
     let person = matches!(debt, Some(Debt::Manual | Debt::Restart { .. })) || matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
     let waking = matches!(fact.idle, StartIdle::Waking { .. });
     let stage = row.map_or(&Stage::Check, |row| &row.stage);
@@ -450,7 +451,7 @@ fn prepare(row: Option<&StartRow>, fact: &StartPane, cwd: &Dir) -> Decision {
         // A restore gone fresh no longer comes back to what it was.
         Stage::Build { mode: PlanMode::Fresh } if waking => then(Cause::Ready, NextStart::SetWake(WakeEdit::ClearIdle)),
         // A conversation the pane no longer has is not carried on.
-        Stage::Build { mode } if !fits(mode, fact) => then(Cause::Ready, NextStart::Move(Stage::Check)),
+        Stage::Build { mode } if !fits(mode, fact) => then(Cause::Ready, NextStart::Move(again(stage, Some(fact), chosen))),
         Stage::Build { mode } => then(Cause::Ready, NextStart::Prepare(mode.clone())),
         Stage::Prepared { mode, result: PlanResult::Ready { plan } } => {
             if waking {
@@ -468,10 +469,10 @@ fn prepare(row: Option<&StartRow>, fact: &StartPane, cwd: &Dir) -> Decision {
         Stage::Prepared { mode: PlanMode::Resume { origin: WakeOrigin::Restore, .. }, .. } if !person => then(Cause::Ready, NextStart::Move(Stage::Build { mode: PlanMode::Fresh })),
         Stage::Prepared { mode: PlanMode::Resume { .. }, .. } if waking && !restart => then(Cause::WakeFailed, NextStart::Move(Stage::Held { cause: Hold::WakeFailed })),
         Stage::Prepared { mode, .. } => then(Cause::PlanFailed, NextStart::Move(Stage::Held { cause: Hold::PlanFailed { mode: mode.clone() } })),
-        // Built while the page still holds that plan; one it let go of is
-        // made again the same way.
-        Stage::Built { plan, .. } if fact.plan == Some(*plan) => wait(Cause::Ready),
-        Stage::Built { .. } => then(Cause::Ready, NextStart::Move(again(stage, fact))),
+        // Built while the page still holds that plan, for a pane it still
+        // fits; one it let go of is made again the same way.
+        Stage::Built { plan, mode } if fact.plan == Some(*plan) && fits(mode, fact) => wait(Cause::Ready),
+        Stage::Built { .. } => then(Cause::Ready, NextStart::Move(again(stage, Some(fact), chosen))),
         Stage::Held { cause } => {
             let held = match cause {
                 Hold::MissingDir { .. } => Cause::MissingDir,
@@ -519,17 +520,25 @@ fn asked_by(mode: &PlanMode, person: bool) -> PlanMode {
 }
 
 /// Where a start goes back to when what it found or made counts no more,
-/// the pane as `fact` has it now: a plan of its own is made again the same
-/// way — a conversation it carries on is not traded for a fresh one — while
-/// the pane still has that conversation here; a fork's, which nothing here
-/// makes again, holds the pane until the person asks; anything else is
-/// looked at anew.
-fn again(stage: &Stage, fact: &StartPane) -> Stage {
+/// the pane as `fact` has it now — none: another instance of it. A plan of
+/// its own is made again the same way while it still fits the pane: a
+/// conversation it carries on is not traded for a fresh one. A plan nothing
+/// here decides again — a fork's, a conversation the person `chosen` to
+/// continue — holds the pane until the person chooses anew. Anything else
+/// is looked at anew.
+fn again(stage: &Stage, fact: Option<&StartPane>, chosen: bool) -> Stage {
     match mode_of(stage) {
         Some(PlanMode::Fork) => Stage::Held { cause: Hold::PlanFailed { mode: PlanMode::Fork } },
-        Some(mode) if fits(mode, fact) => Stage::Build { mode: mode.clone() },
+        Some(mode) if fact.is_some_and(|fact| fits(mode, fact)) => Stage::Build { mode: mode.clone() },
+        Some(mode @ PlanMode::Resume { .. }) if chosen => Stage::Held { cause: Hold::PlanFailed { mode: mode.clone() } },
         _ => Stage::Check,
     }
+}
+
+/// The conversation the row's plan carries on was chosen by name — by the
+/// operation that seated the pane with it — not read from the pane's facts.
+fn chose(row: Option<&StartRow>) -> bool {
+    row.is_some_and(|row| row.debt == Some(Debt::Seated))
 }
 
 /// The way the stage's plan is made, once it has one.
@@ -573,6 +582,8 @@ fn continued(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPa
         Some(Forked::Bound { .. }) | None => {}
     }
     match stage {
+        // Made for a conversation the pane no longer has: not taken.
+        Some(stage @ Stage::AwaitPlan { mode, .. }) if !fits(mode, fact) => Some(then(Cause::PreparedPlan, NextStart::Move(again(stage, Some(fact), chose(row))))),
         Some(Stage::AwaitPlan { plan, mode }) if fact.plan == Some(*plan) => Some(then(Cause::Ready, NextStart::Move(Stage::Built { plan: *plan, mode: mode.clone() }))),
         Some(Stage::AwaitPlan { .. }) => Some(wait(Cause::PreparedPlan)),
         _ => None,
@@ -707,13 +718,18 @@ fn withdraw(state: &mut State, row: Option<StartRow>) {
 /// found or made for it — or what held it — counts no more.
 fn cancel(state: &mut State, pane: PaneId) {
     let (Some(fact), Some(row)) = (state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)), state.starts.rows.get(&pane)) else { return };
-    // Another instance is another pane: nothing of the last one carries over.
+    // Another instance is another pane: what the last one was owed goes, and
+    // nothing made for it carries over.
     let same = row.target.as_ref().is_some_and(|target| target.workspace == fact.workspace && target.instance == fact.instance);
     let stage = match &row.stage {
         Stage::Held { .. } => Stage::Check,
-        stage if same => again(stage, fact),
-        _ => Stage::Check,
+        stage => again(stage, same.then_some(fact), chose(Some(row))),
     };
+    if !same {
+        if let Some(row) = state.starts.rows.get_mut(&pane) {
+            row.debt = None;
+        }
+    }
     reset(state, pane, |_| stage);
 }
 
@@ -978,15 +994,15 @@ pub fn wake(state: &mut State, ask: AskId, pane: PaneId, fx: &mut Fx) {
 
 /// The person asks again for the plan of the attempt `run` whose build
 /// failed: built again, as before — for the pane as it is now, and its way
-/// only while that way still fits it. Asked while that build is out, the ask
-/// joins it; any other attempt, one not held by its plan, or a fork's plan,
-/// which only its fork makes, is not found.
+/// only while that way still fits it. Asked while a step of that attempt is
+/// out, the ask joins it; any other attempt, one not held by its plan, a
+/// fork's plan, which only its fork makes, or a conversation chosen by name
+/// that the pane no longer has, is not found.
 pub fn retry_plan(state: &mut State, ask: AskId, pane: PaneId, run: RunId, fx: &mut Fx) {
     let Some(known) = state.starts.rows.get(&pane).filter(|row| row.run == run).cloned() else {
         return fx.answer(ask, Answer::refused(Refusal::NotFound));
     };
-    let building = known.step.filter(|step| state.ops.get(step).and_then(|op| op.sent.first()).is_some_and(|sent| matches!(sent.cmd, Cmd::PreparePlan { .. })));
-    if let Some(step) = building {
+    if let Some(step) = known.step {
         return fx.answer(ask, Answer::Accepted { op: step, minted: Minted::default() });
     }
     let Stage::Held { cause: Hold::PlanFailed { mode } } = &known.stage else {
@@ -996,9 +1012,14 @@ pub fn retry_plan(state: &mut State, ask: AskId, pane: PaneId, run: RunId, fx: &
     if *mode == PlanMode::Fork {
         return fx.answer(ask, Answer::refused(Refusal::NotFound));
     }
-    // Built again for the pane as it is now, its way only while it still fits.
+    // Built again for the pane as it is now, its way only while it still
+    // fits; a conversation chosen by name and gone waits for a new choice.
     let still = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).is_some_and(|fact| fits(mode, fact));
-    let stage = if still { Stage::Build { mode: mode.clone() } } else { Stage::Check };
+    let stage = match (still, chose(Some(&known))) {
+        (true, _) => Stage::Build { mode: mode.clone() },
+        (false, true) => return fx.answer(ask, Answer::refused(Refusal::NotFound)),
+        (false, false) => Stage::Check,
+    };
     let row = StartRow { stage, target: None, wait_seq: None, ..known.clone() };
     let decision = judge(state, pane, Some(&row));
     match ask_step(state, pane, row, &decision) {
