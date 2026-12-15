@@ -226,7 +226,10 @@ describe("the start steps, as the machine commands them", () => {
     await carry(open, OPEN);
     const report = { workspace: "ws-a", pane: "pane-1", run: 4, open: OPEN, code: null, postbackMark: 2, postbacks: 5 };
     expect(steps.exitReport("pane-1", null)).toEqual(report);
-    expect(steps.exitReport("pane-1", null)).toEqual(report);
+    // Told again once a word came in and with another code: as it first
+    // ended.
+    vi.mocked(ports.postbacks).mockReturnValue(6);
+    expect(steps.exitReport("pane-1", 1)).toEqual(report);
   });
 
   it("forgets a launch whose slot holds another once the next launch is handed over", async () => {

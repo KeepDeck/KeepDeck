@@ -94,8 +94,8 @@ export interface StartSteps {
   /** The pane's process ended with `code`: the report of the launch the
    * machine opened it under, or none for a process the machine did not
    * open — or one its slot no longer holds. The same end told again while
-   * the slot still holds its launch is reported again under that launch:
-   * the machine answers it as it did. */
+   * the slot still holds its launch is the same report, read as it first
+   * ended: the machine answers it as it did. */
   exitReport(pane: string, code: number | null): ExitReport | null;
 }
 
@@ -117,7 +117,7 @@ function start(result: StartResult): Outcome {
 export function createStartSteps(ports: StartStepPorts): StartSteps {
   /** Each launch handed over, by pane, until its end is reported: what it
    * is reported under. */
-  const launches = new Map<string, { workspace: string; run: RunId; open: CommandId; postbackMark: number }>();
+  const launches = new Map<string, { workspace: string; run: RunId; open: CommandId; postbackMark: number; ended?: ExitReport }>();
 
   /** The step goes on: its command is the machine's, its target the pane's
    * — and, for a step of a size, the pane's size still measured from the
@@ -248,7 +248,10 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
         launches.delete(pane);
         return null;
       }
-      return { workspace: launch.workspace, pane, run: launch.run, open: launch.open, code, postbackMark: launch.postbackMark, postbacks: ports.postbacks(pane) };
+      // Read once, as it ended: told again, the same report, whatever was
+      // said or counted since.
+      launch.ended ??= { workspace: launch.workspace, pane, run: launch.run, open: launch.open, code, postbackMark: launch.postbackMark, postbacks: ports.postbacks(pane) };
+      return launch.ended;
     },
   };
 }
