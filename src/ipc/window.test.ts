@@ -4,7 +4,7 @@ const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({}) }));
 
-import { pointerInWindow, pointerOnWindow } from "./window";
+import { doubleClickInterval, pointerInWindow, pointerOnWindow } from "./window";
 
 /** Pins the wire contract with src-tauri/src/pointer.rs: the command names it
  * registers, and what each answers. */
@@ -25,5 +25,13 @@ describe("window pointer ipc", () => {
     expect(invoke).toHaveBeenCalledWith("pointer_on_window");
     invoke.mockResolvedValueOnce(null);
     await expect(pointerOnWindow()).resolves.toBeNull();
+  });
+
+  it("doubleClickInterval invokes double_click_interval and passes its milliseconds through", async () => {
+    invoke.mockResolvedValueOnce(750);
+    await expect(doubleClickInterval()).resolves.toBe(750);
+    expect(invoke).toHaveBeenCalledWith("double_click_interval");
+    invoke.mockResolvedValueOnce(null);
+    await expect(doubleClickInterval()).resolves.toBeNull();
   });
 });

@@ -1343,6 +1343,31 @@ describe("DeckStage — the teams level", () => {
     }
   });
 
+  it("opens nothing for a click on the name still waiting once a rename begins, or once the layer may no longer hold the keyboard", () => {
+    render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
+    vi.useFakeTimers();
+    try {
+      const name = () => present(card("team-1").querySelector<HTMLButtonElement>(".team-card__open"), "the team's name");
+      // A rename begun from the card's menu inside the window.
+      act(() => void name().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+      act(() => present(card("team-1").querySelector<HTMLButtonElement>("button[aria-label='Team api actions']"), "the api menu").click());
+      act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][1].click());
+      act(() => vi.advanceTimersByTime(DOUBLE_CLICK_WINDOW_MS));
+      expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
+      const field = present(card("team-1").querySelector<HTMLInputElement>(".team-card__rename"), "the rename field");
+      act(() => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+      // A dialog over the stage — or its workspace off screen — inside the
+      // window.
+      act(() => void name().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+      render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } }, keyboardFocusEnabled: false });
+      act(() => vi.advanceTimersByTime(DOUBLE_CLICK_WINDOW_MS));
+      expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("renames inline from the menu: Enter commits the trimmed draft to the team by id", () => {
     render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
     act(() => present(card("team-1").querySelector<HTMLButtonElement>("button[aria-label='Team api actions']"), "the button[aria-label='Team api actions'] element").click());

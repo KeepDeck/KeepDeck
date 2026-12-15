@@ -409,6 +409,7 @@ fn compose<R: tauri::Runtime>(
             app_info,
             pointer::pointer_in_window,
             pointer::pointer_on_window,
+            pointer::double_click_interval,
             app_updater::app_update_check,
             app_updater::app_update_install,
             app_updater::app_update_discard,

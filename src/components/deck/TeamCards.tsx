@@ -107,6 +107,7 @@ export function TeamCards({
           key={card.id}
           card={card}
           rename={rename}
+          live={keyboardFocusEnabled && inline.editing === null}
           onEnter={onEnter}
           onAddMember={onAddMember}
           onDisband={onDisband}
@@ -123,6 +124,7 @@ export function TeamCards({
 function TeamCard({
   card,
   rename,
+  live,
   onEnter,
   onAddMember,
   onDisband,
@@ -133,6 +135,9 @@ function TeamCard({
 }: {
   card: TeamCardView;
   rename: InlineRename;
+  /** The layer may hold the keyboard and no rename is under way: a click on
+   * the name may open the team. */
+  live: boolean;
   onEnter(teamId: string): void;
   onAddMember(teamId: string): void;
   onDisband(teamId: string): void;
@@ -152,8 +157,9 @@ function TeamCard({
   });
   const editing = rename.editing === card.id;
   // The name opens on a click that stood alone: a double click on it is a
-  // rename, and the team it would open covers the card it renames.
-  const openByName = useSingleClick(() => onEnter(card.id));
+  // rename, and the team it would open covers the card it renames. One still
+  // waiting opens nothing once a rename begins or the layer goes.
+  const openByName = useSingleClick(() => onEnter(card.id), live);
   return (
     <article
       className={card.className}
