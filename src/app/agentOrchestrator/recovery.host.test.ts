@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { callsOf, commandsHeard, useHost } from "../../testing/host/host";
+import { answersTo, callsOf, commandsHeard, useHost } from "../../testing/host/host";
 import { quitAfter, startDeck, type Deck } from "../../testing/host/deck";
 import type { StubAgentControl } from "../../testing/host/stubPlugin";
 import { paneBody } from "../../domain/deck/paneBody";
@@ -393,8 +393,11 @@ describe("a plan that failed to build, on the host", () => {
     const now = view().planFailed[paneId];
     expect(now.run).toEqual(shown.run);
     expect(now.build).not.toEqual(shown.build);
+    const late = host().tape.length;
     d.runtime.orchestrator.retryPlanBuild(paneId, shown);
-    await aWhile();
+    await host().until("the late click answered", () => answersTo(host(), "lifecycle_intent", late).length === 1, 15_000);
+    expect(callsOf(host(), "lifecycle_intent", late)).toEqual([{ intent: expect.objectContaining({ kind: "retryPlan", run: shown.run, failedBuild: shown.build }) }]);
+    expect(answersTo(host(), "lifecycle_intent", late)).toEqual([{ kind: "answered", answer: { kind: "refused", refusal: { kind: "notFound" } } }]);
     await host().until("settled", () => d.settled());
     expect(commandsHeard(host(), "preparePlan", mark)).toHaveLength(1);
     expect(view().planFailed[paneId]).toEqual(now);
