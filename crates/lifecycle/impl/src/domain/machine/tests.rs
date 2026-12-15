@@ -6,7 +6,7 @@ use super::snapshot::{snapshot, Due, Operations, PanePhase, Snapshot, TeamGates,
 use super::*;
 use crate::domain::command::{Cmd, Outcome, Revision, Why};
 use crate::domain::journal::{Discard, Entry, Step, Target, Work};
-use crate::domain::model::{self, Answer, Consent, Continuation, Draft, Folder, Intent, Landing, Place, Refusal, SessionKey, Site};
+use crate::domain::model::{self, Answer, Consent, Continuation, Draft, Folder, Intent, Landing, Place, Refusal, RestartMode, SessionKey, Site};
 use crate::domain::world::{DeckFacts, PaneFacts, TeamAt, TeamAtFacts, TeamFacts, WorkspaceFacts};
 use keepdeck_fsm::Work as Owe;
 use serde_json::json;
@@ -477,7 +477,7 @@ fn a_stop_releases_a_pane_that_has_no_session() {
 #[test]
 fn only_a_restart_releases_its_pane_in_place() {
     for (intent, in_place) in [
-        (Intent::Restart { workspace: ws(), pane: PaneId(1) }, true),
+        (Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume }, true),
         (Intent::Suspend { workspace: ws(), pane: PaneId(1) }, false),
         (close_agent(1), false),
     ] {
@@ -589,7 +589,7 @@ fn only_a_workspace_s_close_releases_its_plugins() {
         (disband("1", consent_for_team_1()), vec![]),
         (close_agent(1), vec![]),
         (Intent::Suspend { workspace: ws(), pane: PaneId(1) }, vec![]),
-        (Intent::Restart { workspace: ws(), pane: PaneId(1) }, vec![]),
+        (Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume }, vec![]),
     ] {
         let mut sim = Sim::booted();
         sim.close(intent.clone());
@@ -874,11 +874,11 @@ fn the_first_capture_leads_and_the_next_hears_already_closing_or_busy() {
     assert_eq!(sim.refusal(member), Some(Refusal::AlreadyClosing));
     let twice = sim.close(disband("1", Consent::default()));
     assert_eq!(sim.refusal(twice), Some(Refusal::AlreadyClosing));
-    let restart = sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(2) });
+    let restart = sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(2), mode: RestartMode::Resume });
     assert_eq!(sim.refusal(restart), Some(Refusal::AlreadyClosing));
 
     let mut sim = Sim::booted();
-    sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(3) });
+    sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(3), mode: RestartMode::Resume });
     let suspend = sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(3) });
     assert_eq!(sim.refusal(suspend), Some(Refusal::Busy));
 }
@@ -1608,7 +1608,7 @@ fn making_intents() -> Vec<(&'static str, Intent)> {
         ("a fork onto a team", continued(Landing::Team { team: team("1") }, Continuation::Fork)),
         ("a fork onto a new team", continued(new_team("n3"), Continuation::Fork)),
         ("a start fresh", Intent::Relocate { workspace: ws(), pane: PaneId(1), root: team("n4"), role: None }),
-        ("a restart", Intent::Restart { workspace: ws(), pane: PaneId(1) }),
+        ("a restart", Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume }),
         ("a suspend", Intent::Suspend { workspace: ws(), pane: PaneId(1) }),
         ("a retry of a team whose creation failed", Intent::Retry { workspace: ws(), team: team("p") }),
         ("a resume of a suspended agent", Intent::Resume { workspace: ws(), pane: PaneId(2) }),
@@ -2038,7 +2038,7 @@ fn a_launch_is_refused_exactly_when_the_snapshot_shows_its_pane_its_team_or_its_
             landed
         })),
         ("a pane being restarted", (W::Live, T::Live, P::Restarting), Box::new(|sim| {
-            sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(1) });
+            sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume });
             PaneId(1)
         })),
         ("a pane being suspended", (W::Live, T::Live, P::Suspending), Box::new(|sim| {
@@ -2204,7 +2204,7 @@ fn a_launch_whose_session_never_registered_leaves_its_pane_free_once_the_wait_ru
     let mut sim = Sim::booted();
     let Answer::Leased { permit } = lease(&mut sim, 2, "/wt/kd-app-1") else { panic!() };
     let Answer::Admitted { attempt } = admit(&mut sim, permit, 2, "/wt/kd-app-1") else { panic!() };
-    let restart = sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(2) });
+    let restart = sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(2), mode: RestartMode::Resume });
     let op = *sim.state.ops.keys().next().unwrap();
     let cancel = Effect::Cancel { op, attempts: vec![attempt] };
     for _ in 0..3 {
@@ -3486,7 +3486,7 @@ fn forked_onto_a_team_of_its_own(site: Site) -> (Sim, OpId, PaneId, Option<Dir>)
 fn a_restart_over_an_unbound_forks_pane_ends_and_the_fork_finishes_on_the_relaunch() {
     let (mut sim, op, pane) = forked_up_to_its_binding();
 
-    let restart = sim.intent(Intent::Restart { workspace: ws(), pane });
+    let restart = sim.intent(Intent::Restart { workspace: ws(), pane, mode: RestartMode::Resume });
     sim.drive_leaving(&|cmd| matches!(cmd, Cmd::ReportBinding { .. }));
     assert!(matches!(sim.answer(restart), Some(Answer::Accepted { .. })));
     assert!(sim.carried.contains(&Cmd::Release { workspace: ws(), pane, in_place: true }), "the relaunch is let go: {:?}", sim.carried);
@@ -4339,7 +4339,7 @@ fn a_pane_of_an_archived_workspace_is_not_restarted_suspended_or_resumed() {
     sim.intent(Intent::Archive { workspace: ws() });
     sim.drive();
     for intent in [
-        Intent::Restart { workspace: ws(), pane: PaneId(1) },
+        Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume },
         Intent::Suspend { workspace: ws(), pane: PaneId(2) },
         Intent::Resume { workspace: ws(), pane: PaneId(1) },
     ] {
@@ -4636,7 +4636,7 @@ fn an_archived_workspace_being_closed_is_leaving_at_every_door() {
 #[test]
 fn a_restart_a_suspend_a_resume_and_a_start_fresh_in_a_workspace_being_archived_hear_archived() {
     let intents = [
-        ("a restart", Intent::Restart { workspace: ws(), pane: PaneId(1) }),
+        ("a restart", Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume }),
         ("a suspend", Intent::Suspend { workspace: ws(), pane: PaneId(1) }),
         ("a resume", Intent::Resume { workspace: ws(), pane: PaneId(2) }),
         ("a start fresh", Intent::Relocate { workspace: ws(), pane: PaneId(1), root: team("n4"), role: None }),

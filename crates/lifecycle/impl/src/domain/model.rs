@@ -55,6 +55,18 @@ pub enum Continuation {
     Fork,
 }
 
+/// How a restarted pane comes back: on the conversation it holds, or fresh,
+/// its conversation let go. A restart an older page asked names none, and
+/// keeps the conversation: resumed when the pane holds one, else fresh.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum RestartMode {
+    Fresh,
+    #[default]
+    Resume,
+}
+
 /// The team a continued conversation lands on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -148,7 +160,12 @@ pub enum Intent {
     CloseWorkspace { workspace: WorkspaceId, consent: Consent },
     Archive { workspace: WorkspaceId },
     Restore { workspace: WorkspaceId },
-    Restart { workspace: WorkspaceId, pane: PaneId },
+    Restart {
+        workspace: WorkspaceId,
+        pane: PaneId,
+        #[serde(default)]
+        mode: RestartMode,
+    },
     /// A checkout nobody holds goes. `discard`: the person agreed to lose its
     /// uncommitted work — without it, a checkout found dirty is not removed.
     RemoveUnheld {
@@ -456,8 +473,16 @@ mod tests {
 
         assert!(Intent::CloseAgent { workspace: ws(), pane: PaneId(1), consent: Consent::default() }.journaled());
         assert!(Intent::RemoveUnheld { workspace: ws(), path: Dir::new("/repo/wt"), tag: None, discard: false }.journaled());
-        assert!(!Intent::Restart { workspace: ws(), pane: PaneId(1) }.journaled(), "a restart keeps no entry");
+        assert!(!Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh }.journaled(), "a restart keeps no entry");
         assert!(!Intent::Seat { workspace: ws(), team: team(), member: draft() }.journaled());
+    }
+
+    #[test]
+    fn a_restart_carries_how_the_pane_comes_back_and_an_older_pages_keeps_its_conversation() {
+        let fresh = json!({ "kind": "restart", "workspace": "ws-a1", "pane": "pane-1", "mode": "fresh" });
+        assert_eq!(serde_json::from_value::<Intent>(fresh).unwrap(), Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh });
+        let older = json!({ "kind": "restart", "workspace": "ws-a1", "pane": "pane-1" });
+        assert_eq!(serde_json::from_value::<Intent>(older).unwrap(), Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume });
     }
 
     #[test]

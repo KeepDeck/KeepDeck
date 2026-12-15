@@ -314,7 +314,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     async restart(wsId, paneId, mode) {
       const pane = findPane(workspaces(), wsId, paneId);
       if (!pane) return GONE;
-      const outcome = await ask({ kind: "restart", workspace: wsId, pane: paneId });
+      const outcome = await ask({ kind: "restart", workspace: wsId, pane: paneId, mode });
       if (outcome.kind === "accepted") {
         // A fresh start forgets the conversation; a resume keeps it, and the
         // funnel builds its plan once the old process is over — a plan built

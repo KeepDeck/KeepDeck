@@ -20,7 +20,7 @@ use keepdeck_lifecycle::domain::journal::{Discard, Step};
 use keepdeck_lifecycle::domain::machine::queries::close_workspace_offer;
 use keepdeck_lifecycle::domain::machine::snapshot::snapshot;
 use keepdeck_lifecycle::domain::machine::{update, work, Effect, Event, Kind, LaunchOwner, LeaseAsk, Load, State, TearPhase, Timer, Warning};
-use keepdeck_lifecycle::domain::model::{Answer, Consent, Continuation, Draft, Intent, Landing, Place, Refusal, SessionKey, Site};
+use keepdeck_lifecycle::domain::model::{Answer, Consent, Continuation, Draft, Intent, Landing, Place, Refusal, RestartMode, SessionKey, Site};
 use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
 use keepdeck_lifecycle_api::SessionId;
 use std::cell::RefCell;
@@ -327,7 +327,7 @@ impl World {
             10 => Intent::CloseWorkspace { workspace, consent: self.consent() },
             11 => Intent::Archive { workspace },
             12 => Intent::Restore { workspace },
-            13 => Intent::Restart { workspace, pane: self.any_pane() },
+            13 => Intent::Restart { workspace, pane: self.any_pane(), mode: RestartMode::Resume },
             14 => Intent::RemoveUnheld { workspace, path: dir("/repo/wt/orphan"), tag: None, discard: false },
             _ if self.rng.chance(50) => Intent::Suspend { workspace, pane: self.any_pane() },
             _ => Intent::Resume { workspace, pane: self.any_pane() },

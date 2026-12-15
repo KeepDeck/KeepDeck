@@ -493,7 +493,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             answer_op(&mut op, fx, Answer::Accepted { op: id, minted: Minted::default() });
             state.ops.insert(id, op);
         }
-        Intent::Restart { workspace, pane } => pause(state, ask, workspace, pane, model::Teardown::Restart, fx),
+        Intent::Restart { workspace, pane, .. } => pause(state, ask, workspace, pane, model::Teardown::Restart, fx),
         Intent::Suspend { workspace, pane } => pause(state, ask, workspace, pane, model::Teardown::Suspend, fx),
         Intent::Resume { workspace, pane } => {
             let Some(row) = state.world.panes.get(&pane).filter(|row| row.workspace == workspace) else {
