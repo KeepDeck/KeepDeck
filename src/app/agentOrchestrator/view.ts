@@ -51,8 +51,8 @@ export interface RunViewStore {
    * [`clearNotes`] on purpose — a start that came good says nothing about a
    * refusal the person was shown. */
   clearStartup(paneId: string): boolean;
-  /** Forget the page's own notes for one pane; `true` when anything was
-   * there. */
+  /** Forget what the page noted of the person's earlier asks for one pane —
+   * not the start under way; `true` when anything was there. */
   clearNotes(paneId: string): boolean;
   /** Re-mount this pane's terminal: a restart bumps its mount generation.
    * Publishes, because a generation nobody was told about re-mounts nothing —
@@ -145,10 +145,10 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
     clearStartup: (paneId) => startup.delete(paneId),
     clearNotes(paneId) {
       // The person asks anew: what an earlier ask's build said is not this
-      // one's.
+      // one's. A start still under way is not an ask's: its note goes when
+      // its process paints or ends, asked about or not.
       let changed = failures.delete(paneId);
       changed = refused.delete(paneId) || changed;
-      changed = startup.delete(paneId) || changed;
       return changed;
     },
     bumpEpoch(paneId) {
