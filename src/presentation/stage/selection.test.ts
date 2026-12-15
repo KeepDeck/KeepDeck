@@ -149,9 +149,15 @@ describe("deckTransition — the deck's transition with its selection settled in
     expect(selectedAfter(start, { type: "toggleMinimize", wsId: "a", paneId: "a-3" })).toBe("a-2");
   });
 
-  it("hands the same state back for a transition that changed nothing", () => {
+  it("hands the same state back for a transition that changed nothing — a refused landing writes no selection", () => {
     const start = deckOn({ ...ON_TEAM_2, select: "a-2" });
-    expect(deckTransition(start, { type: "openTeam", wsId: "a", teamId: "team-9" })).toBe(start);
     expect(deckTransition(start, { type: "selectPane", wsId: "a", paneId: "a-2" })).toBe(start);
+    // Nothing selected on team-2: a team that is not there, a workspace
+    // that is not, or one already there, refused — none settles a's.
+    const bare = deckOn(ON_TEAM_2);
+    expect(deckTransition(bare, { type: "openTeam", wsId: "a", teamId: "team-9" })).toBe(bare);
+    const archived = { ...bare, workspaces: bare.workspaces.map((ws) => (ws.id === "b" ? { ...ws, archived: { at: AT, phase: "archived" as const } } : ws)) };
+    expect(deckTransition(archived, { type: "selectWorkspace", id: "b" })).toBe(archived);
+    expect(deckTransition(bare, { type: "createWorkspace", workspace: teamedWorkspace("b", ["b-1"]), at: AT })).toBe(bare);
   });
 });

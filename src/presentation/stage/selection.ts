@@ -41,14 +41,15 @@ function settledBy(next: DeckState, action: DeckAction): { wsId: string; landing
 
 /** `action` taken on `state` (`deckReducer`), and the selection of the
  * workspace it settles (`settledBy`) put among the panes the stage shows
- * after it (`shownSelection`). A landing settles it though the deck stood
- * as it asks — the team opened again, its workspace on screen already; any
- * other transition that changed nothing hands the same state back, as does
+ * after it (`shownSelection`). The team open opened again is a landing
+ * though the deck stood as it asks; any other transition that changed
+ * nothing — a refused one among them — hands the same state back, as does
  * a landing whose selection stands. */
 export function deckTransition(state: DeckState, action: DeckAction): DeckState {
   const next = deckReducer(state, action);
   const settled = settledBy(next, action);
-  if (settled === null || (next === state && !settled.landing)) return next;
+  const reopened = action.type === "openTeam" && state.viewByWs[action.wsId]?.teamOpen === action.teamId;
+  if (settled === null || (next === state && !reopened)) return next;
   const ws = findWorkspace(next.workspaces, settled.wsId);
   if (ws === undefined) return next;
   const view = next.viewByWs[settled.wsId];
