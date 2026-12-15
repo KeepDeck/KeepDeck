@@ -624,13 +624,16 @@ fn a_workspace_s_close_restored_at_boot_asks_again_only_the_release_it_had_sent(
     assert!(sim.state.ops.is_empty(), "the close ran to its end: {:?}", sim.state.ops);
     assert_eq!(plugins_released(&sim), vec![]);
 
-    let sent = CommandId { op: OpId(7), index: 0 };
-    let unanswered = crate::domain::journal::Sent {
-        command: crate::domain::command::Command { id: sent, cmd: Cmd::ReleasePlugins { workspace: ws() } },
-        settled: false,
+    // Sent after a pane's release that was answered: it keeps its place.
+    let journaled = |index, cmd, settled| crate::domain::journal::Sent {
+        command: crate::domain::command::Command { id: CommandId { op: OpId(7), index }, cmd },
+        settled,
         rejected: None,
     };
-    let mut sim = Sim::booted_with(deck(), vec![close(vec![unanswered])]);
+    let sent = CommandId { op: OpId(7), index: 1 };
+    let answered = journaled(0, Cmd::Release { workspace: ws(), pane: PaneId(1), in_place: false }, true);
+    let unanswered = journaled(1, Cmd::ReleasePlugins { workspace: ws() }, false);
+    let mut sim = Sim::booted_with(deck(), vec![close(vec![answered, unanswered])]);
     let due: Vec<CommandId> = sim.pending_matching(|cmd| matches!(cmd, Cmd::ReleasePlugins { .. })).into_iter().map(|due| due.id).collect();
     assert_eq!(due, vec![sent], "under its own id");
     sim.drive();

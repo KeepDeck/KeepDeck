@@ -208,7 +208,24 @@ describe("a plugin's terminal", () => {
     const first = await started(r);
     const second = await started(r);
     r.session.release = vi.fn(() => Promise.reject(new Error("the core is gone")));
-    await expect(r.sessions.releaseWorkspace(WS_A.id)).rejects.toThrow("the core is gone");
+    // The other terminal's release is slow to be answered.
+    const slow = await r.deps.open.mock.results[1].value;
+    let free = () => {};
+    slow.release = vi.fn(
+      () =>
+        new Promise<"freed">((resolve) => {
+          free = () => {
+            r.said.push("release 13");
+            resolve("freed");
+          };
+        }),
+    );
+    let over = false;
+    const releasing = r.sessions.releaseWorkspace(WS_A.id).finally(() => (over = true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(over).toBe(false);
+    free();
+    await expect(releasing).rejects.toThrow("the core is gone");
     expect(r.said).toContain("release 13");
     expect(r.sessions.terminalOf("p.run", first.id)).toBeNull();
     expect(r.sessions.terminalOf("p.run", second.id)).toBeNull();

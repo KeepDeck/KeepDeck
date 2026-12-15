@@ -115,7 +115,8 @@ describe("a plugin's own processes, on the host", () => {
       await host().until("the close is settled", () => d.settled(), 15_000);
       expect(callsOf(host(), "pty_release")).toEqual([{ session: t.session }]);
       // The machine's command came first, the release next, and the
-      // command's answer once the release was answered.
+      // command's answer once the release was answered — sent again, while
+      // a snapshot still shows it due, with the same outcome.
       const id = commandId(host(), "releasePlugins");
       const tape = host().tape;
       const heard = tape.findIndex(({ way, line }) => way === "← host" && line.includes('"kind":"releasePlugins"'));
@@ -123,15 +124,16 @@ describe("a plugin's own processes, on the host", () => {
       const answers = tape.flatMap(({ way, line }, at) => {
         if (way !== "page →" || !line.includes('"cmd":"lifecycle_applied"')) return [];
         const args: unknown = Reflect.get(JSON.parse(line), "args");
-        return typeof args === "object" && args !== null && JSON.stringify(Reflect.get(args, "id")) === id ? [at] : [];
+        return typeof args === "object" && args !== null && JSON.stringify(Reflect.get(args, "id")) === id ? [{ at, outcome: JSON.stringify(Reflect.get(args, "outcome")) }] : [];
       });
       const call = String(Reflect.get(JSON.parse(tape[releasing].line), "id"));
       const freedAt = tape.findIndex(({ way, line }) => way === "← host" && line.startsWith(`{"id":${call},`));
       expect(heard).toBeGreaterThanOrEqual(0);
       expect(heard).toBeLessThan(releasing);
-      expect(answers).toHaveLength(1);
+      expect(answers.length).toBeGreaterThanOrEqual(1);
+      expect(new Set(answers.map(({ outcome }) => outcome))).toEqual(new Set([JSON.stringify({ kind: "applied", revision: null })]));
       expect(freedAt).toBeGreaterThan(releasing);
-      expect(answers[0]).toBeGreaterThan(freedAt);
+      expect(answers[0].at).toBeGreaterThan(freedAt);
     });
   });
 });
