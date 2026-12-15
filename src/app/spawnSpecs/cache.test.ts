@@ -59,11 +59,11 @@ const adopting: AgentContribution = {
 };
 
 describe("subscribeSpawnSpecs — the cache tells its readers", () => {
-  // Tested against the REAL module deliberately. The orchestrator's own suite
-  // replaces this module with a fake, so nothing there can prove a writer
-  // notifies — and the writers reached through an await are exactly the ones
-  // that silently did not, leaving a resumed pane with a live process and a
-  // view that never learned its plan existed.
+  // Tested here, writer by writer: the orchestrator's own suite only sees a
+  // plan it built reach a launch, so nothing there can prove each writer
+  // notifies — and the writers reached through an await are exactly the
+  // ones that silently did not, leaving a resumed pane with a live process
+  // and a view that never learned its plan existed.
   let registered: Disposable[] = [];
   let heard: number;
   let stop: () => void;
