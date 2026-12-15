@@ -54,6 +54,9 @@ keepdeck-terminal = { path = "../crates/terminal/impl" }
 keepdeck-terminal-api = { path = "../crates/terminal/api" }
 keepdeck-vt = { path = "../crates/keepdeck-vt" }
 keepdeck-git = { path = "../crates/keepdeck-git" }
+# The helper processes the app starts outside its terminals — a bounded run,
+# a plugin's rpc server — each in its own group, stopped at the exit.
+keepdeck-proc = { path = "../crates/keepdeck-proc" }
 keepdeck-fsm-runtime = { path = "../crates/keepdeck-fsm-runtime" }
 keepdeck-lifecycle = { path = "../crates/lifecycle/impl" }
 keepdeck-lifecycle-api = { path = "../crates/lifecycle/api" }
