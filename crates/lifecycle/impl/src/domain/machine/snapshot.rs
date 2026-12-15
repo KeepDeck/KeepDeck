@@ -4,6 +4,7 @@
 //! There is no second channel: a command is in the snapshot until its owner
 //! answers, a deck command until it is durable or rejected.
 
+use super::boot::Boot;
 use super::{capture, Forgotten, Kind, State, TearPhase};
 use crate::domain::command::{Cmd, Owner};
 use crate::domain::ids::{CommandId, OpId, PaneId, TeamId, WorkspaceId};
@@ -101,9 +102,9 @@ pub struct Snapshot {
 /// (`Answer::Booted`'s `finishing`), and is in `open` until it is over — its
 /// work, and the removal of its entry from the journal, done. Such an
 /// operation below the bound and not open is over, whatever its answer was:
-/// that it ended says nothing of how. A number below the bound that names
-/// none of them — an earlier launch's, or an entry the boot did not restore
-/// — says nothing.
+/// that it ended says nothing of how. Before the boot, every entry on the
+/// journal is open. A number below the bound that names none of them — an
+/// earlier launch's, or an entry the boot did not restore — says nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
@@ -246,6 +247,18 @@ pub fn snapshot(state: &State) -> Snapshot {
         gates,
         panes,
         commands,
-        operations: Operations { begun_below: OpId(state.next.op.upcoming()), open: state.ops.keys().copied().collect() },
+        operations: operations(state),
     }
+}
+
+/// The operations of this launch, as `Operations` says them: before the
+/// boot, the journal's entries are not restored yet, and are open.
+fn operations(state: &State) -> Operations {
+    let mut open: Vec<OpId> = state.ops.keys().copied().collect();
+    if let Boot::Waiting { journal } = &state.boot {
+        open.extend(journal.iter().map(|entry| entry.op));
+        open.sort();
+        open.dedup();
+    }
+    Operations { begun_below: OpId(state.next.op.upcoming()), open }
 }

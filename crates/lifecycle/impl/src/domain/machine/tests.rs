@@ -3933,6 +3933,7 @@ fn an_operation_refused_once_begun_is_over_only_once_its_entry_is_gone() {
     assert_eq!(snapshot(&sim.state).operations.open, [op]);
 }
 
+/// Open from the start: before the boot restores it, as it finishes.
 #[test]
 fn an_operation_restored_from_the_journal_is_open_until_it_ends() {
     let close = Entry {
@@ -3950,6 +3951,9 @@ fn an_operation_restored_from_the_journal_is_open_until_it_ends() {
         commands: vec![],
         done: vec![],
     };
+    let waiting = snapshot(&Sim::new(vec![close.clone()]).state).operations;
+    assert!(OpId(7) < waiting.begun_below, "{waiting:?}");
+    assert_eq!(waiting.open, [OpId(7)], "before the boot");
     let mut sim = Sim::booted_with(deck(), vec![close]);
     let operations = snapshot(&sim.state).operations;
     assert!(OpId(7) < operations.begun_below, "{operations:?}");

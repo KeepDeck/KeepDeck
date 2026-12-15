@@ -7,8 +7,8 @@ import type { OpId } from "./OpId";
  * (`Answer::Booted`'s `finishing`), and is in `open` until it is over — its
  * work, and the removal of its entry from the journal, done. Such an
  * operation below the bound and not open is over, whatever its answer was:
- * that it ended says nothing of how. A number below the bound that names
- * none of them — an earlier launch's, or an entry the boot did not restore
- * — says nothing.
+ * that it ended says nothing of how. Before the boot, every entry on the
+ * journal is open. A number below the bound that names none of them — an
+ * earlier launch's, or an entry the boot did not restore — says nothing.
  */
 export type Operations = { begunBelow: OpId, open: Array<OpId>, };
