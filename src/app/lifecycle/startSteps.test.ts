@@ -23,7 +23,7 @@ function rig() {
     claimed: vi.fn(() => Promise.resolve()),
     measure: vi.fn((): ReturnType<StartStepPorts["measure"]> => Promise.resolve({ kind: "answered", size: { kind: "ready", grid: { cols: 120, rows: 40 } } })),
     slotFree: vi.fn(() => true),
-    launch: vi.fn(() => ({ postbackMark: 2 })),
+    launch: vi.fn((): { postbackMark: number } | null => ({ postbackMark: 2 })),
     opened: vi.fn((): CommandId | null => OPEN),
     postbacks: vi.fn(() => 5),
     registry: vi.fn((): ReturnType<StartStepPorts["registry"]> => Promise.resolve("absent")),
@@ -145,7 +145,27 @@ describe("the start steps, as the machine commands them", () => {
     expect(await carry(open, OPEN)).toEqual(stale(7));
     await carry(fresh, PLAN);
     expect(await carry(open, OPEN)).toEqual({ kind: "start", result: { kind: "handedOff", open: OPEN } });
-    expect(ports.launch).toHaveBeenCalledWith({ pane: "pane-1", cwd: "/wt/kd-app-1", cols: 120, rows: 40, permit: 11, owner: { kind: "pane", pane: "pane-1" }, open: OPEN });
+    expect(ports.launch).toHaveBeenCalledWith({
+      workspace: "ws-a",
+      pane: "pane-1",
+      cwd: "/wt/kd-app-1",
+      cols: 120,
+      rows: 40,
+      permit: 11,
+      owner: { kind: "pane", pane: "pane-1" },
+      open: OPEN,
+      origin: null,
+    });
+  });
+
+  it("marks a resumed launch with whose resume it is now, and is stale when nothing was there to open", async () => {
+    const { ports, steps, carry } = rig();
+    await carry(fresh, PLAN);
+    const resumed: Cmd = { kind: "openPane", target: TARGET, plan: PLAN, mode: { kind: "resume", source: SOURCE, origin: "manual", retry: false }, permit: 11, owner: { kind: "pane", pane: "pane-1" }, dir: "/wt/kd-app-1", cols: 120, rows: 40, epoch: 3 };
+    vi.mocked(ports.launch).mockReturnValueOnce(null);
+    expect(await carry(resumed, OPEN)).toEqual(stale(7));
+    expect(ports.launch).toHaveBeenLastCalledWith(expect.objectContaining({ origin: "manual" }));
+    expect(steps.exitReport("pane-1", 1)).toBeNull();
   });
 
   it("reports a launch's end under what the machine opened it as, while its slot still holds it", async () => {

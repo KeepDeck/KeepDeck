@@ -1,0 +1,305 @@
+/**
+ * StartFacts: what the page knows of bringing its panes up, as the lifecycle
+ * machine decides starts on it — one whole set, read in one breath from the
+ * deck, the catalog, the launch context and policy, the plan cache, the
+ * session slots and what first sizes are measured from. A set is numbered
+ * only when it differs from the last one made, its number aside; so the
+ * same facts never make a second set.
+ *
+ * Two versions per pane move on their own: `input`, with what its plan is
+ * built from as the deck holds it — its agent, where it runs, its
+ * conversation, its mode — and not with its slot, its plan being ready, its
+ * marker, or the machine's own clearing of its conversation; and
+ * `sizeEpoch`, with whatever its first size is measured from.
+ *
+ * The sender hands the machine each newer set, one at a time: the latest
+ * one held until the machine's snapshot says it took it, sent again after
+ * a wait that grows while it does not. It sends nothing while the machine
+ * holds no facts of the page — the handshake brings the first set.
+ */
+import { paneBranch, paneExecutionCwd, paneResumeSessionId, remoteEndpointOf, type DeckState, type Pane, type PaneIdle, type Workspace } from "../../domain/deck";
+import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
+import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
+import type { SessionKey } from "../../ipc/generated/lifecycle/SessionKey";
+import type { Slot } from "../../ipc/generated/lifecycle/Slot";
+import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
+import type { StartIdle } from "../../ipc/generated/lifecycle/StartIdle";
+import type { StartPane } from "../../ipc/generated/lifecycle/StartPane";
+import type { StartTarget } from "../../ipc/generated/lifecycle/StartTarget";
+import type { PaneSessionState } from "../ptyManager";
+
+/** A value's JSON with every object's keys in order: two values the
+ * machine reads as the same write the same, however they were built. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, inner: unknown) =>
+    inner !== null && typeof inner === "object" && !Array.isArray(inner)
+      ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : inner,
+  );
+}
+
+/** Whether two facts read the same to the machine. */
+export function sameFact(a: unknown, b: unknown): boolean {
+  return canonical(a) === canonical(b);
+}
+
+/** A pane's marker, as the machine reads it. */
+export function startIdleOf(idle: PaneIdle | undefined): StartIdle {
+  if (!idle) return { kind: "ready" };
+  switch (idle.reason) {
+    case "parked":
+      return { kind: "parked" };
+    case "suspended":
+      return { kind: "suspended", at: idle.at };
+    case "waking":
+      return { kind: "waking", origin: idle.origin, from: idle.from ? (idle.from.reason === "parked" ? { kind: "parked" } : { kind: "suspended", at: idle.from.at }) : null };
+  }
+}
+
+/** The conversation a pane would come back to, as the machine names it. */
+export function conversationOf(pane: Pane): SessionKey | null {
+  const session = paneResumeSessionId(pane);
+  return session === null ? null : { agent: pane.agentType, session };
+}
+
+/** A pane's slot as the machine reads it: a process of a launch the machine
+ * opened, named by that open. One the machine did not open is no launch of
+ * its own — whether it still runs, the machine's sessions say. */
+export function slotOf(state: PaneSessionState, open: CommandId | null): Slot {
+  if (open === null) return { kind: "empty" };
+  switch (state.kind) {
+    case "none":
+      return { kind: "empty" };
+    case "starting":
+      return { kind: "starting", open };
+    case "live":
+      return { kind: "live", open, session: state.session };
+    case "exited":
+      return { kind: "exited", open, session: state.session };
+    case "failed":
+      return { kind: "failed", open };
+  }
+}
+
+/** The page's facts of its panes, as the newest set made of them. */
+export interface StartFactsPort {
+  /** The newest set's number. */
+  seq(): number;
+  /** `target` still names its pane as the newest set shows it: the same
+   * workspace life, and the same inputs its plan is built from. */
+  names(target: StartTarget): boolean;
+  /** What the pane's first size is measured from, as the newest set shows
+   * it; none for a pane it does not show. */
+  sizeEpoch(pane: string): number | null;
+}
+
+/** A start step's answer when it is not to go on — stale, as of the newest
+ * facts: its command is not the machine's any more, or its target is not
+ * the pane the facts show. None while it goes on. */
+export function staleStep(facts: Pick<StartFactsPort, "names" | "seq">, due: boolean, target: StartTarget): Outcome | null {
+  return due && facts.names(target) ? null : { kind: "start", result: { kind: "stale", seq: facts.seq() } };
+}
+
+export interface StartFactsSources {
+  deck: { getSnapshot(): DeckState; revision(): number };
+  /** The agent catalog has loaded. */
+  catalogReady(): boolean;
+  /** The agents the catalog has. */
+  agents(): ReadonlySet<string>;
+  /** The launch context plans are built in is known. */
+  contextReady(): boolean;
+  parkOnLaunch(): boolean;
+  /** What `pane`'s first size is measured from: a key that moves when it
+   * does. */
+  sizeKey(ws: Workspace, pane: Pane): string;
+  /** The machine's command the pane's plan was built for, while it stands. */
+  planOf(pane: string): CommandId | null;
+  slot(pane: string): PaneSessionState;
+  /** The machine's command that opened the pane's process. */
+  opened(pane: string): CommandId | null;
+  /** Be told each time anything a set is made of may have moved. */
+  subscribe(listener: () => void): () => void;
+}
+
+export interface StartFactsOwner extends StartFactsPort {
+  /** The newest set: made anew when anything it is made of moved. */
+  current(): StartFacts;
+  /** The machine's own clearing of `conversation` from `pane` is about to
+   * be written: not a move of what its plan is built from. */
+  clearing(pane: string, conversation: SessionKey): void;
+  /** Be told each time the newest set may have moved. */
+  subscribe(listener: () => void): () => void;
+}
+
+/** One pane's versions, and the keys they move with. */
+interface Versions {
+  inputKey: string;
+  /** The same inputs, the conversation aside. */
+  restKey: string;
+  input: number;
+  sizeKey: string;
+  sizeEpoch: number;
+}
+
+export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
+  const versions = new Map<string, Versions>();
+  /** The conversation the machine is clearing of each pane. */
+  const clearings = new Map<string, SessionKey>();
+  let made: { key: string; facts: StartFacts } | null = null;
+  let seq = 0;
+
+  /** `pane`'s versions as its inputs stand now. */
+  function versioned(ws: Workspace, pane: Pane, conversation: SessionKey | null): Versions {
+    const restKey = canonical([ws.id, ws.instance, pane.team.teamId, pane.agentType, paneExecutionCwd(ws, pane), paneBranch(ws, pane) ?? null, pane.yolo ?? null, remoteEndpointOf(pane)]);
+    const inputKey = canonical([restKey, conversation]);
+    const sizeKey = sources.sizeKey(ws, pane);
+    const was = versions.get(pane.id);
+    let input = was?.input ?? 0;
+    if (was && was.inputKey !== inputKey) {
+      // The machine clearing the conversation it decided to is not a move
+      // of what the plan is built from; anything else is.
+      const cleared = clearings.get(pane.id);
+      const own = cleared !== undefined && conversation === null && was.restKey === restKey && was.inputKey === canonical([restKey, cleared]);
+      if (!own) input += 1;
+    }
+    if (conversation === null) clearings.delete(pane.id);
+    const sizeEpoch = was && was.sizeKey !== sizeKey ? was.sizeEpoch + 1 : (was?.sizeEpoch ?? 0);
+    const next = { inputKey, restKey, input, sizeKey, sizeEpoch };
+    versions.set(pane.id, next);
+    return next;
+  }
+
+  function current(): StartFacts {
+    const deck = sources.deck.getSnapshot();
+    const agents = sources.agents();
+    const panes: Record<string, StartPane> = {};
+    for (const ws of deck.workspaces) {
+      for (const pane of ws.panes) {
+        const conversation = conversationOf(pane);
+        const { input, sizeEpoch } = versioned(ws, pane, conversation);
+        panes[pane.id] = {
+          workspace: ws.id,
+          instance: ws.instance,
+          team: pane.team.teamId,
+          agent: pane.agentType,
+          available: agents.has(pane.agentType),
+          remote: remoteEndpointOf(pane) !== null,
+          cwd: paneExecutionCwd(ws, pane),
+          idle: startIdleOf(pane.idle),
+          conversation,
+          input,
+          sizeEpoch,
+          plan: sources.planOf(pane.id),
+          slot: slotOf(sources.slot(pane.id), sources.opened(pane.id)),
+        };
+      }
+    }
+    for (const pane of versions.keys()) {
+      if (!(pane in panes)) {
+        versions.delete(pane);
+        clearings.delete(pane);
+      }
+    }
+    const body = {
+      deckRev: sources.deck.revision(),
+      active: deck.activeId || null,
+      catalogReady: sources.catalogReady(),
+      contextReady: sources.contextReady(),
+      parkOnLaunch: sources.parkOnLaunch(),
+      panes,
+    };
+    // Compared as the set it is: its panes in any order, its number aside.
+    const key = canonical(body);
+    if (made?.key !== key) {
+      seq += 1;
+      made = { key, facts: { seq, ...body } };
+    }
+    return made.facts;
+  }
+
+  return {
+    current,
+    seq: () => current().seq,
+    names(target) {
+      const pane = current().panes[target.pane];
+      return pane !== undefined && pane.workspace === target.workspace && pane.instance === target.instance && pane.input === target.input;
+    },
+    sizeEpoch: (pane) => current().panes[pane]?.sizeEpoch ?? null,
+    clearing(pane, conversation) {
+      clearings.set(pane, conversation);
+    },
+    subscribe: sources.subscribe,
+  };
+}
+
+export interface StartFactsSenderDeps {
+  facts: Pick<StartFactsOwner, "current">;
+  /** Hand the machine a set. */
+  send(facts: StartFacts): Promise<void>;
+  /** The number of the set the machine took, as its newest snapshot says;
+   * none while it holds no facts of the page. */
+  taken(): number | null;
+  /** Be told each time anything a set is made of, or the machine's
+   * snapshot, may have moved. */
+  subscribe(listener: () => void): () => void;
+  warn(message: string): void;
+  /** The wait before a set not taken is sent again: the first, doubled each
+   * time up to the last. */
+  backoff?: { firstMs: number; maxMs: number };
+}
+
+export interface StartFactsSender {
+  /** No set is sent any more, and no timer is left to send one. */
+  dispose(): void;
+}
+
+const BACKOFF = { firstMs: 1_000, maxMs: 30_000 };
+
+export function createStartFactsSender(deps: StartFactsSenderDeps): StartFactsSender {
+  const backoff = deps.backoff ?? BACKOFF;
+  /** The set out, and when it is sent again if not taken by then. */
+  let out: { seq: number; timer: ReturnType<typeof setTimeout>; waitMs: number } | null = null;
+  let queued = false;
+  let disposed = false;
+
+  function send(waitMs: number): void {
+    const facts = deps.facts.current();
+    deps.send(facts).catch((error: unknown) => deps.warn(`lifecycle: sending the start facts failed — ${String(error)}`));
+    const timer = setTimeout(() => {
+      out = null;
+      if (!disposed) pass(Math.min(waitMs * 2, backoff.maxMs));
+    }, waitMs);
+    out = { seq: facts.seq, timer, waitMs };
+  }
+
+  /** The newest set, out unless the machine took it — one at a time. */
+  function pass(waitMs = backoff.firstMs): void {
+    queued = false;
+    if (disposed) return;
+    const taken = deps.taken();
+    if (taken === null) return;
+    if (out && taken >= out.seq) {
+      clearTimeout(out.timer);
+      out = null;
+    }
+    if (out) return;
+    if (deps.facts.current().seq > taken) send(waitMs);
+  }
+
+  // Changes close together make one set.
+  const unsubscribe = deps.subscribe(() => {
+    if (queued || disposed) return;
+    queued = true;
+    queueMicrotask(() => pass());
+  });
+  pass();
+
+  return {
+    dispose() {
+      disposed = true;
+      unsubscribe();
+      if (out) clearTimeout(out.timer);
+      out = null;
+    },
+  };
+}

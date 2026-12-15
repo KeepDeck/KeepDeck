@@ -29,18 +29,7 @@ import type { StartResult } from "../../ipc/generated/lifecycle/StartResult";
 import type { StartTarget } from "../../ipc/generated/lifecycle/StartTarget";
 import type { TileAnswer } from "../../ipc/arrangement";
 import type { StartPlanBuilt } from "../spawnSpecs";
-
-/** The page's facts of its panes, as the newest set made of them. */
-export interface StartFactsPort {
-  /** The newest set's number. */
-  seq(): number;
-  /** `target` still names its pane as the newest set shows it: the same
-   * workspace life, and the same inputs its plan is built from. */
-  names(target: StartTarget): boolean;
-  /** What the pane's first size is measured from, as the newest set shows
-   * it; none for a pane it does not show. */
-  sizeEpoch(pane: string): number | null;
-}
+import { staleStep, type StartFactsPort } from "./startFacts";
 
 /** What a live-session registry says of a conversation: open in a process,
  * not, not known — or the agent keeps no registry. */
@@ -68,9 +57,20 @@ export interface StartStepPorts {
   /** Whether the pane's slot holds no process. */
   slotFree(pane: string): boolean;
   /** Open the pane's process with its plan, in `cwd`, at `cols`×`rows`,
-   * under the machine's permit and open: the plan's own mark of the
-   * conversation's messages, as it was opened. */
-  launch(args: { pane: string; cwd: string; cols: number; rows: number; permit: PermitId; owner: LaunchOwner; open: CommandId }): { postbackMark: number };
+   * under the machine's permit and open — a resumed one's plan marked with
+   * whose resume it is now: the plan's own mark of the conversation's
+   * messages, as it was opened; none when there was nothing to open. */
+  launch(args: {
+    workspace: string;
+    pane: string;
+    cwd: string;
+    cols: number;
+    rows: number;
+    permit: PermitId;
+    owner: LaunchOwner;
+    open: CommandId;
+    origin: "restore" | "manual" | null;
+  }): { postbackMark: number } | null;
   /** The machine's command that opened the pane's process, while the page
    * holds it. */
   opened(pane: string): CommandId | null;
@@ -114,7 +114,7 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
   /** The step goes on: its command is the machine's, its target the pane's.
    * Otherwise its answer — stale, as of the newest facts. */
   function held(id: CommandId, target: StartTarget): Outcome | null {
-    return ports.due(id) && ports.facts.names(target) ? null : start({ kind: "stale", seq: ports.facts.seq() });
+    return staleStep(ports.facts, ports.due(id), target);
   }
 
   async function probeDir(id: CommandId, target: StartTarget, dir: Dir): Promise<Outcome> {
@@ -184,9 +184,12 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
       built !== undefined &&
       sameCommand(built.plan, cmd.plan) &&
       ports.slotFree(pane);
-    if (!built || !stands) return start({ kind: "stale", seq: ports.facts.seq() });
-    const { postbackMark } = ports.launch({ pane, cwd: built.cwd, cols: cmd.cols, rows: cmd.rows, permit: cmd.permit, owner: cmd.owner, open: id });
-    launches.set(pane, { workspace: target.workspace, run: target.run, open: id, postbackMark });
+    const stale = start({ kind: "stale", seq: ports.facts.seq() });
+    if (!built || !stands) return stale;
+    const origin = cmd.mode.kind === "resume" ? cmd.mode.origin : null;
+    const launched = ports.launch({ workspace: target.workspace, pane, cwd: built.cwd, cols: cmd.cols, rows: cmd.rows, permit: cmd.permit, owner: cmd.owner, open: id, origin });
+    if (!launched) return stale;
+    launches.set(pane, { workspace: target.workspace, run: target.run, open: id, postbackMark: launched.postbackMark });
     return start({ kind: "handedOff", open: id });
   }
 
