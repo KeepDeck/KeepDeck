@@ -109,25 +109,55 @@ export async function startReporterV2({ context, bridge, pane }) {
     serve();
   };
 
-  /** The asks of a pane that skips approvals which a person must still
-   * answer, by request id, so that their reply travels too. A managed policy
-   * marks such an ask `required`, and the TUI does not answer it for itself
-   * (packages/core/src/permission.ts:307-319 and
-   * packages/tui/src/routes/session/index.tsx:312 at v2.5.1): the terminal
-   * stands on it as on any other.
-   * @type {Set<string>} */
-  const requiredAsks = new Set();
+  /** The pane's conversation a session belongs to — the root itself or one
+   * of its subagents, whose asks the TUI shows under it
+   * (packages/tui/src/routes/session/index.tsx:220-229 at v2.5.1) — or
+   * undefined for a tab the pane does not show. The same test as a turn
+   * event's, asked of the session's root.
+   * @param {string | undefined} sessionID */
+  const conversationOf = (sessionID) => {
+    if (!sessionID) return undefined;
+    const root = pane.rootOf(sessionID);
+    return pane.concernsPane(root) && (pane.bound || !screenDecides()) ? root : undefined;
+  };
+
+  /** The asks standing in a pane that skips approvals which a person must
+   * still answer, by request id, with the session that asked. A managed
+   * policy marks such an ask `required`, and the TUI answers every ask for
+   * itself but that one (packages/core/src/permission.ts:307-319,
+   * tui/src/routes/session/index.tsx:309-319): the terminal stands on it.
+   * @type {Map<string, string>} */
+  const requiredAsks = new Map();
 
   /** Whether an approval event travels: always, unless the pane skips
-   * approvals — then only a required ask and its reply (see the 1.x
-   * reporter's `belongsHere` for why the rest do not).
+   * approvals (see the 1.x reporter's `belongsHere` for why). Then only a
+   * required ask in the pane's conversation, and the reply that answers the
+   * last of them: the terminal stands until no required ask is left on it.
    * @param {string} type @param {EventData} data */
   const approvalTravels = (type, data) => {
     if (!SKIPS_APPROVALS) return true;
-    if (type === "permission.replied") return !!data.requestID && requiredAsks.delete(data.requestID);
-    if (data.metadata?.required !== true || !data.id) return false;
-    requiredAsks.add(data.id);
-    return true;
+    if (type === "permission.asked") {
+      if (data.metadata?.required !== true || !data.id || !data.sessionID) return false;
+      if (!conversationOf(data.sessionID)) return false;
+      requiredAsks.set(data.id, data.sessionID);
+      return true;
+    }
+    const asker = data.requestID ? requiredAsks.get(data.requestID) : undefined;
+    if (asker === undefined || !data.requestID) return false;
+    requiredAsks.delete(data.requestID);
+    const conversation = conversationOf(asker);
+    return !!conversation && ![...requiredAsks.values()].some((left) => conversationOf(left) === conversation);
+  };
+
+  /** A turn of the pane's conversation is over: whatever it asked went with
+   * it — an interrupted ask vanishes without a reply
+   * (packages/core/src/permission.ts:363-374) — and must not hold up the
+   * reply that ends the next turn's wait.
+   * @param {string} root */
+  const turnEnded = (root) => {
+    for (const [request, asker] of requiredAsks) {
+      if (pane.rootOf(asker) === root) requiredAsks.delete(request);
+    }
   };
 
   /** Whose turn event this is — the only question answered on this side. */
@@ -210,6 +240,9 @@ export async function startReporterV2({ context, bridge, pane }) {
 
     if (belongsHere(type, data)) {
       if (type.startsWith("session.execution.")) await bindThrough(data.sessionID);
+      if (type.startsWith("session.execution.") && type !== "session.execution.started" && data.sessionID) {
+        turnEnded(data.sessionID);
+      }
       publish("agent.status", { event: { type, properties: data } });
       return;
     }

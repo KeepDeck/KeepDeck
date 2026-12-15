@@ -386,8 +386,72 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       skipping.bus.push("permission.replied", { sessionID: "ses_a", requestID: "per_2", reply: "reject" });
       skipping.bus.push("permission.replied", { sessionID: "ses_a", reply: "once" });
 
-      const travelled = ofType(await reported(), "agent.status").map((e) => e.payload.event);
-      expect(travelled.map((e) => [e.type, e.properties.id ?? e.properties.requestID])).toEqual([
+      expect(await approvals()).toEqual([
+        ["permission.asked", "per_2"],
+        ["permission.replied", "per_2"],
+      ]);
+    });
+
+    /** The turn events that travelled, each by its type and the request or
+     * session it names. */
+    const approvals = async () =>
+      ofType(await reported(), "agent.status").map((e) => {
+        const { id, requestID, sessionID } = e.payload.event.properties;
+        return [e.payload.event.type, id ?? requestID ?? sessionID];
+      });
+    const required = { required: true };
+
+    it("keeps a required ask of a tab the pane does not show, and its reply, off the pane", async () => {
+      // The TUI shows the asks of the open session and its subagents only.
+      process.env.KEEPDECK_OPENCODE_SKIPS_APPROVALS = "1";
+      const { context, bus } = createContext();
+      await setup(context);
+      bus.push("session.created", { sessionID: "ses_a" });
+      bus.push("session.created", { sessionID: "ses_b" });
+      bus.push("session.created", { sessionID: "ses_kid", parentID: "ses_b" });
+      bus.push("permission.asked", { sessionID: "ses_a", id: "per_a", metadata: required });
+      bus.push("permission.asked", { sessionID: "ses_kid", id: "per_kid", metadata: required });
+      bus.push("permission.replied", { sessionID: "ses_a", requestID: "per_a", reply: "once" });
+      bus.push("permission.replied", { sessionID: "ses_kid", requestID: "per_kid", reply: "once" });
+
+      expect(await approvals()).toEqual([
+        ["permission.asked", "per_kid"],
+        ["permission.replied", "per_kid"],
+      ]);
+    });
+
+    it("holds the wait until the last required ask on screen is answered", async () => {
+      process.env.KEEPDECK_OPENCODE_SKIPS_APPROVALS = "1";
+      const { context, bus } = createContext();
+      await setup(context);
+      bus.push("session.created", { sessionID: "ses_a" });
+      bus.push("permission.asked", { sessionID: "ses_a", id: "per_1", metadata: required });
+      bus.push("permission.asked", { sessionID: "ses_a", id: "per_2", metadata: required });
+      bus.push("permission.replied", { sessionID: "ses_a", requestID: "per_1", reply: "once" });
+      bus.push("permission.replied", { sessionID: "ses_a", requestID: "per_2", reply: "once" });
+
+      expect(await approvals()).toEqual([
+        ["permission.asked", "per_1"],
+        ["permission.asked", "per_2"],
+        ["permission.replied", "per_2"],
+      ]);
+    });
+
+    it("lets a required ask go with the turn that ended without answering it", async () => {
+      // An interrupted ask vanishes without a reply; it must not hold up the
+      // reply that ends the next turn's wait.
+      process.env.KEEPDECK_OPENCODE_SKIPS_APPROVALS = "1";
+      const { context, bus } = createContext();
+      await setup(context);
+      bus.push("session.created", { sessionID: "ses_a" });
+      bus.push("permission.asked", { sessionID: "ses_a", id: "per_1", metadata: required });
+      bus.push("session.execution.interrupted", { sessionID: "ses_a", reason: "user" });
+      bus.push("permission.asked", { sessionID: "ses_a", id: "per_2", metadata: required });
+      bus.push("permission.replied", { sessionID: "ses_a", requestID: "per_2", reply: "once" });
+
+      expect(await approvals()).toEqual([
+        ["permission.asked", "per_1"],
+        ["session.execution.interrupted", "ses_a"],
         ["permission.asked", "per_2"],
         ["permission.replied", "per_2"],
       ]);

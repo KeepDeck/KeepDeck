@@ -61,7 +61,9 @@ nothing is installed on the user's side.
   `OPENCODE_CONFIG_CONTENT` instead, with no config dir and no warming.
 - `KEEPDECK_OPENCODE_SKIPS_APPROVALS` is set for permission-skipping panes;
   their reporter drops approval prompts, except on 2.x an ask a managed
-  policy marks `required` and its reply — the TUI does not answer those.
+  policy marks `required` — the TUI does not answer those — in the shown
+  conversation or its subagents, and the reply to the last of them; a turn
+  that ends takes its unanswered asks with it.
 - Remote panes use `opencode attach <endpoint>` on 1.x, never with the YOLO
   switch (1.x `attach` refuses it, so such a pane starts without YOLO), and
   `opencode --server <endpoint>` on 2.x, never with `--standalone`.
