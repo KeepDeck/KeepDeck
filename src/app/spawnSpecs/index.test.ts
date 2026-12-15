@@ -10,7 +10,6 @@ import type {
   WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import { EMPTY_SPAWN_CONTEXT, type SpawnPlan } from "./plans";
-import { rejectedResumeNext } from "../../domain/agents";
 import type { Workspace } from "../../domain/deck";
 import { createSpawnPluginsFake, installedPlugin, ws } from "./planTestSupport";
 import {
@@ -20,7 +19,6 @@ import {
   dropPaneSpawnSpec,
   markPaneResumeOrigin,
   peekPaneSpawnSpec,
-  resumeDiedSilently,
   buildLivePaneSpec,
   buildStartPlan,
   askedPlanOf,
@@ -581,26 +579,6 @@ describe("the plan builders — live pane, resume, fork", () => {
     expect(peekPaneSpawnSpec("pane-1")).toBeUndefined();
   });
 
-  it("resumeDiedSilently: a resume with ZERO new postbacks, whoever asked for it", () => {
-    const restored = {
-      args: [],
-      env: [],
-      resumeOf: "old",
-      resumeOrigin: "restore" as const,
-      postbackMark: 2,
-    };
-    // Exited with the count unmoved — the CLI refused the id.
-    expect(resumeDiedSilently(restored, 2)).toBe(true);
-    // A postback arrived — the session really started; a later exit is real.
-    expect(resumeDiedSilently(restored, 3)).toBe(false);
-    // A resume the person asked for died the same way: what it then earns
-    // is the decision's, by its origin — not this reading's.
-    expect(resumeDiedSilently({ ...restored, resumeOrigin: "manual" }, 2)).toBe(true);
-    // Fresh plans and unknown panes never count.
-    expect(resumeDiedSilently({ args: [], env: [] }, 0)).toBe(false);
-    expect(resumeDiedSilently(undefined, 0)).toBe(false);
-  });
-
   it("re-stamps a cached RESUME plan and leaves everything else about it alone", async () => {
     // The origin arms (or disarms) the one-shot fall back to a fresh
     // conversation, and it is the only field a mid-build change of requester
@@ -629,11 +607,6 @@ describe("the plan builders — live pane, resume, fork", () => {
     expect(after.args).toEqual(before.args);
     expect(after.token).toBe(before.token);
     expect(after.resumeOf).toBe(before.resumeOf);
-    // And the flip disarms the auto-fresh fallback, which is the point: a
-    // retried resume the person asked for is left down, where a restore
-    // would have gone to the registry and on to a fresh start.
-    expect(rejectedResumeNext(after.resumeOrigin ?? "manual", true, true)).toEqual({ kind: "leave" });
-    expect(rejectedResumeNext(before.resumeOrigin ?? "manual", true, true)).toEqual({ kind: "ask-registry" });
   });
 
   it("refuses a plan that is not a resume, and a pane with no plan at all", async () => {

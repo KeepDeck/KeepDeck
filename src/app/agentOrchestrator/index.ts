@@ -7,9 +7,8 @@ import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { TileAnswer } from "../../ipc/arrangement";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
-import type { LeaseAsk } from "../../ipc/generated/lifecycle/LeaseAsk";
-import type { PermitId } from "../../ipc/generated/lifecycle/PermitId";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
+import type { RunId } from "../../ipc/generated/lifecycle/RunId";
 import type { Snapshot } from "../../ipc/generated/lifecycle/Snapshot";
 import type { DeckStore } from "../deckStore";
 import type { PaneRunState } from "../lifecycle/paneRunState";
@@ -18,20 +17,20 @@ import type { ExitReport } from "../../ipc/generated/lifecycle/ExitReport";
 import type { PaneLaunch, PaneSessionState, PaneSpawnSpec } from "../ptyManager";
 import type { SpawnContextSource } from "../spawnContextSource";
 import type { SpawnPluginAccess } from "../spawnSpecs";
-import type { StageActions } from "../stageActions";
 import type { StagedSkills } from "../worktrees";
 import { createAgentOrchestratorRuntime } from "./runtime";
 
 /**
- * The owner of an agent pane's run: whether a process should be behind it,
- * and if not, why — the one funnel that plans, wakes and launches by lease.
+ * The page's side of an agent pane's run. Whether a process should be behind
+ * a pane, and when it starts, is the lifecycle machine's: the page hands it
+ * the facts of its panes and carries out each step of a start it commands.
  * Deliberately outside React: the processes it governs outlive any render.
  *
  * Every change to the deck's shape — a workspace, team or agent made or
- * closed, a suspend, a resume, an archive, a restart, a session continued, a
+ * closed, a suspend, a wake, an archive, a restart, a session continued, a
  * member moved — is an intent to the lifecycle machine through these doors,
  * answered by an [`IntentOutcome`]; what the machine then does reaches the
- * deck as its commands. Wake and park stay the page's.
+ * deck as its commands.
  */
 export interface AgentOrchestrator {
   /** Stable render snapshot for panes that are not running. */
@@ -40,18 +39,14 @@ export interface AgentOrchestrator {
    * answers read beyond the deck — the machine's snapshot, the processes. */
   subscribe(listener: () => void): () => void;
   /** Whether this pane's agent would read something sent to it now — the
-   * run decision the funnel makes, met with its process — or null for a pane
-   * the deck does not hold. */
+   * machine's start view of it — or null for a pane the machine does not
+   * show. */
   reachOf(paneId: string): AgentReach | null;
   /** Seat a new agent on the team it names. */
   createPane(request: CreatePaneRequest): Promise<IntentOutcome>;
   /** Make a team that holds a place — with its first member, or nobody yet
    * for the "+ Team" door. */
   createTeam(request: CreateTeamRequest): Promise<IntentOutcome>;
-  /** Members an add seated, the write that seats them landed: each is a
-   * process whoever asked for it waits for, so its first start is owed —
-   * whichever workspace is on screen. */
-  seated(paneIds: readonly string[]): void;
   /** Make a workspace, born empty. */
   createWorkspace(config: SpawnConfig): Promise<IntentOutcome>;
   /** Ask again for a team's worktree whose creation failed. */
@@ -75,30 +70,21 @@ export interface AgentOrchestrator {
   /** Remove a checkout of the workspace's repository nobody holds — one
    * operation of the machine, which refuses one held by now. */
   removeUnheld(workspace: WorkspaceRef, request: UnheldRemovalRequest): Promise<IntentOutcome>;
-  /** Restart a pane's agent: the machine stops its exact session, and the
-   * funnel launches it again — on its recorded session, or fresh. */
+  /** Restart a pane's agent: the machine stops its exact session and
+   * launches it again — on its recorded session, or fresh. */
   restart(wsId: string, paneId: string, mode: AgentRestartMode): Promise<IntentOutcome>;
-  /** Recover a rejected resume — one that died before it became a session.
-   * Whoever asked for it, it earns one quiet retry on its conversation; a
-   * boot restore held by an outside process instead keeps its binding and
-   * offers the choice. Refused again, a boot restore falls back fresh and a
-   * resume the person asked for stays exited. Answers whether it took the
-   * pane over (the caller then stays quiet). */
-  recoverRejectedResume(wsId: string, paneId: string, code: number | null): boolean;
-  /** A pane's process ended with `code`: whether its end is taken up — by
-   * the machine, for a launch it opened; else as a rejected resume. Decided
-   * in the order the ends came, so whoever speaks of them speaks in that
-   * order too. Never rejects: an end that could not be decided is not taken
-   * up. */
+  /** A pane's process ended with `code`: whether the machine takes its end
+   * up — a resume its agent rejected, retried once or offered as a choice —
+   * for a launch it opened. Decided in the order the ends came, so whoever
+   * speaks of them speaks in that order too. Never rejects: an end that
+   * could not be decided is not taken up. */
   exitObserved(wsId: string, paneId: string, code: number | null): Promise<boolean>;
-  /** Whether this pane is being put back down after a wake that failed —
-   * its suspension then is the old one restored, not the person's new
-   * decision. */
-  puttingBack(paneId: string): boolean;
-  /** Retry a failed spawn-plan build. */
+  /** Ask the machine again for the plan of the pane's attempt whose build
+   * failed. */
   retryPlanBuild(paneId: string): void;
-  /** Stop offering the occupied choice: the pane stays visible and bound,
-   * nothing is erased — the ordinary exit card takes over. */
+  /** Close the offer the pane's card shows for a conversation that may be
+   * in use elsewhere: the pane stays down, visible and bound, nothing is
+   * erased — the ordinary exit card takes over. */
   dismissOccupied(paneId: string): void;
   /** Continue a journal session in a new pane on the team it names. `role`
    * is the pane's address on that team. */
@@ -110,9 +96,9 @@ export interface AgentOrchestrator {
    * and start a fresh conversation there; `role` is the person's pick when
    * its own cannot come along. */
   startFresh(wsId: string, paneId: string, role?: string): Promise<IntentOutcome>;
-  /** Ask for a stopped pane back: a suspended one through the machine, one
-   * parked by the launch policy (or whose wake failed) by the page's own
-   * ask. Refused up front when the pane cannot rise now. */
+  /** Ask the machine for a stopped pane back: a suspended one resumed, any
+   * other marked asked for. Refused up front when the pane cannot rise
+   * now. */
   resume(wsId: string, paneId: string): Promise<ResumeOutcome>;
   /** Ask back every member a team's Resume would take now, each answered
    * by name. */
@@ -172,6 +158,9 @@ export interface OccupiedNote {
   registry: "live" | "unknown";
   /** The conversation's own name, when the registry knew one. */
   name: string | null;
+  /** The machine's attempt whose offer this is: the one a dismissal names,
+   * so a click on a card shown before cannot close a newer offer. */
+  run: RunId;
 }
 
 /** A new agent for a team that stands: it runs where its team runs. A team
@@ -273,12 +262,11 @@ export interface PaneLifecyclePort {
   retire(paneId: string): void;
 }
 
-/** The lifecycle machine, as the orchestrator reaches it: its intents, its
- * launch leases, the snapshot it publishes, and the fork step's end. */
+/** The lifecycle machine, as the orchestrator reaches it: its intents, the
+ * snapshot it publishes, the commands it still asks for, and the ends of
+ * the processes it opened. */
 export interface LifecycleMachinePort {
   send(intent: Intent): Promise<Reply>;
-  lease(ask: LeaseAsk): Promise<Reply>;
-  release(permit: PermitId): Promise<void>;
   /** The newest snapshot, or null before the first. */
   snapshot(): Snapshot | null;
   subscribe(listener: () => void): () => void;
@@ -334,9 +322,6 @@ export interface BindingsPort {
 
 export interface AgentOrchestratorDeps {
   deck: DeckStore;
-  /** The stage's writer: a pane asked back by the page's own ask wakes
-   * through it — a wake moves the frame of the pane's team. */
-  stage: Pick<StageActions, "wakePanes">;
   spawnContext: SpawnContextSource;
   agents: AgentCatalogPort;
   launchPolicy: LaunchPolicyPort;
@@ -353,8 +338,8 @@ export interface AgentOrchestratorDeps {
   planInputs: PlanInputsPort;
   lifecycle: PaneLifecyclePort;
   machine: LifecycleMachinePort;
-  /** The size a launch starts its pane's terminal in, asked before its
-   * lease and again right after it. */
+  /** The size a launch starts its pane's terminal in, measured for the
+   * machine before its permit and again right after it. */
   firstSize: FirstSizePort;
   transcripts: TranscriptLocatorPort;
   bindings: BindingsPort;

@@ -29,8 +29,8 @@ const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /** The real deck, the actions written past the owner's queue — a session
  * bound, a rename — the deck's one queue of writes over the real frames
- * through a test frame door, and the owner over them; `seated` hears the
- * members each step told as seated. The page's start facts are made of the
+ * through a test frame door, and the owner over them. The page's start
+ * facts are made of the
  * deck, every agent in the catalog and no process; `asked.due` says whether
  * the machine still asks a command. */
 function rig(toTray = false) {
@@ -40,7 +40,6 @@ function rig(toTray = false) {
   const door = frameDoor();
   const queue = deckQueue(store, door);
   disposals.push(queue.dispose);
-  const seated = vi.fn<(paneIds: readonly string[]) => void>();
   const facts = createStartFacts({
     deck: store,
     catalogReady: () => true,
@@ -55,10 +54,10 @@ function rig(toTray = false) {
     subscribe: store.subscribe,
   });
   const asked = { due: true };
-  const owner = createDeckCommands(store, queue.writes, roster, { suspendedToTray: () => toTray, seated, facts, due: () => asked.due });
+  const owner = createDeckCommands(store, queue.writes, roster, { suspendedToTray: () => toTray, facts, due: () => asked.due });
   const carry = (cmd: Cmd): Promise<Outcome> => owner.carry({ id: { op: 1, index: 0 }, owner: "deck", cmd });
   const ws = () => findWorkspace(store.getSnapshot().workspaces, "ws-a");
-  return { store, actions, roster, owner, carry, ws, door, queue, seated, facts, asked };
+  return { store, actions, roster, owner, carry, ws, door, queue, facts, asked };
 }
 
 /** A workspace, its team holding `pane-1`, and the team open on the stage —
@@ -399,15 +398,15 @@ describe("the deck's owner of lifecycle commands", () => {
     expect(ws()?.panes).toHaveLength(MAX_PANES);
   });
 
-  it("marks a suspended pane, and shelves it in the tray only when that is the person's placement", async () => {
-    for (const toTray of [false, true]) {
+  it("marks a suspended pane, and shelves it in the tray only when that is the person's placement — never one put back after a failed wake", async () => {
+    for (const [toTray, putBack] of [[false, false], [true, false], [true, true]] as const) {
       const { store, carry } = rig(toTray);
       await carry(workspace);
       await carry(team([member("pane-1", "lead")]));
-      expect((await carry({ kind: "markSuspended", workspace: "ws-a", pane: "pane-1" })).kind).toBe("applied");
+      expect((await carry({ kind: "markSuspended", workspace: "ws-a", pane: "pane-1", ...(putBack && { putBack }) })).kind).toBe("applied");
       const state = store.getSnapshot();
       expect(state.workspaces[0].panes[0].idle).toMatchObject({ reason: "suspended" });
-      expect(state.viewByWs["ws-a"]?.suspendedTray ?? []).toEqual(toTray ? ["pane-1"] : []);
+      expect(state.viewByWs["ws-a"]?.suspendedTray ?? []).toEqual(toTray && !putBack ? ["pane-1"] : []);
     }
   });
 });
@@ -549,33 +548,29 @@ describe("a member's landing, in the step that seats it", () => {
   });
 });
 
-describe("the members a step seated, told once its write landed", () => {
-  it("tells a new team's first members, a seated pane, and the ones a team asked again was missing — none a repeat finds there", async () => {
+describe("the members a step seated, answered once its write landed", () => {
+  it("names a new team's first members, a seated pane, and the ones a team asked again was missing — none a repeat finds there", async () => {
     const deck = rig();
     await deck.carry(workspace);
-    await deck.carry(team([member("pane-1", "lead"), member("pane-2", "impl-1")]));
-    expect(deck.seated.mock.calls).toEqual([[["pane-1", "pane-2"]]]);
-    await deck.carry(seat("pane-3", "impl-2"));
-    expect(deck.seated).toHaveBeenLastCalledWith(["pane-3"]);
+    expect(await deck.carry(team([member("pane-1", "lead"), member("pane-2", "impl-1")]))).toMatchObject({ kind: "seated", panes: ["pane-1", "pane-2"] });
+    expect(await deck.carry(seat("pane-3", "impl-2"))).toMatchObject({ kind: "seated", panes: ["pane-3"] });
     expect((await deck.carry(seat("pane-3", "impl-2"))).kind).toBe("unchanged");
     // A deck that kept a team with only part of its first members.
-    await deck.carry(team([member("pane-4", "lead")], "team-m", 2));
-    expect((await deck.carry(team([member("pane-4", "lead"), member("pane-5", "impl-1")], "team-m", 2))).kind).toBe("seated");
+    expect(await deck.carry(team([member("pane-4", "lead")], "team-m", 2))).toMatchObject({ kind: "seated", panes: ["pane-4"] });
+    expect(await deck.carry(team([member("pane-4", "lead"), member("pane-5", "impl-1")], "team-m", 2))).toMatchObject({ kind: "seated", panes: ["pane-5"] });
     expect((await deck.carry(team([member("pane-4", "lead"), member("pane-5", "impl-1")], "team-m", 2))).kind).toBe("unchanged");
-    expect(deck.seated.mock.calls).toEqual([[["pane-1", "pane-2"]], [["pane-3"]], [["pane-4"]], [["pane-5"]]]);
   });
 
-  it("tells them only once the write is in: not while its frame is asked", async () => {
+  it("answers only once the write is in: not while its frame is asked", async () => {
     const deck = rig();
     await onStage(deck);
-    deck.seated.mockClear();
     deck.door.hold();
-    const seating = deck.carry(seat("pane-2", "impl-1"));
+    let answered = false;
+    const seating = deck.carry(seat("pane-2", "impl-1")).finally(() => (answered = true));
     await flush();
-    expect(deck.seated).not.toHaveBeenCalled();
+    expect(answered).toBe(false);
     deck.door.release();
-    expect((await seating).kind).toBe("seated");
-    expect(deck.seated.mock.calls).toEqual([[["pane-2"]]]);
+    expect(await seating).toMatchObject({ kind: "seated", panes: ["pane-2"] });
   });
 
   it("tells none of a step the catalog refuses, the frames fail, or the deck takes back", async () => {
@@ -583,7 +578,6 @@ describe("the members a step seated, told once its write landed", () => {
     const deck = rig();
     await onStage(deck);
     const held = deck.ws()?.panes;
-    deck.seated.mockClear();
     deck.roster.admit.mockResolvedValueOnce(judged(refusal("taken", "lead")));
     expect((await deck.carry(seat("pane-2", "lead"))).kind).toBe("rejected");
     deck.roster.admit.mockResolvedValueOnce(judged(refusal("taken", "lead")));
@@ -596,7 +590,6 @@ describe("the members a step seated, told once its write landed", () => {
       kind: "rejected",
       why: { kind: "notTaken", what: "agent" },
     });
-    expect(deck.seated).not.toHaveBeenCalled();
     expect(deck.ws()?.panes).toEqual(held);
   });
 });
@@ -609,20 +602,17 @@ describe("a fork's arrival, in the step that seats it", () => {
     const deck = rig();
     await onStage(deck);
     const asked = deck.door.calls.length;
-    deck.seated.mockClear();
     deck.queue.arrivals.hold();
     const seating = deck.carry(seat("pane-2", "impl-1", FORK));
     await flush();
     expect(deck.queue.arrivals.told).toEqual([{ team: "team-n", pane: "pane-2", after: "pane-1" }]);
     expect(deck.door.calls).toHaveLength(asked);
     expect(deck.ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1"]);
-    expect(deck.seated).not.toHaveBeenCalled();
 
     deck.queue.arrivals.release();
     expect((await seating).kind).toBe("applied");
     expect(deck.door.calls).toHaveLength(asked + 1);
     expect(deck.ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1", "pane-2"]);
-    expect(deck.seated.mock.calls).toEqual([[["pane-2"]]]);
   });
 
   it("is declared for none whose landing names no member, nor one whose draft was written before landings were", async () => {
@@ -655,11 +645,9 @@ describe("a fork's arrival, in the step that seats it", () => {
     const deck = rig();
     await onStage(deck);
     const before = deck.store.getSnapshot();
-    deck.seated.mockClear();
     deck.queue.arrivals.answer({ kind: "fault", fault: { kind: "unreachable" } });
     expect(await deck.carry(seat("pane-2", "impl-1", FORK))).toEqual({ kind: "rejected", why: { kind: "failed" } });
     expect(deck.store.getSnapshot()).toBe(before);
-    expect(deck.seated).not.toHaveBeenCalled();
   });
 });
 

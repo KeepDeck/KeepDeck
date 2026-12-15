@@ -5,13 +5,13 @@ import type { Workspace } from "./workspaces";
  * What a pane's BODY shows — one answer to "is this thing running", for every
  * surface that asks.
  *
- * The sibling of [`paneRunIntent`]: that one decides whether a process should
- * exist, this one decides what the user sees while it does or doesn't. They
- * are deliberately separate — a pane can legitimately have no process and
- * still show a terminal's scrollback, and a hold reason the run sweep keeps
- * waiting on is not always a card — but they must agree on PRECEDENCE, and
- * they did not: the render rebuilt the whole conjunction by hand at two more
- * sites, each spelling out `!spec && !idle && !provisioning && !unavailable`.
+ * Whether a process should exist is the lifecycle machine's to decide; this
+ * decides what the user sees while it does or doesn't. They are deliberately
+ * separate — a pane can legitimately have no process and still show a
+ * terminal's scrollback, and a reason the machine keeps a pane waiting on is
+ * not always a card. The render once rebuilt the whole conjunction by hand
+ * at two more sites, each spelling out
+ * `!spec && !idle && !provisioning && !unavailable`.
  *
  * Being a hand-written ladder is what made it silently incomplete. A new hold
  * reason — a quota gate, an unreachable endpoint — had no rung, so every pane

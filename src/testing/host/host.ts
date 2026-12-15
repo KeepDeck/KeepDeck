@@ -161,6 +161,30 @@ export function commandId(host: Pick<Host, "tape">, kind: string): string {
   throw new Error(`no ${kind} command was heard`);
 }
 
+/** The machine's commands in a line the page heard — none in a line that
+ * is not its snapshot. */
+function commandsIn(line: string): unknown[] {
+  let at: unknown = JSON.parse(line);
+  for (const key of ["message", "versioned", "snapshot", "commands"]) at = typeof at === "object" && at !== null ? field(at, key) : undefined;
+  return Array.isArray(at) ? at : [];
+}
+
+/** Every machine command of `kind` the page heard from `mark` on, once
+ * each — a command stays in each snapshot until it is answered — in the
+ * order they first came. */
+export function commandsHeard(host: Pick<Host, "tape">, kind: string, mark = 0): unknown[] {
+  const heard = new Map<string, unknown>();
+  for (const { way, line } of host.tape.slice(mark)) {
+    if (way !== "← host" || !line.includes(`"kind":"${kind}"`)) continue;
+    for (const entry of commandsIn(line)) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const cmd = field(entry, "cmd");
+      if (typeof cmd === "object" && cmd !== null && field(cmd, "kind") === kind) heard.set(JSON.stringify(field(entry, "id")), cmd);
+    }
+  }
+  return [...heard.values()];
+}
+
 /** How long a quit has to end the app before it is killed — a little more
  * than its sessions' own stop. */
 const QUIT_WAIT_MS = 10_000;

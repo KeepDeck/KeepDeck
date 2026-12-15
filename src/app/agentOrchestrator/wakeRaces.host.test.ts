@@ -59,7 +59,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
       // The person's resume: a rejection is tried once more on the same
       // conversation, still as the person's — never quietly started over.
       expect(view(d).specs[paneId]?.resumeOrigin).toBe("manual");
-      expect(d.runtime.orchestrator.recoverRejectedResume(d.workspace().id, paneId, 1)).toBe(true);
+      expect(await d.runtime.orchestrator.exitObserved(d.workspace().id, paneId, 1)).toBe(true);
       await host().until("resumed again, and up", () => d.launches(paneId).length === launched + 2 && d.slot(paneId) === "live", 15_000);
       expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));
       expect(view(d).specs[paneId]).toMatchObject({ resumeOrigin: "manual", resumeRetry: true });

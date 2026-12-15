@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createWorkspaceInstance } from "../../workspaceInstance";
 import type { Pane } from "../panes";
-import type { AgentReach } from "../runIntent";
+import type { AgentReach } from "../agentReach";
 import type { Workspace } from "../workspaces";
 import type { TeamLocation } from "./model";
 import { stillTaken, teamActsOf, teamResumeCohort, teamSuspendCohort, type TeamActFacts } from "./teamActs";

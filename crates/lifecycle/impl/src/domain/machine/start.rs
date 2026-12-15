@@ -5,8 +5,8 @@
 //! one step. Everything else is read again on each pass, by one rule,
 //! [`decide`].
 //!
-//! A handshake that brings no facts leaves all of this off: the page starts
-//! its panes by the older protocol.
+//! Until the page's first set of facts — its handshake brings it — all of
+//! this is off.
 
 use super::snapshot::{pane_phase, team_phase, workspace_phase, PanePhase, TeamPhase, WorkspacePhase};
 use super::create::ForkStage;

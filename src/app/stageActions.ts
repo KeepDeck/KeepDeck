@@ -71,8 +71,6 @@ export interface StageActions {
    * the reasons it was hidden by taken off, the maximize left as it is —
    * as one write. */
   keep(workspaceId: string, paneId: string): Promise<StageOutcome>;
-  /** Ask panes to wake. */
-  wakePanes(workspaceId: string, paneIds: readonly string[]): Promise<StageOutcome>;
   /** Show a pane to the person (`inFrontOn` with `showOn`) — its workspace
    * on screen, its team open, in the maximize when one is up on its grid
    * (on loan to it, its reasons kept), else every reason it is hidden off,
@@ -219,7 +217,6 @@ export function createStageActions(
     minimize,
     flipMaximized: (workspaceId, paneId) => act((draft) => flipSpotlightOn(stageSteps(draft), workspaceId, paneId)),
     keep: (workspaceId, paneId) => act((draft) => keepOn(stageSteps(draft), workspaceId, paneId)),
-    wakePanes: (workspaceId, paneIds) => act((draft) => draft.requestPanesWake(workspaceId, paneIds)),
     show: (workspaceId, paneId) => act((draft) => inFrontOn(stageSteps(draft), workspaceId, paneId, showOn)),
     reveal: (workspaceId, paneId) => act((draft) => inFrontOn(stageSteps(draft), workspaceId, paneId, revealOn)),
     shape,

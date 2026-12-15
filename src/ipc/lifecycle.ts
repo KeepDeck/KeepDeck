@@ -38,9 +38,10 @@ export async function subscribeLifecycle(onHeard: (heard: Heard) => void): Promi
   await invoke("lifecycle_subscribe", { onHeard: channel });
 }
 
-/** The deck as loaded, and how it loaded: the barrier comes down on it. */
-export function bootHandshake(deck: DeckFacts, load: Load): Promise<Reply> {
-  return invoke<Reply>("lifecycle_boot_handshake", { deck, load });
+/** The deck as loaded, and how it loaded, with the page's first facts
+ * about its panes: the barrier comes down on it. */
+export function bootHandshake(deck: DeckFacts, load: Load, starts: StartFacts): Promise<Reply> {
+  return invoke<Reply>("lifecycle_boot_handshake", { deck, load, starts });
 }
 
 export function sendIntent(intent: Intent): Promise<Reply> {

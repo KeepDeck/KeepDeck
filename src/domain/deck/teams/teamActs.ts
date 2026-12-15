@@ -19,7 +19,7 @@ import {
   type PaneResumeBlock,
   type PaneSuspendRefusal,
 } from "../panes";
-import type { AgentReach } from "../runIntent";
+import type { AgentReach } from "../agentReach";
 import type { TeamGates } from "../../lifecycle";
 import type { Workspace } from "../workspaces";
 import { findTeam, membersOf } from "./collection";

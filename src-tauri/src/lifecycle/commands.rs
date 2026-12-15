@@ -57,13 +57,16 @@ pub(super) async fn publish(mut states: watch::Receiver<At<State>>, carried: &[O
 }
 
 #[tauri::command]
-pub async fn lifecycle_boot_handshake(lifecycle: tauri::State<'_, Lifecycle>, mut deck: DeckFacts, load: Load) -> Result<Reply, String> {
+pub async fn lifecycle_boot_handshake(
+    lifecycle: tauri::State<'_, Lifecycle>,
+    mut deck: DeckFacts,
+    load: Load,
+    starts: Option<StartFacts>,
+) -> Result<Reply, String> {
     for workspace in &mut deck.workspaces {
         workspace.repo = repo_of(&workspace.cwd);
     }
-    // The page does not hand over its facts about its panes yet: it starts
-    // them by the older protocol.
-    Ok(reply(lifecycle.requester().request(|ask| Event::Handshake { ask, deck, load, starts: None }).await))
+    Ok(reply(lifecycle.requester().request(|ask| Event::Handshake { ask, deck, load, starts }).await))
 }
 
 #[tauri::command]

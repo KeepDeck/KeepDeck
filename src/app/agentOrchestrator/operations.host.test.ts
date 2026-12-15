@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
-import { useHost } from "../../testing/host/host";
+import { callsOf, useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
 
 /**
@@ -115,19 +115,34 @@ describe("an agent's operations on the host", () => {
     expect(epoch(d, paneId)).toBeGreaterThan(before);
   });
 
-  it("remounts a restarted agent when its old process is let go of, before the new one can start", async () => {
+  it("remounts a restarted agent once, when its old process is let go of, and starts the next one once, in a settled window", async () => {
     const d = await open();
     const { ws, paneId } = await d.agentUp();
-    // The next process's lease is not answered yet: nothing new starts.
-    const leasing = host().hold({ request: "lifecycle_lease" });
+    const mark = host().tape.length;
+    // The next process's second measure is held on its way to the page:
+    // nothing new starts.
+    const measuring = host().hold({ heard: '"pass":{"kind":"after"' });
     const before = epoch(d, paneId);
     expect((await d.runtime.orchestrator.restart(ws.id, paneId, "fresh")).kind).toBe("accepted");
     // The remount belongs to the letting go, not to the launch: the card is
     // freed with nothing started yet.
     await host().until("let go of and remounted", () => d.slot(paneId) === "none" && epoch(d, paneId) > before);
+    await measuring.caught;
     expect(d.launches(paneId)).toHaveLength(1);
-    leasing.release();
+    // While the measure is on its way, the shell stands in no settled
+    // window's view: nothing opens.
+    const settled = d.runtime.stageMeasure.current();
+    if (settled === null) throw new Error("the stage was never measured");
+    d.runtime.stageMeasure.set({ ...settled, n: null });
+    measuring.release();
+    await host().until("the measure found no size, and the machine waits", () => d.settled());
+    expect(callsOf(host(), "pty_open", mark)).toEqual([]);
+    // The window settled again: the next one starts, once, with no second
+    // remount.
+    d.runtime.stageMeasure.set(settled);
     await host().until("then the new one starts", backUp(d, paneId, 2));
+    expect(callsOf(host(), "pty_open", mark)).toHaveLength(1);
+    expect(epoch(d, paneId)).toBe(before + 1);
   });
 
   it("restarts an agent into the conversation it was in", async () => {
@@ -263,24 +278,28 @@ describe("an agent's operations on the host", () => {
     expect(d.pane(paneId).session?.id).toBe(session);
   });
 
-  it("asks a launch lease that failed again only once the machine's state moves — never in a loop", async () => {
+  it("measures a size the host refused again only once a fact it waits on moves — never in a loop", async () => {
     const d = await open();
     const { ws, paneId } = await d.agentUp();
     await d.runtime.orchestrator.suspend(ws.id, paneId);
     await host().until("suspended", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none");
-    const leases = () => host().tape.filter(({ line }) => line.includes('"cmd":"lifecycle_lease"')).length;
-    const before = leases();
-    const restore = host().fail("lifecycle_lease");
+    const measures = () => host().tape.filter(({ line }) => line.includes('"cmd":"arrangement_tile"')).length;
+    const before = measures();
+    const restore = host().fail("arrangement_tile");
     await d.runtime.orchestrator.resume(ws.id, paneId);
-    // The machine's part is over at once; the page's — its plan, then its
-    // lease — is what the broken IPC fails.
-    await host().until("the resume is over, and its lease was asked", () => d.phase(paneId) === "live" && d.settled() && leases() > before, 15_000);
+    // The machine's part is over at once; the page's measure of the size
+    // is what the broken IPC fails, and the machine waits on it.
+    await host().until("the resume is over, and its size was measured", () => d.phase(paneId) === "live" && d.settled() && measures() > before, 15_000);
     await new Promise((resolve) => setTimeout(resolve, 500));
-    // Asked again once per state of the machine, not as fast as it fails.
-    expect(leases() - before).toBeLessThan(10);
+    // Measured again once per move of what the size waits on, not as fast
+    // as it fails.
+    expect(measures() - before).toBeLessThan(10);
+    expect(d.slot(paneId)).toBe("none");
     restore();
-    // The next move of the machine's state asks again, and it comes up.
-    await d.runtime.orchestrator.restart(ws.id, paneId, "resume");
+    // The stage moves: measured again, and it comes up.
+    const settled = d.runtime.stageMeasure.current();
+    if (settled === null) throw new Error("the stage was never measured");
+    d.runtime.stageMeasure.set({ ...settled, area: { width: settled.area.width + 40, height: settled.area.height } });
     await host().until("it is back", () => d.slot(paneId) === "live");
   });
 

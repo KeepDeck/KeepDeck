@@ -7,7 +7,7 @@
  * (`idle`, `provisioning`) and answering one of them differently from another
  * is exactly how a pane ends up both "stopped" and "waking".
  */
-import type { AgentType, ResumeOrigin } from "../../agents";
+import type { AgentType } from "../../agents";
 import type { SessionHandle } from "../../journal";
 import { paneBranch, paneExecutionCwd, panePlacement } from "../roots";
 import { createFailed } from "../teams/placement";
@@ -155,11 +155,8 @@ export function paneResumeBlock(
  * agent no plugin provides explains itself whatever else is true, and a pane
  * carrying an idle marker is down by a decision someone made.
  *
- * Shared because both ladders that consume it — [`paneRunIntent`] and
- * [`paneBody`] — had this prefix written out separately, each restating the
- * order and the reasons in a comment. They diverge legitimately AFTER it (one
- * asks whether a process belongs, the other what the user sees, and a running
- * background pane needs opposite answers), so only the head is shared.
+ * Its one ladder is [`paneBody`], what the user sees; whether a process
+ * belongs is the lifecycle machine's, decided on the facts the page hands it.
  */
 export type PaneBlock =
   /** `failed`: its team's create failed and waits for Retry — nothing brings
@@ -249,10 +246,8 @@ function idleWakesAutomatically(idle: PaneIdle): boolean {
   return idle.reason === "waking";
 }
 
-/** Whether the revive sweep may wake this pane on its own — the boolean form
- *  of [`paneWakeOrigin`], which is what the sweep itself reads (it needs WHO
- *  asked, not just whether). Kept for the callers that only need the yes/no:
- *  the close dialog's "is it starting up" sentence. */
+/** Whether this pane is on its way up by itself, whoever asked: the close
+ *  dialog's "is it starting up" sentence. */
 export function paneWakesAutomatically(pane: Pane): boolean {
   return !!pane.idle && idleWakesAutomatically(pane.idle);
 }
@@ -278,16 +273,6 @@ export function paneIdleIsDurable(idle: PaneIdle | undefined): boolean {
  * suspended-agent placement is Tray. */
 export function paneIsSuspended(pane: Pane): boolean {
   return pane.idle?.reason === "suspended";
-}
-
-/** WHO asked for this pane to come up, or null when it isn't coming up at
- *  all. The sweep's one reader: taking the origin from an accessor rather
- *  than re-deriving `pane.idle?.reason === "waking" ? … : "restore"` at each
- *  site means a future reason that also wakes automatically cannot silently
- *  answer "restore" — the origin that lets a rejected session id become a
- *  different conversation. */
-export function paneWakeOrigin(pane: Pane): ResumeOrigin | null {
-  return pane.idle?.reason === "waking" ? pane.idle.origin : null;
 }
 
 /** Whether a pane READS as stopped to the user — no process, and nothing

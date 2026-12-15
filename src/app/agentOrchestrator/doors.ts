@@ -36,7 +36,6 @@ import type { DeckStore } from "../deckStore";
 import { mintTeamId, mintWorkspaceId } from "../ids";
 import type { ContinuationPlans } from "../lifecycle/continuationPlans";
 import { intentOutcomeOf } from "../lifecycle/outcome";
-import type { StageActions } from "../stageActions";
 import { log } from "../../ipc/log";
 import { intentOutcomeText } from "../../presentation/lifecycleWords";
 import type {
@@ -50,8 +49,6 @@ import type {
 export interface LifecycleDoorsDeps {
   deck: DeckStore;
   actions: DeckActions;
-  /** The stage's writer: a wake by the page's own ask goes through it. */
-  stage: Pick<StageActions, "wakePanes">;
   send(intent: Intent): Promise<Reply>;
   /** Settles once the machine has opened its barrier: an edit made before
    * that is told it then, instead of being refused and lost for the launch. */
@@ -62,14 +59,11 @@ export interface LifecycleDoorsDeps {
   transcripts: TranscriptLocatorPort;
   teamActs(wsId: string, teamId: string): TeamActs | null;
   /** What a pane's Suspend and Resume read beyond the deck — the ones a
-   * team's acts read: the funnel's folder verdict, the catalog, and whether
-   * the machine is suspending it. */
+   * team's acts read: whether the machine found its folder gone, the
+   * catalog, and whether the machine is suspending it. */
   facts: TeamActFacts;
-  /** Panes the person asked back: their old notes go and a start is owed. */
+  /** Panes the person asked back: the page's old notes about them go. */
   askedBack(paneIds: readonly string[]): void;
-  /** A restart the machine took on: the funnel owes the pane its next
-   * process, on its recorded session or fresh. */
-  restarting(paneId: string, resume: boolean): void;
   /** A start fresh that did not go ahead: the pane keeps what it had, and
    * its card says why. */
   startRefused(paneId: string, outcome: Exclude<IntentOutcome, { kind: "accepted" }>): void;
@@ -192,25 +186,16 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     });
   }
 
-  /** Ask a pane back up — the one way every door does it. A suspended pane
-   * is the machine's to bring back: the suspension is its flag, and a wake
-   * past it would leave the machine calling a running agent suspended. One
-   * parked by the launch policy, or whose wake failed, rises by the page's
-   * own ask, as wake and park always were — written by the stage, whose
-   * fault is logged there. The machine's refusal, or null. */
+  /** Ask a pane back up — the one way every door does it: the machine's
+   * wake, which resumes a suspended pane and marks any other one asked for,
+   * and owes it a start. The machine's refusal, or null. */
   async function askBack(wsId: string, paneId: string): Promise<Exclude<IntentOutcome, { kind: "accepted" }> | null> {
-    // The old notes go and a start is owed BEFORE the pane can rise: the
-    // machine's command may reach the deck, and the funnel act on it, before
-    // its answer here does — a note cleared after would erase the verdict of
-    // the very attempt this ask started.
+    // The old notes go BEFORE the pane can rise: the machine's command may
+    // reach the deck before its answer here does — a note cleared after
+    // would erase the verdict of the very attempt this ask started.
     deps.askedBack([paneId]);
-    const pane = findWorkspace(workspaces(), wsId)?.panes.find((candidate) => candidate.id === paneId);
-    if (pane?.idle?.reason === "suspended") {
-      const outcome = await ask({ kind: "resume", workspace: wsId, pane: paneId });
-      return outcome.kind === "accepted" ? null : outcome;
-    }
-    await deps.stage.wakePanes(wsId, [paneId]);
-    return null;
+    const outcome = await ask({ kind: "wake", workspace: wsId, pane: paneId });
+    return outcome.kind === "accepted" ? null : outcome;
   }
 
   /** Ask one stopped pane back, if its card may offer that. */
@@ -315,13 +300,9 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       const pane = findPane(workspaces(), wsId, paneId);
       if (!pane) return GONE;
       const outcome = await ask({ kind: "restart", workspace: wsId, pane: paneId, mode });
-      if (outcome.kind === "accepted") {
-        // A fresh start forgets the conversation; a resume keeps it, and the
-        // funnel builds its plan once the old process is over — a plan built
-        // before would go with the stop's own retire.
-        if (mode === "fresh") deps.actions.setPaneSession(wsId, paneId, null);
-        deps.restarting(paneId, mode === "resume");
-      }
+      // A fresh start forgets the conversation; a resume keeps it. The
+      // machine brings the pane up again once the old process is over.
+      if (outcome.kind === "accepted" && mode === "fresh") deps.actions.setPaneSession(wsId, paneId, null);
       return outcome;
     },
     resumeSession: (wsId, record, opts) => continueSession(wsId, record, "resume", opts),

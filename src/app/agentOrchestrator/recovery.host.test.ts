@@ -8,10 +8,11 @@ import type { StubAgentControl } from "../../testing/host/stubPlugin";
 
 /**
  * A boot resume its agent rejected — its process exited at once, having
- * reported nothing — end to end on the app itself. The page asks the
- * agent's registry of live sessions what became of the conversation, and
- * acts on its answer: the conversation run elsewhere, a registry that
- * cannot say, one that says it is free, or none to ask.
+ * reported nothing — end to end on the app itself. The page reports the
+ * end to the machine, which has the agent's registry of live sessions asked
+ * what became of the conversation, and acts on its answer: the conversation
+ * run elsewhere, a registry that cannot say, one that says it is free, or
+ * none to ask.
  */
 describe("a rejected boot resume, on the host", () => {
   const host = useHost();
@@ -47,10 +48,10 @@ describe("a rejected boot resume, on the host", () => {
   const view = (d: Deck) => d.runtime.orchestrator.getView();
   /** The `launch`-th process of the pane exited, having reported nothing —
    * heard as the window's terminal hears an agent exit (App's
-   * onAgentExited): the page is asked to recover it, and takes it. */
+   * onAgentExited): its end is reported to the machine, which takes it up. */
   async function rejected(d: Deck, paneId: string, launch: number): Promise<void> {
     await host().until(`launch ${launch} rejected`, () => d.launches(paneId).length === launch && d.slot(paneId) === "exited", 15_000);
-    expect(d.runtime.orchestrator.recoverRejectedResume(d.workspace().id, paneId, 1)).toBe(true);
+    expect(await d.runtime.orchestrator.exitObserved(d.workspace().id, paneId, 1)).toBe(true);
   }
 
   it("keeps the conversation and offers the choice when it runs in another process", async () => {
@@ -142,7 +143,7 @@ describe("a rejected boot resume, on the host", () => {
     d.runtime.deckStore.dispatch({ type: "selectWorkspace", id: other });
     starting.release();
     await host().until("rejected", () => d.launches(paneId).length === launched + 1 && d.slot(paneId) === "exited", 15_000);
-    expect(d.runtime.orchestrator.recoverRejectedResume(d.workspace().id, paneId, 1)).toBe(true);
+    expect(await d.runtime.orchestrator.exitObserved(d.workspace().id, paneId, 1)).toBe(true);
     await host().until("back though off screen", () => d.launches(paneId).length === launched + 2 && d.slot(paneId) === "live", 15_000);
     expect(d.runtime.deckStore.getSnapshot().activeId).toBe(other);
   });
@@ -173,7 +174,7 @@ describe("a rejected boot resume, on the host", () => {
       expect(await d.report(paneId, { type: "session.bound", payload: { sessionId: session } })).toBe(204);
       await d.type(paneId, "exit 1");
       await host().until("it ended", () => d.slot(paneId) === "exited");
-      expect(d.runtime.orchestrator.recoverRejectedResume(d.workspace().id, paneId, 1)).toBe(false);
+      expect(await d.runtime.orchestrator.exitObserved(d.workspace().id, paneId, 1)).toBe(false);
       expect(d.launches(paneId)).toHaveLength(launched + 1);
     });
   });
@@ -216,10 +217,11 @@ describe("a rejected resume the person asked for, on the host", () => {
   }
 
   /** The `launch`-th process of the pane exited, having reported nothing —
-   * what the page answers when the window's terminal hears it. */
+   * whether the machine takes its end up when the window's terminal hears
+   * it. */
   async function exitedSilently(d: Deck, paneId: string, launch: number): Promise<boolean> {
     await host().until(`launch ${launch} rejected`, () => d.launches(paneId).length === launch && d.slot(paneId) === "exited", 15_000);
-    return d.runtime.orchestrator.recoverRejectedResume(d.workspace().id, paneId, 1);
+    return d.runtime.orchestrator.exitObserved(d.workspace().id, paneId, 1);
   }
 
   it("is retried once, quietly, on its own conversation", async () => {
@@ -244,7 +246,7 @@ describe("a rejected resume the person asked for, on the host", () => {
   it("is left alone when it ended cleanly — the person quit it while it was restoring", async () => {
     const { d, paneId, session, launched } = await askedBack({ rejectResumes: 1 });
     await host().until("it ended", () => d.launches(paneId).length === launched + 1 && d.slot(paneId) === "exited", 15_000);
-    expect(d.runtime.orchestrator.recoverRejectedResume(d.workspace().id, paneId, 0)).toBe(false);
+    expect(await d.runtime.orchestrator.exitObserved(d.workspace().id, paneId, 0)).toBe(false);
     await host().until("settled", () => d.settled());
     expect(d.launches(paneId)).toHaveLength(launched + 1);
     expect(d.pane(paneId).session?.id).toBe(session);
@@ -252,13 +254,12 @@ describe("a rejected resume the person asked for, on the host", () => {
 
   it("is not started again when the deck itself stopped it before it reported", async () => {
     // Up, but silent: it has not reported yet when the person suspends it.
-    // Two things hold this, each enough alone: the machine drops the
-    // pane's plan before its stop, and a suspended pane is not taken over.
-    // The row goes red only when both go.
+    // Its launch is no longer the one the pane's slot holds, nor the one the
+    // machine is starting: its end is not taken up.
     const { d, paneId, launched, suspend } = await askedBack({ unbound: true });
     await host().until("up, silent", () => d.launches(paneId).length === launched + 1 && d.slot(paneId) === "live", 15_000);
     await suspend();
-    expect(d.runtime.orchestrator.recoverRejectedResume(d.workspace().id, paneId, 1)).toBe(false);
+    expect(await d.runtime.orchestrator.exitObserved(d.workspace().id, paneId, 1)).toBe(false);
     await host().until("settled", () => d.settled());
     expect(d.launches(paneId)).toHaveLength(launched + 1);
     expect(d.phase(paneId)).toBe("suspended");
@@ -285,12 +286,12 @@ describe("a plan that failed to build, on the host", () => {
     await host().until("its plan failed", () => view().planFailed.has(paneId), 15_000);
     expect(d.launches(paneId)).toEqual([]);
     const mark = host().tape.length;
-    const epoch = view().epochs[paneId] ?? 0;
     d.stub.spawnPlanFails = null;
+    // Asked of the machine for the attempt whose plan failed.
     d.runtime.orchestrator.retryPlanBuild(paneId);
     await host().until("it starts", () => d.launches(paneId).length === 1 && d.slot(paneId) === "live", 15_000);
+    expect(callsOf(host(), "lifecycle_intent", mark)).toContainEqual({ intent: expect.objectContaining({ kind: "retryPlan", pane: paneId }) });
     expect(view().planFailed.has(paneId)).toBe(false);
-    expect(view().epochs[paneId] ?? 0).toBeGreaterThan(epoch);
     expect(callsOf(host(), "pty_stop", mark)).toEqual([]);
   });
 });

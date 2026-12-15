@@ -29,8 +29,9 @@
  * a new member is written in the step that seats it, by who asked for it;
  * a fork's arrival right after the member it names is declared in that
  * step too, so the queue tells the arrangement before the deck is written;
- * that it was seated is told once the step's write has landed — its asker
- * waits for its process, whichever workspace is on screen.
+ * that it was seated is answered once the step's write has landed — its
+ * asker waits for its process, whichever workspace is on screen, and the
+ * machine owes it a first start from that answer.
  */
 import {
   findTeam,
@@ -110,15 +111,9 @@ export function createDeckCommands(
   writes: DeckWrites,
   doors: RosterDoors,
   ports: {
-    /** Whether this pane's suspension goes to the tray: where the person
-     * keeps suspended agents, read at each suspend — and never for a pane
-     * put back after a wake that failed, which stays where it rose, with its
-     * card. */
+    /** Whether a pane the person suspends goes to the tray: where they keep
+     * suspended agents, read at each suspend. */
     suspendedToTray(paneId: string): boolean;
-    /** The members an add seated, told once the write that seats them has
-     * landed — never for one refused, failed or taken back: each is a
-     * process whoever asked for it waits for. */
-    seated(paneIds: readonly string[]): void;
     /** The page's facts of its panes, as a start's step is judged by. */
     facts: Pick<StartFactsOwner, "names" | "seq" | "clearing">;
     /** The machine still asks for `id`. */
@@ -253,15 +248,13 @@ export function createDeckCommands(
   }
 
   /** The write of a step that seats `members` through `plan`, answered
-   * seated with them once it has landed: they are told as seated then —
-   * after the write, never in its plan, which may be judged again on a deck
-   * written past the queue. */
+   * seated with them once it has landed — after the write, never in its
+   * plan, which may be judged again on a deck written past the queue: the
+   * machine owes each a first start from that answer. */
   async function seatWritten(members: readonly Member[], plan: (deck: DeckDraft) => OwnerRefusal | null): Promise<Outcome> {
     const outcome = await written(plan);
     if (outcome.kind !== "applied") return outcome;
-    const panes = members.map((member) => member.pane);
-    ports.seated(panes);
-    return { kind: "seated", revision: outcome.revision, panes };
+    return { kind: "seated", revision: outcome.revision, panes: members.map((member) => member.pane) };
   }
 
   async function addTeam(cmd: Extract<Cmd, { kind: "addTeam" }>): Promise<Outcome> {
@@ -458,10 +451,11 @@ export function createDeckCommands(
         return through((deck) => deck.restoreWorkspace(cmd.workspace));
       case "markSuspended":
         // The marker first; the tray entry only ever follows a marker that
-        // landed.
+        // landed — and never for a pane put back after a wake that failed,
+        // which stays where it rose, with its card.
         return through((deck) => {
           deck.suspendPanes(cmd.workspace, [cmd.pane]);
-          if (ports.suspendedToTray(cmd.pane)) deck.moveSuspendedToTray(cmd.workspace, cmd.pane);
+          if (cmd.putBack !== true && ports.suspendedToTray(cmd.pane)) deck.moveSuspendedToTray(cmd.workspace, cmd.pane);
         });
       case "clearSuspended":
         return through((deck) => deck.requestPanesWake(cmd.workspace, [cmd.pane]));

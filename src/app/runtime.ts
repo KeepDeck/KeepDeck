@@ -474,12 +474,11 @@ export function createAppRuntime(
   // change an agent asks run in its one queue, each judged by the role
   // catalog before it writes, and writes through the deck's one queue of
   // writes. The orchestrator is built below; the tray question is asked per
-  // suspend, and the members a step seats are told it as a command is
-  // carried, which is only once this runtime is whole — so the forward
-  // reference is never read early.
+  // suspend, and the start facts are read as a command is carried, which is
+  // only once this runtime is whole — so the forward reference is never read
+  // early.
   const deckOwner = createDeckCommands(deckStore, deckWrites, rosterDoors, {
-    suspendedToTray: (paneId) => getSettings()?.suspendedAgentPlacement === "tray" && !orchestrator.puttingBack(paneId),
-    seated: (paneIds) => orchestrator.seated(paneIds),
+    suspendedToTray: () => getSettings()?.suspendedAgentPlacement === "tray",
     facts: {
       names: (target) => orchestrator.startFacts.names(target),
       seq: () => orchestrator.startFacts.seq(),
@@ -599,7 +598,6 @@ export function createAppRuntime(
   });
   const orchestrator = createAgentOrchestrator({
     deck: deckStore,
-    stage: stageActions,
     spawnContext,
     agents: agentCatalogPort(plugins),
     launchPolicy: {
@@ -630,10 +628,6 @@ export function createAppRuntime(
     },
     machine: {
       send: sendIntent,
-      // A pane's session opened before this page life's claim would have no
-      // screen for good: its launch waits for the claim's answer.
-      lease: (ask) => terminals.claimed().then(() => askLease(ask)),
-      release: releaseLease,
       snapshot: lifecycleSnapshot.current,
       subscribe: lifecycleSnapshot.subscribe,
       hookEnded: lifecycleSnapshot.hookEnded,
@@ -676,6 +670,7 @@ export function createAppRuntime(
       return load === null ? null : { workspaces: deckStore.getSnapshot().workspaces, load };
     },
     subscribeLoaded: deckPersistence.subscribe,
+    starts: () => orchestrator.startFacts.current(),
     booted: () => savedDeck.again(),
     stopped: () => standing.stopped(),
     warn: (message) => log.warn("web:lifecycle", message),

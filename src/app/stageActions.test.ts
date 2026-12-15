@@ -106,13 +106,11 @@ describe("the stage's writer", () => {
       ["minimize", (stage) => stage.minimize("ws-1", "pane-1"), { teamOpen: "team-1", select: "pane-2", suspendedTray: ["pane-3"], focus: ["pane-2"], minimized: ["pane-1"] }],
       ["leave the team", (stage) => stage.leaveTeam("ws-1"), { suspendedTray: ["pane-3"], focus: ["pane-2"], minimized: ["pane-1"] }],
       ["enter another", (stage) => stage.enterTeam("ws-1", "team-2"), { teamOpen: "team-2", suspendedTray: ["pane-3"], focus: ["pane-2"], minimized: ["pane-1"] }],
-      ["wake", (stage) => stage.wakePanes("ws-1", ["pane-3"]), { teamOpen: "team-2", focus: ["pane-2"], minimized: ["pane-1"] }],
     ];
     for (const [name, act, view] of acts) {
       expect(await act(deck.stage), name).toEqual(DONE);
       expect(viewOf(deck.store), name).toEqual(view);
     }
-    expect(deck.store.getSnapshot().workspaces[0].panes[2].idle).toMatchObject({ reason: "waking" });
     // A listener of the store's found the frame of every deck written.
     expect(deck.unframed).toEqual([]);
   });

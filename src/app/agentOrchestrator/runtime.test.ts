@@ -5,15 +5,9 @@ import type { TileAnswer } from "../../ipc/arrangement";
 import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { ExitReport } from "../../ipc/generated/lifecycle/ExitReport";
-import type { LeaseAsk } from "../../ipc/generated/lifecycle/LeaseAsk";
-import type { PermitId } from "../../ipc/generated/lifecycle/PermitId";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { Snapshot } from "../../ipc/generated/lifecycle/Snapshot";
-import type { Seating } from "../../ipc/generated/roles/Seating";
 import { createDeckStore, type DeckStore } from "../deckStore";
-import { deckQueue } from "../deckWrites.test-support";
-import { createDeckCommands } from "../lifecycle/deckCommands";
-import { judged, rosterDoors } from "../lifecycle/rosterDoors.test-support";
 import type { PaneLaunch, PaneSessionState, PaneSpawnSpec } from "../ptyManager";
 import { EMPTY_SPAWN_CONTEXT } from "../spawnSpecs";
 // Straight from the module: the barrel deliberately does not carry it.
@@ -48,9 +42,6 @@ const OPEN: Snapshot = {
   operations: { begunBelow: 0, open: [] },
   starts: null,
 };
-
-const ready = (cols: number, rows: number): TileAnswer => ({ kind: "answered", size: { kind: "ready", grid: { cols, rows } } });
-const NOT_YET: TileAnswer = { kind: "answered", size: { kind: "notYet", missing: { kind: "area" } } };
 
 /**
  * The tile door as the orchestrator asks it: each ask waits for the
@@ -91,18 +82,14 @@ function sizeDoor() {
 
 /**
  * The orchestrator over the real deck holding `state`, building each
- * pane's plan for a claude-shaped agent, with the ports its launch goes
- * through observed: the tile door (`size`), the machine — open, granting
- * each lease the next permit — and the session registry, where a pane
- * acquired is starting from then on.
+ * pane's plan for a claude-shaped agent, with the ports a start goes
+ * through observed: the tile door (`size`), the machine — open — and the
+ * session registry, where a pane acquired is starting from then on.
  */
 function orchestratorOver(state: DeckState, store: DeckStore = createDeckStore(state)) {
   const size = sizeDoor();
-  let permits = 0;
   const machine = {
     send: vi.fn(async (): Promise<Reply> => ({ kind: "unavailable" })),
-    lease: vi.fn(async (_ask: LeaseAsk): Promise<Reply> => ({ kind: "answered", answer: { kind: "leased", permit: (permits += 1) } })),
-    release: vi.fn(async (_permit: PermitId) => {}),
     snapshot: () => OPEN,
     subscribe: () => () => {},
     hookEnded: () => {},
@@ -124,7 +111,6 @@ function orchestratorOver(state: DeckState, store: DeckStore = createDeckStore(s
   } satisfies SessionRegistryPort;
   const orchestrator = createAgentOrchestratorRuntime({
     deck: store,
-    stage: { wakePanes: async () => ({ kind: "done" }) },
     spawnContext: { get: () => EMPTY_SPAWN_CONTEXT, subscribe: () => () => {} },
     agents: { commands: () => new Map([["claude", "claude"]]), ready: async () => {}, subscribe: () => () => {} },
     launchPolicy: { parkOnLaunch: () => false, subscribe: () => () => {} },
@@ -146,197 +132,17 @@ function orchestratorOver(state: DeckState, store: DeckStore = createDeckStore(s
   return { store, size, machine, sessions, opens, orchestrator, asked };
 }
 
-/** The pane's launch as the machine is asked to lease it. */
-const leaseOf = (workspace: string, pane: string): LeaseAsk => ({ kind: "launch", workspace, owner: { kind: "pane", pane }, dir: "/tmp" });
-
-/** The pane acquired in `cols` × `rows`, under `permit`. */
-const startOf = (pane: string, cols: number, rows: number, permit: PermitId) => [
-  pane,
-  expect.objectContaining({ command: "claude", cwd: "/tmp", cols, rows, mode: "pane" }),
-  { permit, owner: { kind: "pane", pane } },
-];
-
 /** pane-1, on the workspace on screen, with nothing holding it down. */
 const ONE = deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1"])], activeId: "ws-1" });
 
-describe("a launch's first size, asked of the arrangement", () => {
-  it("asks for no permit while the size is not yet known, and asks again only once a fact it waits on moves — then starts in the size asked after the permit", async () => {
-    const { store, size, machine, sessions, asked } = orchestratorOver(ONE);
+describe("a pane's start", () => {
+  it("is the machine's alone: a pane on screen with nothing holding it down is neither measured nor opened by the page by itself", async () => {
+    const { store, size, sessions, asked } = orchestratorOver(ONE);
     await flush();
-    expect(asked()).toEqual(["pane-1"]);
-    size.answer(NOT_YET);
-    await flush();
-    expect(machine.lease).not.toHaveBeenCalled();
-
-    // The deck moving is no fact a first size waits on: no second ask.
+    size.moved();
     store.dispatch({ type: "renameTeam", wsId: "ws-1", teamId: "team-1", name: "renamed" });
     await flush();
-    expect(asked()).toEqual(["pane-1"]);
-
-    // A fact moved: asked again, leased, asked once more of the deck as it
-    // stands with the permit in hand — and started in that last size.
-    size.moved();
-    await flush();
-    expect(asked()).toEqual(["pane-1", "pane-1"]);
-    size.answer(ready(80, 24));
-    await flush();
-    expect(machine.lease.mock.calls).toEqual([[leaseOf("ws-1", "pane-1")]]);
-    expect(asked()).toHaveLength(3);
-    size.answer(ready(100, 30));
-    await flush();
-    expect(sessions.acquire.mock.calls).toEqual([startOf("pane-1", 100, 30, 1)]);
-    expect(machine.release).not.toHaveBeenCalled();
-  });
-
-  it.each<[string, (size: ReturnType<typeof sizeDoor>) => void]>([
-    ["refused", (size) => size.answer({ kind: "fault", fault: { kind: "refused", why: { kind: "notAMember" } } })],
-    ["not answered", (size) => size.answer({ kind: "fault", fault: { kind: "unreachable" } })],
-    ["failed", (size) => size.fail(new Error("the door broke"))],
-  ])("waits the same way after a size ask %s: no permit, and no ask again until a fact moves", async (_how, give) => {
-    const { store, size, machine, sessions, asked } = orchestratorOver(ONE);
-    await flush();
-    give(size);
-    await flush();
-    store.dispatch({ type: "renameTeam", wsId: "ws-1", teamId: "team-1", name: "renamed" });
-    await flush();
-    expect(asked()).toEqual(["pane-1"]);
-    expect(machine.lease).not.toHaveBeenCalled();
-
-    size.moved();
-    await flush();
-    size.answer(ready(80, 24));
-    await flush();
-    size.answer(ready(80, 24));
-    await flush();
-    expect(sessions.acquire.mock.calls).toEqual([startOf("pane-1", 80, 24, 1)]);
-  });
-
-  it("loses no fact that moves while the size is asked: once the answer says not yet, it asks again by itself", async () => {
-    const { size, machine, sessions, asked } = orchestratorOver(ONE);
-    await flush();
-    // Moved while the ask is out: no second ask beside it.
-    size.moved();
-    await flush();
-    expect(asked()).toEqual(["pane-1"]);
-
-    size.answer(NOT_YET);
-    await flush();
-    expect(asked()).toEqual(["pane-1", "pane-1"]);
-    expect(machine.lease).not.toHaveBeenCalled();
-
-    size.answer(ready(80, 24));
-    await flush();
-    size.answer(ready(80, 24));
-    await flush();
-    expect(sessions.acquire.mock.calls).toEqual([startOf("pane-1", 80, 24, 1)]);
-  });
-
-  it("gives the permit back and starts nothing when the size is gone once the permit is in — and leases anew once a fact moves", async () => {
-    const { size, machine, sessions } = orchestratorOver(ONE);
-    await flush();
-    size.answer(ready(80, 24));
-    await flush();
-    expect(machine.lease).toHaveBeenCalledTimes(1);
-    size.answer(NOT_YET);
-    await flush();
-    expect(machine.release.mock.calls).toEqual([[1]]);
-    expect(sessions.acquire).not.toHaveBeenCalled();
-    expect(size.waiting()).toBe(0);
-
-    size.moved();
-    await flush();
-    size.answer(ready(80, 24));
-    await flush();
-    size.answer(ready(90, 24));
-    await flush();
-    expect(machine.lease).toHaveBeenCalledTimes(2);
-    expect(sessions.acquire.mock.calls).toEqual([startOf("pane-1", 90, 24, 2)]);
-    expect(machine.release.mock.calls).toEqual([[1]]);
-  });
-});
-
-/**
- * ws-1 on screen, empty; ws-2 off it, its team open there and holding
- * pane-old, which never started — and the deck's owner of lifecycle
- * commands over the same deck, writing through the deck's one queue,
- * telling the orchestrator each member a write seated, as the app wires
- * them.
- */
-function offScreen() {
-  const away = teamedWorkspace("ws-2", ["pane-old"], "team-n");
-  const store = createDeckStore(
-    deckState({ workspaces: [teamedWorkspace("ws-1", []), away], activeId: "ws-1", viewByWs: { "ws-2": { teamOpen: "team-n" } } }),
-  );
-  const run = orchestratorOver(store.getSnapshot(), store);
-  const queue = deckQueue(store);
-  disposals.push(queue.dispose);
-  const doors = rosterDoors();
-  const owner = createDeckCommands(store, queue.writes, doors, {
-    suspendedToTray: () => false,
-    seated: (paneIds) => run.orchestrator.seated(paneIds),
-    facts: run.orchestrator.startFacts,
-    due: () => true,
-  });
-  const seat = (pane: string): Promise<unknown> =>
-    owner.carry({ id: { op: 1, index: 0 }, owner: "deck", cmd: { kind: "addPane", workspace: "ws-2", team: "team-n", pane, draft: { agentType: "claude", role: "impl-1" } } satisfies Cmd });
-  return { ...run, queue, doors, seat };
-}
-
-describe("a member seated in a workspace not on screen", () => {
-  it("starts once, after the write that seats it is in — planned again while its frame was asked — and its workspace stays off screen", async () => {
-    const { store, size, machine, sessions, queue, seat, asked } = offScreen();
-    await flush();
-    // Off screen and owed nothing: the old member never starts.
     expect(asked()).toEqual([]);
-
-    queue.door.hold();
-    const seating = seat("pane-bg");
-    await flush();
-    // The deck moves while the seat's frame is asked — the old member
-    // minimized: the queue plans the seat again, on the deck as it then
-    // stands, and asks the frame that deck makes. Nothing starts before the
-    // write is in.
-    store.dispatch({ type: "toggleMinimize", wsId: "ws-2", paneId: "pane-old" });
-    await flush();
-    expect(asked()).toEqual([]);
-    queue.door.release();
-    expect(await seating).toMatchObject({ kind: "seated", panes: ["pane-bg"] });
-    // Written with the frame of the deck it made already in: the seat's
-    // revision is not one the deck reached unframed, as a write of the old
-    // plan, landing before that frame was asked, would be.
-    expect(queue.unframed).not.toContain(store.revision());
-    expect(queue.door.calls[queue.door.calls.length - 1]).toEqual([{ team: "team-n", members: ["pane-old", "pane-bg"], view: { hidden: ["pane-old"], maximized: null } }]);
-    expect(store.getSnapshot().viewByWs["ws-2"]?.minimized).toEqual(["pane-old"]);
-    await flush();
-
-    expect(asked()).toEqual(["pane-bg"]);
-    size.answer(ready(80, 24));
-    await flush();
-    size.answer(ready(80, 24));
-    await flush();
-    expect(machine.lease.mock.calls).toEqual([[leaseOf("ws-2", "pane-bg")]]);
-    expect(sessions.acquire.mock.calls).toEqual([startOf("pane-bg", 80, 24, 1)]);
-    expect(store.getSnapshot().activeId).toBe("ws-1");
-
-    // Started, it is owed no more: nothing moving starts it again.
-    size.moved();
-    await flush();
-    expect(asked()).toEqual(["pane-bg", "pane-bg"]);
-    expect(sessions.acquire).toHaveBeenCalledTimes(1);
-  });
-
-  it("starts nothing for a seat the catalog refuses or the frames fail", async () => {
-    const { store, machine, sessions, queue, doors, seat, asked } = offScreen();
-    await flush();
-    doors.admit.mockResolvedValueOnce(judged<Seating>({ kind: "refused", refusal: { why: { kind: "taken" }, address: "impl-1", open: [] } }));
-    expect(await seat("pane-bg")).toMatchObject({ kind: "rejected" });
-    queue.door.fail({ kind: "refused", why: { kind: "noChrome" } });
-    expect(await seat("pane-bg")).toEqual({ kind: "rejected", why: { kind: "failed" } });
-    await flush();
-
-    expect(store.getSnapshot().workspaces.flatMap((ws) => ws.panes.map((pane) => pane.id))).toEqual(["pane-old"]);
-    expect(asked()).toEqual([]);
-    expect(machine.lease).not.toHaveBeenCalled();
     expect(sessions.acquire).not.toHaveBeenCalled();
   });
 });

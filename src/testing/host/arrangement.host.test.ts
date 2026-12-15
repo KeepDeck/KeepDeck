@@ -15,7 +15,7 @@ import type { StageArea } from "../../ipc/generated/terminal/StageArea";
 import { tileAskOf, type StageFrame } from "../../presentation/stage/frameKey";
 import { maximizedOn } from "../../presentation/stage/unhide";
 import { boxOf, deckOnDisk, quitAfter, startDeck, type Deck } from "./deck";
-import { answersTo, callsOf, repliedTo, useHost } from "./host";
+import { answersTo, callsOf, commandsHeard, repliedTo, useHost } from "./host";
 import { STUB_AGENT } from "./stubPlugin";
 import { displayed, laid } from "./terminals";
 
@@ -209,10 +209,11 @@ describe("a tile's size, on the host", () => {
       expect(leadAsks() - askedThen).toBeLessThanOrEqual(moved - movedThen);
       await host().until("the tile door answered for the impl", () => tileAsks(mark, true).includes(impl), 15_000);
       // The door's word: each size waits for the stage's measure. Nothing
-      // was leased, nothing started.
+      // was let in, nothing started.
       const answers = answersTo(host(), "arrangement_tile", mark);
       expect(answers).toEqual(answers.map(() => ({ kind: "notYet", missing: { kind: "area" } })));
-      expect(callsOf(host(), "lifecycle_lease", mark)).toEqual([]);
+      expect(commandsHeard(host(), "openPane", mark)).toEqual([]);
+      expect(callsOf(host(), "pty_open", mark)).toEqual([]);
       expect([d.slot(lead), d.slot(impl), d.launches(lead), d.launches(impl)]).toEqual(["none", "none", [], []]);
 
       d.runtime.stageMeasure.set(measured(d));
@@ -223,31 +224,62 @@ describe("a tile's size, on the host", () => {
     }
   });
 
-  it("gives the permit back when the size is not known right after the lease, and starts the pane in its tile's size once it is", async () => {
+  /** The machine's second measure of a pane's size — the one under its
+   *  permit — held on its way to the page, and every word of the machine's
+   *  after it. */
+  const secondMeasure = () => host().hold({ heard: '"pass":{"kind":"after"' });
+
+  it("gives the permit back when the size is not known by the second measure, and starts the pane once, in its tile's size, once it is", async () => {
     const d = (deck = await startDeck(host(), { sizes: true }, { measured: false, lay: "tiles" }));
     d.runtime.stageMeasure.set(measured(d));
     const mark = host().tape.length;
-    const leasing = host().hold({ reply: "lifecycle_lease" });
+    const measuring = secondMeasure();
     await d.workspaceUp();
     const lead = await d.addAgent({ role: "lead" });
-    await leasing.caught;
-    // While the lease is out, the shell stands in no settled window's view:
+    await measuring.caught;
+    // While it is on its way, the shell stands in no settled window's view:
     // the stage is measured, marked by none.
     d.runtime.stageMeasure.set({ ...measured(d), n: null });
-    const leased = host().tape.length;
-    leasing.release();
-    const [reply] = answersTo(host(), "lifecycle_lease", mark);
-    const permit = isJsonRecord(reply) && isJsonRecord(reply.answer) ? reply.answer.permit : null;
-    if (typeof permit !== "number") throw new Error(`the lead was leased no permit: ${JSON.stringify(reply)}`);
-    await host().until("the lead's permit went back", () => repliedTo(host(), "lifecycle_release", mark).some((args) => isJsonRecord(args) && args.permit === permit));
-    // Asked again right after the lease, the door said the window: the lead
-    // waits, nothing started.
-    expect(answersTo(host(), "arrangement_tile", leased)).toContainEqual({ kind: "notYet", missing: { kind: "window" } });
+    const lost = host().tape.length;
+    measuring.release();
+    // Asked with the permit in hand, the door said the window: the lead
+    // waits, nothing opened.
+    await host().until("the second measure found no size", () =>
+      answersTo(host(), "arrangement_tile", lost).some((answer) => isDeepStrictEqual(answer, { kind: "notYet", missing: { kind: "window" } })),
+    );
+    await host().until("the machine took the permit back", () => d.settled());
+    expect(callsOf(host(), "pty_open", mark)).toEqual([]);
     expect([d.slot(lead), d.launches(lead)]).toEqual(["none", []]);
 
-    // The shell stands in the settled window's view again.
+    // The shell stands in the settled window's view again: one start, in
+    // the size measured second.
     d.runtime.stageMeasure.set(measured(d));
     await startedInItsTile(d, lead);
+    expect(callsOf(host(), "pty_open", mark)).toHaveLength(1);
+    expect(d.launches(lead)).toHaveLength(1);
+  });
+
+  it("never opens a pane at a second size that comes back for a stage moved while it was measured — only at the size measured anew", async () => {
+    const d = (deck = await startDeck(host(), { sizes: true }, { measured: false, lay: "tiles" }));
+    d.runtime.stageMeasure.set(measured(d));
+    const mark = host().tape.length;
+    const measuring = secondMeasure();
+    await d.workspaceUp();
+    const lead = await d.addAgent({ role: "lead" });
+    await measuring.caught;
+    const before = await doorGrid(d, lead);
+    // The second measure reaches the page, and the door's answer to it is
+    // held: the stage grows while it is out.
+    const answering = host().hold({ reply: "arrangement_tile" });
+    measuring.release();
+    await answering.caught;
+    d.runtime.stageMeasure.set({ ...measured(d), area: { width: STAGE.width + 240, height: STAGE.height + 160 } });
+    answering.release();
+    // Measured again for the stage as it stands, and opened once, at that.
+    await startedInItsTile(d, lead);
+    expect(d.ptySize(lead)?.grid).not.toEqual(before);
+    expect(callsOf(host(), "pty_open", mark)).toHaveLength(1);
+    expect(d.launches(lead)).toHaveLength(1);
   });
 
   it("starts an agent resumed before the display said its cell in its tile's size once it has, and its program hears no other size", async () => {
