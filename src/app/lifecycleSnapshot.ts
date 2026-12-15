@@ -104,7 +104,8 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
   const backoff = deps.backoff ?? BACKOFF;
   let held: Versioned | null = null;
   const listeners = new Set<() => void>();
-  /** What owners answered this run, by command name. */
+  /** What owners answered, by command name: kept while the machine still
+   * shows the command — its repeat gets the same answer — and no longer. */
   const answered = new Map<string, Outcome>();
   const carrying = new Set<string>();
   /** The answers being sent, by command name: the next send's timer. */
@@ -176,6 +177,9 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
           clearTimeout(timer);
           sending.delete(name);
         }
+      }
+      for (const name of answered.keys()) {
+        if (!due(name)) answered.delete(name);
       }
       for (const command of versioned.snapshot.commands) carry(command);
       for (const listener of listeners) listener();

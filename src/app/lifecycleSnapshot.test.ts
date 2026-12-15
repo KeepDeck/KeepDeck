@@ -112,6 +112,18 @@ describe("the lifecycle snapshot", () => {
     expect(carried).toEqual([removePane, removePane]);
   });
 
+  it("keeps an answer only while its command is shown: once the command is gone, nothing of it is held", async () => {
+    const { store, carried } = rig();
+    store.receive(at(1, [removePane]));
+    await vi.advanceTimersByTimeAsync(0);
+    store.receive(at(2, []));
+    // Shown again — as no machine does — it is carried anew, not answered
+    // from what was kept.
+    store.receive(at(3, [removePane]));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(carried).toEqual([removePane, removePane]);
+  });
+
   it("answers an owner that failed with the failed kind, and logs what it threw — never words for the person", async () => {
     const { store, answers, warn } = rig(() => Promise.reject(new Error("the deck could not take it")));
     store.receive(at(1, [removePane]));
