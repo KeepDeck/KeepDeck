@@ -66,6 +66,22 @@ describe("a rejected boot resume, on the host", () => {
     expect(d.slot(paneId)).toBe("exited");
   });
 
+  it("lets the choice go on Leave it, for the attempt its card showed: the conversation kept, nothing started", async () => {
+    const { paneId, session, launched } = await bound();
+    const d = await relaunched({ rejectResumes: 1 });
+    await d.runOutside(session);
+    await rejected(d, paneId, launched + 1);
+    await host().until("its card offers the choice", () => view(d).occupied[paneId]?.registry === "live");
+    const mark = host().tape.length;
+    const shown = view(d).occupied[paneId].run;
+    d.runtime.orchestrator.dismissOccupied(paneId, shown);
+    await host().until("its card offers it no more", () => view(d).occupied[paneId] === undefined && d.settled());
+    expect(callsOf(host(), "lifecycle_intent", mark)).toContainEqual({ intent: expect.objectContaining({ kind: "dismissOccupied", pane: paneId, run: shown }) });
+    expect(d.pane(paneId).session?.id).toBe(session);
+    expect(d.launches(paneId)).toHaveLength(launched + 1);
+    expect(d.slot(paneId)).toBe("exited");
+  });
+
   it("keeps the conversation just the same when the registry cannot say", async () => {
     const { paneId, session, launched } = await bound();
     const d = await relaunched({ rejectResumes: 1, liveRegistry: "fails" });

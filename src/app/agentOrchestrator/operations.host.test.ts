@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
-import { callsOf, commandsHeardById, outcomeOf, useHost } from "../../testing/host/host";
+import { callsOf, commandsHeard, commandsHeardById, outcomeOf, useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
 
 /**
@@ -314,6 +314,24 @@ describe("an agent's operations on the host", () => {
       d.phase(paneId) === "suspended" && d.pane(paneId).idle?.reason === "suspended");
     expect(d.launches(paneId)).toHaveLength(1);
     expect(d.pane(paneId).session?.id).toBe(session);
+  });
+
+  it("resumes an agent once though the page's answers to its start are lost on the way: each is sent again until the machine has it", async () => {
+    const d = await open();
+    const { ws, paneId, session } = await d.agentUp();
+    await d.runtime.orchestrator.suspend(ws.id, paneId);
+    await host().until("suspended", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none");
+    const mark = host().tape.length;
+    const lost = () => host().tape.slice(mark).filter(({ line }) => line.includes('"cmd":"lifecycle_applied","failed"')).length;
+    const restore = host().fail("lifecycle_applied");
+    expect(await d.runtime.orchestrator.resume(ws.id, paneId)).toMatchObject({ kind: "resuming" });
+    await host().until("an answer lost on its way", () => lost() > 0, 15_000);
+    restore();
+    await host().until("back in its conversation", backUp(d, paneId, 2), 15_000);
+    expect(d.pane(paneId).session?.id).toBe(session);
+    await host().until("settled", () => d.settled());
+    expect(commandsHeard(host(), "openPane", mark)).toHaveLength(1);
+    expect(callsOf(host(), "pty_open", mark)).toHaveLength(1);
   });
 
   it("measures a size the host refused again only once a fact it waits on moves — never in a loop", async () => {
