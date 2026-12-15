@@ -137,7 +137,12 @@ fn nothing_starts_once_the_exit_began() {
         .spawn(&mut sh("true"))
         .err()
         .expect("a spawn after the exit is refused");
-    assert!(refused.to_string().contains("quitting"), "{refused}");
+    assert!(
+        refused
+            .get_ref()
+            .is_some_and(|error| error.is::<Quitting>()),
+        "{refused:?}"
+    );
 }
 
 #[test]

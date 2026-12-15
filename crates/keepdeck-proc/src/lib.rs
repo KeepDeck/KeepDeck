@@ -14,6 +14,7 @@
 //! group's reach; nothing here follows it.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::io;
 use std::ops::{Deref, DerefMut};
 use std::process::{Child, Command};
@@ -67,7 +68,7 @@ impl Register {
         // Started under the lock, so the exit either refuses it or sees it.
         let mut groups = self.lock();
         if groups.closed {
-            return Err(io::Error::other("refused: the app is quitting"));
+            return Err(io::Error::other(Quitting));
         }
         let child = command.spawn()?;
         let entry = groups.next;
@@ -107,10 +108,23 @@ impl Register {
 
 /// Start `command` as a helper: the leader of a process group of its own,
 /// held in the register until it is dropped. Refused once the app's exit has
-/// begun.
+/// begun, with [`Quitting`] as the error's own.
 pub fn spawn(command: &mut Command) -> io::Result<Helper> {
     REGISTER.spawn(command)
 }
+
+/// Why [`spawn`] refused: the app's exit has begun. Told apart by its type —
+/// `error.get_ref()` is one — never by its words.
+#[derive(Debug)]
+pub struct Quitting;
+
+impl fmt::Display for Quitting {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("refused: the app is quitting")
+    }
+}
+
+impl std::error::Error for Quitting {}
 
 /// The app is going: every helper still running is asked to stop, its group
 /// with it, then killed once `grace` is out; nothing starts after this.

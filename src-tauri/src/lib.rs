@@ -733,7 +733,12 @@ mod tests {
         let refused = keepdeck_proc::spawn(&mut std::process::Command::new("/usr/bin/true"))
             .err()
             .expect("no helper starts after the exit");
-        assert!(refused.to_string().contains("quitting"), "{refused}");
+        assert!(
+            refused
+                .get_ref()
+                .is_some_and(|error| error.is::<keepdeck_proc::Quitting>()),
+            "{refused:?}"
+        );
 
         let server = serde_json::from_value(serde_json::json!({
             "id": "server",
