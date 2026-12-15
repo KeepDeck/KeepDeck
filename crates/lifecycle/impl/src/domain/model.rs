@@ -221,6 +221,9 @@ pub enum Intent {
     /// of a team's: a suspended one is resumed, one parked or waiting is
     /// marked asked for, and either is owed a start.
     Wake { workspace: WorkspaceId, pane: PaneId },
+    /// The person asks again for the plan of the pane's attempt `run` whose
+    /// build failed.
+    RetryPlan { workspace: WorkspaceId, pane: PaneId, run: RunId },
 }
 
 /// How an operation meets another over the same objects.
@@ -257,14 +260,15 @@ impl Intent {
             | Intent::RemoveUnheld { workspace, .. }
             | Intent::Suspend { workspace, .. }
             | Intent::Resume { workspace, .. }
-            | Intent::Wake { workspace, .. } => workspace,
+            | Intent::Wake { workspace, .. }
+            | Intent::RetryPlan { workspace, .. } => workspace,
         }
     }
 
     pub fn class(&self) -> Class {
         match self {
             Intent::Seat { .. } | Intent::Continue { .. } | Intent::Relocate { .. } => Class::Additive,
-            Intent::Suspend { .. } | Intent::Resume { .. } | Intent::Wake { .. } | Intent::Describe { .. } => Class::Gated,
+            Intent::Suspend { .. } | Intent::Resume { .. } | Intent::Wake { .. } | Intent::RetryPlan { .. } | Intent::Describe { .. } => Class::Gated,
             Intent::CreateWorkspace { .. }
             | Intent::CreateTeam { .. }
             | Intent::Retry { .. }
@@ -301,7 +305,8 @@ impl Intent {
             | Intent::Restart { .. }
             | Intent::Suspend { .. }
             | Intent::Resume { .. }
-            | Intent::Wake { .. } => false,
+            | Intent::Wake { .. }
+            | Intent::RetryPlan { .. } => false,
         }
     }
 }
@@ -495,6 +500,7 @@ mod tests {
         assert_eq!(Intent::Suspend { workspace: ws(), pane: PaneId(1) }.class(), Class::Gated);
         assert_eq!(Intent::Resume { workspace: ws(), pane: PaneId(1) }.class(), Class::Gated);
         assert_eq!(Intent::Wake { workspace: ws(), pane: PaneId(1) }.class(), Class::Gated);
+        assert_eq!(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: RunId(OpId(2)) }.class(), Class::Gated);
         assert_eq!(Intent::Archive { workspace: ws() }.class(), Class::Exclusive);
         assert_eq!(Intent::Disband { workspace: ws(), team: team(), consent: Consent::default() }.class(), Class::Exclusive);
     }
@@ -523,6 +529,7 @@ mod tests {
         assert!(!Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh }.journaled(), "a restart keeps no entry");
         assert!(!Intent::Seat { workspace: ws(), team: team(), member: draft() }.journaled());
         assert!(!Intent::Wake { workspace: ws(), pane: PaneId(1) }.journaled(), "a wake keeps no entry");
+        assert!(!Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: RunId(OpId(2)) }.journaled(), "nor a plan asked again");
     }
 
     #[test]

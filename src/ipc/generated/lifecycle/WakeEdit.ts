@@ -3,4 +3,4 @@
 /**
  * A change of a pane's idle marker a start asks of the deck.
  */
-export type WakeEdit = "beginManual" | "park";
+export type WakeEdit = "beginManual" | "park" | "clearIdle" | "failWake" | "clearConversation";

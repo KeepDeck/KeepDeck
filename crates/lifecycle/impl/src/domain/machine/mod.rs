@@ -17,7 +17,7 @@ pub mod snapshot;
 pub mod start;
 mod teardown;
 
-use crate::domain::command::{Cmd, Command, Outcome, Owner, Revision, Why};
+use crate::domain::command::{Cmd, Command, Outcome, Owner, Revision, WakeEdit, Why};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AskId, AttemptId, CommandId, Counter, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use crate::domain::journal::{Entry, Step, Ticket};
@@ -542,7 +542,7 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, fx: &mut Fx) {
     });
     start::step_answered(state, id.op);
     match seat {
-        Some(Ok(panes)) => start::seated(state, RunId(id.op), panes, revision),
+        Some(Ok(panes)) => start::seated(state, id.op, panes, revision),
         Some(Err(panes)) => fx.warn(Warning::SeatStrayed { command: id, panes }),
         None => {}
     }
@@ -666,9 +666,13 @@ fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
         Kind::RemoveUnheld(_) => teardown::advance_unheld(state, id, fx),
         Kind::Reconcile(_) => boot::advance_reconcile(state, id, fx),
         // A step ends with its command's answer: what it moved, its row took
-        // when the answer came, and the facts confirm what it wrote.
+        // when the answer came, and the facts confirm what it wrote. A
+        // conversation cleared is the one write kept until the deck is saved:
+        // carried on from disk, the old one would come back.
         Kind::Start { .. } => {
-            if op.sent.iter().all(Sent::answered) {
+            let clears = op.sent.iter().any(|sent| matches!(sent.cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, .. }));
+            let over = if clears { op.all_settled(state.saved) } else { op.sent.iter().all(Sent::answered) };
+            if over {
                 finish(state, id);
             }
         }

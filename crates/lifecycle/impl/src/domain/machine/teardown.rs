@@ -78,6 +78,10 @@ pub struct Teardown {
     /// How a restart brings the pane back.
     #[serde(default)]
     pub restart_mode: RestartMode,
+    /// A suspend the machine made of a pane whose wake failed: put back down
+    /// as it was, its start's hold kept.
+    #[serde(default)]
+    pub put_back: bool,
 }
 
 impl Teardown {
@@ -100,6 +104,7 @@ impl Teardown {
             waited: Waited::default(),
             restored: false,
             restart_mode: RestartMode::default(),
+            put_back: false,
         }
     }
 
@@ -337,8 +342,9 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
         teardown.phase = TearPhase::Journaling;
     } else {
         // Accepted here, past its conflicts and with its target taken: a
-        // restart owes the pane its start back, a suspend owes it nothing.
-        let (kind, panes, mode) = (teardown.kind, teardown.panes.clone(), teardown.restart_mode);
+        // restart owes the pane its start back, a suspend owes it nothing —
+        // one putting back a failed wake keeps what holds the pane.
+        let (kind, panes, mode, put_back) = (teardown.kind, teardown.panes.clone(), teardown.restart_mode, teardown.put_back);
         answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::Accepted { op: id, minted: Minted::default() });
         match kind {
             model::Teardown::Restart => {
@@ -346,6 +352,7 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
                     super::start::restarted(state, pane, id, mode);
                 }
             }
+            _ if put_back => {}
             _ => super::start::stopping(state, &panes),
         }
         begin_retiring(state, id);
@@ -430,7 +437,7 @@ fn begin_stopping(state: &mut State, id: OpId) {
         Rows::RemoveWorkspace => vec![Cmd::RemoveWorkspace { workspace: workspace.clone() }],
         Rows::MarkArchived if marked => Vec::new(),
         Rows::MarkArchived => vec![Cmd::MarkArchived { workspace: workspace.clone(), panes: suspends }],
-        Rows::MarkSuspended => panes.iter().map(|&pane| Cmd::MarkSuspended { workspace: workspace.clone(), pane }).collect(),
+        Rows::MarkSuspended => panes.iter().map(|&pane| Cmd::MarkSuspended { workspace: workspace.clone(), pane, put_back: teardown.put_back }).collect(),
         Rows::Keep => Vec::new(),
     };
     for cmd in deck {
@@ -734,8 +741,20 @@ fn apply_world(state: &mut State, id: OpId) {
             }
         }
         Rows::MarkSuspended => {
+            // A pane the deck would not put back down stays up, held.
+            let refused: Vec<PaneId> = op
+                .sent
+                .iter()
+                .filter(|sent| teardown.put_back && sent.rejected().is_some())
+                .filter_map(|sent| match sent.cmd {
+                    Cmd::MarkSuspended { pane, .. } => Some(pane),
+                    _ => None,
+                })
+                .collect();
             for pane in teardown.panes.clone() {
-                if let Some(row) = state.world.panes.get_mut(&pane) {
+                if refused.contains(&pane) {
+                    super::start::put_back_refused(state, pane);
+                } else if let Some(row) = state.world.panes.get_mut(&pane) {
                     row.suspended = true;
                 }
             }

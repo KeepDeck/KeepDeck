@@ -428,7 +428,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             // nothing of it is deleted.
             let consent = queries::close_agent_offer(pane).agreed(consent);
             let teardown = Teardown::new(model::Teardown::CloseAgent, crate::domain::journal::Target::Agent { pane }, Vec::new(), vec![pane], consent);
-            open_teardown(state, ask, workspace, teardown, holders, journaled);
+            open_teardown(state, Some(ask), workspace, teardown, holders, journaled);
         }
         Intent::Disband { workspace, team, consent } => {
             if let Some(refusal) = disband_blocked(state, &workspace, &team) {
@@ -445,7 +445,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             let (joinable, blocking) = disband_holders(state, &team);
             let mut teardown = Teardown::new(model::Teardown::Disband, crate::domain::journal::Target::Team { team: team.clone() }, vec![team], Vec::new(), consent);
             teardown.joined = joinable;
-            open_teardown(state, ask, workspace, teardown, blocking, journaled);
+            open_teardown(state, Some(ask), workspace, teardown, blocking, journaled);
         }
         Intent::CloseWorkspace { workspace, consent } => {
             if let Some(refusal) = close_workspace_blocked(state, &workspace) {
@@ -459,14 +459,14 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             let consent = offer.agreed(consent);
             let mut teardown = Teardown::new(model::Teardown::CloseWorkspace, crate::domain::journal::Target::Workspace, Vec::new(), Vec::new(), consent);
             teardown.joined = joinable;
-            open_teardown(state, ask, workspace, teardown, blocking, journaled);
+            open_teardown(state, Some(ask), workspace, teardown, blocking, journaled);
         }
         Intent::Archive { workspace } => {
             if let Some(refusal) = archive_blocked(state, &workspace) {
                 return refuse(fx, ask, refusal);
             }
             let teardown = Teardown::new(model::Teardown::Archive, crate::domain::journal::Target::Workspace, Vec::new(), Vec::new(), model::Consent::default());
-            open_teardown(state, ask, workspace, teardown, Vec::new(), journaled);
+            open_teardown(state, Some(ask), workspace, teardown, Vec::new(), journaled);
         }
         Intent::Restore { workspace } => {
             // An archive still under way is busy, not missing: the workspace
@@ -524,6 +524,15 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
                 start::wake(state, ask, pane, fx);
             }
         }
+        Intent::RetryPlan { workspace, pane, run } => {
+            if let Some(refusal) = pane_refusal(state, &workspace, pane) {
+                return refuse(fx, ask, refusal);
+            }
+            if state.starts.facts.is_none() {
+                return refuse(fx, ask, Refusal::NotFound);
+            }
+            start::retry_plan(state, ask, pane, run, fx);
+        }
         Intent::RemoveUnheld { workspace, path, tag, discard } => {
             // A workspace that is leaving takes nothing new — its close
             // removes what it holds; a removal begun now would outlive it.
@@ -572,19 +581,36 @@ fn resume(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, f
 /// A restart or a suspend: the pane's exact session stopped quickly, its
 /// launch state retired; a suspend also marks the pane.
 fn pause(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, teardown: Teardown, fx: &mut Fx) {
-    let Some(row) = state.world.panes.get(&pane).filter(|row| row.workspace == workspace) else {
-        return refuse(fx, ask, Refusal::NotFound);
+    match pause_refusal(state, &workspace, pane, teardown.kind) {
+        Some(refusal) => refuse(fx, ask, refusal),
+        None => open_teardown(state, Some(ask), workspace, teardown, Vec::new(), false),
+    }
+}
+
+/// Why the pane may not be stopped or suspended now, if it may not.
+fn pause_refusal(state: &State, workspace: &WorkspaceId, pane: PaneId, kind: model::Teardown) -> Option<Refusal> {
+    let Some(row) = state.world.panes.get(&pane).filter(|row| &row.workspace == workspace) else {
+        return Some(Refusal::NotFound);
     };
-    if put_away(state, &workspace) {
-        return refuse(fx, ask, Refusal::Archived);
+    if put_away(state, workspace) {
+        return Some(Refusal::Archived);
     }
-    if teardown.kind == model::Teardown::Suspend && row.suspended {
-        return refuse(fx, ask, Refusal::NotFound);
+    if kind == model::Teardown::Suspend && row.suspended {
+        return Some(Refusal::NotFound);
     }
-    if let Some(refusal) = conflict(state, &state.holders_of_pane(&pane)) {
-        return refuse(fx, ask, refusal);
+    conflict(state, &state.holders_of_pane(&pane))
+}
+
+/// A pane whose wake from a suspension failed, suspended again as it was —
+/// by the machine, for its start: refused as a person's suspend would be.
+pub fn put_back(state: &mut State, workspace: WorkspaceId, pane: PaneId) -> Option<Refusal> {
+    let refusal = pause_refusal(state, &workspace, pane, model::Teardown::Suspend);
+    if refusal.is_none() {
+        let mut teardown = Teardown::of_pane(model::Teardown::Suspend, pane);
+        teardown.put_back = true;
+        open_teardown(state, None, workspace, teardown, Vec::new(), false);
     }
-    open_teardown(state, ask, workspace, teardown, Vec::new(), false);
+    refusal
 }
 
 /// What a new Close meets: a Close of the same objects; anything exclusive
@@ -594,9 +620,9 @@ fn close_conflict(state: &State, holders: &[OpId]) -> Option<Refusal> {
     conflict(state, &blocking)
 }
 
-fn open_teardown(state: &mut State, ask: AskId, workspace: WorkspaceId, teardown: Teardown, holders: Vec<OpId>, journaled: bool) {
+fn open_teardown(state: &mut State, ask: Option<AskId>, workspace: WorkspaceId, teardown: Teardown, holders: Vec<OpId>, journaled: bool) {
     let id = state.mint_op();
-    let mut op = Op::new(workspace, ask, journaled, Kind::Teardown(Box::new(teardown)));
+    let mut op = Op { workspace, ask, book: journaled.then(super::Book::default), sent: Vec::new(), kind: Kind::Teardown(Box::new(teardown)), owed: false };
     // A creation or an archive the Close takes over stops where it is; the
     // launches it took to the start boundary are the Close's to wait for.
     let State { ops, attempts, .. } = &mut *state;

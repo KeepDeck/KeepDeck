@@ -5,7 +5,7 @@
 use crate::domain::dir::Dir;
 use crate::domain::ids::{CommandId, OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::Discard;
-use crate::domain::model::{Draft, RunId, SessionKey, StartIdle};
+use crate::domain::model::{Draft, RunId, SessionKey, StartIdle, WakeOrigin};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -71,6 +71,28 @@ pub enum WakeEdit {
     BeginManual,
     /// Held down by the launch policy: parked.
     Park,
+    /// Brought up: its plan is ready, the marker of its way up goes.
+    ClearIdle,
+    /// Its wake by request failed: back down, parked.
+    FailWake,
+    /// Restarted fresh: the conversation it had is not carried on.
+    ClearConversation,
+}
+
+/// What a pane's launch plan starts: a new conversation, a recorded one
+/// carried on, or the one a fork made for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum PlanMode {
+    Fresh,
+    /// `retry`: the one quiet retry a refused restore earned.
+    Resume { source: SessionKey, origin: WakeOrigin, retry: bool },
+    Fork,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 /// One command, by its owner.
@@ -114,11 +136,20 @@ pub enum Cmd {
     /// owed, which a next launch tries again and settles again.
     SettleArchive { workspace: WorkspaceId, disarm_owed: bool },
     ClearArchived { workspace: WorkspaceId },
-    MarkSuspended { workspace: WorkspaceId, pane: PaneId },
+    /// `put_back`: a pane whose wake failed, put back down as it was — the
+    /// date it was suspended at kept, its place among the chips unmoved.
+    MarkSuspended {
+        workspace: WorkspaceId,
+        pane: PaneId,
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[ts(as = "Option<bool>", optional)]
+        put_back: bool,
+    },
     ClearSuspended { workspace: WorkspaceId, pane: PaneId },
     /// A start's change of the target's idle marker — made only while the
-    /// marker is still `expected`: one changed since answers rejected.
-    SetWake { target: StartTarget, edit: WakeEdit, expected: StartIdle },
+    /// marker is still `expected`, and the conversation it clears still
+    /// `conversation`: one changed since answers rejected.
+    SetWake { target: StartTarget, edit: WakeEdit, expected: StartIdle, conversation: Option<SessionKey> },
     // ------------------------------------------------------------ the boards
     DeleteTeamTasks { workspace: WorkspaceId, team: TeamId },
     ForgetBoards { workspace: WorkspaceId },
@@ -134,6 +165,11 @@ pub enum Cmd {
     /// End what this launch keeps for the pane — its plan and the secrets in
     /// it — before its process goes.
     Retire { workspace: WorkspaceId, pane: PaneId },
+    /// A start asks whether the folder the target wakes in is still there.
+    ProbeDir { target: StartTarget, dir: Dir },
+    /// A start asks for the target's launch plan, kept by the page under
+    /// this command's id.
+    PreparePlan { target: StartTarget, mode: PlanMode, cwd: Dir },
     /// The pane's process is over: let go of what the launch holds for it —
     /// the slot a next launch of the pane would otherwise find taken.
     /// `in_place`: the pane stays and its process is replaced (a restart).
@@ -211,9 +247,13 @@ impl Cmd {
             | Cmd::SetWake { .. } => Owner::Deck,
             Cmd::DeleteTeamTasks { .. } | Cmd::ForgetBoards { .. } | Cmd::RetainTeams { .. } => Owner::Boards,
             Cmd::ForgetPaneMail { .. } | Cmd::RetainPanes { .. } => Owner::Mail,
-            Cmd::Retire { .. } | Cmd::Release { .. } | Cmd::PrepareResume { .. } | Cmd::DropBuild { .. } | Cmd::ReportBinding { .. } => {
-                Owner::RunState
-            }
+            Cmd::Retire { .. }
+            | Cmd::ProbeDir { .. }
+            | Cmd::PreparePlan { .. }
+            | Cmd::Release { .. }
+            | Cmd::PrepareResume { .. }
+            | Cmd::DropBuild { .. }
+            | Cmd::ReportBinding { .. } => Owner::RunState,
             Cmd::ReleasePlugins { .. } => Owner::Plugins,
             Cmd::WorktreeNotDeleted { .. } => Owner::Notices,
             Cmd::Fork { .. } => Owner::ForkStep,
@@ -252,6 +292,42 @@ pub enum Outcome {
     /// The fork step carried the conversation; this is what to remove if the
     /// fork does not finish.
     Forked { discard: Discard },
+    /// What a start's step found or made.
+    Start { result: StartResult },
+}
+
+/// A start's step answered — or not carried out, its target changed since:
+/// `Stale`, as of the set of facts numbered `seq` that shows the change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum StartResult {
+    Probed { result: ProbeResult },
+    Prepared { result: PlanResult },
+    Stale { seq: u32 },
+}
+
+/// The folder a pane wakes in: there, gone, or not known — the look failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum ProbeResult {
+    Present,
+    Missing,
+    Fault,
+}
+
+/// A launch plan asked for: kept under `plan` — the asking command's own
+/// id — or not made: no plugin gives the agent, its plugin cannot carry the
+/// conversation on, or the build failed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum PlanResult {
+    Ready { plan: CommandId },
+    Unavailable,
+    Unsupported,
+    Failed,
 }
 
 /// Why an owner refused a command: a kind and its data, in the owners'
@@ -274,7 +350,7 @@ impl Outcome {
     pub fn revision(&self) -> Option<Revision> {
         match self {
             Outcome::Applied { revision } | Outcome::Seated { revision, .. } | Outcome::Unchanged { revision } => *revision,
-            Outcome::Rejected { .. } | Outcome::Forked { .. } => None,
+            Outcome::Rejected { .. } | Outcome::Forked { .. } | Outcome::Start { .. } => None,
         }
     }
 }
@@ -294,7 +370,10 @@ mod tests {
         let team = TeamId("team-b2".into());
         assert_eq!(Cmd::RemoveTeam { workspace: ws(), team: team.clone() }.owner(), Owner::Deck);
         let target = StartTarget { workspace: ws(), instance: "i-1".into(), pane, run: RunId(OpId(5)), input: 1 };
-        assert_eq!(Cmd::SetWake { target, edit: WakeEdit::Park, expected: StartIdle::Ready }.owner(), Owner::Deck);
+        assert_eq!(Cmd::SetWake { target: target.clone(), edit: WakeEdit::Park, expected: StartIdle::Ready, conversation: None }.owner(), Owner::Deck);
+        assert_eq!(Cmd::MarkSuspended { workspace: ws(), pane, put_back: true }.owner(), Owner::Deck);
+        assert_eq!(Cmd::ProbeDir { target: target.clone(), dir: Dir::new("/wt") }.owner(), Owner::RunState);
+        assert_eq!(Cmd::PreparePlan { target, mode: PlanMode::Fresh, cwd: Dir::new("/wt") }.owner(), Owner::RunState);
         assert_eq!(Cmd::DeleteTeamTasks { workspace: ws(), team }.owner(), Owner::Boards);
         assert_eq!(Cmd::ForgetPaneMail { workspace: ws(), pane }.owner(), Owner::Mail);
         assert_eq!(Cmd::Retire { workspace: ws(), pane }.owner(), Owner::RunState);
@@ -319,15 +398,48 @@ mod tests {
     #[test]
     fn a_starts_change_of_a_marker_names_its_target_and_the_marker_it_expects() {
         let target = StartTarget { workspace: ws(), instance: "i-1".into(), pane: PaneId(3), run: RunId(OpId(5)), input: 2 };
-        let cmd = Cmd::SetWake { target, edit: WakeEdit::BeginManual, expected: StartIdle::Parked };
+        let cmd = Cmd::SetWake { target, edit: WakeEdit::BeginManual, expected: StartIdle::Parked, conversation: None };
         let wire = json!({
             "kind": "setWake",
             "target": { "workspace": "ws-a1", "instance": "i-1", "pane": "pane-3", "run": 5, "input": 2 },
             "edit": "beginManual",
             "expected": { "kind": "parked" },
+            "conversation": null,
         });
         assert_eq!(serde_json::to_value(&cmd).unwrap(), wire);
         assert_eq!(serde_json::from_value::<Cmd>(wire).unwrap(), cmd);
+    }
+
+    #[test]
+    fn a_plan_asked_for_and_its_answer_cross_the_wire_as_the_page_spells_them() {
+        let target = StartTarget { workspace: ws(), instance: "i-1".into(), pane: PaneId(3), run: RunId(OpId(5)), input: 2 };
+        let source = SessionKey { agent: "claude".into(), session: "s-1".into() };
+        let cmd = Cmd::PreparePlan { target, mode: PlanMode::Resume { source, origin: WakeOrigin::Restore, retry: false }, cwd: Dir::new("/wt/a") };
+        let wire = json!({
+            "kind": "preparePlan",
+            "target": { "workspace": "ws-a1", "instance": "i-1", "pane": "pane-3", "run": 5, "input": 2 },
+            "mode": { "kind": "resume", "source": { "agent": "claude", "session": "s-1" }, "origin": "restore", "retry": false },
+            "cwd": "/wt/a",
+        });
+        assert_eq!(serde_json::to_value(&cmd).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Cmd>(wire).unwrap(), cmd);
+        let ready = Outcome::Start { result: StartResult::Prepared { result: PlanResult::Ready { plan: CommandId { op: OpId(9), index: 0 } } } };
+        let wire = json!({ "kind": "start", "result": { "kind": "prepared", "result": { "kind": "ready", "plan": { "op": 9, "index": 0 } } } });
+        assert_eq!(serde_json::to_value(&ready).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Outcome>(wire).unwrap(), ready);
+        let stale = Outcome::Start { result: StartResult::Stale { seq: 4 } };
+        assert_eq!(serde_json::to_value(&stale).unwrap(), json!({ "kind": "start", "result": { "kind": "stale", "seq": 4 } }));
+        assert_eq!(ready.revision(), None);
+    }
+
+    #[test]
+    fn a_suspend_mark_written_before_a_put_back_existed_still_reads_and_one_that_is_none_is_written_as_before() {
+        let old = json!({ "kind": "markSuspended", "workspace": "ws-a1", "pane": "pane-3" });
+        let read: Cmd = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(read, Cmd::MarkSuspended { workspace: ws(), pane: PaneId(3), put_back: false });
+        assert_eq!(serde_json::to_value(&read).unwrap(), old);
+        let back = Cmd::MarkSuspended { workspace: ws(), pane: PaneId(3), put_back: true };
+        assert_eq!(serde_json::to_value(&back).unwrap()["putBack"], json!(true));
     }
 
     #[test]

@@ -9,11 +9,12 @@
 //! its panes by the older protocol.
 
 use super::snapshot::{pane_phase, team_phase, workspace_phase, PanePhase, TeamPhase, WorkspacePhase};
+use super::create::ForkStage;
 use super::{launch, Fx, Kind, LaunchOwner, Op, Sent, State};
-use crate::domain::command::{Cmd, Outcome, Revision, StartTarget, WakeEdit};
+use crate::domain::command::{Cmd, Outcome, PlanMode, PlanResult, ProbeResult, Revision, StartResult, StartTarget, WakeEdit};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AskId, CommandId, OpId, PaneId, TeamId, WorkspaceId};
-use crate::domain::model::{Answer, Minted, Refusal, RestartMode, RunId, SessionKey, StartIdle, WakeOrigin};
+use crate::domain::model::{Answer, Minted, Refusal, RestartMode, RunId, SessionKey, StartIdle, WakeFrom, WakeOrigin};
 use crate::domain::world::TeamAt;
 use keepdeck_lifecycle_api::SessionId;
 use serde::{Deserialize, Serialize};
@@ -95,6 +96,9 @@ pub struct Starts {
 pub struct StartRow {
     pub run: RunId,
     pub debt: Option<Debt>,
+    /// The pane as its last step named it: one that is not that pane any
+    /// more — another instance, other inputs — is another start.
+    pub target: Option<StartTarget>,
     /// The step out, by its operation: one at a time.
     pub step: Option<OpId>,
     /// The number of the facts the last step was decided on.
@@ -107,6 +111,8 @@ pub struct StartRow {
     /// A step refused on the facts of its time: nothing is asked again before
     /// a set numbered this or later.
     pub wait_seq: Option<u32>,
+    /// How far preparing it has come.
+    pub stage: Stage,
 }
 
 /// Why a pane is owed a start where it would wait otherwise: off screen, a
@@ -120,6 +126,43 @@ pub enum Debt {
     Manual,
     /// The restart `by` stopped it to bring it back.
     Restart { by: OpId, mode: RestartMode },
+}
+
+/// How far a pane's start has come — what its last step found or made.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Stage {
+    /// Nothing found or made yet.
+    #[default]
+    Check,
+    /// Its plan is another operation's to make — a fork's, a continued
+    /// conversation's — kept under that operation's command `plan`.
+    AwaitPlan { plan: CommandId, mode: PlanMode },
+    /// Its folder was looked at.
+    ProbeDone { result: ProbeResult },
+    /// Its plan is to be made in `mode`: a restore whose own way failed
+    /// starts fresh.
+    Build { mode: PlanMode },
+    /// Its plan was asked for in `mode`, and answered.
+    Prepared { mode: PlanMode, result: PlanResult },
+    /// Its plan is ready under `plan`, and the facts say so.
+    Built { plan: CommandId, mode: PlanMode },
+    /// Down until something moves it: a person's ask, a change of its inputs.
+    Held { cause: Hold },
+}
+
+/// What holds a pane down past its start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Hold {
+    /// The folder it wakes in is gone.
+    MissingDir { dir: Dir },
+    /// Its wake by request failed: it is not brought up any other way.
+    WakeFailed,
+    /// Its wake failed, and it could not be put back down as it was.
+    PutBackRefused,
+    /// Its plan could not be made; the person may ask again.
+    PlanFailed { mode: PlanMode },
 }
 
 /// Why a pane is not starting now, first cause first. The same order for
@@ -147,10 +190,19 @@ pub enum Cause {
     ProvisionFailed,
     /// Its team has no folder, or the page places it elsewhere.
     Placement,
+    /// A fork still carries its conversation over.
+    ForkPending,
+    /// The fork it was made for is being taken back.
+    ForkUndo,
+    /// The plan another operation made for it is not in the facts yet.
+    PreparedPlan,
     AgentUnavailable,
     Parked,
     /// Coming back by a launch's restore, which the policy holds down.
     PolicyPark,
+    MissingDir,
+    WakeFailed,
+    PutBackRefused,
     /// Off screen, owed nothing.
     Inactive,
     Starting,
@@ -160,17 +212,34 @@ pub enum Cause {
     /// A session of it is still alive, or a launch of it admitted.
     Busy,
     InFlight,
+    PlanFailed,
     Ready,
 }
 
 /// The one thing to do for a pane now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NextStart {
     Wait,
+    /// What was asked or made for the pane is for one that has changed since:
+    /// taken back, the start begun again.
+    Cancel,
     SetWake(WakeEdit),
+    /// Suspended again, as it was before the wake that failed.
+    PutBack,
+    ProbeDir,
+    Prepare(PlanMode),
+    /// No command: what the last step found moves the start on, to `Stage`.
+    Move(Stage),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+impl NextStart {
+    /// It is a command to send.
+    fn sends(&self) -> bool {
+        matches!(self, NextStart::SetWake(_) | NextStart::ProbeDir | NextStart::Prepare(_))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decision {
     pub cause: Cause,
     pub next: NextStart,
@@ -180,9 +249,13 @@ fn wait(cause: Cause) -> Decision {
     Decision { cause, next: NextStart::Wait }
 }
 
+fn then(cause: Cause, next: NextStart) -> Decision {
+    Decision { cause, next }
+}
+
 impl StartRow {
     fn new(run: RunId, debt: Option<Debt>) -> StartRow {
-        StartRow { run, debt, step: None, asked_at: 0, pending_edit: None, need_rev: None, wait_seq: None }
+        StartRow { run, debt, target: None, step: None, asked_at: 0, pending_edit: None, need_rev: None, wait_seq: None, stage: Stage::Check }
     }
 
     /// The facts are behind this row: a write it made, or a refusal it met.
@@ -197,14 +270,14 @@ impl StartRow {
     fn written(&self, facts: &StartFacts, pane: PaneId) -> bool {
         match (self.need_rev, self.pending_edit) {
             (Some(revision), _) => facts.deck_rev >= revision,
-            (None, Some(edit)) => facts.panes.get(&pane).is_some_and(|fact| shows(&fact.idle, edit)),
+            (None, Some(edit)) => facts.panes.get(&pane).is_some_and(|fact| shows(fact, edit)),
             (None, None) => true,
         }
     }
 
-    /// Nothing left: owed nothing, nothing out, nothing to see.
+    /// Nothing left: owed nothing, nothing out, nothing to see, nothing found.
     fn spent(&self) -> bool {
-        self.debt.is_none() && self.step.is_none() && self.pending_edit.is_none() && self.wait_seq.is_none()
+        self.debt.is_none() && self.step.is_none() && self.pending_edit.is_none() && self.wait_seq.is_none() && self.stage == Stage::Check
     }
 
     /// The step out, or else the attempt: what an ask joining it is told.
@@ -213,11 +286,13 @@ impl StartRow {
     }
 }
 
-/// The marker reads as `edit` left it.
-fn shows(idle: &StartIdle, edit: WakeEdit) -> bool {
+/// The pane reads as `edit` left it.
+fn shows(fact: &StartPane, edit: WakeEdit) -> bool {
     match edit {
-        WakeEdit::BeginManual => matches!(idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. }),
-        WakeEdit::Park => *idle == StartIdle::Parked,
+        WakeEdit::BeginManual => matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. }),
+        WakeEdit::Park | WakeEdit::FailWake => fact.idle == StartIdle::Parked,
+        WakeEdit::ClearIdle => fact.idle == StartIdle::Ready,
+        WakeEdit::ClearConversation => fact.conversation.is_none(),
     }
 }
 
@@ -244,6 +319,13 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     let unseen = world.is_some() != fact.is_some() && !gone(state, facts, pane);
     if unseen || row.is_some_and(|row| row.ahead_of(facts, pane)) {
         return wait(Cause::Facts);
+    }
+    // Whatever else holds it, a step for a pane that is not that pane any
+    // more is taken back.
+    if let (Some(target), Some(fact)) = (row.and_then(|row| row.target.as_ref()), fact) {
+        if target.workspace != fact.workspace || target.instance != fact.instance || target.input != fact.input {
+            return then(Cause::Facts, NextStart::Cancel);
+        }
     }
     if !facts.active.as_ref().is_some_and(|active| state.world.workspaces.contains_key(active)) {
         return wait(Cause::Active);
@@ -289,14 +371,14 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
         return wait(Cause::AgentUnavailable);
     }
     let debt = row.and_then(|row| row.debt);
-    let manual = debt == Some(Debt::Manual);
-    // Its marker allows only the write that fits it: asked for by name, a
-    // pane put down or rising on its own is marked asked for; rising on its
-    // own under the policy, and owed nothing, it is put down — a restart
-    // that took it over brings it up.
+    let person = matches!(debt, Some(Debt::Manual | Debt::Restart { .. }));
+    // Its marker allows only the write that fits it: asked for — by name, or
+    // by a restart — a pane put down or rising on its own is marked asked
+    // for; rising on its own under the policy, and owed nothing, it is put
+    // down.
     let edit = match &fact.idle {
-        StartIdle::Parked if manual => Some((Cause::Parked, WakeEdit::BeginManual)),
-        StartIdle::Waking { origin: WakeOrigin::Restore, .. } if manual => Some((Cause::Ready, WakeEdit::BeginManual)),
+        StartIdle::Parked if person => Some((Cause::Parked, WakeEdit::BeginManual)),
+        StartIdle::Waking { origin: WakeOrigin::Restore, .. } if person => Some((Cause::Ready, WakeEdit::BeginManual)),
         StartIdle::Parked => return wait(Cause::Parked),
         StartIdle::Suspended { .. } => return wait(Cause::Suspended),
         StartIdle::Waking { origin: WakeOrigin::Restore, .. } if facts.park_on_launch && debt.is_none() => Some((Cause::PolicyPark, WakeEdit::Park)),
@@ -304,9 +386,9 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     };
     let in_flight = row.is_some_and(|row| row.step.is_some());
     if let Some((cause, edit)) = edit {
-        return if in_flight { wait(Cause::InFlight) } else { Decision { cause, next: NextStart::SetWake(edit) } };
+        return if in_flight { wait(Cause::InFlight) } else { then(cause, NextStart::SetWake(edit)) };
     }
-    let asked = row.is_some_and(|row| row.debt.is_some()) || matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
+    let asked = debt.is_some() || matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
     if facts.active.as_ref() != Some(&fact.workspace) && !asked && fact.slot == Slot::Empty {
         return wait(Cause::Inactive);
     }
@@ -320,7 +402,164 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if launch::pane_busy(state, &LaunchOwner::Pane { pane }) {
         return wait(Cause::Busy);
     }
-    wait(if in_flight { Cause::InFlight } else { Cause::Ready })
+    if in_flight {
+        return wait(Cause::InFlight);
+    }
+    prepare(state, pane, row, fact, cwd)
+}
+
+/// The start of a pane free to go on, by how far it has come: what to find
+/// or make next for it.
+fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane, cwd: &Dir) -> Decision {
+    let debt = row.and_then(|row| row.debt);
+    let person = matches!(debt, Some(Debt::Manual | Debt::Restart { .. })) || matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
+    let waking = matches!(fact.idle, StartIdle::Waking { .. });
+    let stage = row.map_or(&Stage::Check, |row| &row.stage);
+    // Whatever was made for it, a pane whose fork is taken back is not
+    // brought up.
+    let fork = forked(state, pane);
+    if matches!(fork, Some(Forked::Undoing)) {
+        return wait(Cause::ForkUndo);
+    }
+    match stage {
+        Stage::Check => {
+            // A pane its fork brings in starts from the fork's plan alone.
+            match fork {
+                Some(Forked::Made { plan }) => return then(Cause::ForkPending, NextStart::Move(Stage::AwaitPlan { plan, mode: PlanMode::Fork })),
+                Some(Forked::Bound { plan }) => return then(Cause::PreparedPlan, NextStart::Move(Stage::AwaitPlan { plan, mode: PlanMode::Fork })),
+                Some(Forked::Pending) => return wait(Cause::ForkPending),
+                Some(Forked::Undoing) | None => {}
+            }
+            if matches!(debt, Some(Debt::Restart { mode: RestartMode::Fresh, .. })) && fact.conversation.is_some() {
+                return then(Cause::Ready, NextStart::SetWake(WakeEdit::ClearConversation));
+            }
+            // Waking in a folder of this machine: is it still there?
+            if waking && !fact.remote {
+                return then(Cause::Ready, NextStart::ProbeDir);
+            }
+            then(Cause::Ready, NextStart::Prepare(mode_for(debt, fact)))
+        }
+        // Its plan is ready only once the fork has bound it.
+        Stage::AwaitPlan { .. } if matches!(fork, Some(Forked::Pending | Forked::Made { .. })) => wait(Cause::ForkPending),
+        Stage::AwaitPlan { plan, mode } if fact.plan == Some(*plan) => then(Cause::Ready, NextStart::Move(Stage::Built { plan: *plan, mode: mode.clone() })),
+        Stage::AwaitPlan { .. } => wait(Cause::PreparedPlan),
+        Stage::ProbeDone { result } => match result {
+            ProbeResult::Present => then(Cause::Ready, NextStart::Prepare(mode_for(debt, fact))),
+            ProbeResult::Missing => then(Cause::MissingDir, NextStart::Move(Stage::Held { cause: Hold::MissingDir { dir: cwd.clone() } })),
+            // A look that failed proves nothing gone: one asked for is not
+            // brought up another way; a restore starts fresh.
+            ProbeResult::Fault if person => then(Cause::WakeFailed, NextStart::Move(Stage::Held { cause: Hold::WakeFailed })),
+            ProbeResult::Fault => then(Cause::Ready, NextStart::Move(Stage::Build { mode: PlanMode::Fresh })),
+        },
+        // A restore gone fresh no longer comes back to what it was.
+        Stage::Build { mode: PlanMode::Fresh } if waking => then(Cause::Ready, NextStart::SetWake(WakeEdit::ClearIdle)),
+        Stage::Build { mode } => then(Cause::Ready, NextStart::Prepare(mode.clone())),
+        Stage::Prepared { mode, result: PlanResult::Ready { plan } } => {
+            if waking {
+                then(Cause::Ready, NextStart::SetWake(WakeEdit::ClearIdle))
+            } else if fact.plan == Some(*plan) {
+                then(Cause::Ready, NextStart::Move(Stage::Built { plan: *plan, mode: asked_by(mode, person) }))
+            } else {
+                wait(Cause::Facts)
+            }
+        }
+        Stage::Prepared { mode: PlanMode::Resume { .. }, .. } if !person => then(Cause::Ready, NextStart::Move(Stage::Build { mode: PlanMode::Fresh })),
+        Stage::Prepared { mode: PlanMode::Resume { .. }, .. } => then(Cause::WakeFailed, NextStart::Move(Stage::Held { cause: Hold::WakeFailed })),
+        Stage::Prepared { mode, .. } => then(Cause::PlanFailed, NextStart::Move(Stage::Held { cause: Hold::PlanFailed { mode: mode.clone() } })),
+        Stage::Built { .. } => wait(Cause::Ready),
+        Stage::Held { cause } => {
+            let held = match cause {
+                Hold::MissingDir { .. } => Cause::MissingDir,
+                Hold::WakeFailed => Cause::WakeFailed,
+                Hold::PutBackRefused => Cause::PutBackRefused,
+                Hold::PlanFailed { .. } => Cause::PlanFailed,
+            };
+            // A wake by request that failed puts the pane back down where
+            // it rose from.
+            match (cause, &fact.idle) {
+                (Hold::MissingDir { .. } | Hold::WakeFailed, StartIdle::Waking { origin: WakeOrigin::Manual, from: Some(WakeFrom::Suspended { .. }) }) => then(held, NextStart::PutBack),
+                (Hold::MissingDir { .. } | Hold::WakeFailed, StartIdle::Waking { origin: WakeOrigin::Manual, .. }) => then(held, NextStart::SetWake(WakeEdit::FailWake)),
+                _ => wait(held),
+            }
+        }
+    }
+}
+
+/// The plan a pane is brought up with: a restart's way, else what its
+/// marker says — a conversation it comes back to is carried on, by whoever
+/// asked; anything else starts fresh.
+fn mode_for(debt: Option<Debt>, fact: &StartPane) -> PlanMode {
+    let resume = |origin| fact.conversation.clone().map(|source| PlanMode::Resume { source, origin, retry: false });
+    let mode = match (debt, &fact.idle) {
+        (Some(Debt::Restart { mode: RestartMode::Fresh, .. }), _) => None,
+        (Some(Debt::Restart { mode: RestartMode::Resume, .. }), _) => resume(WakeOrigin::Manual),
+        (_, StartIdle::Waking { origin, .. }) => resume(*origin),
+        _ => None,
+    };
+    mode.unwrap_or(PlanMode::Fresh)
+}
+
+/// A plan made for a restore that the person asked for while it was made:
+/// carried on as theirs.
+fn asked_by(mode: &PlanMode, person: bool) -> PlanMode {
+    match mode {
+        PlanMode::Resume { source, retry, .. } if person => PlanMode::Resume { source: source.clone(), origin: WakeOrigin::Manual, retry: *retry },
+        mode => mode.clone(),
+    }
+}
+
+/// Where the fork a pane was made for stands.
+enum Forked {
+    /// Still carrying the conversation over, its command not out.
+    Pending,
+    /// Its command is out, `plan`; the pane not added yet.
+    Made { plan: CommandId },
+    /// Added: its plan, `plan`, is the pane's to start with.
+    Bound { plan: CommandId },
+    Undoing,
+}
+
+fn forked(state: &State, pane: PaneId) -> Option<Forked> {
+    state.ops.iter().find_map(|(&id, op)| match &op.kind {
+        Kind::Fork(fork) if fork.pane == pane => {
+            let plan = plan_of(id, op, |cmd| matches!(cmd, Cmd::Fork { .. }));
+            match (fork.stage, plan) {
+                (ForkStage::Undoing | ForkStage::RollingBack, _) => Some(Forked::Undoing),
+                (ForkStage::Binding | ForkStage::Finishing, Some(plan)) => Some(Forked::Bound { plan }),
+                // Bound with no hook of its own to name: no plan of the fork's.
+                (ForkStage::Binding | ForkStage::Finishing, None) => None,
+                (_, Some(plan)) => Some(Forked::Made { plan }),
+                (_, None) => Some(Forked::Pending),
+            }
+        }
+        _ => None,
+    })
+}
+
+/// The command of `op` that makes a plan, by its id: the key it is kept under.
+fn plan_of(op: OpId, row: &Op, makes: impl Fn(&Cmd) -> bool) -> Option<CommandId> {
+    let index = row.sent.iter().position(|sent| makes(&sent.cmd))?;
+    Some(CommandId { op, index: u32::try_from(index).ok()? })
+}
+
+/// The plan the operation `op` makes for the pane it seats, if it makes one:
+/// a fork's, a continued conversation's — the key known once its command is
+/// out.
+fn prepared_by(state: &State, op: OpId, pane: PaneId) -> Option<Stage> {
+    let row = state.ops.get(&op)?;
+    let resumes = |source: &Option<SessionKey>| {
+        let plan = plan_of(op, row, |cmd| matches!(cmd, Cmd::PrepareResume { .. }))?;
+        let mode = PlanMode::Resume { source: source.clone()?, origin: WakeOrigin::Manual, retry: false };
+        Some(Stage::AwaitPlan { plan, mode })
+    };
+    match &row.kind {
+        Kind::Seat(seat) if seat.pane == pane => resumes(&seat.resume),
+        Kind::Create(create) if create.members.first().is_some_and(|member| member.pane == pane) => resumes(&create.resume),
+        Kind::Fork(fork) if fork.pane == pane => {
+            plan_of(op, row, |cmd| matches!(cmd, Cmd::Fork { .. })).map(|plan| Stage::AwaitPlan { plan, mode: PlanMode::Fork })
+        }
+        _ => None,
+    }
 }
 
 /// The pane is gone for good: the world has let it go, and the facts no
@@ -340,7 +579,8 @@ pub fn observe(state: &mut State, facts: StartFacts) {
 
 /// One pass once the operations have moved: rows let go of a wait that is
 /// over, rows with nothing left — or whose pane is gone — go, and each pane
-/// whose next thing is a step gets it. Asked again of the same state, it
+/// whose next thing is a step gets it; one moved on by what it found moves
+/// on, the next pass taking it further. Asked again of the same state, it
 /// does nothing.
 pub fn reconcile(state: &mut State) {
     let Some(facts) = &state.starts.facts else { return };
@@ -358,9 +598,15 @@ pub fn reconcile(state: &mut State) {
     });
     let panes: BTreeSet<PaneId> = facts.panes.keys().chain(rows.keys()).copied().collect();
     for pane in panes {
-        if let NextStart::SetWake(edit) = decide(state, pane).next {
-            let id = state.mint_op();
-            issue(state, pane, id, edit);
+        match decide(state, pane).next {
+            NextStart::Wait => {}
+            NextStart::Cancel => cancel(state, pane),
+            NextStart::Move(stage) => moved(state, pane, stage),
+            NextStart::PutBack => put_back(state, pane),
+            next => {
+                let id = state.mint_op();
+                issue(state, pane, id, &next);
+            }
         }
     }
 }
@@ -373,38 +619,104 @@ fn withdraw(state: &mut State, row: Option<StartRow>) {
     }
 }
 
-/// Send the pane's marker change as its step `id`, addressed to the pane as
-/// the facts have it now, and the marker they show expected.
-fn issue(state: &mut State, pane: PaneId, id: OpId, edit: WakeEdit) {
+/// The pane changed under its start: its step is taken back, and what was
+/// found or made for it — or what held it — counts no more.
+fn cancel(state: &mut State, pane: PaneId) {
+    let Some(row) = state.starts.rows.get_mut(&pane) else { return };
+    let step = row.step.take();
+    row.target = None;
+    row.wait_seq = None;
+    row.stage = Stage::Check;
+    if let Some(step) = step {
+        super::finish(state, step);
+    }
+}
+
+/// The start moves on by what its last step found. A hold that only a new
+/// ask lifts ends what the pane was owed.
+fn moved(state: &mut State, pane: PaneId, stage: Stage) {
+    let Some(row) = state.starts.rows.get_mut(&pane) else { return };
+    if matches!(stage, Stage::Held { cause: Hold::MissingDir { .. } | Hold::WakeFailed | Hold::PutBackRefused }) {
+        row.debt = None;
+    }
+    row.stage = stage;
+}
+
+/// A pane whose wake from a suspension failed is suspended again, by the
+/// machine: no one asked, so a refusal is the start's to hold.
+fn put_back(state: &mut State, pane: PaneId) {
+    let Some(workspace) = state.world.panes.get(&pane).map(|row| row.workspace.clone()) else { return };
+    if super::capture::put_back(state, workspace, pane).is_some() {
+        put_back_refused(state, pane);
+    }
+}
+
+/// The pane could not be put back down: it stays as it is until it is
+/// asked for again. Only the hold that asked for the put-back takes it — a
+/// pane asked for since has moved on.
+pub fn put_back_refused(state: &mut State, pane: PaneId) {
+    if let Some(row) = state.starts.rows.get_mut(&pane).filter(|row| matches!(row.stage, Stage::Held { cause: Hold::MissingDir { .. } | Hold::WakeFailed })) {
+        row.debt = None;
+        row.stage = Stage::Held { cause: Hold::PutBackRefused };
+    }
+}
+
+/// Send the pane's step as `id`, addressed to the pane as the facts have it
+/// now: its marker and conversation expected, its folder where it runs.
+fn issue(state: &mut State, pane: PaneId, id: OpId, next: &NextStart) {
     let Starts { facts, rows } = &mut state.starts;
-    let fact = &facts.as_ref().expect("decided on facts").panes[&pane];
+    let facts = facts.as_ref().expect("decided on facts");
+    let fact = &facts.panes[&pane];
     let row = rows.entry(pane).or_insert_with(|| StartRow::new(RunId(id), None));
     row.step = Some(id);
-    row.asked_at = facts.as_ref().expect("decided on facts").seq;
+    row.asked_at = facts.seq;
     let target = StartTarget { workspace: fact.workspace.clone(), instance: fact.instance.clone(), pane, run: row.run, input: fact.input };
-    let cmd = Cmd::SetWake { target, edit, expected: fact.idle.clone() };
+    row.target = Some(target.clone());
+    let dir = || fact.cwd.clone().expect("placed in its folder");
+    let cmd = match next {
+        NextStart::SetWake(edit) => Cmd::SetWake { target, edit: *edit, expected: fact.idle.clone(), conversation: fact.conversation.clone() },
+        NextStart::ProbeDir => Cmd::ProbeDir { target, dir: dir() },
+        NextStart::Prepare(mode) => Cmd::PreparePlan { target, mode: mode.clone(), cwd: dir() },
+        NextStart::Wait | NextStart::Cancel | NextStart::PutBack | NextStart::Move(_) => unreachable!("not a command: {next:?}"),
+    };
     let op = Op { workspace: fact.workspace.clone(), ask: None, book: None, sent: vec![Sent::new(cmd)], kind: Kind::Start { pane, run: row.run }, owed: false };
     state.ops.insert(id, op);
 }
 
-/// A step's answer, taken once: the row it is still the step of moves on —
-/// a write taken waits to be seen in the facts; one refused is not asked
-/// again on the facts it was decided on, and a wake it refused is dropped.
-/// A step no longer its row's moves nothing.
+/// A step's answer, taken once: the row it is still the step of moves on.
+/// A write taken waits to be seen in the facts; what was found or made is
+/// kept for the next pass to read; a step not carried out, its target
+/// changed since, waits for the facts that show the change; one refused —
+/// or answered as no such step answers — is not asked again on the facts it
+/// was decided on, a wake it refused is dropped, and a pane that could not
+/// be put back down is held. A step no longer its row's moves nothing.
 pub fn step_answered(state: &mut State, id: OpId) {
     let Some(op) = state.ops.get(&id) else { return };
     let (Kind::Start { pane, .. }, Some(sent)) = (&op.kind, op.sent.first()) else { return };
-    let (Cmd::SetWake { edit, .. }, Some(outcome)) = (&sent.cmd, &sent.outcome) else { return };
-    let Some(row) = state.starts.rows.get_mut(pane).filter(|row| row.step == Some(id)) else { return };
+    let Some(outcome) = sent.outcome.clone() else { return };
+    let cmd = sent.cmd.clone();
+    let pane = *pane;
+    let Some(row) = state.starts.rows.get_mut(&pane).filter(|row| row.step == Some(id)) else { return };
     row.step = None;
-    match outcome {
-        Outcome::Applied { revision } | Outcome::Unchanged { revision } => {
+    match (&cmd, outcome) {
+        (_, Outcome::Start { result: StartResult::Stale { seq } }) => row.wait_seq = Some(seq),
+        (Cmd::SetWake { edit, .. }, Outcome::Applied { revision } | Outcome::Unchanged { revision }) => {
             row.pending_edit = Some(*edit);
-            row.need_rev = *revision;
+            row.need_rev = revision;
         }
-        _ => {
+        (Cmd::ProbeDir { .. }, Outcome::Start { result: StartResult::Probed { result } }) => row.stage = Stage::ProbeDone { result },
+        (Cmd::PreparePlan { mode, .. }, Outcome::Start { result: StartResult::Prepared { result } }) => {
+            // A plan kept under another command's name is none of this one's.
+            let result = match result {
+                PlanResult::Ready { plan } if plan != (CommandId { op: id, index: 0 }) => PlanResult::Failed,
+                result => result,
+            };
+            row.stage = Stage::Prepared { mode: mode.clone(), result };
+        }
+        (Cmd::SetWake { edit: WakeEdit::FailWake, .. }, Outcome::Rejected { .. }) => put_back_refused(state, pane),
+        (cmd, _) => {
             row.wait_seq = Some(row.asked_at.saturating_add(1));
-            if *edit == WakeEdit::BeginManual && row.debt == Some(Debt::Manual) {
+            if matches!(cmd, Cmd::SetWake { edit: WakeEdit::BeginManual, .. }) && row.debt == Some(Debt::Manual) {
                 row.debt = None;
             }
         }
@@ -426,14 +738,16 @@ pub fn seat(cmd: &Cmd, outcome: &Outcome) -> Option<Result<Vec<PaneId>, Vec<Pane
     Some(if stray.is_empty() { Ok(panes.clone()) } else { Err(stray) })
 }
 
-/// Each pane a seat wrote, at `revision`, is owed its start, once: a pane
-/// already on its way keeps its own attempt.
-pub fn seated(state: &mut State, run: RunId, panes: Vec<PaneId>, revision: Option<Revision>) {
+/// Each pane the seat of operation `op` wrote, at `revision`, is owed its
+/// start, once — with the plan the operation makes for it, when it makes
+/// one: a pane already on its way keeps its own attempt.
+pub fn seated(state: &mut State, op: OpId, panes: Vec<PaneId>, revision: Option<Revision>) {
     if state.starts.facts.is_none() {
         return;
     }
     for pane in panes {
-        state.starts.rows.entry(pane).or_insert_with(|| StartRow { need_rev: revision, ..StartRow::new(run, Some(Debt::Seated)) });
+        let stage = prepared_by(state, op, pane).unwrap_or_default();
+        state.starts.rows.entry(pane).or_insert_with(|| StartRow { need_rev: revision, stage, ..StartRow::new(RunId(op), Some(Debt::Seated)) });
     }
 }
 
@@ -476,13 +790,35 @@ pub fn restarted(state: &mut State, pane: PaneId, by: OpId, mode: RestartMode) {
     }
 }
 
+/// The step a new ask sends for the pane as `row` leaves it, if it sends one
+/// now: the ask is told its id.
+fn ask_step(state: &mut State, pane: PaneId, row: StartRow, decision: &Decision) -> Option<OpId> {
+    if !decision.next.sends() {
+        return None;
+    }
+    let id = state.mint_op();
+    state.starts.rows.insert(pane, row);
+    issue(state, pane, id, &decision.next);
+    Some(id)
+}
+
+/// A wait no ask is told an id for: why, as the ask is refused.
+fn refusal_of(cause: Cause) -> Refusal {
+    match cause {
+        Cause::SessionsDown => Refusal::SessionsDown,
+        Cause::Gone => Refusal::NotFound,
+        _ => Refusal::Busy,
+    }
+}
+
 /// The person asks for a pane that is not suspended by name: it is owed a
 /// start by request, and marked asked for when its marker does not say so
-/// yet. Taken only with a real id to tell: the step that writes it — the one
-/// out already, when there is — or, the marker reading asked for already, the
-/// operation the pane's attempt began with. A wake with neither — one that
-/// could only wait, or a pane whose attempt this run never saw begin — is
-/// refused: no id is handed out that no work stands behind.
+/// yet. Taken only with a real id to tell: the step it sends — or the one
+/// out already — or, the marker reading asked for already, the operation the
+/// pane's attempt began with. A wake with neither — one that could only
+/// wait, or a pane whose attempt this run never saw begin — is refused: no
+/// id is handed out that no work stands behind. What held the pane after a
+/// wake that failed holds it no more.
 pub fn wake(state: &mut State, ask: AskId, pane: PaneId, fx: &mut Fx) {
     let Some(fact) = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)) else {
         return fx.answer(ask, Answer::refused(Refusal::Busy));
@@ -497,31 +833,42 @@ pub fn wake(state: &mut State, ask: AskId, pane: PaneId, fx: &mut Fx) {
     let next = RunId(OpId(state.next.op.upcoming()));
     let known = state.starts.rows.get(&pane).cloned();
     let attempt = known.as_ref().map(|row| row.run);
-    let row = StartRow { debt: Some(Debt::Manual), wait_seq: None, ..known.unwrap_or_else(|| StartRow::new(next, None)) };
+    let mut row = StartRow { debt: Some(Debt::Manual), wait_seq: None, ..known.unwrap_or_else(|| StartRow::new(next, None)) };
+    if matches!(row.stage, Stage::Held { .. }) {
+        row.stage = Stage::Check;
+        row.target = None;
+    }
     let decision = judge(state, pane, Some(&row));
-    let op = match (decision.next, row.step, attempt) {
-        (NextStart::SetWake(edit), _, _) => {
-            let id = state.mint_op();
-            state.starts.rows.insert(pane, row);
-            issue(state, pane, id, edit);
-            id
-        }
-        (NextStart::Wait, Some(step), _) => {
-            state.starts.rows.insert(pane, row);
-            step
-        }
-        (NextStart::Wait, None, Some(run)) if written => {
-            state.starts.rows.insert(pane, row);
-            run.0
-        }
-        (NextStart::Wait, None, _) => {
-            let refusal = match decision.cause {
-                Cause::SessionsDown => Refusal::SessionsDown,
-                Cause::Gone => Refusal::NotFound,
-                _ => Refusal::Busy,
-            };
-            return fx.answer(ask, Answer::refused(refusal));
-        }
+    if let Some(op) = ask_step(state, pane, row.clone(), &decision) {
+        return fx.answer(ask, Answer::Accepted { op, minted: Minted::default() });
+    }
+    let op = match (row.step, attempt) {
+        (Some(step), _) => step,
+        (None, Some(run)) if written => run.0,
+        (None, _) => return fx.answer(ask, Answer::refused(refusal_of(decision.cause))),
     };
+    state.starts.rows.insert(pane, row);
     fx.answer(ask, Answer::Accepted { op, minted: Minted::default() });
+}
+
+/// The person asks again for the plan of the attempt `run` whose build
+/// failed: built again, as before. Asked while that build is out, the ask
+/// joins it; any other attempt, or one not held by its plan, is not found.
+pub fn retry_plan(state: &mut State, ask: AskId, pane: PaneId, run: RunId, fx: &mut Fx) {
+    let Some(known) = state.starts.rows.get(&pane).filter(|row| row.run == run).cloned() else {
+        return fx.answer(ask, Answer::refused(Refusal::NotFound));
+    };
+    let building = known.step.filter(|step| state.ops.get(step).and_then(|op| op.sent.first()).is_some_and(|sent| matches!(sent.cmd, Cmd::PreparePlan { .. })));
+    if let Some(step) = building {
+        return fx.answer(ask, Answer::Accepted { op: step, minted: Minted::default() });
+    }
+    let Stage::Held { cause: Hold::PlanFailed { mode } } = &known.stage else {
+        return fx.answer(ask, Answer::refused(Refusal::NotFound));
+    };
+    let row = StartRow { stage: Stage::Build { mode: mode.clone() }, wait_seq: None, ..known.clone() };
+    let decision = judge(state, pane, Some(&row));
+    match ask_step(state, pane, row, &decision) {
+        Some(op) => fx.answer(ask, Answer::Accepted { op, minted: Minted::default() }),
+        None => fx.answer(ask, Answer::refused(refusal_of(decision.cause))),
+    }
 }
