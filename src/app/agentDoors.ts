@@ -12,10 +12,11 @@
  */
 import type { AgentDialogResult, AgentDialogTarget } from "../domain/agents";
 import type { SessionHandle } from "../domain/journal";
-import { findTeam, findWorkspaceByRef, NO_AGENT_MESSAGE, WORKSPACE_GONE_MESSAGE, type DirectoryHolder, type Workspace } from "../domain/deck";
+import { findTeam, findWorkspaceByRef, NO_AGENT_MESSAGE, recordedOnTeam, WORKSPACE_GONE_MESSAGE, type DirectoryHolder, type Workspace } from "../domain/deck";
 import { agentDraftFromRequest, siteFromAgentRequest, type IntentOutcome, type Site } from "../domain/lifecycle";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
+import { resumeBlockReason } from "../presentation/sessionResumeView";
 import type { AgentOrchestrator, ContinueOptions } from "./agentOrchestrator";
 import type { StageActions } from "./stageActions";
 import { teamBirthBlock } from "./teamBirth";
@@ -106,6 +107,10 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
   ): Promise<DoorOutcome> {
     const options: ContinueOptions = { ...opts, team: team.teamId, asker: "user" };
     if (session.mode === "resume") {
+      // Re-asked at the landing: a surface's offer is only advice, and a
+      // resume runs where it was recorded.
+      const elsewhere = recordedOnTeam(session.handle.cwd, team) ? null : resumeBlockReason("elsewhere");
+      if (elsewhere !== null) return refused("resume", elsewhere);
       return answered("resume", await orchestrator.resumeSession(workspace.id, session.handle, options));
     }
     if (team.cwd === null) return refused("fork", "the team's directory is not there yet");
