@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
-import { afterMeasuresHeard, callsOf, commandsHeard, outcomeOf, useHost } from "../../testing/host/host";
+import { afterMeasuresHeard, callsOf, commandsHeard, commandsHeardById, outcomeOf, useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
 
 /**
@@ -327,18 +327,19 @@ describe("an agent's operations on the host", () => {
     const opening = host().hold({ heard: '"kind":"openPane"' });
     expect(await d.runtime.orchestrator.resume(ws.id, paneId)).toMatchObject({ kind: "resuming" });
     await opening.caught;
+    const [opened] = commandsHeardById(host(), "openPane", mark);
     const restore = host().fail("lifecycle_applied");
     const lostAt = host().tape.length;
     const lost = () => host().tape.slice(lostAt).filter(({ line }) => line.includes('"cmd":"lifecycle_applied","failed"')).length;
-    const handedOff = () => callsOf(host(), "lifecycle_applied", lostAt).filter((args) => JSON.stringify(args).includes('"kind":"handedOff"'));
     opening.release();
     await host().until("opened, its answer lost on the way", () => d.launches(paneId).length === 2 && lost() > 0, 15_000);
-    expect(handedOff()).toEqual([]);
+    // Nothing of the open's answer reached the machine.
+    expect(outcomeOf(host(), opened.id, lostAt)).toBeUndefined();
     restore();
     await host().until("back in its conversation", backUp(d, paneId, 2), 15_000);
     await host().until("settled", () => d.settled());
     // The open's answer, sent again; the open itself, once.
-    expect(handedOff()).toHaveLength(1);
+    expect(outcomeOf(host(), opened.id, lostAt)).toMatchObject({ kind: "start", result: { kind: "handedOff" } });
     expect(d.pane(paneId).session?.id).toBe(session);
     expect(commandsHeard(host(), "openPane", mark)).toHaveLength(1);
     expect(callsOf(host(), "pty_open", mark)).toHaveLength(1);
