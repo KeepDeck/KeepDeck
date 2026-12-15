@@ -172,7 +172,8 @@ export function useRowDrag(board: RowDragBoard, run: (action: ScreenAction) => u
     dragRef.current = next;
     setDrag(next);
   }, []);
-  // The group the pointer is over, as the list last said it.
+  // The group the pointer is over, as the list last said it: what the
+  // drag shows under it and drops on, one fact.
   const overRef = useRef<TaskStatus | null>(null);
   // The press this hook handed the manager: how it ends it quietly.
   const endRef = useRef<(() => void) | null>(null);
@@ -212,9 +213,12 @@ export function useRowDrag(board: RowDragBoard, run: (action: ScreenAction) => u
         startThresholdPx: DRAG_THRESHOLD_PX,
         onStart: ({ current }) => {
           const lifted = liftRow(taskId, current.x, current.y, grip, latest.current.board.targetsOf(taskId));
+          updateDrag(lifted);
           // Its task is gone: nothing to carry, and the press is over.
           if (lifted.kind === "idle") endRef.current?.();
-          updateDrag(lifted);
+          // In flight, it shows the group the pointer is over as under it —
+          // the one it drops on — though the list named it before the drag.
+          else latest.current.run({ type: "hover", status: overRef.current, dragging: true });
         },
         onMove: ({ current }) => updateDrag(moveRow(dragRef.current, current.x, current.y)),
         onDrop: () => {

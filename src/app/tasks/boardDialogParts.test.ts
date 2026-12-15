@@ -93,7 +93,8 @@ describe("the row drag", () => {
     expect(drag.latest().drag).toEqual({ kind: "dragging", id: "task-1", x: DRAG_THRESHOLD_PX, y: 0, grip, targets: new Set(["in-progress"]) });
     pointer("pointermove", 40, 50);
     expect(drag.latest().drag).toMatchObject({ kind: "dragging", x: 40, y: 50 });
-    expect(run).not.toHaveBeenCalled();
+    // The list named no group: none is under it.
+    expect(run.mock.calls).toEqual([[{ type: "hover", status: null, dragging: true }]]);
   });
 
   it("drops on the group the list last named, once: a target moves its task; another group, or none, moves nothing", () => {
@@ -113,6 +114,15 @@ describe("the row drag", () => {
       expect(drag.latest().drag.kind, String(over)).toBe("idle");
     }
     expect(moved).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the group the pointer was over as the drag began under it, and drops on it", () => {
+    const { drag, run, moved } = dragging();
+    act(() => drag.latest().hover("in-progress"));
+    carry(drag);
+    expect(run).toHaveBeenLastCalledWith({ type: "hover", status: "in-progress", dragging: true });
+    pointer("pointerup", 40, 40);
+    expect(moved.mock.calls).toEqual([["task-1", "in-progress"]]);
   });
 
   it("says whether it is dragging as the pointer goes over a group", () => {
