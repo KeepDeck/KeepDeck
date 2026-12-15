@@ -285,7 +285,7 @@ describe("a member seated in a workspace not on screen", () => {
     expect(asked()).toEqual([]);
     queue.door.release();
     expect(await seating).toMatchObject({ kind: "applied" });
-    expect(queue.door.calls.at(-1)).toEqual([{ team: "team-n", members: ["pane-old", "pane-bg"], view: { hidden: ["pane-old"], maximized: null } }]);
+    expect(queue.door.calls[queue.door.calls.length - 1]).toEqual([{ team: "team-n", members: ["pane-old", "pane-bg"], view: { hidden: ["pane-old"], maximized: null } }]);
     expect(store.getSnapshot().viewByWs["ws-2"]?.minimized).toEqual(["pane-old"]);
     await flush();
 
