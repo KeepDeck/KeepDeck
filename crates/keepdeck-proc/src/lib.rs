@@ -232,7 +232,8 @@ fn group_lives(group: u32) -> bool {
         return true;
     }
     // A group we may not signal still lives; only "no such process" is gone.
-    io::Error::last_os_error().raw_os_error() != Some(3)
+    const ESRCH: i32 = 3;
+    io::Error::last_os_error().raw_os_error() != Some(ESRCH)
 }
 
 #[cfg(not(unix))]
