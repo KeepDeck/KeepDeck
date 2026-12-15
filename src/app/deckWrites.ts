@@ -30,6 +30,11 @@
  * (stageFrames): even when its plan changes nothing, so the frame of the new
  * shape is in before the step is answered, and before any deck it writes.
  *
+ * What a writer must note as the deck changes — that a change is its own —
+ * it notes in the same synchronous run, right before the deck it makes is
+ * heard: never for a plan dropped, planned again, or one that changed
+ * nothing.
+ *
  * A door's fault — the frames', or no answer to an arrival — writes
  * nothing: the deck and its frames stay as they were, and the queue goes
  * on. Neither does a step once the runtime is gone: it answers gone — at
@@ -50,6 +55,9 @@ export type DeckDraft = AllDeckActions & {
   /** The write seats a fork right after its source: the arrangement is told
    * before the deck is written. */
   arrive(arrival: ForkArrival): void;
+  /** Do `act` the moment the write lands, before the deck it makes is
+   * heard; never, when it does not. */
+  landing(act: () => void): void;
 };
 
 /** How a write ended: written — `changed` when the plan changed the deck, at
@@ -82,8 +90,9 @@ export interface DeckWrites {
 const GONE = { kind: "gone" } as const;
 
 /** A draft over `store`'s deck as it stands, the transitions that changed
- * it, in order, and the forks' arrivals it told of, in order. */
-function draftOf(store: DeckStore): { draft: DeckDraft; kept: DeckAction[]; arrivals: ForkArrival[] } {
+ * it, in order, the forks' arrivals it told of, in order, and what it does
+ * as it lands. */
+function draftOf(store: DeckStore): { draft: DeckDraft; kept: DeckAction[]; arrivals: ForkArrival[]; landings: (() => void)[] } {
   const deck = createDeckStore(store.getSnapshot(), store.titleAgents);
   const kept: DeckAction[] = [];
   const keeping: DeckStore = {
@@ -99,7 +108,11 @@ function draftOf(store: DeckStore): { draft: DeckDraft; kept: DeckAction[]; arri
   const arrive = (arrival: ForkArrival) => {
     arrivals.push(arrival);
   };
-  return { draft: { ...draftActions(keeping), getSnapshot: deck.getSnapshot, arrive }, kept, arrivals };
+  const landings: (() => void)[] = [];
+  const landing = (act: () => void) => {
+    landings.push(act);
+  };
+  return { draft: { ...draftActions(keeping), getSnapshot: deck.getSnapshot, arrive, landing }, kept, arrivals, landings };
 }
 
 export function createDeckWrites(
@@ -122,7 +135,7 @@ export function createDeckWrites(
       if (disposed) return GONE;
       const before = store.revision();
       const read = basis?.();
-      const { draft, kept, arrivals } = draftOf(store);
+      const { draft, kept, arrivals, landings } = draftOf(store);
       const value = plan(draft);
       if (kept.length === 0 && renew === undefined) return { kind: "written", value, changed: false, revision: before };
       for (const arrival of arrivals) {
@@ -136,6 +149,7 @@ export function createDeckWrites(
       if (prepared.kind === "failed") return { kind: "failed", fault: prepared.fault };
       if (store.revision() !== before) continue;
       if (kept.length === 0) return { kind: "written", value, changed: false, revision: before };
+      for (const act of landings) act();
       store.dispatchAll(kept);
       return { kind: "written", value, changed: true, revision: store.revision() };
     }

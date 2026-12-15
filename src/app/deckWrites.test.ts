@@ -168,6 +168,41 @@ describe("the queue", () => {
     expect(minimizedIn(deck.store.getSnapshot())).toBeUndefined();
   });
 
+  it("does what a write does as it lands right before its deck is heard: only the plan that lands, and none that writes nothing", async () => {
+    const deck = await rig();
+    const said: string[] = [];
+    deck.store.subscribe(() => said.push("heard"));
+    deck.door.hold();
+    let moved = false;
+    const written = deck.writes.write(
+      (draft) => {
+        const plan = moved ? "again" : "first";
+        draft.toggleMinimize("ws-1", "pane-2");
+        draft.landing(() => said.push(`landed ${plan}`));
+      },
+      undefined,
+      () => moved,
+    );
+    await flush();
+    moved = true;
+    deck.door.release();
+    await written;
+    expect(said).toEqual(["landed again", "heard"]);
+
+    said.length = 0;
+    // Changing nothing, or failing at the door, it does not land.
+    await deck.writes.write((draft) => draft.landing(() => said.push("landed unchanged")));
+    deck.door.hold();
+    deck.door.fail({ kind: "unreachable" });
+    const failed = deck.writes.write((draft) => {
+      draft.toggleMinimize("ws-1", "pane-3");
+      draft.landing(() => said.push("landed failed"));
+    });
+    deck.door.release();
+    expect(await failed).toMatchObject({ kind: "failed" });
+    expect(said).toEqual([]);
+  });
+
   it("writes nothing on the door's fault, answers it, and goes on to the next step", async () => {
     const deck = await rig();
     deck.door.hold();
