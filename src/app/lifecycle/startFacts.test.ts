@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Pane, PaneIdle, Workspace } from "../../domain/deck";
+import type { Pane, PaneIdle, TeamLocation, Workspace } from "../../domain/deck";
 import { deckState, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
@@ -155,6 +155,31 @@ describe("the page's start facts", () => {
     expect(facts.current().panes["pane-2"].input).toBe(1);
   });
 
+  it("does not move a pane's input for its team's folder coming in where it had none — only for a move of the folder, or of what its plan is built from", () => {
+    const { store, actions, world, one } = rig();
+    const at = (location: TeamLocation) => {
+      const now = store.getSnapshot();
+      actions.hydrate({ ...now, workspaces: now.workspaces.map((ws) => ({ ...ws, teams: (ws.teams ?? []).map((team) => ({ ...team, location })) })) });
+    };
+    const making: TeamLocation = { kind: "provisioning", intent: { repo: "/repo", path: "/repo/wt", index: 1 } };
+    at(making);
+    expect(one().cwd).toBeNull();
+    const before = one().input;
+    at({ kind: "attached", cwd: "/repo/wt", branch: "kd/wt" });
+    expect(one()).toMatchObject({ cwd: "/repo/wt", input: before });
+
+    at({ kind: "attached", cwd: "/repo/other" });
+    expect(one().input).toBe(before + 1);
+    at(making);
+    expect(one().input).toBe(before + 2);
+    // What its plan is built from moves while it has no folder: it moves,
+    // and the folder coming in after does not move it again.
+    world.pluginInputs.set("claude", { contribution: 1, settings: {} });
+    expect(one().input).toBe(before + 3);
+    at({ kind: "attached", cwd: "/repo/wt" });
+    expect(one()).toMatchObject({ cwd: "/repo/wt", input: before + 3 });
+  });
+
   it("does not move a pane's input for the machine's own clearing of its conversation — only of that one", () => {
     const { facts, change, one } = rig();
     const bound = { id: "s-1", boundAt: "2026-12-01T10:00:00Z" };
@@ -172,6 +197,7 @@ describe("the page's start facts", () => {
 
     // A clearing named for another conversation is not this one's.
     change((p) => ({ ...p, session: bound }));
+    expect(one().input).toBe(before + 3);
     facts.clearing("pane-1", { agent: "claude", session: "s-0" });
     change(({ session: _session, ...p }) => p);
     expect(one().input).toBe(before + 4);

@@ -38,7 +38,7 @@ describe("a team's Suspend and Resume, on the host", () => {
   };
   const resumeOne = async (d: Deck, ws: WorkspaceRef, paneId: string) => {
     expect(await d.runtime.orchestrator.resume(ws.id, paneId)).toMatchObject({ kind: "resuming" });
-    await host().until(`${paneId} up`, () => d.slot(paneId) === "live" && idleOf(d, paneId) === undefined, 15_000);
+    await host().until(`${paneId} up`, () => d.slot(paneId) === "live" && idleOf(d, paneId) === undefined && d.factsTaken(), 15_000);
   };
   const settingsOnDisk = () => {
     const file = join(host().home, "settings.json");
@@ -251,7 +251,7 @@ describe("a team's Suspend and Resume, on the host", () => {
         if (toldWhenUp === null && d.slot(m1) === "live") toldWhenUp = [...told];
       });
       spawned.release();
-      await host().until(`${m1} up`, () => d.slot(m1) === "live", 15_000);
+      await host().until(`${m1} up`, () => d.slot(m1) === "live" && d.factsTaken(), 15_000);
       stopWatching();
       stopTelling();
       expect(toldWhenUp).toContain("live");

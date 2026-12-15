@@ -610,7 +610,7 @@ describe("a fork's arrival, in the step that seats it", () => {
     expect(deck.ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1"]);
 
     deck.queue.arrivals.release();
-    expect((await seating).kind).toBe("applied");
+    expect((await seating).kind).toBe("seated");
     expect(deck.door.calls).toHaveLength(asked + 1);
     expect(deck.ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1", "pane-2"]);
   });
@@ -618,8 +618,8 @@ describe("a fork's arrival, in the step that seats it", () => {
   it("is declared for none whose landing names no member, nor one whose draft was written before landings were", async () => {
     const deck = rig();
     await onStage(deck);
-    expect((await deck.carry(seat("pane-2", "impl-1", PERSON))).kind).toBe("applied");
-    expect((await deck.carry(seat("pane-3", "impl-2"))).kind).toBe("applied");
+    expect((await deck.carry(seat("pane-2", "impl-1", PERSON))).kind).toBe("seated");
+    expect((await deck.carry(seat("pane-3", "impl-2"))).kind).toBe("seated");
     expect(deck.queue.arrivals.told).toEqual([]);
   });
 
@@ -635,7 +635,7 @@ describe("a fork's arrival, in the step that seats it", () => {
       why: { kind: "notTaken", what: "agent" },
     });
     expect(deck.queue.arrivals.told).toEqual([]);
-    expect((await deck.carry(seat("pane-2", "impl-1", FORK))).kind).toBe("applied");
+    expect((await deck.carry(seat("pane-2", "impl-1", FORK))).kind).toBe("seated");
     expect((await deck.carry(seat("pane-2", "impl-1", FORK))).kind).toBe("unchanged");
     expect(deck.queue.arrivals.told).toEqual([{ team: "team-n", pane: "pane-2", after: "pane-1" }]);
   });
@@ -665,7 +665,7 @@ describe("the owner's one queue", () => {
     const current = ws();
     expect(current && findTeam(current, "team-n")).toBeDefined();
     first.give(judged<Seating>({ kind: "seated", seats: [at("impl-1")] }));
-    expect((await seating).kind).toBe("applied");
+    expect((await seating).kind).toBe("seated");
     expect((await removing).kind).toBe("applied");
     expect(ws()?.panes).toEqual([]);
   });

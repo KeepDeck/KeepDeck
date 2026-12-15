@@ -15,7 +15,9 @@
  *   Switching the workspace on screen is therefore a synchronous read.
  * - A writer of the deck prepares the deck it is about to write: the frames
  *   of every workspace on the stage in it, in one call for those not in
- *   yet, before the write.
+ *   yet, before the write. A write that asks no frame the deck shown does
+ *   not ask — no key of its own, no team renewed — leaves the stage as it
+ *   was, and waits for none: what the deck shown lacks, the fill brings.
  * - An answer is laid in by the keys of its own asks. A key nobody waits
  *   for any more is not laid in, and neither is a frame of a state older
  *   than the one held: a late answer never lays over a newer one.
@@ -40,7 +42,8 @@ export function logFrameFault(what: string, fault: FrameFault): void {
   log.warn("web:stage", `${what}, the frames failed: ${JSON.stringify(fault)}`);
 }
 
-/** Whether the frames of a deck are in: every one, or the door's fault. */
+/** Whether a deck may be written as its frames stand: every frame it adds
+ *  in, or the door's fault. */
 export type Prepared = { kind: "ready" } | { kind: "failed"; fault: FrameFault };
 
 /** A team whose shape changed at the machine's state `rev`: a frame of it
@@ -55,8 +58,9 @@ export interface StageFrames {
    *  page's deck, and keep filling what a change of it lacks. */
   start(): void;
   /** Bring in the frames of `next`, a deck about to be written: ready at
-   *  once when every one is in, else after one call for those that are not
-   *  — or the fault of the door. With `renew`, the team's frames of a state
+   *  once when every one is in, or when every one that is not is the deck
+   *  shown's as well, else after one call for those that are not — or the
+   *  fault of the door. With `renew`, the team's frames of a state
    *  older than its `rev` are stale from now on, and are not in until one
    *  of that state or a newer one is laid. */
   prepare(next: DeckState, renew?: Renew): Promise<Prepared>;
@@ -215,8 +219,10 @@ export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageF
     async prepare(next, renew) {
       if (renew !== undefined) floors.set(renew.team, Math.max(renew.rev, floors.get(renew.team) ?? renew.rev));
       const asks = stageAsks(next);
-      prune(new Set([...stageAsks(deck.getSnapshot()), ...asks].map(({ key }) => key)));
-      if (lacking(asks).length === 0) return { kind: "ready" };
+      const shown = stageAsks(deck.getSnapshot());
+      prune(new Set([...shown, ...asks].map(({ key }) => key)));
+      const held = new Set(shown.map(({ key }) => key));
+      if (lacking(asks).every(({ key, ask }) => held.has(key) && ask.team !== renew?.team)) return { kind: "ready" };
       await feed.taken();
       const fault = await bring(asks);
       return fault === null ? { kind: "ready" } : { kind: "failed", fault };
