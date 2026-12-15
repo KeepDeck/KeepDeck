@@ -168,9 +168,16 @@ fn missing_command_is_handled() {
 /// terminal: no end of input for the terminal to echo into the output.
 #[test]
 fn a_handle_dropped_while_the_child_runs_puts_no_echo_in_the_output() {
+    // The child runs on until the test lets it go, by a file it waits for.
+    let go = std::env::temp_dir().join(format!("keepdeck-pty-go-{}", std::process::id()));
     let (session, rx) = spawn(spec(
         "sh",
-        &["-c", "printf READY; sleep 1; printf child-ok"],
+        &[
+            "-c",
+            r#"printf READY; while [ ! -e "$1" ]; do sleep 0.05; done; printf child-ok"#,
+            "sh",
+            go.to_str().expect("a UTF-8 temp path"),
+        ],
     ))
     .expect("spawn sh");
     let mut out = Vec::new();
@@ -185,8 +192,10 @@ fn a_handle_dropped_while_the_child_runs_puts_no_echo_in_the_output() {
         }
     }
     drop(session);
+    std::fs::write(&go, b"").expect("let the child go");
 
     let (rest, exit) = run_to_exit(&rx, Duration::from_secs(5));
+    let _ = std::fs::remove_file(&go);
     let rest = String::from_utf8_lossy(&rest);
     assert!(exit.is_some(), "the child ran to its end");
     assert!(!rest.contains("^D"), "the output was: {rest:?}");
