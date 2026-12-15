@@ -6989,7 +6989,8 @@ fn an_exit_is_taken_up_only_from_a_launch_that_came_back_to_its_conversation_and
             let row = sim.row(1).expect("its row");
             assert_ne!(row.run, run, "{case}: another attempt");
             assert_eq!(row.debt, Some(Debt::Recovery { previous: launch.open, action: Recover::RetryOnce }), "{case}");
-            assert_eq!(row.stage, Stage::Releasing { previous: launch.open, next: once_more(WakeOrigin::Manual), retired: false }, "{case}");
+            let releasing = Stage::Releasing { previous: launch.open, source: conversation(), input: 1, next: once_more(WakeOrigin::Manual), retired: false, released: false };
+            assert_eq!(row.stage, releasing, "{case}");
             assert!(sim.pending_matching(is_registry).is_empty(), "{case}: asked for once more, the registry not read");
         } else {
             assert!(matches!(sim.stage(1), Some(Stage::Started { .. })), "{case}: {:?}", sim.stage(1));
@@ -7039,7 +7040,7 @@ fn a_restored_launch_that_ended_without_a_word_asks_the_registry_and_comes_back_
             ended(&mut sim, &launch, session);
             // Any code: a restore that said nothing did not come back.
             assert_eq!(exit(&mut sim, &launch, Some(0), 0, 0), ExitAction::Handled, "{label}: answered before the registry is read");
-            assert_eq!(sim.stage(1), Some(&Stage::Registry { launch: launch.clone() }), "{label}");
+            assert_eq!(sim.stage(1), Some(&Stage::Registry { launch: launch.clone(), input: 1 }), "{label}");
             let reads = sim.steps(1);
             assert!(
                 matches!(&reads[..], [due] if matches!(&due.cmd, Cmd::ReadRegistry { open, source, .. } if *open == launch.open && *source == conversation())),
@@ -7058,7 +7059,8 @@ fn a_restored_launch_that_ended_without_a_word_asks_the_registry_and_comes_back_
                 }
                 RegistryResult::Free | RegistryResult::NoRegistry => {
                     let (next, action) = if second { (PlanMode::Fresh, Recover::Fresh) } else { (once_more(WakeOrigin::Restore), Recover::RetryOnce) };
-                    assert_eq!(sim.stage(1), Some(&Stage::Releasing { previous: launch.open, next: next.clone(), retired: false }), "{label}");
+                    let releasing = Stage::Releasing { previous: launch.open, source: conversation(), input: 1, next: next.clone(), retired: false, released: false };
+                    assert_eq!(sim.stage(1), Some(&releasing), "{label}");
                     assert_eq!(sim.row(1).and_then(|row| row.debt), Some(Debt::Recovery { previous: launch.open, action }), "{label}");
                     let_go(&mut sim, &launch);
                     if second {
@@ -7119,8 +7121,33 @@ fn one_exit_reported_again_is_answered_as_it_was_and_moves_nothing() {
 }
 
 #[test]
+fn a_report_of_another_attempt_or_launch_is_neither_taken_nor_kept() {
+    let (mut sim, first, session) = resumed_and_running(WakeOrigin::Restore);
+    ended(&mut sim, &first, session);
+    let ours = report(&sim, &first, Some(1), 0, 0);
+    // Said before the right one: it keeps nothing the right one would meet.
+    let stray = ExitReport { run: RunId(OpId(999)), ..ours.clone() };
+    unmoved(&mut sim, |sim| assert_eq!(observe(sim, &stray), ExitAction::Leave));
+    assert_eq!(observe(&mut sim, &ours), ExitAction::Handled, "taken, the stray report kept nothing");
+    let older = ExitReport { open: CommandId { op: OpId(998), index: 0 }, ..ours.clone() };
+    unmoved(&mut sim, |sim| assert_eq!(observe(sim, &older), ExitAction::Leave));
+    unmoved(&mut sim, |sim| assert_eq!(observe(sim, &stray), ExitAction::Leave));
+    unmoved(&mut sim, |sim| assert_eq!(observe(sim, &ours), ExitAction::Handled, "its own answer kept, not another's"));
+    // Its replacement ends too: the last exit taken is the one kept.
+    sim.reply(is_registry, registry(RegistryResult::Free));
+    let (second, session) = relaunch(&mut sim, &first);
+    ended(&mut sim, &second, session);
+    let next = report(&sim, &second, Some(1), 0, 0);
+    assert_eq!(observe(&mut sim, &next), ExitAction::Handled);
+    unmoved(&mut sim, |sim| assert_eq!(observe(sim, &ours), ExitAction::Leave, "an older launch's, said again"));
+    unmoved(&mut sim, |sim| assert_eq!(observe(sim, &next), ExitAction::Handled, "the last one's answer stands"));
+    assert!(matches!(sim.stage(1), Some(Stage::Registry { .. })), "{:?}", sim.stage(1));
+}
+
+#[test]
 fn a_pane_stopped_restarted_or_moved_while_its_registry_is_read_is_not_replaced() {
-    for how in ["close", "restart", "input", "conversation", "stale"] {
+    let replaced = |cmd: &Cmd| matches!(cmd, Cmd::Retire { expected_open: Some(_), .. } | Cmd::Release { expected_open: Some(_), .. });
+    for how in ["close", "close undone", "restart", "input", "conversation", "stale"] {
         let (mut sim, launch, session) = resumed_and_running(WakeOrigin::Restore);
         ended(&mut sim, &launch, session);
         let reported = report(&sim, &launch, Some(0), 0, 0);
@@ -7128,15 +7155,18 @@ fn a_pane_stopped_restarted_or_moved_while_its_registry_is_read_is_not_replaced(
         let read = sim.steps(1).remove(0);
         assert!(is_registry(&read.cmd), "{how}: {read:?}");
         match how {
-            "close" => {
+            // Its entry not on disk yet.
+            "close" | "close undone" => {
                 sim.close(close_agent(1));
-                sim.flush_journals();
             }
             "restart" => {
                 sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume });
             }
             "input" => sim.pane_facts(1, |pane| pane.input = 2),
-            "conversation" => sim.pane_facts(1, |pane| pane.conversation = Some(SessionKey { agent: "cli-a".into(), session: "s-2".into() })),
+            "conversation" => sim.pane_facts(1, |pane| {
+                pane.input = 2;
+                pane.conversation = Some(SessionKey { agent: "cli-a".into(), session: "s-2".into() });
+            }),
             // The page saw it move before the machine did.
             _ => {}
         }
@@ -7145,20 +7175,38 @@ fn a_pane_stopped_restarted_or_moved_while_its_registry_is_read_is_not_replaced(
         let seq = sim.state.starts.facts.as_ref().expect("facts").seq + 1;
         let answer = if how == "stale" { Outcome::Start { result: StartResult::Stale { seq } } } else { registry(RegistryResult::Free) };
         sim.send(Event::Answered { id: read.id, outcome: answer });
-        let replaced = |cmd: &Cmd| matches!(cmd, Cmd::Retire { expected_open: Some(_), .. } | Cmd::Release { expected_open: Some(_), .. });
-        assert!(sim.pending_matching(replaced).is_empty() && !sim.carried.iter().any(replaced), "{how}: not replaced");
-        assert!(!matches!(sim.row(1).and_then(|row| row.debt), Some(Debt::Recovery { .. })), "{how}");
         if how == "stale" {
             // The facts that show what moved.
-            sim.facts(|_| {});
+            sim.pane_facts(1, |pane| pane.input = 2);
         }
+        assert!(sim.pending_matching(replaced).is_empty() && !sim.carried.iter().any(replaced), "{how}: not replaced");
+        assert!(!matches!(sim.row(1).and_then(|row| row.debt), Some(Debt::Recovery { .. })), "{how}");
         match how {
-            "input" | "conversation" | "stale" => {
-                assert!(matches!(sim.stage(1), None | Some(Stage::Check)), "{how}: left as its exit left it: {:?}", sim.stage(1));
-                assert_eq!(sim.cause(1), Cause::Exited, "{how}");
-                unmoved(&mut sim, |sim| sim.facts(|_| {}));
+            "close" => {
+                assert_eq!(sim.cause(1), Cause::Leaving, "nothing more is asked while it is taken down");
+                assert!(owed_to_one(&sim).is_empty(), "{:?}", owed_to_one(&sim));
+                sim.flush_journals();
+                assert_eq!(sim.row(1), None, "taken down: its start goes");
+                assert_eq!(observe(&mut sim, &reported), ExitAction::Leave, "a stopped launch is not taken up");
             }
-            _ => assert_eq!(observe(&mut sim, &reported), ExitAction::Leave, "{how}: a stopped launch is not taken up"),
+            "close undone" => {
+                let Some(Effect::WriteJournal { op, attempt, .. }) = sim.owed().into_iter().find(|effect| matches!(effect, Effect::WriteJournal { .. })) else { panic!("its entry") };
+                sim.send(Event::JournalWritten { op, attempt, result: Err("disk full".into()) });
+                let Some(Effect::RemoveJournal { attempt, .. }) = sim.owed().into_iter().find(|effect| matches!(effect, Effect::RemoveJournal { .. })) else { panic!("a rollback") };
+                sim.send(Event::JournalRemoved { op, attempt, result: Ok(()) });
+                let reads = sim.steps(1);
+                assert!(matches!(&reads[..], [due] if is_registry(&due.cmd) && due.id != read.id), "the registry asked again: {reads:?}");
+            }
+            "restart" => assert_eq!(observe(&mut sim, &reported), ExitAction::Leave, "a stopped launch is not taken up"),
+            _ => {
+                let held = Stage::Held { cause: Hold::Choose { mode: resumed_by(WakeOrigin::Restore) } };
+                assert_eq!(sim.stage(1), Some(&held), "{how}: the person's to bring back");
+                assert!(owed_to_one(&sim).is_empty(), "{how}: {:?}", owed_to_one(&sim));
+                unmoved(&mut sim, |sim| sim.facts(|_| {}));
+                // Its slot let go of later: still nothing starts by itself.
+                sim.pane_facts(1, |pane| pane.slot = Slot::Empty);
+                assert!(owed_to_one(&sim).is_empty(), "{how}: {:?}", owed_to_one(&sim));
+            }
         }
     }
 }
@@ -7176,23 +7224,118 @@ fn a_recovery_lets_go_only_of_its_own_launchs_slot_and_a_late_answer_moves_nothi
     sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume });
     assert!(matches!(sim.row(1).and_then(|row| row.debt), Some(Debt::Restart { .. })));
     unmoved(&mut sim, |sim| sim.send(Event::Answered { id: release.id, outcome: Outcome::Applied { revision: None } }));
-    // Another launch holds the slot before the release is answered: the
-    // page refuses it, and nothing else is let go of or made.
+    // Its plan or its slot refused by their owner, or the slot another
+    // launch's: the attempt is the person's, and nothing else is let go of
+    // or made — not once the slot shows empty either.
+    let other = CommandId { op: OpId(999), index: 0 };
+    for case in ["retire refused", "release refused", "another launch's"] {
+        let (mut sim, launch, session) = resumed_and_running(WakeOrigin::Manual);
+        ended(&mut sim, &launch, session);
+        let first_run = sim.row(1).expect("its row").run;
+        assert_eq!(exit(&mut sim, &launch, Some(1), 0, 0), ExitAction::Handled);
+        match case {
+            "retire refused" => sim.reply(lets_go, Outcome::Rejected { why: why("not its launch") }),
+            "release refused" => {
+                sim.apply(lets_go);
+                sim.pane_facts(1, |pane| pane.slot = Slot::Starting { open: other });
+                sim.reply(lets_go, Outcome::Rejected { why: why("not its launch") });
+            }
+            _ => {
+                sim.apply(lets_go);
+                sim.apply(lets_go);
+                // Let go of, the slot still shown as it was: a newer set of
+                // facts asks nothing again.
+                sim.facts(|_| {});
+                assert!(owed_to_one(&sim).is_empty(), "{:?}", owed_to_one(&sim));
+                sim.pane_facts(1, |pane| pane.slot = Slot::Starting { open: other });
+            }
+        }
+        assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::Choose { mode: once_more(WakeOrigin::Manual) } }), "{case}");
+        assert_eq!(sim.row(1).and_then(|row| row.debt), None, "{case}");
+        assert!(owed_to_one(&sim).is_empty(), "{case}: {:?}", owed_to_one(&sim));
+        let reported = report(&sim, &launch, Some(1), 0, 0);
+        unmoved(&mut sim, |sim| assert_eq!(observe(sim, &ExitReport { run: first_run, ..reported }), ExitAction::Handled, "{case}: said again, answered as it was"));
+        let released = |cmd: &&Cmd| matches!(cmd, Cmd::Release { expected_open: Some(open), .. } if *open == launch.open);
+        assert_eq!(sim.carried.iter().filter(released).count(), usize::from(case == "another launch's"), "{case}");
+        unmoved(&mut sim, |sim| sim.facts(|_| {}));
+        sim.pane_facts(1, |pane| pane.slot = Slot::Empty);
+        assert!(owed_to_one(&sim).is_empty(), "{case}: {:?}", owed_to_one(&sim));
+    }
+}
+
+#[test]
+fn a_launch_that_ends_before_the_facts_show_its_slot_is_still_let_go_of_before_it_is_replaced() {
+    let (mut sim, launch, session) = resumed_and_running(WakeOrigin::Manual);
+    // The facts have not caught up with the page: its slot reads empty.
+    sim.pane_facts(1, |pane| pane.slot = Slot::Empty);
+    sim.send(Event::SessionEnded { session });
+    assert_eq!(exit(&mut sim, &launch, Some(1), 0, 0), ExitAction::Handled);
+    // Retired, then let go of, each named by the old launch — never planned
+    // on an empty slot alone.
+    let_go(&mut sim, &launch);
+    let plans = sim.steps(1);
+    assert!(matches!(&plans[..], [due] if matches!(&due.cmd, Cmd::PreparePlan { mode, .. } if *mode == once_more(WakeOrigin::Manual))), "{plans:?}");
+}
+
+#[test]
+fn a_replacement_given_a_conversation_it_was_not_asked_about_clears_none() {
+    let other = SessionKey { agent: "cli-a".into(), session: "s-2".into() };
+    for when in ["retiring", "clearing"] {
+        let (mut sim, first, session) = resumed_and_running(WakeOrigin::Restore);
+        ended(&mut sim, &first, session);
+        assert_eq!(exit(&mut sim, &first, Some(1), 0, 0), ExitAction::Handled);
+        sim.reply(is_registry, registry(RegistryResult::Free));
+        let (second, session) = relaunch(&mut sim, &first);
+        ended(&mut sim, &second, session);
+        assert_eq!(exit(&mut sim, &second, Some(1), 0, 0), ExitAction::Handled);
+        sim.reply(is_registry, registry(RegistryResult::NoRegistry));
+        let moved = |pane: &mut StartPane| {
+            pane.input = 2;
+            pane.conversation = Some(other.clone());
+        };
+        if when == "retiring" {
+            sim.pane_facts(1, moved);
+            sim.apply(lets_go);
+        } else {
+            let_go(&mut sim, &second);
+            let clears = sim.steps(1);
+            assert!(matches!(&clears[..], [due] if matches!(&due.cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, conversation: Some(of), .. } if *of == conversation())), "{clears:?}");
+            // The page saw the other conversation first.
+            let seq = sim.state.starts.facts.as_ref().expect("facts").seq + 1;
+            sim.reply(|cmd| is_wake(cmd) && for_pane(cmd, 1), Outcome::Start { result: StartResult::Stale { seq } });
+            sim.pane_facts(1, moved);
+        }
+        assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::Choose { mode: PlanMode::Fresh } }), "{when}");
+        assert_eq!(sim.row(1).and_then(|row| row.debt), None, "{when}");
+        assert!(owed_to_one(&sim).is_empty(), "{when}: {:?}", owed_to_one(&sim));
+        let clears_other = |cmd: &Cmd| matches!(cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, conversation: Some(of), .. } if *of == other);
+        assert!(sim.pending_matching(clears_other).is_empty() && !sim.carried.iter().any(clears_other), "{when}: the other conversation is kept");
+        let released = |cmd: &Cmd| matches!(cmd, Cmd::Release { expected_open: Some(open), .. } if *open == second.open);
+        assert_eq!(sim.carried.iter().any(released), when == "clearing", "{when}: let go of only while it stood");
+        unmoved(&mut sim, |sim| sim.facts(|_| {}));
+    }
+}
+
+#[test]
+fn a_replacement_plan_for_a_conversation_the_pane_no_longer_has_waits_for_the_person() {
     let (mut sim, launch, session) = resumed_and_running(WakeOrigin::Manual);
     ended(&mut sim, &launch, session);
     assert_eq!(exit(&mut sim, &launch, Some(1), 0, 0), ExitAction::Handled);
-    sim.apply(lets_go);
-    let other = CommandId { op: OpId(999), index: 0 };
-    sim.pane_facts(1, |pane| pane.slot = Slot::Starting { open: other });
-    sim.reply(lets_go, Outcome::Rejected { why: why("not its launch") });
-    assert!(matches!(sim.stage(1), Some(Stage::Releasing { retired: true, .. })), "{:?}", sim.stage(1));
-    assert!(owed_to_one(&sim).is_empty(), "{:?}", owed_to_one(&sim));
+    let_go(&mut sim, &launch);
+    assert!(matches!(&sim.steps(1)[..], [due] if is_plan(&due.cmd)), "{:?}", sim.steps(1));
+    sim.pane_facts(1, |pane| {
+        pane.input = 2;
+        pane.conversation = Some(SessionKey { agent: "cli-a".into(), session: "s-2".into() });
+    });
+    assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::Choose { mode: once_more(WakeOrigin::Manual) } }));
+    assert_eq!(sim.row(1).and_then(|row| row.debt), None);
+    assert!(owed_to_one(&sim).is_empty(), "never started fresh by itself: {:?}", owed_to_one(&sim));
     unmoved(&mut sim, |sim| sim.facts(|_| {}));
 }
 
 #[test]
-fn a_replacement_whose_plan_failed_waits_for_the_person_and_is_made_again_the_same_way() {
-    for result in [PlanResult::Unavailable, PlanResult::Failed] {
+fn a_replacement_whose_plan_failed_waits_for_the_person_and_is_made_again_only_for_the_pane_as_it_failed() {
+    for (result, moved) in [(PlanResult::Unavailable, ""), (PlanResult::Failed, ""), (PlanResult::Failed, "input"), (PlanResult::Failed, "conversation")] {
         let (mut sim, launch, session) = resumed_and_running(WakeOrigin::Restore);
         ended(&mut sim, &launch, session);
         assert_eq!(exit(&mut sim, &launch, Some(1), 0, 0), ExitAction::Handled);
@@ -7206,11 +7349,25 @@ fn a_replacement_whose_plan_failed_waits_for_the_person_and_is_made_again_the_sa
         assert!(owed_to_one(&sim).is_empty(), "{result:?}: {:?}", owed_to_one(&sim));
         unmoved(&mut sim, |sim| sim.facts(|_| {}));
         unmoved(&mut sim, |sim| sim.send(Event::Answered { id: plan.id, outcome: prepared(result.clone()) }));
+        match moved {
+            "input" => sim.pane_facts(1, |pane| pane.input = 2),
+            "conversation" => sim.pane_facts(1, |pane| {
+                pane.input = 2;
+                pane.conversation = Some(SessionKey { agent: "cli-a".into(), session: "s-2".into() });
+            }),
+            _ => {}
+        }
+        assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::PlanFailed { mode: again.clone() } }), "{result:?} {moved}: still held");
         let run = sim.row(1).map(|row| row.run).expect("its row");
         let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run });
-        assert!(matches!(sim.answer(retry), Some(Answer::Accepted { .. })), "{result:?}: {:?}", sim.answer(retry));
         let plans = sim.steps(1);
-        assert!(matches!(&plans[..], [due] if matches!(&due.cmd, Cmd::PreparePlan { mode, .. } if *mode == again)), "{result:?}: {plans:?}");
+        if moved.is_empty() {
+            assert!(matches!(sim.answer(retry), Some(Answer::Accepted { .. })), "{result:?}: {:?}", sim.answer(retry));
+            assert!(matches!(&plans[..], [due] if matches!(&due.cmd, Cmd::PreparePlan { mode, .. } if *mode == again)), "{result:?}: {plans:?}");
+        } else {
+            assert_eq!(sim.refusal(retry), Some(Refusal::NotFound), "{moved}: the person chooses anew");
+            assert!(plans.is_empty(), "{moved}: neither the old way nor fresh: {plans:?}");
+        }
     }
 }
 
