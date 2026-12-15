@@ -111,20 +111,19 @@ describe("the start steps, as the machine commands them", () => {
     expect(await carry({ ...fresh, mode: { kind: "fork" } })).toEqual({ kind: "rejected", why: { kind: "notAsked" } });
   });
 
-  it("measures a first size for the epoch asked, and waits for this page life's terminals before the second", async () => {
+  it("measures a first size for the epoch asked, one known before the permit once this page life's terminals are claimed", async () => {
     const { ports, carry } = rig();
     expect(await carry({ ...before, epoch: 5 })).toEqual({ kind: "start", result: { kind: "measured", result: { kind: "grid", cols: 120, rows: 40, epoch: 5 } } });
-    expect(ports.claimed).not.toHaveBeenCalled();
+    expect(ports.claimed).toHaveBeenCalledTimes(1);
     vi.mocked(ports.measure).mockResolvedValueOnce({ kind: "answered", size: { kind: "notYet", missing: { kind: "cell" } } });
     expect(await carry(before)).toEqual({ kind: "start", result: { kind: "measured", result: { kind: "notYet", missing: "cell", epoch: 3 } } });
     vi.mocked(ports.measure).mockResolvedValueOnce({ kind: "fault", fault: { kind: "unreachable" } });
     expect(await carry(before)).toEqual({ kind: "start", result: { kind: "measured", result: { kind: "fault", code: "ask", epoch: 3 } } });
-    expect((await carry(after))?.kind).toBe("start");
     expect(ports.claimed).toHaveBeenCalledTimes(1);
     vi.mocked(ports.claimed).mockRejectedValueOnce(new Error("no claim"));
-    const measured = vi.mocked(ports.measure).mock.calls.length;
-    expect(await carry(after)).toEqual({ kind: "start", result: { kind: "measured", result: { kind: "fault", code: "claimed", epoch: 3 } } });
-    expect(ports.measure).toHaveBeenCalledTimes(measured);
+    expect(await carry(before)).toEqual({ kind: "start", result: { kind: "measured", result: { kind: "fault", code: "claimed", epoch: 3 } } });
+    expect(await carry(after)).toEqual({ kind: "start", result: { kind: "measured", result: { kind: "grid", cols: 120, rows: 40, epoch: 3 } } });
+    expect(ports.claimed).toHaveBeenCalledTimes(2);
   });
 
   it("hands a launch over only while its size, permit, plan and slot are the ones it was decided for", async () => {
