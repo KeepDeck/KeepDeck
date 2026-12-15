@@ -336,14 +336,17 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
     if teardown.journals() {
         teardown.phase = TearPhase::Journaling;
     } else {
-        // A restart is accepted here, past its conflicts and with its target
-        // taken: from now on the pane is owed its start back.
-        let restart = (teardown.kind == model::Teardown::Restart).then(|| (teardown.panes.clone(), teardown.restart_mode));
+        // Accepted here, past its conflicts and with its target taken: a
+        // restart owes the pane its start back, a suspend owes it nothing.
+        let (kind, panes, mode) = (teardown.kind, teardown.panes.clone(), teardown.restart_mode);
         answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::Accepted { op: id, minted: Minted::default() });
-        if let Some((panes, mode)) = restart {
-            for pane in panes {
-                super::start::restarted(state, pane, id, mode);
+        match kind {
+            model::Teardown::Restart => {
+                for pane in panes {
+                    super::start::restarted(state, pane, id, mode);
+                }
             }
+            _ => super::start::stopping(state, &panes),
         }
         begin_retiring(state, id);
     }
@@ -361,15 +364,16 @@ fn accepted(state: &mut State, id: OpId, fx: &mut Fx) {
         model::Teardown::CloseWorkspace => {
             state.forgotten.workspaces.insert(workspace);
             state.forgotten.teams.extend(teams);
-            state.forgotten.panes.extend(panes);
+            state.forgotten.panes.extend(panes.iter().copied());
         }
         model::Teardown::Disband => {
             state.forgotten.teams.extend(teams);
-            state.forgotten.panes.extend(panes);
+            state.forgotten.panes.extend(panes.iter().copied());
         }
-        model::Teardown::CloseAgent => state.forgotten.panes.extend(panes),
+        model::Teardown::CloseAgent => state.forgotten.panes.extend(panes.iter().copied()),
         model::Teardown::Archive | model::Teardown::Restart | model::Teardown::Suspend => {}
     }
+    super::start::stopping(state, &panes);
     begin_retiring(state, id);
 }
 

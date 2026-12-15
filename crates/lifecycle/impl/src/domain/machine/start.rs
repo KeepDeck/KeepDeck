@@ -97,9 +97,10 @@ pub struct StartRow {
     pub debt: Option<Debt>,
     /// The step out, by its operation: one at a time.
     pub step: Option<OpId>,
-    /// A change of the marker the deck took and the facts do not show yet —
-    /// from `need_rev` on, when the deck said where it took it.
+    /// A change of the marker the deck took and the facts do not show yet.
     pub pending_edit: Option<WakeEdit>,
+    /// The deck's revision that has this row's last write — a seat, a change
+    /// of the marker: facts read before it say nothing of the pane yet.
     pub need_rev: Option<Revision>,
     /// A step refused on the facts of its time: nothing is asked again before
     /// a set numbered this or later.
@@ -187,13 +188,15 @@ impl StartRow {
         !self.written(facts, pane) || self.wait_seq.is_some_and(|seq| facts.seq < seq)
     }
 
-    /// The facts show the write it made, if any: from the revision that has
-    /// it, or by the marker itself when the deck named none.
+    /// The facts have caught up with its last write: read at or past the
+    /// revision that has it, and — a change of the marker the deck named no
+    /// revision for — showing it. Past that revision, a marker that reads
+    /// otherwise was changed again since: the facts stand.
     fn written(&self, facts: &StartFacts, pane: PaneId) -> bool {
-        let Some(edit) = self.pending_edit else { return true };
-        match self.need_rev {
-            Some(revision) => facts.deck_rev >= revision,
-            None => facts.panes.get(&pane).is_some_and(|fact| shows(&fact.idle, edit)),
+        match (self.need_rev, self.pending_edit) {
+            (Some(revision), _) => facts.deck_rev >= revision,
+            (None, Some(edit)) => facts.panes.get(&pane).is_some_and(|fact| shows(&fact.idle, edit)),
+            (None, None) => true,
         }
     }
 
@@ -220,6 +223,11 @@ fn shows(idle: &StartIdle, edit: WakeEdit) -> bool {
 /// read from the facts, the world and its row alone, so the same state
 /// always says the same.
 pub fn decide(state: &State, pane: PaneId) -> Decision {
+    judge(state, pane, state.starts.rows.get(&pane))
+}
+
+/// [`decide`] for the pane as `row` would leave it.
+fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     let Some(facts) = &state.starts.facts else { return wait(Cause::Disabled) };
     if !state.open() {
         return wait(Cause::Barrier);
@@ -227,7 +235,6 @@ pub fn decide(state: &State, pane: PaneId) -> Decision {
     if state.sessions_down {
         return wait(Cause::SessionsDown);
     }
-    let row = state.starts.rows.get(&pane);
     let world = state.world.panes.get(&pane);
     let fact = facts.panes.get(&pane);
     // One side has the pane and the other not yet, and it is not gone: an
@@ -236,7 +243,7 @@ pub fn decide(state: &State, pane: PaneId) -> Decision {
     if unseen || row.is_some_and(|row| row.ahead_of(facts, pane)) {
         return wait(Cause::Facts);
     }
-    if facts.active.as_ref().is_some_and(|active| !state.world.workspaces.contains_key(active)) {
+    if !facts.active.as_ref().is_some_and(|active| state.world.workspaces.contains_key(active)) {
         return wait(Cause::Active);
     }
     if !facts.context_ready {
@@ -269,11 +276,11 @@ pub fn decide(state: &State, pane: PaneId) -> Decision {
         Some(TeamPhase::Live) | None => {}
     }
     // Where the page would run it is where the machine has it: its team's
-    // folder — a remote pane runs in none of ours.
+    // folder — a remote pane's client too.
     let Some(TeamAt::Attached { cwd, .. }) = state.world.teams.get(&world.team).map(|team| &team.at) else {
         return wait(Cause::Placement);
     };
-    if fact.workspace != world.workspace || fact.team != world.team || !(fact.remote || fact.cwd.as_ref() == Some(cwd)) {
+    if fact.workspace != world.workspace || fact.team != world.team || fact.cwd.as_ref() != Some(cwd) {
         return wait(Cause::Placement);
     }
     if !fact.available {
@@ -354,6 +361,14 @@ pub fn reconcile(state: &mut State) {
     }
 }
 
+/// Take back a row's step: its command leaves the snapshot before its owner
+/// acts on it, and an answer that comes anyway finds no step.
+fn withdraw(state: &mut State, row: Option<StartRow>) {
+    if let Some(step) = row.and_then(|row| row.step) {
+        super::finish(state, step);
+    }
+}
+
 /// Send the pane's marker change as its step `id`, addressed to the pane as
 /// the facts have it now, and the marker they show expected.
 fn issue(state: &mut State, pane: PaneId, id: OpId, edit: WakeEdit) {
@@ -399,21 +414,31 @@ pub fn seat(cmd: &Cmd, outcome: &Outcome) -> Option<Result<Vec<PaneId>, Vec<Pane
     let added: BTreeSet<PaneId> = match cmd {
         Cmd::AddPane { pane, .. } => BTreeSet::from([*pane]),
         Cmd::AddTeam { members, .. } => members.iter().map(|member| member.pane).collect(),
-        _ => BTreeSet::new(),
+        // A command that seats nobody: no seat's answer fits it.
+        _ => return Some(Err(panes.clone())),
     };
     let mut named = BTreeSet::new();
     let stray: Vec<PaneId> = panes.iter().copied().filter(|pane| !added.contains(pane) || !named.insert(*pane)).collect();
     Some(if stray.is_empty() { Ok(panes.clone()) } else { Err(stray) })
 }
 
-/// Each pane a seat wrote is owed its start, once: a pane already on its way
-/// keeps its own attempt.
-pub fn seated(state: &mut State, run: RunId, panes: Vec<PaneId>) {
+/// Each pane a seat wrote, at `revision`, is owed its start, once: a pane
+/// already on its way keeps its own attempt.
+pub fn seated(state: &mut State, run: RunId, panes: Vec<PaneId>, revision: Option<Revision>) {
     if state.starts.facts.is_none() {
         return;
     }
     for pane in panes {
-        state.starts.rows.entry(pane).or_insert_with(|| StartRow::new(run, Some(Debt::Seated)));
+        state.starts.rows.entry(pane).or_insert_with(|| StartRow { need_rev: revision, ..StartRow::new(run, Some(Debt::Seated)) });
+    }
+}
+
+/// Panes a teardown takes down — closed, archived, suspended — are owed
+/// nothing more, and their steps are taken back.
+pub fn stopping(state: &mut State, panes: &[PaneId]) {
+    for pane in panes {
+        let row = state.starts.rows.remove(pane);
+        withdraw(state, row);
     }
 }
 
@@ -425,7 +450,8 @@ pub fn asked(state: &State, pane: PaneId) -> Option<OpId> {
 /// A suspended pane asked for by name: its resume is the attempt.
 pub fn resuming(state: &mut State, pane: PaneId, run: RunId) {
     if state.starts.facts.is_some() {
-        state.starts.rows.insert(pane, StartRow::new(run, Some(Debt::Manual)));
+        let row = state.starts.rows.insert(pane, StartRow::new(run, Some(Debt::Manual)));
+        withdraw(state, row);
     }
 }
 
@@ -440,38 +466,57 @@ pub fn resumed(state: &mut State, run: RunId, refused: bool) {
 /// one it replaces moves nothing more.
 pub fn restarted(state: &mut State, pane: PaneId, by: OpId, mode: RestartMode) {
     if state.starts.facts.is_some() {
-        state.starts.rows.insert(pane, StartRow::new(RunId(by), Some(Debt::Restart { by, mode })));
+        let row = state.starts.rows.insert(pane, StartRow::new(RunId(by), Some(Debt::Restart { by, mode })));
+        withdraw(state, row);
     }
 }
 
 /// The person asks for a pane that is not suspended by name: it is owed a
 /// start by request, and marked asked for when its marker does not say so
-/// yet. The ask is told the step that marks it, or else the attempt.
+/// yet. Taken only with a real id to tell: the step that writes it — the one
+/// out already, when there is — or, the marker reading asked for already, the
+/// operation the pane's attempt began with. A wake with neither — one that
+/// could only wait, or a pane whose attempt this run never saw begin — is
+/// refused: no id is handed out that no work stands behind.
 pub fn wake(state: &mut State, ask: AskId, pane: PaneId, fx: &mut Fx) {
-    let idle = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).map(|fact| &fact.idle);
-    if idle == Some(&StartIdle::Ready) {
+    let Some(fact) = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)) else {
+        return fx.answer(ask, Answer::refused(Refusal::Busy));
+    };
+    if fact.idle == StartIdle::Ready {
         return fx.answer(ask, Answer::refused(Refusal::NotFound));
     }
-    // A pane on its way already keeps its attempt; a new one is numbered by
-    // its first step, when it takes one now.
-    let minted = match state.starts.rows.get_mut(&pane) {
-        Some(row) => {
-            row.debt = Some(Debt::Manual);
-            None
-        }
-        None => {
+    let written = matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
+    // A new explicit ask: a refusal it met before no longer holds it. A
+    // pane on its way keeps its attempt; a new one is numbered by its first
+    // step.
+    let next = RunId(OpId(state.next.op.upcoming()));
+    let known = state.starts.rows.get(&pane).cloned();
+    let attempt = known.as_ref().map(|row| row.run);
+    let row = StartRow { debt: Some(Debt::Manual), wait_seq: None, ..known.unwrap_or_else(|| StartRow::new(next, None)) };
+    let decision = judge(state, pane, Some(&row));
+    let op = match (decision.next, row.step, attempt) {
+        (NextStart::SetWake(edit), _, _) => {
             let id = state.mint_op();
-            state.starts.rows.insert(pane, StartRow::new(RunId(id), Some(Debt::Manual)));
-            Some(id)
-        }
-    };
-    let op = match decide(state, pane).next {
-        NextStart::SetWake(edit) => {
-            let id = minted.unwrap_or_else(|| state.mint_op());
+            state.starts.rows.insert(pane, row);
             issue(state, pane, id, edit);
             id
         }
-        NextStart::Wait => state.starts.rows[&pane].run.0,
+        (NextStart::Wait, Some(step), _) => {
+            state.starts.rows.insert(pane, row);
+            step
+        }
+        (NextStart::Wait, None, Some(run)) if written => {
+            state.starts.rows.insert(pane, row);
+            run.0
+        }
+        (NextStart::Wait, None, _) => {
+            let refusal = match decision.cause {
+                Cause::SessionsDown => Refusal::SessionsDown,
+                Cause::Gone => Refusal::NotFound,
+                _ => Refusal::Busy,
+            };
+            return fx.answer(ask, Answer::refused(refusal));
+        }
     };
     fx.answer(ask, Answer::Accepted { op, minted: Minted::default() });
 }

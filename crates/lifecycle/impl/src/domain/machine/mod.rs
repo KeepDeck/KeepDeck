@@ -376,7 +376,7 @@ pub enum Warning {
     /// The workspace an operation adds to is gone: nothing more is added.
     WorkspaceGone { op: OpId },
     /// A seat's answer named panes its command did not add, or one twice:
-    /// none of its panes is owed a start by it.
+    /// it was taken for a refusal.
     SeatStrayed { command: CommandId, panes: Vec<PaneId> },
 }
 
@@ -526,17 +526,23 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
 
 /// An owner's answer, taken once — the first; one for a command already
 /// answered, or lapsed, changes nothing. A seat's answer owes the panes it
-/// names their start, if it names only its own; a start's step moves its row.
+/// names their start; one naming a pane its command did not add, or one
+/// twice, is not taken for a seat at all: the command reads refused. A
+/// start's step moves its row.
 fn answered(state: &mut State, id: CommandId, outcome: Outcome, fx: &mut Fx) {
     let Some(sent) = state.ops.get_mut(&id.op).and_then(|op| op.sent.get_mut(id.index as usize)) else { return };
     if sent.answered() {
         return;
     }
+    let revision = outcome.revision();
     let seat = start::seat(&sent.cmd, &outcome);
-    sent.outcome = Some(outcome);
+    sent.outcome = Some(match &seat {
+        Some(Err(_)) => Outcome::Rejected { why: Why(serde_json::json!({ "kind": "failed" })) },
+        _ => outcome,
+    });
     start::step_answered(state, id.op);
     match seat {
-        Some(Ok(panes)) => start::seated(state, RunId(id.op), panes),
+        Some(Ok(panes)) => start::seated(state, RunId(id.op), panes, revision),
         Some(Err(panes)) => fx.warn(Warning::SeatStrayed { command: id, panes }),
         None => {}
     }
@@ -659,10 +665,10 @@ fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
         Kind::Restore | Kind::Resume { .. } => create::advance_flag(state, id, fx),
         Kind::RemoveUnheld(_) => teardown::advance_unheld(state, id, fx),
         Kind::Reconcile(_) => boot::advance_reconcile(state, id, fx),
-        // A step ends with its command: what it moved, its row took when
-        // the answer came.
+        // A step ends with its command's answer: what it moved, its row took
+        // when the answer came, and the facts confirm what it wrote.
         Kind::Start { .. } => {
-            if op.all_settled(state.saved) {
+            if op.sent.iter().all(Sent::answered) {
                 finish(state, id);
             }
         }
