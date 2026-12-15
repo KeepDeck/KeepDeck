@@ -169,13 +169,14 @@ async function hookArgs(
     // damaged to recognise, and for any other failure the user answers by
     // rebuilding the context.
     // PostToolBatch is armed for MAIL alone — it reports no status edge the
-    // other nine do not already carry. It fires once per batch, between the
+    // other hooks do not already carry. It fires once per batch, between the
     // tool results and the next model request, which is the only moment a
     // running turn can be reached without touching the terminal.
     for (const event of [
       "UserPromptSubmit",
       "Stop",
       "StopFailure",
+      "Interrupt",
       "Notification",
       "PostToolUse",
       "PostToolUseFailure",

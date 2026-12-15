@@ -150,6 +150,27 @@ describe("claudeTail", () => {
     }
   });
 
+  it("projects only lifecycle metadata for an interrupted goal check", () => {
+    const raw = [
+      { type: "attachment", attachment: { type: "goal_status", met: false, condition: "private" } },
+      { type: "assistant", uuid: "answer", message: { stop_reason: "end_turn", content: "private" } },
+      { type: "attachment", uuid: "snapshot", attachment: { type: "prompt_snapshot", prompt: "private" } },
+      { type: "system", subtype: "stop_hook_summary", parentUuid: "snapshot", hookCount: 2,
+        hasOutput: false, preventedContinuation: false, hookInfos: [{ promptText: "private", command: "private" }] },
+      { type: "assistant", message: { stop_reason: "tool_use", content: "private" } },
+    ];
+    const projected = raw.flatMap((line) => claudeTail.watches
+      .filter((watch) => watchMatches(watch, line))
+      .map((watch) => watchProject(watch, line)));
+    expect(projected).toEqual([
+      { type: "attachment", "attachment.type": "goal_status", "attachment.met": false },
+      { type: "assistant", uuid: "answer" },
+      { type: "attachment", uuid: "snapshot", "attachment.type": "prompt_snapshot" },
+      { type: "system", subtype: "stop_hook_summary", parentUuid: "snapshot", hookCount: 2,
+        hasOutput: false, preventedContinuation: false },
+    ]);
+  });
+
   it("takes the store claude's own reporter named, and waits when there is none", async () => {
     // No project slug to reconstruct and no directory rule: the path was
     // REPORTED. A pane whose agent has not spoken yet simply has nothing to

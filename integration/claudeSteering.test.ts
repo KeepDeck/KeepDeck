@@ -30,7 +30,50 @@ function setup() {
   return { tracker, hook, tail };
 }
 
-describe("Claude queued hard steering", () => {
+describe("Claude main-turn cancellation", () => {
+  it.each([
+    ["no goal", null, {}],
+    ["goal met", { met: true }, {}],
+    ["goal failed", { met: false, failed: true }, {}],
+    ["goal paused", { met: false }, {}],
+    ["missing portion of the file", undefined, { parentUuid: "unseen" }],
+    ["another hook continued", undefined, { hasOutput: true }],
+    ["another hook prevented continuation", undefined, { preventedContinuation: true }],
+    ["only the reporter ran", undefined, { hookCount: 1 }],
+    ["old summary", undefined, { timestamp: iso(190) }],
+    ["sidechain", undefined, { isSidechain: true }],
+  ] as const)("keeps a Stop provisional without evidence of cancellation (%s)", (_, verdict, override) => {
+    const { tracker, hook, tail } = setup();
+    hook("UserPromptSubmit", 100);
+    if (verdict !== null) {
+      tail([{ type: "attachment", attachment: { type: "goal_status", met: false, sentinel: true }, timestamp: iso(90) }]);
+    }
+    tail([{ type: "assistant", message: { stop_reason: "end_turn" }, uuid: "last", timestamp: iso(150) }]);
+    hook("Stop", 200);
+    if (verdict) {
+      tail([{ type: "attachment", attachment: { type: "goal_status", ...verdict }, timestamp: iso(210) }]);
+    }
+    tail([{
+      type: "system", subtype: "stop_hook_summary", parentUuid: "last", timestamp: iso(250),
+      hookCount: 2, hasOutput: false, preventedContinuation: false, ...override,
+    }]);
+    expect(tracker.getSnapshot().panes.get("pane")).toEqual({ state: "working", since: 100 });
+    tail([end(300)]);
+    expect(tracker.getSnapshot().panes.get("pane")).toEqual({ state: "done", at: 300, interrupted: false });
+  });
+
+  it("uses the current prompt's Interrupt even before the first assistant message exists", () => {
+    const { tracker, hook } = setup();
+    hook("UserPromptSubmit", 100, { prompt_id: "first" });
+    hook("UserPromptSubmit", 200, { prompt_id: "second" });
+    hook("Interrupt", 210, { prompt_id: "first", reason: "stop" });
+    hook("Interrupt", 211, { prompt_id: "second", agent_id: "child" });
+    expect(tracker.getSnapshot().panes.get("pane")).toEqual({ state: "working", since: 200 });
+    hook("Interrupt", 215, { prompt_id: "second", reason: "stop" });
+    hook("KeepDeckInterrupt", 220);
+    expect(tracker.getSnapshot().panes.get("pane")).toEqual({ state: "done", at: 215, interrupted: true });
+  });
+
   it("folds cancellation and the accepted next prompt without publishing done", () => {
     // Real 2.1.263/2.1.266 order: UPS for the queue precedes the OLD abort;
     // abort and accepted next prompt carry the SAME mutable promptId.

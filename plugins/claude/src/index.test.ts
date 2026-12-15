@@ -167,13 +167,14 @@ describe("claude plugin hooks", () => {
     // its context. Losing any one is a silent hole in the lane.
     //
     // PostToolBatch is the exception to that sentence: it closes no hole in
-    // the lane and reports no edge the other nine lack. It is armed for MAIL
+    // the lane and reports no unique status edge. It is armed for MAIL
     // alone — the one moment a running turn can be reached without a
     // keystroke — which is why it appears here and never in the normalizer.
     const armed = [
       "UserPromptSubmit",
       "Stop",
       "StopFailure",
+      "Interrupt",
       "Notification",
       "PostToolUse",
       "PostToolUseFailure",

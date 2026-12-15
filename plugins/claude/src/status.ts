@@ -12,7 +12,7 @@ import {
   type MailReplyRenderer,
   type StatusNormalizer,
 } from "@keepdeck/plugin-api";
-import { claudeTail } from "./tail";
+import { claudeTail, readGoalCheck, type GoalCheck } from "./tail";
 
 /**
  * The background-task kinds that WAKE the session when they finish, and so
@@ -164,9 +164,11 @@ function contextOverflowed(event: Record<string, unknown>): boolean {
 /**
  * claude's turn-lifecycle payloads → status edges. The reporter wraps each
  * hook payload verbatim under `event`; the fields here are pinned by the
- * shipped binary's own hook schemas (2.1.220):
+ * Claude Code hook schemas and the Mod events below.
  *
  * - `UserPromptSubmit` → the turn is running.
+ * - `Interrupt` → a cancelled main turn. Esc inside a goal check may only
+ *   reach the Mod or leave evidence in the transcript.
  * - `Stop` → background snapshot. Any Stop hook can continue the turn.
  *   The Mod's main answer or the transcript confirms the last snapshot.
  * - `StopFailure` → the turn died on an API error; `error` is claude's
@@ -208,14 +210,17 @@ export const MOD_PROMPT_ACCEPTED_EVENT = "KeepDeckPromptAccepted";
  * disposition of the latest task list, never the hook body or assistant text.
  * The host owns the checkpoint per pane and can replay a preview after mail. */
 type Background = "wake" | "empty" | "other";
-type Boundary =
-  | { kind: "stop"; at: number; background: Background }
-  | { kind: "answer"; at: number };
+type Stop = { kind: "stop"; at: number; background: Background };
+type Boundary = Stop | Extract<AgentStatusEvent, { kind: "turn-end" }>;
 
-function isBoundary(value: unknown): value is Boundary {
-  return isJsonRecord(value) && typeof value.at === "number" &&
-    (value.kind === "answer" || (value.kind === "stop" &&
-      (value.background === "wake" || value.background === "empty" || value.background === "other")));
+/** Opaque to the tracker. Hook prompt ids belong to a separate namespace
+ * from the turn ids the Mod pairs inside Claude. */
+class TurnFacts {
+  constructor(
+    readonly promptId?: string,
+    readonly boundary?: Boundary,
+    readonly goal?: GoalCheck,
+  ) {}
 }
 
 function confirmedStop(background: Background, at: number): AgentStatusEvent {
@@ -224,47 +229,73 @@ function confirmedStop(background: Background, at: number): AgentStatusEvent {
   return background === "empty" ? { kind: "turn-end", at, liveAgentIds: [] } : { kind: "turn-end", at };
 }
 
+/** Either half can arrive first while an asynchronous mail reply settles.
+ * Use the most recent Stop, and consume a matching pair once. */
+function joinBoundary(previous: Boundary | undefined, fact: Boundary): {
+  boundary?: Boundary;
+  edge: AgentStatusEvent | null;
+} {
+  const stop = fact.kind === "stop" ? fact : previous;
+  const answer = fact.kind === "turn-end" ? fact : previous;
+  if (stop?.kind === "stop" && answer?.kind === "turn-end" && stop.at <= answer.at) {
+    return { edge: confirmedStop(stop.background, answer.at) };
+  }
+  if (previous && fact.at < previous.at) return { boundary: previous, edge: null };
+  // Clear a stale approval for mail handover without restarting the clock.
+  // A background agent may still be asking, so leave its wait alone.
+  const resume = fact.kind === "stop" && fact.background !== "wake";
+  return { boundary: fact, edge: resume ? { kind: "resumed", at: fact.at } : null };
+}
+
 export const normalizeClaudeStatus: StatusNormalizer = (payload, at, context) => {
   const decoded = decodeStatusPayload(payload);
   if (!decoded) return null;
-  const previous = isBoundary(context?.state) ? context.state : undefined;
-  let state = previous;
-  let edge: AgentStatusEvent | null;
-  if (decoded.source === "hook" && decoded.event.hook_event_name === "Stop") {
-    const event = decoded.event;
-    if (event.agent_id) return null;
-    const empty = Array.isArray(event.background_tasks) && event.background_tasks.length === 0;
-    const background = outlivesTurn(event) ? "wake" : empty ? "empty" : "other";
-    if (previous?.kind === "answer" && previous.at >= at) {
-      // The confirmation overtook settlement of this hook's mail reply.
-      edge = confirmedStop(background, previous.at);
-      state = undefined;
+  const before = context?.state instanceof TurnFacts ? context.state : undefined;
+  let promptId = before?.promptId;
+  let goal = before?.goal;
+  let boundary = before?.boundary;
+  let fact: Stop | AgentStatusEvent | null;
+  if (decoded.source === "record") {
+    const check = readGoalCheck(decoded.record, goal, boundary?.kind === "stop" ? boundary.at : undefined);
+    if (check && "interruptedAt" in check) {
+      fact = { kind: "interrupted", at: check.interruptedAt, scope: "main" };
     } else {
-      state = { kind: "stop", at, background };
-      // Clear a stale approval for mail handover without restarting the clock.
-      // A background agent may still be asking, so leave its wait alone.
-      edge = background === "wake" ? null : { kind: "resumed", at };
+      goal = check;
+      fact = claudeTail.read(decoded.record);
     }
   } else {
-    edge = decoded.source === "record" ? claudeTail.read(decoded.record) : hookEdge(decoded.event, at);
-    if (edge?.kind === "turn-end") {
-      if (previous && edge.at < previous.at) return null;
-      if (previous?.kind === "stop") {
-        edge = confirmedStop(previous.background, edge.at);
-        state = undefined;
-      } else {
-        // An unpaired or repeated answer cannot end a different turn.
-        state = { kind: "answer", at: edge.at };
-        edge = null;
-      }
-    } else if (edge && previous && edge.at >= previous.at &&
+    const event = decoded.event;
+    const name = event.hook_event_name;
+    if (name === "UserPromptSubmit") promptId = asNonEmptyString(event.prompt_id) ?? undefined;
+    if (event.agent_id && (name === "Stop" || name === "Interrupt" || name === "StopFailure")) return null;
+    // Interrupt is asynchronous and can arrive after the next submission.
+    if (name === "Interrupt") {
+      const id = asNonEmptyString(event.prompt_id);
+      if (id && promptId && id !== promptId) return null;
+    }
+    fact = hookFact(event, at);
+  }
+
+  let edge: AgentStatusEvent | null;
+  if (fact?.kind === "stop" || fact?.kind === "turn-end") {
+    ({ boundary, edge } = joinBoundary(boundary, fact));
+    if (!boundary || (goal && fact.kind === "turn-end" && fact.at >= goal.at)) goal = undefined;
+  } else {
+    edge = fact;
+    if (edge?.kind === "ready") promptId = undefined;
+    if (edge && (!boundary || edge.at >= boundary.at) &&
       (edge.kind === "turn-start" || edge.kind === "turn-observed" ||
        edge.kind === "ready" || edge.kind === "interrupted" || edge.kind === "turn-failed")) {
-      state = undefined;
+      // The goal sentinel can precede its own UserPromptSubmit.
+      if (edge.kind !== "turn-start" || boundary) goal = undefined;
+      boundary = undefined;
     }
   }
+
   const mode = modeEdge(payload, at);
-  if (!mode && state === previous) return edge;
+  const changed = promptId !== before?.promptId || boundary !== before?.boundary || goal !== before?.goal;
+  if (!mode && !changed) return edge;
+  const state = changed ? new TurnFacts(promptId, boundary, goal) : before;
   const events = edge ? [edge] : [];
   if (mode) events.push(mode);
   return { kind: "status-reduction", state, events };
@@ -308,10 +339,15 @@ function modeEdge(payload: unknown, at: number): AgentStatusEvent | null {
   return mode ? { kind: "permission-mode", at, mode } : null;
 }
 
-function hookEdge(event: Record<string, unknown>, at: number): AgentStatusEvent | null {
+function hookFact(event: Record<string, unknown>, at: number): Stop | AgentStatusEvent | null {
   switch (event.hook_event_name) {
+    case "Stop": {
+      const empty = Array.isArray(event.background_tasks) && event.background_tasks.length === 0;
+      return { kind: "stop", at, background: outlivesTurn(event) ? "wake" : empty ? "empty" : "other" };
+    }
     case MOD_COMPLETE_EVENT:
       return { kind: "turn-end", at };
+    case "Interrupt":
     case MOD_INTERRUPT_EVENT:
       return { kind: "interrupted", at, scope: "main" };
     case MOD_PROMPT_ACCEPTED_EVENT:

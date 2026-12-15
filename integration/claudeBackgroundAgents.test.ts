@@ -48,11 +48,8 @@ function deckWith(): Workspace[] {
 }
 
 /**
- * The whole claude lane end to end — the REAL normalizer driving the real
- * tracker and the real announce table. The unit tests either side of the
- * seam prove their own rules; only a replayed trace proves the rules COMPOSE, and this
- * one is the trace a background agent actually produces (captured from claude
- * 2.1.220 with every hook dumped to disk).
+ * Replay both sources through the plugin, tracker and notification producer.
+ * A transient completion is observable even if the next record repairs it.
  */
 describe.each(["mod", "transcript"])("Claude turn completion via %s", (source) => {
   let tracker: ReturnType<typeof createAgentStatusTracker>;
@@ -85,6 +82,29 @@ describe.each(["mod", "transcript"])("Claude turn completion via %s", (source) =
     if (source === "mod") hook({ hook_event_name: "KeepDeckTurnComplete" }, at);
     else record(at, { type: "system", subtype: "turn_duration" });
   };
+
+  it.each([false, true])("recognizes Esc during goal evaluation (repeated check=%s)", (repeat) => {
+    hook({ hook_event_name: "UserPromptSubmit" }, 100);
+    if (repeat) {
+      hook({ hook_event_name: "Stop" }, 150);
+      record(160, { type: "attachment", attachment: { type: "goal_status", met: false } });
+      record(161, { type: "system", subtype: "stop_hook_summary", hasOutput: true });
+    }
+    hook({ hook_event_name: "Stop" }, 200);
+    if (!repeat) {
+      // The poll can deliver the whole file fragment after the hook.
+      record(90, { type: "attachment", attachment: { type: "goal_status", sentinel: true, met: false } });
+    }
+    record(180, { type: "assistant", uuid: "answer", message: { stop_reason: "end_turn" } });
+    if (!repeat) record(181, { type: "attachment", uuid: "snapshot", attachment: { type: "prompt_snapshot" } });
+    if (source === "mod") hook({ hook_event_name: "KeepDeckInterrupt" }, 240);
+    else record(240, {
+      type: "system", subtype: "stop_hook_summary", parentUuid: repeat ? "answer" : "snapshot",
+      hookCount: 2, hasOutput: false, preventedContinuation: false,
+    });
+    expect(activity()).toEqual({ state: "done", at: 240, interrupted: true });
+    expect(center.notify).not.toHaveBeenCalled();
+  });
 
   it.each([true, false])("stays active across goal checks until the turn ends (met=%s)", (met) => {
     hook({ hook_event_name: "UserPromptSubmit" }, 100);

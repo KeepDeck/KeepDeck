@@ -37,6 +37,51 @@ interface ClaudeRecord {
   isMeta?: unknown;
   isSidechain?: unknown;
   subtype?: unknown;
+  "attachment.type"?: unknown;
+  "attachment.met"?: unknown;
+  "attachment.failed"?: unknown;
+  uuid?: unknown;
+  parentUuid?: unknown;
+  hookCount?: unknown;
+  hasOutput?: unknown;
+  preventedContinuation?: unknown;
+}
+
+/** Claude 2.1.347 can cancel the evaluator after Stop without emitting
+ * Interrupt or interruptedMessageId. A cancelled check links its summary
+ * directly to the answer (or its prompt snapshot). A decided check links
+ * through its verdict. Require that positive link even if a read lost rows.
+ * The Mod gets an explicit aborted turn and never needs this inference. */
+export interface GoalCheck {
+  readonly at: number;
+  readonly parent?: string;
+}
+
+export function readGoalCheck(
+  record: ClaudeRecord,
+  goal: GoalCheck | undefined,
+  stopAt: number | undefined,
+): GoalCheck | { interruptedAt: number } | undefined {
+  const at = parseInstant(record.timestamp);
+  if (at === null || record.isSidechain === true || (goal && at < goal.at)) return goal;
+  if (record.type === "attachment" && record["attachment.type"] === "goal_status") {
+    // Both the initial sentinel and an unmet verdict can precede a check.
+    // Neither says the turn started or finished.
+    return record["attachment.met"] === false && record["attachment.failed"] !== true ? { at } : undefined;
+  }
+  if (!goal) return undefined;
+  if (record.type === "assistant" ||
+    (record.type === "attachment" && record["attachment.type"] === "prompt_snapshot")) {
+    return typeof record.uuid === "string" && record.uuid ? { at, parent: record.uuid } : { at };
+  }
+  if (record.type === "system" && record.subtype === "stop_hook_summary" &&
+    stopAt !== undefined && goal.at <= stopAt && stopAt <= at &&
+    goal.parent && record.parentUuid === goal.parent &&
+    typeof record.hookCount === "number" && record.hookCount >= 2 &&
+    record.hasOutput === false && record.preventedContinuation === false) {
+    return { interruptedAt: at };
+  }
+  return goal;
 }
 
 /** Any JSON object: every field above is read as `unknown`. */
@@ -105,6 +150,22 @@ export const claudeTail: SessionTailDialect<JsonlRequest, ClaudeRecord> = {
   }, {
     match: [{ key: "type", equals: "system" }, { key: "subtype", equals: "turn_duration" }],
     keep: ["type", "subtype", "timestamp", "isSidechain"],
+    lane: "status",
+  }, {
+    match: [{ key: "type", equals: "attachment" }, { key: "attachment.type", equals: "goal_status" }],
+    keep: ["type", "timestamp", "isSidechain", "attachment.type", "attachment.met", "attachment.failed"],
+    lane: "status",
+  }, {
+    match: [{ key: "type", equals: "assistant" }, { key: "message.stop_reason", equals: "end_turn" }],
+    keep: ["type", "timestamp", "isSidechain", "uuid"],
+    lane: "status",
+  }, {
+    match: [{ key: "type", equals: "attachment" }, { key: "attachment.type", equals: "prompt_snapshot" }],
+    keep: ["type", "timestamp", "isSidechain", "uuid", "attachment.type"],
+    lane: "status",
+  }, {
+    match: [{ key: "type", equals: "system" }, { key: "subtype", equals: "stop_hook_summary" }],
+    keep: ["type", "subtype", "timestamp", "isSidechain", "parentUuid", "hookCount", "hasOutput", "preventedContinuation"],
     lane: "status",
   }],
 
