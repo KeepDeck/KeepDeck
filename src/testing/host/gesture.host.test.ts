@@ -571,8 +571,14 @@ describe("a divider's hold on the terminals, on the host", () => {
   let onPage: HTMLElement | null = null;
   /** How the stage the scenario drew goes. */
   let unmountStage: (() => void) | null = null;
+  /** How the hole the scenario made on the page's surface goes: before
+   * the stage it measures its box on, so a scenario that failed with its
+   * hole still there asks no frame of a stage gone. */
+  let releaseHole: (() => void) | null = null;
 
   afterEach(() => {
+    releaseHole?.();
+    releaseHole = null;
     unmountStage?.();
     unmountStage = null;
     onPage?.remove();
@@ -615,13 +621,17 @@ describe("a divider's hold on the terminals, on the host", () => {
     return said;
   }
 
+  /** Whether `a` and `b` are one box to a hundredth of a px: the grid's
+   * lines, read as written over the press's picture and then over the
+   * frame the release made, may part by less. */
+  const near = (a: CssRect, b: CssRect) => (["x", "y", "width", "height"] as const).every((side) => Math.abs(a[side] - b[side]) < 0.01);
+
   /** The layout the page sent from `mark` on that shows a view at `rect` —
    * to a hundredth of a px: the grid's lines, read as written over the
    * press's picture and then over the frame the release made, may part by
    * less — holding every terminal's size or not as `held` says, once the
    * display placed it. */
   async function laidAt(mark: number, rect: CssRect, held: boolean): Promise<Laid> {
-    const near = (a: CssRect, b: CssRect) => (["x", "y", "width", "height"] as const).every((side) => Math.abs(a[side] - b[side]) < 0.01);
     let found: Laid | undefined;
     await host().until(
       `a layout ${held ? "held" : "not held"} at ${JSON.stringify(rect)} was placed`,
@@ -633,6 +643,24 @@ describe("a divider's hold on the terminals, on the host", () => {
     );
     if (found === undefined) throw new Error("no layout");
     return found;
+  }
+
+  /** The box `view` is shown at by the first layout the page sent from
+   * `mark` on that shows it holding no terminal's size, once the display
+   * placed it. */
+  async function firstFreed(mark: number, view: number): Promise<CssRect> {
+    let found: Laid | undefined;
+    await host().until(
+      `the first layout showing view ${view} not held was placed`,
+      () => {
+        found = laid(host(), mark).find(({ layout }) => !layout.held && layout.shown.some((hole) => hole.view === view));
+        return found !== undefined && displayed(host(), mark).some((call) => call.display === "place" && call.epoch === found?.layout.epoch);
+      },
+      15_000,
+    );
+    const shown = found?.layout.shown.find((hole) => hole.view === view);
+    if (shown === undefined) throw new Error("no layout");
+    return shown.rect;
   }
 
   /**
@@ -658,12 +686,13 @@ describe("a divider's hold on the terminals, on the host", () => {
       const ws = now.workspaces.find((one) => one.id === wsId);
       const shown = ws === undefined ? null : frames.of(ws, now.viewByWs[wsId]);
       const drag = useDividerDrag(wsId, shown?.ask ?? null, () => null);
+      const onGrid = drag.grid;
       const held = useCallback(
         (element: HTMLDivElement | null) => {
           grid = element;
-          drag.grid(element);
+          onGrid(element);
         },
-        [drag],
+        [onGrid],
       );
       drawn = shown;
       if (shown === null) return null;
@@ -715,6 +744,21 @@ describe("a divider's hold on the terminals, on the host", () => {
   const letGoAt = (x: number, y: number) =>
     act(() => void window.dispatchEvent(pointerEvent("pointerup", { clientX: AT.clientX + x, clientY: AT.clientY + y })));
 
+  /** The pointer let go `x`, `y` px from AT, the ask door's answer to the
+   * release held on its way to the page until the hold is seen standing:
+   * `gesture` still holds, and so does every layout sent from `mark` on. */
+  async function letGoHeld(gesture: Deck["runtime"]["stageGesture"], mark: number, x: number, y: number) {
+    const answering = host().hold({ reply: "arrangement_ask" });
+    try {
+      letGoAt(x, y);
+      await answering.caught;
+      expect(gesture.held()).toBe(true);
+      expect(laid(host(), mark).map(({ layout }) => layout.held)).not.toContain(false);
+    } finally {
+      answering.release();
+    }
+  }
+
   /** A team open on the stage — its lead, then a member of each of `roles`
    * — whose agents never start: the stage is measured in no settled
    * window, so their first sizes wait for one and no terminal of theirs is
@@ -754,6 +798,7 @@ describe("a divider's hold on the terminals, on the host", () => {
     const rest = stage.boxOf(lead);
     const mark = host().tape.length;
     const hole = surface.hole(element, session.id, NO_CALLS);
+    releaseHole = () => hole.release();
     const [{ view }] = (await laidAt(mark, rest, false)).layout.shown;
     const pressed = await heard(session.id, 1);
     expect(pressed.resized).toBe(1);
@@ -795,13 +840,18 @@ describe("a divider's hold on the terminals, on the host", () => {
     expect(laid(host(), mark).map(({ layout }) => layout.held)).not.toContain(false);
     expect(await word(session)).toEqual(pressed);
 
-    // Released: once its item has ended the hold goes, and the program
-    // hears one resize, to the hole's size — five cells wider — and no
-    // other after it.
+    // Released, the ask door's answer held on its way to the page: the
+    // hold stands, and every layout since the release holds.
     const released = host().tape.length;
-    letGoAt(FAR, 0);
+    await letGoHeld(gesture, released, FAR, 0);
+
+    // Its answer in: once its item has ended the hold goes, the first
+    // layout that holds no size lays the hole at the size the release
+    // wrote, and the program hears one resize, to the hole's size — five
+    // cells wider — and no other after it.
     await host().until("the release is written and the hold gone", () => gesture.getSnapshot() === null && !gesture.held(), 15_000);
-    expect((await laidAt(released, wider, false)).layout.shown).toMatchObject([{ view }]);
+    const freed = await firstFreed(released, view);
+    expect(near(freed, wider), `the first layout let go laid the hole at ${JSON.stringify(freed)}`).toBe(true);
     const after = await heard(session, pressed.resized + 1);
     expect(after).toEqual({ resized: pressed.resized + 1, grid: { rows: pressed.grid.rows, cols: pressed.grid.cols + FAR / CELL_WIDTH } });
     expect(await word(session)).toEqual(after);
@@ -835,13 +885,18 @@ describe("a divider's hold on the terminals, on the host", () => {
     expect(laid(host(), mark).map(({ layout }) => layout.held)).not.toContain(false);
     expect(await word(session)).toEqual(pressed);
 
-    // Released: once its item has ended the hold goes, and the program
-    // hears one resize, to the hole's size — five cells wider, two taller —
-    // and no other after it.
+    // Released, the ask door's answer held on its way to the page: the
+    // hold stands, and every layout since the release holds.
     const released = host().tape.length;
-    letGoAt(FAR, FAR_DOWN);
+    await letGoHeld(gesture, released, FAR, FAR_DOWN);
+
+    // Its answer in: once its item has ended the hold goes, the first
+    // layout that holds no size lays the hole at the size the release
+    // wrote, and the program hears one resize, to the hole's size — five
+    // cells wider, two taller — and no other after it.
     await host().until("the release is written and the hold gone", () => gesture.getSnapshot() === null && !gesture.held(), 15_000);
-    expect((await laidAt(released, grown, false)).layout.shown).toMatchObject([{ view }]);
+    const freed = await firstFreed(released, view);
+    expect(near(freed, grown), `the first layout let go laid the hole at ${JSON.stringify(freed)}`).toBe(true);
     const after = await heard(session, pressed.resized + 1);
     expect(after).toEqual({
       resized: pressed.resized + 1,
