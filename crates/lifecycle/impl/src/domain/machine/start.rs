@@ -123,10 +123,11 @@ pub struct StartRow {
     pub wait_seq: Option<u32>,
     /// How far preparing it has come.
     pub stage: Stage,
-    /// The last exit of its launch taken, and what was made of it: the same
-    /// exit said again is answered the same.
+    /// The exits of its launches taken, and what was made of each: the
+    /// same exit said again is answered the same. A few at most: each one
+    /// taken up is replaced once or twice, and a new row starts anew.
     #[serde(default)]
-    pub exit: Option<Exit>,
+    pub exits: Vec<Exit>,
 }
 
 /// An exit of a pane's launch as taken — its attempt and its open — and
@@ -370,7 +371,7 @@ fn then(cause: Cause, next: NextStart) -> Decision {
 
 impl StartRow {
     fn new(run: RunId, debt: Option<Debt>) -> StartRow {
-        StartRow { run, debt, target: None, step: None, asked_at: 0, pending_edit: None, need_rev: None, wait_seq: None, stage: Stage::Check, exit: None }
+        StartRow { run, debt, target: None, step: None, asked_at: 0, pending_edit: None, need_rev: None, wait_seq: None, stage: Stage::Check, exits: Vec::new() }
     }
 
     /// The facts are behind this row: a write it made, or a refusal it met.
@@ -568,6 +569,11 @@ fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPan
         }
         Stage::Registry { .. } | Stage::Releasing { .. } => {
             let fact = fact?;
+            // The pane moved, or its slot is another launch's: given up, a
+            // step out taken back with it.
+            if !stands(row, fact) {
+                return Some(then(cause, NextStart::Cancel));
+            }
             // Nothing more is asked for a pane being taken down; if that is
             // undone, it goes on.
             if let Some(held) = held_down(state, pane) {
@@ -578,7 +584,6 @@ fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPan
             }
             Some(match &row.stage {
                 Stage::Releasing { .. } => releasing(state, pane, fact, row),
-                Stage::Registry { launch, input } if !source_of(launch).is_some_and(|source| bound(fact, *input, source, false)) => then(cause, NextStart::Cancel),
                 _ => then(cause, NextStart::ReadRegistry),
             })
         }
@@ -594,23 +599,32 @@ fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPan
     }
 }
 
+/// A recovery still stands for the pane as it was decided for: the same
+/// inputs, the same conversation — or none, once the replacement cleared it
+/// itself — and a slot no other launch holds. Read before anything else of
+/// it, a step out included.
+fn stands(row: &StartRow, fact: &StartPane) -> bool {
+    let (launch, input, source, cleared) = match &row.stage {
+        Stage::Registry { launch, input } => {
+            let Some(source) = source_of(launch) else { return false };
+            (launch.open, *input, source, false)
+        }
+        Stage::Releasing { previous, source, input, next, released, .. } => (*previous, *input, source, *released && *next == PlanMode::Fresh),
+        _ => return true,
+    };
+    let own = fact.slot.open().is_none_or(|open| open == launch);
+    own && fact.input == input && (fact.conversation.as_ref() == Some(source) || cleared && fact.conversation.is_none())
+}
+
 /// A launch replaced: its old plan retired, then its slot let go of — each
 /// named by the old launch, and asked for whatever the facts show of the
 /// slot yet: its owner refuses one the slot is not that launch's. Once both
 /// are taken, the facts show the slot empty and its process is gone, the
 /// new plan is made: fresh, the conversation cleared first, or the same
-/// conversation once more. Bound to the pane as it was asked about: its
-/// inputs or its conversation moved since, or the slot another launch's,
-/// the attempt is given up — see [`cancel`].
+/// conversation once more. See [`stands`] for what it is bound to.
 fn releasing(state: &State, pane: PaneId, fact: &StartPane, row: &StartRow) -> Decision {
-    let Stage::Releasing { previous, source, input, next, retired, released } = &row.stage else { unreachable!("read for a launch replaced") };
+    let Stage::Releasing { next, retired, released, .. } = &row.stage else { unreachable!("read for a launch replaced") };
     let cause = shown(&fact.slot).unwrap_or(Cause::Starting);
-    // Cleared by the replacement itself, once its slot is let go of.
-    let cleared = *released && *next == PlanMode::Fresh;
-    let foreign = fact.slot.open().is_some_and(|open| open != *previous);
-    if foreign || !bound(fact, *input, source, cleared) {
-        return then(cause, NextStart::Cancel);
-    }
     if !retired {
         return then(cause, NextStart::Retire);
     }
@@ -627,12 +641,6 @@ fn releasing(state: &State, pane: PaneId, fact: &StartPane, row: &StartRow) -> D
         PlanMode::Fresh if fact.conversation.is_some() => then(Cause::Ready, NextStart::SetWake(WakeEdit::ClearConversation)),
         next => then(Cause::Ready, NextStart::Move(Stage::Build { mode: next.clone() })),
     }
-}
-
-/// The pane is still as a recovery found it: the same inputs, the same
-/// conversation — or none, once the recovery cleared it itself.
-fn bound(fact: &StartPane, input: u32, source: &SessionKey, cleared: bool) -> bool {
-    fact.input == input && (fact.conversation.as_ref() == Some(source) || cleared && fact.conversation.is_none())
 }
 
 /// The conversation a launch came back to, if it came back to one.
@@ -921,6 +929,17 @@ fn given_up(stage: &Stage, debt: Option<Debt>) -> bool {
     matches!(stage, Stage::Held { cause: Hold::Choose { .. } }) && matches!(debt, Some(Debt::Recovery { .. }))
 }
 
+/// A recovery that cannot go on — its pane moved, its slot another
+/// launch's, a step of it refused — leaves the pane to the person, the way
+/// it was being brought back: held until they choose, its step out taken
+/// back, owed nothing more. Whatever the facts show of the pane meanwhile.
+fn give_up(state: &mut State, pane: PaneId) {
+    let Some(row) = state.starts.rows.get_mut(&pane) else { return };
+    let Some(mode) = mode_of(&row.stage).cloned() else { return };
+    row.debt = None;
+    reset(state, pane, |_| Stage::Held { cause: Hold::Choose { mode } });
+}
+
 /// The way the stage's plan is made, once it has one.
 fn mode_of(stage: &Stage) -> Option<&PlanMode> {
     match stage {
@@ -1181,22 +1200,22 @@ fn cancel(state: &mut State, pane: PaneId) {
     // Another instance is another pane: what the last one was owed goes, and
     // nothing made for it carries over.
     let same = row.target.as_ref().is_some_and(|target| target.workspace == fact.workspace && target.instance == fact.instance);
-    // A launch the page has is spent: the pane is decided anew. One being
-    // replaced, for the same pane, is the person's to bring back.
+    // A recovery is decided for the pane as it was: for the same pane, moved
+    // since, it is the person's to bring back.
+    let recovering = matches!(row.stage, Stage::Registry { .. } | Stage::Releasing { .. }) || matches!(row.debt, Some(Debt::Recovery { .. }));
+    if same && recovering && mode_of(&row.stage).is_some() {
+        return give_up(state, pane);
+    }
+    // A launch the page has is spent: the pane is decided anew.
     let stage = match &row.stage {
-        Stage::Registry { launch, .. } if same => Stage::Held { cause: Hold::Choose { mode: launch.mode.clone() } },
-        Stage::Releasing { next, .. } if same => Stage::Held { cause: Hold::Choose { mode: next.clone() } },
         Stage::Held { .. } | Stage::Opening { .. } | Stage::Started { .. } | Stage::Registry { .. } | Stage::Releasing { .. } => Stage::Check,
         stage => again(stage, same.then_some(fact), chose(Some(row))),
     };
-    let owed = !given_up(&stage, row.debt);
     // A new attempt, too: an ask about the last instance's finds nothing.
-    let run = (!same).then(|| RunId(state.mint_op()));
-    if let Some(row) = state.starts.rows.get_mut(&pane) {
-        if !same || !owed {
+    if !same {
+        let run = RunId(state.mint_op());
+        if let Some(row) = state.starts.rows.get_mut(&pane) {
             row.debt = None;
-        }
-        if let Some(run) = run {
             row.run = run;
         }
     }
@@ -1345,6 +1364,7 @@ pub fn step_answered(state: &mut State, id: OpId) {
     let pane = *pane;
     let fact = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).cloned();
     let held = held_down(state, pane).is_some();
+    let taken = state.starts.facts.as_ref().map_or(0, |facts| facts.seq);
     let Some(row) = state.starts.rows.get_mut(&pane).filter(|row| row.step == Some(id)) else { return };
     let mut after = Registered::Kept;
     row.step = None;
@@ -1359,6 +1379,9 @@ pub fn step_answered(state: &mut State, id: OpId) {
                 launch::release(state, permit);
             }
         }
+        // Told the pane moved, with no newer facts to show it: whatever moved
+        // is not in them, and asking again would meet the same.
+        (Cmd::ReadRegistry { .. } | Cmd::Retire { .. } | Cmd::Release { .. }, Outcome::Start { result: StartResult::Stale { seq } }) if seq <= taken => after = Registered::GiveUp,
         (_, Outcome::Start { result: StartResult::Stale { seq } }) => row.wait_seq = Some(seq),
         (Cmd::SetWake { edit, .. }, Outcome::Applied { revision } | Outcome::Unchanged { revision }) => {
             row.pending_edit = Some(*edit);
@@ -1396,12 +1419,12 @@ pub fn step_answered(state: &mut State, id: OpId) {
                 *retired = true;
             }
         }
-        // Let go of: the facts that show it are waited for.
+        // Let go of: an empty slot shown — now, or once the facts follow —
+        // is the replacement's.
         (Cmd::Release { .. }, Outcome::Applied { .. } | Outcome::Unchanged { .. }) => {
             if let Stage::Releasing { released, .. } = &mut row.stage {
                 *released = true;
             }
-            row.wait_seq = Some(row.asked_at.saturating_add(1));
         }
         // Refused by its owner: the slot is not the old launch's any more.
         (Cmd::Retire { .. } | Cmd::Release { .. }, _) => after = Registered::GiveUp,
@@ -1415,7 +1438,7 @@ pub fn step_answered(state: &mut State, id: OpId) {
     match after {
         Registered::Kept => {}
         Registered::Replace(replacement) => replace(state, pane, replacement),
-        Registered::GiveUp => cancel(state, pane),
+        Registered::GiveUp => give_up(state, pane),
     }
 }
 
@@ -1423,7 +1446,7 @@ pub fn step_answered(state: &mut State, id: OpId) {
 enum Registered {
     Kept,
     Replace(Replacement),
-    /// The attempt cannot go on: see [`cancel`].
+    /// The attempt cannot go on: see [`give_up`].
     GiveUp,
 }
 
@@ -1443,8 +1466,8 @@ struct Replacement {
 /// person: erasing a live one costs more than keeping a dead one. One free,
 /// or no registry to say, is resumed once more, and after that started
 /// fresh. Read while the pane is being taken down, it is asked again if
-/// that is undone; the pane moved since, or its slot another launch's, the
-/// attempt is given up.
+/// that is undone; the pane moved since, or its slot another launch's —
+/// see [`stands`] — the attempt is given up, whatever the registry says.
 fn registered(row: &mut StartRow, fact: Option<&StartPane>, held: bool, result: RegistryResult) -> Registered {
     let Stage::Registry { launch, input } = &row.stage else { return Registered::Kept };
     let PlanMode::Resume { source, origin, retry } = launch.mode.clone() else { return Registered::Kept };
@@ -1452,14 +1475,15 @@ fn registered(row: &mut StartRow, fact: Option<&StartPane>, held: bool, result: 
         return Registered::Kept;
     }
     let same = |fact: &&StartPane| row.target.as_ref().is_some_and(|target| target.workspace == fact.workspace && target.instance == fact.instance);
-    let Some(fact) = fact.filter(same).filter(|fact| bound(fact, *input, &source, false)) else { return Registered::GiveUp };
+    if !fact.filter(same).is_some_and(|fact| stands(row, fact)) {
+        return Registered::GiveUp;
+    }
     let (previous, input) = (launch.open, *input);
     let next = match result {
         RegistryResult::Live | RegistryResult::Unknown => {
             row.stage = Stage::Held { cause: Hold::Occupied { registry: result } };
             return Registered::Kept;
         }
-        _ if fact.slot.open().is_some_and(|open| open != previous) => return Registered::GiveUp,
         RegistryResult::Free | RegistryResult::NoRegistry if retry => (PlanMode::Fresh, Recover::Fresh),
         RegistryResult::Free | RegistryResult::NoRegistry => (PlanMode::Resume { source: source.clone(), origin, retry: true }, Recover::RetryOnce),
     };
@@ -1501,7 +1525,7 @@ fn taken_up(state: &mut State, report: &ExitReport) -> ExitAction {
     if fact.workspace != report.workspace {
         return ExitAction::Leave;
     }
-    if let Some(exit) = row.exit.filter(|exit| exit.run == report.run && exit.open == report.open) {
+    if let Some(exit) = row.exits.iter().find(|exit| exit.run == report.run && exit.open == report.open) {
         return exit.action;
     }
     let named = row.target.as_ref().is_some_and(|target| target.workspace == fact.workspace && target.instance == fact.instance);
@@ -1525,7 +1549,7 @@ fn taken_up(state: &mut State, report: &ExitReport) -> ExitAction {
         _ => {}
     }
     if let Some(row) = state.starts.rows.get_mut(&pane) {
-        row.exit = Some(Exit { run: report.run, open: report.open, action });
+        row.exits.push(Exit { run: report.run, open: report.open, action });
     }
     action
 }
