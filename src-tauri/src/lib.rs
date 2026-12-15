@@ -451,6 +451,8 @@ fn compose<R: tauri::Runtime>(
             lifecycle::lifecycle_boot_handshake,
             lifecycle::lifecycle_intent,
             lifecycle::lifecycle_lease,
+            lifecycle::lifecycle_exit_observed,
+            lifecycle::lifecycle_start_facts,
             lifecycle::lifecycle_release,
             lifecycle::lifecycle_applied,
             lifecycle::lifecycle_hook_ended,
