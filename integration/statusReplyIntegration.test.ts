@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentStatus } from "@keepdeck/plugin-api";
 import {
   attributeClaudeEvent,
+  claudeProgram,
   CLAUDE_MAIL_CHANNELS,
   normalizeClaudeStatus,
   renderClaudeMail,
@@ -40,6 +41,7 @@ afterEach(() => {
 });
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const CLAUDE: AgentStatus = {
+  program: claudeProgram,
   normalize: normalizeClaudeStatus,
   attribute: attributeClaudeEvent,
   mail: { channels: CLAUDE_MAIL_CHANNELS, render: renderClaudeMail },
@@ -135,6 +137,64 @@ describe("terminal reports → agent plugin", () => {
     expect(normalize).not.toHaveBeenCalled();
     expect(h.released).not.toHaveBeenCalled();
     expect(h.reply).not.toHaveBeenCalled();
+  });
+});
+
+describe("Claude Code terminal lifecycle", () => {
+  const claude = { agent: "claude", status: CLAUDE, version: "2.1.347" };
+  const root = { app: "claude-code" };
+
+  it("reports a bare session, including dialogs, Esc and errors, without invoking hook replies", async () => {
+    const h = await setup(claude, false);
+    h.program("idle", 100, root);
+    expect(h.activity()?.state).toBe("ready");
+    h.program("working", 110, root);
+    h.program("blocked", 120, { ...root, reason: "question" });
+    expect(h.activity()).toEqual({ state: "waiting", since: 120, reason: "question" });
+    h.program("working", 130, root);
+    expect(h.activity()).toEqual({ state: "working", since: 130 });
+    h.program("idle", 140, root);
+    expect(h.activity()).toMatchObject({ state: "done", interrupted: true });
+    h.program("working", 150, root);
+    h.program("error", 160, root);
+    h.program("idle", 170, root);
+    expect(h.activity()).toMatchObject({ state: "failed", at: 160 });
+    h.program("working", 180, root);
+    h.program("done", 190, root);
+    expect(h.activity()).toEqual({ state: "done", at: 190, interrupted: false });
+    expect(h.reply).not.toHaveBeenCalled();
+  });
+
+  it("keeps /goal running through Stop and ignores named tasks while waiting for permission", async () => {
+    const h = await setup(claude, false);
+    h.program("working", 110, root);
+    h.emit("UserPromptSubmit", 120, false, { prompt_id: "p" });
+    h.emit("Stop", 130);
+    h.program("working", 140, root);
+    expect(h.activity()).toEqual({ state: "working", since: 110 });
+    h.program("blocked", 150, { ...root, reason: "permission" });
+    h.emit("PostToolUse", 160);
+    h.program("clear", 170, { app: null, id: "job" });
+    expect(h.activity()).toMatchObject({ state: "waiting", reason: "permission" });
+    h.program("working", 180, root);
+    h.emit("Stop", 190);
+    h.program("done", 200, root);
+    h.emit("KeepDeckTurnComplete", 210);
+    expect(h.activity()).toEqual({ state: "done", at: 200, interrupted: false });
+    expect(h.states.filter((s) => s === "done")).toHaveLength(1);
+  });
+
+  it("preserves background work and hands completion back to hooks on a root clear", async () => {
+    const h = await setup(claude);
+    h.program("working", 110, root);
+    h.emit("Stop", 120, false, { background_tasks: [{ type: "shell", status: "running" }] });
+    h.emit("KeepDeckTurnComplete", 130);
+    h.program("working", 140, root);
+    expect(h.activity()?.state).toBe("working");
+    h.program("clear", 150, { app: null });
+    h.emit("Stop", 160, false, { background_tasks: [] });
+    h.emit("KeepDeckTurnComplete", 170);
+    expect(h.activity()).toEqual({ state: "done", at: 170, interrupted: false });
   });
 });
 

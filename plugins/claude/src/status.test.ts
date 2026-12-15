@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   attributeClaudeEvent,
+  claudeProgram,
   claudePermissionMode,
   MOD_COMPLETE_EVENT,
   MOD_INTERRUPT_EVENT,
@@ -10,6 +11,30 @@ import {
 
 /** Hook payloads as the reporter wraps them (event verbatim from stdin). */
 const wrap = (event: Record<string, unknown>) => ({ agent: "claude", event });
+
+describe("Claude Code terminal records", () => {
+  const report = (state: string, previous?: unknown, id: string | null = null) =>
+    claudeProgram.normalize({ app: "claude-code", state, reason: null, id, progress: null }, 200, previous);
+
+  it("leaves the root alone when a background task reports or clears its own result", () => {
+    for (const state of ["working", "done", "error", "clear"]) {
+      expect(report(state, undefined, "bash/task")).toBeNull();
+    }
+    expect(report("unknown")).toBeNull();
+  });
+
+  it("distinguishes Esc during work from acknowledging a completed answer", () => {
+    const start = report("working");
+    if (start?.kind !== "status-reduction") throw new Error("Missing terminal checkpoint");
+    expect(report("working", start.state)).toBeNull();
+    expect(report("idle", start.state)).toMatchObject({
+      events: [{ kind: "interrupted", at: 200, scope: "main" }],
+    });
+    const result = report("done", start.state);
+    if (result?.kind !== "status-reduction") throw new Error("Missing result");
+    expect(report("idle", result.state)).toBeNull();
+  });
+});
 
 /** Join a Stop snapshot to the later main answer, as the tracker does. */
 function confirmed(stop: unknown, at: number) {

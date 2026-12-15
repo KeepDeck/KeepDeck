@@ -8,7 +8,7 @@ import type {
 import { mergeSectionValues } from "@keepdeck/plugin-api";
 import { registerClaude } from "./index";
 import { ARTIFACTS_FIELD, DISABLE_ARTIFACTS_VAR } from "./artifacts";
-import { CLAUDE_MAIL_CHANNELS, renderClaudeMail } from "./status";
+import { CLAUDE_MAIL_CHANNELS, claudeProgram, renderClaudeMail } from "./status";
 
 /** The events armed to ask, from the declaration both the arming and the
  * deck read. */
@@ -546,6 +546,10 @@ describe("claude fork.plan", () => {
     await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, yolo: true }, out);
     expect(out.args).not.toContain("agents");
     expect(out.args).toContain("--dangerously-skip-permissions");
+  });
+
+  it("registers terminal status even when no hook resources are available", () => {
+    expect(activate(null).status?.program).toBe(claudeProgram);
   });
 
   it("contributes its mail renderer, which is what puts it on the labelled channel", () => {

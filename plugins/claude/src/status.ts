@@ -6,6 +6,7 @@ import {
   isJsonRecord,
   turnFailedEvent,
   type AgentPermissionMode,
+  type AgentStatus,
   type AgentStatusEvent,
   type EventAttribution,
   type MailChannel,
@@ -212,6 +213,7 @@ export const MOD_PROMPT_ACCEPTED_EVENT = "KeepDeckPromptAccepted";
 type Background = "wake" | "empty" | "other";
 type Stop = { kind: "stop"; at: number; background: Background };
 type Boundary = Stop | Extract<AgentStatusEvent, { kind: "turn-end" }>;
+type Program = { phase: "working" | "blocked" | "settled"; at: number };
 
 /** Opaque to the tracker. Hook prompt ids belong to a separate namespace
  * from the turn ids the Mod pairs inside Claude. */
@@ -220,8 +222,54 @@ class TurnFacts {
     readonly promptId?: string,
     readonly boundary?: Boundary,
     readonly goal?: GoalCheck,
+    readonly program?: Program,
   ) {}
 }
+
+/** Claude keeps the root working across goal evaluations and background
+ * wakes. A named record can disappear while the root is still busy. */
+export const claudeProgram: NonNullable<AgentStatus["program"]> = {
+  app: "claude-code",
+  normalize(report, at, previous) {
+    if (report.id !== null) return null;
+    const before = previous instanceof TurnFacts ? previous : undefined;
+    const program = before?.program;
+    const active = program && program.phase !== "settled";
+    const update = (phase: Program["phase"] | undefined, ...events: AgentStatusEvent[]) => {
+      const ended = phase === "settled";
+      const state = new TurnFacts(before?.promptId, ended ? undefined : before?.boundary,
+        ended ? undefined : before?.goal, phase && { phase, at });
+      return { kind: "status-reduction" as const, state, events };
+    };
+    switch (report.state) {
+      case "working":
+        if (program?.phase === "working") return null;
+        return update("working", { kind: active ? "resumed" : "turn-observed", at });
+      case "blocked": {
+        const wait: AgentStatusEvent = { kind: "waiting", at, reason: report.reason === "question" ? "question" : "permission" };
+        // A dialog can be the first report after a completed turn.
+        return program?.phase === "settled"
+          ? update("blocked", { kind: "turn-observed", at }, wait)
+          : update("blocked", wait);
+      }
+      case "done":
+        // This is a result even when neither hooks nor the Mod is present.
+        // An empty task list also releases orphaned subagent brackets.
+        return update("settled", before?.boundary?.kind === "stop" && before.boundary.background === "empty"
+          ? confirmedStop("empty", at) : { kind: "turn-end", at });
+      case "error":
+        return update("settled", turnFailedEvent(at, "unknown", undefined));
+      case "idle":
+        if (active) return update("settled", { kind: "interrupted", at, scope: "main" });
+        return before ? null : { kind: "ready", at };
+      case "clear":
+        // The PTY may be handed away. Leave the other sources intact.
+        return active ? update(undefined) : null;
+      default:
+        return null;
+    }
+  },
+};
 
 function confirmedStop(background: Background, at: number): AgentStatusEvent {
   if (background === "wake") return { kind: "parked", at };
@@ -252,6 +300,7 @@ export const normalizeClaudeStatus: StatusNormalizer = (payload, at, context) =>
   if (!decoded) return null;
   const before = context?.state instanceof TurnFacts ? context.state : undefined;
   let promptId = before?.promptId;
+  let program = before?.program;
   let goal = before?.goal;
   let boundary = before?.boundary;
   let fact: Stop | AgentStatusEvent | null;
@@ -292,10 +341,21 @@ export const normalizeClaudeStatus: StatusNormalizer = (payload, at, context) =>
     }
   }
 
+  if (program && program.phase !== "settled" && edge) {
+    // Prompt hooks can arrive after the terminal already opened this turn.
+    // A tool completion cannot answer a dialog the root still shows.
+    if (edge.kind === "turn-start" || edge.kind === "turn-observed" ||
+      (program.phase === "blocked" && edge.kind === "resumed")) edge = null;
+    else if (edge.kind === "turn-end" || edge.kind === "turn-failed" || edge.kind === "interrupted") {
+      if (edge.at < program.at) edge = null;
+      else program = { phase: "settled", at: edge.at };
+    }
+  }
   const mode = modeEdge(payload, at);
-  const changed = promptId !== before?.promptId || boundary !== before?.boundary || goal !== before?.goal;
+  const changed = promptId !== before?.promptId || boundary !== before?.boundary || goal !== before?.goal ||
+    program !== before?.program;
   if (!mode && !changed) return edge;
-  const state = changed ? new TurnFacts(promptId, boundary, goal) : before;
+  const state = changed ? new TurnFacts(promptId, boundary, goal, program) : before;
   const events = edge ? [edge] : [];
   if (mode) events.push(mode);
   return { kind: "status-reduction", state, events };

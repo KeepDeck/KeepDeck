@@ -37,6 +37,7 @@ import { claudePresentation } from "./presentation";
 import { mcpArgs } from "./mcp";
 import {
   attributeClaudeEvent,
+  claudeProgram,
   CLAUDE_MAIL_CHANNELS,
   normalizeClaudeStatus,
   renderClaudeMail,
@@ -318,6 +319,7 @@ export function registerClaude(ctx: ClaudePorts): void {
     // usage records only — one source per process.
     companion: { covers: ["status-records"] },
     status: {
+      program: claudeProgram,
       normalize: normalizeClaudeStatus,
       attribute: attributeClaudeEvent,
       mail: { channels: CLAUDE_MAIL_CHANNELS, render: renderClaudeMail },
