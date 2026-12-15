@@ -15,9 +15,11 @@ const V2 = ["session_v2", "session_message", "event_sequence"];
 
 describe("storeShape", () => {
   it("tells the two table sets apart", () => {
-    expect(storeShape(V1)).toEqual({ v1: true, v2: false, kv: false });
-    expect(storeShape([...V2, "kv"])).toEqual({ v1: false, v2: true, kv: true });
-    expect(storeShape([...V1, ...V2, "kv"])).toEqual({ v1: true, v2: true, kv: true });
+    expect(storeShape(V1)).toEqual({ v1: true, v2: false, kv: false, parts: false });
+    expect(storeShape([...V2, "kv"])).toEqual({ v1: false, v2: true, kv: true, parts: false });
+    expect(storeShape([...V1, ...V2, "kv"])).toEqual({ v1: true, v2: true, kv: true, parts: false });
+    // 2.4 on keeps an assistant's content in rows of its own.
+    expect(storeShape([...V2, "kv", "session_part"]).parts).toBe(true);
   });
 
   it("does not take 1.19.3's empty session_message for the 2.x store", () => {

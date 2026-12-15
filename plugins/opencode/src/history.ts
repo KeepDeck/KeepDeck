@@ -97,15 +97,53 @@ const V1_MESSAGES =
  * the extracts below cannot raise on a scalar. */
 const CONTENT_ITEM = "(CASE WHEN j.type = 'object' THEN j.value ELSE '{}' END)";
 
+/** A 2.x assistant row's inline `content` when it is an array, else NULL —
+ * which `json_each` reads as no items. */
+const INLINE_CONTENT =
+  "CASE WHEN json_valid(session_message.data) THEN" +
+  " CASE WHEN json_type(session_message.data, '$.content') = 'array'" +
+  " THEN json_extract(session_message.data, '$.content') END END";
+
+/** The `text` items of an assistant row's inline `content`, each as
+ * (1, its place, its text). */
+const INLINE_TEXTS =
+  `SELECT 1 AS o, j.key AS k, json_extract(${CONTENT_ITEM}, '$.text') AS t` +
+  ` FROM json_each(${INLINE_CONTENT}) j` +
+  ` WHERE json_extract(${CONTENT_ITEM}, '$.type') = 'text'` +
+  ` AND json_type(${CONTENT_ITEM}, '$.text') = 'text'`;
+
+/** The text parts of an assistant row kept in `session_part`, each as (0,
+ * its ordinal, its text). The type is a column of the row, so no part's
+ * JSON is parsed but a text part's — a tool part carries its whole output. */
+const PART_TEXTS =
+  "SELECT 0 AS o, p.ordinal AS k, json_extract(p.data, '$.text') AS t" +
+  " FROM session_part p WHERE p.message_id = session_message.id AND p.type = 'text'" +
+  " AND (CASE WHEN json_valid(p.data) THEN json_type(p.data, '$.text') END) = 'text'";
+
+/** The text parts of an assistant row in `session_part` that will not
+ * parse. */
+const TORN_PARTS =
+  "(SELECT count(*) FROM session_part p WHERE p.message_id = session_message.id" +
+  " AND p.type = 'text' AND NOT json_valid(p.data))";
+
 /**
- * A 2.x session's messages in order: id, type, readable text, and whether
- * the row parsed.
+ * A 2.x session's messages in order: id, type, readable text, and how many
+ * of its rows will not parse — `parts` when the store keeps an assistant's
+ * content in `session_part`.
  *
- * The text, per type (packages/schema/src/session-message.ts at v2.1.2):
+ * The text, per type (packages/schema/src/session-message.ts at v2.5.1):
  * - `user`, `synthetic` — `text`. Synthetic is context the harness added,
  *   KeepDeck's own mail among it; 1.x showed it inside the user's turn.
- * - `assistant` — the `text` items of `content`, joined; reasoning and tool
- *   calls stay out, as they do for 1.x.
+ * - `assistant` — its `text` items, joined; reasoning and tool calls stay
+ *   out, as they do for 1.x. From 2.4 on, opencode writes them as rows of
+ *   `session_part` and leaves the row's `content` empty
+ *   (packages/core/src/session/projector.ts:808-838, part rows on unless a
+ *   config turns them off); a row written before, or by a build with them
+ *   off, keeps them inline. Read as opencode reads them (`withParts`,
+ *   packages/core/src/session/history.ts:119-150, and its own search,
+ *   search-index.ts:264-273): the parts in their ordinal order, then the
+ *   inline items. Only media moves out to blobs (session/blob.ts), never a
+ *   text.
  * - `compaction` — its `summary`, or a failed one's error. 1.x showed the
  *   summary as an assistant message.
  * - the rest (`system`, `skill`, `shell`, `idle`, the switches) carry no
@@ -113,28 +151,34 @@ const CONTENT_ITEM = "(CASE WHEN j.type = 'object' THEN j.value ELSE '{}' END)";
  *
  * Extracted HERE, not in the plugin: an assistant row carries its tool
  * calls and their output, and only the text is wanted. The same guards as
- * 1.x — CASE before every extract — and an assistant whose `content` is not
- * an array counts as unreadable rather than as silent.
+ * 1.x — CASE before every extract. A row that will not parse, an assistant
+ * whose `content` is not an array, and each text part that will not parse
+ * count as unreadable rather than as silent; a torn row's parts still read.
  */
-const V2_MESSAGES =
-  "SELECT id, type," +
-  " CASE WHEN NOT json_valid(data) THEN NULL" +
-  " WHEN type IN ('user', 'synthetic') THEN" +
-  " CASE WHEN json_type(data, '$.text') = 'text' THEN json_extract(data, '$.text') END" +
-  " WHEN type = 'assistant' THEN" +
-  " CASE WHEN json_type(data, '$.content') = 'array' THEN" +
-  ` (SELECT group_concat(json_extract(${CONTENT_ITEM}, '$.text'), char(10))` +
-  " FROM json_each(data, '$.content') j" +
-  ` WHERE json_extract(${CONTENT_ITEM}, '$.type') = 'text'` +
-  ` AND json_type(${CONTENT_ITEM}, '$.text') = 'text') END` +
-  " WHEN type = 'compaction' THEN" +
-  " CASE WHEN json_type(data, '$.summary') = 'text' THEN json_extract(data, '$.summary')" +
-  " WHEN json_type(data, '$.error.message') = 'text' THEN json_extract(data, '$.error.message') END" +
-  " END," +
-  " CASE WHEN NOT json_valid(data) THEN 0" +
-  " WHEN type = 'assistant' AND json_type(data, '$.content') IS NOT 'array' THEN 0" +
-  " ELSE 1 END" +
-  " FROM session_message WHERE session_id = ?1 ORDER BY seq";
+function v2Messages(parts: boolean): string {
+  const texts = parts ? `${PART_TEXTS} UNION ALL ${INLINE_TEXTS}` : INLINE_TEXTS;
+  return (
+    "SELECT id, type," +
+    " CASE WHEN type = 'assistant' THEN" +
+    ` (SELECT group_concat(t, char(10)) FROM (${texts} ORDER BY 1, 2) WHERE trim(t) <> '')` +
+    " WHEN NOT json_valid(data) THEN NULL" +
+    " WHEN type IN ('user', 'synthetic') THEN" +
+    " CASE WHEN json_type(data, '$.text') = 'text' THEN json_extract(data, '$.text') END" +
+    " WHEN type = 'compaction' THEN" +
+    " CASE WHEN json_type(data, '$.summary') = 'text' THEN json_extract(data, '$.summary')" +
+    " WHEN json_type(data, '$.error.message') = 'text' THEN json_extract(data, '$.error.message') END" +
+    " END," +
+    " CASE WHEN NOT json_valid(data) THEN 1" +
+    " WHEN type = 'assistant' AND json_type(data, '$.content') IS NOT 'array' THEN 1" +
+    " ELSE 0 END" +
+    (parts ? ` + CASE WHEN type = 'assistant' THEN ${TORN_PARTS} ELSE 0 END` : "") +
+    " FROM session_message WHERE session_id = ?1 ORDER BY seq"
+  );
+}
+
+/** A 2.x session's messages, in a store with `session_part` and in one
+ * without. */
+const V2_MESSAGES = { parts: v2Messages(true), inline: v2Messages(false) };
 
 /**
  * Every 1.x session, with the two-part fingerprint the scanner diffs on.
@@ -243,10 +287,8 @@ function v1Turns(messages: Rows, parts: Rows): Turn[] {
 }
 
 const v2Turns = (rows: Rows): Turn[] =>
-  rows.flatMap(([id, type, text, intact]) =>
-    id
-      ? [{ id, role: transcriptRole(type), text: text?.trim() ?? "", unreadable: intact === "0" ? 1 : 0 }]
-      : [],
+  rows.flatMap(([id, type, text, holes]) =>
+    id ? [{ id, role: transcriptRole(type), text: text?.trim() ?? "", unreadable: number(holes) }] : [],
   );
 
 /** What the history reads through: the host's SQL and its log. */
@@ -279,7 +321,7 @@ export function opencodeHistory(ctx: HistoryPorts): AgentHistory {
    * answers the host cut. */
   const readTurns = async (ref: string) => {
     const shape = await shapeNow();
-    const v2 = shape.v2 ? await query(V2_MESSAGES, [ref]) : none;
+    const v2 = shape.v2 ? await query(shape.parts ? V2_MESSAGES.parts : V2_MESSAGES.inline, [ref]) : none;
     const messages = shape.v1 ? await query(V1_MESSAGES, [ref]) : none;
     const parts = shape.v1 ? await query(V1_TEXT_PARTS, [ref]) : none;
     return {
