@@ -8,9 +8,10 @@
  * A process's bytes go to the plugin (`spawn`), or to a terminal the host
  * keeps and draws (`spawnTerminal`). Such a terminal is the plugin's, and
  * its history stays after the program exits: it is released when the
- * plugin closes its handle or when the workspace it was started in closes
- * — at once if that lifetime closed while the terminal was opening — and
- * by no other path but the end of the page life.
+ * plugin closes its handle or when the lifecycle forgets the workspace it
+ * was started in (`releaseWorkspace`, the machine's command once its
+ * sessions are over) — at once if that happened while the terminal was
+ * opening — and by no other path but the end of the page life.
  */
 import { errorMessage, type PluginSessionEvent, type PluginSessionHandle, type PluginSpawnOptions, type PluginTerminalHandle, type WorkspaceRef } from "@keepdeck/plugin-api";
 import type { LaunchOwner } from "../../ipc/generated/lifecycle/LaunchOwner";
@@ -37,21 +38,24 @@ export interface PluginSessionsDeps {
 export interface PluginSessionsBackend {
   spawn(pluginId: string, opts: PluginSpawnOptions, onEvent: (event: PluginSessionEvent) => void): Promise<PluginSessionHandle>;
   spawnTerminal(pluginId: string, opts: PluginSpawnOptions, onExit: (code: number | null) => void): Promise<PluginTerminalHandle>;
-  /** `workspace`'s lifetime closed: every terminal a plugin started in it
-   * is closed — stopped if it runs, and released — and so is one that
-   * opens in it from now on. */
-  workspaceClosed(workspace: WorkspaceRef): Promise<void>;
+  /** The lifecycle forgot `workspace`: every terminal a plugin kept in it
+   * is closed — stopped if it runs, and released; one its plugin is closing
+   * already, waited for — and so is one that opens in it from now on.
+   * Whether any was kept; once every close ended, the failure of one. */
+  releaseWorkspace(workspace: string): Promise<boolean>;
   /** The session of `pluginId`'s terminal `terminal`, until it is closed;
    * none for another plugin's. */
   terminalOf(pluginId: string, terminal: string): SessionId | null;
 }
 
 /** A terminal the host keeps for a plugin: whose, started in which
- * workspace's lifetime, in which session, and how it closes. */
+ * workspace, in which session, and how it closes — and whether its close
+ * began, which names it to nobody from then on. */
 interface PluginTerminal {
   pluginId: string;
   workspace: WorkspaceRef;
   session: SessionId;
+  closing: boolean;
   close(): Promise<void>;
 }
 
@@ -64,11 +68,11 @@ export function pluginLaunch(pluginId: string, workspace: string, cwd: string | 
 }
 
 export function createPluginSessions(deps: PluginSessionsDeps): PluginSessionsBackend {
-  /** The plugins' terminals that are not closed, by terminal id. */
+  /** The plugins' terminals whose close has not ended, by terminal id. */
   const terminals = new Map<string, PluginTerminal>();
-  /** The workspace lifetimes that closed: a lifetime is never opened again,
-   * so a terminal that opens in one is closed at once. */
-  const closed = new Set<string>();
+  /** The workspaces the lifecycle forgot: one is never opened again, so a
+   * terminal that opens in one is closed at once. */
+  const released = new Set<string>();
 
   /** The workspace on screen, which a plugin's process is started in. */
   function workspaceOnScreen(): WorkspaceRef {
@@ -119,28 +123,44 @@ export function createPluginSessions(deps: PluginSessionsDeps): PluginSessionsBa
       });
       const id = String(session.id);
       let closing: Promise<void> | null = null;
-      const close = (): Promise<void> =>
-        (closing ??= (async () => {
-          terminals.delete(id);
-          await session.stop().catch((thrown: unknown) => {
-            // Usually "already gone": nothing is left to stop.
-            log.debug("web:plugin", `${pluginId}: stopping terminal ${id} failed: ${errorMessage(thrown)}`);
-          });
-          await session.release();
-        })());
-      terminals.set(id, { pluginId, workspace, session: session.id, close });
-      // Its workspace closed while it opened: it goes as if it had been
-      // there, and the plugin's handle is spent.
-      if (closed.has(workspace.instance)) await close();
-      return { id, stop: () => session.stop().then(() => {}), close };
+      // Kept until its close ends, whoever began it: a release of its
+      // workspace waits for that end, not for its start.
+      const terminal: PluginTerminal = {
+        pluginId,
+        workspace,
+        session: session.id,
+        closing: false,
+        close: () =>
+          (closing ??= (async () => {
+            terminal.closing = true;
+            try {
+              await session.stop().catch((thrown: unknown) => {
+                // Usually "already gone": nothing is left to stop.
+                log.debug("web:plugin", `${pluginId}: stopping terminal ${id} failed: ${errorMessage(thrown)}`);
+              });
+              await session.release();
+            } finally {
+              terminals.delete(id);
+            }
+          })()),
+      };
+      terminals.set(id, terminal);
+      // Its workspace was forgotten while it opened: it goes as if it had
+      // been there, and the plugin's handle is spent.
+      if (released.has(workspace.id)) await terminal.close();
+      return { id, stop: () => session.stop().then(() => {}), close: terminal.close };
     },
-    async workspaceClosed(workspace) {
-      closed.add(workspace.instance);
-      await Promise.all([...terminals.values()].filter((terminal) => terminal.workspace.instance === workspace.instance).map((terminal) => terminal.close()));
+    async releaseWorkspace(workspace) {
+      released.add(workspace);
+      const kept = [...terminals.values()].filter((terminal) => terminal.workspace.id === workspace);
+      const closed = await Promise.allSettled(kept.map((terminal) => terminal.close()));
+      const failed = closed.find((result): result is PromiseRejectedResult => result.status === "rejected");
+      if (failed) throw new Error(errorMessage(failed.reason));
+      return kept.length > 0;
     },
     terminalOf(pluginId, terminal) {
       const kept = terminals.get(terminal);
-      return kept?.pluginId === pluginId ? kept.session : null;
+      return kept?.pluginId === pluginId && !kept.closing ? kept.session : null;
     },
   };
 }

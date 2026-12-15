@@ -25,6 +25,8 @@ pub enum Owner {
     Notices,
     /// The fork step: the plugin's hook that carries a conversation over.
     ForkStep,
+    /// The terminals the plugins keep for their own processes.
+    Plugins,
 }
 
 /// Where a team row says it runs.
@@ -123,6 +125,10 @@ pub enum Cmd {
     /// Say whether the pane's launch is bound to its fork conversation — the
     /// binding the binding lane accepted.
     ReportBinding { workspace: WorkspaceId, pane: PaneId, op: OpId },
+    // ------------------------------------------------------------ the plugins
+    /// The workspace is forgotten and its plugins' sessions are over: let go
+    /// of every terminal a plugin kept in it.
+    ReleasePlugins { workspace: WorkspaceId },
     // ------------------------------------------------------------ notices
     WorktreeNotDeleted { workspace: WorkspaceId, path: Dir, reason: String },
     // ------------------------------------------------------------ the fork step
@@ -178,6 +184,7 @@ impl Cmd {
             Cmd::Retire { .. } | Cmd::Release { .. } | Cmd::PrepareResume { .. } | Cmd::DropBuild { .. } | Cmd::ReportBinding { .. } => {
                 Owner::RunState
             }
+            Cmd::ReleasePlugins { .. } => Owner::Plugins,
             Cmd::WorktreeNotDeleted { .. } => Owner::Notices,
             Cmd::Fork { .. } => Owner::ForkStep,
         }

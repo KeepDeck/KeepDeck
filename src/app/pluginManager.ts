@@ -331,11 +331,9 @@ export function createPluginManager(
 
   const workspaceClosed = channel<{ workspace: PluginWorkspaceRef }>();
   /** The plugins' own processes. A terminal a plugin keeps goes with the
-   * workspace it was started in, whatever the plugin does. */
+   * workspace it was started in, whatever the plugin does, once the
+   * lifecycle forgets that workspace (`releasePluginTerminals`). */
   const pluginSessions = createPluginSessions({ ...launches, open: openSession });
-  workspaceClosed.on(({ workspace }) => {
-    pluginSessions.workspaceClosed(workspace).catch((thrown: unknown) => log.warn("web:plugin", `releasing the terminals of ${workspace.id}: ${errorMessage(thrown)}`));
-  });
   const paneSelected = channel<{
     workspace: PluginWorkspaceRef;
     paneId: string | null;
@@ -1125,6 +1123,9 @@ export function createPluginManager(
     wireDeckUi,
     revealPluginDockTab,
     pluginDeckEvents,
+    /** Let go of every terminal a plugin kept in a workspace the lifecycle
+     * forgot — the plugins' owner of the machine's commands carries it. */
+    releasePluginTerminals: pluginSessions.releaseWorkspace,
     pluginHost,
     externalPluginInfo,
     bootstrapPlugins,

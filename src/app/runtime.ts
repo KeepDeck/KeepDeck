@@ -77,6 +77,7 @@ import { createSavedDeckReporter } from "./lifecycle/savedDeck";
 import { createDeckCommands } from "./lifecycle/deckCommands";
 import { createMailOwner } from "./lifecycle/mail";
 import { createNoticesOwner } from "./lifecycle/notices";
+import { createPluginsOwner } from "./lifecycle/plugins";
 import { createStandingAnnouncer } from "./lifecycle/standing";
 import { standingNotice } from "../presentation/lifecycleWords";
 import { deckNoticeWords } from "../presentation/deckWords";
@@ -543,6 +544,7 @@ export function createAppRuntime(
         retain: (liveIds) => mail.current()?.retain(liveIds),
       }),
       notices: createNoticesOwner({ notify }),
+      plugins: createPluginsOwner({ releaseWorkspace: plugins.releasePluginTerminals }),
       runState: { carry: (due) => orchestrator.runState.runState.carry(due) },
       forkStep: { carry: (due) => orchestrator.runState.forkStep.carry(due) },
     },

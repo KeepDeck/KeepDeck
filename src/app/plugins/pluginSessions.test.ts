@@ -141,12 +141,12 @@ describe("a plugin's terminal", () => {
     expect(r.sessions.terminalOf("p.run", handle.id)).toBe(12);
   });
 
-  it("is released when the workspace it was started in closes, and only that workspace's are", async () => {
+  it("is released when the lifecycle forgets the workspace it was started in, and only that workspace's are", async () => {
     const r = rig(LEASED);
     const here = await started(r);
     r.on.workspace = WS_B;
     const there = await started(r);
-    await r.sessions.workspaceClosed(WS_A);
+    expect(await r.sessions.releaseWorkspace(WS_A.id)).toBe(true);
     expect(r.said).toEqual(["stop 12", "release 12"]);
     expect(r.sessions.terminalOf("p.run", here.id)).toBeNull();
     expect(r.sessions.terminalOf("p.run", there.id)).toBe(13);
@@ -155,10 +155,19 @@ describe("a plugin's terminal", () => {
     expect(r.said).toEqual(["stop 12", "release 12"]);
   });
 
-  it("is released at once when the workspace it was started in closed while it opened", async () => {
+  it("says there was nothing to let go of in a workspace its plugins kept no terminal in, asked once or again", async () => {
+    const r = rig(LEASED);
+    r.on.workspace = WS_B;
+    await started(r);
+    expect(await r.sessions.releaseWorkspace(WS_A.id)).toBe(false);
+    expect(await r.sessions.releaseWorkspace(WS_A.id)).toBe(false);
+    expect(r.said).toEqual([]);
+  });
+
+  it("is released at once when its workspace was forgotten while it opened, the release waiting for no opening", async () => {
     const r = rig(LEASED);
     const spawning = r.sessions.spawnTerminal("p.run", OPTS, () => {});
-    await r.sessions.workspaceClosed(WS_A);
+    expect(await r.sessions.releaseWorkspace(WS_A.id)).toBe(false);
     r.claimIn();
     const handle = await spawning;
     expect(r.said).toEqual(["stop 12", "release 12"]);
@@ -168,15 +177,58 @@ describe("a plugin's terminal", () => {
     expect(r.said).toEqual(["stop 12", "release 12"]);
   });
 
-  it("goes with its workspace's lifetime alone, never with another lifetime of the same workspace", async () => {
+  it("is named to nobody once its close begins, yet a release of its workspace waits for that close to end", async () => {
     const r = rig(LEASED);
-    await r.sessions.workspaceClosed(WS_A);
-    // The workspace is opened again: a new lifetime of the same id.
-    r.on.workspace = { id: WS_A.id, instance: "lifetime-a-again" };
+    let free = () => {};
+    r.session.release = vi.fn(
+      () =>
+        new Promise<"freed">((resolve) => {
+          free = () => {
+            r.said.push("release 12");
+            resolve("freed");
+          };
+        }),
+    );
     const handle = await started(r);
-    await r.sessions.workspaceClosed(WS_A);
-    expect(r.said).toEqual([]);
-    expect(r.sessions.terminalOf("p.run", handle.id)).toBe(12);
+    // The plugin closes it as its workspace goes, before the machine asks.
+    const closing = handle.close();
+    expect(r.sessions.terminalOf("p.run", handle.id)).toBeNull();
+    let over = false;
+    const releasing = r.sessions.releaseWorkspace(WS_A.id).then((kept) => ((over = true), kept));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(over).toBe(false);
+    free();
+    expect(await releasing).toBe(true);
+    await closing;
+    expect(r.said).toEqual(["stop 12", "release 12"]);
+  });
+
+  it("fails a release whose terminal could not be let go of, once every other close has ended", async () => {
+    const r = rig(LEASED);
+    const first = await started(r);
+    const second = await started(r);
+    r.session.release = vi.fn(() => Promise.reject(new Error("the core is gone")));
+    // The other terminal's release is slow to be answered.
+    const slow = await r.deps.open.mock.results[1].value;
+    let free = () => {};
+    slow.release = vi.fn(
+      () =>
+        new Promise<"freed">((resolve) => {
+          free = () => {
+            r.said.push("release 13");
+            resolve("freed");
+          };
+        }),
+    );
+    let over = false;
+    const releasing = r.sessions.releaseWorkspace(WS_A.id).finally(() => (over = true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(over).toBe(false);
+    free();
+    await expect(releasing).rejects.toThrow("the core is gone");
+    expect(r.said).toContain("release 13");
+    expect(r.sessions.terminalOf("p.run", first.id)).toBeNull();
+    expect(r.sessions.terminalOf("p.run", second.id)).toBeNull();
   });
 
   it("is shown to the plugin that opened it alone, until it is closed", async () => {

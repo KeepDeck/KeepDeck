@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { useHost } from "../testing/host/host";
+import { commandId, useHost } from "../testing/host/host";
 import { startDeck, type Deck } from "../testing/host/deck";
 
 /**
@@ -221,16 +221,4 @@ function released(host: Tape, session: unknown): { at: number; answer: unknown }
   const call: unknown = JSON.parse(asked.line);
   const id = typeof call === "object" && call !== null ? Reflect.get(call, "id") : null;
   return { at: asked.at, answer: answer(host, id)?.ok };
-}
-
-/** The id of the first machine command of `kind` the page heard. */
-function commandId(host: ReturnType<ReturnType<typeof useHost>>, kind: string): string {
-  for (const { way, line } of host.tape) {
-    if (way !== "← host" || !line.includes(`"kind":"${kind}"`)) continue;
-    const commands: unknown = Reflect.get(Reflect.get(Reflect.get(Reflect.get(JSON.parse(line), "message"), "versioned"), "snapshot"), "commands");
-    if (!Array.isArray(commands)) continue;
-    const due: unknown = commands.find((entry: unknown) => typeof entry === "object" && entry !== null && JSON.stringify(Reflect.get(entry, "cmd")).includes(`"kind":"${kind}"`));
-    if (typeof due === "object" && due !== null) return JSON.stringify(Reflect.get(due, "id"));
-  }
-  throw new Error(`no ${kind} command was heard`);
 }

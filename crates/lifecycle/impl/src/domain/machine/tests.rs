@@ -534,6 +534,113 @@ fn a_teardown_restored_at_boot_releases_nothing() {
     assert_eq!(released(&sim), vec![]);
 }
 
+/// What the plugins' owner was asked to let go of: each workspace whose
+/// plugins' terminals go, in order.
+fn plugins_released(sim: &Sim) -> Vec<WorkspaceId> {
+    sim.carried
+        .iter()
+        .filter_map(|cmd| match cmd {
+            Cmd::ReleasePlugins { workspace } => Some(workspace.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn close_workspace() -> Intent {
+    Intent::CloseWorkspace { workspace: ws(), consent: Consent::default() }
+}
+
+/// A workspace's close lets go of the terminals its plugins kept once their
+/// sessions are over — never while one still runs.
+#[test]
+fn a_workspace_s_close_releases_its_plugins_once_their_sessions_are_over() {
+    let mut sim = Sim::booted();
+    let session = sim.appear(LaunchOwner::Plugin { plugin: "run".into(), workspace: ws() }, None, None);
+    sim.close(close_workspace());
+    sim.write_journals();
+    sim.apply(|cmd| matches!(cmd, Cmd::Retire { .. }));
+    assert!(sim.owed().contains(&Effect::Stop { session }), "stopping");
+    assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::ReleasePlugins { .. })).is_empty(), "not while its session lives");
+    sim.send(Event::SessionEnded { session });
+    let due: Vec<Cmd> = sim.pending_matching(|cmd| matches!(cmd, Cmd::ReleasePlugins { .. })).into_iter().map(|due| due.cmd).collect();
+    assert_eq!(due, vec![Cmd::ReleasePlugins { workspace: ws() }]);
+}
+
+/// Only a close that forgets the workspace lets go of its plugins' terminals,
+/// and once: an archive keeps the workspace to come back to, and a team's or
+/// an agent's teardown leaves the workspace's plugins alone.
+#[test]
+fn only_a_workspace_s_close_releases_its_plugins() {
+    for (intent, released) in [
+        (close_workspace(), vec![ws()]),
+        (Intent::Archive { workspace: ws() }, vec![]),
+        (disband("1", consent_for_team_1()), vec![]),
+        (close_agent(1), vec![]),
+        (Intent::Suspend { workspace: ws(), pane: PaneId(1) }, vec![]),
+        (Intent::Restart { workspace: ws(), pane: PaneId(1) }, vec![]),
+    ] {
+        let mut sim = Sim::booted();
+        sim.close(intent.clone());
+        sim.drive();
+        assert_eq!(plugins_released(&sim), released, "{intent:?}");
+    }
+}
+
+/// The plugins' owner's answer is part of the close: it is not over until
+/// their terminals are let go of.
+#[test]
+fn a_workspace_s_close_is_not_over_until_its_plugins_are_released() {
+    let mut sim = Sim::booted();
+    sim.close(close_workspace());
+    sim.drive_leaving(&|cmd| matches!(cmd, Cmd::ReleasePlugins { .. }));
+    assert!(!sim.state.ops.is_empty(), "it waits for the plugins' release");
+    assert_eq!(sim.pending_matching(|cmd| matches!(cmd, Cmd::ReleasePlugins { .. })).len(), 1);
+    sim.drive();
+    assert!(sim.state.ops.is_empty(), "and ends once answered: {:?}", sim.state.ops);
+}
+
+/// A workspace's close restored at boot asks no release of its plugins: no
+/// terminal of this launch was ever theirs. One a past launch sent and never
+/// heard answered is asked again under its own id.
+#[test]
+fn a_workspace_s_close_restored_at_boot_asks_again_only_the_release_it_had_sent() {
+    let close = |commands| Entry {
+        op: OpId(7),
+        workspace: ws(),
+        work: Work::Close {
+            target: Target::Workspace,
+            teams: vec![team("1"), team("r")],
+            panes: vec![PaneId(1), PaneId(2), PaneId(3)],
+            consent: Consent::default(),
+            removals: vec![],
+            space: None,
+        },
+        joined: vec![],
+        commands,
+        done: vec![],
+    };
+    let mut sim = Sim::booted_with(deck(), vec![close(vec![])]);
+    sim.drive();
+    assert!(sim.state.ops.is_empty(), "the close ran to its end: {:?}", sim.state.ops);
+    assert_eq!(plugins_released(&sim), vec![]);
+
+    // Sent after a pane's release that was answered: it keeps its place.
+    let journaled = |index, cmd, settled| crate::domain::journal::Sent {
+        command: crate::domain::command::Command { id: CommandId { op: OpId(7), index }, cmd },
+        settled,
+        rejected: None,
+    };
+    let sent = CommandId { op: OpId(7), index: 1 };
+    let answered = journaled(0, Cmd::Release { workspace: ws(), pane: PaneId(1), in_place: false }, true);
+    let unanswered = journaled(1, Cmd::ReleasePlugins { workspace: ws() }, false);
+    let mut sim = Sim::booted_with(deck(), vec![close(vec![answered, unanswered])]);
+    let due: Vec<CommandId> = sim.pending_matching(|cmd| matches!(cmd, Cmd::ReleasePlugins { .. })).into_iter().map(|due| due.id).collect();
+    assert_eq!(due, vec![sent], "under its own id");
+    sim.drive();
+    assert!(sim.state.ops.is_empty(), "the close ran to its end: {:?}", sim.state.ops);
+    assert_eq!(plugins_released(&sim), vec![ws()], "asked once");
+}
+
 #[test]
 fn retire_that_is_never_answered_holds_a_close_only_until_its_timer() {
     let mut sim = Sim::booted();
@@ -4482,6 +4589,7 @@ fn every_due() -> Vec<Due> {
         Cmd::ReportBinding { workspace: w(), pane: p(6), op: OpId(3) },
         Cmd::WorktreeNotDeleted { workspace: w(), path: Dir::new("/wt/kd-app-1"), reason: "busy".into() },
         Cmd::Fork { workspace: w(), pane: p(1), source: SessionKey { agent: "cli-a".into(), session: "s-1".into() }, cwd: Dir::new("/repo"), draft: draft() },
+        Cmd::ReleasePlugins { workspace: w() },
     ];
     for cmd in &every {
         match cmd {
@@ -4510,6 +4618,7 @@ fn every_due() -> Vec<Due> {
             | Cmd::PrepareResume { .. }
             | Cmd::DropBuild { .. }
             | Cmd::ReportBinding { .. }
+            | Cmd::ReleasePlugins { .. }
             | Cmd::WorktreeNotDeleted { .. }
             | Cmd::Fork { .. } => {}
         }

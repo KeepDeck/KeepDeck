@@ -3,4 +3,4 @@
 /**
  * Who carries a command out, with its own existing actions.
  */
-export type Owner = "deck" | "boards" | "mail" | "runState" | "notices" | "forkStep";
+export type Owner = "deck" | "boards" | "mail" | "runState" | "notices" | "forkStep" | "plugins";

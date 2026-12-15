@@ -6,7 +6,7 @@ import type { PluginSessions } from "@keepdeck/plugin-api";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { TerminalFact } from "../../ipc/generated/terminal/TerminalFact";
-import { callsOf, useHost } from "../../testing/host/host";
+import { callsOf, commandId, useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
 
 /**
@@ -106,13 +106,34 @@ describe("a plugin's own processes, on the host", () => {
       await host().until("its terminal is freed", t.freed, 15_000);
     });
 
-    it("is freed with the workspace it was started in, though the plugin closes nothing", async () => {
+    it("is freed with the workspace it was started in at the machine's word, though the plugin closes nothing, and the word is answered once it is", async () => {
       const { d, ws, sessions } = await opened();
       const t = await kept(d, sessions);
       await host().until("its program spoke to its terminal", () => t.heard.some((fact) => fact.kind === "launched" && fact.session === t.session), 15_000);
       await closeWorkspace(d, ws);
       await host().until("its terminal is freed", t.freed, 15_000);
+      await host().until("the close is settled", () => d.settled(), 15_000);
       expect(callsOf(host(), "pty_release")).toEqual([{ session: t.session }]);
+      // The machine's command came first, the release next, and the
+      // command's answer once the release was answered — sent again, while
+      // a snapshot still shows it due, with the same outcome.
+      const id = commandId(host(), "releasePlugins");
+      const tape = host().tape;
+      const heard = tape.findIndex(({ way, line }) => way === "← host" && line.includes('"kind":"releasePlugins"'));
+      const releasing = tape.findIndex(({ way, line }) => way === "page →" && line.includes('"cmd":"pty_release"'));
+      const answers = tape.flatMap(({ way, line }, at) => {
+        if (way !== "page →" || !line.includes('"cmd":"lifecycle_applied"')) return [];
+        const args: unknown = Reflect.get(JSON.parse(line), "args");
+        return typeof args === "object" && args !== null && JSON.stringify(Reflect.get(args, "id")) === id ? [{ at, outcome: JSON.stringify(Reflect.get(args, "outcome")) }] : [];
+      });
+      const call = String(Reflect.get(JSON.parse(tape[releasing].line), "id"));
+      const freedAt = tape.findIndex(({ way, line }) => way === "← host" && line.startsWith(`{"id":${call},`));
+      expect(heard).toBeGreaterThanOrEqual(0);
+      expect(heard).toBeLessThan(releasing);
+      expect(answers.length).toBeGreaterThanOrEqual(1);
+      expect(new Set(answers.map(({ outcome }) => outcome))).toEqual(new Set([JSON.stringify({ kind: "applied", revision: null })]));
+      expect(freedAt).toBeGreaterThan(releasing);
+      expect(answers[0].at).toBeGreaterThan(freedAt);
     });
   });
 });
