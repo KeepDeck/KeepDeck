@@ -186,6 +186,15 @@ export function commandsHeardById(host: Pick<Host, "tape">, kind: string, mark =
   return [...heard.values()];
 }
 
+/** Every second measure of a pane's start the page heard from `mark` on —
+ * one taken with the permit in hand — with its id. */
+export function afterMeasuresHeard(host: Pick<Host, "tape">, mark = 0): { id: unknown; cmd: object }[] {
+  return commandsHeardById(host, "measure", mark).filter(({ cmd }) => {
+    const pass = field(cmd, "pass");
+    return typeof pass === "object" && pass !== null && field(pass, "kind") === "after";
+  });
+}
+
 /** Every machine command of `kind` the page heard from `mark` on, once
  * each, in the order they first came. */
 export function commandsHeard(host: Pick<Host, "tape">, kind: string, mark = 0): unknown[] {

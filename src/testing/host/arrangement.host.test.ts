@@ -15,7 +15,7 @@ import type { StageArea } from "../../ipc/generated/terminal/StageArea";
 import { tileAskOf, type StageFrame } from "../../presentation/stage/frameKey";
 import { maximizedOn } from "../../presentation/stage/unhide";
 import { boxOf, deckOnDisk, quitAfter, startDeck, type Deck } from "./deck";
-import { answersTo, callsOf, commandsHeard, commandsHeardById, outcomeOf, repliedTo, useHost } from "./host";
+import { afterMeasuresHeard, answersTo, callsOf, commandsHeard, outcomeOf, repliedTo, useHost } from "./host";
 import { STUB_AGENT } from "./stubPlugin";
 import { displayed, laid } from "./terminals";
 
@@ -230,7 +230,7 @@ describe("a tile's size, on the host", () => {
   const secondMeasure = () => host().hold({ heard: '"pass":{"kind":"after"' });
   /** The second measure the page heard from `mark` on: its id. */
   const secondMeasureId = (mark: number) => {
-    const after = commandsHeardById(host(), "measure", mark).filter(({ cmd }) => JSON.stringify(Reflect.get(cmd, "pass")) === '{"kind":"after"}');
+    const after = afterMeasuresHeard(host(), mark);
     expect(after).toHaveLength(1);
     return after[0].id;
   };
@@ -394,6 +394,12 @@ describe("a tile's size, on the host", () => {
 
     await enterTeamOf(d, ws, panes[0]);
     for (const paneId of panes) await shownInItsTile(d, paneId);
+
+    // Closed, each lets go of its plan with its process.
+    const consent = await d.consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } });
+    expect((await d.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
+    await host().until("the workspace closed, the machine settled", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0 && d.settled(), 30_000);
+    expect(panes.filter((paneId) => d.holdsPlan(paneId))).toEqual([]);
   });
 
   it("starts sixteen agents on tiles that hold no whole cell at the floor of one cell, shows none of their views, and resizes each once its tile holds one", async () => {

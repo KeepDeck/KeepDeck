@@ -250,7 +250,7 @@ describe("a rejected resume the person asked for, on the host", () => {
     expect(d.pane(paneId).session?.id).toBe(session);
   });
 
-  it("is retried once just the same when a signal ended it: no code is no clean end", async () => {
+  it("is retried once just the same when its end is reported with no code, as a signal's is: no code is no clean end", async () => {
     const { d, paneId, session, launched } = await askedBack({ rejectResumes: 1 });
     expect(await exitedSilently(d, paneId, launched + 1, null)).toBe(true);
     await host().until("resumed again, and up", () => d.launches(paneId).length === launched + 2 && d.slot(paneId) === "live", 15_000);
@@ -335,6 +335,7 @@ describe("a plan that failed to build, on the host", () => {
   }
 
   it("offers Retry on the card of a remote agent whose plan fails as the deck comes back, and starts it from there", async () => {
+    // Its launches are counted across the app's lives: one before the quit.
     const { paneId } = await quitAfter(
       host(),
       async (d) => {
@@ -352,10 +353,10 @@ describe("a plan that failed to build, on the host", () => {
     // its marker still says of its rising.
     const card = () => paneBody(d.workspace(), d.pane(paneId), { agentAvailable: true, hasPlan: d.holdsPlan(paneId), planFailed: view().planFailed[paneId] !== undefined });
     expect(card()).toBe("plan-failed");
-    expect(d.launches(paneId)).toEqual([]);
+    expect(d.launches(paneId)).toHaveLength(1);
     d.stub.spawnPlanFails = null;
     d.runtime.orchestrator.retryPlanBuild(paneId, view().planFailed[paneId]);
-    await host().until("it starts", () => d.launches(paneId).length === 1 && d.slot(paneId) === "live", 15_000);
+    await host().until("it starts", () => d.launches(paneId).length === 2 && d.slot(paneId) === "live", 15_000);
     expect(card()).toBe("terminal");
   });
 

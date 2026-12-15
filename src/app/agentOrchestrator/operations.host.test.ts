@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
-import { callsOf, commandsHeard, commandsHeardById, outcomeOf, useHost } from "../../testing/host/host";
+import { afterMeasuresHeard, callsOf, commandsHeard, outcomeOf, useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
 
 /**
@@ -161,7 +161,7 @@ describe("an agent's operations on the host", () => {
     await host().until("let go of and remounted", () => d.slot(paneId) === "none" && epoch(d, paneId) > before);
     await measuring.caught;
     expect(d.launches(paneId)).toHaveLength(1);
-    const after = commandsHeardById(host(), "measure", mark).filter(({ cmd }) => JSON.stringify(Reflect.get(cmd, "pass")) === '{"kind":"after"}');
+    const after = afterMeasuresHeard(host(), mark);
     expect(after).toHaveLength(1);
     // While the measure is on its way, the shell stands in no settled
     // window's view: nothing opens.
@@ -316,20 +316,30 @@ describe("an agent's operations on the host", () => {
     expect(d.pane(paneId).session?.id).toBe(session);
   });
 
-  it("resumes an agent once though the page's answers to its start are lost on the way: each is sent again until the machine has it", async () => {
+  it("resumes an agent once though the page's answer to its open is lost on the way: it is sent again until the machine has it", async () => {
     const d = await open();
     const { ws, paneId, session } = await d.agentUp();
     await d.runtime.orchestrator.suspend(ws.id, paneId);
     await host().until("suspended", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none");
     const mark = host().tape.length;
-    const lost = () => host().tape.slice(mark).filter(({ line }) => line.includes('"cmd":"lifecycle_applied","failed"')).length;
-    const restore = host().fail("lifecycle_applied");
+    // The open reaches the page only once every answer to the machine
+    // fails on its way.
+    const opening = host().hold({ heard: '"kind":"openPane"' });
     expect(await d.runtime.orchestrator.resume(ws.id, paneId)).toMatchObject({ kind: "resuming" });
-    await host().until("an answer lost on its way", () => lost() > 0, 15_000);
+    await opening.caught;
+    const restore = host().fail("lifecycle_applied");
+    const lostAt = host().tape.length;
+    const lost = () => host().tape.slice(lostAt).filter(({ line }) => line.includes('"cmd":"lifecycle_applied","failed"')).length;
+    const handedOff = () => callsOf(host(), "lifecycle_applied", lostAt).filter((args) => JSON.stringify(args).includes('"kind":"handedOff"'));
+    opening.release();
+    await host().until("opened, its answer lost on the way", () => d.launches(paneId).length === 2 && lost() > 0, 15_000);
+    expect(handedOff()).toEqual([]);
     restore();
     await host().until("back in its conversation", backUp(d, paneId, 2), 15_000);
-    expect(d.pane(paneId).session?.id).toBe(session);
     await host().until("settled", () => d.settled());
+    // The open's answer, sent again; the open itself, once.
+    expect(handedOff()).toHaveLength(1);
+    expect(d.pane(paneId).session?.id).toBe(session);
     expect(commandsHeard(host(), "openPane", mark)).toHaveLength(1);
     expect(callsOf(host(), "pty_open", mark)).toHaveLength(1);
   });
