@@ -3,6 +3,7 @@ import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
 import type { CommandOwner } from "../lifecycleSnapshot";
 import { createMailOwner } from "./mail";
 import { createNoticesOwner } from "./notices";
+import { createPluginsOwner } from "./plugins";
 
 describe("the notices' owner", () => {
   it("leaves one notice per worktree a cleanup could not delete, replaced rather than stacked", async () => {
@@ -28,5 +29,24 @@ describe("the mail's owner", () => {
     await carry(owner, { kind: "retainPanes", panes: ["pane-1", "pane-3"] });
     expect(mail.retain).toHaveBeenCalledWith(new Set(["pane-1", "pane-3"]));
     expect((await carry(owner, { kind: "forgetBoards", workspace: "ws-a" })).kind).toBe("rejected");
+  });
+});
+
+describe("the plugins' owner", () => {
+  it("lets go of the terminals the plugins kept in a forgotten workspace, saying whether there were any", async () => {
+    const kept = new Set(["ws-a"]);
+    const releaseWorkspace = vi.fn(async (workspace: string) => kept.delete(workspace));
+    const owner = createPluginsOwner({ releaseWorkspace });
+    expect(await carry(owner, { kind: "releasePlugins", workspace: "ws-a" })).toEqual({ kind: "applied", revision: null });
+    expect(releaseWorkspace).toHaveBeenCalledWith("ws-a");
+    // Asked again — after a relaunch, or a repeat — it finds none.
+    expect(await carry(owner, { kind: "releasePlugins", workspace: "ws-a" })).toEqual({ kind: "unchanged", revision: null });
+    expect((await carry(owner, { kind: "forgetPaneMail", workspace: "ws-a", pane: "pane-2" })).kind).toBe("rejected");
+    expect(releaseWorkspace).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not hide a terminal it could not let go of: the failure is the command's", async () => {
+    const owner = createPluginsOwner({ releaseWorkspace: () => Promise.reject(new Error("the core is gone")) });
+    await expect(carry(owner, { kind: "releasePlugins", workspace: "ws-a" })).rejects.toThrow("the core is gone");
   });
 });

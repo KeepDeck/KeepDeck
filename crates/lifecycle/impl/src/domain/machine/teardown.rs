@@ -506,8 +506,9 @@ fn after_stop(state: &mut State, id: OpId) {
 /// process — the slot a next launch of the pane would find taken, whatever
 /// state the process left it in. Keyed by the pane: a slot can hold no
 /// session (a launch cancelled at the start boundary), and none of its panes
-/// gets a new one while this lives. A pane of a past launch has nothing held
-/// in this one.
+/// gets a new one while this lives. A workspace it forgets lets go of the
+/// terminals its plugins kept too, their sessions over with the rest. A pane
+/// or a plugin of a past launch has nothing held in this one.
 fn release(state: &mut State, id: OpId) {
     let Some(op) = state.ops.get_mut(&id) else { return };
     let workspace = op.workspace.clone();
@@ -517,8 +518,12 @@ fn release(state: &mut State, id: OpId) {
     }
     // A teardown that keeps its rows replaces its pane's process in place.
     let in_place = teardown.strategy().rows == Rows::Keep;
+    let plugins = teardown.strategy().forget == Forget::Workspace;
     for pane in teardown.panes.clone() {
         op.send(Cmd::Release { workspace: workspace.clone(), pane, in_place });
+    }
+    if plugins {
+        op.send(Cmd::ReleasePlugins { workspace });
     }
 }
 

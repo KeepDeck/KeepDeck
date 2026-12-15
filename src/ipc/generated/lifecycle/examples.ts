@@ -712,6 +712,17 @@ export const dues: Due[] = [
       "op": 1
     },
     "owner": "forkStep"
+  },
+  {
+    "cmd": {
+      "kind": "releasePlugins",
+      "workspace": "ws-a"
+    },
+    "id": {
+      "index": 27,
+      "op": 1
+    },
+    "owner": "plugins"
   }
 ];
 

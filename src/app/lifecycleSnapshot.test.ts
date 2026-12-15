@@ -19,7 +19,7 @@ function at(version: number, commands: Due[], forgotten = versioned.snapshot.for
 function owners(outcome: (due: Due) => Promise<Outcome> = () => Promise.resolve(APPLIED)) {
   const carried: Due[] = [];
   const owner = { carry: vi.fn((due: Due) => (carried.push(due), outcome(due))) };
-  const every: CommandOwners = { deck: owner, mail: owner, runState: owner, notices: owner, forkStep: owner };
+  const every: CommandOwners = { deck: owner, mail: owner, runState: owner, notices: owner, forkStep: owner, plugins: owner };
   return { every, carried, owner };
 }
 
