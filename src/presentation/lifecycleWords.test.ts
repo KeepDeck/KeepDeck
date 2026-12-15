@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TEAM_FULL_MESSAGE } from "../domain/deck";
 import type { NoAnswer, OwnerRefusal, Refusal, Standing } from "../domain/lifecycle";
-import { intentOutcomeText, noAnswerText, ownerRefusalText, refusalText, standingNotice } from "./lifecycleWords";
+import { intentOutcomeText, noAnswerText, ownerRefusalText, refusalText, standingNotice, wakeFailedText } from "./lifecycleWords";
 import { sessionHeldText } from "./resumeWords";
 
 const refusals: Refusal[] = [
@@ -27,6 +27,14 @@ const refusals: Refusal[] = [
 const silences: NoAnswer[] = [{ kind: "unavailable" }, { kind: "unknown" }];
 
 describe("the lifecycle's words", () => {
+  it("say a failed wake's plan by the why its build gave, and by their own words when it gave a blank one", () => {
+    expect(wakeFailedText("plan", "the transcript store moved")).toBe("the transcript store moved");
+    const own = wakeFailedText("plan", null);
+    expect(own.trim()).not.toBe("");
+    expect(wakeFailedText("plan", "")).toBe(own);
+    expect(wakeFailedText("plan", " \n ")).toBe(own);
+  });
+
   it("say each refusal kind in its own sentence, borrowed from no other", () => {
     const said = refusals.map(refusalText);
     expect(said.every((text) => text.trim().length > 0)).toBe(true);

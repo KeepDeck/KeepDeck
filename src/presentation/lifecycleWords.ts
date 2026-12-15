@@ -105,11 +105,12 @@ export function intentOutcomeText(outcome: IntentOutcome): string | null {
 }
 
 /** What the card of a wake by request that failed says, by what of it
- * failed: for its plan, its attempt's own why when the build gave one. */
+ * failed: for its plan, its attempt's own why when the build gave one that
+ * says anything — a blank one is no why. */
 export function wakeFailedText(failed: WakeFailure, why: string | null): string {
   switch (failed) {
     case "plan":
-      return why ?? "Its resume plan could not be prepared.";
+      return why !== null && why.trim() !== "" ? why : "Its resume plan could not be prepared.";
     case "folder":
       return "Its folder could not be looked at.";
     case "folderGone":
