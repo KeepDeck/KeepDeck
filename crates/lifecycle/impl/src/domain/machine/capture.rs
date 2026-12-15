@@ -186,7 +186,9 @@ fn team_in(state: &State, workspace: &WorkspaceId, team: &TeamId) -> bool {
 /// Why an additive operation may not land on `team`, if it may not: where
 /// the team and its workspace stand. The snapshot's add-member gate reads
 /// the same rule. A team still being made, or waiting for its Retry, takes
-/// members: they start once it stands.
+/// members: they start once it stands — unless a fork not bound yet makes
+/// it. That team is the fork's, taken back whole if the fork is, so it
+/// takes nobody else until the fork is bound.
 pub fn landing_blocked(state: &State, workspace: &WorkspaceId, team: &TeamId) -> Option<Refusal> {
     if !team_in(state, workspace, team) {
         return Some(Refusal::NotFound);
@@ -197,6 +199,7 @@ pub fn landing_blocked(state: &State, workspace: &WorkspaceId, team: &TeamId) ->
     match snapshot::team_phase(state, team) {
         None => Some(Refusal::NotFound),
         Some(TeamPhase::Leaving | TeamPhase::TearingDown | TeamPhase::Owed) => Some(Refusal::TargetLeaving),
+        Some(TeamPhase::Creating | TeamPhase::Failed | TeamPhase::Live) if create::unbound_fork_makes(state, team) => Some(Refusal::Busy),
         Some(TeamPhase::Creating | TeamPhase::Failed | TeamPhase::Live) => None,
     }
 }

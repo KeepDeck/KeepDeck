@@ -268,7 +268,17 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
             Kind::Create(Box::new(create))
         }
         Work::Fork { pane, source, team, ticket, discard } => {
-            let made = team.as_ref().map(|team| {
+            // A build before this one let others land on a team its fork had
+            // not bound. Standing in its folder with one of them, the team is
+            // theirs now: the fork gives it up — its checkout and branch with
+            // it — and takes back only its own pane and what its hook made.
+            // One with no folder yet has no work of theirs in it and goes
+            // whole, as the fork's.
+            let shared = team.as_ref().is_some_and(|team| {
+                state.world.teams.get(team).is_some_and(|row| matches!(row.at, TeamAt::Attached { .. }))
+                    && state.world.members(team).iter().any(|member| member != pane)
+            });
+            let made = team.as_ref().filter(|_| !shared).map(|team| {
                 let mut create = Create::new(team.clone(), Draft(serde_json::Value::Null), Site::Root, Vec::new(), None, true);
                 create.ticket = ticket.clone();
                 create.created = true;

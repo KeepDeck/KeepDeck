@@ -320,6 +320,15 @@ pub fn touched_teams(op: &Op) -> Vec<TeamId> {
     }
 }
 
+/// Whether a fork not bound yet makes `team`: until it is bound, a fork
+/// that does not finish takes back the team made for it whole.
+pub fn unbound_fork_makes(state: &State, team: &TeamId) -> bool {
+    state.ops.values().any(|op| match &op.kind {
+        Kind::Fork(fork) => fork.stage != ForkStage::Finishing && fork.create.as_ref().is_some_and(|create| &create.team == team),
+        _ => false,
+    })
+}
+
 /// The conversation an operation holds for a resume, while it goes.
 pub fn reserves(op: &Op) -> Option<&SessionKey> {
     match &op.kind {
@@ -1344,8 +1353,9 @@ fn hook_settled(op: &Op, fork: &Fork) -> bool {
 }
 
 /// The panes a fork taken back removes: its own, and — when the rows of the
-/// team made for it go — every member that team took while the fork ran,
-/// for the deck removes the team whole.
+/// team made for it go — every member that team took before the fork was
+/// bound, for the deck removes the team whole. None lands on it now until
+/// then; a fork restored from a build that let them in may find some.
 fn undone_panes(state: &State, fork: &Fork, made_team: Option<&TeamId>) -> Vec<PaneId> {
     let mut panes = vec![fork.pane];
     if let Some(team) = made_team.filter(|_| fork.added) {
@@ -1357,7 +1367,7 @@ fn undone_panes(state: &State, fork: &Fork, made_team: Option<&TeamId>) -> Vec<P
 /// A fork that did not finish takes back all it made, once its hook has
 /// really ended and nothing of its launch runs: both discard lists, the
 /// worktree of the team made for it, its rows on the deck — and with the
-/// team made for it, every member that team took meanwhile.
+/// team made for it, every member that team took before the fork was bound.
 fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
     let saved = state.saved;
     take_to_boundary(state, id);
