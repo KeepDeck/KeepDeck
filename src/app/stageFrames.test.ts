@@ -267,6 +267,26 @@ describe("prepare", () => {
     expect(prepared()).toEqual({ kind: "ready" });
   });
 
+  it("waits for nothing, before the machine took this page's deck too, when the next deck asks no frame the deck shown does not", async () => {
+    const door = frameDoor();
+    const deck = rig(ONE, door.door);
+    await flush();
+    const next = after(ONE, { type: "renamePane", wsId: "ws-1", paneId: "pane-1", name: "Build" });
+    expect(askIn(next, "ws-1")).toEqual(askIn(ONE, "ws-1"));
+    const prepared = settled<Prepared>(deck.frames.prepare(next));
+    await Promise.resolve();
+    expect(prepared()).toEqual({ kind: "ready" });
+    expect(door.calls).toEqual([]);
+
+    // A team renewed is asked for all the same, once the machine took the deck.
+    const renewing = settled<Prepared>(deck.frames.prepare(next, { team: "team-1", rev: 1 }));
+    await flush();
+    expect(renewing()).toBeUndefined();
+    deck.hear(HANDSHAKE);
+    await flush();
+    expect(renewing()).toEqual({ kind: "ready" });
+  });
+
   it("answers the door's fault, and the frames stay as they were", async () => {
     const door = frameDoor();
     const deck = await filled(ONE, door.door);
