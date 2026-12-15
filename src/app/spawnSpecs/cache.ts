@@ -7,6 +7,7 @@
  * its build is in flight must make that build land nowhere).
  */
 import type { ResumeOrigin } from "../../domain/agents";
+import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { BuiltPlan } from "./plan";
 import type { SpawnPlan } from "./plans";
 
@@ -45,6 +46,11 @@ const failed = new Set<string>();
  * result after a newer manual/fresh decision. */
 const buildGenerations = new Map<string, number>();
 
+/** The machine's command each pane's plan was built for, when the machine
+ * asked for it: what the machine's open names the plan by. It goes with the
+ * plan — replaced, dropped, or about to be by a later build. */
+const planCommands = new Map<string, CommandId>();
+
 /**
  * Who to tell when the answer to "what does this pane run" changes.
  *
@@ -76,12 +82,16 @@ function reserveBuild(paneId: string): number {
   const generation = (buildGenerations.get(paneId) ?? 0) + 1;
   buildGenerations.set(paneId, generation);
   pending.add(paneId);
+  planCommands.delete(paneId);
   return generation;
 }
 
+/** Build `paneId`'s plan and install it, unless a later build or a drop
+ * came first — for the machine's command `plan`, when it asked. */
 export async function buildAndCache(
   paneId: string,
   build: () => Promise<BuiltPlan>,
+  plan?: CommandId,
 ): Promise<boolean> {
   const generation = reserveBuild(paneId);
   try {
@@ -91,6 +101,7 @@ export async function buildAndCache(
     if (buildGenerations.get(paneId) !== generation) return false;
     pending.delete(paneId);
     specs.set(paneId, built.plan);
+    if (plan) planCommands.set(paneId, plan);
     failed.delete(paneId);
     // The plan's on-disk half, and only now: the generation check above is
     // the OTHER half of "is this plan settled", and a build it discards must
@@ -123,6 +134,7 @@ export async function buildAndCache(
  * path after a dead resume). */
 export function dropPaneSpawnSpec(paneId: string): void {
   specs.delete(paneId);
+  planCommands.delete(paneId);
   pending.delete(paneId);
   failed.delete(paneId);
   buildGenerations.set(paneId, (buildGenerations.get(paneId) ?? 0) + 1);
@@ -132,6 +144,13 @@ export function dropPaneSpawnSpec(paneId: string): void {
   // and a build that loses its generation never leaves `pending` — the pane
   // would be skipped by every later sweep.
   notifySpecs();
+}
+
+/** The machine's command the pane's plan was built for, while that plan is
+ * the pane's and no later build is under way: none for a plan the page
+ * built by itself. */
+export function planCommandOf(paneId: string): CommandId | null {
+  return planCommands.get(paneId) ?? null;
 }
 
 /** The cached plan, if any (no building) — for the binding effect. */
@@ -177,6 +196,7 @@ export function peekPanePlanError(paneId: string): boolean {
 export function clearPanePlanError(paneId: string): void {
   failed.delete(paneId);
   pending.delete(paneId);
+  planCommands.delete(paneId);
   buildGenerations.set(paneId, (buildGenerations.get(paneId) ?? 0) + 1);
   // Last, so a listener that reacts by rebuilding sees the invalidation it
   // is reacting to rather than the generation it is about to replace.
@@ -191,6 +211,7 @@ export function resetPaneSpawnSpecs(): void {
   pending.clear();
   failed.clear();
   buildGenerations.clear();
+  planCommands.clear();
   specListeners.clear();
 }
 

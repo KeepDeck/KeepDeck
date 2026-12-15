@@ -22,6 +22,8 @@ import {
   peekPaneSpawnSpec,
   resumeDiedSilently,
   buildLivePaneSpec,
+  buildStartPlan,
+  planCommandOf,
 } from ".";
 // Straight from the module: the barrel deliberately does not carry it.
 import { peekPanePlanError, resetPaneSpawnSpecs } from "./cache";
@@ -400,6 +402,50 @@ describe("the plan builders — live pane, resume, fork", () => {
       resumeOf: "old-id",
       resumeOrigin: "manual",
     });
+  });
+
+  it("builds a plan for the machine's command, names it by that command, and says what it came to", async () => {
+    const facts = { paneId: "pane-4", workspace: W1, cwd: "/repo" };
+    const asked = { op: 5, index: 0 };
+    const resume = { sessionId: "old-id", origin: "restore" as const, retry: false };
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, null, asked)).toBe("unavailable");
+    const spawnOnly = pluginRegistries.agents.add("test-plugin", { ...adopting, hooks: { "spawn.plan": adopting.hooks?.["spawn.plan"] } });
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, resume, asked)).toBe("unsupported");
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, null, asked)).toBe("ready");
+    expect(planCommandOf("pane-4")).toEqual(asked);
+    spawnOnly.dispose();
+    register(adopting);
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, resume, { op: 6, index: 0 })).toBe("ready");
+    expect(peekPaneSpawnSpec("pane-4")?.args).toEqual(["--resume", "old-id"]);
+    expect(planCommandOf("pane-4")).toEqual({ op: 6, index: 0 });
+    // A plan the page builds by itself is no command's.
+    await buildResumeSpec(plugins, "claude", facts, ctx, "old-id", "manual");
+    expect(planCommandOf("pane-4")).toBeNull();
+    dropPaneSpawnSpec("pane-4");
+  });
+
+  it("says a plan the machine asked for failed, or was overtaken before it was delivered", async () => {
+    let release: (() => void) | undefined;
+    register({
+      ...adopting,
+      hooks: {
+        "resume.plan": async (input, output) => {
+          if (input.sessionId === "gone") throw new Error("the transcript store moved");
+          await new Promise<void>((resolve) => (release = resolve));
+          output.args = ["--resume", input.sessionId];
+        },
+      },
+    });
+    const facts = { paneId: "pane-5", workspace: W1, cwd: "/repo" };
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, { sessionId: "gone", origin: "manual", retry: false }, { op: 7, index: 0 })).toBe("failed");
+    const building = buildStartPlan(plugins, "claude", facts, ctx, { sessionId: "old-id", origin: "manual", retry: false }, { op: 8, index: 0 });
+    await vi.waitFor(() => {
+      if (!release) throw new Error("hook not entered yet");
+    });
+    dropPaneSpawnSpec("pane-5");
+    present(release, "the held resume hook")();
+    expect(await building).toBe("superseded");
+    expect(planCommandOf("pane-5")).toBeNull();
   });
 
   it("does not install an async resume plan invalidated while it was building", async () => {

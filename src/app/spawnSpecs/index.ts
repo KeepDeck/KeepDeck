@@ -6,6 +6,8 @@
  * through the agent's hook, [`./cache`] remembers it per pane.
  */
 import type { ResumeOrigin } from "../../domain/agents";
+import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
+import { sameCommand } from "../lifecycleSnapshot";
 import type { SpawnPlanContext } from "./plans";
 import {
   paneHasProcess,
@@ -29,6 +31,7 @@ import {
   hasPaneSpawnSpec,
   isPaneSpawnSpecPending,
   peekPanePlanError,
+  planCommandOf,
 } from "./cache";
 import { buildPlan, findAgent, type DeclaredDiscard, type PaneSpawnFacts } from "./plan";
 import { errorMessage } from "@keepdeck/plugin-api";
@@ -48,6 +51,7 @@ export {
   markPaneResumeOrigin,
   peekPanePlanError,
   peekPaneSpawnSpec,
+  planCommandOf,
   subscribeSpawnSpecs,
 } from "./cache";
 export type {
@@ -122,6 +126,35 @@ export async function buildResumeSpec(
       retry,
     }),
   );
+}
+
+/** What a plan the machine asked for came to: built and delivered for its
+ * command; no agent to build it; an agent that cannot resume; a build that
+ * failed; or one a later build or a drop overtook. */
+export type StartPlanBuilt = "ready" | "unavailable" | "unsupported" | "failed" | "superseded";
+
+/** Build `facts.paneId`'s plan for the machine's command `plan`: fresh, or
+ * resuming a conversation. Ready only once it is built and delivered for
+ * that command, with nothing overtaking it in between. A throwing hook is
+ * the build's failure, said in the log. */
+export async function buildStartPlan(
+  plugins: SpawnPluginAccess,
+  agentType: string,
+  facts: PaneSpawnFacts,
+  ctx: SpawnPlanContext,
+  resume: { sessionId: string; origin: ResumeOrigin; retry: boolean } | null,
+  plan: CommandId,
+): Promise<StartPlanBuilt> {
+  const agent = findAgent(plugins, agentType);
+  if (!agent) return "unavailable";
+  if (resume && !contributionSupportsResume(agent.entry)) return "unsupported";
+  try {
+    await buildAndCache(facts.paneId, () => buildPlan(plugins, agent, facts, ctx, resume ? { kind: "resume", ...resume } : undefined), plan);
+  } catch (error) {
+    log.error("web:agents", `${facts.paneId} plan build failed: ${errorMessage(error)}`);
+    return "failed";
+  }
+  return sameCommand(planCommandOf(facts.paneId), plan) ? "ready" : "superseded";
 }
 
 /** Build and cache a FORK plan for a pane about to be minted: the agent's
