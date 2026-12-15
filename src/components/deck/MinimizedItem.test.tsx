@@ -172,6 +172,17 @@ describe("MinimizedItem", () => {
     act(() => button.blur());
   });
 
+  it("listens for no scroll once its workspace goes off screen under the cursor", () => {
+    const button = present(document.querySelector<HTMLButtonElement>(".minimized"), "the .minimized element");
+    act(() => button.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    const removed = vi.spyOn(window, "removeEventListener");
+
+    render({ paneId: "pane-1", title: "A deliberately long agent title", label: "Show A deliberately long agent title", active: false, onClick });
+
+    expect(removed).toHaveBeenCalledWith("scroll", expect.any(Function), true);
+    removed.mockRestore();
+  });
+
   it("shows the same details immediately for keyboard focus", () => {
     const button = present(document.querySelector<HTMLButtonElement>(".minimized"), "the .minimized element");
     act(() => button.focus());
@@ -216,48 +227,6 @@ describe("MinimizedItem", () => {
 
     expect(onClick).toHaveBeenCalledOnce();
     expect(document.querySelector("[role='tooltip']")).toBeNull();
-  });
-
-  it("tells the pointer coming onto it and leaving — by moving off, or by its list scrolling away — and nothing while its workspace is off screen", () => {
-    const onHover = vi.fn();
-    const props = { paneId: "pane-1", title: "Claude 1", label: "Show Claude 1", onClick, onHover };
-    render({ ...props, active: true });
-    const button = present(document.querySelector<HTMLButtonElement>(".minimized"), "the .minimized element");
-    act(() => button.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
-    expect(onHover.mock.calls).toEqual([[true]]);
-    act(() => button.dispatchEvent(new MouseEvent("mouseout", { bubbles: true })));
-    expect(onHover.mock.calls).toEqual([[true], [false]]);
-
-    onHover.mockClear();
-    act(() => button.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
-    act(() => present(button.parentElement, "the chip's container").dispatchEvent(new Event("scroll", { bubbles: false })));
-    expect(onHover.mock.calls).toEqual([[true], [false]]);
-
-    onHover.mockClear();
-    render({ ...props, active: false });
-    act(() => button.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
-    expect(onHover).not.toHaveBeenCalledWith(true);
-  });
-
-  it("tells the pointer gone when the chip goes from under it, or its workspace goes off screen — no leave to hear — and nothing when it was not on it", () => {
-    const onHover = vi.fn();
-    const props = { paneId: "pane-1", title: "Claude 1", label: "Show Claude 1", onClick, onHover };
-    render({ ...props, active: true });
-    const chip = () => present(document.querySelector<HTMLButtonElement>(".minimized"), "the .minimized element");
-    act(() => chip().dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
-    render({ ...props, active: false });
-    expect(onHover.mock.calls).toEqual([[true], [false]]);
-
-    onHover.mockClear();
-    render({ ...props, active: true });
-    act(() => chip().dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
-    act(() => root.render(createElement("div")));
-    expect(onHover.mock.calls).toEqual([[true], [false]]);
-
-    onHover.mockClear();
-    render({ ...props, active: true });
-    act(() => root.render(createElement("div")));
-    expect(onHover).not.toHaveBeenCalled();
   });
 
   it("names its one act as it is given — Show — and draws no Restore and no arrow up", () => {

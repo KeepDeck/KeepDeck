@@ -24,7 +24,6 @@ export { createUsageManager, type UsageManager } from "./usageManager";
 export { createFileOpenManager, type FileOpenManager } from "./fileOpenManager";
 export { createNotificationCenter, type NotificationCenter, type NotifyInput } from "./notificationCenter";
 export { createHintChannel, type HintChannel } from "./hintChannel";
-export { createTrayPreview, type TrayPreview } from "./trayPreview";
 export { createStageGesture, type StageGesture } from "./stageGesture";
 export { createStageMeasure } from "./stageMeasure";
 export {

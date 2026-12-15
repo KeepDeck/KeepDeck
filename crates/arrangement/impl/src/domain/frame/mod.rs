@@ -17,8 +17,8 @@
 //!   cover the box but for the padding and the gaps.
 //! - ONE LINE, ONE FORM. Boundaries whose forms are equal to the bit are one
 //!   line of the frame.
-//! - A VIEW SAYS WHAT IT CHANGES. Asked with the view the stage shows now, a
-//!   frame names the members whose tiles change: new to the tiles, or
+//! - TWO FRAMES SAY WHAT CHANGES. Of two frames laid in one shape with one
+//!   chrome, the members whose tiles change are those new to the tiles, or
 //!   standing at other edges or with another hole — so a tray's row that
 //!   comes or goes changes every tile.
 //! - AN AREA COUNTS THE CELLS. Asked at the stage's area, with the display's
@@ -66,11 +66,6 @@ pub struct FrameAsk {
     pub team: TeamId,
     pub members: Vec<PaneId>,
     pub view: StageView,
-    /// The view the stage shows the team in now, when the frame is asked of
-    /// a view it would make: the frame then says which tiles change.
-    #[serde(default)]
-    #[ts(optional)]
-    pub was: Option<StageView>,
 }
 
 /// How the stage shows a team: the members it keeps off the grid
@@ -172,12 +167,6 @@ pub struct Frame {
     pub dividers: Vec<Divider>,
     pub corners: Vec<Corner>,
     pub tray: bool,
-    /// Asked with `was`: the members whose tiles change from its frame, in
-    /// the deck's order — a tile new to the frame, or one whose edges or
-    /// hole differ. None otherwise.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub changed: Option<Vec<PaneId>>,
 }
 
 /// The `frames` asked for, in the order asked, as of the arrangement's state
@@ -201,21 +190,9 @@ pub enum FrameRefusal {
 }
 
 /// The frame of the team `ask` names in `shape`, laid with `chrome`'s gap
-/// and padding, each tile's hole inside `chrome`'s border and header — and,
-/// asked with the view it `was` in, the members whose tiles change from the
-/// frame of that view, laid in the same shape with the same chrome.
+/// and padding, each tile's hole inside `chrome`'s border and header.
 pub fn frame(chrome: &Chrome, ask: &FrameAsk, shape: &Shape) -> Frame {
-    let now = lay(chrome, &ask.members, &ask.view, shape);
-    match &ask.was {
-        None => now,
-        Some(was) => {
-            let was = lay(chrome, &ask.members, was, shape);
-            Frame {
-                changed: Some(changed(&was, &now)),
-                ..now
-            }
-        }
-    }
+    lay(chrome, &ask.members, &ask.view, shape)
 }
 
 /// The frames of `asks`, in their order, as of the arrangement's `state`
@@ -314,7 +291,6 @@ pub(super) fn lay(chrome: &Chrome, members: &[PaneId], view: &StageView, shape: 
         dividers,
         corners,
         tray,
-        changed: None,
     }
 }
 

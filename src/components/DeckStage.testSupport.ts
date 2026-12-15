@@ -9,13 +9,11 @@ import {
   createAgentStatusTracker,
   createStageGesture,
   createStageMeasure,
-  createTrayPreview,
   createUsageManager,
   sharedOf,
   shownFrame,
   type AgentStatusTracker,
   type StageGesture,
-  type TrayPreview,
 } from "../app/testing";
 import { AppRuntimeProvider } from "../app/runtimeContext";
 import { createDragManager, DragManagerProvider } from "../ui/dragManager";
@@ -142,23 +140,13 @@ const quietGesture = createStageGesture({
  * stage hands the same one down on every render. */
 const drags = createDragManager();
 
-/** A chip's preview that asks nothing: no show's view comes of a hover, so
- * its door is never knocked on and nothing is drawn. */
-export const quietTrayPreview = (): TrayPreview =>
-  createTrayPreview({
-    stage: { showAsk: () => null },
-    door: () => Promise.reject(new Error("no frame is asked of a quiet preview")),
-    deck: { subscribe: () => () => {} },
-  });
-
 /** The stage under the runtime slice it reads — its panes' activity and
- * ctx%, the tray's preview, a divider's gesture and where a pane is asked
- * to take the keyboard — and the page's drag
- * manager; the team cards read the boards' feed, off here, so no board. */
+ * ctx%, a divider's gesture and where a pane is asked to take the keyboard
+ * — and the page's drag manager; the team cards read the boards' feed, off
+ * here, so no board. */
 export const stageElement = (
   props: ComponentProps<typeof DeckStage>,
   statusTracker: AgentStatusTracker = createAgentStatusTracker(),
-  trayPreview: TrayPreview = quietTrayPreview(),
   stageGesture: StageGesture = quietGesture,
 ) =>
   createElement(
@@ -168,7 +156,6 @@ export const stageElement = (
         statusTracker,
         usageManager: createUsageManager(),
         tasks: boardsOff(),
-        trayPreview,
         stageGesture,
         paneInputFocus: createPaneInputFocusController(),
       },

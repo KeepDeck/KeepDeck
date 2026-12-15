@@ -25,7 +25,6 @@ import { Divider } from "./deck/Divider";
 import { DropPreview, MoveChip } from "./deck/DropPreview";
 import { GestureLabels } from "./deck/GestureLabels";
 import { MinimizedTray, type MinimizedTrayEntry } from "./deck/MinimizedTray";
-import { StagePreview } from "./deck/StagePreview";
 import { TeamCards } from "./deck/TeamCards";
 import { TRAY_LABELS, trayChips, trayEntryLabel, trayRuns, type TrayRun } from "../presentation/trayView";
 import { teamShapeOf } from "../presentation/teamMenuView";
@@ -42,7 +41,6 @@ import { CORNER_WORDS, DIVIDER_WORDS } from "../presentation/arrangementWords";
 import { startFreshAsks, startFreshRolesOf } from "../presentation/startFreshView";
 import { useCarried } from "../app/useRosterAnswers";
 import { useRoleCatalog } from "../app/useRoleCatalog";
-import { useTrayPreview } from "../app/useTrayPreview";
 import { useWindowFocused } from "../app/useWindowFocused";
 import { useDividerDrag } from "../app/useDividerDrag";
 import { useHeaderMove } from "../app/useHeaderMove";
@@ -286,9 +284,6 @@ export function DeckStage({
   // move.
   const carried = useCarried(startFreshAsks(shown, idleBlocked));
   const roles = useRoleCatalog()?.roles ?? NO_ROLES;
-  // What a chip's show would make of the stage, while the pointer rests on
-  // the chip — asked as it comes onto a chip, dropped as it leaves.
-  const { preview, enter, leave } = useTrayPreview();
   // Whether the person is in the window, for every title's keyboard mark.
   const windowFocused = useWindowFocused();
   // A divider's drag, and a corner's, and a tile's move by its header, on
@@ -406,7 +401,6 @@ export function DeckStage({
             label: trayEntryLabel(TRAY_LABELS.show, title, team),
             run,
             onShow,
-            onHover: (on) => (on ? enter(ws.id, pane.id) : leave()),
           };
         };
         const paneById = new Map(ws.panes.map((pane) => [pane.id, pane]));
@@ -565,10 +559,6 @@ export function DeckStage({
                     picture is pinned on this stage. */}
                 {picture !== null && <GestureLabels frame={picture.frame} lines={picture.lines} labelRef={drag.label} />}
               </div>
-              {/* Over the grid, in its box: the stage a chip of this
-                  workspace's shelf would make, while the pointer rests on
-                  it. */}
-              {preview?.workspaceId === ws.id && <StagePreview frame={preview.frame} pane={preview.pane} nameOf={nameOf} />}
               {/* Over the grid, in its box: what a tile's move shows while
                   it lasts on this stage — the tile moved dimmed, and what a
                   release where it is aimed lays. */}

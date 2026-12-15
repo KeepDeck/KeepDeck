@@ -79,7 +79,6 @@ fn the_frame_lays_every_tile_where_the_grid_before_it_did() {
                 hidden: (case.n + 1..=case.n + off).map(PaneId).collect(),
                 maximized: None,
             },
-            was: None,
         };
         // The grid's box starts at the stage's top left; the tray's row,
         // while it shows, is the stage's bottom.

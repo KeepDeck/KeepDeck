@@ -35,13 +35,12 @@ describe("minimizeRefusal", () => {
 
 describe("minimizedAsk", () => {
   it("asks the same team, its members and its maximize as they stand, with the panes off the grid", () => {
-    const asked: FrameAsk = { ...ask(["pane-1", "pane-2", "pane-3", "pane-4"], ["pane-4"]), was: { hidden: [], maximized: null } };
+    const asked = ask(["pane-1", "pane-2", "pane-3", "pane-4"], ["pane-4"]);
 
     expect(minimizedAsk(asked, ["pane-2", "pane-3"])).toEqual({
       team: "team-1",
       members: ["pane-1", "pane-2", "pane-3", "pane-4"],
       view: { hidden: ["pane-4", "pane-2", "pane-3"], maximized: null },
-      was: { hidden: [], maximized: null },
     });
   });
 

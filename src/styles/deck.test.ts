@@ -182,34 +182,6 @@ describe("the bar's height", () => {
   });
 });
 
-describe("a chip's preview", () => {
-  it("stands in the grid's own box, so the frame's lines land where the grid's do", () => {
-    const grid = ruleBody(deck, ".deck__grid");
-    const preview = ruleBody(deck, ".deck__preview");
-    for (const property of ["position", "inset", "padding"]) expect(preview[property], property).toBe(grid[property]);
-  });
-
-  it("covers the stage as it stands — opaque, above the grid's own layers — and is never in the pointer's way", () => {
-    const preview = ruleBody(deck, ".deck__preview");
-    expect(preview["background-color"]).toBe("var(--kd-canvas)");
-    // A starting pane's veil and a find bar stand at 1 in the grid.
-    expect(ruleBody(readStyles("terminal.css"), ".terminal-pane__launching")["z-index"]).toBe("1");
-    expect(ruleBody(readStyles("terminal.css"), ".find-bar")["z-index"]).toBe("1");
-    expect(preview["z-index"]).toBe("1");
-    expect(preview["pointer-events"]).toBe("none");
-  });
-
-  it("marks the agent shown, the tiles that change, and the rest by their rims, in the chrome's tokens", () => {
-    expect(ruleBody(deck, ".deck__preview-tile").border).toBe("1px solid var(--kd-seam-strong)");
-    expect(ruleBody(deck, ".deck__preview-tile--shown")).toEqual({
-      "border-color": "var(--kd-focus)",
-      "background-color": "var(--kd-selected)",
-    });
-    expect(ruleBody(deck, ".deck__preview-tile--changed")).toEqual({ "border-color": "var(--kd-info)" });
-    expect(ruleBody(deck, ".deck__preview-name").color).toBe("var(--kd-text)");
-  });
-});
-
 describe("the breadcrumb", () => {
   it("draws the workspace's name in one box, link or not, so a team opening moves nothing", () => {
     // The name is a span at the cards and a button inside a team; a button
@@ -475,7 +447,7 @@ describe("a move's chip", () => {
 
   it("stands above every layer of the stage", () => {
     const chip = Number(ruleBody(deck, ".deck__move-chip")["z-index"]);
-    for (const layer of [".deck__corner", ".deck__divider", ".deck__gesture", ".deck__preview", ".deck__drop"]) {
+    for (const layer of [".deck__corner", ".deck__divider", ".deck__gesture", ".deck__drop"]) {
       expect(chip, layer).toBeGreaterThan(Number(ruleBody(deck, layer)["z-index"]));
     }
   });

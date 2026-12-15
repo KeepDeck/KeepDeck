@@ -6,8 +6,8 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 
 use super::{
-    frame, framed, Between, Corner, Divider, Edge, Frame, FrameAsk, FrameRefusal, Line, StageView,
-    Tile,
+    changed, frame, framed, Between, Corner, Divider, Edge, Frame, FrameAsk, FrameRefusal, Line,
+    StageView, Tile,
 };
 use crate::domain::chrome::{Chrome, Padding, Reference};
 use crate::domain::even;
@@ -118,7 +118,6 @@ fn ask(members: &[u64], hidden: &[u64], maximized: Option<u64>) -> FrameAsk {
         team: TeamId("team-1".into()),
         members: ids(members),
         view: view(hidden, maximized),
-        was: None,
     }
 }
 
@@ -130,13 +129,21 @@ fn view(hidden: &[u64], maximized: Option<u64>) -> StageView {
     }
 }
 
-/// `ask`, asked with the view the stage shows the team in now: `hidden` off
-/// the grid, `maximized` alone.
-fn from(ask: FrameAsk, hidden: &[u64], maximized: Option<u64>) -> FrameAsk {
-    FrameAsk {
-        was: Some(view(hidden, maximized)),
-        ..ask
-    }
+/// The members whose tiles change from the frame of `ask`'s team in the
+/// view with `hidden` off the grid and `maximized` alone to the frame of
+/// `ask`, both laid in `shape` with `chrome`.
+fn changes_from(
+    chrome: &Chrome,
+    ask: &FrameAsk,
+    shape: &Shape,
+    hidden: &[u64],
+    maximized: Option<u64>,
+) -> Vec<PaneId> {
+    let was = FrameAsk {
+        view: view(hidden, maximized),
+        ..ask.clone()
+    };
+    changed(&frame(chrome, &was, shape), &frame(chrome, ask, shape))
 }
 
 fn ids(panes: &[u64]) -> Vec<PaneId> {
@@ -751,39 +758,16 @@ fn a_row_this_build_cannot_read_lays_as_the_even_grid() {
 }
 
 #[test]
-fn asked_without_the_view_it_was_in_a_frame_says_nothing_of_what_changes() {
-    for (ask, shape) in [
-        (ask(&[1, 2, 3, 4, 5], &[2], None), Shape::Even),
-        (ask(&[1, 2, 3], &[], Some(2)), Shape::Even),
-        (
-            ask(&[1, 2, 3, 4], &[3], None),
-            Shape::Custom(lead_and_column()),
-        ),
-    ] {
-        let laid = frame(&uneven(), &ask, &shape);
-        assert_eq!(laid.changed, None, "{ask:?}");
-        // The view it was in changes the frame of the view asked in nothing.
-        let asked = frame(&uneven(), &from(ask.clone(), &[], None), &shape);
-        assert_eq!(
-            Frame {
-                changed: None,
-                ..asked
-            },
-            laid,
-            "{ask:?}"
-        );
-    }
-}
-
-#[test]
 fn one_of_two_hidden_back_in_the_even_grid_changes_its_tile_and_those_it_moves() {
     // 3 and 7 hidden: 1 2 4 over 5 6. 3 back, 7 still on the shelf: 1 2 3
     // over 4 5 6 — the first two stand where they stood, the tray's row
     // under them as it was.
-    let ask = from(ask(&[1, 2, 3, 4, 5, 6, 7], &[7], None), &[3, 7], None);
-    let laid = evenly(&uneven(), &ask);
-    assert!(laid.tray, "7 is on the shelf");
-    assert_eq!(laid.changed, Some(ids(&[3, 4, 5, 6])));
+    let ask = ask(&[1, 2, 3, 4, 5, 6, 7], &[7], None);
+    assert!(evenly(&uneven(), &ask).tray, "7 is on the shelf");
+    assert_eq!(
+        changes_from(&uneven(), &ask, &Shape::Even, &[3, 7], None),
+        ids(&[3, 4, 5, 6])
+    );
 }
 
 #[test]
@@ -798,9 +782,11 @@ fn a_member_back_in_the_lead_s_stack_leaves_the_lead_unchanged() {
     let tree = lead_others(PaneId(1), &members);
     // 3 and 4 hidden: 2 alone at the lead's right. 3 back, 4 still on the
     // shelf: 2 and 3 share the stack.
-    let ask = from(ask(&[1, 2, 3, 4], &[4], None), &[3, 4], None);
-    let laid = arranged(&uneven(), &ask, tree);
-    assert_eq!(laid.changed, Some(ids(&[2, 3])));
+    let ask = ask(&[1, 2, 3, 4], &[4], None);
+    assert_eq!(
+        changes_from(&uneven(), &ask, &Shape::Custom(tree), &[3, 4], None),
+        ids(&[2, 3])
+    );
 }
 
 #[test]
@@ -828,20 +814,22 @@ fn a_tile_that_stands_where_it_stood_is_unchanged_on_a_line_laid_at_another_inde
         &ask(&[1, 2, 3, 4, 5], &[2, 5], None),
         tree.clone(),
     );
-    let ask = from(ask(&[1, 2, 3, 4, 5], &[5], None), &[2, 5], None);
-    let laid = arranged(&uneven(), &ask, tree);
+    let laid = arranged(&uneven(), &ask(&[1, 2, 3, 4, 5], &[5], None), tree);
     let right_of_3 = |frame: &Frame| {
         let tile = frame.tiles.iter().find(|tile| tile.pane == PaneId(3));
         tile.expect("3 is on a tile").right.line
     };
     assert_ne!(right_of_3(&before), right_of_3(&laid), "another index");
-    assert_eq!(laid.changed, Some(ids(&[1, 2])));
+    assert_eq!(changed(&before, &laid), ids(&[1, 2]));
 }
 
 #[test]
 fn another_member_shown_alone_is_the_only_tile_changed() {
-    let ask = from(ask(&[1, 2, 3], &[], Some(2)), &[], Some(1));
-    assert_eq!(evenly(&uneven(), &ask).changed, Some(ids(&[2])));
+    let ask = ask(&[1, 2, 3], &[], Some(2));
+    assert_eq!(
+        changes_from(&uneven(), &ask, &Shape::Even, &[], Some(1)),
+        ids(&[2])
+    );
 }
 
 #[test]
@@ -850,19 +838,18 @@ fn the_last_one_back_takes_the_tray_s_row_away_and_changes_every_tile() {
     // tray — the first row stands where it stood, yet its holes grow by the
     // tray's row.
     let chrome = uneven();
-    let back = from(ask(&[1, 2, 3, 4, 5, 6], &[], None), &[6], None);
-    let laid = evenly(&chrome, &back);
+    let laid = evenly(&chrome, &ask(&[1, 2, 3, 4, 5, 6], &[], None));
     let before = evenly(&chrome, &ask(&[1, 2, 3, 4, 5, 6], &[6], None));
     assert!(before.tray && !laid.tray);
     assert_near(
         &boxes(&laid, 1000.0, 600.0)[..3],
         &boxes(&before, 1000.0, 600.0)[..3],
     );
-    assert_eq!(laid.changed, Some(ids(&[1, 2, 3, 4, 5, 6])));
+    assert_eq!(changed(&before, &laid), ids(&[1, 2, 3, 4, 5, 6]));
 }
 
 #[test]
-fn the_view_it_was_in_asked_again_changes_no_tile() {
+fn a_view_laid_again_changes_no_tile() {
     for (ask, shape) in [
         (ask(&[1, 2, 3, 4, 5], &[2], None), Shape::Even),
         (ask(&[1, 2, 3], &[], Some(2)), Shape::Even),
@@ -871,22 +858,12 @@ fn the_view_it_was_in_asked_again_changes_no_tile() {
             Shape::Custom(lead_and_column()),
         ),
     ] {
-        let again = FrameAsk {
-            was: Some(ask.view.clone()),
-            ..ask
-        };
-        let laid = frame(&uneven(), &again, &shape);
-        assert_eq!(laid.changed, Some(Vec::new()), "{again:?}");
+        let (was, now) = (
+            frame(&uneven(), &ask, &shape),
+            frame(&uneven(), &ask, &shape),
+        );
+        assert_eq!(changed(&was, &now), Vec::new(), "{ask:?}");
     }
-}
-
-#[test]
-fn an_ask_without_the_view_it_was_in_reads() {
-    let read: FrameAsk = serde_json::from_str(
-        r#"{"team":"team-1","members":["pane-1","pane-2"],"view":{"hidden":["pane-2"],"maximized":null}}"#,
-    )
-    .expect("an ask without `was` reads");
-    assert_eq!(read, ask(&[1, 2], &[2], None));
 }
 
 proptest! {

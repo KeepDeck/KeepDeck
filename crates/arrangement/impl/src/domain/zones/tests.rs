@@ -35,7 +35,6 @@ pub(crate) fn ask(members: &[u64], hidden: &[u64], source: u64, area: StageArea)
                 hidden: ids(hidden),
                 maximized: None,
             },
-            was: None,
         },
         area,
         source: PaneId(source),

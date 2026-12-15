@@ -1,12 +1,11 @@
 //! The arrangement in the glue, on the app as `compose` builds it on Tauri's
 //! test runtime: the machine its setup starts judges in the window's least
 //! frame, the chrome the page feeds through the feed door is what the frame
-//! door lays frames with, the frame door says which tiles a view changes
-//! only when asked with the view the stage shows now, what the window's
-//! display says a hole's cells are counted with reaches the machine in the
-//! call the display says it in, a tile's hole comes back from the page to
-//! the bit, the tile door gives a first size only for a stage measured in
-//! the window settled now, the frame door asked at the stage's area gives
+//! door lays frames with, what the window's display says a hole's cells are
+//! counted with reaches the machine in the call the display says it in, a
+//! tile's hole comes back from the page to the bit, the tile door gives a
+//! first size only for a stage measured in the window settled now, the
+//! frame door asked at the stage's area gives
 //! each tile the grid the tile door sizes it by, and a terminal opened at
 //! it hears no size from its first layout. And on the machine alone, started as setup starts it
 //! on the test's home: the feed door numbers the page's messages and
@@ -94,7 +93,6 @@ fn ask() -> FrameAsk {
             hidden: Vec::new(),
             maximized: None,
         },
-        was: None,
     }
 }
 
@@ -166,46 +164,6 @@ fn the_chrome_fed_through_the_door_is_what_the_frame_door_lays_with() {
         [frame(&CHROME, &ask(), &Shape::Even)],
         "laid with the chrome fed"
     );
-}
-
-/// The frame door, asked of a view with the view the stage shows the team
-/// in now, says which tiles change; asked without, its answer says nothing
-/// of it — the page hears no `changed` at all.
-#[test]
-fn the_frame_door_says_which_tiles_change_only_when_asked_with_the_view_it_was_in() {
-    let alone = |pane| StageView {
-        hidden: Vec::new(),
-        maximized: Some(PaneId(pane)),
-    };
-    let plain = FrameAsk {
-        view: alone(2),
-        ..ask()
-    };
-    let asked = FrameAsk {
-        was: Some(alone(1)),
-        ..plain.clone()
-    };
-    let (asked, plain) = in_the_app(move |app| {
-        took(app, numbered(app, Feed::Chrome { chrome: CHROME }));
-        (
-            arrangement_frame(app.state(), vec![asked], None),
-            arrangement_frame(app.state(), vec![plain], None),
-        )
-    });
-
-    let asked = asked.expect("a frame, the chrome in");
-    assert_eq!(
-        asked.frames[0].changed,
-        Some(vec![PaneId(2)]),
-        "the one shown alone now"
-    );
-    let said = serde_json::to_value(&asked).expect("the answer is said");
-    assert_eq!(said["frames"][0]["changed"], json!(["pane-2"]));
-    let said =
-        serde_json::to_value(plain.expect("a frame, the chrome in")).expect("the answer is said");
-    let laid = said["frames"][0].as_object().expect("a frame is an object");
-    assert!(laid.contains_key("tiles"), "{laid:?}");
-    assert!(!laid.contains_key("changed"), "{laid:?}");
 }
 
 /// A window whose display says `said` of itself as it attaches, and hands on
@@ -442,7 +400,6 @@ fn a_tile_s_hole_comes_back_from_the_page_to_the_bit() {
                         hidden,
                         maximized: None,
                     },
-                    was: None,
                 };
                 for tile in frame(&chrome, &ask, &Shape::Even).tiles {
                     let said = serde_json::to_string(&tile.hole).expect("a hole is said");
@@ -1309,7 +1266,6 @@ fn the_frame_door_lays_a_team_in_the_shape_kept_for_it() {
             hidden: Vec::new(),
             maximized: None,
         },
-        was: None,
     };
     let framed = arrangement_frame(app.state(), vec![ask.clone()], None).expect("the chrome is in");
 
@@ -1366,7 +1322,6 @@ fn the_frame_door_asked_after_the_ask_door_lays_the_team_as_its_answer_made_it()
             hidden: Vec::new(),
             maximized: None,
         },
-        was: None,
     };
     let framed =
         || arrangement_frame(app.state(), vec![ask.clone()], None).expect("the chrome is in");
