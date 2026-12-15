@@ -5804,7 +5804,7 @@ fn a_conversation_continued_onto_a_team_starts_from_the_plan_its_own_prepare_mad
     let manual = resumed_by(WakeOrigin::Manual);
     assert_eq!(sim.stage(pane), Some(&Stage::AwaitPlan { plan, mode: manual.clone() }), "named at its seat, kept past its operation");
     sim.facts(|facts| {
-        facts.panes.insert(PaneId(pane), start_pane("1", "/wt/kd-app-1"));
+        facts.panes.insert(PaneId(pane), StartPane { conversation: Some(conversation()), ..start_pane("1", "/wt/kd-app-1") });
     });
     assert_eq!(sim.cause(pane), Cause::PreparedPlan);
     sim.pane_facts(pane, |fact| fact.plan = Some(CommandId { op: plan.op, index: 1 }));
@@ -5820,6 +5820,9 @@ fn a_conversation_continued_onto_a_team_starts_from_the_plan_its_own_prepare_mad
         matches!(&again[..], [due] if matches!(&due.cmd, Cmd::PreparePlan { mode, target, .. } if *mode == manual && target.input == 2)),
         "its inputs moved: made again to the same conversation: {again:?}"
     );
+    sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, pane), prepared(PlanResult::Failed));
+    assert_eq!(sim.stage(pane), Some(&Stage::Held { cause: Hold::PlanFailed { mode: manual } }), "the conversation chosen is not traded for a fresh one");
+    assert!(sim.steps(pane).is_empty());
 }
 
 /// A fork onto a team made for it at the workspace's root.
@@ -5867,6 +5870,15 @@ fn a_forked_pane_waits_for_its_fork_to_bind_and_starts_from_the_plan_the_fork_ma
     assert_eq!(sim.stage(pane), Some(&Stage::Built { plan, mode: PlanMode::Fork }));
     assert_eq!(sim.cause(pane), Cause::Ready);
     assert!(sim.carried.iter().all(|cmd| !is_probe(cmd) && !is_plan(cmd)), "nothing else is built for it");
+    // Its inputs moved: the fork's plan, made for the old ones, is not
+    // taken again, nor made here.
+    sim.pane_facts(pane, |fact| fact.input = 2);
+    assert_eq!(sim.stage(pane), Some(&Stage::Held { cause: Hold::PlanFailed { mode: PlanMode::Fork } }));
+    assert_eq!(sim.cause(pane), Cause::PlanFailed);
+    let run = sim.row(pane).map(|row| row.run).expect("its row");
+    let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(pane), run });
+    assert_eq!(sim.refusal(retry), Some(Refusal::NotFound), "only its fork makes its plan");
+    assert!(sim.steps(pane).is_empty() && sim.carried.iter().all(|cmd| !is_plan(cmd)));
 }
 
 #[test]
@@ -5910,6 +5922,34 @@ fn a_restart_over_a_forked_pane_before_its_binding_brings_it_up_its_own_way_and_
         let plans = sim.steps(pane);
         assert!(matches!(&plans[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "{mode:?}: {plans:?}");
         assert!(matches!(&sim.state.ops[&op].kind, Kind::Fork(fork) if fork.stage == ForkStage::Binding), "{mode:?}: the fork waits for the binding of that launch");
+    }
+}
+
+#[test]
+fn a_plan_made_again_carries_on_only_a_conversation_the_pane_still_has_here() {
+    for case in ["conversation", "remote"] {
+        let mut sim = Sim::starting(start_facts());
+        sim.pane_facts(1, |pane| pane.conversation = Some(conversation()));
+        sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume });
+        sim.drive_leaving(&is_plan);
+        let plan = sim.steps(1).remove(0).id;
+        sim.apply(|cmd| is_plan(cmd) && for_pane(cmd, 1));
+        sim.pane_facts(1, |pane| pane.plan = Some(plan));
+        assert_eq!(sim.stage(1), Some(&Stage::Built { plan, mode: resumed_by(WakeOrigin::Manual) }), "{case}");
+        let other = SessionKey { agent: "cli-a".into(), session: "s-2".into() };
+        sim.pane_facts(1, |pane| {
+            pane.input = 2;
+            match case {
+                "conversation" => pane.conversation = Some(other.clone()),
+                _ => pane.remote = true,
+            }
+        });
+        let wanted = match case {
+            "conversation" => PlanMode::Resume { source: other, origin: WakeOrigin::Manual, retry: false },
+            _ => PlanMode::Fresh,
+        };
+        let plans = sim.steps(1);
+        assert!(matches!(&plans[..], [due] if matches!(&due.cmd, Cmd::PreparePlan { mode, .. } if *mode == wanted)), "{case}: decided again by the pane as it is: {plans:?}");
     }
 }
 
@@ -6017,6 +6057,8 @@ fn a_plan_that_failed_is_built_again_only_when_asked_and_once_however_often() {
     assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::PlanFailed { mode: PlanMode::Fresh } }));
     assert_eq!(sim.cause(1), Cause::PlanFailed);
     assert!(sim.steps(1).is_empty(), "not built again by itself");
+    sim.pane_facts(1, |pane| pane.input = 2);
+    assert_eq!(sim.cause(1), Cause::PlanFailed, "nor by its inputs moving");
     let other = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: RunId(OpId(999)) });
     assert_eq!(sim.refusal(other), Some(Refusal::NotFound), "another attempt's");
     let ask = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run });
@@ -6025,8 +6067,8 @@ fn a_plan_that_failed_is_built_again_only_when_asked_and_once_however_often() {
     assert_eq!(sim.accepted_op(again), retry, "asked again while it builds, it joins");
     let plans = sim.steps(1);
     assert!(
-        matches!(&plans[..], [due] if due.id.op == retry && due.id != first && matches!(&due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, target, .. } if target.run == run)),
-        "built again once, in the same attempt: {plans:?}"
+        matches!(&plans[..], [due] if due.id.op == retry && due.id != first && matches!(&due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, target, .. } if target.run == run && target.input == 2)),
+        "built again once, in the same attempt, for the pane as it is: {plans:?}"
     );
 }
 
@@ -6051,6 +6093,10 @@ fn a_restart_over_a_pane_put_down_marks_it_asked_for_and_resumes_it_its_way() {
     let manual = resumed_by(WakeOrigin::Manual);
     assert!(matches!(&plans[..], [due] if matches!(&due.cmd, Cmd::PreparePlan { mode, .. } if *mode == manual)), "{plans:?}");
     assert_eq!(sim.row(1).and_then(|row| row.debt), Some(Debt::Restart { by, mode: RestartMode::Resume }), "the restart's way is kept");
+    sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), prepared(PlanResult::Failed));
+    assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::PlanFailed { mode: manual } }), "the restart waits to be asked again, not put back down");
+    assert_eq!(sim.row(1).and_then(|row| row.debt), Some(Debt::Restart { by, mode: RestartMode::Resume }));
+    assert!(sim.steps(1).is_empty());
 }
 
 #[test]
@@ -6071,7 +6117,7 @@ fn a_fresh_restart_clears_the_conversation_first_and_its_write_stays_out_until_t
         } else {
             sim.pane_facts(1, |pane| pane.conversation = None);
             assert_eq!(sim.cause(1), Cause::InFlight, "shown cleared, not yet on disk");
-            assert!(sim.steps(1).is_empty(), "nothing is built before the deck is saved");
+            assert!(sim.pending_matching(is_plan).is_empty(), "nothing is built before the deck is saved");
             sim.save();
         }
         assert!(!sim.state.ops.contains_key(&step));
