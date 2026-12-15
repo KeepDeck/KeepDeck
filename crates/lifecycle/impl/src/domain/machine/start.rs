@@ -783,9 +783,10 @@ fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPan
                 return Some(then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: *permit, handed: true })));
             }
             let lapsed = permit.is_some_and(|permit| !handed && !admissible(state, pane, row, fact, launch, permit));
-            Some(if lapsed { then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: None, handed: *handed })) } else { wait(cause) })
+            Some(if lapsed { then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: None, handed: *handed })) } else { wait(held_down(state, pane).unwrap_or(cause)) })
         }
-        Stage::Started { .. } => Some(wait(cause)),
+        // What the lifecycle does to it shows over its process.
+        Stage::Started { .. } => Some(wait(held_down(state, pane).unwrap_or(cause))),
         _ => None,
     }
 }
@@ -1048,7 +1049,9 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
                 Hold::MissingDir { .. } => Cause::MissingDir,
                 Hold::WakeFailed => Cause::WakeFailed,
                 Hold::PutBackRefused => Cause::PutBackRefused,
-                Hold::PlanFailed { .. } | Hold::Choose { .. } | Hold::Occupied { .. } => row.and_then(|row| for_the_person(row, fact)).unwrap_or(Cause::Choose),
+                Hold::PlanFailed { .. } => Cause::PlanFailed,
+                Hold::Choose { .. } => Cause::Choose,
+                Hold::Occupied { .. } => Cause::Occupied,
                 Hold::OpenFailed => Cause::Failed,
             };
             // A wake by request that failed puts the pane back down where
@@ -1929,12 +1932,13 @@ fn ask_step(state: &mut State, pane: PaneId, row: StartRow, decision: &Decision)
 
 /// A hold only the person lifts, by a choice: it keeps its pane down for
 /// them whatever its slot shows — a conversation that may be in use
-/// elsewhere, a plan to choose anew, or one that failed, offered again only
-/// where asking would take it.
+/// elsewhere, a plan to choose anew, a failed plan nothing here makes again.
+/// One that can be made again is offered only where the retry would be
+/// taken: read after the slot and the sessions, see [`prepare`].
 fn for_the_person(row: &StartRow, fact: &StartPane) -> Option<Cause> {
     match &row.stage {
-        Stage::Held { cause: Hold::PlanFailed { mode } } if retried(row, mode, Some(fact)).is_some() => Some(Cause::PlanFailed),
-        Stage::Held { cause: Hold::PlanFailed { .. } | Hold::Choose { .. } } => Some(Cause::Choose),
+        Stage::Held { cause: Hold::PlanFailed { mode } } if retried(row, mode, Some(fact)).is_none() => Some(Cause::Choose),
+        Stage::Held { cause: Hold::Choose { .. } } => Some(Cause::Choose),
         Stage::Held { cause: Hold::Occupied { .. } } => Some(Cause::Occupied),
         _ => None,
     }

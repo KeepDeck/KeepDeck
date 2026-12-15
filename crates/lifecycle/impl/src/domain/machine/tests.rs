@@ -7220,7 +7220,7 @@ fn a_pane_stopped_restarted_or_moved_while_its_registry_is_read_is_not_replaced(
                 let held = Stage::Held { cause: Hold::Choose { mode: resumed_by(WakeOrigin::Restore) } };
                 assert_eq!(sim.stage(1), Some(&held), "{how}: the person's to bring back");
                 if how == "another launch" {
-                    assert_eq!(sim.cause(1), Cause::Starting, "the new launch shown, not the old one's registry");
+                    assert_eq!(shown_as(&sim, 1), Some((AgentReach::Starting, Cause::Choose)), "the new launch shown, not the old one's registry");
                 }
                 assert!(owed_to_one(&sim).is_empty(), "{how}: {:?}", owed_to_one(&sim));
                 unmoved(&mut sim, |sim| sim.facts(|_| {}));
@@ -7604,6 +7604,13 @@ fn a_pane_reads_as_reachable_by_what_takes_it_down_first_then_by_its_slot_then_b
     sim.facts(|facts| facts.catalog_ready = false);
     let shown = view(&sim, 2).expect("shown");
     assert_eq!((shown.reach, shown.cause, shown.can_wake), (down(AgentDown::WorkspaceArchived), Cause::Archived, false));
+    // ...and over a launch of its own still running, before the archive is
+    // journaled.
+    let (mut sim, _, _) = fresh_and_running();
+    sim.intent(Intent::Archive { workspace: ws() });
+    sim.facts(|facts| facts.catalog_ready = false);
+    let shown = view(&sim, 1).expect("shown");
+    assert_eq!((shown.reach, shown.cause, shown.can_wake), (down(AgentDown::WorkspaceArchived), Cause::Archived, false));
     // Taken down while its process still runs.
     let mut sim = Sim::starting(start_facts());
     sim.facts(|facts| facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = live(90));
@@ -7645,6 +7652,13 @@ fn a_pane_held_down_shows_what_the_person_needs_to_act_on_it() {
     sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), prepared(PlanResult::Failed));
     let shown = view(&sim, 1).expect("shown");
     assert_eq!((shown.reach, shown.cause), (down(AgentDown::FailedToStart), Cause::PlanFailed));
+    // Not offered while its slot is held: the retry would be refused.
+    sim.pane_facts(1, |pane| pane.slot = Slot::Exited { open: CommandId { op: OpId(93), index: 0 }, session: None });
+    assert_eq!(view(&sim, 1).map(|view| view.cause), Some(Cause::Exited));
+    let held = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: shown.run.expect("its attempt") });
+    assert_eq!(sim.refusal(held), Some(Refusal::Busy));
+    sim.pane_facts(1, |pane| pane.slot = Slot::Empty);
+    assert_eq!(view(&sim, 1).map(|view| view.cause), Some(Cause::PlanFailed));
     let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: shown.run.expect("its attempt") });
     assert!(matches!(sim.answer(retry), Some(Answer::Accepted { .. })), "{:?}", sim.answer(retry));
     // A plan nothing here makes again: the person chooses anew — no retry.
