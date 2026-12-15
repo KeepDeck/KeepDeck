@@ -47,14 +47,14 @@ describe("revealOn", () => {
     expect(paneOnScreen(stagePanes(after.workspaces[0], after.viewByWs["ws-1"]), after.viewByWs["ws-1"], "pane-2")).toBe(true);
   });
 
-  it("switches maximize spotlight to an addressed hidden pane", async () => {
+  it("switches maximize spotlight to an addressed hidden pane, the selection with it", async () => {
     const deck = stageDeck(deckWith({ select: "pane-1", focus: ["pane-1"] }));
 
     await reveal(deck, "pane-2");
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
       teamOpen: "team-1",
-      select: "pane-1",
+      select: "pane-2",
       focus: ["pane-2"],
     });
   });
@@ -149,13 +149,13 @@ describe("showOn — the person's show, changing as little as possible", () => {
     // pane-1 maximized over pane-3: the person's maximize stands, and the
     // pane shown comes into it rather than taking it down — keeping why it
     // was hidden, so it goes back to the shelf when the maximize ends. The
-    // selection is the bringing's (`inFrontOn`), not the show's.
+    // selection follows the maximize onto it: the one pane its grid shows.
     const deck = stageDeck(deckWith({ ...hidden, focus: ["pane-1"] }));
 
     await show(deck, "pane-2");
 
     const after = deck.getSnapshot();
-    expect(after.viewByWs["ws-1"]).toEqual({ ...hidden, teamOpen: "team-1", focus: ["pane-2"] });
+    expect(after.viewByWs["ws-1"]).toEqual({ ...hidden, teamOpen: "team-1", select: "pane-2", focus: ["pane-2"] });
     expect(hiddenBy(after.viewByWs["ws-1"], "pane-2")).toEqual(hiddenBy(hidden, "pane-2"));
     expect(paneOnScreen(stagePanes(after.workspaces[0], after.viewByWs["ws-1"]), after.viewByWs["ws-1"], "pane-2")).toBe(true);
   });
@@ -173,9 +173,9 @@ describe("showOn — the person's show, changing as little as possible", () => {
 
   it.each(offTheGrid)("leaves a pane hidden by %s on loan to the maximize as it is: no reason off, the maximize kept", async (_, hidden) => {
     // Shown and revealed alike: it is in front of the person already, and
-    // the selection is the bringing's.
+    // selected — the maximize took the selection with it.
     for (const bring of [show, reveal]) {
-      const deck = stageDeck(deckWith({ ...hidden, select: "pane-1", focus: ["pane-2"] }));
+      const deck = stageDeck(deckWith({ ...hidden, select: "pane-2", focus: ["pane-2"] }));
       const before = deck.getSnapshot();
 
       await bring(deck, "pane-2");
@@ -184,12 +184,12 @@ describe("showOn — the person's show, changing as little as possible", () => {
     }
   });
 
-  it("hands the maximize over to a pane behind it", async () => {
+  it("hands the maximize over to a pane behind it, the selection with it", async () => {
     const deck = stageDeck(deckWith({ select: "pane-1", focus: ["pane-1"] }));
 
     await show(deck, "pane-2");
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", focus: ["pane-2"] });
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2", focus: ["pane-2"] });
   });
 
   it("leaves the maximize as it is when the pane shown is the maximize", async () => {
