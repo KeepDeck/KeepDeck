@@ -60,6 +60,10 @@ pub struct StartPane {
     pub idle: StartIdle,
     /// The conversation it would come back to.
     pub conversation: Option<SessionKey>,
+    /// The deck binds it to a conversation — a remote pane too, whose
+    /// binding no resume takes and none of its starts makes.
+    #[serde(default)]
+    pub bound: bool,
     /// Moves with whatever its plan is built from.
     pub input: u32,
     /// Moves with whatever its first size is measured from.
@@ -453,8 +457,14 @@ fn shows(fact: &StartPane, edit: WakeEdit) -> bool {
         WakeEdit::BeginManual => matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. }),
         WakeEdit::Park | WakeEdit::FailWake => fact.idle == StartIdle::Parked,
         WakeEdit::ClearIdle => fact.idle == StartIdle::Ready,
-        WakeEdit::ClearConversation => fact.conversation.is_none(),
+        WakeEdit::ClearConversation => !bound(fact),
     }
+}
+
+/// The deck still binds the pane to a conversation, which a fresh start
+/// lets go of first.
+fn bound(fact: &StartPane) -> bool {
+    fact.conversation.is_some() || fact.bound
 }
 
 /// Where a pane stands on its way up, and the one thing to do for it now —
@@ -883,7 +893,7 @@ fn releasing(state: &State, pane: PaneId, fact: &StartPane, row: &StartRow) -> D
         return wait(Cause::Busy);
     }
     match next {
-        PlanMode::Fresh if fact.conversation.is_some() => then(Cause::Ready, NextStart::SetWake(WakeEdit::ClearConversation)),
+        PlanMode::Fresh if bound(fact) => then(Cause::Ready, NextStart::SetWake(WakeEdit::ClearConversation)),
         next => then(Cause::Ready, NextStart::Move(Stage::Build { mode: next.clone() })),
     }
 }
@@ -1032,7 +1042,11 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
     }
     match stage {
         Stage::Check => {
-            if matches!(debt, Some(Debt::Restart { mode: RestartMode::Fresh, .. })) && fact.conversation.is_some() {
+            // A fresh restart lets go of its conversation first; a pane on a
+            // server, which only ever starts anew, of a binding it was left
+            // with.
+            let fresh = matches!(debt, Some(Debt::Restart { mode: RestartMode::Fresh, .. }));
+            if fresh && bound(fact) || fact.remote && fact.bound {
                 return then(Cause::Ready, NextStart::SetWake(WakeEdit::ClearConversation));
             }
             // Waking in a folder of this machine: is it still there?

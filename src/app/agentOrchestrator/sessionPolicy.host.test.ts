@@ -140,6 +140,10 @@ describe("how an agent comes up, on the host", () => {
     await host().until("it rises", () => d.slot(paneId) === "live" && d.pane(paneId).idle === undefined, 15_000);
     expect(d.launches(paneId)).toHaveLength(2);
     expect(d.launches(paneId)[1]?.args).not.toContain("--resume");
+    // The binding it was left with is let go of before it starts anew: no
+    // other pane is kept from that conversation by it.
+    expect(commandsHeard(host(), "setWake", mark)).toContainEqual(expect.objectContaining({ edit: "clearConversation", conversation: null }));
+    expect(d.pane(paneId).session).toBeUndefined();
     expect(callsOf(host(), "worktree_probe", mark)).toEqual([]);
     const owner = { kind: "remote", pane: paneId };
     expect(commandsHeard(host(), "openPane", mark)).toEqual([expect.objectContaining({ target: expect.objectContaining({ workspace: d.workspace().id, pane: paneId }), owner, dir: null })]);

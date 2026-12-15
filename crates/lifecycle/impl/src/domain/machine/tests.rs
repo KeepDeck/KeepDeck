@@ -4996,6 +4996,7 @@ fn start_pane(team_name: &str, cwd: &str) -> StartPane {
         cwd: Some(Dir::new(cwd)),
         idle: StartIdle::Ready,
         conversation: None,
+        bound: false,
         input: 1,
         size_epoch: 1,
         plan: None,
@@ -6434,6 +6435,35 @@ fn a_fresh_restart_clears_the_conversation_first_and_its_write_stays_out_until_t
         let plans = sim.steps(1);
         assert!(matches!(&plans[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "saved first: {saved_first}: {plans:?}");
     }
+}
+
+#[test]
+fn a_pane_on_a_server_lets_go_of_a_binding_it_was_left_with_before_it_starts_anew() {
+    for mode in [RestartMode::Fresh, RestartMode::Resume] {
+        let mut sim = Sim::starting(start_facts());
+        // Bound on the deck, to a conversation no resume of a remote pane
+        // takes: it would come back to none.
+        sim.pane_facts(3, |pane| {
+            pane.remote = true;
+            pane.bound = true;
+        });
+        sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(3), mode });
+        sim.drive_leaving(&is_wake);
+        let clears = sim.steps(3);
+        assert!(matches!(&clears[..], [due] if matches!(&due.cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, conversation: None, .. })), "{mode:?}: {clears:?}");
+        sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 3));
+        sim.save();
+        sim.pane_facts(3, |pane| pane.bound = false);
+        let plans = sim.steps(3);
+        assert!(matches!(&plans[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "{mode:?}: {plans:?}");
+    }
+}
+
+#[test]
+fn a_pane_written_before_its_binding_was_told_reads_as_bound_to_none() {
+    let mut written = serde_json::to_value(start_pane("1", "/wt/kd-app-1")).expect("writes");
+    written.as_object_mut().expect("an object").remove("bound").expect("the key");
+    assert_eq!(serde_json::from_value::<StartPane>(written).expect("reads"), start_pane("1", "/wt/kd-app-1"));
 }
 
 /// Pane 1 on screen — or on a server — its fresh plan built and shown: its

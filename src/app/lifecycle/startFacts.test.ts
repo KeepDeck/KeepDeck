@@ -177,6 +177,18 @@ describe("the page's start facts", () => {
     expect(one().input).toBe(before + 4);
   });
 
+  it("tells the machine a pane's binding — a remote one's too, which names no conversation — and moves no input with it", () => {
+    const { change, one } = rig();
+    expect(one().bound).toBe(false);
+    const remote = { kind: "remote" as const, endpoint: "http://vps" };
+    change((p) => ({ ...p, location: remote }));
+    const before = one().input;
+    change((p) => ({ ...p, session: { id: "s-1", boundAt: "2026-12-01T10:00:00Z" } }));
+    expect(one()).toMatchObject({ conversation: null, bound: true, input: before });
+    change(({ session: _session, ...p }) => p);
+    expect(one()).toMatchObject({ conversation: null, bound: false, input: before });
+  });
+
   it("moves a pane's size epoch with what its first size is measured from, and only its own", () => {
     const { world, facts, one } = rig();
     expect(one().sizeEpoch).toBe(0);

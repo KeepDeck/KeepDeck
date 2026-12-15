@@ -202,6 +202,7 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
           cwd: paneExecutionCwd(ws, pane),
           idle: startIdleOf(pane.idle),
           conversation,
+          bound: pane.session !== undefined,
           input,
           sizeEpoch,
           plan: sources.planOf(pane.id),

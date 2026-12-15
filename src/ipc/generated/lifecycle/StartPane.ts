@@ -29,6 +29,11 @@ cwd: Dir | null, idle: StartIdle,
  */
 conversation: SessionKey | null, 
 /**
+ * The deck binds it to a conversation — a remote pane too, whose
+ * binding no resume takes and none of its starts makes.
+ */
+bound: boolean, 
+/**
  * Moves with whatever its plan is built from.
  */
 input: number, 
