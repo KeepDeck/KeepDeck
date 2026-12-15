@@ -88,6 +88,10 @@ export async function startReporterV2({ context, bridge, pane }) {
     model = undefined;
     sequence = 0;
     publish("session.bound", boundReport(root, continuing, switched));
+    // The deck starts a conversation it is newly told of from calm: a
+    // required ask standing in it is said again.
+    waitTold = false;
+    tellWait();
   };
 
   /** Whether the TUI reports its screen — then the screen, not the bus,
@@ -121,43 +125,56 @@ export async function startReporterV2({ context, bridge, pane }) {
     return pane.concernsPane(root) && (pane.bound || !screenDecides()) ? root : undefined;
   };
 
-  /** The asks standing in a pane that skips approvals which a person must
-   * still answer, by request id, with the session that asked. A managed
-   * policy marks such an ask `required`, and the TUI answers every ask for
-   * itself but that one (packages/core/src/permission.ts:307-319,
-   * tui/src/routes/session/index.tsx:309-319): the terminal stands on it.
-   * @type {Map<string, string>} */
+  /** The asks of a pane that skips approvals which a person must still
+   * answer, by request id, whichever tab asked. A managed policy marks such
+   * an ask `required`, and the TUI answers every ask for itself but that one
+   * (packages/core/src/permission.ts:307-319,
+   * tui/src/routes/session/index.tsx:309-319 at v2.5.1).
+   * @type {Map<string, EventData>} */
   const requiredAsks = new Map();
+  /** Whether the deck was told the pane waits on one of them. */
+  let waitTold = false;
 
-  /** Whether an approval event travels: always, unless the pane skips
-   * approvals (see the 1.x reporter's `belongsHere` for why). Then only a
-   * required ask in the pane's conversation, and the reply that answers the
-   * last of them: the terminal stands until no required ask is left on it.
-   * @param {string} type @param {EventData} data */
-  const approvalTravels = (type, data) => {
-    if (!SKIPS_APPROVALS) return true;
-    if (type === "permission.asked") {
-      if (data.metadata?.required !== true || !data.id || !data.sessionID) return false;
-      if (!conversationOf(data.sessionID)) return false;
-      requiredAsks.set(data.id, data.sessionID);
-      return true;
+  /** Tell the deck whether the pane waits on a required ask, when that
+   * changed: whether one stands in the conversation on screen — the TUI
+   * shows a tab's asks only while it is open — however the change came: an
+   * ask, its reply, a turn that ended without one, another tab opened.
+   * Never per event: one reply among several asks ends no wait, and a
+   * background tab's ask or reply changes nothing on screen.
+   * @param {EventData} [answer] the reply that changed it, if one did */
+  const tellWait = (answer) => {
+    const standing = [...requiredAsks.values()].find((ask) => conversationOf(ask.sessionID));
+    if (standing && !waitTold) publish("agent.status", { event: { type: "permission.asked", properties: standing } });
+    if (!standing && waitTold) {
+      publish("agent.status", { event: { type: "permission.replied", properties: answer ?? {} } });
     }
-    const asker = data.requestID ? requiredAsks.get(data.requestID) : undefined;
-    if (asker === undefined || !data.requestID) return false;
-    requiredAsks.delete(data.requestID);
-    const conversation = conversationOf(asker);
-    return !!conversation && ![...requiredAsks.values()].some((left) => conversationOf(left) === conversation);
+    waitTold = !!standing;
   };
 
-  /** A turn of the pane's conversation is over: whatever it asked went with
-   * it — an interrupted ask vanishes without a reply
-   * (packages/core/src/permission.ts:363-374) — and must not hold up the
-   * reply that ends the next turn's wait.
-   * @param {string} root */
-  const turnEnded = (root) => {
-    for (const [request, asker] of requiredAsks) {
-      if (pane.rootOf(asker) === root) requiredAsks.delete(request);
+  /** A pane that skips approvals hears its approval events here.
+   * @param {string} type @param {EventData} data */
+  const approvalHeard = (type, data) => {
+    if (type === "permission.asked") {
+      if (data.metadata?.required === true && data.id && data.sessionID) requiredAsks.set(data.id, data);
+    } else if (data.requestID) {
+      requiredAsks.delete(data.requestID);
     }
+    tellWait(type === "permission.replied" ? data : undefined);
+  };
+
+  /** A session's turn is over, in any tab: its asks and its subagents' went
+   * with it — an interrupted ask vanishes without a reply
+   * (packages/core/src/permission.ts:363-374).
+   * @param {string} sessionID */
+  const turnEnded = (sessionID) => {
+    /** @type {EventData | undefined} */
+    let gone;
+    for (const [request, ask] of requiredAsks) {
+      if (!ask.sessionID || (ask.sessionID !== sessionID && pane.rootOf(ask.sessionID) !== sessionID)) continue;
+      requiredAsks.delete(request);
+      gone = { sessionID: ask.sessionID, requestID: request };
+    }
+    if (gone) tellWait(gone);
   };
 
   /** Whose turn event this is — the only question answered on this side. */
@@ -166,7 +183,7 @@ export async function startReporterV2({ context, bridge, pane }) {
     if (type.startsWith("session.execution.")) {
       return !!data.sessionID && pane.concernsPane(data.sessionID) && (pane.bound || !screenDecides());
     }
-    if (type === "permission.asked" || type === "permission.replied") return approvalTravels(type, data);
+    if (type === "permission.asked" || type === "permission.replied") return !SKIPS_APPROVALS;
     // A form parks the terminal whichever session put it up (see the 1.x
     // reporter's questions): the pane is waiting either way.
     return type === "form.created" || type === "form.replied" || type === "form.cancelled";
@@ -238,11 +255,16 @@ export async function startReporterV2({ context, bridge, pane }) {
       return;
     }
 
+    if (SKIPS_APPROVALS && (type === "permission.asked" || type === "permission.replied")) {
+      approvalHeard(type, data);
+      return;
+    }
+    if (type.startsWith("session.execution.") && type !== "session.execution.started" && data.sessionID) {
+      turnEnded(data.sessionID);
+    }
+
     if (belongsHere(type, data)) {
       if (type.startsWith("session.execution.")) await bindThrough(data.sessionID);
-      if (type.startsWith("session.execution.") && type !== "session.execution.started" && data.sessionID) {
-        turnEnded(data.sessionID);
-      }
       publish("agent.status", { event: { type, properties: data } });
       return;
     }
@@ -291,6 +313,7 @@ export async function startReporterV2({ context, bridge, pane }) {
     enqueue,
     onLetGo: () => {
       servedRoot = undefined;
+      waitTold = false;
     },
   });
   follower().onLeave(leaving.leave);
