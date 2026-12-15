@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
+import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { Discard } from "../../ipc/generated/lifecycle/Discard";
 import type { Due } from "../../ipc/generated/lifecycle/Due";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
@@ -20,7 +21,8 @@ function rig(build: () => Promise<Built<Discard>> = () => Promise.resolve({ kind
     buildResume: vi.fn(() => Promise.resolve(BUILT)),
     dropPlan: vi.fn(),
     letGo: vi.fn(() => Promise.resolve()),
-    opened: vi.fn(() => null),
+    opened: vi.fn((): CommandId | null => null),
+    slotFree: vi.fn(() => true),
     bindings: {
       subscribe(listener) {
         accept = listener;
@@ -119,15 +121,21 @@ describe("the pane's run state, as the machine commands it", () => {
     expect((await carry(runState, fork)).kind).toBe("rejected");
   });
 
-  it("ends only the launch a command names, and leaves a launch that replaced it alone", async () => {
+  it("ends only the launch a command names: one another launch replaced is refused, an empty slot left as it is", async () => {
     const { ports, runState, carry } = rig();
     const old = { op: 4, index: 2 };
     const retire: Cmd = { kind: "retire", workspace: "ws-a", pane: "pane-1", expectedOpen: old };
     const release: Cmd = { kind: "release", workspace: "ws-a", pane: "pane-1", inPlace: true, expectedOpen: old };
+    // Nothing runs there: nothing to end.
+    expect(await carry(runState, retire)).toEqual({ kind: "unchanged", revision: null });
+    expect(await carry(runState, release)).toEqual({ kind: "unchanged", revision: null });
+    // Something runs there that is not the launch named — one the machine
+    // opened since, or one it did not open: the machine gives the attempt up.
+    vi.mocked(ports.slotFree).mockReturnValue(false);
     for (const now of [null, { op: 9, index: 0 }, { op: 4, index: 0 }]) {
       vi.mocked(ports.opened).mockReturnValue(now);
-      expect(await carry(runState, retire)).toEqual({ kind: "unchanged", revision: null });
-      expect(await carry(runState, release)).toEqual({ kind: "unchanged", revision: null });
+      expect(await carry(runState, retire)).toEqual({ kind: "rejected", why: { kind: "gone", what: "agent" } });
+      expect(await carry(runState, release)).toEqual({ kind: "rejected", why: { kind: "gone", what: "agent" } });
     }
     expect(ports.dropPlan).not.toHaveBeenCalled();
     expect(ports.letGo).not.toHaveBeenCalled();

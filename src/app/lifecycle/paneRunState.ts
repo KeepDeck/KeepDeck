@@ -43,6 +43,8 @@ export interface RunStatePorts {
   /** The machine's command that opened the pane's process, while the page
    * holds it. */
   opened(pane: string): CommandId | null;
+  /** Whether the pane's slot holds no process at all. */
+  slotFree(pane: string): boolean;
   /** The bindings the binding lane accepted. */
   bindings: { subscribe(listener: (bound: { paneId: string }) => void): () => void };
   /** Tell the machine the fork step's hook call has ended. */
@@ -61,6 +63,8 @@ export interface PaneRunState {
 const DONE: Outcome = { kind: "applied", revision: null };
 /** Nothing of what the command names was there to act on. */
 const UNCHANGED: Outcome = { kind: "unchanged", revision: null };
+/** The launch the command ends is not the slot's: another took its place. */
+const REPLACED: Outcome = ownerRefused({ kind: "gone", what: "agent" });
 
 export function createPaneRunState(ports: RunStatePorts): PaneRunState {
   /** Each build's pane, by the operation's id. */
@@ -91,9 +95,13 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
     return built;
   }
 
-  /** A command named by the launch it ends acts only on that launch: one
-   * that replaced it is left alone. */
-  const ownsSlot = (pane: string, expected: CommandId | undefined) => expected === undefined || sameCommand(ports.opened(pane), expected);
+  /** What a command named by the launch it ends finds in the pane's slot,
+   * to act on only that launch: none, when no process is there at all —
+   * nothing to act on; or the refusal of one another launch replaced. */
+  function notOwn(pane: string, expected: CommandId | undefined): Outcome | null {
+    if (expected === undefined || sameCommand(ports.opened(pane), expected)) return null;
+    return ports.slotFree(pane) ? UNCHANGED : REPLACED;
+  }
 
   const runState: CommandOwner = {
     async carry(due) {
@@ -101,14 +109,18 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
       if (step) return step;
       const { id, cmd } = due;
       switch (cmd.kind) {
-        case "retire":
-          if (!ownsSlot(cmd.pane, cmd.expectedOpen)) return UNCHANGED;
+        case "retire": {
+          const other = notOwn(cmd.pane, cmd.expectedOpen);
+          if (other) return other;
           ports.dropPlan(cmd.pane);
           return DONE;
-        case "release":
-          if (!ownsSlot(cmd.pane, cmd.expectedOpen)) return UNCHANGED;
+        }
+        case "release": {
+          const other = notOwn(cmd.pane, cmd.expectedOpen);
+          if (other) return other;
           await ports.letGo({ workspace: cmd.workspace, pane: cmd.pane, replacedInPlace: cmd.inPlace });
           return DONE;
+        }
         case "prepareResume": {
           const built = await buildFor(id.op, cmd.pane, () => ports.buildResume({ workspace: cmd.workspace, pane: cmd.pane, source: cmd.source, draft: cmd.draft, plan: id }));
           return built.kind === "refused" ? ownerRefused(built.why) : DONE;
