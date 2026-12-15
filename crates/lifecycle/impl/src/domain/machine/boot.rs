@@ -330,7 +330,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
 /// other than the fork's own `pane`. A fork asks nothing else of either.
 fn asks_of_others(cmd: &Cmd, team: &TeamId, pane: PaneId) -> bool {
     match cmd {
-        Cmd::AddTeam { team: asked, .. } | Cmd::SettleTeam { team: asked, .. } | Cmd::RemoveTeam { team: asked, .. } => asked == team,
+        Cmd::AddTeam { team: asked, .. } | Cmd::SettleTeam { team: asked, .. } | Cmd::FailTeam { team: asked, .. } | Cmd::RemoveTeam { team: asked, .. } => asked == team,
         Cmd::AddPane { pane: asked, .. } | Cmd::RemovePane { pane: asked, .. } | Cmd::Retire { pane: asked, .. } | Cmd::Release { pane: asked, .. } => *asked != pane,
         _ => false,
     }
