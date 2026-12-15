@@ -172,6 +172,17 @@ describe("MinimizedItem", () => {
     act(() => button.blur());
   });
 
+  it("listens for no scroll once its workspace goes off screen under the cursor", () => {
+    const button = present(document.querySelector<HTMLButtonElement>(".minimized"), "the .minimized element");
+    act(() => button.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    const removed = vi.spyOn(window, "removeEventListener");
+
+    render({ paneId: "pane-1", title: "A deliberately long agent title", label: "Show A deliberately long agent title", active: false, onClick });
+
+    expect(removed).toHaveBeenCalledWith("scroll", expect.any(Function), true);
+    removed.mockRestore();
+  });
+
   it("shows the same details immediately for keyboard focus", () => {
     const button = present(document.querySelector<HTMLButtonElement>(".minimized"), "the .minimized element");
     act(() => button.focus());

@@ -153,12 +153,13 @@ export function MinimizedItem({
   };
   // The cursor leaving — off the chip, or the overflow list scrolled out
   // from under it (useScrollExit): the cursor's details go; focus keeps its.
+  // An inactive chip shows no details, so no scroll is listened for.
   const pointerLeft = useCallback(() => {
     cancelHover();
     setHovered(false);
     if (!focused.current) setTooltipAnchor(null);
   }, [cancelHover]);
-  useScrollExit(hovered, buttonRef, pointerLeft);
+  useScrollExit(active && hovered, buttonRef, pointerLeft);
   useEffect(() => cancelHover, [cancelHover]);
   useEffect(() => {
     if (!active) closeTooltip();
