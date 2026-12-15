@@ -136,7 +136,7 @@ export async function buildAndCache(
     // never its process — and the delivery reports its own reasons. Guarded
     // rather than trusted: the contract says it never rejects, but a rejection
     // reaching the catch below would mark this pane cached AND failed at once.
-    await built.deliver(stands).catch(() => {});
+    await built.deliver(() => ours() && stands()).catch(() => {});
     if (asked && ours()) {
       // Named by the machine's command only once delivered, and only while
       // nothing overtook it on the way; taken back on the way, the plan

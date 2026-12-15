@@ -480,6 +480,24 @@ describe("the plan builders — live pane, resume, fork", () => {
     expect(askedPlanOf("pane-7")).toBeNull();
   });
 
+  it("tells a planting its plan no longer stands once a drop overtook the build on its way — a continuation's too", async () => {
+    register({ ...adopting, hooks: { ...adopting.hooks, "arm.plan": () => {} } });
+    let standsAtPlanting: boolean | null = null;
+    const facts = {
+      paneId: "pane-11",
+      workspace: W1,
+      cwd: "/repo",
+      armCwd: (_agent: string, _request: unknown, stands?: () => boolean) => {
+        dropPaneSpawnSpec("pane-11");
+        standsAtPlanting = stands ? stands() : null;
+        return Promise.resolve();
+      },
+    };
+    await buildResumeSpec(plugins, "claude", facts, ctx, "old-id", "manual", false, { op: 13, index: 0 });
+    expect(standsAtPlanting).toBe(false);
+    expect(askedPlanOf("pane-11")).toBeNull();
+  });
+
   it("publishes no failure of a build whose command was taken back while it was built", async () => {
     let taken = false;
     register({
