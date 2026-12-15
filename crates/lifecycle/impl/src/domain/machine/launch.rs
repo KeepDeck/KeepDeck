@@ -163,7 +163,7 @@ fn unseen_blocked(state: &State, pane: &PaneId) -> Option<Refusal> {
 /// stopping, too — or a launch of it is admitted, no second launch is let
 /// in. A restart with resume waits for the old process to be gone, at most
 /// the stop's own bound. Read at the lease and again at the admission.
-fn pane_busy(state: &State, owner: &LaunchOwner) -> bool {
+pub(super) fn pane_busy(state: &State, owner: &LaunchOwner) -> bool {
     let Some(pane) = owner.pane() else { return false };
     state.sessions.values().any(|row| !row.ended && row.owner.pane() == Some(pane))
         || state.attempts.values().any(|attempt| attempt.owner.pane() == Some(pane))

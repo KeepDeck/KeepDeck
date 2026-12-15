@@ -4,6 +4,7 @@
 
 use super::create::{Create, CreateStage, Fork, ForkStage};
 use super::teardown::{TearPhase, Teardown, Unheld};
+use super::start::StartFacts;
 use super::{Book, Clean, Effect, Event, Forgotten, Fx, Kind, Op, Sent, State};
 use crate::domain::command::{Cmd, Outcome};
 use crate::domain::ids::{AskId, Counter, OpId, PaneId, TeamId};
@@ -47,13 +48,16 @@ pub struct Reconcile {
     pub done: bool,
 }
 
-pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, fx: &mut Fx) {
+/// `starts`: the page's first facts about its panes — none leaves the
+/// starts off for this launch.
+pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, starts: Option<StartFacts>, fx: &mut Fx) {
     let journal = match &state.boot {
         Boot::Waiting { journal } => journal.clone(),
         Boot::Ready { .. } => return fx.answer(ask, Answer::refused(Refusal::Busy)),
     };
     state.world = World::from_facts(&deck);
     state.boot = Boot::Ready { load };
+    state.starts.facts = starts;
     if !matches!(load, Load::Loaded | Load::Quarantined) {
         return fx.answer(ask, Answer::Booted { finishing: Vec::new() });
     }

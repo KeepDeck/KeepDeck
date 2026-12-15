@@ -67,6 +67,46 @@ pub enum RestartMode {
     Resume,
 }
 
+/// One attempt to bring a pane up: the number of the operation that began
+/// it — a seat, a resume, a restart — or of its first step of its own. A
+/// new attempt is a new number: an answer for an older one moves nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lifecycle/", type = "number")]
+pub struct RunId(pub OpId);
+
+/// Who asked a pane back up: a launch bringing back what it held, or the
+/// person, by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum WakeOrigin {
+    Restore,
+    Manual,
+}
+
+/// Where a pane on its way up rose from: what a wake that fails puts it
+/// back to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum WakeFrom {
+    Parked,
+    Suspended { at: String },
+}
+
+/// A pane's idle marker, as the deck holds it: none, down by a decision, or
+/// on its way up.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum StartIdle {
+    Ready,
+    /// Held down by the launch policy, or put back after a wake that failed.
+    Parked,
+    Suspended { at: String },
+    Waking { origin: WakeOrigin, from: Option<WakeFrom> },
+}
+
 /// The team a continued conversation lands on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -177,6 +217,10 @@ pub enum Intent {
     },
     Suspend { workspace: WorkspaceId, pane: PaneId },
     Resume { workspace: WorkspaceId, pane: PaneId },
+    /// The person asks a stopped pane back by name — a single one, or each
+    /// of a team's: a suspended one is resumed, one parked or waiting is
+    /// marked asked for, and either is owed a start.
+    Wake { workspace: WorkspaceId, pane: PaneId },
 }
 
 /// How an operation meets another over the same objects.
@@ -212,14 +256,15 @@ impl Intent {
             | Intent::Restart { workspace, .. }
             | Intent::RemoveUnheld { workspace, .. }
             | Intent::Suspend { workspace, .. }
-            | Intent::Resume { workspace, .. } => workspace,
+            | Intent::Resume { workspace, .. }
+            | Intent::Wake { workspace, .. } => workspace,
         }
     }
 
     pub fn class(&self) -> Class {
         match self {
             Intent::Seat { .. } | Intent::Continue { .. } | Intent::Relocate { .. } => Class::Additive,
-            Intent::Suspend { .. } | Intent::Resume { .. } | Intent::Describe { .. } => Class::Gated,
+            Intent::Suspend { .. } | Intent::Resume { .. } | Intent::Wake { .. } | Intent::Describe { .. } => Class::Gated,
             Intent::CreateWorkspace { .. }
             | Intent::CreateTeam { .. }
             | Intent::Retry { .. }
@@ -255,7 +300,8 @@ impl Intent {
             | Intent::Restore { .. }
             | Intent::Restart { .. }
             | Intent::Suspend { .. }
-            | Intent::Resume { .. } => false,
+            | Intent::Resume { .. }
+            | Intent::Wake { .. } => false,
         }
     }
 }
@@ -448,6 +494,7 @@ mod tests {
         assert!(additive.iter().all(|intent| intent.class() == Class::Additive));
         assert_eq!(Intent::Suspend { workspace: ws(), pane: PaneId(1) }.class(), Class::Gated);
         assert_eq!(Intent::Resume { workspace: ws(), pane: PaneId(1) }.class(), Class::Gated);
+        assert_eq!(Intent::Wake { workspace: ws(), pane: PaneId(1) }.class(), Class::Gated);
         assert_eq!(Intent::Archive { workspace: ws() }.class(), Class::Exclusive);
         assert_eq!(Intent::Disband { workspace: ws(), team: team(), consent: Consent::default() }.class(), Class::Exclusive);
     }
@@ -475,6 +522,7 @@ mod tests {
         assert!(Intent::RemoveUnheld { workspace: ws(), path: Dir::new("/repo/wt"), tag: None, discard: false }.journaled());
         assert!(!Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh }.journaled(), "a restart keeps no entry");
         assert!(!Intent::Seat { workspace: ws(), team: team(), member: draft() }.journaled());
+        assert!(!Intent::Wake { workspace: ws(), pane: PaneId(1) }.journaled(), "a wake keeps no entry");
     }
 
     #[test]
@@ -483,6 +531,15 @@ mod tests {
         assert_eq!(serde_json::from_value::<Intent>(fresh).unwrap(), Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh });
         let older = json!({ "kind": "restart", "workspace": "ws-a1", "pane": "pane-1" });
         assert_eq!(serde_json::from_value::<Intent>(older).unwrap(), Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume });
+    }
+
+    #[test]
+    fn a_panes_idle_marker_and_its_run_cross_the_wire_as_the_page_spells_them() {
+        let waking = StartIdle::Waking { origin: WakeOrigin::Manual, from: Some(WakeFrom::Suspended { at: "2026-12-01T10:00:00Z".into() }) };
+        let wire = json!({ "kind": "waking", "origin": "manual", "from": { "kind": "suspended", "at": "2026-12-01T10:00:00Z" } });
+        assert_eq!(serde_json::to_value(&waking).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<StartIdle>(wire).unwrap(), waking);
+        assert_eq!(serde_json::to_value(RunId(OpId(7))).unwrap(), json!(7), "a run is its operation's number");
     }
 
     #[test]

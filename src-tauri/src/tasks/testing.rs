@@ -29,7 +29,7 @@ pub fn deck() -> DeckFacts {
 /// The lifecycle past its handshake, the deck loaded whole.
 pub fn booted() -> State {
     let started = State::start(Vec::new());
-    update(&started, Event::Handshake { ask: AskId(1), deck: deck(), load: Load::Loaded }).state.expect("booted")
+    update(&started, Event::Handshake { ask: AskId(1), deck: deck(), load: Load::Loaded, starts: None }).state.expect("booted")
 }
 
 /// The first write of `workspace`'s board: one task, `task-1`, of `team`.

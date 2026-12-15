@@ -17,7 +17,7 @@ use crate::domain::command::Cmd;
 use crate::domain::dir::Dir;
 use crate::domain::ids::{OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Removal, Step, Target, Work};
-use crate::domain::model::{self, Answer, Consent, Forget, Minted, Rows};
+use crate::domain::model::{self, Answer, Consent, Forget, Minted, RestartMode, Rows};
 use crate::domain::world::{TeamAt, World};
 use keepdeck_fsm::Owed;
 use serde::{Deserialize, Serialize};
@@ -75,6 +75,9 @@ pub struct Teardown {
     /// Restored from the journal at boot: no session of a past launch is
     /// waited for.
     pub restored: bool,
+    /// How a restart brings the pane back.
+    #[serde(default)]
+    pub restart_mode: RestartMode,
 }
 
 impl Teardown {
@@ -96,7 +99,13 @@ impl Teardown {
             boundary: Boundary::default(),
             waited: Waited::default(),
             restored: false,
+            restart_mode: RestartMode::default(),
         }
+    }
+
+    /// A restart or a suspend of one pane.
+    pub fn of_pane(kind: model::Teardown, pane: PaneId) -> Teardown {
+        Teardown::new(kind, Target::Agent { pane }, Vec::new(), vec![pane], Consent::default())
     }
 
     pub fn whole_workspace(&self) -> bool {
@@ -327,7 +336,15 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
     if teardown.journals() {
         teardown.phase = TearPhase::Journaling;
     } else {
+        // A restart is accepted here, past its conflicts and with its target
+        // taken: from now on the pane is owed its start back.
+        let restart = (teardown.kind == model::Teardown::Restart).then(|| (teardown.panes.clone(), teardown.restart_mode));
         answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::Accepted { op: id, minted: Minted::default() });
+        if let Some((panes, mode)) = restart {
+            for pane in panes {
+                super::start::restarted(state, pane, id, mode);
+            }
+        }
         begin_retiring(state, id);
     }
 }

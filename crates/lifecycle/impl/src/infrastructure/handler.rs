@@ -24,6 +24,10 @@ fn words(warning: &Warning) -> String {
         Warning::CheckoutUnknown { op, reason } => format!("{op}: whether its checkout stands is not known: {reason}"),
         Warning::WorktreeNotCreated { op, path, reason } => format!("{op}: the worktree of {} was not created: {reason}", path.as_str()),
         Warning::WorkspaceGone { op } => format!("{op}: its workspace is gone; nothing more is added to it"),
+        Warning::SeatStrayed { command, panes } => {
+            let panes: Vec<String> = panes.iter().map(ToString::to_string).collect();
+            format!("{}: a seat's answer named panes it did not add, or one twice ({}); no start is owed by it", command.op, panes.join(", "))
+        }
     }
 }
 

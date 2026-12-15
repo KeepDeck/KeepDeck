@@ -87,7 +87,7 @@ impl Sim {
     fn booted_with(deck: DeckFacts, journal: Vec<Entry>) -> Sim {
         let mut sim = Sim::new(journal);
         let ask = sim.next_ask();
-        sim.send(Event::Handshake { ask, deck, load: Load::Loaded });
+        sim.send(Event::Handshake { ask, deck, load: Load::Loaded , starts: None });
         sim
     }
 
@@ -371,13 +371,13 @@ fn a_deck_that_did_not_load_keeps_the_barrier_up_and_a_quarantined_one_removes_n
     for load in [Load::Newer, Load::ReadFailed, Load::QuarantineFailed] {
         let mut sim = Sim::new(Vec::new());
         let ask = sim.next_ask();
-        sim.send(Event::Handshake { ask, deck: deck(), load });
+        sim.send(Event::Handshake { ask, deck: deck(), load , starts: None });
         assert!(!sim.state.open(), "{load:?}");
         assert!(!snapshot(&sim.state).open, "{load:?}");
     }
     let mut sim = Sim::new(Vec::new());
     let ask = sim.next_ask();
-    sim.send(Event::Handshake { ask, deck: deck(), load: Load::Quarantined });
+    sim.send(Event::Handshake { ask, deck: deck(), load: Load::Quarantined , starts: None });
     assert!(sim.state.open(), "work goes on");
     assert!(!sim.state.boot.cleans(), "but nothing is removed");
     assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::RetainTeams { .. })).is_empty(), "no reconciliation by absence");
@@ -390,7 +390,7 @@ fn a_board_is_told_its_workspace_s_teams_only_once_the_deck_loaded_whole_and_whe
     assert_eq!(board_facts(&Sim::new(Vec::new()).state, &ws()), unknown, "before the handshake");
     let mut quarantined = Sim::new(Vec::new());
     let ask = quarantined.next_ask();
-    quarantined.send(Event::Handshake { ask, deck: deck(), load: Load::Quarantined });
+    quarantined.send(Event::Handshake { ask, deck: deck(), load: Load::Quarantined , starts: None });
     assert_eq!(board_facts(&quarantined.state, &ws()), unknown, "a deck that did not load whole");
     let sim = Sim::booted();
     assert_eq!(board_facts(&sim.state, &ws()), BoardFacts { teams: Some(vec![team("1"), team("r")]), forgotten: false });
@@ -2898,7 +2898,7 @@ fn a_quarantined_deck_removes_nothing_a_restored_operation_owes_and_keeps_its_en
     };
     let mut sim = Sim::new(vec![fork]);
     let ask = sim.next_ask();
-    sim.send(Event::Handshake { ask, deck: deck(), load: Load::Quarantined });
+    sim.send(Event::Handshake { ask, deck: deck(), load: Load::Quarantined , starts: None });
     for _ in 0..6 {
         sim.write_journals();
         sim.apply(|_| true);
@@ -2933,7 +2933,7 @@ fn a_quarantined_deck_holds_a_restored_close_whole_its_forgetting_included() {
     };
     let mut sim = Sim::new(vec![close]);
     let ask = sim.next_ask();
-    sim.send(Event::Handshake { ask, deck: deck(), load: Load::Quarantined });
+    sim.send(Event::Handshake { ask, deck: deck(), load: Load::Quarantined , starts: None });
     sim.drive();
     let forgetting = |cmd: &Cmd| matches!(cmd, Cmd::ForgetBoards { .. } | Cmd::ForgetPaneMail { .. } | Cmd::DeleteTeamTasks { .. });
     assert!(!sim.carried.iter().any(forgetting), "no owner forgets on a quarantined deck: {:?}", sim.carried);
@@ -3837,7 +3837,7 @@ fn a_gate_says_exactly_what_its_intent_then_meets() {
     // A deck too new to work on only shows: every gate is the barrier.
     let mut view = Sim::new(Vec::new());
     let ask = view.next_ask();
-    view.send(Event::Handshake { ask, deck: deck(), load: Load::Newer });
+    view.send(Event::Handshake { ask, deck: deck(), load: Load::Newer , starts: None });
     let barrier = Some(Refusal::BarrierUp);
     assert_eq!(snapshot(&view.state).gates[&team("r")], TeamGates { add_member: barrier.clone(), close: barrier.clone(), retry: barrier });
 }
@@ -4761,6 +4761,11 @@ fn every_due() -> Vec<Due> {
         Cmd::ClearArchived { workspace: w() },
         Cmd::MarkSuspended { workspace: w(), pane: p(1) },
         Cmd::ClearSuspended { workspace: w(), pane: p(1) },
+        Cmd::SetWake {
+            target: crate::domain::command::StartTarget { workspace: w(), instance: "ws-a#1".into(), pane: p(1), run: model::RunId(OpId(2)), input: 3 },
+            edit: crate::domain::command::WakeEdit::BeginManual,
+            expected: model::StartIdle::Parked,
+        },
         Cmd::DeleteTeamTasks { workspace: w(), team: team("n") },
         Cmd::ForgetBoards { workspace: w() },
         Cmd::RetainTeams { teams: vec![team("1"), team("r")] },
@@ -4792,6 +4797,7 @@ fn every_due() -> Vec<Due> {
             | Cmd::ClearArchived { .. }
             | Cmd::MarkSuspended { .. }
             | Cmd::ClearSuspended { .. }
+            | Cmd::SetWake { .. }
             | Cmd::DeleteTeamTasks { .. }
             | Cmd::ForgetBoards { .. }
             | Cmd::RetainTeams { .. }
@@ -4890,4 +4896,420 @@ fn the_wire_examples_are_written_beside_the_exported_types() {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(&file, text).unwrap();
     }
+}
+
+// ------------------------------------------------------------ bringing panes up
+
+use super::start::{Cause, Debt, Slot, StartFacts, StartPane};
+use crate::domain::command::WakeEdit;
+use crate::domain::model::{RunId, StartIdle, WakeFrom, WakeOrigin};
+
+/// A pane of the fixture deck as the page has it: in its team's folder,
+/// nothing about it under way.
+fn start_pane(team_name: &str, cwd: &str) -> StartPane {
+    StartPane {
+        workspace: ws(),
+        instance: "ws-a#1".into(),
+        team: team(team_name),
+        agent: "cli-a".into(),
+        available: true,
+        remote: false,
+        cwd: Some(Dir::new(cwd)),
+        idle: StartIdle::Ready,
+        conversation: None,
+        input: 1,
+        size_epoch: 1,
+        plan: None,
+        slot: Slot::Empty,
+    }
+}
+
+/// The fixture deck's panes as the page has them, its workspace on screen
+/// and everything read.
+fn start_facts() -> StartFacts {
+    StartFacts {
+        seq: 1,
+        deck_rev: Revision(0),
+        active: Some(ws()),
+        catalog_ready: true,
+        context_ready: true,
+        park_on_launch: false,
+        panes: BTreeMap::from([
+            (PaneId(1), start_pane("1", "/wt/kd-app-1")),
+            (PaneId(2), start_pane("1", "/wt/kd-app-1")),
+            (PaneId(3), start_pane("r", "/repo")),
+        ]),
+    }
+}
+
+fn restoring() -> StartIdle {
+    StartIdle::Waking { origin: WakeOrigin::Restore, from: None }
+}
+
+fn wake(pane: u64) -> Intent {
+    Intent::Wake { workspace: ws(), pane: PaneId(pane) }
+}
+
+fn is_wake(cmd: &Cmd) -> bool {
+    matches!(cmd, Cmd::SetWake { .. })
+}
+
+impl Sim {
+    /// Booted with the page's first facts about its panes: the starts are on.
+    fn starting(facts: StartFacts) -> Sim {
+        let mut sim = Sim::new(Vec::new());
+        let ask = sim.next_ask();
+        sim.send(Event::Handshake { ask, deck: deck(), load: Load::Loaded, starts: Some(facts) });
+        sim.drive();
+        sim.log.clear();
+        sim
+    }
+
+    /// The page's next whole set: the last one as `change` leaves it, read
+    /// at the deck's latest revision.
+    fn facts(&mut self, change: impl FnOnce(&mut StartFacts)) {
+        let mut facts = self.state.starts.facts.clone().expect("the starts are on");
+        facts.seq += 1;
+        facts.deck_rev = Revision(self.revision);
+        change(&mut facts);
+        self.send(Event::StartFacts { facts });
+    }
+
+    fn pane_facts(&mut self, pane: u64, change: impl FnOnce(&mut StartPane)) {
+        self.facts(|facts| change(facts.panes.get_mut(&PaneId(pane)).expect("a pane of the facts")));
+    }
+
+    fn cause(&self, pane: u64) -> Cause {
+        start::decide(&self.state, PaneId(pane)).cause
+    }
+
+    fn row(&self, pane: u64) -> Option<&start::StartRow> {
+        self.state.starts.rows.get(&PaneId(pane))
+    }
+}
+
+#[test]
+fn the_starts_stay_off_without_facts_at_the_handshake_and_a_second_handshake_replaces_none() {
+    let mut sim = Sim::booted();
+    assert_eq!(sim.cause(1), Cause::Disabled);
+    sim.send(Event::StartFacts { facts: start_facts() });
+    assert_eq!(sim.state.starts.facts, None, "facts after a handshake that brought none are not taken");
+    let ask = sim.next_ask();
+    sim.send(Event::Handshake { ask, deck: deck(), load: Load::Loaded, starts: Some(start_facts()) });
+    assert_eq!(sim.refusal(ask), Some(Refusal::Busy));
+    assert_eq!(sim.state.starts.facts, None);
+
+    let mut on = Sim::starting(start_facts());
+    let ask = on.next_ask();
+    on.send(Event::Handshake { ask, deck: deck(), load: Load::Loaded, starts: Some(StartFacts { seq: 9, active: None, ..start_facts() }) });
+    assert_eq!(on.refusal(ask), Some(Refusal::Busy));
+    assert_eq!(on.state.starts.facts, Some(start_facts()), "the first facts stand");
+    assert_eq!(on.cause(1), Cause::Ready);
+}
+
+#[test]
+fn a_set_of_facts_no_newer_than_the_last_changes_nothing() {
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| facts.active = None);
+    let taken = sim.state.clone();
+    for seq in [1, 2] {
+        sim.send(Event::StartFacts { facts: StartFacts { seq, ..start_facts() } });
+        assert_eq!(sim.state, taken, "a set numbered {seq}");
+    }
+    assert_eq!(sim.cause(1), Cause::Inactive);
+}
+
+#[test]
+fn a_seated_pane_is_owed_its_start_off_screen_whichever_comes_first_the_seat_or_the_facts() {
+    for facts_first in [false, true] {
+        let mut sim = Sim::starting(start_facts());
+        sim.facts(|facts| facts.active = None);
+        let ask = sim.intent(seat("1"));
+        let shown = |facts: &mut StartFacts| {
+            facts.panes.insert(PaneId(4), start_pane("1", "/wt/kd-app-1"));
+        };
+        if facts_first {
+            sim.facts(shown);
+            assert_eq!(sim.cause(4), Cause::Facts, "the world has not taken it yet");
+        }
+        sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
+        if !facts_first {
+            assert_eq!(sim.cause(4), Cause::Facts, "the facts do not show it yet");
+            sim.facts(shown);
+        }
+        assert_eq!(sim.row(4).map(|row| (row.run, row.debt)), Some((RunId(sim.accepted_op(ask)), Some(Debt::Seated))));
+        assert_eq!(sim.cause(4), Cause::Ready, "facts first: {facts_first}");
+        assert!(sim.state.ops.contains_key(&sim.accepted_op(ask)), "the seat itself still waits for its save");
+        assert_eq!(sim.cause(1), Cause::Inactive, "a pane owed nothing stays down off screen");
+    }
+}
+
+#[test]
+fn a_team_the_deck_seated_one_of_two_members_of_owes_only_that_one_its_start() {
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| facts.active = None);
+    sim.intent(Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::Root, draft: draft(), members: vec![draft(), draft()] });
+    sim.reply(|cmd| matches!(cmd, Cmd::AddTeam { .. }), Outcome::Seated { revision: Some(Revision(1)), panes: vec![PaneId(4)] });
+    sim.revision = 1;
+    sim.facts(|facts| {
+        for n in [4, 5] {
+            facts.panes.insert(PaneId(n), start_pane("n", "/repo"));
+        }
+    });
+    assert_eq!(sim.cause(4), Cause::Ready);
+    assert_eq!(sim.cause(5), Cause::Inactive, "a member the deck did not seat is owed nothing");
+}
+
+#[test]
+fn a_seat_answered_with_a_stranger_a_double_or_no_seat_at_all_owes_no_start() {
+    let seated = |panes: Vec<u64>| Outcome::Seated { revision: Some(Revision(1)), panes: panes.into_iter().map(PaneId).collect() };
+    let cases = [
+        ("a pane the seat did not add", seated(vec![4, 2]), true),
+        ("its own pane twice", seated(vec![4, 4]), true),
+        ("no pane", seated(vec![]), false),
+        ("an older page's word", Outcome::Applied { revision: Some(Revision(1)) }, false),
+        ("unchanged", Outcome::Unchanged { revision: Some(Revision(1)) }, false),
+        ("a refusal", Outcome::Rejected { why: why("role") }, false),
+    ];
+    for (case, outcome, strayed) in cases {
+        let mut sim = Sim::starting(start_facts());
+        sim.facts(|facts| facts.active = None);
+        sim.intent(seat("1"));
+        sim.reply(|cmd| matches!(cmd, Cmd::AddPane { .. }), outcome);
+        assert!(sim.state.starts.rows.is_empty(), "{case}");
+        let warned = sim.warnings().iter().any(|warning| matches!(warning, Warning::SeatStrayed { .. }));
+        assert_eq!(warned, strayed, "{case}");
+    }
+}
+
+#[test]
+fn a_seats_answer_given_twice_is_taken_once() {
+    let mut sim = Sim::starting(start_facts());
+    sim.intent(seat("1"));
+    let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::AddPane { .. })).remove(0);
+    let seated = Outcome::Seated { revision: Some(Revision(1)), panes: vec![PaneId(4)] };
+    sim.send(Event::Answered { id: due.id, outcome: seated.clone() });
+    let taken = sim.state.clone();
+    sim.send(Event::Answered { id: due.id, outcome: seated });
+    assert_eq!(sim.state, taken);
+}
+
+#[test]
+fn an_archive_holds_its_panes_from_its_acceptance_before_they_are_marked() {
+    let mut sim = Sim::starting(start_facts());
+    sim.intent(Intent::Archive { workspace: ws() });
+    assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::MarkArchived { .. })).is_empty());
+    assert_eq!(sim.cause(1), Cause::Archived);
+}
+
+#[test]
+fn off_screen_a_pane_owed_nothing_waits_and_one_running_reads_running() {
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| {
+        facts.active = None;
+        facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = Slot::Live { open: CommandId { op: OpId(90), index: 0 }, session: SessionId(7) };
+    });
+    assert_eq!(sim.cause(1), Cause::Inactive);
+    assert_eq!(sim.cause(2), Cause::Running);
+    sim.facts(|facts| facts.active = Some(ws()));
+    assert_eq!(sim.cause(1), Cause::Ready);
+}
+
+#[test]
+fn no_agent_is_unavailable_before_the_catalog_is_read() {
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| {
+        facts.catalog_ready = false;
+        facts.panes.get_mut(&PaneId(1)).expect("pane 1").available = false;
+    });
+    assert_eq!(sim.cause(1), Cause::Catalog);
+    sim.facts(|facts| facts.catalog_ready = true);
+    assert_eq!(sim.cause(1), Cause::AgentUnavailable);
+}
+
+#[test]
+fn the_policy_puts_down_a_pane_a_launch_brings_back_and_the_same_facts_ask_nothing_twice() {
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| {
+        facts.park_on_launch = true;
+        facts.panes.get_mut(&PaneId(1)).expect("pane 1").idle = restoring();
+    });
+    let wakes = sim.pending_matching(is_wake);
+    assert_eq!(wakes.len(), 1);
+    assert!(
+        matches!(&wakes[0].cmd, Cmd::SetWake { target, edit: WakeEdit::Park, expected } if target.pane == PaneId(1) && *expected == restoring()),
+        "{wakes:?}"
+    );
+    assert_eq!(sim.cause(1), Cause::InFlight);
+    let next = sim.state.next;
+    sim.facts(|_| {});
+    assert_eq!((sim.pending_matching(is_wake).len(), sim.state.next), (1, next), "nothing asked again");
+    sim.apply(is_wake);
+    assert_eq!(sim.cause(1), Cause::Facts, "until the facts show it");
+    sim.pane_facts(1, |pane| pane.idle = StartIdle::Parked);
+    assert_eq!(sim.cause(1), Cause::Parked);
+    assert_eq!(sim.row(1), None, "nothing left once the facts show it");
+    assert!(!sim.warnings().contains(&Warning::NotSettled { rounds: 64 }));
+}
+
+#[test]
+fn a_pane_asked_for_by_name_is_marked_asked_for_once_and_rises_off_screen_past_the_policy() {
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| {
+        facts.active = None;
+        facts.park_on_launch = true;
+        facts.panes.get_mut(&PaneId(1)).expect("pane 1").idle = StartIdle::Parked;
+    });
+    assert_eq!(sim.cause(1), Cause::Parked);
+    let ask = sim.intent(wake(1));
+    let step = sim.accepted_op(ask);
+    let wakes = sim.pending_matching(is_wake);
+    assert_eq!(wakes.len(), 1);
+    assert_eq!(wakes[0].id.op, step, "the ask is told the step that marks it");
+    assert!(matches!(&wakes[0].cmd, Cmd::SetWake { target, edit: WakeEdit::BeginManual, expected: StartIdle::Parked } if target.run == RunId(step)));
+    let again = sim.intent(wake(1));
+    assert_eq!(sim.accepted_op(again), step, "asked again, it joins");
+    sim.apply(is_wake);
+    sim.save();
+    sim.pane_facts(1, |pane| pane.idle = StartIdle::Waking { origin: WakeOrigin::Manual, from: Some(WakeFrom::Parked) });
+    assert_eq!(sim.cause(1), Cause::Ready);
+    assert_eq!(sim.row(1).and_then(|row| row.debt), Some(Debt::Manual));
+    assert!(sim.pending_matching(is_wake).is_empty(), "the policy puts down nothing asked for");
+    assert!(sim.state.ops.is_empty());
+}
+
+#[test]
+fn a_wake_on_a_pane_coming_back_by_a_restore_marks_it_asked_for() {
+    let mut sim = Sim::starting(start_facts());
+    sim.pane_facts(1, |pane| pane.idle = restoring());
+    assert_eq!(sim.cause(1), Cause::Ready);
+    let ask = sim.intent(wake(1));
+    let step = sim.accepted_op(ask);
+    assert!(matches!(&sim.state.ops[&step].sent[0].cmd, Cmd::SetWake { edit: WakeEdit::BeginManual, expected, .. } if *expected == restoring()));
+}
+
+#[test]
+fn a_wake_the_deck_refused_is_dropped_and_not_asked_again_on_the_same_facts() {
+    let mut sim = Sim::starting(start_facts());
+    sim.pane_facts(1, |pane| pane.idle = StartIdle::Parked);
+    sim.intent(wake(1));
+    sim.reply(is_wake, Outcome::Rejected { why: why("changed") });
+    assert_eq!(sim.row(1).map(|row| row.debt), Some(None));
+    assert_eq!(sim.cause(1), Cause::Facts);
+    sim.facts(|_| {});
+    assert_eq!(sim.cause(1), Cause::Parked);
+    assert_eq!(sim.row(1), None);
+}
+
+#[test]
+fn a_wake_asks_back_only_a_pane_that_is_down() {
+    let mut sim = Sim::starting(start_facts());
+    let ask = sim.intent(wake(1));
+    assert_eq!(sim.refusal(ask), Some(Refusal::NotFound), "a pane with no marker has nothing to wake");
+
+    let mut off = Sim::booted();
+    let ask = off.intent(wake(1));
+    assert_eq!(off.refusal(ask), Some(Refusal::NotFound), "the older protocol wakes only what is suspended");
+    off.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+    off.drive();
+    let ask = off.intent(wake(1));
+    assert!(matches!(off.state.ops[&off.accepted_op(ask)].kind, Kind::Resume { .. }));
+    assert!(off.state.starts.rows.is_empty());
+}
+
+#[test]
+fn a_pane_being_suspended_waits_until_the_mark_is_on_disk_then_reads_suspended() {
+    let mut sim = Sim::starting(start_facts());
+    sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+    assert_eq!(sim.cause(1), Cause::Suspending);
+    let marked = |cmd: &Cmd| matches!(cmd, Cmd::MarkSuspended { .. });
+    sim.drive_leaving(&marked);
+    sim.apply(marked);
+    assert_eq!(sim.cause(1), Cause::Suspending, "marked, not yet on disk");
+    sim.save();
+    sim.drive();
+    assert_eq!(sim.cause(1), Cause::Suspended);
+}
+
+#[test]
+fn a_suspended_pane_asked_for_by_name_is_resumed_as_its_attempt_and_a_refused_resume_drops_it() {
+    for refused in [false, true] {
+        let mut sim = Sim::starting(start_facts());
+        sim.facts(|facts| facts.active = None);
+        sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+        sim.drive();
+        sim.pane_facts(1, |pane| pane.idle = StartIdle::Suspended { at: "2026-12-01T10:00:00Z".into() });
+        let ask = sim.intent(wake(1));
+        let resume = sim.accepted_op(ask);
+        assert!(matches!(sim.state.ops[&resume].kind, Kind::Resume { .. }));
+        assert_eq!(sim.row(1).map(|row| (row.run, row.debt)), Some((RunId(resume), Some(Debt::Manual))));
+        let again = sim.intent(wake(1));
+        assert_eq!(sim.accepted_op(again), resume, "asked again, it joins the resume");
+        let cleared = |cmd: &Cmd| matches!(cmd, Cmd::ClearSuspended { .. });
+        if refused {
+            sim.reply(cleared, Outcome::Rejected { why: why("gone") });
+            assert_eq!(sim.row(1), None, "the wake the resume was is dropped");
+            assert_eq!(sim.cause(1), Cause::Suspended);
+            continue;
+        }
+        sim.apply(cleared);
+        sim.save();
+        sim.drive();
+        assert_eq!(sim.cause(1), Cause::Suspended, "until the facts show the marker cleared");
+        let from = Some(WakeFrom::Suspended { at: "2026-12-01T10:00:00Z".into() });
+        sim.pane_facts(1, |pane| pane.idle = StartIdle::Waking { origin: WakeOrigin::Manual, from });
+        assert_eq!(sim.cause(1), Cause::Ready);
+    }
+}
+
+#[test]
+fn a_restart_accepted_owes_its_pane_the_start_back_and_one_refused_owes_nothing() {
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| facts.active = None);
+    let ask = sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh });
+    let by = sim.accepted_op(ask);
+    assert_eq!(sim.row(1).map(|row| (row.run, row.debt)), Some((RunId(by), Some(Debt::Restart { by, mode: RestartMode::Fresh }))));
+    assert_eq!(sim.cause(1), Cause::Restarting);
+    sim.drive();
+    assert_eq!(sim.cause(1), Cause::Ready, "owed its start back off screen");
+
+    let mut held = Sim::starting(start_facts());
+    held.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+    let ask = held.intent(Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume });
+    assert!(held.refusal(ask).is_some());
+    assert_eq!(held.row(1), None);
+}
+
+#[test]
+fn a_pane_closed_leaves_no_row() {
+    let mut sim = Sim::starting(start_facts());
+    sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume });
+    sim.drive();
+    assert!(sim.row(1).is_some());
+    sim.close(close_agent(1));
+    sim.drive();
+    assert_eq!(sim.row(1), None, "gone from the world, whatever the facts still say");
+    sim.facts(|facts| {
+        facts.panes.remove(&PaneId(1));
+    });
+    assert_eq!(sim.cause(1), Cause::Gone);
+}
+
+#[test]
+fn a_wait_holds_no_operation_and_the_same_facts_again_ask_nothing() {
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| {
+        facts.catalog_ready = false;
+        facts.panes.get_mut(&PaneId(1)).expect("pane 1").idle = StartIdle::Parked;
+    });
+    let ask = sim.intent(wake(1));
+    let run = sim.accepted_op(ask);
+    assert_eq!(sim.row(1).map(|row| row.run), Some(RunId(run)), "the ask is told the attempt");
+    assert_eq!(sim.cause(1), Cause::Catalog);
+    assert!(snapshot(&sim.state).operations.open.is_empty(), "a wait is no operation");
+    let waiting = sim.state.clone();
+    sim.facts(|_| {});
+    assert_eq!((&sim.state.ops, &sim.state.starts.rows, sim.state.next), (&waiting.ops, &waiting.starts.rows, waiting.next), "no step, no id");
+    assert!(sim.owed().is_empty() && sim.timers().is_empty());
+    assert!(!sim.warnings().contains(&Warning::NotSettled { rounds: 64 }));
 }

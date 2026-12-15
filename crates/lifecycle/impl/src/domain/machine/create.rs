@@ -13,7 +13,7 @@ use crate::domain::command::{Cmd, Member, Outcome, Revision, TeamPlace};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AttemptId, OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Discard, Step, Ticket, Work};
-use crate::domain::model::{Answer, Draft, Folder, Minted, Refusal, SessionKey, Site};
+use crate::domain::model::{Answer, Draft, Folder, Minted, Refusal, RunId, SessionKey, Site};
 use crate::domain::places::{self, Held};
 use crate::domain::world::{Pane, Team, TeamAt};
 use keepdeck_fsm::Owed;
@@ -1018,6 +1018,9 @@ pub fn advance_flag(state: &mut State, id: OpId, _fx: &mut Fx) {
             }
             _ => {}
         }
+    }
+    if matches!(state.ops[&id].kind, Kind::Resume { .. }) {
+        super::start::resumed(state, RunId(id), rejected);
     }
     finish(state, id);
 }

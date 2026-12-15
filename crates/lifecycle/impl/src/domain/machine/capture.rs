@@ -12,10 +12,10 @@ use super::create::{self, Seat};
 use super::queries;
 use super::snapshot::{self, TeamPhase, WorkspacePhase};
 use super::teardown::{self, Teardown, Unheld};
-use super::{answer_op, Fx, Kind, Op, Session, State};
+use super::{answer_op, start, Fx, Kind, Op, Session, State};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AskId, OpId, PaneId, TeamId, WorkspaceId};
-use crate::domain::model::{self, Answer, Continuation, Intent, Landing, Minted, Refusal, Site};
+use crate::domain::model::{self, Answer, Continuation, Intent, Landing, Minted, Refusal, RunId, Site};
 use crate::domain::world::{TeamAt, Workspace};
 use std::collections::BTreeSet;
 
@@ -57,7 +57,7 @@ impl Op {
                     scope.folders.extend(own.and_then(|create| create.ticket.as_ref()).map(|ticket| ticket.path.clone()));
                 }
             }
-            Kind::Seat(_) | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) => {}
+            Kind::Seat(_) | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
         }
         scope
     }
@@ -493,28 +493,36 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             answer_op(&mut op, fx, Answer::Accepted { op: id, minted: Minted::default() });
             state.ops.insert(id, op);
         }
-        Intent::Restart { workspace, pane, .. } => pause(state, ask, workspace, pane, model::Teardown::Restart, fx),
-        Intent::Suspend { workspace, pane } => pause(state, ask, workspace, pane, model::Teardown::Suspend, fx),
+        Intent::Restart { workspace, pane, mode } => {
+            let mut teardown = Teardown::of_pane(model::Teardown::Restart, pane);
+            teardown.restart_mode = mode;
+            pause(state, ask, workspace, pane, teardown, fx)
+        }
+        Intent::Suspend { workspace, pane } => pause(state, ask, workspace, pane, Teardown::of_pane(model::Teardown::Suspend, pane), fx),
         Intent::Resume { workspace, pane } => {
-            let Some(row) = state.world.panes.get(&pane).filter(|row| row.workspace == workspace) else {
-                return refuse(fx, ask, Refusal::NotFound);
-            };
-            if put_away(state, &workspace) {
-                return refuse(fx, ask, Refusal::Archived);
-            }
-            // A suspend still under way is busy, not "nothing to resume": the
-            // pane is marked suspended only once it is over.
-            if let Some(refusal) = conflict(state, &state.holders_of_pane(&pane)) {
+            if let Some(refusal) = pane_refusal(state, &workspace, pane).or_else(|| (!suspended(state, pane)).then_some(Refusal::NotFound)) {
                 return refuse(fx, ask, refusal);
             }
-            if !row.suspended {
-                return refuse(fx, ask, Refusal::NotFound);
+            resume(state, ask, workspace, pane, fx);
+        }
+        Intent::Wake { workspace, pane } => {
+            if let Some(refusal) = pane_refusal(state, &workspace, pane) {
+                return refuse(fx, ask, refusal);
             }
-            let id = state.mint_op();
-            let mut op = Op::new(workspace.clone(), ask, false, Kind::Resume { pane });
-            op.send(crate::domain::command::Cmd::ClearSuspended { workspace, pane });
-            answer_op(&mut op, fx, Answer::Accepted { op: id, minted: Minted::default() });
-            state.ops.insert(id, op);
+            // A wake asked for already is joined, not asked again.
+            if let Some(op) = start::asked(state, pane) {
+                return fx.answer(ask, Answer::Accepted { op, minted: Minted::default() });
+            }
+            if suspended(state, pane) {
+                let id = resume(state, ask, workspace, pane, fx);
+                start::resuming(state, pane, RunId(id));
+            } else if state.starts.facts.is_none() {
+                // The older protocol: the page wakes what is not suspended
+                // itself.
+                refuse(fx, ask, Refusal::NotFound);
+            } else {
+                start::wake(state, ask, pane, fx);
+            }
         }
         Intent::RemoveUnheld { workspace, path, tag, discard } => {
             // A workspace that is leaving takes nothing new — its close
@@ -532,22 +540,50 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
     }
 }
 
+/// Why an ask about one pane would be refused before what it asks is read:
+/// the pane is not there, its workspace is put away, or an operation holds
+/// it — a suspend still under way is busy, not "nothing to resume": the pane
+/// is marked suspended only once it is over.
+fn pane_refusal(state: &State, workspace: &WorkspaceId, pane: PaneId) -> Option<Refusal> {
+    if !state.world.panes.get(&pane).is_some_and(|row| &row.workspace == workspace) {
+        return Some(Refusal::NotFound);
+    }
+    if put_away(state, workspace) {
+        return Some(Refusal::Archived);
+    }
+    conflict(state, &state.holders_of_pane(&pane))
+}
+
+fn suspended(state: &State, pane: PaneId) -> bool {
+    state.world.panes.get(&pane).is_some_and(|row| row.suspended)
+}
+
+/// A suspended pane brought back: its marker cleared, the world following
+/// once that is on disk. The ask is answered at once, by the resume's id.
+fn resume(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, fx: &mut Fx) -> OpId {
+    let id = state.mint_op();
+    let mut op = Op::new(workspace.clone(), ask, false, Kind::Resume { pane });
+    op.send(crate::domain::command::Cmd::ClearSuspended { workspace, pane });
+    answer_op(&mut op, fx, Answer::Accepted { op: id, minted: Minted::default() });
+    state.ops.insert(id, op);
+    id
+}
+
 /// A restart or a suspend: the pane's exact session stopped quickly, its
 /// launch state retired; a suspend also marks the pane.
-fn pause(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, kind: model::Teardown, fx: &mut Fx) {
+fn pause(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, teardown: Teardown, fx: &mut Fx) {
     let Some(row) = state.world.panes.get(&pane).filter(|row| row.workspace == workspace) else {
         return refuse(fx, ask, Refusal::NotFound);
     };
     if put_away(state, &workspace) {
         return refuse(fx, ask, Refusal::Archived);
     }
-    if kind == model::Teardown::Suspend && row.suspended {
+    if teardown.kind == model::Teardown::Suspend && row.suspended {
         return refuse(fx, ask, Refusal::NotFound);
     }
     if let Some(refusal) = conflict(state, &state.holders_of_pane(&pane)) {
         return refuse(fx, ask, refusal);
     }
-    let teardown = Teardown::new(kind, crate::domain::journal::Target::Agent { pane }, Vec::new(), vec![pane], model::Consent::default());
     open_teardown(state, ask, workspace, teardown, Vec::new(), false);
 }
 

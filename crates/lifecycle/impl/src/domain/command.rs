@@ -5,7 +5,7 @@
 use crate::domain::dir::Dir;
 use crate::domain::ids::{CommandId, OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::Discard;
-use crate::domain::model::{Draft, SessionKey};
+use crate::domain::model::{Draft, RunId, SessionKey, StartIdle};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -45,6 +45,32 @@ pub enum TeamPlace {
 pub struct Member {
     pub pane: PaneId,
     pub draft: Draft,
+}
+
+/// The pane a start's step is for, as the facts it was read from name it.
+/// The owner acts only on that pane: of that instance of its workspace,
+/// with its inputs as they were — what moved since is not this step's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct StartTarget {
+    pub workspace: WorkspaceId,
+    pub instance: String,
+    pub pane: PaneId,
+    pub run: RunId,
+    pub input: u32,
+}
+
+/// A change of a pane's idle marker a start asks of the deck.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum WakeEdit {
+    /// Asked for by the person: on its way up by request, what it rose from
+    /// kept.
+    BeginManual,
+    /// Held down by the launch policy: parked.
+    Park,
 }
 
 /// One command, by its owner.
@@ -90,6 +116,9 @@ pub enum Cmd {
     ClearArchived { workspace: WorkspaceId },
     MarkSuspended { workspace: WorkspaceId, pane: PaneId },
     ClearSuspended { workspace: WorkspaceId, pane: PaneId },
+    /// A start's change of the target's idle marker — made only while the
+    /// marker is still `expected`: one changed since answers rejected.
+    SetWake { target: StartTarget, edit: WakeEdit, expected: StartIdle },
     // ------------------------------------------------------------ the boards
     DeleteTeamTasks { workspace: WorkspaceId, team: TeamId },
     ForgetBoards { workspace: WorkspaceId },
@@ -178,7 +207,8 @@ impl Cmd {
             | Cmd::SettleArchive { .. }
             | Cmd::ClearArchived { .. }
             | Cmd::MarkSuspended { .. }
-            | Cmd::ClearSuspended { .. } => Owner::Deck,
+            | Cmd::ClearSuspended { .. }
+            | Cmd::SetWake { .. } => Owner::Deck,
             Cmd::DeleteTeamTasks { .. } | Cmd::ForgetBoards { .. } | Cmd::RetainTeams { .. } => Owner::Boards,
             Cmd::ForgetPaneMail { .. } | Cmd::RetainPanes { .. } => Owner::Mail,
             Cmd::Retire { .. } | Cmd::Release { .. } | Cmd::PrepareResume { .. } | Cmd::DropBuild { .. } | Cmd::ReportBinding { .. } => {
@@ -263,6 +293,8 @@ mod tests {
         let pane = PaneId(3);
         let team = TeamId("team-b2".into());
         assert_eq!(Cmd::RemoveTeam { workspace: ws(), team: team.clone() }.owner(), Owner::Deck);
+        let target = StartTarget { workspace: ws(), instance: "i-1".into(), pane, run: RunId(OpId(5)), input: 1 };
+        assert_eq!(Cmd::SetWake { target, edit: WakeEdit::Park, expected: StartIdle::Ready }.owner(), Owner::Deck);
         assert_eq!(Cmd::DeleteTeamTasks { workspace: ws(), team }.owner(), Owner::Boards);
         assert_eq!(Cmd::ForgetPaneMail { workspace: ws(), pane }.owner(), Owner::Mail);
         assert_eq!(Cmd::Retire { workspace: ws(), pane }.owner(), Owner::RunState);
@@ -282,6 +314,20 @@ mod tests {
         assert_eq!(seated.revision(), Some(Revision(7)), "durable once a deck at its revision is saved");
         let older = serde_json::from_value::<Outcome>(json!({ "kind": "applied", "revision": 7 })).unwrap();
         assert_eq!(older, Outcome::Applied { revision: Some(Revision(7)) });
+    }
+
+    #[test]
+    fn a_starts_change_of_a_marker_names_its_target_and_the_marker_it_expects() {
+        let target = StartTarget { workspace: ws(), instance: "i-1".into(), pane: PaneId(3), run: RunId(OpId(5)), input: 2 };
+        let cmd = Cmd::SetWake { target, edit: WakeEdit::BeginManual, expected: StartIdle::Parked };
+        let wire = json!({
+            "kind": "setWake",
+            "target": { "workspace": "ws-a1", "instance": "i-1", "pane": "pane-3", "run": 5, "input": 2 },
+            "edit": "beginManual",
+            "expected": { "kind": "parked" },
+        });
+        assert_eq!(serde_json::to_value(&cmd).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Cmd>(wire).unwrap(), cmd);
     }
 
     #[test]

@@ -60,7 +60,9 @@ pub async fn lifecycle_boot_handshake(lifecycle: tauri::State<'_, Lifecycle>, mu
     for workspace in &mut deck.workspaces {
         workspace.repo = repo_of(&workspace.cwd);
     }
-    Ok(reply(lifecycle.requester().request(|ask| Event::Handshake { ask, deck, load }).await))
+    // The page does not hand over its facts about its panes yet: it starts
+    // them by the older protocol.
+    Ok(reply(lifecycle.requester().request(|ask| Event::Handshake { ask, deck, load, starts: None }).await))
 }
 
 #[tauri::command]

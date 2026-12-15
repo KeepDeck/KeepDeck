@@ -523,7 +523,7 @@ fn run(seed: u64, doors: Doors, load: Load, steps: u32) -> World {
     let mut world = World::new(seed, doors);
     let deck = facts(&mut world.rng);
     let ask = world.ask();
-    world.send(Event::Handshake { ask, deck, load });
+    world.send(Event::Handshake { ask, deck, load, starts: None });
     for _ in 0..steps {
         match world.rng.below(100) {
             0..=24 => {
@@ -621,7 +621,7 @@ fn booted() -> World {
         }],
     };
     let ask = world.ask();
-    world.send(Event::Handshake { ask, deck, load: Load::Loaded });
+    world.send(Event::Handshake { ask, deck, load: Load::Loaded, starts: None });
     world.quiesce();
     world
 }

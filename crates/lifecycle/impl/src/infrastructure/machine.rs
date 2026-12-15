@@ -128,7 +128,7 @@ mod tests {
     }
 
     async fn handshake(requester: &Requester) -> Response<Answer> {
-        requester.request(|ask| Event::Handshake { ask, deck: deck(), load: Load::Loaded }).await
+        requester.request(|ask| Event::Handshake { ask, deck: deck(), load: Load::Loaded, starts: None }).await
     }
 
     async fn booted(root: &Path, doors: Arc<FakeDoors>) -> Requester {
