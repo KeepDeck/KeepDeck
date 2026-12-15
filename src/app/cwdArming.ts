@@ -6,7 +6,8 @@
  * A folder is planted in only under the machine's arm lease: while the
  * lease is held, nothing the lifecycle runs removes or takes back that
  * folder, and a folder already on its way out is refused the lease. The
- * lease goes the moment the planting is done.
+ * lease goes the moment the planting is done — or, once the plan it was for
+ * no longer stands, at once, with nothing planted.
  */
 import type { CwdArmAsk } from "./spawnSpecs";
 import type { CwdArming } from "./worktrees";
@@ -32,11 +33,15 @@ function noLease(reply: Reply): string {
 }
 
 export function createCwdArming(deps: CwdArmingDeps): CwdArmAsk {
-  return async (agentId, request) => {
+  return async (agentId, request, stands) => {
     const reply = await deps.lease({ kind: "arm", workspace: request.workspaceId, dir: request.cwd });
     let refused: { path: string; reason: string }[];
     if (reply.kind === "answered" && reply.answer.kind === "leased") {
       const permit = reply.answer.permit;
+      if (stands && !stands()) {
+        void deps.release(permit).catch(() => {});
+        return;
+      }
       try {
         refused = (await deps.worktrees.armCwd(request)).refused;
       } finally {

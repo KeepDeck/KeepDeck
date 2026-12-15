@@ -480,6 +480,25 @@ describe("the plan builders — live pane, resume, fork", () => {
     expect(askedPlanOf("pane-7")).toBeNull();
   });
 
+  it("publishes no failure of a build whose command was taken back while it was built", async () => {
+    let taken = false;
+    register({
+      ...adopting,
+      hooks: {
+        ...adopting.hooks,
+        "resume.plan": () => {
+          taken = true;
+          throw new Error("the transcript store moved");
+        },
+      },
+    });
+    const facts = { paneId: "pane-10", workspace: W1, cwd: "/repo" };
+    const resume = { sessionId: "old-id", origin: "manual" as const, retry: false };
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, resume, { op: 12, index: 0 }, () => !taken)).toBe("failed");
+    expect(peekPanePlanError("pane-10")).toBe(false);
+    expect(isPaneSpawnSpecPending("pane-10")).toBe(false);
+  });
+
   it("builds a remote pane's plan for its remote, never as a local one", () => {
     const [workspace] = ws([{ id: "pane-8", agentType: "claude", location: { kind: "remote", endpoint: "https://host:7" } }]);
     const pane = present(workspace.panes[0], "the remote pane");

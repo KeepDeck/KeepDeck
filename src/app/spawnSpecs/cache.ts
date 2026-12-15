@@ -136,7 +136,7 @@ export async function buildAndCache(
     // never its process — and the delivery reports its own reasons. Guarded
     // rather than trusted: the contract says it never rejects, but a rejection
     // reaching the catch below would mark this pane cached AND failed at once.
-    await built.deliver().catch(() => {});
+    await built.deliver(stands).catch(() => {});
     if (asked && ours()) {
       // Named by the machine's command only once delivered, and only while
       // nothing overtook it on the way; taken back on the way, the plan
@@ -147,12 +147,13 @@ export async function buildAndCache(
     notifySpecs();
     return true;
   } catch (error) {
-    if (buildGenerations.get(paneId) === generation) {
+    if (ours()) {
       pending.delete(paneId);
       // Record the failure so the deck can surface an error tile instead of
       // hanging on "Waking up…" — a remote spawn that can't build its plan
       // must not silently become a local one (the reason buildPlan rethrows).
-      failed.add(paneId);
+      // Not for a command the machine took back: no build is owed it.
+      if (stands()) failed.add(paneId);
       notifySpecs();
     }
     throw error;
