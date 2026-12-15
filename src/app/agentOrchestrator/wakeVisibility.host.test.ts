@@ -298,7 +298,7 @@ describe("which agents rise, and when, on the host", () => {
         ({ orphan: lost }) => retireOnDisk(host(), lost),
       );
       const d = await open();
-      await host().until("the open one rises", () => d.slot(here) === "live", 15_000);
+      await host().until("the open one rises", () => d.slot(here) === "live" && d.factsTaken(), 15_000);
       expect(reach(d, here)).toEqual({ kind: "running" });
       // The member of a suspended team: the case that started this.
       expect(reach(d, sleeper)).toEqual({ kind: "down", why: "suspended" });
