@@ -119,6 +119,52 @@ describe("DeckStage — suspended agents", () => {
     expect(pane.querySelector(".pane__card-action")).toBeNull();
   });
 
+  /** pane-1 still marked as rising, from `origin`. */
+  const rising = (origin: "manual" | "restore") => [
+    {
+      ...workspaces[0],
+      panes: [{ ...workspaces[0].panes[0], idle: { reason: "waking" as const, origin } }, workspaces[0].panes[1]],
+    },
+  ];
+
+  it("says why on the card of a pane whose wake failed and could not be put back down, dims it, and offers Resume", () => {
+    render({ workspaces: rising("manual"), wakeFailed: { "pane-1": "its folder could not be looked at" } });
+    const pane = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");
+    expect(pane.textContent).not.toContain("Waking up");
+    expect(pane.textContent).toContain("its folder could not be looked at");
+    expect(pane.classList.contains("pane--idle")).toBe(true);
+    act(() => present(pane.querySelector<HTMLButtonElement>(".pane__card-action"), "the .pane__card-action element").click());
+    expect(callbacks.onResumeAgent).toHaveBeenCalledWith("ws-1", "pane-1");
+  });
+
+  it("offers Try again for a plan the machine holds as failed, over a marker still saying the pane rises and over a plan left from before", () => {
+    for (const specByPane of [{ "pane-2": { command: "codex", args: [], env: [] } }, undefined]) {
+      callbacks.onRetryPlanBuild.mockClear();
+      render({ workspaces: rising("restore"), failedPanes: { "pane-1": 4 }, ...(specByPane ? { specByPane } : {}) });
+      const pane = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");
+      expect(pane.textContent).toContain("Couldn't start this agent");
+      act(() => present(pane.querySelector<HTMLButtonElement>(".pane__card-action"), "the .pane__card-action element").click());
+      expect(callbacks.onRetryPlanBuild).toHaveBeenCalledWith("pane-1", 4);
+    }
+    // Not marked at all, its old plan still held: the failure, not the
+    // terminal.
+    callbacks.onRetryPlanBuild.mockClear();
+    vi.mocked(AgentTerminal).mockClear();
+    render({ failedPanes: { "pane-1": 4 } });
+    expect(vi.mocked(AgentTerminal).mock.calls.map((call) => call[0].paneId)).not.toContain("pane-1");
+    const pane = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");
+    act(() => present(pane.querySelector<HTMLButtonElement>(".pane__card-action"), "the .pane__card-action element").click());
+    expect(callbacks.onRetryPlanBuild).toHaveBeenCalledWith("pane-1", 4);
+  });
+
+  it("keeps a parked pane's card by its marker, its plan failed or not", () => {
+    const parked = [{ ...workspaces[0], panes: [{ ...workspaces[0].panes[0], idle: { reason: "parked" as const } }, workspaces[0].panes[1]] }];
+    render({ workspaces: parked, failedPanes: { "pane-1": 4 } });
+    const pane = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");
+    expect(pane.textContent).toContain("Stopped");
+    expect(pane.textContent).not.toContain("Couldn't start this agent");
+  });
+
   it("restores from the tray without resuming, then resumes from the card", () => {
     render({
       workspaces: suspended,

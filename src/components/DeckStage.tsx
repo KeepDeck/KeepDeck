@@ -386,7 +386,7 @@ export function DeckStage({
         const stoppedById = new Map(
           ws.panes.map((pane) => [
             pane.id,
-            idleReadsAsStopped(pane.idle, !!idleBlocked[pane.id]),
+            idleReadsAsStopped(pane.idle, !!idleBlocked[pane.id] || wakeFailed[pane.id] !== undefined),
           ]),
         );
         const entryOf = (

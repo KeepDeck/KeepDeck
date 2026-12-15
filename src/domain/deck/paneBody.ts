@@ -42,7 +42,7 @@ export interface PaneBodyEnv {
   agentAvailable: boolean;
   /** Its spawn plan is built and published. */
   hasPlan: boolean;
-  /** Its last plan build FAILED. */
+  /** The machine holds its plan as failed, for the attempt it shows now. */
   planFailed: boolean;
 }
 
@@ -55,10 +55,12 @@ export function paneBody(
   // everything else moot, an absent agent explains the pane whatever else is
   // true, and a marker means someone put it down.
   const block = paneBlock(ws, pane, env.agentAvailable);
+  // A failed plan the machine holds now is the newest answer: over a marker
+  // still saying the pane rises — its plan failed before the marker was
+  // cleared — and over a plan left from before it was made again. A pane put
+  // down stays down by its marker.
+  const rising = block === null || (block.kind === "stopped" && block.by.reason === "waking");
+  if (env.planFailed && rising) return "plan-failed";
   if (block) return block.kind === "stopped" ? "stopped" : block.kind;
-  // A plan outranks a past failure: a rebuild that succeeded is the newer
-  // answer, and leaving the error tile up would offer a retry for something
-  // that already worked.
-  if (env.hasPlan) return "terminal";
-  return env.planFailed ? "plan-failed" : "waiting";
+  return env.hasPlan ? "terminal" : "waiting";
 }

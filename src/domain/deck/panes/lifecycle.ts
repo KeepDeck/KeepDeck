@@ -281,9 +281,10 @@ export function paneIsSuspended(pane: Pane): boolean {
  *  dims, its minimized stand-in gets a marker) and they must not be able to
  *  disagree — nor to be handed a combination that contradicts itself.
  *
- *  `blocked` is the sweep's runtime verdict that the pane's directory is
- *  gone: such a pane is technically still rising, but it is stuck there until
- *  someone relocates it, so it reads as stopped like any other. */
+ *  `blocked` is the runtime verdict that the pane is stuck where it is — its
+ *  directory gone, or its wake failed and it could not be put back down: such
+ *  a pane is technically still rising, but nothing brings it up until
+ *  someone acts, so it reads as stopped like any other. */
 export function idleReadsAsStopped(
   idle: PaneIdle | undefined,
   blocked: boolean,

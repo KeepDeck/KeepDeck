@@ -35,9 +35,15 @@ describe("paneBody", () => {
     );
   });
 
-  it("lets a rebuilt plan outrank the failure it replaced", () => {
-    // Otherwise a successful retry keeps offering to retry.
-    expect(paneBody(ROOT,pane(), env({ planFailed: true }))).toBe("terminal");
+  it("shows the error tile over a plan left from before, when the plan made again failed", () => {
+    // The failure is the machine's, of the attempt it shows now: a plan it
+    // made again that succeeded is no failure any more.
+    expect(paneBody(ROOT,pane(), env({ planFailed: true }))).toBe("plan-failed");
+  });
+
+  it("shows the error tile over a marker still saying the pane rises — its plan failed before the marker was cleared", () => {
+    expect(paneBody(ROOT,pane({ idle: { reason: "waking", origin: "restore" } }), env({ hasPlan: false, planFailed: true }))).toBe("plan-failed");
+    expect(paneBody(ROOT,pane({ idle: { reason: "waking", origin: "restore" } }), env({ hasPlan: false }))).toBe("stopped");
   });
 
   it("reads a stopped pane by its marker, whatever its plan says", () => {

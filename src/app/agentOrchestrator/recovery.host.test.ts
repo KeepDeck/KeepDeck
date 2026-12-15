@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { callsOf, commandsHeard, useHost } from "../../testing/host/host";
 import { quitAfter, startDeck, type Deck } from "../../testing/host/deck";
 import type { StubAgentControl } from "../../testing/host/stubPlugin";
+import { paneBody } from "../../domain/deck/paneBody";
 
 /**
  * A boot resume its agent rejected — its process exited at once, having
@@ -316,6 +317,31 @@ describe("a plan that failed to build, on the host", () => {
     if (!failsAgain) d.stub.spawnPlanFails = null;
     return { d, paneId, view, shown: view().planFailed[paneId] };
   }
+
+  it("offers Retry on the card of a remote agent whose plan fails as the deck comes back, and starts it from there", async () => {
+    const { paneId } = await quitAfter(
+      host(),
+      async (d) => {
+        await d.workspaceUp();
+        const paneId = await d.addAgent({ role: "lead", endpoint: "ws://vps:4500" });
+        await host().until("up", () => d.launches(paneId).length === 1 && d.slot(paneId) === "live", 15_000);
+        return { paneId };
+      },
+      (onDisk, { paneId }) => onDisk.includes(paneId),
+    );
+    const d = (deck = await startDeck(host(), { spawnPlanFails: "the plugin cannot plan it" }));
+    const view = () => d.runtime.orchestrator.getView();
+    await host().until("its plan failed", () => view().planFailed[paneId] !== undefined && d.settled(), 15_000);
+    // The card the stage lays for it: the failure and its Retry — whatever
+    // its marker still says of its rising.
+    const card = () => paneBody(d.workspace(), d.pane(paneId), { agentAvailable: true, hasPlan: d.holdsPlan(paneId), planFailed: view().planFailed[paneId] !== undefined });
+    expect(card()).toBe("plan-failed");
+    expect(d.launches(paneId)).toEqual([]);
+    d.stub.spawnPlanFails = null;
+    d.runtime.orchestrator.retryPlanBuild(paneId, view().planFailed[paneId]);
+    await host().until("it starts", () => d.launches(paneId).length === 1 && d.slot(paneId) === "live", 15_000);
+    expect(card()).toBe("terminal");
+  });
 
   it("starts once on Retry, its plan made and reported before the retry's answer reaches the page", async () => {
     const { d, paneId, shown } = await failedRemote();
