@@ -7452,6 +7452,8 @@ fn a_replacement_whose_plan_failed_waits_for_the_person_and_is_made_again_only_f
             _ => {}
         }
         assert_eq!(sim.stage(1), Some(&Stage::Held { cause: Hold::PlanFailed { mode: again.clone() } }), "{result:?} {moved}: still held");
+        // A retry offered only where asking would take it.
+        assert_eq!(view(&sim, 1).map(|view| view.cause), Some(if moved.is_empty() { Cause::PlanFailed } else { Cause::Choose }), "{result:?} {moved}");
         let run = sim.row(1).map(|row| row.run).expect("its row");
         let retry = sim.intent(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run });
         let plans = sim.steps(1);
@@ -7560,6 +7562,21 @@ fn a_pane_reads_as_reachable_by_what_takes_it_down_first_then_by_its_slot_then_b
     assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Exited)));
     assert_eq!(reach_of(&sim, 2), Some(down(AgentDown::FailedToStart)));
     assert_eq!(reach_of(&sim, 3), Some(AgentReach::Starting));
+    // What holds its agent itself shows over its slot: gone from the
+    // catalog while it runs, put down over its last exit.
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| {
+        let pane = facts.panes.get_mut(&PaneId(2)).expect("pane 2");
+        pane.slot = live(90);
+        pane.available = false;
+        let pane = facts.panes.get_mut(&PaneId(1)).expect("pane 1");
+        pane.slot = Slot::Exited { open: CommandId { op: OpId(91), index: 0 }, session: None };
+        pane.idle = StartIdle::Parked;
+    });
+    assert_eq!(reach_of(&sim, 2), Some(down(AgentDown::AgentUnavailable)));
+    assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Parked)));
+    sim.facts(|facts| facts.catalog_ready = false);
+    assert_eq!(reach_of(&sim, 2), Some(AgentReach::Running), "not said gone before the catalog is read");
     // No agent is unavailable before the catalog is read.
     let mut sim = Sim::starting(start_facts());
     sim.facts(|facts| {
@@ -7582,12 +7599,28 @@ fn a_pane_reads_as_reachable_by_what_takes_it_down_first_then_by_its_slot_then_b
     sim.facts(|facts| facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = live(90));
     sim.intent(Intent::Archive { workspace: ws() });
     assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::MarkArchived { .. })).is_empty());
-    assert_eq!(reach_of(&sim, 2), Some(down(AgentDown::WorkspaceArchived)));
+    assert_eq!(shown_as(&sim, 2), Some((down(AgentDown::WorkspaceArchived), Cause::Archived)));
+    // ...and over what every pane waits on: why a wake is not offered.
+    sim.facts(|facts| facts.catalog_ready = false);
+    let shown = view(&sim, 2).expect("shown");
+    assert_eq!((shown.reach, shown.cause, shown.can_wake), (down(AgentDown::WorkspaceArchived), Cause::Archived, false));
     // Taken down while its process still runs.
     let mut sim = Sim::starting(start_facts());
     sim.facts(|facts| facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = live(90));
     sim.close(close_agent(2));
     assert_eq!(reach_of(&sim, 2), Some(down(AgentDown::Leaving)));
+    // Gone with its workspace — the one on screen, a process still shown
+    // running: no entry, whatever the facts still say.
+    let mut sim = Sim::starting(start_facts());
+    sim.facts(|facts| {
+        on_screen(facts);
+        facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = live(90);
+    });
+    sim.close(close_workspace());
+    sim.drive();
+    assert_eq!(view(&sim, 2), None);
+    sim.facts(|facts| facts.catalog_ready = false);
+    assert_eq!(view(&sim, 2), None);
     // Gone: no entry, whatever the facts still say.
     let mut sim = Sim::starting(start_facts());
     sim.close(close_agent(1));
@@ -7619,6 +7652,8 @@ fn a_pane_held_down_shows_what_the_person_needs_to_act_on_it() {
     ended(&mut sim, &launch, session);
     assert_eq!(exit(&mut sim, &launch, Some(1), 0, 0), ExitAction::Handled);
     sim.reply(lets_go, Outcome::Rejected { why: why("not its launch") });
+    let shown = view(&sim, 1).expect("shown");
+    assert_eq!((shown.reach, shown.cause), (down(AgentDown::Exited), Cause::Choose), "over its last exit");
     sim.pane_facts(1, |pane| pane.slot = Slot::Empty);
     let shown = view(&sim, 1).expect("shown");
     assert_eq!((shown.reach, shown.cause), (down(AgentDown::FailedToStart), Cause::Choose));

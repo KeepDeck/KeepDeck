@@ -263,11 +263,6 @@ pub enum Cause {
     SessionsDown,
     /// The facts have not caught up: with the world, or with a write.
     Facts,
-    /// The workspace on screen is not the machine's yet.
-    Active,
-    Context,
-    Catalog,
-    Gone,
     Archived,
     Leaving,
     Suspending,
@@ -276,6 +271,11 @@ pub enum Cause {
     Restoring,
     Creating,
     ProvisionFailed,
+    /// The workspace on screen is not the machine's yet.
+    Active,
+    Context,
+    Catalog,
+    Gone,
     /// Its team has no folder, or the page places it elsewhere.
     Placement,
     /// A fork still carries its conversation over.
@@ -464,6 +464,10 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
             }
         }
     }
+    // What the lifecycle does to it comes first, whatever else it waits on.
+    if let Some(cause) = held_down(state, pane) {
+        return wait(cause);
+    }
     if !facts.active.as_ref().is_some_and(|active| state.world.workspaces.contains_key(active)) {
         return wait(Cause::Active);
     }
@@ -474,9 +478,6 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
         return wait(Cause::Catalog);
     }
     let (Some(world), Some(fact)) = (world, fact) else { return wait(Cause::Gone) };
-    if let Some(cause) = held_down(state, pane) {
-        return wait(cause);
-    }
     // Where the page would run it is where the machine has it: its team's
     // folder — a remote pane's client too.
     let Some(TeamAt::Attached { cwd, .. }) = state.world.teams.get(&world.team).map(|team| &team.at) else {
@@ -512,10 +513,8 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if inactive(facts, row, fact) {
         return wait(Cause::Inactive);
     }
-    // A conversation that may be in use elsewhere keeps its pane down for
-    // the person, whatever its slot shows.
-    if row.is_some_and(|row| matches!(row.stage, Stage::Held { cause: Hold::Occupied { .. } })) {
-        return wait(Cause::Occupied);
+    if let Some(cause) = row.and_then(|row| for_the_person(row, fact)) {
+        return wait(cause);
     }
     if let Some(cause) = shown(&fact.slot) {
         return wait(cause);
@@ -604,6 +603,7 @@ pub fn projection(state: &State) -> Option<StartProjection> {
     let known: BTreeSet<PaneId> = state.world.panes.keys().chain(facts.panes.keys()).copied().collect();
     let panes = known
         .into_iter()
+        .filter(|&pane| !gone(state, facts, pane))
         .filter_map(|pane| {
             let cause = decide(state, pane).cause;
             let reach = reach(state, pane, cause)?;
@@ -635,7 +635,9 @@ pub fn projection(state: &State) -> Option<StartProjection> {
 
 /// Whether the pane's agent can be reached: what the lifecycle does to it
 /// first — an archive known shows even over a process still running — then
-/// what its slot holds, then why it is not starting. None once it is gone.
+/// what holds its agent itself down — gone from the catalog, its folder
+/// gone, put down or suspended — then what its slot holds, then why it is
+/// not starting. None once it is gone.
 fn reach(state: &State, pane: PaneId, cause: Cause) -> Option<AgentReach> {
     if cause == Cause::Gone {
         return None;
@@ -643,7 +645,24 @@ fn reach(state: &State, pane: PaneId, cause: Cause) -> Option<AgentReach> {
     if let Some(held) = held_down(state, pane) {
         return reached(held);
     }
-    match state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).map(|fact| &fact.slot) {
+    let facts = state.starts.facts.as_ref()?;
+    let fact = facts.panes.get(&pane);
+    let missing = state.starts.rows.get(&pane).is_some_and(|row| matches!(row.stage, Stage::Held { cause: Hold::MissingDir { .. } }));
+    let down = |why| Some(AgentReach::Down { why });
+    if let Some(fact) = fact {
+        if facts.catalog_ready && !fact.available {
+            return down(AgentDown::AgentUnavailable);
+        }
+        if missing {
+            return down(AgentDown::WorktreeMissing);
+        }
+        match fact.idle {
+            StartIdle::Parked => return down(AgentDown::Parked),
+            StartIdle::Suspended { .. } => return down(AgentDown::Suspended),
+            StartIdle::Ready | StartIdle::Waking { .. } => {}
+        }
+    }
+    match fact.map(|fact| &fact.slot) {
         Some(Slot::Live { .. }) => Some(AgentReach::Running),
         Some(Slot::Starting { .. }) => Some(AgentReach::Starting),
         Some(Slot::Exited { .. }) => reached(Cause::Exited),
@@ -1029,9 +1048,7 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
                 Hold::MissingDir { .. } => Cause::MissingDir,
                 Hold::WakeFailed => Cause::WakeFailed,
                 Hold::PutBackRefused => Cause::PutBackRefused,
-                Hold::PlanFailed { .. } => Cause::PlanFailed,
-                Hold::Choose { .. } => Cause::Choose,
-                Hold::Occupied { .. } => Cause::Occupied,
+                Hold::PlanFailed { .. } | Hold::Choose { .. } | Hold::Occupied { .. } => row.and_then(|row| for_the_person(row, fact)).unwrap_or(Cause::Choose),
                 Hold::OpenFailed => Cause::Failed,
             };
             // A wake by request that failed puts the pane back down where
@@ -1910,6 +1927,36 @@ fn ask_step(state: &mut State, pane: PaneId, row: StartRow, decision: &Decision)
     Some(id)
 }
 
+/// A hold only the person lifts, by a choice: it keeps its pane down for
+/// them whatever its slot shows — a conversation that may be in use
+/// elsewhere, a plan to choose anew, or one that failed, offered again only
+/// where asking would take it.
+fn for_the_person(row: &StartRow, fact: &StartPane) -> Option<Cause> {
+    match &row.stage {
+        Stage::Held { cause: Hold::PlanFailed { mode } } if retried(row, mode, Some(fact)).is_some() => Some(Cause::PlanFailed),
+        Stage::Held { cause: Hold::PlanFailed { .. } | Hold::Choose { .. } } => Some(Cause::Choose),
+        Stage::Held { cause: Hold::Occupied { .. } } => Some(Cause::Occupied),
+        _ => None,
+    }
+}
+
+/// Where a plan that failed, made `mode`'s way, starts from when the person
+/// asks for it again — none when nothing here makes it again. Built for the
+/// pane as it is now, its way only while it still fits; a conversation
+/// chosen by name and gone waits for a new choice, and so does a
+/// recovery's whose pane moved since its plan failed.
+fn retried(row: &StartRow, mode: &PlanMode, fact: Option<&StartPane>) -> Option<Stage> {
+    let failed_for = |fact: &StartPane| row.target.as_ref().is_some_and(|target| target.input == fact.input);
+    if matches!(row.debt, Some(Debt::Recovery { .. })) && !fact.is_some_and(failed_for) {
+        return None;
+    }
+    match (fact.is_some_and(|fact| fits(mode, fact)), chose(Some(row))) {
+        (true, _) => Some(Stage::Build { mode: mode.clone() }),
+        (false, true) => None,
+        (false, false) => Some(Stage::Check),
+    }
+}
+
 /// A wait no ask is told an id for: why, as the ask is refused.
 fn refusal_of(cause: Cause) -> Refusal {
     match cause {
@@ -1998,19 +2045,9 @@ pub fn retry_plan(state: &mut State, ask: AskId, pane: PaneId, run: RunId, fx: &
     let Stage::Held { cause: Hold::PlanFailed { mode } } = &known.stage else {
         return fx.answer(ask, Answer::refused(Refusal::NotFound));
     };
-    // Built again for the pane as it is now, its way only while it still
-    // fits; a conversation chosen by name and gone waits for a new choice,
-    // and so does a recovery's whose pane moved since its plan failed.
     let fact = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane));
-    let failed_for = |fact: &StartPane| known.target.as_ref().is_some_and(|target| target.input == fact.input);
-    if matches!(known.debt, Some(Debt::Recovery { .. })) && !fact.is_some_and(failed_for) {
+    let Some(stage) = retried(&known, mode, fact) else {
         return fx.answer(ask, Answer::refused(Refusal::NotFound));
-    }
-    let still = fact.is_some_and(|fact| fits(mode, fact));
-    let stage = match (still, chose(Some(&known))) {
-        (true, _) => Stage::Build { mode: mode.clone() },
-        (false, true) => return fx.answer(ask, Answer::refused(Refusal::NotFound)),
-        (false, false) => Stage::Check,
     };
     let row = StartRow { stage, target: None, wait_seq: None, ..known.clone() };
     let decision = judge(state, pane, Some(&row));
