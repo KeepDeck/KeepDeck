@@ -294,11 +294,17 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     );
   }
 
+  /** The panes the view was last published for. */
+  let shown = new Set<string>();
   /** Drop notes about panes that are gone: ids are never reused, so the maps
-   * would only ever grow. */
+   * would only ever grow. A pane that came — the deck loaded after the
+   * first publish, an agent added — is published at once: its card offers
+   * no wake before the machine says it would take one. */
   function reap(): void {
     const live = new Set(deck.getSnapshot().workspaces.flatMap((w) => w.panes.map((p) => p.id)));
-    if (runView.forgetGone(live)) publish();
+    const came = [...live].some((paneId) => !shown.has(paneId));
+    shown = live;
+    if (runView.forgetGone(live) || came) publish();
   }
 
   deck.subscribe(reap);
@@ -312,6 +318,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   sessions.subscribe(() => publish());
   // The view of the deck as it stands, before anything moves: no wake is
   // offered on a card the machine has not said it would take.
+  reap();
   publish();
   void agents.ready().then(() => {
     booted = true;

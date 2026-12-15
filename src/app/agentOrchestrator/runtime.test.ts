@@ -162,6 +162,19 @@ describe("a pane's wake", () => {
     // No start view of the pane yet: the card offers nothing, as the
     // team's Resume does not.
     expect(orchestrator.getView().wakeRefused.has("pane-1")).toBe(true);
+    // Nor for a parked pane the deck loads only after, until the machine
+    // says it would take its wake.
+    const empty = orchestratorOver(deckState({ workspaces: [], activeId: "" }));
+    const ws = teamedWorkspace("ws-1", ["pane-1"]);
+    const parked = { ...ws, panes: ws.panes.map((pane) => ({ ...pane, idle: { reason: "parked" as const } })) };
+    empty.store.dispatch({ type: "hydrate", state: deckState({ workspaces: [parked], activeId: "ws-1" }) });
+    expect(empty.orchestrator.getView().wakeRefused.has("pane-1")).toBe(true);
+    empty.machine.snapshot = () => ({
+      ...OPEN,
+      starts: { seq: 1, panes: { "pane-1": { run: null, reach: { kind: "down", why: "parked" }, cause: "parked", canWake: true, missingDir: null, wakeFailed: false, occupied: null, permit: null } } },
+    });
+    empty.machineMoved();
+    expect(empty.orchestrator.getView().wakeRefused.has("pane-1")).toBe(false);
     const offered = (canWake: boolean) => {
       machine.snapshot = () => ({
         ...OPEN,
