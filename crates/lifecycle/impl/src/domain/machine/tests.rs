@@ -5924,6 +5924,36 @@ fn a_start_fresh_of_a_suspended_pane_joins_the_resume_a_wake_began_before_its_mo
 }
 
 #[test]
+fn a_start_fresh_over_a_wake_building_its_conversation_begins_that_attempt_again_fresh() {
+    // On the root's team already: the move is unchanged, the conversation kept.
+    let mut sim = Sim::starting(start_facts());
+    sim.pane_facts(3, |fact| {
+        fact.idle = StartIdle::Parked;
+        fact.conversation = Some(conversation());
+    });
+    sim.intent(wake(3));
+    sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 3));
+    sim.pane_facts(3, |fact| fact.idle = StartIdle::Waking { origin: WakeOrigin::Manual, from: None });
+    sim.apply(|cmd| is_probe(cmd) && for_pane(cmd, 3));
+    let builds = sim.steps(3);
+    assert!(matches!(&builds[..], [due] if matches!(&due.cmd, Cmd::PreparePlan { mode, .. } if *mode == resumed_by(WakeOrigin::Manual))), "{builds:?}");
+    let run = sim.row(3).expect("its row").run;
+    let ask = sim.intent(relocate(3));
+    sim.reply(is_move, Outcome::Unchanged { revision: None });
+    assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
+    // Its build taken back; the same attempt, its conversation let go of first.
+    let clears = sim.steps(3);
+    assert!(matches!(&clears[..], [due] if matches!(due.cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, .. })), "{clears:?}");
+    assert_eq!(sim.row(3).map(|row| row.run), Some(run));
+    sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 3));
+    sim.save();
+    sim.pane_facts(3, |fact| fact.conversation = None);
+    sim.apply(|cmd| is_probe(cmd) && for_pane(cmd, 3));
+    let builds = sim.steps(3);
+    assert!(matches!(&builds[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "{builds:?}");
+}
+
+#[test]
 fn a_start_fresh_whose_move_lands_once_the_pane_is_being_or_was_suspended_since_owes_it_nothing() {
     for late in [false, true] {
         let mut sim = held_for_its_folder(1);

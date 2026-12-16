@@ -1992,21 +1992,27 @@ pub fn rises_moved(state: &mut State, pane: PaneId) -> bool {
 /// A pane the start fresh `by` moved, asked up by that same ask: owed its
 /// start anew by the person — its conversation let go of first if the move
 /// kept it — and read only from the facts that show the move, at
-/// `revision`. One asked up already — a wake, a start fresh — keeps that
-/// attempt, its way now fresh; any other is a new attempt, `run`. A pane
-/// not down is owed nothing: a live one is not started twice.
+/// `revision`. One coming up fresh by the person's ask already goes on as
+/// it is; one asked up another way — a wake — keeps that attempt, begun
+/// again fresh; any other is a new attempt, `run`. A pane not down is owed
+/// nothing: a live one is not started twice.
 pub fn relocated(state: &mut State, pane: PaneId, run: RunId, by: OpId, revision: Option<Revision>) {
     let down = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).is_some_and(|fact| fact.idle != StartIdle::Ready);
     if !down {
         return;
     }
+    let fresh = |row: &StartRow| matches!(row.debt, Some(Debt::Restart { mode: RestartMode::Fresh, .. }));
+    let asked = state.starts.rows.get_mut(&pane).filter(|row| asked_by_the_person(row));
+    let (run, need_rev) = match asked {
+        Some(row) if fresh(row) => {
+            row.need_rev = row.need_rev.max(revision);
+            return;
+        }
+        Some(row) => (row.run, row.need_rev.max(revision)),
+        None => (run, revision),
+    };
     let debt = Debt::Restart { by, mode: RestartMode::Fresh };
-    if let Some(row) = state.starts.rows.get_mut(&pane).filter(|row| asked_by_the_person(row)) {
-        row.debt = Some(debt);
-        row.need_rev = row.need_rev.max(revision);
-        return;
-    }
-    let row = state.starts.rows.insert(pane, StartRow { need_rev: revision, ..StartRow::new(run, Some(debt)) });
+    let row = state.starts.rows.insert(pane, StartRow { need_rev, ..StartRow::new(run, Some(debt)) });
     withdraw(state, row);
 }
 
