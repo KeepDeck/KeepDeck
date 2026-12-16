@@ -2144,12 +2144,14 @@ pub(super) fn woken(state: &State, pane: PaneId) -> Result<Woken, Refusal> {
     }
     let written = matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
     // A new explicit ask: a refusal it met before no longer holds it. A
-    // pane on its way keeps its attempt; a new one is numbered by its first
-    // step.
+    // pane on its way keeps its attempt, and the way the person asked it up
+    // anew — a restart's, a start fresh's; a new one is numbered by its
+    // first step.
     let next = RunId(OpId(state.next.op.upcoming()));
     let known = state.starts.rows.get(&pane).cloned();
     let attempt = known.as_ref().map(|row| row.run);
-    let mut row = StartRow { debt: Some(Debt::Manual), wait_seq: None, ..known.unwrap_or_else(|| StartRow::new(next, None)) };
+    let debt = known.as_ref().and_then(|row| row.debt).filter(|debt| matches!(debt, Debt::Restart { .. })).unwrap_or(Debt::Manual);
+    let mut row = StartRow { debt: Some(debt), wait_seq: None, ..known.unwrap_or_else(|| StartRow::new(next, None)) };
     if matches!(row.stage, Stage::Held { .. }) {
         row.stage = Stage::Check;
         row.target = None;

@@ -5927,10 +5927,10 @@ fn a_start_fresh_of_a_suspended_pane_joins_the_resume_a_wake_began_before_its_mo
 fn a_start_fresh_over_a_wake_building_its_conversation_begins_that_attempt_again_fresh() {
     // On the root's team already: the move is unchanged, the conversation
     // kept. Its answer comes while the wake's plan is made — or once made,
-    // the marker cleared and its size asked, or its size refused as of
-    // facts not here yet.
-    for how in ["building", "built", "resized"] {
-        let built = how != "building";
+    // the marker cleared and its size asked, or its size or its plan
+    // refused as of facts not here yet — a wake asked again in that wait.
+    for how in ["building", "built", "resized", "replanned, woken"] {
+        let built = matches!(how, "built" | "resized");
         let mut sim = Sim::starting(start_facts());
         sim.pane_facts(3, |fact| {
             fact.idle = StartIdle::Parked;
@@ -5956,13 +5956,23 @@ fn a_start_fresh_over_a_wake_building_its_conversation_begins_that_attempt_again
             assert!(matches!(&sizes[..], [due] if is_measure(&due.cmd)), "{sizes:?}");
         }
         let seq = sim.state.starts.facts.as_ref().expect("facts").seq;
-        if how == "resized" {
-            sim.reply(|cmd| is_measure(cmd) && for_pane(cmd, 3), Outcome::Start { result: crate::domain::command::StartResult::Stale { seq: seq + 1 } });
+        let stale = Outcome::Start { result: crate::domain::command::StartResult::Stale { seq: seq + 1 } };
+        match how {
+            "resized" => sim.reply(|cmd| is_measure(cmd) && for_pane(cmd, 3), stale),
+            "replanned, woken" => sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 3), stale),
+            _ => {}
         }
         sim.reply(is_move, Outcome::Unchanged { revision: None });
         assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
-        if how == "resized" {
-            assert!(sim.steps(3).is_empty(), "nothing before the facts it waits for");
+        if matches!(how, "resized" | "replanned, woken") {
+            assert!(sim.steps(3).is_empty(), "{how}: nothing before the facts it waits for");
+        }
+        if how == "replanned, woken" {
+            let woke = sim.intent(wake(3));
+            assert!(matches!(sim.answer(woke), Some(Answer::Accepted { .. })));
+            assert!(matches!(sim.row(3).and_then(|row| row.debt), Some(Debt::Restart { mode: RestartMode::Fresh, .. })), "its way kept: {:?}", sim.row(3));
+        }
+        if matches!(how, "resized" | "replanned, woken") {
             sim.pane_facts(3, |fact| fact.size_epoch += 1);
         }
         // Its step taken back; the same attempt, its conversation let go of first.
