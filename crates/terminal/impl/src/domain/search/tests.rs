@@ -688,6 +688,58 @@ fn eviction_falls_from_an_empty_bucket_to_the_oldest_zone_hit_in_either_order() 
 }
 
 #[test]
+fn eviction_with_a_fold_range_chooses_the_oldest_survivor_in_both_orders() {
+    for zone_hit in [false, true] {
+        for reverse in [false, true] {
+            let mut em = emulator(20, 4);
+            em.set_history_limit(200);
+            let initial = [
+                "alpha 0".to_string(),
+                "line 1".to_string(),
+                "line 2".to_string(),
+                "line 3".to_string(),
+            ]
+            .join("\r\n");
+            feed(&mut em, initial.as_bytes());
+            em.close_frame();
+            let mut search = Driven::find(em, "alpha", PLAIN);
+            assert_eq!(search.current(), Some(hit(0, 0, 5)));
+            assert_eq!(search.counted(), (1, Some(1), false));
+            let revealed = search.revealed.len();
+            let mut output = String::from("\r\n");
+            for i in 4..300 {
+                output.push_str(&match i {
+                    150 => "alpha 150".to_string(),
+                    290 if zone_hit => "alpha 290".to_string(),
+                    _ => format!("line {i}"),
+                });
+                if i + 1 < 300 {
+                    output.push_str("\r\n");
+                }
+            }
+            let change = search.moved(output.as_bytes());
+            assert_eq!(search.em.view().first(), LineNo(96));
+            assert_eq!(bucket_base(History::of(&search.em).live), LineNo(256));
+            search.take_with(change, reverse);
+            search.drain();
+            let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+            assert_eq!(expected.len(), if zone_hit { 2 } else { 1 });
+            assert_eq!(
+                search.counted(),
+                (expected.len() as u32, Some(if zone_hit { 2 } else { 1 }), false),
+                "zone_hit {zone_hit} reverse {reverse}"
+            );
+            assert_eq!(
+                search.current(),
+                Some(expected[0]),
+                "zone_hit {zone_hit} reverse {reverse}"
+            );
+            assert_eq!(search.revealed.len(), revealed);
+        }
+    }
+}
+
+#[test]
 fn a_first_hit_from_history_is_revealed_once() {
     let mut em = emulator(20, 4);
     em.set_history_limit(100_000);

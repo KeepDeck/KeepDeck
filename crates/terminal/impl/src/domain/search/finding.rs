@@ -42,6 +42,7 @@ pub struct Finding {
     wipes: u64,
     revealed: bool,
     pending: Vec<Pending>,
+    waiting_evicted: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -273,6 +274,7 @@ impl Finding {
             wipes: history.wipes,
             revealed: false,
             pending: Vec::new(),
+            waiting_evicted: None,
         };
         let mut pages = Vec::new();
         if searches {
@@ -617,6 +619,11 @@ impl Finding {
                 if next.found.current.is_some() {
                     next.found.refresh_newer();
                 }
+                if let Some(bucket) = next.waiting_evicted.take() {
+                    if let Some(page) = next.continue_eviction(bucket) {
+                        pages.push(page);
+                    }
+                }
             }
             Op::Count => {
                 if next.found.current.is_some() {
@@ -690,29 +697,36 @@ impl Finding {
         }
         match band {
             Band::Bucket(bucket) => {
-                let edge_bucket = bucket_of(self.found.edge);
-                let next = self
-                    .found
-                    .past
-                    .nonempty_after(bucket)
-                    .filter(|&next| next < edge_bucket);
-                let page = match next {
-                    Some(next) => self.ask_page(Band::Bucket(next), Select::Oldest, Op::Evicted),
-                    None => self.ask_page(
-                        Band::Zone {
-                            from: self.found.edge,
-                        },
-                        Select::Oldest,
-                        Op::Evicted,
-                    ),
-                };
-                (None, page.into_iter().collect())
+                if self.pending.iter().any(|p| matches!(p.op, Op::Fold { .. })) {
+                    self.waiting_evicted = Some(bucket);
+                    return (None, Vec::new());
+                }
+                (None, self.continue_eviction(bucket).into_iter().collect())
             }
             Band::Zone { .. } => {
                 self.found.clear_current();
                 (None, Vec::new())
             }
             Band::Range { .. } => (None, Vec::new()),
+        }
+    }
+
+    fn continue_eviction(&mut self, after: u64) -> Option<Page> {
+        let edge_bucket = bucket_of(self.found.edge);
+        let next = self
+            .found
+            .past
+            .nonempty_after(after)
+            .filter(|&next| next < edge_bucket);
+        match next {
+            Some(next) => self.ask_page(Band::Bucket(next), Select::Oldest, Op::Evicted),
+            None => self.ask_page(
+                Band::Zone {
+                    from: self.found.edge,
+                },
+                Select::Oldest,
+                Op::Evicted,
+            ),
         }
     }
 
@@ -1078,6 +1092,7 @@ impl Finding {
         next.first = history.first;
         next.found.edge = new_edge;
         next.pending.clear();
+        next.waiting_evicted = None;
         let mut pages = Vec::new();
         let mut evicted = None;
         let mut moved_to_past = None;
