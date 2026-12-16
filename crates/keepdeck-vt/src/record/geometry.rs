@@ -1,5 +1,5 @@
-use super::{geometry_len, Error, Prefix, GEOMETRY_LINE_LEN, WIDE_BIT};
-use crate::lines::LineHeader;
+use super::{geometry_len, Error, Prefix, GEOMETRY_LINE_LEN};
+use crate::lines::{unpack_cells, LineHeader};
 
 /// One line's stored geometry: its cells with `WIDE_BIT`, the width it
 /// arrived at, whether it continues the line before, and the rows it
@@ -15,19 +15,19 @@ pub struct GeometryLine {
 impl GeometryLine {
     /// The line's cell count, without `WIDE_BIT`.
     pub fn cells(&self) -> u32 {
-        self.cells & !WIDE_BIT
+        unpack_cells(self.cells).0
     }
 
     /// Whether the line holds a unit.
     pub fn has_unit(&self) -> bool {
-        self.cells & WIDE_BIT != 0
+        unpack_cells(self.cells).1
     }
 }
 
 impl From<&LineHeader> for GeometryLine {
     fn from(header: &LineHeader) -> Self {
         Self {
-            cells: header.cells() | if header.has_unit() { WIDE_BIT } else { 0 },
+            cells: header.packed_cells(),
             width: header.width,
             continues: header.continues,
             arrival: header.arrival,
@@ -36,7 +36,8 @@ impl From<&LineHeader> for GeometryLine {
 }
 
 fn check_line(line: GeometryLine, at: usize) -> Result<(), Error> {
-    if line.width == 0 || line.arrival == 0 || (line.has_unit() && line.cells() == 0) {
+    let (cells, unit) = unpack_cells(line.cells);
+    if line.width == 0 || line.arrival == 0 || (unit && cells == 0) {
         return Err(Error::Geometry(at));
     }
     Ok(())

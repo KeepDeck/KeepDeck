@@ -64,13 +64,25 @@ pub(crate) struct LineHeader {
     pub(crate) hash: u64,
 }
 
+pub(crate) fn unpack_cells(word: u32) -> (u32, bool) {
+    (word & !WIDE_BIT, word & WIDE_BIT != 0)
+}
+
+pub(crate) fn pack_cells(cells: u32, unit: bool) -> u32 {
+    cells | if unit { WIDE_BIT } else { 0 }
+}
+
 impl LineHeader {
     pub(crate) fn cells(&self) -> u32 {
-        self.cells & !WIDE_BIT
+        unpack_cells(self.cells).0
     }
 
     pub(crate) fn has_unit(&self) -> bool {
-        self.cells & WIDE_BIT != 0
+        unpack_cells(self.cells).1
+    }
+
+    pub(crate) fn packed_cells(&self) -> u32 {
+        self.cells
     }
 }
 
@@ -464,7 +476,7 @@ pub(super) fn encode(
     hash.write(text);
     hash.write(&[b'C', u8::from(continues)]);
     LineHeader {
-        cells: at | if unit { WIDE_BIT } else { 0 },
+        cells: pack_cells(at, unit),
         width: cols as u16,
         arrival: rows.len() as u32,
         rows: 0,
