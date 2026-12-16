@@ -381,3 +381,268 @@ fn a_view_let_go_while_its_find_reads_the_history_tells_nothing_more() {
     );
     ears.silent(A);
 }
+
+#[derive(Clone, Copy)]
+enum HeldClose {
+    Sync,
+    Timeout,
+}
+
+fn a_lines_with_hits(hits: &[usize]) -> Vec<u8> {
+    let mut text = String::new();
+    for line in 0..150 {
+        if line > 0 {
+            text.push_str("\r\n");
+        }
+        if hits.contains(&line) {
+            text.push_str(&format!("hit A-{line:03} filler"));
+        } else {
+            text.push_str(&format!("A-{line:03} filler"));
+        }
+    }
+    text.into_bytes()
+}
+
+fn a_lines_with_one_history_hit() -> Vec<u8> {
+    a_lines_with_hits(&[60])
+}
+
+fn a_lines_with_hits_across_the_edge() -> Vec<u8> {
+    a_lines_with_hits(&[60, 100, 140])
+}
+
+fn b_lines_with_hits_across_the_edge() -> Vec<u8> {
+    let mut text = String::from("\r\n");
+    for line in 150..270 {
+        if line > 150 {
+            text.push_str("\r\n");
+        }
+        match line {
+            200 => text.push_str("hit B-200"),
+            260 => text.push_str("hit B-260"),
+            _ => text.push_str(&format!("B-{line} filler")),
+        }
+    }
+    text.into_bytes()
+}
+
+fn shown_with_findings(ears: &mut Ears, expected: &Findings, target: &str) -> Arc<Frame> {
+    let mut frame: Option<Arc<Frame>> = None;
+    let mut heard = false;
+    while !(heard && frame.as_ref().is_some_and(|shown| text(shown).contains(target))) {
+        match ears.expect(A).said {
+            Said::Shown(shown) => frame = Some(shown),
+            Said::Out(Out::Found { findings, .. }) if &findings == expected => heard = true,
+            _ => {}
+        }
+    }
+    frame.expect("a shown Frame")
+}
+
+fn assert_current_hit(frame: &Frame, line: &str) {
+    let shown = text(frame);
+    let row = shown
+        .lines()
+        .position(|shown| shown.contains(line))
+        .expect("the current hit's row");
+    let col = line.find("hit").expect("the query in the hit");
+    let t = theme();
+    assert!(
+        tints(frame).contains(&(
+            row as u16,
+            col as u16,
+            col as u16 + 3,
+            t.found_current
+        )),
+        "{shown:?} {:?}",
+        tints(frame)
+    );
+}
+
+fn check_navigation_after_the_frame(terminals: &Terminals, ears: &mut Ears) {
+    terminals.search(A, V, Search::Older);
+    let frame = shown_with_findings(ears, &counted("hit", 3, Some(3), false), "hit A-060 filler");
+    assert_current_hit(&frame, "hit A-060 filler");
+
+    terminals.search(A, V, Search::Newer);
+    let frame = shown_with_findings(ears, &counted("hit", 3, Some(2), false), "hit B-200");
+    assert_current_hit(&frame, "hit B-200");
+
+    terminals.search(A, V, Search::Newer);
+    let frame = shown_with_findings(ears, &counted("hit", 3, Some(1), false), "hit B-260");
+    assert_current_hit(&frame, "hit B-260");
+}
+
+fn search_held_through_part_of_frame_b(closing: HeldClose) {
+    let (reached_tx, reached) = mpsc::channel();
+    let (open_tx, open_rx) = mpsc::channel::<()>();
+    let gate = Mutex::new(Some(open_rx));
+    let (terminals, mut ears) = terminals_with(move |session, said| {
+        if session == A
+            && matches!(
+                said,
+                Said::Out(Out::Fact(Fact::Title(title))) if title == "gate"
+            )
+        {
+            if let Some(open_rx) = lock(&gate).take() {
+                let _ = reached_tx.send(());
+                let _ = open_rx.recv_timeout(WAIT);
+            }
+        }
+    });
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
+    let mut first = a_lines_with_one_history_hit();
+    first.extend_from_slice(b"\x1b]2;gate\x07");
+    terminals.output(A, first);
+    reached.recv_timeout(WAIT).expect("the feeder reaches the gate");
+
+    terminals.search(A, V, find("hit", false));
+    terminals.output(A, bytes(OPEN));
+    terminals.output(A, b_lines_with_hits_across_the_edge());
+    terminals.search(A, V, Search::Older);
+    terminals.output(A, bytes("\x1b]2;part-b\x07"));
+    open_tx.send(()).expect("the gate opens");
+
+    let before = until(&mut ears, |said| {
+        matches!(
+            said,
+            Said::Out(Out::Fact(Fact::Title(title))) if title == "part-b"
+        )
+    });
+    assert!(
+        before.iter().any(|said| matches!(said, Said::Shown(frame) if text(frame).contains("A-149 filler"))),
+        "frame A was shown: {before:?}"
+    );
+    for said in &before {
+        match said {
+            Said::Shown(frame) => {
+                let shown = text(frame);
+                assert!(!shown.contains("B-"), "part of B was shown: {shown:?}");
+                assert!(
+                    tints(frame).is_empty(),
+                    "unfinished search was shown: {:?}",
+                    tints(frame)
+                );
+            }
+            Said::Out(Out::Found { findings, .. }) => match findings {
+                Findings::Counted { count, current, .. } => assert_eq!(
+                    (*count, *current),
+                    (0, None),
+                    "unfinished screen findings: {findings:?}"
+                ),
+                other => panic!("unexpected findings before frame B: {other:?}"),
+            },
+            _ => {}
+        }
+    }
+
+    terminals.output(A, bytes("\x1b]2;after-scanned\x07"));
+    let after_scanned = until(&mut ears, |said| {
+        matches!(
+            said,
+            Said::Out(Out::Fact(Fact::Title(title))) if title == "after-scanned"
+        )
+    });
+    assert!(
+        after_scanned.iter().all(|said| matches!(
+            said,
+            Said::Out(Out::Fact(Fact::Title(title))) if title == "after-scanned"
+        )),
+        "deferred scanned chunk spoke before frame B: {after_scanned:?}"
+    );
+
+    if matches!(closing, HeldClose::Sync) {
+        terminals.output(A, bytes(CLOSE));
+    }
+    let frame = shown_with_findings(&mut ears, &counted("hit", 3, Some(2), false), "hit B-200");
+    assert_current_hit(&frame, "hit B-200");
+    check_navigation_after_the_frame(&terminals, &mut ears);
+}
+
+#[test]
+fn search_waits_for_the_closed_frame_before_showing_its_hits() {
+    search_held_through_part_of_frame_b(HeldClose::Sync);
+}
+
+#[test]
+fn search_waits_for_the_hold_timer_when_the_frame_is_not_closed() {
+    search_held_through_part_of_frame_b(HeldClose::Timeout);
+}
+
+fn check_navigation_across_buckets_after_the_frame(terminals: &Terminals, ears: &mut Ears) {
+    terminals.search(A, V, Search::Newer);
+    let frame = shown_with_findings(ears, &counted("hit", 5, Some(3), false), "hit A-140 filler");
+    assert_current_hit(&frame, "hit A-140 filler");
+
+    terminals.search(A, V, Search::Newer);
+    let frame = shown_with_findings(ears, &counted("hit", 5, Some(2), false), "hit B-200");
+    assert_current_hit(&frame, "hit B-200");
+
+    terminals.search(A, V, Search::Newer);
+    let frame = shown_with_findings(ears, &counted("hit", 5, Some(1), false), "hit B-260");
+    assert_current_hit(&frame, "hit B-260");
+}
+
+fn search_navigation_held_through_part_of_frame_b(closing: HeldClose) {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
+    terminals.output(A, a_lines_with_hits_across_the_edge());
+    until(&mut ears, |said| {
+        matches!(said, Said::Shown(frame) if text(frame).contains("A-149 filler"))
+    });
+    terminals.search(A, V, find("hit", false));
+    let _ = shown_with_findings(
+        &mut ears,
+        &counted("hit", 3, Some(1), false),
+        "hit A-140 filler",
+    );
+
+    terminals.output(A, bytes(OPEN));
+    terminals.output(A, b_lines_with_hits_across_the_edge());
+    terminals.search(A, V, Search::Older);
+    terminals.output(A, bytes("\x1b]2;held\x07"));
+    let held = until(&mut ears, |said| {
+        matches!(said, Said::Out(Out::Fact(Fact::Title(title))) if title == "held")
+    });
+    assert!(
+        held
+            .iter()
+            .any(|said| matches!(said, Said::Shown(frame) if text(frame).contains("hit A-140 filler"))),
+        "frame A was shown: {held:?}"
+    );
+    for said in &held {
+        match said {
+            Said::Shown(frame) => {
+                let shown = text(frame);
+                assert!(!shown.contains("B-"), "part of B was shown: {shown:?}");
+                assert!(
+                    !shown.contains("hit A-100 filler"),
+                    "the queued step was revealed early: {shown:?}"
+                );
+            }
+            Said::Out(Out::Found { .. }) => {
+                panic!("query findings spoke on the unfinished frame: {said:?}")
+            }
+            _ => {}
+        }
+    }
+
+    if matches!(closing, HeldClose::Sync) {
+        terminals.output(A, bytes(CLOSE));
+    }
+    let frame = shown_with_findings(&mut ears, &counted("hit", 5, Some(4), false), "hit A-100 filler");
+    assert_current_hit(&frame, "hit A-100 filler");
+    check_navigation_across_buckets_after_the_frame(&terminals, &mut ears);
+}
+
+#[test]
+fn navigation_waits_for_the_closed_frame_before_revealing_the_next_hit() {
+    search_navigation_held_through_part_of_frame_b(HeldClose::Sync);
+}
+
+#[test]
+fn navigation_waits_for_the_hold_timer_when_the_frame_is_not_closed() {
+    search_navigation_held_through_part_of_frame_b(HeldClose::Timeout);
+}
