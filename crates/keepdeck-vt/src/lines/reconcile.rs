@@ -392,10 +392,7 @@ mod tests {
 
     #[test]
     fn lines_before_the_first_anchor_count_back() {
-        assert_eq!(
-            fates(&[1, 2, 3], &[9, 3], false, 2),
-            [Changed(1), Same(2)]
-        );
+        assert_eq!(fates(&[1, 2, 3], &[9, 3], false, 2), [Changed(1), Same(2)]);
     }
 
     #[test]

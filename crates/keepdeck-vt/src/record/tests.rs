@@ -44,7 +44,10 @@ fn the_reference_prefix_writes_and_reads_back() {
     let descriptor = reference_descriptor();
     let bytes = write_prefix(&descriptor, GEOM_CRC, BODY_CRC).expect("the reference record");
     assert_eq!(bytes, REFERENCE_BYTES);
-    assert_eq!(read_prefix(&REFERENCE_BYTES, &descriptor), Ok(reference_prefix()));
+    assert_eq!(
+        read_prefix(&REFERENCE_BYTES, &descriptor),
+        Ok(reference_prefix())
+    );
     let mut with_body = REFERENCE_BYTES.to_vec();
     with_body.extend_from_slice(&[0; 64]);
     assert_eq!(read_prefix(&with_body, &descriptor), Ok(reference_prefix()));
@@ -74,7 +77,11 @@ fn read_prefix_rejects_truncation_constants_and_corruption() {
         bytes[at] = value;
         assert_eq!(read_prefix(&bytes, &descriptor), Err(expected), "byte {at}");
         let bytes = with_crc(bytes);
-        assert_eq!(read_prefix(&bytes, &descriptor), Err(expected), "byte {at} with crc");
+        assert_eq!(
+            read_prefix(&bytes, &descriptor),
+            Err(expected),
+            "byte {at} with crc"
+        );
     }
     for at in 8..PREFIX_LEN {
         let mut bytes = REFERENCE_BYTES;
@@ -100,19 +107,27 @@ fn read_reference(bytes: [u8; PREFIX_LEN]) -> Result<Prefix, Error> {
 #[test]
 fn read_prefix_rejects_invalid_fields_even_with_a_fresh_crc() {
     assert_eq!(
-        read_reference(corrupted(|b| b[24..26].copy_from_slice(&0_u16.to_le_bytes()))),
+        read_reference(corrupted(
+            |b| b[24..26].copy_from_slice(&0_u16.to_le_bytes())
+        )),
         Err(Error::Size)
     );
     assert_eq!(
-        read_reference(corrupted(|b| b[24..26].copy_from_slice(&257_u16.to_le_bytes()))),
+        read_reference(corrupted(
+            |b| b[24..26].copy_from_slice(&257_u16.to_le_bytes())
+        )),
         Err(Error::Size)
     );
     assert_eq!(
-        read_reference(corrupted(|b| b[26..28].copy_from_slice(&35_u16.to_le_bytes()))),
+        read_reference(corrupted(
+            |b| b[26..28].copy_from_slice(&35_u16.to_le_bytes())
+        )),
         Err(Error::Size)
     );
     assert_eq!(
-        read_reference(corrupted(|b| b[28..32].copy_from_slice(&59_u32.to_le_bytes()))),
+        read_reference(corrupted(
+            |b| b[28..32].copy_from_slice(&59_u32.to_le_bytes())
+        )),
         Err(Error::Size)
     );
     assert_eq!(
@@ -122,11 +137,15 @@ fn read_prefix_rejects_invalid_fields_even_with_a_fresh_crc() {
         Err(Error::Size)
     );
     assert_eq!(
-        read_reference(corrupted(|b| b[32..36].copy_from_slice(&4_u32.to_le_bytes()))),
+        read_reference(corrupted(
+            |b| b[32..36].copy_from_slice(&4_u32.to_le_bytes())
+        )),
         Err(Error::Size)
     );
     assert_eq!(
-        read_reference(corrupted(|b| b[32..36].copy_from_slice(&165_u32.to_le_bytes()))),
+        read_reference(corrupted(
+            |b| b[32..36].copy_from_slice(&165_u32.to_le_bytes())
+        )),
         Err(Error::Size)
     );
     assert_eq!(
@@ -141,9 +160,27 @@ fn read_prefix_rejects_invalid_fields_even_with_a_fresh_crc() {
 fn write_prefix_enforces_the_same_bounds_on_the_descriptor() {
     let descriptor = reference_descriptor();
     for (changed, expected) in [
-        (Descriptor { lines: 0, ..descriptor }, Error::Size),
-        (Descriptor { lines: 257, ..descriptor }, Error::Size),
-        (Descriptor { raw_len: 59, ..descriptor }, Error::Size),
+        (
+            Descriptor {
+                lines: 0,
+                ..descriptor
+            },
+            Error::Size,
+        ),
+        (
+            Descriptor {
+                lines: 257,
+                ..descriptor
+            },
+            Error::Size,
+        ),
+        (
+            Descriptor {
+                raw_len: 59,
+                ..descriptor
+            },
+            Error::Size,
+        ),
         (
             Descriptor {
                 raw_len: MAX_RAW_LEN + 1,
@@ -187,7 +224,13 @@ fn write_prefix_enforces_the_same_bounds_on_the_descriptor() {
         ..descriptor
     };
     let bytes = write_prefix(&edge, GEOM_CRC, BODY_CRC).expect("the last valid line range");
-    assert_eq!(read_prefix(&bytes, &edge), Ok(Prefix { base: edge.base, ..reference_prefix() }));
+    assert_eq!(
+        read_prefix(&bytes, &edge),
+        Ok(Prefix {
+            base: edge.base,
+            ..reference_prefix()
+        })
+    );
 }
 
 #[test]
@@ -293,6 +336,10 @@ fn read_prefix_requires_the_full_record_descriptor() {
         },
     ];
     for expected in mismatches {
-        assert_eq!(read_prefix(&bytes, &expected), Err(Error::WrongRecord), "{expected:?}");
+        assert_eq!(
+            read_prefix(&bytes, &expected),
+            Err(Error::WrongRecord),
+            "{expected:?}"
+        );
     }
 }

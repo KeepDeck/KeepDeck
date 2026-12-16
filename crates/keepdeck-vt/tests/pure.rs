@@ -12,11 +12,21 @@ use std::path::Path;
 fn keepdeck_vt_names_nothing_that_does_io_keeps_time_or_starts_a_thread() {
     let vt = keepdeck_purity::read_utility(
         Path::new(env!("CARGO_MANIFEST_DIR")),
-        &["crc32fast", "lz4_flex", "unicode_segmentation", "unicode_width"],
+        &[
+            "crc32fast",
+            "lz4_flex",
+            "unicode_segmentation",
+            "unicode_width",
+        ],
     );
     assert_eq!(
         vt.dependencies.iter().collect::<Vec<_>>(),
-        ["crc32fast", "lz4_flex", "unicode_segmentation", "unicode_width"],
+        [
+            "crc32fast",
+            "lz4_flex",
+            "unicode_segmentation",
+            "unicode_width"
+        ],
         "crc32fast, lz4_flex, unicode-width and unicode-segmentation are its dependencies"
     );
     // lib, attrs, buffers, buffers/check, cell, changes, charset, color,

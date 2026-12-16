@@ -676,8 +676,7 @@ impl LineStore {
                     }
                 }
             }
-            let (Some(&(first_offset, _)), Some(&(last_offset, _))) =
-                (kept.first(), kept.last())
+            let (Some(&(first_offset, _)), Some(&(last_offset, _))) = (kept.first(), kept.last())
             else {
                 self.cache.forget(block.made);
                 continue;

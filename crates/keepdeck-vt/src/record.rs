@@ -116,7 +116,9 @@ pub fn read_prefix(bytes: &[u8], descriptor: &Descriptor) -> Result<Prefix, Erro
     if bytes.len() < PREFIX_LEN {
         return Err(Error::Truncated);
     }
-    let bytes: &[u8; PREFIX_LEN] = bytes[..PREFIX_LEN].try_into().map_err(|_| Error::Truncated)?;
+    let bytes: &[u8; PREFIX_LEN] = bytes[..PREFIX_LEN]
+        .try_into()
+        .map_err(|_| Error::Truncated)?;
     if bytes[..4] != MAGIC {
         return Err(Error::Magic);
     }

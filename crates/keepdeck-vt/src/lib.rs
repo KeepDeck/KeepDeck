@@ -12,12 +12,12 @@ mod emulator;
 mod encode;
 mod facts;
 mod lines;
-pub mod record;
 mod modes;
 mod parser;
 mod pen;
 #[cfg(test)]
 mod props;
+pub mod record;
 mod screen;
 mod view;
 mod width;
