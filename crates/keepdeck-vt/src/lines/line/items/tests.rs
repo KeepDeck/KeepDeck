@@ -323,16 +323,27 @@ fn rejects_cluster_counts_outside_two_to_cap() {
 }
 
 #[test]
-fn rejects_inexact_empty_run_spaces() {
+fn rejects_inexact_empty_run_spaces_lazily() {
     let run = layout(&[(0, EMPTY_RUN, 2, None)]);
+    let mut items = Items::new("  ", &run, 2);
     assert_eq!(
-        ok("  ", &run, 2),
-        [
-            (0, 1, false, true, 0..1, None),
-            (1, 1, false, true, 1..2, None),
-        ]
+        seen(&items.try_next().expect("first").expect("first item")),
+        (0, 1, false, true, 0..1, None)
     );
-    for bad in [" x", "a ", " ", "é "] {
+    assert_eq!(
+        seen(&items.try_next().expect("second").expect("second item")),
+        (1, 1, false, true, 1..2, None)
+    );
+    assert!(items.try_next().expect("end").is_none());
+
+    let mut items = Items::new(" x", &run, 2);
+    assert_eq!(
+        seen(&items.try_next().expect("first").expect("first item")),
+        (0, 1, false, true, 0..1, None)
+    );
+    assert_eq!(items.try_next().err(), Some(ItemError::Spaces));
+
+    for bad in ["a ", " ", "é "] {
         assert_eq!(error(bad, &run, 2), ItemError::Spaces, "{bad:?}");
     }
 }

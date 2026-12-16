@@ -82,12 +82,20 @@ impl<'a> Items<'a> {
     }
 
     fn empty(&mut self) -> Result<Item, ItemError> {
+        let byte = self
+            .text
+            .as_bytes()
+            .get(self.pos)
+            .copied()
+            .ok_or(ItemError::Spaces)?;
+        if byte != b' ' {
+            return Err(ItemError::Spaces);
+        }
         let end_pos = self.pos.checked_add(1).ok_or(ItemError::Overflow)?;
         let end_at = self.at.checked_add(1).ok_or(ItemError::Overflow)?;
         if end_at > self.cells {
             return Err(ItemError::PastCells);
         }
-        self.text.get(self.pos..end_pos).ok_or(ItemError::Spaces)?;
         let remaining = self.empties.checked_sub(1).ok_or(ItemError::Order)?;
         let item = Item {
             at: self.at,
@@ -144,19 +152,13 @@ impl<'a> Items<'a> {
 
     fn take_text(&self, points: usize) -> Result<Range<usize>, ItemError> {
         let rest = self.text.get(self.pos..).ok_or(ItemError::Text)?;
-        let mut taken = 0usize;
-        let mut boundary = rest.len();
-        for (offset, _) in rest.char_indices() {
-            if taken == points {
-                boundary = offset;
-                break;
-            }
-            taken += 1;
-        }
-        if taken != points {
-            return Err(ItemError::Text);
-        }
-        let end = self.pos.checked_add(boundary).ok_or(ItemError::Overflow)?;
+        let index = points.checked_sub(1).ok_or(ItemError::Text)?;
+        let (offset, last) = rest.char_indices().nth(index).ok_or(ItemError::Text)?;
+        let end = self
+            .pos
+            .checked_add(offset)
+            .and_then(|at| at.checked_add(last.len_utf8()))
+            .ok_or(ItemError::Overflow)?;
         self.text.get(self.pos..end).ok_or(ItemError::Text)?;
         Ok(self.pos..end)
     }
@@ -210,7 +212,7 @@ impl<'a> Items<'a> {
         }
         let mut state = Position::Start;
         let mut empty_run = 0;
-        let mut cluster = 0;
+        let mut points = 1;
         let mut gap = None;
         let mut unit = 0;
         while let Some(next) = self.peek_exception()? {
@@ -230,8 +232,7 @@ impl<'a> Items<'a> {
                     Position::EmptyRun
                 }
                 (Position::Start, CLUSTER) => {
-                    cluster = exception.value;
-                    let _ = Self::cluster_count(cluster)?;
+                    points = Self::cluster_count(exception.value)?;
                     Position::Cluster
                 }
                 (Position::Start, GAP) => {
@@ -241,14 +242,7 @@ impl<'a> Items<'a> {
                     gap = Some((exception.value, exception.style));
                     Position::Gap
                 }
-                (Position::Start, UNIT) => {
-                    if exception.value == 0 {
-                        return Err(ItemError::Zero);
-                    }
-                    unit = exception.value;
-                    Position::Unit
-                }
-                (Position::Gap, UNIT) => {
+                (Position::Start | Position::Gap, UNIT) => {
                     if exception.value == 0 {
                         return Err(ItemError::Zero);
                     }
@@ -256,8 +250,7 @@ impl<'a> Items<'a> {
                     Position::Unit
                 }
                 (Position::Unit, CLUSTER) => {
-                    cluster = exception.value;
-                    let _ = Self::cluster_count(cluster)?;
+                    points = Self::cluster_count(exception.value)?;
                     Position::UnitCluster
                 }
                 _ => return Err(ItemError::Order),
@@ -273,30 +266,14 @@ impl<'a> Items<'a> {
                 self.check_no_exception_before(end_at)?;
                 let count = usize::try_from(empty_run).map_err(|_| ItemError::Overflow)?;
                 let end = self.pos.checked_add(count).ok_or(ItemError::Overflow)?;
-                let spaces = self
-                    .text
-                    .as_bytes()
-                    .get(self.pos..end)
-                    .ok_or(ItemError::Spaces)?;
-                if spaces.iter().any(|&byte| byte != b' ') {
+                if end > self.text.len() {
                     return Err(ItemError::Spaces);
                 }
                 self.empties = empty_run;
                 Ok(Some(self.empty()?))
             }
-            Position::Start => self.finish_item(1, false, None, 1),
-            Position::Cluster => {
-                let points = Self::cluster_count(cluster)?;
-                self.finish_item(1, false, None, points)
-            }
-            Position::Unit | Position::UnitCluster => {
-                let points = if state == Position::UnitCluster {
-                    Self::cluster_count(cluster)?
-                } else {
-                    1
-                };
-                self.finish_item(unit, true, gap, points)
-            }
+            Position::Start | Position::Cluster => self.finish_item(1, false, None, points),
+            Position::Unit | Position::UnitCluster => self.finish_item(unit, true, gap, points),
         }
     }
 }
