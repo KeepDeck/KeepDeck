@@ -10,11 +10,8 @@ import { getSettings } from "./settingsManager";
  * What a NEW agent in a workspace starts out as, before any surface asks the
  * user to change it.
  *
- * The rules are the product's, not any one surface's: the agent dialog
- * prefills them, `team.create` and `team.add` (voice/MCP) apply them unattended, and both
- * had spelled them out character-for-character. A rule with two homes is a
- * rule that changes in one of them. Where a new team's worktree goes is not
- * among them: that place is the lifecycle machine's to suggest
+ * Only the dialog suggests an agent. The team commands require its id.
+ * Where a new team's worktree goes is the lifecycle machine's to suggest
  * (`lifecycle_location`).
  */
 

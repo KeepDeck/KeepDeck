@@ -63,10 +63,10 @@ describe("a new agent, as a door starts it", () => {
     ]);
     const lead: CommandSource = { kind: "external", client: "mcp", pane: { id: "p1", workspaceId: "ws-1", label: "Claude" } };
     const results = [
-      await registry.execute("team.create", { role: "lead", workspace: "web", directory: "/elsewhere" }, PERSON),
-      await registry.execute("team.create", { role: "lead", workspace: "web", directory: "/apart" }, lead),
-      await registry.execute("team.add", { role: "impl-1", workspace: "web", team: "team-1" }, PERSON),
-      await registry.execute("team.add", { role: "impl-2", workspace: "web", team: "team-1" }, lead),
+      await registry.execute("team.create", { role: "lead", workspace: "web", agentType: "claude", directory: "/elsewhere" }, PERSON),
+      await registry.execute("team.create", { role: "lead", workspace: "web", agentType: "claude", directory: "/apart" }, lead),
+      await registry.execute("team.add", { role: "impl-1", workspace: "web", agentType: "claude", team: "team-1" }, PERSON),
+      await registry.execute("team.add", { role: "impl-2", workspace: "web", agentType: "claude", team: "team-1" }, lead),
     ];
     expect(results.map((result) => result.ok)).toEqual([true, true, true, true]);
     expect(createTeam.mock.calls.map(([request]) => request.member?.asker)).toEqual(["user", "agent"]);
@@ -78,7 +78,7 @@ describe("a new agent, as a door starts it", () => {
     const { registry, deck, createTeam } = setup([
       workspace({ worktreeBaseDir: "/wt", panes: [{ id: "p0", agentType: "claude" }] }),
     ]);
-    const result = await registry.execute("team.create", { role: "lead", workspace: "web" }, PERSON);
+    const result = await registry.execute("team.create", { role: "lead", workspace: "web", agentType: "claude" }, PERSON);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(createTeam.mock.calls[0][0].site).toEqual({ kind: "new", place: null, base: null });
@@ -95,7 +95,7 @@ describe("a new agent, as a door starts it", () => {
   it("asks for the root without a base folder, or outside a repository", async () => {
     repoMode.isRepo = true;
     const { registry, createTeam } = setup([workspace({ worktreeBaseDir: null })]);
-    await registry.execute("team.create", { role: "lead", workspace: "web" }, PERSON);
+    await registry.execute("team.create", { role: "lead", workspace: "web", agentType: "claude" }, PERSON);
     expect(createTeam.mock.calls[0][0].site).toEqual({ kind: "root" });
   });
 
@@ -106,7 +106,7 @@ describe("a new agent, as a door starts it", () => {
     roster.admit.mockReturnValueOnce({ kind: "refused", refusal: { why: { kind: "unknown" }, address: "wizard", open: [] } });
     const result = await registry.execute(
       "team.create",
-      { workspace: "web", role: "wizard" },
+      { workspace: "web", agentType: "claude", role: "wizard" },
       PERSON,
     );
     expect(result.ok).toBe(false);
@@ -121,13 +121,13 @@ describe("a new agent, as a door starts it", () => {
     const { registry, createTeam } = setup([workspace({})]);
 
     createTeam.mockResolvedValueOnce({ kind: "refused", refusal: { kind: "rejected", why: { kind: "teamFull" } } });
-    const full = await registry.execute("team.create", { role: "lead", workspace: "web" }, PERSON);
+    const full = await registry.execute("team.create", { role: "lead", workspace: "web", agentType: "claude" }, PERSON);
     expect(full.ok).toBe(false);
     if (!full.ok) expect(full.error.message).toBe(TEAM_FULL_MESSAGE);
 
     const held = { kind: "refused", refusal: { kind: "locationHeld" } } as const;
     createTeam.mockResolvedValueOnce(held);
-    const refused = await registry.execute("team.create", { role: "lead", workspace: "web" }, PERSON);
+    const refused = await registry.execute("team.create", { role: "lead", workspace: "web", agentType: "claude" }, PERSON);
     expect(refused.ok).toBe(false);
     if (!refused.ok) expect(refused.error.message).toBe(intentOutcomeText(held));
   });
@@ -160,7 +160,7 @@ describe("a new agent, as a door starts it", () => {
     // reported as success.
     const { registry, deck, createTeam } = setup([workspace({})]);
 
-    const blank = await registry.execute("team.create", { role: "lead", workspace: "  " }, PERSON);
+    const blank = await registry.execute("team.create", { role: "lead", workspace: "  ", agentType: "claude" }, PERSON);
 
     expect(blank.ok).toBe(false);
     if (!blank.ok) expect(blank.error.message).toBe('argument "workspace" must not be blank');
@@ -208,14 +208,13 @@ describe("a new agent, as a door starts it", () => {
   it("refuses when no agent is there to run, before anything lands — none is assumed", async () => {
     const { registry, deck, createTeam } = setup([workspace({ panes: [{ id: "p0", agentType: "claude" }] })]);
     const catalog = AGENTS.splice(0);
-    settingsState.current = { defaultAgent: "claude" };
     try {
-      const result = await registry.execute("team.create", { role: "lead", workspace: "web" }, PERSON);
+      const result = await registry.execute("team.create", { role: "lead", workspace: "web", agentType: "claude" }, PERSON);
       expect(result).toEqual({
         ok: false,
         error: {
           code: "failed",
-          message: "no agent available: install or enable an agent plugin, or pass agentType",
+          message: 'unknown agent type "claude"',
         },
       });
     } finally {
@@ -229,7 +228,7 @@ describe("a new agent, as a door starts it", () => {
     const { registry, createTeam } = setup([
       workspace({ archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } }),
     ]);
-    const result = await registry.execute("team.create", { role: "lead", workspace: "web" }, PERSON);
+    const result = await registry.execute("team.create", { role: "lead", workspace: "web", agentType: "claude" }, PERSON);
     expect(result).toEqual({ ok: false, error: { code: "failed", message: workspaceArchivedMessage({ name: "web" }) } });
     expect(createTeam).not.toHaveBeenCalled();
   });
@@ -298,7 +297,7 @@ describe("a new agent, as a door starts it", () => {
     const { registry, deck } = setup([workspace({})]);
     const result = await registry.execute(
       "team.create",
-      { role: "lead", workspace: "web", task: "fix the header" },
+      { role: "lead", workspace: "web", agentType: "claude", task: "fix the header" },
       PERSON,
     );
     expect(result.ok).toBe(true);

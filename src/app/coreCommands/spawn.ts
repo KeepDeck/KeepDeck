@@ -11,7 +11,7 @@ import { teamBirthBlock } from "../teamBirth";
 import type { Asker } from "../../ipc/generated/shell/Asker";
 import { log } from "../../ipc/log";
 import { inspectRepo } from "../../ipc/worktree";
-import { nextAgentType, nextYolo } from "../newAgentDefaults";
+import { nextYolo } from "../newAgentDefaults";
 import { requiredStr, str } from "./args";
 import { deliverTask } from "./deliverTask";
 import { refusedBy } from "./refused";
@@ -43,8 +43,8 @@ const NOT_A_PANE = "only an agent pane can start agents this way — this connec
 const AGENT_TYPE_ARG = {
   name: "agentType",
   type: "string",
-  description:
-    "An installed agent's id, as workspace.list shows a pane's agentType; omitted, the agent the workspace used last, else the default agent",
+  required: true,
+  description: "An installed agent's id, as workspace.list shows a pane's agentType",
 } as const;
 
 export function registerSpawnCommands(
@@ -95,16 +95,9 @@ export function registerSpawnCommands(
       // Archived across the await: refused like at the door.
       return requireUnarchived(current);
     };
-    const requested = str(args, "agentType");
-    if (requested && !agents.some((a) => a.id === requested))
-      throw new Error(`unknown agent type "${requested}"`);
-    const agentType = requested ?? nextAgentType(agents, ws);
-    // No agent at all — none installed, or the catalog not loaded yet:
-    // refused before anything is asked of the machine, so nothing is left
-    // behind and the caller can retry once there is one.
-    if (agentType === null) {
-      throw new Error("no agent available: install or enable an agent plugin, or pass agentType");
-    }
+    const agentType = requiredStr(args, "agentType");
+    if (!agents.some((a) => a.id === agentType))
+      throw new Error(`unknown agent type "${agentType}"`);
     if (!agentSupportsNew(agents, agentType)) {
       throw new Error(`agent type "${agentType}" does not support new sessions`);
     }
