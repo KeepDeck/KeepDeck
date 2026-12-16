@@ -4,7 +4,10 @@
 use super::LineStore;
 use crate::lines::block::{Body, Counted, BLOCK_LINES};
 use crate::lines::pack::{pack, Unpacked};
-use crate::lines::tests::styled_store;
+use crate::lines::tests::{printed, styled_store};
+use crate::record::{
+    read_geometry, read_prefix, write_geometry, write_prefix, Descriptor, GeometryLine,
+};
 use crate::{Cell, Row};
 
 /// A store at 4 columns holding `count` lines of one row: closed blocks of
@@ -98,4 +101,55 @@ fn a_width_is_counted_once_a_block_and_again_only_where_the_lines_moved() {
     store.count(7);
     assert_eq!(store.blocks[3].counted(7), Some(11));
     assert_eq!(store.blocks[1].counted(7), Some(999), "not counted again");
+}
+
+#[test]
+fn geometry_is_encoded_from_real_line_headers() {
+    let mut store = LineStore::new(usize::MAX, 5);
+    let narrow = printed(b"abc", 5, 20);
+    store.push(&narrow, 100, None);
+    let wide = printed("中".as_bytes(), 5, 20);
+    store.push(&wide, 101, None);
+    let wrapped = printed(b"abcdefghij", 5, 20);
+    assert!(wrapped.len() >= 2, "the line wraps");
+    let continuation = &wrapped[1..];
+    assert!(continuation[0].wrapped(), "a real continuation row");
+    store.push(continuation, 102, None);
+    assert_eq!(store.blocks[0].headers.len(), 3);
+    store.set_width(2);
+    let headers = store.blocks[0].headers.clone();
+    assert!(
+        headers.iter().any(|header| header.arrival != header.rows),
+        "arrival and rows at the current width differ: {headers:?}"
+    );
+    let lines: Vec<GeometryLine> = headers.iter().map(GeometryLine::from).collect();
+    assert_eq!(lines[0].width, 5);
+    assert_eq!(lines[0].arrival, 1);
+    assert!(!lines[0].continues);
+    assert!(!lines[0].has_unit());
+    assert!(lines[1].has_unit());
+    assert!(lines[2].continues);
+
+    let bytes = write_geometry(&lines).expect("real headers");
+    let geom_len = u16::try_from(bytes.len()).expect("section length");
+    let descriptor = Descriptor {
+        id: 1,
+        base: 100,
+        lines: 3,
+        raw_len: 60,
+        packed_len: 5,
+        record_len: 48 + u64::from(geom_len) + 5,
+    };
+    let geom_crc = crc32fast::hash(&bytes);
+    let prefix_bytes = write_prefix(&descriptor, geom_crc, 0).expect("the prefix");
+    let prefix = read_prefix(&prefix_bytes, &descriptor).expect("verified prefix");
+    let read = read_geometry(&bytes, &prefix).expect("geometry without a body");
+    assert_eq!(read, lines);
+    for (header, line) in headers.iter().zip(&read) {
+        assert_eq!(line.cells(), header.cells());
+        assert_eq!(line.has_unit(), header.has_unit());
+        assert_eq!(line.width, header.width);
+        assert_eq!(line.continues, header.continues);
+        assert_eq!(line.arrival, header.arrival);
+    }
 }

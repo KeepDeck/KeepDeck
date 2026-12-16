@@ -33,7 +33,7 @@ use crate::{Cell, CellFlags, Row, TermColor};
 const STYLE_FLAGS: u16 = !(CellFlags::WIDE | CellFlags::SPACER);
 
 /// The header's cell count's top bit: the line holds a unit.
-const WIDE_BIT: u32 = 1 << 31;
+pub const WIDE_BIT: u32 = 1 << 31;
 
 /// The layout's kinds.
 const EMPTY_RUN: u8 = 0;

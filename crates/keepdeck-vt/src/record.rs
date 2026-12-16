@@ -8,8 +8,12 @@ pub const MAX_LINES: u16 = BLOCK_LINES as u16;
 pub const GEOMETRY_LINE_LEN: u16 = 12;
 pub const MAX_RAW_LEN: u32 = 64 * 1024 * 1024;
 pub const LZ4_SIZE_LEN: u32 = 4;
+pub use crate::lines::WIDE_BIT;
 
 const PREFIX_CRC_AT: usize = 44;
+
+mod geometry;
+pub use geometry::{read_geometry, write_geometry, GeometryLine};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -21,6 +25,8 @@ pub enum Error {
     Size,
     Range,
     WrongRecord,
+    GeometryCrc,
+    Geometry(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,11 +56,15 @@ struct Limits {
     record_len: u64,
 }
 
-fn limits(base: u64, lines: u16, raw_len: u32, packed_len: u32) -> Result<Limits, Error> {
+pub(crate) fn geometry_len(lines: u16) -> Result<u16, Error> {
     if lines == 0 || lines > MAX_LINES {
         return Err(Error::Size);
     }
-    let geom_len = lines.checked_mul(GEOMETRY_LINE_LEN).ok_or(Error::Size)?;
+    lines.checked_mul(GEOMETRY_LINE_LEN).ok_or(Error::Size)
+}
+
+fn limits(base: u64, lines: u16, raw_len: u32, packed_len: u32) -> Result<Limits, Error> {
+    let geom_len = geometry_len(lines)?;
     let head = u32::try_from(HEAD).map_err(|_| Error::Size)?;
     let min_raw = head.checked_add(u32::from(geom_len)).ok_or(Error::Size)?;
     if raw_len < min_raw || raw_len > MAX_RAW_LEN {

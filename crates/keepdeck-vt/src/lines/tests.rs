@@ -89,7 +89,7 @@ fn spec() -> impl Strategy<Value = Spec> {
 
 /// The rows `bytes` leave from the screen's top to the cursor's row, printed
 /// at `width` columns.
-fn printed(bytes: &[u8], width: usize, bound: usize) -> Vec<Row> {
+pub(super) fn printed(bytes: &[u8], width: usize, bound: usize) -> Vec<Row> {
     let mut em = VtEmulator::new(Setup {
         cols: width,
         rows: bound / width + 2,
