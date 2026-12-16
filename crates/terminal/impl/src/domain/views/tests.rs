@@ -2163,6 +2163,432 @@ fn a_wipe_drops_an_old_deferred_scanned_response() {
     );
 }
 
+fn history_window_views() -> Views {
+    let mut views = searchable();
+    let effects = on(&mut views, find("alpha", 1));
+    let zone = pages(&effects)[0].clone();
+    let chunk = chunks(&effects)[0].clone();
+    let _ = on(&mut views, paged(&zone, &[]));
+    let effects = on(&mut views, scanned(&chunk, &[hit(60, 0, 5)], None));
+    let page = pages(&effects)
+        .into_iter()
+        .next()
+        .expect("the history selection page");
+    let effects = on(&mut views, paged_as(&page, 4, 3, &[hit(60, 0, 5)]));
+    seated(&mut views, &effects, Position::Follow);
+    views
+}
+
+fn step_point(line: u64) -> TextPoint {
+    TextPoint {
+        line: LineNo(line),
+        col: 0,
+    }
+}
+
+#[test]
+fn a_step_while_the_frame_is_unfinished_does_not_touch_it() {
+    let mut views = searchable();
+    let effects = on(&mut views, find("alpha", 1));
+    let page = pages(&effects)[0].clone();
+    let effects = on(&mut views, paged_as(&page, 3, 2, &[hit(104, 0, 5)]));
+    seated(&mut views, &effects, Position::Follow);
+    let finding = views.rows[&V].finding.as_ref().expect("finding");
+    let before = (
+        finding.findings(),
+        finding.found().current(),
+        views.rows[&V].reveal,
+    );
+    on(&mut views, Event::Held(true));
+    let effects = on(&mut views, asked(Search::Older));
+    assert_eq!(effects, [], "no Page or draw on an unfinished frame");
+    assert_eq!(views.rows[&V].reveal, before.2);
+    let finding = views.rows[&V].finding.as_ref().expect("finding");
+    assert_eq!((finding.findings(), finding.found().current()), (before.0, before.1));
+    assert!(!views.rows[&V].steps.is_empty(), "the step waits its turn");
+
+    let mut local = searchable();
+    let effects = on(&mut local, find("alpha", 1));
+    let page = pages(&effects)[0].clone();
+    let effects = on(
+        &mut local,
+        paged_as(&page, 3, 0, &[hit(100, 0, 5), hit(102, 0, 5), hit(104, 0, 5)]),
+    );
+    seated(&mut local, &effects, Position::Follow);
+    let current = local.rows[&V]
+        .finding
+        .as_ref()
+        .and_then(|finding| finding.found().current());
+    on(&mut local, Event::Held(true));
+    let effects = on(&mut local, asked(Search::Older));
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(
+        local.rows[&V]
+            .finding
+            .as_ref()
+            .and_then(|finding| finding.found().current()),
+        current
+    );
+    assert_eq!(local.rows[&V].reveal, None);
+}
+
+#[test]
+fn three_older_and_one_newer_after_a_held_frame_match_sequential_steps() {
+    let mut reference = history_window_views();
+    let effects = on(&mut reference, main_screen(0, 100));
+    let moved = pages(&effects)[0].clone();
+    let _ = on(&mut reference, paged(&moved, &[]));
+    let effects = on(&mut reference, asked(Search::Older));
+    let step_page = pages(&effects)[0].clone();
+    let _ = on(
+        &mut reference,
+        paged_as(&step_page, 4, 0, &[hit(30, 0, 5), hit(40, 0, 5), hit(50, 0, 5)]),
+    );
+    assert_eq!(
+        reference.rows[&V].finding.as_ref().map(Finding::findings),
+        Some(Findings::Counted {
+            asked: 1,
+            query: "alpha".into(),
+            count: 4,
+            current: Some(2),
+            scanning: false,
+        })
+    );
+    assert_eq!(reference.rows[&V].reveal, Some(step_point(50)));
+    for (search, line, place) in [
+        (Search::Older, 40, 3),
+        (Search::Older, 30, 4),
+        (Search::Newer, 40, 3),
+    ] {
+        let effects = on(&mut reference, asked(search));
+        assert!(pages(&effects).is_empty());
+        assert_eq!(
+            reference.rows[&V].finding.as_ref().map(Finding::findings),
+            Some(Findings::Counted {
+                asked: 1,
+                query: "alpha".into(),
+                count: 4,
+                current: Some(place),
+                scanning: false,
+            })
+        );
+        assert_eq!(reference.rows[&V].reveal, Some(step_point(line)));
+    }
+
+    let mut queued = history_window_views();
+    on(&mut queued, Event::Held(true));
+    for _ in 0..3 {
+        assert_eq!(on(&mut queued, asked(Search::Older)), []);
+    }
+    assert_eq!(on(&mut queued, asked(Search::Newer)), []);
+    assert_eq!(
+        queued.rows[&V].finding.as_ref().map(Finding::findings),
+        Some(Findings::Counted {
+            asked: 1,
+            query: "alpha".into(),
+            count: 4,
+            current: Some(1),
+            scanning: false,
+        })
+    );
+    let current = queued.rows[&V]
+        .finding
+        .as_ref()
+        .and_then(|finding| finding.found().current());
+    let effects = on(&mut queued, main_screen(0, 100));
+    assert_eq!(pages(&effects).len(), 1);
+    assert!(chunks(&effects).is_empty());
+    let moved = pages(&effects)[0].clone();
+    assert_eq!(
+        queued.rows[&V].finding.as_ref().and_then(|f| f.found().current()),
+        current
+    );
+    let effects = on(&mut queued, paged(&moved, &[]));
+    let step_page = pages(&effects)[0].clone();
+    let effects = on(
+        &mut queued,
+        paged_as(&step_page, 4, 0, &[hit(30, 0, 5), hit(40, 0, 5), hit(50, 0, 5)]),
+    );
+    assert!(pages(&effects).is_empty());
+    assert_same_search(&queued, &reference);
+}
+
+#[test]
+fn a_queued_step_before_wrote_person_stays_follow_and_a_later_step_reveals() {
+    let mut views = history_window_views();
+    on(&mut views, Event::Held(true));
+    assert_eq!(on(&mut views, asked(Search::Older)), []);
+    on(&mut views, Event::Wrote(Writer::Person));
+    let effects = on(&mut views, main_screen(0, 100));
+    let moved = pages(&effects)[0].clone();
+    let effects = on(&mut views, paged(&moved, &[]));
+    let step_page = pages(&effects)[0].clone();
+    let _ = on(
+        &mut views,
+        paged_as(&step_page, 4, 0, &[hit(30, 0, 5), hit(40, 0, 5), hit(50, 0, 5)]),
+    );
+    assert_eq!(
+        views.rows[&V].finding.as_ref().map(Finding::findings),
+        Some(Findings::Counted {
+            asked: 1,
+            query: "alpha".into(),
+            count: 4,
+            current: Some(2),
+            scanning: false,
+        })
+    );
+    assert_eq!(views.rows[&V].reveal, None, "the earlier step stays quiet");
+    assert_eq!(views.rows[&V].position, Position::Follow);
+
+    let _ = on(&mut views, asked(Search::Older));
+    assert_eq!(
+        views.rows[&V].finding.as_ref().map(Finding::findings),
+        Some(Findings::Counted {
+            asked: 1,
+            query: "alpha".into(),
+            count: 4,
+            current: Some(3),
+            scanning: false,
+        })
+    );
+    assert_eq!(views.rows[&V].reveal, Some(step_point(40)), "a later step reveals");
+}
+
+#[test]
+fn wrote_person_during_a_step_page_suppresses_its_reveal_and_a_later_step_reveals() {
+    let mut views = history_window_views();
+    on(&mut views, Event::Held(true));
+    assert_eq!(on(&mut views, asked(Search::Older)), []);
+    let effects = on(&mut views, main_screen(0, 100));
+    let moved = pages(&effects)[0].clone();
+    let effects = on(&mut views, paged(&moved, &[]));
+    let step_page = pages(&effects)[0].clone();
+    on(&mut views, Event::Wrote(Writer::Person));
+    let _ = on(
+        &mut views,
+        paged_as(&step_page, 4, 0, &[hit(30, 0, 5), hit(40, 0, 5), hit(50, 0, 5)]),
+    );
+    assert_eq!(
+        views.rows[&V].finding.as_ref().map(Finding::findings),
+        Some(Findings::Counted {
+            asked: 1,
+            query: "alpha".into(),
+            count: 4,
+            current: Some(2),
+            scanning: false,
+        })
+    );
+    assert_eq!(views.rows[&V].reveal, None);
+    assert_eq!(views.rows[&V].position, Position::Follow);
+    let _ = on(&mut views, asked(Search::Older));
+    assert_eq!(
+        views.rows[&V].finding.as_ref().map(Finding::findings),
+        Some(Findings::Counted {
+            asked: 1,
+            query: "alpha".into(),
+            count: 4,
+            current: Some(3),
+            scanning: false,
+        })
+    );
+    assert_eq!(views.rows[&V].reveal, Some(step_point(40)));
+}
+
+#[test]
+fn a_step_after_wrote_queued_before_the_ready_buffer_reveals() {
+    let mut views = history_window_views();
+    on(&mut views, Event::Held(true));
+    assert_eq!(on(&mut views, asked(Search::Older)), []);
+    on(&mut views, Event::Wrote(Writer::Person));
+    assert_eq!(on(&mut views, asked(Search::Newer)), []);
+    let effects = on(&mut views, main_screen(0, 100));
+    let moved = pages(&effects)[0].clone();
+    let effects = on(&mut views, paged(&moved, &[]));
+    let first = pages(&effects)[0].clone();
+    let effects = on(
+        &mut views,
+        paged_as(&first, 4, 0, &[hit(30, 0, 5), hit(40, 0, 5), hit(50, 0, 5)]),
+    );
+    assert_eq!(views.rows[&V].reveal, None, "the earlier step stayed quiet");
+    assert_eq!(
+        views.rows[&V].finding.as_ref().map(Finding::findings),
+        Some(Findings::Counted {
+            asked: 1,
+            query: "alpha".into(),
+            count: 4,
+            current: Some(2),
+            scanning: false,
+        })
+    );
+    let second = pages(&effects);
+    assert_eq!(second.len(), 1, "the later step asks its page");
+    let _ = on(
+        &mut views,
+        paged_as(&second[0], 1, 0, &[hit(55, 0, 5)]),
+    );
+    assert_eq!(
+        views.rows[&V].finding.as_ref().map(Finding::findings),
+        Some(Findings::Counted {
+            asked: 1,
+            query: "alpha".into(),
+            count: 1,
+            current: Some(1),
+            scanning: false,
+        })
+    );
+    assert_eq!(views.rows[&V].reveal, Some(step_point(55)));
+}
+
+#[test]
+fn wrote_deck_does_not_suppress_a_queued_step_s_reveal() {
+    let mut views = history_window_views();
+    on(&mut views, Event::Held(true));
+    assert_eq!(on(&mut views, asked(Search::Older)), []);
+    on(&mut views, Event::Wrote(Writer::Deck));
+    let effects = on(&mut views, main_screen(0, 100));
+    let moved = pages(&effects)[0].clone();
+    let effects = on(&mut views, paged(&moved, &[]));
+    let step_page = pages(&effects)[0].clone();
+    let _ = on(
+        &mut views,
+        paged_as(&step_page, 4, 0, &[hit(30, 0, 5), hit(40, 0, 5), hit(50, 0, 5)]),
+    );
+    assert_eq!(views.rows[&V].reveal, Some(step_point(50)));
+}
+
+fn queued_history_views() -> Views {
+    let mut views = history_window_views();
+    on(&mut views, Event::Held(true));
+    for _ in 0..3 {
+        assert_eq!(on(&mut views, asked(Search::Older)), []);
+    }
+    assert_eq!(on(&mut views, asked(Search::Newer)), []);
+    views
+}
+
+#[test]
+fn queued_steps_clear_on_find_end_buffer_gone_and_free() {
+    let mut views = queued_history_views();
+    let _ = on(&mut views, find("beta", 2));
+    assert!(views.rows[&V].steps.is_empty());
+    assert!(matches!(
+        views.rows[&V].finding.as_ref().map(Finding::findings),
+        Some(Findings::Counted { query, .. }) if query == "beta"
+    ));
+
+    let mut views = queued_history_views();
+    let effects = on(&mut views, asked(Search::End));
+    assert!(views.rows[&V].steps.is_empty());
+    assert!(views.rows[&V].finding.is_none());
+    assert_eq!(told(&effects), [Findings::Ended { asked: 1 }]);
+    let effects = on(&mut views, main_screen(0, 100));
+    assert!(effects.is_empty(), "{effects:?}");
+
+    let mut views = queued_history_views();
+    let effects = on(&mut views, alternate());
+    assert!(views.rows[&V].steps.is_empty());
+    assert!(views.rows[&V].finding.is_none());
+    assert_eq!(told(&effects), [Findings::Ended { asked: 1 }]);
+
+    let mut views = queued_history_views();
+    let _ = on(&mut views, Event::Gone(vec![V]));
+    assert!(!views.rows.contains_key(&V));
+    let effects = on(&mut views, main_screen(0, 100));
+    assert!(effects.is_empty(), "{effects:?}");
+
+    let mut views = queued_history_views();
+    let effects = on(&mut views, Event::Free);
+    assert!(views.rows.is_empty());
+    assert!(effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Release(view) if *view == V)));
+}
+
+#[test]
+fn a_step_waits_for_deferred_scanned_pages_in_both_page_orders() {
+    let run = |reverse: bool| -> Views {
+        let (mut views, _) = deferred_history_hit(60, None);
+        assert_eq!(on(&mut views, asked(Search::Older)), []);
+        let effects = on(&mut views, main_screen(0, 200));
+        let mut moved = pages(&effects);
+        assert!(moved.len() >= 2, "{effects:?}");
+        if reverse {
+            moved.reverse();
+        }
+        let mut last = Vec::new();
+        for page in moved {
+            let before = views.rows[&V].deferred.is_some();
+            last = on(&mut views, paged(&page, &[]));
+            if before && views.rows[&V].deferred.is_some() {
+                assert!(pages(&last).is_empty(), "no next stage before all pages");
+            }
+        }
+        assert!(views.rows[&V].deferred.is_none());
+        let selection = pages(&last)
+            .into_iter()
+            .next()
+            .expect("the deferred selection page");
+        let effects = on(
+            &mut views,
+            paged_as(&selection, 4, 3, &[hit(60, 0, 5)]),
+        );
+        let step = pages(&effects);
+        assert_eq!(step.len(), 1, "the queued step asks its page after deferred");
+        let effects = on(
+            &mut views,
+            paged_as(&step[0], 4, 0, &[hit(30, 0, 5), hit(40, 0, 5), hit(50, 0, 5)]),
+        );
+        assert!(pages(&effects).is_empty());
+        views
+    };
+    let forward = run(false);
+    let reverse = run(true);
+    assert_eq!(
+        forward.rows[&V].finding.as_ref().map(Finding::findings),
+        Some(Findings::Counted {
+            asked: 1,
+            query: "alpha".into(),
+            count: 4,
+            current: Some(2),
+            scanning: false,
+        })
+    );
+    assert_same_search(&reverse, &forward);
+}
+
+#[test]
+fn a_step_page_that_asks_another_page_waits_for_it() {
+    let mut views = history_window_views();
+    on(&mut views, Event::Held(true));
+    assert_eq!(on(&mut views, asked(Search::Older)), []);
+    let effects = on(&mut views, main_screen(0, 100));
+    let moved = pages(&effects)[0].clone();
+    let effects = on(&mut views, paged(&moved, &[]));
+    let first = pages(&effects)[0].clone();
+    let effects = on(&mut views, paged_as(&first, 1, 0, &[]));
+    let next = pages(&effects);
+    assert_eq!(next.len(), 1, "the unmatched page asks the next one");
+    let finding = views.rows[&V].finding.as_ref().expect("finding");
+    assert_eq!(finding.findings(), counted(1, Some(1), false));
+    assert_eq!(finding.found().current().map(|hit| hit.line), Some(LineNo(60)));
+    let effects = on(
+        &mut views,
+        paged_as(&next[0], 4, 0, &[hit(30, 0, 5), hit(40, 0, 5), hit(50, 0, 5)]),
+    );
+    assert!(pages(&effects).is_empty());
+    assert_eq!(
+        views.rows[&V].finding.as_ref().map(Finding::findings),
+        Some(Findings::Counted {
+            asked: 1,
+            query: "alpha".into(),
+            count: 4,
+            current: Some(2),
+            scanning: false,
+        })
+    );
+    assert_eq!(views.rows[&V].reveal, Some(step_point(50)));
+}
+
 #[test]
 fn a_late_chunk_or_page_of_a_find_replaced_changes_nothing() {
     let mut views = searchable();
