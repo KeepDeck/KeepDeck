@@ -13,6 +13,8 @@ use super::{pack, Closed, LineNo, LineStore, PackJob, RowId, Toward, PIECE};
 use crate::record::GeometryLine;
 use crate::{Cell, Palette, Row, Setup, TermColor, VtEmulator};
 
+mod restore;
+
 /// The clusters a line is printed from: narrow, wide, a VS16 emoji, a ZWJ
 /// family, a combining mark and a written space.
 const CLUSTERS: [&str; 9] = [
