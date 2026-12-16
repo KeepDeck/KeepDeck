@@ -69,6 +69,11 @@ pub enum Toward {
 /// one before (a block holds at most 256 lines).
 pub(crate) const PIECE: usize = 256;
 
+#[cfg(test)]
+pub(crate) fn put_varint(out: &mut Vec<u8>, value: u64) {
+    numbers::put_varint(out, value);
+}
+
 /// What a line's geometry says about its layout: its cells without
 /// `WIDE_BIT`, whether it holds a unit, and the width it arrived at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

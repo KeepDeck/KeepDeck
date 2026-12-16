@@ -19,6 +19,8 @@ mod pen;
 mod props;
 pub mod record;
 mod screen;
+#[cfg(test)]
+mod test_raw;
 mod view;
 mod width;
 
