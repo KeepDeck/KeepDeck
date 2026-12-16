@@ -455,7 +455,7 @@ impl Pair {
 }
 
 /// Packs every block the store hands out, on this thread.
-fn pack_all(store: &mut LineStore) {
+pub(super) fn pack_all(store: &mut LineStore) {
     while let Some(job) = store.take_pack_job() {
         store.install(pack(&job));
     }
@@ -706,7 +706,7 @@ fn arrival_width_gives_back_the_rows() {
 
 // --- The limit and the open line, through the screen ----------------------------
 
-fn emulator(cols: usize, rows: usize, limit: usize, bytes: &[u8]) -> VtEmulator {
+pub(super) fn emulator(cols: usize, rows: usize, limit: usize, bytes: &[u8]) -> VtEmulator {
     let mut em = VtEmulator::new(Setup {
         cols,
         rows,
@@ -719,11 +719,20 @@ fn emulator(cols: usize, rows: usize, limit: usize, bytes: &[u8]) -> VtEmulator 
     em
 }
 
-fn feed(em: &mut VtEmulator, mut bytes: &[u8]) {
+pub(super) fn feed(em: &mut VtEmulator, mut bytes: &[u8]) {
     while !bytes.is_empty() {
         let taken = em.process(bytes).unwrap_or(bytes.len());
         bytes = &bytes[taken..];
     }
+}
+
+/// An emulator with `lines` short numbered lines, one per row, no wraps.
+pub(crate) fn numbered_emulator(lines: usize) -> VtEmulator {
+    let mut emulator = emulator(8, 2, 10_000, b"");
+    for number in 0..lines {
+        feed(&mut emulator, format!("{number:04}\r\n").as_bytes());
+    }
+    emulator
 }
 
 /// Every held line's number and text.

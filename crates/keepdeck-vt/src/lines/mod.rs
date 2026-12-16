@@ -20,7 +20,7 @@ mod style;
 mod reference;
 #[cfg(test)]
 pub(crate) use tests::{
-    gap_overwrite_record_block, narrowed_cluster_record_block, pack_record_body,
+    gap_overwrite_record_block, narrowed_cluster_record_block, numbered_emulator, pack_record_body,
     packed_record_block, styled_two_line_record_block, two_packed_record_blocks,
 };
 #[cfg(test)]

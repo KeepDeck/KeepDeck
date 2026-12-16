@@ -353,5 +353,6 @@ mod body;
 mod parts;
 mod spill;
 pub(crate) use parts::check_parts_limit;
+pub(crate) use spill::check_prepared_spill;
 
 mod prefix;

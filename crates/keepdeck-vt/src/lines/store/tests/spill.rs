@@ -3,48 +3,14 @@ use std::ops::ControlFlow;
 use super::{row_of, store_of};
 use crate::lines::block::Body;
 use crate::lines::pack::{pack, unpack};
-use crate::lines::LineStore;
-use crate::record::{prepare_spill, read_body, read_geometry, read_prefix, PREFIX_LEN};
-use crate::{Finished, LineNo, Palette, Reserve, RowId, Setup, Toward, VtEmulator};
+use crate::lines::tests::{feed, pack_all};
+use crate::lines::{numbered_emulator, LineStore};
+use crate::record::{check_prepared_spill, prepare_spill, write_geometry};
+use crate::{Finished, LineNo, Reserve, RowId, Toward, VtEmulator};
 
-const PALETTE: Palette = Palette {
-    foreground: [0; 3],
-    background: [0; 3],
-    cursor: [0; 3],
-    ansi: [[0; 3]; 16],
-};
-
-fn feed(emulator: &mut VtEmulator, mut bytes: &[u8]) {
-    while !bytes.is_empty() {
-        let taken = emulator.process(bytes).unwrap_or(bytes.len());
-        bytes = &bytes[taken..];
-    }
-}
-
-fn emulator_with(lines: usize) -> VtEmulator {
-    let mut emulator = VtEmulator::new(Setup {
-        cols: 8,
-        rows: 2,
-        scrollback: 10_000,
-        palette: PALETTE,
-        new_line_mode: false,
-        cursor_blink: false,
-    });
-    for number in 0..lines {
-        feed(&mut emulator, format!("{number:04}\r\n").as_bytes());
-    }
-    emulator
-}
-
-fn pack_all(emulator: &mut VtEmulator) {
+fn pack_emulator(emulator: &mut VtEmulator) {
     while let Some(job) = emulator.take_pack_job() {
         emulator.install_packed(pack(&job));
-    }
-}
-
-fn pack_store(store: &mut LineStore) {
-    while let Some(job) = store.take_pack_job() {
-        store.install(pack(&job));
     }
 }
 
@@ -62,19 +28,11 @@ fn stored_rows(emulator: &VtEmulator) -> usize {
     view.held() - view.visible_rows()
 }
 
-fn compose(prefix: &[u8], geometry: &[u8], packed: &[u8]) -> Vec<u8> {
-    let mut file = Vec::with_capacity(prefix.len() + geometry.len() + packed.len());
-    file.extend_from_slice(prefix);
-    file.extend_from_slice(geometry);
-    file.extend_from_slice(packed);
-    file
-}
-
 #[test]
 fn vt_emulator_spills_and_cancels_the_oldest_block() {
-    let mut emulator = emulator_with(1300);
+    let mut emulator = numbered_emulator(1300);
     assert!(stored_rows(&emulator) >= 768, "enough store lines");
-    pack_all(&mut emulator);
+    pack_emulator(&mut emulator);
     let before = history(&mut emulator);
     let reserve = Reserve {
         session: 1,
@@ -92,12 +50,11 @@ fn vt_emulator_spills_and_cancels_the_oldest_block() {
     let prepared = prepare_spill(&job).expect("prepared");
     let parts = prepared.parts();
     assert_eq!(parts.body().as_ptr(), job.bytes().as_ptr());
-    let file = compose(parts.prefix(), parts.geometry(), parts.body());
-    let prefix = read_prefix(&file, parts.descriptor()).expect("prefix");
-    let geometry_end = PREFIX_LEN + usize::from(prefix.geom_len);
-    let geometry = read_geometry(&file[PREFIX_LEN..geometry_end], &prefix).expect("geometry");
-    let loaded = read_body(&file[geometry_end..], &geometry).expect("loaded");
-    assert_eq!(geometry.lines(), job.geometry());
+    assert_eq!(
+        parts.geometry(),
+        write_geometry(job.geometry()).expect("geometry").as_slice()
+    );
+    let loaded = check_prepared_spill(&prepared);
     assert_eq!(loaded.id(), reserve.id);
     assert_eq!(loaded.base(), job.base());
     assert_eq!(loaded.as_bytes(), unpack(job.bytes()).as_ref());
@@ -124,15 +81,16 @@ fn vt_emulator_spills_and_cancels_the_oldest_block() {
 
 #[test]
 fn vt_emulator_closes_boundaries_and_keeps_one_spill_in_flight() {
-    let mut emulator = emulator_with(1300);
-    pack_all(&mut emulator);
-    let held = history(&mut emulator).len();
+    let mut emulator = numbered_emulator(1300);
+    pack_emulator(&mut emulator);
+    let stored = stored_rows(&emulator);
+    assert!(stored >= 768, "enough stored lines");
     let reserve = Reserve {
         session: 5,
         generation: 6,
         id: 7,
     };
-    assert!(emulator.take_spill_job(reserve, held).is_none());
+    assert!(emulator.take_spill_job(reserve, stored).is_none());
     assert!(emulator.take_spill_job(reserve, usize::MAX).is_none());
     let job = emulator
         .take_spill_job(reserve, 512)
@@ -143,8 +101,8 @@ fn vt_emulator_closes_boundaries_and_keeps_one_spill_in_flight() {
 
 #[test]
 fn vt_emulator_spill_selection_ignores_shown_windows() {
-    let mut emulator = emulator_with(1300);
-    pack_all(&mut emulator);
+    let mut emulator = numbered_emulator(1300);
+    pack_emulator(&mut emulator);
     emulator.show(
         1,
         8,
@@ -170,10 +128,11 @@ fn vt_emulator_spill_selection_ignores_shown_windows() {
 
 #[test]
 fn vt_emulator_spills_main_history_under_the_alt_screen() {
-    let mut emulator = emulator_with(1300);
-    pack_all(&mut emulator);
+    let mut emulator = numbered_emulator(1300);
+    pack_emulator(&mut emulator);
     let before = history(&mut emulator);
     feed(&mut emulator, b"\x1b[?1049h");
+    assert!(emulator.modes().alt_screen, "alt screen is active");
     let reserve = Reserve {
         session: 8,
         generation: 9,
@@ -190,8 +149,8 @@ fn vt_emulator_spills_main_history_under_the_alt_screen() {
 
 #[test]
 fn vt_emulator_does_not_spill_while_lines_are_pending() {
-    let mut emulator = emulator_with(1300);
-    pack_all(&mut emulator);
+    let mut emulator = numbered_emulator(1300);
+    pack_emulator(&mut emulator);
     feed(&mut emulator, b"\x1b[3J");
     let reserve = Reserve {
         session: 10,
@@ -203,10 +162,10 @@ fn vt_emulator_does_not_spill_while_lines_are_pending() {
 
 #[test]
 fn foreign_emulator_cancel_is_stale_and_keeps_the_cell() {
-    let mut first = emulator_with(1300);
-    let mut second = emulator_with(1300);
-    pack_all(&mut first);
-    pack_all(&mut second);
+    let mut first = numbered_emulator(1300);
+    let mut second = numbered_emulator(1300);
+    pack_emulator(&mut first);
+    pack_emulator(&mut second);
     let first_reserve = Reserve {
         session: 20,
         generation: 1,
@@ -231,7 +190,7 @@ fn foreign_emulator_cancel_is_stale_and_keeps_the_cell() {
 #[test]
 fn store_spill_job_borrows_the_packed_body_and_attempt_grows() {
     let mut store = store_of(800);
-    pack_store(&mut store);
+    pack_all(&mut store);
     let reserve = Reserve {
         session: 40,
         generation: 41,
@@ -274,7 +233,7 @@ fn spill_boundary_counts_gaps_between_held_line_numbers() {
         store.push(&[row_of(number)], number, None);
     }
     assert_eq!(store.blocks.len(), 2);
-    pack_store(&mut store);
+    pack_all(&mut store);
     let reserve = Reserve {
         session: 50,
         generation: 51,
@@ -292,7 +251,7 @@ fn spill_boundary_counts_gaps_between_held_line_numbers() {
 #[test]
 fn spill_boundary_counts_trimmed_front_and_end_lines() {
     let mut store = store_of(800);
-    pack_store(&mut store);
+    pack_all(&mut store);
     store.set_limit(795);
     assert_eq!(store.fit(0), 0);
     assert_eq!(store.blocks[0].front, 5);
@@ -311,7 +270,7 @@ fn spill_boundary_counts_trimmed_front_and_end_lines() {
     assert_eq!(store.cancel_spill(job), Finished::Cancelled);
 
     let mut store = store_of(512);
-    pack_store(&mut store);
+    pack_all(&mut store);
     let pulled = store.pull().expect("newest line is taken back");
     assert_eq!(pulled.number, 511);
     assert_eq!(store.blocks[1].end, 255);
@@ -367,7 +326,7 @@ fn spill_boundary_counts_trimmed_front_and_end_lines() {
 #[test]
 fn spill_attempt_does_not_wrap_after_maximum() {
     let mut store = store_of(800);
-    pack_store(&mut store);
+    pack_all(&mut store);
     store.attempt = u64::MAX - 1;
     let reserve = Reserve {
         session: 70,

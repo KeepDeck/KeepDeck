@@ -242,4 +242,4 @@ pub fn read_prefix(bytes: &[u8], descriptor: &Descriptor) -> Result<Prefix, Erro
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use tests::check_parts_limit;
+pub(crate) use tests::{check_parts_limit, check_prepared_spill};

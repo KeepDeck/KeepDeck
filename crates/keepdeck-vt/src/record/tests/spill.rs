@@ -1,35 +1,26 @@
-use super::super::parts::parts_within;
 use super::prefix::{compose, read_record};
-use crate::record::*;
-use crate::{pack, Finished, Palette, Reserve, Setup, VtEmulator};
+use crate::lines::numbered_emulator;
+use crate::record::{check_parts_limit, prepare_spill, Loaded, PreparedSpill};
+use crate::{pack, Finished, Reserve};
 
-const PALETTE: Palette = Palette {
-    foreground: [0; 3],
-    background: [0; 3],
-    cursor: [0; 3],
-    ansi: [[0; 3]; 16],
-};
-
-fn feed(emulator: &mut VtEmulator, mut bytes: &[u8]) {
-    while !bytes.is_empty() {
-        let taken = emulator.process(bytes).unwrap_or(bytes.len());
-        bytes = &bytes[taken..];
-    }
+/// Checks a prepared spill through the same composed prefix/geometry/body
+/// path, returning what the record decoder accepted.
+pub(crate) fn check_prepared_spill(prepared: &PreparedSpill<'_>) -> Loaded {
+    let parts = prepared.parts();
+    let file = compose(parts.prefix(), parts.geometry(), parts.body());
+    let loaded = read_record(&file, parts.descriptor()).expect("prepared spill record");
+    assert_eq!(loaded.id(), parts.descriptor().id);
+    assert_eq!(loaded.base(), parts.descriptor().base);
+    assert_eq!(
+        loaded.as_bytes().len(),
+        usize::try_from(parts.descriptor().raw_len).expect("raw length")
+    );
+    loaded
 }
 
 #[test]
 fn spill_job_parts_limit_is_rejected_and_cancel_releases_the_cell() {
-    let mut emulator = VtEmulator::new(Setup {
-        cols: 8,
-        rows: 2,
-        scrollback: 10_000,
-        palette: PALETTE,
-        new_line_mode: false,
-        cursor_blink: false,
-    });
-    for number in 0..300 {
-        feed(&mut emulator, format!("{number:04}\r\n").as_bytes());
-    }
+    let mut emulator = numbered_emulator(300);
     let job = emulator.take_pack_job().expect("a closed block");
     emulator.install_packed(pack(&job));
     let reserve = Reserve {
@@ -44,33 +35,18 @@ fn spill_job_parts_limit_is_rejected_and_cancel_releases_the_cell() {
 
     let prepared = prepare_spill(&job).expect("prepared");
     assert_eq!(prepared.parts().body().as_ptr(), job.bytes().as_ptr());
-    let parts = parts_within(
+    let parts = check_parts_limit(
         job.reserve().id,
         job.base(),
         job.geometry(),
         job.bytes(),
         raw_len,
-    )
-    .expect("at the raw limit");
-    let file = compose(parts.prefix(), parts.geometry(), parts.body());
-    assert_eq!(
-        read_record(&file, parts.descriptor())
-            .expect("loaded")
-            .as_bytes()
-            .len(),
-        usize::try_from(raw_len).expect("raw length")
     );
-    let lower = raw_len.checked_sub(1).expect("raw length");
-    assert!(matches!(
-        parts_within(
-            job.reserve().id,
-            job.base(),
-            job.geometry(),
-            job.bytes(),
-            lower
-        ),
-        Err(Error::TooLarge)
-    ));
-    assert_eq!(prepared.parts().body().as_ptr(), job.bytes().as_ptr());
+    assert_eq!(parts.body().as_ptr(), job.bytes().as_ptr());
+    assert_eq!(parts.descriptor(), prepared.parts().descriptor());
+    let loaded = check_prepared_spill(&prepared);
+    assert_eq!(loaded.id(), reserve.id);
+    assert_eq!(loaded.base(), job.base());
+    drop(prepared);
     assert_eq!(emulator.cancel_spill(job), Finished::Cancelled);
 }
