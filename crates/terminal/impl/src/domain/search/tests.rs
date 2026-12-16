@@ -1049,6 +1049,129 @@ fn a_chunk_read_before_lines_come_back_to_the_screen_keeps_none_of_them() {
 }
 
 #[test]
+fn a_natural_pass_end_validates_the_current_once_without_revealing_it_again() {
+    let mut em = emulator(20, 4);
+    em.set_history_limit(100_000);
+    let text = (0..5000)
+        .map(|i| format!("alpha old {i}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    feed(&mut em, text.as_bytes());
+    em.close_frame();
+    let mut search = Driven::find(em, "alpha", PLAIN);
+    for _ in 0..8 {
+        search.step(Toward::Older);
+    }
+    let current = search.current().expect("a history hit");
+    let redraw = [REDRAW, text.as_bytes()].concat();
+    let change = search.moved(&redraw);
+    search.take(change);
+    assert_eq!(search.current(), Some(current), "the reprint keeps it");
+
+    let revealed = search.revealed.len();
+    let mut final_change = None;
+    while let Some((finding, chunk)) = search.finding.chunk() {
+        search.finding = finding;
+        let scanned = chunk.read(&mut search.em);
+        let change = search
+            .finding
+            .scanned(chunk.attempt, &scanned)
+            .expect("its own chunk");
+        if scanned.next.is_none() {
+            final_change = Some(change);
+            break;
+        }
+        assert_eq!(change.reveal, None);
+        assert!(change.pages.is_empty());
+        search.finding = change.finding;
+    }
+    let change = final_change.expect("the last chunk ends the pass");
+    assert_eq!(change.reveal, None, "the end itself reveals nothing");
+    assert_eq!(change.pages.len(), 1, "one validation page");
+    assert_eq!(change.pages[0].band, Band::Bucket(bucket_of(current.line)));
+    assert_eq!(change.pages[0].select, Select::AtOrAfter(current));
+    search.take(change);
+    assert_eq!(search.revealed.len(), revealed);
+    let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+    let index = expected
+        .iter()
+        .position(|hit| *hit == current)
+        .expect("the current hit survived");
+    assert_eq!(
+        search.counted(),
+        (expected.len() as u32, Some((expected.len() - index) as u32), false)
+    );
+    assert!(search.finding.chunk().is_none());
+}
+
+#[test]
+fn a_moved_pass_end_evicting_unread_lines_validates_the_current_once_without_revealing_it() {
+    let mut em = emulator(20, 4);
+    em.set_history_limit(100_000);
+    let text = (0..5000)
+        .map(|i| format!("alpha old {i}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    feed(&mut em, text.as_bytes());
+    em.close_frame();
+    let mut search = Driven::find(em, "alpha", PLAIN);
+    for _ in 0..8 {
+        search.step(Toward::Older);
+    }
+    let current = search.current().expect("a history hit");
+    let redraw = [REDRAW, text.as_bytes()].concat();
+    let change = search.moved(&redraw);
+    search.take(change);
+    let (finding, chunk) = search.finding.chunk().expect("a reprint chunk");
+    search.finding = finding;
+    let scanned = chunk.read(&mut search.em);
+    assert!(scanned.next.is_some(), "more history is unread");
+    let change = search
+        .finding
+        .scanned(chunk.attempt, &scanned)
+        .expect("the reprint chunk");
+    search.take(change);
+    assert!(search.finding.chunk().is_some());
+
+    search.em.set_history_limit(3972);
+    search.em.close_frame();
+    assert_eq!(search.em.view().first(), LineNo(1024));
+    let revealed = search.revealed.len();
+    let change = search.moved(b"");
+    assert_eq!(change.reveal, None);
+    assert_eq!(
+        change
+            .pages
+            .iter()
+            .filter(|page| page.select == Select::AtOrAfter(current))
+            .count(),
+        1,
+        "one validation page: {:?}",
+        change.pages
+    );
+    assert!(
+        change.pages.iter().any(|page| {
+            page.band == Band::Bucket(bucket_of(current.line))
+                && page.select == Select::AtOrAfter(current)
+        }),
+        "{:?}",
+        change.pages
+    );
+    search.take(change);
+    assert_eq!(search.revealed.len(), revealed);
+    let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+    let index = expected
+        .iter()
+        .position(|hit| *hit == current)
+        .expect("the current hit survived");
+    assert_eq!(
+        search.counted(),
+        (expected.len() as u32, Some((expected.len() - index) as u32), false)
+    );
+    assert!(search.finding.chunk().is_none());
+}
+
+#[test]
 fn an_eviction_of_what_a_wipe_pass_had_left_ends_it() {
     let mut em = emulator(20, 4);
     let text = (0..200)

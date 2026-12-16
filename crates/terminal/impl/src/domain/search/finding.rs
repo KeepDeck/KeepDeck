@@ -429,6 +429,27 @@ impl Finding {
         }
     }
 
+    fn finish_pass(&mut self, empty_past: bool) -> Option<Page> {
+        let pass = self.pass.take()?;
+        let aside = pass.aside?;
+        self.found.past = if empty_past {
+            let bucket = bucket_of(self.found.edge);
+            Arc::new(Buckets::new(bucket, bucket))
+        } else {
+            Arc::new(aside.buckets)
+        };
+        self.found.window = None;
+        let current = self.found.current?;
+        if current.line >= self.found.edge {
+            return None;
+        }
+        self.ask_page(
+            Band::Bucket(bucket_of(current.line)),
+            Select::AtOrAfter(current),
+            Op::Validate,
+        )
+    }
+
     pub fn scanned(&self, attempt: Attempt, scanned: &Scanned) -> Option<Change> {
         let pass = self.pass.as_ref().filter(|pass| pass.attempt == attempt)?;
         let mut next = self.clone();
@@ -448,22 +469,8 @@ impl Finding {
         let mut reveal = None;
         let mut pages = Vec::new();
         if over {
-            if let Some(pass) = next.pass.take() {
-                if let Some(aside) = pass.aside {
-                    next.found.past = Arc::new(aside.buckets);
-                    next.found.window = None;
-                    if let Some(current) = next.found.current {
-                        if current.line < edge {
-                            if let Some(page) = next.ask_page(
-                                Band::Bucket(bucket_of(current.line)),
-                                Select::AtOrAfter(current),
-                                Op::Validate,
-                            ) {
-                                pages.push(page);
-                            }
-                        }
-                    }
-                }
+            if let Some(page) = next.finish_pass(false) {
+                pages.push(page);
             }
             if pages.is_empty() {
                 let (r, p) = next.settle_after_counts();
@@ -1282,26 +1289,8 @@ impl Finding {
                 }
             }
             if over {
-                if let Some(pass) = next.pass.take() {
-                    if let Some(aside) = pass.aside {
-                        next.found.past = if next.first >= new_edge {
-                            Arc::new(Buckets::new(bucket_of(new_edge), bucket_of(new_edge)))
-                        } else {
-                            Arc::new(aside.buckets)
-                        };
-                        next.found.window = None;
-                        if let Some(current) = next.found.current {
-                            if current.line < new_edge {
-                                if let Some(page) = next.ask_page(
-                                    Band::Bucket(bucket_of(current.line)),
-                                    Select::AtOrAfter(current),
-                                    Op::Validate,
-                                ) {
-                                    pages.push(page);
-                                }
-                            }
-                        }
-                    }
+                if let Some(page) = next.finish_pass(next.first >= new_edge) {
+                    pages.push(page);
                 }
                 if next.found.current.is_none() && next.found.count() == 0 {
                     next.revealed = true;
