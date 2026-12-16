@@ -1,0 +1,216 @@
+//! A block's body: the open block's builder, the closed body layout, the
+//! in-place `BlockView` read, and the cache-facing `Body` source.
+//!
+//! A body is little-endian: six `u32`s (lines, styles, and the lengths of
+//! the palette, the text, the runs and the layout), each style's start in
+//! the palette, the palette, each line's three ends (text, runs, layout),
+//! then the text, the runs and the layout.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use super::super::line::{encode, rows_at, Encoded, LineHeader, Palette, Shape, Sink};
+use super::super::numbers::read_u32_verified;
+use super::super::pack::{Packed, Source};
+use super::{Sections, BLOCK_LINES, BLOCK_TEXT, ENDS_LINE_LEN, HEAD};
+use crate::Row;
+
+/// The open block: its lines' bytes as they grow, and the styles they use.
+#[derive(Default)]
+pub(in crate::lines) struct Builder {
+    text: Vec<u8>,
+    runs: Vec<u8>,
+    layout: Vec<u8>,
+    /// Each line's text, runs and layout ends.
+    ends: Vec<u8>,
+    palette: Vec<u8>,
+    /// Each style's start in `palette`.
+    offsets: Vec<u8>,
+    /// Each style's id, by its bytes.
+    ids: BTreeMap<Vec<u8>, u32>,
+}
+
+impl Builder {
+    /// Encodes `rows` as the next line.
+    pub(in crate::lines) fn push(&mut self, rows: &[Row]) -> LineHeader {
+        let Self {
+            text,
+            runs,
+            layout,
+            ends,
+            palette,
+            offsets,
+            ids,
+        } = self;
+        let header = encode(rows, Sink { text, runs, layout }, &mut |style: &[u8]| {
+            if let Some(&id) = ids.get(style) {
+                return id;
+            }
+            let id = (offsets.len() / 4) as u32;
+            offsets.extend_from_slice(&(palette.len() as u32).to_le_bytes());
+            palette.extend_from_slice(style);
+            ids.insert(style.to_vec(), id);
+            id
+        });
+        for end in [text.len(), runs.len(), layout.len()] {
+            ends.extend_from_slice(&(end as u32).to_le_bytes());
+        }
+        header
+    }
+
+    fn lines(&self) -> usize {
+        self.ends.len() / ENDS_LINE_LEN
+    }
+
+    /// Whether it holds as much as a block holds.
+    pub(in crate::lines) fn is_full(&self) -> bool {
+        self.lines() >= BLOCK_LINES || self.text.len() >= BLOCK_TEXT
+    }
+
+    /// Its lines from `lines` on leave.
+    pub(in crate::lines) fn truncate(&mut self, lines: usize) {
+        let view = self.view();
+        let (text, runs, layout) = view.starts(lines);
+        self.text.truncate(text);
+        self.runs.truncate(runs);
+        self.layout.truncate(layout);
+        self.ends.truncate(lines * ENDS_LINE_LEN);
+    }
+
+    pub(in crate::lines) fn view(&self) -> BlockView<'_> {
+        BlockView {
+            palette: Palette {
+                offsets: &self.offsets,
+                bytes: &self.palette,
+            },
+            ends: &self.ends,
+            text: &self.text,
+            runs: &self.runs,
+            layout: &self.layout,
+        }
+    }
+
+    /// The closed block's body.
+    pub(in crate::lines) fn close(self) -> Arc<[u8]> {
+        let mut body = Vec::with_capacity(
+            HEAD + self.offsets.len()
+                + self.palette.len()
+                + self.ends.len()
+                + self.text.len()
+                + self.runs.len()
+                + self.layout.len(),
+        );
+        for word in [
+            self.lines(),
+            self.offsets.len() / 4,
+            self.palette.len(),
+            self.text.len(),
+            self.runs.len(),
+            self.layout.len(),
+        ] {
+            body.extend_from_slice(&(word as u32).to_le_bytes());
+        }
+        for part in [
+            &self.offsets,
+            &self.palette,
+            &self.ends,
+            &self.text,
+            &self.runs,
+            &self.layout,
+        ] {
+            body.extend_from_slice(part);
+        }
+        body.into()
+    }
+}
+
+/// A block's bytes, read in place.
+#[derive(Clone, Copy)]
+pub(in crate::lines) struct BlockView<'a> {
+    palette: Palette<'a>,
+    ends: &'a [u8],
+    text: &'a [u8],
+    runs: &'a [u8],
+    layout: &'a [u8],
+}
+
+impl<'a> BlockView<'a> {
+    /// Reads a closed block's body.
+    pub(in crate::lines) fn of(body: &'a [u8]) -> Self {
+        let sections = Sections::of(body).expect("a stored block body");
+        Self {
+            palette: Palette {
+                offsets: sections.offsets,
+                bytes: sections.palette,
+            },
+            ends: sections.ends,
+            text: sections.text,
+            runs: sections.runs,
+            layout: sections.layout,
+        }
+    }
+
+    /// Where line `index`'s text, runs and layout start.
+    fn starts(&self, index: usize) -> (usize, usize, usize) {
+        if index == 0 {
+            return (0, 0, 0);
+        }
+        let at = (index - 1) * ENDS_LINE_LEN;
+        let word = |at: usize| {
+            usize::try_from(read_u32_verified(self.ends, at))
+                .expect("a verified line end fits usize")
+        };
+        (word(at), word(at + 4), word(at + 8))
+    }
+
+    /// Line `index`'s bytes.
+    pub(in crate::lines) fn line(&self, index: usize) -> Encoded<'a> {
+        let (text, runs, layout) = self.starts(index);
+        let (text_end, runs_end, layout_end) = self.starts(index + 1);
+        Encoded {
+            text: std::str::from_utf8(&self.text[text..text_end])
+                .expect("a stored line's text is UTF-8"),
+            runs: &self.runs[runs..runs_end],
+            layout: &self.layout[layout..layout_end],
+        }
+    }
+
+    pub(in crate::lines) fn palette(&self) -> Palette<'a> {
+        self.palette
+    }
+}
+
+/// A block's body: growing while it is the hot tail, then closed, then
+/// packed once a packing of it comes back. It is read through the store's
+/// cache (`pack::Cache`).
+pub(in crate::lines) enum Body {
+    Open(Box<Builder>),
+    Closed(Arc<[u8]>),
+    Packed(Arc<Packed>),
+}
+
+impl Body {
+    pub(in crate::lines) fn source(&self) -> Source<'_> {
+        match self {
+            Body::Open(builder) => Source::Builder(builder),
+            Body::Closed(bytes) => Source::Closed(bytes),
+            Body::Packed(packed) => Source::Packed(&packed.bytes),
+        }
+    }
+}
+
+/// Line `index`'s rows at `width`: from its shape alone, or with its layout
+/// too when it holds a unit — `body` is its block's, given when a held line
+/// of the block holds one.
+pub(in crate::lines) fn count_line(
+    shape: Shape,
+    body: Option<&BlockView<'_>>,
+    index: usize,
+    width: usize,
+) -> u32 {
+    let layout = match body {
+        Some(view) if shape.has_unit() => view.line(index).layout,
+        _ => &[],
+    };
+    rows_at(shape, layout, width)
+}
