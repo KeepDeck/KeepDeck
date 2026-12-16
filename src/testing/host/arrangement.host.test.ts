@@ -50,12 +50,13 @@ describe("a tile's size, on the host", () => {
       isJsonRecord(args) && isJsonRecord(args.ask) ? args.ask.pane : null,
     );
 
-  /** The size inputs, as numbered, the machine asked `pane`'s first size
-   *  at from `mark` on — once each command, in the order they came. */
-  const firstMeasureEpochs = (mark: number, pane: string): number[] =>
+  /** The machine's first measures of `pane`'s size from `mark` on — once
+   *  each command, in the order they came: the plan each is for, and the
+   *  size inputs, as numbered, it was asked at. */
+  const firstMeasures = (mark: number, pane: string): { plan: string; epoch: number }[] =>
     commandsHeardById(host(), "measure", mark).flatMap(({ cmd }) =>
       isJsonRecord(cmd) && isJsonRecord(cmd.target) && cmd.target.pane === pane && isJsonRecord(cmd.pass) && cmd.pass.kind === "before" && typeof cmd.epoch === "number"
-        ? [cmd.epoch]
+        ? [{ plan: JSON.stringify(cmd.plan), epoch: cmd.epoch }]
         : [],
     );
 
@@ -206,12 +207,22 @@ describe("a tile's size, on the host", () => {
     // the lead too.
     const impl = await d.addAgent({ role: "impl", team: d.pane(lead).team.teamId });
     await host().until("the tile door answered for the impl", () => tileAsks(mark, true).includes(impl), 15_000);
+    await host().until("the machine took the newest facts and asks nothing", () => d.factsTaken() && d.settled(), 15_000);
     // The lead's size is asked again only once a fact it waits on moved:
-    // never twice on the same facts — not at once on the answer, nor on a
-    // move of the deck its tile is not counted from.
-    const epochs = firstMeasureEpochs(mark, lead);
-    expect(epochs.length).toBeGreaterThan(0);
-    expect(epochs.filter((epoch, at) => at > 0 && epoch <= epochs[at - 1]), `asked again on the same facts: ${JSON.stringify(epochs)}`).toEqual([]);
+    // for one plan, never twice on the same size inputs — not at once on
+    // the answer, nor on a move of the deck its tile is not counted from;
+    // a plan built anew is measured anew. The tile door is asked once a
+    // measure at most.
+    const measures = firstMeasures(mark, lead);
+    expect(measures.length).toBeGreaterThan(0);
+    const last = new Map<string, number>();
+    const again = measures.filter(({ plan, epoch }) => {
+      const before = last.get(plan);
+      last.set(plan, epoch);
+      return before !== undefined && epoch <= before;
+    });
+    expect(again, `asked again on the same facts: ${JSON.stringify(measures)}`).toEqual([]);
+    expect(tileAsks(mark).filter((pane) => pane === lead).length).toBeLessThanOrEqual(measures.length);
     // The door's word: each size waits for the stage's measure. Nothing
     // was let in, nothing started.
     const answers = answersTo(host(), "arrangement_tile", mark);
