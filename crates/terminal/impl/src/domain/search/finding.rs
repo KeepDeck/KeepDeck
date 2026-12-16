@@ -71,6 +71,11 @@ enum Op {
     Evicted,
 }
 
+enum PassEnd {
+    Done,
+    Validating(Option<Page>),
+}
+
 /// What the drawing and the page read from a search's state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
@@ -429,9 +434,26 @@ impl Finding {
         }
     }
 
-    fn finish_pass(&mut self, empty_past: bool) -> Option<Page> {
-        let pass = self.pass.take()?;
-        let aside = pass.aside?;
+    fn ask_validate(&mut self, band: Band, current: Hit) -> Option<Page> {
+        let select = Select::AtOrAfter(current);
+        if self.pending.iter().any(|pending| {
+            pending.page.search == self.attempt
+                && pending.op == Op::Validate
+                && pending.page.band == band
+                && pending.page.select == select
+        }) {
+            return None;
+        }
+        self.ask_page(band, select, Op::Validate)
+    }
+
+    fn finish_pass(&mut self, empty_past: bool) -> PassEnd {
+        let Some(pass) = self.pass.take() else {
+            return PassEnd::Done;
+        };
+        let Some(aside) = pass.aside else {
+            return PassEnd::Done;
+        };
         self.found.past = if empty_past {
             let bucket = bucket_of(self.found.edge);
             Arc::new(Buckets::new(bucket, bucket))
@@ -439,15 +461,13 @@ impl Finding {
             Arc::new(aside.buckets)
         };
         self.found.window = None;
-        let current = self.found.current?;
+        let Some(current) = self.found.current else {
+            return PassEnd::Done;
+        };
         if current.line >= self.found.edge {
-            return None;
+            return PassEnd::Done;
         }
-        self.ask_page(
-            Band::Bucket(bucket_of(current.line)),
-            Select::AtOrAfter(current),
-            Op::Validate,
-        )
+        PassEnd::Validating(self.ask_validate(Band::Bucket(bucket_of(current.line)), current))
     }
 
     pub fn scanned(&self, attempt: Attempt, scanned: &Scanned) -> Option<Change> {
@@ -469,10 +489,16 @@ impl Finding {
         let mut reveal = None;
         let mut pages = Vec::new();
         if over {
-            if let Some(page) = next.finish_pass(false) {
-                pages.push(page);
-            }
-            if pages.is_empty() {
+            let validating = match next.finish_pass(false) {
+                PassEnd::Done => false,
+                PassEnd::Validating(page) => {
+                    if let Some(page) = page {
+                        pages.push(page);
+                    }
+                    true
+                }
+            };
+            if !validating {
                 let (r, p) = next.settle_after_counts();
                 reveal = r;
                 pages = p;
@@ -1219,7 +1245,6 @@ impl Finding {
         if history.first > old_first {
             let bucket = bucket_of(history.first);
             let partial = !history.first.0.is_multiple_of(BUCKET);
-            let mut recount = None;
             {
                 let past = Arc::make_mut(&mut next.found.past);
                 past.trim_before_bucket(bucket);
@@ -1234,15 +1259,13 @@ impl Finding {
                 }
             }
             if evicted.is_none() && partial && need_zone && next.found.past.in_range(bucket) {
-                recount = Some(match next.found.current {
+                let page = match next.found.current {
                     Some(current) if bucket_of(current.line) == bucket => {
-                        (Select::AtOrAfter(current), Op::Validate)
+                        next.ask_validate(Band::Bucket(bucket), current)
                     }
-                    _ => (Select::Count, Op::Count),
-                });
-            }
-            if let Some((select, op)) = recount {
-                if let Some(page) = next.ask_page(Band::Bucket(bucket), select, op) {
+                    _ => next.ask_page(Band::Bucket(bucket), Select::Count, Op::Count),
+                };
+                if let Some(page) = page {
                     pages.push(page);
                 }
             }
@@ -1289,7 +1312,9 @@ impl Finding {
                 }
             }
             if over {
-                if let Some(page) = next.finish_pass(next.first >= new_edge) {
+                if let PassEnd::Validating(Some(page)) =
+                    next.finish_pass(next.first >= new_edge)
+                {
                     pages.push(page);
                 }
                 if next.found.current.is_none() && next.found.count() == 0 {
@@ -1317,11 +1342,9 @@ impl Finding {
             }
             if evicted.is_none() {
                 if let Some(current) = moved_to_past {
-                    if let Some(page) = next.ask_page(
-                        Band::Bucket(bucket_of(current.line)),
-                        Select::AtOrAfter(current),
-                        Op::Validate,
-                    ) {
+                    if let Some(page) =
+                        next.ask_validate(Band::Bucket(bucket_of(current.line)), current)
+                    {
                         pages.push(page);
                     }
                 }

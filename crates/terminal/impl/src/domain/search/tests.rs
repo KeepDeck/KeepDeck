@@ -1048,8 +1048,7 @@ fn a_chunk_read_before_lines_come_back_to_the_screen_keeps_none_of_them() {
     assert_eq!(search.current(), expected.last().copied());
 }
 
-#[test]
-fn a_natural_pass_end_validates_the_current_once_without_revealing_it_again() {
+fn reprinted_search_with_history_current() -> (Driven, Hit) {
     let mut em = emulator(20, 4);
     em.set_history_limit(100_000);
     let text = (0..5000)
@@ -1063,10 +1062,17 @@ fn a_natural_pass_end_validates_the_current_once_without_revealing_it_again() {
         search.step(Toward::Older);
     }
     let current = search.current().expect("a history hit");
+    assert_eq!(current.line, LineNo(4991));
     let redraw = [REDRAW, text.as_bytes()].concat();
     let change = search.moved(&redraw);
     search.take(change);
     assert_eq!(search.current(), Some(current), "the reprint keeps it");
+    (search, current)
+}
+
+#[test]
+fn a_natural_pass_end_validates_the_current_once_without_revealing_it_again() {
+    let (mut search, current) = reprinted_search_with_history_current();
 
     let revealed = search.revealed.len();
     let mut final_change = None;
@@ -1101,74 +1107,159 @@ fn a_natural_pass_end_validates_the_current_once_without_revealing_it_again() {
         search.counted(),
         (expected.len() as u32, Some((expected.len() - index) as u32), false)
     );
+    assert!(!search.finding.awaiting_pages());
     assert!(search.finding.chunk().is_none());
 }
 
 #[test]
 fn a_moved_pass_end_evicting_unread_lines_validates_the_current_once_without_revealing_it() {
-    let mut em = emulator(20, 4);
-    em.set_history_limit(100_000);
-    let text = (0..5000)
-        .map(|i| format!("alpha old {i}"))
-        .collect::<Vec<_>>()
-        .join("\r\n");
-    feed(&mut em, text.as_bytes());
-    em.close_frame();
-    let mut search = Driven::find(em, "alpha", PLAIN);
-    for _ in 0..8 {
-        search.step(Toward::Older);
-    }
-    let current = search.current().expect("a history hit");
-    let redraw = [REDRAW, text.as_bytes()].concat();
-    let change = search.moved(&redraw);
-    search.take(change);
-    let (finding, chunk) = search.finding.chunk().expect("a reprint chunk");
-    search.finding = finding;
-    let scanned = chunk.read(&mut search.em);
-    assert!(scanned.next.is_some(), "more history is unread");
-    let change = search
-        .finding
-        .scanned(chunk.attempt, &scanned)
-        .expect("the reprint chunk");
-    search.take(change);
-    assert!(search.finding.chunk().is_some());
+    for reverse in [false, true] {
+        let (mut search, _) = reprinted_search_with_history_current();
+        let change = search.finding.step(Toward::Newer);
+        search.take(change);
+        let current = search.current().expect("a hit in the old zone");
+        assert_eq!(current.line, LineNo(4992));
 
-    search.em.set_history_limit(3972);
-    search.em.close_frame();
-    assert_eq!(search.em.view().first(), LineNo(1024));
-    let revealed = search.revealed.len();
-    let change = search.moved(b"");
-    assert_eq!(change.reveal, None);
-    assert_eq!(
-        change
+        let (finding, chunk) = search.finding.chunk().expect("a reprint chunk");
+        search.finding = finding;
+        let scanned = chunk.read(&mut search.em);
+        assert!(scanned.next.is_some(), "more history is unread");
+        let change = search
+            .finding
+            .scanned(chunk.attempt, &scanned)
+            .expect("the reprint chunk");
+        search.take(change);
+        let unread_from = search
+            .finding
+            .chunk()
+            .expect("unread tail remains")
+            .1
+            .from;
+
+        feed(&mut search.em, "\r\nx".repeat(60).as_bytes());
+        search.em.close_frame();
+        search.em.set_history_limit(4032);
+        search.em.close_frame();
+        let history = History::of(&search.em);
+        assert_eq!(history.first, LineNo(1024));
+        assert_eq!(history.live, LineNo(5056));
+        assert_eq!(bucket_base(history.live), LineNo(5056));
+        assert!(
+            unread_from < history.first,
+            "the unread tail must be evicted: from {:?}, first {:?}",
+            unread_from,
+            history.first
+        );
+        let revealed = search.revealed.len();
+        let attempt = search.last.next();
+        search.last = attempt;
+        let change = search.finding.moved(history, attempt);
+        assert_eq!(change.reveal, None);
+        let matching: Vec<_> = change
             .pages
             .iter()
-            .filter(|page| page.select == Select::AtOrAfter(current))
-            .count(),
-        1,
-        "one validation page: {:?}",
-        change.pages
-    );
-    assert!(
-        change.pages.iter().any(|page| {
-            page.band == Band::Bucket(bucket_of(current.line))
-                && page.select == Select::AtOrAfter(current)
-        }),
-        "{:?}",
-        change.pages
-    );
-    search.take(change);
-    assert_eq!(search.revealed.len(), revealed);
-    let expected = raw_hits(&mut search.em, "alpha", PLAIN);
-    let index = expected
-        .iter()
-        .position(|hit| *hit == current)
-        .expect("the current hit survived");
-    assert_eq!(
-        search.counted(),
-        (expected.len() as u32, Some((expected.len() - index) as u32), false)
-    );
-    assert!(search.finding.chunk().is_none());
+            .filter(|page| {
+                page.band == Band::Bucket(bucket_of(current.line))
+                    && page.select == Select::AtOrAfter(current)
+            })
+            .map(|page| (page.band, page.select, page.attempt))
+            .collect();
+        assert_eq!(
+            matching.len(),
+            1,
+            "current {:?}, first {:?}, live {:?}, matching {:?}",
+            current,
+            history.first,
+            history.live,
+            matching
+        );
+        search.take_with(change, reverse);
+        assert_eq!(search.revealed.len(), revealed);
+        assert!(!search.finding.awaiting_pages());
+        assert!(search.finding.chunk().is_none());
+        let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+        let index = expected
+            .iter()
+            .position(|hit| *hit == current)
+            .expect("the current hit survived");
+        assert_eq!(search.current(), Some(current));
+        assert_eq!(
+            search.counted(),
+            (expected.len() as u32, Some((expected.len() - index) as u32), false)
+        );
+    }
+}
+
+#[test]
+fn a_partial_trim_in_the_current_bucket_with_a_moved_pass_end_asks_one_validate() {
+    for reverse in [false, true] {
+        let (mut search, current) = reprinted_search_with_history_current();
+        let (finding, chunk) = search.finding.chunk().expect("a reprint chunk");
+        search.finding = finding;
+        let scanned = chunk.read(&mut search.em);
+        assert!(scanned.next.is_some(), "more history is unread");
+        let change = search
+            .finding
+            .scanned(chunk.attempt, &scanned)
+            .expect("the reprint chunk");
+        search.take(change);
+        let unread_from = search
+            .finding
+            .chunk()
+            .expect("unread tail remains")
+            .1
+            .from;
+
+        search.em.set_history_limit(7);
+        search.em.close_frame();
+        let history = History::of(&search.em);
+        assert_eq!(history.first, LineNo(4989));
+        assert_eq!(history.live, LineNo(4996));
+        assert_eq!(bucket_base(history.live), LineNo(4992));
+        assert_eq!(bucket_of(current.line), bucket_of(history.first));
+        assert!(!history.first.0.is_multiple_of(BUCKET));
+        assert!(
+            unread_from < history.first,
+            "the unread tail must be evicted: from {:?}, first {:?}",
+            unread_from,
+            history.first
+        );
+        let revealed = search.revealed.len();
+        let change = search.moved(b"");
+        assert_eq!(change.reveal, None);
+        let matching: Vec<_> = change
+            .pages
+            .iter()
+            .filter(|page| {
+                page.band == Band::Bucket(bucket_of(current.line))
+                    && page.select == Select::AtOrAfter(current)
+            })
+            .map(|page| (page.band, page.select, page.attempt))
+            .collect();
+        assert_eq!(
+            matching.len(),
+            1,
+            "current {:?}, first {:?}, live {:?}, matching {:?}",
+            current,
+            history.first,
+            history.live,
+            matching
+        );
+        search.take_with(change, reverse);
+        assert_eq!(search.revealed.len(), revealed);
+        assert!(!search.finding.awaiting_pages());
+        assert!(search.finding.chunk().is_none());
+        let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+        let index = expected
+            .iter()
+            .position(|hit| *hit == current)
+            .expect("the current hit survived");
+        assert_eq!(search.current(), Some(current));
+        assert_eq!(
+            search.counted(),
+            (expected.len() as u32, Some((expected.len() - index) as u32), false)
+        );
+    }
 }
 
 #[test]
