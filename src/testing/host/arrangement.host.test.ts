@@ -211,8 +211,8 @@ describe("a tile's size, on the host", () => {
     // The lead's size is asked again only once a fact it waits on moved:
     // for one plan, never twice on the same size inputs — not at once on
     // the answer, nor on a move of the deck its tile is not counted from;
-    // a plan built anew is measured anew. The tile door is asked once a
-    // measure at most.
+    // a plan built anew is measured anew. Nor is the tile door asked for
+    // it more often than the machine measured it.
     const measures = firstMeasures(mark, lead);
     expect(measures.length).toBeGreaterThan(0);
     const last = new Map<string, number>();
