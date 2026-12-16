@@ -1,5 +1,5 @@
 use super::{geometry_len, Error, Prefix, GEOMETRY_LINE_LEN};
-use crate::lines::{unpack_cells, LineHeader, PIECE};
+use crate::lines::{GeometryLine, PIECE};
 
 /// One record's geometry tied to the prefix it was read against.
 pub struct Geometry {
@@ -15,40 +15,6 @@ impl Geometry {
 
     pub(super) fn prefix(&self) -> &Prefix {
         &self.prefix
-    }
-}
-
-/// One line's stored geometry: its cells with `WIDE_BIT`, the width it
-/// arrived at, whether it continues the line before, and the rows it
-/// arrived in. Current rows and the hash are not part of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GeometryLine {
-    pub cells: u32,
-    pub width: u16,
-    pub continues: bool,
-    pub arrival: u32,
-}
-
-impl GeometryLine {
-    /// The line's cell count, without `WIDE_BIT`.
-    pub fn cells(&self) -> u32 {
-        unpack_cells(self.cells).0
-    }
-
-    /// Whether the line holds a unit.
-    pub fn has_unit(&self) -> bool {
-        unpack_cells(self.cells).1
-    }
-}
-
-impl From<&LineHeader> for GeometryLine {
-    fn from(header: &LineHeader) -> Self {
-        Self {
-            cells: header.packed_cells(),
-            width: header.width,
-            continues: header.continues,
-            arrival: header.arrival,
-        }
     }
 }
 

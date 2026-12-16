@@ -28,10 +28,11 @@ mod tests;
 
 pub(crate) use block::{check_sections, SectionError, BLOCK_LINES, ENDS_LINE_LEN, HEAD};
 pub use line::WIDE_BIT;
-pub(crate) use line::{given_len, unpack_cells, wrapped_len, LineHeader, Scratch};
-pub use line::{Cluster, LineText};
+pub(crate) use line::{given_len, wrapped_len, Scratch};
+pub use line::{Cluster, GeometryLine, LineText};
 pub use pack::{pack, PackJob, Packed};
 pub(crate) use store::{Closed, LineStore};
+pub use store::{Finished, Reserve, SpillJob};
 
 /// A logical line's number: a line of output from one line break to the
 /// next, however many rows it wraps into. The main screen's settled numbers

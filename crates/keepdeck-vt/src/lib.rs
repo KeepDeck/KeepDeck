@@ -34,7 +34,9 @@ pub use encode::{
     Wheel,
 };
 pub use facts::{Clipboard, Fact, ProgramStatus, PromptMark};
-pub use lines::{pack, Cluster, LineNo, LineText, PackJob, Packed, RowId, Toward};
+pub use lines::{
+    pack, Cluster, Finished, LineNo, LineText, PackJob, Packed, Reserve, RowId, SpillJob, Toward,
+};
 pub use modes::{Modes, MouseEncoding, MouseProtocol, MouseTracking};
 pub use view::{CursorShape, CursorState, RenderView, ShownRow};
 pub use width::clusters;

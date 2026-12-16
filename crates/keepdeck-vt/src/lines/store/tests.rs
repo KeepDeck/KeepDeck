@@ -11,6 +11,7 @@ use crate::record::{
 use crate::{Cell, Row};
 
 mod record;
+mod spill;
 
 /// A store at 4 columns holding `count` lines of one row: closed blocks of
 /// 256 lines, then the open one.

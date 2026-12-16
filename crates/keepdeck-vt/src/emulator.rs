@@ -19,8 +19,8 @@ use crate::pen::Pen;
 use std::ops::ControlFlow;
 
 use crate::{
-    Changes, Colors, CursorShape, CursorState, Fact, LineNo, LineText, Modes, MouseEvent, PackJob,
-    Packed, Palette, RenderView, RowId, Toward, Wheel,
+    Changes, Colors, CursorShape, CursorState, Fact, Finished, LineNo, LineText, Modes, MouseEvent,
+    PackJob, Packed, Palette, RenderView, Reserve, RowId, SpillJob, Toward, Wheel,
 };
 
 /// What the emulator starts with.
@@ -337,6 +337,17 @@ impl VtEmulator {
     /// does, and a result for a block that is gone is dropped.
     pub fn install_packed(&mut self, packed: Packed) {
         self.state.buffers.main_mut().install_packed(packed);
+    }
+
+    /// One packed block of the main history to spill, if the spill cell is
+    /// free and the block lies fully before the newest `keep` held lines.
+    pub fn take_spill_job(&mut self, reserve: Reserve, keep: usize) -> Option<SpillJob> {
+        self.state.buffers.main_mut().take_spill_job(reserve, keep)
+    }
+
+    /// Cancels a spill job if it is still the one the main history holds.
+    pub fn cancel_spill(&mut self, job: SpillJob) -> Finished {
+        self.state.buffers.main_mut().cancel_spill(job)
     }
 
     /// The modes the caller encodes input and draws by.

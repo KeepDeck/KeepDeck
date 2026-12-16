@@ -351,6 +351,7 @@ mod geometry;
 mod body;
 
 mod parts;
+mod spill;
 pub(crate) use parts::check_parts_limit;
 
 mod prefix;

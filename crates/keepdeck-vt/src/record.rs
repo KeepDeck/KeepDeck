@@ -1,4 +1,4 @@
-use crate::lines::{BLOCK_LINES, ENDS_LINE_LEN, HEAD};
+use crate::lines::{SpillJob, BLOCK_LINES, ENDS_LINE_LEN, HEAD};
 
 pub const PREFIX_LEN: usize = 48;
 pub const MAGIC: [u8; 4] = *b"KDH1";
@@ -15,8 +15,9 @@ const PREFIX_CRC_AT: usize = 44;
 mod body;
 mod geometry;
 mod parts;
+pub use crate::lines::GeometryLine;
 pub use body::read_body;
-pub use geometry::{read_geometry, write_geometry, Geometry, GeometryLine};
+pub use geometry::{read_geometry, write_geometry, Geometry};
 pub use parts::{record_parts, Parts};
 
 /// One fully verified loaded record: its identity from the verified
@@ -39,6 +40,23 @@ impl Loaded {
     pub fn as_bytes(&self) -> &[u8] {
         &self.body
     }
+}
+
+/// One spill job's verified record parts, tied to the job's packed bytes.
+pub struct PreparedSpill<'a> {
+    parts: Parts<'a>,
+}
+
+impl<'a> PreparedSpill<'a> {
+    pub fn parts(&self) -> &Parts<'a> {
+        &self.parts
+    }
+}
+
+/// Builds the verified record parts of one spill job.
+pub fn prepare_spill<'a>(job: &'a SpillJob) -> Result<PreparedSpill<'a>, Error> {
+    let parts = record_parts(job.reserve().id, job.base(), job.geometry(), job.bytes())?;
+    Ok(PreparedSpill { parts })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

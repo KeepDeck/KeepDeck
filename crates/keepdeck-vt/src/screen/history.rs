@@ -10,7 +10,9 @@ use std::borrow::Cow;
 use std::ops::{ControlFlow, Range};
 
 use super::Screen;
-use crate::lines::{given_len, Closed, LineStore, LineText, Scratch, PIECE};
+use crate::lines::{
+    given_len, Closed, Finished, LineStore, LineText, Reserve, Scratch, SpillJob, PIECE,
+};
 use crate::{Cell, LineNo, PackJob, Packed, Row, RowId, ShownRow, Toward};
 
 /// The rows a line pulled back for a resize counts against the limit, by
@@ -484,6 +486,19 @@ impl Screen {
     pub(crate) fn install_packed(&mut self, packed: Packed) {
         if let Some(store) = &mut self.store {
             store.install(packed);
+        }
+    }
+
+    /// A packed block to spill (`LineStore::take_spill_job`).
+    pub(crate) fn take_spill_job(&mut self, reserve: Reserve, keep: usize) -> Option<SpillJob> {
+        self.store.as_mut()?.take_spill_job(reserve, keep)
+    }
+
+    /// Cancels a spill job (`LineStore::cancel_spill`).
+    pub(crate) fn cancel_spill(&mut self, job: SpillJob) -> Finished {
+        match &mut self.store {
+            Some(store) => store.cancel_spill(job),
+            None => Finished::Stale,
         }
     }
 

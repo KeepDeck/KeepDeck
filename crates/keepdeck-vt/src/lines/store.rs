@@ -14,11 +14,60 @@ use std::sync::Arc;
 #[cfg(test)]
 use super::block::BLOCK_LINES;
 use super::block::{Block, BlockView, Body, Counted};
-use super::line::{layout, rows_at, LineHeader, LineText};
+use super::line::{layout, rows_at, GeometryLine, LineHeader, LineText};
 use super::pack::{Cache, PackJob, Packed, Unpacked};
 use super::reconcile::{reconcile_streaming, Fate, PendingHashes};
 use super::{LineNo, Toward};
 use crate::Row;
+
+/// The session's reservation for one block to be spilled to disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reserve {
+    pub session: u64,
+    pub generation: u64,
+    pub id: u64,
+}
+
+/// How a spill job was ended on the history's side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Finished {
+    Cancelled,
+    Stale,
+}
+
+/// One packed block handed out for spilling.
+pub struct SpillJob {
+    made: u64,
+    attempt: u64,
+    reserve: Reserve,
+    base: u64,
+    geometry: Box<[GeometryLine]>,
+    packed: Arc<Packed>,
+}
+
+impl SpillJob {
+    pub fn reserve(&self) -> Reserve {
+        self.reserve
+    }
+
+    pub(crate) fn base(&self) -> u64 {
+        self.base
+    }
+
+    pub(crate) fn geometry(&self) -> &[GeometryLine] {
+        &self.geometry
+    }
+
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.packed.bytes
+    }
+}
+
+struct Spill {
+    made: u64,
+    attempt: u64,
+    reserve: Reserve,
+}
 
 struct PendingLines<'a> {
     blocks: &'a VecDeque<Block>,
@@ -67,6 +116,10 @@ pub(crate) struct LineStore {
     windows: Vec<Window>,
     /// The packed blocks' bodies read last, unpacked.
     cache: Cache,
+    /// The one spill job in flight, if any.
+    spill: Option<Spill>,
+    /// Monotonic spill attempt counter.
+    attempt: u64,
 }
 
 /// The history ED3 or RIS set aside: matched to the reprint when the frame
@@ -115,6 +168,8 @@ impl LineStore {
             made: 0,
             windows: Vec::new(),
             cache: Cache::default(),
+            spill: None,
+            attempt: 0,
         }
     }
 
@@ -571,6 +626,84 @@ impl LineStore {
         block.out = false;
         if !shown(block, windows) {
             block.body = Body::Packed(Arc::new(packed));
+        }
+    }
+
+    /// Takes one packed block for spilling, if the spill cell is free, no
+    /// frame lines are pending, and the block lies fully before the newest
+    /// `keep` held lines.
+    pub(crate) fn take_spill_job(&mut self, reserve: Reserve, keep: usize) -> Option<SpillJob> {
+        if self.pending.is_some() || self.spill.is_some() || keep >= self.lines {
+            return None;
+        }
+        let boundary = if keep == 0 {
+            None
+        } else {
+            let rank = self.lines - keep;
+            let mut seen = 0;
+            let mut boundary = None;
+            for block in &self.blocks {
+                let held = block.end - block.front;
+                if rank < seen + held {
+                    boundary = Some(block.base + (block.front + rank - seen) as u64);
+                    break;
+                }
+                seen += held;
+            }
+            Some(boundary?)
+        };
+        let old_enough = |block: &Block| match boundary {
+            None => true,
+            Some(boundary) => u64::try_from(block.headers.len())
+                .ok()
+                .and_then(|len| block.base.checked_add(len))
+                .is_some_and(|end| end <= boundary),
+        };
+        let block = self
+            .blocks
+            .iter()
+            .find(|block| matches!(block.body, Body::Packed(_)) && old_enough(block))?;
+        let made = block.made;
+        let base = block.base;
+        let geometry: Box<[GeometryLine]> = block
+            .headers
+            .iter()
+            .map(GeometryLine::from)
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        let packed = match &block.body {
+            Body::Packed(packed) => Arc::clone(packed),
+            _ => unreachable!("the selected block is packed"),
+        };
+        let attempt = self.attempt.checked_add(1)?;
+        self.attempt = attempt;
+        self.spill = Some(Spill {
+            made,
+            attempt,
+            reserve,
+        });
+        Some(SpillJob {
+            made,
+            attempt,
+            reserve,
+            base,
+            geometry,
+            packed,
+        })
+    }
+
+    /// Cancels one spill job if it is still the one in the cell.
+    pub(crate) fn cancel_spill(&mut self, job: SpillJob) -> Finished {
+        match &self.spill {
+            Some(spill)
+                if spill.made == job.made
+                    && spill.attempt == job.attempt
+                    && spill.reserve == job.reserve =>
+            {
+                self.spill = None;
+                Finished::Cancelled
+            }
+            _ => Finished::Stale,
         }
     }
 
