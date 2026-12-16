@@ -6018,18 +6018,30 @@ fn a_start_fresh_over_a_wake_building_its_conversation_begins_that_attempt_again
 }
 
 #[test]
-fn a_start_fresh_asked_once_a_wake_s_launch_is_out_leaves_that_launch_be_unless_it_is_refused() {
-    // The launch handed to the page, or refused as of facts not here yet —
-    // after the move is answered, or before.
-    for how in ["handed", "refused after", "refused before"] {
+fn a_start_fresh_asked_once_a_launch_is_out_leaves_that_launch_be_unless_it_is_refused() {
+    // A wake's launch, or a restore's on screen: handed to the page, or
+    // refused as of facts not here yet — after the move is answered, or
+    // before.
+    for (by, how) in ["wake", "restore"].into_iter().flat_map(|by| ["handed", "refused after", "refused before"].map(|how| (by, how))) {
+        let how = &format!("{by}, {how}")[..];
         let mut sim = Sim::starting(start_facts());
-        sim.pane_facts(3, |fact| {
-            fact.idle = StartIdle::Parked;
-            fact.conversation = Some(conversation());
-        });
-        sim.intent(wake(3));
-        sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 3));
-        sim.pane_facts(3, |fact| fact.idle = StartIdle::Waking { origin: WakeOrigin::Manual, from: None });
+        if by == "wake" {
+            sim.pane_facts(3, |fact| {
+                fact.idle = StartIdle::Parked;
+                fact.conversation = Some(conversation());
+            });
+            sim.intent(wake(3));
+            sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 3));
+            sim.pane_facts(3, |fact| fact.idle = StartIdle::Waking { origin: WakeOrigin::Manual, from: None });
+        } else {
+            sim.facts(|facts| {
+                on_screen(facts);
+                for (&pane, fact) in facts.panes.iter_mut() {
+                    fact.idle = if pane == PaneId(3) { restoring() } else { StartIdle::Parked };
+                }
+                facts.panes.get_mut(&PaneId(3)).expect("pane 3").conversation = Some(conversation());
+            });
+        }
         sim.apply(|cmd| is_probe(cmd) && for_pane(cmd, 3));
         let plan = sim.steps(3).remove(0).id;
         sim.apply(|cmd| is_plan(cmd) && for_pane(cmd, 3));
@@ -6046,24 +6058,23 @@ fn a_start_fresh_asked_once_a_wake_s_launch_is_out_leaves_that_launch_be_unless_
         let ask = sim.intent(relocate(3));
         let seq = sim.state.starts.facts.as_ref().expect("facts").seq;
         let stale = Outcome::Start { result: StartResult::Stale { seq: seq + 1 } };
-        if how == "refused before" {
+        if how.ends_with("refused before") {
             sim.reply(|cmd| is_open(cmd) && for_pane(cmd, 3), stale.clone());
         }
         sim.reply(is_move, Outcome::Unchanged { revision: None });
         assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
-        if how != "refused before" {
+        if !how.ends_with("refused before") {
             // The page may be opening it already: its answer finds it as it was.
             assert_eq!(sim.stage(3).cloned(), stage, "{how}");
             assert_eq!(sim.steps(3), open, "{how}");
         }
-        match how {
-            "handed" => {
-                sim.apply(|cmd| is_open(cmd) && for_pane(cmd, 3));
-                assert!(matches!(sim.row(3), Some(row) if matches!(row.stage, Stage::Opening { handed: true, .. }) && row.debt.is_none()), "{:?}", sim.row(3));
-                continue;
-            }
-            "refused after" => sim.reply(|cmd| is_open(cmd) && for_pane(cmd, 3), stale),
-            _ => {}
+        if how.ends_with("handed") {
+            sim.apply(|cmd| is_open(cmd) && for_pane(cmd, 3));
+            assert!(matches!(sim.row(3), Some(row) if matches!(row.stage, Stage::Opening { handed: true, .. }) && row.debt.is_none()), "{how}: {:?}", sim.row(3));
+            continue;
+        }
+        if how.ends_with("refused after") {
+            sim.reply(|cmd| is_open(cmd) && for_pane(cmd, 3), stale);
         }
         // Not opened: the same attempt, its conversation let go of first, once
         // the facts it was refused on are here.
