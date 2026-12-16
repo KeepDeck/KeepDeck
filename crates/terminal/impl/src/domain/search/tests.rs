@@ -364,10 +364,18 @@ impl Driven {
     }
 
     fn take(&mut self, change: Change) {
+        self.take_with(change, false);
+    }
+
+    fn take_with(&mut self, change: Change, reverse: bool) {
         self.finding = change.finding;
         self.finding.findings();
         self.revealed.extend(change.reveal);
-        for page in change.pages {
+        let mut pages = change.pages;
+        if reverse {
+            pages.reverse();
+        }
+        for page in pages {
             let scanned = page.read(&mut self.em);
             self.pages_seen += 1;
             self.max_page_hits = self.max_page_hits.max(scanned.hits.len());
@@ -375,7 +383,7 @@ impl Driven {
                 .finding
                 .page_scanned(&page, &scanned)
                 .expect("its own page");
-            self.take(change);
+            self.take_with(change, reverse);
         }
     }
 
@@ -422,6 +430,76 @@ fn a_find_stands_on_the_newest_hit_and_reveals_it_once() {
     assert_eq!(search.counted(), (3, Some(1), false));
     search.print(b"\r\nalpha 4");
     assert_eq!(search.revealed.len(), 1, "output reveals nothing");
+}
+
+#[test]
+fn a_hit_output_brings_after_the_find_s_reading_reveals_nothing() {
+    let em = screen(20, 4, &lines(&["beta", "gamma"]));
+    let mut search = Driven::find(em, "alpha", PLAIN);
+    assert_eq!(search.counted(), (0, None, false));
+    search.print(b"\r\nalpha");
+    assert_eq!(
+        search.current(),
+        Some(hit(2, 0, 5)),
+        "the newest is current"
+    );
+    assert_eq!(search.revealed, [], "the view does not move");
+}
+
+#[test]
+fn a_hit_output_after_the_first_reading_of_empty_history_does_not_reveal() {
+    let mut em = emulator(20, 4);
+    em.set_history_limit(100_000);
+    let text = (0..5000)
+        .map(|i| format!("line {i}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    feed(&mut em, text.as_bytes());
+    em.close_frame();
+    let mut search = Driven::find(em, "alpha", PLAIN);
+    assert_eq!(search.counted(), (0, None, false));
+    search.print(b"\r\nalpha first");
+    assert_eq!(search.current(), Some(hit(5000, 0, 5)));
+    assert_eq!(search.revealed, [], "the completed reading spent reveal");
+    search.print(b"\r\nalpha second");
+    assert_eq!(search.current(), Some(hit(5000, 0, 5)));
+    assert_eq!(search.revealed, []);
+}
+
+#[test]
+fn a_hit_brought_during_the_first_reading_reveals_only_once() {
+    let mut em = emulator(20, 4);
+    em.set_history_limit(100_000);
+    let text = (0..5000)
+        .map(|i| format!("line {i}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    feed(&mut em, text.as_bytes());
+    em.close_frame();
+    let attempt = Attempt::default().next();
+    let find = Finding::find(1, "alpha", PLAIN, attempt, History::of(&em));
+    let mut search = Driven {
+        em,
+        finding: find.finding.clone(),
+        last: attempt,
+        revealed: Vec::new(),
+        pages_seen: 0,
+        max_page_hits: 0,
+    };
+    search.take(find);
+    assert!(search.counted().2, "history still being read");
+    let change = search.moved(b"\r\nalpha first");
+    search.take(change);
+    assert_eq!(
+        search.revealed,
+        [hit(5000, 0, 5)],
+        "the Find's first hit is revealed"
+    );
+    search.drain();
+    assert_eq!(search.counted(), (1, Some(1), false));
+    search.print(b"\r\nalpha second");
+    assert_eq!(search.current(), Some(hit(5000, 0, 5)));
+    assert_eq!(search.revealed, [hit(5000, 0, 5)], "only the first reveals");
 }
 
 #[test]
@@ -505,6 +583,131 @@ fn eviction_drops_hits_and_the_current_one_gives_way_to_the_next_newer() {
     assert_eq!((next.line.0, next.start, next.end), oldest);
     assert_eq!(search.finding.found().count(), 2);
     assert_eq!(search.revealed.len(), revealed, "eviction reveals nothing");
+}
+
+#[test]
+fn eviction_chooses_the_same_next_newer_in_either_page_order() {
+    for reverse in [false, true] {
+        let em = screen(20, 4, &lines(&["alpha 0", "alpha 1", "x", "x", "x", "x"]));
+        let mut search = Driven::find(em, "alpha", PLAIN);
+        search.step(Toward::Older);
+        assert_eq!(search.current(), Some(hit(0, 0, 5)));
+        let revealed = search.revealed.len();
+        let mut output = "\r\nx".repeat(1100);
+        output.push_str("\r\nalpha 2\r\nalpha 3\r\nx");
+        search.em.set_history_limit(10);
+        let change = search.moved(output.as_bytes());
+        search.take_with(change, reverse);
+        search.drain();
+        assert!(search.em.view().first() > LineNo(1), "evicted");
+        let next = search.current().expect("a hit");
+        let all = hits(&mut search.em, "alpha", PLAIN);
+        assert_eq!(
+            (next.line.0, next.start, next.end),
+            all[0],
+            "reverse order {reverse}"
+        );
+        assert_eq!(
+            search.counted(),
+            (2, Some(2), false),
+            "reverse order {reverse}"
+        );
+        assert_eq!(search.revealed.len(), revealed, "eviction reveals nothing");
+    }
+}
+
+#[test]
+fn eviction_chooses_oldest_surviving_hit_across_buckets_in_either_order() {
+    for reverse in [false, true] {
+        let mut em = emulator(20, 4);
+        em.set_history_limit(200);
+        let text = (0..300)
+            .map(|i| match i {
+                100 | 150 | 250 | 290 => format!("alpha {i}"),
+                _ => format!("x {i}"),
+            })
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        feed(&mut em, text.as_bytes());
+        em.close_frame();
+        let mut search = Driven::find(em, "alpha", PLAIN);
+        for _ in 0..3 {
+            search.step(Toward::Older);
+        }
+        assert_eq!(search.current(), Some(hit(100, 0, 5)));
+        assert_eq!(search.counted(), (4, Some(4), false));
+        let revealed = search.revealed.len();
+        let output = "\r\nx".repeat(20);
+        let change = search.moved(output.as_bytes());
+        search.take_with(change, reverse);
+        search.drain();
+        assert!(search.em.view().first() > LineNo(100), "evicted");
+        let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+        assert_eq!(expected.len(), 3);
+        assert_eq!(
+            search.counted(),
+            (3, Some(3), false),
+            "reverse order {reverse}"
+        );
+        assert_eq!(search.current(), Some(expected[0]), "reverse {reverse}");
+        assert_eq!(search.revealed.len(), revealed, "eviction reveals nothing");
+    }
+}
+
+#[test]
+fn eviction_falls_from_an_empty_bucket_to_the_oldest_zone_hit_in_either_order() {
+    for reverse in [false, true] {
+        let mut em = emulator(20, 4);
+        em.set_history_limit(200);
+        let text = (0..300)
+            .map(|i| match i {
+                100 | 290 => format!("alpha {i}"),
+                _ => format!("x {i}"),
+            })
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        feed(&mut em, text.as_bytes());
+        em.close_frame();
+        let mut search = Driven::find(em, "alpha", PLAIN);
+        search.step(Toward::Older);
+        assert_eq!(search.current(), Some(hit(100, 0, 5)));
+        let output = "\r\nx".repeat(20);
+        let change = search.moved(output.as_bytes());
+        search.take_with(change, reverse);
+        search.drain();
+        assert!(search.em.view().first() > LineNo(100), "evicted");
+        let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+        assert_eq!(expected.len(), 1);
+        assert_eq!(
+            search.counted(),
+            (1, Some(1), false),
+            "reverse order {reverse}"
+        );
+        assert_eq!(search.current(), Some(expected[0]), "reverse {reverse}");
+    }
+}
+
+#[test]
+fn a_first_hit_from_history_is_revealed_once() {
+    let mut em = emulator(20, 4);
+    em.set_history_limit(100_000);
+    let text = (0..300)
+        .map(|i| match i {
+            10 => "alpha target".to_string(),
+            _ => format!("line {i}"),
+        })
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    feed(&mut em, text.as_bytes());
+    em.close_frame();
+    let mut search = Driven::find(em, "alpha", PLAIN);
+    assert_eq!(search.current(), Some(hit(10, 0, 5)));
+    assert_eq!(search.revealed, [hit(10, 0, 5)]);
+    assert_eq!(search.counted(), (1, Some(1), false));
+    search.print(b"\r\nalpha target");
+    assert_eq!(search.current(), Some(hit(10, 0, 5)));
+    assert_eq!(search.revealed, [hit(10, 0, 5)], "only the first reveals");
+    assert_eq!(search.counted(), (2, Some(2), false));
 }
 
 #[test]

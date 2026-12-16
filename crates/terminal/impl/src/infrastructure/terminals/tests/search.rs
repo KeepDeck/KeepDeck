@@ -218,6 +218,115 @@ fn a_lower_history_limit_drops_the_hits_of_the_lines_it_evicts_at_once() {
     );
 }
 
+fn shown_and_found(ears: &mut Ears, expected: &Findings) -> Arc<Frame> {
+    let mut frame = None;
+    let mut heard = false;
+    while frame.is_none() || !heard {
+        match ears.expect(A).said {
+            Said::Shown(shown) => frame = Some(shown),
+            Said::Out(Out::Found { findings, .. }) if &findings == expected => heard = true,
+            _ => {}
+        }
+    }
+    frame.expect("a shown Frame")
+}
+
+#[test]
+fn output_after_an_empty_find_counts_and_follows_without_revealing() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
+    terminals.output(A, lines(0..300));
+    let _ = until(&mut ears, |said| {
+        matches!(said, Said::Shown(frame) if text(frame).contains("line 299"))
+    });
+    terminals.search(A, V, find("error", false));
+    let _ = until(&mut ears, |said| {
+        matches!(
+            said,
+            Said::Out(Out::Found {
+                findings: Findings::Counted {
+                    count: 0,
+                    scanning: false,
+                    ..
+                },
+                ..
+            })
+        )
+    });
+
+    terminals.output(A, bytes("\r\nerror hit"));
+    let frame = shown_and_found(&mut ears, &counted("error", 1, Some(1), false));
+    let shown = text(&frame);
+    let row = shown
+        .lines()
+        .position(|line| line.contains("error hit"))
+        .expect("the hit's row");
+    let t = theme();
+    assert!(
+        tints(&frame).contains(&(row as u16, 0, 5, t.found_current)),
+        "{shown:?} {:?}",
+        tints(&frame)
+    );
+
+    terminals.output(A, bytes("\r\ntail 0\r\ntail 1\r\ntail 2\r\ntail 3\r\ntail 4\r\ntail 5\r\ntail 6\r\ntail 7\r\ntail 8\r\ntail 9"));
+    let heard = until(&mut ears, |said| {
+        matches!(said, Said::Shown(frame) if text(frame).ends_with("tail 9"))
+    });
+    let last = heard
+        .iter()
+        .rev()
+        .find_map(|said| match said {
+            Said::Shown(frame) => Some(frame.clone()),
+            _ => None,
+        })
+        .expect("a Frame");
+    assert!(text(&last).ends_with("tail 9"), "following output");
+    assert!(text(&last).lines().all(|line| !line.contains("line 0")));
+}
+
+#[test]
+fn an_evicted_hit_gives_way_to_the_oldest_surviving_one_and_highlights_it() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
+    terminals.set_history_limit(10);
+    terminals.output(A, bytes("alpha 0\r\nalpha 1\r\nx\r\nx\r\nx\r\nx"));
+    let _ = until(&mut ears, |said| {
+        matches!(said, Said::Shown(frame) if text(frame).contains("alpha 1"))
+    });
+    terminals.search(A, V, find("alpha", false));
+    let _ = shown_and_found(&mut ears, &counted("alpha", 2, Some(1), false));
+    terminals.search(A, V, Search::Older);
+    let _ = shown_and_found(&mut ears, &counted("alpha", 2, Some(2), false));
+
+    let mut output = "\r\nx".repeat(1100);
+    output.push_str("\r\nalpha 2\r\nalpha 3");
+    output.push_str(&"\r\nx".repeat(12));
+    terminals.output(A, bytes(&output));
+    let frame = shown_and_found(&mut ears, &counted("alpha", 2, Some(2), false));
+    let shown = text(&frame);
+    let row2 = shown
+        .lines()
+        .position(|line| line.contains("alpha 2"))
+        .expect("the nearest newer hit");
+    let row3 = shown
+        .lines()
+        .position(|line| line.contains("alpha 3"))
+        .expect("the newest hit");
+    let t = theme();
+    let visible = tints(&frame);
+    assert!(
+        visible.contains(&(row2 as u16, 0, 5, t.found_current)),
+        "nearest newer is current: {visible:?} {shown:?}"
+    );
+    assert!(
+        visible.contains(&(row3 as u16, 0, 5, t.found)),
+        "newest is other hit: {visible:?} {shown:?}"
+    );
+
+}
+
 #[test]
 fn a_view_let_go_while_its_find_reads_the_history_tells_nothing_more() {
     // A's feeder waits at each title its program sets, until let on.

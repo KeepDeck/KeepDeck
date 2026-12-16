@@ -67,6 +67,7 @@ enum Op {
     Fold { from: u64, to: u64 },
     /// Recount one bucket without changing the current hit.
     Count,
+    Evicted,
 }
 
 /// What the drawing and the page read from a search's state.
@@ -453,6 +454,7 @@ impl Finding {
                 reveal = r;
                 pages = p;
             }
+            next.revealed = true;
         } else if next.found.current.is_some() {
             next.found.refresh_newer();
         }
@@ -514,6 +516,7 @@ impl Finding {
         if self.found.past.total > 0 {
             return (None, self.choose_newest(reveal));
         }
+        self.revealed = true;
         (None, Vec::new())
     }
 
@@ -666,12 +669,51 @@ impl Finding {
                 reveal = r;
                 pages = p;
             }
+            Op::Evicted => {
+                let (r, p) = next.evict_oldest(band, scanned);
+                reveal = r;
+                pages = p;
+            }
         }
         Some(Change {
             finding: next,
             reveal,
             pages,
         })
+    }
+
+    fn evict_oldest(&mut self, band: Band, scanned: &PageScanned) -> (Option<Hit>, Vec<Page>) {
+        if let Some(hit) = scanned.target(Select::Oldest) {
+            let window = scanned.window(band);
+            self.found.set_current_window(hit, window);
+            return (None, Vec::new());
+        }
+        match band {
+            Band::Bucket(bucket) => {
+                let edge_bucket = bucket_of(self.found.edge);
+                let next = self
+                    .found
+                    .past
+                    .nonempty_after(bucket)
+                    .filter(|&next| next < edge_bucket);
+                let page = match next {
+                    Some(next) => self.ask_page(Band::Bucket(next), Select::Oldest, Op::Evicted),
+                    None => self.ask_page(
+                        Band::Zone {
+                            from: self.found.edge,
+                        },
+                        Select::Oldest,
+                        Op::Evicted,
+                    ),
+                };
+                (None, page.into_iter().collect())
+            }
+            Band::Zone { .. } => {
+                self.found.clear_current();
+                (None, Vec::new())
+            }
+            Band::Range { .. } => (None, Vec::new()),
+        }
     }
 
     fn apply_select(
@@ -1221,6 +1263,9 @@ impl Finding {
                         }
                     }
                 }
+                if next.found.current.is_none() && next.found.count() == 0 {
+                    next.revealed = true;
+                }
             }
         }
 
@@ -1229,6 +1274,7 @@ impl Finding {
             let (select, op) = match current {
                 Some(cur) if cur.line >= new_edge => (Select::AtOrAfter(cur), Op::Validate),
                 Some(_) => (Select::Count, Op::Zone),
+                None if evicted.is_some() => (Select::Count, Op::Zone),
                 None => (Select::Newest, Op::Zone),
             };
             if !next
@@ -1240,41 +1286,25 @@ impl Finding {
                     pages.push(page);
                 }
             }
-            if let Some(current) = moved_to_past {
-                if let Some(page) = next.ask_page(
-                    Band::Bucket(bucket_of(current.line)),
-                    Select::AtOrAfter(current),
-                    Op::Validate,
-                ) {
-                    pages.push(page);
+            if evicted.is_none() {
+                if let Some(current) = moved_to_past {
+                    if let Some(page) = next.ask_page(
+                        Band::Bucket(bucket_of(current.line)),
+                        Select::AtOrAfter(current),
+                        Op::Validate,
+                    ) {
+                        pages.push(page);
+                    }
                 }
             }
-            if let Some(current) = evicted {
-                let target_bucket = bucket_of(next.first);
-                if next.found.past.in_range(target_bucket) {
-                    if let Some(page) = next.ask_page(
-                        Band::Bucket(target_bucket),
-                        Select::AtOrAfter(current),
-                        Op::Validate,
-                    ) {
-                        pages.push(page);
-                    }
-                } else if next.found.zone_total > 0 {
-                    if let Some(page) = next.ask_page(
-                        Band::Zone { from: new_edge },
-                        Select::AtOrAfter(current),
-                        Op::Validate,
-                    ) {
-                        pages.push(page);
-                    }
-                } else if let Some(oldest) = next.found.past.oldest_nonempty() {
-                    if let Some(page) = next.ask_page(
-                        Band::Bucket(oldest),
-                        Select::Oldest,
-                        Op::Select { reveal: false },
-                    ) {
-                        pages.push(page);
-                    }
+            if evicted.is_some() {
+                let band = if next.first < new_edge {
+                    Band::Bucket(bucket_of(next.first))
+                } else {
+                    Band::Zone { from: new_edge }
+                };
+                if let Some(page) = next.ask_page(band, Select::Oldest, Op::Evicted) {
+                    pages.push(page);
                 }
             }
         }
