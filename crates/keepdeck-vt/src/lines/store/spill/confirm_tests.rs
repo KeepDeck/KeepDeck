@@ -24,8 +24,10 @@ fn issued(emulator: &mut VtEmulator, reserve: Reserve, keep: usize) -> (SpillJob
 #[test]
 fn finish_spill_accepts_and_next_take_skips_the_recorded_block() {
     let mut emulator = packed_emulator();
+    let mut unconfirmed = packed_emulator();
     assert!(stored_rows(&emulator) >= 1024, "two full candidates");
     let before = history(&mut emulator);
+    assert_eq!(history(&mut unconfirmed), before);
     let reserve = Reserve {
         session: 1,
         generation: 2,
@@ -44,6 +46,7 @@ fn finish_spill_accepts_and_next_take_skips_the_recorded_block() {
     drop(job);
     assert_eq!(emulator.finish_spill(receipt), Finished::Accepted);
     assert_eq!(history(&mut emulator), before);
+    assert_eq!(history(&mut emulator), history(&mut unconfirmed));
 
     let next = emulator
         .take_spill_job(

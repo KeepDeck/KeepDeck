@@ -11,6 +11,7 @@ use crate::record::{
 };
 use crate::{Cell, Row};
 
+mod accepted;
 mod record;
 
 /// A store at 4 columns holding `count` lines of one row: closed blocks of
