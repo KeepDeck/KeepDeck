@@ -30,8 +30,10 @@ use super::numbers::{put_varint, read_u32};
 use super::style::{put_style, style_cell};
 
 mod exceptions;
+mod items;
 mod runs;
 use exceptions::{Exceptions, CLUSTER, EMPTY_RUN, GAP, UNIT};
+use items::{Item, Items};
 pub(super) use runs::check_runs;
 use runs::Runs;
 
@@ -524,116 +526,6 @@ impl<'r> Encoder<'_, '_, 'r> {
 }
 
 // --- Reading a line back --------------------------------------------------
-
-/// One item of a line as read back.
-struct Item {
-    /// Its first cell's offset.
-    at: u32,
-    /// 1, or a unit's columns.
-    columns: u32,
-    unit: bool,
-    empty: bool,
-    /// Its text's bytes.
-    text: Range<usize>,
-    /// The gap the unit left before it: its width and style.
-    gap: Option<(u32, u32)>,
-}
-
-impl Item {
-    /// Cell `at`, a column a unit lost to a width narrower than it: laid
-    /// as an empty cell in its style, at the start of the rows after the
-    /// unit.
-    fn lost(at: u32) -> Self {
-        Self {
-            at,
-            columns: 1,
-            unit: false,
-            empty: true,
-            text: 0..0,
-            gap: None,
-        }
-    }
-}
-
-/// A line's items, in order.
-struct Items<'a> {
-    text: &'a str,
-    pos: usize,
-    exceptions: std::iter::Peekable<Exceptions<'a>>,
-    at: u32,
-    cells: u32,
-    empties: u32,
-}
-
-impl<'a> Items<'a> {
-    fn new(text: &'a str, layout: &'a [u8], cells: u32) -> Self {
-        Self {
-            text,
-            pos: 0,
-            exceptions: Exceptions::new(layout).peekable(),
-            at: 0,
-            cells,
-            empties: 0,
-        }
-    }
-
-    fn empty(&mut self) -> Item {
-        self.empties -= 1;
-        let item = Item {
-            at: self.at,
-            columns: 1,
-            unit: false,
-            empty: true,
-            text: self.pos..self.pos + 1,
-            gap: None,
-        };
-        self.pos += 1;
-        self.at += 1;
-        item
-    }
-}
-
-impl Iterator for Items<'_> {
-    type Item = Item;
-
-    fn next(&mut self) -> Option<Item> {
-        if self.at >= self.cells {
-            return None;
-        }
-        if self.empties > 0 {
-            return Some(self.empty());
-        }
-        let (mut points, mut columns, mut unit, mut gap) = (1, 1, false, None);
-        while let Some(exception) = self.exceptions.next_if(|e| e.at == self.at) {
-            match exception.kind {
-                EMPTY_RUN => self.empties = exception.value,
-                CLUSTER => points = exception.value,
-                UNIT => (columns, unit) = (exception.value, true),
-                _ => gap = Some((exception.value, exception.style)),
-            }
-        }
-        if self.empties > 0 {
-            return Some(self.empty());
-        }
-        let start = self.pos;
-        let rest = &self.text[start..];
-        let len = rest
-            .char_indices()
-            .nth(points as usize)
-            .map_or(rest.len(), |(at, _)| at);
-        self.pos += len;
-        let item = Item {
-            at: self.at,
-            columns,
-            unit,
-            empty: false,
-            text: start..self.pos,
-            gap,
-        };
-        self.at += columns;
-        Some(item)
-    }
-}
 
 /// Empty cells in each style, the last one asked for kept.
 struct Styles<'a> {
