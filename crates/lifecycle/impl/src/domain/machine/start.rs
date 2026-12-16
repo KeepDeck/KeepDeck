@@ -1482,8 +1482,14 @@ fn cancel(state: &mut State, pane: PaneId) {
     if same && recovering && mode_of(&row.stage).is_some() {
         return give_up(state, pane);
     }
+    // A fork's plan out for it, not taken yet — the pane short of it, not
+    // placed — was made for it as it was: as one taken, the person chooses.
+    let forked_plan = row.stage == Stage::Check
+        && !matches!(row.debt, Some(Debt::Restart { .. }))
+        && matches!(forked(state, pane), Some(Forked::Made { .. } | Forked::Bound { .. }));
     // A launch the page has is spent: the pane is decided anew.
     let stage = match &row.stage {
+        _ if forked_plan => Stage::Held { cause: Hold::Choose { mode: PlanMode::Fork } },
         Stage::Held { .. } | Stage::Opening { .. } | Stage::Started { .. } | Stage::Registry { .. } | Stage::Releasing { .. } => Stage::Check,
         stage => again(stage, same.then_some(fact), chose(Some(row))),
     };

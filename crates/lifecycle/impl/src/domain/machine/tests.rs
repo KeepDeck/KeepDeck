@@ -6469,6 +6469,35 @@ fn a_forked_pane_the_page_shows_only_once_bound_starts_from_the_forks_plan_alone
 }
 
 #[test]
+fn a_forked_pane_whose_inputs_move_before_it_takes_its_forks_plan_is_left_to_the_person() {
+    let mut sim = Sim::starting(start_facts());
+    sim.intent(fork_onto_a_new_team());
+    sim.write_journals();
+    sim.apply(|cmd| matches!(cmd, Cmd::AddTeam { .. }));
+    sim.write_journals();
+    let op = sim.state.ops.iter().find_map(|(&id, op)| matches!(op.kind, Kind::Fork(_)).then_some(id)).expect("the fork");
+    let pane = fork_pane(&sim, op);
+    assert_eq!(sim.pending_matching(|cmd| matches!(cmd, Cmd::Fork { .. })).len(), 1, "its plan out");
+    // Shown short of its team's folder: not placed, the fork's plan not taken.
+    sim.facts(|facts| {
+        facts.panes.insert(pane, start_pane("f", "/wt/kd-not-yet"));
+    });
+    assert_eq!((sim.cause(pane.0), sim.stage(pane.0)), (Cause::Placement, Some(&Stage::Check)));
+    // Its inputs move, then it is placed: the plan made for the old ones is
+    // not taken.
+    sim.pane_facts(pane.0, |fact| fact.input = 2);
+    let mut placed = start_pane("f", "/repo");
+    placed.input = 2;
+    sim.facts(|facts| {
+        facts.panes.insert(pane, placed);
+    });
+    assert_eq!(sim.stage(pane.0), Some(&Stage::Held { cause: Hold::Choose { mode: PlanMode::Fork } }));
+    sim.drive_leaving(&|cmd| matches!(cmd, Cmd::ReportBinding { .. }));
+    assert_eq!(sim.stage(pane.0), Some(&Stage::Held { cause: Hold::Choose { mode: PlanMode::Fork } }), "bound, its plan still not taken");
+    assert!(sim.steps(pane.0).is_empty() && sim.carried.iter().all(|cmd| !is_open(cmd)));
+}
+
+#[test]
 fn a_forks_plan_is_not_taken_again_for_another_instance_of_its_pane() {
     let (mut sim, _, pane) = forking_onto_a_new_team();
     let plan = sim.pending_matching(|cmd| matches!(cmd, Cmd::Fork { .. })).remove(0).id;
