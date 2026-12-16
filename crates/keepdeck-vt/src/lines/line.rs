@@ -29,6 +29,10 @@ use std::ops::Range;
 use super::numbers::{put_varint, read_u32, read_varint_verified};
 use super::style::{put_style, style_cell};
 
+mod runs;
+pub(super) use runs::check_runs;
+use runs::Runs;
+
 use crate::{Cell, CellFlags, Row};
 
 /// The header's cell count's top bit: the line holds a unit.
@@ -686,54 +690,6 @@ impl Iterator for Items<'_> {
         };
         self.at += columns;
         Some(item)
-    }
-}
-
-/// The style of each cell in turn, read from a line's runs.
-struct Runs<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-    /// The current run: `start..end` in style `id`.
-    start: u32,
-    end: u32,
-    id: u32,
-}
-
-impl<'a> Runs<'a> {
-    fn new(bytes: &'a [u8]) -> Self {
-        let mut runs = Self {
-            bytes,
-            pos: 0,
-            start: 0,
-            end: 0,
-            id: 0,
-        };
-        runs.advance();
-        runs
-    }
-
-    fn advance(&mut self) {
-        if self.pos >= self.bytes.len() {
-            (self.start, self.end) = (u32::MAX, u32::MAX);
-            return;
-        }
-        self.start = self.end
-            + u32::try_from(read_varint_verified(self.bytes, &mut self.pos))
-                .expect("a verified run gap fits u32");
-        self.end = self.start
-            + u32::try_from(read_varint_verified(self.bytes, &mut self.pos))
-                .expect("a verified run length fits u32");
-        self.id = u32::try_from(read_varint_verified(self.bytes, &mut self.pos))
-            .expect("a verified run style fits u32");
-    }
-
-    /// The style id of cell `at`, `None` for the default; `at` never goes
-    /// back.
-    fn at(&mut self, at: u32) -> Option<u32> {
-        while at >= self.end && self.end != u32::MAX {
-            self.advance();
-        }
-        (at >= self.start && at < self.end).then_some(self.id)
     }
 }
 

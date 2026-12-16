@@ -1,5 +1,5 @@
-use super::{limits, Error, Geometry, LZ4_SIZE_LEN};
-use crate::lines::check_sections;
+use super::{limits, Error, Geometry, GeometryLine, LZ4_SIZE_LEN};
+use crate::lines::{check_sections, SectionError};
 
 /// Reads one packed body section against its verified geometry, whose
 /// stored prefix supplies every record detail. Checks size agreement
@@ -7,9 +7,9 @@ use crate::lines::check_sections;
 /// and compressed stream, and the embedded LE raw length before allocating
 /// a single buffer of the verified raw length. Decompresses into that
 /// buffer, requires the returned byte count to match, and checks the
-/// top-level sections, palette styles and each line's UTF-8 with the
-/// block's shared splitter. It does not copy the input body or check runs
-/// or layout contents.
+/// top-level sections, palette styles, each line's UTF-8, and each line's
+/// run ranges and style ids in the same traversal, taking cell counts from
+/// the geometry. It does not copy the input body or check layout contents.
 pub fn read_body(bytes: &[u8], geometry: &Geometry) -> Result<Vec<u8>, Error> {
     let prefix = geometry.prefix();
     let limits = limits(prefix.base, prefix.lines, prefix.raw_len, prefix.packed_len)?;
@@ -39,6 +39,12 @@ pub fn read_body(bytes: &[u8], geometry: &Geometry) -> Result<Vec<u8>, Error> {
     if written != raw_len {
         return Err(Error::Unpack);
     }
-    check_sections(&raw, usize::from(prefix.lines)).map_err(|_| Error::Structure)?;
+    check_sections(&raw, usize::from(prefix.lines), |index| {
+        geometry.lines().get(index).map(GeometryLine::cells)
+    })
+    .map_err(|error| match error {
+        SectionError::Line(index) => Error::Line(index),
+        _ => Error::Structure,
+    })?;
     Ok(raw)
 }

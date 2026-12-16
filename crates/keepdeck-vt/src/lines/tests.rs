@@ -1231,6 +1231,28 @@ pub(crate) fn packed_record_block() -> (Vec<u8>, Vec<u8>, Vec<GeometryLine>) {
     )
 }
 
+pub(crate) fn styled_two_line_record_block() -> (Vec<u8>, Vec<u8>, Vec<GeometryLine>) {
+    let mut builder = Builder::default();
+    let first = builder.push(&printed(b"abcd", 10, 20));
+    let second = builder.push(&printed(b"\x1b[31mxy", 10, 20));
+    let body = builder.close();
+    let raw = body.to_vec();
+    let packed = pack_record_body(body.to_vec());
+    (
+        raw,
+        packed,
+        vec![GeometryLine::from(&first), GeometryLine::from(&second)],
+    )
+}
+
+pub(crate) fn pack_record_body(body: Vec<u8>) -> Vec<u8> {
+    let job = PackJob {
+        made: 1,
+        body: body.into(),
+    };
+    pack(&job).bytes.to_vec()
+}
+
 pub(crate) fn two_packed_record_blocks() -> [(Vec<u8>, Vec<u8>, Vec<GeometryLine>); 2] {
     [
         (b"abcd".as_slice(), 5usize, 20usize),

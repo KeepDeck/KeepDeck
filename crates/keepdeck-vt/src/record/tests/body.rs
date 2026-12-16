@@ -1,4 +1,6 @@
-use crate::lines::{packed_record_block, two_packed_record_blocks};
+use crate::lines::{
+    pack_record_body, packed_record_block, styled_two_line_record_block, two_packed_record_blocks,
+};
 use crate::record::*;
 
 struct RealBlock {
@@ -229,4 +231,57 @@ fn read_body_rejects_a_body_from_another_block_of_the_same_size() {
         read_body(&first.packed, &second_geometry),
         Err(Error::BodyCrc)
     );
+}
+
+fn word(bytes: &[u8], at: usize) -> usize {
+    usize::try_from(u32::from_le_bytes(
+        bytes[at..at + 4].try_into().expect("a u32 word"),
+    ))
+    .expect("a word index")
+}
+
+fn line_runs(raw: &[u8], index: usize) -> std::ops::Range<usize> {
+    let lines = word(raw, 0);
+    let styles = word(raw, 4);
+    let palette_len = word(raw, 8);
+    let text_len = word(raw, 12);
+    let runs_len = word(raw, 16);
+    let layout_len = word(raw, 20);
+    let ends_at = crate::lines::HEAD + styles * 4 + palette_len;
+    let runs_at = ends_at + lines * 12 + text_len;
+    assert_eq!(runs_at + runs_len + layout_len, raw.len());
+    let end = |at: usize| word(raw, ends_at + at * 12 + 4);
+    let start = if index == 0 { 0 } else { end(index - 1) };
+    let stop = end(index);
+    runs_at + start..runs_at + stop
+}
+
+#[test]
+fn read_body_reports_a_missing_style_id_on_the_second_line() {
+    let (raw, packed, lines) = styled_two_line_record_block();
+    let block = RealBlock::new(raw, packed, &lines);
+    assert_ne!(block.prefix.base, 0);
+    assert_eq!(block.read(), Ok(block.raw.clone()));
+    let geometry = block.verified_geometry();
+    assert_eq!(geometry.lines().len(), 2);
+    assert_eq!(geometry.lines()[0].cells(), 4);
+    assert_eq!(geometry.lines()[1].cells(), 2);
+
+    let second = line_runs(&block.raw, 1);
+    assert_eq!(&block.raw[second.clone()], &[0, 2, 0]);
+    let styles = word(&block.raw, 4);
+    assert_eq!(styles, 1);
+    let id_at = second.start + 2;
+    let mut bad = block.raw.clone();
+    bad[id_at] = u8::try_from(styles).expect("the missing style id fits u8");
+    assert_eq!(&bad[..id_at], &block.raw[..id_at]);
+    assert_eq!(&bad[id_at + 1..], &block.raw[id_at + 1..]);
+
+    let packed = pack_record_body(bad.clone());
+    let geometry = write_geometry(&lines).expect("real geometry");
+    let raw_len = u32::try_from(bad.len()).expect("raw length");
+    let packed_len = u32::try_from(packed.len()).expect("packed length");
+    let prefix = prefix_for(&geometry, raw_len, packed_len, crc32fast::hash(&packed));
+    let geometry = read_geometry(&geometry, &prefix).expect("verified geometry");
+    assert_eq!(read_body(&packed, &geometry), Err(Error::Line(1)));
 }

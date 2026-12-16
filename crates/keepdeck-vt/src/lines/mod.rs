@@ -19,11 +19,13 @@ mod style;
 #[cfg(test)]
 mod reference;
 #[cfg(test)]
-pub(crate) use tests::{packed_record_block, two_packed_record_blocks};
+pub(crate) use tests::{
+    pack_record_body, packed_record_block, styled_two_line_record_block, two_packed_record_blocks,
+};
 #[cfg(test)]
 mod tests;
 
-pub(crate) use block::{check_sections, BLOCK_LINES, ENDS_LINE_LEN, HEAD};
+pub(crate) use block::{check_sections, SectionError, BLOCK_LINES, ENDS_LINE_LEN, HEAD};
 pub use line::WIDE_BIT;
 pub(crate) use line::{given_len, unpack_cells, wrapped_len, LineHeader, Scratch};
 pub use line::{Cluster, LineText};

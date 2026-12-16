@@ -1,4 +1,4 @@
-use super::super::line::Palette;
+use super::super::line::{check_runs, Encoded, Palette};
 use super::super::numbers::read_u32;
 use super::super::style::check_style;
 use super::{Sections, ENDS_LINE_LEN};
@@ -11,15 +11,23 @@ pub(crate) enum SectionError {
     Ends,
     Text,
     Style,
+    Line(usize),
 }
 
-pub(crate) fn check_sections(body: &[u8], lines: usize) -> Result<(), SectionError> {
+pub(crate) fn check_sections(
+    body: &[u8],
+    lines: usize,
+    cells: impl Fn(usize) -> Option<u32>,
+) -> Result<(), SectionError> {
     let sections = Sections::of(body).ok_or(SectionError::Length)?;
     if sections.lines == 0 || sections.lines != lines {
         return Err(SectionError::Lines);
     }
     check_palette(&sections)?;
-    check_lines(&sections)
+    walk_lines(&sections, |index, line, styles| {
+        let cells = cells(index).ok_or(SectionError::Line(index))?;
+        check_runs(line.runs, cells, styles).map_err(|_| SectionError::Line(index))
+    })
 }
 
 fn check_palette(sections: &Sections<'_>) -> Result<(), SectionError> {
@@ -59,11 +67,18 @@ fn check_palette(sections: &Sections<'_>) -> Result<(), SectionError> {
     Ok(())
 }
 
-fn check_lines(sections: &Sections<'_>) -> Result<(), SectionError> {
+fn walk_lines<'a>(
+    sections: &Sections<'a>,
+    mut visit: impl FnMut(usize, Encoded<'a>, usize) -> Result<(), SectionError>,
+) -> Result<(), SectionError> {
+    let ends = sections.ends;
+    let text_all = sections.text;
+    let runs_all = sections.runs;
+    let layout_all = sections.layout;
     let mut text_at = 0;
     let mut runs_at = 0;
     let mut layout_at = 0;
-    for ends in sections.ends.as_chunks::<ENDS_LINE_LEN>().0 {
+    for (index, ends) in ends.as_chunks::<ENDS_LINE_LEN>().0.iter().enumerate() {
         let ends = ends.as_slice();
         let text_end = read_u32(ends, 0).map_err(|_| SectionError::Ends)?;
         let runs_end = read_u32(ends, 4).map_err(|_| SectionError::Ends)?;
@@ -72,30 +87,26 @@ fn check_lines(sections: &Sections<'_>) -> Result<(), SectionError> {
         let runs_end = usize::try_from(runs_end).map_err(|_| SectionError::Ends)?;
         let layout_end = usize::try_from(layout_end).map_err(|_| SectionError::Ends)?;
         if text_end < text_at
-            || text_end > sections.text.len()
+            || text_end > text_all.len()
             || runs_end < runs_at
-            || runs_end > sections.runs.len()
+            || runs_end > runs_all.len()
             || layout_end < layout_at
-            || layout_end > sections.layout.len()
+            || layout_end > layout_all.len()
         {
             return Err(SectionError::Ends);
         }
-        let line = sections
-            .text
-            .get(text_at..text_end)
+        let text_bytes = text_all.get(text_at..text_end).ok_or(SectionError::Ends)?;
+        let text = std::str::from_utf8(text_bytes).map_err(|_| SectionError::Text)?;
+        let runs = runs_all.get(runs_at..runs_end).ok_or(SectionError::Ends)?;
+        let layout = layout_all
+            .get(layout_at..layout_end)
             .ok_or(SectionError::Ends)?;
-        std::str::from_utf8(line).map_err(|_| SectionError::Text)?;
+        visit(index, Encoded { text, runs, layout }, sections.styles)?;
         text_at = text_end;
         runs_at = runs_end;
         layout_at = layout_end;
     }
-    if (text_at, runs_at, layout_at)
-        != (
-            sections.text.len(),
-            sections.runs.len(),
-            sections.layout.len(),
-        )
-    {
+    if (text_at, runs_at, layout_at) != (text_all.len(), runs_all.len(), layout_all.len()) {
         return Err(SectionError::Ends);
     }
     Ok(())

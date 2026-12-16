@@ -29,6 +29,7 @@ pub enum Error {
     WrongRecord,
     GeometryCrc,
     Geometry(usize),
+    Line(usize),
     BodyCrc,
     Unpack,
     Structure,

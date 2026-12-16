@@ -16,7 +16,7 @@ use super::numbers::{read_u32, read_u32_verified};
 use crate::Row;
 
 mod sections;
-pub(crate) use sections::check_sections;
+pub(crate) use sections::{check_sections, SectionError};
 
 /// A block closes when it holds this many lines…
 pub(crate) const BLOCK_LINES: usize = 256;
