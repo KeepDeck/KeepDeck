@@ -5,9 +5,8 @@ use crate::lines::tests::{assert_restored, printed};
 use crate::lines::{pack, LineStore, Toward};
 use crate::record::{
     check_parts_limit, read_body, read_geometry, read_prefix, record_parts, GeometryLine,
-    PREFIX_LEN,
 };
-use crate::{Cell, Row};
+use crate::Row;
 
 const WIDTH: usize = 7;
 const ID: u64 = 37;
@@ -19,14 +18,6 @@ fn filler(number: u64) -> Vec<Row> {
 
 fn rich_line() -> Vec<Row> {
     printed(RICH.as_bytes(), WIDTH, 80)
-}
-
-fn compose(prefix: &[u8], geometry: &[u8], packed: &[u8]) -> Vec<u8> {
-    let mut file = Vec::with_capacity(prefix.len() + geometry.len() + packed.len());
-    file.extend_from_slice(prefix);
-    file.extend_from_slice(geometry);
-    file.extend_from_slice(packed);
-    file
 }
 
 fn packed_body(block: &Block) -> &[u8] {
@@ -51,11 +42,10 @@ fn check_block_record(block: &Block, id: u64, raw: &[u8], rows: &[Vec<Row>]) {
         usize::try_from(parts.descriptor().raw_len).expect("raw length"),
         raw.len()
     );
-    let file = compose(parts.prefix(), parts.geometry(), parts.body());
-    let prefix = read_prefix(&file, parts.descriptor()).expect("prefix");
-    let geometry_end = PREFIX_LEN + usize::from(prefix.geom_len);
-    let geometry = read_geometry(&file[PREFIX_LEN..geometry_end], &prefix).expect("geometry");
-    let loaded = read_body(&file[geometry_end..], &geometry).expect("loaded");
+    let prefix = read_prefix(parts.prefix(), parts.descriptor()).expect("prefix");
+    let geometry = read_geometry(parts.geometry(), &prefix).expect("geometry");
+    assert_eq!(geometry.lines(), geometry_lines.as_slice());
+    let loaded = read_body(parts.body(), &geometry).expect("loaded");
     assert_eq!(loaded.id(), id);
     assert_eq!(loaded.base(), block.base);
     assert_eq!(loaded.as_bytes(), raw);
@@ -100,6 +90,10 @@ fn packed_block_records_full_body_through_trimmed_window() {
     assert_eq!(store.blocks[0].base, 0);
     assert_eq!(store.blocks[1].base, 256);
     assert_eq!(store.blocks[1].headers.len(), 256);
+    assert_ne!(
+        store.blocks[1].headers[1].arrival,
+        store.blocks[1].headers[0].arrival
+    );
     let neighbor_raw = match &store.blocks[0].body {
         Body::Closed(bytes) => bytes.to_vec(),
         _ => panic!("the first block closed"),
@@ -171,17 +165,19 @@ fn packed_block_records_full_body_through_trimmed_window() {
             .collect::<Vec<_>>(),
         (saved_base + 1..=saved_base + 254).collect::<Vec<_>>()
     );
-    let kept_rows: Vec<(Vec<Cell>, bool)> = selected_rows[1..255]
-        .iter()
-        .flatten()
-        .map(|row| (row.cells().to_vec(), row.wrapped()))
-        .collect();
-    let visible_rows: Vec<(Vec<Cell>, bool)> = visible_before
+    assert_eq!(
+        visible_before.1.len(),
+        selected_rows[1..255].iter().map(Vec::len).sum::<usize>(),
+        "kept rows"
+    );
+    for (visible, kept) in visible_before
         .1
         .iter()
-        .map(|row| (row.cells().to_vec(), row.wrapped()))
-        .collect();
-    assert_eq!(visible_rows, kept_rows);
+        .zip(selected_rows[1..255].iter().flatten())
+    {
+        assert_eq!(visible.cells(), kept.cells());
+        assert_eq!(visible.wrapped(), kept.wrapped());
+    }
     assert_eq!(store.rows_at(WIDTH), visible_before.1.len() as u64);
     check_block_record(&store.blocks[0], ID, &saved_raw, &selected_rows);
     let visible_after_read = accessible(&mut store, WIDTH);
