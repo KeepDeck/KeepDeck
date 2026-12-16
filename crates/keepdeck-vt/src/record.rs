@@ -1,0 +1,178 @@
+use crate::lines::{BLOCK_LINES, HEAD};
+
+pub const PREFIX_LEN: usize = 48;
+pub const MAGIC: [u8; 4] = *b"KDH1";
+pub const VERSION: u16 = 1;
+const RESERVED: u16 = 0;
+pub const MAX_LINES: u16 = BLOCK_LINES as u16;
+pub const GEOMETRY_LINE_LEN: u16 = 12;
+pub const MAX_RAW_LEN: u32 = 64 * 1024 * 1024;
+pub const LZ4_SIZE_LEN: u32 = 4;
+
+const PREFIX_CRC_AT: usize = 44;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Truncated,
+    Magic,
+    Version,
+    Reserved,
+    PrefixCrc,
+    Size,
+    Range,
+    WrongRecord,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Descriptor {
+    pub id: u64,
+    pub base: u64,
+    pub lines: u16,
+    pub raw_len: u32,
+    pub packed_len: u32,
+    pub record_len: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Prefix {
+    pub id: u64,
+    pub base: u64,
+    pub lines: u16,
+    pub geom_len: u16,
+    pub raw_len: u32,
+    pub packed_len: u32,
+    pub geom_crc: u32,
+    pub body_crc: u32,
+}
+
+struct Limits {
+    geom_len: u16,
+    record_len: u64,
+}
+
+fn limits(base: u64, lines: u16, raw_len: u32, packed_len: u32) -> Result<Limits, Error> {
+    if lines == 0 || lines > MAX_LINES {
+        return Err(Error::Size);
+    }
+    let geom_len = lines.checked_mul(GEOMETRY_LINE_LEN).ok_or(Error::Size)?;
+    let head = u32::try_from(HEAD).map_err(|_| Error::Size)?;
+    let min_raw = head.checked_add(u32::from(geom_len)).ok_or(Error::Size)?;
+    if raw_len < min_raw || raw_len > MAX_RAW_LEN {
+        return Err(Error::Size);
+    }
+    let raw_len = usize::try_from(raw_len).map_err(|_| Error::Size)?;
+    let max_output = lz4_flex::block::get_maximum_output_size(raw_len);
+    let max_packed = u64::try_from(max_output)
+        .map_err(|_| Error::Size)?
+        .checked_add(u64::from(LZ4_SIZE_LEN))
+        .ok_or(Error::Size)?;
+    if packed_len <= LZ4_SIZE_LEN || u64::from(packed_len) > max_packed {
+        return Err(Error::Size);
+    }
+    base.checked_add(u64::from(lines)).ok_or(Error::Range)?;
+    let record_len = (PREFIX_LEN as u64)
+        .checked_add(u64::from(geom_len))
+        .ok_or(Error::Size)?
+        .checked_add(u64::from(packed_len))
+        .ok_or(Error::Size)?;
+    Ok(Limits {
+        geom_len,
+        record_len,
+    })
+}
+
+pub fn write_prefix(
+    descriptor: &Descriptor,
+    geom_crc: u32,
+    body_crc: u32,
+) -> Result<[u8; PREFIX_LEN], Error> {
+    let checked = limits(
+        descriptor.base,
+        descriptor.lines,
+        descriptor.raw_len,
+        descriptor.packed_len,
+    )?;
+    if checked.record_len != descriptor.record_len {
+        return Err(Error::WrongRecord);
+    }
+    let mut bytes = [0_u8; PREFIX_LEN];
+    bytes[..4].copy_from_slice(&MAGIC);
+    bytes[4..6].copy_from_slice(&VERSION.to_le_bytes());
+    bytes[6..8].copy_from_slice(&RESERVED.to_le_bytes());
+    bytes[8..16].copy_from_slice(&descriptor.id.to_le_bytes());
+    bytes[16..24].copy_from_slice(&descriptor.base.to_le_bytes());
+    bytes[24..26].copy_from_slice(&descriptor.lines.to_le_bytes());
+    bytes[26..28].copy_from_slice(&checked.geom_len.to_le_bytes());
+    bytes[28..32].copy_from_slice(&descriptor.raw_len.to_le_bytes());
+    bytes[32..36].copy_from_slice(&descriptor.packed_len.to_le_bytes());
+    bytes[36..40].copy_from_slice(&geom_crc.to_le_bytes());
+    bytes[40..44].copy_from_slice(&body_crc.to_le_bytes());
+    let prefix_crc = crc32fast::hash(&bytes[..PREFIX_CRC_AT]);
+    bytes[PREFIX_CRC_AT..].copy_from_slice(&prefix_crc.to_le_bytes());
+    Ok(bytes)
+}
+
+pub fn read_prefix(bytes: &[u8], descriptor: &Descriptor) -> Result<Prefix, Error> {
+    if bytes.len() < PREFIX_LEN {
+        return Err(Error::Truncated);
+    }
+    let bytes: &[u8; PREFIX_LEN] = bytes[..PREFIX_LEN].try_into().map_err(|_| Error::Truncated)?;
+    if bytes[..4] != MAGIC {
+        return Err(Error::Magic);
+    }
+    let version = u16::from_le_bytes([bytes[4], bytes[5]]);
+    if version != VERSION {
+        return Err(Error::Version);
+    }
+    let reserved = u16::from_le_bytes([bytes[6], bytes[7]]);
+    if reserved != RESERVED {
+        return Err(Error::Reserved);
+    }
+    let prefix_crc = u32::from_le_bytes([
+        bytes[PREFIX_CRC_AT],
+        bytes[PREFIX_CRC_AT + 1],
+        bytes[PREFIX_CRC_AT + 2],
+        bytes[PREFIX_CRC_AT + 3],
+    ]);
+    if crc32fast::hash(&bytes[..PREFIX_CRC_AT]) != prefix_crc {
+        return Err(Error::PrefixCrc);
+    }
+    let id = u64::from_le_bytes([
+        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15],
+    ]);
+    let base = u64::from_le_bytes([
+        bytes[16], bytes[17], bytes[18], bytes[19], bytes[20], bytes[21], bytes[22], bytes[23],
+    ]);
+    let lines = u16::from_le_bytes([bytes[24], bytes[25]]);
+    let geom_len = u16::from_le_bytes([bytes[26], bytes[27]]);
+    let raw_len = u32::from_le_bytes([bytes[28], bytes[29], bytes[30], bytes[31]]);
+    let packed_len = u32::from_le_bytes([bytes[32], bytes[33], bytes[34], bytes[35]]);
+    let geom_crc = u32::from_le_bytes([bytes[36], bytes[37], bytes[38], bytes[39]]);
+    let body_crc = u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]);
+    let checked = limits(base, lines, raw_len, packed_len)?;
+    if geom_len != checked.geom_len {
+        return Err(Error::Size);
+    }
+    if id != descriptor.id
+        || base != descriptor.base
+        || lines != descriptor.lines
+        || raw_len != descriptor.raw_len
+        || packed_len != descriptor.packed_len
+        || checked.record_len != descriptor.record_len
+    {
+        return Err(Error::WrongRecord);
+    }
+    Ok(Prefix {
+        id,
+        base,
+        lines,
+        geom_len,
+        raw_len,
+        packed_len,
+        geom_crc,
+        body_crc,
+    })
+}
+
+#[cfg(test)]
+mod tests;

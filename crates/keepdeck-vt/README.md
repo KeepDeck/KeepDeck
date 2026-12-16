@@ -148,8 +148,9 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   blanks; a cluster that widens or narrows as code points join it moves the
   cursor with it.
 
-Its three dependencies are `unicode-segmentation`, `unicode-width` and
-`lz4_flex` (LZ4's block format, in its safe modes, without std).
+Its four dependencies are `unicode-segmentation`, `unicode-width`,
+`lz4_flex` (LZ4's block format, in its safe modes, without std) and
+`crc32fast` for the record checksums.
 
 ## Conformance
 

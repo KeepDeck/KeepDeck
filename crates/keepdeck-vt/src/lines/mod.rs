@@ -19,6 +19,7 @@ mod reference;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use block::{BLOCK_LINES, HEAD};
 pub(crate) use line::{given_len, wrapped_len, Scratch};
 pub use line::{Cluster, LineText};
 pub use pack::{pack, PackJob, Packed};

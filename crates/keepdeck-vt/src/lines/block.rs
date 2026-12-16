@@ -15,11 +15,11 @@ use super::line::{encode, read_u32, Encoded, LineHeader, Palette, Sink};
 use crate::Row;
 
 /// A block closes when it holds this many lines…
-pub(super) const BLOCK_LINES: usize = 256;
+pub(crate) const BLOCK_LINES: usize = 256;
 /// …or this much text.
 const BLOCK_TEXT: usize = 64 * 1024;
 
-const HEAD: usize = 6 * 4;
+pub(crate) const HEAD: usize = 6 * 4;
 
 /// The open block: its lines' bytes as they grow, and the styles they use.
 #[derive(Default)]

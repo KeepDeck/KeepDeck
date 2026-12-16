@@ -12,6 +12,7 @@ mod emulator;
 mod encode;
 mod facts;
 mod lines;
+pub mod record;
 mod modes;
 mod parser;
 mod pen;
