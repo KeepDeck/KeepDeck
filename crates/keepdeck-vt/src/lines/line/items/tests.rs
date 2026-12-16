@@ -2,8 +2,8 @@ use std::ops::Range;
 
 use super::super::super::numbers::put_varint;
 use super::super::exceptions::{ExceptionError, CLUSTER, EMPTY_RUN, GAP, UNIT};
-use super::super::{encode, Sink};
-use super::{Item, ItemError, Items};
+use super::super::{encode, Encoded, Sink};
+use super::{check_layout, Item, ItemError, Items, LayoutError};
 use crate::width::CLUSTER_CAP;
 use crate::{Cell, Row};
 
@@ -456,4 +456,53 @@ fn lookahead_errors_are_not_lost_and_trailing_bytes_are_rejected() {
 
     let last = "é";
     assert_eq!(ok(last, &[], 1), [(0, 1, false, false, 0..2, None)]);
+}
+
+#[test]
+fn layout_width_is_checked_after_item_text_validation() {
+    let shape = crate::lines::LineShape {
+        cells: 65,
+        has_unit: true,
+        width: 2,
+    };
+    assert_eq!(
+        check_layout(
+            Encoded {
+                text: "",
+                runs: &[],
+                layout: &[0, 2, 65],
+            },
+            shape,
+            0
+        ),
+        Err(LayoutError::Items(ItemError::Text))
+    );
+    assert_eq!(
+        check_layout(
+            Encoded {
+                text: "中",
+                runs: &[],
+                layout: &[0, 2, 65],
+            },
+            shape,
+            0
+        ),
+        Err(LayoutError::UnitWidth)
+    );
+    assert_eq!(
+        check_layout(
+            Encoded {
+                text: "中",
+                runs: &[],
+                layout: &[0, 2, 2],
+            },
+            crate::lines::LineShape {
+                cells: 2,
+                has_unit: true,
+                width: 2,
+            },
+            0
+        ),
+        Ok(())
+    );
 }

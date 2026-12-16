@@ -1,10 +1,12 @@
 use std::ops::Range;
 
+use super::super::LineShape;
 use super::exceptions::{Exception, ExceptionError, Exceptions, CLUSTER, EMPTY_RUN, GAP, UNIT};
-use crate::width::CLUSTER_CAP;
+use super::Encoded;
+use crate::width::{self, CLUSTER_CAP};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ItemError {
+pub(crate) enum ItemError {
     Layout(ExceptionError),
     Order,
     Inside,
@@ -276,6 +278,62 @@ impl<'a> Items<'a> {
             Position::Unit | Position::UnitCluster => self.finish_item(unit, true, gap, points),
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LayoutError {
+    Items(ItemError),
+    GapStyle,
+    GapWidth,
+    UnitWidth,
+    UnitFlag,
+}
+
+fn check_item(text: &str, item: &Item, shape: LineShape, styles: usize) -> Result<(), LayoutError> {
+    if item.columns <= 2 && item.gap.is_none() {
+        return Ok(());
+    }
+    let cluster = text
+        .get(item.text.clone())
+        .ok_or(LayoutError::Items(ItemError::Text))?;
+    let span = width::span(cluster, usize::MAX);
+    if item.columns > 2 {
+        let columns =
+            usize::try_from(item.columns).map_err(|_| LayoutError::Items(ItemError::Overflow))?;
+        if columns > span.max(2) {
+            return Err(LayoutError::UnitWidth);
+        }
+    }
+    if let Some((gap, style)) = item.gap {
+        let style = usize::try_from(style).map_err(|_| LayoutError::Items(ItemError::Overflow))?;
+        if style >= styles {
+            return Err(LayoutError::GapStyle);
+        }
+        let gap = usize::try_from(gap).map_err(|_| LayoutError::Items(ItemError::Overflow))?;
+        if gap == 0 || gap >= span.min(usize::from(shape.width)) {
+            return Err(LayoutError::GapWidth);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn check_layout(
+    line: Encoded<'_>,
+    shape: LineShape,
+    styles: usize,
+) -> Result<(), LayoutError> {
+    let mut items = Items::new(line.text, line.layout, shape.cells);
+    let mut has_unit = false;
+    while let Some(item) = items.try_next().map_err(LayoutError::Items)? {
+        if item.unit {
+            has_unit = true;
+        }
+        check_item(line.text, &item, shape, styles)?;
+    }
+    if has_unit != shape.has_unit {
+        return Err(LayoutError::UnitFlag);
+    }
+    Ok(())
 }
 
 impl Iterator for Items<'_> {

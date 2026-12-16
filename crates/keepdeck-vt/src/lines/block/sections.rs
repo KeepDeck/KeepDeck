@@ -1,6 +1,7 @@
-use super::super::line::{check_runs, Encoded, Palette};
+use super::super::line::{check_layout, check_runs, Encoded, Palette};
 use super::super::numbers::read_u32;
 use super::super::style::check_style;
+use super::super::LineShape;
 use super::{Sections, ENDS_LINE_LEN};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,7 +18,7 @@ pub(crate) enum SectionError {
 pub(crate) fn check_sections(
     body: &[u8],
     lines: usize,
-    cells: impl Fn(usize) -> Option<u32>,
+    shapes: impl Fn(usize) -> Option<LineShape>,
 ) -> Result<(), SectionError> {
     let sections = Sections::of(body).ok_or(SectionError::Length)?;
     if sections.lines == 0 || sections.lines != lines {
@@ -25,8 +26,9 @@ pub(crate) fn check_sections(
     }
     check_palette(&sections)?;
     walk_lines(&sections, |index, line, styles| {
-        let cells = cells(index).ok_or(SectionError::Line(index))?;
-        check_runs(line.runs, cells, styles).map_err(|_| SectionError::Line(index))
+        let shape = shapes(index).ok_or(SectionError::Line(index))?;
+        check_runs(line.runs, shape.cells, styles).map_err(|_| SectionError::Line(index))?;
+        check_layout(line, shape, styles).map_err(|_| SectionError::Line(index))
     })
 }
 

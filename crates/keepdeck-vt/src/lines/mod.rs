@@ -20,7 +20,8 @@ mod style;
 mod reference;
 #[cfg(test)]
 pub(crate) use tests::{
-    pack_record_body, packed_record_block, styled_two_line_record_block, two_packed_record_blocks,
+    gap_overwrite_record_block, narrowed_cluster_record_block, pack_record_body,
+    packed_record_block, styled_two_line_record_block, two_packed_record_blocks,
 };
 #[cfg(test)]
 mod tests;
@@ -67,3 +68,12 @@ pub enum Toward {
 /// longer line is stored in pieces of this many rows, each continuing the
 /// one before (a block holds at most 256 lines).
 pub(crate) const PIECE: usize = 256;
+
+/// What a line's geometry says about its layout: its cells without
+/// `WIDE_BIT`, whether it holds a unit, and the width it arrived at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LineShape {
+    pub(crate) cells: u32,
+    pub(crate) has_unit: bool,
+    pub(crate) width: u16,
+}

@@ -111,7 +111,14 @@ fn an_empty_palette_passes_from_a_real_block() {
     let mut builder = Builder::default();
     builder.push(&printed(b"", 20, 40));
     let raw = builder.close();
-    assert_eq!(crate::lines::check_sections(&raw, 1, |_| Some(0)), Ok(()));
+    assert_eq!(
+        crate::lines::check_sections(&raw, 1, |_| Some(crate::lines::LineShape {
+            cells: 0,
+            has_unit: false,
+            width: 20,
+        })),
+        Ok(())
+    );
 }
 
 #[test]

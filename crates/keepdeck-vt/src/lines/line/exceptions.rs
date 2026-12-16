@@ -6,7 +6,7 @@ pub(super) const UNIT: u8 = 2;
 pub(super) const GAP: u8 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ExceptionError {
+pub(crate) enum ExceptionError {
     Truncated,
     UnknownKind,
     Narrowing,

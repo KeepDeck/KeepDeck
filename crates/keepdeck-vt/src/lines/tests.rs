@@ -1245,6 +1245,25 @@ pub(crate) fn styled_two_line_record_block() -> (Vec<u8>, Vec<u8>, Vec<GeometryL
     )
 }
 
+fn record_block_from_rows(rows: &[Row]) -> (Vec<u8>, Vec<u8>, Vec<GeometryLine>) {
+    let mut builder = Builder::default();
+    let header = builder.push(rows);
+    let body = builder.close();
+    let raw = body.to_vec();
+    let packed = pack_record_body(body.to_vec());
+    (raw, packed, vec![GeometryLine::from(&header)])
+}
+
+pub(crate) fn narrowed_cluster_record_block() -> (Vec<u8>, Vec<u8>, Vec<GeometryLine>) {
+    let mut em = emulator(80, 8, 100, "aकोःb\r\n".as_bytes());
+    em.resize(2, 8);
+    record_block_from_rows(&shown_rows(&em, 0))
+}
+
+pub(crate) fn gap_overwrite_record_block() -> (Vec<u8>, Vec<u8>, Vec<GeometryLine>) {
+    record_block_from_rows(&printed("  कोः\x1b[2;3Hz".as_bytes(), 4, 8))
+}
+
 pub(crate) fn pack_record_body(body: Vec<u8>) -> Vec<u8> {
     let job = PackJob {
         made: 1,

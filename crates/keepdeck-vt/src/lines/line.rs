@@ -33,6 +33,7 @@ mod exceptions;
 mod items;
 mod runs;
 use exceptions::{Exceptions, CLUSTER, EMPTY_RUN, GAP, UNIT};
+pub(super) use items::check_layout;
 use items::{Item, Items};
 pub(super) use runs::check_runs;
 use runs::Runs;
