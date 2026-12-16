@@ -264,20 +264,33 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
 
 #[test]
 fn style_content_errors_are_checked_even_for_unused_styles() {
-    let (offsets, mut palette) = style_palette(2);
-    let second = offsets[1] as usize;
-    palette[second] = 3;
-    let body = raw(
-        2,
-        2,
-        &offsets,
-        &palette,
-        &[[0, 0, 0], [1, 1, 1]],
-        b"x",
-        b"",
-        b"",
-    );
-    assert_eq!(check_sections(&body, 2), Err(SectionError::Style));
+    let mut builder = Builder::default();
+    builder.push(&printed(b"plain", 20, 40));
+    assert!(builder.view().palette().offsets.is_empty());
+    builder.push(&printed(b"\x1b[31mred", 20, 40));
+    assert_eq!(builder.view().palette().offsets.len(), 4);
+    assert!(!builder.view().palette().bytes.is_empty());
+
+    builder.truncate(1);
+    let raw = builder.close();
+    let original = raw.as_ref();
+    assert_eq!(check_sections(original, 1), Ok(()));
+    let view = BlockView::of(original);
+    assert_eq!(view.line(0).text, "plain");
+    assert!(view.line(0).runs.is_empty());
+    assert!(view.line(0).layout.is_empty());
+    let palette = view.palette();
+    assert_eq!(palette.offsets.len(), 4);
+    assert!(!palette.bytes.is_empty());
+    assert_eq!(palette.bytes[0], 1);
+
+    let style_at = crate::lines::HEAD + palette.offsets.len();
+    let mut bad = original.to_vec();
+    assert_eq!(bad[style_at], 1);
+    bad[style_at] = 3;
+    assert_eq!(&bad[..style_at], &original[..style_at]);
+    assert_eq!(&bad[style_at + 1..], &original[style_at + 1..]);
+    assert_eq!(check_sections(&bad, 1), Err(SectionError::Style));
 }
 
 #[test]

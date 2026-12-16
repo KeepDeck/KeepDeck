@@ -26,7 +26,7 @@
 
 use std::ops::Range;
 
-use super::numbers::{put_varint, read_u32_verified, read_varint_verified};
+use super::numbers::{put_varint, read_u32, read_varint_verified};
 use super::style::{put_style, style_cell};
 
 use crate::{Cell, CellFlags, Row};
@@ -108,25 +108,27 @@ pub(super) struct Palette<'a> {
     pub(super) bytes: &'a [u8],
 }
 
-impl Palette<'_> {
-    /// An empty cell in style `id`.
-    fn cell(&self, id: u32) -> Cell {
-        let at = usize::try_from(id)
-            .ok()
-            .and_then(|id| id.checked_mul(4))
-            .expect("a verified style id lies in the palette offsets");
-        let start = usize::try_from(read_u32_verified(self.offsets, at))
-            .expect("a verified palette offset fits usize");
-        let next = at
-            .checked_add(4)
-            .expect("a verified palette offset lies in its offsets");
+impl<'a> Palette<'a> {
+    /// The bytes of style `id`, when the palette holds its range.
+    pub(super) fn style(&self, id: u32) -> Option<&'a [u8]> {
+        let at = usize::try_from(id).ok()?.checked_mul(4)?;
+        let start = usize::try_from(read_u32(self.offsets, at).ok()?).ok()?;
+        let next = at.checked_add(4)?;
         let end = if next < self.offsets.len() {
-            usize::try_from(read_u32_verified(self.offsets, next))
-                .expect("a verified palette offset fits usize")
+            usize::try_from(read_u32(self.offsets, next).ok()?).ok()?
         } else {
             self.bytes.len()
         };
-        style_cell(&self.bytes[start..end])
+        let bytes = self.bytes;
+        bytes.get(start..end)
+    }
+
+    /// An empty cell in style `id`.
+    fn cell(&self, id: u32) -> Cell {
+        style_cell(
+            self.style(id)
+                .expect("a verified style id lies in the palette offsets"),
+        )
     }
 }
 
@@ -1034,3 +1036,6 @@ impl std::fmt::Debug for LineText<'_> {
             .finish()
     }
 }
+
+#[cfg(test)]
+mod tests;

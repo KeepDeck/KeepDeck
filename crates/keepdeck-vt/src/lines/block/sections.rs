@@ -1,3 +1,4 @@
+use super::super::line::Palette;
 use super::super::numbers::read_u32;
 use super::super::style::check_style;
 use super::{Sections, ENDS_LINE_LEN};
@@ -46,20 +47,13 @@ fn check_palette(sections: &Sections<'_>) -> Result<(), SectionError> {
     if previous.is_none() {
         return Err(SectionError::Palette);
     }
-    for (index, offset) in offsets.iter().enumerate() {
-        let start = read_u32(offset.as_slice(), 0).map_err(|_| SectionError::Palette)?;
-        let start = usize::try_from(start).map_err(|_| SectionError::Palette)?;
-        let end = match offsets.get(index + 1) {
-            Some(next) => {
-                let next = read_u32(next.as_slice(), 0).map_err(|_| SectionError::Palette)?;
-                usize::try_from(next).map_err(|_| SectionError::Palette)?
-            }
-            None => sections.palette.len(),
-        };
-        let style = sections
-            .palette
-            .get(start..end)
-            .ok_or(SectionError::Palette)?;
+    let palette = Palette {
+        offsets: sections.offsets,
+        bytes: sections.palette,
+    };
+    for id in 0..sections.styles {
+        let id = u32::try_from(id).map_err(|_| SectionError::Palette)?;
+        let style = palette.style(id).ok_or(SectionError::Palette)?;
         check_style(style).map_err(|_| SectionError::Style)?;
     }
     Ok(())
