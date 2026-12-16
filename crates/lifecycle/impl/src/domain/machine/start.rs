@@ -1995,30 +1995,36 @@ pub fn rises_moved(state: &mut State, pane: PaneId) -> bool {
 /// `revision`. A suspended one comes up by `resume`, its attempt. One coming
 /// up by the person's ask already — by that resume, for a suspended one —
 /// goes on as it is if fresh, else keeps that attempt, begun again fresh —
-/// until its launch is handed over; any other is a new attempt, the
+/// until its launch is handed over, and on facts as new as it waited for,
+/// were it held by a refusal; any other is a new attempt, the
 /// resume's or the move's. A pane neither down nor coming up so is owed
 /// nothing: a live one is not started twice.
 pub fn relocated(state: &mut State, pane: PaneId, resume: Option<RunId>, by: OpId, revision: Option<Revision>) {
     let down = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).is_some_and(|fact| fact.idle != StartIdle::Ready);
     let fresh = |row: &StartRow| matches!(row.debt, Some(Debt::Restart { mode: RestartMode::Fresh, .. }));
-    let asked = state.starts.rows.get_mut(&pane).filter(|row| asked_by_the_person(row) && resume.is_none_or(|run| row.run == run));
-    let (run, need_rev) = match asked {
+    let asked = state.starts.rows.get_mut(&pane).filter(|row| by_the_person(row) && resume.is_none_or(|run| row.run == run));
+    let (run, need_rev, wait_seq) = match asked {
         Some(row) if fresh(row) => {
             row.need_rev = row.need_rev.max(revision);
             return;
         }
-        Some(row) => (row.run, row.need_rev.max(revision)),
-        None if down => (resume.unwrap_or(RunId(by)), revision),
+        Some(row) => (row.run, row.need_rev.max(revision), row.wait_seq),
+        None if down => (resume.unwrap_or(RunId(by)), revision, None),
         None => return,
     };
     let debt = Debt::Restart { by, mode: RestartMode::Fresh };
-    let row = state.starts.rows.insert(pane, StartRow { need_rev, ..StartRow::new(run, Some(debt)) });
+    let row = state.starts.rows.insert(pane, StartRow { need_rev, wait_seq, ..StartRow::new(run, Some(debt)) });
     withdraw(state, row);
 }
 
 /// Asked up by the person — by name, or anew — and not held by a refusal.
 fn asked_by_the_person(row: &StartRow) -> bool {
-    matches!(row.debt, Some(Debt::Manual | Debt::Restart { .. })) && row.wait_seq.is_none()
+    by_the_person(row) && row.wait_seq.is_none()
+}
+
+/// Asked up by the person — by name, or anew.
+fn by_the_person(row: &StartRow) -> bool {
+    matches!(row.debt, Some(Debt::Manual | Debt::Restart { .. }))
 }
 
 /// A resume over: refused, the wake it was is dropped.

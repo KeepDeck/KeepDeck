@@ -5927,8 +5927,10 @@ fn a_start_fresh_of_a_suspended_pane_joins_the_resume_a_wake_began_before_its_mo
 fn a_start_fresh_over_a_wake_building_its_conversation_begins_that_attempt_again_fresh() {
     // On the root's team already: the move is unchanged, the conversation
     // kept. Its answer comes while the wake's plan is made — or once made,
-    // the marker cleared and its size asked.
-    for built in [false, true] {
+    // the marker cleared and its size asked, or its size refused as of
+    // facts not here yet.
+    for how in ["building", "built", "resized"] {
+        let built = how != "building";
         let mut sim = Sim::starting(start_facts());
         sim.pane_facts(3, |fact| {
             fact.idle = StartIdle::Parked;
@@ -5953,12 +5955,20 @@ fn a_start_fresh_over_a_wake_building_its_conversation_begins_that_attempt_again
             let sizes = sim.steps(3);
             assert!(matches!(&sizes[..], [due] if is_measure(&due.cmd)), "{sizes:?}");
         }
+        let seq = sim.state.starts.facts.as_ref().expect("facts").seq;
+        if how == "resized" {
+            sim.reply(|cmd| is_measure(cmd) && for_pane(cmd, 3), Outcome::Start { result: crate::domain::command::StartResult::Stale { seq: seq + 1 } });
+        }
         sim.reply(is_move, Outcome::Unchanged { revision: None });
         assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
+        if how == "resized" {
+            assert!(sim.steps(3).is_empty(), "nothing before the facts it waits for");
+            sim.pane_facts(3, |fact| fact.size_epoch += 1);
+        }
         // Its step taken back; the same attempt, its conversation let go of first.
         let clears = sim.steps(3);
-        assert!(matches!(&clears[..], [due] if matches!(due.cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, .. })), "built: {built}: {clears:?}");
-        assert_eq!(sim.row(3).map(|row| row.run), Some(run), "built: {built}");
+        assert!(matches!(&clears[..], [due] if matches!(due.cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, .. })), "{how}: {clears:?}");
+        assert_eq!(sim.row(3).map(|row| row.run), Some(run), "{how}");
         sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 3));
         sim.save();
         sim.pane_facts(3, |fact| fact.conversation = None);
@@ -5966,7 +5976,7 @@ fn a_start_fresh_over_a_wake_building_its_conversation_begins_that_attempt_again
             sim.apply(|cmd| is_probe(cmd) && for_pane(cmd, 3));
         }
         let builds = sim.steps(3);
-        assert!(matches!(&builds[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "built: {built}: {builds:?}");
+        assert!(matches!(&builds[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "{how}: {builds:?}");
     }
 }
 
