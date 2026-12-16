@@ -15,7 +15,7 @@ import type { StageArea } from "../../ipc/generated/terminal/StageArea";
 import { tileAskOf, type StageFrame } from "../../presentation/stage/frameKey";
 import { maximizedOn } from "../../presentation/stage/unhide";
 import { boxOf, deckOnDisk, quitAfter, startDeck, type Deck } from "./deck";
-import { afterMeasuresHeard, answersTo, callsOf, commandsHeard, outcomeOf, repliedTo, useHost } from "./host";
+import { afterMeasuresHeard, answersTo, callsOf, commandsHeard, commandsHeardById, outcomeOf, repliedTo, useHost } from "./host";
 import { STUB_AGENT } from "./stubPlugin";
 import { displayed, laid } from "./terminals";
 
@@ -48,6 +48,15 @@ describe("a tile's size, on the host", () => {
   const tileAsks = (mark: number, answered = false): unknown[] =>
     (answered ? repliedTo : callsOf)(host(), "arrangement_tile", mark).map((args) =>
       isJsonRecord(args) && isJsonRecord(args.ask) ? args.ask.pane : null,
+    );
+
+  /** The size inputs, as numbered, the machine asked `pane`'s first size
+   *  at from `mark` on — once each command, in the order they came. */
+  const firstMeasureEpochs = (mark: number, pane: string): number[] =>
+    commandsHeardById(host(), "measure", mark).flatMap(({ cmd }) =>
+      isJsonRecord(cmd) && isJsonRecord(cmd.target) && cmd.target.pane === pane && isJsonRecord(cmd.pass) && cmd.pass.kind === "before" && typeof cmd.epoch === "number"
+        ? [cmd.epoch]
+        : [],
     );
 
   /** The grid the tile door gives `paneId`'s tile now, as the page asks it:
@@ -191,26 +200,23 @@ describe("a tile's size, on the host", () => {
     const mark = host().tape.length;
     await d.workspaceUp();
     const lead = await d.addAgent({ role: "lead" });
-    const leadAsks = () => tileAsks(mark).filter((pane) => pane === lead).length;
-    // Each move of what the lead's first size waits on, as the page numbers
-    // it: the window's phase, the stage's measure, the arrangement's word,
-    // and its tile in its team's frame.
-    const leadMoves = () => d.runtime.orchestrator.startFacts.sizeEpoch(lead) ?? 0;
     await host().until("the tile door answered for the lead", () => tileAsks(mark, true).includes(lead), 15_000);
-    // The lead's size is asked again only once a fact it waits on moved:
-    // not at once on the answer…
-    expect(leadAsks()).toBeLessThanOrEqual(1 + leadMoves());
-    const [askedThen, movedThen] = [leadAsks(), leadMoves()];
-    // …nor when a member joins more than what its tile is counted from
-    // moved. The pass that asks for the impl passes the lead too.
+    // A member joins: the lead's tile in its team's frame moves, and the
+    // arrangement's word after it. The pass that asks for the impl passes
+    // the lead too.
     const impl = await d.addAgent({ role: "impl", team: d.pane(lead).team.teamId });
-    await host().until("the tile door was asked for the impl", () => tileAsks(mark).includes(impl), 15_000);
-    expect(leadAsks() - askedThen).toBeLessThanOrEqual(leadMoves() - movedThen);
     await host().until("the tile door answered for the impl", () => tileAsks(mark, true).includes(impl), 15_000);
+    // The lead's size is asked again only once a fact it waits on moved:
+    // never twice on the same facts — not at once on the answer, nor on a
+    // move of the deck its tile is not counted from.
+    const epochs = firstMeasureEpochs(mark, lead);
+    expect(epochs.length).toBeGreaterThan(0);
+    expect(epochs.filter((epoch, at) => at > 0 && epoch <= epochs[at - 1]), `asked again on the same facts: ${JSON.stringify(epochs)}`).toEqual([]);
     // The door's word: each size waits for the stage's measure. Nothing
     // was let in, nothing started.
     const answers = answersTo(host(), "arrangement_tile", mark);
     expect(answers).toEqual(answers.map(() => ({ kind: "notYet", missing: { kind: "area" } })));
+    expect(afterMeasuresHeard(host(), mark)).toEqual([]);
     expect(commandsHeard(host(), "openPane", mark)).toEqual([]);
     expect(callsOf(host(), "pty_open", mark)).toEqual([]);
     expect([d.slot(lead), d.slot(impl), d.launches(lead), d.launches(impl)]).toEqual(["none", "none", [], []]);
