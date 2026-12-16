@@ -15,7 +15,7 @@ import type { StageArea } from "../../ipc/generated/terminal/StageArea";
 import { tileAskOf, type StageFrame } from "../../presentation/stage/frameKey";
 import { maximizedOn } from "../../presentation/stage/unhide";
 import { boxOf, deckOnDisk, quitAfter, startDeck, type Deck } from "./deck";
-import { afterMeasuresHeard, answersTo, callsOf, commandsHeard, outcomeOf, repliedTo, useHost } from "./host";
+import { afterMeasuresHeard, answersTo, callsOf, commandsHeard, commandsHeardById, outcomeOf, repliedTo, useHost } from "./host";
 import { STUB_AGENT } from "./stubPlugin";
 import { displayed, laid } from "./terminals";
 
@@ -48,6 +48,16 @@ describe("a tile's size, on the host", () => {
   const tileAsks = (mark: number, answered = false): unknown[] =>
     (answered ? repliedTo : callsOf)(host(), "arrangement_tile", mark).map((args) =>
       isJsonRecord(args) && isJsonRecord(args.ask) ? args.ask.pane : null,
+    );
+
+  /** The machine's first measures of `pane`'s size from `mark` on — once
+   *  each command, in the order they came: the plan each is for, and the
+   *  size inputs, as numbered, it was asked at. */
+  const firstMeasures = (mark: number, pane: string): { plan: string; epoch: number }[] =>
+    commandsHeardById(host(), "measure", mark).flatMap(({ cmd }) =>
+      isJsonRecord(cmd) && isJsonRecord(cmd.target) && cmd.target.pane === pane && isJsonRecord(cmd.pass) && cmd.pass.kind === "before" && typeof cmd.epoch === "number"
+        ? [{ plan: JSON.stringify(cmd.plan), epoch: cmd.epoch }]
+        : [],
     );
 
   /** The grid the tile door gives `paneId`'s tile now, as the page asks it:
@@ -188,40 +198,43 @@ describe("a tile's size, on the host", () => {
 
   it("asks no lease for a pane while the stage is not measured, asks its size again only when a fact it waits on moved, and starts it in its tile's size once measured", async () => {
     const d = (deck = await startDeck(host(), { sizes: true }, { measured: false, lay: "tiles" }));
-    // Each move of a fact a first size waits on, as the page hears it.
-    let moved = 0;
-    const count = () => (moved += 1);
-    const stops = [d.runtime.windowPhase.subscribe(count), d.runtime.stageMeasure.subscribe(count), d.runtime.arrangementFeed.subscribe(count)];
-    try {
-      const mark = host().tape.length;
-      await d.workspaceUp();
-      const lead = await d.addAgent({ role: "lead" });
-      const leadAsks = () => tileAsks(mark).filter((pane) => pane === lead).length;
-      await host().until("the tile door answered for the lead", () => tileAsks(mark, true).includes(lead), 15_000);
-      // The lead's size is asked again only once a fact it waits on moved:
-      // not at once on the answer…
-      expect(leadAsks()).toBeLessThanOrEqual(1 + moved);
-      const [askedThen, movedThen] = [leadAsks(), moved];
-      // …nor when a member joins: the deck moves, no fact the lead's size
-      // waits on. The pass that asks for the impl passes the lead too.
-      const impl = await d.addAgent({ role: "impl", team: d.pane(lead).team.teamId });
-      await host().until("the tile door was asked for the impl", () => tileAsks(mark).includes(impl), 15_000);
-      expect(leadAsks() - askedThen).toBeLessThanOrEqual(moved - movedThen);
-      await host().until("the tile door answered for the impl", () => tileAsks(mark, true).includes(impl), 15_000);
-      // The door's word: each size waits for the stage's measure. Nothing
-      // was let in, nothing started.
-      const answers = answersTo(host(), "arrangement_tile", mark);
-      expect(answers).toEqual(answers.map(() => ({ kind: "notYet", missing: { kind: "area" } })));
-      expect(commandsHeard(host(), "openPane", mark)).toEqual([]);
-      expect(callsOf(host(), "pty_open", mark)).toEqual([]);
-      expect([d.slot(lead), d.slot(impl), d.launches(lead), d.launches(impl)]).toEqual(["none", "none", [], []]);
+    const mark = host().tape.length;
+    await d.workspaceUp();
+    const lead = await d.addAgent({ role: "lead" });
+    await host().until("the tile door answered for the lead", () => tileAsks(mark, true).includes(lead), 15_000);
+    // A member joins: the lead's tile in its team's frame moves, and the
+    // arrangement's word after it. The pass that asks for the impl passes
+    // the lead too.
+    const impl = await d.addAgent({ role: "impl", team: d.pane(lead).team.teamId });
+    await host().until("the tile door answered for the impl", () => tileAsks(mark, true).includes(impl), 15_000);
+    await host().until("the machine took the newest facts and asks nothing", () => d.factsTaken() && d.settled(), 15_000);
+    // The lead's size is asked again only once a fact it waits on moved:
+    // for one plan, never twice on the same size inputs — not at once on
+    // the answer, nor on a move of the deck its tile is not counted from;
+    // a plan built anew is measured anew. Nor is the tile door asked for
+    // it more often than the machine measured it.
+    const measures = firstMeasures(mark, lead);
+    expect(measures.length).toBeGreaterThan(0);
+    const last = new Map<string, number>();
+    const again = measures.filter(({ plan, epoch }) => {
+      const before = last.get(plan);
+      last.set(plan, epoch);
+      return before !== undefined && epoch <= before;
+    });
+    expect(again, `asked again on the same facts: ${JSON.stringify(measures)}`).toEqual([]);
+    expect(tileAsks(mark).filter((pane) => pane === lead).length).toBeLessThanOrEqual(measures.length);
+    // The door's word: each size waits for the stage's measure. Nothing
+    // was let in, nothing started.
+    const answers = answersTo(host(), "arrangement_tile", mark);
+    expect(answers).toEqual(answers.map(() => ({ kind: "notYet", missing: { kind: "area" } })));
+    expect(afterMeasuresHeard(host(), mark)).toEqual([]);
+    expect(commandsHeard(host(), "openPane", mark)).toEqual([]);
+    expect(callsOf(host(), "pty_open", mark)).toEqual([]);
+    expect([d.slot(lead), d.slot(impl), d.launches(lead), d.launches(impl)]).toEqual(["none", "none", [], []]);
 
-      d.runtime.stageMeasure.set(measured(d));
-      await startedInItsTile(d, lead);
-      await startedInItsTile(d, impl);
-    } finally {
-      for (const stop of stops) stop();
-    }
+    d.runtime.stageMeasure.set(measured(d));
+    await startedInItsTile(d, lead);
+    await startedInItsTile(d, impl);
   });
 
   /** The machine's second measure of a pane's size — the one under its
