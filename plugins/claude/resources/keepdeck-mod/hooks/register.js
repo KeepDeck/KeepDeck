@@ -31,10 +31,15 @@
  */
 import { createWire, ENVELOPE_URL, parseBridge } from "./keepdeck-wire.js";
 
-/** @typedef {{ process: { run: (argv: string[], options?: { timeoutMs: number }) => Promise<{ stdout: string, exitCode: number }> }, http: { fetch: (url: string, init: { method: string, headers: Record<string, string>, body: string, socketPath: string }) => Promise<{ status: number, text: string }> }, fs: { exists: (path: string) => Promise<boolean> }, prompt: { submit: (input: { text: string }) => Promise<unknown>, read: () => Promise<unknown> }, env: { get: (name: string) => Promise<string | undefined> }, clock: { every: (ms: number, tick: () => Promise<void>) => unknown } }} ModContext */
+/** @typedef {{ process: { run: (argv: string[], options: { cwd: string, timeoutMs: number }) => Promise<{ stdout: string, exitCode: number }> }, http: { fetch: (url: string, init: { method: string, headers: Record<string, string>, body: string, socketPath: string }) => Promise<{ status: number, text: string }> }, fs: { exists: (path: string) => Promise<boolean> }, prompt: { submit: (input: { text: string }) => Promise<unknown>, read: () => Promise<unknown> }, env: { get: (name: string) => Promise<string | undefined> }, clock: { every: (ms: number, tick: () => Promise<void>) => unknown } }} ModContext */
 /** @typedef {{ reason?: string, turnId?: string, agentId?: string, door?: string, origin?: { kind?: string }, message?: { type?: string, isMeta?: boolean } }} ModEvent */
 /** @typedef {{ v: number, type: string, paneId: string, token: string, payload: Record<string, unknown> }} Envelope */
 /** @typedef {{ publish: (envelope: Envelope) => Promise<{ accepted: boolean }>, makeEnvelope: (type: string, payload: Record<string, unknown>) => Envelope }} Wire */
+
+// Claude defaults to the session's last directory. Removing a temporary
+// worktree would then prevent even /bin/sh from starting. Both helpers
+// can run from / because the bridge supplies an absolute doorbell path.
+const SHELL_OPTIONS = { cwd: "/", timeoutMs: 2000 };
 
 /** Which process is reporting: the process GROUP of this claude, measured the
  * way the hook reporters measure it (resources/reporters/lib/
@@ -44,9 +49,7 @@ import { createWire, ENVELOPE_URL, parseBridge } from "./keepdeck-wire.js";
  */
 async function processGroup($) {
   try {
-    const run = await $.process.run(["/bin/sh", "-c", "ps -o pgid= -p $PPID"], {
-      timeoutMs: 2000,
-    });
+    const run = await $.process.run(["/bin/sh", "-c", "ps -o pgid= -p $PPID"], SHELL_OPTIONS);
     const group = run.stdout.trim();
     return /^[0-9]+$/.test(group) ? group : null;
   } catch {
@@ -113,7 +116,7 @@ const DOORBELL_POLL_MS = 100;
 async function takeDoorbell($, path) {
   const run = await $.process.run(
     ["/bin/sh", "-c", 'mv -- "$1" "$1.taken.$$" && rm -f -- "$1.taken.$$"', "sh", path],
-    { timeoutMs: 2000 },
+    SHELL_OPTIONS,
   );
   return run.exitCode === 0;
 }

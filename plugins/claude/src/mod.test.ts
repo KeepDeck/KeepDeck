@@ -1,23 +1,27 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import { describe, expect, it } from "vitest";
 // The Mod exactly as claude loads it — plain JS beside its copy of the wire.
 import { register } from "../resources/keepdeck-mod/hooks/register.js";
 import { MOD_COMPLETE_EVENT, MOD_INTERRUPT_EVENT, MOD_PROMPT_ACCEPTED_EVENT } from "./status";
 import { present, recordOf, stringOf } from "@keepdeck/plugin-api/testing";
 
-const BRIDGE = JSON.stringify({
+const BRIDGE = {
   v: 3,
   dir: "/run/p-1",
   pane: "p-1",
   token: "secret",
   socket: "/home/bridge/a1b2c",
-});
+};
 
 type Handler = Parameters<Parameters<typeof register>[0]>[1];
 
 /** The Mod registered against a fake claude: its handlers by event, and a
  * `$` whose env, process and HTTP the test controls. */
 function loaded({
-  bridge = BRIDGE as string | null,
+  bridge = JSON.stringify(BRIDGE) as string | null,
   pgid = "4021\n",
   status = 204,
 } = {}) {
@@ -336,6 +340,46 @@ describe("KeepDeck's claude Mod", () => {
     // Taken down: the next tick does not ring again.
     for (const timer of mod.timers) await timer.tick();
     expect(mod.submitted).toHaveLength(1);
+  });
+
+  it("can identify the process on a Mod reload even when the session directory is gone", async () => {
+    const mod = loaded();
+    const run = mod.$.process.run;
+    mod.$.process.run = async (argv, options?: { cwd?: string }) => {
+      if (!options?.cwd || !isAbsolute(options.cwd)) throw new Error("session directory gone");
+      return run(argv);
+    };
+    await mod.fire("session.start", {});
+    expect(mod.posted.map(({ envelope }) => envelope.type)).toEqual(["companion.hello"]);
+  });
+
+  it("takes a real ring once after the worktree Claude entered has been removed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kd claude "));
+    try {
+      const session = join(dir, "worktree");
+      mkdirSync(session);
+      const mod = loaded({ bridge: JSON.stringify({ ...BRIDGE, dir }) });
+      mod.$.fs.exists = async (path) => existsSync(path);
+      // Like Claude, default each child to the session's last working directory.
+      mod.$.process.run = async (argv, options?: { cwd?: string }) => {
+        const stdout = execFileSync(present(argv[0], "executable"), argv.slice(1), {
+          cwd: options?.cwd ?? session,
+          encoding: "utf8",
+        });
+        return { exitCode: 0, stdout, stderr: "" };
+      };
+      await mod.fire("session.start", {});
+      const { tick } = present(mod.timers[0], "doorbell poller");
+      rmdirSync(session);
+      const path = join(dir, "mail.wake");
+      writeFileSync(path, "");
+      await tick();
+      await tick();
+      expect(mod.submitted).toHaveLength(1);
+      expect(existsSync(path)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("tells the deck when claude would not start the turn, and why — and only then", async () => {
