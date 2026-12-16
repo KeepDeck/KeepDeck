@@ -197,7 +197,7 @@ its text by the feeder first. Then, on the feeder's thread:
 
 The app (`src-tauri/src/terminal_core`) builds the window's terminals at
 the page's first claim, in the page's theme, each screen keeping
-`HISTORY_ROWS` (10 000) rows of history, and links them to the rest:
+`HISTORY_ROWS` (100 000) rows of history, and links them to the rest:
 
 - **A Pane session's output** is read into its terminal: the app's
   terminals are the PTY feature's screens. The terminal writes its program

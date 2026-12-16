@@ -313,6 +313,11 @@ const DECK_MIGRATIONS: Record<number, Migration> = {
  *       naming no workspace. An older reader keeps its own default.
  * 28 — − defaultAgent. The member dialog suggests an agent from the
  *       workspace and the catalog. A saved global choice is consumed.
+ * 29 — the scrollback depth is now 10 000..1 000 000, default 100 000, and
+ *       every choice made under the old 1 000..200 000 range is reset once:
+ *       a pre-29 document's stored `scrollback` is consumed (not degraded)
+ *       whatever its value, so the new default applies until the person
+ *       chooses again at revision 29. Other settings are untouched.
  *
  * No ladder: the document is per-key tolerant (independent facts,
  * hand-editable), which IS its migration mechanism while changes stay
@@ -320,8 +325,30 @@ const DECK_MIGRATIONS: Record<number, Migration> = {
  * step that changes a field's meaning gets a `migrateSettingsFromV*toV*`
  * here, a ladder like the deck's, and a raised floor.
  */
-export const SETTINGS_VERSION = 28;
+export const SETTINGS_VERSION = 29;
 export const SETTINGS_MIN_READER = 1;
+
+/** The revision that first wrote the 10 000..1 000 000 scrollback range; a
+ * fixed threshold, not SETTINGS_VERSION, so a later bump of the current
+ * revision never resets a choice made after the range changed. */
+const SCROLLBACK_RANGE_SINCE = 29;
+
+/**
+ * `settings.json` v29's one-time reset of the stored scrollback depth. A
+ * document written before that revision (or unstamped) had its value
+ * interpreted in the old 1 000..200 000 range and must start at the new
+ * 100 000 default; it is consumed like a retired key — read for nothing,
+ * never reported as a discarded value. A document at that revision or a
+ * newer one keeps its choice, so a value picked after the update survives
+ * every later save and launch.
+ */
+export function migrateSettings(raw: RawDoc): RawDoc {
+  const version = raw.version;
+  if (typeof version === "number" && version >= SCROLLBACK_RANGE_SINCE) return raw;
+  if (!("scrollback" in raw)) return raw;
+  const { scrollback: _retired, ...rest } = raw;
+  return rest;
+}
 
 /** The file's effective compatibility floor: what it declares, else its own
  * revision (files from before the floor existed can only promise "a reader

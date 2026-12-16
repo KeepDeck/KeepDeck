@@ -72,7 +72,7 @@ pub const INPUT_SETTLE: Duration = Duration::from_millis(1500);
 
 /// How many rows of history a screen keeps until the setting says
 /// otherwise.
-pub const HISTORY_ROWS: usize = 10_000;
+pub const HISTORY_ROWS: usize = 100_000;
 
 /// A terminal's size in cells: the terminal's api holds it, as other
 /// features count it too.

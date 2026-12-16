@@ -22,7 +22,7 @@ describe("a load reports what it discarded", () => {
     expect(
       report(
         JSON.stringify({
-          version: 9,
+          version: 29,
           scrollback: "lots", // not a number
           dockMode: "sideways", // outside the allow-list
           artifacts: true, // fine

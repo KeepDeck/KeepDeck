@@ -84,10 +84,13 @@ describe("DEFAULT_SETTINGS", () => {
 
 describe("clampScrollback", () => {
   it("keeps in-range values and pulls the rest to the nearest bound", () => {
+    expect(SCROLLBACK_MIN).toBe(10_000);
+    expect(SCROLLBACK_MAX).toBe(1_000_000);
     expect(clampScrollback(10_000)).toBe(10_000);
+    expect(clampScrollback(1_000_000)).toBe(1_000_000);
     expect(clampScrollback(5)).toBe(SCROLLBACK_MIN);
     expect(clampScrollback(1e9)).toBe(SCROLLBACK_MAX);
-    expect(clampScrollback(2000.7)).toBe(2001);
+    expect(clampScrollback(20_000.7)).toBe(20_001);
   });
 });
 
