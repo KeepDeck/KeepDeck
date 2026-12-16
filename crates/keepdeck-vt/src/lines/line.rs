@@ -27,6 +27,8 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use super::numbers::{put_varint, read_u32_verified, read_varint_verified};
+
 use crate::{Cell, CellFlags, Row, TermColor};
 
 /// The flags a stored style keeps: a cell's place in a unit is the layout's.
@@ -112,46 +114,22 @@ pub(super) struct Palette<'a> {
 impl Palette<'_> {
     /// An empty cell in style `id`.
     fn cell(&self, id: u32) -> Cell {
-        let at = id as usize * 4;
-        let start = read_u32(self.offsets, at) as usize;
-        let end = if at + 4 < self.offsets.len() {
-            read_u32(self.offsets, at + 4) as usize
+        let at = usize::try_from(id)
+            .ok()
+            .and_then(|id| id.checked_mul(4))
+            .expect("a verified style id lies in the palette offsets");
+        let start = usize::try_from(read_u32_verified(self.offsets, at))
+            .expect("a verified palette offset fits usize");
+        let next = at
+            .checked_add(4)
+            .expect("a verified palette offset lies in its offsets");
+        let end = if next < self.offsets.len() {
+            usize::try_from(read_u32_verified(self.offsets, next))
+                .expect("a verified palette offset fits usize")
         } else {
             self.bytes.len()
         };
         style_cell(&self.bytes[start..end])
-    }
-}
-
-pub(super) fn read_u32(bytes: &[u8], at: usize) -> u32 {
-    let mut word = [0; 4];
-    word.copy_from_slice(&bytes[at..at + 4]);
-    u32::from_le_bytes(word)
-}
-
-pub(super) fn put_varint(out: &mut Vec<u8>, mut value: u64) {
-    loop {
-        let byte = (value & 0x7f) as u8;
-        value >>= 7;
-        if value == 0 {
-            out.push(byte);
-            return;
-        }
-        out.push(byte | 0x80);
-    }
-}
-
-pub(super) fn varint(bytes: &[u8], at: &mut usize) -> u64 {
-    let mut value = 0;
-    let mut shift = 0;
-    loop {
-        let byte = bytes[*at];
-        *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return value;
-        }
-        shift += 7;
     }
 }
 
@@ -240,7 +218,9 @@ fn style_cell(bytes: &[u8]) -> Cell {
     at += 2;
     at += 1;
     let underline = (bytes[at - 1] == 1).then(|| read_color(bytes, &mut at));
-    let link = match varint(bytes, &mut at) as usize {
+    let len = usize::try_from(read_varint_verified(bytes, &mut at))
+        .expect("a verified link length fits usize");
+    let link = match len {
         0 => None,
         len => {
             let link =
@@ -660,12 +640,15 @@ impl Iterator for Exceptions<'_> {
         if self.pos >= self.bytes.len() {
             return None;
         }
-        self.at += varint(self.bytes, &mut self.pos) as u32;
+        self.at += u32::try_from(read_varint_verified(self.bytes, &mut self.pos))
+            .expect("a verified exception offset fits u32");
         let kind = self.bytes[self.pos];
         self.pos += 1;
-        let value = varint(self.bytes, &mut self.pos) as u32;
+        let value = u32::try_from(read_varint_verified(self.bytes, &mut self.pos))
+            .expect("a verified exception value fits u32");
         let style = if kind == GAP {
-            varint(self.bytes, &mut self.pos) as u32
+            u32::try_from(read_varint_verified(self.bytes, &mut self.pos))
+                .expect("a verified exception style fits u32")
         } else {
             0
         };
@@ -816,9 +799,14 @@ impl<'a> Runs<'a> {
             (self.start, self.end) = (u32::MAX, u32::MAX);
             return;
         }
-        self.start = self.end + varint(self.bytes, &mut self.pos) as u32;
-        self.end = self.start + varint(self.bytes, &mut self.pos) as u32;
-        self.id = varint(self.bytes, &mut self.pos) as u32;
+        self.start = self.end
+            + u32::try_from(read_varint_verified(self.bytes, &mut self.pos))
+                .expect("a verified run gap fits u32");
+        self.end = self.start
+            + u32::try_from(read_varint_verified(self.bytes, &mut self.pos))
+                .expect("a verified run length fits u32");
+        self.id = u32::try_from(read_varint_verified(self.bytes, &mut self.pos))
+            .expect("a verified run style fits u32");
     }
 
     /// The style id of cell `at`, `None` for the default; `at` never goes

@@ -11,7 +11,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::line::{encode, read_u32, Encoded, LineHeader, Palette, Sink};
+use super::line::{encode, Encoded, LineHeader, Palette, Sink};
+use super::numbers::{read_u32, read_u32_verified};
 use crate::Row;
 
 mod sections;
@@ -145,12 +146,6 @@ struct Sections<'a> {
     layout: &'a [u8],
 }
 
-fn read_word(bytes: &[u8], at: usize) -> Option<u32> {
-    let end = at.checked_add(4)?;
-    let word = bytes.get(at..end)?;
-    Some(u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
-}
-
 fn cut<'a>(body: &'a [u8], at: &mut usize, len: usize) -> Option<&'a [u8]> {
     let end = at.checked_add(len)?;
     let part = body.get(*at..end)?;
@@ -164,7 +159,7 @@ impl<'a> Sections<'a> {
             return None;
         }
         let word = |at: usize| -> Option<usize> {
-            let value = read_word(body, at.checked_mul(4)?)?;
+            let value = read_u32(body, at.checked_mul(4)?).ok()?;
             usize::try_from(value).ok()
         };
         let lines = word(0)?;
@@ -230,11 +225,11 @@ impl<'a> BlockView<'a> {
             return (0, 0, 0);
         }
         let at = (index - 1) * ENDS_LINE_LEN;
-        (
-            read_u32(self.ends, at) as usize,
-            read_u32(self.ends, at + 4) as usize,
-            read_u32(self.ends, at + 8) as usize,
-        )
+        let word = |at: usize| {
+            usize::try_from(read_u32_verified(self.ends, at))
+                .expect("a verified line end fits usize")
+        };
+        (word(at), word(at + 4), word(at + 8))
     }
 
     /// Line `index`'s bytes.

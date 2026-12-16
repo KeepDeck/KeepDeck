@@ -1,4 +1,5 @@
-use super::{read_word, Sections, ENDS_LINE_LEN};
+use super::super::numbers::read_u32;
+use super::{Sections, ENDS_LINE_LEN};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SectionError {
@@ -30,7 +31,7 @@ fn check_palette(sections: &Sections<'_>) -> Result<(), SectionError> {
     }
     let mut previous = None;
     for offset in sections.offsets.as_chunks::<4>().0 {
-        let offset = u32::from_le_bytes(*offset);
+        let offset = read_u32(offset.as_slice(), 0).map_err(|_| SectionError::Palette)?;
         if previous.map_or(offset != 0, |previous| offset <= previous) {
             return Err(SectionError::Palette);
         }
@@ -51,9 +52,9 @@ fn check_lines(sections: &Sections<'_>) -> Result<(), SectionError> {
     let mut layout_at = 0;
     for ends in sections.ends.as_chunks::<ENDS_LINE_LEN>().0 {
         let ends = ends.as_slice();
-        let text_end = read_word(ends, 0).ok_or(SectionError::Ends)?;
-        let runs_end = read_word(ends, 4).ok_or(SectionError::Ends)?;
-        let layout_end = read_word(ends, 8).ok_or(SectionError::Ends)?;
+        let text_end = read_u32(ends, 0).map_err(|_| SectionError::Ends)?;
+        let runs_end = read_u32(ends, 4).map_err(|_| SectionError::Ends)?;
+        let layout_end = read_u32(ends, 8).map_err(|_| SectionError::Ends)?;
         let text_end = usize::try_from(text_end).map_err(|_| SectionError::Ends)?;
         let runs_end = usize::try_from(runs_end).map_err(|_| SectionError::Ends)?;
         let layout_end = usize::try_from(layout_end).map_err(|_| SectionError::Ends)?;
