@@ -80,7 +80,7 @@ fn store_finish_spill_records_descriptor_and_check_validates_it() {
     assert_eq!(record.reserve, reserve);
     assert_eq!(record.descriptor.id, reserve.id);
     assert_eq!(record.descriptor.base, block.base);
-    assert_eq!(usize::from(record.descriptor.lines), block.headers.len());
+    assert_eq!(usize::from(record.descriptor.lines), block.len());
     assert!(matches!(block.body, Body::Packed(_)));
     store.check().expect("the recorded store is valid");
     drop(job);

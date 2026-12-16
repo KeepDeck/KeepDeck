@@ -28,7 +28,8 @@ fn packed_body(block: &Block) -> &[u8] {
 }
 
 fn check_block_record(block: &Block, id: u64, raw: &[u8], rows: &[Vec<Row>]) {
-    let geometry_lines: Vec<GeometryLine> = block.headers.iter().map(GeometryLine::from).collect();
+    let geometry_lines: Vec<GeometryLine> =
+        block.headers().iter().map(GeometryLine::from).collect();
     let body = packed_body(block);
     let parts = record_parts(id, block.base, &geometry_lines, body).expect("parts");
     assert_eq!(parts.body().as_ptr(), body.as_ptr());
@@ -36,7 +37,7 @@ fn check_block_record(block: &Block, id: u64, raw: &[u8], rows: &[Vec<Row>]) {
     assert_eq!(parts.descriptor().base, block.base);
     assert_eq!(
         parts.descriptor().lines,
-        u16::try_from(block.headers.len()).expect("line count")
+        u16::try_from(block.len()).expect("line count")
     );
     assert_eq!(
         usize::try_from(parts.descriptor().raw_len).expect("raw length"),
@@ -49,8 +50,8 @@ fn check_block_record(block: &Block, id: u64, raw: &[u8], rows: &[Vec<Row>]) {
     assert_eq!(loaded.id(), id);
     assert_eq!(loaded.base(), block.base);
     assert_eq!(loaded.as_bytes(), raw);
-    assert_eq!(geometry.lines().len(), block.headers.len());
-    for (index, header) in block.headers.iter().enumerate() {
+    assert_eq!(geometry.lines().len(), block.len());
+    for (index, header) in block.headers().iter().enumerate() {
         assert_restored(&rows[index], loaded.as_bytes(), index, header);
     }
 }
@@ -89,17 +90,14 @@ fn packed_block_records_full_body_through_trimmed_window() {
     assert_eq!(store.blocks.len(), 2, "two real blocks");
     assert_eq!(store.blocks[0].base, 0);
     assert_eq!(store.blocks[1].base, 256);
-    assert_eq!(store.blocks[1].headers.len(), 256);
-    assert_ne!(
-        store.blocks[1].headers[1].arrival,
-        store.blocks[1].headers[0].arrival
-    );
+    assert_eq!(store.blocks[1].len(), 256);
+    assert_ne!(store.blocks[1].arrival(1), store.blocks[1].arrival(0));
     let neighbor_raw = match &store.blocks[0].body {
         Body::Closed(bytes) => bytes.to_vec(),
         _ => panic!("the first block closed"),
     };
     let saved_base = store.blocks[1].base;
-    let saved_headers = store.blocks[1].headers.clone();
+    let saved_headers = store.blocks[1].headers().to_vec();
     let saved_raw = match &store.blocks[1].body {
         Body::Closed(bytes) => bytes.to_vec(),
         _ => panic!("the selected block closed"),
@@ -119,7 +117,7 @@ fn packed_block_records_full_body_through_trimmed_window() {
     let packed_ptr = packed_body(&store.blocks[1]).as_ptr();
     let packed_before = packed_body(&store.blocks[1]).to_vec();
     assert_eq!(store.blocks[1].base, saved_base);
-    assert_eq!(store.blocks[1].headers, saved_headers);
+    assert_eq!(store.blocks[1].headers(), saved_headers.as_slice());
 
     check_block_record(&store.blocks[1], ID, &saved_raw, &selected_rows);
     assert_eq!(store.blocks.len(), 2);
@@ -131,9 +129,8 @@ fn packed_block_records_full_body_through_trimmed_window() {
     assert_eq!(store.blocks[1].front, 0);
     assert_eq!(store.blocks[1].end, 255);
 
-    let kept_arrival: u64 = saved_headers[1..255]
-        .iter()
-        .map(|header| u64::from(header.arrival))
+    let kept_arrival: u64 = (1..255)
+        .map(|index| u64::from(store.blocks[1].arrival(index)))
         .sum();
     store.set_limit(usize::try_from(kept_arrival).expect("arrival limit"));
     assert_eq!(store.fit(0), 0);
@@ -142,11 +139,11 @@ fn packed_block_records_full_body_through_trimmed_window() {
     assert_eq!(trimmed.base, saved_base);
     assert_eq!(trimmed.front, 1);
     assert_eq!(trimmed.end, 255);
-    assert_eq!(trimmed.headers.len(), 256);
+    assert_eq!(trimmed.len(), 256);
     assert!(matches!(trimmed.body, Body::Packed(_)));
     assert_eq!(packed_body(trimmed).as_ptr(), packed_ptr);
     assert_eq!(packed_body(trimmed), packed_before.as_slice());
-    assert_eq!(trimmed.headers, saved_headers);
+    assert_eq!(trimmed.headers(), saved_headers.as_slice());
     assert_eq!(store.lines(), 254);
     assert_eq!(store.first(), Some(saved_base + 1));
     assert!(!store.holds(saved_base));
@@ -195,7 +192,7 @@ fn packed_block_records_full_body_through_trimmed_window() {
     let block = &store.blocks[0];
     assert_eq!(block.front, 1);
     assert_eq!(block.end, 255);
-    assert_eq!(block.headers, saved_headers);
+    assert_eq!(block.headers(), saved_headers.as_slice());
     assert_eq!(packed_body(block).as_ptr(), packed_ptr);
     assert_eq!(packed_body(block), packed_before.as_slice());
     check_block_record(&store.blocks[0], ID, &saved_raw, &selected_rows);

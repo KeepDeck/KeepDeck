@@ -14,7 +14,7 @@ use std::sync::Arc;
 use super::line::{encode, rows_at, Encoded, LineHeader, Palette, Shape, Sink};
 use super::numbers::{read_u32, read_u32_verified};
 use super::pack::{Cache, Packed, Unpacked};
-use super::{Descriptor, Reserve};
+use super::{Descriptor, GeometryLine, Reserve};
 use crate::Row;
 
 mod sections;
@@ -288,7 +288,7 @@ pub(super) struct Block {
     pub(super) out: bool,
     pub(super) front: usize,
     pub(super) end: usize,
-    pub(super) headers: Vec<LineHeader>,
+    headers: Vec<LineHeader>,
     /// The held lines' rows at the store's width.
     pub(super) rows: u64,
     /// Their rows at one other width, as last counted.
@@ -337,6 +337,34 @@ impl Block {
     /// The size of the whole original record: every line, held or not.
     pub(super) fn len(&self) -> usize {
         self.headers.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn headers(&self) -> &[LineHeader] {
+        &self.headers
+    }
+
+    /// The full original geometry and packed body, when this block is packed:
+    /// every line in `0..len()`, including lines outside `front..end`.
+    pub(super) fn spill_parts(&self) -> Option<(Box<[GeometryLine]>, Arc<Packed>)> {
+        let Body::Packed(packed) = &self.body else {
+            return None;
+        };
+        let geometry = self
+            .headers
+            .iter()
+            .map(GeometryLine::from)
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        Some((geometry, Arc::clone(packed)))
+    }
+
+    /// Whether this block holds the packed record `descriptor` describes:
+    /// its base, full line count and packed body.
+    pub(super) fn accepts(&self, descriptor: &Descriptor) -> bool {
+        descriptor.base == self.base
+            && usize::from(descriptor.lines) == self.len()
+            && matches!(self.body, Body::Packed(_))
     }
 
     /// Line `index`'s hash, for `index` in `0..self.len()`.

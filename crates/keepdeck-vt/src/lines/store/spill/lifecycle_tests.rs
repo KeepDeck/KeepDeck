@@ -180,7 +180,7 @@ fn taken_job_records_the_full_block_after_front_trim_in_store() {
     let block = &store.blocks[0];
     assert_eq!(block.base, 0);
     assert_eq!(block.front, 1);
-    assert_eq!(block.headers.len(), 256);
+    assert_eq!(block.len(), 256);
     let record = block.record.as_ref().expect("record on full block");
     assert_eq!(record.descriptor.base, 0);
     assert_eq!(usize::from(record.descriptor.lines), 256);

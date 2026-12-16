@@ -5,7 +5,7 @@ use crate::lines::block::Body;
 use crate::lines::pack::{pack, unpack};
 use crate::lines::tests::{feed, pack_all};
 use crate::lines::{numbered_emulator, LineStore};
-use crate::record::{check_prepared_spill, prepare_spill, write_geometry};
+use crate::record::{check_prepared_spill, prepare_spill, write_geometry, GeometryLine};
 use crate::{Finished, LineNo, Reserve, RowId, Toward, VtEmulator};
 
 pub(super) fn pack_emulator(emulator: &mut VtEmulator) {
@@ -252,6 +252,11 @@ fn spill_boundary_counts_gaps_between_held_line_numbers() {
 fn spill_boundary_counts_trimmed_front_and_end_lines() {
     let mut store = store_of(800);
     pack_all(&mut store);
+    let first_geometry: Vec<GeometryLine> = store.blocks[0]
+        .headers()
+        .iter()
+        .map(GeometryLine::from)
+        .collect();
     store.set_limit(795);
     assert_eq!(store.fit(0), 0);
     assert_eq!(store.blocks[0].front, 5);
@@ -267,6 +272,7 @@ fn spill_boundary_counts_trimmed_front_and_end_lines() {
         .expect("front-trimmed block is eligible");
     assert_eq!(job.base(), 0);
     assert_eq!(job.geometry().len(), 256);
+    assert_eq!(job.geometry(), first_geometry.as_slice());
     assert_eq!(store.cancel_spill(job), Finished::Cancelled);
 
     let mut store = store_of(512);
@@ -298,9 +304,8 @@ fn spill_boundary_counts_trimmed_front_and_end_lines() {
     assert_eq!(job.geometry().len(), 256);
     assert_eq!(store.cancel_spill(job), Finished::Cancelled);
 
-    let kept_end: u64 = store.blocks[1].headers[..255]
-        .iter()
-        .map(|header| u64::from(header.arrival))
+    let kept_end: u64 = (0..255)
+        .map(|index| u64::from(store.blocks[1].arrival(index)))
         .sum();
     store.set_limit(usize::try_from(kept_end).expect("kept arrival"));
     assert_eq!(store.fit(0), 0);
@@ -308,6 +313,11 @@ fn spill_boundary_counts_trimmed_front_and_end_lines() {
     assert_eq!(store.blocks[0].base, 256);
     assert_eq!(store.blocks[0].front, 0);
     assert_eq!(store.blocks[0].end, 255);
+    let last_geometry: Vec<GeometryLine> = store.blocks[0]
+        .headers()
+        .iter()
+        .map(GeometryLine::from)
+        .collect();
     let job = store
         .take_spill_job(
             Reserve {
@@ -320,6 +330,7 @@ fn spill_boundary_counts_trimmed_front_and_end_lines() {
         .expect("end-trimmed block still spills its full geometry");
     assert_eq!(job.base(), 256);
     assert_eq!(job.geometry().len(), 256);
+    assert_eq!(job.geometry(), last_geometry.as_slice());
     assert_eq!(store.cancel_spill(job), Finished::Cancelled);
 }
 

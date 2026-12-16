@@ -130,7 +130,7 @@ fn before_boundary(block: &Block, boundary: KeepBoundary) -> bool {
     match boundary {
         KeepBoundary::Closed => false,
         KeepBoundary::All => true,
-        KeepBoundary::Before(boundary) => block.number(block.headers.len()) <= boundary,
+        KeepBoundary::Before(boundary) => block.number(block.len()) <= boundary,
     }
 }
 
@@ -162,16 +162,7 @@ impl LineStore {
             reserve,
         };
         let base = block.base;
-        let geometry: Box<[GeometryLine]> = block
-            .headers
-            .iter()
-            .map(GeometryLine::from)
-            .collect::<Vec<_>>()
-            .into_boxed_slice();
-        let packed = match &block.body {
-            Body::Packed(packed) => Arc::clone(packed),
-            _ => unreachable!("the selected block is packed"),
-        };
+        let (geometry, packed) = block.spill_parts()?;
         self.attempt = attempt;
         self.spill = Some(Spill { identity });
         Some(SpillJob {
@@ -209,9 +200,7 @@ impl LineStore {
         };
         if block.record.is_some()
             || recorded.reserve.id != recorded.descriptor.id
-            || recorded.descriptor.base != block.base
-            || usize::from(recorded.descriptor.lines) != block.headers.len()
-            || !matches!(block.body, Body::Packed(_))
+            || !block.accepts(&recorded.descriptor)
         {
             return Finished::Stale;
         }

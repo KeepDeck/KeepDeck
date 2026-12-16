@@ -758,11 +758,7 @@ impl LineStore {
                 return Err(format!("block {at} is open before the last"));
             }
             if let Some(record) = &block.record {
-                if record.reserve.id != record.descriptor.id
-                    || record.descriptor.base != block.base
-                    || usize::from(record.descriptor.lines) != len
-                    || !matches!(block.body, Body::Packed(_))
-                {
+                if record.reserve.id != record.descriptor.id || !block.accepts(&record.descriptor) {
                     return Err(format!("block {at} has an invalid record"));
                 }
             }

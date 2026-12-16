@@ -135,9 +135,9 @@ fn geometry_is_encoded_from_real_line_headers() {
     let continuation = &wrapped[1..];
     assert!(continuation[0].wrapped(), "a real continuation row");
     store.push(continuation, 102, None);
-    assert_eq!(store.blocks[0].headers.len(), 3);
+    assert_eq!(store.blocks[0].len(), 3);
     store.set_width(2);
-    let headers = store.blocks[0].headers.clone();
+    let headers = store.blocks[0].headers().to_vec();
     assert!(
         headers.iter().any(|header| header.arrival != header.rows),
         "arrival and rows at the current width differ: {headers:?}"
