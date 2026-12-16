@@ -6018,36 +6018,66 @@ fn a_start_fresh_over_a_wake_building_its_conversation_begins_that_attempt_again
 }
 
 #[test]
-fn a_start_fresh_asked_once_a_wake_s_launch_is_out_leaves_that_launch_be() {
-    let mut sim = Sim::starting(start_facts());
-    sim.pane_facts(3, |fact| {
-        fact.idle = StartIdle::Parked;
-        fact.conversation = Some(conversation());
-    });
-    sim.intent(wake(3));
-    sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 3));
-    sim.pane_facts(3, |fact| fact.idle = StartIdle::Waking { origin: WakeOrigin::Manual, from: None });
-    sim.apply(|cmd| is_probe(cmd) && for_pane(cmd, 3));
-    let plan = sim.steps(3).remove(0).id;
-    sim.apply(|cmd| is_plan(cmd) && for_pane(cmd, 3));
-    sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 3));
-    sim.pane_facts(3, |fact| {
-        fact.idle = StartIdle::Ready;
-        fact.plan = Some(plan);
-    });
-    sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 3));
-    sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 3));
-    let open = sim.steps(3);
-    assert!(matches!(&open[..], [due] if is_open(&due.cmd)), "{open:?}");
-    let stage = sim.stage(3).cloned();
-    let ask = sim.intent(relocate(3));
-    sim.reply(is_move, Outcome::Unchanged { revision: None });
-    assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
-    // The page may be opening it already: its answer finds it as it was.
-    assert_eq!(sim.stage(3).cloned(), stage);
-    assert_eq!(sim.steps(3), open);
-    sim.apply(|cmd| is_open(cmd) && for_pane(cmd, 3));
-    assert!(matches!(sim.stage(3), Some(Stage::Opening { handed: true, .. })), "{:?}", sim.stage(3));
+fn a_start_fresh_asked_once_a_wake_s_launch_is_out_leaves_that_launch_be_unless_it_is_refused() {
+    // The launch handed to the page, or refused as of facts not here yet —
+    // after the move is answered, or before.
+    for how in ["handed", "refused after", "refused before"] {
+        let mut sim = Sim::starting(start_facts());
+        sim.pane_facts(3, |fact| {
+            fact.idle = StartIdle::Parked;
+            fact.conversation = Some(conversation());
+        });
+        sim.intent(wake(3));
+        sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 3));
+        sim.pane_facts(3, |fact| fact.idle = StartIdle::Waking { origin: WakeOrigin::Manual, from: None });
+        sim.apply(|cmd| is_probe(cmd) && for_pane(cmd, 3));
+        let plan = sim.steps(3).remove(0).id;
+        sim.apply(|cmd| is_plan(cmd) && for_pane(cmd, 3));
+        sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 3));
+        sim.pane_facts(3, |fact| {
+            fact.idle = StartIdle::Ready;
+            fact.plan = Some(plan);
+        });
+        sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 3));
+        sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 3));
+        let open = sim.steps(3);
+        assert!(matches!(&open[..], [due] if is_open(&due.cmd)), "{open:?}");
+        let (stage, run) = (sim.stage(3).cloned(), sim.row(3).expect("its row").run);
+        let ask = sim.intent(relocate(3));
+        let seq = sim.state.starts.facts.as_ref().expect("facts").seq;
+        let stale = Outcome::Start { result: StartResult::Stale { seq: seq + 1 } };
+        if how == "refused before" {
+            sim.reply(|cmd| is_open(cmd) && for_pane(cmd, 3), stale.clone());
+        }
+        sim.reply(is_move, Outcome::Unchanged { revision: None });
+        assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
+        if how != "refused before" {
+            // The page may be opening it already: its answer finds it as it was.
+            assert_eq!(sim.stage(3).cloned(), stage, "{how}");
+            assert_eq!(sim.steps(3), open, "{how}");
+        }
+        match how {
+            "handed" => {
+                sim.apply(|cmd| is_open(cmd) && for_pane(cmd, 3));
+                assert!(matches!(sim.row(3), Some(row) if matches!(row.stage, Stage::Opening { handed: true, .. }) && row.debt.is_none()), "{:?}", sim.row(3));
+                continue;
+            }
+            "refused after" => sim.reply(|cmd| is_open(cmd) && for_pane(cmd, 3), stale),
+            _ => {}
+        }
+        // Not opened: the same attempt, its conversation let go of first, once
+        // the facts it was refused on are here.
+        assert!(sim.steps(3).is_empty(), "{how}");
+        sim.pane_facts(3, |fact| fact.size_epoch += 1);
+        let clears = sim.steps(3);
+        assert!(matches!(&clears[..], [due] if matches!(due.cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, .. })), "{how}: {clears:?}");
+        assert_eq!(sim.row(3).map(|row| row.run), Some(run), "{how}");
+        sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 3));
+        sim.save();
+        sim.pane_facts(3, |fact| fact.conversation = None);
+        let builds = sim.steps(3);
+        assert!(matches!(&builds[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "{how}: {builds:?}");
+    }
 }
 
 #[test]

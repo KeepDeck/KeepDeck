@@ -1924,7 +1924,9 @@ fn opened(row: &mut StartRow, open: CommandId, outcome: Outcome) -> Option<Permi
         }
         Outcome::Start { result: StartResult::Stale { seq } } => {
             row.wait_seq = Some(seq);
-            (Stage::Built { plan: launch.plan, mode: launch.mode.clone() }, freed)
+            // Not carried out: a start fresh asked meanwhile begins it anew.
+            let fresh = matches!(row.debt, Some(Debt::Restart { mode: RestartMode::Fresh, .. })) && launch.mode != PlanMode::Fresh;
+            (if fresh { Stage::Check } else { Stage::Built { plan: launch.plan, mode: launch.mode.clone() } }, freed)
         }
         _ => (Stage::Held { cause: Hold::OpenFailed }, freed),
     };
@@ -2006,11 +2008,16 @@ pub fn rises_moved(state: &mut State, pane: PaneId) -> bool {
 /// goes on as it is if fresh, else keeps that attempt, begun again fresh,
 /// on facts as new as it waited for, were it held by a refusal; any other
 /// is a new attempt, the resume's or the move's. A launch asked before the
-/// move — none is while it is unanswered — goes on as it is, and a pane
-/// neither down nor coming up so is owed nothing: a live one is not started
-/// twice.
+/// move — none is while it is unanswered — goes on as it is, owed the start
+/// fresh until the page has it: refused before, it begins anew fresh. A
+/// pane neither down nor coming up so is owed nothing: a live one is not
+/// started twice.
 pub fn relocated(state: &mut State, pane: PaneId, resume: Option<RunId>, by: OpId, revision: Option<Revision>) {
-    if state.starts.rows.get(&pane).is_some_and(|row| matches!(row.stage, Stage::Opening { .. } | Stage::Started { .. })) {
+    if let Some(row) = state.starts.rows.get_mut(&pane).filter(|row| matches!(row.stage, Stage::Opening { .. } | Stage::Started { .. })) {
+        if matches!(row.stage, Stage::Opening { handed: false, .. }) {
+            row.debt = Some(Debt::Restart { by, mode: RestartMode::Fresh });
+            row.need_rev = row.need_rev.max(revision);
+        }
         return;
     }
     let down = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).is_some_and(|fact| fact.idle != StartIdle::Ready);
