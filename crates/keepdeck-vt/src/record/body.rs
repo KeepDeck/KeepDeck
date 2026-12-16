@@ -1,11 +1,13 @@
 use super::{limits, Error, Prefix, LZ4_SIZE_LEN};
+use crate::lines::check_sections;
 
 /// Reads one packed body section against verified prefix details. Checks
 /// size agreement through `limits`, the exact input length, the CRC32 over
 /// the size word and compressed stream, and the embedded LE raw length
 /// before allocating a single buffer of the verified raw length. Decompresses
-/// into that buffer and requires the returned byte count to match. It does
-/// not check geometry, styles or the structure of the body.
+/// into that buffer, requires the returned byte count to match, and checks
+/// the top-level sections and each line's UTF-8 with the block's shared
+/// splitter. It does not check geometry, styles, runs or layout contents.
 pub fn read_body(bytes: &[u8], prefix: &Prefix) -> Result<Vec<u8>, Error> {
     let limits = limits(prefix.base, prefix.lines, prefix.raw_len, prefix.packed_len)?;
     if prefix.geom_len != limits.geom_len {
@@ -34,5 +36,6 @@ pub fn read_body(bytes: &[u8], prefix: &Prefix) -> Result<Vec<u8>, Error> {
     if written != raw_len {
         return Err(Error::Unpack);
     }
+    check_sections(&raw, usize::from(prefix.lines)).map_err(|_| Error::Structure)?;
     Ok(raw)
 }

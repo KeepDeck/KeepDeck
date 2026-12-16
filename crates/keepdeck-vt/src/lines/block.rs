@@ -14,12 +14,16 @@ use std::sync::Arc;
 use super::line::{encode, read_u32, Encoded, LineHeader, Palette, Sink};
 use crate::Row;
 
+mod sections;
+pub(crate) use sections::check_sections;
+
 /// A block closes when it holds this many lines…
 pub(crate) const BLOCK_LINES: usize = 256;
 /// …or this much text.
 const BLOCK_TEXT: usize = 64 * 1024;
 
 pub(crate) const HEAD: usize = 6 * 4;
+pub(crate) const ENDS_LINE_LEN: usize = 3 * 4;
 
 /// The open block: its lines' bytes as they grow, and the styles they use.
 #[derive(Default)]
@@ -65,7 +69,7 @@ impl Builder {
     }
 
     fn lines(&self) -> usize {
-        self.ends.len() / 12
+        self.ends.len() / ENDS_LINE_LEN
     }
 
     /// Whether it holds as much as a block holds.
@@ -80,7 +84,7 @@ impl Builder {
         self.text.truncate(text);
         self.runs.truncate(runs);
         self.layout.truncate(layout);
-        self.ends.truncate(lines * 12);
+        self.ends.truncate(lines * ENDS_LINE_LEN);
     }
 
     pub(super) fn view(&self) -> BlockView<'_> {
@@ -130,6 +134,80 @@ impl Builder {
     }
 }
 
+struct Sections<'a> {
+    lines: usize,
+    styles: usize,
+    offsets: &'a [u8],
+    palette: &'a [u8],
+    ends: &'a [u8],
+    text: &'a [u8],
+    runs: &'a [u8],
+    layout: &'a [u8],
+}
+
+fn read_word(bytes: &[u8], at: usize) -> Option<u32> {
+    let end = at.checked_add(4)?;
+    let word = bytes.get(at..end)?;
+    Some(u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+}
+
+fn cut<'a>(body: &'a [u8], at: &mut usize, len: usize) -> Option<&'a [u8]> {
+    let end = at.checked_add(len)?;
+    let part = body.get(*at..end)?;
+    *at = end;
+    Some(part)
+}
+
+impl<'a> Sections<'a> {
+    fn of(body: &'a [u8]) -> Option<Self> {
+        if body.len() < HEAD {
+            return None;
+        }
+        let word = |at: usize| -> Option<usize> {
+            let value = read_word(body, at.checked_mul(4)?)?;
+            usize::try_from(value).ok()
+        };
+        let lines = word(0)?;
+        let styles = word(1)?;
+        let palette_len = word(2)?;
+        let text_len = word(3)?;
+        let runs_len = word(4)?;
+        let layout_len = word(5)?;
+        let offsets_len = styles.checked_mul(4)?;
+        let ends_len = lines.checked_mul(ENDS_LINE_LEN)?;
+        let total = HEAD
+            .checked_add(offsets_len)?
+            .checked_add(palette_len)?
+            .checked_add(ends_len)?
+            .checked_add(text_len)?
+            .checked_add(runs_len)?
+            .checked_add(layout_len)?;
+        if total != body.len() {
+            return None;
+        }
+        let mut at = HEAD;
+        let offsets = cut(body, &mut at, offsets_len)?;
+        let palette = cut(body, &mut at, palette_len)?;
+        let ends = cut(body, &mut at, ends_len)?;
+        let text = cut(body, &mut at, text_len)?;
+        let runs = cut(body, &mut at, runs_len)?;
+        let layout = cut(body, &mut at, layout_len)?;
+        if at != body.len() {
+            return None;
+        }
+        Some(Self {
+            lines,
+            styles,
+            offsets,
+            palette,
+            ends,
+            text,
+            runs,
+            layout,
+        })
+    }
+}
+
 /// A block's bytes, read in place.
 #[derive(Clone, Copy)]
 pub(super) struct BlockView<'a> {
@@ -143,25 +221,16 @@ pub(super) struct BlockView<'a> {
 impl<'a> BlockView<'a> {
     /// Reads a closed block's body.
     pub(super) fn of(body: &'a [u8]) -> Self {
-        let word = |at: usize| read_u32(body, at * 4) as usize;
-        let (lines, styles) = (word(0), word(1));
-        let lengths = [styles * 4, word(2), lines * 12, word(3), word(4), word(5)];
-        let mut parts = [&body[..0]; 6];
-        let mut at = HEAD;
-        for (part, len) in parts.iter_mut().zip(lengths) {
-            *part = &body[at..at + len];
-            at += len;
-        }
-        let [offsets, palette, ends, text, runs, layout] = parts;
+        let sections = Sections::of(body).expect("a stored block body");
         Self {
             palette: Palette {
-                offsets,
-                bytes: palette,
+                offsets: sections.offsets,
+                bytes: sections.palette,
             },
-            ends,
-            text,
-            runs,
-            layout,
+            ends: sections.ends,
+            text: sections.text,
+            runs: sections.runs,
+            layout: sections.layout,
         }
     }
 
@@ -170,7 +239,7 @@ impl<'a> BlockView<'a> {
         if index == 0 {
             return (0, 0, 0);
         }
-        let at = (index - 1) * 12;
+        let at = (index - 1) * ENDS_LINE_LEN;
         (
             read_u32(self.ends, at) as usize,
             read_u32(self.ends, at + 4) as usize,

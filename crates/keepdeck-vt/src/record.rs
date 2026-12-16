@@ -1,4 +1,4 @@
-use crate::lines::{BLOCK_LINES, HEAD};
+use crate::lines::{BLOCK_LINES, ENDS_LINE_LEN, HEAD};
 
 pub const PREFIX_LEN: usize = 48;
 pub const MAGIC: [u8; 4] = *b"KDH1";
@@ -31,6 +31,7 @@ pub enum Error {
     Geometry(usize),
     BodyCrc,
     Unpack,
+    Structure,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,7 +71,11 @@ pub(crate) fn geometry_len(lines: u16) -> Result<u16, Error> {
 fn limits(base: u64, lines: u16, raw_len: u32, packed_len: u32) -> Result<Limits, Error> {
     let geom_len = geometry_len(lines)?;
     let head = u32::try_from(HEAD).map_err(|_| Error::Size)?;
-    let min_raw = head.checked_add(u32::from(geom_len)).ok_or(Error::Size)?;
+    let ends = u32::try_from(ENDS_LINE_LEN)
+        .map_err(|_| Error::Size)?
+        .checked_mul(u32::from(lines))
+        .ok_or(Error::Size)?;
+    let min_raw = head.checked_add(ends).ok_or(Error::Size)?;
     if raw_len < min_raw || raw_len > MAX_RAW_LEN {
         return Err(Error::Size);
     }

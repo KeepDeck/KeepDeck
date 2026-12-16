@@ -1,0 +1,91 @@
+use super::{read_word, Sections, ENDS_LINE_LEN};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SectionError {
+    Length,
+    Lines,
+    Palette,
+    Ends,
+    Text,
+}
+
+pub(crate) fn check_sections(body: &[u8], lines: usize) -> Result<(), SectionError> {
+    let sections = Sections::of(body).ok_or(SectionError::Length)?;
+    if sections.lines == 0 || sections.lines != lines {
+        return Err(SectionError::Lines);
+    }
+    check_palette(&sections)?;
+    check_lines(&sections)
+}
+
+fn check_palette(sections: &Sections<'_>) -> Result<(), SectionError> {
+    if sections.styles == 0 {
+        if sections.palette.is_empty() && sections.offsets.is_empty() {
+            return Ok(());
+        }
+        return Err(SectionError::Palette);
+    }
+    if sections.palette.is_empty() {
+        return Err(SectionError::Palette);
+    }
+    let mut previous = None;
+    for offset in sections.offsets.as_chunks::<4>().0 {
+        let offset = u32::from_le_bytes(*offset);
+        if previous.map_or(offset != 0, |previous| offset <= previous) {
+            return Err(SectionError::Palette);
+        }
+        if usize::try_from(offset).map_err(|_| SectionError::Palette)? >= sections.palette.len() {
+            return Err(SectionError::Palette);
+        }
+        previous = Some(offset);
+    }
+    if previous.is_none() {
+        return Err(SectionError::Palette);
+    }
+    Ok(())
+}
+
+fn check_lines(sections: &Sections<'_>) -> Result<(), SectionError> {
+    let mut text_at = 0;
+    let mut runs_at = 0;
+    let mut layout_at = 0;
+    for ends in sections.ends.as_chunks::<ENDS_LINE_LEN>().0 {
+        let ends = ends.as_slice();
+        let text_end = read_word(ends, 0).ok_or(SectionError::Ends)?;
+        let runs_end = read_word(ends, 4).ok_or(SectionError::Ends)?;
+        let layout_end = read_word(ends, 8).ok_or(SectionError::Ends)?;
+        let text_end = usize::try_from(text_end).map_err(|_| SectionError::Ends)?;
+        let runs_end = usize::try_from(runs_end).map_err(|_| SectionError::Ends)?;
+        let layout_end = usize::try_from(layout_end).map_err(|_| SectionError::Ends)?;
+        if text_end < text_at
+            || text_end > sections.text.len()
+            || runs_end < runs_at
+            || runs_end > sections.runs.len()
+            || layout_end < layout_at
+            || layout_end > sections.layout.len()
+        {
+            return Err(SectionError::Ends);
+        }
+        let line = sections
+            .text
+            .get(text_at..text_end)
+            .ok_or(SectionError::Ends)?;
+        std::str::from_utf8(line).map_err(|_| SectionError::Text)?;
+        text_at = text_end;
+        runs_at = runs_end;
+        layout_at = layout_end;
+    }
+    if (text_at, runs_at, layout_at)
+        != (
+            sections.text.len(),
+            sections.runs.len(),
+            sections.layout.len(),
+        )
+    {
+        return Err(SectionError::Ends);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

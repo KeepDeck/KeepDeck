@@ -1,0 +1,306 @@
+use std::sync::Arc;
+
+use super::super::{BlockView, Builder};
+use super::{check_sections, SectionError};
+use crate::lines::tests::{printed, styled_line};
+use crate::record::{read_body, read_prefix, write_prefix, Descriptor, Error};
+
+fn words(values: &[u32]) -> Vec<u8> {
+    values
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect()
+}
+
+fn encode_ends(rows: &[[u32; 3]]) -> Vec<u8> {
+    rows.iter()
+        .flat_map(|row| row.iter().flat_map(|value| value.to_le_bytes()))
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn raw(
+    lines: u32,
+    styles: u32,
+    offsets: &[u32],
+    palette: &[u8],
+    ends: &[[u32; 3]],
+    text: &[u8],
+    runs: &[u8],
+    layout: &[u8],
+) -> Vec<u8> {
+    let lengths = [
+        lines,
+        styles,
+        palette.len() as u32,
+        text.len() as u32,
+        runs.len() as u32,
+        layout.len() as u32,
+    ];
+    let offsets = words(offsets);
+    let ends = encode_ends(ends);
+    let mut body = Vec::new();
+    for length in lengths {
+        body.extend_from_slice(&length.to_le_bytes());
+    }
+    for part in [
+        offsets.as_slice(),
+        palette,
+        ends.as_slice(),
+        text,
+        runs,
+        layout,
+    ] {
+        body.extend_from_slice(part);
+    }
+    body
+}
+
+fn valid_two_lines() -> Vec<u8> {
+    raw(
+        2,
+        2,
+        &[0, 1],
+        b"ab",
+        &[[0, 0, 0], [1, 1, 1]],
+        b"x",
+        b"r",
+        b"l",
+    )
+}
+
+fn set_word(body: &mut [u8], at: usize, value: u32) {
+    body[at * 4..(at + 1) * 4].copy_from_slice(&value.to_le_bytes());
+}
+
+#[test]
+fn a_real_closed_block_passes_the_shared_sections() {
+    let mut builder = Builder::default();
+    builder.push(&printed(b"", 20, 40));
+    builder.push(&styled_line(0));
+    builder.push(&styled_line(1));
+    let raw = builder.close();
+    assert_eq!(check_sections(&raw, 3), Ok(()));
+    let view = BlockView::of(&raw);
+    assert_eq!(view.line(0).text, "");
+    assert!(!view.line(1).text.is_empty());
+    assert!(!view.palette().offsets.is_empty());
+}
+
+#[test]
+fn zero_styles_need_an_empty_palette_and_offsets_must_cover_it() {
+    let no_styles = raw(1, 0, &[], &[], &[[1, 0, 0]], b"x", b"", b"");
+    assert_eq!(check_sections(&no_styles, 1), Ok(()));
+
+    let palette = raw(1, 0, &[], b"x", &[[1, 0, 0]], b"x", b"", b"");
+    assert_eq!(check_sections(&palette, 1), Err(SectionError::Palette));
+    for (styles, offsets, palette) in [
+        (1, &[0][..], &b""[..]),
+        (2, &[1, 2], &b"abc"[..]),
+        (2, &[0, 0], &b"ab"[..]),
+        (2, &[0, 2], &b"ab"[..]),
+        (3, &[0, 2, 1], &b"abcd"[..]),
+        (2, &[0, 1], &b"a"[..]),
+    ] {
+        let body = raw(1, styles, offsets, palette, &[[0, 0, 0]], b"", b"", b"");
+        assert_eq!(
+            check_sections(&body, 1),
+            Err(SectionError::Palette),
+            "{styles} {offsets:?} {palette:?}"
+        );
+    }
+}
+
+#[test]
+fn lengths_lines_and_overflow_are_checked_before_slicing() {
+    let base = valid_two_lines();
+    assert_eq!(check_sections(&base, 2), Ok(()));
+    assert_eq!(check_sections(&base, 1), Err(SectionError::Lines));
+
+    for len in 0..base.len() {
+        assert_eq!(
+            check_sections(&base[..len], 2),
+            Err(SectionError::Length),
+            "section cut at {len}"
+        );
+    }
+    let mut extra = base.clone();
+    extra.push(0);
+    assert_eq!(check_sections(&extra, 2), Err(SectionError::Length));
+
+    for word in 0..6 {
+        let mut bad = base.clone();
+        set_word(&mut bad, word, u32::MAX);
+        assert_eq!(
+            check_sections(&bad, 2),
+            Err(SectionError::Length),
+            "word {word} overflows the section end"
+        );
+    }
+    let zero_lines = raw(0, 0, &[], &[], &[], b"", b"", b"");
+    assert_eq!(check_sections(&zero_lines, 0), Err(SectionError::Lines));
+}
+
+#[test]
+fn ends_are_three_monotone_sequences_with_exact_bounds() {
+    let base = valid_two_lines();
+    assert_eq!(check_sections(&base, 2), Ok(()));
+    let bytes_with_runs = raw(
+        2,
+        0,
+        &[],
+        &[],
+        &[[0, 1, 0], [1, 1, 1]],
+        b"x",
+        b"\xff",
+        b"\xfe",
+    );
+    assert_eq!(check_sections(&bytes_with_runs, 2), Ok(()));
+
+    for bad in [
+        raw(
+            2,
+            2,
+            &[0, 1],
+            b"ab",
+            &[[1, 1, 1], [0, 1, 1]],
+            b"x",
+            b"r",
+            b"l",
+        ),
+        raw(
+            2,
+            2,
+            &[0, 1],
+            b"ab",
+            &[[0, 1, 0], [1, 0, 1]],
+            b"x",
+            b"r",
+            b"l",
+        ),
+        raw(
+            2,
+            2,
+            &[0, 1],
+            b"ab",
+            &[[0, 0, 1], [1, 1, 0]],
+            b"x",
+            b"r",
+            b"l",
+        ),
+        raw(
+            2,
+            2,
+            &[0, 1],
+            b"ab",
+            &[[2, 0, 0], [2, 0, 0]],
+            b"x",
+            b"r",
+            b"l",
+        ),
+        raw(
+            2,
+            2,
+            &[0, 1],
+            b"ab",
+            &[[0, 2, 0], [1, 2, 0]],
+            b"x",
+            b"r",
+            b"l",
+        ),
+        raw(
+            2,
+            2,
+            &[0, 1],
+            b"ab",
+            &[[0, 0, 2], [1, 1, 2]],
+            b"x",
+            b"r",
+            b"l",
+        ),
+        raw(
+            2,
+            2,
+            &[0, 1],
+            b"ab",
+            &[[0, 1, 1], [1, 1, 1]],
+            b"xy",
+            b"r",
+            b"l",
+        ),
+        raw(
+            2,
+            2,
+            &[0, 1],
+            b"ab",
+            &[[0, 0, 0], [2, 0, 1]],
+            b"xy",
+            b"r",
+            b"l",
+        ),
+        raw(
+            2,
+            2,
+            &[0, 1],
+            b"ab",
+            &[[0, 0, 0], [2, 1, 0]],
+            b"xy",
+            b"r",
+            b"l",
+        ),
+    ] {
+        assert_eq!(check_sections(&bad, 2), Err(SectionError::Ends));
+    }
+}
+
+#[test]
+fn every_line_is_utf8_even_when_the_whole_text_is_valid() {
+    let split = raw(
+        2,
+        0,
+        &[],
+        &[],
+        &[[1, 0, 0], [2, 0, 0]],
+        &[0xc3, 0xa9],
+        b"",
+        b"",
+    );
+    assert!(std::str::from_utf8(&[0xc3, 0xa9]).is_ok());
+    assert_eq!(check_sections(&split, 2), Err(SectionError::Text));
+
+    let invalid = raw(1, 0, &[], &[], &[[1, 0, 0]], &[0xff], b"", b"");
+    assert_eq!(check_sections(&invalid, 1), Err(SectionError::Text));
+}
+
+#[test]
+fn read_body_returns_structure_for_a_packed_bad_body() {
+    let bad = raw(
+        2,
+        0,
+        &[],
+        &[],
+        &[[1, 0, 0], [2, 0, 0]],
+        &[0xc3, 0xa9],
+        b"",
+        b"",
+    );
+    let job = crate::PackJob {
+        made: 1,
+        body: Arc::from(bad.as_slice()),
+    };
+    let packed = crate::pack(&job);
+    let packed = packed.bytes.to_vec();
+    let raw_len = u32::try_from(bad.len()).expect("raw length");
+    let packed_len = u32::try_from(packed.len()).expect("packed length");
+    let descriptor = Descriptor {
+        id: 1,
+        base: 0,
+        lines: 2,
+        raw_len,
+        packed_len,
+        record_len: 48 + 24 + u64::from(packed_len),
+    };
+    let prefix = write_prefix(&descriptor, 0, crc32fast::hash(&packed)).expect("prefix");
+    let prefix = read_prefix(&prefix, &descriptor).expect("verified prefix");
+    assert_eq!(read_body(&packed, &prefix), Err(Error::Structure));
+}

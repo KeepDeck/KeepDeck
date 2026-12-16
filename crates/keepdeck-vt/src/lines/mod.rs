@@ -21,7 +21,7 @@ pub(crate) use tests::packed_record_block;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use block::{BLOCK_LINES, HEAD};
+pub(crate) use block::{check_sections, BLOCK_LINES, ENDS_LINE_LEN, HEAD};
 pub use line::WIDE_BIT;
 pub(crate) use line::{given_len, unpack_cells, wrapped_len, LineHeader, Scratch};
 pub use line::{Cluster, LineText};
