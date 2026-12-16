@@ -162,6 +162,8 @@ describe("the runtime and the lifecycle machine, on the host", () => {
     await host().until("asked of the machine", () => d.intents().some((intent) => intent.kind === "relocate"));
     expect(d.intents().find((intent) => intent.kind === "relocate")).toMatchObject({ workspace: ws.id, pane: paneId, root });
     await host().until("on the root's team, and up there", () => d.pane(paneId).team.teamId === root && d.slot(paneId) === "live", 15_000);
+    // Up by that one ask: nothing asked it back besides.
+    expect(d.intents().filter((intent) => intent.kind === "wake")).toEqual([]);
     const launches = d.launches(paneId);
     // A new conversation, in the workspace's folder; its card says nothing
     // of the folder any more. The team whose folder went keeps its card.

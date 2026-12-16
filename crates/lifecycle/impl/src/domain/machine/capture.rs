@@ -503,7 +503,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             if let Some(refusal) = pane_refusal(state, &workspace, pane).or_else(|| (!suspended(state, pane)).then_some(Refusal::NotFound)) {
                 return refuse(fx, ask, refusal);
             }
-            resume(state, ask, workspace, pane, fx);
+            resume(state, Some(ask), workspace, pane, fx);
         }
         Intent::Wake { workspace, pane } => {
             if let Some(refusal) = wake_blocked(state, &workspace, pane) {
@@ -514,7 +514,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
                 return fx.answer(ask, Answer::Accepted { op, minted: Minted::default() });
             }
             if suspended(state, pane) {
-                let id = resume(state, ask, workspace, pane, fx);
+                let id = resume(state, Some(ask), workspace, pane, fx);
                 start::resuming(state, pane, RunId(id));
             } else {
                 start::wake(state, ask, pane, fx);
@@ -595,14 +595,31 @@ fn suspended(state: &State, pane: PaneId) -> bool {
 }
 
 /// A suspended pane brought back: its marker cleared, the world following
-/// once that is on disk. The ask is answered at once, by the resume's id.
-fn resume(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, fx: &mut Fx) -> OpId {
+/// once that is on disk. An ask is answered at once, by the resume's id.
+fn resume(state: &mut State, ask: Option<AskId>, workspace: WorkspaceId, pane: PaneId, fx: &mut Fx) -> OpId {
     let id = state.mint_op();
-    let mut op = Op::new(workspace.clone(), ask, false, Kind::Resume { pane });
+    let mut op = Op { workspace: workspace.clone(), ask, book: None, sent: Vec::new(), kind: Kind::Resume { pane }, owed: false };
     op.send(crate::domain::command::Cmd::ClearSuspended { workspace, pane });
     answer_op(&mut op, fx, Answer::Accepted { op: id, minted: Minted::default() });
     state.ops.insert(id, op);
     id
+}
+
+/// A pane a start fresh moved rises again by that same ask — the person's
+/// — as a wake by name takes it: a suspended one resumed, unless no
+/// installed plugin could start it; any other one owed its start, the
+/// move `by` its attempt. Its start reads the facts that show the move, at
+/// `revision`.
+pub(super) fn wake_moved(state: &mut State, workspace: &WorkspaceId, pane: PaneId, by: OpId, revision: Option<crate::domain::command::Revision>, fx: &mut Fx) {
+    let run = if suspended(state, pane) {
+        if wake_blocked(state, workspace, pane).is_some() {
+            return;
+        }
+        resume(state, None, workspace.clone(), pane, fx)
+    } else {
+        by
+    };
+    start::relocated(state, pane, RunId(run), revision);
 }
 
 /// A restart or a suspend: the pane's exact session stopped quickly, its

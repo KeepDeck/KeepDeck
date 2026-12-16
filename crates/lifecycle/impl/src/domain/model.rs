@@ -211,7 +211,8 @@ pub enum Intent {
         member: Draft,
     },
     /// A member whose team's folder is gone moves to the workspace's root
-    /// team; `root` names that team if the workspace has none yet. `role` is
+    /// team and rises there anew, by this one ask; `root` names that team if
+    /// the workspace has none yet. `role` is
     /// the role the person picked for it there, when its own cannot come
     /// along; none keeps its own.
     Relocate {

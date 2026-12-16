@@ -972,6 +972,7 @@ pub fn advance_relocate(state: &mut State, id: OpId, fx: &mut Fx) {
         }
         Some(None) => {}
         Some(Some(outcome)) => {
+            let revision = outcome.revision();
             if let Some(refusal) = refused(outcome) {
                 answer_op(op, fx, Answer::refused(refusal));
             } else if op.ask.is_some() {
@@ -988,6 +989,8 @@ pub fn advance_relocate(state: &mut State, id: OpId, fx: &mut Fx) {
                 if let Some(row) = state.world.panes.get_mut(&relocate.pane) {
                     row.team = relocate.to.clone();
                 }
+                // A new conversation there: the pane rises by this same ask.
+                super::capture::wake_moved(state, &workspace, relocate.pane, id, revision, fx);
             }
             if state.ops[&id].all_settled(saved) {
                 finish(state, id);

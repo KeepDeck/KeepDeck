@@ -1976,6 +1976,18 @@ pub fn resuming(state: &mut State, pane: PaneId, run: RunId) {
     }
 }
 
+/// A pane a start fresh moved, asked up by that same ask: a new attempt
+/// `run`, owed its start by request as a wake by name would leave it, and
+/// read only from the facts that show the move — at `revision`. A pane not
+/// down is owed nothing: a live one is not started twice.
+pub fn relocated(state: &mut State, pane: PaneId, run: RunId, revision: Option<Revision>) {
+    let down = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).is_some_and(|fact| fact.idle != StartIdle::Ready);
+    if down {
+        let row = state.starts.rows.insert(pane, StartRow { need_rev: revision, ..StartRow::new(run, Some(Debt::Manual)) });
+        withdraw(state, row);
+    }
+}
+
 /// A resume over: refused, the wake it was is dropped.
 pub fn resumed(state: &mut State, run: RunId, refused: bool) {
     if refused {

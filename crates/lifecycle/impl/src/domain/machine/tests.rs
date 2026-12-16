@@ -5761,6 +5761,75 @@ fn a_restore_into_a_folder_gone_is_held_where_it_is() {
 }
 
 #[test]
+fn a_start_fresh_brings_the_pane_it_moved_up_by_its_one_ask_once_the_facts_show_the_move() {
+    let mut sim = restoring_on_screen();
+    sim.reply(|cmd| is_probe(cmd) && for_pane(cmd, 1), probed(ProbeResult::Missing));
+    assert_eq!(sim.cause(1), Cause::MissingDir);
+    let ask = sim.intent(Intent::Relocate { workspace: ws(), pane: PaneId(1), root: team("n4"), role: None });
+    sim.apply(|cmd| matches!(cmd, Cmd::MovePane { .. }));
+    let Some(Answer::Accepted { op, .. }) = sim.answer(ask) else { panic!("the move is answered once it is in: {:?}", sim.answer(ask)) };
+    // Owed its start by request, under the move's id — and read from no
+    // facts that still have it where it was.
+    assert_eq!(sim.row(1).map(|row| (row.run, row.debt)), Some((RunId(op), Some(Debt::Manual))));
+    assert_eq!(sim.cause(1), Cause::Facts);
+    assert!(sim.steps(1).is_empty(), "nothing is asked before the facts show the move");
+    // The facts show it on the root's team, its conversation reset with
+    // the move: marked asked for by the person, then looked for and made
+    // fresh there, once.
+    sim.pane_facts(1, |pane| {
+        pane.team = team("r");
+        pane.cwd = Some(Dir::new("/repo"));
+        pane.input = 2;
+        pane.conversation = None;
+    });
+    let marks = sim.steps(1);
+    assert!(matches!(&marks[..], [due] if matches!(due.cmd, Cmd::SetWake { edit: WakeEdit::BeginManual, .. })), "{marks:?}");
+    sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 1));
+    sim.pane_facts(1, |pane| pane.idle = StartIdle::Waking { origin: WakeOrigin::Manual, from: None });
+    sim.reply(|cmd| is_probe(cmd) && for_pane(cmd, 1), probed(ProbeResult::Present));
+    let builds = sim.steps(1);
+    assert!(matches!(&builds[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "{builds:?}");
+    assert_eq!(sim.carried.iter().filter(|cmd| matches!(cmd, Cmd::MovePane { .. })).count(), 1, "moved once");
+
+    // A pane that is not down is owed nothing: a live one is not started twice.
+    let mut sim = Sim::starting(start_facts());
+    let ask = sim.intent(Intent::Relocate { workspace: ws(), pane: PaneId(2), root: team("n4"), role: None });
+    sim.apply(|cmd| matches!(cmd, Cmd::MovePane { .. }));
+    assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
+    assert_eq!(sim.row(2), None);
+}
+
+#[test]
+fn a_start_fresh_of_a_suspended_pane_resumes_it_by_its_one_ask_and_a_resume_refused_owes_it_nothing() {
+    let clear = |cmd: &Cmd| matches!(cmd, Cmd::ClearSuspended { .. });
+    for refused in [false, true] {
+        let mut sim = Sim::starting(start_facts());
+        sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+        sim.drive();
+        sim.pane_facts(1, |pane| pane.idle = StartIdle::Suspended { at: "2026-12-01T10:00:00Z".into() });
+        let ask = sim.intent(Intent::Relocate { workspace: ws(), pane: PaneId(1), root: team("n4"), role: None });
+        sim.apply(|cmd| matches!(cmd, Cmd::MovePane { .. }));
+        assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })), "refused: {refused}: one answer, the move's");
+        let clears = sim.pending_matching(clear);
+        assert!(matches!(&clears[..], [due] if due.cmd == Cmd::ClearSuspended { workspace: ws(), pane: PaneId(1) }), "refused: {refused}: {clears:?}");
+        let resume = clears[0].id.op;
+        assert_eq!(sim.row(1).map(|row| (row.run, row.debt)), Some((RunId(resume), Some(Debt::Manual))), "refused: {refused}: the resume is its attempt");
+        if refused {
+            sim.reply(clear, Outcome::Rejected { why: why("changed") });
+            sim.drive();
+            assert_eq!(sim.row(1), None, "what the resume owed it goes with it");
+            assert!(sim.state.world.panes[&PaneId(1)].suspended);
+        } else {
+            sim.apply(clear);
+            sim.save();
+            sim.drive();
+            assert!(!sim.state.world.panes[&PaneId(1)].suspended);
+            assert_eq!(sim.row(1).map(|row| row.debt), Some(Some(Debt::Manual)), "owed its start");
+        }
+    }
+}
+
+#[test]
 fn a_restore_whose_look_or_resume_failed_starts_fresh_once_and_keeps_its_conversation() {
     for resume_failed in [false, true] {
         let mut sim = restoring_on_screen();
