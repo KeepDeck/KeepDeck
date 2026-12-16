@@ -11,11 +11,10 @@ use crate::record::{
 use crate::{Cell, Row};
 
 mod record;
-mod spill;
 
 /// A store at 4 columns holding `count` lines of one row: closed blocks of
 /// 256 lines, then the open one.
-fn store_of(count: u64) -> LineStore {
+pub(super) fn store_of(count: u64) -> LineStore {
     let mut store = LineStore::new(usize::MAX, 4);
     for number in 0..count {
         store.push(&[row_of(number)], number, None);
@@ -24,7 +23,7 @@ fn store_of(count: u64) -> LineStore {
 }
 
 /// Line `number`'s one row: its number in 4 digits.
-fn row_of(number: u64) -> Row {
+pub(super) fn row_of(number: u64) -> Row {
     let cells = format!("{:04}", number % 10_000)
         .chars()
         .map(|c| Cell::default().holding(std::iter::once(c)))

@@ -341,11 +341,20 @@ impl VtEmulator {
 
     /// One packed block of the main history to spill, if the spill cell is
     /// free and the block lies fully before the newest `keep` held lines.
+    ///
+    /// The caller chooses `reserve` and guarantees that `(session, generation)`
+    /// is unique among live owners and that `id` is unique within it. The
+    /// caller must return the issued job to this same emulator for
+    /// [`cancel_spill`](Self::cancel_spill); dropping the job itself does not
+    /// free the spill cell.
     pub fn take_spill_job(&mut self, reserve: Reserve, keep: usize) -> Option<SpillJob> {
         self.state.buffers.main_mut().take_spill_job(reserve, keep)
     }
 
     /// Cancels a spill job if it is still the one the main history holds.
+    ///
+    /// The caller must return the original job to the same emulator. Dropping
+    /// a job alone does not release its cell.
     pub fn cancel_spill(&mut self, job: SpillJob) -> Finished {
         self.state.buffers.main_mut().cancel_spill(job)
     }

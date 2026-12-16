@@ -1,6 +1,6 @@
 use std::ops::ControlFlow;
 
-use super::{row_of, store_of};
+use super::super::tests::{row_of, store_of};
 use crate::lines::block::Body;
 use crate::lines::pack::{pack, unpack};
 use crate::lines::tests::{feed, pack_all};
@@ -45,7 +45,7 @@ fn vt_emulator_spills_and_cancels_the_oldest_block() {
     assert_eq!(job.reserve(), reserve);
     assert_eq!(job.base(), 0);
     assert_eq!(job.geometry().len(), 256);
-    let attempt = job.attempt;
+    let attempt = job.identity.attempt;
 
     let prepared = prepare_spill(&job).expect("prepared");
     let parts = prepared.parts();
@@ -74,7 +74,7 @@ fn vt_emulator_spills_and_cancels_the_oldest_block() {
         )
         .expect("the same block is issued again");
     assert_eq!(retry.base(), 0);
-    assert!(retry.attempt > attempt, "a fresh attempt");
+    assert!(retry.identity.attempt > attempt, "a fresh attempt");
     assert_eq!(emulator.cancel_spill(retry), Finished::Cancelled);
     assert_eq!(history(&mut emulator), before);
 }
@@ -180,8 +180,8 @@ fn foreign_emulator_cancel_is_stale_and_keeps_the_cell() {
     let second_job = second
         .take_spill_job(second_reserve, 512)
         .expect("second job");
-    assert_eq!(first_job.made, second_job.made);
-    assert_eq!(first_job.attempt, second_job.attempt);
+    assert_eq!(first_job.identity.made, second_job.identity.made);
+    assert_eq!(first_job.identity.attempt, second_job.identity.attempt);
     assert_eq!(first.cancel_spill(second_job), Finished::Stale);
     assert!(first.take_spill_job(first_reserve, 512).is_none());
     assert_eq!(first.cancel_spill(first_job), Finished::Cancelled);
@@ -206,7 +206,7 @@ fn store_spill_job_borrows_the_packed_body_and_attempt_grows() {
         panic!("the oldest block is packed");
     };
     assert_eq!(job.bytes().as_ptr(), body.bytes.as_ptr());
-    let first_attempt = job.attempt;
+    let first_attempt = job.identity.attempt;
     assert_eq!(store.cancel_spill(job), Finished::Cancelled);
     let retry = store
         .take_spill_job(
@@ -219,7 +219,7 @@ fn store_spill_job_borrows_the_packed_body_and_attempt_grows() {
         )
         .expect("the same block again");
     assert_eq!(retry.base(), 0);
-    assert!(retry.attempt > first_attempt);
+    assert!(retry.identity.attempt > first_attempt);
     assert_eq!(store.cancel_spill(retry), Finished::Cancelled);
 }
 
@@ -336,7 +336,7 @@ fn spill_attempt_does_not_wrap_after_maximum() {
     let job = store
         .take_spill_job(reserve, 512)
         .expect("one last attempt");
-    assert_eq!(job.attempt, u64::MAX);
+    assert_eq!(job.identity.attempt, u64::MAX);
     assert_eq!(store.cancel_spill(job), Finished::Cancelled);
     assert!(store.take_spill_job(reserve, 512).is_none());
     assert_eq!(store.attempt, u64::MAX);
