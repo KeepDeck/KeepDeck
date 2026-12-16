@@ -160,15 +160,15 @@ pub struct Relocate {
     pub new_root: bool,
     #[serde(default)]
     pub role: Option<String>,
-    /// The pane was suspended when the move was asked: resumed by it, where
-    /// one suspended since stays so.
+    /// A suspend or a restart of the pane was asked since: the move brings
+    /// it up no more.
     #[serde(default)]
-    pub suspended: bool,
+    pub outrun: bool,
 }
 
 impl Relocate {
-    pub fn new(pane: PaneId, from: TeamId, to: TeamId, new_root: bool, role: Option<String>, suspended: bool) -> Relocate {
-        Relocate { pane, from, to, new_root, role, suspended }
+    pub fn new(pane: PaneId, from: TeamId, to: TeamId, new_root: bool, role: Option<String>) -> Relocate {
+        Relocate { pane, from, to, new_root, role, outrun: false }
     }
 }
 

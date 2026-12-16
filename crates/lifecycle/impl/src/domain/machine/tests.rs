@@ -5506,6 +5506,19 @@ fn a_suspend_taken_drops_the_wake_and_its_step_and_the_next_wake_resumes_the_pan
 }
 
 #[test]
+fn a_wake_of_a_suspended_pane_restarted_since_resumes_it_and_joins_no_restart() {
+    let mut sim = suspended_one();
+    let ask = sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume });
+    assert_eq!(sim.refusal(ask), None);
+    sim.drive();
+    assert!(sim.state.world.panes[&PaneId(1)].suspended, "a restart leaves it suspended");
+    let ask = sim.intent(wake(1));
+    let resume = sim.accepted_op(ask);
+    assert!(sim.state.ops.get(&resume).is_some_and(|op| matches!(op.kind, Kind::Resume { .. })), "a resume, not the restart joined");
+    assert_eq!(sim.pending_matching(is_clear).len(), 1);
+}
+
+#[test]
 fn a_suspended_pane_asked_for_by_name_is_resumed_as_its_attempt_and_a_refused_resume_drops_it() {
     for refused in [false, true] {
         let mut sim = Sim::starting(start_facts());
@@ -5895,6 +5908,22 @@ fn a_second_start_fresh_joins_the_first_one_s_start_suspended_or_under_way() {
 }
 
 #[test]
+fn a_start_fresh_of_a_suspended_pane_joins_the_resume_a_wake_began_before_its_move_and_makes_it_fresh() {
+    let mut sim = suspended_one();
+    let moved = sim.intent(relocate(1));
+    let woke = sim.intent(wake(1));
+    let resume = sim.accepted_op(woke);
+    sim.apply(is_move);
+    assert!(matches!(sim.answer(moved), Some(Answer::Accepted { .. })));
+    let clears = sim.pending_matching(is_clear);
+    assert!(matches!(&clears[..], [due] if due.id.op == resume), "one resume, the wake's: {clears:?}");
+    let row = sim.row(1).expect("its row");
+    assert_eq!(row.run, RunId(resume), "its attempt kept");
+    assert!(matches!(row.debt, Some(Debt::Restart { mode: RestartMode::Fresh, .. })), "made fresh: {:?}", row.debt);
+    assert!(row.need_rev.is_some(), "read from the facts that show the move");
+}
+
+#[test]
 fn a_start_fresh_whose_move_lands_once_the_pane_is_being_or_was_suspended_since_owes_it_nothing() {
     for late in [false, true] {
         let mut sim = held_for_its_folder(1);
@@ -5918,6 +5947,22 @@ fn a_start_fresh_whose_move_lands_once_the_pane_is_being_or_was_suspended_since_
         sim.intent(wake(1));
         assert_eq!(sim.pending_matching(is_clear).len(), 1, "late: {late}");
     }
+
+    // Suspended when the move was asked, then woken and suspended again
+    // before its answer: the later suspend stands.
+    let mut sim = suspended_one();
+    let moved = sim.intent(relocate(1));
+    sim.intent(wake(1));
+    sim.drive_leaving(&is_move);
+    assert!(!sim.state.world.panes[&PaneId(1)].suspended, "woken");
+    let suspend = sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+    assert_eq!(sim.refusal(suspend), None);
+    sim.drive_leaving(&is_move);
+    assert!(sim.state.world.panes[&PaneId(1)].suspended, "suspended again");
+    sim.apply(is_move);
+    assert!(matches!(sim.answer(moved), Some(Answer::Accepted { .. })));
+    assert!(sim.pending_matching(is_clear).is_empty(), "not resumed");
+    assert_eq!(sim.row(1), None);
 }
 
 #[test]

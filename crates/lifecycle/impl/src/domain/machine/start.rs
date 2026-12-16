@@ -1967,7 +1967,7 @@ pub fn stopping(state: &mut State, panes: &[PaneId]) {
 /// fresh, its way kept — by the id an ask joining it is told; not one held
 /// by a refusal: asking again is asking anew.
 pub fn asked(state: &State, pane: PaneId) -> Option<OpId> {
-    state.starts.rows.get(&pane).filter(|row| matches!(row.debt, Some(Debt::Manual | Debt::Restart { .. })) && row.wait_seq.is_none()).map(StartRow::joined)
+    state.starts.rows.get(&pane).filter(|row| asked_by_the_person(row)).map(StartRow::joined)
 }
 
 /// A suspended pane asked for by name: its resume is the attempt.
@@ -1978,36 +1978,41 @@ pub fn resuming(state: &mut State, pane: PaneId, run: RunId) {
     }
 }
 
-/// Whether a pane a start fresh moved still rises by it: not asked up anew
-/// already — a second start fresh joins the first, whatever it has come to
-/// — and taken down by nothing since it was asked; one suspended when it
-/// was asked — `suspended` — is resumed, one suspended since stays so. Its
-/// hold for the folder it left goes either way.
-pub fn rises_moved(state: &mut State, pane: PaneId, suspended: bool) -> bool {
+/// Whether a pane a start fresh moved may still rise by it: taken down by
+/// nothing — a suspended one is resumed. Its hold for the folder it left
+/// goes either way.
+pub fn rises_moved(state: &mut State, pane: PaneId) -> bool {
     if state.starts.rows.get(&pane).is_some_and(|row| matches!(row.stage, Stage::Held { cause: Hold::MissingDir { .. } })) {
         let row = state.starts.rows.remove(&pane);
         withdraw(state, row);
     }
-    let asked = state.starts.rows.get(&pane).is_some_and(|row| matches!(row.debt, Some(Debt::Restart { mode: RestartMode::Fresh, .. })));
-    !asked
-        && match held_down(state, pane) {
-            None => true,
-            Some(cause) => cause == Cause::Suspended && suspended,
-        }
+    matches!(held_down(state, pane), None | Some(Cause::Suspended))
 }
 
-/// A pane the start fresh `by` moved, asked up by that same ask: a new
-/// attempt `run`, owed its start anew by the person — its conversation let
-/// go of first if the move kept it — and read only from the facts that
-/// show the move, at `revision`. A pane not down is owed nothing: a live
-/// one is not started twice.
+/// A pane the start fresh `by` moved, asked up by that same ask: owed its
+/// start anew by the person — its conversation let go of first if the move
+/// kept it — and read only from the facts that show the move, at
+/// `revision`. One asked up already — a wake, a start fresh — keeps that
+/// attempt, its way now fresh; any other is a new attempt, `run`. A pane
+/// not down is owed nothing: a live one is not started twice.
 pub fn relocated(state: &mut State, pane: PaneId, run: RunId, by: OpId, revision: Option<Revision>) {
     let down = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).is_some_and(|fact| fact.idle != StartIdle::Ready);
-    if down {
-        let debt = Debt::Restart { by, mode: RestartMode::Fresh };
-        let row = state.starts.rows.insert(pane, StartRow { need_rev: revision, ..StartRow::new(run, Some(debt)) });
-        withdraw(state, row);
+    if !down {
+        return;
     }
+    let debt = Debt::Restart { by, mode: RestartMode::Fresh };
+    if let Some(row) = state.starts.rows.get_mut(&pane).filter(|row| asked_by_the_person(row)) {
+        row.debt = Some(debt);
+        row.need_rev = row.need_rev.max(revision);
+        return;
+    }
+    let row = state.starts.rows.insert(pane, StartRow { need_rev: revision, ..StartRow::new(run, Some(debt)) });
+    withdraw(state, row);
+}
+
+/// Asked up by the person — by name, or anew — and not held by a refusal.
+fn asked_by_the_person(row: &StartRow) -> bool {
+    matches!(row.debt, Some(Debt::Manual | Debt::Restart { .. })) && row.wait_seq.is_none()
 }
 
 /// A resume over: refused, the wake it was is dropped.
