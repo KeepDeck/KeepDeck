@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::line::{encode, Encoded, LineHeader, Palette, Sink};
+use super::line::{encode, Encoded, LineHeader, Palette, Shape, Sink};
 use super::numbers::{read_u32, read_u32_verified};
 use super::pack::Packed;
 use super::{Descriptor, Reserve};
@@ -334,6 +334,38 @@ impl Block {
         self.base + index as u64
     }
 
+    /// The size of the whole original record: every line, held or not.
+    pub(super) fn len(&self) -> usize {
+        self.headers.len()
+    }
+
+    /// Line `index`'s hash, for `index` in `0..self.len()`.
+    pub(super) fn hash(&self, index: usize) -> u64 {
+        self.headers[index].hash
+    }
+
+    /// Line `index`'s arrival rows, for `index` in `0..self.len()`.
+    pub(super) fn arrival(&self, index: usize) -> u32 {
+        self.headers[index].arrival
+    }
+
+    /// Line `index`'s shape, only for held `index` in `self.front..self.end`.
+    pub(super) fn shape(&self, index: usize) -> Shape {
+        self.headers[index].shape()
+    }
+
+    /// Line `index`'s current rows, only for held `index` in `self.front..self.end`.
+    pub(super) fn rows(&self, index: usize) -> u32 {
+        self.headers[index].rows
+    }
+
+    /// Whether a held line in `self.front..self.end` holds a unit.
+    pub(super) fn has_units(&self) -> bool {
+        self.headers[self.front..self.end]
+            .iter()
+            .any(|header| header.shape().has_unit())
+    }
+
     /// Closes the block if it is open, keeping only its held headers.
     pub(super) fn close(&mut self) {
         if let Body::Open(builder) = &mut self.body {
@@ -348,7 +380,7 @@ impl Block {
     pub(super) fn takes(&self, number: u64) -> bool {
         match &self.body {
             Body::Open(builder) => {
-                !builder.is_full() && self.end == self.headers.len() && self.end_number() == number
+                !builder.is_full() && self.end == self.len() && self.end_number() == number
             }
             Body::Closed(_) | Body::Packed(_) => false,
         }

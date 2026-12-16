@@ -37,8 +37,8 @@ impl PendingHashes for PendingLines<'_> {
     fn each(&self, visit: &mut dyn FnMut(usize, u64)) {
         let mut at = 0;
         for block in self.blocks {
-            for header in &block.headers[block.front..block.end] {
-                visit(at, header.hash);
+            for index in block.front..block.end {
+                visit(at, block.hash(index));
                 at += 1;
             }
         }
@@ -307,7 +307,9 @@ impl LineStore {
         self.width = width;
         self.rows = 0;
         for block in &mut self.blocks {
-            let bytes = has_units(block).then(|| self.cache.take(block.made, &block.body));
+            let bytes = block
+                .has_units()
+                .then(|| self.cache.take(block.made, &block.body));
             let view = bytes.as_ref().map(Unpacked::view);
             let mut rows = 0;
             for index in block.front..block.end {
@@ -374,16 +376,15 @@ impl LineStore {
         width: usize,
     ) -> impl Iterator<Item = (usize, u32)> + 'a {
         let own = width == self.width;
-        let bytes = (!own && has_units(block)).then(|| self.cache.peek(block.made, &block.body));
+        let bytes = (!own && block.has_units()).then(|| self.cache.peek(block.made, &block.body));
         (block.front..block.end).map(move |index| {
-            let header = &block.headers[index];
             if own {
-                return (index, header.rows);
+                return (index, block.rows(index));
             }
             let view = bytes.as_ref().map(Unpacked::view);
             (
                 index,
-                count_line(header.shape(), view.as_ref(), index, width),
+                count_line(block.shape(index), view.as_ref(), index, width),
             )
         })
     }
@@ -470,7 +471,7 @@ impl LineStore {
             let bytes = cache.take(block.made, &block.body);
             let view = bytes.view();
             for index in indices {
-                let text = LineText::new(view.line(index), block.headers[index].shape());
+                let text = LineText::new(view.line(index), block.shape(index));
                 visit(LineNo(block.number(index)), &text)?;
             }
             ControlFlow::Continue(())
@@ -615,8 +616,8 @@ impl LineStore {
         };
         let mut incoming = Vec::new();
         for block in &self.blocks {
-            for header in &block.headers[block.front..block.end] {
-                incoming.push(header.hash);
+            for index in block.front..block.end {
+                incoming.push(block.hash(index));
             }
         }
         // No reprint: the pending lines are dropped without touching their
@@ -742,14 +743,13 @@ impl LineStore {
         if let Some(last) = self.blocks.back_mut() {
             last.close();
         }
-        let headers = &block.headers[block.front..block.end];
-        block.rows = headers.iter().map(|header| u64::from(header.rows)).sum();
+        let held = block.front..block.end;
+        block.rows = held.clone().map(|index| u64::from(block.rows(index))).sum();
         self.rows += block.rows;
-        self.arrival += headers
-            .iter()
-            .map(|header| u64::from(header.arrival))
+        self.arrival += held
+            .map(|index| u64::from(block.arrival(index)))
             .sum::<u64>();
-        self.lines += headers.len();
+        self.lines += block.end - block.front;
         self.blocks.push_back(block);
     }
 
@@ -761,16 +761,15 @@ impl LineStore {
         let (mut rows, mut arrival, mut lines) = (0, 0, 0);
         let mut next = None;
         for (at, block) in self.blocks.iter().enumerate() {
-            if block.front >= block.end || block.end > block.headers.len() {
+            let len = block.len();
+            if block.front >= block.end || block.end > len {
                 return Err(format!(
-                    "block {at} holds {}..{} of {}",
-                    block.front,
-                    block.end,
-                    block.headers.len()
+                    "block {at} holds {}..{} of {len}",
+                    block.front, block.end
                 ));
             }
-            if block.headers.len() > BLOCK_LINES {
-                return Err(format!("block {at} has {} lines", block.headers.len()));
+            if len > BLOCK_LINES {
+                return Err(format!("block {at} has {len} lines"));
             }
             if at + 1 < self.blocks.len() && matches!(block.body, Body::Open(_)) {
                 return Err(format!("block {at} is open before the last"));
@@ -778,7 +777,7 @@ impl LineStore {
             if let Some(record) = &block.record {
                 if record.reserve.id != record.descriptor.id
                     || record.descriptor.base != block.base
-                    || usize::from(record.descriptor.lines) != block.headers.len()
+                    || usize::from(record.descriptor.lines) != len
                     || !matches!(block.body, Body::Packed(_))
                 {
                     return Err(format!("block {at} has an invalid record"));
@@ -788,8 +787,9 @@ impl LineStore {
                 return Err(format!("block {at}'s numbers go back"));
             }
             next = Some(block.end_number());
-            let headers = &block.headers[block.front..block.end];
-            let block_rows: u64 = headers.iter().map(|header| u64::from(header.rows)).sum();
+            let block_rows: u64 = (block.front..block.end)
+                .map(|index| u64::from(block.rows(index)))
+                .sum();
             if block_rows != block.rows {
                 return Err(format!(
                     "block {at} counts {} rows of {block_rows}",
@@ -797,11 +797,10 @@ impl LineStore {
                 ));
             }
             rows += block_rows;
-            arrival += headers
-                .iter()
-                .map(|header| u64::from(header.arrival))
+            arrival += (block.front..block.end)
+                .map(|index| u64::from(block.arrival(index)))
                 .sum::<u64>();
-            lines += headers.len();
+            lines += block.end - block.front;
         }
         if (rows, arrival, lines) != (self.rows, self.arrival, self.lines) {
             return Err(format!(
@@ -861,14 +860,6 @@ fn shown(block: &Block, windows: &[Window]) -> bool {
         .any(|window| block.number(block.front) <= window.last && block.end_number() > window.first)
 }
 
-/// Whether a held line of `block` holds a unit: only such a line's rows at
-/// another width are counted from its body.
-fn has_units(block: &Block) -> bool {
-    block.headers[block.front..block.end]
-        .iter()
-        .any(|header| header.shape().has_unit())
-}
-
 /// Line `index`'s rows at `width`: from its header alone, or with its
 /// layout too when it holds a unit — `body` is its block's, given when a
 /// held line of the block holds one.
@@ -888,7 +879,7 @@ fn line_rows(cache: &mut Cache, block: &Block, index: usize, width: usize) -> Ve
     let mut rows = Vec::new();
     layout(
         view.line(index),
-        block.headers[index].shape(),
+        block.shape(index),
         view.palette(),
         width,
         &mut rows,
@@ -900,9 +891,9 @@ fn line_rows(cache: &mut Cache, block: &Block, index: usize, width: usize) -> Ve
 /// Line `index` of `block` laid out at the width it was read at — the rows
 /// it was stored from — and the rows it arrived in.
 fn own_rows(cache: &mut Cache, block: &Block, index: usize) -> (Vec<Row>, u32) {
-    let header = block.headers[index];
-    let rows = line_rows(cache, block, index, usize::from(header.width));
-    (rows, header.arrival)
+    let shape = block.shape(index);
+    let rows = line_rows(cache, block, index, usize::from(shape.width()));
+    (rows, block.arrival(index))
 }
 
 /// The store's held rows at a width from a start, one line at a time.
@@ -938,7 +929,7 @@ impl StoredRows<'_> {
             .view();
         layout(
             view.line(index),
-            block.headers[index].shape(),
+            block.shape(index),
             view.palette(),
             self.width,
             rows,

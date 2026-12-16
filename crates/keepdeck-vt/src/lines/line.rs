@@ -86,6 +86,10 @@ impl Shape {
         unpack_cells(self.cells).0
     }
 
+    pub(super) fn width(&self) -> u16 {
+        self.width
+    }
+
     pub(super) fn has_unit(&self) -> bool {
         unpack_cells(self.cells).1
     }
@@ -735,8 +739,8 @@ pub(super) fn layout(
     starts.push(start);
 }
 
-/// How many rows `header`'s line takes at `width` (at least 1), read from
-/// its layout: the header alone when it holds no unit.
+/// How many rows `shape`'s line takes at `width` (at least 1), read from
+/// its layout: `shape` alone when it holds no unit.
 pub(super) fn rows_at(shape: Shape, layout: &[u8], width: usize) -> u32 {
     let mut wrap = Wrap::new(shape, width);
     let cells = shape.cells() as usize;
