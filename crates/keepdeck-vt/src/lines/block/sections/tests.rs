@@ -61,8 +61,8 @@ fn a_real_closed_block_passes_the_shared_sections() {
     for rows in [printed(b"", 20, 40), styled_line(0), styled_line(1)] {
         let header = builder.push(&rows);
         shapes.push(LineShape {
-            cells: header.cells(),
-            has_unit: header.has_unit(),
+            cells: header.shape().cells(),
+            has_unit: header.shape().has_unit(),
             width: header.width,
         });
     }

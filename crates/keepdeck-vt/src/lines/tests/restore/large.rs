@@ -46,7 +46,7 @@ fn restored_line(body: &[u8], index: usize, header: &LineHeader) -> (Vec<Row>, V
     let mut starts = Vec::new();
     layout(
         view.line(index),
-        header,
+        header.shape(),
         view.palette(),
         usize::from(header.width),
         &mut rows,

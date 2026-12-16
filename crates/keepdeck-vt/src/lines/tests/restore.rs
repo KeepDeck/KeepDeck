@@ -99,7 +99,14 @@ fn restored_diff(original: &[Row], body: &[u8], index: usize, header: &LineHeade
     let width = usize::from(header.width);
     let mut rows = Vec::new();
     let mut starts = Vec::new();
-    layout(line, header, view.palette(), width, &mut rows, &mut starts);
+    layout(
+        line,
+        header.shape(),
+        view.palette(),
+        width,
+        &mut rows,
+        &mut starts,
+    );
 
     let mut builder = Builder::default();
     let header2 = builder.push(&rows);
@@ -110,14 +117,17 @@ fn restored_diff(original: &[Row], body: &[u8], index: usize, header: &LineHeade
     let mut starts2 = Vec::new();
     layout(
         line2,
-        &header2,
+        header2.shape(),
         view2.palette(),
         width,
         &mut rows2,
         &mut starts2,
     );
 
-    if let Some(diff) = text_diff(LineText::new(line, header), LineText::new(line2, &header2)) {
+    if let Some(diff) = text_diff(
+        LineText::new(line, header.shape()),
+        LineText::new(line2, header2.shape()),
+    ) {
         return Some(diff);
     }
     if let Some(diff) = rows_diff(original, &rows) {

@@ -167,8 +167,8 @@ fn geometry_is_encoded_from_real_line_headers() {
     let geometry = read_geometry(&bytes, &prefix).expect("geometry without a body");
     assert_eq!(geometry.lines(), lines.as_slice());
     for (header, line) in headers.iter().zip(geometry.lines()) {
-        assert_eq!(line.cells(), header.cells());
-        assert_eq!(line.has_unit(), header.has_unit());
+        assert_eq!(line.cells(), header.shape().cells());
+        assert_eq!(line.has_unit(), header.shape().has_unit());
         assert_eq!(line.width, header.width);
         assert_eq!(line.continues, header.continues);
         assert_eq!(line.arrival, header.arrival);

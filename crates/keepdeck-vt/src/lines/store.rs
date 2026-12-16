@@ -14,7 +14,7 @@ use std::sync::Arc;
 #[cfg(test)]
 use super::block::BLOCK_LINES;
 use super::block::{Block, BlockView, Body, Counted};
-use super::line::{layout, rows_at, LineHeader, LineText};
+use super::line::{layout, rows_at, LineText, Shape};
 use super::pack::{Cache, PackJob, Packed, Unpacked};
 use super::reconcile::{reconcile_streaming, Fate, PendingHashes};
 use super::{LineNo, Toward};
@@ -201,7 +201,7 @@ impl LineStore {
             rows.len() as u32
         } else {
             let view = builder.view();
-            rows_at(&header, view.line(block.end).layout, width)
+            rows_at(header.shape(), view.line(block.end).layout, width)
         };
         block.headers.push(header);
         block.end += 1;
@@ -312,7 +312,8 @@ impl LineStore {
             let mut rows = 0;
             for index in block.front..block.end {
                 let header = &mut block.headers[index];
-                header.rows = count_line(header, view.as_ref(), index, width);
+                let shape = header.shape();
+                header.rows = count_line(shape, view.as_ref(), index, width);
                 rows += u64::from(header.rows);
             }
             block.rows = rows;
@@ -380,7 +381,10 @@ impl LineStore {
                 return (index, header.rows);
             }
             let view = bytes.as_ref().map(Unpacked::view);
-            (index, count_line(header, view.as_ref(), index, width))
+            (
+                index,
+                count_line(header.shape(), view.as_ref(), index, width),
+            )
         })
     }
 
@@ -466,7 +470,7 @@ impl LineStore {
             let bytes = cache.take(block.made, &block.body);
             let view = bytes.view();
             for index in indices {
-                let text = LineText::new(view.line(index), &block.headers[index]);
+                let text = LineText::new(view.line(index), block.headers[index].shape());
                 visit(LineNo(block.number(index)), &text)?;
             }
             ControlFlow::Continue(())
@@ -862,23 +866,18 @@ fn shown(block: &Block, windows: &[Window]) -> bool {
 fn has_units(block: &Block) -> bool {
     block.headers[block.front..block.end]
         .iter()
-        .any(LineHeader::has_unit)
+        .any(|header| header.shape().has_unit())
 }
 
 /// Line `index`'s rows at `width`: from its header alone, or with its
 /// layout too when it holds a unit — `body` is its block's, given when a
 /// held line of the block holds one.
-fn count_line(
-    header: &LineHeader,
-    body: Option<&BlockView<'_>>,
-    index: usize,
-    width: usize,
-) -> u32 {
+fn count_line(shape: Shape, body: Option<&BlockView<'_>>, index: usize, width: usize) -> u32 {
     let layout = match body {
-        Some(view) if header.has_unit() => view.line(index).layout,
+        Some(view) if shape.has_unit() => view.line(index).layout,
         _ => &[],
     };
-    rows_at(header, layout, width)
+    rows_at(shape, layout, width)
 }
 
 /// Line `index` of `block` laid out at `width`, its body read through the
@@ -889,7 +888,7 @@ fn line_rows(cache: &mut Cache, block: &Block, index: usize, width: usize) -> Ve
     let mut rows = Vec::new();
     layout(
         view.line(index),
-        &block.headers[index],
+        block.headers[index].shape(),
         view.palette(),
         width,
         &mut rows,
@@ -939,7 +938,7 @@ impl StoredRows<'_> {
             .view();
         layout(
             view.line(index),
-            &block.headers[index],
+            block.headers[index].shape(),
             view.palette(),
             self.width,
             rows,

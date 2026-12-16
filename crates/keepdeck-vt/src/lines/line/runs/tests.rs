@@ -122,7 +122,7 @@ fn the_encoder_produces_valid_empty_gapped_and_changing_runs() {
                 id
             },
         );
-        (header.cells(), runs, styles)
+        (header.shape().cells(), runs, styles)
     }
 
     let empty = Row::of(vec![Cell::default(); 4], false);

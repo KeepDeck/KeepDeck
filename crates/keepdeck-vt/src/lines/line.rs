@@ -74,13 +74,30 @@ pub(crate) fn pack_cells(cells: u32, unit: bool) -> u32 {
     cells | if unit { WIDE_BIT } else { 0 }
 }
 
-impl LineHeader {
-    pub(crate) fn cells(&self) -> u32 {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Shape {
+    cells: u32,
+    width: u16,
+    continues: bool,
+}
+
+impl Shape {
+    pub(super) fn cells(&self) -> u32 {
         unpack_cells(self.cells).0
     }
 
-    pub(crate) fn has_unit(&self) -> bool {
+    pub(super) fn has_unit(&self) -> bool {
         unpack_cells(self.cells).1
+    }
+}
+
+impl LineHeader {
+    pub(super) fn shape(&self) -> Shape {
+        Shape {
+            cells: self.cells,
+            width: self.width,
+            continues: self.continues,
+        }
     }
 
     pub(crate) fn packed_cells(&self) -> u32 {
@@ -613,11 +630,11 @@ struct Placed {
 }
 
 impl Wrap {
-    fn new(header: &LineHeader, width: usize) -> Self {
+    fn new(shape: Shape, width: usize) -> Self {
         let width = width.max(1);
         Self {
             width,
-            exact: width == usize::from(header.width),
+            exact: width == usize::from(shape.width),
             col: 0,
         }
     }
@@ -660,13 +677,13 @@ impl Wrap {
 /// and the line's cell offset of each row's first cell to `starts`.
 pub(super) fn layout(
     line: Encoded<'_>,
-    header: &LineHeader,
+    shape: Shape,
     palette: Palette<'_>,
     width: usize,
     rows: &mut Vec<Row>,
     starts: &mut Vec<u32>,
 ) {
-    let mut wrap = Wrap::new(header, width);
+    let mut wrap = Wrap::new(shape, width);
     let width = wrap.width;
     let mut runs = Runs::new(line.runs);
     let mut styles = Styles {
@@ -674,8 +691,8 @@ pub(super) fn layout(
         last: None,
     };
     let mut cells: Vec<Cell> = Vec::with_capacity(width);
-    let (mut wrapped, mut start) = (header.continues, 0);
-    let mut items = Items::new(line.text, line.layout, header.cells());
+    let (mut wrapped, mut start) = (shape.continues, 0);
+    let mut items = Items::new(line.text, line.layout, shape.cells());
     // The columns the last unit lost to the width.
     let mut lost = 0..0;
     while let Some(item) = lost.next().map(Item::lost).or_else(|| items.next()) {
@@ -720,10 +737,10 @@ pub(super) fn layout(
 
 /// How many rows `header`'s line takes at `width` (at least 1), read from
 /// its layout: the header alone when it holds no unit.
-pub(super) fn rows_at(header: &LineHeader, layout: &[u8], width: usize) -> u32 {
-    let mut wrap = Wrap::new(header, width);
-    let cells = header.cells() as usize;
-    if !header.has_unit() {
+pub(super) fn rows_at(shape: Shape, layout: &[u8], width: usize) -> u32 {
+    let mut wrap = Wrap::new(shape, width);
+    let cells = shape.cells() as usize;
+    if !shape.has_unit() {
         return (1 + wrap.narrow(cells)) as u32;
     }
     let (mut rows, mut at) = (1usize, 0usize);
@@ -780,7 +797,7 @@ impl Scratch {
             runs: &self.runs,
             layout: &self.layout,
         };
-        LineText::new(line, &header)
+        LineText::new(line, header.shape())
     }
 }
 
@@ -797,12 +814,12 @@ pub struct LineText<'a> {
 }
 
 impl<'a> LineText<'a> {
-    pub(super) fn new(line: Encoded<'a>, header: &LineHeader) -> Self {
+    pub(super) fn new(line: Encoded<'a>, shape: Shape) -> Self {
         Self {
             text: line.text,
             layout: line.layout,
-            cells: header.cells(),
-            continues: header.continues,
+            cells: shape.cells(),
+            continues: shape.continues,
         }
     }
 
