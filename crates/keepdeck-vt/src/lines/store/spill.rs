@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::super::block::{Block, Body, Recorded};
+use super::super::block::{Block, Recorded};
 use super::super::line::GeometryLine;
 use super::super::pack::Packed;
 use super::super::Descriptor;
@@ -135,11 +135,10 @@ fn before_boundary(block: &Block, boundary: KeepBoundary) -> bool {
 }
 
 fn eligible_block(store: &LineStore, boundary: KeepBoundary) -> Option<&Block> {
-    store.blocks.iter().find(|block| {
-        matches!(block.body, Body::Packed(_))
-            && block.record.is_none()
-            && before_boundary(block, boundary)
-    })
+    store
+        .blocks
+        .iter()
+        .find(|block| block.spillable() && before_boundary(block, boundary))
 }
 
 impl LineStore {
@@ -198,13 +197,9 @@ impl LineStore {
             reserve: identity.reserve,
             descriptor,
         };
-        if block.record.is_some()
-            || recorded.reserve.id != recorded.descriptor.id
-            || !block.accepts(&recorded.descriptor)
-        {
+        if recorded.reserve.id != recorded.descriptor.id || !block.record(recorded) {
             return Finished::Stale;
         }
-        block.record = Some(recorded);
         Finished::Accepted
     }
 

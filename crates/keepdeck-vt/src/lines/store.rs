@@ -10,10 +10,6 @@
 use std::collections::VecDeque;
 use std::ops::{ControlFlow, Range};
 
-#[cfg(test)]
-use super::block::Body;
-#[cfg(test)]
-use super::block::BLOCK_LINES;
 use super::block::{count_line, Block, Counted};
 use super::line::{layout, LineText};
 use super::pack::{Cache, PackJob, Packed, Unpacked};
@@ -718,24 +714,7 @@ impl LineStore {
         let (mut rows, mut arrival, mut lines) = (0, 0, 0);
         let mut next = None;
         for (at, block) in self.blocks.iter().enumerate() {
-            let len = block.len();
-            if block.front >= block.end || block.end > len {
-                return Err(format!(
-                    "block {at} holds {}..{} of {len}",
-                    block.front, block.end
-                ));
-            }
-            if len > BLOCK_LINES {
-                return Err(format!("block {at} has {len} lines"));
-            }
-            if at + 1 < self.blocks.len() && matches!(block.body, Body::Open(_)) {
-                return Err(format!("block {at} is open before the last"));
-            }
-            if let Some(record) = &block.record {
-                if record.reserve.id != record.descriptor.id || !block.accepts(&record.descriptor) {
-                    return Err(format!("block {at} has an invalid record"));
-                }
-            }
+            block.check(at, at + 1 == self.blocks.len())?;
             if next.is_some_and(|next| block.number(block.front) < next) {
                 return Err(format!("block {at}'s numbers go back"));
             }
@@ -771,7 +750,7 @@ impl LineStore {
                         .iter()
                         .flat_map(|pending| pending.blocks.iter()),
                 )
-                .any(|block| block.record.is_some() && spill.made() == block.made);
+                .any(|block| block.has_record() && spill.made() == block.made);
             if points_to_recorded {
                 return Err(format!(
                     "spill cell points to a recorded block {}",

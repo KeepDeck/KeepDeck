@@ -184,12 +184,32 @@ impl Block {
         Some((geometry, Arc::clone(packed)))
     }
 
+    /// Whether this block carries an accepted record.
+    pub(super) fn has_record(&self) -> bool {
+        self.record.is_some()
+    }
+
+    /// Whether this block is packed and has no accepted record yet.
+    pub(super) fn spillable(&self) -> bool {
+        matches!(self.body, Body::Packed(_)) && !self.has_record()
+    }
+
     /// Whether this block holds the packed record `descriptor` describes:
     /// its base, full line count and packed body.
     pub(super) fn accepts(&self, descriptor: &Descriptor) -> bool {
         descriptor.base == self.base
             && usize::from(descriptor.lines) == self.len()
             && matches!(self.body, Body::Packed(_))
+    }
+
+    /// Records `recorded` when this block has no record and accepts its
+    /// descriptor; returns whether it was stored.
+    pub(super) fn record(&mut self, recorded: Recorded) -> bool {
+        if self.has_record() || !self.accepts(&recorded.descriptor) {
+            return false;
+        }
+        self.record = Some(recorded);
+        true
     }
 
     /// Line `index`'s hash, for `index` in `0..self.len()`.
@@ -359,5 +379,28 @@ impl Block {
             self.headers.truncate(self.end);
             self.other = None;
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn check(&self, at: usize, last: bool) -> Result<(), String> {
+        let len = self.len();
+        if self.front >= self.end || self.end > len {
+            return Err(format!(
+                "block {at} holds {}..{} of {len}",
+                self.front, self.end
+            ));
+        }
+        if len > BLOCK_LINES {
+            return Err(format!("block {at} has {len} lines"));
+        }
+        if !last && matches!(self.body, Body::Open(_)) {
+            return Err(format!("block {at} is open before the last"));
+        }
+        if let Some(record) = &self.record {
+            if record.reserve.id != record.descriptor.id || !self.accepts(&record.descriptor) {
+                return Err(format!("block {at} has an invalid record"));
+            }
+        }
+        Ok(())
     }
 }
