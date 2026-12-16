@@ -629,19 +629,21 @@ fn resume(state: &mut State, ask: Option<AskId>, workspace: WorkspaceId, pane: P
 /// `revision`.
 pub(super) fn wake_moved(state: &mut State, workspace: &WorkspaceId, relocate: &create::Relocate, by: OpId, revision: Option<crate::domain::command::Revision>, fx: &mut Fx) {
     let pane = relocate.pane;
-    if !start::rises_moved(state, pane) || relocate.outrun {
+    // Outrun, it leaves the pane as the later ask has it — a hold of its own
+    // included.
+    if relocate.outrun || !start::rises_moved(state, pane) {
         return;
     }
-    let run = if suspended(state, pane) {
-        match resume_of(state, pane) {
+    let resume = if suspended(state, pane) {
+        Some(match resume_of(state, pane) {
             Some(id) => id,
             None if wake_blocked(state, workspace, pane).is_some() => return,
             None => resume(state, None, workspace.clone(), pane, fx),
-        }
+        })
     } else {
-        by
+        None
     };
-    start::relocated(state, pane, RunId(run), by, revision);
+    start::relocated(state, pane, resume.map(RunId), by, revision);
 }
 
 /// A restart or a suspend: the pane's exact session stopped quickly, its

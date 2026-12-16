@@ -5954,6 +5954,23 @@ fn a_start_fresh_over_a_wake_building_its_conversation_begins_that_attempt_again
 }
 
 #[test]
+fn a_start_fresh_of_a_suspended_pane_restarted_before_takes_its_own_resume_as_the_attempt() {
+    let mut sim = suspended_one();
+    sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume });
+    sim.drive();
+    let ask = sim.intent(relocate(1));
+    sim.apply(is_move);
+    assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
+    let clears = sim.pending_matching(is_clear);
+    assert!(matches!(&clears[..], [_]), "{clears:?}");
+    assert_eq!(sim.row(1).map(|row| row.run), Some(RunId(clears[0].id.op)), "the resume's, not the restart's");
+    // Its resume refused: what it owed the pane goes with it.
+    sim.reply(is_clear, Outcome::Rejected { why: why("changed") });
+    sim.drive();
+    assert_eq!(sim.row(1), None);
+}
+
+#[test]
 fn a_start_fresh_whose_move_lands_once_the_pane_is_being_or_was_suspended_since_owes_it_nothing() {
     for late in [false, true] {
         let mut sim = held_for_its_folder(1);
