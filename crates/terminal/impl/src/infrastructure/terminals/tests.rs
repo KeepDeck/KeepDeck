@@ -1525,33 +1525,39 @@ fn the_history_limit_reaches_every_screen_open_and_opened_after() {
 
 #[test]
 fn a_backlog_of_output_holds_no_timer_back() {
-    let (terminals, mut ears) = terminals_with_a_slow();
+    // Hold the first layout until both pieces are queued. While the feeder
+    // handles the first bytes, let the resize timer come due. The next
+    // piece must wait for the resize, however long the thread was asleep.
+    let (queued, backlog) = mpsc::channel();
+    let backlog = Mutex::new(Some(backlog));
+    let (terminals, mut ears) = terminals_with(move |_, said| match said {
+        Said::Shown(_) => {
+            if let Some(backlog) = lock(&backlog).take() {
+                backlog.recv_timeout(WAIT).expect("both pieces queued");
+            }
+        }
+        Said::Out(Out::Launched) => thread::sleep(SETTLE),
+        _ => {}
+    });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
-    laid_out(&terminals, &mut ears, &[A]);
     let grid = Grid { cols: 30, rows: 6 };
     let resized = Instant::now();
     lay(&terminals, &[view(A, grid)]);
-    // Output that takes the feeder four waits to read.
-    let pieces = 4 * SETTLE.as_millis() / SLOW.as_millis();
-    for _ in 0..pieces {
-        terminals.output(A, bytes("x"));
-    }
-    let mut frames = 0;
-    let heard = loop {
+    terminals.output(A, bytes("x"));
+    // The second piece asks for a reply, so the PTY observes both events.
+    terminals.output(A, bytes("\x1b[c"));
+    queued.send(()).expect("the feeder waits for its backlog");
+
+    let mut next_pty = || loop {
         let heard = ears.expect(A);
-        match heard.said {
-            Said::Shown(_) => frames += 1,
-            _ => break heard,
+        if !matches!(heard.said, Said::Shown(_)) {
+            break heard;
         }
     };
-    assert_eq!(heard.said, Said::Sized(grid));
-    assert!(frames < pieces, "amid the backlog, after {frames} Frames");
+    let heard = next_pty();
+    assert_eq!(heard.said, Said::Sized(grid), "before the second piece");
     assert!(heard.at >= resized + SETTLE, "after the wait");
-    assert!(
-        heard.at < resized + SETTLE + QUIET / 2,
-        "within about one piece of the wait: {:?}",
-        heard.at - resized
-    );
+    assert_eq!(next_pty().said, wrote(DA1), "the queued query answered");
 }
 
 #[test]
