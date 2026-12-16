@@ -9,12 +9,13 @@
 
 use std::collections::VecDeque;
 use std::ops::{ControlFlow, Range};
-use std::sync::Arc;
 
 #[cfg(test)]
+use super::block::Body;
+#[cfg(test)]
 use super::block::BLOCK_LINES;
-use super::block::{count_line, Block, Body, Counted};
-use super::line::{layout, rows_at, LineText};
+use super::block::{count_line, Block, Counted};
+use super::line::{layout, LineText};
 use super::pack::{Cache, PackJob, Packed, Unpacked};
 use super::reconcile::{reconcile_streaming, Fate, PendingHashes};
 use super::{LineNo, Toward};
@@ -191,27 +192,10 @@ impl LineStore {
         }
         let width = self.width;
         let block = self.blocks.back_mut().expect("a block takes the line");
-        let Body::Open(builder) = &mut block.body else {
-            unreachable!("the block that takes a line is open")
-        };
-        let mut header = builder.push(rows);
-        let full = builder.is_full();
-        header.arrival = arrival.unwrap_or(header.arrival);
-        header.rows = if usize::from(header.width) == width {
-            rows.len() as u32
-        } else {
-            let view = builder.view();
-            rows_at(header.shape(), view.line(block.end).layout, width)
-        };
-        let rows = u64::from(header.rows);
-        let arrival = header.arrival;
-        block.hold(header);
+        let (rows, arrival) = block.push_line(rows, arrival, width);
         self.rows += rows;
         self.arrival += u64::from(arrival);
         self.lines += 1;
-        if full {
-            block.close();
-        }
     }
 
     /// Evicts the oldest lines while the history and `open` more rows are
@@ -532,17 +516,11 @@ impl LineStore {
         let Self {
             blocks, windows, ..
         } = self;
-        let block = blocks.iter_mut().rev().find(|block| {
-            matches!(block.body, Body::Closed(_)) && !block.out && !shown(block, windows)
-        })?;
-        let Body::Closed(body) = &block.body else {
-            unreachable!("a closed block was found")
-        };
-        block.out = true;
-        Some(PackJob {
-            made: block.made,
-            body: Arc::clone(body),
-        })
+        let windows = &*windows;
+        blocks
+            .iter_mut()
+            .rev()
+            .find_map(|block| block.pack_job(|block| shown(block, windows)))
     }
 
     /// A packing comes back: the block it was made from keeps the packed
@@ -564,13 +542,8 @@ impl LineStore {
         else {
             return;
         };
-        if !matches!(block.body, Body::Closed(_)) {
-            return;
-        }
-        block.out = false;
-        if !shown(block, windows) {
-            block.body = Body::Packed(Arc::new(packed));
-        }
+        let visible = shown(block, windows);
+        block.install(packed, visible);
     }
 
     // --- ED3, RIS and the frame's close ----------------------------------

@@ -3,10 +3,11 @@
 
 use std::sync::Arc;
 
-use super::line::{LineHeader, Shape};
+use super::line::{rows_at, LineHeader, Shape};
 use super::numbers::read_u32;
-use super::pack::{Cache, Packed, Source, Unpacked};
+use super::pack::{Cache, PackJob, Packed, Source, Unpacked};
 use super::{Descriptor, GeometryLine, Reserve};
+use crate::Row;
 
 mod body;
 mod sections;
@@ -211,12 +212,68 @@ impl Block {
         self.headers[index].rows
     }
 
-    /// Adds `header` as the newest held line, updating `end` and the block's
-    /// row sum.
-    pub(super) fn hold(&mut self, header: LineHeader) {
+    /// Encodes `rows` as the next held line at `width`, updating `end`,
+    /// the block's row sum and closing the block when full. Returns the
+    /// line's contribution to `(rows, arrival)`.
+    pub(super) fn push_line(
+        &mut self,
+        rows: &[Row],
+        arrival: Option<u32>,
+        width: usize,
+    ) -> (u64, u32) {
+        let Body::Open(builder) = &mut self.body else {
+            unreachable!("the block that takes a line is open")
+        };
+        let mut header = builder.push(rows);
+        let full = builder.is_full();
+        header.arrival = arrival.unwrap_or(header.arrival);
+        header.rows = if usize::from(header.width) == width {
+            rows.len() as u32
+        } else {
+            let view = builder.view();
+            rows_at(header.shape(), view.line(self.end).layout, width)
+        };
+        let rows = u64::from(header.rows);
+        let arrival = header.arrival;
+        self.hold(header);
+        if full {
+            self.close();
+        }
+        (rows, arrival)
+    }
+
+    fn hold(&mut self, header: LineHeader) {
         self.headers.push(header);
         self.end += 1;
         self.rows += u64::from(header.rows);
+    }
+
+    /// Takes this closed block for packing when it is not out and `shown`
+    /// says it is not visible; `shown` is called only after those checks.
+    pub(super) fn pack_job(&mut self, shown: impl FnOnce(&Block) -> bool) -> Option<PackJob> {
+        let Body::Closed(body) = &self.body else {
+            return None;
+        };
+        if self.out || shown(self) {
+            return None;
+        }
+        self.out = true;
+        Some(PackJob {
+            made: self.made,
+            body: Arc::clone(body),
+        })
+    }
+
+    /// Takes back a packing result for this block: only a closed block
+    /// clears `out`, and installs the packed body when it is not shown.
+    pub(super) fn install(&mut self, packed: Packed, shown: bool) {
+        if !matches!(self.body, Body::Closed(_)) {
+            return;
+        }
+        self.out = false;
+        if !shown {
+            self.body = Body::Packed(Arc::new(packed));
+        }
     }
 
     /// Drops the oldest held line, returning its rows and arrival.
