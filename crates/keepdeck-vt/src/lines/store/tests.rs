@@ -31,7 +31,7 @@ pub(super) fn row_of(number: u64) -> Row {
     Row::of(cells, false)
 }
 
-fn line_texts(store: &LineStore, width: usize) -> Vec<(u64, String)> {
+pub(super) fn line_texts(store: &LineStore, width: usize) -> Vec<(u64, String)> {
     let (mut rows, mut starts) = (Vec::new(), Vec::new());
     let mut texts = Vec::new();
     let mut walk = store.rows_from(0, width);

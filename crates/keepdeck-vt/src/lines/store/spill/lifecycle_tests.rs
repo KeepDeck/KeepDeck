@@ -1,7 +1,8 @@
-use super::super::tests::{row_of, store_of};
+use super::super::tests::{line_texts, row_of, store_of};
 use super::tests::{history, pack_emulator, stored_rows};
+use crate::lines::block::Recorded;
 use crate::lines::tests::pack_all;
-use crate::lines::{numbered_emulator, Closed, LineStore};
+use crate::lines::{numbered_emulator, Closed, LineNo, LineStore};
 use crate::record::{check_prepared_spill, prepare_spill};
 use crate::{Finished, Receipt, Reserve, SpillJob};
 
@@ -62,8 +63,7 @@ fn accepted_record_stays_on_trimmed_block_and_check_is_green() {
     drop(job);
 }
 
-#[test]
-fn accepted_record_stays_when_close_frame_keeps_an_unchanged_run() {
+fn close_reprinted_run(changed_line: Option<u64>) -> (LineStore, Recorded) {
     let mut store = store_of(256);
     assert_eq!(store.lines(), 256, "one full stored block without screen");
     pack_all(&mut store);
@@ -75,19 +75,57 @@ fn accepted_record_stays_when_close_frame_keeps_an_unchanged_run() {
     let (job, receipt) = store_issued(&mut store, reserve, 0);
     assert_eq!(store.finish_spill(receipt), Finished::Accepted);
     let saved = store.blocks[0].record.expect("the block has its record");
+
     store.set_aside(256);
     for number in 10..=20 {
-        store.push(&[row_of(number)], 256 + number, None);
+        let rows = if Some(number) == changed_line {
+            vec![row_of(999)]
+        } else {
+            vec![row_of(number)]
+        };
+        store.push(&rows, 256 + number, None);
     }
-    assert!(matches!(store.close_frame(10), Closed::Matched { .. }));
+    assert_eq!(
+        store.close_frame(10),
+        Closed::Matched {
+            next: 256,
+            changed: changed_line.into_iter().map(LineNo).collect(),
+        }
+    );
+    let expected: Vec<(u64, String)> = (10..=20)
+        .map(|number| {
+            let shown = if Some(number) == changed_line {
+                999
+            } else {
+                number
+            };
+            (number, format!("{:04}", shown % 10_000))
+        })
+        .collect();
+    assert_eq!(line_texts(&store, 4), expected);
+    drop(job);
+    (store, saved)
+}
+
+#[test]
+fn accepted_record_stays_when_close_frame_keeps_an_unchanged_run() {
+    let (mut store, saved) = close_reprinted_run(None);
     assert_eq!(store.blocks.len(), 1);
     assert_eq!(store.blocks[0].base, 0);
     assert_eq!(store.blocks[0].front, 10);
     assert_eq!(store.blocks[0].end, 21);
     assert_eq!(store.blocks[0].record, Some(saved));
     store.check().expect("the fragment store is valid");
-    assert!(store.take_spill_job(reserve, 0).is_none());
-    drop(job);
+    assert!(store
+        .take_spill_job(
+            Reserve {
+                session: 7,
+                generation: 8,
+                id: 9,
+            },
+            0,
+        )
+        .is_none());
 }
 
 #[test]
@@ -295,27 +333,7 @@ fn pulling_the_last_recorded_line_drops_the_record() {
 
 #[test]
 fn close_frame_rewrite_drops_the_record() {
-    let mut store = store_of(256);
-    pack_all(&mut store);
-    let reserve = Reserve {
-        session: 66,
-        generation: 67,
-        id: 68,
-    };
-    let (job, receipt) = store_issued(&mut store, reserve, 0);
-    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
-    drop(job);
-
-    store.set_aside(256);
-    for number in 10..=20 {
-        let rows = if number == 15 {
-            vec![row_of(999)]
-        } else {
-            vec![row_of(number)]
-        };
-        store.push(&rows, 256 + number, None);
-    }
-    assert!(matches!(store.close_frame(10), Closed::Matched { .. }));
+    let (store, _saved) = close_reprinted_run(Some(15));
     assert!(!store.blocks.is_empty());
     assert!(store.blocks.iter().all(|block| block.record.is_none()));
     store.check().expect("the rewritten store is valid");
