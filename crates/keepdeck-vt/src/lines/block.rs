@@ -11,6 +11,8 @@ use crate::Row;
 
 mod body;
 mod sections;
+#[cfg(test)]
+pub(in crate::lines) mod tests;
 pub(super) use body::{count_line, BlockView, Body, Builder};
 pub(crate) use sections::{check_sections, SectionError};
 
@@ -157,11 +159,6 @@ impl Block {
     /// The size of the whole original record: every line, held or not.
     pub(super) fn len(&self) -> usize {
         self.headers.len()
-    }
-
-    #[cfg(test)]
-    pub(super) fn headers(&self) -> &[LineHeader] {
-        &self.headers
     }
 
     /// A borrowed source of this block's bytes for the cache.

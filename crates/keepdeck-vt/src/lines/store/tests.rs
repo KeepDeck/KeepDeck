@@ -2,7 +2,8 @@
 //! own fields show.
 
 use super::LineStore;
-use crate::lines::block::{Body, Counted, BLOCK_LINES};
+use crate::lines::block::tests::{packed_bytes, plain_headers};
+use crate::lines::block::{Counted, BLOCK_LINES};
 use crate::lines::pack::{pack, Unpacked};
 use crate::lines::tests::{printed, styled_store};
 use crate::record::{
@@ -57,7 +58,7 @@ fn show_keeps_the_packed_blocks_it_shows_unpacked() {
     }
     let cached = |store: &LineStore| {
         let block = &store.blocks[0];
-        assert!(matches!(block.body, Body::Packed(_)), "the block is packed");
+        assert!(packed_bytes(block).is_some(), "the block is packed");
         matches!(
             store.cache.peek(block.made, block.source()),
             Unpacked::Bytes(_)
@@ -80,7 +81,7 @@ fn counting_another_width_leaves_the_cache_as_it_was() {
     }
     let cached = |store: &LineStore| {
         let block = &store.blocks[0];
-        assert!(matches!(block.body, Body::Packed(_)), "the block is packed");
+        assert!(packed_bytes(block).is_some(), "the block is packed");
         matches!(
             store.cache.peek(block.made, block.source()),
             Unpacked::Bytes(_)
@@ -137,7 +138,9 @@ fn geometry_is_encoded_from_real_line_headers() {
     store.push(continuation, 102, None);
     assert_eq!(store.blocks[0].len(), 3);
     store.set_width(2);
-    let headers = store.blocks[0].headers().to_vec();
+    let headers = plain_headers(&store.blocks[0])
+        .expect("plain headers")
+        .to_vec();
     assert!(
         headers.iter().any(|header| header.arrival != header.rows),
         "arrival and rows at the current width differ: {headers:?}"
@@ -192,11 +195,9 @@ fn install_keeps_the_packed_bytes_address_and_all_line_texts() {
             .expect("the packed block is still held");
         let stale = pack(&job);
         store.install(stale);
-        let Body::Packed(packed) = &store.blocks[at].body else {
-            panic!("install leaves the block packed");
-        };
-        assert_eq!(packed.made, made);
-        assert_eq!(packed.bytes.as_ptr(), bytes_at);
+        let bytes = packed_bytes(&store.blocks[at]).expect("install leaves the block packed");
+        assert_eq!(store.blocks[at].made, made);
+        assert_eq!(bytes.as_ptr(), bytes_at);
         packed_blocks += 1;
     }
     assert_eq!(packed_blocks, 2);

@@ -1,6 +1,7 @@
 use std::ops::ControlFlow;
 
-use crate::lines::block::{Block, Body};
+use crate::lines::block::tests::{closed_bytes, packed_bytes, plain_headers};
+use crate::lines::block::Block;
 use crate::lines::tests::{assert_restored, printed};
 use crate::lines::{pack, LineStore, Toward};
 use crate::record::{
@@ -20,17 +21,13 @@ fn rich_line() -> Vec<Row> {
     printed(RICH.as_bytes(), WIDTH, 80)
 }
 
-fn packed_body(block: &Block) -> &[u8] {
-    match &block.body {
-        Body::Packed(packed) => packed.bytes.as_ref(),
-        _ => panic!("expected a packed block"),
-    }
-}
-
 fn check_block_record(block: &Block, id: u64, raw: &[u8], rows: &[Vec<Row>]) {
-    let geometry_lines: Vec<GeometryLine> =
-        block.headers().iter().map(GeometryLine::from).collect();
-    let body = packed_body(block);
+    let geometry_lines: Vec<GeometryLine> = plain_headers(block)
+        .expect("plain headers")
+        .iter()
+        .map(GeometryLine::from)
+        .collect();
+    let body = packed_bytes(block).expect("expected a packed block");
     let parts = record_parts(id, block.base, &geometry_lines, body).expect("parts");
     assert_eq!(parts.body().as_ptr(), body.as_ptr());
     assert_eq!(parts.descriptor().id, id);
@@ -51,7 +48,11 @@ fn check_block_record(block: &Block, id: u64, raw: &[u8], rows: &[Vec<Row>]) {
     assert_eq!(loaded.base(), block.base);
     assert_eq!(loaded.as_bytes(), raw);
     assert_eq!(geometry.lines().len(), block.len());
-    for (index, header) in block.headers().iter().enumerate() {
+    for (index, header) in plain_headers(block)
+        .expect("plain headers")
+        .iter()
+        .enumerate()
+    {
         assert_restored(&rows[index], loaded.as_bytes(), index, header);
     }
 }
@@ -92,17 +93,14 @@ fn packed_block_records_full_body_through_trimmed_window() {
     assert_eq!(store.blocks[1].base, 256);
     assert_eq!(store.blocks[1].len(), 256);
     assert_ne!(store.blocks[1].arrival(1), store.blocks[1].arrival(0));
-    let neighbor_raw = match &store.blocks[0].body {
-        Body::Closed(bytes) => bytes.to_vec(),
-        _ => panic!("the first block closed"),
-    };
+    let neighbor_raw = closed_bytes(&store.blocks[0]).expect("the first block closed");
     let saved_base = store.blocks[1].base;
-    let saved_headers = store.blocks[1].headers().to_vec();
-    let saved_raw = match &store.blocks[1].body {
-        Body::Closed(bytes) => bytes.to_vec(),
-        _ => panic!("the selected block closed"),
-    };
+    let saved_headers = plain_headers(&store.blocks[1])
+        .expect("plain headers")
+        .to_vec();
+    let saved_raw = closed_bytes(&store.blocks[1]).expect("the selected block closed");
     assert_ne!(neighbor_raw, saved_raw);
+    let saved_raw = saved_raw.to_vec();
 
     while let Some(job) = store.take_pack_job() {
         store.install(pack(&job));
@@ -111,13 +109,20 @@ fn packed_block_records_full_body_through_trimmed_window() {
         store
             .blocks
             .iter()
-            .all(|block| matches!(block.body, Body::Packed(_))),
+            .all(|block| packed_bytes(block).is_some()),
         "both closed blocks packed"
     );
-    let packed_ptr = packed_body(&store.blocks[1]).as_ptr();
-    let packed_before = packed_body(&store.blocks[1]).to_vec();
+    let packed_ptr = packed_bytes(&store.blocks[1])
+        .expect("the block is packed")
+        .as_ptr();
+    let packed_before = packed_bytes(&store.blocks[1])
+        .expect("the block is packed")
+        .to_vec();
     assert_eq!(store.blocks[1].base, saved_base);
-    assert_eq!(store.blocks[1].headers(), saved_headers.as_slice());
+    assert_eq!(
+        plain_headers(&store.blocks[1]).expect("plain headers"),
+        saved_headers.as_slice()
+    );
 
     check_block_record(&store.blocks[1], ID, &saved_raw, &selected_rows);
     assert_eq!(store.blocks.len(), 2);
@@ -125,7 +130,12 @@ fn packed_block_records_full_body_through_trimmed_window() {
 
     let pulled = store.pull().expect("a line is taken back");
     assert_eq!(pulled.number, saved_base + 255);
-    assert_eq!(packed_body(&store.blocks[1]).as_ptr(), packed_ptr);
+    assert_eq!(
+        packed_bytes(&store.blocks[1])
+            .expect("the block is packed")
+            .as_ptr(),
+        packed_ptr
+    );
     assert_eq!(store.blocks[1].front, 0);
     assert_eq!(store.blocks[1].end, 255);
 
@@ -140,10 +150,14 @@ fn packed_block_records_full_body_through_trimmed_window() {
     assert_eq!(trimmed.front, 1);
     assert_eq!(trimmed.end, 255);
     assert_eq!(trimmed.len(), 256);
-    assert!(matches!(trimmed.body, Body::Packed(_)));
-    assert_eq!(packed_body(trimmed).as_ptr(), packed_ptr);
-    assert_eq!(packed_body(trimmed), packed_before.as_slice());
-    assert_eq!(trimmed.headers(), saved_headers.as_slice());
+    assert!(packed_bytes(trimmed).is_some());
+    let trimmed_bytes = packed_bytes(trimmed).expect("the block is packed");
+    assert_eq!(trimmed_bytes.as_ptr(), packed_ptr);
+    assert_eq!(trimmed_bytes, packed_before.as_slice());
+    assert_eq!(
+        plain_headers(trimmed).expect("plain headers"),
+        saved_headers.as_slice()
+    );
     assert_eq!(store.lines(), 254);
     assert_eq!(store.first(), Some(saved_base + 1));
     assert!(!store.holds(saved_base));
@@ -183,7 +197,7 @@ fn packed_block_records_full_body_through_trimmed_window() {
     let geometry_lines: Vec<GeometryLine> = saved_headers.iter().map(GeometryLine::from).collect();
     let raw_len = u32::try_from(saved_raw.len()).expect("raw length");
     {
-        let body = packed_body(&store.blocks[0]);
+        let body = packed_bytes(&store.blocks[0]).expect("the block is packed");
         let parts = check_parts_limit(ID, saved_base, &geometry_lines, body, raw_len);
         assert_eq!(parts.body().as_ptr(), packed_ptr);
         assert_eq!(parts.descriptor().base, saved_base);
@@ -192,9 +206,13 @@ fn packed_block_records_full_body_through_trimmed_window() {
     let block = &store.blocks[0];
     assert_eq!(block.front, 1);
     assert_eq!(block.end, 255);
-    assert_eq!(block.headers(), saved_headers.as_slice());
-    assert_eq!(packed_body(block).as_ptr(), packed_ptr);
-    assert_eq!(packed_body(block), packed_before.as_slice());
+    assert_eq!(
+        plain_headers(block).expect("plain headers"),
+        saved_headers.as_slice()
+    );
+    let block_bytes = packed_bytes(block).expect("the block is packed");
+    assert_eq!(block_bytes.as_ptr(), packed_ptr);
+    assert_eq!(block_bytes, packed_before.as_slice());
     check_block_record(&store.blocks[0], ID, &saved_raw, &selected_rows);
     assert_eq!(accessible(&mut store, WIDTH), visible_before);
     store.check().expect("store still valid after refusal");

@@ -1,7 +1,7 @@
 use std::ops::ControlFlow;
 
 use super::super::tests::{row_of, store_of};
-use crate::lines::block::Body;
+use crate::lines::block::tests::{packed_bytes, plain_headers};
 use crate::lines::pack::{pack, unpack};
 use crate::lines::tests::{feed, pack_all};
 use crate::lines::{numbered_emulator, LineStore};
@@ -202,10 +202,8 @@ fn store_spill_job_borrows_the_packed_body_and_attempt_grows() {
         .expect("the oldest block");
     assert_eq!(job.base(), 0);
     assert_eq!(job.geometry().len(), 256);
-    let Body::Packed(body) = &store.blocks[0].body else {
-        panic!("the oldest block is packed");
-    };
-    assert_eq!(job.bytes().as_ptr(), body.bytes.as_ptr());
+    let body = packed_bytes(&store.blocks[0]).expect("the oldest block is packed");
+    assert_eq!(job.bytes().as_ptr(), body.as_ptr());
     let first_attempt = job.identity.attempt;
     assert_eq!(store.cancel_spill(job), Finished::Cancelled);
     let retry = store
@@ -252,8 +250,8 @@ fn spill_boundary_counts_gaps_between_held_line_numbers() {
 fn spill_boundary_counts_trimmed_front_and_end_lines() {
     let mut store = store_of(800);
     pack_all(&mut store);
-    let first_geometry: Vec<GeometryLine> = store.blocks[0]
-        .headers()
+    let first_geometry: Vec<GeometryLine> = plain_headers(&store.blocks[0])
+        .expect("plain headers")
         .iter()
         .map(GeometryLine::from)
         .collect();
@@ -313,8 +311,8 @@ fn spill_boundary_counts_trimmed_front_and_end_lines() {
     assert_eq!(store.blocks[0].base, 256);
     assert_eq!(store.blocks[0].front, 0);
     assert_eq!(store.blocks[0].end, 255);
-    let last_geometry: Vec<GeometryLine> = store.blocks[0]
-        .headers()
+    let last_geometry: Vec<GeometryLine> = plain_headers(&store.blocks[0])
+        .expect("plain headers")
         .iter()
         .map(GeometryLine::from)
         .collect();

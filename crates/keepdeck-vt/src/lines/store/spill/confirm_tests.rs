@@ -1,6 +1,6 @@
 use super::super::tests::{row_of, store_of};
 use super::tests::{history, pack_emulator, stored_rows};
-use crate::lines::block::Body;
+use crate::lines::block::tests::{packed_bytes, recorded_of};
 use crate::lines::tests::pack_all;
 use crate::lines::{numbered_emulator, Closed};
 use crate::record::{check_prepared_spill, prepare_spill};
@@ -76,12 +76,12 @@ fn store_finish_spill_records_descriptor_and_check_validates_it() {
     let receipt = prepared.confirm();
     assert_eq!(store.finish_spill(receipt), Finished::Accepted);
     let block = &store.blocks[0];
-    let record = block.record.as_ref().expect("the block keeps its record");
+    let record = recorded_of(block).expect("the block keeps its record");
     assert_eq!(record.reserve, reserve);
     assert_eq!(record.descriptor.id, reserve.id);
     assert_eq!(record.descriptor.base, block.base);
     assert_eq!(usize::from(record.descriptor.lines), block.len());
-    assert!(matches!(block.body, Body::Packed(_)));
+    assert!(packed_bytes(block).is_some());
     store.check().expect("the recorded store is valid");
     drop(job);
 }
@@ -185,7 +185,7 @@ fn receipt_after_set_aside_is_stale_and_close_frame_fragment_is_issued_again() {
     assert_eq!(store.blocks[0].base, 0);
     assert_eq!(store.blocks[0].front, 10);
     assert_eq!(store.blocks[0].end, 21);
-    assert!(store.blocks[0].record.is_none());
+    assert!(recorded_of(&store.blocks[0]).is_none());
     store.check().expect("the fragment store is valid");
 
     let again = store

@@ -1,5 +1,6 @@
 use super::super::tests::{line_texts, row_of, store_of};
 use super::tests::{history, pack_emulator, stored_rows};
+use crate::lines::block::tests::recorded_of;
 use crate::lines::block::Recorded;
 use crate::lines::tests::pack_all;
 use crate::lines::{numbered_emulator, Closed, LineNo, LineStore};
@@ -51,12 +52,12 @@ fn accepted_record_stays_on_trimmed_block_and_check_is_green() {
     };
     let (job, receipt) = store_issued(&mut store, reserve, 0);
     assert_eq!(store.finish_spill(receipt), Finished::Accepted);
-    let saved = store.blocks[0].record.expect("the block has its record");
+    let saved = recorded_of(&store.blocks[0]).expect("the block has its record");
     store.set_limit(255);
     assert_eq!(store.fit(0), 0);
     assert_eq!(store.blocks[0].front, 1);
     assert_eq!(store.blocks[0].base, 0);
-    assert_eq!(store.blocks[0].record, Some(saved));
+    assert_eq!(recorded_of(&store.blocks[0]), Some(saved));
     assert_eq!(store.lines(), 255);
     store.check().expect("the trimmed store is valid");
     assert!(store.take_spill_job(reserve, 0).is_none());
@@ -74,7 +75,7 @@ fn close_reprinted_run(changed_line: Option<u64>) -> (LineStore, Recorded) {
     };
     let (job, receipt) = store_issued(&mut store, reserve, 0);
     assert_eq!(store.finish_spill(receipt), Finished::Accepted);
-    let saved = store.blocks[0].record.expect("the block has its record");
+    let saved = recorded_of(&store.blocks[0]).expect("the block has its record");
 
     store.set_aside(256);
     for number in 10..=20 {
@@ -114,7 +115,7 @@ fn accepted_record_stays_when_close_frame_keeps_an_unchanged_run() {
     assert_eq!(store.blocks[0].base, 0);
     assert_eq!(store.blocks[0].front, 10);
     assert_eq!(store.blocks[0].end, 21);
-    assert_eq!(store.blocks[0].record, Some(saved));
+    assert_eq!(recorded_of(&store.blocks[0]), Some(saved));
     store.check().expect("the fragment store is valid");
     assert!(store
         .take_spill_job(
@@ -181,7 +182,7 @@ fn taken_job_records_the_full_block_after_front_trim_in_store() {
     assert_eq!(block.base, 0);
     assert_eq!(block.front, 1);
     assert_eq!(block.len(), 256);
-    let record = block.record.as_ref().expect("record on full block");
+    let record = recorded_of(block).expect("record on full block");
     assert_eq!(record.descriptor.base, 0);
     assert_eq!(usize::from(record.descriptor.lines), 256);
     assert_eq!(store.first(), Some(1));
@@ -247,7 +248,7 @@ fn accepted_block_loses_its_record_in_ed3_and_late_receipt_is_stale() {
     let late_prepared = prepare_spill(&job).expect("late preparation");
     let first_receipt = first_prepared.confirm();
     assert_eq!(store.finish_spill(first_receipt), Finished::Accepted);
-    assert!(store.blocks[0].record.is_some());
+    assert!(recorded_of(&store.blocks[0]).is_some());
 
     store.set_aside(256);
     assert!(matches!(store.close_frame(3), Closed::Unmatched));
@@ -324,7 +325,7 @@ fn pulling_the_last_recorded_line_drops_the_record() {
         assert_eq!(pulled.number, number + 1);
     }
     assert_eq!(store.blocks.len(), 1);
-    assert!(store.blocks[0].record.is_some());
+    assert!(recorded_of(&store.blocks[0]).is_some());
     let last = store.pull().expect("the last held line is taken back");
     assert_eq!(last.number, 0);
     assert!(store.blocks.is_empty());
@@ -335,6 +336,9 @@ fn pulling_the_last_recorded_line_drops_the_record() {
 fn close_frame_rewrite_drops_the_record() {
     let (store, _saved) = close_reprinted_run(Some(15));
     assert!(!store.blocks.is_empty());
-    assert!(store.blocks.iter().all(|block| block.record.is_none()));
+    assert!(store
+        .blocks
+        .iter()
+        .all(|block| recorded_of(block).is_none()));
     store.check().expect("the rewritten store is valid");
 }
