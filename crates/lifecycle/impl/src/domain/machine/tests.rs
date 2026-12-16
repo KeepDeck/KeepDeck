@@ -6019,10 +6019,11 @@ fn a_start_fresh_over_a_wake_building_its_conversation_begins_that_attempt_again
 
 #[test]
 fn a_start_fresh_asked_once_a_launch_is_out_leaves_that_launch_be_unless_it_is_refused() {
-    // A wake's launch, or a restore's on screen: handed to the page, or
-    // refused as of facts not here yet — after the move is answered, or
-    // before.
-    for (by, how) in ["wake", "restore"].into_iter().flat_map(|by| ["handed", "refused after", "refused before"].map(|how| (by, how))) {
+    // A wake's launch, or a restore's on screen — one gone fresh among them,
+    // its conversation still held: handed to the page, or refused as of
+    // facts not here yet — after the move is answered, or before.
+    let ways = ["wake", "restore", "restore gone fresh"];
+    for (by, how) in ways.into_iter().flat_map(|by| ["handed", "refused after", "refused before"].map(|how| (by, how))) {
         let how = &format!("{by}, {how}")[..];
         let mut sim = Sim::starting(start_facts());
         if by == "wake" {
@@ -6042,14 +6043,27 @@ fn a_start_fresh_asked_once_a_launch_is_out_leaves_that_launch_be_unless_it_is_r
                 facts.panes.get_mut(&PaneId(3)).expect("pane 3").conversation = Some(conversation());
             });
         }
-        sim.apply(|cmd| is_probe(cmd) && for_pane(cmd, 3));
-        let plan = sim.steps(3).remove(0).id;
-        sim.apply(|cmd| is_plan(cmd) && for_pane(cmd, 3));
-        sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 3));
-        sim.pane_facts(3, |fact| {
-            fact.idle = StartIdle::Ready;
-            fact.plan = Some(plan);
-        });
+        let plan = if by == "restore gone fresh" {
+            sim.reply(|cmd| is_probe(cmd) && for_pane(cmd, 3), probed(ProbeResult::Fault));
+            sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 3));
+            sim.pane_facts(3, |fact| fact.idle = StartIdle::Ready);
+            let builds = sim.steps(3);
+            assert!(matches!(&builds[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "{how}: {builds:?}");
+            sim.apply(|cmd| is_plan(cmd) && for_pane(cmd, 3));
+            sim.pane_facts(3, |fact| fact.plan = Some(builds[0].id));
+            builds[0].id
+        } else {
+            sim.apply(|cmd| is_probe(cmd) && for_pane(cmd, 3));
+            let plan = sim.steps(3).remove(0).id;
+            sim.apply(|cmd| is_plan(cmd) && for_pane(cmd, 3));
+            sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 3));
+            sim.pane_facts(3, |fact| {
+                fact.idle = StartIdle::Ready;
+                fact.plan = Some(plan);
+            });
+            plan
+        };
+        assert!(matches!(sim.stage(3), Some(Stage::Built { plan: of, .. }) if *of == plan), "{how}: {:?}", sim.stage(3));
         sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 3));
         sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 3));
         let open = sim.steps(3);
