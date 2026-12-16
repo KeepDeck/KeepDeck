@@ -26,10 +26,12 @@
 
 use std::ops::Range;
 
-use super::numbers::{put_varint, read_u32, read_varint_verified};
+use super::numbers::{put_varint, read_u32};
 use super::style::{put_style, style_cell};
 
+mod exceptions;
 mod runs;
+use exceptions::{Exceptions, CLUSTER, EMPTY_RUN, GAP, UNIT};
 pub(super) use runs::check_runs;
 use runs::Runs;
 
@@ -37,12 +39,6 @@ use crate::{Cell, CellFlags, Row};
 
 /// The header's cell count's top bit: the line holds a unit.
 pub const WIDE_BIT: u32 = 1 << 31;
-
-/// The layout's kinds.
-const EMPTY_RUN: u8 = 0;
-const CLUSTER: u8 = 1;
-const UNIT: u8 = 2;
-const GAP: u8 = 3;
 
 /// What a line is known by without reading its body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -528,60 +524,6 @@ impl<'r> Encoder<'_, '_, 'r> {
 }
 
 // --- Reading a line back --------------------------------------------------
-
-/// One entry of a line's layout: its offset, its kind and its values.
-#[derive(Clone, Copy)]
-struct Exception {
-    at: u32,
-    kind: u8,
-    value: u32,
-    style: u32,
-}
-
-/// A line's layout entries, in order.
-struct Exceptions<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-    at: u32,
-}
-
-impl<'a> Exceptions<'a> {
-    fn new(bytes: &'a [u8]) -> Self {
-        Self {
-            bytes,
-            pos: 0,
-            at: 0,
-        }
-    }
-}
-
-impl Iterator for Exceptions<'_> {
-    type Item = Exception;
-
-    fn next(&mut self) -> Option<Exception> {
-        if self.pos >= self.bytes.len() {
-            return None;
-        }
-        self.at += u32::try_from(read_varint_verified(self.bytes, &mut self.pos))
-            .expect("a verified exception offset fits u32");
-        let kind = self.bytes[self.pos];
-        self.pos += 1;
-        let value = u32::try_from(read_varint_verified(self.bytes, &mut self.pos))
-            .expect("a verified exception value fits u32");
-        let style = if kind == GAP {
-            u32::try_from(read_varint_verified(self.bytes, &mut self.pos))
-                .expect("a verified exception style fits u32")
-        } else {
-            0
-        };
-        Some(Exception {
-            at: self.at,
-            kind,
-            value,
-            style,
-        })
-    }
-}
 
 /// One item of a line as read back.
 struct Item {

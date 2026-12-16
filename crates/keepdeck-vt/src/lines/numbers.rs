@@ -37,10 +37,6 @@ pub(super) fn read_varint(bytes: &[u8], at: &mut usize) -> Result<u64, NumberErr
     Err(NumberError::Overflow)
 }
 
-pub(super) fn read_varint_verified(bytes: &[u8], at: &mut usize) -> u64 {
-    read_varint(bytes, at).expect("a verified varint is whole and fits u64")
-}
-
 pub(super) fn put_varint(out: &mut Vec<u8>, mut value: u64) {
     loop {
         let byte = (value & 0x7f) as u8;
