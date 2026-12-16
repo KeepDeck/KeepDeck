@@ -348,6 +348,10 @@ impl Driven {
 
     fn apply(&mut self, change: Change) {
         self.take(change);
+        self.drain();
+    }
+
+    fn drain(&mut self) {
         while let Some((finding, chunk)) = self.finding.chunk() {
             self.finding = finding;
             let scanned = chunk.read(&mut self.em);
@@ -376,11 +380,15 @@ impl Driven {
     }
 
     fn print(&mut self, bytes: &[u8]) {
+        let change = self.moved(bytes);
+        self.apply(change);
+    }
+
+    fn moved(&mut self, bytes: &[u8]) -> Change {
         feed(&mut self.em, bytes);
         self.em.close_frame();
         self.last = self.last.next();
-        let change = self.finding.moved(History::of(&self.em), self.last);
-        self.apply(change);
+        self.finding.moved(History::of(&self.em), self.last)
     }
 
     fn step(&mut self, toward: Toward) {
@@ -497,6 +505,485 @@ fn eviction_drops_hits_and_the_current_one_gives_way_to_the_next_newer() {
     assert_eq!((next.line.0, next.start, next.end), oldest);
     assert_eq!(search.finding.found().count(), 2);
     assert_eq!(search.revealed.len(), revealed, "eviction reveals nothing");
+}
+
+#[test]
+fn ordinary_output_between_chunks_after_a_wipe_keeps_the_pass_going() {
+    let mut em = emulator(20, 4);
+    em.set_history_limit(100_000);
+    let text = (0..5000)
+        .map(|i| format!("alpha old {i}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    feed(&mut em, text.as_bytes());
+    em.close_frame();
+    let mut search = Driven::find(em, "alpha", PLAIN);
+    let redraw = [REDRAW, text.as_bytes()].concat();
+    let change = search.moved(&redraw);
+    search.take(change);
+
+    let (finding, chunk) = search.finding.chunk().expect("a chunk after the wipe");
+    search.finding = finding;
+    let scanned = chunk.read(&mut search.em);
+    let change = search.moved(b"alpha new\r\nalpha new");
+    search.take(change);
+    let change = search
+        .finding
+        .scanned(chunk.attempt, &scanned)
+        .expect("the chunk still belongs to the pass");
+    search.take(change);
+    search.drain();
+    let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+    let current = search.current().expect("the kept current hit");
+    let index = expected
+        .iter()
+        .position(|hit| *hit == current)
+        .expect("a saved history hit");
+    assert_eq!(
+        search.counted(),
+        (expected.len() as u32, Some((expected.len() - index) as u32), false)
+    );
+    search.step(Toward::Older);
+    let older = index.checked_sub(1).expect("a newer output hit");
+    assert_eq!(search.current(), Some(expected[older]));
+    assert_eq!(search.counted().1, Some((expected.len() - older) as u32));
+}
+
+#[test]
+fn ordinary_output_between_every_chunk_after_a_wipe_finishes() {
+    let mut em = emulator(20, 4);
+    em.set_history_limit(100_000);
+    let text = (0..5000)
+        .map(|i| format!("alpha old {i}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    feed(&mut em, text.as_bytes());
+    em.close_frame();
+    let mut search = Driven::find(em, "alpha", PLAIN);
+    let redraw = [REDRAW, text.as_bytes()].concat();
+    let change = search.moved(&redraw);
+    search.take(change);
+    let mut chunks = 0;
+    loop {
+        let Some((finding, chunk)) = search.finding.chunk() else {
+            break;
+        };
+        search.finding = finding;
+        let scanned = chunk.read(&mut search.em);
+        let change = search
+            .finding
+            .scanned(chunk.attempt, &scanned)
+            .expect("its own chunk");
+        search.take(change);
+        chunks += 1;
+        let change = search.moved(b"x\r\ny\r\nx");
+        search.take(change);
+        assert!(chunks < 10, "the pass restarts instead of ending");
+    }
+    assert!(chunks >= 2, "more than one chunk was read: {chunks}");
+    let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+    let current = search.current().expect("the kept current hit");
+    let index = expected
+        .iter()
+        .position(|hit| *hit == current)
+        .expect("a saved history hit");
+    assert_eq!(
+        search.counted(),
+        (expected.len() as u32, Some((expected.len() - index) as u32), false)
+    );
+}
+
+#[test]
+fn a_wipe_during_the_first_pass_leaves_it_scanning_and_reads_the_reprint() {
+    let mut em = emulator(20, 4);
+    em.set_history_limit(100_000);
+    let text = (0..5000)
+        .map(|i| format!("alpha old {i}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    feed(&mut em, text.as_bytes());
+    em.close_frame();
+    let attempt = Attempt::default().next();
+    let find = Finding::find(1, "alpha", PLAIN, attempt, History::of(&em));
+    let mut search = Driven {
+        em,
+        finding: find.finding.clone(),
+        last: attempt,
+        revealed: Vec::new(),
+        pages_seen: 0,
+        max_page_hits: 0,
+    };
+    search.take(find);
+    assert!(search.counted().2, "the first reading is not over");
+    let (finding, chunk) = search.finding.chunk().expect("the first chunk");
+    search.finding = finding;
+    let stale = chunk.read(&mut search.em);
+    let redraw = [REDRAW, text.as_bytes()].concat();
+    let change = search.moved(&redraw);
+    search.take(change);
+    assert!(search.counted().2, "the reprint's first reading is scanning");
+    assert_eq!(
+        search.finding.scanned(chunk.attempt, &stale),
+        None,
+        "an old chunk does not finish the new reading"
+    );
+    search.drain();
+    let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+    assert_eq!(
+        search.counted(),
+        (expected.len() as u32, Some(1), false)
+    );
+    assert_eq!(search.current(), expected.last().copied());
+}
+
+#[test]
+fn a_chunk_read_before_an_eviction_keeps_none_of_the_lines_it_took() {
+    let mut em = emulator(20, 4);
+    feed(&mut em, vec!["alpha"; 1000].join("\r\n").as_bytes());
+    em.close_frame();
+    let attempt = Attempt::default().next();
+    let find = Finding::find(1, "alpha", PLAIN, attempt, History::of(&em));
+    let mut search = Driven {
+        em,
+        finding: find.finding.clone(),
+        last: attempt,
+        revealed: Vec::new(),
+        pages_seen: 0,
+        max_page_hits: 0,
+    };
+    search.take(find);
+    let (finding, chunk) = search.finding.chunk().expect("the history chunk");
+    search.finding = finding;
+    let scanned = chunk.read(&mut search.em);
+    let output = b"\r\nx".repeat(50);
+    let moved = search.moved(&output);
+    search.take(moved);
+    assert!(search.em.view().first() > LineNo(40), "evicted");
+    let change = search
+        .finding
+        .scanned(chunk.attempt, &scanned)
+        .expect("its own chunk");
+    search.take(change);
+    search.drain();
+    let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+    let current = search.current().expect("a remaining hit");
+    let index = expected
+        .iter()
+        .position(|hit| *hit == current)
+        .expect("a saved history hit");
+    assert_eq!(
+        search.counted(),
+        (expected.len() as u32, Some((expected.len() - index) as u32), false)
+    );
+}
+
+#[test]
+fn a_chunk_read_before_lines_come_back_to_the_screen_keeps_none_of_them() {
+    let mut em = emulator(20, 4);
+    feed(&mut em, vec!["alpha"; 500].join("\r\n").as_bytes());
+    em.close_frame();
+    let attempt = Attempt::default().next();
+    let find = Finding::find(1, "alpha", PLAIN, attempt, History::of(&em));
+    let mut search = Driven {
+        em,
+        finding: find.finding.clone(),
+        last: attempt,
+        revealed: Vec::new(),
+        pages_seen: 0,
+        max_page_hits: 0,
+    };
+    search.take(find);
+    let (finding, chunk) = search.finding.chunk().expect("the history chunk");
+    search.finding = finding;
+    let scanned = chunk.read(&mut search.em);
+    search.em.resize(20, 100);
+    let moved = search.moved(b"");
+    search.take(moved);
+    let change = search
+        .finding
+        .scanned(chunk.attempt, &scanned)
+        .expect("its own chunk");
+    search.take(change);
+    search.drain();
+    let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+    assert_eq!(
+        search.counted(),
+        (expected.len() as u32, Some(1), false)
+    );
+    assert_eq!(search.current(), expected.last().copied());
+}
+
+#[test]
+fn an_eviction_of_what_a_wipe_pass_had_left_ends_it() {
+    let mut em = emulator(20, 4);
+    let text = (0..200)
+        .map(|i| format!("alpha {i}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    feed(&mut em, text.as_bytes());
+    em.close_frame();
+    let mut search = Driven::find(em, "alpha", PLAIN);
+    let redraw = [REDRAW, text.as_bytes()].concat();
+    let change = search.moved(&redraw);
+    search.take(change);
+    assert!(search.finding.chunk().is_some(), "the wipe pass is open");
+    search.print("\r\nx".repeat(1100).as_bytes());
+    assert_eq!(search.finding.chunk(), None, "the pass is over");
+    let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+    assert!(expected.is_empty());
+    assert_eq!(search.counted(), (0, None, false));
+}
+
+#[test]
+fn a_newer_step_during_the_first_pass_counts_a_cut_bucket_once() {
+    let mut em = emulator(120, 4);
+    em.set_history_limit(1_000_000);
+    let line = format!("alpha {}", "x".repeat(12_000));
+    let text = vec![line.as_str(); 100].join("\r\n");
+    feed(&mut em, text.as_bytes());
+    em.close_frame();
+    let attempt = Attempt::default().next();
+    let find = Finding::find(1, "alpha", PLAIN, attempt, History::of(&em));
+    let mut search = Driven {
+        em,
+        finding: find.finding.clone(),
+        last: attempt,
+        revealed: Vec::new(),
+        pages_seen: 0,
+        max_page_hits: 0,
+    };
+    search.take(find);
+    let (finding, chunk) = search.finding.chunk().expect("the first chunk");
+    search.finding = finding;
+    let scanned = chunk.read(&mut search.em);
+    assert!(scanned.next.is_some(), "the text cap stops inside a bucket");
+    let change = search
+        .finding
+        .scanned(chunk.attempt, &scanned)
+        .expect("the first chunk");
+    search.take(change);
+    assert!(search.counted().2, "still reading the history");
+    search.step(Toward::Newer);
+    let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+    assert_eq!(expected.len(), 100);
+    assert_eq!(
+        search.counted(),
+        (expected.len() as u32, Some(expected.len() as u32), false)
+    );
+    assert_eq!(search.current(), expected.first().copied());
+}
+
+#[test]
+fn output_crossing_a_bucket_boundary_during_the_first_pass_counts_once() {
+    let mut em = emulator(20, 4);
+    em.set_history_limit(100_000);
+    let text = (0..5000)
+        .map(|i| format!("alpha old {i}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    feed(&mut em, text.as_bytes());
+    em.close_frame();
+    let attempt = Attempt::default().next();
+    let find = Finding::find(1, "alpha", PLAIN, attempt, History::of(&em));
+    let mut search = Driven {
+        em,
+        finding: find.finding.clone(),
+        last: attempt,
+        revealed: Vec::new(),
+        pages_seen: 0,
+        max_page_hits: 0,
+    };
+    search.take(find);
+    let (finding, chunk) = search.finding.chunk().expect("the first chunk");
+    search.finding = finding;
+    let scanned = chunk.read(&mut search.em);
+    let change = search
+        .finding
+        .scanned(chunk.attempt, &scanned)
+        .expect("the first chunk");
+    search.take(change);
+    assert!(search.counted().2, "still reading the history");
+    let output = (0..80)
+        .map(|i| format!("alpha new {i}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    let moved = search.moved(output.as_bytes());
+    search.take(moved);
+    search.drain();
+    let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+    let current = search.current().expect("the kept current hit");
+    let index = expected
+        .iter()
+        .position(|hit| *hit == current)
+        .expect("a saved history hit");
+    assert_eq!(
+        search.counted(),
+        (expected.len() as u32, Some((expected.len() - index) as u32), false)
+    );
+}
+
+#[test]
+fn output_crossing_a_bucket_boundary_during_the_wipe_pass_counts_once() {
+    let mut em = emulator(20, 4);
+    em.set_history_limit(100_000);
+    let text = (0..5000)
+        .map(|i| format!("alpha old {i}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    feed(&mut em, text.as_bytes());
+    em.close_frame();
+    let mut search = Driven::find(em, "alpha", PLAIN);
+    let redraw = [REDRAW, text.as_bytes()].concat();
+    let change = search.moved(&redraw);
+    search.take(change);
+    let (finding, chunk) = search.finding.chunk().expect("the reprint chunk");
+    search.finding = finding;
+    let scanned = chunk.read(&mut search.em);
+    let change = search
+        .finding
+        .scanned(chunk.attempt, &scanned)
+        .expect("the reprint chunk");
+    search.take(change);
+    let output = (0..80)
+        .map(|i| format!("alpha new {i}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    let moved = search.moved(output.as_bytes());
+    search.take(moved);
+    search.drain();
+    let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+    let current = search.current().expect("the kept current hit");
+    let index = expected
+        .iter()
+        .position(|hit| *hit == current)
+        .expect("a saved history hit");
+    assert_eq!(
+        search.counted(),
+        (expected.len() as u32, Some((expected.len() - index) as u32), false)
+    );
+}
+
+#[test]
+fn a_wipe_pass_chunk_before_lines_come_back_to_the_screen_keeps_none_of_them() {
+    let mut em = emulator(20, 4);
+    em.set_history_limit(100_000);
+    let text = (0..5000)
+        .map(|i| format!("alpha old {i}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    feed(&mut em, text.as_bytes());
+    em.close_frame();
+    let mut search = Driven::find(em, "alpha", PLAIN);
+    let redraw = [REDRAW, text.as_bytes()].concat();
+    let change = search.moved(&redraw);
+    search.take(change);
+    let (finding, chunk) = search.finding.chunk().expect("the reprint chunk");
+    search.finding = finding;
+    let scanned = chunk.read(&mut search.em);
+    let change = search
+        .finding
+        .scanned(chunk.attempt, &scanned)
+        .expect("the reprint chunk");
+    search.take(change);
+    assert!(
+        search.finding.chunk().is_some(),
+        "the reprint is still being read"
+    );
+    search.em.resize(20, 200);
+    let moved = search.moved(b"");
+    search.take(moved);
+    search.drain();
+    let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+    let current = search.current().expect("the kept current hit");
+    let index = expected
+        .iter()
+        .position(|hit| *hit == current)
+        .expect("a saved history hit");
+    assert_eq!(
+        search.counted(),
+        (expected.len() as u32, Some((expected.len() - index) as u32), false)
+    );
+}
+
+#[test]
+fn eviction_of_a_partial_bucket_during_a_wipe_pass_counts_once() {
+    let mut em = emulator(20, 4);
+    em.set_history_limit(100_000);
+    let text = (0..5000)
+        .map(|i| format!("alpha old {i}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    feed(&mut em, text.as_bytes());
+    em.close_frame();
+    let mut search = Driven::find(em, "alpha", PLAIN);
+    let redraw = [REDRAW, text.as_bytes()].concat();
+    let change = search.moved(&redraw);
+    search.take(change);
+    let (finding, chunk) = search.finding.chunk().expect("the reprint chunk");
+    search.finding = finding;
+    let scanned = chunk.read(&mut search.em);
+    let change = search
+        .finding
+        .scanned(chunk.attempt, &scanned)
+        .expect("the reprint chunk");
+    search.take(change);
+
+    let rows = search.em.view().visible_start();
+    search.em.set_history_limit(rows - 5);
+    search.em.close_frame();
+    assert_eq!(search.em.view().first(), LineNo(5));
+    let moved = search.finding.moved(History::of(&search.em), search.last.next());
+    search.last = search.last.next();
+    search.take(moved);
+    search.drain();
+    let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+    let current = search.current().expect("the kept current hit");
+    let index = expected
+        .iter()
+        .position(|hit| *hit == current)
+        .expect("a saved history hit");
+    assert_eq!(
+        search.counted(),
+        (expected.len() as u32, Some((expected.len() - index) as u32), false)
+    );
+}
+
+#[test]
+fn eviction_during_the_first_pass_counts_each_line_once() {
+    let mut em = emulator(20, 4);
+    em.set_history_limit(100_000);
+    let text = vec!["alpha"; 5000].join("\r\n");
+    feed(&mut em, text.as_bytes());
+    em.close_frame();
+    let attempt = Attempt::default().next();
+    let find = Finding::find(1, "alpha", PLAIN, attempt, History::of(&em));
+    let mut search = Driven {
+        em,
+        finding: find.finding.clone(),
+        last: attempt,
+        revealed: Vec::new(),
+        pages_seen: 0,
+        max_page_hits: 0,
+    };
+    search.take(find);
+    let (finding, chunk) = search.finding.chunk().expect("the first chunk");
+    search.finding = finding;
+    let scanned = chunk.read(&mut search.em);
+    let change = search
+        .finding
+        .scanned(chunk.attempt, &scanned)
+        .expect("the first chunk");
+    search.take(change);
+
+    let rows = search.em.view().visible_start();
+    search.em.set_history_limit(rows - 5);
+    search.em.close_frame();
+    assert_eq!(search.em.view().first(), LineNo(5));
+    let moved = search.finding.moved(History::of(&search.em), attempt.next());
+    search.take(moved);
+    search.drain();
+    let expected = raw_hits(&mut search.em, "alpha", PLAIN).len() as u32;
+    assert_eq!(search.counted(), (expected, Some(1), false));
 }
 
 #[test]

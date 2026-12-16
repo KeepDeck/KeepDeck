@@ -1,6 +1,7 @@
 //! The search's live state: the current hit, its bounded window, the bucket
 //! summary, the history reading pass, and every pending page request.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use keepdeck_vt::{LineNo, Toward, VtEmulator};
@@ -199,6 +200,7 @@ struct Pass {
     asked: bool,
     first: bool,
     aside: Option<Aside>,
+    exact: BTreeSet<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -221,6 +223,7 @@ impl Pass {
             asked: false,
             first: first_flag,
             aside: aside.map(|buckets| Aside { buckets }),
+            exact: BTreeSet::new(),
         })
     }
 }
@@ -365,22 +368,41 @@ impl Finding {
     fn add_counts(next: &mut Finding, counts: &[(LineNo, u32)]) {
         let first = next.first;
         let edge = next.found.edge;
-        if next.pass.as_ref().is_some_and(|p| p.aside.is_some()) {
-            if let Some(pass) = &mut next.pass {
-                if let Some(aside) = &mut pass.aside {
-                    for &(line, amount) in counts {
-                        if line >= first && line < edge && amount > 0 {
-                            aside.buckets.add(bucket_of(line), u64::from(amount));
-                        }
-                    }
-                }
+        for &(line, amount) in counts {
+            if line < first || line >= edge || amount == 0 {
+                continue;
             }
-        } else {
-            let past = Arc::make_mut(&mut next.found.past);
-            for &(line, amount) in counts {
-                if line >= first && line < edge && amount > 0 {
-                    past.add(bucket_of(line), u64::from(amount));
-                }
+            let bucket = bucket_of(line);
+            if next
+                .pass
+                .as_ref()
+                .is_some_and(|pass| pass.exact.contains(&bucket))
+            {
+                continue;
+            }
+            if let Some(aside) = next.pass.as_mut().and_then(|pass| pass.aside.as_mut()) {
+                aside.buckets.add(bucket, u64::from(amount));
+            } else {
+                Arc::make_mut(&mut next.found.past).add(bucket, u64::from(amount));
+            }
+        }
+    }
+
+    fn set_bucket(next: &mut Finding, bucket: u64, total: u64) {
+        if next.found.past.in_range(bucket) {
+            Arc::make_mut(&mut next.found.past).set(bucket, total);
+        }
+        if let Some(aside) = next.pass.as_mut().and_then(|pass| pass.aside.as_mut()) {
+            aside.buckets.set(bucket, total);
+        }
+    }
+
+    fn mark_exact(next: &mut Finding, bucket: u64) {
+        let low = bucket_of(next.first);
+        let high = bucket_of(next.found.edge);
+        if let Some(pass) = next.pass.as_mut() {
+            if bucket >= low && bucket < high {
+                pass.exact.insert(bucket);
             }
         }
     }
@@ -555,9 +577,15 @@ impl Finding {
                 next.found.zone_total = scanned.total;
             }
             Band::Bucket(bucket) => {
-                if next.found.past.in_range(bucket) {
-                    let past = Arc::make_mut(&mut next.found.past);
-                    past.set(bucket, scanned.total);
+                let tracked = next.found.past.in_range(bucket)
+                    || next
+                        .pass
+                        .as_ref()
+                        .and_then(|pass| pass.aside.as_ref())
+                        .is_some_and(|aside| aside.buckets.in_range(bucket));
+                if tracked {
+                    Self::set_bucket(&mut next, bucket, scanned.total);
+                    Self::mark_exact(&mut next, bucket);
                 }
             }
             Band::Range { .. } => {}
@@ -566,15 +594,17 @@ impl Finding {
         let mut pages = Vec::new();
         match pending.op {
             Op::Fold { from, to } => {
-                let past = Arc::make_mut(&mut next.found.past);
-                past.ensure_to(to);
+                Arc::make_mut(&mut next.found.past).ensure_to(to);
+                if let Some(aside) = next.pass.as_mut().and_then(|pass| pass.aside.as_mut()) {
+                    aside.buckets.ensure_to(to);
+                }
                 for bucket in from..to {
                     let count = scanned
                         .buckets
                         .iter()
                         .find(|(at, _)| *at == bucket)
                         .map_or(0, |(_, count)| u64::from(*count));
-                    past.set(bucket, count);
+                    Self::set_bucket(&mut next, bucket, count);
                 }
                 if next.found.current.is_some() {
                     next.found.refresh_newer();
@@ -1027,6 +1057,14 @@ impl Finding {
                     moved_total = moved_total.saturating_add(count);
                 }
             }
+            if let Some(aside) = next.pass.as_mut().and_then(|pass| pass.aside.as_mut()) {
+                for bucket in fold_from..fold_to {
+                    let count = u64::from(next.zone_counts.count(bucket));
+                    if count > 0 {
+                        aside.buckets.add(bucket, count);
+                    }
+                }
+            }
             next.found.zone_total = next.found.zone_total.saturating_sub(moved_total);
             next.zone_counts = kept;
             if let Some(current) = next.found.current {
@@ -1071,6 +1109,9 @@ impl Finding {
                 }
             }
             past.truncate_to(split_to);
+            if let Some(aside) = next.pass.as_mut().and_then(|pass| pass.aside.as_mut()) {
+                aside.buckets.truncate_to(split_to);
+            }
             next.found.zone_total = next.found.zone_total.saturating_add(moved_total);
             next.zone_counts = kept;
             if let Some(current) = next.found.current {
@@ -1087,6 +1128,9 @@ impl Finding {
             {
                 let past = Arc::make_mut(&mut next.found.past);
                 past.trim_before_bucket(bucket);
+            }
+            if let Some(aside) = next.pass.as_mut().and_then(|pass| pass.aside.as_mut()) {
+                aside.buckets.trim_before_bucket(bucket);
             }
             if let Some(current) = next.found.current {
                 if current.line < history.first {
@@ -1107,6 +1151,12 @@ impl Finding {
                     pages.push(page);
                 }
             }
+        }
+
+        if let Some(pass) = next.pass.as_mut() {
+            let low = bucket_of(next.first);
+            let high = bucket_of(new_edge);
+            pass.exact.retain(|&seen| seen >= low && seen < high);
         }
 
         let wiped = history.wipes > self.wipes;
@@ -1131,29 +1181,41 @@ impl Finding {
                     }
                 }
             }
-        } else if let Some(pass) = next.pass.as_ref() {
-            if pass.aside.is_some() {
-                if need_zone {
-                    let first_flag = pass.first;
-                    let first_bucket = bucket_of(next.first).min(bucket_of(new_edge));
-                    let edge_bucket = bucket_of(new_edge);
-                    next.pass = Pass::start(
-                        attempt,
-                        new_edge,
-                        next.first,
-                        first_flag,
-                        Some(Buckets::new(first_bucket, edge_bucket)),
-                    );
-                }
-            } else {
-                let top = new_edge.0.checked_sub(1).map(LineNo);
-                next.pass = top.filter(|top| *top >= next.first).map(|top| {
-                    let mut pass = pass.clone();
-                    if pass.next > top {
-                        pass.next = top;
+        } else {
+            let top = new_edge.0.checked_sub(1).map(LineNo);
+            let over = top.is_none_or(|top| top < next.first)
+                || next.pass.as_ref().is_some_and(|pass| pass.next < next.first);
+            if let Some(pass) = next.pass.as_mut() {
+                if !over {
+                    if let Some(top) = top {
+                        if pass.next > top {
+                            pass.next = top;
+                        }
                     }
-                    pass
-                });
+                }
+            }
+            if over {
+                if let Some(pass) = next.pass.take() {
+                    if let Some(aside) = pass.aside {
+                        next.found.past = if next.first >= new_edge {
+                            Arc::new(Buckets::new(bucket_of(new_edge), bucket_of(new_edge)))
+                        } else {
+                            Arc::new(aside.buckets)
+                        };
+                        next.found.window = None;
+                        if let Some(current) = next.found.current {
+                            if current.line < new_edge {
+                                if let Some(page) = next.ask_page(
+                                    Band::Bucket(bucket_of(current.line)),
+                                    Select::AtOrAfter(current),
+                                    Op::Validate,
+                                ) {
+                                    pages.push(page);
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
