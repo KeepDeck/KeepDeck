@@ -17,6 +17,8 @@ mod store;
 #[cfg(test)]
 mod reference;
 #[cfg(test)]
+pub(crate) use tests::packed_record_block;
+#[cfg(test)]
 mod tests;
 
 pub(crate) use block::{BLOCK_LINES, HEAD};

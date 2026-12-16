@@ -1215,3 +1215,13 @@ fn each_view_s_window_is_kept_from_packing_at_its_width_or_another_s() {
         .collect();
     assert_eq!(rest, [3 * lines, 2 * lines, 0]);
 }
+
+pub(crate) fn packed_record_block() -> (Vec<u8>, Vec<u8>) {
+    let mut builder = Builder::default();
+    builder.push(&styled_line(0));
+    let body = builder.close();
+    let raw = body.to_vec();
+    let job = PackJob { made: 1, body };
+    let packed = pack(&job);
+    (raw, packed.bytes.to_vec())
+}
