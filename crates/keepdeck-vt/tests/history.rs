@@ -468,6 +468,80 @@ fn close_frame_drops_what_did_not_come_back() {
 }
 
 #[test]
+fn a_frame_closed_without_a_reprint_drops_the_history() {
+    let lines: Vec<String> = (0..12).map(|i| format!("l{i}")).collect();
+    let mut em = emulator(20, 2, 100);
+    feed(&mut em, &joined(&lines));
+    em.close_frame();
+    assert!(!history_lines(&mut em).is_empty());
+    feed(&mut em, REDRAW);
+    em.close_frame();
+    assert!(history_lines(&mut em).is_empty(), "no old line kept");
+}
+
+#[test]
+fn a_short_reprint_keeps_the_lines_it_printed_and_their_numbers() {
+    let lines: Vec<String> = (0..12).map(|i| format!("l{i}")).collect();
+    let mut em = emulator(20, 2, 100);
+    feed(&mut em, &joined(&lines));
+    em.close_frame();
+    cycle(&mut em, &joined(&lines[8..]));
+    let expected: Vec<(u64, String)> = (8..12).map(|i| (i, format!("l{i}"))).collect();
+    assert_eq!(held_lines(&mut em), expected);
+}
+
+#[test]
+fn a_full_and_a_changed_reprint_keep_every_number() {
+    let lines: Vec<String> = (0..12).map(|i| format!("l{i}")).collect();
+    let mut em = emulator(20, 2, 100);
+    feed(&mut em, &joined(&lines));
+    em.close_frame();
+    let before = held_lines(&mut em);
+    cycle(&mut em, &joined(&lines));
+    assert_eq!(held_lines(&mut em), before, "full reprint");
+    let mut changed = lines.clone();
+    changed[5] = "changed".to_string();
+    cycle(&mut em, &joined(&changed));
+    let expected: Vec<(u64, String)> = changed
+        .iter()
+        .enumerate()
+        .map(|(number, text)| (number as u64, text.clone()))
+        .collect();
+    assert_eq!(held_lines(&mut em), expected, "one changed line");
+}
+
+#[test]
+fn duplicate_lines_keep_their_numbers_around_a_unique_anchor() {
+    let lines = vec![
+        "dup".to_string(),
+        "anchor".to_string(),
+        "dup".to_string(),
+        "tail".to_string(),
+    ];
+    let mut em = emulator(20, 2, 100);
+    feed(&mut em, &joined(&lines));
+    em.close_frame();
+    let before = held_lines(&mut em);
+    cycle(&mut em, &joined(&lines));
+    assert_eq!(held_lines(&mut em), before);
+}
+
+#[test]
+fn a_cut_history_reprint_skips_older_lines_and_keeps_the_rest() {
+    let lines: Vec<String> = (0..10).map(|i| format!("l{i}")).collect();
+    let mut em = emulator(20, 2, 4);
+    feed(&mut em, &joined(&lines));
+    em.close_frame();
+    let before = held_lines(&mut em);
+    assert_eq!(
+        before.iter().map(|(number, _)| *number).collect::<Vec<_>>(),
+        (4..10).collect::<Vec<_>>()
+    );
+    cycle(&mut em, &joined(&lines));
+    assert_eq!(held_lines(&mut em), before);
+}
+
+#[test]
 fn ris_reconciles_like_ed3() {
     let bytes = joined(&dialog());
     let mut em = emulator(20, 6, 1000);

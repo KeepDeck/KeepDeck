@@ -199,7 +199,7 @@ impl<'a> BlockView<'a> {
 /// packed once a packing of it comes back. It is read through the store's
 /// cache (`pack::Cache`).
 pub(super) enum Body {
-    Open(Builder),
+    Open(Box<Builder>),
     Closed(Arc<[u8]>),
     Packed(Box<[u8]>),
 }
@@ -244,7 +244,7 @@ impl Block {
             headers: Vec::new(),
             rows: 0,
             other: None,
-            body: Body::Open(Builder::default()),
+            body: Body::Open(Box::default()),
         }
     }
 
@@ -269,11 +269,12 @@ impl Block {
         self.base + index as u64
     }
 
-    /// Closes the block if it is open.
+    /// Closes the block if it is open, keeping only its held headers.
     pub(super) fn close(&mut self) {
         if let Body::Open(builder) = &mut self.body {
-            let builder = std::mem::take(builder);
+            let builder = std::mem::take(&mut **builder);
             self.body = Body::Closed(builder.close());
+            self.headers.shrink_to_fit();
         }
     }
 

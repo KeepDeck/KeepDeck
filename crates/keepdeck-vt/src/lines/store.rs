@@ -16,9 +16,30 @@ use super::block::BLOCK_LINES;
 use super::block::{Block, BlockView, Body, Counted};
 use super::line::{layout, rows_at, LineHeader, LineText};
 use super::pack::{Cache, PackJob, Packed, Unpacked};
-use super::reconcile::{reconcile, Fate};
+use super::reconcile::{reconcile_streaming, Fate, PendingHashes};
 use super::{LineNo, Toward};
 use crate::Row;
+
+struct PendingLines<'a> {
+    blocks: &'a VecDeque<Block>,
+    lines: usize,
+}
+
+impl PendingHashes for PendingLines<'_> {
+    fn len(&self) -> usize {
+        self.lines
+    }
+
+    fn each(&self, visit: &mut dyn FnMut(usize, u64)) {
+        let mut at = 0;
+        for block in self.blocks {
+            for header in &block.headers[block.front..block.end] {
+                visit(at, header.hash);
+                at += 1;
+            }
+        }
+    }
+}
 
 pub(crate) struct LineStore {
     /// The held lines' blocks, oldest first; only the last may be open.
@@ -578,23 +599,30 @@ impl LineStore {
         let Some(pending) = self.pending.take() else {
             return Closed::Nothing;
         };
-        let held = |blocks: &VecDeque<Block>| -> Vec<Held> {
-            blocks
-                .iter()
-                .enumerate()
-                .flat_map(|(at, block)| {
-                    (block.front..block.end).map(move |index| Held {
-                        block: at,
-                        index,
-                        hash: block.headers[index].hash,
-                    })
-                })
-                .collect()
+        let mut incoming = Vec::new();
+        for block in &self.blocks {
+            for header in &block.headers[block.front..block.end] {
+                incoming.push(header.hash);
+            }
+        }
+        // No reprint: the pending lines are dropped without touching their
+        // depth, so the peak does not grow with the history.
+        if incoming.is_empty() {
+            for block in &pending.blocks {
+                self.cache.forget(block.made);
+            }
+            return Closed::Unmatched;
+        }
+        let lines: usize = pending
+            .blocks
+            .iter()
+            .map(|block| block.end - block.front)
+            .sum();
+        let source = PendingLines {
+            blocks: &pending.blocks,
+            lines,
         };
-        let old = held(&pending.blocks);
-        let new = held(&self.blocks);
-        let hashes = |lines: &[Held]| lines.iter().map(|line| line.hash).collect::<Vec<_>>();
-        let fates = reconcile(&hashes(&old), &hashes(&new), pending.cut, screen_rows);
+        let fates = reconcile_streaming(&source, &incoming, pending.cut, screen_rows);
         if !fates
             .iter()
             .any(|fate| matches!(fate, Fate::Same(_) | Fate::Changed(_)))
@@ -604,46 +632,77 @@ impl LineStore {
             }
             return Closed::Unmatched;
         }
-        // What each pending line becomes; `None`, dropped.
-        let mut becomes: Vec<Option<Kept>> = vec![None; old.len()];
-        for (i, fate) in fates.iter().enumerate() {
-            match *fate {
-                Fate::Same(p) => becomes[p] = Some(Kept::Same),
-                Fate::Changed(p) => becomes[p] = Some(Kept::From(i)),
-                Fate::Skipped | Fate::New => {}
-            }
-        }
         let cut = pending.cut || self.cut || fates.contains(&Fate::Skipped);
         let cycle = std::mem::take(&mut self.blocks);
+        let mut new_starts = Vec::with_capacity(cycle.len());
+        let mut flat = 0;
+        for (at, block) in cycle.iter().enumerate() {
+            new_starts.push((flat, at));
+            flat += block.end - block.front;
+        }
+        let locate = |index: usize| -> (usize, usize) {
+            let at = new_starts
+                .partition_point(|(start, _)| *start <= index)
+                .saturating_sub(1);
+            let (start, block) = new_starts[at];
+            (block, cycle[block].front + (index - start))
+        };
         (self.rows, self.arrival, self.lines) = (0, 0, 0);
         let mut changed = Vec::new();
         let mut first = 0;
+        let mut cursor = 0usize;
         for mut block in pending.blocks {
-            let lines = first..first + (block.end - block.front);
-            first = lines.end;
-            let kept: Vec<usize> = lines.clone().filter(|&p| becomes[p].is_some()).collect();
-            let (Some(&low), Some(&top)) = (kept.first(), kept.last()) else {
+            let lines_len = block.end - block.front;
+            let lines_start = first;
+            first += lines_len;
+            let mut kept: Vec<(usize, Kept)> = Vec::new();
+            for offset in 0..lines_len {
+                let pending_index = lines_start + offset;
+                while let Some(fate) = fates.get(cursor).copied() {
+                    let paired = match fate {
+                        Fate::Same(p) => Some((p, Kept::Same)),
+                        Fate::Changed(p) => Some((p, Kept::From(cursor))),
+                        Fate::Skipped | Fate::New => None,
+                    };
+                    match paired {
+                        Some((p, kept_kind)) if p == pending_index => {
+                            kept.push((offset, kept_kind));
+                            cursor += 1;
+                            break;
+                        }
+                        Some((p, _)) if p > pending_index => break,
+                        Some(_) => cursor += 1,
+                        None => cursor += 1,
+                    }
+                }
+            }
+            let (Some(&(first_offset, _)), Some(&(last_offset, _))) =
+                (kept.first(), kept.last())
+            else {
                 self.cache.forget(block.made);
                 continue;
             };
-            if top - low + 1 == kept.len() && kept.iter().all(|&p| becomes[p] == Some(Kept::Same)) {
+            if last_offset - first_offset + 1 == kept.len()
+                && kept.iter().all(|(_, kept)| matches!(kept, Kept::Same))
+            {
                 // One run, unchanged: the body stays.
-                block.front += low - lines.start;
-                block.end -= lines.end - 1 - top;
+                block.front += first_offset;
+                block.end -= lines_len - 1 - last_offset;
                 block.trim_open();
                 self.adopt(block);
                 continue;
             }
             // Written again, each kept line laid out at its own width.
-            for p in kept {
-                let index = old[p].index;
+            for (offset, kept) in kept {
+                let index = block.front + offset;
                 let number = block.number(index);
-                let (rows, arrival) = match becomes[p] {
-                    Some(Kept::From(i)) => {
+                let (rows, arrival) = match kept {
+                    Kept::From(i) => {
                         changed.push(LineNo(number));
-                        own_rows(&mut self.cache, &cycle[new[i].block], new[i].index)
+                        let (at, index) = locate(i);
+                        own_rows(&mut self.cache, &cycle[at], index)
                     }
-                    _ => own_rows(&mut self.cache, &block, index),
+                    Kept::Same => own_rows(&mut self.cache, &block, index),
                 };
                 self.push(&rows, number, Some(arrival));
             }
@@ -652,7 +711,8 @@ impl LineStore {
         let mut next = pending.end;
         for (i, fate) in fates.iter().enumerate() {
             if *fate == Fate::New {
-                let (rows, arrival) = own_rows(&mut self.cache, &cycle[new[i].block], new[i].index);
+                let (at, index) = locate(i);
+                let (rows, arrival) = own_rows(&mut self.cache, &cycle[at], index);
                 self.push(&rows, next, Some(arrival));
                 next += 1;
             }
@@ -735,15 +795,6 @@ impl LineStore {
         }
         Ok(())
     }
-}
-
-/// A held line as the frame's close matches it: its block's place among
-/// the blocks, its index in the block, and its hash.
-#[derive(Clone, Copy)]
-struct Held {
-    block: usize,
-    index: usize,
-    hash: u64,
 }
 
 /// What the frame's close makes of a pending line it keeps.
