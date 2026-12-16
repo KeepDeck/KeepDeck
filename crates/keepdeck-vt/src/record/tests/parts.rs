@@ -79,14 +79,30 @@ fn invalid_geometry_is_returned_and_input_is_unchanged() {
     assert_eq!(packed, before);
 }
 
+pub(crate) fn check_parts_limit<'a>(
+    id: u64,
+    base: u64,
+    lines: &[GeometryLine],
+    packed: &'a [u8],
+    raw_len: u32,
+) -> Parts<'a> {
+    let before = packed.to_vec();
+    let parts = parts_within(id, base, lines, packed, raw_len).expect("at limit");
+    assert_eq!(parts.body().as_ptr(), packed.as_ptr());
+    let lower = raw_len.checked_sub(1).expect("real raw length");
+    assert!(matches!(
+        parts_within(id, base, lines, packed, lower),
+        Err(Error::TooLarge)
+    ));
+    assert_eq!(packed, before.as_slice());
+    parts
+}
+
 #[test]
 fn parts_within_uses_its_limit_and_leaves_input_unchanged() {
     let (raw, packed, lines) = packed_record_block();
     let raw_len = u32::from_le_bytes(packed[..4].try_into().expect("raw length word"));
-    let before = packed.clone();
-
-    let parts = parts_within(7, 42, &lines, &packed, raw_len).expect("at limit");
-    assert_eq!(parts.body().as_ptr(), packed.as_ptr());
+    let parts = check_parts_limit(7, 42, &lines, &packed, raw_len);
     let file = compose(parts.prefix(), parts.geometry(), parts.body());
     assert_eq!(
         read_record(&file, parts.descriptor())
@@ -94,11 +110,4 @@ fn parts_within_uses_its_limit_and_leaves_input_unchanged() {
             .as_bytes(),
         raw.as_slice()
     );
-
-    let lower = raw_len.checked_sub(1).expect("real raw length");
-    assert!(matches!(
-        parts_within(7, 42, &lines, &packed, lower),
-        Err(Error::TooLarge)
-    ));
-    assert_eq!(packed, before);
 }

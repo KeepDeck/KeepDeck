@@ -14,6 +14,7 @@ use crate::record::GeometryLine;
 use crate::{Cell, Palette, Row, Setup, TermColor, VtEmulator};
 
 mod restore;
+pub(crate) use restore::assert_restored;
 
 /// The clusters a line is printed from: narrow, wide, a VS16 emoji, a ZWJ
 /// family, a combining mark and a written space.

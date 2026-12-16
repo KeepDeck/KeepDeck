@@ -351,5 +351,6 @@ mod geometry;
 mod body;
 
 mod parts;
+pub(crate) use parts::check_parts_limit;
 
 mod prefix;

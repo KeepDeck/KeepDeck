@@ -141,7 +141,7 @@ fn restored_diff(original: &[Row], body: &[u8], index: usize, header: &LineHeade
     None
 }
 
-fn assert_restored(original: &[Row], body: &[u8], index: usize, header: &LineHeader) {
+pub(crate) fn assert_restored(original: &[Row], body: &[u8], index: usize, header: &LineHeader) {
     assert!(restored_diff(original, body, index, header).is_none());
 }
 
