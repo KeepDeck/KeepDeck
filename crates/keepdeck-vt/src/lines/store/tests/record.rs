@@ -22,7 +22,7 @@ fn rich_line() -> Vec<Row> {
 
 fn packed_body(block: &Block) -> &[u8] {
     match &block.body {
-        Body::Packed(bytes) => bytes.as_ref(),
+        Body::Packed(packed) => packed.bytes.as_ref(),
         _ => panic!("expected a packed block"),
     }
 }

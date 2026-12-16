@@ -31,6 +31,24 @@ fn row_of(number: u64) -> Row {
     Row::of(cells, false)
 }
 
+fn line_texts(store: &LineStore, width: usize) -> Vec<(u64, String)> {
+    let (mut rows, mut starts) = (Vec::new(), Vec::new());
+    let mut texts = Vec::new();
+    let mut walk = store.rows_from(0, width);
+    let mut from = 0;
+    while let Some((number, _)) = walk.next_line(&mut rows, &mut starts) {
+        let text: String = rows[from..]
+            .iter()
+            .flat_map(|row| row.cells())
+            .filter_map(|cell| cell.ascii())
+            .map(char::from)
+            .collect();
+        texts.push((number, text));
+        from = rows.len();
+    }
+    texts
+}
+
 #[test]
 fn show_keeps_the_packed_blocks_it_shows_unpacked() {
     let mut store = store_of(2 * BLOCK_LINES as u64 + 10);
@@ -155,4 +173,32 @@ fn geometry_is_encoded_from_real_line_headers() {
         assert_eq!(line.continues, header.continues);
         assert_eq!(line.arrival, header.arrival);
     }
+}
+
+#[test]
+fn install_keeps_the_packed_bytes_address_and_all_line_texts() {
+    let mut store = store_of(600);
+    let before = line_texts(&store, 4);
+    let mut packed_blocks = 0;
+    while let Some(job) = store.take_pack_job() {
+        let packed = pack(&job);
+        let made = packed.made;
+        let bytes_at = packed.bytes.as_ptr();
+        store.install(packed);
+        let at = store
+            .blocks
+            .iter()
+            .position(|block| block.made == made)
+            .expect("the packed block is still held");
+        let stale = pack(&job);
+        store.install(stale);
+        let Body::Packed(packed) = &store.blocks[at].body else {
+            panic!("install leaves the block packed");
+        };
+        assert_eq!(packed.made, made);
+        assert_eq!(packed.bytes.as_ptr(), bytes_at);
+        packed_blocks += 1;
+    }
+    assert_eq!(packed_blocks, 2);
+    assert_eq!(line_texts(&store, 4), before);
 }

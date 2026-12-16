@@ -2,6 +2,7 @@
 //! the lines a terminal makes hardest to lay out, and packing.
 
 use std::ops::ControlFlow;
+use std::sync::Arc;
 
 use proptest::collection::vec;
 use proptest::prelude::*;
@@ -999,7 +1000,7 @@ fn the_cache_keeps_four_bodies() {
                 made,
                 body: body.clone(),
             };
-            Body::Packed(pack(&job).bytes)
+            Body::Packed(Arc::new(pack(&job)))
         })
         .collect();
     let cached = |cache: &Cache, made: u64| {

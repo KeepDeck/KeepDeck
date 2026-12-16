@@ -77,7 +77,7 @@ impl Cache {
             Body::Closed(bytes) => Unpacked::Bytes(bytes),
             Body::Packed(packed) => match self.bodies.iter().find(|(at, _)| *at == made) {
                 Some((_, bytes)) => Unpacked::Bytes(bytes),
-                None => Unpacked::Owned(unpack(packed)),
+                None => Unpacked::Owned(unpack(&packed.bytes)),
             },
         }
     }
@@ -98,7 +98,7 @@ impl Cache {
                 if self.bodies.len() == CACHED {
                     self.bodies.remove(0);
                 }
-                self.bodies.push((made, unpack(packed)));
+                self.bodies.push((made, unpack(&packed.bytes)));
             }
         }
         let (_, bytes) = self.bodies.last().expect("the body just cached");

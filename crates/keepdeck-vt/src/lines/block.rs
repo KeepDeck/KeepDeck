@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use super::line::{encode, Encoded, LineHeader, Palette, Sink};
 use super::numbers::{read_u32, read_u32_verified};
+use super::pack::Packed;
 use crate::Row;
 
 mod sections;
@@ -255,7 +256,7 @@ impl<'a> BlockView<'a> {
 pub(super) enum Body {
     Open(Box<Builder>),
     Closed(Arc<[u8]>),
-    Packed(Box<[u8]>),
+    Packed(Arc<Packed>),
 }
 
 /// A block's held lines' rows at another width than the store's, as

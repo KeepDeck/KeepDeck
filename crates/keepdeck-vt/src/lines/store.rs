@@ -570,7 +570,7 @@ impl LineStore {
         }
         block.out = false;
         if !shown(block, windows) {
-            block.body = Body::Packed(packed.bytes);
+            block.body = Body::Packed(Arc::new(packed));
         }
     }
 
