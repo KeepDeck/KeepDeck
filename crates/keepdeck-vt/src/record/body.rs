@@ -6,8 +6,9 @@ use crate::lines::check_sections;
 /// the size word and compressed stream, and the embedded LE raw length
 /// before allocating a single buffer of the verified raw length. Decompresses
 /// into that buffer, requires the returned byte count to match, and checks
-/// the top-level sections and each line's UTF-8 with the block's shared
-/// splitter. It does not check geometry, styles, runs or layout contents.
+/// the top-level sections, palette styles and each line's UTF-8 with the
+/// block's shared splitter. It does not check geometry, runs or layout
+/// contents.
 pub fn read_body(bytes: &[u8], prefix: &Prefix) -> Result<Vec<u8>, Error> {
     let limits = limits(prefix.base, prefix.lines, prefix.raw_len, prefix.packed_len)?;
     if prefix.geom_len != limits.geom_len {

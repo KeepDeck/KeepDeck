@@ -14,6 +14,7 @@ mod numbers;
 mod pack;
 mod reconcile;
 mod store;
+mod style;
 
 #[cfg(test)]
 mod reference;

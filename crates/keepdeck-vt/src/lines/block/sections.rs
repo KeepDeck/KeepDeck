@@ -1,4 +1,5 @@
 use super::super::numbers::read_u32;
+use super::super::style::check_style;
 use super::{Sections, ENDS_LINE_LEN};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -8,6 +9,7 @@ pub(crate) enum SectionError {
     Palette,
     Ends,
     Text,
+    Style,
 }
 
 pub(crate) fn check_sections(body: &[u8], lines: usize) -> Result<(), SectionError> {
@@ -29,8 +31,9 @@ fn check_palette(sections: &Sections<'_>) -> Result<(), SectionError> {
     if sections.palette.is_empty() {
         return Err(SectionError::Palette);
     }
+    let offsets = sections.offsets.as_chunks::<4>().0;
     let mut previous = None;
-    for offset in sections.offsets.as_chunks::<4>().0 {
+    for offset in offsets {
         let offset = read_u32(offset.as_slice(), 0).map_err(|_| SectionError::Palette)?;
         if previous.map_or(offset != 0, |previous| offset <= previous) {
             return Err(SectionError::Palette);
@@ -42,6 +45,22 @@ fn check_palette(sections: &Sections<'_>) -> Result<(), SectionError> {
     }
     if previous.is_none() {
         return Err(SectionError::Palette);
+    }
+    for (index, offset) in offsets.iter().enumerate() {
+        let start = read_u32(offset.as_slice(), 0).map_err(|_| SectionError::Palette)?;
+        let start = usize::try_from(start).map_err(|_| SectionError::Palette)?;
+        let end = match offsets.get(index + 1) {
+            Some(next) => {
+                let next = read_u32(next.as_slice(), 0).map_err(|_| SectionError::Palette)?;
+                usize::try_from(next).map_err(|_| SectionError::Palette)?
+            }
+            None => sections.palette.len(),
+        };
+        let style = sections
+            .palette
+            .get(start..end)
+            .ok_or(SectionError::Palette)?;
+        check_style(style).map_err(|_| SectionError::Style)?;
     }
     Ok(())
 }

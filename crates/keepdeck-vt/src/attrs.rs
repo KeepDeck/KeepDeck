@@ -82,8 +82,34 @@ impl CellFlags {
         }
     }
 
+    const KNOWN: u16 = Self::BOLD
+        | Self::FAINT
+        | Self::ITALIC
+        | Self::UNDERLINE_MASK
+        | Self::INVERSE
+        | Self::STRIKE
+        | Self::BLINK
+        | Self::HIDDEN
+        | Self::OVERLINE
+        | Self::PROTECTED;
+
     pub(crate) fn with_underline_style(self, style: UnderlineStyle) -> Self {
         Self(self.0 & !Self::UNDERLINE_MASK | style.code() << Self::UNDERLINE_SHIFT)
+    }
+
+    pub(crate) fn style_bits(self) -> u16 {
+        self.bits() & !(Self::WIDE | Self::SPACER)
+    }
+
+    pub(crate) fn from_style_bits(bits: u16) -> Option<Self> {
+        if bits & !Self::KNOWN != 0 {
+            return None;
+        }
+        let underline = (bits & Self::UNDERLINE_MASK) >> Self::UNDERLINE_SHIFT;
+        if underline > UnderlineStyle::Dashed.code() {
+            return None;
+        }
+        Some(Self::from_bits(bits))
     }
 
     pub fn bold(self) -> bool {

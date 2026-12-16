@@ -2,8 +2,10 @@ use std::sync::Arc;
 
 use super::super::{BlockView, Builder};
 use super::{check_sections, SectionError};
+use crate::lines::style::put_style;
 use crate::lines::tests::{printed, styled_line};
 use crate::record::{read_body, read_prefix, write_prefix, Descriptor, Error};
+use crate::Cell;
 
 fn words(values: &[u32]) -> Vec<u8> {
     values
@@ -56,12 +58,24 @@ fn raw(
     body
 }
 
+fn style_palette(count: usize) -> (Vec<u32>, Vec<u8>) {
+    let cell = Cell::default();
+    let mut offsets = Vec::new();
+    let mut palette = Vec::new();
+    for _ in 0..count {
+        offsets.push(palette.len() as u32);
+        put_style(&mut palette, &cell);
+    }
+    (offsets, palette)
+}
+
 fn valid_two_lines() -> Vec<u8> {
+    let (offsets, palette) = style_palette(2);
     raw(
         2,
         2,
-        &[0, 1],
-        b"ab",
+        &offsets,
+        &palette,
         &[[0, 0, 0], [1, 1, 1]],
         b"x",
         b"r",
@@ -181,12 +195,13 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
         );
     }
 
+    let (offsets, palette) = style_palette(2);
     for bad in [
         raw(
             2,
             2,
-            &[0, 1],
-            b"ab",
+            &offsets,
+            &palette,
             &[[2, 0, 0], [2, 0, 0]],
             b"x",
             b"r",
@@ -195,8 +210,8 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
         raw(
             2,
             2,
-            &[0, 1],
-            b"ab",
+            &offsets,
+            &palette,
             &[[0, 2, 0], [1, 2, 0]],
             b"x",
             b"r",
@@ -205,8 +220,8 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
         raw(
             2,
             2,
-            &[0, 1],
-            b"ab",
+            &offsets,
+            &palette,
             &[[0, 0, 2], [1, 1, 2]],
             b"x",
             b"r",
@@ -215,8 +230,8 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
         raw(
             2,
             2,
-            &[0, 1],
-            b"ab",
+            &offsets,
+            &palette,
             &[[0, 1, 1], [1, 1, 1]],
             b"xy",
             b"r",
@@ -225,8 +240,8 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
         raw(
             2,
             2,
-            &[0, 1],
-            b"ab",
+            &offsets,
+            &palette,
             &[[0, 0, 0], [2, 0, 1]],
             b"xy",
             b"r",
@@ -235,8 +250,8 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
         raw(
             2,
             2,
-            &[0, 1],
-            b"ab",
+            &offsets,
+            &palette,
             &[[0, 0, 0], [2, 1, 0]],
             b"xy",
             b"r",
@@ -245,6 +260,24 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
     ] {
         assert_eq!(check_sections(&bad, 2), Err(SectionError::Ends));
     }
+}
+
+#[test]
+fn style_content_errors_are_checked_even_for_unused_styles() {
+    let (offsets, mut palette) = style_palette(2);
+    let second = offsets[1] as usize;
+    palette[second] = 3;
+    let body = raw(
+        2,
+        2,
+        &offsets,
+        &palette,
+        &[[0, 0, 0], [1, 1, 1]],
+        b"x",
+        b"",
+        b"",
+    );
+    assert_eq!(check_sections(&body, 2), Err(SectionError::Style));
 }
 
 #[test]
@@ -268,6 +301,27 @@ fn every_line_is_utf8_even_when_the_whole_text_is_valid() {
 
 #[test]
 fn read_body_returns_structure_for_a_packed_bad_body() {
+    let assert_structure = |bad: Vec<u8>, lines: u16| {
+        let job = crate::PackJob {
+            made: 1,
+            body: Arc::from(bad.as_slice()),
+        };
+        let packed = crate::pack(&job);
+        let packed = packed.bytes.to_vec();
+        let raw_len = u32::try_from(bad.len()).expect("raw length");
+        let packed_len = u32::try_from(packed.len()).expect("packed length");
+        let descriptor = Descriptor {
+            id: 1,
+            base: 0,
+            lines,
+            raw_len,
+            packed_len,
+            record_len: 48 + 12 * u64::from(lines) + u64::from(packed_len),
+        };
+        let prefix = write_prefix(&descriptor, 0, crc32fast::hash(&packed)).expect("prefix");
+        let prefix = read_prefix(&prefix, &descriptor).expect("verified prefix");
+        assert_eq!(read_body(&packed, &prefix), Err(Error::Structure));
+    };
     let bad = raw(
         2,
         0,
@@ -278,23 +332,9 @@ fn read_body_returns_structure_for_a_packed_bad_body() {
         b"",
         b"",
     );
-    let job = crate::PackJob {
-        made: 1,
-        body: Arc::from(bad.as_slice()),
-    };
-    let packed = crate::pack(&job);
-    let packed = packed.bytes.to_vec();
-    let raw_len = u32::try_from(bad.len()).expect("raw length");
-    let packed_len = u32::try_from(packed.len()).expect("packed length");
-    let descriptor = Descriptor {
-        id: 1,
-        base: 0,
-        lines: 2,
-        raw_len,
-        packed_len,
-        record_len: 48 + 24 + u64::from(packed_len),
-    };
-    let prefix = write_prefix(&descriptor, 0, crc32fast::hash(&packed)).expect("prefix");
-    let prefix = read_prefix(&prefix, &descriptor).expect("verified prefix");
-    assert_eq!(read_body(&packed, &prefix), Err(Error::Structure));
+    assert_structure(bad, 2);
+    let (offsets, mut palette) = style_palette(1);
+    palette[0] = 3;
+    let bad_style = raw(1, 1, &offsets, &palette, &[[0, 0, 0]], b"", b"", b"");
+    assert_structure(bad_style, 1);
 }

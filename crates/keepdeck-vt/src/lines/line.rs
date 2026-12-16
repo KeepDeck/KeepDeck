@@ -25,14 +25,11 @@
 //! padding again: a line holds the same cells and text at every width.
 
 use std::ops::Range;
-use std::sync::Arc;
 
 use super::numbers::{put_varint, read_u32_verified, read_varint_verified};
+use super::style::{put_style, style_cell};
 
-use crate::{Cell, CellFlags, Row, TermColor};
-
-/// The flags a stored style keeps: a cell's place in a unit is the layout's.
-const STYLE_FLAGS: u16 = !(CellFlags::WIDE | CellFlags::SPACER);
+use crate::{Cell, CellFlags, Row};
 
 /// The header's cell count's top bit: the line holds a unit.
 pub const WIDE_BIT: u32 = 1 << 31;
@@ -157,92 +154,11 @@ impl Fnv {
     }
 }
 
-// --- Styles ---------------------------------------------------------------
-
-fn put_color(out: &mut Vec<u8>, color: TermColor) {
-    match color {
-        TermColor::Default => out.push(0),
-        TermColor::Indexed(index) => out.extend_from_slice(&[1, index]),
-        TermColor::Rgb { r, g, b } => out.extend_from_slice(&[2, r, g, b]),
-    }
-}
-
-fn read_color(bytes: &[u8], at: &mut usize) -> TermColor {
-    let tag = bytes[*at];
-    *at += 1;
-    match tag {
-        1 => {
-            *at += 1;
-            TermColor::Indexed(bytes[*at - 1])
-        }
-        2 => {
-            *at += 3;
-            TermColor::Rgb {
-                r: bytes[*at - 3],
-                g: bytes[*at - 2],
-                b: bytes[*at - 1],
-            }
-        }
-        _ => TermColor::Default,
-    }
-}
-
-/// A cell's style as a stored line keeps it: its colours, its flags but
-/// its place in a unit, its underline's colour and its link.
-fn put_style(out: &mut Vec<u8>, cell: &Cell) {
-    put_color(out, cell.fg());
-    put_color(out, cell.bg());
-    out.extend_from_slice(&(cell.flags().bits() & STYLE_FLAGS).to_le_bytes());
-    match cell.underline_color() {
-        None => out.push(0),
-        Some(color) => {
-            out.push(1);
-            put_color(out, color);
-        }
-    }
-    match cell.hyperlink() {
-        None => put_varint(out, 0),
-        Some(link) => {
-            put_varint(out, link.len() as u64 + 1);
-            out.extend_from_slice(link.as_bytes());
-        }
-    }
-}
-
-/// An empty cell in the style `bytes` hold.
-fn style_cell(bytes: &[u8]) -> Cell {
-    let mut at = 0;
-    let fg = read_color(bytes, &mut at);
-    let bg = read_color(bytes, &mut at);
-    let flags = u16::from_le_bytes([bytes[at], bytes[at + 1]]);
-    at += 2;
-    at += 1;
-    let underline = (bytes[at - 1] == 1).then(|| read_color(bytes, &mut at));
-    let len = usize::try_from(read_varint_verified(bytes, &mut at))
-        .expect("a verified link length fits usize");
-    let link = match len {
-        0 => None,
-        len => {
-            let link =
-                std::str::from_utf8(&bytes[at..at + len - 1]).expect("a stored link is UTF-8");
-            Some(Arc::from(link))
-        }
-    };
-    Cell::new(
-        Cell::EMPTY,
-        fg,
-        bg,
-        CellFlags::from_bits(flags),
-        underline,
-        link,
-    )
-}
-
 /// Whether two cells are drawn in one style.
 fn same_style(a: &Cell, b: &Cell) -> bool {
     a.fg() == b.fg()
         && a.bg() == b.bg()
-        && a.flags().bits() & STYLE_FLAGS == b.flags().bits() & STYLE_FLAGS
+        && a.flags().style_bits() == b.flags().style_bits()
         && a.underline_color() == b.underline_color()
         && a.hyperlink() == b.hyperlink()
 }
