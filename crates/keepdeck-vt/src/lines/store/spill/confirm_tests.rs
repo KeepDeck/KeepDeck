@@ -1,6 +1,6 @@
 use super::super::tests::{row_of, store_of};
 use super::tests::{history, pack_emulator, stored_rows};
-use crate::lines::block::tests::{packed_bytes, recorded_of};
+use crate::lines::block::tests::{packed_bytes, plain_headers, recorded_of};
 use crate::lines::tests::pack_all;
 use crate::lines::{numbered_emulator, Closed};
 use crate::record::{check_prepared_spill, prepare_spill};
@@ -66,16 +66,56 @@ fn finish_spill_accepts_and_next_take_skips_the_recorded_block() {
 #[test]
 fn store_finish_spill_records_descriptor_and_check_validates_it() {
     let mut store = store_of(800);
+    let mut foreign = store_of(800);
     pack_all(&mut store);
+    pack_all(&mut foreign);
+    let block = &store.blocks[0];
+    let made = block.made;
+    let headers_at = plain_headers(block).expect("plain headers").as_ptr();
+    let bytes_at = packed_bytes(block).expect("packed bytes").as_ptr();
     let reserve = Reserve {
         session: 5,
         generation: 6,
         id: 7,
     };
+    let foreign_reserve = Reserve {
+        session: 8,
+        generation: 9,
+        id: 10,
+    };
     let job = store
         .take_spill_job(reserve, 512)
         .expect("the oldest block");
+    let foreign_job = foreign
+        .take_spill_job(foreign_reserve, 512)
+        .expect("the foreign block");
+    assert_eq!(foreign_job.identity.made, made);
     let prepared = prepare_spill(&job).expect("prepared");
+    let foreign_receipt = prepare_spill(&foreign_job)
+        .expect("foreign prepared")
+        .confirm();
+    assert!(store.spill.is_some());
+    assert_eq!(store.finish_spill(foreign_receipt), Finished::Stale);
+    assert!(
+        store.spill.is_some(),
+        "foreign receipt keeps the active cell"
+    );
+    let block = store
+        .blocks
+        .iter()
+        .find(|block| block.made == made)
+        .expect("same block");
+    assert!(recorded_of(block).is_none());
+    assert_eq!(
+        plain_headers(block).expect("plain headers").as_ptr(),
+        headers_at
+    );
+    assert_eq!(
+        packed_bytes(block).expect("packed bytes").as_ptr(),
+        bytes_at
+    );
+    assert!(store.take_spill_job(reserve, 512).is_none());
+
     let receipt = prepared.confirm();
     assert_eq!(store.finish_spill(receipt), Finished::Accepted);
     let block = &store.blocks[0];
@@ -168,6 +208,10 @@ fn old_attempt_receipt_is_stale_and_new_attempt_accepts() {
 fn receipt_after_set_aside_is_stale_and_close_frame_fragment_is_issued_again() {
     let mut store = store_of(256);
     pack_all(&mut store);
+    let block = &store.blocks[0];
+    let made = block.made;
+    let headers_at = plain_headers(block).expect("plain headers").as_ptr();
+    let bytes_at = packed_bytes(block).expect("packed bytes").as_ptr();
     let reserve = Reserve {
         session: 40,
         generation: 41,
@@ -175,10 +219,27 @@ fn receipt_after_set_aside_is_stale_and_close_frame_fragment_is_issued_again() {
     };
     let job = store.take_spill_job(reserve, 0).expect("the oldest block");
     let receipt = prepare_spill(&job).expect("prepared").confirm();
+    assert!(store.spill.is_some());
     store.set_aside(256);
     assert_eq!(store.finish_spill(receipt), Finished::Stale);
     assert!(store.spill.is_none());
     drop(job);
+
+    let pending = store.pending.as_ref().expect("the history is pending");
+    let block = pending
+        .blocks
+        .iter()
+        .find(|block| block.made == made)
+        .expect("same pending block");
+    assert!(recorded_of(block).is_none());
+    assert_eq!(
+        plain_headers(block).expect("plain headers").as_ptr(),
+        headers_at
+    );
+    assert_eq!(
+        packed_bytes(block).expect("packed bytes").as_ptr(),
+        bytes_at
+    );
 
     for number in 10..=20 {
         store.push(&[row_of(number)], 256 + number, None);

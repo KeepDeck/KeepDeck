@@ -1,7 +1,7 @@
 use std::ops::ControlFlow;
 
 use super::super::tests::{row_of, store_of};
-use crate::lines::block::tests::{packed_bytes, plain_headers};
+use crate::lines::block::tests::{packed_bytes, plain_headers, recorded_of};
 use crate::lines::pack::{pack, unpack};
 use crate::lines::tests::{feed, pack_all};
 use crate::lines::{numbered_emulator, LineStore};
@@ -202,10 +202,36 @@ fn store_spill_job_borrows_the_packed_body_and_attempt_grows() {
         .expect("the oldest block");
     assert_eq!(job.base(), 0);
     assert_eq!(job.geometry().len(), 256);
-    let body = packed_bytes(&store.blocks[0]).expect("the oldest block is packed");
-    assert_eq!(job.bytes().as_ptr(), body.as_ptr());
+    let block = &store.blocks[0];
+    let made = block.made;
+    let headers_at = plain_headers(block).expect("plain headers").as_ptr();
+    let bytes_at = packed_bytes(block)
+        .expect("the oldest block is packed")
+        .as_ptr();
+    assert_eq!(job.bytes().as_ptr(), bytes_at);
     let first_attempt = job.identity.attempt;
+    assert!(store.spill.is_some());
     assert_eq!(store.cancel_spill(job), Finished::Cancelled);
+    assert!(
+        store.spill.is_none(),
+        "cancelling own attempt frees the cell"
+    );
+    let block = store
+        .blocks
+        .iter()
+        .find(|block| block.made == made)
+        .expect("same block");
+    assert!(recorded_of(block).is_none());
+    assert_eq!(
+        plain_headers(block).expect("plain headers").as_ptr(),
+        headers_at
+    );
+    assert_eq!(
+        packed_bytes(block)
+            .expect("the oldest block is packed")
+            .as_ptr(),
+        bytes_at
+    );
     let retry = store
         .take_spill_job(
             Reserve {
