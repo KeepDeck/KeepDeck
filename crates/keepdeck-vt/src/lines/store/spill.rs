@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
-use super::super::block::{Block, Body};
+use super::super::block::{Block, Body, Recorded};
 use super::super::line::GeometryLine;
 use super::super::pack::Packed;
+use super::super::Descriptor;
 use super::LineStore;
 
 /// A caller-owned reservation for one spill.
@@ -25,9 +26,14 @@ pub struct Reserve {
 /// How a spill job was ended on the history's side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Finished {
-    /// The matching job freed its reservation cell.
+    /// The matching cancellation freed its reservation cell.
     Cancelled,
-    /// The job did not match the reservation cell, which stayed unchanged.
+    /// The matching receipt was recorded on the held block.
+    Accepted,
+    /// No record was accepted. When a matching receipt's block is gone or
+    /// pending, its own stale reservation cell is freed; a foreign receipt
+    /// leaves another owner's occupied cell untouched. A non-matching
+    /// cancellation likewise leaves the cell untouched.
     Stale,
 }
 
@@ -48,6 +54,22 @@ pub struct SpillJob {
     base: u64,
     geometry: Box<[GeometryLine]>,
     packed: Arc<Packed>,
+}
+
+/// A confirmed preparation for one spill job; only the matching emulator can
+/// accept it.
+pub struct Receipt {
+    identity: Attempt,
+    descriptor: Descriptor,
+}
+
+impl Receipt {
+    pub(crate) fn new(job: &SpillJob, descriptor: Descriptor) -> Self {
+        Self {
+            identity: job.identity,
+            descriptor,
+        }
+    }
 }
 
 impl SpillJob {
@@ -106,10 +128,11 @@ fn before_boundary(block: &Block, boundary: KeepBoundary) -> bool {
 }
 
 fn eligible_block(store: &LineStore, boundary: KeepBoundary) -> Option<&Block> {
-    store
-        .blocks
-        .iter()
-        .find(|block| matches!(block.body, Body::Packed(_)) && before_boundary(block, boundary))
+    store.blocks.iter().find(|block| {
+        matches!(block.body, Body::Packed(_))
+            && block.record.is_none()
+            && before_boundary(block, boundary)
+    })
 }
 
 impl LineStore {
@@ -152,6 +175,43 @@ impl LineStore {
         })
     }
 
+    /// Finishes a confirmed spill, recording its descriptor on the matching
+    /// held packed block.
+    pub(crate) fn finish_spill(&mut self, receipt: Receipt) -> Finished {
+        let Receipt {
+            identity,
+            descriptor,
+        } = receipt;
+        let Some(spill) = self.spill.as_ref() else {
+            return Finished::Stale;
+        };
+        if spill.identity != identity {
+            return Finished::Stale;
+        }
+        self.spill = None;
+        let Some(block) = self
+            .blocks
+            .iter_mut()
+            .find(|block| block.made == identity.made)
+        else {
+            return Finished::Stale;
+        };
+        let recorded = Recorded {
+            reserve: identity.reserve,
+            descriptor,
+        };
+        if block.record.is_some()
+            || recorded.reserve.id != recorded.descriptor.id
+            || recorded.descriptor.base != block.base
+            || usize::from(recorded.descriptor.lines) != block.headers.len()
+            || !matches!(block.body, Body::Packed(_))
+        {
+            return Finished::Stale;
+        }
+        block.record = Some(recorded);
+        Finished::Accepted
+    }
+
     /// Cancels one spill job if it is still the one in the cell.
     pub(crate) fn cancel_spill(&mut self, job: SpillJob) -> Finished {
         if self
@@ -167,5 +227,7 @@ impl LineStore {
     }
 }
 
+#[cfg(test)]
+mod confirm_tests;
 #[cfg(test)]
 mod tests;

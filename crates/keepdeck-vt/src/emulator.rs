@@ -20,7 +20,7 @@ use std::ops::ControlFlow;
 
 use crate::{
     Changes, Colors, CursorShape, CursorState, Fact, Finished, LineNo, LineText, Modes, MouseEvent,
-    PackJob, Packed, Palette, RenderView, Reserve, RowId, SpillJob, Toward, Wheel,
+    PackJob, Packed, Palette, Receipt, RenderView, Reserve, RowId, SpillJob, Toward, Wheel,
 };
 
 /// What the emulator starts with.
@@ -357,6 +357,12 @@ impl VtEmulator {
     /// a job alone does not release its cell.
     pub fn cancel_spill(&mut self, job: SpillJob) -> Finished {
         self.state.buffers.main_mut().cancel_spill(job)
+    }
+
+    /// Finishes a confirmed spill on the matching held block. The receipt is
+    /// accepted only by the emulator whose spill cell issued it.
+    pub fn finish_spill(&mut self, receipt: Receipt) -> Finished {
+        self.state.buffers.main_mut().finish_spill(receipt)
     }
 
     /// The modes the caller encodes input and draws by.

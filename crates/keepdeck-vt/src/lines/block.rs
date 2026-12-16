@@ -14,6 +14,7 @@ use std::sync::Arc;
 use super::line::{encode, Encoded, LineHeader, Palette, Sink};
 use super::numbers::{read_u32, read_u32_verified};
 use super::pack::Packed;
+use super::{Descriptor, Reserve};
 use crate::Row;
 
 mod sections;
@@ -269,6 +270,13 @@ pub(super) struct Counted {
     pub(super) rows: u64,
 }
 
+/// One block's accepted spill receipt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Recorded {
+    pub(super) reserve: Reserve,
+    pub(super) descriptor: Descriptor,
+}
+
 /// Consecutive lines, numbered from `base`: those in `front..end` are held.
 pub(super) struct Block {
     /// The number of line 0.
@@ -286,6 +294,7 @@ pub(super) struct Block {
     /// Their rows at one other width, as last counted.
     pub(super) other: Option<Counted>,
     pub(super) body: Body,
+    pub(super) record: Option<Recorded>,
 }
 
 impl Block {
@@ -300,6 +309,7 @@ impl Block {
             rows: 0,
             other: None,
             body: Body::Open(Box::default()),
+            record: None,
         }
     }
 

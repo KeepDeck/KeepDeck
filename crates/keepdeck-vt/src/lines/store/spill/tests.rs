@@ -8,13 +8,13 @@ use crate::lines::{numbered_emulator, LineStore};
 use crate::record::{check_prepared_spill, prepare_spill, write_geometry};
 use crate::{Finished, LineNo, Reserve, RowId, Toward, VtEmulator};
 
-fn pack_emulator(emulator: &mut VtEmulator) {
+pub(super) fn pack_emulator(emulator: &mut VtEmulator) {
     while let Some(job) = emulator.take_pack_job() {
         emulator.install_packed(pack(&job));
     }
 }
 
-fn history(emulator: &mut VtEmulator) -> Vec<(u64, String)> {
+pub(super) fn history(emulator: &mut VtEmulator) -> Vec<(u64, String)> {
     let mut lines = Vec::new();
     emulator.scan(LineNo(0), Toward::Newer, |line, text| {
         lines.push((line.0, text.text().to_string()));
@@ -23,7 +23,7 @@ fn history(emulator: &mut VtEmulator) -> Vec<(u64, String)> {
     lines
 }
 
-fn stored_rows(emulator: &VtEmulator) -> usize {
+pub(super) fn stored_rows(emulator: &VtEmulator) -> usize {
     let view = emulator.view();
     view.held() - view.visible_rows()
 }

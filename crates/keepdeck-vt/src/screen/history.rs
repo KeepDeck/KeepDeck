@@ -11,7 +11,7 @@ use std::ops::{ControlFlow, Range};
 
 use super::Screen;
 use crate::lines::{
-    given_len, Closed, Finished, LineStore, LineText, Reserve, Scratch, SpillJob, PIECE,
+    given_len, Closed, Finished, LineStore, LineText, Receipt, Reserve, Scratch, SpillJob, PIECE,
 };
 use crate::{Cell, LineNo, PackJob, Packed, Row, RowId, ShownRow, Toward};
 
@@ -498,6 +498,14 @@ impl Screen {
     pub(crate) fn cancel_spill(&mut self, job: SpillJob) -> Finished {
         match &mut self.store {
             Some(store) => store.cancel_spill(job),
+            None => Finished::Stale,
+        }
+    }
+
+    /// Finishes a confirmed spill (`LineStore::finish_spill`).
+    pub(crate) fn finish_spill(&mut self, receipt: Receipt) -> Finished {
+        match &mut self.store {
+            Some(store) => store.finish_spill(receipt),
             None => Finished::Stale,
         }
     }

@@ -1,0 +1,196 @@
+use super::super::tests::{row_of, store_of};
+use super::tests::{history, pack_emulator, stored_rows};
+use crate::lines::block::Body;
+use crate::lines::tests::pack_all;
+use crate::lines::{numbered_emulator, Closed};
+use crate::record::{check_prepared_spill, prepare_spill};
+use crate::{Finished, Receipt, Reserve, SpillJob, VtEmulator};
+
+fn packed_emulator() -> VtEmulator {
+    let mut emulator = numbered_emulator(1300);
+    pack_emulator(&mut emulator);
+    emulator
+}
+
+fn issued(emulator: &mut VtEmulator, reserve: Reserve, keep: usize) -> (SpillJob, Receipt) {
+    let job = emulator
+        .take_spill_job(reserve, keep)
+        .expect("an eligible spill job");
+    let prepared = prepare_spill(&job).expect("prepared spill");
+    let receipt = prepared.confirm();
+    (job, receipt)
+}
+
+#[test]
+fn finish_spill_accepts_and_next_take_skips_the_recorded_block() {
+    let mut emulator = packed_emulator();
+    assert!(stored_rows(&emulator) >= 1024, "two full candidates");
+    let before = history(&mut emulator);
+    let reserve = Reserve {
+        session: 1,
+        generation: 2,
+        id: 3,
+    };
+    let job = emulator
+        .take_spill_job(reserve, 512)
+        .expect("the oldest candidate");
+    assert_eq!(job.base(), 0);
+    let prepared = prepare_spill(&job).expect("prepared");
+    assert_eq!(prepared.parts().body().as_ptr(), job.bytes().as_ptr());
+    let loaded = check_prepared_spill(&prepared);
+    assert_eq!(loaded.id(), reserve.id);
+    assert_eq!(loaded.base(), job.base());
+    let receipt = prepared.confirm();
+    drop(job);
+    assert_eq!(emulator.finish_spill(receipt), Finished::Accepted);
+    assert_eq!(history(&mut emulator), before);
+
+    let next = emulator
+        .take_spill_job(
+            Reserve {
+                session: 1,
+                generation: 2,
+                id: 4,
+            },
+            512,
+        )
+        .expect("the next candidate");
+    assert_eq!(next.base(), 256);
+    assert_eq!(emulator.cancel_spill(next), Finished::Cancelled);
+    assert_eq!(history(&mut emulator), before);
+}
+
+#[test]
+fn store_finish_spill_records_descriptor_and_check_validates_it() {
+    let mut store = store_of(800);
+    pack_all(&mut store);
+    let reserve = Reserve {
+        session: 5,
+        generation: 6,
+        id: 7,
+    };
+    let job = store
+        .take_spill_job(reserve, 512)
+        .expect("the oldest block");
+    let prepared = prepare_spill(&job).expect("prepared");
+    let receipt = prepared.confirm();
+    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
+    let block = &store.blocks[0];
+    let record = block.record.as_ref().expect("the block keeps its record");
+    assert_eq!(record.reserve, reserve);
+    assert_eq!(record.descriptor.id, reserve.id);
+    assert_eq!(record.descriptor.base, block.base);
+    assert_eq!(usize::from(record.descriptor.lines), block.headers.len());
+    assert!(matches!(block.body, Body::Packed(_)));
+    store.check().expect("the recorded store is valid");
+    drop(job);
+}
+
+#[test]
+fn foreign_emulator_receipt_is_stale_and_keeps_the_cell() {
+    let mut first = packed_emulator();
+    let mut second = packed_emulator();
+    let before = history(&mut first);
+    let first_reserve = Reserve {
+        session: 10,
+        generation: 1,
+        id: 10,
+    };
+    let second_reserve = Reserve {
+        session: 20,
+        generation: 1,
+        id: 10,
+    };
+    let (first_job, first_receipt) = issued(&mut first, first_reserve, 512);
+    let (second_job, second_receipt) = issued(&mut second, second_reserve, 512);
+    assert_eq!(first_job.identity.made, 0);
+    assert_eq!(second_job.identity.made, 0);
+    assert_eq!(first.finish_spill(second_receipt), Finished::Stale);
+    assert!(first.take_spill_job(first_reserve, 512).is_none());
+    assert_eq!(first.finish_spill(first_receipt), Finished::Accepted);
+    assert_eq!(history(&mut first), before);
+}
+
+#[test]
+fn next_generation_receipt_is_stale_and_keeps_the_cell() {
+    let mut first = packed_emulator();
+    let mut second = packed_emulator();
+    let first_reserve = Reserve {
+        session: 10,
+        generation: 1,
+        id: 10,
+    };
+    let second_reserve = Reserve {
+        session: 10,
+        generation: 2,
+        id: 10,
+    };
+    let (_, first_receipt) = issued(&mut first, first_reserve, 512);
+    let (_, second_receipt) = issued(&mut second, second_reserve, 512);
+    assert_eq!(first.finish_spill(second_receipt), Finished::Stale);
+    assert!(first.take_spill_job(first_reserve, 512).is_none());
+    assert_eq!(first.finish_spill(first_receipt), Finished::Accepted);
+}
+
+#[test]
+fn old_attempt_receipt_is_stale_and_new_attempt_accepts() {
+    let mut emulator = packed_emulator();
+    let reserve = Reserve {
+        session: 30,
+        generation: 31,
+        id: 32,
+    };
+    let job = emulator
+        .take_spill_job(reserve, 512)
+        .expect("the first attempt");
+    let first_attempt = job.identity.attempt;
+    let old_receipt = prepare_spill(&job).expect("prepared").confirm();
+    assert_eq!(emulator.cancel_spill(job), Finished::Cancelled);
+
+    let retry = emulator
+        .take_spill_job(reserve, 512)
+        .expect("the same block again");
+    assert_eq!(retry.base(), 0);
+    assert_eq!(
+        retry.identity.attempt,
+        first_attempt.checked_add(1).expect("next attempt")
+    );
+    let new_receipt = prepare_spill(&retry).expect("prepared retry").confirm();
+    assert_eq!(emulator.finish_spill(old_receipt), Finished::Stale);
+    assert!(emulator.take_spill_job(reserve, 512).is_none());
+    assert_eq!(emulator.finish_spill(new_receipt), Finished::Accepted);
+}
+
+#[test]
+fn receipt_after_set_aside_is_stale_and_close_frame_fragment_is_issued_again() {
+    let mut store = store_of(256);
+    pack_all(&mut store);
+    let reserve = Reserve {
+        session: 40,
+        generation: 41,
+        id: 42,
+    };
+    let job = store.take_spill_job(reserve, 0).expect("the oldest block");
+    let receipt = prepare_spill(&job).expect("prepared").confirm();
+    store.set_aside(256);
+    assert_eq!(store.finish_spill(receipt), Finished::Stale);
+    assert!(store.spill.is_none());
+    drop(job);
+
+    for number in 10..=20 {
+        store.push(&[row_of(number)], 256 + number, None);
+    }
+    assert!(matches!(store.close_frame(10), Closed::Matched { .. }));
+    assert_eq!(store.blocks.len(), 1);
+    assert_eq!(store.blocks[0].base, 0);
+    assert_eq!(store.blocks[0].front, 10);
+    assert_eq!(store.blocks[0].end, 21);
+    assert!(store.blocks[0].record.is_none());
+    store.check().expect("the fragment store is valid");
+
+    let again = store
+        .take_spill_job(reserve, 0)
+        .expect("a fragment without a record is issued again");
+    assert_eq!(again.base(), 0);
+    assert_eq!(store.cancel_spill(again), Finished::Cancelled);
+}

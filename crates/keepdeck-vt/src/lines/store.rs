@@ -22,7 +22,7 @@ use crate::Row;
 
 mod spill;
 use spill::Spill;
-pub use spill::{Finished, Reserve, SpillJob};
+pub use spill::{Finished, Receipt, Reserve, SpillJob};
 
 struct PendingLines<'a> {
     blocks: &'a VecDeque<Block>,
@@ -770,6 +770,15 @@ impl LineStore {
             }
             if at + 1 < self.blocks.len() && matches!(block.body, Body::Open(_)) {
                 return Err(format!("block {at} is open before the last"));
+            }
+            if let Some(record) = &block.record {
+                if record.reserve.id != record.descriptor.id
+                    || record.descriptor.base != block.base
+                    || usize::from(record.descriptor.lines) != block.headers.len()
+                    || !matches!(block.body, Body::Packed(_))
+                {
+                    return Err(format!("block {at} has an invalid record"));
+                }
             }
             if next.is_some_and(|next| block.number(block.front) < next) {
                 return Err(format!("block {at}'s numbers go back"));

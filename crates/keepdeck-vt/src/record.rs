@@ -1,4 +1,4 @@
-use crate::lines::{SpillJob, BLOCK_LINES, ENDS_LINE_LEN, HEAD};
+use crate::lines::{Receipt, SpillJob, BLOCK_LINES, ENDS_LINE_LEN, HEAD};
 
 pub const PREFIX_LEN: usize = 48;
 pub const MAGIC: [u8; 4] = *b"KDH1";
@@ -15,6 +15,7 @@ const PREFIX_CRC_AT: usize = 44;
 mod body;
 mod geometry;
 mod parts;
+pub use crate::lines::Descriptor;
 pub use crate::lines::GeometryLine;
 pub use body::read_body;
 pub use geometry::{read_geometry, write_geometry, Geometry};
@@ -42,8 +43,10 @@ impl Loaded {
     }
 }
 
-/// One spill job's verified record parts, tied to the job's packed bytes.
+/// One spill job's verified record parts, tied to the job's packed bytes and
+/// to the job that supplied their identity.
 pub struct PreparedSpill<'a> {
+    job: &'a SpillJob,
     parts: Parts<'a>,
 }
 
@@ -51,12 +54,17 @@ impl<'a> PreparedSpill<'a> {
     pub fn parts(&self) -> &Parts<'a> {
         &self.parts
     }
+
+    /// Finishes the preparation with a receipt for the same job and parts.
+    pub fn confirm(self) -> Receipt {
+        Receipt::new(self.job, *self.parts.descriptor())
+    }
 }
 
 /// Builds the verified record parts of one spill job.
 pub fn prepare_spill<'a>(job: &'a SpillJob) -> Result<PreparedSpill<'a>, Error> {
     let parts = record_parts(job.reserve().id, job.base(), job.geometry(), job.bytes())?;
-    Ok(PreparedSpill { parts })
+    Ok(PreparedSpill { job, parts })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,18 +84,6 @@ pub enum Error {
     BodyCrc,
     Unpack,
     Structure,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Descriptor {
-    pub id: u64,
-    pub base: u64,
-    pub lines: u16,
-    pub raw_len: u32,
-    pub packed_len: u32,
-    pub record_len: u64,
-    pub geom_crc: u32,
-    pub body_crc: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
