@@ -11,11 +11,16 @@ export interface CommandDoc {
   effect: string;
 }
 
+const LEAD = "create a lead using <agent id> in <workspace>";
+const PEER = "create a peer using <agent id> in <workspace>";
+
+export const SPAWN_HINT = `Name the role and agent, e.g. “${LEAD}” or “${PEER}”.`;
+
 export const COMMAND_DOCS: CommandDoc[] = [
-  { template: "create a lead in <workspace>", effect: "spawn an agent as its team's lead" },
-  { template: "create a peer in <workspace>", effect: "spawn an agent as a peer" },
+  { template: LEAD, effect: "spawn an agent as its team's lead" },
+  { template: PEER, effect: "spawn an agent as a peer" },
   {
-    template: "create a lead in <workspace> with task <what to do>",
+    template: `${LEAD} with task <what to do>`,
     effect: "spawn one and give it a task",
   },
   { template: "switch to <workspace>", effect: "change workspace" },
