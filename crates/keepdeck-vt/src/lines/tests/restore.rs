@@ -149,7 +149,9 @@ struct Recorded {
     headers: Vec<LineHeader>,
     loaded: Loaded,
     raw_len: usize,
+    packed_len: usize,
     geometry_len: usize,
+    record_len: u64,
 }
 
 fn recorded(lines: &[&[Row]], id: u64, base: u64) -> Recorded {
@@ -167,11 +169,29 @@ fn recorded(lines: &[&[Row]], id: u64, base: u64) -> Recorded {
     let geometry = read_geometry(parts.geometry(), &prefix).expect("geometry");
     let loaded = read_body(parts.body(), &geometry).expect("loaded");
     assert_eq!(loaded.as_bytes(), raw.as_ref());
+    let geometry_len = parts.geometry().len();
+    let packed_len = parts.body().len();
+    let raw_len = loaded.as_bytes().len();
+    let record_len = parts.descriptor().record_len;
+    assert_eq!(
+        u64::try_from(parts.prefix().len() + geometry_len + packed_len).expect("record length"),
+        record_len
+    );
+    assert_eq!(
+        usize::try_from(parts.descriptor().raw_len).expect("raw length"),
+        raw_len
+    );
+    assert_eq!(
+        usize::try_from(parts.descriptor().packed_len).expect("packed length"),
+        packed_len
+    );
     Recorded {
         headers,
         loaded,
-        raw_len: usize::try_from(parts.descriptor().raw_len).expect("raw length"),
-        geometry_len: parts.geometry().len(),
+        raw_len,
+        packed_len,
+        geometry_len,
+        record_len,
     }
 }
 

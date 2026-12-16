@@ -1,6 +1,6 @@
 use super::super::super::block::BlockView;
 use super::super::super::line::{layout, LineHeader};
-use super::super::{feed, PALETTE};
+use super::super::{feed, report_record, PALETTE};
 use super::{assert_restored, recorded, rows_diff};
 use crate::record::MAX_RAW_LEN;
 use crate::{Row, Setup, VtEmulator};
@@ -59,6 +59,34 @@ fn as_lines(rows: &[Row]) -> Vec<&[Row]> {
     rows.iter().map(std::slice::from_ref).collect()
 }
 
+fn assert_heavy_lines(original: &[Row], body: &[u8], headers: &[LineHeader]) -> Vec<Row> {
+    assert_eq!(original.len(), headers.len());
+    let mut first = Vec::new();
+    for (index, header) in headers.iter().enumerate() {
+        let (restored, starts) = restored_line(body, index, header);
+        assert!(
+            rows_diff(&original[index..=index], &restored).is_none(),
+            "line {index}"
+        );
+        assert_eq!(starts, [0], "line {index}");
+        if index == 0 {
+            first = restored;
+        }
+    }
+    first
+}
+
+fn report(name: &str, record: &super::Recorded) {
+    report_record(
+        name,
+        record.headers.len(),
+        record.raw_len,
+        record.packed_len,
+        record.geometry_len,
+        record.record_len,
+    );
+}
+
 #[test]
 fn large_single_wrapped_line_restores() {
     let input = vec![b'a'; 76_800];
@@ -71,6 +99,7 @@ fn large_single_wrapped_line_restores() {
     let view = BlockView::of(record.loaded.as_bytes());
     assert_eq!(view.line(0).text.len(), 76_800);
     assert_restored(&rows, record.loaded.as_bytes(), 0, &record.headers[0]);
+    report("wrapped line", &record);
 }
 
 #[test]
@@ -104,6 +133,7 @@ fn large_dense_styles_and_empty_lines_restore() {
             header,
         );
     }
+    report("dense styles", &record);
 }
 
 #[test]
@@ -127,23 +157,14 @@ fn heavy_maximal_link_restores() {
     assert_eq!(view.palette().offsets.len() / 4, 1);
     assert_eq!(view.palette().bytes.len(), 30_000_006);
     assert_eq!(view.line(0).text, "x");
-    let (restored, starts) = restored_line(record.loaded.as_bytes(), 0, &record.headers[0]);
-    assert!(rows_diff(&rows[..1], &restored).is_none());
-    assert_eq!(starts, [0]);
-    for (index, header) in record.headers.iter().enumerate().skip(1) {
-        let (restored, starts) = restored_line(record.loaded.as_bytes(), index, header);
-        assert!(
-            rows_diff(&rows[index..=index], &restored).is_none(),
-            "line {index}"
-        );
-        assert_eq!(starts, [0]);
-    }
+    let restored = assert_heavy_lines(&rows, record.loaded.as_bytes(), &record.headers);
     let original_link = rows[0].cells()[0].hyperlink().expect("link");
     let restored_link = restored[0].cells()[0].hyperlink().expect("restored link");
     assert_eq!(original_link.len(), MAX_LINK_BYTES);
     assert_eq!(restored_link.len(), MAX_LINK_BYTES);
     assert!(restored_link == original_link, "restored link differs");
     assert_eq!(original_link.as_bytes().last(), Some(&0x80));
+    report("maximal link", &record);
 }
 
 #[test]
@@ -169,17 +190,7 @@ fn heavy_two_maximal_link_styles_restore() {
     assert_eq!(view.palette().offsets.len() / 4, 2);
     assert_eq!(view.palette().bytes.len(), 2 * 30_000_006);
     assert_eq!(view.line(0).text, "ab");
-    let (restored, starts) = restored_line(record.loaded.as_bytes(), 0, &record.headers[0]);
-    assert!(rows_diff(&rows[..1], &restored).is_none());
-    assert_eq!(starts, [0]);
-    for (index, header) in record.headers.iter().enumerate().skip(1) {
-        let (restored, starts) = restored_line(record.loaded.as_bytes(), index, header);
-        assert!(
-            rows_diff(&rows[index..=index], &restored).is_none(),
-            "line {index}"
-        );
-        assert_eq!(starts, [0]);
-    }
+    let restored = assert_heavy_lines(&rows, record.loaded.as_bytes(), &record.headers);
     let original_a = rows[0].cells()[0].hyperlink().expect("first link");
     let original_b = rows[0].cells()[1].hyperlink().expect("second link");
     let restored_a = restored[0].cells()[0]
@@ -197,4 +208,5 @@ fn heavy_two_maximal_link_styles_restore() {
     assert!(restored_b == original_b, "second restored link differs");
     assert_eq!(original_a.as_bytes().last(), Some(&0x80));
     assert_eq!(original_b.as_bytes().last(), Some(&0x81));
+    report("two maximal link styles", &record);
 }

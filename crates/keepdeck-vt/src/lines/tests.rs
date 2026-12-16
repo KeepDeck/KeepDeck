@@ -466,6 +466,19 @@ fn assert_rows(got: &[Row], want: &[Row]) {
     }
 }
 
+fn report_record(
+    name: &str,
+    lines: usize,
+    raw: usize,
+    packed: usize,
+    geometry: usize,
+    record: u64,
+) {
+    println!(
+        "record {name}: lines={lines} raw={raw} packed={packed} geometry={geometry} record={record}"
+    );
+}
+
 proptest! {
     #[test]
     fn store_matches_the_reference(ops in vec(op(), 1..40)) {
