@@ -321,8 +321,10 @@ fn geometry_for(lines: u16, raw_len: u32, packed_len: u32, body_crc: u32) -> Geo
         record_len: 48
             + u64::try_from(geometry.len()).expect("geometry length")
             + u64::from(packed_len),
+        geom_crc: crc32fast::hash(&geometry),
+        body_crc,
     };
-    let prefix = write_prefix(&descriptor, crc32fast::hash(&geometry), body_crc).expect("prefix");
+    let prefix = write_prefix(&descriptor).expect("prefix");
     let prefix = read_prefix(&prefix, &descriptor).expect("verified prefix");
     read_geometry(&geometry, &prefix).expect("verified geometry")
 }

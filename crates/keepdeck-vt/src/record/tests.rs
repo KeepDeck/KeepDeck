@@ -17,6 +17,8 @@ fn reference_descriptor() -> Descriptor {
         raw_len: 128,
         packed_len: 64,
         record_len: 148,
+        geom_crc: GEOM_CRC,
+        body_crc: BODY_CRC,
     }
 }
 
@@ -42,7 +44,7 @@ fn with_crc(mut bytes: [u8; PREFIX_LEN]) -> [u8; PREFIX_LEN] {
 #[test]
 fn the_reference_prefix_writes_and_reads_back() {
     let descriptor = reference_descriptor();
-    let bytes = write_prefix(&descriptor, GEOM_CRC, BODY_CRC).expect("the reference record");
+    let bytes = write_prefix(&descriptor).expect("the reference record");
     assert_eq!(bytes, REFERENCE_BYTES);
     assert_eq!(
         read_prefix(&REFERENCE_BYTES, &descriptor),
@@ -217,13 +219,13 @@ fn write_prefix_enforces_the_same_bounds_on_the_descriptor() {
             Error::WrongRecord,
         ),
     ] {
-        assert_eq!(write_prefix(&changed, GEOM_CRC, BODY_CRC), Err(expected));
+        assert_eq!(write_prefix(&changed), Err(expected));
     }
     let edge = Descriptor {
         base: u64::MAX - 3,
         ..descriptor
     };
-    let bytes = write_prefix(&edge, GEOM_CRC, BODY_CRC).expect("the last valid line range");
+    let bytes = write_prefix(&edge).expect("the last valid line range");
     assert_eq!(
         read_prefix(&bytes, &edge),
         Ok(Prefix {
@@ -243,7 +245,7 @@ fn write_prefix_accepts_the_record_size_limits_without_a_body() {
         record_len: 65,
         ..reference_descriptor()
     };
-    let bytes = write_prefix(&min, GEOM_CRC, BODY_CRC).expect("the smallest record");
+    let bytes = write_prefix(&min).expect("the smallest record");
     assert_eq!(
         read_prefix(&bytes, &min),
         Ok(Prefix {
@@ -262,7 +264,7 @@ fn write_prefix_accepts_the_record_size_limits_without_a_body() {
         record_len: 73_822_894,
         ..reference_descriptor()
     };
-    let bytes = write_prefix(&max, GEOM_CRC, BODY_CRC).expect("the largest record");
+    let bytes = write_prefix(&max).expect("the largest record");
     assert_eq!(
         read_prefix(&bytes, &max),
         Ok(Prefix {
@@ -274,27 +276,19 @@ fn write_prefix_accepts_the_record_size_limits_without_a_body() {
         })
     );
     assert_eq!(
-        write_prefix(
-            &Descriptor {
-                packed_len: 73_819_775,
-                record_len: 73_822_895,
-                ..max
-            },
-            GEOM_CRC,
-            BODY_CRC
-        ),
+        write_prefix(&Descriptor {
+            packed_len: 73_819_775,
+            record_len: 73_822_895,
+            ..max
+        }),
         Err(Error::Size)
     );
     assert_eq!(
-        write_prefix(
-            &Descriptor {
-                raw_len: MAX_RAW_LEN + 1,
-                record_len: 73_822_873,
-                ..max
-            },
-            GEOM_CRC,
-            BODY_CRC
-        ),
+        write_prefix(&Descriptor {
+            raw_len: MAX_RAW_LEN + 1,
+            record_len: 73_822_873,
+            ..max
+        }),
         Err(Error::Size)
     );
 }
@@ -334,6 +328,14 @@ fn read_prefix_requires_the_full_record_descriptor() {
             record_len: PREFIX_LEN as u64,
             ..descriptor
         },
+        Descriptor {
+            geom_crc: descriptor.geom_crc ^ 1,
+            ..descriptor
+        },
+        Descriptor {
+            body_crc: descriptor.body_crc ^ 1,
+            ..descriptor
+        },
     ];
     for expected in mismatches {
         assert_eq!(
@@ -347,3 +349,5 @@ fn read_prefix_requires_the_full_record_descriptor() {
 mod geometry;
 
 mod body;
+
+mod prefix;

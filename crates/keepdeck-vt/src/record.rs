@@ -43,6 +43,8 @@ pub struct Descriptor {
     pub raw_len: u32,
     pub packed_len: u32,
     pub record_len: u64,
+    pub geom_crc: u32,
+    pub body_crc: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,11 +103,7 @@ fn limits(base: u64, lines: u16, raw_len: u32, packed_len: u32) -> Result<Limits
     })
 }
 
-pub fn write_prefix(
-    descriptor: &Descriptor,
-    geom_crc: u32,
-    body_crc: u32,
-) -> Result<[u8; PREFIX_LEN], Error> {
+pub fn write_prefix(descriptor: &Descriptor) -> Result<[u8; PREFIX_LEN], Error> {
     let checked = limits(
         descriptor.base,
         descriptor.lines,
@@ -125,8 +123,8 @@ pub fn write_prefix(
     bytes[26..28].copy_from_slice(&checked.geom_len.to_le_bytes());
     bytes[28..32].copy_from_slice(&descriptor.raw_len.to_le_bytes());
     bytes[32..36].copy_from_slice(&descriptor.packed_len.to_le_bytes());
-    bytes[36..40].copy_from_slice(&geom_crc.to_le_bytes());
-    bytes[40..44].copy_from_slice(&body_crc.to_le_bytes());
+    bytes[36..40].copy_from_slice(&descriptor.geom_crc.to_le_bytes());
+    bytes[40..44].copy_from_slice(&descriptor.body_crc.to_le_bytes());
     let prefix_crc = crc32fast::hash(&bytes[..PREFIX_CRC_AT]);
     bytes[PREFIX_CRC_AT..].copy_from_slice(&prefix_crc.to_le_bytes());
     Ok(bytes)
@@ -181,6 +179,8 @@ pub fn read_prefix(bytes: &[u8], descriptor: &Descriptor) -> Result<Prefix, Erro
         || raw_len != descriptor.raw_len
         || packed_len != descriptor.packed_len
         || checked.record_len != descriptor.record_len
+        || geom_crc != descriptor.geom_crc
+        || body_crc != descriptor.body_crc
     {
         return Err(Error::WrongRecord);
     }

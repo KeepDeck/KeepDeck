@@ -4,6 +4,7 @@ use crate::record::*;
 
 fn geometry_prefix(lines: u16, bytes: &[u8]) -> Prefix {
     let geom_len = u16::try_from(bytes.len()).expect("a geometry section length");
+    let geom_crc = crc32fast::hash(bytes);
     let descriptor = Descriptor {
         id: 77,
         base: 1024,
@@ -11,9 +12,10 @@ fn geometry_prefix(lines: u16, bytes: &[u8]) -> Prefix {
         raw_len: 24 + 12 * u32::from(lines),
         packed_len: 5,
         record_len: 48 + u64::from(geom_len) + 5,
+        geom_crc,
+        body_crc: BODY_CRC,
     };
-    let geom_crc = crc32fast::hash(bytes);
-    let prefix = write_prefix(&descriptor, geom_crc, BODY_CRC).expect("a valid prefix");
+    let prefix = write_prefix(&descriptor).expect("a valid prefix");
     read_prefix(&prefix, &descriptor).expect("a verified prefix")
 }
 

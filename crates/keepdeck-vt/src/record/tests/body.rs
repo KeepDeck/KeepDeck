@@ -49,9 +49,10 @@ fn prefix_for(geometry: &[u8], raw_len: u32, packed_len: u32, body_crc: u32) -> 
         record_len: 48
             + u64::try_from(geometry.len()).expect("geometry length")
             + u64::from(packed_len),
+        geom_crc: crc32fast::hash(geometry),
+        body_crc,
     };
-    let prefix_bytes =
-        write_prefix(&descriptor, crc32fast::hash(geometry), body_crc).expect("a valid prefix");
+    let prefix_bytes = write_prefix(&descriptor).expect("a valid prefix");
     read_prefix(&prefix_bytes, &descriptor).expect("a verified prefix")
 }
 
