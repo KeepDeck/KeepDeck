@@ -1013,11 +1013,14 @@ fn the_cache_keeps_four_bodies() {
         })
         .collect();
     let cached = |cache: &Cache, made: u64| {
-        matches!(cache.peek(made, &bodies[made as usize]), Unpacked::Bytes(_))
+        matches!(
+            cache.peek(made, bodies[made as usize].source()),
+            Unpacked::Bytes(_)
+        )
     };
     let mut cache = Cache::default();
     for made in 0..5 {
-        cache.take(made, &bodies[made as usize]);
+        cache.take(made, bodies[made as usize].source());
     }
     assert!(
         !cached(&cache, 0),
@@ -1025,10 +1028,10 @@ fn the_cache_keeps_four_bodies() {
     );
     assert!((1..5).all(|made| cached(&cache, made)));
     // A read keeps its body: the one read longest ago leaves next.
-    cache.take(1, &bodies[1]);
-    cache.take(5, &bodies[5]);
+    cache.take(1, bodies[1].source());
+    cache.take(5, bodies[5].source());
     assert!(cached(&cache, 1) && !cached(&cache, 2));
-    let Unpacked::Bytes(body) = cache.peek(3, &bodies[3]) else {
+    let Unpacked::Bytes(body) = cache.peek(3, bodies[3].source()) else {
         panic!("cached")
     };
     assert_eq!(body, &*closed[3], "the body unpacked");

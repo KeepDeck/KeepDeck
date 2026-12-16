@@ -59,7 +59,7 @@ fn show_keeps_the_packed_blocks_it_shows_unpacked() {
         let block = &store.blocks[0];
         assert!(matches!(block.body, Body::Packed(_)), "the block is packed");
         matches!(
-            store.cache.peek(block.made, &block.body),
+            store.cache.peek(block.made, block.source()),
             Unpacked::Bytes(_)
         )
     };
@@ -82,7 +82,7 @@ fn counting_another_width_leaves_the_cache_as_it_was() {
         let block = &store.blocks[0];
         assert!(matches!(block.body, Body::Packed(_)), "the block is packed");
         matches!(
-            store.cache.peek(block.made, &block.body),
+            store.cache.peek(block.made, block.source()),
             Unpacked::Bytes(_)
         )
     };

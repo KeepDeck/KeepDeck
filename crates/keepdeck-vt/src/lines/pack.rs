@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use super::block::{BlockView, Body, Builder};
+use super::block::{BlockView, Builder};
 
 /// A closed block's body to pack, known by the block's serial. It is `Send`:
 /// the caller hands it to another thread.
@@ -37,6 +37,13 @@ pub(super) fn unpack(bytes: &[u8]) -> Box<[u8]> {
     lz4_flex::block::decompress_size_prepended(bytes)
         .expect("a packed body is one the store packed")
         .into_boxed_slice()
+}
+
+/// A borrowed block body to read through the cache.
+pub(super) enum Source<'a> {
+    Builder(&'a Builder),
+    Closed(&'a [u8]),
+    Packed(&'a [u8]),
 }
 
 /// A block's bytes as a read takes them: in place — the open block's
@@ -71,13 +78,13 @@ pub(super) struct Cache {
 impl Cache {
     /// Block `made`'s bytes for a read that cannot fill the cache: a packed
     /// body the cache does not hold is unpacked for this read.
-    pub(super) fn peek<'a>(&'a self, made: u64, body: &'a Body) -> Unpacked<'a> {
-        match body {
-            Body::Open(builder) => Unpacked::Builder(builder),
-            Body::Closed(bytes) => Unpacked::Bytes(bytes),
-            Body::Packed(packed) => match self.bodies.iter().find(|(at, _)| *at == made) {
+    pub(super) fn peek<'a>(&'a self, made: u64, source: Source<'a>) -> Unpacked<'a> {
+        match source {
+            Source::Builder(builder) => Unpacked::Builder(builder),
+            Source::Closed(bytes) => Unpacked::Bytes(bytes),
+            Source::Packed(bytes) => match self.bodies.iter().find(|(at, _)| *at == made) {
                 Some((_, bytes)) => Unpacked::Bytes(bytes),
-                None => Unpacked::Owned(unpack(&packed.bytes)),
+                None => Unpacked::Owned(unpack(bytes)),
             },
         }
     }
@@ -85,9 +92,11 @@ impl Cache {
     /// Block `made`'s bytes, a packed body read through the cache: unpacked
     /// into it when it is not there, the least recently used body leaving
     /// past four.
-    pub(super) fn take<'a>(&'a mut self, made: u64, body: &'a Body) -> Unpacked<'a> {
-        let Body::Packed(packed) = body else {
-            return self.peek(made, body);
+    pub(super) fn take<'a>(&'a mut self, made: u64, source: Source<'a>) -> Unpacked<'a> {
+        let bytes = match source {
+            Source::Builder(builder) => return Unpacked::Builder(builder),
+            Source::Closed(bytes) => return Unpacked::Bytes(bytes),
+            Source::Packed(bytes) => bytes,
         };
         match self.bodies.iter().position(|(at, _)| *at == made) {
             Some(at) => {
@@ -98,7 +107,7 @@ impl Cache {
                 if self.bodies.len() == CACHED {
                     self.bodies.remove(0);
                 }
-                self.bodies.push((made, unpack(&packed.bytes)));
+                self.bodies.push((made, unpack(bytes)));
             }
         }
         let (_, bytes) = self.bodies.last().expect("the body just cached");

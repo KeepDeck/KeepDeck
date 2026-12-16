@@ -359,7 +359,8 @@ impl LineStore {
         width: usize,
     ) -> impl Iterator<Item = (usize, u32)> + 'a {
         let own = width == self.width;
-        let bytes = (!own && block.has_units()).then(|| self.cache.peek(block.made, &block.body));
+        let bytes =
+            (!own && block.has_units()).then(|| self.cache.peek(block.made, block.source()));
         (block.front..block.end).map(move |index| {
             if own {
                 return (index, block.rows(index));
@@ -451,7 +452,7 @@ impl LineStore {
                 // A block none of whose lines is visited is not unpacked.
                 return ControlFlow::Continue(());
             }
-            let bytes = cache.take(block.made, &block.body);
+            let bytes = cache.take(block.made, block.source());
             let view = bytes.view();
             for index in indices {
                 let text = LineText::new(view.line(index), block.shape(index));
@@ -503,7 +504,7 @@ impl LineStore {
         });
         let Self { blocks, cache, .. } = self;
         for block in blocks.range(first..=last) {
-            cache.take(block.made, &block.body);
+            cache.take(block.made, block.source());
         }
     }
 
@@ -842,7 +843,7 @@ fn shown(block: &Block, windows: &[Window]) -> bool {
 /// Line `index` of `block` laid out at `width`, its body read through the
 /// cache.
 fn line_rows(cache: &mut Cache, block: &Block, index: usize, width: usize) -> Vec<Row> {
-    let bytes = cache.take(block.made, &block.body);
+    let bytes = cache.take(block.made, block.source());
     let view = bytes.view();
     let mut rows = Vec::new();
     layout(
@@ -893,7 +894,7 @@ impl StoredRows<'_> {
         let (from_rows, from_starts) = (rows.len(), starts.len());
         let view = self
             .bytes
-            .get_or_insert_with(|| store.cache.peek(block.made, &block.body))
+            .get_or_insert_with(|| store.cache.peek(block.made, block.source()))
             .view();
         layout(
             view.line(index),

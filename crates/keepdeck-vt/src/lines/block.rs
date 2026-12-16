@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use super::line::{encode, rows_at, Encoded, LineHeader, Palette, Shape, Sink};
 use super::numbers::{read_u32, read_u32_verified};
-use super::pack::{Cache, Packed, Unpacked};
+use super::pack::{Cache, Packed, Source, Unpacked};
 use super::{Descriptor, GeometryLine, Reserve};
 use crate::Row;
 
@@ -260,6 +260,16 @@ pub(super) enum Body {
     Packed(Arc<Packed>),
 }
 
+impl Body {
+    pub(super) fn source(&self) -> Source<'_> {
+        match self {
+            Body::Open(builder) => Source::Builder(builder),
+            Body::Closed(bytes) => Source::Closed(bytes),
+            Body::Packed(packed) => Source::Packed(&packed.bytes),
+        }
+    }
+}
+
 /// A block's held lines' rows at another width than the store's, as
 /// counted for the lines `front..end`: right while it holds those.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -342,6 +352,11 @@ impl Block {
     #[cfg(test)]
     pub(super) fn headers(&self) -> &[LineHeader] {
         &self.headers
+    }
+
+    /// A borrowed source of this block's bytes for the cache.
+    pub(super) fn source(&self) -> Source<'_> {
+        self.body.source()
     }
 
     /// The full original geometry and packed body, when this block is packed:
@@ -429,7 +444,7 @@ impl Block {
             body,
             ..
         } = self;
-        let bytes = units.then(|| cache.take(*made, body));
+        let bytes = units.then(|| cache.take(*made, body.source()));
         let view = bytes.as_ref().map(Unpacked::view);
         let mut total = 0;
         for (offset, header) in headers[*front..*end].iter_mut().enumerate() {
