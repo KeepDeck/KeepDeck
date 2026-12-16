@@ -37,9 +37,8 @@ vi.mock("../../app/mcp/useMcpStatus", () => ({
   }),
 }));
 
-// The General section assembles the agent catalog from the plugin registry
-// (seeded with the three built-in cli agents) plus per-mount detection —
-// detectBins is the refetch tripwire.
+// ArmRefusals and Experimental read the catalog. A second detection
+// would reveal a remount when switching sections.
 const agents = vi.hoisted(() => ({
   detectBins: vi.fn(async (bins: string[]) =>
     bins.map((bin) => ({ bin, installed: true, path: null })),

@@ -93,7 +93,7 @@ const texts = (c: ReturnType<typeof createVoiceController>) =>
 
 describe("createVoiceController", () => {
   it("runs a spoken command end to end: heard → resolved → executed", async () => {
-    const { host, controller } = setup(speechTranscript({ text: "Create a lead in keep deck with task fix the header." }));
+    const { host, controller } = setup(speechTranscript({ text: "Create a lead using Codex in keep deck with task fix the header." }));
     await controller.start("command");
     expect(controller.snapshot().phase).toBe("listening");
     await controller.stop();
@@ -103,18 +103,18 @@ describe("createVoiceController", () => {
       { id: "workspace.list", args: {} },
       {
         id: "team.create",
-        args: { workspace: "ws-1", role: "lead", task: "fix the header" },
+        args: { workspace: "ws-1", role: "lead", agentType: "codex", task: "fix the header" },
       },
     ]);
     expect(texts(controller)).toEqual([
       ["done", "agent spawned, task queued"],
-      ["heard", "Create a lead in keep deck with task fix the header."],
+      ["heard", "Create a lead using Codex in keep deck with task fix the header."],
     ]);
     expect(controller.snapshot().phase).toBe("idle");
   });
 
   it("acts on no workspace list it cannot read, and says so", async () => {
-    const { host, controller } = setup(speechTranscript({ text: "Create a lead in keep deck with task fix the header." }));
+    const { host, controller } = setup(speechTranscript({ text: "Create a lead using Codex in keep deck with task fix the header." }));
     host.commandResults.set("workspace.list", { ok: true, value: [{ id: "ws-1", name: "KeepDeck" }] });
     await controller.start("command");
     await controller.stop();
@@ -431,7 +431,7 @@ describe("createVoiceController", () => {
   });
 
   it("Escape while the deck is being read for a command stops the command from running", async () => {
-    const { host, controller } = setup(speechTranscript({ text: "create a lead in keep deck" }));
+    const { host, controller } = setup(speechTranscript({ text: "create a lead using Codex in keep deck" }));
     let releaseList!: (value: unknown) => void;
     const realExecute = host.ctx.commands.execute;
     let lists = 0;
@@ -508,24 +508,26 @@ describe("createVoiceController", () => {
   });
 
   it("spawns in the active workspace when none was spoken — a peer as the new team's first", async () => {
-    const { host, controller } = setup(speechTranscript({ text: "запусти нового пира" }));
+    const { host, controller } = setup(speechTranscript({ text: "запусти нового пира через Kimi" }));
     await controller.start("command");
     await controller.stop();
     expect(host.executedCommands).toContainEqual({
       id: "team.create",
-      args: { workspace: "ws-1", role: "peer" },
+      args: { workspace: "ws-1", role: "peer", agentType: "kimi" },
     });
   });
 
-  it("refuses a spawn that names no role, and says how to name one", async () => {
-    const { host, controller } = setup(speechTranscript({ text: "create an agent in keep deck" }));
-    await controller.start("command");
-    await controller.stop();
-    expect(host.executedCommands.some((command) => command.id === "team.create")).toBe(false);
-    const [tone, text] = texts(controller)[0];
-    expect(tone).toBe("error");
-    expect(text).toContain("create a lead in <workspace>");
-  });
+  it.each(["create an agent using codex in keep deck", "create a lead in keep deck", "запусти пира"])(
+    "asks for both a role and an agent id before starting a team for %s", async (text) => {
+      const { host, controller } = setup(speechTranscript({ text }));
+      await controller.start("command");
+      await controller.stop();
+      expect(host.executedCommands.some((command) => command.id === "team.create")).toBe(false);
+      const [tone, hint] = texts(controller)[0];
+      expect(tone).toBe("error");
+      expect(hint).toContain("create a lead using <agent id>");
+    },
+  );
 
   it("resolves 'the latest agent' positionally", async () => {
     const { host, controller } = setup(speechTranscript({ text: "close the latest open agent" }));

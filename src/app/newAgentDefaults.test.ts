@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const settings = vi.hoisted(() => ({
-  current: null as { defaultAgent?: string; defaultYolo?: boolean } | null,
+  current: null as { defaultYolo?: boolean } | null,
 }));
 vi.mock("./settingsManager", () => ({ getSettings: () => settings.current }));
 
@@ -29,28 +29,16 @@ beforeEach(() => {
 });
 
 describe("nextAgentType", () => {
-  it("follows the workspace's own momentum before anything else", () => {
-    settings.current = { defaultAgent: "claude" };
-    expect(
-      nextAgentType(AGENTS, ws({ panes: [{ id: "p1", agentType: "codex" }] })),
-    ).toBe("codex");
+  it("prefills the last pane's agent when it is still selectable", () => {
+    const workspace = ws({ panes: [{ id: "p1", agentType: "claude" }, { id: "p2", agentType: "codex" }] });
+    expect(nextAgentType(AGENTS, workspace)).toBe("codex");
   });
 
-  it("falls to the global preference when the workspace has no panes", () => {
-    settings.current = { defaultAgent: "codex" };
-    expect(nextAgentType(AGENTS, ws())).toBe("codex");
+  it("prefills the first selectable agent for the first member", () => {
+    expect(nextAgentType([{ ...agent("claude"), installed: false }, agent("codex")], ws())).toBe("codex");
   });
 
-  it("falls to the first installed agent when neither says anything", () => {
-    // Claude is deliberately absent: with it installed the chain's own
-    // "claude" literal answers, and the test would pass whether or not the
-    // first-installed rule existed at all.
-    expect(nextAgentType([agent("codex"), agent("opencode")], ws())).toBe(
-      "codex",
-    );
-  });
-
-  it("ignores momentum toward an agent no plugin provides any more", () => {
+  it("selects the first available agent when the previous plugin is gone", () => {
     // The last pane ran a since-removed agent; prefilling it would open the
     // dialog on a type the user cannot create.
     expect(
@@ -58,16 +46,8 @@ describe("nextAgentType", () => {
     ).toBe("claude");
   });
 
-  it("names no agent when no plugin provides one, whatever the momentum or the preference", () => {
-    settings.current = { defaultAgent: "claude" };
+  it("leaves the member without a selection when the catalog is empty", () => {
     expect(nextAgentType([], ws({ panes: [{ id: "p1", agentType: "codex" }] }))).toBeNull();
-  });
-
-  it("reads the preference at the moment of asking, not at boot", () => {
-    settings.current = { defaultAgent: "codex" };
-    expect(nextAgentType(AGENTS, ws())).toBe("codex");
-    settings.current = { defaultAgent: "claude" };
-    expect(nextAgentType(AGENTS, ws())).toBe("claude");
   });
 });
 

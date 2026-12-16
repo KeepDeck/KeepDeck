@@ -5,6 +5,7 @@ import type {
   SpeechLevel,
   SpeechTranscript,
 } from "@keepdeck/plugin-api";
+import { SPAWN_HINT } from "./commandList";
 import { bestMatch } from "./fuzzy";
 import { commandVocabulary, normalize, parseCommand, type Intent } from "./grammar";
 import { createVoiceAlerts } from "./alerts";
@@ -105,9 +106,6 @@ export interface VoiceController {
    * is not used again. */
   dispose(): Promise<void>;
 }
-
-const SPAWN_NEEDS_ROLE =
-  'say what it is on its team — "create a lead in <workspace>" or "create a peer in <workspace>"';
 
 export function createVoiceController(
   ctx: PluginContext,
@@ -291,10 +289,7 @@ export function createVoiceController(
         return execute("workspace.switch", { workspace: ws.id });
       }
       case "spawn": {
-        // A role is never picked for the agent: a phrase that names none is
-        // refused, and says how to name one.
-        if (!intent.role) return push("error", SPAWN_NEEDS_ROLE);
-        // No spoken workspace = the one on screen («запусти нового лида»).
+        if (!intent.role || !intent.agentType) return push("error", SPAWN_HINT);
         const ws = intent.workspace ? resolveWs(intent.workspace) : activeWs();
         if (!ws)
           return push(
@@ -311,6 +306,7 @@ export function createVoiceController(
           // The ROLE, not an address: which address it takes, and whether
           // the team it lands on can take it at all, are the host's.
           role: intent.role,
+          agentType: intent.agentType,
           ...(intent.task ? { task: intent.task } : {}),
         });
       }

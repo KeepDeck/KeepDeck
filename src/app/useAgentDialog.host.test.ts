@@ -490,6 +490,16 @@ describe("the agent dialog, on the host", () => {
   describe("who the dialog opens for", () => {
     const teamOpen = (d: Deck) => d.runtime.deckStore.getSnapshot().viewByWs[d.workspace().id]?.teamOpen;
 
+    it("preselects the agent for the first member of an empty workspace", async () => {
+      const d = await open();
+      const ws = await d.workspaceUp();
+      const teamId = await d.teamUp("one", { kind: "root" }, ws);
+      const { flow } = await dialogOn(d);
+      expect(d.workspace().panes).toHaveLength(0);
+      await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId }));
+      expect(flow().dialog).toMatchObject({ target: { kind: "member", teamId }, defaultAgentType: "stub" });
+    });
+
     it("opens a card's Fork as the member dialog, its bound session picked on its agent, the role left to choose", async () => {
       const d = await open();
       const { paneId, session } = await d.agentUp();

@@ -224,9 +224,9 @@ describe("agent doors — a member", () => {
     });
   });
 
-  it("refuses a member that names no agent, rather than assume one", async () => {
+  it.each([null, "", "  "])("refuses a member with no agent id (%j)", async (agentType) => {
     const h = setup();
-    expect(await h.member({ agentType: null })).toEqual({ kind: "refused", door: "member", message: NO_AGENT_MESSAGE });
+    expect(await h.member({ agentType })).toEqual({ kind: "refused", door: "member", message: NO_AGENT_MESSAGE });
     expect(h.createPane).not.toHaveBeenCalled();
   });
 

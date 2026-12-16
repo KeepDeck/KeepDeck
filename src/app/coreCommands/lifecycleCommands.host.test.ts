@@ -254,6 +254,17 @@ describe("the agents' lifecycle commands, on the host", () => {
       return peer;
     }
 
+    it("a lead must name the agent to start, even in a workspace with a running agent", async () => {
+      const d = await open();
+      const { ws, paneId: lead } = await d.agentUp();
+      await uiOn(d);
+      const ask = asAgent(d, lead);
+      const before = untouched(d);
+      expect(refused(await ask("team.create", { workspace: ws.id, shared: true, directory: "root", role: "lead" }))).toContain("agentType");
+      expect(refused(await ask("team.add", { workspace: ws.id, team: d.pane(lead).team.teamId, role: "impl-1" }))).toContain("agentType");
+      expect(untouched(d)).toEqual(before);
+    });
+
     it("refuses an agent whose role does not grant starting agents, through either door, and asks nothing of the machine", async () => {
       const d = await open();
       const { ws, paneId: lead } = await d.agentUp();

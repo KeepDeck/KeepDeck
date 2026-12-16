@@ -311,6 +311,8 @@ const DECK_MIGRATIONS: Record<number, Migration> = {
  *       and go with a board, which app-wide settings cannot follow. A
  *       stored list is consumed like mcpServer; it is not carried over,
  *       naming no workspace. An older reader keeps its own default.
+ * 28 — − defaultAgent. The member dialog suggests an agent from the
+ *       workspace and the catalog. A saved global choice is consumed.
  *
  * No ladder: the document is per-key tolerant (independent facts,
  * hand-editable), which IS its migration mechanism while changes stay
@@ -318,7 +320,7 @@ const DECK_MIGRATIONS: Record<number, Migration> = {
  * step that changes a field's meaning gets a `migrateSettingsFromV*toV*`
  * here, a ladder like the deck's, and a raised floor.
  */
-export const SETTINGS_VERSION = 27;
+export const SETTINGS_VERSION = 28;
 export const SETTINGS_MIN_READER = 1;
 
 /** The file's effective compatibility floor: what it declares, else its own

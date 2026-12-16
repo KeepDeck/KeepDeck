@@ -28,6 +28,8 @@
  * Stricter without a revision: a contributed action's `title` must be
  * non-empty and is trimmed to a label's length, and one id holds one live
  * registration — refusals at registration, naming the contribution.
+ * The team.create and team.add commands now require an explicit agentType
+ * for each new member. Their argument specs are available from the registry.
  */
 export const API_VERSION = 89;
 

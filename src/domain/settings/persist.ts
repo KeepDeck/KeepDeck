@@ -43,6 +43,8 @@ const KNOWN_KEYS: ReadonlySet<string> = new Set([
   // Revision 24 graduated it into tasksBoard.view, which revision 25
   // retired with the columns: nothing is left to map it onto.
   "tasksView",
+  // Revision 28 removed the global agent choice.
+  "defaultAgent",
   ...settingsCodecs().map(([key]) => key),
 ]);
 

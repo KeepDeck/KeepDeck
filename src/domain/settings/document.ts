@@ -17,8 +17,7 @@ export interface SettingsDocument {
    * default reach that user; presence means "chosen", even when the value
    * equals today's default, which is what stops tomorrow's change of default
    * from silently overriding them. Sparse storage without this distinction
-   * erased a stored `false`, and it already flipped users once — `defaultAgent`
-   * went from `null` to `"claude"`.
+   * used to erase an explicitly stored `false`.
    */
   readonly chosen: Readonly<Partial<Settings>>;
   /** Every setting's effective value: the defaults with `chosen` laid over

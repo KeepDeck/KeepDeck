@@ -136,7 +136,7 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
         return makeTeam(ws, workspace, result.teamName ?? target.suggestedName, siteFromAgentRequest(result));
       }
       const { agentType } = result;
-      if (agentType === null) return refused("member", NO_AGENT_MESSAGE);
+      if (!agentType?.trim()) return refused("member", NO_AGENT_MESSAGE);
       // An absent role is the role rule's to refuse, in its own words.
       const role = result.role ?? "";
 

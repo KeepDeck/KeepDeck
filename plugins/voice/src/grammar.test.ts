@@ -14,9 +14,9 @@ describe("normalize", () => {
 
 describe("parseCommand — english", () => {
   it("spawn with and without a task, naming the role the agent takes", () => {
-    expect(parseCommand("Create a lead in KeepDeck.")).toEqual({
+    expect(parseCommand("Create a lead using My-Agent in KeepDeck.")).toEqual({
       locale: "en",
-      intent: { kind: "spawn", role: "lead", workspace: "keepdeck" },
+      intent: { kind: "spawn", role: "lead", agentType: "my-agent", workspace: "keepdeck" },
     });
     expect(
       parseCommand("spawn peer agent in website with task fix the header"),
@@ -87,10 +87,10 @@ describe("parseCommand — russian", () => {
       intent: { kind: "spawn", role: "lead", workspace: "keepdeck" },
     });
     expect(
-      parseCommand("создай агента-пира в вебсайте с задачей поправить хедер"),
+      parseCommand("создай агента-пира через Codex в вебсайте с задачей поправить хедер"),
     ).toEqual({
       locale: "ru",
-      intent: { kind: "spawn", role: "peer", workspace: "вебсайте", task: "поправить хедер" },
+      intent: { kind: "spawn", role: "peer", agentType: "codex", workspace: "вебсайте", task: "поправить хедер" },
     });
     expect(
       parseCommand("запусти лида в keepdeck и скажи ему прогнать тесты"),

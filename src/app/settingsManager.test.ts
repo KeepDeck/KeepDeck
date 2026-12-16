@@ -147,11 +147,11 @@ describe("writing", () => {
     const { manager, ports } = managerOver();
     await manager.init();
 
-    manager.update({ defaultAgent: "opencode" });
-    expect(manager.get()?.defaultAgent).toBe("opencode");
+    manager.update({ dockMode: "floating" });
+    expect(manager.get()?.dockMode).toBe("floating");
     await manager.flush();
     expect(savedBy(ports.saveSettings.mock.calls)).toEqual([
-      { version: SETTINGS_VERSION, minVersion: 1, defaultAgent: "opencode" },
+      { version: SETTINGS_VERSION, minVersion: 1, dockMode: "floating" },
     ]);
   });
 
@@ -170,7 +170,7 @@ describe("writing", () => {
     await manager.init();
 
     manager.update({ scrollback: 20_000 });
-    manager.update({ defaultAgent: "codex" });
+    manager.update({ defaultYolo: true });
     await manager.flush();
 
     const writes = savedBy(ports.saveSettings.mock.calls);
@@ -178,7 +178,7 @@ describe("writing", () => {
       version: SETTINGS_VERSION,
       minVersion: 1,
       scrollback: 20_000,
-      defaultAgent: "codex",
+      defaultYolo: true,
     });
   });
 
