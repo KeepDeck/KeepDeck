@@ -2,6 +2,8 @@ use std::ops::ControlFlow;
 
 use super::super::tests::{row_of, store_of};
 use crate::lines::block::tests::{packed_bytes, plain_headers, recorded_of};
+use crate::lines::block::Block;
+use crate::lines::line::LineHeader;
 use crate::lines::pack::{pack, unpack};
 use crate::lines::tests::{feed, pack_all};
 use crate::lines::{numbered_emulator, LineStore};
@@ -26,6 +28,37 @@ pub(super) fn history(emulator: &mut VtEmulator) -> Vec<(u64, String)> {
 pub(super) fn stored_rows(emulator: &VtEmulator) -> usize {
     let view = emulator.view();
     view.held() - view.visible_rows()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct BlockStorage {
+    pub(super) made: u64,
+    pub(super) headers: *const LineHeader,
+    pub(super) bytes: *const u8,
+}
+
+pub(super) fn block_storage(block: &Block) -> BlockStorage {
+    assert!(recorded_of(block).is_none(), "the block has no record");
+    let headers = plain_headers(block).expect("plain headers");
+    let bytes = packed_bytes(block).expect("packed bytes");
+    assert!(!headers.is_empty(), "the original headers are non-empty");
+    assert!(!bytes.is_empty(), "the packed bytes are non-empty");
+    BlockStorage {
+        made: block.made,
+        headers: headers.as_ptr(),
+        bytes: bytes.as_ptr(),
+    }
+}
+
+pub(super) fn storage_in<'a>(
+    mut blocks: impl Iterator<Item = &'a Block>,
+    made: u64,
+) -> BlockStorage {
+    block_storage(
+        blocks
+            .find(|block| block.made == made)
+            .expect("a block with the same made"),
+    )
 }
 
 #[test]
@@ -202,13 +235,8 @@ fn store_spill_job_borrows_the_packed_body_and_attempt_grows() {
         .expect("the oldest block");
     assert_eq!(job.base(), 0);
     assert_eq!(job.geometry().len(), 256);
-    let block = &store.blocks[0];
-    let made = block.made;
-    let headers_at = plain_headers(block).expect("plain headers").as_ptr();
-    let bytes_at = packed_bytes(block)
-        .expect("the oldest block is packed")
-        .as_ptr();
-    assert_eq!(job.bytes().as_ptr(), bytes_at);
+    let before = block_storage(&store.blocks[0]);
+    assert_eq!(job.bytes().as_ptr(), before.bytes);
     let first_attempt = job.identity.attempt;
     assert!(store.spill.is_some());
     assert_eq!(store.cancel_spill(job), Finished::Cancelled);
@@ -216,22 +244,8 @@ fn store_spill_job_borrows_the_packed_body_and_attempt_grows() {
         store.spill.is_none(),
         "cancelling own attempt frees the cell"
     );
-    let block = store
-        .blocks
-        .iter()
-        .find(|block| block.made == made)
-        .expect("same block");
-    assert!(recorded_of(block).is_none());
-    assert_eq!(
-        plain_headers(block).expect("plain headers").as_ptr(),
-        headers_at
-    );
-    assert_eq!(
-        packed_bytes(block)
-            .expect("the oldest block is packed")
-            .as_ptr(),
-        bytes_at
-    );
+    let after = storage_in(store.blocks.iter(), before.made);
+    assert_eq!(after, before);
     let retry = store
         .take_spill_job(
             Reserve {

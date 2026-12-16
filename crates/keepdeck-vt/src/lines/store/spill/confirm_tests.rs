@@ -1,6 +1,6 @@
 use super::super::tests::{row_of, store_of};
-use super::tests::{history, pack_emulator, stored_rows};
-use crate::lines::block::tests::{packed_bytes, plain_headers, recorded_of};
+use super::tests::{block_storage, history, pack_emulator, storage_in, stored_rows};
+use crate::lines::block::tests::{packed_bytes, recorded_of};
 use crate::lines::tests::pack_all;
 use crate::lines::{numbered_emulator, Closed};
 use crate::record::{check_prepared_spill, prepare_spill};
@@ -69,10 +69,7 @@ fn store_finish_spill_records_descriptor_and_check_validates_it() {
     let mut foreign = store_of(800);
     pack_all(&mut store);
     pack_all(&mut foreign);
-    let block = &store.blocks[0];
-    let made = block.made;
-    let headers_at = plain_headers(block).expect("plain headers").as_ptr();
-    let bytes_at = packed_bytes(block).expect("packed bytes").as_ptr();
+    let before = block_storage(&store.blocks[0]);
     let reserve = Reserve {
         session: 5,
         generation: 6,
@@ -89,7 +86,7 @@ fn store_finish_spill_records_descriptor_and_check_validates_it() {
     let foreign_job = foreign
         .take_spill_job(foreign_reserve, 512)
         .expect("the foreign block");
-    assert_eq!(foreign_job.identity.made, made);
+    assert_eq!(foreign_job.identity.made, before.made);
     let prepared = prepare_spill(&job).expect("prepared");
     let foreign_receipt = prepare_spill(&foreign_job)
         .expect("foreign prepared")
@@ -100,20 +97,7 @@ fn store_finish_spill_records_descriptor_and_check_validates_it() {
         store.spill.is_some(),
         "foreign receipt keeps the active cell"
     );
-    let block = store
-        .blocks
-        .iter()
-        .find(|block| block.made == made)
-        .expect("same block");
-    assert!(recorded_of(block).is_none());
-    assert_eq!(
-        plain_headers(block).expect("plain headers").as_ptr(),
-        headers_at
-    );
-    assert_eq!(
-        packed_bytes(block).expect("packed bytes").as_ptr(),
-        bytes_at
-    );
+    assert_eq!(storage_in(store.blocks.iter(), before.made), before);
     assert!(store.take_spill_job(reserve, 512).is_none());
 
     let receipt = prepared.confirm();
@@ -208,10 +192,7 @@ fn old_attempt_receipt_is_stale_and_new_attempt_accepts() {
 fn receipt_after_set_aside_is_stale_and_close_frame_fragment_is_issued_again() {
     let mut store = store_of(256);
     pack_all(&mut store);
-    let block = &store.blocks[0];
-    let made = block.made;
-    let headers_at = plain_headers(block).expect("plain headers").as_ptr();
-    let bytes_at = packed_bytes(block).expect("packed bytes").as_ptr();
+    let before = block_storage(&store.blocks[0]);
     let reserve = Reserve {
         session: 40,
         generation: 41,
@@ -221,25 +202,14 @@ fn receipt_after_set_aside_is_stale_and_close_frame_fragment_is_issued_again() {
     let receipt = prepare_spill(&job).expect("prepared").confirm();
     assert!(store.spill.is_some());
     store.set_aside(256);
+    let active = store.spill.as_ref().expect("the spill cell stays occupied");
+    assert!(active.identity == job.identity);
     assert_eq!(store.finish_spill(receipt), Finished::Stale);
     assert!(store.spill.is_none());
     drop(job);
 
     let pending = store.pending.as_ref().expect("the history is pending");
-    let block = pending
-        .blocks
-        .iter()
-        .find(|block| block.made == made)
-        .expect("same pending block");
-    assert!(recorded_of(block).is_none());
-    assert_eq!(
-        plain_headers(block).expect("plain headers").as_ptr(),
-        headers_at
-    );
-    assert_eq!(
-        packed_bytes(block).expect("packed bytes").as_ptr(),
-        bytes_at
-    );
+    assert_eq!(storage_in(pending.blocks.iter(), before.made), before);
 
     for number in 10..=20 {
         store.push(&[row_of(number)], 256 + number, None);
