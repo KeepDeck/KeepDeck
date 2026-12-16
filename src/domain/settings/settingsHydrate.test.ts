@@ -35,7 +35,6 @@ describe("hydrateSettings", () => {
   it("reads every recognized key, and records each as chosen", () => {
     const stored = {
       version: 1,
-      defaultAgent: "codex",
       defaultYolo: true,
       scrollback: 50_000,
       suspendedAgentPlacement: "tray",
@@ -52,7 +51,6 @@ describe("hydrateSettings", () => {
     };
     const doc = restore(JSON.stringify(stored));
     expect(doc.settings).toEqual({
-      defaultAgent: "codex",
       defaultYolo: true,
       scrollback: 50_000,
       suspendedAgentPlacement: "tray",
@@ -78,26 +76,11 @@ describe("hydrateSettings", () => {
 
   it("a malformed value degrades ONLY its own key", () => {
     // The file is hand-editable: one typo must not reset the other settings.
-    const doc = restore(JSON.stringify({ defaultAgent: 7, scrollback: 50_000 }));
+    const doc = restore(JSON.stringify({ defaultYolo: 7, scrollback: 50_000 }));
     expect(doc.settings).toEqual({ ...DEFAULT_SETTINGS, scrollback: 50_000 });
     // And the unusable key is NOT a decision — re-writing it as a synthesized
     // default would grow the file while recording nothing.
     expect(doc.chosen).toEqual({ scrollback: 50_000 });
-  });
-
-  it("keeps an unknown defaultAgent id — the id set is open", () => {
-    // Agents come from plugins; hydration cannot know the catalog. An absent
-    // plugin's id just loses the picker vote (defaultAgentType snaps away).
-    expect(restore('{"defaultAgent":"gemini"}').settings.defaultAgent).toBe("gemini");
-  });
-
-  it("reads a stored null defaultAgent as the no-choice it says", () => {
-    expect(restore('{"defaultAgent":null}').settings.defaultAgent).toBeNull();
-  });
-
-  it("chooses no default agent until the person does — the pickers take the first installed", () => {
-    expect(DEFAULT_SETTINGS.defaultAgent).toBeNull();
-    expect(restore("{}").settings.defaultAgent).toBeNull();
   });
 
   it("clamps scrollback into bounds and whole lines", () => {
@@ -288,6 +271,8 @@ describe("hydrateSettings — the plugins bag", () => {
     ["deckLayout", ["grid", "list", "spiral"]],
     // v21: agent teams graduated from Experimental.
     ["agentTeams", [true, false, "yes"]],
+    // v28: an agent id belongs to the member being created.
+    ["defaultAgent", ["codex", null, 7]],
   ] as const) {
     it(`retired ${key} is consumed, whatever it said`, () => {
       for (const value of values) {

@@ -1,6 +1,4 @@
-import { useAgents } from "../../app/useAgents";
 import { useSettings, useSettingsWrite } from "../../app/useSettings";
-import { selectableAgents } from "../../domain/agents";
 import {
   SUSPENDED_AGENT_PLACEMENTS,
   DOCK_MODES,
@@ -44,20 +42,9 @@ const DOCK_OPTIONS: Record<DockMode, { label: string; hint: string }> = {
   },
 };
 
-/**
- * General preferences: the default agent ([F6]/[F1]), where a suspended
- * agent stays, how the dock occupies the window, whether a restored deck
- * comes back running or stopped, fleet artifacts ([`ArtifactsRows`]) and
- * the task board ([`TasksRows`]) —
- * then the MCP server's row, which is not a preference but a fact about the
- * running transport ([`McpServerRow`]). Fetches the catalog itself (per
- * mount, like WorkspaceForm) — opening settings re-detects a just-installed
- * agent instead of showing the boot-time picture.
- */
 export function GeneralSection() {
   const settings = useSettings();
   const updateSettings = useSettingsWrite();
-  const defaultAgent = settings?.defaultAgent;
   const defaultYolo = settings?.defaultYolo ?? DEFAULT_SETTINGS.defaultYolo;
   const suspendedAgentPlacement =
     settings?.suspendedAgentPlacement ??
@@ -65,22 +52,9 @@ export function GeneralSection() {
   const dockMode = settings?.dockMode ?? DEFAULT_SETTINGS.dockMode;
   const parkAgentsOnLaunch =
     settings?.parkAgentsOnLaunch ?? DEFAULT_SETTINGS.parkAgentsOnLaunch;
-  const { agents } = useAgents();
-  const agentOptions = selectableAgents(agents);
 
   return (
     <>
-      <span className="form__label">Default agent</span>
-      <Segmented
-        ariaLabel="Default agent"
-        options={agentOptions.map((a) => ({ value: a.id, label: a.label }))}
-        value={defaultAgent ?? undefined}
-        onChange={(id) => updateSettings({ defaultAgent: id })}
-      />
-      <span className="settings__hint">
-        Preselected when creating workspaces and agents
-      </span>
-
       <span className="form__label">YOLO mode</span>
       <Segmented
         ariaLabel="YOLO mode"

@@ -13,8 +13,7 @@ vi.mock("../../app/useSettings", async () =>
   (await import("../../app/testing")).settingsHooksOver(settings, settingsWrite.updateSettings),
 );
 
-// The agent catalog is a whole subsystem and none of it decides anything
-// below; an empty one just renders no agent buttons.
+// ArmRefusals reads the catalog. There are no refusals in this fixture.
 vi.mock("../../app/useAgents", () => ({
   useAgents: () => ({ agents: [], loading: false }),
 }));

@@ -31,11 +31,16 @@ describe("serializeSettings", () => {
   });
 
   it("writes exactly the keys that were chosen", () => {
-    expect(saved(chose({ defaultAgent: "codex" }))).toEqual({
+    expect(saved(chose({ dockMode: "floating" }))).toEqual({
       version: SETTINGS_VERSION,
       minVersion: 1,
-      defaultAgent: "codex",
+      dockMode: "floating",
     });
+  });
+
+  it("drops the old agent preference on save and preserves unrelated choices and unknown keys", () => {
+    const doc = restore(JSON.stringify({ version: 27, minVersion: 1, defaultAgent: "codex", defaultYolo: true, futureKey: 3 }));
+    expect(saved(doc)).toEqual({ version: SETTINGS_VERSION, minVersion: 1, defaultYolo: true, futureKey: 3 });
   });
 
   it("stamps this build's revision over an older document's", () => {

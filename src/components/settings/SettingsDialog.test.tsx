@@ -49,21 +49,20 @@ describe("SettingsDialog", () => {
 
   it("opens on General; the nav switches which panel is visible", async () => {
     await mount();
-    expect(panelOf(button("Claude Code")).hasAttribute("hidden")).toBe(false);
+    expect(panelOf(button("Docked")).hasAttribute("hidden")).toBe(false);
     expect(panelOf(present(scrollbackInput(), "terminal scrollback input")).hasAttribute("hidden")).toBe(true);
     expect(button("General").className).toContain("settings__nav-item--active");
 
     toTerminal();
     expect(panelOf(present(scrollbackInput(), "terminal scrollback input")).hasAttribute("hidden")).toBe(false);
-    expect(panelOf(button("Claude Code")).hasAttribute("hidden")).toBe(true);
+    expect(panelOf(button("Docked")).hasAttribute("hidden")).toBe(true);
     expect(button("Terminal").className).toContain(
       "settings__nav-item--active",
     );
   });
 
   it("switching sections never refetches the agent catalog", async () => {
-    // A remount would refetch and flash the General panel empty while the
-    // IPC roundtrip runs — panels must stay mounted across switches.
+    // The catalog-backed rows stay mounted across section switches.
     await mount();
     agentsIpc.detectBins.mockClear();
     toTerminal();
@@ -91,18 +90,11 @@ describe("SettingsDialog", () => {
     expect(getSettings()?.scrollback).toBe(DEFAULT_SETTINGS.scrollback);
   });
 
-  it("picking an agent writes the default through to the store", async () => {
-    await mount({ defaultAgent: "codex" });
-    act(() => button("Claude Code").click());
-    expect(getSettings()?.defaultAgent).toBe("claude");
-    // The active mark follows the store, not local state.
-    expect(button("Claude Code").className).toContain("form__type--active");
-  });
-
-  it("marks the active choice", async () => {
-    await mount({ defaultAgent: "codex" });
-    expect(button("Codex").className).toContain("form__type--active");
-    expect(button("Claude Code").className).not.toContain("form__type--active");
+  it("leaves agent selection to the member dialog", async () => {
+    await mount();
+    const general = panelOf(button("Docked"));
+    expect(general.textContent).not.toContain("Default agent");
+    expect(general.querySelector('[aria-label="Default agent"]')).toBeNull();
   });
 
   it("switching the YOLO default writes it through to the store", async () => {

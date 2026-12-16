@@ -35,7 +35,6 @@ export function report(json: string): SettingsProvenance {
  * suite while being erased from disk on the next save.
  */
 export const NON_DEFAULT: { [K in SettingsKey]: Settings[K] } = {
-  defaultAgent: "opencode",
   defaultYolo: true,
   scrollback: 42_000,
   suspendedAgentPlacement: "tray",
