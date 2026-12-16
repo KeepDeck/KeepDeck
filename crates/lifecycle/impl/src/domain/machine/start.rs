@@ -153,7 +153,8 @@ pub enum Debt {
     Seated,
     /// The person asked for it by name.
     Manual,
-    /// The restart `by` stopped it to bring it back.
+    /// The person asked it up anew, `mode`'s way, by `by`: the restart
+    /// that stopped it to bring it back, or a start fresh that moved it.
     Restart { by: OpId, mode: RestartMode },
     /// Its launch `previous` ended without a word of its own, and is
     /// replaced: `action`'s way.
@@ -318,7 +319,8 @@ pub enum Cause {
     Context,
     Catalog,
     Gone,
-    /// Its team has no folder, or the page places it elsewhere.
+    /// Its team has no folder, or the page places it elsewhere — or a move
+    /// asked for it is not answered yet.
     Placement,
     /// A fork still carries its conversation over.
     ForkPending,
@@ -1096,6 +1098,8 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
         Stage::WaitSize { .. } => then(Cause::Ready, NextStart::Measure(Pass::Before)),
         // Known for size inputs that moved since: measured again.
         Stage::Sized { epoch, .. } if fact.size_epoch != *epoch => then(Cause::Ready, NextStart::Measure(Pass::Before)),
+        // Nothing let in while a move that may begin it anew is unanswered.
+        Stage::Sized { .. } | Stage::Measured { .. } if moving(state, pane) => wait(Cause::Placement),
         // Let in once nothing stands in its launch's way: a lease that would
         // be refused is not asked for.
         Stage::Sized { .. } => {
@@ -1261,7 +1265,8 @@ fn fits(mode: &PlanMode, fact: &StartPane) -> bool {
 /// continued conversation's — starts from that plan alone, once the page
 /// holds it; a fork's, once the fork has bound it. While its fork is taken
 /// back it is not brought up, and what the fork's seat owed it is dropped;
-/// a restart the fork handed its launch to goes its own way.
+/// a restart the fork handed its launch to goes its own way, once the fork
+/// is bound: the plan it let go of is not waited for.
 fn continued(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane) -> Option<Decision> {
     let restarting = row.is_some_and(|row| matches!(row.debt, Some(Debt::Restart { .. })));
     let stage = row.map(|row| &row.stage);
@@ -1276,6 +1281,7 @@ fn continued(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPa
             return Some(if owed { then(Cause::ForkUndo, NextStart::Drop) } else { wait(Cause::ForkUndo) });
         }
         Some(Forked::Pending) => return Some(wait(Cause::ForkPending)),
+        Some(Forked::Made { .. }) if restarting => return Some(wait(Cause::ForkPending)),
         Some(Forked::Made { plan }) => return Some(fork_plan(plan, Cause::ForkPending)),
         Some(Forked::Bound { plan }) if !restarting && matches!(stage, None | Some(Stage::Check)) => return Some(fork_plan(plan, Cause::PreparedPlan)),
         Some(Forked::Bound { .. }) | None => {}
@@ -1478,8 +1484,14 @@ fn cancel(state: &mut State, pane: PaneId) {
     if same && recovering && mode_of(&row.stage).is_some() {
         return give_up(state, pane);
     }
+    // A fork's plan out for it, not taken yet — the pane short of it, not
+    // placed — was made for it as it was: as one taken, the person chooses.
+    let forked_plan = row.stage == Stage::Check
+        && !matches!(row.debt, Some(Debt::Restart { .. }))
+        && matches!(forked(state, pane), Some(Forked::Made { .. } | Forked::Bound { .. }));
     // A launch the page has is spent: the pane is decided anew.
     let stage = match &row.stage {
+        _ if forked_plan => Stage::Held { cause: Hold::Choose { mode: PlanMode::Fork } },
         Stage::Held { .. } | Stage::Opening { .. } | Stage::Started { .. } | Stage::Registry { .. } | Stage::Releasing { .. } => Stage::Check,
         stage => again(stage, same.then_some(fact), chose(Some(row))),
     };
@@ -1914,7 +1926,10 @@ fn opened(row: &mut StartRow, open: CommandId, outcome: Outcome) -> Option<Permi
         }
         Outcome::Start { result: StartResult::Stale { seq } } => {
             row.wait_seq = Some(seq);
-            (Stage::Built { plan: launch.plan, mode: launch.mode.clone() }, freed)
+            // Not carried out: owed a fresh start, it begins anew — its
+            // conversation let go of first, were it still held.
+            let fresh = matches!(row.debt, Some(Debt::Restart { mode: RestartMode::Fresh, .. }));
+            (if fresh { Stage::Check } else { Stage::Built { plan: launch.plan, mode: launch.mode.clone() } }, freed)
         }
         _ => (Stage::Held { cause: Hold::OpenFailed }, freed),
     };
@@ -1962,10 +1977,11 @@ pub fn stopping(state: &mut State, panes: &[PaneId]) {
     }
 }
 
-/// A wake asked for already, by the id an ask joining it is told — not one
-/// held by a refusal: asking again is asking anew.
+/// A wake asked for already — by name, or anew by a restart or a start
+/// fresh, its way kept — by the id an ask joining it is told; not one held
+/// by a refusal: asking again is asking anew.
 pub fn asked(state: &State, pane: PaneId) -> Option<OpId> {
-    state.starts.rows.get(&pane).filter(|row| row.debt == Some(Debt::Manual) && row.wait_seq.is_none()).map(StartRow::joined)
+    state.starts.rows.get(&pane).filter(|row| asked_by_the_person(row)).map(StartRow::joined)
 }
 
 /// A suspended pane asked for by name: its resume is the attempt.
@@ -1974,6 +1990,72 @@ pub fn resuming(state: &mut State, pane: PaneId, run: RunId) {
         let row = state.starts.rows.insert(pane, StartRow::new(run, Some(Debt::Manual)));
         withdraw(state, row);
     }
+}
+
+/// Whether a pane a start fresh moved may still rise by it: taken down by
+/// nothing — a suspended one is resumed. Its hold for the folder it left
+/// goes either way.
+pub fn rises_moved(state: &mut State, pane: PaneId) -> bool {
+    if state.starts.rows.get(&pane).is_some_and(|row| matches!(row.stage, Stage::Held { cause: Hold::MissingDir { .. } })) {
+        let row = state.starts.rows.remove(&pane);
+        withdraw(state, row);
+    }
+    matches!(held_down(state, pane), None | Some(Cause::Suspended))
+}
+
+/// A pane the start fresh `by` moved, asked up by that same ask: owed its
+/// start anew by the person — its conversation let go of first if the move
+/// kept it — and read only from the facts that show the move, at
+/// `revision`. A suspended one comes up by `resume`, its attempt. One coming
+/// up already — by the person's ask, or on its own short of a hold; by that
+/// resume, for a suspended one — goes on as it is if fresh, else keeps that
+/// attempt, begun again fresh, on facts as new as it waited for, were it
+/// held by a refusal; any other is a new attempt, the resume's or the
+/// move's. A launch asked before the
+/// move — none is while it is unanswered — goes on as it is, owed the start
+/// fresh until the page has it: refused before, it begins anew fresh. A
+/// pane neither down nor coming up so is owed nothing: a live one is not
+/// started twice.
+pub fn relocated(state: &mut State, pane: PaneId, resume: Option<RunId>, by: OpId, revision: Option<Revision>) {
+    if let Some(row) = state.starts.rows.get_mut(&pane).filter(|row| matches!(row.stage, Stage::Opening { .. } | Stage::Started { .. })) {
+        if matches!(row.stage, Stage::Opening { handed: false, .. }) {
+            row.debt = Some(Debt::Restart { by, mode: RestartMode::Fresh });
+            row.need_rev = row.need_rev.max(revision);
+        }
+        return;
+    }
+    let down = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).is_some_and(|fact| fact.idle != StartIdle::Ready);
+    let fresh = |row: &StartRow| matches!(row.debt, Some(Debt::Restart { mode: RestartMode::Fresh, .. }));
+    let under_way = |row: &StartRow| by_the_person(row) || !matches!(row.stage, Stage::Held { .. } | Stage::Registry { .. } | Stage::Releasing { .. });
+    let asked = state.starts.rows.get_mut(&pane).filter(|row| under_way(row) && resume.is_none_or(|run| row.run == run));
+    let (run, need_rev, wait_seq) = match asked {
+        Some(row) if fresh(row) => {
+            row.need_rev = row.need_rev.max(revision);
+            return;
+        }
+        Some(row) => (row.run, row.need_rev.max(revision), row.wait_seq),
+        None if down => (resume.unwrap_or(RunId(by)), revision, None),
+        None => return,
+    };
+    let debt = Debt::Restart { by, mode: RestartMode::Fresh };
+    let row = state.starts.rows.insert(pane, StartRow { need_rev, wait_seq, ..StartRow::new(run, Some(debt)) });
+    withdraw(state, row);
+}
+
+/// A move the person asked for the pane is not answered yet, nor outrun: it
+/// may begin the pane anew.
+fn moving(state: &State, pane: PaneId) -> bool {
+    state.ops.values().any(|op| op.ask.is_some() && matches!(&op.kind, Kind::Relocate(relocate) if relocate.pane == pane && !relocate.outrun))
+}
+
+/// Asked up by the person — by name, or anew — and not held by a refusal.
+fn asked_by_the_person(row: &StartRow) -> bool {
+    by_the_person(row) && row.wait_seq.is_none()
+}
+
+/// Asked up by the person — by name, or anew.
+fn by_the_person(row: &StartRow) -> bool {
+    matches!(row.debt, Some(Debt::Manual | Debt::Restart { .. }))
 }
 
 /// A resume over: refused, the wake it was is dropped.
@@ -2093,12 +2175,14 @@ pub(super) fn woken(state: &State, pane: PaneId) -> Result<Woken, Refusal> {
     }
     let written = matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
     // A new explicit ask: a refusal it met before no longer holds it. A
-    // pane on its way keeps its attempt; a new one is numbered by its first
-    // step.
+    // pane on its way keeps its attempt, and the way the person asked it up
+    // anew — a restart's, a start fresh's; a new one is numbered by its
+    // first step.
     let next = RunId(OpId(state.next.op.upcoming()));
     let known = state.starts.rows.get(&pane).cloned();
     let attempt = known.as_ref().map(|row| row.run);
-    let mut row = StartRow { debt: Some(Debt::Manual), wait_seq: None, ..known.unwrap_or_else(|| StartRow::new(next, None)) };
+    let debt = known.as_ref().and_then(|row| row.debt).filter(|debt| matches!(debt, Debt::Restart { .. })).unwrap_or(Debt::Manual);
+    let mut row = StartRow { debt: Some(debt), wait_seq: None, ..known.unwrap_or_else(|| StartRow::new(next, None)) };
     if matches!(row.stage, Stage::Held { .. }) {
         row.stage = Stage::Check;
         row.target = None;

@@ -37,6 +37,9 @@ describe("a team's Suspend and Resume, on the host", () => {
     await host().until(`${paneId} suspended`, () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none", 15_000);
   };
   const resumeOne = async (d: Deck, ws: WorkspaceRef, paneId: string) => {
+    // Asked once the machine has the facts that show it down: before, it
+    // could only wait, and a wake that could only wait is refused.
+    await host().until("the machine on the newest facts", () => d.factsTaken(), 15_000);
     expect(await d.runtime.orchestrator.resume(ws.id, paneId)).toMatchObject({ kind: "resuming" });
     await host().until(`${paneId} up`, () => d.slot(paneId) === "live" && idleOf(d, paneId) === undefined && d.factsTaken(), 15_000);
   };

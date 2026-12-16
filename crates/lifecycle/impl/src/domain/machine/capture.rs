@@ -405,17 +405,27 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
                 .iter()
                 .find(|(_, team)| team.workspace == workspace && matches!(&team.at, TeamAt::Attached { cwd, .. } if *cwd == ws_cwd))
                 .map(|(id, _)| id.clone());
+            // A root's team a move asked before is making yet is the root's
+            // team too: made by whichever of them lands first.
+            let making = state.ops.values().find_map(|op| match &op.kind {
+                Kind::Relocate(relocate) if relocate.new_root && op.ask.is_some() && op.workspace == workspace => Some(relocate.to.clone()),
+                _ => None,
+            });
             // The root's team it lands on is asked of as any landing; one it
             // would mint, as a Fork onto a new team asks of the workspace.
-            let blocked = match &existing_root {
-                Some(team) => landing_blocked(state, &workspace, team),
-                None if id_taken(state, &root) => Some(Refusal::Busy),
-                None => workspace_refusal(state, &workspace),
+            let blocked = match (&existing_root, &making) {
+                (Some(team), _) => landing_blocked(state, &workspace, team),
+                (None, None) if id_taken(state, &root) => Some(Refusal::Busy),
+                (None, _) => workspace_refusal(state, &workspace),
             };
             if let Some(refusal) = blocked {
                 return refuse(fx, ask, refusal);
             }
-            let relocate = create::Relocate::new(pane, from, existing_root.clone().unwrap_or(root), existing_root.is_none(), role);
+            let (to, new_root) = match existing_root {
+                Some(team) => (team, false),
+                None => (making.unwrap_or(root), true),
+            };
+            let relocate = create::Relocate::new(pane, from, to, new_root, role);
             let id = state.mint_op();
             state.ops.insert(id, Op::new(workspace, ask, false, Kind::Relocate(relocate)));
         }
@@ -503,18 +513,18 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             if let Some(refusal) = pane_refusal(state, &workspace, pane).or_else(|| (!suspended(state, pane)).then_some(Refusal::NotFound)) {
                 return refuse(fx, ask, refusal);
             }
-            resume(state, ask, workspace, pane, fx);
+            resume(state, Some(ask), workspace, pane, fx);
         }
         Intent::Wake { workspace, pane } => {
             if let Some(refusal) = wake_blocked(state, &workspace, pane) {
                 return refuse(fx, ask, refusal);
             }
             // A wake asked for already is joined, not asked again.
-            if let Some(op) = start::asked(state, pane) {
+            if let Some(op) = joined(state, pane) {
                 return fx.answer(ask, Answer::Accepted { op, minted: Minted::default() });
             }
             if suspended(state, pane) {
-                let id = resume(state, ask, workspace, pane, fx);
+                let id = resume(state, Some(ask), workspace, pane, fx);
                 start::resuming(state, pane, RunId(id));
             } else {
                 start::wake(state, ask, pane, fx);
@@ -573,7 +583,7 @@ pub fn wake_blocked(state: &State, workspace: &WorkspaceId, pane: PaneId) -> Opt
         return Some(refusal);
     }
     // Joined: taken.
-    if start::asked(state, pane).is_some() {
+    if joined(state, pane).is_some() {
         return None;
     }
     // Resumed: taken, unless no installed plugin could start it — once the
@@ -594,15 +604,56 @@ fn suspended(state: &State, pane: PaneId) -> bool {
     state.world.panes.get(&pane).is_some_and(|row| row.suspended)
 }
 
+/// What a wake by name joins, by the id its ask is told: a resume of the
+/// suspended pane under way, or — of one not suspended — a start the person
+/// asked for already.
+fn joined(state: &State, pane: PaneId) -> Option<OpId> {
+    if suspended(state, pane) {
+        resume_of(state, pane)
+    } else {
+        start::asked(state, pane)
+    }
+}
+
+/// The resume of `pane` under way.
+fn resume_of(state: &State, pane: PaneId) -> Option<OpId> {
+    state.ops.iter().find(|(_, op)| matches!(op.kind, Kind::Resume { pane: of } if of == pane)).map(|(&id, _)| id)
+}
+
 /// A suspended pane brought back: its marker cleared, the world following
-/// once that is on disk. The ask is answered at once, by the resume's id.
-fn resume(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, fx: &mut Fx) -> OpId {
+/// once that is on disk. An ask is answered at once, by the resume's id.
+fn resume(state: &mut State, ask: Option<AskId>, workspace: WorkspaceId, pane: PaneId, fx: &mut Fx) -> OpId {
     let id = state.mint_op();
-    let mut op = Op::new(workspace.clone(), ask, false, Kind::Resume { pane });
+    let mut op = Op { workspace: workspace.clone(), ask, book: None, sent: Vec::new(), kind: Kind::Resume { pane }, owed: false };
     op.send(crate::domain::command::Cmd::ClearSuspended { workspace, pane });
     answer_op(&mut op, fx, Answer::Accepted { op: id, minted: Minted::default() });
     state.ops.insert(id, op);
     id
+}
+
+/// The pane the start fresh `by` moved rises again by that same ask — the
+/// person's — unless it was taken down, or asked down, since: a suspended
+/// one resumed — by the resume of it under way, if one is — unless no
+/// installed plugin could start it; any other one owed its start, the move
+/// its attempt. Its start reads the facts that show the move, at
+/// `revision`.
+pub(super) fn wake_moved(state: &mut State, workspace: &WorkspaceId, relocate: &create::Relocate, by: OpId, revision: Option<crate::domain::command::Revision>, fx: &mut Fx) {
+    let pane = relocate.pane;
+    // Outrun, it leaves the pane as the later ask has it — a hold of its own
+    // included.
+    if relocate.outrun || !start::rises_moved(state, pane) {
+        return;
+    }
+    let resume = if suspended(state, pane) {
+        Some(match resume_of(state, pane) {
+            Some(id) => id,
+            None if wake_blocked(state, workspace, pane).is_some() => return,
+            None => resume(state, None, workspace.clone(), pane, fx),
+        })
+    } else {
+        None
+    };
+    start::relocated(state, pane, resume.map(RunId), by, revision);
 }
 
 /// A restart or a suspend: the pane's exact session stopped quickly, its
@@ -610,7 +661,16 @@ fn resume(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, f
 fn pause(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, teardown: Teardown, fx: &mut Fx) {
     match pause_refusal(state, &workspace, pane, teardown.kind) {
         Some(refusal) => refuse(fx, ask, refusal),
-        None => open_teardown(state, Some(ask), workspace, teardown, Vec::new(), false),
+        None => {
+            open_teardown(state, Some(ask), workspace, teardown, Vec::new(), false);
+            // Asked down, or anew, after a start fresh: its move brings it
+            // up no more.
+            for op in state.ops.values_mut() {
+                if let Kind::Relocate(relocate) = &mut op.kind {
+                    relocate.outrun |= relocate.pane == pane;
+                }
+            }
+        }
     }
 }
 

@@ -307,18 +307,12 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       const ws = findWorkspace(workspaces(), wsId);
       if (!ws) return GONE;
       const root = teamAt(ws, { kind: "root" }) ?? newTeamId();
+      // A new conversation in the root, up again there: one ask, the
+      // machine's to carry out. The old notes go before it can rise, as for
+      // any ask back.
+      deps.askedBack([paneId]);
       const outcome = await ask({ kind: "relocate", workspace: wsId, pane: paneId, root, role: role ?? null });
-      if (outcome.kind !== "accepted") {
-        deps.startRefused(paneId, outcome);
-        return outcome;
-      }
-      // A new conversation in the root: the pane rises again, by the
-      // person's own ask — the machine's wake.
-      const refused = await askBack(wsId, paneId);
-      if (refused) {
-        deps.startRefused(paneId, refused);
-        return refused;
-      }
+      if (outcome.kind !== "accepted") deps.startRefused(paneId, outcome);
       return outcome;
     },
     resume: resumeOne,
