@@ -8,7 +8,7 @@
  * the courier's ask — so taking it down IS reading it.
  */
 import { existsSync, rmSync, watch } from "node:fs";
-import { join } from "node:path";
+import { reporterFiles } from "./keepdeck-wire.js";
 
 /** Call `onRing` once per ring, taking each down. Returns the stop.
  * @param {string} dir
@@ -16,13 +16,11 @@ import { join } from "node:path";
  * @returns {() => void}
  */
 export function watchDoorbell(dir, onRing) {
-  // `dir` is this pane's OWN inbox, so the doorbell needs no name of its own
-  // — there is only ever one pane's worth of traffic in here.
-  const path = join(dir, "mail.wake");
+  const { cwd, wake } = reporterFiles(dir);
   const take = () => {
     try {
-      if (!existsSync(path)) return;
-      rmSync(path, { force: true });
+      if (!existsSync(wake)) return;
+      rmSync(wake, { force: true });
     } catch {
       return;
     }
@@ -36,7 +34,7 @@ export function watchDoorbell(dir, onRing) {
     take();
     // Unref'd: a watcher is background work, and it has no business being
     // the last thing keeping an exiting process alive.
-    watcher = watch(dir, () => take());
+    watcher = watch(cwd, () => take());
     watcher.unref?.();
   } catch {
     // No watcher: the pane still gets its mail at every turn boundary and

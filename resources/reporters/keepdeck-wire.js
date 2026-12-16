@@ -64,9 +64,24 @@ export function parseBridge(raw) {
     return null;
   }
   const { dir, pane, token, socket } = bridge ?? {};
-  return dir && pane && token && typeof socket === "string" && socket
+  // Both addresses come from the deck. A relative path would follow the
+  // CLI into whichever worktree it last visited, even after its removal.
+  return absolute(dir) && pane && token && absolute(socket)
     ? { dir, pane, token, socket }
     : null;
+}
+
+/** @param {unknown} path */
+function absolute(path) {
+  return typeof path === "string" && path.startsWith("/");
+}
+
+/** The deck creates this directory before launch. Watch it or run file
+ * helpers in it, even when the session's own directory no longer exists.
+ * @param {string} dir The pane's directory from parseBridge.
+ */
+export function reporterFiles(dir) {
+  return { cwd: dir, wake: `${dir}/mail.wake` };
 }
 
 /**

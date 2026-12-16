@@ -29,24 +29,33 @@
  * pane's secret stays on the machine, nothing answers, and the Mod says
  * nothing: the deck reads the transcript and types its lines, as before it.
  */
-import { createWire, ENVELOPE_URL, parseBridge } from "./keepdeck-wire.js";
+import { createWire, ENVELOPE_URL, parseBridge, reporterFiles } from "./keepdeck-wire.js";
 
-/** @typedef {{ process: { run: (argv: string[], options?: { timeoutMs: number }) => Promise<{ stdout: string, exitCode: number }> }, http: { fetch: (url: string, init: { method: string, headers: Record<string, string>, body: string, socketPath: string }) => Promise<{ status: number, text: string }> }, fs: { exists: (path: string) => Promise<boolean> }, prompt: { submit: (input: { text: string }) => Promise<unknown>, read: () => Promise<unknown> }, env: { get: (name: string) => Promise<string | undefined> }, clock: { every: (ms: number, tick: () => Promise<void>) => unknown } }} ModContext */
+/** @typedef {{ process: { run: (argv: string[], options: { cwd: string, timeoutMs: number }) => Promise<{ stdout: string, exitCode: number }> }, http: { fetch: (url: string, init: { method: string, headers: Record<string, string>, body: string, socketPath: string }) => Promise<{ status: number, text: string }> }, fs: { exists: (path: string) => Promise<boolean> }, prompt: { submit: (input: { text: string }) => Promise<unknown>, read: () => Promise<unknown> }, env: { get: (name: string) => Promise<string | undefined> }, clock: { every: (ms: number, tick: () => Promise<void>) => unknown } }} ModContext */
 /** @typedef {{ reason?: string, turnId?: string, agentId?: string, door?: string, origin?: { kind?: string }, message?: { type?: string, isMeta?: boolean } }} ModEvent */
 /** @typedef {{ v: number, type: string, paneId: string, token: string, payload: Record<string, unknown> }} Envelope */
 /** @typedef {{ publish: (envelope: Envelope) => Promise<{ accepted: boolean }>, makeEnvelope: (type: string, payload: Record<string, unknown>) => Envelope }} Wire */
+
+/** Claude defaults to the session's last directory. Removing a temporary
+ * worktree would then prevent even /bin/sh from starting.
+ * @param {ModContext} $
+ * @param {string} cwd
+ * @param {string[]} args
+ */
+function shell($, cwd, args) {
+  return $.process.run(["/bin/sh", "-c", ...args], { cwd, timeoutMs: 2000 });
+}
 
 /** Which process is reporting: the process GROUP of this claude, measured the
  * way the hook reporters measure it (resources/reporters/lib/
  * reporter-identity.sh) — a child's parent is the CLI itself. The deck pins a
  * pane to that process; a hello it cannot place is refused.
  * @param {ModContext} $
+ * @param {string} cwd
  */
-async function processGroup($) {
+async function processGroup($, cwd) {
   try {
-    const run = await $.process.run(["/bin/sh", "-c", "ps -o pgid= -p $PPID"], {
-      timeoutMs: 2000,
-    });
+    const run = await shell($, cwd, ["ps -o pgid= -p $PPID"]);
     const group = run.stdout.trim();
     return /^[0-9]+$/.test(group) ? group : null;
   } catch {
@@ -108,13 +117,10 @@ const DOORBELL_POLL_MS = 100;
  * (a reloaded module beside its predecessor) would both think they took one
  * ring and start two turns. A rename succeeds for exactly one of them.
  * @param {ModContext} $
- * @param {string} path
+ * @param {ReturnType<typeof reporterFiles>} files
  */
-async function takeDoorbell($, path) {
-  const run = await $.process.run(
-    ["/bin/sh", "-c", 'mv -- "$1" "$1.taken.$$" && rm -f -- "$1.taken.$$"', "sh", path],
-    { timeoutMs: 2000 },
-  );
+async function takeDoorbell($, files) {
+  const run = await shell($, files.cwd, ['mv -- "$1" "$1.taken.$$" && rm -f -- "$1.taken.$$"', "sh", files.wake]);
   return run.exitCode === 0;
 }
 
@@ -162,19 +168,18 @@ async function composerHolds($) {
  * refuses each turn, and the mail sits — five hours of it once, on a pane
  * whose user had pressed Esc and walked away (task-589).
  * @param {ModContext} $
- * @param {string} dir
+ * @param {ReturnType<typeof reporterFiles>} files
  * @param {(reason: string, draft: boolean) => void} declined
  */
-function watchDoorbell($, dir, declined) {
-  const path = `${dir}/mail.wake`;
+function watchDoorbell($, files, declined) {
   let answering = false;
   $.clock.every(DOORBELL_POLL_MS, async () => {
     if (answering) return;
     answering = true;
     try {
-      if (!(await $.fs.exists(path))) return;
-      // The Mod's fs cannot delete or rename; a ring left up rings forever.
-      if (!(await takeDoorbell($, path))) return;
+      if (!(await $.fs.exists(files.wake))) return;
+      // Older Mod APIs lack rename. Use the same atomic claim on every version.
+      if (!(await takeDoorbell($, files))) return;
       /** @type {string | null} */
       let refusal;
       try {
@@ -215,7 +220,8 @@ export function register(on) {
     if (wire) return next(e);
     const bridge = parseBridge(await $.env.get("KEEPDECK_BRIDGE"));
     if (bridge) {
-      const reporter = await processGroup($);
+      const files = reporterFiles(bridge.dir);
+      const reporter = await processGroup($, files.cwd);
       // Without a name for this process nothing it says can be placed — and
       // a silent Mod leaves the deck reading the transcript, as before.
       if (reporter !== null) {
@@ -228,7 +234,7 @@ export function register(on) {
         wire = said;
         void said.publish(said.makeEnvelope("companion.hello", {})).then(({ accepted }) => {
           if (accepted) {
-            watchDoorbell($, bridge.dir, (reason, draft) => {
+            watchDoorbell($, files, (reason, draft) => {
               void said.publish(said.makeEnvelope("companion.declined", { reason, draft }));
             });
           } else if (wire === said) wire = REFUSED;

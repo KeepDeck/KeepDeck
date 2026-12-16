@@ -1,7 +1,12 @@
 // @vitest-environment happy-dom
+import { mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { parseBridge, reporterFiles } from "../../resources/reporters/keepdeck-wire.js";
+import { nudgeBridgePane } from "../ipc/status";
 import { repliedTo, useHost } from "../testing/host/host";
 import { startDeck, type Deck } from "../testing/host/deck";
+import { BRIDGE_ENV } from "./spawnSpecs/plans";
 
 /**
  * A companion in a pane's process, end to end on the app itself: its hello
@@ -109,6 +114,24 @@ describe("a companion in a pane's process, on the host", () => {
       // The file still says the pane's turns.
       await turnsRead(d, paneId);
     });
+  });
+
+  it("keeps the reporter's working directory and doorbell reachable after the session folder moves", async () => {
+    const d = await open();
+    const folder = join(host().work, "temporary");
+    mkdirSync(folder);
+    const pane = await d.addAgent({ role: "lead", site: { kind: "existing", cwd: folder } });
+    await d.upAndBound(pane);
+    const bridge = parseBridge(d.plan(pane)?.env.find(([name]) => name === BRIDGE_ENV)?.[1]);
+    if (!bridge) throw new Error("the pane launched without a usable bridge");
+    const files = reporterFiles(bridge.dir);
+    renameSync(folder, join(host().work, "moved"));
+
+    const mark = host().tape.length;
+    nudgeBridgePane(pane);
+    await host().until("the host answered the nudge", () => repliedTo(host(), "bridge_nudge", mark).length > 0);
+    expect(statSync(files.cwd).isDirectory()).toBe(true);
+    expect(readFileSync(files.wake, "utf8")).toBe("");
   });
 
   describe("a declined wake", () => {
