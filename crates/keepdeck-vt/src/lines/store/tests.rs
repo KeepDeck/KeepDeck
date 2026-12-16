@@ -2,7 +2,7 @@
 //! own fields show.
 
 use super::LineStore;
-use crate::lines::block::tests::{packed_bytes, plain_headers};
+use crate::lines::block::tests::{packed_bytes, packed_owner, plain_headers};
 use crate::lines::block::{Counted, BLOCK_LINES};
 use crate::lines::pack::{pack, Unpacked};
 use crate::lines::tests::{printed, styled_store};
@@ -50,20 +50,21 @@ pub(super) fn line_texts(store: &LineStore, width: usize) -> Vec<(u64, String)> 
     texts
 }
 
+pub(super) fn cached(store: &LineStore) -> bool {
+    let block = &store.blocks[0];
+    assert!(packed_bytes(block).is_some(), "the block is packed");
+    matches!(
+        store.cache.peek(block.made, block.source()),
+        Unpacked::Bytes(_)
+    )
+}
+
 #[test]
 fn show_keeps_the_packed_blocks_it_shows_unpacked() {
     let mut store = store_of(2 * BLOCK_LINES as u64 + 10);
     while let Some(job) = store.take_pack_job() {
         store.install(pack(&job));
     }
-    let cached = |store: &LineStore| {
-        let block = &store.blocks[0];
-        assert!(packed_bytes(block).is_some(), "the block is packed");
-        matches!(
-            store.cache.peek(block.made, block.source()),
-            Unpacked::Bytes(_)
-        )
-    };
     assert!(!cached(&store), "packing leaves the cache as it was");
     // The view shows rows of the first block: a frame read after it finds
     // the body unpacked.
@@ -79,14 +80,6 @@ fn counting_another_width_leaves_the_cache_as_it_was() {
     while let Some(job) = store.take_pack_job() {
         store.install(pack(&job));
     }
-    let cached = |store: &LineStore| {
-        let block = &store.blocks[0];
-        assert!(packed_bytes(block).is_some(), "the block is packed");
-        matches!(
-            store.cache.peek(block.made, block.source()),
-            Unpacked::Bytes(_)
-        )
-    };
     store.show(1, 20, 5..8);
     assert!(cached(&store), "the window's block");
     store.count(7);
@@ -196,8 +189,10 @@ fn install_keeps_the_packed_bytes_address_and_all_line_texts() {
         let stale = pack(&job);
         store.install(stale);
         let bytes = packed_bytes(&store.blocks[at]).expect("install leaves the block packed");
-        assert_eq!(store.blocks[at].made, made);
         assert_eq!(bytes.as_ptr(), bytes_at);
+        let owner = packed_owner(&store.blocks[at]).expect("install leaves the block packed");
+        assert_eq!(owner.made, made);
+        assert_eq!(owner.bytes.as_ptr(), bytes_at);
         packed_blocks += 1;
     }
     assert_eq!(packed_blocks, 2);
