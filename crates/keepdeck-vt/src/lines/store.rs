@@ -806,6 +806,23 @@ impl LineStore {
                 (rows, arrival, lines)
             ));
         }
+        if let Some(spill) = &self.spill {
+            let points_to_recorded = self
+                .blocks
+                .iter()
+                .chain(
+                    self.pending
+                        .iter()
+                        .flat_map(|pending| pending.blocks.iter()),
+                )
+                .any(|block| block.record.is_some() && spill.made() == block.made);
+            if points_to_recorded {
+                return Err(format!(
+                    "spill cell points to a recorded block {}",
+                    spill.made()
+                ));
+            }
+        }
         if let Some(last) = self.blocks.back().map(|block| block.end_number() - 1) {
             if last >= self.high {
                 return Err(format!("line {last} at or past high {}", self.high));

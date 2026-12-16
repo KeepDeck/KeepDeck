@@ -94,6 +94,13 @@ pub(super) struct Spill {
     identity: Attempt,
 }
 
+#[cfg(test)]
+impl Spill {
+    pub(super) fn made(&self) -> u64 {
+        self.identity.made
+    }
+}
+
 #[derive(Clone, Copy)]
 enum KeepBoundary {
     Closed,
@@ -229,5 +236,7 @@ impl LineStore {
 
 #[cfg(test)]
 mod confirm_tests;
+#[cfg(test)]
+mod lifecycle_tests;
 #[cfg(test)]
 mod tests;
