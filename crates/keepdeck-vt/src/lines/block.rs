@@ -11,9 +11,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::line::{encode, Encoded, LineHeader, Palette, Shape, Sink};
+use super::line::{encode, rows_at, Encoded, LineHeader, Palette, Shape, Sink};
 use super::numbers::{read_u32, read_u32_verified};
-use super::pack::Packed;
+use super::pack::{Cache, Packed, Unpacked};
 use super::{Descriptor, Reserve};
 use crate::Row;
 
@@ -359,6 +359,61 @@ impl Block {
         self.headers[index].rows
     }
 
+    /// Adds `header` as the newest held line, updating `end` and the block's
+    /// row sum.
+    pub(super) fn hold(&mut self, header: LineHeader) {
+        self.headers.push(header);
+        self.end += 1;
+        self.rows += u64::from(header.rows);
+    }
+
+    /// Drops the oldest held line, returning its rows and arrival.
+    pub(super) fn drop_front(&mut self) -> (u64, u32) {
+        let header = self.headers[self.front];
+        self.front += 1;
+        let rows = u64::from(header.rows);
+        self.rows -= rows;
+        (rows, header.arrival)
+    }
+
+    /// Drops the newest held line, returning its rows and arrival.
+    pub(super) fn drop_back(&mut self) -> (u64, u32) {
+        let index = self.end - 1;
+        let header = self.headers[index];
+        self.end -= 1;
+        let rows = u64::from(header.rows);
+        self.rows -= rows;
+        self.trim_open();
+        self.other = None;
+        (rows, header.arrival)
+    }
+
+    /// Counts the held lines in `self.front..self.end` at `width`, updating
+    /// their rows and the block's row sum.
+    pub(super) fn recount(&mut self, width: usize, cache: &mut Cache) -> u64 {
+        let units = self.has_units();
+        let Self {
+            made,
+            front,
+            end,
+            headers,
+            rows: block_rows,
+            body,
+            ..
+        } = self;
+        let bytes = units.then(|| cache.take(*made, body));
+        let view = bytes.as_ref().map(Unpacked::view);
+        let mut total = 0;
+        for (offset, header) in headers[*front..*end].iter_mut().enumerate() {
+            let index = *front + offset;
+            let line_rows = count_line(header.shape(), view.as_ref(), index, width);
+            header.rows = line_rows;
+            total += u64::from(line_rows);
+        }
+        *block_rows = total;
+        total
+    }
+
     /// Whether a held line in `self.front..self.end` holds a unit.
     pub(super) fn has_units(&self) -> bool {
         self.headers[self.front..self.end]
@@ -396,4 +451,20 @@ impl Block {
             self.other = None;
         }
     }
+}
+
+/// Line `index`'s rows at `width`: from its shape alone, or with its layout
+/// too when it holds a unit — `body` is its block's, given when a held line
+/// of the block holds one.
+pub(super) fn count_line(
+    shape: Shape,
+    body: Option<&BlockView<'_>>,
+    index: usize,
+    width: usize,
+) -> u32 {
+    let layout = match body {
+        Some(view) if shape.has_unit() => view.line(index).layout,
+        _ => &[],
+    };
+    rows_at(shape, layout, width)
 }

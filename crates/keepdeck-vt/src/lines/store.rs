@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 #[cfg(test)]
 use super::block::BLOCK_LINES;
-use super::block::{Block, BlockView, Body, Counted};
-use super::line::{layout, rows_at, LineText, Shape};
+use super::block::{count_line, Block, Body, Counted};
+use super::line::{layout, rows_at, LineText};
 use super::pack::{Cache, PackJob, Packed, Unpacked};
 use super::reconcile::{reconcile_streaming, Fate, PendingHashes};
 use super::{LineNo, Toward};
@@ -203,11 +203,11 @@ impl LineStore {
             let view = builder.view();
             rows_at(header.shape(), view.line(block.end).layout, width)
         };
-        block.headers.push(header);
-        block.end += 1;
-        block.rows += u64::from(header.rows);
-        self.rows += u64::from(header.rows);
-        self.arrival += u64::from(header.arrival);
+        let rows = u64::from(header.rows);
+        let arrival = header.arrival;
+        block.hold(header);
+        self.rows += rows;
+        self.arrival += u64::from(arrival);
         self.lines += 1;
         if full {
             block.close();
@@ -247,11 +247,9 @@ impl LineStore {
     /// The oldest held line leaves, in O(1): its block with its last line.
     fn evict(&mut self) {
         let block = self.blocks.front_mut().expect("a held line");
-        let header = block.headers[block.front];
-        block.front += 1;
-        block.rows -= u64::from(header.rows);
-        self.rows -= u64::from(header.rows);
-        self.arrival -= u64::from(header.arrival);
+        let (rows, arrival) = block.drop_front();
+        self.rows -= rows;
+        self.arrival -= u64::from(arrival);
         self.lines -= 1;
         self.cut = true;
         if block.front == block.end {
@@ -277,24 +275,21 @@ impl LineStore {
         let width = self.width;
         let block = self.blocks.back_mut()?;
         let index = block.end - 1;
-        let header = block.headers[index];
         let rows = line_rows(&mut self.cache, block, index, width);
         let number = block.number(index);
-        block.end -= 1;
-        block.rows -= u64::from(header.rows);
-        block.trim_open();
+        let (removed_rows, arrival) = block.drop_back();
         if block.front == block.end {
             let made = block.made;
             self.blocks.pop_back();
             self.cache.forget(made);
         }
-        self.rows -= u64::from(header.rows);
-        self.arrival -= u64::from(header.arrival);
+        self.rows -= removed_rows;
+        self.arrival -= u64::from(arrival);
         self.lines -= 1;
         Some(Pulled {
             number,
             rows,
-            arrival: header.arrival,
+            arrival,
         })
     }
 
@@ -307,19 +302,7 @@ impl LineStore {
         self.width = width;
         self.rows = 0;
         for block in &mut self.blocks {
-            let bytes = block
-                .has_units()
-                .then(|| self.cache.take(block.made, &block.body));
-            let view = bytes.as_ref().map(Unpacked::view);
-            let mut rows = 0;
-            for index in block.front..block.end {
-                let header = &mut block.headers[index];
-                let shape = header.shape();
-                header.rows = count_line(shape, view.as_ref(), index, width);
-                rows += u64::from(header.rows);
-            }
-            block.rows = rows;
-            self.rows += rows;
+            self.rows += block.recount(width, &mut self.cache);
         }
     }
 
@@ -858,17 +841,6 @@ fn shown(block: &Block, windows: &[Window]) -> bool {
     windows
         .iter()
         .any(|window| block.number(block.front) <= window.last && block.end_number() > window.first)
-}
-
-/// Line `index`'s rows at `width`: from its header alone, or with its
-/// layout too when it holds a unit — `body` is its block's, given when a
-/// held line of the block holds one.
-fn count_line(shape: Shape, body: Option<&BlockView<'_>>, index: usize, width: usize) -> u32 {
-    let layout = match body {
-        Some(view) if shape.has_unit() => view.line(index).layout,
-        _ => &[],
-    };
-    rows_at(shape, layout, width)
 }
 
 /// Line `index` of `block` laid out at `width`, its body read through the
