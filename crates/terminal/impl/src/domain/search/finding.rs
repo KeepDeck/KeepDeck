@@ -304,6 +304,16 @@ impl Finding {
             .any(|pending| matches!(pending.op, Op::Step(_)))
     }
 
+    pub fn awaiting_pages(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    pub fn expects_scanned(&self, attempt: Attempt) -> bool {
+        self.pass
+            .as_ref()
+            .is_some_and(|pass| pass.asked && pass.attempt == attempt)
+    }
+
     pub fn ended(&self) -> Findings {
         Findings::Ended { asked: self.asked }
     }

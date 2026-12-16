@@ -1936,6 +1936,233 @@ fn no_chunk_is_read_while_an_update_is_held_and_the_screen_s_next_change_reads_o
     assert_eq!(froms(&effects), (vec![64], vec![50]));
 }
 
+fn pending_search_chunk() -> (Views, Chunk) {
+    let mut views = searchable();
+    let effects = on(&mut views, find("alpha", 1));
+    let page = pages(&effects)[0].clone();
+    let chunk = chunks(&effects)[0].clone();
+    let _ = on(&mut views, paged(&page, &[]));
+    (views, chunk)
+}
+
+fn deferred_history_hit(line: u64, next: Option<u64>) -> (Views, Chunk) {
+    let (mut views, chunk) = pending_search_chunk();
+    on(&mut views, Event::Held(true));
+    let effects = on(&mut views, scanned(&chunk, &[hit(line, 0, 5)], next));
+    assert_eq!(effects, [], "nothing is read or told on an unfinished screen");
+    assert!(views.rows[&V].deferred.is_some());
+    (views, chunk)
+}
+
+fn immediate_history_hit(line: u64) -> Views {
+    let (mut views, chunk) = pending_search_chunk();
+    let effects = on(&mut views, scanned(&chunk, &[hit(line, 0, 5)], None));
+    let page = pages(&effects)
+        .into_iter()
+        .next()
+        .expect("the history hit's page");
+    let _ = on(&mut views, paged(&page, &[hit(line, 0, 5)]));
+    views
+}
+
+fn answer_pages_until(views: &mut Views, mut queue: std::collections::VecDeque<SearchPage>) {
+    while let Some(page) = queue.pop_front() {
+        let effects = on(views, paged(&page, &[]));
+        queue.extend(pages(&effects));
+    }
+}
+
+fn resume_history_hit(views: &mut Views, line: u64) {
+    let effects = on(views, main_screen(0, 100));
+    let mut queue: std::collections::VecDeque<_> = pages(&effects).into();
+    assert!(chunks(&effects).is_empty(), "held: no Scan");
+    assert!(!queue.is_empty(), "moved asks its pages");
+    while views.rows[&V].deferred.is_some() {
+        let page = queue.pop_front().expect("pages end before deferred");
+        let effects = on(views, paged(&page, &[]));
+        queue.extend(pages(&effects));
+    }
+    let page = queue.pop_front().expect("the history hit's page");
+    assert!(queue.is_empty());
+    let _ = on(views, paged(&page, &[hit(line, 0, 5)]));
+}
+
+fn assert_same_search(actual: &Views, expected: &Views) {
+    assert_eq!(actual.rows[&V].reveal, expected.rows[&V].reveal);
+    let actual = actual.rows[&V].finding.as_ref().expect("actual finding");
+    let expected = expected.rows[&V].finding.as_ref().expect("expected finding");
+    assert_eq!(actual.findings(), expected.findings());
+    assert_eq!(actual.found(), expected.found());
+}
+
+#[test]
+fn a_deferred_scanned_hit_resumes_after_the_ready_frame_pages() {
+    let baseline = immediate_history_hit(60);
+    let (mut views, _) = deferred_history_hit(60, None);
+    resume_history_hit(&mut views, 60);
+    assert!(views.rows[&V].deferred.is_none());
+    assert_same_search(&views, &baseline);
+}
+
+#[test]
+fn a_deferred_scanned_waits_for_all_moved_pages() {
+    let mut baseline = immediate_history_hit(60);
+    let _ = on(&mut baseline, main_screen(0, 200));
+    let (mut views, _) = deferred_history_hit(60, None);
+    let effects = on(&mut views, main_screen(0, 200));
+    let mut queue: std::collections::VecDeque<_> = pages(&effects).into();
+    assert!(queue.len() >= 2, "{effects:?}");
+    assert!(chunks(&effects).is_empty(), "held: no Scan");
+    while queue.len() > 1 {
+        let page = queue.pop_front().expect("a moved page");
+        let effects = on(&mut views, paged(&page, &[]));
+        assert!(views.rows[&V].deferred.is_some(), "deferred still waits");
+        queue.extend(pages(&effects));
+    }
+    let last = queue.pop_front().expect("the last moved page");
+    let effects = on(&mut views, paged(&last, &[]));
+    assert!(views.rows[&V].deferred.is_none(), "deferred now applies");
+    let page = pages(&effects)
+        .into_iter()
+        .next()
+        .expect("the history hit's page");
+    let _ = on(&mut views, paged(&page, &[hit(60, 0, 5)]));
+    assert_same_search(&views, &baseline);
+}
+
+#[test]
+fn a_stale_scanned_does_not_replace_the_deferred_one() {
+    let (mut views, chunk) = deferred_history_hit(60, None);
+    let stale = match scanned(&chunk, &[hit(61, 0, 5)], None) {
+        Event::Scanned { view, scanned, .. } => Event::Scanned {
+            view,
+            attempt: chunk.attempt.next(),
+            scanned,
+        },
+        other => other,
+    };
+    assert_eq!(on(&mut views, stale), []);
+    assert!(matches!(
+        views.rows[&V].deferred.as_ref(),
+        Some((attempt, _)) if *attempt == chunk.attempt
+    ));
+    let baseline = immediate_history_hit(60);
+    resume_history_hit(&mut views, 60);
+    assert_same_search(&views, &baseline);
+}
+
+#[test]
+fn a_deferred_slot_only_takes_an_expected_scanned_response() {
+    let (mut views, chunk) = pending_search_chunk();
+    on(&mut views, Event::Held(true));
+    let stale = match scanned(&chunk, &[hit(60, 0, 5)], None) {
+        Event::Scanned { view, scanned, .. } => Event::Scanned {
+            view,
+            attempt: chunk.attempt.next(),
+            scanned,
+        },
+        other => other,
+    };
+    assert_eq!(on(&mut views, stale), []);
+    assert!(views.rows[&V].deferred.is_none());
+    let effects = on(&mut views, scanned(&chunk, &[hit(60, 0, 5)], None));
+    assert_eq!(effects, []);
+    assert!(views.rows[&V].deferred.is_some());
+}
+
+#[test]
+fn a_deferred_scanned_clears_on_find_end_buffer_gone_and_free() {
+    let (mut views, _) = deferred_history_hit(60, None);
+    let _ = on(&mut views, find("beta", 2));
+    assert!(views.rows[&V].deferred.is_none());
+    assert!(matches!(
+        views.rows[&V].finding.as_ref().map(Finding::findings),
+        Some(Findings::Counted { query, .. }) if query == "beta"
+    ));
+
+    let (mut views, _) = deferred_history_hit(60, None);
+    let effects = on(&mut views, asked(Search::End));
+    assert!(views.rows[&V].deferred.is_none());
+    assert!(views.rows[&V].finding.is_none());
+    assert_eq!(told(&effects), [Findings::Ended { asked: 1 }]);
+    let effects = on(&mut views, main_screen(0, 100));
+    assert!(effects.is_empty(), "{effects:?}");
+
+    let (mut views, _) = deferred_history_hit(60, None);
+    let effects = on(&mut views, alternate());
+    assert!(views.rows[&V].deferred.is_none());
+    assert!(views.rows[&V].finding.is_none());
+    assert_eq!(told(&effects), [Findings::Ended { asked: 1 }]);
+
+    let (mut views, _) = deferred_history_hit(60, None);
+    let _ = on(&mut views, Event::Gone(vec![V]));
+    assert!(!views.rows.contains_key(&V));
+    let effects = on(&mut views, main_screen(0, 100));
+    assert!(effects.is_empty(), "{effects:?}");
+
+    let (mut views, _) = deferred_history_hit(60, None);
+    let effects = on(&mut views, Event::Free);
+    assert!(views.rows.is_empty());
+    assert!(effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Release(view) if *view == V)));
+}
+
+#[test]
+fn a_ready_buffer_reads_pages_while_held_but_no_scan() {
+    let (mut views, _) = deferred_history_hit(60, Some(50));
+    let effects = on(&mut views, main_screen(0, 100));
+    assert!(chunks(&effects).is_empty(), "held: no Scan");
+    let mut queue: std::collections::VecDeque<_> = pages(&effects).into();
+    assert!(!queue.is_empty());
+    answer_pages_until(&mut views, std::mem::take(&mut queue));
+    assert!(views.rows[&V].deferred.is_none());
+    assert_eq!(
+        views.rows[&V].finding.as_ref().map(Finding::findings),
+        Some(Findings::Counted {
+            asked: 1,
+            query: "alpha".into(),
+            count: 1,
+            current: None,
+            scanning: true,
+        })
+    );
+    on(&mut views, Event::Held(false));
+    let effects = on(&mut views, main_screen(0, 100));
+    assert_eq!(
+        chunks(&effects).iter().map(|chunk| chunk.from).collect::<Vec<_>>(),
+        vec![LineNo(50)]
+    );
+}
+
+#[test]
+fn a_wipe_drops_an_old_deferred_scanned_response() {
+    let (mut views, _) = deferred_history_hit(60, None);
+    let wipe = Event::Buffer {
+        alt: false,
+        history: History {
+            first: LineNo(0),
+            live: LineNo(100),
+            wipes: 1,
+        },
+    };
+    let effects = on(&mut views, wipe);
+    let mut queue: std::collections::VecDeque<_> = pages(&effects).into();
+    assert!(!queue.is_empty());
+    answer_pages_until(&mut views, std::mem::take(&mut queue));
+    assert!(views.rows[&V].deferred.is_none());
+    assert_eq!(
+        views.rows[&V].finding.as_ref().map(Finding::findings),
+        Some(Findings::Counted {
+            asked: 1,
+            query: "alpha".into(),
+            count: 0,
+            current: None,
+            scanning: true,
+        })
+    );
+}
+
 #[test]
 fn a_late_chunk_or_page_of_a_find_replaced_changes_nothing() {
     let mut views = searchable();
