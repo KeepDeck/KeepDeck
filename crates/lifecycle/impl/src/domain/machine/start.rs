@@ -1963,10 +1963,11 @@ pub fn stopping(state: &mut State, panes: &[PaneId]) {
     }
 }
 
-/// A wake asked for already, by the id an ask joining it is told — not one
-/// held by a refusal: asking again is asking anew.
+/// A wake asked for already — by name, or anew by a restart or a start
+/// fresh, its way kept — by the id an ask joining it is told; not one held
+/// by a refusal: asking again is asking anew.
 pub fn asked(state: &State, pane: PaneId) -> Option<OpId> {
-    state.starts.rows.get(&pane).filter(|row| row.debt == Some(Debt::Manual) && row.wait_seq.is_none()).map(StartRow::joined)
+    state.starts.rows.get(&pane).filter(|row| matches!(row.debt, Some(Debt::Manual | Debt::Restart { .. })) && row.wait_seq.is_none()).map(StartRow::joined)
 }
 
 /// A suspended pane asked for by name: its resume is the attempt.
@@ -1979,15 +1980,20 @@ pub fn resuming(state: &mut State, pane: PaneId, run: RunId) {
 
 /// Whether a pane a start fresh moved still rises by it: not asked up anew
 /// already — a second start fresh joins the first, whatever it has come to
-/// — and taken down by nothing since it was asked; a suspended one is
-/// resumed. Its hold for the folder it left goes either way.
-pub fn rises_moved(state: &mut State, pane: PaneId) -> bool {
+/// — and taken down by nothing since it was asked; one suspended when it
+/// was asked — `suspended` — is resumed, one suspended since stays so. Its
+/// hold for the folder it left goes either way.
+pub fn rises_moved(state: &mut State, pane: PaneId, suspended: bool) -> bool {
     if state.starts.rows.get(&pane).is_some_and(|row| matches!(row.stage, Stage::Held { cause: Hold::MissingDir { .. } })) {
         let row = state.starts.rows.remove(&pane);
         withdraw(state, row);
     }
     let asked = state.starts.rows.get(&pane).is_some_and(|row| matches!(row.debt, Some(Debt::Restart { mode: RestartMode::Fresh, .. })));
-    !asked && matches!(held_down(state, pane), None | Some(Cause::Suspended))
+    !asked
+        && match held_down(state, pane) {
+            None => true,
+            Some(cause) => cause == Cause::Suspended && suspended,
+        }
 }
 
 /// A pane the start fresh `by` moved, asked up by that same ask: a new

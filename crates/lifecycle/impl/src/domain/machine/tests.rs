@@ -5825,13 +5825,19 @@ fn a_start_fresh_brings_the_pane_it_moved_up_by_its_one_ask_once_the_facts_show_
         }
         let marks = sim.steps(pane);
         assert!(matches!(&marks[..], [due] if matches!(due.cmd, Cmd::SetWake { edit: WakeEdit::BeginManual, .. })), "pane {pane}: {marks:?}");
+        // A wake the person asks meanwhile joins it, its way kept.
+        let woke = sim.intent(wake(pane));
+        assert_eq!(sim.accepted_op(woke), marks[0].id.op, "pane {pane}");
+        assert_eq!(sim.row(pane).and_then(|row| row.debt), Some(fresh), "pane {pane}");
         sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, pane));
         sim.pane_facts(pane, |fact| fact.idle = StartIdle::Waking { origin: WakeOrigin::Manual, from: None });
         if !moves {
-            // The move kept its conversation: let go of before anything else.
+            // The move kept its conversation: let go of before anything else,
+            // and on disk before the start goes on.
             let clears = sim.steps(pane);
             assert!(matches!(&clears[..], [due] if matches!(due.cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, .. })), "{clears:?}");
             sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, pane));
+            sim.save();
             sim.pane_facts(pane, |fact| fact.conversation = None);
         }
         // Its folder there found: made fresh, once.
@@ -5858,9 +5864,13 @@ fn a_second_start_fresh_joins_the_first_one_s_start_suspended_or_under_way() {
     for ask in asks {
         assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })), "each move answered");
     }
+    // A wake asked before the resume is on disk joins it too.
+    let woke = sim.intent(wake(1));
+    assert!(matches!(sim.answer(woke), Some(Answer::Accepted { .. })));
     let clears = sim.pending_matching(is_clear);
     assert!(matches!(&clears[..], [due] if due.cmd == Cmd::ClearSuspended { workspace: ws(), pane: PaneId(1) }), "{clears:?}");
     assert_eq!(sim.row(1).map(|row| row.run), Some(RunId(clears[0].id.op)), "the resume is its one attempt");
+    assert!(matches!(sim.row(1).and_then(|row| row.debt), Some(Debt::Restart { mode: RestartMode::Fresh, .. })), "its way kept");
 
     // A second one while the first one's plan is made: that build stays out,
     // and no other is asked.
@@ -5885,22 +5895,29 @@ fn a_second_start_fresh_joins_the_first_one_s_start_suspended_or_under_way() {
 }
 
 #[test]
-fn a_start_fresh_whose_move_lands_while_the_pane_is_suspended_owes_it_nothing() {
-    let mut sim = held_for_its_folder(1);
-    let moved = sim.intent(relocate(1));
-    let suspend = sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
-    assert_eq!(sim.refusal(suspend), None);
-    // The deck carries the move before the suspend's mark.
-    sim.apply(is_move);
-    assert!(matches!(sim.answer(moved), Some(Answer::Accepted { .. })));
-    assert_eq!(sim.row(1), None, "nothing is owed a pane being suspended");
-    sim.drive();
-    assert!(sim.state.world.panes[&PaneId(1)].suspended);
-    assert_eq!(sim.row(1), None);
-    // Asked back, it is resumed: no start the move owed stands in for that.
-    sim.pane_facts(1, |fact| fact.idle = StartIdle::Suspended { at: "2026-12-01T10:00:00Z".into() });
-    sim.intent(wake(1));
-    assert_eq!(sim.pending_matching(is_clear).len(), 1);
+fn a_start_fresh_whose_move_lands_once_the_pane_is_being_or_was_suspended_since_owes_it_nothing() {
+    for late in [false, true] {
+        let mut sim = held_for_its_folder(1);
+        let moved = sim.intent(relocate(1));
+        let suspend = sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+        assert_eq!(sim.refusal(suspend), None);
+        if late {
+            // The move's answer comes only once the suspend is on disk.
+            sim.drive_leaving(&is_move);
+            assert!(sim.state.world.panes[&PaneId(1)].suspended);
+        }
+        sim.apply(is_move);
+        assert!(matches!(sim.answer(moved), Some(Answer::Accepted { .. })), "late: {late}");
+        assert_eq!(sim.row(1), None, "late: {late}: nothing is owed a pane suspended since");
+        assert!(sim.pending_matching(is_clear).is_empty(), "late: {late}: not resumed");
+        sim.drive();
+        assert!(sim.state.world.panes[&PaneId(1)].suspended, "late: {late}");
+        assert_eq!(sim.row(1), None, "late: {late}");
+        // Asked back, it is resumed: no start the move owed stands in for that.
+        sim.pane_facts(1, |fact| fact.idle = StartIdle::Suspended { at: "2026-12-01T10:00:00Z".into() });
+        sim.intent(wake(1));
+        assert_eq!(sim.pending_matching(is_clear).len(), 1, "late: {late}");
+    }
 }
 
 #[test]

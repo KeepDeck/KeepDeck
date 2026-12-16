@@ -160,11 +160,15 @@ pub struct Relocate {
     pub new_root: bool,
     #[serde(default)]
     pub role: Option<String>,
+    /// The pane was suspended when the move was asked: resumed by it, where
+    /// one suspended since stays so.
+    #[serde(default)]
+    pub suspended: bool,
 }
 
 impl Relocate {
-    pub fn new(pane: PaneId, from: TeamId, to: TeamId, new_root: bool, role: Option<String>) -> Relocate {
-        Relocate { pane, from, to, new_root, role }
+    pub fn new(pane: PaneId, from: TeamId, to: TeamId, new_root: bool, role: Option<String>, suspended: bool) -> Relocate {
+        Relocate { pane, from, to, new_root, role, suspended }
     }
 }
 
@@ -990,7 +994,7 @@ pub fn advance_relocate(state: &mut State, id: OpId, fx: &mut Fx) {
                     row.team = relocate.to.clone();
                 }
                 // A new conversation there: the pane rises by this same ask.
-                super::capture::wake_moved(state, &workspace, relocate.pane, id, revision, fx);
+                super::capture::wake_moved(state, &workspace, &relocate, id, revision, fx);
             }
             if state.ops[&id].all_settled(saved) {
                 finish(state, id);

@@ -398,6 +398,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
                 return refuse(fx, ask, refusal);
             }
             let from = row.team.clone();
+            let suspended = row.suspended;
             let ws_cwd = state.world.workspaces[&workspace].cwd.clone();
             let existing_root = state
                 .world
@@ -415,7 +416,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             if let Some(refusal) = blocked {
                 return refuse(fx, ask, refusal);
             }
-            let relocate = create::Relocate::new(pane, from, existing_root.clone().unwrap_or(root), existing_root.is_none(), role);
+            let relocate = create::Relocate::new(pane, from, existing_root.clone().unwrap_or(root), existing_root.is_none(), role, suspended);
             let id = state.mint_op();
             state.ops.insert(id, Op::new(workspace, ask, false, Kind::Relocate(relocate)));
         }
@@ -605,13 +606,14 @@ fn resume(state: &mut State, ask: Option<AskId>, workspace: WorkspaceId, pane: P
     id
 }
 
-/// A pane the start fresh `by` moved rises again by that same ask — the
-/// person's — unless it rises by one already or is being taken down: a
+/// The pane the start fresh `by` moved rises again by that same ask — the
+/// person's — unless it rises by one already or was taken down since: a
 /// suspended one resumed, unless no installed plugin could start it; any
 /// other one owed its start, the move its attempt. Its start reads the
 /// facts that show the move, at `revision`.
-pub(super) fn wake_moved(state: &mut State, workspace: &WorkspaceId, pane: PaneId, by: OpId, revision: Option<crate::domain::command::Revision>, fx: &mut Fx) {
-    if !start::rises_moved(state, pane) {
+pub(super) fn wake_moved(state: &mut State, workspace: &WorkspaceId, relocate: &create::Relocate, by: OpId, revision: Option<crate::domain::command::Revision>, fx: &mut Fx) {
+    let pane = relocate.pane;
+    if !start::rises_moved(state, pane, relocate.suspended) {
         return;
     }
     let run = if suspended(state, pane) {
