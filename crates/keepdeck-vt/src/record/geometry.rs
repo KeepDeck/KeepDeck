@@ -1,5 +1,22 @@
 use super::{geometry_len, Error, Prefix, GEOMETRY_LINE_LEN};
-use crate::lines::{unpack_cells, LineHeader};
+use crate::lines::{unpack_cells, LineHeader, PIECE};
+
+/// One record's geometry tied to the prefix it was read against.
+pub struct Geometry {
+    prefix: Prefix,
+    lines: Vec<GeometryLine>,
+}
+
+impl Geometry {
+    /// The geometry lines, in record order.
+    pub fn lines(&self) -> &[GeometryLine] {
+        &self.lines
+    }
+
+    pub(super) fn prefix(&self) -> &Prefix {
+        &self.prefix
+    }
+}
 
 /// One line's stored geometry: its cells with `WIDE_BIT`, the width it
 /// arrived at, whether it continues the line before, and the rows it
@@ -36,8 +53,14 @@ impl From<&LineHeader> for GeometryLine {
 }
 
 fn check_line(line: GeometryLine, at: usize) -> Result<(), Error> {
-    let (cells, unit) = unpack_cells(line.cells);
-    if line.width == 0 || line.arrival == 0 || (unit && cells == 0) {
+    if line.width == 0 || line.arrival == 0 || (line.has_unit() && line.cells() == 0) {
+        return Err(Error::Geometry(at));
+    }
+    let cells = usize::try_from(line.cells()).map_err(|_| Error::Geometry(at))?;
+    let limit = usize::from(line.width)
+        .checked_mul(PIECE)
+        .ok_or(Error::Geometry(at))?;
+    if cells > limit {
         return Err(Error::Geometry(at));
     }
     Ok(())
@@ -45,8 +68,9 @@ fn check_line(line: GeometryLine, at: usize) -> Result<(), Error> {
 
 /// Encodes one record's geometry section as 12-byte LE entries. Checks
 /// 1..=256 lines, positive width and arrival, the continues flag, zero
-/// reserved bits and `WIDE_BIT` only with a non-zero cell count. It does
-/// not serialize current rows, the hash or the compressed body.
+/// reserved bits, `WIDE_BIT` only with a non-zero cell count, and cells
+/// without that bit at most `width * PIECE`. It does not serialize current
+/// rows, the hash or the compressed body.
 pub fn write_geometry(lines: &[GeometryLine]) -> Result<Vec<u8>, Error> {
     let count = u16::try_from(lines.len()).map_err(|_| Error::Size)?;
     let len = geometry_len(count)?;
@@ -64,13 +88,15 @@ pub fn write_geometry(lines: &[GeometryLine]) -> Result<Vec<u8>, Error> {
     Ok(bytes)
 }
 
-/// Reads exactly one geometry section against verified prefix details.
-/// Before allocating or decoding entries it checks 1..=256 lines, the
-/// section length through the record calculation, the exact slice length
-/// and its CRC32. It then checks each line's positive width and arrival,
-/// continues flag, zero reserved byte and `WIDE_BIT` only with cells. It
-/// does not read the compressed body or rebuild a `LineHeader`.
-pub fn read_geometry(bytes: &[u8], prefix: &Prefix) -> Result<Vec<GeometryLine>, Error> {
+/// Reads exactly one geometry section against verified prefix details and
+/// ties the parsed lines to that prefix. Before allocating or decoding
+/// entries it checks 1..=256 lines, the section length through the record
+/// calculation, the exact slice length and its CRC32. It then checks each
+/// line's positive width and arrival, continues flag, zero reserved byte,
+/// `WIDE_BIT` only with cells, and cells without that bit at most
+/// `width * PIECE`. It does not read the compressed body or rebuild a
+/// `LineHeader`.
+pub fn read_geometry(bytes: &[u8], prefix: &Prefix) -> Result<Geometry, Error> {
     let len = geometry_len(prefix.lines)?;
     if prefix.geom_len != len {
         return Err(Error::Size);
@@ -107,5 +133,8 @@ pub fn read_geometry(bytes: &[u8], prefix: &Prefix) -> Result<Vec<GeometryLine>,
         check_line(line, at)?;
         lines.push(line);
     }
-    Ok(lines)
+    Ok(Geometry {
+        prefix: *prefix,
+        lines,
+    })
 }

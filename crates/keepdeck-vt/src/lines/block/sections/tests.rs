@@ -4,7 +4,10 @@ use super::super::{BlockView, Builder};
 use super::{check_sections, SectionError};
 use crate::lines::style::put_style;
 use crate::lines::tests::{printed, styled_line};
-use crate::record::{read_body, read_prefix, write_prefix, Descriptor, Error};
+use crate::record::{
+    read_body, read_geometry, read_prefix, write_geometry, write_prefix, Descriptor, Error,
+    Geometry, GeometryLine,
+};
 use crate::Cell;
 
 fn words(values: &[u32]) -> Vec<u8> {
@@ -312,6 +315,32 @@ fn every_line_is_utf8_even_when_the_whole_text_is_valid() {
     assert_eq!(check_sections(&invalid, 1), Err(SectionError::Text));
 }
 
+fn geometry_for(lines: u16, raw_len: u32, packed_len: u32, body_crc: u32) -> Geometry {
+    let lines_data = vec![
+        GeometryLine {
+            cells: 1,
+            width: 1,
+            continues: false,
+            arrival: 1,
+        };
+        usize::from(lines)
+    ];
+    let geometry = write_geometry(&lines_data).expect("valid geometry");
+    let descriptor = Descriptor {
+        id: 1,
+        base: 0,
+        lines,
+        raw_len,
+        packed_len,
+        record_len: 48
+            + u64::try_from(geometry.len()).expect("geometry length")
+            + u64::from(packed_len),
+    };
+    let prefix = write_prefix(&descriptor, crc32fast::hash(&geometry), body_crc).expect("prefix");
+    let prefix = read_prefix(&prefix, &descriptor).expect("verified prefix");
+    read_geometry(&geometry, &prefix).expect("verified geometry")
+}
+
 #[test]
 fn read_body_returns_structure_for_a_packed_bad_body() {
     let assert_structure = |bad: Vec<u8>, lines: u16| {
@@ -323,17 +352,8 @@ fn read_body_returns_structure_for_a_packed_bad_body() {
         let packed = packed.bytes.to_vec();
         let raw_len = u32::try_from(bad.len()).expect("raw length");
         let packed_len = u32::try_from(packed.len()).expect("packed length");
-        let descriptor = Descriptor {
-            id: 1,
-            base: 0,
-            lines,
-            raw_len,
-            packed_len,
-            record_len: 48 + 12 * u64::from(lines) + u64::from(packed_len),
-        };
-        let prefix = write_prefix(&descriptor, 0, crc32fast::hash(&packed)).expect("prefix");
-        let prefix = read_prefix(&prefix, &descriptor).expect("verified prefix");
-        assert_eq!(read_body(&packed, &prefix), Err(Error::Structure));
+        let geometry = geometry_for(lines, raw_len, packed_len, crc32fast::hash(&packed));
+        assert_eq!(read_body(&packed, &geometry), Err(Error::Structure));
     };
     let bad = raw(
         2,

@@ -15,7 +15,7 @@ const PREFIX_CRC_AT: usize = 44;
 mod body;
 mod geometry;
 pub use body::read_body;
-pub use geometry::{read_geometry, write_geometry, GeometryLine};
+pub use geometry::{read_geometry, write_geometry, Geometry, GeometryLine};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {

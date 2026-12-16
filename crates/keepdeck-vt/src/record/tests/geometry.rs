@@ -1,4 +1,5 @@
 use super::BODY_CRC;
+use crate::lines::PIECE;
 use crate::record::*;
 
 fn geometry_prefix(lines: u16, bytes: &[u8]) -> Prefix {
@@ -20,6 +21,10 @@ fn geometry_with_crc(bytes: &mut [u8], prefix: &Prefix) -> Prefix {
     let mut prefix = *prefix;
     prefix.geom_crc = crc32fast::hash(bytes);
     prefix
+}
+
+fn geometry_error(bytes: &[u8], prefix: &Prefix) -> Error {
+    read_geometry(bytes, prefix).map(|_| ()).unwrap_err()
 }
 
 fn geometry_narrow_wide_and_wrapped() -> Vec<GeometryLine> {
@@ -68,15 +73,16 @@ fn geometry_reads_a_section_without_a_body_and_keeps_arrival_apart() {
     );
     let prefix = geometry_prefix(lines.len() as u16, &bytes);
     let read = read_geometry(&bytes, &prefix).expect("geometry alone is enough");
-    assert_eq!(read, lines);
-    assert_eq!(read[0].cells(), 3);
-    assert!(!read[0].has_unit());
-    assert_eq!(read[1].cells(), 5);
-    assert!(read[1].has_unit());
-    assert!(read[2].continues);
-    assert_eq!(read[2].arrival, 3);
-    assert_eq!(read[3].cells(), 0);
-    assert_eq!(read[3].arrival, u32::MAX);
+    assert_eq!(read.lines(), lines.as_slice());
+    let lines = read.lines();
+    assert_eq!(lines[0].cells(), 3);
+    assert!(!lines[0].has_unit());
+    assert_eq!(lines[1].cells(), 5);
+    assert!(lines[1].has_unit());
+    assert!(lines[2].continues);
+    assert_eq!(lines[2].arrival, 3);
+    assert_eq!(lines[3].cells(), 0);
+    assert_eq!(lines[3].arrival, u32::MAX);
 }
 
 #[test]
@@ -109,11 +115,8 @@ fn geometry_covers_one_to_256_lines() {
             );
         }
         let prefix = geometry_prefix(len as u16, &bytes);
-        assert_eq!(
-            read_geometry(&bytes, &prefix),
-            Ok(part.to_vec()),
-            "lines {len}"
-        );
+        let geometry = read_geometry(&bytes, &prefix).expect("1..=256 lines");
+        assert_eq!(geometry.lines(), part);
     }
 
     let prefix = geometry_prefix(MAX_LINES, &bytes);
@@ -132,11 +135,7 @@ fn geometry_covers_one_to_256_lines() {
     for lines in [0, MAX_LINES + 1] {
         let mut bad = prefix;
         bad.lines = lines;
-        assert_eq!(
-            read_geometry(&bytes, &bad),
-            Err(Error::Size),
-            "lines {lines}"
-        );
+        assert_eq!(geometry_error(&bytes, &bad), Error::Size, "lines {lines}");
     }
 }
 
@@ -148,25 +147,25 @@ fn read_geometry_checks_lengths_crc_and_every_field_before_use() {
 
     for len in 0..bytes.len() {
         assert_eq!(
-            read_geometry(&bytes[..len], &prefix),
-            Err(Error::Truncated),
+            geometry_error(&bytes[..len], &prefix),
+            Error::Truncated,
             "length {len}"
         );
     }
     let mut longer = bytes.clone();
     longer.push(0);
-    assert_eq!(read_geometry(&longer, &prefix), Err(Error::Size));
+    assert_eq!(geometry_error(&longer, &prefix), Error::Size);
     for geom_len in [prefix.geom_len - 1, prefix.geom_len + 1] {
         let mut bad = prefix;
         bad.geom_len = geom_len;
-        assert_eq!(read_geometry(&bytes, &bad), Err(Error::Size));
+        assert_eq!(geometry_error(&bytes, &bad), Error::Size);
     }
     let mut bad = prefix;
     bad.geom_crc ^= 1;
-    assert_eq!(read_geometry(&bytes, &bad), Err(Error::GeometryCrc));
+    assert_eq!(geometry_error(&bytes, &bad), Error::GeometryCrc);
     let mut corrupt = bytes.clone();
     corrupt[4] = 0;
-    assert_eq!(read_geometry(&corrupt, &prefix), Err(Error::GeometryCrc));
+    assert_eq!(geometry_error(&corrupt, &prefix), Error::GeometryCrc);
 
     let valid_prefix = prefix;
     for (patch, expected) in [
@@ -187,8 +186,8 @@ fn read_geometry_checks_lengths_crc_and_every_field_before_use() {
         }
         let patched_prefix = geometry_with_crc(&mut patched, &valid_prefix);
         assert_eq!(
-            read_geometry(&patched, &patched_prefix),
-            Err(expected),
+            geometry_error(&patched, &patched_prefix),
+            expected,
             "case {patch}"
         );
     }
@@ -197,8 +196,8 @@ fn read_geometry_checks_lengths_crc_and_every_field_before_use() {
     wide_without_cells[0..4].copy_from_slice(&WIDE_BIT.to_le_bytes());
     let patched_prefix = geometry_with_crc(&mut wide_without_cells, &valid_prefix);
     assert_eq!(
-        read_geometry(&wide_without_cells, &patched_prefix),
-        Err(Error::Geometry(0))
+        geometry_error(&wide_without_cells, &patched_prefix),
+        Error::Geometry(0)
     );
 
     let invalid = [
@@ -230,4 +229,45 @@ fn read_geometry_checks_lengths_crc_and_every_field_before_use() {
             "invalid line {at}"
         );
     }
+}
+
+#[test]
+fn geometry_limits_cells_to_width_times_piece() {
+    let width = 7_u16;
+    let limit =
+        u32::try_from(usize::from(width) * PIECE).expect("the fragment cell limit fits u32");
+    let boundary = vec![
+        GeometryLine {
+            cells: limit,
+            width,
+            continues: false,
+            arrival: 1,
+        },
+        GeometryLine {
+            cells: limit | WIDE_BIT,
+            width,
+            continues: false,
+            arrival: 1,
+        },
+    ];
+    let bytes = write_geometry(&boundary).expect("cells exactly at width * PIECE");
+    let prefix = geometry_prefix(boundary.len() as u16, &bytes);
+    let geometry = read_geometry(&bytes, &prefix).expect("the boundary reads");
+    assert_eq!(geometry.lines(), boundary.as_slice());
+
+    let over = GeometryLine {
+        cells: limit + 1,
+        width,
+        continues: false,
+        arrival: 1,
+    };
+    assert_eq!(write_geometry(&[over]), Err(Error::Geometry(0)));
+
+    let mut corrupt = bytes;
+    corrupt[12..16].copy_from_slice(&(limit + 1).to_le_bytes());
+    let patched_prefix = geometry_with_crc(&mut corrupt, &prefix);
+    assert_eq!(
+        geometry_error(&corrupt, &patched_prefix),
+        Error::Geometry(1)
+    );
 }

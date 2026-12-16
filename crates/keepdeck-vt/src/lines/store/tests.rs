@@ -143,9 +143,9 @@ fn geometry_is_encoded_from_real_line_headers() {
     let geom_crc = crc32fast::hash(&bytes);
     let prefix_bytes = write_prefix(&descriptor, geom_crc, 0).expect("the prefix");
     let prefix = read_prefix(&prefix_bytes, &descriptor).expect("verified prefix");
-    let read = read_geometry(&bytes, &prefix).expect("geometry without a body");
-    assert_eq!(read, lines);
-    for (header, line) in headers.iter().zip(&read) {
+    let geometry = read_geometry(&bytes, &prefix).expect("geometry without a body");
+    assert_eq!(geometry.lines(), lines.as_slice());
+    for (header, line) in headers.iter().zip(geometry.lines()) {
         assert_eq!(line.cells(), header.cells());
         assert_eq!(line.has_unit(), header.has_unit());
         assert_eq!(line.width, header.width);

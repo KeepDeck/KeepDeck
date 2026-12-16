@@ -10,6 +10,7 @@ use super::block::{BlockView, Body, Builder, BLOCK_LINES};
 use super::pack::{unpack, Cache, Unpacked};
 use super::reference::{self, RefLine, Reference};
 use super::{pack, Closed, LineNo, LineStore, PackJob, RowId, Toward, PIECE};
+use crate::record::GeometryLine;
 use crate::{Cell, Palette, Row, Setup, TermColor, VtEmulator};
 
 /// The clusters a line is printed from: narrow, wide, a VS16 emoji, a ZWJ
@@ -1216,12 +1217,36 @@ fn each_view_s_window_is_kept_from_packing_at_its_width_or_another_s() {
     assert_eq!(rest, [3 * lines, 2 * lines, 0]);
 }
 
-pub(crate) fn packed_record_block() -> (Vec<u8>, Vec<u8>) {
+pub(crate) fn packed_record_block() -> (Vec<u8>, Vec<u8>, Vec<GeometryLine>) {
     let mut builder = Builder::default();
-    builder.push(&styled_line(0));
+    let header = builder.push(&styled_line(0));
     let body = builder.close();
     let raw = body.to_vec();
     let job = PackJob { made: 1, body };
     let packed = pack(&job);
-    (raw, packed.bytes.to_vec())
+    (
+        raw,
+        packed.bytes.to_vec(),
+        vec![GeometryLine::from(&header)],
+    )
+}
+
+pub(crate) fn two_packed_record_blocks() -> [(Vec<u8>, Vec<u8>, Vec<GeometryLine>); 2] {
+    [
+        (b"abcd".as_slice(), 5usize, 20usize),
+        (b"wxyz".as_slice(), 20, 40),
+    ]
+    .map(|(text, width, bound)| {
+        let mut builder = Builder::default();
+        let header = builder.push(&printed(text, width, bound));
+        let body = builder.close();
+        let raw = body.to_vec();
+        let job = PackJob { made: 1, body };
+        let packed = pack(&job);
+        (
+            raw,
+            packed.bytes.to_vec(),
+            vec![GeometryLine::from(&header)],
+        )
+    })
 }

@@ -19,7 +19,7 @@ mod style;
 #[cfg(test)]
 mod reference;
 #[cfg(test)]
-pub(crate) use tests::packed_record_block;
+pub(crate) use tests::{packed_record_block, two_packed_record_blocks};
 #[cfg(test)]
 mod tests;
 
