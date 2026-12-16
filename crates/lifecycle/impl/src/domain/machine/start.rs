@@ -1265,7 +1265,8 @@ fn fits(mode: &PlanMode, fact: &StartPane) -> bool {
 /// continued conversation's — starts from that plan alone, once the page
 /// holds it; a fork's, once the fork has bound it. While its fork is taken
 /// back it is not brought up, and what the fork's seat owed it is dropped;
-/// a restart the fork handed its launch to goes its own way.
+/// a restart the fork handed its launch to goes its own way, once the fork
+/// is bound: the plan it let go of is not waited for.
 fn continued(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane) -> Option<Decision> {
     let restarting = row.is_some_and(|row| matches!(row.debt, Some(Debt::Restart { .. })));
     let stage = row.map(|row| &row.stage);
@@ -1280,6 +1281,7 @@ fn continued(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPa
             return Some(if owed { then(Cause::ForkUndo, NextStart::Drop) } else { wait(Cause::ForkUndo) });
         }
         Some(Forked::Pending) => return Some(wait(Cause::ForkPending)),
+        Some(Forked::Made { .. }) if restarting => return Some(wait(Cause::ForkPending)),
         Some(Forked::Made { plan }) => return Some(fork_plan(plan, Cause::ForkPending)),
         Some(Forked::Bound { plan }) if !restarting && matches!(stage, None | Some(Stage::Check)) => return Some(fork_plan(plan, Cause::PreparedPlan)),
         Some(Forked::Bound { .. }) | None => {}

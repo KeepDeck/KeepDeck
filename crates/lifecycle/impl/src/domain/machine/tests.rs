@@ -6598,6 +6598,23 @@ fn a_restart_over_a_forked_pane_before_its_binding_brings_it_up_its_own_way_and_
 }
 
 #[test]
+fn a_restart_over_a_forked_pane_whose_team_is_not_settled_yet_brings_it_up_its_own_way_once_it_is() {
+    let (mut sim, op, pane) = forking_onto_a_new_team();
+    let settles = |cmd: &Cmd| matches!(cmd, Cmd::SettleTeam { .. } | Cmd::ReportBinding { .. });
+    sim.drive_leaving(&settles);
+    assert!(matches!(&sim.state.ops[&op].kind, Kind::Fork(fork) if fork.stage == ForkStage::Adding), "its team not settled");
+    sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(pane), mode: RestartMode::Fresh });
+    sim.drive_leaving(&|cmd| settles(cmd) || is_plan(cmd));
+    assert!(sim.state.ops.values().all(|op| op.teardown().is_none()), "the restart is over");
+    assert_eq!(sim.stage(pane), Some(&Stage::Check), "the plan it let go of is not waited for");
+    assert!(sim.steps(pane).is_empty(), "nothing before the fork is bound");
+    sim.apply(|cmd| matches!(cmd, Cmd::SettleTeam { .. }));
+    sim.drive_leaving(&|cmd| matches!(cmd, Cmd::ReportBinding { .. }) || is_plan(cmd));
+    let plans = sim.steps(pane);
+    assert!(matches!(&plans[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "{plans:?}");
+}
+
+#[test]
 fn a_plan_made_again_carries_on_only_a_conversation_the_pane_still_has_here() {
     for case in ["conversation", "remote"] {
         let mut sim = Sim::starting(start_facts());
