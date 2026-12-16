@@ -740,6 +740,86 @@ fn eviction_with_a_fold_range_chooses_the_oldest_survivor_in_both_orders() {
 }
 
 #[test]
+fn longer_ed3_reprints_count_each_line_once_on_reachable_paths() {
+    let old_text = (0..5000)
+        .map(|i| format!("alpha {i}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    let cases = [
+        (true, 0usize, 5100usize, 4999u64, 4992u64, 5056u64),
+        (true, 8, 5100, 4991, 4992, 5056),
+        (false, 0, 5200, 4999, 4992, 5184),
+    ];
+    for (completed, older, new_count, current_line, old_edge, new_edge) in cases {
+        let new_text = (0..new_count)
+            .map(|i| format!("alpha {i}"))
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        for reverse in [false, true] {
+            let mut em = emulator(20, 4);
+            em.set_history_limit(100_000);
+            feed(&mut em, old_text.as_bytes());
+            em.close_frame();
+            let mut search = if completed {
+                let mut search = Driven::find(em, "alpha", PLAIN);
+                for _ in 0..older {
+                    search.step(Toward::Older);
+                }
+                search
+            } else {
+                let attempt = Attempt::default().next();
+                let find = Finding::find(1, "alpha", PLAIN, attempt, History::of(&em));
+                let mut search = Driven {
+                    em,
+                    finding: find.finding.clone(),
+                    last: attempt,
+                    revealed: Vec::new(),
+                    pages_seen: 0,
+                    max_page_hits: 0,
+                };
+                search.take(find);
+                assert!(search.counted().2, "the first reading is still open");
+                search
+            };
+            assert_eq!(
+                raw_hits(&mut search.em, "alpha", PLAIN).len(),
+                5000,
+                "saved history before"
+            );
+            assert_eq!(search.current(), Some(hit(current_line, 0, 5)));
+            let old = bucket_base(History::of(&search.em).live);
+            assert_eq!(old, LineNo(old_edge));
+            let revealed = search.revealed.len();
+            let redraw = [REDRAW, new_text.as_bytes()].concat();
+            let change = search.moved(&redraw);
+            let new = bucket_base(History::of(&search.em).live);
+            assert_eq!(new, LineNo(new_edge));
+            search.take_with(change, reverse);
+            search.drain();
+            let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+            assert_eq!(expected.len(), new_count, "saved history after");
+            let current = search.current().expect("the current hit");
+            let index = expected
+                .iter()
+                .position(|hit| *hit == current)
+                .expect("the current in the saved history");
+            assert_eq!(current, hit(current_line, 0, 5));
+            assert_eq!(
+                search.counted(),
+                (
+                    new_count as u32,
+                    Some((new_count as u64 - index as u64) as u32),
+                    false
+                ),
+                "completed {completed} older {older} reverse {reverse}"
+            );
+            assert_eq!(search.revealed.len(), revealed);
+            assert!(search.finding.chunk().is_none(), "the pass is over");
+        }
+    }
+}
+
+#[test]
 fn a_first_hit_from_history_is_revealed_once() {
     let mut em = emulator(20, 4);
     em.set_history_limit(100_000);

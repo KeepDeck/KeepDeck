@@ -65,7 +65,7 @@ enum Op {
     /// it went.
     Validate,
     /// Fold a bucket range's exact counts into the past summary.
-    Fold { from: u64, to: u64 },
+    Fold { from: u64, to: u64, fills_aside: bool },
     /// Recount one bucket without changing the current hit.
     Count,
     Evicted,
@@ -396,10 +396,14 @@ impl Finding {
         }
     }
 
-    fn set_bucket(next: &mut Finding, bucket: u64, total: u64) {
+    fn set_past_bucket(next: &mut Finding, bucket: u64, total: u64) {
         if next.found.past.in_range(bucket) {
             Arc::make_mut(&mut next.found.past).set(bucket, total);
         }
+    }
+
+    fn set_bucket(next: &mut Finding, bucket: u64, total: u64) {
+        Self::set_past_bucket(next, bucket, total);
         if let Some(aside) = next.pass.as_mut().and_then(|pass| pass.aside.as_mut()) {
             aside.buckets.set(bucket, total);
         }
@@ -603,10 +607,16 @@ impl Finding {
         let mut reveal = None;
         let mut pages = Vec::new();
         match pending.op {
-            Op::Fold { from, to } => {
+            Op::Fold {
+                from,
+                to,
+                fills_aside,
+            } => {
                 Arc::make_mut(&mut next.found.past).ensure_to(to);
-                if let Some(aside) = next.pass.as_mut().and_then(|pass| pass.aside.as_mut()) {
-                    aside.buckets.ensure_to(to);
+                if fills_aside {
+                    if let Some(aside) = next.pass.as_mut().and_then(|pass| pass.aside.as_mut()) {
+                        aside.buckets.ensure_to(to);
+                    }
                 }
                 for bucket in from..to {
                     let count = scanned
@@ -614,7 +624,11 @@ impl Finding {
                         .iter()
                         .find(|(at, _)| *at == bucket)
                         .map_or(0, |(_, count)| u64::from(*count));
-                    Self::set_bucket(&mut next, bucket, count);
+                    if fills_aside {
+                        Self::set_bucket(&mut next, bucket, count);
+                    } else {
+                        Self::set_past_bucket(&mut next, bucket, count);
+                    }
                 }
                 if next.found.current.is_some() {
                     next.found.refresh_newer();
@@ -1097,6 +1111,7 @@ impl Finding {
         let mut evicted = None;
         let mut moved_to_past = None;
         let need_zone = matches!(next.needle, Some(Ok(_)));
+        let wiped = history.wipes > self.wipes;
 
         if new_edge > old_edge {
             let fold_from = bucket_of(old_edge);
@@ -1145,6 +1160,7 @@ impl Finding {
                     Op::Fold {
                         from: fold_from,
                         to: fold_to,
+                        fills_aside: !wiped,
                     },
                 ) {
                     pages.push(page);
@@ -1221,7 +1237,6 @@ impl Finding {
             pass.exact.retain(|&seen| seen >= low && seen < high);
         }
 
-        let wiped = history.wipes > self.wipes;
         if wiped {
             next.wipes = history.wipes;
             if need_zone {
