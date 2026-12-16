@@ -1,3 +1,4 @@
+use super::prefix::{compose, read_record};
 use crate::lines::{
     pack_record_body, packed_record_block, styled_two_line_record_block, two_packed_record_blocks,
 };
@@ -8,6 +9,10 @@ struct RealBlock {
     packed: Vec<u8>,
     geometry: Vec<u8>,
     prefix: Prefix,
+}
+
+fn read_bytes(bytes: &[u8], geometry: &Geometry) -> Result<Vec<u8>, Error> {
+    read_body(bytes, geometry).map(|loaded| loaded.body.into_vec())
 }
 
 impl RealBlock {
@@ -29,13 +34,13 @@ impl RealBlock {
     }
 
     fn read(&self) -> Result<Vec<u8>, Error> {
-        read_body(&self.packed, &self.verified_geometry())
+        read_bytes(&self.packed, &self.verified_geometry())
     }
 }
 
 fn read_pair(geometry: &[u8], prefix: &Prefix, body: &[u8]) -> Result<Vec<u8>, Error> {
     let geometry = read_geometry(geometry, prefix)?;
-    read_body(body, &geometry)
+    read_bytes(body, &geometry)
 }
 
 fn prefix_for(geometry: &[u8], raw_len: u32, packed_len: u32, body_crc: u32) -> Prefix {
@@ -67,6 +72,17 @@ fn real_block() -> RealBlock {
 }
 
 #[test]
+fn read_body_returns_loaded_from_real_record_parts() {
+    let (raw, packed, lines) = packed_record_block();
+    let parts = record_parts(7, 42, &lines, &packed).expect("parts");
+    let file = compose(parts.prefix(), parts.geometry(), parts.body());
+    let loaded = read_record(&file, parts.descriptor()).expect("loaded");
+    assert_eq!(loaded.id(), parts.descriptor().id);
+    assert_eq!(loaded.base(), parts.descriptor().base);
+    assert_eq!(loaded.as_bytes(), raw.as_slice());
+}
+
+#[test]
 fn read_body_round_trips_a_real_packed_block() {
     let block = real_block();
     assert_eq!(block.read(), Ok(block.raw));
@@ -82,24 +98,24 @@ fn read_body_rejects_lengths_crc_embedded_size_and_prefixes() {
 
     for len in 0..packed.len() {
         assert_eq!(
-            read_body(&packed[..len], &geometry),
+            read_bytes(&packed[..len], &geometry),
             Err(Error::Truncated),
             "length {len}"
         );
     }
     let mut longer = packed.clone();
     longer.push(0);
-    assert_eq!(read_body(&longer, &geometry), Err(Error::Size));
+    assert_eq!(read_bytes(&longer, &geometry), Err(Error::Size));
 
     let mut corrupt = packed.clone();
     *corrupt.last_mut().expect("a packed body") ^= 0xff;
-    assert_eq!(read_body(&corrupt, &geometry), Err(Error::BodyCrc));
+    assert_eq!(read_bytes(&corrupt, &geometry), Err(Error::BodyCrc));
 
     let mut huge = packed.clone();
     huge[..4].copy_from_slice(&u32::MAX.to_le_bytes());
     let huge_geometry =
         verified_geometry(&block.geometry, raw_len, packed_len, crc32fast::hash(&huge));
-    assert_eq!(read_body(&huge, &huge_geometry), Err(Error::Size));
+    assert_eq!(read_bytes(&huge, &huge_geometry), Err(Error::Size));
 
     let mut small = packed.clone();
     small[..4].copy_from_slice(&(raw_len - 1).to_le_bytes());
@@ -109,7 +125,7 @@ fn read_body_rejects_lengths_crc_embedded_size_and_prefixes() {
         packed_len,
         crc32fast::hash(&small),
     );
-    assert_eq!(read_body(&small, &small_geometry), Err(Error::Size));
+    assert_eq!(read_bytes(&small, &small_geometry), Err(Error::Size));
 
     for (changed, expected) in [
         (
@@ -185,21 +201,21 @@ fn read_body_rejects_bad_streams_and_wrong_output_lengths() {
         packed_len,
         crc32fast::hash(&corrupt),
     );
-    assert_eq!(read_body(&corrupt, &corrupt_geometry), Err(Error::Unpack));
+    assert_eq!(read_bytes(&corrupt, &corrupt_geometry), Err(Error::Unpack));
 
     let plus = raw_len + 1;
     let mut shorter = packed.clone();
     shorter[..4].copy_from_slice(&plus.to_le_bytes());
     let shorter_geometry =
         verified_geometry(&block.geometry, plus, packed_len, crc32fast::hash(&shorter));
-    assert_eq!(read_body(&shorter, &shorter_geometry), Err(Error::Unpack));
+    assert_eq!(read_bytes(&shorter, &shorter_geometry), Err(Error::Unpack));
 
     let minus = raw_len - 1;
     let mut longer = packed.clone();
     longer[..4].copy_from_slice(&minus.to_le_bytes());
     let longer_geometry =
         verified_geometry(&block.geometry, minus, packed_len, crc32fast::hash(&longer));
-    assert_eq!(read_body(&longer, &longer_geometry), Err(Error::Unpack));
+    assert_eq!(read_bytes(&longer, &longer_geometry), Err(Error::Unpack));
 }
 
 #[test]
@@ -222,14 +238,14 @@ fn read_body_rejects_a_body_from_another_block_of_the_same_size() {
     assert_eq!(second_geometry.lines()[0].cells(), 4);
     assert_eq!(first_geometry.lines()[0].width, 5);
     assert_eq!(second_geometry.lines()[0].width, 20);
-    assert_eq!(read_body(&first.packed, &first_geometry), Ok(first.raw));
-    assert_eq!(read_body(&second.packed, &second_geometry), Ok(second.raw));
+    assert_eq!(read_bytes(&first.packed, &first_geometry), Ok(first.raw));
+    assert_eq!(read_bytes(&second.packed, &second_geometry), Ok(second.raw));
     assert_eq!(
-        read_body(&second.packed, &first_geometry),
+        read_bytes(&second.packed, &first_geometry),
         Err(Error::BodyCrc)
     );
     assert_eq!(
-        read_body(&first.packed, &second_geometry),
+        read_bytes(&first.packed, &second_geometry),
         Err(Error::BodyCrc)
     );
 }
@@ -295,7 +311,7 @@ fn read_body_reports_a_missing_style_id_on_the_second_line() {
     let packed_len = u32::try_from(packed.len()).expect("packed length");
     let prefix = prefix_for(&geometry, raw_len, packed_len, crc32fast::hash(&packed));
     let geometry = read_geometry(&geometry, &prefix).expect("verified geometry");
-    assert_eq!(read_body(&packed, &geometry), Err(Error::Line(1)));
+    assert_eq!(read_bytes(&packed, &geometry), Err(Error::Line(1)));
 }
 
 mod layout;

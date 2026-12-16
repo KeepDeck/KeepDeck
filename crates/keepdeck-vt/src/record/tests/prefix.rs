@@ -49,7 +49,7 @@ pub(super) fn compose(prefix: &[u8], geometry: &[u8], packed: &[u8]) -> Vec<u8> 
     file
 }
 
-pub(super) fn read_record(file: &[u8], descriptor: &Descriptor) -> Result<Vec<u8>, Error> {
+pub(super) fn read_record(file: &[u8], descriptor: &Descriptor) -> Result<Loaded, Error> {
     let prefix = read_prefix(file, descriptor)?;
     let geometry_end = PREFIX_LEN
         .checked_add(usize::from(prefix.geom_len))
@@ -81,8 +81,8 @@ fn assert_replaced_rejected(first: &Record, geometry: &[u8], packed: &[u8]) {
         Err(Error::WrongRecord)
     );
     assert_eq!(
-        read_record(&file, &first.descriptor),
-        Err(Error::WrongRecord)
+        read_record(&file, &first.descriptor).err(),
+        Some(Error::WrongRecord)
     );
 }
 
@@ -163,7 +163,10 @@ fn packed_record_block_round_trips_as_prefixed_v1_file() {
         record.file.len(),
         PREFIX_LEN + record.geometry.len() + record.packed.len()
     );
-    assert_eq!(read_record(&record.file, &record.descriptor), Ok(raw));
+    let loaded = read_record(&record.file, &record.descriptor).expect("loaded");
+    assert_eq!(loaded.id(), record.descriptor.id);
+    assert_eq!(loaded.base(), record.descriptor.base);
+    assert_eq!(loaded.as_bytes(), raw.as_slice());
 }
 
 #[test]
@@ -172,8 +175,10 @@ fn two_record_pairs_read_with_their_own_descriptors() {
         assert_same_record_header(&pair[0], &pair[1]);
         for record in &pair {
             assert_eq!(
-                read_record(&record.file, &record.descriptor),
-                Ok(record.raw.clone())
+                read_record(&record.file, &record.descriptor)
+                    .expect("loaded")
+                    .as_bytes(),
+                record.raw.as_slice()
             );
         }
     }

@@ -1,4 +1,4 @@
-use super::{limits, Error, Geometry, LZ4_SIZE_LEN};
+use super::{limits, Error, Geometry, Loaded, LZ4_SIZE_LEN};
 use crate::lines::{check_sections, LineShape, SectionError};
 
 /// Reads one packed body section against its verified geometry, whose
@@ -10,8 +10,10 @@ use crate::lines::{check_sections, LineShape, SectionError};
 /// top-level sections, palette styles, each line's UTF-8, run ranges and
 /// style ids, and layout items, widths and unit presence in the same
 /// traversal, taking per-line shape details from the geometry. It does not
-/// copy the input body.
-pub fn read_body(bytes: &[u8], geometry: &Geometry) -> Result<Vec<u8>, Error> {
+/// copy the input body. Only after every line and length check succeeds
+/// does it turn the verified raw buffer into a boxed slice without copying,
+/// returning the record's id and base from the verified geometry prefix.
+pub fn read_body(bytes: &[u8], geometry: &Geometry) -> Result<Loaded, Error> {
     let prefix = geometry.prefix();
     let limits = limits(prefix.base, prefix.lines, prefix.raw_len, prefix.packed_len)?;
     if prefix.geom_len != limits.geom_len {
@@ -51,5 +53,12 @@ pub fn read_body(bytes: &[u8], geometry: &Geometry) -> Result<Vec<u8>, Error> {
         SectionError::Line(index) => Error::Line(index),
         _ => Error::Structure,
     })?;
-    Ok(raw)
+    let raw_at = raw.as_ptr();
+    let loaded = Loaded {
+        id: prefix.id,
+        base: prefix.base,
+        body: raw.into_boxed_slice(),
+    };
+    debug_assert_eq!(loaded.as_bytes().as_ptr(), raw_at);
+    Ok(loaded)
 }

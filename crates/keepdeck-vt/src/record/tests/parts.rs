@@ -35,7 +35,8 @@ fn real_block_parts_borrow_body_and_round_trip() {
         parts.descriptor().record_len,
         u64::try_from(file.len()).expect("file length")
     );
-    assert_eq!(read_record(&file, parts.descriptor()), Ok(raw));
+    let loaded = read_record(&file, parts.descriptor()).expect("loaded");
+    assert_eq!(loaded.as_bytes(), raw.as_slice());
     assert_eq!(packed, before);
 }
 
@@ -87,7 +88,12 @@ fn parts_within_uses_its_limit_and_leaves_input_unchanged() {
     let parts = parts_within(7, 42, &lines, &packed, raw_len).expect("at limit");
     assert_eq!(parts.body().as_ptr(), packed.as_ptr());
     let file = compose(parts.prefix(), parts.geometry(), parts.body());
-    assert_eq!(read_record(&file, parts.descriptor()), Ok(raw));
+    assert_eq!(
+        read_record(&file, parts.descriptor())
+            .expect("loaded")
+            .as_bytes(),
+        raw.as_slice()
+    );
 
     let lower = raw_len.checked_sub(1).expect("real raw length");
     assert!(matches!(

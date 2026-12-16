@@ -341,7 +341,7 @@ fn read_body_returns_structure_for_a_packed_bad_body() {
         let raw_len = u32::try_from(bad.len()).expect("raw length");
         let packed_len = u32::try_from(packed.len()).expect("packed length");
         let geometry = geometry_for(lines, raw_len, packed_len, crc32fast::hash(&packed));
-        assert_eq!(read_body(&packed, &geometry), Err(Error::Structure));
+        assert_eq!(read_body(&packed, &geometry).err(), Some(Error::Structure));
     };
     let bad = raw(
         2,

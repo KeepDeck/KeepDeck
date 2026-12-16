@@ -19,6 +19,28 @@ pub use body::read_body;
 pub use geometry::{read_geometry, write_geometry, Geometry, GeometryLine};
 pub use parts::{record_parts, Parts};
 
+/// One fully verified loaded record: its identity from the verified
+/// geometry prefix and the checked raw layout bytes.
+pub struct Loaded {
+    id: u64,
+    base: u64,
+    body: Box<[u8]>,
+}
+
+impl Loaded {
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn base(&self) -> u64 {
+        self.base
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.body
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Truncated,
