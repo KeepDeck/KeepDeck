@@ -605,12 +605,15 @@ fn resume(state: &mut State, ask: Option<AskId>, workspace: WorkspaceId, pane: P
     id
 }
 
-/// A pane a start fresh moved rises again by that same ask — the person's
-/// — as a wake by name takes it: a suspended one resumed, unless no
-/// installed plugin could start it; any other one owed its start, the
-/// move `by` its attempt. Its start reads the facts that show the move, at
-/// `revision`.
+/// A pane the start fresh `by` moved rises again by that same ask — the
+/// person's — unless it rises by one already or is being taken down: a
+/// suspended one resumed, unless no installed plugin could start it; any
+/// other one owed its start, the move its attempt. Its start reads the
+/// facts that show the move, at `revision`.
 pub(super) fn wake_moved(state: &mut State, workspace: &WorkspaceId, pane: PaneId, by: OpId, revision: Option<crate::domain::command::Revision>, fx: &mut Fx) {
+    if !start::rises_moved(state, pane) {
+        return;
+    }
     let run = if suspended(state, pane) {
         if wake_blocked(state, workspace, pane).is_some() {
             return;
@@ -619,7 +622,7 @@ pub(super) fn wake_moved(state: &mut State, workspace: &WorkspaceId, pane: PaneI
     } else {
         by
     };
-    start::relocated(state, pane, RunId(run), revision);
+    start::relocated(state, pane, RunId(run), by, revision);
 }
 
 /// A restart or a suspend: the pane's exact session stopped quickly, its

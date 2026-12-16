@@ -153,7 +153,8 @@ pub enum Debt {
     Seated,
     /// The person asked for it by name.
     Manual,
-    /// The restart `by` stopped it to bring it back.
+    /// The person asked it up anew, `mode`'s way, by `by`: the restart
+    /// that stopped it to bring it back, or a start fresh that moved it.
     Restart { by: OpId, mode: RestartMode },
     /// Its launch `previous` ended without a word of its own, and is
     /// replaced: `action`'s way.
@@ -1976,14 +1977,29 @@ pub fn resuming(state: &mut State, pane: PaneId, run: RunId) {
     }
 }
 
-/// A pane a start fresh moved, asked up by that same ask: a new attempt
-/// `run`, owed its start by request as a wake by name would leave it, and
-/// read only from the facts that show the move — at `revision`. A pane not
-/// down is owed nothing: a live one is not started twice.
-pub fn relocated(state: &mut State, pane: PaneId, run: RunId, revision: Option<Revision>) {
+/// Whether a pane a start fresh moved still rises by it: not asked up anew
+/// already — a second start fresh joins the first, whatever it has come to
+/// — and taken down by nothing since it was asked; a suspended one is
+/// resumed. Its hold for the folder it left goes either way.
+pub fn rises_moved(state: &mut State, pane: PaneId) -> bool {
+    if state.starts.rows.get(&pane).is_some_and(|row| matches!(row.stage, Stage::Held { cause: Hold::MissingDir { .. } })) {
+        let row = state.starts.rows.remove(&pane);
+        withdraw(state, row);
+    }
+    let asked = state.starts.rows.get(&pane).is_some_and(|row| matches!(row.debt, Some(Debt::Restart { mode: RestartMode::Fresh, .. })));
+    !asked && matches!(held_down(state, pane), None | Some(Cause::Suspended))
+}
+
+/// A pane the start fresh `by` moved, asked up by that same ask: a new
+/// attempt `run`, owed its start anew by the person — its conversation let
+/// go of first if the move kept it — and read only from the facts that
+/// show the move, at `revision`. A pane not down is owed nothing: a live
+/// one is not started twice.
+pub fn relocated(state: &mut State, pane: PaneId, run: RunId, by: OpId, revision: Option<Revision>) {
     let down = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).is_some_and(|fact| fact.idle != StartIdle::Ready);
     if down {
-        let row = state.starts.rows.insert(pane, StartRow { need_rev: revision, ..StartRow::new(run, Some(Debt::Manual)) });
+        let debt = Debt::Restart { by, mode: RestartMode::Fresh };
+        let row = state.starts.rows.insert(pane, StartRow { need_rev: revision, ..StartRow::new(run, Some(debt)) });
         withdraw(state, row);
     }
 }
