@@ -113,7 +113,7 @@ mod tests;
 
 mod press;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
@@ -301,6 +301,9 @@ struct Row {
     answering: bool,
     /// Where the hit its search moved to starts: shown once drawn.
     reveal: Option<TextPoint>,
+    /// Steps asked while a page-awaiting step is in flight: runs of one
+    /// direction, applied in order once it lands.
+    steps: VecDeque<(Toward, usize)>,
 }
 
 /// What the pointer pressed in a view and holds.
@@ -816,7 +819,29 @@ impl Row {
             finding: None,
             answering: false,
             reveal: None,
+            steps: VecDeque::new(),
         }
+    }
+
+    fn queue_step(&mut self, toward: Toward) {
+        if let Some((last, count)) = self.steps.back_mut() {
+            if *last == toward {
+                *count += 1;
+                return;
+            }
+        }
+        self.steps.push_back((toward, 1));
+    }
+
+    fn next_step(&mut self) -> Option<Toward> {
+        let (toward, count) = self.steps.front_mut()?;
+        let toward = *toward;
+        if *count > 1 {
+            *count -= 1;
+        } else {
+            self.steps.pop_front();
+        }
+        Some(toward)
     }
 
     /// Whether it has a selection with something in it.
@@ -1221,6 +1246,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                     row.finding = None;
                     row.answering = false;
                     row.reveal = None;
+                    row.steps.clear();
                 } else {
                     row.selection = row.selection.and_then(|selection| selection.clamp(first));
                     row.link = row.link.filter(|link| link.start.line >= first);
@@ -1275,13 +1301,44 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             };
             let mut next = state.clone();
             let mut asked = Vec::new();
+            let mut redraw = !next.changing;
             next.search(view, change, &mut asked);
             if let Some(row) = next.rows.get_mut(&view) {
                 row.answering = false;
             }
-            // The answer to a Find is drawn now; the screen's change told
-            // draws the one it asked.
-            let redraw = !next.changing;
+            // Steps typed while a page was in flight follow it in order; a
+            // step that lands locally chains into the next queued one.
+            loop {
+                let next_step = next.rows.get_mut(&view).and_then(|row| {
+                    if row.finding.as_ref().is_some_and(Finding::stepping) {
+                        None
+                    } else {
+                        row.next_step()
+                    }
+                });
+                let Some(toward) = next_step else {
+                    break;
+                };
+                let Some(finding) = next
+                    .rows
+                    .get(&view)
+                    .and_then(|row| row.finding.as_ref().cloned())
+                else {
+                    break;
+                };
+                let change = finding.step(toward);
+                let revealed = change.reveal.is_some();
+                let drew = next.search(view, change, &mut asked);
+                redraw |= revealed || drew;
+                if next
+                    .rows
+                    .get(&view)
+                    .and_then(|row| row.finding.as_ref())
+                    .is_some_and(Finding::stepping)
+                {
+                    break;
+                }
+            }
             next.asking(asked, view, redraw)
         }
         Event::Scroller(style) if style == state.style => stay(),
@@ -1471,6 +1528,7 @@ fn searched(state: &Views, view: ViewId, search: Search) -> Next<Views, Effect> 
             if let Some(row) = next.rows.get_mut(&view) {
                 row.answering = reads;
                 row.reveal = None;
+                row.steps.clear();
             }
             next.search(view, change, &mut asked) && !answered
         }
@@ -1483,6 +1541,12 @@ fn searched(state: &Views, view: ViewId, search: Search) -> Next<Views, Effect> 
             } else {
                 Toward::Newer
             };
+            if finding.stepping() {
+                if let Some(row) = next.rows.get_mut(&view) {
+                    row.queue_step(toward);
+                }
+                return to(next);
+            }
             next.search(view, finding.step(toward), &mut asked)
         }
         Search::End => {
@@ -1493,6 +1557,7 @@ fn searched(state: &Views, view: ViewId, search: Search) -> Next<Views, Effect> 
                 row.finding = None;
                 row.answering = false;
                 row.reveal = None;
+                row.steps.clear();
             }
             true
         }

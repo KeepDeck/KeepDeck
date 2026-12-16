@@ -112,10 +112,8 @@ impl Found {
             .then(|| u32::try_from(self.newer.saturating_add(1)).unwrap_or(u32::MAX))
     }
 
-    fn set_current_window(&mut self, hit: Hit, window: Window) {
-        let Ok(index) = window.hits.binary_search(&hit) else {
-            return;
-        };
+    fn newer_in(&self, window: &Window, hit: Hit) -> Option<u64> {
+        let index = window.hits.binary_search(&hit).ok()?;
         let in_band_newer = window
             .total
             .saturating_sub(window.skip.saturating_add(index as u64).saturating_add(1));
@@ -126,7 +124,14 @@ impl Found {
                 .saturating_add(self.past.newer_than_bucket(bucket)),
             Band::Range { .. } => 0,
         };
-        self.newer = other_newer.saturating_add(in_band_newer);
+        Some(other_newer.saturating_add(in_band_newer))
+    }
+
+    fn set_current_window(&mut self, hit: Hit, window: Window) {
+        let Some(newer) = self.newer_in(&window, hit) else {
+            return;
+        };
+        self.newer = newer;
         self.current = Some(hit);
         self.window = Some(Arc::new(window));
     }
@@ -147,20 +152,10 @@ impl Found {
         if window.band != self.band_of(current.line) {
             return false;
         }
-        let Ok(index) = window.hits.binary_search(&current) else {
+        let Some(newer) = self.newer_in(window, current) else {
             return false;
         };
-        let in_band_newer = window
-            .total
-            .saturating_sub(window.skip.saturating_add(index as u64).saturating_add(1));
-        let other_newer = match window.band {
-            Band::Zone { .. } => 0,
-            Band::Bucket(bucket) => self
-                .zone_total
-                .saturating_add(self.past.newer_than_bucket(bucket)),
-            Band::Range { .. } => 0,
-        };
-        self.newer = other_newer.saturating_add(in_band_newer);
+        self.newer = newer;
         true
     }
 
@@ -296,6 +291,13 @@ impl Finding {
         &self.found
     }
 
+    /// Whether a step is waiting for a page before it can land.
+    pub fn stepping(&self) -> bool {
+        self.pending
+            .iter()
+            .any(|pending| matches!(pending.op, Op::Step(_)))
+    }
+
     pub fn ended(&self) -> Findings {
         Findings::Ended { asked: self.asked }
     }
@@ -332,6 +334,7 @@ impl Finding {
         let needle = self.needle_ok()?;
         let attempt = self.next_attempt();
         let page = Page {
+            search: self.attempt,
             attempt,
             needle,
             band,
@@ -529,10 +532,15 @@ impl Finding {
     }
 
     pub fn page_scanned(&self, page: &Page, scanned: &PageScanned) -> Option<Change> {
-        let index = self
-            .pending
-            .iter()
-            .position(|pending| pending.page.attempt == page.attempt)?;
+        if page.search != self.attempt {
+            return None;
+        }
+        let index = self.pending.iter().position(|pending| {
+            pending.page.search == page.search
+                && pending.page.attempt == page.attempt
+                && pending.page.band == page.band
+                && pending.page.select == page.select
+        })?;
         let pending = self.pending[index].clone();
         let mut next = self.clone();
         next.pending.remove(index);
@@ -1213,5 +1221,3 @@ impl Finding {
         }
     }
 }
-
-

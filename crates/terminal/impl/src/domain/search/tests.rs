@@ -28,7 +28,7 @@ fn lines(lines: &[&str]) -> Vec<u8> {
     lines.join("\r\n").into_bytes()
 }
 
-fn hits(em: &mut VtEmulator, query: &str, options: SearchOptions) -> Vec<(u64, u32, u32)> {
+fn raw_hits(em: &mut VtEmulator, query: &str, options: SearchOptions) -> Vec<Hit> {
     let needle = Needle::new(query, options)
         .expect("a query")
         .expect("a needle");
@@ -39,7 +39,14 @@ fn hits(em: &mut VtEmulator, query: &str, options: SearchOptions) -> Vec<(u64, u
         std::ops::ControlFlow::Continue(())
     });
     hits.sort_unstable();
-    hits.iter().map(|hit| (hit.line.0, hit.start, hit.end)).collect()
+    hits
+}
+
+fn hits(em: &mut VtEmulator, query: &str, options: SearchOptions) -> Vec<(u64, u32, u32)> {
+    raw_hits(em, query, options)
+        .iter()
+        .map(|hit| (hit.line.0, hit.start, hit.end))
+        .collect()
 }
 
 fn hit(line: u64, start: u32, end: u32) -> Hit {
@@ -509,6 +516,30 @@ fn a_late_page_or_chunk_of_a_replaced_find_changes_nothing() {
 }
 
 #[test]
+fn a_page_from_another_search_is_ignored_even_with_the_same_request_number() {
+    let mut em = emulator(20, 4);
+    feed(&mut em, &many_lines(true));
+    em.close_frame();
+    let first_attempt = Attempt::default().next();
+    let first = Finding::find(1, "alpha", PLAIN, first_attempt, History::of(&em));
+    let moved = first.finding.moved(History::of(&em), first_attempt.next());
+    let old_page = moved
+        .pages
+        .iter()
+        .find(|page| page.band == Band::Zone { from: LineNo(64) })
+        .expect("the old search's next page")
+        .clone();
+    let second_attempt = first_attempt.next();
+    let second = Finding::find(2, "alpha", PLAIN, second_attempt, History::of(&em));
+    let new_page = second.pages[0].clone();
+    assert_eq!(old_page.attempt, new_page.attempt, "the numeric collision");
+    assert_eq!(old_page.search, first_attempt);
+    assert_eq!(new_page.search, second_attempt);
+    let scanned = old_page.read(&mut em);
+    assert_eq!(second.finding.page_scanned(&old_page, &scanned), None);
+}
+
+#[test]
 fn late_chunk_and_page_after_moving_the_edge_change_nothing() {
     let mut em = emulator(20, 4);
     feed(&mut em, &many_lines(true));
@@ -600,31 +631,37 @@ fn output_crossing_bucket_edges_folds_hits_and_keeps_the_current_one() {
 
 #[test]
 fn a_dense_page_is_bounded_and_navigation_crosses_its_windows() {
-    // One 6 000-character wrapped line has more hits than WINDOW.
+    // 20 wrapped lines hold 8 000 hits in the live zone, more than WINDOW.
     let mut em = emulator(120, 4);
     let row = "x".repeat(400);
-    let text = vec![row; 200].join("\r\n");
+    let text = vec![row; 20].join("\r\n");
     feed(&mut em, text.as_bytes());
-    let needle = Needle::new("x", PLAIN).expect("query").expect("needle");
-    let page = Page {
-        attempt: Attempt::default(),
-        needle,
-        band: Band::Bucket(0),
-        select: Select::Newest,
-    };
-    let scanned = page.read(&mut em);
-    assert!(scanned.total > WINDOW as u64, "{} hits", scanned.total);
-    assert_eq!(scanned.hits.len(), WINDOW);
-    assert_eq!(scanned.skip, scanned.total - WINDOW as u64);
-
+    em.close_frame();
+    let expected = raw_hits(&mut em, "x", PLAIN);
+    let total = expected.len();
+    assert!(total > WINDOW, "{total} hits");
     let mut search = Driven::find(em, "x", PLAIN);
-    assert!(search.max_page_hits <= WINDOW);
-    assert!(search.counted().0 > 1000);
-    // Step through a full window boundary and to the oldest hit.
-    for _ in 0..WINDOW + 1 {
+    assert_eq!(search.counted().0 as usize, total);
+    assert_eq!(search.max_page_hits, WINDOW);
+    assert_eq!(search.current(), Some(expected[total - 1]));
+    assert_eq!(search.counted().1, Some(1));
+    let mut index = total - 1;
+    // Cross the newest window's older boundary with exact positions/places.
+    for _ in 0..WINDOW {
         search.step(Toward::Older);
+        index -= 1;
+        assert_eq!(search.current(), Some(expected[index]));
+        assert_eq!(search.counted().1, Some((total - index) as u32));
     }
-    assert!(search.current().is_some());
+    assert_eq!(index, total - WINDOW - 1);
+    // Cross back with Newer through the full newest window to the newest.
+    for _ in 0..WINDOW {
+        search.step(Toward::Newer);
+        index += 1;
+        assert_eq!(search.current(), Some(expected[index]));
+        assert_eq!(search.counted().1, Some((total - index) as u32));
+    }
+    assert_eq!(index, total - 1);
     assert!(search.max_page_hits <= WINDOW);
 }
 
@@ -636,6 +673,7 @@ fn a_single_very_long_line_is_paged_within_window() {
     em.close_frame();
     let needle = Needle::new("x", PLAIN).expect("query").expect("needle");
     let page = Page {
+        search: Attempt::default(),
         attempt: Attempt::default(),
         needle,
         band: Band::Bucket(0),
@@ -668,38 +706,46 @@ fn over_one_hundred_thousand_hits_navigate_both_ways_across_buckets() {
         feed(&mut em, chunk.as_bytes());
     }
     em.close_frame();
-    let total = (n + 39 + 2) as u32; // line 0 has three hits; N+2 extra
+    let expected = raw_hits(&mut em, "hit", PLAIN);
+    let total = expected.len() as u32;
+    assert_eq!(total as usize, n + 41); // line 0 has three hits; N+2 extra
     let mut search = Driven::find(em, "hit", PLAIN);
     assert_eq!(search.counted().0, total);
     assert!(!search.counted().2, "scanning finished");
     let newest = search.current().expect("newest");
+    assert_eq!(newest, expected[total as usize - 1]);
     assert_eq!(search.counted().1, Some(1));
 
-    // Older from newest walks back to the oldest hit across the 100 000-hit
-    // boundary and bucket boundaries, landing on exact cells.
+    // Older from newest walks every hit across the 100 000 boundary and
+    // bucket boundaries, checking each exact cell and its place.
+    let mut index = expected.len() - 1;
     for _ in 0..(total - 1) {
         search.step(Toward::Older);
+        index -= 1;
+        assert_eq!(search.current(), Some(expected[index]));
+        assert_eq!(search.counted().1, Some((total as usize - index) as u32));
     }
+    assert_eq!(index, 0);
     assert_eq!(search.current(), Some(hit(0, 0, 3)));
-    assert_eq!(search.counted().1, Some(total));
     assert_eq!(search.revealed.len(), 1 + (total - 1) as usize);
 
-    // Newer moves through the three hits of line 0 in order.
+    // Newer walks back across the whole 100 000 to the newest hit, checking
+    // both directions and every place.
+    for _ in 0..(total - 1) {
+        search.step(Toward::Newer);
+        index += 1;
+        assert_eq!(search.current(), Some(expected[index]));
+        assert_eq!(search.counted().1, Some((total as usize - index) as u32));
+    }
+    assert_eq!(index, expected.len() - 1);
+    assert_eq!(search.counted().1, Some(1));
+    // Wraps in both directions.
     search.step(Toward::Newer);
-    assert_eq!(search.current(), Some(hit(0, 4, 7)));
-    search.step(Toward::Newer);
-    assert_eq!(search.current(), Some(hit(0, 8, 11)));
-    // Older walks back to the oldest, then wraps to the newest; newer at the
-    // newest wraps back to the oldest.
-    search.step(Toward::Older);
-    assert_eq!(search.current(), Some(hit(0, 4, 7)));
-    search.step(Toward::Older);
     assert_eq!(search.current(), Some(hit(0, 0, 3)));
+    assert_eq!(search.counted().1, Some(total));
     search.step(Toward::Older);
     assert_eq!(search.current(), Some(newest));
     assert_eq!(search.counted().1, Some(1));
-    search.step(Toward::Newer);
-    assert_eq!(search.current(), Some(hit(0, 0, 3)));
     assert!(newest.line >= LineNo(n as u64));
     assert!(search.max_page_hits <= WINDOW);
 }

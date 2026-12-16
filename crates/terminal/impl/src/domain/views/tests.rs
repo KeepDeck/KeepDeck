@@ -1811,6 +1811,28 @@ fn paged(page: &SearchPage, hits: &[search::Hit]) -> Event {
     }
 }
 
+/// `page` answered with a window of `hits` among `total` hits, skipping
+/// `skip` older ones.
+fn paged_as(page: &SearchPage, total: u64, skip: u64, hits: &[search::Hit]) -> Event {
+    let mut sorted = hits.to_vec();
+    sorted.sort_unstable();
+    let buckets = sorted
+        .first()
+        .map(|hit| vec![(search::bucket_of(hit.line), total as u32)])
+        .unwrap_or_default();
+    Event::Paged {
+        view: V,
+        page: page.clone(),
+        scanned: PageScanned {
+            total,
+            skip,
+            hits: sorted,
+            fallback: false,
+            buckets,
+        },
+    }
+}
+
 /// `chunk` answered: it counts `hits` by line, and the next read starts at `next`.
 fn scanned(chunk: &Chunk, hits: &[search::Hit], next: Option<u64>) -> Event {
     let mut counts: Vec<(LineNo, u32)> = Vec::new();
@@ -2028,6 +2050,45 @@ fn the_page_hears_of_a_search_when_what_it_tells_changes() {
             query: "a(".into(),
             refusal: search::Refusal::Syntax
         }]
+    );
+}
+
+#[test]
+fn rapid_steps_while_a_page_is_out_apply_in_order_after_it() {
+    let mut views = searchable();
+    let effects = on(&mut views, find("alpha", 1));
+    let page = pages(&effects)[0].clone();
+    let effects = on(&mut views, paged_as(&page, 3, 2, &[hit(104, 0, 5)]));
+    assert_eq!(
+        draw_of(&effects, V).reveal,
+        Some(TextPoint {
+            line: LineNo(104),
+            col: 0
+        })
+    );
+    let effects = on(&mut views, asked(Search::Older));
+    let pending = pages(&effects);
+    assert_eq!(pending.len(), 1, "one step waits for its page");
+    assert!(on(&mut views, asked(Search::Older)).is_empty());
+    assert!(on(&mut views, asked(Search::Newer)).is_empty());
+    let effects = on(
+        &mut views,
+        paged_as(&pending[0], 3, 0, &[hit(100, 0, 5), hit(102, 0, 5)]),
+    );
+    // First Older lands on 102, the queued Older moves to 100, the queued
+    // Newer returns to 102 — the same result as three separate steps.
+    let finding = views.rows[&V].finding.as_ref().expect("finding");
+    assert_eq!(
+        finding.found().current().map(|hit| hit.line),
+        Some(LineNo(102))
+    );
+    assert_eq!(finding.findings(), counted(3, Some(2), true));
+    assert_eq!(
+        draw_of(&effects, V).reveal,
+        Some(TextPoint {
+            line: LineNo(102),
+            col: 0
+        })
     );
 }
 

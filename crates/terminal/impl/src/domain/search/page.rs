@@ -71,6 +71,9 @@ pub(crate) enum Select {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Page {
+    /// The Find attempt this page answers.
+    pub search: Attempt,
+    /// The unique request attempt within that Find.
     pub attempt: Attempt,
     pub needle: Needle,
     pub(crate) band: Band,
@@ -108,16 +111,18 @@ impl Selection {
         }
     }
 
+    fn ring_push(&mut self, hit: Hit) {
+        if self.ring.len() == WINDOW {
+            self.ring.pop_front();
+        }
+        self.ring.push_back(hit);
+    }
+
     fn push(&mut self, hit: Hit) {
         self.total = self.total.saturating_add(1);
         match self.select {
             Select::Count => {}
-            Select::Newest => {
-                if self.ring.len() == WINDOW {
-                    self.ring.pop_front();
-                }
-                self.ring.push_back(hit);
-            }
+            Select::Newest => self.ring_push(hit),
             Select::Oldest => {
                 if self.chosen.len() < WINDOW {
                     self.chosen.push(hit);
@@ -126,10 +131,7 @@ impl Selection {
             Select::Before(anchor) => {
                 if hit < anchor {
                     self.count = self.count.saturating_add(1);
-                    if self.ring.len() == WINDOW {
-                        self.ring.pop_front();
-                    }
-                    self.ring.push_back(hit);
+                    self.ring_push(hit);
                 }
             }
             Select::After(anchor) => {
@@ -148,10 +150,7 @@ impl Selection {
                         self.chosen.push(hit);
                     }
                 }
-                if self.ring.len() == WINDOW {
-                    self.ring.pop_front();
-                }
-                self.ring.push_back(hit);
+                self.ring_push(hit);
             }
         }
     }
