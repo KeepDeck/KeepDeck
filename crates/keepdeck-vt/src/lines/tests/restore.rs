@@ -4,10 +4,10 @@ use super::super::block::{BlockView, Builder};
 use super::super::line::{layout, LineHeader, LineText};
 use super::super::pack::{pack, PackJob};
 use super::printed;
-use crate::record::{
-    read_body, read_geometry, read_prefix, record_parts, GeometryLine, Loaded, PREFIX_LEN,
-};
+use crate::record::{read_body, read_geometry, read_prefix, record_parts, GeometryLine, Loaded};
 use crate::{Cell, Row, TermColor};
+
+mod large;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CellField {
@@ -145,7 +145,14 @@ fn assert_restored(original: &[Row], body: &[u8], index: usize, header: &LineHea
     assert!(restored_diff(original, body, index, header).is_none());
 }
 
-fn recorded(lines: &[&[Row]], id: u64, base: u64) -> (Vec<LineHeader>, Loaded) {
+struct Recorded {
+    headers: Vec<LineHeader>,
+    loaded: Loaded,
+    raw_len: usize,
+    geometry_len: usize,
+}
+
+fn recorded(lines: &[&[Row]], id: u64, base: u64) -> Recorded {
     let mut builder = Builder::default();
     let headers: Vec<LineHeader> = lines.iter().map(|rows| builder.push(rows)).collect();
     let raw = builder.close();
@@ -156,15 +163,16 @@ fn recorded(lines: &[&[Row]], id: u64, base: u64) -> (Vec<LineHeader>, Loaded) {
     };
     let packed = pack(&job);
     let parts = record_parts(id, base, &geometry_lines, &packed.bytes).expect("parts");
-    let mut file = parts.prefix().to_vec();
-    file.extend_from_slice(parts.geometry());
-    file.extend_from_slice(parts.body());
-    let prefix = read_prefix(&file, parts.descriptor()).expect("prefix");
-    let geometry_end = PREFIX_LEN + usize::from(prefix.geom_len);
-    let geometry = read_geometry(&file[PREFIX_LEN..geometry_end], &prefix).expect("geometry");
-    let loaded = read_body(&file[geometry_end..], &geometry).expect("loaded");
+    let prefix = read_prefix(parts.prefix(), parts.descriptor()).expect("prefix");
+    let geometry = read_geometry(parts.geometry(), &prefix).expect("geometry");
+    let loaded = read_body(parts.body(), &geometry).expect("loaded");
     assert_eq!(loaded.as_bytes(), raw.as_ref());
-    (headers, loaded)
+    Recorded {
+        headers,
+        loaded,
+        raw_len: usize::try_from(parts.descriptor().raw_len).expect("raw length"),
+        geometry_len: parts.geometry().len(),
+    }
 }
 
 fn with_background(cell: &Cell, bg: TermColor) -> Cell {
@@ -193,8 +201,8 @@ fn restored_rows_match_complex_vt_line_with_continuation_and_links() {
     let mut rows = printed(bytes, 7, 80);
     assert!(rows.len() > 1, "the line wraps");
     rows[0].set_wrapped(true);
-    let (headers, loaded) = recorded(&[rows.as_slice()], 1, 2);
-    assert_restored(&rows, loaded.as_bytes(), 0, &headers[0]);
+    let recorded = recorded(&[rows.as_slice()], 1, 2);
+    assert_restored(&rows, recorded.loaded.as_bytes(), 0, &recorded.headers[0]);
 }
 
 #[test]
@@ -205,8 +213,8 @@ fn restored_rows_match_colored_gap_and_hash_ignores_changed_background() {
     assert!(!gap.has_content());
     assert_ne!(gap.bg(), TermColor::Default);
 
-    let (headers, loaded) = recorded(&[rows.as_slice()], 3, 4);
-    assert_restored(&rows, loaded.as_bytes(), 0, &headers[0]);
+    let recorded = recorded(&[rows.as_slice()], 3, 4);
+    assert_restored(&rows, recorded.loaded.as_bytes(), 0, &recorded.headers[0]);
 
     let mut altered = rows.clone();
     let other = TermColor::Rgb { r: 1, g: 2, b: 3 };
@@ -235,6 +243,11 @@ fn restored_rows_match_fragment_with_renumbered_palette() {
     let rows = printed(b"\x1b[31mR\x1b[34mB\r\n\x1b[34mB", 20, 40);
     assert_eq!(rows.len(), 2);
     let lines = [&rows[..1], &rows[1..]];
-    let (headers, loaded) = recorded(&lines, 5, 6);
-    assert_restored(&rows[1..], loaded.as_bytes(), 1, &headers[1]);
+    let recorded = recorded(&lines, 5, 6);
+    assert_restored(
+        &rows[1..],
+        recorded.loaded.as_bytes(),
+        1,
+        &recorded.headers[1],
+    );
 }
