@@ -5955,6 +5955,10 @@ fn a_start_fresh_over_a_wake_building_its_conversation_begins_that_attempt_again
             let sizes = sim.steps(3);
             assert!(matches!(&sizes[..], [due] if is_measure(&due.cmd)), "{sizes:?}");
         }
+        if how == "built" {
+            sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 3));
+            assert!(sim.steps(3).is_empty() && matches!(sim.stage(3), Some(Stage::Sized { .. })), "nothing let in while its move is unanswered: {:?}", sim.stage(3));
+        }
         let seq = sim.state.starts.facts.as_ref().expect("facts").seq;
         let stale = Outcome::Start { result: crate::domain::command::StartResult::Stale { seq: seq + 1 } };
         match how {
@@ -5988,6 +5992,39 @@ fn a_start_fresh_over_a_wake_building_its_conversation_begins_that_attempt_again
         let builds = sim.steps(3);
         assert!(matches!(&builds[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "{how}: {builds:?}");
     }
+}
+
+#[test]
+fn a_start_fresh_asked_once_a_wake_s_launch_is_out_leaves_that_launch_be() {
+    let mut sim = Sim::starting(start_facts());
+    sim.pane_facts(3, |fact| {
+        fact.idle = StartIdle::Parked;
+        fact.conversation = Some(conversation());
+    });
+    sim.intent(wake(3));
+    sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 3));
+    sim.pane_facts(3, |fact| fact.idle = StartIdle::Waking { origin: WakeOrigin::Manual, from: None });
+    sim.apply(|cmd| is_probe(cmd) && for_pane(cmd, 3));
+    let plan = sim.steps(3).remove(0).id;
+    sim.apply(|cmd| is_plan(cmd) && for_pane(cmd, 3));
+    sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 3));
+    sim.pane_facts(3, |fact| {
+        fact.idle = StartIdle::Ready;
+        fact.plan = Some(plan);
+    });
+    sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 3));
+    sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 3));
+    let open = sim.steps(3);
+    assert!(matches!(&open[..], [due] if is_open(&due.cmd)), "{open:?}");
+    let stage = sim.stage(3).cloned();
+    let ask = sim.intent(relocate(3));
+    sim.reply(is_move, Outcome::Unchanged { revision: None });
+    assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
+    // The page may be opening it already: its answer finds it as it was.
+    assert_eq!(sim.stage(3).cloned(), stage);
+    assert_eq!(sim.steps(3), open);
+    sim.apply(|cmd| is_open(cmd) && for_pane(cmd, 3));
+    assert!(matches!(sim.stage(3), Some(Stage::Opening { handed: true, .. })), "{:?}", sim.stage(3));
 }
 
 #[test]
