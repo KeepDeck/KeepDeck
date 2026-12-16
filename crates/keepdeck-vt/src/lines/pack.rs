@@ -93,10 +93,8 @@ impl Cache {
     /// into it when it is not there, the least recently used body leaving
     /// past four.
     pub(super) fn take<'a>(&'a mut self, made: u64, source: Source<'a>) -> Unpacked<'a> {
-        let bytes = match source {
-            Source::Builder(builder) => return Unpacked::Builder(builder),
-            Source::Closed(bytes) => return Unpacked::Bytes(bytes),
-            Source::Packed(bytes) => bytes,
+        let Source::Packed(bytes) = source else {
+            return self.peek(made, source);
         };
         match self.bodies.iter().position(|(at, _)| *at == made) {
             Some(at) => {
