@@ -1734,12 +1734,23 @@ fn hit(line: u64, start: u32, end: u32) -> search::Hit {
     }
 }
 
-/// The rescans asked, in order.
-fn rescans(effects: &[Effect]) -> Vec<Rescan> {
+/// The pages asked, in order.
+fn pages(effects: &[Effect]) -> Vec<SearchPage> {
     effects
         .iter()
         .filter_map(|effect| match effect {
-            Effect::Rescan { rescan, .. } => Some(rescan.clone()),
+            Effect::Page { page, .. } => Some(page.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The zone page starts asked, in order.
+fn zone_froms(effects: &[Effect]) -> Vec<u64> {
+    pages(effects)
+        .into_iter()
+        .filter_map(|page| match page.band {
+            search::Band::Zone { from } => Some(from.0),
             _ => None,
         })
         .collect()
@@ -1756,13 +1767,10 @@ fn chunks(effects: &[Effect]) -> Vec<Chunk> {
         .collect()
 }
 
-/// The lines the rescans and the chunks asked start from.
+/// The lines the zone pages and the chunks asked start from.
 fn froms(effects: &[Effect]) -> (Vec<u64>, Vec<u64>) {
     (
-        rescans(effects)
-            .iter()
-            .map(|rescan| rescan.from.0)
-            .collect(),
+        zone_froms(effects),
         chunks(effects).iter().map(|chunk| chunk.from.0).collect(),
     )
 }
@@ -1778,23 +1786,47 @@ fn told(effects: &[Effect]) -> Vec<Findings> {
         .collect()
 }
 
-/// `rescan` answered: the live lines hold `hits`.
-fn rescanned(rescan: &Rescan, hits: &[search::Hit]) -> Event {
-    Event::Rescanned {
+/// `page` answered with `hits` in its band.
+fn paged(page: &SearchPage, hits: &[search::Hit]) -> Event {
+    let mut buckets: Vec<(u64, u32)> = Vec::new();
+    let mut sorted = hits.to_vec();
+    sorted.sort_unstable();
+    for hit in &sorted {
+        let bucket = search::bucket_of(hit.line);
+        match buckets.last_mut() {
+            Some((at, count)) if *at == bucket => *count += 1,
+            _ => buckets.push((bucket, 1)),
+        }
+    }
+    Event::Paged {
         view: V,
-        attempt: rescan.attempt,
-        from: rescan.from,
-        hits: hits.to_vec(),
+        page: page.clone(),
+        scanned: PageScanned {
+            total: sorted.len() as u64,
+            skip: 0,
+            hits: sorted,
+            fallback: false,
+            buckets,
+        },
     }
 }
 
-/// `chunk` answered: it found `hits`, and the next read starts at `next`.
+/// `chunk` answered: it counts `hits` by line, and the next read starts at `next`.
 fn scanned(chunk: &Chunk, hits: &[search::Hit], next: Option<u64>) -> Event {
+    let mut counts: Vec<(LineNo, u32)> = Vec::new();
+    let mut sorted = hits.to_vec();
+    sorted.sort_unstable();
+    for hit in sorted {
+        match counts.last_mut() {
+            Some((line, count)) if *line == hit.line => *count += 1,
+            _ => counts.push((hit.line, 1)),
+        }
+    }
     Event::Scanned {
         view: V,
         attempt: chunk.attempt,
         scanned: Scanned {
-            hits: hits.to_vec(),
+            counts,
             next: next.map(LineNo),
         },
     }
@@ -1808,7 +1840,6 @@ fn counted(count: u32, current: Option<u32>, scanning: bool) -> Findings {
         count,
         current,
         scanning,
-        capped: false,
     }
 }
 
@@ -1820,27 +1851,26 @@ fn searchable() -> Views {
     views
 }
 
-/// [`searchable`], its Find of `alpha` answered with `hits` on the
-/// screen's lines; the chunk it asked.
+/// [`searchable`], its Find of `alpha` answered with `hits` in the zone;
+/// the chunk it asked.
 fn searching(hits: &[search::Hit]) -> (Views, Chunk) {
     let mut views = searchable();
     let effects = on(&mut views, find("alpha", 1));
-    on(&mut views, rescanned(&rescans(&effects)[0], hits));
+    let page = pages(&effects)[0].clone();
+    on(&mut views, paged(&page, hits));
     (views, chunks(&effects)[0].clone())
 }
 
 #[test]
-fn a_find_reads_the_screen_s_lines_at_once_and_the_history_a_chunk_at_a_time() {
+fn a_find_reads_the_zone_at_once_and_the_history_a_chunk_at_a_time() {
     let mut views = searchable();
     let effects = on(&mut views, find("alpha", 1));
-    assert_eq!(froms(&effects), (vec![100], vec![99]));
-    assert_eq!(drawn(&effects), [], "its rescan's answer draws it");
-    assert_eq!(told(&effects), [], "nothing told before the lines are read");
+    assert_eq!(froms(&effects), (vec![64], vec![63]));
+    assert_eq!(drawn(&effects), [], "its page answer draws it");
+    assert_eq!(told(&effects), [], "nothing told before the zone is read");
 
-    let effects = on(
-        &mut views,
-        rescanned(&rescans(&effects)[0], &[hit(100, 0, 5), hit(102, 0, 5)]),
-    );
+    let page = pages(&effects)[0].clone();
+    let effects = on(&mut views, paged(&page, &[hit(100, 0, 5), hit(102, 0, 5)]));
     let draw = draw_of(&effects, V);
     assert_eq!(draw.found.map(|found| found.count()), Some(2));
     assert_eq!(told(&effects), [counted(2, Some(1), true)]);
@@ -1865,31 +1895,35 @@ fn no_chunk_is_read_while_an_update_is_held_and_the_screen_s_next_change_reads_o
     assert_eq!(froms(&effects), (vec![], vec![]), "nothing read");
     on(&mut views, Event::Held(false));
     let effects = on(&mut views, main_screen(0, 101));
-    assert_eq!(froms(&effects), (vec![100], vec![99]));
+    assert_eq!(froms(&effects), (vec![64], vec![63]));
+    let chunk = chunks(&effects)[0].clone();
+    let page = pages(&effects)
+        .into_iter()
+        .find(|page| page.select == search::Select::Newest)
+        .expect("a zone page");
+    let _ = paged(&page, &[]);
 
-    let (mut views, chunk) = searching(&[]);
     on(&mut views, Event::Held(true));
     let effects = on(&mut views, scanned(&chunk, &[], Some(50)));
     assert_eq!(froms(&effects), (vec![], vec![]), "held: no next chunk");
     let effects = on(&mut views, main_screen(0, 100));
-    assert_eq!(
-        froms(&effects),
-        (vec![100], vec![]),
-        "a change shown inside the update reads its lines, not the history"
-    );
+    assert_eq!(zone_froms(&effects), vec![64], "its zone is read while held");
+    assert!(chunks(&effects).is_empty(), "no chunk inside the update");
     on(&mut views, Event::Held(false));
     let effects = on(&mut views, main_screen(0, 100));
-    assert_eq!(froms(&effects), (vec![100], vec![50]));
+    assert_eq!(froms(&effects), (vec![64], vec![50]));
 }
 
 #[test]
-fn a_late_chunk_or_rescan_of_a_find_replaced_changes_nothing() {
+fn a_late_chunk_or_page_of_a_find_replaced_changes_nothing() {
     let mut views = searchable();
     let first = on(&mut views, find("alpha", 1));
     on(&mut views, find("beta", 2));
+    let page = pages(&first)[0].clone();
+    let chunk = chunks(&first)[0].clone();
     let late = [
-        rescanned(&rescans(&first)[0], &[hit(100, 0, 5)]),
-        scanned(&chunks(&first)[0], &[hit(60, 0, 5)], None),
+        paged(&page, &[hit(100, 0, 5)]),
+        scanned(&chunk, &[hit(60, 0, 5)], None),
     ];
     for event in late {
         assert_eq!(update(&views, event), stay());
@@ -1897,23 +1931,22 @@ fn a_late_chunk_or_rescan_of_a_find_replaced_changes_nothing() {
 }
 
 #[test]
-fn before_each_change_of_the_screen_its_lines_are_read_again_from_the_older_top() {
+fn before_each_change_of_the_screen_its_zone_is_read_again() {
     let (mut views, _) = searching(&[hit(100, 0, 5)]);
     let effects = on(&mut views, main_screen(0, 120));
-    assert_eq!(froms(&effects), (vec![100], vec![]), "a chunk is out");
-    let effects = on(
-        &mut views,
-        rescanned(&rescans(&effects)[0], &[hit(100, 0, 5), hit(121, 0, 5)]),
-    );
+    assert_eq!(zone_froms(&effects), vec![64], "the zone is read again");
+    let page = pages(&effects)[0].clone();
+    let effects = on(&mut views, paged(&page, &[hit(100, 0, 5), hit(121, 0, 5)]));
     assert_eq!(drawn(&effects), [], "the screen's change draws it");
     let effects = on(&mut views, changed());
     assert_eq!(
         draw_of(&effects, V).found.map(|found| found.count()),
         Some(2)
     );
-    // A taller view takes lines back from the history.
-    let effects = on(&mut views, main_screen(0, 90));
-    assert_eq!(froms(&effects), (vec![90], vec![]));
+    // A taller view takes lines back from the history: its live line drops
+    // into the previous bucket.
+    let effects = on(&mut views, main_screen(0, 60));
+    assert_eq!(zone_froms(&effects), vec![0]);
 }
 
 /// The screen switched to the alternate buffer, its lines from 100.
@@ -1963,10 +1996,8 @@ fn the_page_hears_of_a_search_when_what_it_tells_changes() {
     // tells does not.
     let effects = on(&mut views, main_screen(0, 101));
     assert_eq!(told(&effects), []);
-    let effects = on(
-        &mut views,
-        rescanned(&rescans(&effects)[0], &[hit(100, 0, 5), hit(102, 0, 5)]),
-    );
+    let page = pages(&effects)[0].clone();
+    let effects = on(&mut views, paged(&page, &[hit(100, 0, 5), hit(102, 0, 5)]));
     assert_eq!(told(&effects), [], "the same hits");
     let effects = on(&mut views, asked(Search::Older));
     assert_eq!(told(&effects), [counted(2, Some(2), true)]);
@@ -2006,10 +2037,8 @@ fn a_hit_moved_to_is_shown_once_and_stops_the_glide() {
     on(&mut views, main_screen(0, 100));
     on(&mut views, changed());
     let effects = on(&mut views, find("alpha", 1));
-    let effects = on(
-        &mut views,
-        rescanned(&rescans(&effects)[0], &[hit(100, 3, 8)]),
-    );
+    let page = pages(&effects)[0].clone();
+    let effects = on(&mut views, paged(&page, &[hit(100, 3, 8)]));
     let draw = draw_of(&effects, V);
     let point = TextPoint {
         line: LineNo(100),
@@ -2284,10 +2313,8 @@ fn holding_everything() -> (Views, Chunk, Attempt, Attempt) {
         },
     );
     let found = on(&mut views, find("alpha", 1));
-    on(
-        &mut views,
-        rescanned(&rescans(&found)[0], &[hit(100, 0, 5)]),
-    );
+    let page = pages(&found)[0].clone();
+    on(&mut views, paged(&page, &[hit(100, 0, 5)]));
     on(
         &mut views,
         Event::SelectAll {

@@ -737,19 +737,28 @@ fn found_on(em: &mut VtEmulator, query: &str) -> Found {
     let attempt = Attempt::default().next();
     let change = Finding::find(1, query, SearchOptions::default(), attempt, History::of(em));
     let mut finding = change.finding;
-    if let Some(rescan) = change.rescan {
-        let hits = rescan.read(em).hits;
-        finding = finding
-            .rescanned(rescan.attempt, rescan.from, &hits)
-            .expect("its own rescan")
-            .finding;
-    }
-    while let Some((out, chunk)) = finding.chunk() {
+    let mut pages: std::collections::VecDeque<crate::domain::search::Page> =
+        change.pages.into();
+    loop {
+        if let Some(page) = pages.pop_front() {
+            let scanned = page.read(em);
+            let next = finding
+                .page_scanned(&page, &scanned)
+                .expect("its own page");
+            finding = next.finding;
+            pages.extend(next.pages);
+            continue;
+        }
+        let Some((out, chunk)) = finding.chunk() else {
+            break;
+        };
+        finding = out;
         let scanned = chunk.read(em);
-        finding = out
+        let next = finding
             .scanned(chunk.attempt, &scanned)
-            .expect("its own chunk")
-            .finding;
+            .expect("its own chunk");
+        finding = next.finding;
+        pages.extend(next.pages);
     }
     finding.found().clone()
 }
@@ -760,13 +769,14 @@ fn a_search_s_hits_are_tinted_on_the_shown_rows_alone_under_the_selection_and_th
     let mut em = screen(6, 2, b"ab\r\nab ab\r\ncd ab\r\nzz");
     let found = found_on(&mut em, "ab");
     assert_eq!(found.count(), 4);
+    let found_hits = found.shown(&mut em, LineNo(1)..=LineNo(2));
     let link = Highlight {
         kind: HighlightKind::Link,
         ..selection((1, 0), (1, 2))
     };
     let laid = [selection((2, 0), (2, 5)), link];
     let overlay = Overlay {
-        found: Some(&found),
+        found: Some(&found_hits),
         ..focused(&laid)
     };
     let f = build(em.view(), at(1, 0.0), 2, &theme(), &overlay).frame;

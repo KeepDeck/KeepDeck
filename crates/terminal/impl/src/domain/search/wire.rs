@@ -1,0 +1,70 @@
+//! The search's contracts with the page and the feeder: the page's Search
+//! and Findings wire types, and the history facts a search reads.
+
+use keepdeck_vt::LineNo;
+use serde::Deserialize;
+use ts_rs::TS;
+
+use super::{Refusal, SearchOptions};
+
+/// What the page asks of a view's search.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
+pub enum Search {
+    Find {
+        query: String,
+        options: SearchOptions,
+        offered: bool,
+        asked: u32,
+    },
+    Older,
+    Newer,
+    End,
+}
+
+/// What a view's search tells the page: codes and numbers, never words.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
+pub enum Findings {
+    Counted {
+        asked: u32,
+        query: String,
+        count: u32,
+        current: Option<u32>,
+        scanning: bool,
+    },
+    Refused {
+        asked: u32,
+        query: String,
+        refusal: Refusal,
+    },
+    Ended {
+        asked: u32,
+    },
+}
+
+/// The lines a screen holds as a search reads them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct History {
+    pub first: LineNo,
+    pub live: LineNo,
+    pub wipes: u64,
+}
+
+impl History {
+    pub fn of(screen: &keepdeck_vt::VtEmulator) -> History {
+        let view = screen.view();
+        let top = view.visible_start();
+        let live = view
+            .rows(top..top + 1)
+            .next()
+            .map_or(view.first(), |row| row.id.line);
+        History {
+            first: view.first(),
+            live,
+            wipes: screen.wipes(),
+        }
+    }
+}

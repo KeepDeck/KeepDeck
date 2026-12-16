@@ -130,7 +130,8 @@ use super::metrics::CellMetrics;
 use super::pointer::{Hit, Hover, Pointer, ALT_CLICK, DRAG_TICK};
 use super::scroll::{self, offset_at, stops_after, Segment, SCROLL_BOTTOM_EPSILON};
 use super::search::{
-    self, Change, Chunk, Finding, Findings, Found, History, Rescan, Scanned, Search,
+    self, Change, Chunk, Finding, Findings, Found, History, Page as SearchPage, PageScanned,
+    Scanned, Search,
 };
 use super::selection::{Selection, Unit};
 use super::terminal::Grid;
@@ -435,13 +436,11 @@ pub enum Event {
         attempt: Attempt,
         scanned: Scanned,
     },
-    /// `view`'s search read the live lines again under `attempt`, from line
-    /// `from` on: they hold `hits`.
-    Rescanned {
+    /// A search page request was read: the request and what it found.
+    Paged {
         view: ViewId,
-        attempt: Attempt,
-        from: LineNo,
-        hits: Vec<search::Hit>,
+        page: SearchPage,
+        scanned: PageScanned,
     },
     /// How the display shows scrollbars.
     Scroller(ScrollerStyle),
@@ -502,9 +501,9 @@ pub enum Effect {
     /// Read `chunk` of `view`'s search's reading of the history, and tell
     /// what it found ([`Event::Scanned`]) after whatever waits.
     Scan { view: ViewId, chunk: Chunk },
-    /// Read `view`'s live lines again for its search, at once, and tell
-    /// what they hold ([`Event::Rescanned`]) before anything else.
-    Rescan { view: ViewId, rescan: Rescan },
+    /// Read `view`'s search page, at once, and tell what it found
+    /// ([`Event::Paged`]) before anything else.
+    Page { view: ViewId, page: SearchPage },
     /// What `view`'s search tells the page changed.
     Found { view: ViewId, findings: Findings },
 }
@@ -766,9 +765,9 @@ impl Views {
         let Change {
             mut finding,
             reveal,
-            rescan,
+            pages,
         } = change;
-        asked.extend(rescan.map(|rescan| Effect::Rescan { view, rescan }));
+        asked.extend(pages.into_iter().map(|page| Effect::Page { view, page }));
         if !held {
             if let Some((out, chunk)) = finding.chunk() {
                 finding = out;
@@ -1265,17 +1264,12 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             let redraw = next.search(view, change, &mut asked);
             next.asking(asked, view, redraw)
         }
-        Event::Rescanned {
-            view,
-            attempt,
-            from,
-            hits,
-        } => {
+        Event::Paged { view, page, scanned } => {
             let Some(change) = state
                 .rows
                 .get(&view)
                 .and_then(|row| row.finding.as_ref())
-                .and_then(|finding| finding.rescanned(attempt, from, &hits))
+                .and_then(|finding| finding.page_scanned(&page, &scanned))
             else {
                 return stay();
             };
@@ -1469,11 +1463,11 @@ fn searched(state: &Views, view: ViewId, search: Search) -> Next<Views, Effect> 
             let attempt = next.attempt();
             let history = next.buffer.map_or(UNTOLD, |(_, history)| history);
             let mut change = Finding::find(count, &query, options, attempt, history);
-            let reads = change.rescan.is_some();
+            let reads = !change.pages.is_empty();
             if next.held {
-                change.rescan = None;
+                change.pages.clear();
             }
-            let answered = change.rescan.is_some();
+            let answered = !change.pages.is_empty();
             if let Some(row) = next.rows.get_mut(&view) {
                 row.answering = reads;
                 row.reveal = None;

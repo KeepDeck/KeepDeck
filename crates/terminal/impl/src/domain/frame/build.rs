@@ -92,12 +92,7 @@ pub fn build(
             *slot = cell;
         }
     }
-    let found: Vec<Highlight> = match (overlay.found, rows.first(), rows.last()) {
-        (Some(found), Some(first), Some(last)) => {
-            found.highlights(first.id.line..=last.id.line).collect()
-        }
-        _ => Vec::new(),
-    };
+    let found: &[Highlight] = overlay.found.unwrap_or(&[]);
     let highlights = spans(
         &screen,
         found.iter().chain(overlay.highlights),

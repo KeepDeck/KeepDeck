@@ -175,7 +175,7 @@ describe("TerminalHole", () => {
       expect(document.activeElement).toBe(field());
       expect(searched).toEqual([{ kind: "find", query: "", options: { matchCase: false, regex: false, wholeWord: false }, offered: true, asked: 1 }]);
       // The view searched the selection: the field shows it, selected.
-      told(calls, { kind: "counted", asked: 1, query: "файл", count: 2, current: 1, scanning: false, capped: false });
+      told(calls, { kind: "counted", asked: 1, query: "файл", count: 2, current: 1, scanning: false });
       expect([field().value, field().selectionStart, field().selectionEnd]).toEqual(["файл", 0, 4]);
       expect(counter()).toBe("1/2");
     });
@@ -191,10 +191,10 @@ describe("TerminalHole", () => {
         { kind: "find", query: "ab", options: { matchCase: false, regex: false, wholeWord: true }, offered: false, asked: 3 },
       ]);
       expect(host.querySelector('.find-bar__toggle[title="Whole word"]')?.getAttribute("aria-pressed")).toBe("true");
-      told(calls, { kind: "counted", asked: 3, query: "ab", count: 5, current: 1, scanning: false, capped: false });
+      told(calls, { kind: "counted", asked: 3, query: "ab", count: 5, current: 1, scanning: false });
       const older = press({ key: "Enter", code: "Enter", keyCode: 13 });
       // The view moved to the older hit: the counter follows it.
-      told(calls, { kind: "counted", asked: 3, query: "ab", count: 5, current: 2, scanning: false, capped: false });
+      told(calls, { kind: "counted", asked: 3, query: "ab", count: 5, current: 2, scanning: false });
       expect(counter()).toBe("2/5");
       const newer = press({ key: "Enter", code: "Enter", keyCode: 13, shiftKey: true });
       const alt = press({ key: "Enter", code: "Enter", keyCode: 13, altKey: true });
@@ -250,11 +250,11 @@ describe("TerminalHole", () => {
       const { surface, calls } = recordingSurface();
       render(surface, 7);
       act(() => calls[0]?.find());
-      told(calls, { kind: "counted", asked: 1, query: "", count: 0, current: null, scanning: false, capped: false });
+      told(calls, { kind: "counted", asked: 1, query: "", count: 0, current: null, scanning: false });
       told(calls, { kind: "ended", asked: 1 });
       expect([bar(), givenBack]).toEqual([null, 1]);
       act(() => calls[0]?.find());
-      told(calls, { kind: "counted", asked: 2, query: "", count: 0, current: null, scanning: false, capped: false });
+      told(calls, { kind: "counted", asked: 2, query: "", count: 0, current: null, scanning: false });
       const elsewhere = document.body.appendChild(document.createElement("input"));
       act(() => elsewhere.focus());
       told(calls, { kind: "ended", asked: 2 });

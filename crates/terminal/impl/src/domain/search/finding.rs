@@ -1,0 +1,1217 @@
+//! The search's live state: the current hit, its bounded window, the bucket
+//! summary, the history reading pass, and every pending page request.
+
+use std::sync::Arc;
+
+use keepdeck_vt::{LineNo, Toward, VtEmulator};
+
+use super::buckets::Buckets;
+use super::page::{
+    bucket_base, bucket_of, zone_buckets, Band, Page, PageScanned, Select, Window, BUCKET,
+};
+use super::scan::{Chunk, Scanned};
+use super::wire::{Findings, History};
+use super::{Hit, Needle, Refusal, SearchOptions};
+use crate::domain::attempt::Attempt;
+use crate::domain::frame::{Highlight, HighlightKind};
+
+/// What the view is told changed: its new state, a hit to reveal, and the
+/// page requests the feeder must carry out next.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    pub finding: Finding,
+    pub reveal: Option<Hit>,
+    pub pages: Vec<Page>,
+}
+
+/// A view's search: its needle, bucket summary, current hit and the reads
+/// it has asked for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Finding {
+    asked: u32,
+    query: Arc<str>,
+    needle: Option<Result<Needle, Refusal>>,
+    attempt: Attempt,
+    clock: Attempt,
+    found: Found,
+    zone_counts: Buckets,
+    pass: Option<Pass>,
+    live: LineNo,
+    first: LineNo,
+    wipes: u64,
+    revealed: bool,
+    pending: Vec<Pending>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Pending {
+    page: Page,
+    op: Op,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Op {
+    /// Synchronize the live zone from a page read; page.select decides
+    /// whether it chooses the newest hit, validates/keeps the current one,
+    /// or only refreshes counts.
+    Zone,
+    /// Choose a hit from the page as current; `reveal` says whether it reveals.
+    Select { reveal: bool },
+    /// Move one hit toward the page's direction.
+    Step(Toward),
+    /// Check that the anchor hit still stands in its band, replacing it when
+    /// it went.
+    Validate,
+    /// Fold a bucket range's exact counts into the past summary.
+    Fold { from: u64, to: u64 },
+    /// Recount one bucket without changing the current hit.
+    Count,
+}
+
+/// What the drawing and the page read from a search's state.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    needle: Option<Needle>,
+    edge: LineNo,
+    past: Arc<Buckets>,
+    zone_total: u64,
+    current: Option<Hit>,
+    window: Option<Arc<Window>>,
+    newer: u64,
+}
+
+impl Found {
+    pub fn count(&self) -> u64 {
+        self.past.total.saturating_add(self.zone_total)
+    }
+
+    pub fn current(&self) -> Option<Hit> {
+        self.current.filter(|_| self.has_current())
+    }
+
+    fn band_of(&self, line: LineNo) -> Band {
+        if line >= self.edge {
+            Band::Zone { from: self.edge }
+        } else {
+            Band::Bucket(bucket_of(line))
+        }
+    }
+
+    fn has_current(&self) -> bool {
+        let Some(current) = self.current else {
+            return false;
+        };
+        let Some(window) = &self.window else {
+            return false;
+        };
+        window.band == self.band_of(current.line) && window.hits.binary_search(&current).is_ok()
+    }
+
+    fn place(&self) -> Option<u32> {
+        self.has_current()
+            .then(|| u32::try_from(self.newer.saturating_add(1)).unwrap_or(u32::MAX))
+    }
+
+    fn set_current_window(&mut self, hit: Hit, window: Window) {
+        let Ok(index) = window.hits.binary_search(&hit) else {
+            return;
+        };
+        let in_band_newer = window
+            .total
+            .saturating_sub(window.skip.saturating_add(index as u64).saturating_add(1));
+        let other_newer = match window.band {
+            Band::Zone { .. } => 0,
+            Band::Bucket(bucket) => self
+                .zone_total
+                .saturating_add(self.past.newer_than_bucket(bucket)),
+            Band::Range { .. } => 0,
+        };
+        self.newer = other_newer.saturating_add(in_band_newer);
+        self.current = Some(hit);
+        self.window = Some(Arc::new(window));
+    }
+
+    fn clear_current(&mut self) {
+        self.current = None;
+        self.window = None;
+        self.newer = 0;
+    }
+
+    fn refresh_newer(&mut self) -> bool {
+        let Some(current) = self.current else {
+            return false;
+        };
+        let Some(window) = &self.window else {
+            return false;
+        };
+        if window.band != self.band_of(current.line) {
+            return false;
+        }
+        let Ok(index) = window.hits.binary_search(&current) else {
+            return false;
+        };
+        let in_band_newer = window
+            .total
+            .saturating_sub(window.skip.saturating_add(index as u64).saturating_add(1));
+        let other_newer = match window.band {
+            Band::Zone { .. } => 0,
+            Band::Bucket(bucket) => self
+                .zone_total
+                .saturating_add(self.past.newer_than_bucket(bucket)),
+            Band::Range { .. } => 0,
+        };
+        self.newer = other_newer.saturating_add(in_band_newer);
+        true
+    }
+
+    /// The hits to tint on `lines`: exact over the visible lines, current marked.
+    pub fn shown(
+        &self,
+        screen: &mut VtEmulator,
+        lines: std::ops::RangeInclusive<LineNo>,
+    ) -> Vec<Highlight> {
+        let Some(needle) = &self.needle else {
+            return Vec::new();
+        };
+        let (start, end) = (*lines.start(), *lines.end());
+        if start > end {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut clusters = Vec::new();
+        screen.scan(start, Toward::Newer, |line, read| {
+            if line > end {
+                return std::ops::ControlFlow::Break(());
+            }
+            needle.walk(line, read, &mut clusters, |hit| {
+                let kind = if Some(hit) == self.current {
+                    HighlightKind::FoundCurrent
+                } else {
+                    HighlightKind::Found
+                };
+                out.push(hit.highlight(kind));
+            });
+            std::ops::ControlFlow::Continue(())
+        });
+        out
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Pass {
+    attempt: Attempt,
+    next: LineNo,
+    asked: bool,
+    first: bool,
+    aside: Option<Aside>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Aside {
+    buckets: Buckets,
+}
+
+impl Pass {
+    fn start(
+        attempt: Attempt,
+        edge: LineNo,
+        first: LineNo,
+        first_flag: bool,
+        aside: Option<Buckets>,
+    ) -> Option<Pass> {
+        let next = edge.0.checked_sub(1).map(LineNo)?;
+        (next >= first).then(|| Pass {
+            attempt,
+            next,
+            asked: false,
+            first: first_flag,
+            aside: aside.map(|buckets| Aside { buckets }),
+        })
+    }
+}
+
+fn wire_u32(value: u64) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+impl Finding {
+    pub fn find(
+        asked: u32,
+        query: &str,
+        options: SearchOptions,
+        attempt: Attempt,
+        history: History,
+    ) -> Change {
+        let needle = Needle::new(query, options);
+        let searches = matches!(needle, Some(Ok(_)));
+        let edge = bucket_base(history.live);
+        let edge_bucket = bucket_of(edge);
+        let first_bucket = bucket_of(history.first);
+        let from_bucket = first_bucket.min(edge_bucket);
+        let found = Found {
+            needle: needle.as_ref().and_then(|n| n.as_ref().ok().cloned()),
+            edge,
+            past: Arc::new(Buckets::new(from_bucket, edge_bucket)),
+            zone_total: 0,
+            current: None,
+            window: None,
+            newer: 0,
+        };
+        let pass = searches
+            .then(|| Pass::start(attempt, edge, history.first, true, None))
+            .flatten();
+        let mut finding = Finding {
+            asked,
+            query: Arc::from(query),
+            needle,
+            attempt,
+            clock: attempt,
+            found,
+            zone_counts: Buckets::new(edge_bucket, edge_bucket),
+            pass,
+            live: history.live,
+            first: history.first,
+            wipes: history.wipes,
+            revealed: false,
+            pending: Vec::new(),
+        };
+        let mut pages = Vec::new();
+        if searches {
+            if let Some(page) = finding.ask_page(
+                Band::Zone { from: edge },
+                Select::Newest,
+                Op::Zone,
+            ) {
+                pages.push(page);
+            }
+        }
+        Change {
+            finding,
+            reveal: None,
+            pages,
+        }
+    }
+
+    pub fn found(&self) -> &Found {
+        &self.found
+    }
+
+    pub fn ended(&self) -> Findings {
+        Findings::Ended { asked: self.asked }
+    }
+
+    pub fn findings(&self) -> Findings {
+        match &self.needle {
+            Some(Err(refusal)) => Findings::Refused {
+                asked: self.asked,
+                query: self.query.to_string(),
+                refusal: *refusal,
+            },
+            _ => Findings::Counted {
+                asked: self.asked,
+                query: self.query.to_string(),
+                count: wire_u32(self.found.count()),
+                current: self.found.place(),
+                scanning: self.pass.as_ref().is_some_and(|pass| pass.first),
+            },
+        }
+    }
+
+    fn needle_ok(&self) -> Option<Needle> {
+        self.needle
+            .as_ref()
+            .and_then(|needle| needle.as_ref().ok().cloned())
+    }
+
+    fn next_attempt(&mut self) -> Attempt {
+        self.clock = self.clock.next();
+        self.clock
+    }
+
+    fn ask_page(&mut self, band: Band, select: Select, op: Op) -> Option<Page> {
+        let needle = self.needle_ok()?;
+        let attempt = self.next_attempt();
+        let page = Page {
+            attempt,
+            needle,
+            band,
+            select,
+        };
+        self.pending.push(Pending {
+            page: page.clone(),
+            op,
+        });
+        Some(page)
+    }
+
+    pub fn chunk(&self) -> Option<(Finding, Chunk)> {
+        let pass = self.pass.as_ref().filter(|pass| !pass.asked)?;
+        let needle = self.needle_ok()?;
+        let chunk = Chunk {
+            attempt: pass.attempt,
+            needle,
+            from: pass.next,
+        };
+        let mut next = self.clone();
+        if let Some(pass) = &mut next.pass {
+            pass.asked = true;
+        }
+        Some((next, chunk))
+    }
+
+    fn add_counts(next: &mut Finding, counts: &[(LineNo, u32)]) {
+        let first = next.first;
+        let edge = next.found.edge;
+        if next.pass.as_ref().is_some_and(|p| p.aside.is_some()) {
+            if let Some(pass) = &mut next.pass {
+                if let Some(aside) = &mut pass.aside {
+                    for &(line, amount) in counts {
+                        if line >= first && line < edge && amount > 0 {
+                            aside.buckets.add(bucket_of(line), u64::from(amount));
+                        }
+                    }
+                }
+            }
+        } else {
+            let past = Arc::make_mut(&mut next.found.past);
+            for &(line, amount) in counts {
+                if line >= first && line < edge && amount > 0 {
+                    past.add(bucket_of(line), u64::from(amount));
+                }
+            }
+        }
+    }
+
+    pub fn scanned(&self, attempt: Attempt, scanned: &Scanned) -> Option<Change> {
+        let pass = self.pass.as_ref().filter(|pass| pass.attempt == attempt)?;
+        let mut next = self.clone();
+        Self::add_counts(&mut next, &scanned.counts);
+        let edge = next.found.edge;
+        let remaining = scanned
+            .next
+            .map(|line| line.min(pass.next))
+            .filter(|line| *line >= next.first && *line < edge);
+        let over = remaining.is_none();
+        if let Some(pass) = &mut next.pass {
+            pass.asked = false;
+            if let Some(line) = remaining {
+                pass.next = line;
+            }
+        }
+        let mut reveal = None;
+        let mut pages = Vec::new();
+        if over {
+            if let Some(pass) = next.pass.take() {
+                if let Some(aside) = pass.aside {
+                    next.found.past = Arc::new(aside.buckets);
+                    next.found.window = None;
+                    if let Some(current) = next.found.current {
+                        if current.line < edge {
+                            if let Some(page) = next.ask_page(
+                                Band::Bucket(bucket_of(current.line)),
+                                Select::AtOrAfter(current),
+                                Op::Validate,
+                            ) {
+                                pages.push(page);
+                            }
+                        }
+                    }
+                }
+            }
+            if pages.is_empty() {
+                let (r, p) = next.settle_after_counts();
+                reveal = r;
+                pages = p;
+            }
+        } else if next.found.current.is_some() {
+            next.found.refresh_newer();
+        }
+        Some(Change {
+            finding: next,
+            reveal,
+            pages,
+        })
+    }
+
+    fn choose_newest(&mut self, reveal: bool) -> Vec<Page> {
+        if self.found.zone_total > 0 {
+            let band = Band::Zone { from: self.found.edge };
+            if self
+                .pending
+                .iter()
+                .any(|p| p.page.band() == band && matches!(p.op, Op::Select { .. } | Op::Zone))
+            {
+                return Vec::new();
+            }
+            return self
+                .ask_page(band, Select::Newest, Op::Select { reveal })
+                .into_iter()
+                .collect();
+        }
+        if let Some(bucket) = self.found.past.newest_nonempty() {
+            let band = Band::Bucket(bucket);
+            if self
+                .pending
+                .iter()
+                .any(|p| matches!(p.op, Op::Select { .. }) && p.page.band() == band)
+            {
+                return Vec::new();
+            }
+            return self
+                .ask_page(band, Select::Newest, Op::Select { reveal })
+                .into_iter()
+                .collect();
+        }
+        Vec::new()
+    }
+
+    fn settle_after_counts(&mut self) -> (Option<Hit>, Vec<Page>) {
+        if let Some(current) = self.found.current {
+            if !self.found.has_current() {
+                self.found.clear_current();
+                return self.settle_gone(current);
+            }
+            self.found.refresh_newer();
+            return (None, Vec::new());
+        }
+        if self.pass.is_some() {
+            return (None, Vec::new());
+        }
+        let reveal = !self.revealed;
+        if self.found.zone_total > 0 {
+            return (None, self.choose_newest(reveal));
+        }
+        if self.found.past.total > 0 {
+            return (None, self.choose_newest(reveal));
+        }
+        (None, Vec::new())
+    }
+
+    fn settle_gone(&mut self, current: Hit) -> (Option<Hit>, Vec<Page>) {
+        let band = if current.line >= self.found.edge {
+            Band::Zone { from: self.found.edge }
+        } else {
+            Band::Bucket(bucket_of(current.line))
+        };
+        match band {
+            Band::Bucket(bucket) if !self.found.past.in_range(bucket) => {
+                if let Some(next) = self.found.past.nonempty_after(bucket) {
+                    return (
+                        None,
+                        self.ask_page(
+                            Band::Bucket(next),
+                            Select::Oldest,
+                            Op::Select { reveal: false },
+                        )
+                        .into_iter()
+                        .collect(),
+                    );
+                }
+                if self.found.zone_total > 0 {
+                    return (
+                        None,
+                        self.ask_page(
+                            Band::Zone { from: self.found.edge },
+                            Select::Oldest,
+                            Op::Select { reveal: false },
+                        )
+                        .into_iter()
+                        .collect(),
+                    );
+                }
+                return (None, self.choose_newest(false));
+            }
+            _ => {}
+        }
+        let page = self.ask_page(band, Select::AtOrAfter(current), Op::Validate);
+        let pages = page.into_iter().collect();
+        (None, pages)
+    }
+
+    pub fn page_scanned(&self, page: &Page, scanned: &PageScanned) -> Option<Change> {
+        let index = self
+            .pending
+            .iter()
+            .position(|pending| pending.page.attempt == page.attempt)?;
+        let pending = self.pending[index].clone();
+        let mut next = self.clone();
+        next.pending.remove(index);
+        let band = page.band();
+        let select = page.select();
+        match band {
+            Band::Zone { from } => {
+                if from != next.found.edge {
+                    return None;
+                }
+                next.zone_counts = zone_buckets(bucket_of(from), scanned);
+                next.found.zone_total = scanned.total;
+            }
+            Band::Bucket(bucket) => {
+                if next.found.past.in_range(bucket) {
+                    let past = Arc::make_mut(&mut next.found.past);
+                    past.set(bucket, scanned.total);
+                }
+            }
+            Band::Range { .. } => {}
+        }
+        let mut reveal = None;
+        let mut pages = Vec::new();
+        match pending.op {
+            Op::Fold { from, to } => {
+                let past = Arc::make_mut(&mut next.found.past);
+                past.ensure_to(to);
+                for bucket in from..to {
+                    let count = scanned
+                        .buckets
+                        .iter()
+                        .find(|(at, _)| *at == bucket)
+                        .map_or(0, |(_, count)| u64::from(*count));
+                    past.set(bucket, count);
+                }
+                if next.found.current.is_some() {
+                    next.found.refresh_newer();
+                }
+            }
+            Op::Count => {
+                if next.found.current.is_some() {
+                    next.found.refresh_newer();
+                }
+            }
+            Op::Zone => match select {
+                Select::Count => {
+                    if next.found.current.is_some() {
+                        next.found.refresh_newer();
+                    }
+                }
+                Select::Newest => {
+                    let reveal_it = !next.revealed;
+                    let (r, p) = next.apply_select(band, select, scanned, reveal_it);
+                    reveal = r;
+                    pages = p;
+                }
+                Select::AtOrAfter(_) => {
+                    let (r, p) = next.apply_validate(band, page, scanned);
+                    reveal = r;
+                    pages = p;
+                }
+                _ => {
+                    let (r, p) = next.apply_select(band, select, scanned, false);
+                    reveal = r;
+                    pages = p;
+                }
+            },
+            Op::Select { reveal: reveal_it } => {
+                let (r, p) = next.apply_select(band, select, scanned, reveal_it);
+                reveal = r;
+                pages = p;
+            }
+            Op::Step(toward) => {
+                let target = scanned.target(select);
+                if let Some(hit) = target {
+                    let window = scanned.window(band);
+                    next.found.set_current_window(hit, window);
+                    next.revealed = true;
+                    reveal = Some(hit);
+                } else if let Some(current) = next.found.current {
+                    let (r, p) = next.step_exit(toward, current);
+                    reveal = r;
+                    pages = p;
+                }
+            }
+            Op::Validate => {
+                let (r, p) = next.apply_validate(band, page, scanned);
+                reveal = r;
+                pages = p;
+            }
+        }
+        Some(Change {
+            finding: next,
+            reveal,
+            pages,
+        })
+    }
+
+    fn apply_select(
+        &mut self,
+        band: Band,
+        select: Select,
+        scanned: &PageScanned,
+        reveal_it: bool,
+    ) -> (Option<Hit>, Vec<Page>) {
+        if let Some(hit) = scanned.target(select) {
+            let window = scanned.window(band);
+            self.found.set_current_window(hit, window);
+            if reveal_it {
+                self.revealed = true;
+                return (Some(hit), Vec::new());
+            }
+            return (None, Vec::new());
+        }
+        self.settle_after_counts()
+    }
+
+    fn apply_validate(
+        &mut self,
+        band: Band,
+        page: &Page,
+        scanned: &PageScanned,
+    ) -> (Option<Hit>, Vec<Page>) {
+        let anchor = match page.select() {
+            Select::AtOrAfter(hit) => hit,
+            _ => match self.found.current {
+                Some(hit) => hit,
+                None => return (None, Vec::new()),
+            },
+        };
+        if scanned.contains(anchor) {
+            let window = scanned.window(band);
+            self.found.set_current_window(anchor, window);
+            self.found.refresh_newer();
+            return (None, Vec::new());
+        }
+        self.found.clear_current();
+        if !scanned.fallback {
+            if let Some(hit) = scanned.hits.first().copied().filter(|hit| *hit > anchor) {
+                let window = scanned.window(band);
+                self.found.set_current_window(hit, window);
+                return (None, Vec::new());
+            }
+        }
+        match band {
+            Band::Zone { .. } => {
+                if scanned.total > 0 {
+                    if let Some(&hit) = scanned.hits.last() {
+                        let window = scanned.window(band);
+                        self.found.set_current_window(hit, window);
+                        return (None, Vec::new());
+                    }
+                }
+                if self.found.past.total > 0 {
+                    return (None, self.choose_newest(false));
+                }
+            }
+            Band::Bucket(bucket) => {
+                if let Some(next_bucket) = self.found.past.nonempty_after(bucket) {
+                    return (
+                        None,
+                        self.ask_page(
+                            Band::Bucket(next_bucket),
+                            Select::Oldest,
+                            Op::Select { reveal: false },
+                        )
+                        .into_iter()
+                        .collect(),
+                    );
+                }
+                if self.found.zone_total > 0 {
+                    return (
+                        None,
+                        self.ask_page(
+                            Band::Zone { from: self.found.edge },
+                            Select::Oldest,
+                            Op::Select { reveal: false },
+                        )
+                        .into_iter()
+                        .collect(),
+                    );
+                }
+                if self.found.past.total > 0 {
+                    return (None, self.choose_newest(false));
+                }
+                if scanned.total > 0 {
+                    if let Some(&hit) = scanned.hits.last() {
+                        let window = scanned.window(band);
+                        self.found.set_current_window(hit, window);
+                    }
+                }
+            }
+            Band::Range { .. } => {}
+        }
+        (None, Vec::new())
+    }
+
+    fn ask_step_page(&mut self, toward: Toward, current: Hit) -> (Option<Hit>, Vec<Page>) {
+        let select = match toward {
+            Toward::Older => Select::Before(current),
+            Toward::Newer => Select::After(current),
+        };
+        let page = self.ask_page(
+            Band::Bucket(bucket_of(current.line)),
+            select,
+            Op::Step(toward),
+        );
+        (None, page.into_iter().collect())
+    }
+
+    fn zone_wrap(&mut self, toward: Toward) -> Option<Hit> {
+        let window = self.found.window.as_ref()?;
+        if window.band != (Band::Zone { from: self.found.edge })
+            || window.total != self.found.zone_total
+        {
+            return None;
+        }
+        match toward {
+            Toward::Older if window.skip.saturating_add(window.hits.len() as u64) == window.total => {
+                window.hits.last().copied()
+            }
+            Toward::Newer if window.skip == 0 => window.hits.first().copied(),
+            _ => None,
+        }
+    }
+
+    fn step_exit(&mut self, toward: Toward, current: Hit) -> (Option<Hit>, Vec<Page>) {
+        if current.line >= self.found.edge {
+            return match toward {
+                Toward::Older => {
+                    if let Some(bucket) = self.found.past.newest_nonempty() {
+                        return (
+                            None,
+                            self.ask_page(
+                                Band::Bucket(bucket),
+                                Select::Newest,
+                                Op::Step(toward),
+                            )
+                            .into_iter()
+                            .collect(),
+                        );
+                    }
+                    if let Some(hit) = self.zone_wrap(toward) {
+                        self.found.set_current_window(hit, self.found.window.as_ref().expect("window").as_ref().clone());
+                        self.revealed = true;
+                        return (Some(hit), Vec::new());
+                    }
+                    let page = self.ask_page(
+                        Band::Zone { from: self.found.edge },
+                        Select::Newest,
+                        Op::Step(toward),
+                    );
+                    (None, page.into_iter().collect())
+                }
+                Toward::Newer => {
+                    if let Some(bucket) = self.found.past.oldest_nonempty() {
+                        return (
+                            None,
+                            self.ask_page(
+                                Band::Bucket(bucket),
+                                Select::Oldest,
+                                Op::Step(toward),
+                            )
+                            .into_iter()
+                            .collect(),
+                        );
+                    }
+                    if let Some(hit) = self.zone_wrap(toward) {
+                        self.found.set_current_window(hit, self.found.window.as_ref().expect("window").as_ref().clone());
+                        self.revealed = true;
+                        return (Some(hit), Vec::new());
+                    }
+                    let page = self.ask_page(
+                        Band::Zone { from: self.found.edge },
+                        Select::Oldest,
+                        Op::Step(toward),
+                    );
+                    (None, page.into_iter().collect())
+                }
+            };
+        }
+        let bucket = bucket_of(current.line);
+        match toward {
+            Toward::Older => {
+                if let Some(prev) = self.found.past.nonempty_before(bucket) {
+                    return (
+                        None,
+                        self.ask_page(
+                            Band::Bucket(prev),
+                            Select::Newest,
+                            Op::Step(toward),
+                        )
+                        .into_iter()
+                        .collect(),
+                    );
+                }
+                if self.found.zone_total > 0 {
+                    return (
+                        None,
+                        self.ask_page(
+                            Band::Zone { from: self.found.edge },
+                            Select::Newest,
+                            Op::Step(toward),
+                        )
+                        .into_iter()
+                        .collect(),
+                    );
+                }
+                if let Some(newest) = self.found.past.newest_nonempty() {
+                    return (
+                        None,
+                        self.ask_page(
+                            Band::Bucket(newest),
+                            Select::Newest,
+                            Op::Step(toward),
+                        )
+                        .into_iter()
+                        .collect(),
+                    );
+                }
+            }
+            Toward::Newer => {
+                if let Some(next_bucket) = self.found.past.nonempty_after(bucket) {
+                    return (
+                        None,
+                        self.ask_page(
+                            Band::Bucket(next_bucket),
+                            Select::Oldest,
+                            Op::Step(toward),
+                        )
+                        .into_iter()
+                        .collect(),
+                    );
+                }
+                if self.found.zone_total > 0 {
+                    return (
+                        None,
+                        self.ask_page(
+                            Band::Zone { from: self.found.edge },
+                            Select::Oldest,
+                            Op::Step(toward),
+                        )
+                        .into_iter()
+                        .collect(),
+                    );
+                }
+                if let Some(oldest) = self.found.past.oldest_nonempty() {
+                    return (
+                        None,
+                        self.ask_page(
+                            Band::Bucket(oldest),
+                            Select::Oldest,
+                            Op::Step(toward),
+                        )
+                        .into_iter()
+                        .collect(),
+                    );
+                }
+            }
+        }
+        (None, Vec::new())
+    }
+
+    fn step_after_window(&mut self, toward: Toward, current: Hit) -> (Option<Hit>, Vec<Page>) {
+        let band = self.found.band_of(current.line);
+        let Some(window) = self.found.window.as_ref().filter(|w| w.band == band).cloned() else {
+            return if matches!(band, Band::Bucket(_)) {
+                self.ask_step_page(toward, current)
+            } else {
+                self.step_exit(toward, current)
+            };
+        };
+        let Ok(index) = window.hits.binary_search(&current) else {
+            return if matches!(band, Band::Bucket(_)) {
+                self.ask_step_page(toward, current)
+            } else {
+                self.step_exit(toward, current)
+            };
+        };
+        match toward {
+            Toward::Older if index > 0 => {
+                let hit = window.hits[index - 1];
+                self.found.set_current_window(hit, (*window).clone());
+                self.revealed = true;
+                (Some(hit), Vec::new())
+            }
+            Toward::Older => {
+                if window.skip > 0 {
+                    if matches!(band, Band::Bucket(_)) {
+                        return self.ask_step_page(Toward::Older, current);
+                    }
+                    let page = self.ask_page(
+                        band,
+                        Select::Before(current),
+                        Op::Step(Toward::Older),
+                    );
+                    return (None, page.into_iter().collect());
+                }
+                self.step_exit(Toward::Older, current)
+            }
+            Toward::Newer if index + 1 < window.hits.len() => {
+                let hit = window.hits[index + 1];
+                self.found.set_current_window(hit, (*window).clone());
+                self.revealed = true;
+                (Some(hit), Vec::new())
+            }
+            Toward::Newer => {
+                if window
+                    .skip
+                    .saturating_add(window.hits.len() as u64)
+                    < window.total
+                {
+                    let page = self.ask_page(
+                        band,
+                        Select::After(current),
+                        Op::Step(Toward::Newer),
+                    );
+                    return (None, page.into_iter().collect());
+                }
+                self.step_exit(Toward::Newer, current)
+            }
+        }
+    }
+
+    pub fn step(&self, toward: Toward) -> Change {
+        let mut next = self.clone();
+        if let Some(current) = next.found.current {
+            if next.found.has_current() {
+                let (reveal, pages) = next.step_after_window(toward, current);
+                return Change {
+                    finding: next,
+                    reveal,
+                    pages,
+                };
+            }
+            next.found.clear_current();
+            let (reveal, pages) = next.settle_gone(current);
+            return Change {
+                finding: next,
+                reveal,
+                pages,
+            };
+        }
+        let pages = next.choose_newest(true);
+        Change {
+            finding: next,
+            reveal: None,
+            pages,
+        }
+    }
+
+    pub fn moved(&self, history: History, attempt: Attempt) -> Change {
+        let mut next = self.clone();
+        let old_edge = next.found.edge;
+        let new_edge = bucket_base(history.live);
+        let old_first = next.first;
+        next.live = history.live;
+        next.first = history.first;
+        next.found.edge = new_edge;
+        next.pending.clear();
+        let mut pages = Vec::new();
+        let mut evicted = None;
+        let mut moved_to_past = None;
+        let need_zone = matches!(next.needle, Some(Ok(_)));
+
+        if new_edge > old_edge {
+            let fold_from = bucket_of(old_edge);
+            let fold_to = bucket_of(new_edge);
+            let old_zone_end = next.zone_counts.range_end();
+            let mut kept = Buckets::new(fold_to, old_zone_end.max(fold_to));
+            for bucket in fold_to..old_zone_end {
+                let count = next.zone_counts.count(bucket);
+                if count > 0 {
+                    kept.add(bucket, u64::from(count));
+                }
+            }
+            let mut moved_total = 0u64;
+            let past = Arc::make_mut(&mut next.found.past);
+            past.ensure_to(fold_to);
+            for bucket in fold_from..fold_to {
+                let count = u64::from(next.zone_counts.count(bucket));
+                if count > 0 {
+                    past.add(bucket, count);
+                    moved_total = moved_total.saturating_add(count);
+                }
+            }
+            next.found.zone_total = next.found.zone_total.saturating_sub(moved_total);
+            next.zone_counts = kept;
+            if let Some(current) = next.found.current {
+                if current.line >= old_edge && current.line < new_edge {
+                    next.found.window = None;
+                    moved_to_past = Some(current);
+                }
+            }
+            if need_zone {
+                if let Some(page) = next.ask_page(
+                    Band::Range {
+                        from: old_edge,
+                        to: LineNo(new_edge.0.saturating_sub(1)),
+                    },
+                    Select::Count,
+                    Op::Fold {
+                        from: fold_from,
+                        to: fold_to,
+                    },
+                ) {
+                    pages.push(page);
+                }
+            }
+        } else if new_edge < old_edge {
+            let split_to = bucket_of(new_edge);
+            let old_split = bucket_of(old_edge);
+            let past = Arc::make_mut(&mut next.found.past);
+            let mut moved_total = 0u64;
+            let old_zone_end = next.zone_counts.range_end();
+            let mut kept = Buckets::new(split_to, old_split.max(split_to));
+            for bucket in split_to..old_split {
+                let count = u64::from(past.count(bucket));
+                if count > 0 {
+                    kept.add(bucket, count);
+                    moved_total = moved_total.saturating_add(count);
+                }
+            }
+            for bucket in old_split..old_zone_end {
+                let count = next.zone_counts.count(bucket);
+                if count > 0 {
+                    kept.add(bucket, u64::from(count));
+                }
+            }
+            past.truncate_to(split_to);
+            next.found.zone_total = next.found.zone_total.saturating_add(moved_total);
+            next.zone_counts = kept;
+            if let Some(current) = next.found.current {
+                if current.line >= new_edge {
+                    next.found.window = None;
+                }
+            }
+        }
+
+        if history.first > old_first {
+            let bucket = bucket_of(history.first);
+            let partial = !history.first.0.is_multiple_of(BUCKET);
+            let mut recount = None;
+            {
+                let past = Arc::make_mut(&mut next.found.past);
+                past.trim_before_bucket(bucket);
+            }
+            if let Some(current) = next.found.current {
+                if current.line < history.first {
+                    evicted = Some(current);
+                    next.found.clear_current();
+                }
+            }
+            if evicted.is_none() && partial && need_zone && next.found.past.in_range(bucket) {
+                recount = Some(match next.found.current {
+                    Some(current) if bucket_of(current.line) == bucket => {
+                        (Select::AtOrAfter(current), Op::Validate)
+                    }
+                    _ => (Select::Count, Op::Count),
+                });
+            }
+            if let Some((select, op)) = recount {
+                if let Some(page) = next.ask_page(Band::Bucket(bucket), select, op) {
+                    pages.push(page);
+                }
+            }
+        }
+
+        let wiped = history.wipes > self.wipes;
+        if wiped {
+            next.wipes = history.wipes;
+            if need_zone {
+                let first_flag = self.pass.as_ref().is_some_and(|p| p.first);
+                let first_bucket = bucket_of(next.first).min(bucket_of(new_edge));
+                let edge_bucket = bucket_of(new_edge);
+                next.pass = Pass::start(
+                    attempt,
+                    new_edge,
+                    next.first,
+                    first_flag,
+                    Some(Buckets::new(first_bucket, edge_bucket)),
+                );
+                if next.pass.is_none() {
+                    next.found.past = Arc::new(Buckets::new(edge_bucket, edge_bucket));
+                    next.found.window = None;
+                    if next.found.current.is_some_and(|cur| cur.line < new_edge) {
+                        next.found.clear_current();
+                    }
+                }
+            }
+        } else if let Some(pass) = next.pass.as_ref() {
+            if pass.aside.is_some() {
+                if need_zone {
+                    let first_flag = pass.first;
+                    let first_bucket = bucket_of(next.first).min(bucket_of(new_edge));
+                    let edge_bucket = bucket_of(new_edge);
+                    next.pass = Pass::start(
+                        attempt,
+                        new_edge,
+                        next.first,
+                        first_flag,
+                        Some(Buckets::new(first_bucket, edge_bucket)),
+                    );
+                }
+            } else {
+                let top = new_edge.0.checked_sub(1).map(LineNo);
+                next.pass = top.filter(|top| *top >= next.first).map(|top| {
+                    let mut pass = pass.clone();
+                    if pass.next > top {
+                        pass.next = top;
+                    }
+                    pass
+                });
+            }
+        }
+
+        if need_zone {
+            let current = next.found.current;
+            let (select, op) = match current {
+                Some(cur) if cur.line >= new_edge => (Select::AtOrAfter(cur), Op::Validate),
+                Some(_) => (Select::Count, Op::Zone),
+                None => (Select::Newest, Op::Zone),
+            };
+            if !next
+                .pending
+                .iter()
+                .any(|p| p.page.band() == Band::Zone { from: new_edge } && p.page.select() == select)
+            {
+                if let Some(page) = next.ask_page(Band::Zone { from: new_edge }, select, op) {
+                    pages.push(page);
+                }
+            }
+            if let Some(current) = moved_to_past {
+                if let Some(page) = next.ask_page(
+                    Band::Bucket(bucket_of(current.line)),
+                    Select::AtOrAfter(current),
+                    Op::Validate,
+                ) {
+                    pages.push(page);
+                }
+            }
+            if let Some(current) = evicted {
+                let target_bucket = bucket_of(next.first);
+                if next.found.past.in_range(target_bucket) {
+                    if let Some(page) = next.ask_page(
+                        Band::Bucket(target_bucket),
+                        Select::AtOrAfter(current),
+                        Op::Validate,
+                    ) {
+                        pages.push(page);
+                    }
+                } else if next.found.zone_total > 0 {
+                    if let Some(page) = next.ask_page(
+                        Band::Zone { from: new_edge },
+                        Select::AtOrAfter(current),
+                        Op::Validate,
+                    ) {
+                        pages.push(page);
+                    }
+                } else if let Some(oldest) = next.found.past.oldest_nonempty() {
+                    if let Some(page) = next.ask_page(
+                        Band::Bucket(oldest),
+                        Select::Oldest,
+                        Op::Select { reveal: false },
+                    ) {
+                        pages.push(page);
+                    }
+                }
+            }
+        }
+        if next.found.current.is_some() && next.found.has_current() {
+            next.found.refresh_newer();
+        }
+        Change {
+            finding: next,
+            reveal: None,
+            pages,
+        }
+    }
+}
+
+

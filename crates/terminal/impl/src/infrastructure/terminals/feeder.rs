@@ -810,18 +810,18 @@ impl Feeder {
                 // chunks.
                 let _ = self.inbox.send(Inbound::View(scanned));
             }
-            views::Effect::Rescan { view, rescan } => {
+            views::Effect::Page { view, page } => {
                 let Some(screen) = &mut self.screen else {
                     return;
                 };
-                let rescanned = views::Event::Rescanned {
+                let scanned = page.read(screen);
+                let event = views::Event::Paged {
                     view,
-                    attempt: rescan.attempt,
-                    from: rescan.from,
-                    hits: rescan.read(screen).hits,
+                    page,
+                    scanned,
                 };
                 // Before the screen's change that asked it draws.
-                queue.push_front(Step::Views(rescanned));
+                queue.push_front(Step::Views(event));
             }
             views::Effect::Found { view, findings } => {
                 self.tell(view, Out::Found { view, findings })
@@ -851,8 +851,22 @@ impl Feeder {
         let rows = usize::from(draw.rows);
         let (top, count) = frame::window(&screen.view_at(cols), seated.viewport, rows);
         screen.show(draw.view.0, cols, top, count);
+        let visible_lines = {
+            let view = screen.view_at(cols);
+            let start = view.index_of(top).min(view.held());
+            let first = view.rows(start..(start + 1).min(view.held())).next().map(|row| row.id.line);
+            let last = view
+                .rows(start + count.saturating_sub(1)..(start + count).min(view.held()))
+                .last()
+                .map(|row| row.id.line);
+            first.zip(last)
+        };
+        let found_highlights = match (draw.found.as_deref(), visible_lines) {
+            (Some(found), Some((first, last))) => found.shown(screen, first..=last),
+            _ => Vec::new(),
+        };
         let overlay = Overlay {
-            found: draw.found.as_deref(),
+            found: Some(&found_highlights),
             highlights: &draw.highlights,
             cursor: draw.cursor,
             preedit: draw.preedit.as_deref(),

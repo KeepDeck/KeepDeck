@@ -4,7 +4,7 @@ import { closed, FIND_BAR, findBarKey, findBarView, givesBack, heard, opened, pr
 
 /** The `asked`th Find counted: `count` hits, `current` the one it stands on. */
 function counted(asked: number, count: number, over: Partial<Extract<Findings, { kind: "counted" }>> = {}): Findings {
-  return { kind: "counted", asked, query: "", count, current: count > 0 ? 1 : null, scanning: false, capped: false, ...over };
+  return { kind: "counted", asked, query: "", count, current: count > 0 ? 1 : null, scanning: false, ...over };
 }
 
 /** A bar open on `query`, typed, its Find answered with `count` hits. */
@@ -114,11 +114,11 @@ describe("what the find bar hears of its view's search", () => {
 describe("the find bar as it shows", () => {
   const counter = (bar: FindBar) => findBarView(bar)?.counter ?? null;
 
-  it("counts the current hit, 1 the newest, of all — 0 while none is current, 0/0 with none — with + while the history is read or past the cap", () => {
+  it("counts the current hit, 1 the newest, of all — 0 while none is current, 0/0 with none — with + while the history is read", () => {
     expect(counter(searching("x", 12, { current: 3 }))).toEqual({ text: "3/12", tone: "count" });
     expect(counter(searching("x", 12, { current: null }))).toEqual({ text: "0/12", tone: "count" });
     expect(counter(searching("x", 12, { current: 1, scanning: true }))).toEqual({ text: "1/12+", tone: "count" });
-    expect(counter(searching("x", 100_000, { current: 1, capped: true }))).toEqual({ text: "1/100000+", tone: "count" });
+    expect(counter(searching("x", 1_000_000, { current: 1 }))).toEqual({ text: "1/1000000", tone: "count" });
     expect(counter(searching("x", 0))).toEqual({ text: "0/0", tone: "count" });
   });
 

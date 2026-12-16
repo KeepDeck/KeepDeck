@@ -2,7 +2,6 @@
 import type { Refusal } from "./Refusal";
 
 /**
- * What a view's search tells the page: codes and numbers — the words are
- * the page's.
+ * What a view's search tells the page: codes and numbers, never words.
  */
-export type Findings = { "kind": "counted", asked: number, query: string, count: number, current: number | null, scanning: boolean, capped: boolean, } | { "kind": "refused", asked: number, query: string, refusal: Refusal, } | { "kind": "ended", asked: number, };
+export type Findings = { "kind": "counted", asked: number, query: string, count: number, current: number | null, scanning: boolean, } | { "kind": "refused", asked: number, query: string, refusal: Refusal, } | { "kind": "ended", asked: number, };

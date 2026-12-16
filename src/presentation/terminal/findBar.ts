@@ -184,15 +184,15 @@ const REFUSED: Record<Refusal, string> = { syntax: "Invalid pattern", tooBig: "P
 
 /** The counter: the current hit's place, 1 the newest, of the count — 0
  * while none is current, "0/0" with no hit — and "+" while the history is
- * still read or the oldest went past what a view keeps; "Scanning…" while
- * nothing is found yet; the refusal of a query the view cannot search. */
+ * still read; "Scanning…" while nothing is found yet; the refusal of a
+ * query the view cannot search. */
 function counter(bar: FindBar): FindBarView["counter"] {
   const { findings } = bar;
   if (bar.query === "" || findings === null) return null;
   if (findings.kind === "refused") return { text: REFUSED[findings.refusal], tone: "refused" };
-  const { count, current, scanning, capped } = findings;
+  const { count, current, scanning } = findings;
   if (count === 0 && scanning) return { text: "Scanning…", tone: "quiet" };
-  return { text: `${current ?? 0}/${count}${scanning || capped ? "+" : ""}`, tone: "count" };
+  return { text: `${current ?? 0}/${count}${scanning ? "+" : ""}`, tone: "count" };
 }
 
 /** `bar` as it shows: none while it is closed. */

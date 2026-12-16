@@ -269,7 +269,7 @@ describe("the terminal surface's holes, their text input", () => {
   });
 
   it("hands what its view says its search finds to the hole, nothing of another view's, and nothing once let go", () => {
-    const counted: Findings = { kind: "counted", asked: 1, query: "файл", count: 2, current: 1, scanning: false, capped: false };
+    const counted: Findings = { kind: "counted", asked: 1, query: "файл", count: 2, current: 1, scanning: false };
     told.tell({ kind: "found", view: 1, findings: counted });
     told.tell({ kind: "found", view: 2, findings: { kind: "ended", asked: 1 } });
     letGo();

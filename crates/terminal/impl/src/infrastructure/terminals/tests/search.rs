@@ -33,7 +33,6 @@ fn counted(query: &str, count: u32, current: Option<u32>, scanning: bool) -> Fin
         count,
         current,
         scanning,
-        capped: false,
     }
 }
 
@@ -251,8 +250,8 @@ fn a_view_let_go_while_its_find_reads_the_history_tells_nothing_more() {
     });
     assert_eq!(
         heard.last(),
-        Some(&found(counted("line", 4, Some(1), true))),
-        "the screen's lines, the history still to read"
+        Some(&found(counted("line", 32, Some(1), true))),
+        "the live zone (the screen and its bucket's history tail), the rest still to read"
     );
     // The page lets V go while the feeder is held at the second title: its
     // reading is still out.
