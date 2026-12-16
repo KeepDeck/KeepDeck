@@ -1,0 +1,98 @@
+use super::super::parts::parts_within;
+use super::prefix::{compose, read_record};
+use crate::lines::packed_record_block;
+use crate::record::*;
+
+#[test]
+fn real_block_parts_borrow_body_and_round_trip() {
+    let (raw, packed, lines) = packed_record_block();
+    let before = packed.clone();
+    let parts = record_parts(7, 42, &lines, &packed).expect("parts");
+
+    assert_eq!(parts.body().as_ptr(), packed.as_ptr());
+    assert_eq!(parts.body(), packed.as_slice());
+    let geometry = write_geometry(&lines).expect("geometry");
+    assert_eq!(parts.geometry(), geometry.as_slice());
+    let prefix = write_prefix(parts.descriptor()).expect("prefix");
+    assert_eq!(parts.prefix(), &prefix);
+    assert_eq!(parts.descriptor().id, 7);
+    assert_eq!(parts.descriptor().base, 42);
+    assert_eq!(
+        parts.descriptor().lines,
+        u16::try_from(lines.len()).expect("lines")
+    );
+    let raw_len = u32::from_le_bytes(packed[..4].try_into().expect("raw length word"));
+    assert_eq!(parts.descriptor().raw_len, raw_len);
+    assert_eq!(
+        parts.descriptor().packed_len,
+        u32::try_from(packed.len()).expect("packed length")
+    );
+    assert_eq!(parts.descriptor().geom_crc, crc32fast::hash(&geometry));
+    assert_eq!(parts.descriptor().body_crc, crc32fast::hash(&packed));
+
+    let file = compose(parts.prefix(), parts.geometry(), parts.body());
+    assert_eq!(
+        parts.descriptor().record_len,
+        u64::try_from(file.len()).expect("file length")
+    );
+    assert_eq!(read_record(&file, parts.descriptor()), Ok(raw));
+    assert_eq!(packed, before);
+}
+
+#[test]
+fn packed_shorter_than_size_word_is_size() {
+    let (_, packed, lines) = packed_record_block();
+    for len in 0..usize::try_from(LZ4_SIZE_LEN).expect("size word length") {
+        assert!(
+            matches!(
+                record_parts(7, 42, &lines, &packed[..len]),
+                Err(Error::Size)
+            ),
+            "length {len}"
+        );
+    }
+}
+
+#[test]
+fn declared_raw_len_above_limit_is_too_large() {
+    let (_, packed, lines) = packed_record_block();
+    let mut too_big = packed.clone();
+    too_big[..4].copy_from_slice(&(MAX_RAW_LEN + 1).to_le_bytes());
+    let before = too_big.clone();
+    assert!(matches!(
+        record_parts(7, 42, &lines, &too_big),
+        Err(Error::TooLarge)
+    ));
+    assert_eq!(too_big, before);
+}
+
+#[test]
+fn invalid_geometry_is_returned_and_input_is_unchanged() {
+    let (_, packed, mut lines) = packed_record_block();
+    lines[0].width = 0;
+    let before = packed.clone();
+    assert!(matches!(
+        record_parts(7, 42, &lines, &packed),
+        Err(Error::Geometry(0))
+    ));
+    assert_eq!(packed, before);
+}
+
+#[test]
+fn parts_within_uses_its_limit_and_leaves_input_unchanged() {
+    let (raw, packed, lines) = packed_record_block();
+    let raw_len = u32::from_le_bytes(packed[..4].try_into().expect("raw length word"));
+    let before = packed.clone();
+
+    let parts = parts_within(7, 42, &lines, &packed, raw_len).expect("at limit");
+    assert_eq!(parts.body().as_ptr(), packed.as_ptr());
+    let file = compose(parts.prefix(), parts.geometry(), parts.body());
+    assert_eq!(read_record(&file, parts.descriptor()), Ok(raw));
+
+    let lower = raw_len.checked_sub(1).expect("real raw length");
+    assert!(matches!(
+        parts_within(7, 42, &lines, &packed, lower),
+        Err(Error::TooLarge)
+    ));
+    assert_eq!(packed, before);
+}

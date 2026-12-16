@@ -41,7 +41,7 @@ impl Record {
     }
 }
 
-fn compose(prefix: &[u8], geometry: &[u8], packed: &[u8]) -> Vec<u8> {
+pub(super) fn compose(prefix: &[u8], geometry: &[u8], packed: &[u8]) -> Vec<u8> {
     let mut file = Vec::with_capacity(prefix.len() + geometry.len() + packed.len());
     file.extend_from_slice(prefix);
     file.extend_from_slice(geometry);
@@ -49,7 +49,7 @@ fn compose(prefix: &[u8], geometry: &[u8], packed: &[u8]) -> Vec<u8> {
     file
 }
 
-fn read_record(file: &[u8], descriptor: &Descriptor) -> Result<Vec<u8>, Error> {
+pub(super) fn read_record(file: &[u8], descriptor: &Descriptor) -> Result<Vec<u8>, Error> {
     let prefix = read_prefix(file, descriptor)?;
     let geometry_end = PREFIX_LEN
         .checked_add(usize::from(prefix.geom_len))
@@ -68,6 +68,22 @@ fn replaced_file(descriptor: &Descriptor, geometry: &[u8], packed: &[u8]) -> (De
     };
     let prefix = write_prefix(&replaced).expect("fresh prefix");
     (replaced, compose(&prefix, geometry, packed))
+}
+
+fn assert_replaced_rejected(first: &Record, geometry: &[u8], packed: &[u8]) {
+    let (replaced, file) = replaced_file(&first.descriptor, geometry, packed);
+    assert!(read_prefix(&file, &replaced).is_ok());
+    assert_eq!(&file[PREFIX_LEN..PREFIX_LEN + geometry.len()], geometry);
+    assert_eq!(&file[PREFIX_LEN + geometry.len()..], packed);
+    assert_eq!(file.len(), first.file.len());
+    assert_eq!(
+        read_prefix(&file, &first.descriptor),
+        Err(Error::WrongRecord)
+    );
+    assert_eq!(
+        read_record(&file, &first.descriptor),
+        Err(Error::WrongRecord)
+    );
 }
 
 fn arrival_pair() -> [Record; 2] {
@@ -170,25 +186,8 @@ fn body_substitution_is_rejected_by_descriptor_body_crc_before_decode() {
     assert_ne!(first.packed, second.packed);
     assert_ne!(first.descriptor.body_crc, second.descriptor.body_crc);
 
-    let (replaced, file) = replaced_file(&first.descriptor, &first.geometry, &second.packed);
-    assert!(read_prefix(&file, &replaced).is_ok());
-    assert_eq!(
-        &file[PREFIX_LEN..PREFIX_LEN + first.geometry.len()],
-        first.geometry.as_slice()
-    );
-    assert_eq!(
-        &file[PREFIX_LEN + first.geometry.len()..],
-        second.packed.as_slice()
-    );
-    assert_eq!(file.len(), first.file.len());
-    assert_eq!(
-        read_prefix(&file, &first.descriptor),
-        Err(Error::WrongRecord)
-    );
-    assert_eq!(
-        read_record(&file, &first.descriptor),
-        Err(Error::WrongRecord)
-    );
+    assert_ne!(first.geometry, second.geometry);
+    assert_replaced_rejected(&first, &first.geometry, &second.packed);
 }
 
 #[test]
@@ -201,25 +200,8 @@ fn geometry_substitution_is_rejected_at_descriptor_geometry_crc() {
     assert_ne!(first.geometry, second.geometry);
     assert_ne!(first.descriptor.geom_crc, second.descriptor.geom_crc);
 
-    let (replaced, file) = replaced_file(&first.descriptor, &second.geometry, &first.packed);
-    assert!(read_prefix(&file, &replaced).is_ok());
-    assert_eq!(
-        &file[PREFIX_LEN..PREFIX_LEN + second.geometry.len()],
-        second.geometry.as_slice()
-    );
-    assert_eq!(
-        &file[PREFIX_LEN + second.geometry.len()..],
-        first.packed.as_slice()
-    );
-    assert_eq!(file.len(), first.file.len());
-    assert_eq!(
-        read_prefix(&file, &first.descriptor),
-        Err(Error::WrongRecord)
-    );
-    assert_eq!(
-        read_record(&file, &first.descriptor),
-        Err(Error::WrongRecord)
-    );
+    assert_ne!(first.packed, second.packed);
+    assert_replaced_rejected(&first, &second.geometry, &first.packed);
 }
 
 #[test]
@@ -232,25 +214,8 @@ fn line_order_substitution_with_equal_lengths_fails_crc() {
     assert_ne!(first.raw, second.raw);
     assert_ne!(first.descriptor.body_crc, second.descriptor.body_crc);
 
-    let (replaced, file) = replaced_file(&first.descriptor, &first.geometry, &second.packed);
-    assert!(read_prefix(&file, &replaced).is_ok());
-    assert_eq!(
-        &file[PREFIX_LEN..PREFIX_LEN + first.geometry.len()],
-        first.geometry.as_slice()
-    );
-    assert_eq!(
-        &file[PREFIX_LEN + first.geometry.len()..],
-        second.packed.as_slice()
-    );
-    assert_eq!(file.len(), first.file.len());
-    assert_eq!(
-        read_prefix(&file, &first.descriptor),
-        Err(Error::WrongRecord)
-    );
-    assert_eq!(
-        read_record(&file, &first.descriptor),
-        Err(Error::WrongRecord)
-    );
+    assert_ne!(first.packed, second.packed);
+    assert_replaced_rejected(&first, &first.geometry, &second.packed);
 }
 
 #[test]
@@ -258,14 +223,7 @@ fn substituted_undecodable_body_is_rejected_before_unpack() {
     let [first, second] = arrival_pair();
     let mut broken = second.packed.clone();
     broken[4..].fill(0xff);
-    let (replaced, file) = replaced_file(&first.descriptor, &first.geometry, &broken);
-    assert!(read_prefix(&file, &replaced).is_ok());
-    assert_eq!(
-        read_prefix(&file, &first.descriptor),
-        Err(Error::WrongRecord)
-    );
-    assert_eq!(
-        read_record(&file, &first.descriptor),
-        Err(Error::WrongRecord)
-    );
+    assert_ne!(broken, first.packed);
+    assert_ne!(broken, second.packed);
+    assert_replaced_rejected(&first, &first.geometry, &broken);
 }

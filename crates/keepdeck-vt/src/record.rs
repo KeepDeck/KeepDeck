@@ -14,8 +14,10 @@ const PREFIX_CRC_AT: usize = 44;
 
 mod body;
 mod geometry;
+mod parts;
 pub use body::read_body;
 pub use geometry::{read_geometry, write_geometry, Geometry, GeometryLine};
+pub use parts::{record_parts, Parts};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -25,6 +27,7 @@ pub enum Error {
     Reserved,
     PrefixCrc,
     Size,
+    TooLarge,
     Range,
     WrongRecord,
     GeometryCrc,
