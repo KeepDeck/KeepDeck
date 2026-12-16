@@ -368,8 +368,13 @@ impl Finding {
     fn add_counts(next: &mut Finding, counts: &[(LineNo, u32)]) {
         let first = next.first;
         let edge = next.found.edge;
+        let limit = next.pass.as_ref().map(|pass| pass.next);
         for &(line, amount) in counts {
-            if line < first || line >= edge || amount == 0 {
+            if line < first
+                || line >= edge
+                || amount == 0
+                || limit.is_some_and(|limit| line > limit)
+            {
                 continue;
             }
             let bucket = bucket_of(line);

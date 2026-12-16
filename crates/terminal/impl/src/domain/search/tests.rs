@@ -948,6 +948,75 @@ fn eviction_of_a_partial_bucket_during_a_wipe_pass_counts_once() {
     );
 }
 
+fn bucket_round_trip_late_chunk(search: &mut Driven, chunk: &Chunk, scanned: &Scanned) {
+    let before = bucket_base(History::of(&search.em).live);
+    search.em.resize(20, 100);
+    let moved = search.moved(b"");
+    search.take(moved);
+    let smaller = bucket_base(History::of(&search.em).live);
+    assert!(smaller < before, "the edge entered the lower bucket");
+    search.em.resize(20, 4);
+    let moved = search.moved(b"");
+    search.take(moved);
+    let returned = bucket_base(History::of(&search.em).live);
+    assert_eq!(returned, before, "the edge returned to the same bucket");
+
+    let change = search
+        .finding
+        .scanned(chunk.attempt, scanned)
+        .expect("its own chunk");
+    search.take(change);
+    search.drain();
+    let expected = raw_hits(&mut search.em, "alpha", PLAIN);
+    assert_eq!(
+        search.counted(),
+        (expected.len() as u32, Some(1), false)
+    );
+    assert_eq!(search.current(), expected.last().copied());
+}
+
+#[test]
+fn a_chunk_read_before_a_bucket_leaves_and_returns_counts_only_the_unread_lines() {
+    let mut em = emulator(20, 4);
+    feed(&mut em, vec!["alpha"; 500].join("\r\n").as_bytes());
+    em.close_frame();
+    let attempt = Attempt::default().next();
+    let find = Finding::find(1, "alpha", PLAIN, attempt, History::of(&em));
+    let mut search = Driven {
+        em,
+        finding: find.finding.clone(),
+        last: attempt,
+        revealed: Vec::new(),
+        pages_seen: 0,
+        max_page_hits: 0,
+    };
+    search.take(find);
+    let (finding, chunk) = search.finding.chunk().expect("the history chunk");
+    search.finding = finding;
+    let scanned = chunk.read(&mut search.em);
+    bucket_round_trip_late_chunk(&mut search, &chunk, &scanned);
+}
+
+#[test]
+fn a_chunk_read_before_a_bucket_leaves_and_returns_after_a_wipe_counts_only_the_unread_lines() {
+    let mut em = emulator(20, 4);
+    em.set_history_limit(100_000);
+    let text = (0..500)
+        .map(|i| format!("alpha {i}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    feed(&mut em, text.as_bytes());
+    em.close_frame();
+    let mut search = Driven::find(em, "alpha", PLAIN);
+    let redraw = [REDRAW, text.as_bytes()].concat();
+    let change = search.moved(&redraw);
+    search.take(change);
+    let (finding, chunk) = search.finding.chunk().expect("the wipe chunk");
+    search.finding = finding;
+    let scanned = chunk.read(&mut search.em);
+    bucket_round_trip_late_chunk(&mut search, &chunk, &scanned);
+}
+
 #[test]
 fn eviction_during_the_first_pass_counts_each_line_once() {
     let mut em = emulator(20, 4);
