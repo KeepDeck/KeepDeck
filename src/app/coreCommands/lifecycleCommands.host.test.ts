@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { act } from "react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -427,6 +427,35 @@ describe("the agents' lifecycle commands, on the host", () => {
   });
 
   describe("a mail address", () => {
+    it("nudges the same process and serves each letter once when the session folder disappears", async () => {
+      const d = await open();
+      const { paneId: sender } = await d.agentUp();
+      const folder = join(host().work, "temporary");
+      mkdirSync(folder);
+      const team = await d.teamUp("temporary", { kind: "existing", cwd: folder });
+      const reader = await d.memberUp(team, "lead");
+      const session = d.session(reader);
+      expect(d.launches(reader)).toMatchObject([{ cwd: folder }]);
+      const send = asAgent(d, sender);
+      const read = asAgent(d, reader);
+      answered(await read("mail.inbox", {})); // collect the team briefing
+
+      // A CLI may still accept input while it can no longer spawn a hook in
+      // this directory. The terminal points it to the independent MCP door.
+      renameSync(folder, join(host().work, "moved"));
+      for (const body of ["first letter", "second letter"]) {
+        answered(await send("mail.send", { to: `lead@${team}`, kind: "note", body }));
+      }
+      await until("the terminal points to the inbox", () => d.output(reader).includes("mail.inbox"));
+      expect(d.output(reader)).not.toMatch(/first letter|second letter/);
+      expect(answered(await read("mail.inbox", {}))).toMatchObject({
+        messages: [{ body: "first letter" }, { body: "second letter" }],
+        waiting: 0,
+      });
+      expect(answered(await read("mail.inbox", {}))).toMatchObject({ messages: [], waiting: 0 });
+      expect(d.session(reader)).toBe(session);
+    });
+
     it("is a seat: another team's member is reached by its seat and that team's id, and a team's name or a pane's id names nobody", async () => {
       const d = await open();
       const { paneId: lead } = await d.agentUp();
