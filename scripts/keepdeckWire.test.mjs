@@ -24,6 +24,14 @@ describe("parseBridge", () => {
     expect(parseBridge(JSON.stringify({ ...BRIDGE, v: 3 }))).toEqual(BRIDGE);
   });
 
+  it("never resolves a bridge address against the agent's working directory", () => {
+    for (const key of ["dir", "socket"]) {
+      for (const value of ["relative", "./bridge", "../s", 1]) {
+        expect(parseBridge(JSON.stringify({ ...BRIDGE, [key]: value })), key).toBeNull();
+      }
+    }
+  });
+
   it("is absent, not half-armed, when anything is missing or unreadable", () => {
     for (const raw of [undefined, "", "not json", "null", JSON.stringify({ ...BRIDGE, socket: "" })]) {
       expect(parseBridge(raw)).toBeNull();

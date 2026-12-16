@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 // The Mod exactly as claude loads it — plain JS beside its copy of the wire.
 import { register } from "../resources/keepdeck-mod/hooks/register.js";
@@ -346,7 +346,7 @@ describe("KeepDeck's claude Mod", () => {
     const mod = loaded();
     const run = mod.$.process.run;
     mod.$.process.run = async (argv, options?: { cwd?: string }) => {
-      if (!options?.cwd || !isAbsolute(options.cwd)) throw new Error("session directory gone");
+      if (options?.cwd !== BRIDGE.dir) throw new Error("expected the pane's bridge directory");
       return run(argv);
     };
     await mod.fire("session.start", {});
