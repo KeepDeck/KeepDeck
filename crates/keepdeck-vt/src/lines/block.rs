@@ -175,16 +175,6 @@ impl<'a> Sections<'a> {
         let layout_len = word(5)?;
         let offsets_len = styles.checked_mul(4)?;
         let ends_len = lines.checked_mul(ENDS_LINE_LEN)?;
-        let total = HEAD
-            .checked_add(offsets_len)?
-            .checked_add(palette_len)?
-            .checked_add(ends_len)?
-            .checked_add(text_len)?
-            .checked_add(runs_len)?
-            .checked_add(layout_len)?;
-        if total != body.len() {
-            return None;
-        }
         let mut at = HEAD;
         let offsets = cut(body, &mut at, offsets_len)?;
         let palette = cut(body, &mut at, palette_len)?;

@@ -157,37 +157,31 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
     );
     assert_eq!(check_sections(&bytes_with_runs, 2), Ok(()));
 
+    let accepted = raw(
+        3,
+        0,
+        &[],
+        &[],
+        &[[0, 0, 0], [0, 0, 0], [1, 1, 1]],
+        b"x",
+        b"r",
+        b"l",
+    );
+    assert_eq!(check_sections(&accepted, 3), Ok(()));
+    for (stream, decreasing) in [
+        (0, [[1, 0, 0], [0, 0, 0], [1, 1, 1]]),
+        (1, [[0, 1, 0], [0, 0, 0], [1, 1, 1]]),
+        (2, [[0, 0, 1], [0, 0, 0], [1, 1, 1]]),
+    ] {
+        let bad = raw(3, 0, &[], &[], &decreasing, b"x", b"r", b"l");
+        assert_eq!(
+            check_sections(&bad, 3),
+            Err(SectionError::Ends),
+            "stream {stream}"
+        );
+    }
+
     for bad in [
-        raw(
-            2,
-            2,
-            &[0, 1],
-            b"ab",
-            &[[1, 1, 1], [0, 1, 1]],
-            b"x",
-            b"r",
-            b"l",
-        ),
-        raw(
-            2,
-            2,
-            &[0, 1],
-            b"ab",
-            &[[0, 1, 0], [1, 0, 1]],
-            b"x",
-            b"r",
-            b"l",
-        ),
-        raw(
-            2,
-            2,
-            &[0, 1],
-            b"ab",
-            &[[0, 0, 1], [1, 1, 0]],
-            b"x",
-            b"r",
-            b"l",
-        ),
         raw(
             2,
             2,
