@@ -1354,6 +1354,29 @@ fn a_relocate_in_an_archived_workspace_is_refused_whether_it_finds_a_root_team_o
     }
 }
 
+#[test]
+fn two_relocates_asked_before_the_root_s_team_is_made_both_land_on_the_one_the_first_makes() {
+    let mut facts = deck();
+    let workspace = &mut facts.workspaces[0];
+    workspace.teams.retain(|row| row.id != team("r"));
+    workspace.panes.truncate(2);
+    let mut sim = Sim::booted_with(facts, Vec::new());
+    sim.drive();
+    let first = sim.intent(Intent::Relocate { workspace: ws(), pane: PaneId(1), root: team("root-a"), role: None });
+    let second = sim.intent(Intent::Relocate { workspace: ws(), pane: PaneId(2), root: team("root-b"), role: None });
+    let moves: Vec<Cmd> = sim.pending_matching(is_move).into_iter().map(|due| due.cmd).collect();
+    assert_eq!(
+        moves,
+        [1, 2].map(|pane| Cmd::MovePane { workspace: ws(), pane: PaneId(pane), to: team("root-a"), new_root: true, role: None }),
+        "the second made by whichever lands first"
+    );
+    sim.apply(is_move);
+    assert!(matches!(sim.answer(first), Some(Answer::Accepted { .. })));
+    assert!(matches!(sim.answer(second), Some(Answer::Accepted { .. })));
+    assert!(!sim.state.world.teams.contains_key(&team("root-b")), "one root's team");
+    assert!([1, 2].iter().all(|&pane| sim.state.world.panes[&PaneId(pane)].team == team("root-a")));
+}
+
 /// Every door answers but a fork's hook, which never comes back — no answer,
 /// no end — and every timer fires, the hook's deadline among them.
 fn settle_with_a_hung_hook(sim: &mut Sim) {

@@ -405,17 +405,27 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
                 .iter()
                 .find(|(_, team)| team.workspace == workspace && matches!(&team.at, TeamAt::Attached { cwd, .. } if *cwd == ws_cwd))
                 .map(|(id, _)| id.clone());
+            // A root's team a move asked before is making yet is the root's
+            // team too: made by whichever of them lands first.
+            let making = state.ops.values().find_map(|op| match &op.kind {
+                Kind::Relocate(relocate) if relocate.new_root && op.ask.is_some() && op.workspace == workspace => Some(relocate.to.clone()),
+                _ => None,
+            });
             // The root's team it lands on is asked of as any landing; one it
             // would mint, as a Fork onto a new team asks of the workspace.
-            let blocked = match &existing_root {
-                Some(team) => landing_blocked(state, &workspace, team),
-                None if id_taken(state, &root) => Some(Refusal::Busy),
-                None => workspace_refusal(state, &workspace),
+            let blocked = match (&existing_root, &making) {
+                (Some(team), _) => landing_blocked(state, &workspace, team),
+                (None, None) if id_taken(state, &root) => Some(Refusal::Busy),
+                (None, _) => workspace_refusal(state, &workspace),
             };
             if let Some(refusal) = blocked {
                 return refuse(fx, ask, refusal);
             }
-            let relocate = create::Relocate::new(pane, from, existing_root.clone().unwrap_or(root), existing_root.is_none(), role);
+            let (to, new_root) = match existing_root {
+                Some(team) => (team, false),
+                None => (making.unwrap_or(root), true),
+            };
+            let relocate = create::Relocate::new(pane, from, to, new_root, role);
             let id = state.mint_op();
             state.ops.insert(id, Op::new(workspace, ask, false, Kind::Relocate(relocate)));
         }
