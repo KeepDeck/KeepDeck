@@ -90,11 +90,8 @@ fn set_word(body: &mut [u8], at: usize, value: u32) {
     body[at * 4..(at + 1) * 4].copy_from_slice(&value.to_le_bytes());
 }
 
-fn walk(body: &[u8], lines: usize) -> Result<(), SectionError> {
-    let sections = super::super::Sections::of(body).ok_or(SectionError::Length)?;
-    if sections.lines == 0 || sections.lines != lines {
-        return Err(SectionError::Lines);
-    }
+fn walk_isolated(body: &[u8]) -> Result<(), SectionError> {
+    let sections = super::super::Sections::of(body).expect("a structurally valid body");
     walk_lines(&sections, |_, _, _| Ok(()))
 }
 
@@ -142,38 +139,42 @@ fn zero_styles_need_an_empty_palette_and_offsets_must_cover_it() {
 
 #[test]
 fn lengths_lines_and_overflow_are_checked_before_slicing() {
-    let base = valid_two_lines();
-    assert_eq!(walk(&base, 2), Ok(()));
-    assert_eq!(walk(&base, 1), Err(SectionError::Lines));
+    let base = raw(2, 0, &[], &[], &[[1, 0, 0], [2, 0, 0]], b"xy", b"", b"");
+    let cells = |index: usize| [1_u32, 1].get(index).copied();
+    assert_eq!(check_sections(&base, 2, cells), Ok(()));
+    assert_eq!(check_sections(&base, 1, cells), Err(SectionError::Lines));
 
     for len in 0..base.len() {
         assert_eq!(
-            walk(&base[..len], 2),
+            check_sections(&base[..len], 2, cells),
             Err(SectionError::Length),
             "section cut at {len}"
         );
     }
     let mut extra = base.clone();
     extra.push(0);
-    assert_eq!(walk(&extra, 2), Err(SectionError::Length));
+    assert_eq!(check_sections(&extra, 2, cells), Err(SectionError::Length));
 
     for word in 0..6 {
         let mut bad = base.clone();
         set_word(&mut bad, word, u32::MAX);
         assert_eq!(
-            walk(&bad, 2),
+            check_sections(&bad, 2, cells),
             Err(SectionError::Length),
             "word {word} overflows the section end"
         );
     }
     let zero_lines = raw(0, 0, &[], &[], &[], b"", b"", b"");
-    assert_eq!(walk(&zero_lines, 0), Err(SectionError::Lines));
+    assert_eq!(
+        check_sections(&zero_lines, 0, cells),
+        Err(SectionError::Lines)
+    );
 }
 
 #[test]
 fn ends_are_three_monotone_sequences_with_exact_bounds() {
     let base = valid_two_lines();
-    assert_eq!(walk(&base, 2), Ok(()));
+    assert_eq!(walk_isolated(&base), Ok(()));
     let bytes_with_runs = raw(
         2,
         0,
@@ -184,7 +185,7 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
         b"\xff",
         b"\xfe",
     );
-    assert_eq!(walk(&bytes_with_runs, 2), Ok(()));
+    assert_eq!(walk_isolated(&bytes_with_runs), Ok(()));
 
     let accepted = raw(
         3,
@@ -196,14 +197,18 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
         b"r",
         b"l",
     );
-    assert_eq!(walk(&accepted, 3), Ok(()));
+    assert_eq!(walk_isolated(&accepted), Ok(()));
     for (stream, decreasing) in [
         (0, [[1, 0, 0], [0, 0, 0], [1, 1, 1]]),
         (1, [[0, 1, 0], [0, 0, 0], [1, 1, 1]]),
         (2, [[0, 0, 1], [0, 0, 0], [1, 1, 1]]),
     ] {
         let bad = raw(3, 0, &[], &[], &decreasing, b"x", b"r", b"l");
-        assert_eq!(walk(&bad, 3), Err(SectionError::Ends), "stream {stream}");
+        assert_eq!(
+            walk_isolated(&bad),
+            Err(SectionError::Ends),
+            "stream {stream}"
+        );
     }
 
     let (offsets, palette) = style_palette(2);
@@ -269,7 +274,7 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
             b"l",
         ),
     ] {
-        assert_eq!(walk(&bad, 2), Err(SectionError::Ends));
+        assert_eq!(walk_isolated(&bad), Err(SectionError::Ends));
     }
 }
 
@@ -427,7 +432,7 @@ fn the_shared_line_walk_passes_index_borrowed_parts_and_styles_without_semantics
 #[test]
 fn runs_past_the_second_lines_cells_report_line_one() {
     let (offsets, palette) = style_palette(1);
-    let runs = b"\x00\x02\x00\x00\x02\x00";
+    let runs = b"\x00\x02\x00\x00\x01\x00";
     let body = raw(
         2,
         1,
@@ -438,14 +443,16 @@ fn runs_past_the_second_lines_cells_report_line_one() {
         runs,
         b"",
     );
-    assert_eq!(
-        check_sections(&body, 2, |index| match index {
-            0 => Some(2),
-            1 => Some(1),
-            _ => None,
-        }),
-        Err(SectionError::Line(1))
-    );
+    let cells = |index: usize| [4_u32, 1].get(index).copied();
+    assert_eq!(check_sections(&body, 2, cells), Ok(()));
+
+    let mut bad = body.clone();
+    let runs_at = crate::lines::HEAD + offsets.len() * 4 + palette.len() + 2 * 12 + b"longx".len();
+    assert_eq!(bad[runs_at + 4], 1);
+    bad[runs_at + 4] = 2;
+    assert_eq!(&bad[..runs_at + 4], &body[..runs_at + 4]);
+    assert_eq!(&bad[runs_at + 5..], &body[runs_at + 5..]);
+    assert_eq!(check_sections(&bad, 2, cells), Err(SectionError::Line(1)));
 }
 
 #[test]
@@ -462,8 +469,14 @@ fn missing_cell_count_is_an_error_and_the_walk_is_not_truncated() {
         runs,
         b"",
     );
+    let cells = [1_u32, 1];
     assert_eq!(
-        check_sections(&body, 2, |index| (index == 0).then_some(2)),
+        check_sections(&body, 2, |index| cells.get(index).copied()),
+        Ok(())
+    );
+    let cells = [1_u32];
+    assert_eq!(
+        check_sections(&body, 2, |index| cells.get(index).copied()),
         Err(SectionError::Line(1))
     );
 }
