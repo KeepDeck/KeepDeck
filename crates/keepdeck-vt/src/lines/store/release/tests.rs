@@ -1,12 +1,14 @@
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use super::{ReleaseReady, ReleaseRefusal};
 use crate::lines::block::tests::{index_owners, packed_owner};
 use crate::lines::pack::unpack_count;
-use crate::lines::store::tests::{close_reprint, row_of, SPILL};
+use crate::lines::store::tests::{close_reprint, line_texts, row_of, scanned, SPILL};
+use crate::lines::store::ScanStop;
 use crate::lines::tests::{pack_all, printed};
-use crate::lines::{Closed, LineNo, LineStore};
-use crate::record::prepare_spill;
+use crate::lines::{Closed, LineNo, LineStore, Need, Toward};
+use crate::record::{load, prepare_spill};
 use crate::{Cell, Finished, Reserve, Row};
 
 fn simple_row(number: u64, cells: usize) -> Row {
@@ -27,7 +29,17 @@ fn cells_for(number: u64) -> usize {
     }
 }
 
-fn store_of_rows(width: usize, mut line: impl FnMut(u64) -> (Vec<Row>, Option<u32>)) -> LineStore {
+struct Sections {
+    prefix: Vec<u8>,
+    geometry: Vec<u8>,
+    body: Vec<u8>,
+}
+
+fn accepted_store_sections(
+    width: usize,
+    mut line: impl FnMut(u64) -> (Vec<Row>, Option<u32>),
+    reserve: Reserve,
+) -> (LineStore, Sections) {
     let mut store = LineStore::new(usize::MAX, width);
     for number in 0..256 {
         let (rows, arrival) = line(number);
@@ -35,13 +47,25 @@ fn store_of_rows(width: usize, mut line: impl FnMut(u64) -> (Vec<Row>, Option<u3
     }
     pack_all(&mut store);
     let job = store
-        .take_spill_job(SPILL, 0)
+        .take_spill_job(reserve, 0)
         .expect("a packed block to spill");
     let prepared = prepare_spill(&job).expect("the spill prepares");
+    let sections = {
+        let parts = prepared.parts();
+        Sections {
+            prefix: parts.prefix().to_vec(),
+            geometry: parts.geometry().to_vec(),
+            body: parts.body().to_vec(),
+        }
+    };
     let receipt = prepared.confirm();
     assert_eq!(store.finish_spill(receipt), Finished::Accepted);
     drop(job);
-    store
+    (store, sections)
+}
+
+fn store_of_rows(width: usize, line: impl FnMut(u64) -> (Vec<Row>, Option<u32>)) -> LineStore {
+    accepted_store_sections(width, line, SPILL).0
 }
 
 fn simple_accepted() -> LineStore {
@@ -228,4 +252,191 @@ fn complex_lines_refuse_the_record() {
         (rows, Some(1))
     });
     assert_eq!(rows.check_release(SPILL, 0), Err(ReleaseRefusal::Rows));
+}
+
+#[test]
+fn release_body_drops_packed_until_a_verified_read_restores_it() {
+    let reserve = Reserve {
+        session: 196,
+        generation: 197,
+        id: 198,
+    };
+    let (mut store, sections) = accepted_store_sections(
+        8,
+        |number| (vec![simple_row(number, cells_for(number))], Some(1)),
+        reserve,
+    );
+    let made = store.blocks[0].made;
+    let expected_scan = scanned(&mut store);
+    let expected_rows = line_texts(&store, 8);
+    let weak = Arc::downgrade(packed_owner(&store.blocks[0]).expect("packed owner"));
+    assert!(weak.upgrade().is_some());
+
+    let ready = store
+        .release_body(reserve, 0)
+        .expect("the simple record releases");
+    assert_eq!(ready, ReleaseReady { made, max_cells: 7 });
+    assert!(
+        weak.upgrade().is_none(),
+        "the original Packed has no strong owner"
+    );
+    assert!(
+        store.cache.get(made).is_none(),
+        "the cache has no source body"
+    );
+
+    let mut called = 0;
+    let flow = store.scan(0, Toward::Newer, &mut |_, _| {
+        called += 1;
+        ControlFlow::Continue(())
+    });
+    assert_eq!(
+        flow,
+        ControlFlow::Break(ScanStop::Need {
+            need: Need { reserve },
+            from: LineNo(0),
+            toward: Toward::Newer,
+        })
+    );
+    assert_eq!(called, 0, "the visitor sees no line from a missing body");
+
+    let mut rows = Vec::new();
+    let mut starts = Vec::new();
+    let mut walk = store.rows_from(0, 8);
+    assert_eq!(
+        walk.next_line(&mut rows, &mut starts),
+        Err(Need { reserve })
+    );
+    assert!(rows.is_empty() && starts.is_empty());
+    assert_eq!(
+        walk.next_line(&mut rows, &mut starts),
+        Err(Need { reserve })
+    );
+    assert!(
+        rows.is_empty() && starts.is_empty(),
+        "the walk did not advance on a miss"
+    );
+
+    let job = store
+        .take_read_job(reserve)
+        .expect("released record read job");
+    let done = load(job, &sections.prefix, &sections.geometry, &sections.body)
+        .expect("the original sections verify");
+    let before_unpack = unpack_count();
+    assert_eq!(store.finish_read(done), Finished::Installed);
+    assert_eq!(scanned(&mut store), expected_scan);
+    assert_eq!(line_texts(&store, 8), expected_rows);
+    assert_eq!(unpack_count(), before_unpack, "the verified body is reused");
+
+    store.cache.forget(made);
+    let flow = store.scan(0, Toward::Newer, &mut |_, _| ControlFlow::Continue(()));
+    assert_eq!(
+        flow,
+        ControlFlow::Break(ScanStop::Need {
+            need: Need { reserve },
+            from: LineNo(0),
+            toward: Toward::Newer,
+        })
+    );
+    let mut walk = store.rows_from(0, 8);
+    assert_eq!(
+        walk.next_line(&mut Vec::new(), &mut Vec::new()),
+        Err(Need { reserve })
+    );
+}
+
+#[test]
+fn release_body_drops_every_fragment_owner_and_keeps_the_shared_index() {
+    let mut store = split_store();
+    let made = store.blocks[0].made;
+    assert_eq!(store.blocks[2].made, made);
+    assert_eq!(index_owners(&store.blocks[0]), Some(2));
+    let first = Arc::downgrade(packed_owner(&store.blocks[0]).expect("first fragment owner"));
+    let second = Arc::downgrade(packed_owner(&store.blocks[2]).expect("second fragment owner"));
+
+    assert!(store.release_body(SPILL, 0).is_ok());
+    assert!(
+        first.upgrade().is_none(),
+        "the first fragment dropped its owner"
+    );
+    assert!(
+        second.upgrade().is_none(),
+        "the second fragment dropped its owner"
+    );
+    assert!(store.cache.get(made).is_none());
+    assert_eq!(index_owners(&store.blocks[0]), Some(2));
+    store.check().expect("the store stays valid");
+}
+
+#[test]
+fn a_released_missing_body_does_not_pull_cut_or_transfer() {
+    let reserve = Reserve {
+        session: 202,
+        generation: 203,
+        id: 204,
+    };
+    let (mut store, _) = accepted_store_sections(
+        8,
+        |number| (vec![simple_row(number, cells_for(number))], Some(1)),
+        reserve,
+    );
+    let made = store.blocks[0].made;
+    store.release_body(reserve, 0).expect("the record releases");
+    let lines = store.lines();
+    let rows = store.rows_at(8);
+    let high = store.high();
+
+    assert!(store.pull().is_none());
+    assert!(store.split_last(1).is_none());
+    assert_eq!(store.lines(), lines);
+    assert_eq!(store.rows_at(8), rows);
+    assert_eq!(store.high(), high);
+
+    let mut dest = LineStore::new(usize::MAX, 8);
+    assert!(!dest.push_stored(&store.blocks[0], 0, 42, 8));
+    assert_eq!(dest.lines(), 0);
+    assert_eq!(dest.rows_at(8), 0);
+    assert!(store.cache.get(made).is_none());
+    store.check().expect("the store stays valid");
+}
+
+#[test]
+fn a_refused_release_keeps_the_packed_owner() {
+    let reserve = Reserve {
+        session: 199,
+        generation: 200,
+        id: 201,
+    };
+    let (mut store, _) = accepted_store_sections(
+        8,
+        |number| (vec![simple_row(number, cells_for(number))], Some(1)),
+        reserve,
+    );
+    let made = store.blocks[0].made;
+    let expected = scanned(&mut store);
+    let body = store
+        .cache
+        .get(made)
+        .expect("the scan cached the body")
+        .as_ptr();
+    let weak = Arc::downgrade(packed_owner(&store.blocks[0]).expect("packed owner"));
+    let job = store.take_read_job(reserve).expect("an active read");
+
+    assert_eq!(
+        store.release_body(reserve, 0),
+        Err(ReleaseRefusal::ReadActive)
+    );
+    assert!(
+        weak.upgrade().is_some(),
+        "the refusal keeps the packed owner"
+    );
+    assert_eq!(
+        store.cache.get(made).map(|body| body.as_ptr()),
+        Some(body),
+        "the refusal keeps the cache entry"
+    );
+    assert!(store.cancel_read(job));
+    assert_eq!(scanned(&mut store), expected);
+    assert!(store.release_body(reserve, 0).is_ok());
+    assert!(weak.upgrade().is_none());
 }

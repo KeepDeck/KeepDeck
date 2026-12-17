@@ -66,7 +66,6 @@ struct Attempt {
 }
 
 impl Attempt {
-    #[allow(dead_code)]
     fn is_on(&self, made: u64, reserve: Reserve) -> bool {
         self.made == made && self.reserve == reserve
     }
@@ -186,7 +185,6 @@ pub(super) struct Spill {
 }
 
 impl Spill {
-    #[allow(dead_code)]
     pub(super) fn is_on(&self, made: u64, reserve: Reserve) -> bool {
         self.identity.is_on(made, reserve)
     }
@@ -197,7 +195,6 @@ pub(super) struct Read {
 }
 
 impl Read {
-    #[allow(dead_code)]
     pub(super) fn is_on(&self, made: u64, reserve: Reserve) -> bool {
         self.identity.is_on(made, reserve)
     }

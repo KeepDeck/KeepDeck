@@ -186,16 +186,22 @@ impl Block {
     }
 
     /// A borrowed source of this block's bytes for the cache.
-    pub(super) fn source(&self) -> Source<'_> {
+    pub(super) fn source(&self) -> Result<Source<'_>, Need> {
         match &self.content {
-            Content::Plain { body, .. } => body.source(),
-            Content::Recorded { held, .. } => Source::Packed(&held.packed.bytes),
+            Content::Plain { body, .. } => Ok(body.source()),
+            Content::Recorded { index, held } => held.source(index.recorded.reserve),
         }
     }
 
-    /// The original body source, or the need to load it.
-    pub(super) fn read_source(&self) -> Result<Source<'_>, Need> {
-        Ok(self.source())
+    /// Releases this block's body when its record has exactly `reserve`.
+    pub(super) fn release_body(&mut self, reserve: Reserve) -> bool {
+        match &mut self.content {
+            Content::Recorded { index, held } if index.recorded.reserve == reserve => {
+                held.release_body();
+                true
+            }
+            _ => false,
+        }
     }
 
     fn packed_plain(&self) -> Option<(&[LineHeader], &Arc<Packed>)> {
@@ -236,7 +242,6 @@ impl Block {
     }
 
     /// Whether every original line of this recorded block arrived in one row.
-    #[allow(dead_code)]
     pub(super) fn arrival_is_ones(&self) -> bool {
         match &self.content {
             Content::Recorded { index, .. } => matches!(index.arrival, Arrival::Ones),
@@ -518,7 +523,7 @@ impl Block {
 
     /// Counts the held lines in `self.front..self.end` at `width`, updating
     /// their rows and the block's row sum.
-    pub(super) fn recount(&mut self, width: usize, cache: &mut Cache) -> u64 {
+    pub(super) fn recount(&mut self, width: usize, cache: &mut Cache) -> Option<u64> {
         let units = self.has_units();
         let Self {
             made,
@@ -542,10 +547,12 @@ impl Block {
                     view.as_ref(),
                 )
             }
-            Content::Recorded { held, .. } => held.recount(*made, first, last, width, cache, units),
+            Content::Recorded { held, .. } => {
+                held.recount(*made, first, last, width, cache, units)?
+            }
         };
         *block_rows = total;
-        total
+        Some(total)
     }
 
     /// Whether a held line in `self.front..self.end` holds a unit.

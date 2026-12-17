@@ -229,49 +229,61 @@ impl LineStore {
         self.push_line(Line::Rows(rows, arrival), number);
     }
 
-    fn push_line(&mut self, line: Line<'_>, number: u64) {
-        self.high = self.high.max(number + 1);
-        if !self.blocks.back().is_some_and(|block| block.takes(number)) {
-            if let Some(last) = self.blocks.back_mut() {
+    fn push_line(&mut self, line: Line<'_>, number: u64) -> bool {
+        let Self {
+            blocks,
+            cache,
+            width,
+            made,
+            high,
+            rows,
+            arrival,
+            lines,
+            ..
+        } = self;
+        let (line, bytes) = match line {
+            Line::Stored { source, index, end } => match body::take(cache, source) {
+                Ok(bytes) => (Line::Stored { source, index, end }, Some(bytes)),
+                Err(_) => return false,
+            },
+            line => (line, None),
+        };
+        let width = *width;
+        *high = (*high).max(number + 1);
+        if !blocks.back().is_some_and(|block| block.takes(number)) {
+            if let Some(last) = blocks.back_mut() {
                 last.close();
             }
-            self.blocks.push_back(Block::new(number, self.made));
-            self.made += 1;
+            blocks.push_back(Block::new(number, *made));
+            *made += 1;
         }
-        let (rows, arrival) = {
-            let Self {
-                blocks,
-                cache,
-                width,
-                ..
-            } = self;
-            let block = blocks.back_mut().expect("a block takes the line");
-            match line {
-                Line::Rows(rows, arrival) => block.push_line(Input::Rows(rows, arrival), *width),
-                Line::Stored { source, index, end } => {
-                    let bytes = cache.take(source.made, source.source());
-                    let view = bytes.view();
-                    let (line, shape) = source.line(&view, index);
-                    let palette = view.palette();
-                    let prefix = LinePrefix::new(shape, end);
-                    let arrival =
-                        partial::capped_arrival(shape, line.layout, end, source.arrival(index));
-                    block.push_line(
-                        Input::Stored {
-                            line,
-                            prefix,
-                            palette,
-                            arrival,
-                        },
-                        *width,
-                    )
-                }
-                Line::Encoded(prefix) => block.push_line(Input::Encoded(prefix), *width),
+        let block = blocks.back_mut().expect("a block takes the line");
+        let (line_rows, line_arrival) = match line {
+            Line::Rows(rows, arrival) => block.push_line(Input::Rows(rows, arrival), width),
+            Line::Stored { source, index, end } => {
+                let bytes = bytes.as_ref().expect("a stored line read its body");
+                let view = bytes.view();
+                let (line, shape) = source.line(&view, index);
+                let palette = view.palette();
+                let prefix = LinePrefix::new(shape, end);
+                let arrival =
+                    partial::capped_arrival(shape, line.layout, end, source.arrival(index));
+                block.push_line(
+                    Input::Stored {
+                        line,
+                        prefix,
+                        palette,
+                        arrival,
+                    },
+                    width,
+                )
             }
+            Line::Encoded(prefix) => block.push_line(Input::Encoded(prefix), width),
         };
-        self.rows += rows;
-        self.arrival += u64::from(arrival);
-        self.lines += 1;
+        *rows += line_rows;
+        *arrival += u64::from(line_arrival);
+        *lines += 1;
+        true
     }
 
     /// Drops `block`, forgetting its cached body when no owner of its record remains.
@@ -343,13 +355,20 @@ impl LineStore {
 
     /// Takes the newest held line back, laid out at the store's width.
     pub(crate) fn pull(&mut self) -> Option<Pulled> {
+        let newest = self.blocks.back()?;
+        if !body::available(&self.cache, newest) {
+            return None;
+        }
         if !self.resolve_clip() {
             return None;
         }
         let width = self.width;
         let block = self.blocks.back_mut()?;
-        let index = block.end - 1;
-        let rows = line_rows(&mut self.cache, block, index, width);
+        let index = block.end.checked_sub(1)?;
+        let rows = match line_rows(&mut self.cache, block, index, width) {
+            Ok(rows) => rows,
+            Err(_) => return None,
+        };
         let number = block.number(index);
         let (removed_rows, arrival) = block.drop_back();
         let emptied = block.front == block.end;
@@ -376,10 +395,20 @@ impl LineStore {
         if !self.resolve_clip() {
             return;
         }
+        if self
+            .blocks
+            .iter()
+            .any(|block| block.has_units() && !body::available(&self.cache, block))
+        {
+            return;
+        }
         self.width = width;
         self.rows = 0;
         for block in &mut self.blocks {
-            self.rows += block.recount(width, &mut self.cache);
+            let Some(rows) = block.recount(width, &mut self.cache) else {
+                return;
+            };
+            self.rows += rows;
         }
     }
 
@@ -436,8 +465,11 @@ impl LineStore {
         width: usize,
     ) -> impl Iterator<Item = (usize, u32)> + 'a {
         let own = width == self.width;
-        let bytes =
-            (!own && block.has_units()).then(|| self.cache.peek(block.made, block.source()));
+        let bytes = if !own && block.has_units() {
+            body::peek(&self.cache, block).ok()
+        } else {
+            None
+        };
         (block.front..block.end).map(move |index| {
             if own {
                 return (index, block.rows(index));
@@ -623,22 +655,32 @@ impl LineStore {
     /// range removes it, as `forget_view` does; the frame's close forgets
     /// them all (`forget_windows`).
     pub(crate) fn show(&mut self, view: u64, width: usize, rows: Range<u64>) {
-        self.forget_view(view);
         let end = rows.end.min(self.rows_at(width));
         if rows.start >= end {
+            self.forget_view(view);
             return;
         }
-        let (first, first_index, _) = self.locate(rows.start, width);
-        let (last, last_index, _) = self.locate(end - 1, width);
-        self.windows.push(Window {
-            view,
-            first: self.blocks[first].number(first_index),
-            last: self.blocks[last].number(last_index),
-        });
-        let Self { blocks, cache, .. } = self;
-        for block in blocks.range(first..=last) {
-            cache.take(block.made, block.source());
+        let (first_block, first_index, _) = self.locate(rows.start, width);
+        let (last_block, last_index, _) = self.locate(end - 1, width);
+        if self
+            .blocks
+            .range(first_block..=last_block)
+            .any(|block| !body::available(&self.cache, block))
+        {
+            return;
         }
+        let first = self.blocks[first_block].number(first_index);
+        let last = self.blocks[last_block].number(last_index);
+        {
+            let Self { blocks, cache, .. } = self;
+            for block in blocks.range(first_block..=last_block) {
+                if body::take(cache, block).is_err() {
+                    return;
+                }
+            }
+        }
+        self.forget_view(view);
+        self.windows.push(Window { view, first, last });
     }
 
     /// View `view` shows nothing any more: its window goes, and the blocks
@@ -951,7 +993,10 @@ impl LineStore {
     /// Encodes line `index` of `block` as `number` directly from its stored
     /// bytes up to `end` cells, without laying rows out; a shortened prefix
     /// caps the source arrival by its rows at the write width.
-    fn push_stored(&mut self, block: &Block, index: usize, number: u64, end: u32) {
+    fn push_stored(&mut self, block: &Block, index: usize, number: u64, end: u32) -> bool {
+        if !body::available(&self.cache, block) {
+            return false;
+        }
         self.push_line(
             Line::Stored {
                 source: block,
@@ -959,7 +1004,7 @@ impl LineStore {
                 end,
             },
             number,
-        );
+        )
     }
 
     /// Takes `block`, a pending one, back as the newest held block.
@@ -1207,8 +1252,13 @@ fn shown(block: &Block, windows: &[Window]) -> bool {
 
 /// Line `index` of `block` laid out at `width`, its body read through the
 /// cache.
-fn line_rows(cache: &mut Cache, block: &Block, index: usize, width: usize) -> Vec<Row> {
-    let bytes = cache.take(block.made, block.source());
+fn line_rows(
+    cache: &mut Cache,
+    block: &Block,
+    index: usize,
+    width: usize,
+) -> Result<Vec<Row>, Need> {
+    let bytes = body::take(cache, block)?;
     let view = bytes.view();
     let mut rows = Vec::new();
     let (line, shape) = block.line(&view, index);
@@ -1221,7 +1271,7 @@ fn line_rows(cache: &mut Cache, block: &Block, index: usize, width: usize) -> Ve
         &mut rows,
         &mut Vec::new(),
     );
-    rows
+    Ok(rows)
 }
 
 /// The deferred prefix boundary, when `index` of `block` is the newest

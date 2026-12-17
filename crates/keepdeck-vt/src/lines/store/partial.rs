@@ -3,7 +3,7 @@
 
 use super::super::line::{layout, rows_at, LinePrefix, LineText, Shape};
 use super::super::pack::Source;
-use super::{Clip, Line, LineStore, Pulled};
+use super::{body, Clip, Line, LineStore, Pulled};
 use crate::Row;
 
 pub(super) struct Cut {
@@ -64,7 +64,10 @@ impl LineStore {
             return None;
         }
         let skip = u32::try_from(total_rows - need).ok()?;
-        let bytes = cache.take(block.made, block.source());
+        let bytes = match body::take(cache, block) {
+            Ok(bytes) => bytes,
+            Err(_) => return None,
+        };
         let view = bytes.view();
         let (line, shape) = block.line(&view, index);
         let mut rows = Vec::new();
@@ -117,11 +120,17 @@ impl LineStore {
     fn seal_last(&mut self, k: u32) -> Option<()> {
         let index = self.blocks.back()?.end.checked_sub(1)?;
         let number = self.blocks.back()?.number(index);
+        if !body::available(&self.cache, self.blocks.back()?) {
+            return None;
+        }
         let prefix = {
             let Self { blocks, cache, .. } = self;
             let block = blocks.back()?;
-            if matches!(block.source(), Source::Builder(_)) {
-                let bytes = cache.take(block.made, block.source());
+            if matches!(block.source(), Ok(Source::Builder(_))) {
+                let bytes = match body::take(cache, block) {
+                    Ok(bytes) => bytes,
+                    Err(_) => return None,
+                };
                 let view = bytes.view();
                 let (line, shape) = block.line(&view, index);
                 let arrival = capped_arrival(shape, line.layout, k, block.arrival(index));
@@ -135,7 +144,10 @@ impl LineStore {
             self.blocks.back_mut()?.drop_back()
         } else {
             let mut source = self.blocks.pop_back()?;
-            self.push_stored(&source, index, number, k);
+            if !self.push_stored(&source, index, number, k) {
+                self.blocks.push_back(source);
+                return None;
+            }
             let removed = source.drop_back();
             closed_source = Some(source);
             removed

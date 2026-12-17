@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::super::line::{LineHeader, Shape};
 use super::super::pack::{Cache, Packed, Source, Unpacked};
-use super::super::{Descriptor, Reserve};
+use super::super::{Descriptor, Need, Reserve};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::lines) struct Recorded {
@@ -79,8 +79,22 @@ impl Arrival {
     }
 }
 
+pub(super) enum HeldBody {
+    Packed(Arc<Packed>),
+    Released,
+}
+
+impl Clone for HeldBody {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Packed(packed) => Self::Packed(Arc::clone(packed)),
+            Self::Released => Self::Released,
+        }
+    }
+}
+
 pub(super) struct Held {
-    pub(super) packed: Arc<Packed>,
+    body: HeldBody,
     pub(super) lines: Box<[HeldLine]>,
     pub(super) start: usize,
 }
@@ -96,10 +110,29 @@ impl Held {
             .collect::<Vec<_>>()
             .into_boxed_slice();
         Self {
-            packed,
+            body: HeldBody::Packed(packed),
             lines,
             start: 0,
         }
+    }
+
+    pub(super) fn source(&self, reserve: Reserve) -> Result<Source<'_>, Need> {
+        match &self.body {
+            HeldBody::Packed(packed) => Ok(Source::Packed(&packed.bytes)),
+            HeldBody::Released => Err(Need { reserve }),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn packed(&self) -> Option<&Arc<Packed>> {
+        match &self.body {
+            HeldBody::Packed(packed) => Some(packed),
+            HeldBody::Released => None,
+        }
+    }
+
+    pub(super) fn release_body(&mut self) {
+        self.body = HeldBody::Released;
     }
 
     fn offset(&self, index: usize) -> usize {
@@ -120,7 +153,7 @@ impl Held {
     pub(super) fn slice(&self, front: usize, end: usize) -> Self {
         let lines = self.copy_lines(self.offset(front), self.offset(end));
         Self {
-            packed: Arc::clone(&self.packed),
+            body: self.body.clone(),
             lines,
             start: front,
         }
@@ -160,20 +193,27 @@ impl Held {
         width: usize,
         cache: &mut Cache,
         units: bool,
-    ) -> u64 {
+    ) -> Option<u64> {
         let start = self.offset(first);
         let end = self.offset(last);
-        let Self { packed, lines, .. } = self;
-        let bytes = units.then(|| cache.take(made, Source::Packed(&packed.bytes)));
+        let Self { body, lines, .. } = self;
+        let bytes = if units {
+            match body {
+                HeldBody::Packed(packed) => Some(cache.take(made, Source::Packed(&packed.bytes))),
+                HeldBody::Released => Some(Unpacked::Bytes(cache.get(made)?)),
+            }
+        } else {
+            None
+        };
         let view = bytes.as_ref().map(Unpacked::view);
-        super::recount_lines(
+        Some(super::recount_lines(
             lines[start..end]
                 .iter_mut()
                 .map(|line| (line.shape, &mut line.rows)),
             first,
             width,
             view.as_ref(),
-        )
+        ))
     }
 }
 

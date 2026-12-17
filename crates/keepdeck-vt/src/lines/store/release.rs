@@ -2,14 +2,12 @@ use super::spill::{keep_boundary, KeepBoundary};
 use super::{clipped_end, shown, LineStore, Reserve};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
 pub(crate) struct ReleaseReady {
     pub(crate) made: u64,
     pub(crate) max_cells: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
 pub(crate) enum ReleaseRefusal {
     Pending,
     Missing,
@@ -27,6 +25,25 @@ pub(crate) enum ReleaseRefusal {
 
 impl LineStore {
     #[allow(dead_code)]
+    pub(super) fn release_body(
+        &mut self,
+        reserve: Reserve,
+        keep: usize,
+    ) -> Result<ReleaseReady, ReleaseRefusal> {
+        let ready = self.check_release(reserve, keep)?;
+        let mut released = false;
+        for block in &mut self.blocks {
+            if block.release_body(reserve) {
+                released = true;
+            }
+        }
+        if !released {
+            return Err(ReleaseRefusal::Missing);
+        }
+        self.cache.forget(ready.made);
+        Ok(ready)
+    }
+
     pub(crate) fn check_release(
         &self,
         reserve: Reserve,

@@ -30,7 +30,7 @@ struct LineReading {
 
 fn plain_line(store: &LineStore, index: usize) -> LineReading {
     let block = &store.blocks[0];
-    let view = match block.source() {
+    let view = match block.source().expect("a plain block source") {
         crate::lines::pack::Source::Builder(builder) => builder.view(),
         crate::lines::pack::Source::Closed(bytes) => crate::lines::block::BlockView::of(bytes),
         crate::lines::pack::Source::Packed(_) => panic!("a plain block is expected"),
@@ -182,9 +182,11 @@ fn push_stored_keeps_styles_and_arrival_across_palettes() {
     assert_eq!(dest_line.styles[2], source_line.styles[1]);
     assert_eq!(dest_line.styles[0], prev_after.styles[0]);
 
-    let source_at3 = line_rows(&mut source.cache, &source.blocks[0], 0, 3);
+    let source_at3 =
+        line_rows(&mut source.cache, &source.blocks[0], 0, 3).expect("the body is available");
     assert_eq!(source_at3.len(), 3);
-    let dest_at3 = line_rows(&mut dest.cache, &dest.blocks[0], 1, 3);
+    let dest_at3 =
+        line_rows(&mut dest.cache, &dest.blocks[0], 1, 3).expect("the body is available");
     assert_eq!(dest_at3.len(), 3);
     assert_same_rows(&dest_at3, &source_at3, "transferred line at current width");
     let mut transfer_rows = Vec::new();
@@ -197,7 +199,8 @@ fn push_stored_keeps_styles_and_arrival_across_palettes() {
     );
     assert_eq!(transfer_rows.len(), 3);
     assert_same_rows(&transfer_rows, &source_at3, "transferred number and rows");
-    let dest_at4 = line_rows(&mut dest.cache, &dest.blocks[0], 1, 4);
+    let dest_at4 =
+        line_rows(&mut dest.cache, &dest.blocks[0], 1, 4).expect("the body is available");
     assert_eq!(dest_at4.len(), 2);
     assert_same_rows(&dest_at4, &source_rows, "transferred line at source width");
     assert_ne!(dest_at4[0].cells()[3], Cell::default());
@@ -333,8 +336,10 @@ fn expected_transfer(
     let hash = block.hash(index);
     let arrival = block.arrival(index);
     let source_width = usize::from(expected_shape.width());
-    let rows_at_current = line_rows(&mut source.cache, &source.blocks[0], index, current_width);
-    let rows_at_source = line_rows(&mut source.cache, &source.blocks[0], index, source_width);
+    let rows_at_current = line_rows(&mut source.cache, &source.blocks[0], index, current_width)
+        .expect("the body is available");
+    let rows_at_source = line_rows(&mut source.cache, &source.blocks[0], index, source_width)
+        .expect("the body is available");
     ExpectedTransfer {
         reading,
         shape: expected_shape,
@@ -499,7 +504,8 @@ fn push_stored_reads_closed_packed_and_recorded_blocks_alike() {
                     "destination GAP style ids differ"
                 );
             }
-            let at_current = line_rows(&mut dest.cache, &dest.blocks[0], index, 3);
+            let at_current = line_rows(&mut dest.cache, &dest.blocks[0], index, 3)
+                .expect("the body is available");
             assert_same_rows(
                 &at_current,
                 &expected.rows_at_current,
@@ -510,7 +516,8 @@ fn push_stored_reads_closed_packed_and_recorded_blocks_alike() {
                 &dest.blocks[0],
                 index,
                 usize::from(expected.reading.width),
-            );
+            )
+            .expect("the body is available");
             assert_same_rows(
                 &at_source,
                 &expected.rows_at_source,
@@ -760,13 +767,15 @@ fn push_stored_prefix_matches_source_at_item_boundaries() {
                 &dest.blocks[0],
                 index,
                 expected.source_width,
-            );
+            )
+            .expect("the body is available");
             assert_same_rows(
                 &at_source,
                 &expected.source_rows,
                 &format!("{state:?} {what} at write width"),
             );
-            let at_current = line_rows(&mut dest.cache, &dest.blocks[0], index, 3);
+            let at_current = line_rows(&mut dest.cache, &dest.blocks[0], index, 3)
+                .expect("the body is available");
             assert_same_rows(
                 &at_current,
                 &expected.current_rows,

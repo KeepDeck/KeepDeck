@@ -792,7 +792,10 @@ fn finish_read_admits_the_verified_body_into_an_empty_cache_without_copy_or_unpa
     let made = store.blocks[0].made;
     let before = unpack_count();
     assert!(matches!(
-        store.cache.peek(made, store.blocks[0].source()),
+        store.cache.peek(
+            made,
+            store.blocks[0].source().expect("the body is available")
+        ),
         Unpacked::Owned(_)
     ));
     assert_eq!(
@@ -807,7 +810,10 @@ fn finish_read_admits_the_verified_body_into_an_empty_cache_without_copy_or_unpa
     assert_eq!(store.finish_read(done), Finished::Installed);
     let before = unpack_count();
     {
-        let cached = store.cache.peek(made, store.blocks[0].source());
+        let cached = store.cache.peek(
+            made,
+            store.blocks[0].source().expect("the body is available"),
+        );
         assert_eq!(unpack_count(), before, "the admitted body is reused");
         let Unpacked::Bytes(bytes) = cached else {
             panic!("the admitted body is cached");
@@ -939,12 +945,18 @@ fn late_read_done_does_not_install_or_clear_the_new_attempt() {
         "late response keeps the fresh attempt"
     );
     assert!(matches!(
-        store.cache.peek(made, store.blocks[0].source()),
+        store.cache.peek(
+            made,
+            store.blocks[0].source().expect("the body is available")
+        ),
         Unpacked::Owned(_)
     ));
     assert_eq!(store.finish_read(fresh_done), Finished::Installed);
     assert!(matches!(
-        store.cache.peek(made, store.blocks[0].source()),
+        store.cache.peek(
+            made,
+            store.blocks[0].source().expect("the body is available")
+        ),
         Unpacked::Bytes(_)
     ));
 }
@@ -1036,7 +1048,9 @@ fn finish_read_frees_its_cell_for_missing_and_pending_records_without_installing
         .expect("the history is pending")
         .blocks[0];
     assert!(matches!(
-        pending.cache.peek(block.made, block.source()),
+        pending
+            .cache
+            .peek(block.made, block.source().expect("the body is available")),
         Unpacked::Owned(_)
     ));
 }
@@ -1079,9 +1093,10 @@ fn finish_read_installs_for_a_remaining_fragment_of_the_shared_record() {
     assert_eq!(recorded_of(&store.blocks[0]), Some(saved));
     let before = unpack_count();
     assert_eq!(store.finish_read(done), Finished::Installed);
-    let cached = store
-        .cache
-        .peek(store.blocks[0].made, store.blocks[0].source());
+    let cached = store.cache.peek(
+        store.blocks[0].made,
+        store.blocks[0].source().expect("the body is available"),
+    );
     assert_eq!(unpack_count(), before);
     let Unpacked::Bytes(bytes) = cached else {
         panic!("the admitted body is cached");

@@ -27,7 +27,7 @@ fn bytes_state(bytes: &[u8]) -> BytesState {
 }
 
 fn palette_snapshot(store: &LineStore) -> PaletteState {
-    let Source::Builder(builder) = store.blocks[0].source() else {
+    let Source::Builder(builder) = store.blocks[0].source().expect("the body is available") else {
         panic!("an open block");
     };
     let palette = builder.view().palette();
@@ -60,7 +60,7 @@ fn open_split_after_eviction_keeps_one_line_and_next_push_stays_in_the_block() {
         [(1, "abcdefghij".to_string())],
         "the evicted line is no longer searched"
     );
-    let builder_ptr = match store.blocks[0].source() {
+    let builder_ptr = match store.blocks[0].source().expect("the body is available") {
         Source::Builder(builder) => builder as *const _ as usize,
         _ => panic!("an open block"),
     };
@@ -74,7 +74,7 @@ fn open_split_after_eviction_keeps_one_line_and_next_push_stays_in_the_block() {
     assert_eq!((block.front, block.end), (1, 2));
     assert_eq!(block.number(1), 1);
     assert_eq!(
-        match block.source() {
+        match block.source().expect("the body is available") {
             Source::Builder(builder) => builder as *const _ as usize,
             _ => panic!("an open block"),
         },
@@ -104,7 +104,7 @@ fn open_split_after_eviction_keeps_one_line_and_next_push_stays_in_the_block() {
     assert_eq!(block.number(1), 1);
     assert_eq!(block.number(2), 2);
     assert_eq!(
-        match block.source() {
+        match block.source().expect("the body is available") {
             Source::Builder(builder) => builder as *const _ as usize,
             _ => panic!("an open block"),
         },

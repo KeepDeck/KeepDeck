@@ -308,7 +308,7 @@ fn cut_last_reads_without_changing_the_store_and_refuses_a_unit_cut() {
         )
     };
     let body = |store: &LineStore, index: usize| -> Vec<u8> {
-        match store.blocks[0].source() {
+        match store.blocks[0].source().expect("the body is available") {
             Source::Builder(builder) => {
                 let view = builder.view();
                 let line = view.line(index);

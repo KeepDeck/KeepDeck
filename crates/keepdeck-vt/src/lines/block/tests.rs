@@ -26,14 +26,14 @@ pub(in crate::lines) fn plain_headers(block: &Block) -> Option<&[LineHeader]> {
 
 pub(in crate::lines) fn packed_bytes(block: &Block) -> Option<&[u8]> {
     match block.source() {
-        Source::Packed(bytes) => Some(bytes),
+        Ok(Source::Packed(bytes)) => Some(bytes),
         _ => None,
     }
 }
 
 pub(in crate::lines) fn closed_bytes(block: &Block) -> Option<&[u8]> {
     match block.source() {
-        Source::Closed(bytes) => Some(bytes),
+        Ok(Source::Closed(bytes)) => Some(bytes),
         _ => None,
     }
 }
@@ -44,7 +44,7 @@ pub(in crate::lines) fn packed_owner(block: &Block) -> Option<&Arc<Packed>> {
             Body::Packed(packed) => Some(packed),
             _ => None,
         },
-        super::Content::Recorded { held, .. } => Some(&held.packed),
+        super::Content::Recorded { held, .. } => held.packed(),
     }
 }
 
@@ -196,10 +196,12 @@ pub(in crate::lines) fn block_memory(block: &Block) -> BlockMemory {
                 Arrival::Words(words) => words.len() * size_of::<u32>(),
             };
             out.held_lines = held.lines.len() * size_of::<HeldLine>();
-            out.packed_ptr = Some(Arc::as_ptr(&held.packed).cast::<u8>() as usize);
-            out.packed_inline = size_of::<Packed>();
-            out.packed_header = arc_header(&held.packed);
-            out.packed_bytes = held.packed.bytes.len();
+            if let Some(packed) = held.packed() {
+                out.packed_ptr = Some(Arc::as_ptr(packed).cast::<u8>() as usize);
+                out.packed_inline = size_of::<Packed>();
+                out.packed_header = arc_header(packed);
+                out.packed_bytes = packed.bytes.len();
+            }
         }
         super::Content::Plain { headers, body } => {
             let line_header = size_of::<LineHeader>();

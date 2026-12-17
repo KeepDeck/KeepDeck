@@ -143,7 +143,7 @@ pub(super) fn line_texts(store: &LineStore, width: usize) -> Vec<(u64, String)> 
 }
 
 pub(super) fn line_bytes(block: &Block, index: usize) -> (String, Vec<u8>, Vec<u8>) {
-    let bytes = match block.source() {
+    let bytes = match block.source().expect("the body is available") {
         Source::Builder(builder) => Unpacked::Builder(builder),
         Source::Closed(bytes) => Unpacked::Bytes(bytes),
         Source::Packed(bytes) => Unpacked::Owned(unpack(bytes)),
@@ -221,7 +221,9 @@ pub(super) fn cached(store: &LineStore) -> bool {
     let block = &store.blocks[0];
     assert!(packed_bytes(block).is_some(), "the block is packed");
     matches!(
-        store.cache.peek(block.made, block.source()),
+        store
+            .cache
+            .peek(block.made, block.source().expect("the body is available")),
         Unpacked::Bytes(_)
     )
 }
@@ -292,7 +294,11 @@ fn counting_another_width_unpacks_packed_bodies_only_when_the_block_has_units() 
 
         let expected_rows = if has_units {
             (0..BLOCK_LINES)
-                .map(|index| line_rows(&mut store.cache, &store.blocks[0], index, 7).len() as u64)
+                .map(|index| {
+                    line_rows(&mut store.cache, &store.blocks[0], index, 7)
+                        .expect("the body is available")
+                        .len() as u64
+                })
                 .sum()
         } else {
             BLOCK_LINES as u64
