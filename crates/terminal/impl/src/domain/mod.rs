@@ -10,7 +10,7 @@
 //! views (which show it, where each stands in its history, when each is
 //! drawn), what goes on the clipboard and its port, the port of the
 //! display its views are shown in, the attempts its machines' timers
-//! name, the history packing budget and its FIFO wait, the coalesced read
+//! name, the shared history budget and its priority wait, the coalesced read
 //! needs and their one issued attempt, and a search of its lines and a
 //! view's search. Pure — no IO, no clock, no threads, no GPU,
 //! nothing of the infrastructure; `tests/domain_is_pure.rs` reads the

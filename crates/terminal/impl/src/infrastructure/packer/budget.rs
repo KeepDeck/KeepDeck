@@ -1,17 +1,21 @@
-//! The packing budget's shared state: the domain packing machine and the
+//! The shared history budget's state: the domain packing machine and the
 //! wake registrations addressed by exact sender pair.
 //!
 //! Every event is applied synchronously under one short lock; wake
 //! notifications are delivered after it is released. A wake whose target is
 //! missing or no longer accepts messages withdraws that sender's waiting
-//! request so a head cannot stay unanswered in the queue.
+//! request so a head cannot stay unanswered in the queue. This existing
+//! Packer path currently maps only `Kind::Packing` requests and wakes; read
+//! callers map their kind and priority here in a later step.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use keepdeck_fsm::Next;
 
-use crate::domain::packing::{self, Effect, Event, Packing, Reservation, Sender};
+use crate::domain::packing::{
+    self, Effect, Event, Kind, Packing, Priority, Reservation, Sender,
+};
 use crate::infrastructure::render_loop::lock;
 
 /// The registered target for one live sender. Kept behind its own lock so a
@@ -58,10 +62,16 @@ impl Budget {
     /// Reserves `estimate` for `sender` if the machine grants it to that
     /// exact sender, returning its token.
     pub(super) fn reserve(&self, sender: Sender, estimate: u64) -> Option<Reservation> {
-        let effects = self.apply(Event::Reserve { sender, estimate });
+        let effects = self.apply(Event::Reserve {
+            sender,
+            kind: Kind::Packing,
+            estimate,
+            priority: Priority::Background,
+        });
         effects.into_iter().find_map(|effect| match effect {
             Effect::Reserved {
                 sender: owner,
+                kind: Kind::Packing,
                 reservation,
                 ..
             } if owner == sender => Some(reservation),
@@ -70,7 +80,10 @@ impl Budget {
     }
 
     pub(super) fn withdraw(&self, sender: Sender) {
-        let _ = self.apply(Event::Withdraw { sender });
+        let _ = self.apply(Event::Withdraw {
+            sender,
+            kind: Kind::Packing,
+        });
     }
 
     pub(super) fn gone(&self, sender: Sender) {
@@ -104,7 +117,10 @@ impl Budget {
         let wakes = effects
             .iter()
             .filter_map(|effect| match effect {
-                Effect::Wake { sender } => Some((*sender, gate.wakes.get(sender).cloned())),
+                Effect::Wake {
+                    sender,
+                    kind: Kind::Packing,
+                } => Some((*sender, gate.wakes.get(sender).cloned())),
                 _ => None,
             })
             .collect();
@@ -120,7 +136,13 @@ impl Budget {
         while let Some((sender, wake)) = pending.pop_front() {
             let delivered = wake.is_some_and(|wake| wake.wake());
             if !delivered {
-                let (_, next) = self.step(Event::Withdraw { sender }, None);
+                let (_, next) = self.step(
+                    Event::Withdraw {
+                        sender,
+                        kind: Kind::Packing,
+                    },
+                    None,
+                );
                 pending.extend(next);
             }
         }
