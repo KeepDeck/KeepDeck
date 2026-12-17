@@ -62,12 +62,24 @@ pub(crate) enum Refusal {
     LockBusy,
 }
 
+/// The outcome of consuming a HistoryDir on shutdown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HistoryClose {
+    /// The run directory and its lock were removed, or were already gone.
+    Closed,
+    /// The run was left with its marker for the next startup to reap.
+    Retained,
+}
+
 /// The private history directory of one instance. Keep this value alive for
 /// as long as the directory is used: its lock descriptor is released only
-/// when this owner is dropped, never by passing its path.
+/// when this owner is passed to `close` or dropped, never by passing its path.
 pub(crate) struct HistoryDir {
     path: PathBuf,
-    _lock: File,
+    root: PathBuf,
+    name: OsString,
+    id: String,
+    lock: File,
 }
 
 impl HistoryDir {
@@ -90,6 +102,31 @@ impl HistoryDir {
     /// instance lock held by this owner.
     pub(crate) fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Consumes this owner on normal shutdown: verifies the held lock and the
+    /// published run through the validated parent root, removes only this
+    /// run's confirmed contents or its lone lock, and removes the empty run
+    /// directory. The instance lock is held until the operation ends. If the
+    /// run is not safely confirmed or removal fails, it is left with its
+    /// marker for the next startup and `Retained` is returned.
+    pub(crate) fn close(self) -> Result<HistoryClose, Error> {
+        let HistoryDir {
+            root,
+            name,
+            id,
+            lock,
+            ..
+        } = self;
+        let Some(root_dir) = open_existing_root(&root)? else {
+            return Ok(HistoryClose::Closed);
+        };
+        let outcome = cleanup::close_held(&root_dir, &name, &id, &lock);
+        drop(lock);
+        Ok(match outcome {
+            cleanup::ClosedRun::Closed => HistoryClose::Closed,
+            cleanup::ClosedRun::Retained => HistoryClose::Retained,
+        })
     }
 }
 
@@ -119,6 +156,17 @@ fn c_name(name: &OsStr) -> Result<CString, Error> {
     })
 }
 
+fn map_root_open(error: io::Error) -> Error {
+    if matches!(
+        error.raw_os_error(),
+        Some(libc::ELOOP) | Some(libc::ENOTDIR)
+    ) {
+        Error::Refused(Refusal::RootKind)
+    } else {
+        Error::Io(error)
+    }
+}
+
 fn open_or_create_root(root: &Path) -> Result<File, Error> {
     let mut builder = fs::DirBuilder::new();
     builder.mode(0o700);
@@ -127,18 +175,19 @@ fn open_or_create_root(root: &Path) -> Result<File, Error> {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(Error::Io(error)),
     }
-    let root_dir = fsb::open_dir(root).map_err(|error| {
-        if matches!(
-            error.raw_os_error(),
-            Some(libc::ELOOP) | Some(libc::ENOTDIR)
-        ) {
-            Error::Refused(Refusal::RootKind)
-        } else {
-            Error::Io(error)
-        }
-    })?;
+    let root_dir = fsb::open_dir(root).map_err(map_root_open)?;
     validate_root(&root_dir)?;
     Ok(root_dir)
+}
+
+fn open_existing_root(root: &Path) -> Result<Option<File>, Error> {
+    let root_dir = match fsb::open_dir(root) {
+        Ok(dir) => dir,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(map_root_open(error)),
+    };
+    validate_root(&root_dir)?;
+    Ok(Some(root_dir))
 }
 
 fn validate_root(dir: &File) -> Result<(), Error> {
@@ -264,8 +313,11 @@ fn stage_and_publish(root_dir: &File, root: &Path) -> Result<HistoryDir, Error> 
         fsb::publish_at(root_dir, &staged_name, &published_name, Publish::Exclusive)
             .map_err(Error::Io)?;
         Ok(HistoryDir {
-            path: root.join(published_name),
-            _lock: lock,
+            path: root.join(&published_name),
+            root: root.to_path_buf(),
+            name: published_name,
+            id,
+            lock,
         })
     })();
     if result.is_err() {
