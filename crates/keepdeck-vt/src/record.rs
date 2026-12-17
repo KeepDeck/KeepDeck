@@ -50,6 +50,7 @@ impl Loaded {
 pub struct ReadDone {
     job: ReadJob,
     loaded: Loaded,
+    geometry: Geometry,
 }
 
 impl ReadDone {
@@ -63,9 +64,9 @@ impl ReadDone {
         &self.loaded
     }
 
-    pub(crate) fn into_verified(self) -> (ReadJob, u64, u64, Box<[u8]>) {
-        let loaded = self.loaded;
-        (self.job, loaded.id, loaded.base, loaded.body)
+    pub(crate) fn into_verified(self) -> (ReadJob, u64, u64, Box<[u8]>, Geometry) {
+        let Loaded { id, base, body } = self.loaded;
+        (self.job, id, base, body, self.geometry)
     }
 }
 
@@ -78,7 +79,11 @@ pub fn load(job: ReadJob, prefix: &[u8], geometry: &[u8], body: &[u8]) -> Result
     let prefix = read_prefix(prefix, &job.descriptor())?;
     let geometry = read_geometry(geometry, &prefix)?;
     let loaded = read_body(body, &geometry)?;
-    Ok(ReadDone { job, loaded })
+    Ok(ReadDone {
+        job,
+        loaded,
+        geometry,
+    })
 }
 
 /// One spill job's verified record parts, tied to the job's packed bytes and

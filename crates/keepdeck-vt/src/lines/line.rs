@@ -84,6 +84,14 @@ pub(super) struct Shape {
 }
 
 impl Shape {
+    fn of(cells: u32, width: u16, continues: bool) -> Self {
+        Self {
+            cells,
+            width,
+            continues,
+        }
+    }
+
     pub(super) fn cells(&self) -> u32 {
         unpack_cells(self.cells).0
     }
@@ -94,6 +102,11 @@ impl Shape {
 
     pub(super) fn has_unit(&self) -> bool {
         unpack_cells(self.cells).1
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn continues(&self) -> bool {
+        self.continues
     }
 }
 
@@ -119,11 +132,7 @@ impl LinePrefix {
 
 impl LineHeader {
     pub(super) fn shape(&self) -> Shape {
-        Shape {
-            cells: self.cells,
-            width: self.width,
-            continues: self.continues,
-        }
+        Shape::of(self.cells, self.width, self.continues)
     }
 
     pub(crate) fn packed_cells(&self) -> u32 {
@@ -151,6 +160,12 @@ impl GeometryLine {
     /// Whether the line holds a unit.
     pub fn has_unit(&self) -> bool {
         unpack_cells(self.cells).1
+    }
+}
+
+impl From<GeometryLine> for Shape {
+    fn from(line: GeometryLine) -> Self {
+        Shape::of(line.cells, line.width, line.continues)
     }
 }
 

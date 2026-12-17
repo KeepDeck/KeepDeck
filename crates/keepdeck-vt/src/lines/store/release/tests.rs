@@ -13,7 +13,7 @@ use crate::lines::{Closed, LineNo, LineStore, Need, Toward};
 use crate::record::{load, prepare_spill};
 use crate::{Cell, Finished, Reserve, Row};
 
-fn simple_row(number: u64, cells: usize) -> Row {
+pub(super) fn simple_row(number: u64, cells: usize) -> Row {
     assert!(cells >= 4, "the number takes four cells");
     let text = format!("{number:04}{}", "x".repeat(cells - 4));
     let cells = text
@@ -31,13 +31,36 @@ fn cells_for(number: u64) -> usize {
     }
 }
 
-struct Sections {
-    prefix: Vec<u8>,
-    geometry: Vec<u8>,
-    body: Vec<u8>,
+pub(super) struct Sections {
+    pub(super) prefix: Vec<u8>,
+    pub(super) geometry: Vec<u8>,
+    pub(super) body: Vec<u8>,
 }
 
-fn accepted_store_sections(
+impl Sections {
+    fn of(prepared: &crate::record::PreparedSpill<'_>) -> Self {
+        let parts = prepared.parts();
+        Self {
+            prefix: parts.prefix().to_vec(),
+            geometry: parts.geometry().to_vec(),
+            body: parts.body().to_vec(),
+        }
+    }
+}
+
+pub(super) fn accept_record(store: &mut LineStore, reserve: Reserve) -> Sections {
+    let job = store
+        .take_spill_job(reserve, 0)
+        .expect("a packed block to spill");
+    let prepared = prepare_spill(&job).expect("the spill prepares");
+    let sections = Sections::of(&prepared);
+    let receipt = prepared.confirm();
+    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
+    drop(job);
+    sections
+}
+
+pub(super) fn accepted_store_sections(
     width: usize,
     mut line: impl FnMut(u64) -> (Vec<Row>, Option<u32>),
     reserve: Reserve,
@@ -48,21 +71,7 @@ fn accepted_store_sections(
         store.push(&rows, number, arrival);
     }
     pack_all(&mut store);
-    let job = store
-        .take_spill_job(reserve, 0)
-        .expect("a packed block to spill");
-    let prepared = prepare_spill(&job).expect("the spill prepares");
-    let sections = {
-        let parts = prepared.parts();
-        Sections {
-            prefix: parts.prefix().to_vec(),
-            geometry: parts.geometry().to_vec(),
-            body: parts.body().to_vec(),
-        }
-    };
-    let receipt = prepared.confirm();
-    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
-    drop(job);
+    let sections = accept_record(&mut store, reserve);
     (store, sections)
 }
 

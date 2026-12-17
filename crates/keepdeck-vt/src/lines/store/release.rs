@@ -116,4 +116,6 @@ impl LineStore {
 }
 
 #[cfg(test)]
+mod protected_geometry_tests;
+#[cfg(test)]
 mod tests;

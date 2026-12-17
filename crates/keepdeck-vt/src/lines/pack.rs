@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use super::block::{BlockView, Builder};
+use super::line::Shape;
 
 /// A closed block's body to pack, known by the block's serial. It is `Send`:
 /// the caller hands it to another thread.
@@ -94,10 +95,15 @@ const CACHED: usize = 4;
 
 /// The unpacked bodies of the packed blocks read last, by their blocks'
 /// serials, the least recently used first.
+struct Protected {
+    made: u64,
+    shapes: Box<[Shape]>,
+}
+
 #[derive(Default)]
 pub(super) struct Cache {
     bodies: Vec<(u64, Box<[u8]>)>,
-    protected: Option<u64>,
+    protected: Option<Protected>,
 }
 
 impl Cache {
@@ -114,7 +120,7 @@ impl Cache {
         if self.bodies.len() < CACHED {
             return;
         }
-        let protected = self.protected;
+        let protected = self.protected.as_ref().map(|protected| protected.made);
         let at = self
             .bodies
             .iter()
@@ -170,20 +176,37 @@ impl Cache {
         self.bodies.push((made, body));
     }
 
-    /// Keeps one verified body for block `made`, replacing the previously
-    /// protected block, without unpacking or copying it; all bodies share
-    /// the four-body limit and the least recently used unprotected leaves.
-    pub(super) fn protect(&mut self, made: u64, body: Box<[u8]>) {
+    /// The protected body and its shapes for `made`, only together while
+    /// `made` is still the protected key and its body is cached.
+    #[allow(dead_code)]
+    pub(super) fn resident(&self, made: u64) -> Option<(&[u8], &[Shape])> {
+        let protected = self.protected.as_ref()?;
+        if protected.made != made {
+            return None;
+        }
+        let bytes = self.get(made)?;
+        Some((bytes, &protected.shapes))
+    }
+
+    /// Keeps one verified body and its shapes for block `made`, replacing the
+    /// previously protected record, without unpacking or copying the body;
+    /// all bodies share the four-body limit and the least recently used
+    /// unprotected leaves.
+    pub(super) fn protect(&mut self, made: u64, body: Box<[u8]>, shapes: Box<[Shape]>) {
         self.bodies.retain(|(at, _)| *at != made);
-        self.protected = Some(made);
+        self.protected = Some(Protected { made, shapes });
         self.evict_unprotected();
         self.bodies.push((made, body));
     }
 
-    /// Block `made` left the store: its body and protection leave the cache.
+    /// Block `made` left the store: its body and protected pair leave the cache.
     pub(super) fn forget(&mut self, made: u64) {
         self.bodies.retain(|(at, _)| *at != made);
-        if self.protected == Some(made) {
+        if self
+            .protected
+            .as_ref()
+            .is_some_and(|protected| protected.made == made)
+        {
             self.protected = None;
         }
     }

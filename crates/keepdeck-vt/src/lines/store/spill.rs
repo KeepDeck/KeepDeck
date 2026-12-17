@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::super::block::{Block, Recorded};
-use super::super::line::GeometryLine;
+use super::super::line::{GeometryLine, Shape};
 use super::super::pack::Packed;
 use super::super::Descriptor;
 use super::LineStore;
@@ -327,7 +327,7 @@ impl LineStore {
     /// Installs one verified read body if `done` matches the occupied read
     /// attempt and its record is still held.
     pub(crate) fn finish_read(&mut self, done: ReadDone) -> Finished {
-        let (job, id, base, body) = done.into_verified();
+        let (job, id, base, body, geometry) = done.into_verified();
         let identity = job.identity;
         if !claim_identity(&mut self.read, identity, |read| read.identity) {
             return Finished::Stale;
@@ -346,7 +346,13 @@ impl LineStore {
         {
             return Finished::Stale;
         }
-        self.cache.protect(identity.made, body);
+        let shapes = geometry
+            .lines()
+            .iter()
+            .copied()
+            .map(Shape::from)
+            .collect::<Box<[Shape]>>();
+        self.cache.protect(identity.made, body, shapes);
         Finished::Installed
     }
 

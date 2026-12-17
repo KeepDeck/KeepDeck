@@ -1,6 +1,18 @@
 use std::sync::Arc;
 
+use super::super::line::Shape;
 use super::{pack, unpack_count, Cache, PackJob, Source, Unpacked, CACHED};
+use crate::lines::GeometryLine;
+
+fn shapes() -> Box<[Shape]> {
+    vec![Shape::from(GeometryLine {
+        cells: 1,
+        width: 1,
+        continues: false,
+        arrival: 1,
+    })]
+    .into_boxed_slice()
+}
 
 fn packed(made: u64) -> (Vec<u8>, Box<[u8]>) {
     let raw = format!("body {made}").into_bytes();
@@ -16,7 +28,7 @@ fn one_protected_body_survives_four_other_packed_reads() {
     let mut cache = Cache::default();
     let verified = b"verified response".to_vec().into_boxed_slice();
     let verified_at = verified.as_ptr();
-    cache.protect(42, verified);
+    cache.protect(42, verified, shapes());
     for made in 0..4 {
         let (raw, bytes) = packed(made);
         assert!(matches!(
@@ -51,7 +63,7 @@ fn one_protected_body_survives_four_other_packed_reads() {
 fn a_new_protected_body_replaces_the_previous_protection() {
     let mut cache = Cache::default();
     let first = b"first verified".to_vec().into_boxed_slice();
-    cache.protect(1, first);
+    cache.protect(1, first, shapes());
     for made in [2, 3, 4] {
         let (_, bytes) = packed(made);
         assert!(matches!(
@@ -62,8 +74,8 @@ fn a_new_protected_body_replaces_the_previous_protection() {
     assert_eq!(cache.bodies.len(), CACHED);
     let second = b"second verified".to_vec().into_boxed_slice();
     let second_at = second.as_ptr();
-    cache.protect(5, second);
-    assert_eq!(cache.protected, Some(5));
+    cache.protect(5, second, shapes());
+    assert_eq!(cache.protected.as_ref().map(|pair| pair.made), Some(5));
     assert!(
         cache.get(1).is_none(),
         "the previous protected body is now ordinary and oldest"
@@ -86,30 +98,30 @@ fn a_new_protected_body_replaces_the_previous_protection() {
 fn the_same_made_has_no_duplicate_and_forget_clears_its_protection() {
     let mut cache = Cache::default();
     let first = b"first body".to_vec().into_boxed_slice();
-    cache.protect(7, first);
+    cache.protect(7, first, shapes());
     let second = b"second body".to_vec().into_boxed_slice();
     let second_at = second.as_ptr();
-    cache.protect(7, second);
+    cache.protect(7, second, shapes());
     assert_eq!(cache.bodies.len(), 1, "no duplicate for the same made");
     assert_eq!(cache.get(7).map(|body| body.as_ptr()), Some(second_at));
     assert_eq!(cache.get(7), Some(&b"second body"[..]));
-    assert_eq!(cache.protected, Some(7));
+    assert_eq!(cache.protected.as_ref().map(|pair| pair.made), Some(7));
 
     cache.forget(7);
     assert!(cache.get(7).is_none(), "forget removes the body");
-    assert_eq!(cache.protected, None, "forget clears the protection");
+    assert!(cache.protected.is_none(), "forget clears the protection");
 
     let other = b"other body".to_vec().into_boxed_slice();
-    cache.protect(8, other);
+    cache.protect(8, other, shapes());
     cache.forget(7);
-    assert_eq!(cache.protected, Some(8));
+    assert_eq!(cache.protected.as_ref().map(|pair| pair.made), Some(8));
     assert!(cache.get(8).is_some());
 }
 
 #[test]
 fn without_protection_the_oldest_body_still_leaves_first() {
     let mut cache = Cache::default();
-    assert_eq!(cache.protected, None);
+    assert!(cache.protected.is_none());
     for made in 0..5 {
         let (_, bytes) = packed(made);
         assert!(matches!(

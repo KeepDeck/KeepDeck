@@ -24,7 +24,7 @@ fn a_cache_hit_avoids_the_source_and_a_miss_without_one_needs_loading() {
 
     let verified = b"verified body".to_vec().into_boxed_slice();
     let verified_at = verified.as_ptr();
-    cache.protect(7, verified);
+    cache.protect(7, verified, Box::new([]));
     let Ok(Unpacked::Bytes(peeked)) = peek_with(&cache, 7, || panic!("source read on cache hit"))
     else {
         panic!("a cache hit is bytes");
