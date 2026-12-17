@@ -1236,6 +1236,79 @@ fn growing_height_keeps_first_and_the_open_blocks_x_run() {
 }
 
 #[test]
+fn growing_height_keeps_first_until_the_third_crlf_evicts_one_old_line() {
+    let mut input = String::from("FIRST");
+    for number in 1..9997 {
+        input.push_str(&format!("\r\n{number:04}"));
+    }
+    input.push_str("\r\n");
+    input.push_str(&"x".repeat(20));
+    input.push_str("\r\nv0\r\nv1");
+    let mut em = emulator(8, 2, 10_000, input.as_bytes());
+    let first = em.check(0).expect("the initial emulator invariants hold");
+    assert_eq!(first, 0);
+    assert_eq!(
+        em.view().visible_start(),
+        10_000,
+        "the history depth is full"
+    );
+    assert_eq!(scan_counts(&mut em), (true, 20));
+
+    em.resize(8, 4);
+    let first = em
+        .check(first)
+        .expect("the emulator invariants hold after height growth");
+    assert_eq!(first, 0);
+    let (cursor, screen) = {
+        let view = em.view();
+        let screen: Vec<Row> = view
+            .rows(view.visible_start()..view.held())
+            .map(|shown| shown.row.into_owned())
+            .collect();
+        (view.cursor(), screen)
+    };
+    assert_eq!(texts(&screen), ["xxxxxxxx", "xxxx", "v0", "v1"]);
+    assert_eq!((cursor.row, cursor.col), (3, 2), "the cursor is at v1");
+    assert_eq!(scan_counts(&mut em), (true, 20));
+
+    feed(&mut em, b"\r\n");
+    let first = em
+        .check(first)
+        .expect("the emulator invariants hold after the first CRLF");
+    assert_eq!(first, 0, "the first CRLF keeps the first line at 0");
+    assert_eq!(em.view().first(), LineNo(0));
+    assert_eq!(
+        scan_counts(&mut em),
+        (true, 20),
+        "FIRST and all 20 x after the first CRLF"
+    );
+
+    feed(&mut em, b"\r\n");
+    let first = em
+        .check(first)
+        .expect("the emulator invariants hold after the second CRLF");
+    assert_eq!(first, 0, "the second CRLF keeps the first line at 0");
+    assert_eq!(em.view().first(), LineNo(0));
+    assert_eq!(
+        scan_counts(&mut em),
+        (true, 20),
+        "FIRST and all 20 x after the second CRLF"
+    );
+
+    feed(&mut em, b"\r\n");
+    let first = em
+        .check(first)
+        .expect("the emulator invariants hold after the third CRLF");
+    assert_eq!(first, 1, "the third CRLF evicts exactly one old line");
+    assert_eq!(em.view().first(), LineNo(1));
+    assert_eq!(
+        scan_counts(&mut em),
+        (false, 20),
+        "FIRST left and all 20 x remain without duplicates"
+    );
+}
+
+#[test]
 fn widening_keeps_a_tall_closed_history_line_whole() {
     assert_eq!(
         BLOCK_LINES, 256,
