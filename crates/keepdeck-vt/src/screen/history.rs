@@ -614,22 +614,25 @@ impl Screen {
             }
         }
         let mut scratch = Scratch::default();
+        let Screen { store, ring, .. } = self;
         match toward {
             Toward::Newer => {
-                if let Some(store) = &mut self.store {
+                if let Some(store) = store {
                     if store.scan(from.0, toward, visit).is_break() {
                         return;
                     }
                 }
+                let ring_rows = ring.lines.make_contiguous();
                 let newer = lines.iter().filter(|(line, _)| *line >= from);
-                let _ = self.visit_ring(newer, &mut scratch, visit);
+                let _ = Self::visit_ring(ring_rows, newer, &mut scratch, visit);
             }
             Toward::Older => {
+                let ring_rows = ring.lines.make_contiguous();
                 let older = lines.iter().rev().filter(|(line, _)| *line <= from);
-                if self.visit_ring(older, &mut scratch, visit).is_break() {
+                if Self::visit_ring(ring_rows, older, &mut scratch, visit).is_break() {
                     return;
                 }
-                if let Some(store) = &mut self.store {
+                if let Some(store) = store {
                     let _ = store.scan(from.0, toward, visit);
                 }
             }
@@ -638,14 +641,14 @@ impl Screen {
 
     /// Visits the ring's `lines`, each its rows' range, with their texts.
     fn visit_ring<'l>(
-        &self,
+        ring_rows: &[Row],
         lines: impl Iterator<Item = &'l (LineNo, Range<usize>)>,
         scratch: &mut Scratch,
         visit: &mut dyn FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
         for (line, rows) in lines {
-            let rows: Vec<Row> = self.ring.lines.range(rows.clone()).cloned().collect();
-            visit(*line, &scratch.text(&rows))?;
+            let rows = &ring_rows[rows.start..rows.end];
+            visit(*line, &scratch.text(rows))?;
         }
         ControlFlow::Continue(())
     }
