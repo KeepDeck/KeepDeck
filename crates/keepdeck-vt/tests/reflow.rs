@@ -179,6 +179,66 @@ fn shrinking_wide_history_keeps_all_lines_at_the_user_limit() {
 }
 
 #[test]
+fn shrinking_without_history_moves_cursor_and_drops_bottom_row() {
+    let mut em = screen(8, 3, 10, b"abcdef\r\nB\r\nC\x1b[2;1H\x1b7\x1b[2;2H");
+    assert_eq!(screen_text(&em), ["abcdef", "B", "C"]);
+    assert_eq!(held_texts(&em), ["abcdef", "B", "C"]);
+    assert_eq!(em.view().visible_start(), 0);
+    assert_eq!(cursor(&em), (1, 1));
+
+    em.resize(4, 3);
+    assert_eq!(screen_text(&em), ["abcd", "ef", "B"]);
+    assert_eq!(held_texts(&em), ["abcd", "ef", "B"]);
+    assert!(wrapped(&em, 1));
+    assert_eq!(em.view().visible_start(), 0);
+    assert_eq!(cursor(&em), (2, 1));
+
+    feed(&mut em, b"\x1b8");
+    assert_eq!(cursor(&em), (2, 0));
+    assert_eq!(screen_text(&em), ["abcd", "ef", "B"]);
+}
+
+#[test]
+fn shrinking_continuation_over_history_keeps_text_and_closed_numbers() {
+    let mut stream = b"H\r\nI\r\n".to_vec();
+    stream.extend_from_slice("a".repeat(4 * 300).as_bytes());
+    stream.extend_from_slice(b"\r\n");
+    let mut em = screen(4, 3, 1000, &stream);
+    assert_eq!(screen_text(&em), ["aaaa", "aaaa", ""]);
+
+    em.resize(3, 3);
+    assert_eq!(screen_text(&em), ["aaa", "aaa", ""]);
+    assert_eq!(em.view().first(), LineNo(0));
+    assert_eq!(em.view().visible_start(), 400);
+    assert_eq!(em.view().held(), 403);
+    let mut expected = vec!["H".to_string(), "I".to_string()];
+    expected.extend((0..400).map(|_| "aaa".to_string()));
+    expected.push(String::new());
+    assert_eq!(held_texts(&em), expected);
+    let lines = held_lines(&mut em);
+    assert_eq!(lines[0], (0, "H".to_string()));
+    assert_eq!(lines[1], (1, "I".to_string()));
+    let a_text: String = lines
+        .iter()
+        .skip(2)
+        .filter(|(_, text)| !text.is_empty())
+        .map(|(_, text)| text.as_str())
+        .collect();
+    assert_eq!(a_text, "a".repeat(4 * 300));
+    let mut parts = Vec::new();
+    em.scan(LineNo(0), Toward::Newer, |_, part| {
+        let text = part.text();
+        if !text.is_empty() && text.bytes().all(|byte| byte == b'a') {
+            parts.push((text.len(), part.continues()));
+        }
+        ControlFlow::Continue(())
+    });
+    assert_eq!(parts.iter().map(|(len, _)| len).sum::<usize>(), 1200);
+    assert!(!parts[0].1);
+    assert!(parts.iter().skip(1).all(|(_, continues)| *continues));
+}
+
+#[test]
 fn written_trailing_spaces_rewrap_as_content() {
     // A printed space is content to `getTrimmedLength` (BufferLine.ts:461-468):
     // the line needs a third row at three columns.

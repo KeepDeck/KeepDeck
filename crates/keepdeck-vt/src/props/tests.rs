@@ -921,5 +921,6 @@ fn the_reflow_check_joins_a_continuing_line_only_when_the_width_changes() {
     // stay apart.
     let stream = ["a".repeat(4 * 300).as_bytes(), b"\r\n"].concat();
     reflow_keeps_lines(setup_of(4, 3, 1000), &stream, 5).expect("another width");
+    reflow_keeps_lines(setup_of(4, 3, 1000), &stream, 3).expect("a narrower width");
     reflow_keeps_lines(setup_of(4, 3, 1000), &stream, 4).expect("the current size");
 }
