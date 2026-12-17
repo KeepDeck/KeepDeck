@@ -10,11 +10,15 @@ use super::LineStore;
 ///
 /// The caller chooses `session`, `generation`, and `id`. The
 /// `(session, generation)` pair must stay unique among live owners and until
-/// every late response from a closed owner is impossible; `id` must be
-/// unique within that pair. It must return the issued [`SpillJob`] to the
-/// same emulator for cancellation, and any receipt prepared from it to that
-/// emulator for confirmation; dropping a job does not free its spill cell on
-/// its own.
+/// every late response from a closed owner is impossible; a late result of a
+/// closed owner must not be redirected to a new owner. `id` must be unique
+/// within that pair.
+///
+/// A spill attempt ends in one of two ways, not both: to cancel it, pass the
+/// issued [`SpillJob`] to `cancel_spill` on the original emulator; to confirm
+/// it, pass the [`Receipt`] prepared from that job to `finish_spill` on the
+/// original emulator. A successful confirmation needs no cancellation, and
+/// dropping the job alone does not free the spill cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reserve {
     /// Caller-assigned session identity; with `generation`, unique among live

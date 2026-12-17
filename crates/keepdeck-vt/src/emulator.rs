@@ -345,11 +345,14 @@ impl VtEmulator {
     /// The caller chooses `reserve` and guarantees that its
     /// `(session, generation)` pair stays unique among live owners and until
     /// every late response from a closed owner is impossible, and that `id`
-    /// is unique within that pair. The caller must return the issued job and
-    /// any receipt prepared from it to this same emulator: the job for
-    /// [`cancel_spill`](Self::cancel_spill), the receipt for
-    /// [`finish_spill`](Self::finish_spill). Dropping the job itself does not
-    /// free the spill cell.
+    /// is unique within that pair. A late result of a closed owner must not
+    /// be redirected to a new owner.
+    ///
+    /// A spill attempt ends in one of two ways, not both: pass the issued job
+    /// to [`cancel_spill`](Self::cancel_spill) on this emulator to cancel it,
+    /// or pass its receipt to [`finish_spill`](Self::finish_spill) on this
+    /// emulator to confirm it. A successful confirmation needs no
+    /// cancellation, and dropping the job alone does not free the spill cell.
     pub fn take_spill_job(&mut self, reserve: Reserve, keep: usize) -> Option<SpillJob> {
         self.state.buffers.main_mut().take_spill_job(reserve, keep)
     }
@@ -364,9 +367,12 @@ impl VtEmulator {
 
     /// Finishes a confirmed spill on the matching held block.
     ///
-    /// The caller must return the receipt to the same emulator that issued
-    /// its job. The identity check against the spill cell is not a guarantee
-    /// against misrouting a receipt after reservation identifiers were reused.
+    /// This is the confirmation path for the receipt prepared from the job;
+    /// it does not require cancelling the job. The caller must return the
+    /// receipt to the same emulator that issued its job, and a late result of
+    /// a closed owner must not be redirected to a new owner. The identity
+    /// check against the spill cell is not a guarantee against misrouting a
+    /// receipt after reservation identifiers were reused.
     pub fn finish_spill(&mut self, receipt: Receipt) -> Finished {
         self.state.buffers.main_mut().finish_spill(receipt)
     }
