@@ -835,17 +835,21 @@ fn the_open_line_is_split_at_256_rows() {
 
 const LAST_BLOCK: (u64, usize) = (9728, 256);
 
-fn v_input() -> Vec<u8> {
-    let mut lines = Vec::with_capacity(9983 + 1 + 24);
+fn v_lines(short_lines: usize, x_count: usize) -> Vec<u8> {
+    let mut lines = Vec::with_capacity(short_lines + 1 + 24);
     lines.push("FIRST".to_string());
-    for number in 1..9983 {
+    for number in 1..short_lines {
         lines.push(format!("line {number}"));
     }
-    lines.push("x".repeat(2720));
+    lines.push("x".repeat(x_count));
     for v in 0..24 {
         lines.push(format!("v{v:02}"));
     }
     lines.join("\r\n").into_bytes()
+}
+
+fn v_input() -> Vec<u8> {
+    v_lines(9983, 2720)
 }
 
 fn scan_counts(em: &mut VtEmulator) -> (bool, usize) {
@@ -1028,7 +1032,95 @@ fn a_whole_last_line_and_part_of_the_closed_predecessor_keep_their_order() {
 }
 
 #[test]
+fn growing_height_keeps_first_and_the_open_blocks_x_run() {
+    let short_lines = 9990;
+    let x_count = 1600;
+    let bytes = v_lines(short_lines, x_count);
+    let mut em = emulator(160, 24, 10_000, &bytes);
+    let first = em.check(0).expect("the initial emulator invariants hold");
+    assert_eq!(first, 0);
+    assert_eq!(em.view().first(), LineNo(0));
+    assert_eq!(em.view().visible_start(), 10_000);
+
+    em.resize(80, 24);
+    let first = em
+        .check(first)
+        .expect("the emulator invariants hold after the width shrink");
+    assert_eq!(em.view().first(), LineNo(0));
+    assert_eq!(em.view().visible_start(), 10_010);
+    let visible_first = {
+        let view = em.view();
+        view.rows(view.visible_start()..view.visible_start() + 1)
+            .next()
+            .expect("the screen has a first row")
+            .id
+            .line
+    };
+    assert_eq!(
+        visible_first,
+        LineNo(9_991),
+        "9991 stored lines end before v00"
+    );
+    let stored_before_growth = short_lines + 1;
+    assert_eq!(stored_before_growth, 9_991);
+    assert_ne!(
+        stored_before_growth % BLOCK_LINES,
+        0,
+        "9991 stored lines must leave the newest history block open; adjust the scenario if BLOCK_LINES changes"
+    );
+
+    em.resize(80, 25);
+    let (first_present, x_total) = scan_counts(&mut em);
+    assert!(first_present, "FIRST is still available after growth");
+    assert_eq!(
+        x_total, 1600,
+        "all 1600 x cells occur once in the held history"
+    );
+    let (cursor, post_first, post_visible, screen) = {
+        let view = em.view();
+        let screen: Vec<Row> = view
+            .rows(view.visible_start()..view.held())
+            .map(|shown| shown.row.into_owned())
+            .collect();
+        (
+            (view.cursor().row, view.cursor().col),
+            view.first().0,
+            view.visible_start(),
+            screen,
+        )
+    };
+    let mut expected = vec!["x".repeat(80)];
+    expected.extend((0..24).map(|v| format!("v{v:02}")));
+    assert_eq!(
+        texts(&screen),
+        expected,
+        "the top row is the x tail with v00..v23 below it"
+    );
+    assert_eq!(cursor, (24, 3), "the cursor is at v23");
+    assert_eq!(post_first, 0);
+    assert_eq!(post_visible, 10_009);
+    let first = em
+        .check(first)
+        .expect("the emulator invariants hold after height growth");
+    assert_eq!(first, 0);
+
+    feed(&mut em, b"\r\nz");
+    let _first = em
+        .check(first)
+        .expect("the emulator invariants hold after further output");
+    assert_eq!(
+        scan_counts(&mut em).1,
+        1600,
+        "the total x count survives further output without loss or repeat"
+    );
+}
+
+#[test]
 fn widening_keeps_a_tall_closed_history_line_whole() {
+    assert_eq!(
+        BLOCK_LINES, 256,
+        "the widening scenario stores 256 history lines; update its input and expectations if BLOCK_LINES changes"
+    );
     let long = "ABCDEFGHIJKLMNOPQRST";
     let mut input = String::new();
     for number in 0..255 {
