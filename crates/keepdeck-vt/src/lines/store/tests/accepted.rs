@@ -30,6 +30,17 @@ fn reference_store() -> LineStore {
     store
 }
 
+fn narrow_store() -> LineStore {
+    let mut store = LineStore::new(usize::MAX, 2);
+    let word = printed(b"abcdefgh", 2, 20);
+    assert_eq!(word.len(), 4, "line 0");
+    store.push(&word, 0, Some(4));
+    let tail = printed(b"x", 2, 20);
+    assert_eq!(tail.len(), 1, "line 10");
+    store.push(&tail, 10, Some(1));
+    store
+}
+
 fn confirm_record(store: &mut LineStore) {
     pack_all(store);
     let job = store
@@ -320,4 +331,71 @@ fn recorded_check_rejects_corrupted_lengths_and_bounds() {
         .check(0, true)
         .expect_err("the corrupted record is rejected without panicking");
     assert_eq!(error, "block 0 has 255 arrivals of 256 lines");
+}
+
+#[test]
+fn confirmed_block_keeps_original_arrival_and_rows_across_width_and_fit() {
+    let [mut plain, mut accepted] = [narrow_store(), narrow_store()];
+    let expected = vec![(0, "abcdefgh".to_string()), (10, "x".to_string())];
+
+    for store in [&plain, &accepted] {
+        store.check().expect("the initial store is valid");
+        assert_eq!(store.first(), Some(0));
+        assert_eq!(store.lines(), 2);
+        assert_eq!(store.arrival(), 5);
+        assert_eq!(store.rows_at(2), 5);
+        assert_eq!(store.blocks.len(), 2);
+        assert_eq!(store.blocks[0].base, 0);
+        assert_eq!(store.blocks[0].len(), 1);
+        assert_eq!(store.blocks[0].arrival(0), 4);
+        assert_eq!(store.blocks[0].rows(0), 4);
+        assert_eq!(store.blocks[1].base, 10);
+    }
+
+    plain.set_width(4);
+    accepted.set_width(4);
+    for store in [&plain, &accepted] {
+        store.check().expect("the width 4 state is valid");
+        assert_eq!(store.blocks[0].arrival(0), 4);
+        assert_eq!(store.blocks[0].rows(0), 2);
+        assert_eq!(store.rows_at(4), 3);
+        assert_eq!(store.arrival(), 5);
+    }
+    confirm_record(&mut accepted);
+    assert!(recorded_of(&plain.blocks[0]).is_none());
+    assert!(recorded_of(&accepted.blocks[0]).is_some());
+
+    for (width, rows) in [(4, 3), (2, 5), (4, 3)] {
+        plain.set_width(width);
+        accepted.set_width(width);
+        for store in [&plain, &accepted] {
+            store.check().expect("the store invariants hold");
+            assert_eq!(store.first(), Some(0));
+            assert_eq!(store.lines(), 2);
+            assert_eq!(store.arrival(), 5);
+            assert_eq!(store.rows_at(width), rows);
+            assert_eq!(store.blocks[0].arrival(0), 4);
+            assert_eq!(store.blocks[0].rows(0), if width == 2 { 4 } else { 2 });
+        }
+        assert_same_rows_from(&plain, &accepted, width);
+        assert_eq!(scanned(&mut plain), expected);
+        assert_eq!(scanned(&mut accepted), expected);
+    }
+
+    for store in [&mut plain, &mut accepted] {
+        store.set_limit(1);
+        assert_eq!(store.fit(0), 0);
+        store.check().expect("the trimmed store is valid");
+        assert_eq!(store.blocks.len(), 1);
+        assert_eq!(store.first(), Some(10));
+        assert_eq!(store.lines(), 1);
+        assert_eq!(store.arrival(), 1);
+        assert_eq!(store.rows_at(4), 1);
+        assert_eq!(store.blocks[0].base, 10);
+        assert_eq!(store.blocks[0].len(), 1);
+        assert!(!store.holds(0));
+        assert!(store.holds(10));
+        assert_eq!(scanned(store), vec![(10, "x".to_string())]);
+    }
+    assert_same_rows_from(&plain, &accepted, 4);
 }
