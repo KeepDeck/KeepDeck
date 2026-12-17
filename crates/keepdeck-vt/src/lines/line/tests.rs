@@ -1,5 +1,5 @@
 use super::items::Items;
-use super::{layout, rows_at, Encoded, LinePrefix, LineText, Palette, Shape};
+use super::{layout, rows_at, Encoded, LineHeader, LinePrefix, LineText, Palette, Shape};
 use crate::lines::block::Builder;
 use crate::lines::tests::{assert_rows, printed};
 use crate::{Cell, Row};
@@ -13,12 +13,12 @@ fn words(values: &[u32]) -> Vec<u8> {
 
 fn with_encoded<R>(
     rows: &[Row],
-    read: impl for<'a> FnOnce(Encoded<'a>, Shape, Palette<'a>) -> R,
+    read: impl for<'a> FnOnce(LineHeader, Encoded<'a>, Shape, Palette<'a>) -> R,
 ) -> R {
     let mut builder = Builder::default();
     let header = builder.push(rows);
     let view = builder.view();
-    read(view.line(0), header.shape(), view.palette())
+    read(header, view.line(0), header.shape(), view.palette())
 }
 
 fn gap_style_rows() -> Vec<Row> {
@@ -42,7 +42,7 @@ fn empty_run_rows() -> Vec<Row> {
 }
 
 fn check_prefixes(rows: &[Row], widths: &[usize]) {
-    with_encoded(rows, |line, shape, palette| {
+    with_encoded(rows, |_, line, shape, palette| {
         let cells = shape.cells();
         let items: Vec<_> = Items::new(line.text, line.layout, cells, cells).collect();
         let internal = |end: u32| {
@@ -207,7 +207,7 @@ fn line_prefix_layout_and_rows_at_track_the_boundary() {
     check_prefixes(&gap_unit_rows(), &[2, 3, 4]);
     check_prefixes(&empty_run_rows(), &[2, 3, 6]);
 
-    with_encoded(&plain_rows(), |line, shape, palette| {
+    with_encoded(&plain_rows(), |_, line, shape, palette| {
         assert!(!shape.has_unit(), "the plain sample has no unit");
         for width in [2, 3, 6] {
             for end in 0..=shape.cells() {
@@ -226,7 +226,7 @@ fn line_prefix_layout_and_rows_at_track_the_boundary() {
 
 #[test]
 fn line_text_prefix_keeps_expected_offsets_and_hides_the_tail() {
-    with_encoded(&plain_rows(), |line, shape, _| {
+    with_encoded(&plain_rows(), |_, line, shape, _| {
         let first_space = LineText::new(line, LinePrefix::new(shape, 1));
         assert_eq!(first_space.text(), " ");
         assert_eq!(
@@ -257,7 +257,7 @@ fn line_text_prefix_keeps_expected_offsets_and_hides_the_tail() {
         assert!(!two_spaces.text().contains("  a"));
     });
 
-    with_encoded(&gap_unit_rows(), |line, shape, _| {
+    with_encoded(&gap_unit_rows(), |_, line, shape, _| {
         let full = LineText::new(line, LinePrefix::all(shape));
         assert_eq!(full.text(), "  कोःz");
         let before_unit = LineText::new(line, LinePrefix::new(shape, 2));
@@ -284,7 +284,7 @@ fn line_text_prefix_keeps_expected_offsets_and_hides_the_tail() {
         assert!(!with_unit.text().contains("ःz"));
     });
 
-    with_encoded(&gap_style_rows(), |line, shape, _| {
+    with_encoded(&gap_style_rows(), |_, line, shape, _| {
         let before_wide = LineText::new(line, LinePrefix::new(shape, 3));
         assert_eq!(before_wide.text(), "abc");
         assert_eq!(before_wide.byte_at(2), 2);
@@ -321,7 +321,7 @@ fn line_text_prefix_keeps_expected_offsets_and_hides_the_tail() {
         assert!(!debug.contains("abc中d"), "{debug}");
     });
 
-    with_encoded(&empty_run_rows(), |line, shape, _| {
+    with_encoded(&empty_run_rows(), |_, line, shape, _| {
         let cells = shape.cells();
         let items: Vec<_> = Items::new(line.text, line.layout, cells, cells).collect();
         assert_eq!(
@@ -368,4 +368,86 @@ fn palette_style_access_reads_first_last_and_rejects_missing_ids() {
     };
     assert_eq!(palette.style(0), None);
     assert_eq!(palette.style(1), None);
+}
+
+#[test]
+fn encoded_line_bytes_and_hash_match_the_format() {
+    with_encoded(&printed(b"a\x1b[3Cb", 6, 20), |header, line, shape, _| {
+        assert_eq!(line.text, "a   b");
+        assert_eq!(line.layout, [1, 0, 3]);
+        assert!(line.runs.is_empty());
+        assert_eq!(
+            (
+                shape.cells(),
+                shape.has_unit(),
+                header.width,
+                header.continues
+            ),
+            (5, false, 6, false)
+        );
+        assert_eq!(header.hash, 0x68a1_55e0_117c_f63a);
+    });
+
+    with_encoded(
+        &printed(
+            "abc\x1b[44m中\x1b[0me\u{301}\x1b[4;31m\x1b]8;;https://x\x1b\\z\x1b]8;;\x1b\\"
+                .as_bytes(),
+            4,
+            20,
+        ),
+        |header, line, shape, _| {
+            assert_eq!(line.text, "abc中e\u{301}z");
+            assert_eq!(line.layout, [3, 3, 1, 0, 0, 2, 2, 2, 1, 2]);
+            assert_eq!(line.runs, [3, 2, 0, 1, 1, 1]);
+            assert_eq!(
+                (
+                    shape.cells(),
+                    shape.has_unit(),
+                    header.width,
+                    header.continues
+                ),
+                (7, true, 4, false)
+            );
+            assert_eq!(header.hash, 0x8fa8_1b71_12da_7c83);
+        },
+    );
+
+    let mut em = crate::lines::tests::emulator(80, 8, 100, "aकोःb\r\n".as_bytes());
+    em.resize(2, 8);
+    let narrow: Vec<Row> = {
+        let view = em.view();
+        view.rows(0..view.held())
+            .filter(|row| row.id.line.0 == 0)
+            .map(|row| row.row.into_owned())
+            .collect()
+    };
+    assert_eq!(narrow.len(), 3);
+    with_encoded(&narrow, |header, line, shape, _| {
+        assert_eq!(line.text, "aकोःb");
+        assert_eq!(line.layout, [1, 3, 1, 0, 0, 2, 3, 0, 1, 3]);
+        assert!(line.runs.is_empty());
+        assert_eq!(
+            (
+                shape.cells(),
+                shape.has_unit(),
+                header.width,
+                header.continues
+            ),
+            (5, true, 2, false)
+        );
+        assert_eq!(header.hash, 0x4b33_ac09_24e4_8a79);
+    });
+
+    let red = with_encoded(&printed(b"\x1b[31mx", 4, 20), |header, line, _, _| {
+        (header.hash, line.runs.to_vec(), line.layout.to_vec())
+    });
+    let green = with_encoded(&printed(b"\x1b[32mx", 4, 20), |header, line, _, _| {
+        (header.hash, line.runs.to_vec(), line.layout.to_vec())
+    });
+    assert_eq!(red.1, [0, 1, 0]);
+    assert_eq!(red.1, green.1, "both styles get the same local id");
+    assert!(red.2.is_empty());
+    assert_eq!(red.2, green.2);
+    assert_eq!(red.0, 0x067d_6dfb_28e8_17d6);
+    assert_eq!(green.0, 0x1b89_6ff6_36fe_89b5);
 }
