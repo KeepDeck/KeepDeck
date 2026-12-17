@@ -1,9 +1,9 @@
 use super::{line_bytes, line_texts, pair_store, scanned_toward, SPILL};
 use crate::lines::pack::unpack_count;
 use crate::lines::tests::{printed, texts};
-use crate::lines::{pack, Closed, LineStore, Toward};
+use crate::lines::{pack, Closed, LineStore, Scratch, Toward};
 use crate::record::prepare_spill;
-use crate::Finished;
+use crate::{Cell, Finished, Row};
 
 #[test]
 fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
@@ -518,14 +518,89 @@ fn late_pack_and_spill_finish_while_the_prefix_is_deferred() {
 
 #[test]
 fn a_deferred_split_records_k_and_free_cells() {
+    let defer = |width0: usize, rows: &[Row]| {
+        let mut store = LineStore::new(usize::MAX, width0);
+        store.push(rows, 0, Some(1));
+        store.set_width(4);
+        let _tail = store.split_last(1).expect("a deferrable boundary");
+        store
+    };
+
     let rows = printed(b"ab\x1b[3Ccd", 8, 20);
-    let mut store = LineStore::new(usize::MAX, 8);
-    store.push(&rows, 0, Some(1));
-    store.set_width(4);
-    let _tail = store.split_last(1).expect("a deferrable boundary");
+    let store = defer(8, &rows);
     let clip = store.clip.expect("the split is deferred");
-    assert_eq!((clip.k, clip.free), (4, 2));
+    assert_eq!((clip.k, clip.free), (4, 2), "empty cells before k");
     store.check().expect("the deferred store is valid");
+
+    let rows = printed(b"ab  \x1b[1Ccd", 8, 20);
+    assert!(
+        rows[0].cells()[2..=3]
+            .iter()
+            .all(|cell| cell.has_content() && cell.base() == ' '),
+        "cells two and three hold printed spaces"
+    );
+    let store = defer(8, &rows);
+    let clip = store.clip.expect("the split is still deferred");
+    assert_eq!((clip.k, clip.free), (4, 0), "printed spaces are content");
+    store.check().expect("the deferred store is valid");
+
+    let rows = printed(b"ab\x1b[44m\x1b[2X\x1b[0m\x1b[2Ccd", 8, 20);
+    assert!(
+        rows[0].cells()[2..=3]
+            .iter()
+            .all(|cell| !cell.has_content() && *cell != Cell::default()),
+        "cells two and three are styled empty cells"
+    );
+    let store = defer(8, &rows);
+    let clip = store.clip.expect("the styled split is deferred");
+    assert_eq!(
+        (clip.k, clip.free),
+        (4, 2),
+        "styled empty cells are still empty"
+    );
+    store.check().expect("the deferred store is valid");
+
+    let rows = printed(b"a\x1b[8Cb", 12, 20);
+    let cells = rows[0].cells();
+    assert_eq!(cells[0].base(), 'a');
+    assert!(
+        cells[1..=8].iter().all(|cell| !cell.has_content()),
+        "eight empty cells stand between a and b"
+    );
+    assert_eq!(
+        cells[1..8]
+            .iter()
+            .filter(|cell| !cell.has_content())
+            .count(),
+        7,
+        "seven empty cells precede k=8"
+    );
+    assert_eq!(cells[9].base(), 'b');
+    let store = defer(12, &rows);
+    assert_eq!(
+        line_bytes(&store.blocks[0], 0).2,
+        [1, 0, 8],
+        "k cuts inside the eight-cell EMPTY_RUN"
+    );
+    let clip = store.clip.expect("the long empty run is deferred");
+    assert_eq!((clip.k, clip.free), (8, 4), "seven empties capped at W=4");
+    store.check().expect("the deferred store is valid");
+}
+
+#[test]
+fn boundary_rejects_the_inside_of_a_wide_sign_and_accepts_its_end() {
+    let rows = printed("ab中cd".as_bytes(), 8, 20);
+    assert_eq!(rows.len(), 1);
+    let cells = rows[0].cells();
+    assert!(cells[2].is_wide());
+    assert_eq!(cells[2].base(), '中');
+    assert!(cells[3].is_spacer());
+    assert_eq!(cells[4].base(), 'c');
+
+    let mut scratch = Scratch::default();
+    let text = scratch.text(&rows);
+    assert_eq!(text.boundary(3), None, "k=3 is inside 中");
+    assert_eq!(text.boundary(4), Some(0), "k=4 starts c after 中");
 }
 
 #[test]
