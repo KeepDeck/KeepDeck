@@ -650,36 +650,22 @@ fn expected_prefix(
     let prefix = LinePrefix::new(shape, end);
     let text = LineText::new(line, prefix).text().to_string();
     let source_width = usize::from(shape.width());
-    let mut source_rows = Vec::new();
-    layout(
-        line,
-        prefix,
-        view.palette(),
-        source_width,
-        0,
-        &mut source_rows,
-        &mut Vec::new(),
-    );
-    let mut current_rows = Vec::new();
-    layout(
-        line,
-        prefix,
-        view.palette(),
-        current_width,
-        0,
-        &mut current_rows,
-        &mut Vec::new(),
-    );
-    let mut reference_rows = Vec::new();
-    layout(
-        line,
-        prefix,
-        view.palette(),
-        end as usize,
-        0,
-        &mut reference_rows,
-        &mut Vec::new(),
-    );
+    let rows_at = |width: usize| {
+        let mut rows = Vec::new();
+        layout(
+            line,
+            prefix,
+            view.palette(),
+            width,
+            0,
+            &mut rows,
+            &mut Vec::new(),
+        );
+        rows
+    };
+    let source_rows = rows_at(source_width);
+    let current_rows = rows_at(current_width);
+    let reference_rows = rows_at(end as usize);
     let mut reference = LineStore::new(usize::MAX, end as usize);
     reference.push(&reference_rows, 0, None);
     let reference_line = plain_line(&reference, 0);
@@ -815,4 +801,51 @@ fn push_stored_prefix_matches_source_at_item_boundaries() {
         );
         source.check().expect("source invariants");
     }
+}
+
+#[test]
+fn push_stored_prefix_arrival_uses_prefix_height_not_full_line() {
+    let samples = transfer_samples();
+    let mut source = LineStore::new(usize::MAX, 4);
+    source.push(&samples[0], 0, Some(2));
+    source.blocks[0].close();
+    assert!(closed_bytes(&source.blocks[0]).is_some());
+    assert_eq!(
+        source.blocks[0].rows(0),
+        2,
+        "the full sample occupies two rows at width 4"
+    );
+    assert_eq!(source.blocks[0].arrival(0), 2);
+
+    let expected = expected_prefix(&source, 0, 3, 3);
+    assert_eq!(expected.text, "abc");
+    assert_eq!(
+        expected.source_rows.len(),
+        1,
+        "the end=3 prefix occupies one row at width 4"
+    );
+    let before = snapshot_source(&source, SourceState::Closed);
+    let mut dest = destination_store();
+    dest.push_stored(&source.blocks[0], 0, 1, 3, 2);
+    let block = &dest.blocks[0];
+    assert_eq!(block.number(1), 1);
+    assert_eq!(
+        block.arrival(1),
+        1,
+        "min(2, prefix rows 1) must not use the full line's 2 rows"
+    );
+    assert_eq!(block.rows(1), expected.current_rows.len() as u32);
+    assert_eq!(block.shape(1).cells(), 3);
+    assert_eq!(block.shape(1).width(), 4);
+    assert_eq!(dest.rows_at(3), 2 + expected.current_rows.len() as u64);
+    let line = plain_line(&dest, 1);
+    assert_eq!(line.text, "abc");
+    assert_eq!(line.hash, expected.hash);
+    dest.check().expect("destination invariants");
+    assert_eq!(
+        snapshot_source(&source, SourceState::Closed),
+        before,
+        "the source block is unchanged"
+    );
+    source.check().expect("source invariants");
 }
