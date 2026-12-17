@@ -6,14 +6,17 @@ use std::sync::Arc;
 use super::line::{rows_at, LineHeader, Shape};
 use super::numbers::read_u32;
 use super::pack::{Cache, PackJob, Packed, Source, Unpacked};
-use super::{Descriptor, GeometryLine, Reserve};
+use super::{Descriptor, GeometryLine};
 use crate::Row;
 
 mod body;
+mod recorded;
 mod sections;
 #[cfg(test)]
 pub(in crate::lines) mod tests;
 pub(super) use body::{count_line, BlockView, Body, Builder};
+pub(super) use recorded::Recorded;
+use recorded::{Held, Index};
 pub(crate) use sections::{check_sections, SectionError};
 
 /// A block closes when it holds this many lines…
@@ -92,13 +95,6 @@ pub(super) struct Counted {
     pub(super) rows: u64,
 }
 
-/// One block's accepted spill receipt.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Recorded {
-    pub(super) reserve: Reserve,
-    pub(super) descriptor: Descriptor,
-}
-
 /// Consecutive lines, numbered from `base`: those in `front..end` are held.
 pub(super) struct Block {
     /// The number of line 0.
@@ -110,13 +106,22 @@ pub(super) struct Block {
     pub(super) out: bool,
     pub(super) front: usize,
     pub(super) end: usize,
-    headers: Vec<LineHeader>,
+    content: Content,
     /// The held lines' rows at the store's width.
     pub(super) rows: u64,
     /// Their rows at one other width, as last counted.
     pub(super) other: Option<Counted>,
-    pub(super) body: Body,
-    pub(super) record: Option<Recorded>,
+}
+
+enum Content {
+    Plain {
+        headers: Vec<LineHeader>,
+        body: Body,
+    },
+    Recorded {
+        index: Box<Index>,
+        held: Held,
+    },
 }
 
 impl Block {
@@ -127,11 +132,12 @@ impl Block {
             out: false,
             front: 0,
             end: 0,
-            headers: Vec::new(),
+            content: Content::Plain {
+                headers: Vec::new(),
+                body: Body::Open(Box::default()),
+            },
             rows: 0,
             other: None,
-            body: Body::Open(Box::default()),
-            record: None,
         }
     }
 
@@ -158,22 +164,30 @@ impl Block {
 
     /// The size of the whole original record: every line, held or not.
     pub(super) fn len(&self) -> usize {
-        self.headers.len()
+        match &self.content {
+            Content::Plain { headers, .. } => headers.len(),
+            Content::Recorded { index, .. } => index.len(),
+        }
     }
 
     /// A borrowed source of this block's bytes for the cache.
     pub(super) fn source(&self) -> Source<'_> {
-        self.body.source()
+        match &self.content {
+            Content::Plain { body, .. } => body.source(),
+            Content::Recorded { held, .. } => Source::Packed(&held.packed.bytes),
+        }
     }
 
     /// The full original geometry and packed body, when this block is packed:
     /// every line in `0..len()`, including lines outside `front..end`.
     pub(super) fn spill_parts(&self) -> Option<(Box<[GeometryLine]>, Arc<Packed>)> {
-        let Body::Packed(packed) = &self.body else {
+        let Content::Plain { headers, body } = &self.content else {
             return None;
         };
-        let geometry = self
-            .headers
+        let Body::Packed(packed) = body else {
+            return None;
+        };
+        let geometry = headers
             .iter()
             .map(GeometryLine::from)
             .collect::<Vec<_>>()
@@ -183,20 +197,29 @@ impl Block {
 
     /// Whether this block carries an accepted record.
     pub(super) fn has_record(&self) -> bool {
-        self.record.is_some()
+        matches!(&self.content, Content::Recorded { .. })
     }
 
     /// Whether this block is packed and has no accepted record yet.
     pub(super) fn spillable(&self) -> bool {
-        matches!(self.body, Body::Packed(_)) && !self.has_record()
+        matches!(
+            &self.content,
+            Content::Plain {
+                body: Body::Packed(_),
+                ..
+            }
+        )
     }
 
     /// Whether this block holds the packed record `descriptor` describes:
     /// its base, full line count and packed body.
     pub(super) fn accepts(&self, descriptor: &Descriptor) -> bool {
+        let Content::Plain { headers, body } = &self.content else {
+            return false;
+        };
         descriptor.base == self.base
-            && usize::from(descriptor.lines) == self.len()
-            && matches!(self.body, Body::Packed(_))
+            && usize::from(descriptor.lines) == headers.len()
+            && matches!(body, Body::Packed(_))
     }
 
     /// Records `recorded` when this block has no record and accepts its
@@ -205,28 +228,48 @@ impl Block {
         if self.has_record() || !self.accepts(&recorded.descriptor) {
             return false;
         }
-        self.record = Some(recorded);
+        let Content::Plain { headers, body } = &self.content else {
+            return false;
+        };
+        let Body::Packed(packed) = body else {
+            return false;
+        };
+        let index = Box::new(Index::new(headers, recorded));
+        let held = Held::new(headers, Arc::clone(packed));
+        self.content = Content::Recorded { index, held };
         true
     }
 
     /// Line `index`'s hash, for `index` in `0..self.len()`.
     pub(super) fn hash(&self, index: usize) -> u64 {
-        self.headers[index].hash
+        match &self.content {
+            Content::Plain { headers, .. } => headers[index].hash,
+            Content::Recorded { index: record, .. } => record.hash(index),
+        }
     }
 
     /// Line `index`'s arrival rows, for `index` in `0..self.len()`.
     pub(super) fn arrival(&self, index: usize) -> u32 {
-        self.headers[index].arrival
+        match &self.content {
+            Content::Plain { headers, .. } => headers[index].arrival,
+            Content::Recorded { index: record, .. } => record.arrival(index),
+        }
     }
 
     /// Line `index`'s shape, only for held `index` in `self.front..self.end`.
     pub(super) fn shape(&self, index: usize) -> Shape {
-        self.headers[index].shape()
+        match &self.content {
+            Content::Plain { headers, .. } => headers[index].shape(),
+            Content::Recorded { held, .. } => held.shape(index),
+        }
     }
 
     /// Line `index`'s current rows, only for held `index` in `self.front..self.end`.
     pub(super) fn rows(&self, index: usize) -> u32 {
-        self.headers[index].rows
+        match &self.content {
+            Content::Plain { headers, .. } => headers[index].rows,
+            Content::Recorded { held, .. } => held.rows(index),
+        }
     }
 
     /// Encodes `rows` as the next held line at `width`, updating `end`,
@@ -238,17 +281,24 @@ impl Block {
         arrival: Option<u32>,
         width: usize,
     ) -> (u64, u32) {
-        let Body::Open(builder) = &mut self.body else {
-            unreachable!("the block that takes a line is open")
-        };
-        let mut header = builder.push(rows);
-        let full = builder.is_full();
-        header.arrival = arrival.unwrap_or(header.arrival);
-        header.rows = if usize::from(header.width) == width {
-            rows.len() as u32
-        } else {
-            let view = builder.view();
-            rows_at(header.shape(), view.line(self.end).layout, width)
+        let end = self.end;
+        let (header, full) = {
+            let Content::Plain { body, .. } = &mut self.content else {
+                unreachable!("the block that takes a line is open")
+            };
+            let Body::Open(builder) = body else {
+                unreachable!("the block that takes a line is open")
+            };
+            let mut header = builder.push(rows);
+            let full = builder.is_full();
+            header.arrival = arrival.unwrap_or(header.arrival);
+            header.rows = if usize::from(header.width) == width {
+                rows.len() as u32
+            } else {
+                let view = builder.view();
+                rows_at(header.shape(), view.line(end).layout, width)
+            };
+            (header, full)
         };
         let rows = u64::from(header.rows);
         let arrival = header.arrival;
@@ -260,15 +310,24 @@ impl Block {
     }
 
     fn hold(&mut self, header: LineHeader) {
-        self.headers.push(header);
-        self.end += 1;
-        self.rows += u64::from(header.rows);
+        let Self {
+            content, end, rows, ..
+        } = self;
+        let Content::Plain { headers, .. } = content else {
+            unreachable!("the block that takes a line is open")
+        };
+        headers.push(header);
+        *end += 1;
+        *rows += u64::from(header.rows);
     }
 
     /// Takes this closed block for packing when it is not out and `shown`
     /// says it is not visible; `shown` is called only after those checks.
     pub(super) fn pack_job(&mut self, shown: impl FnOnce(&Block) -> bool) -> Option<PackJob> {
-        let Body::Closed(body) = &self.body else {
+        let Content::Plain { body, .. } = &self.content else {
+            return None;
+        };
+        let Body::Closed(body) = body else {
             return None;
         };
         if self.out || shown(self) {
@@ -284,34 +343,38 @@ impl Block {
     /// Takes back a packing result for this block: only a closed block
     /// clears `out`, and installs the packed body when it is not shown.
     pub(super) fn install(&mut self, packed: Packed, shown: bool) {
-        if !matches!(self.body, Body::Closed(_)) {
+        let Self { content, out, .. } = self;
+        let Content::Plain { body, .. } = content else {
+            return;
+        };
+        if !matches!(body, Body::Closed(_)) {
             return;
         }
-        self.out = false;
+        *out = false;
         if !shown {
-            self.body = Body::Packed(Arc::new(packed));
+            *body = Body::Packed(Arc::new(packed));
         }
     }
 
     /// Drops the oldest held line, returning its rows and arrival.
     pub(super) fn drop_front(&mut self) -> (u64, u32) {
-        let header = self.headers[self.front];
+        let rows = u64::from(self.rows(self.front));
+        let arrival = self.arrival(self.front);
         self.front += 1;
-        let rows = u64::from(header.rows);
         self.rows -= rows;
-        (rows, header.arrival)
+        (rows, arrival)
     }
 
     /// Drops the newest held line, returning its rows and arrival.
     pub(super) fn drop_back(&mut self) -> (u64, u32) {
         let index = self.end - 1;
-        let header = self.headers[index];
+        let rows = u64::from(self.rows(index));
+        let arrival = self.arrival(index);
         self.end -= 1;
-        let rows = u64::from(header.rows);
         self.rows -= rows;
         self.trim_open();
         self.other = None;
-        (rows, header.arrival)
+        (rows, arrival)
     }
 
     /// Counts the held lines in `self.front..self.end` at `width`, updating
@@ -322,82 +385,174 @@ impl Block {
             made,
             front,
             end,
-            headers,
+            content,
             rows: block_rows,
-            body,
             ..
         } = self;
-        let bytes = units.then(|| cache.take(*made, body.source()));
-        let view = bytes.as_ref().map(Unpacked::view);
-        let mut total = 0;
-        for (offset, header) in headers[*front..*end].iter_mut().enumerate() {
-            let index = *front + offset;
-            let line_rows = count_line(header.shape(), view.as_ref(), index, width);
-            header.rows = line_rows;
-            total += u64::from(line_rows);
-        }
+        let (first, last) = (*front, *end);
+        let total = match content {
+            Content::Plain { headers, body } => {
+                let bytes = units.then(|| cache.take(*made, body.source()));
+                let view = bytes.as_ref().map(Unpacked::view);
+                recount_lines(
+                    headers[first..last]
+                        .iter_mut()
+                        .map(|header| (header.shape(), &mut header.rows)),
+                    first,
+                    width,
+                    view.as_ref(),
+                )
+            }
+            Content::Recorded { held, .. } => {
+                let Held { packed, lines } = held;
+                let bytes = units.then(|| cache.take(*made, Source::Packed(&packed.bytes)));
+                let view = bytes.as_ref().map(Unpacked::view);
+                recount_lines(
+                    lines[first..last]
+                        .iter_mut()
+                        .map(|line| (line.shape, &mut line.rows)),
+                    first,
+                    width,
+                    view.as_ref(),
+                )
+            }
+        };
         *block_rows = total;
         total
     }
 
     /// Whether a held line in `self.front..self.end` holds a unit.
     pub(super) fn has_units(&self) -> bool {
-        self.headers[self.front..self.end]
-            .iter()
-            .any(|header| header.shape().has_unit())
+        match &self.content {
+            Content::Plain { headers, .. } => headers[self.front..self.end]
+                .iter()
+                .any(|header| header.shape().has_unit()),
+            Content::Recorded { held, .. } => held.lines[self.front..self.end]
+                .iter()
+                .any(|line| line.shape.has_unit()),
+        }
     }
 
     /// Closes the block if it is open, keeping only its held headers.
     pub(super) fn close(&mut self) {
-        if let Body::Open(builder) = &mut self.body {
-            let builder = std::mem::take(&mut **builder);
-            self.body = Body::Closed(builder.close());
-            self.headers.shrink_to_fit();
-        }
+        let Content::Plain { headers, body } = &mut self.content else {
+            return;
+        };
+        let Body::Open(builder) = body else {
+            return;
+        };
+        let builder = std::mem::take(&mut **builder);
+        *body = Body::Closed(builder.close());
+        headers.shrink_to_fit();
     }
 
     /// The open block that takes line `number` next: open, not full, and
     /// holding every line it was given.
     pub(super) fn takes(&self, number: u64) -> bool {
-        match &self.body {
-            Body::Open(builder) => {
-                !builder.is_full() && self.end == self.len() && self.end_number() == number
-            }
-            Body::Closed(_) | Body::Packed(_) => false,
-        }
+        let Content::Plain { headers, body } = &self.content else {
+            return false;
+        };
+        let Body::Open(builder) = body else {
+            return false;
+        };
+        !builder.is_full() && self.end == headers.len() && self.end_number() == number
     }
 
     /// Lines from `end` on leave an open block's builder, so it takes the
     /// next line at `end`; its count at another width goes with them, as
     /// the line it takes there may lay out otherwise.
     pub(super) fn trim_open(&mut self) {
-        if let Body::Open(builder) = &mut self.body {
-            builder.truncate(self.end);
-            self.headers.truncate(self.end);
-            self.other = None;
-        }
+        let end = self.end;
+        let Content::Plain { headers, body } = &mut self.content else {
+            return;
+        };
+        let Body::Open(builder) = body else {
+            return;
+        };
+        builder.truncate(end);
+        headers.truncate(end);
+        self.other = None;
     }
 
     #[cfg(test)]
     pub(super) fn check(&self, at: usize, last: bool) -> Result<(), String> {
-        let len = self.len();
-        if self.front >= self.end || self.end > len {
-            return Err(format!(
-                "block {at} holds {}..{} of {len}",
-                self.front, self.end
-            ));
-        }
-        if len > BLOCK_LINES {
-            return Err(format!("block {at} has {len} lines"));
-        }
-        if !last && matches!(self.body, Body::Open(_)) {
-            return Err(format!("block {at} is open before the last"));
-        }
-        if let Some(record) = &self.record {
-            if record.reserve.id != record.descriptor.id || !self.accepts(&record.descriptor) {
-                return Err(format!("block {at} has an invalid record"));
+        match &self.content {
+            Content::Plain { headers, body } => {
+                let len = headers.len();
+                if self.front >= self.end || self.end > len {
+                    return Err(format!(
+                        "block {at} holds {}..{} of {len}",
+                        self.front, self.end
+                    ));
+                }
+                if len > BLOCK_LINES {
+                    return Err(format!("block {at} has {len} lines"));
+                }
+                if !last && matches!(body, Body::Open(_)) {
+                    return Err(format!("block {at} is open before the last"));
+                }
+            }
+            Content::Recorded { index, held } => {
+                let record = index.recorded;
+                if record.reserve.id != record.descriptor.id {
+                    return Err(format!(
+                        "block {at} records reserve {} for descriptor {}",
+                        record.reserve.id, record.descriptor.id
+                    ));
+                }
+                if record.descriptor.base != self.base {
+                    return Err(format!(
+                        "block {at} records base {} for block base {}",
+                        record.descriptor.base, self.base
+                    ));
+                }
+                let len = usize::from(record.descriptor.lines);
+                if index.hashes.len() != len {
+                    return Err(format!(
+                        "block {at} has {} hashes of {len} lines",
+                        index.hashes.len()
+                    ));
+                }
+                if let recorded::Arrival::Each(arrivals) = &index.arrival {
+                    if arrivals.len() != len {
+                        return Err(format!(
+                            "block {at} has {} arrivals of {len} lines",
+                            arrivals.len()
+                        ));
+                    }
+                }
+                if held.lines.len() != len {
+                    return Err(format!(
+                        "block {at} holds {} lines of {len}",
+                        held.lines.len()
+                    ));
+                }
+                if self.front >= self.end || self.end > len {
+                    return Err(format!(
+                        "block {at} holds {}..{} of {len}",
+                        self.front, self.end
+                    ));
+                }
+                if len > BLOCK_LINES {
+                    return Err(format!("block {at} has {len} lines"));
+                }
             }
         }
         Ok(())
     }
+}
+
+fn recount_lines<'a>(
+    lines: impl Iterator<Item = (Shape, &'a mut u32)>,
+    first: usize,
+    width: usize,
+    view: Option<&BlockView<'_>>,
+) -> u64 {
+    let mut total = 0;
+    for (offset, (shape, rows)) in lines.enumerate() {
+        let line_rows = count_line(shape, view, first + offset, width);
+        *rows = line_rows;
+        total += u64::from(line_rows);
+    }
+    total
 }
