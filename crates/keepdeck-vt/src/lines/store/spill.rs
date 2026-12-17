@@ -155,6 +155,19 @@ fn eligible_block(store: &LineStore, boundary: KeepBoundary) -> Option<&Block> {
 }
 
 impl LineStore {
+    fn claim(&mut self, identity: &Attempt) -> bool {
+        if self
+            .spill
+            .as_ref()
+            .is_some_and(|spill| spill.identity == *identity)
+        {
+            self.spill = None;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Takes one packed block for spilling, if the spill cell is free, no
     /// frame lines are pending, and the block lies fully before the newest
     /// `keep` held lines.
@@ -192,13 +205,9 @@ impl LineStore {
             identity,
             descriptor,
         } = receipt;
-        let Some(spill) = self.spill.as_ref() else {
-            return Finished::Stale;
-        };
-        if spill.identity != identity {
+        if !self.claim(&identity) {
             return Finished::Stale;
         }
-        self.spill = None;
         let Some(block) = self
             .blocks
             .iter_mut()
@@ -218,12 +227,7 @@ impl LineStore {
 
     /// Cancels one spill job if it is still the one in the cell.
     pub(crate) fn cancel_spill(&mut self, job: SpillJob) -> Finished {
-        if self
-            .spill
-            .as_ref()
-            .is_some_and(|spill| spill.identity == job.identity)
-        {
-            self.spill = None;
+        if self.claim(&job.identity) {
             Finished::Cancelled
         } else {
             Finished::Stale
