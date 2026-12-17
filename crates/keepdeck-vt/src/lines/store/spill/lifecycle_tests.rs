@@ -369,27 +369,26 @@ fn accepted_block_loses_its_record_in_ed3_and_late_receipt_is_stale() {
 
 #[test]
 fn check_rejects_a_spill_cell_pointing_to_a_recorded_block() {
-    let mut store = store_of(256);
-    pack_all(&mut store);
     let reserve = Reserve {
         session: 50,
         generation: 51,
         id: 52,
     };
-    let (job, receipt) = store_issued(&mut store, reserve, 0);
-    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
-    drop(job);
-
+    let (mut store, saved) = recorded_store(reserve);
+    store.check().expect("the recorded state is valid");
+    let made = store.blocks[0].made;
     store.spill = Some(super::Spill {
         identity: super::Attempt {
-            made: store.blocks[0].made,
-            attempt: 99,
-            reserve,
+            made,
+            attempt: store.attempt,
+            reserve: saved.reserve,
         },
     });
-    assert!(
-        store.check().is_err(),
-        "recorded block cannot own spill cell"
+    assert_eq!(
+        store
+            .check()
+            .expect_err("the recorded block cannot own a spill cell"),
+        format!("spill cell points to a recorded block {made}")
     );
     store.spill = None;
     store.check().expect("the valid state passes");
