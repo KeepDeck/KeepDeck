@@ -97,30 +97,53 @@ const CACHED: usize = 4;
 #[derive(Default)]
 pub(super) struct Cache {
     bodies: Vec<(u64, Box<[u8]>)>,
+    protected: Option<u64>,
 }
 
 impl Cache {
+    fn position(&self, made: u64) -> Option<usize> {
+        self.bodies.iter().position(|(at, _)| *at == made)
+    }
+
+    /// The installed body for block `made`, or `None` on a miss.
+    pub(super) fn get(&self, made: u64) -> Option<&[u8]> {
+        self.position(made).map(|at| &*self.bodies[at].1)
+    }
+
+    fn evict_unprotected(&mut self) {
+        if self.bodies.len() < CACHED {
+            return;
+        }
+        let protected = self.protected;
+        let at = self
+            .bodies
+            .iter()
+            .position(|(made, _)| protected != Some(*made))
+            .expect("one of four bodies is unprotected");
+        self.bodies.remove(at);
+    }
+
     /// Block `made`'s bytes for a read that cannot fill the cache: a packed
     /// body the cache does not hold is unpacked for this read.
     pub(super) fn peek<'a>(&'a self, made: u64, source: Source<'a>) -> Unpacked<'a> {
         match source {
             Source::Builder(builder) => Unpacked::Builder(builder),
             Source::Closed(bytes) => Unpacked::Bytes(bytes),
-            Source::Packed(bytes) => match self.bodies.iter().find(|(at, _)| *at == made) {
-                Some((_, bytes)) => Unpacked::Bytes(bytes),
+            Source::Packed(bytes) => match self.get(made) {
+                Some(bytes) => Unpacked::Bytes(bytes),
                 None => Unpacked::Owned(unpack(bytes)),
             },
         }
     }
 
     /// Block `made`'s bytes, a packed body read through the cache: unpacked
-    /// into it when it is not there, the least recently used body leaving
-    /// past four.
+    /// into it when it is not there, the least recently used unprotected
+    /// body leaving past four.
     pub(super) fn take<'a>(&'a mut self, made: u64, source: Source<'a>) -> Unpacked<'a> {
         let Source::Packed(bytes) = source else {
             return self.peek(made, source);
         };
-        match self.bodies.iter().position(|(at, _)| *at == made) {
+        match self.position(made) {
             Some(at) => {
                 let entry = self.bodies.remove(at);
                 self.bodies.push(entry);
@@ -131,18 +154,32 @@ impl Cache {
         Unpacked::Bytes(bytes)
     }
 
-    /// Keeps a verified body for block `made` without unpacking or copying
-    /// it; the least recently used body leaves past four.
+    /// Keeps an ordinary body for block `made` without unpacking or copying;
+    /// the least recently used unprotected body leaves past four.
     pub(super) fn admit(&mut self, made: u64, body: Box<[u8]>) {
         self.bodies.retain(|(at, _)| *at != made);
-        if self.bodies.len() == CACHED {
-            self.bodies.remove(0);
-        }
+        self.evict_unprotected();
         self.bodies.push((made, body));
     }
 
-    /// Block `made` left the store: its body leaves the cache.
+    /// Keeps one verified body for block `made`, replacing the previously
+    /// protected block, without unpacking or copying it; all bodies share
+    /// the four-body limit and the least recently used unprotected leaves.
+    pub(super) fn protect(&mut self, made: u64, body: Box<[u8]>) {
+        self.bodies.retain(|(at, _)| *at != made);
+        self.protected = Some(made);
+        self.evict_unprotected();
+        self.bodies.push((made, body));
+    }
+
+    /// Block `made` left the store: its body and protection leave the cache.
     pub(super) fn forget(&mut self, made: u64) {
         self.bodies.retain(|(at, _)| *at != made);
+        if self.protected == Some(made) {
+            self.protected = None;
+        }
     }
 }
+
+#[cfg(test)]
+mod tests;

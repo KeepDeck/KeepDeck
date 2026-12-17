@@ -349,7 +349,7 @@ impl LineStore {
         {
             return Finished::Stale;
         }
-        self.cache.admit(identity.made, body);
+        self.cache.protect(identity.made, body);
         Finished::Installed
     }
 
