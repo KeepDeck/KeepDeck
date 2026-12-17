@@ -1,4 +1,4 @@
-use super::super::tests::{row_of, store_of};
+use super::super::tests::{line_texts, row_of, store_of};
 use super::tests::{
     block_storage, history, pack_emulator, storage_in, store_issued, stored_rows, BlockStorage,
 };
@@ -401,4 +401,82 @@ fn cancel_of_old_job_leaves_the_same_reserve_retry_in_the_cell() {
     assert_eq!(store.cancel_spill(retry), Finished::Cancelled);
     assert!(store.spill.is_none(), "cancelling the retry frees the cell");
     store.check().expect("the store invariants hold");
+}
+
+#[test]
+fn receipt_held_until_matched_close_frame_records_the_full_block() {
+    let mut store = store_of(256);
+    pack_all(&mut store);
+    let before = block_storage(&store.blocks[0]);
+    let reserve = Reserve {
+        session: 120,
+        generation: 121,
+        id: 122,
+    };
+    let (job, receipt) = store_issued(&mut store, reserve, 0);
+    assert_eq!(job.base(), 0);
+    assert!(receipt.identity == job.identity);
+
+    store.set_aside(256);
+    for number in 10..=20 {
+        store.push(&[row_of(number)], 256 + number, None);
+    }
+    assert_eq!(
+        store.close_frame(10),
+        Closed::Matched {
+            next: 256,
+            changed: Vec::new(),
+        }
+    );
+    assert_eq!(store.blocks.len(), 1);
+    assert_eq!(store.lines(), 11);
+    let block = &store.blocks[0];
+    assert_eq!(block.base, 0);
+    assert_eq!(block.front, 10);
+    assert_eq!(block.end, 21);
+    assert_eq!(block.made, before.made);
+    assert_eq!(storage_in(store.blocks.iter(), before.made), before);
+    let active = store.spill.as_ref().expect("the spill cell stays occupied");
+    assert!(
+        active.identity == job.identity,
+        "the cell holds the issued attempt"
+    );
+    let expected: Vec<(u64, String)> = (10..=20)
+        .map(|number| (number, format!("{number:04}")))
+        .collect();
+    let before_texts = line_texts(&store, 4);
+    assert_eq!(before_texts, expected);
+
+    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
+    assert!(store.spill.is_none(), "acceptance frees the spill cell");
+    let block = &store.blocks[0];
+    assert_eq!(block.base, 0);
+    assert_eq!(block.front, 10);
+    assert_eq!(block.end, 21);
+    assert_eq!(block.len(), 256);
+    let record = recorded_of(block).expect("the block has its record");
+    assert_eq!(record.reserve, reserve);
+    assert_eq!(record.descriptor.id, reserve.id);
+    assert_eq!(record.descriptor.base, 0);
+    assert_eq!(usize::from(record.descriptor.lines), 256);
+    assert_eq!(
+        packed_bytes(block).expect("packed bytes").as_ptr(),
+        before.bytes
+    );
+    let after_texts = line_texts(&store, 4);
+    assert_eq!(after_texts, expected);
+    assert_eq!(after_texts, before_texts);
+    store.check().expect("the accepted store is valid");
+
+    assert!(store
+        .take_spill_job(
+            Reserve {
+                session: 123,
+                generation: 124,
+                id: 125,
+            },
+            0,
+        )
+        .is_none());
+    assert!(store.spill.is_none());
 }
