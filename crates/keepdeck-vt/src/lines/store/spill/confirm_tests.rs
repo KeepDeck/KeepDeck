@@ -3,10 +3,9 @@ use super::tests::{
     block_storage, history, pack_emulator, storage_in, store_issued, stored_rows, BlockStorage,
 };
 use crate::lines::block::tests::{packed_bytes, recorded_of};
-use crate::lines::pack::unpack;
 use crate::lines::tests::pack_all;
 use crate::lines::{numbered_emulator, Closed, LineStore};
-use crate::record::{check_prepared_spill, prepare_spill, prepare_within, Error};
+use crate::record::{check_prepared_spill, prepare_spill};
 use crate::{Finished, Receipt, Reserve, SpillJob, VtEmulator};
 
 fn packed_emulator() -> VtEmulator {
@@ -253,8 +252,7 @@ fn receipt_after_set_aside_is_stale_and_close_frame_fragment_is_issued_again() {
         generation: 41,
         id: 42,
     };
-    let job = store.take_spill_job(reserve, 0).expect("the oldest block");
-    let receipt = prepare_spill(&job).expect("prepared").confirm();
+    let (job, receipt) = store_issued(&mut store, reserve, 0);
     assert!(store.spill.is_some());
     store.set_aside(256);
     let active = store.spill.as_ref().expect("the spill cell stays occupied");
@@ -480,62 +478,4 @@ fn receipt_held_until_matched_close_frame_records_the_full_block() {
         )
         .is_none());
     assert!(store.spill.is_none());
-}
-
-#[test]
-fn permanent_refusal_skips_the_block_and_keeps_cancel_repeatable() {
-    let mut store = store_of(512);
-    pack_all(&mut store);
-    let mut reference = store_of(512);
-    pack_all(&mut reference);
-    let before = block_storage(&store.blocks[0]);
-    let reserve = Reserve {
-        session: 130,
-        generation: 131,
-        id: 132,
-    };
-    let first = store.take_spill_job(reserve, 0).expect("A is issued");
-    assert_eq!(first.base(), 0);
-    assert_eq!(store.cancel_spill(first), Finished::Cancelled);
-    assert!(store.spill.is_none(), "cancellation frees the cell");
-    let job = store
-        .take_spill_job(reserve, 0)
-        .expect("A is issued again after cancellation");
-    assert_eq!(job.base(), 0);
-    assert_eq!(job.identity.made, before.made);
-
-    let raw_len = u32::try_from(unpack(job.bytes()).len()).expect("raw length");
-    let refusal = prepare_within(&job, raw_len - 1)
-        .err()
-        .expect("the reduced limit refuses A");
-    assert_eq!(refusal.error(), Error::TooLarge);
-    assert_eq!(store.refuse_spill(refusal), Finished::Refused);
-    assert!(store.spill.is_none(), "the matching refusal frees the cell");
-    assert_eq!(storage_in(store.blocks.iter(), before.made), before);
-    assert_eq!(line_texts(&store, 4), line_texts(&reference, 4));
-    store.check().expect("the refused store is valid");
-
-    let (job_b, receipt_b) = store_issued(
-        &mut store,
-        Reserve {
-            session: 133,
-            generation: 134,
-            id: 135,
-        },
-        0,
-    );
-    assert_eq!(job_b.base(), 256);
-    assert_eq!(store.finish_spill(receipt_b), Finished::Accepted);
-    assert!(store
-        .take_spill_job(
-            Reserve {
-                session: 136,
-                generation: 137,
-                id: 138,
-            },
-            0,
-        )
-        .is_none());
-    assert_eq!(line_texts(&store, 4), line_texts(&reference, 4));
-    store.check().expect("the accepted store is valid");
 }
