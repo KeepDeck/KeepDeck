@@ -173,3 +173,90 @@ pub(in crate::lines) fn corrupt(block: &mut Block, corruption: Corruption) {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArrivalForm {
+    Ones,
+    Small,
+    Words,
+}
+
+fn assert_arrival(values: &[u32], form: ArrivalForm, bytes: usize) {
+    let arrival = super::recorded::Arrival::of(values);
+    let actual_form = match &arrival {
+        super::recorded::Arrival::Ones => ArrivalForm::Ones,
+        super::recorded::Arrival::Small(_) => ArrivalForm::Small,
+        super::recorded::Arrival::Words(_) => ArrivalForm::Words,
+    };
+    assert_eq!(actual_form, form, "arrival form");
+    let actual_bytes = match &arrival {
+        super::recorded::Arrival::Ones => 0,
+        super::recorded::Arrival::Small(stored) => {
+            assert_eq!(stored.len(), values.len(), "small length");
+            for (index, (&byte, &value)) in stored.iter().zip(values).enumerate() {
+                let expected = value
+                    .checked_sub(1)
+                    .and_then(|decremented| u8::try_from(decremented).ok());
+                assert_eq!(Some(byte), expected, "small byte at index {index}");
+            }
+            std::mem::size_of_val(&**stored)
+        }
+        super::recorded::Arrival::Words(stored) => {
+            assert_eq!(stored.as_ref(), values, "words preserve values");
+            std::mem::size_of_val(&**stored)
+        }
+    };
+    assert_eq!(actual_bytes, bytes, "arrival payload bytes");
+    let mut sum = 0u64;
+    for (index, &expected) in values.iter().enumerate() {
+        let actual = arrival.get(index);
+        assert_eq!(actual, expected, "get({index})");
+        sum += u64::from(actual);
+    }
+    let expected_sum: u64 = values.iter().map(|&value| u64::from(value)).sum();
+    assert_eq!(sum, expected_sum, "arrival sum in u64");
+}
+
+fn mixed_background() -> Vec<u32> {
+    (0..256).map(|index| [1, 2, 3][index % 3]).collect()
+}
+
+#[test]
+fn arrival_selection_keeps_ones_and_small_values_through_256() {
+    let ones = vec![1; 256];
+    assert_arrival(&ones, ArrivalForm::Ones, 0);
+
+    let mut last_two = ones.clone();
+    last_two[255] = 2;
+    assert_arrival(&last_two, ArrivalForm::Small, 256);
+
+    for value in [255, 256] {
+        for at in [0, 255] {
+            let mut values = mixed_background();
+            values[at] = value;
+            assert_arrival(&values, ArrivalForm::Small, 256);
+        }
+    }
+
+    assert_arrival(&[1], ArrivalForm::Ones, 0);
+    assert_arrival(&[256], ArrivalForm::Small, 1);
+}
+
+#[test]
+fn arrival_selection_keeps_words_beyond_small_and_for_zero() {
+    for value in [257, u32::MAX] {
+        for at in [0, 255] {
+            let mut values = mixed_background();
+            values[at] = value;
+            assert_arrival(&values, ArrivalForm::Words, 1024);
+        }
+    }
+
+    assert_arrival(&[257], ArrivalForm::Words, 4);
+
+    for at in [0, 255] {
+        let mut values = vec![1; 256];
+        values[at] = 0;
+        assert_arrival(&values, ArrivalForm::Words, 1024);
+    }
+}
