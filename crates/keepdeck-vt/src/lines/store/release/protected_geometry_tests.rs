@@ -179,13 +179,21 @@ fn a_fragment_indexes_protected_shapes_by_the_original_record() {
     store.check().expect("the fragmented store stays valid");
 }
 
-fn pair_store(reserve_a: Reserve, reserve_b: Reserve) -> (LineStore, Sections, Sections) {
+pub(in crate::lines::store) fn shaped_pair_store() -> LineStore {
     let mut store = LineStore::new(usize::MAX, 8);
     for number in 0..512 {
         let variant = if number < 256 { 0 } else { 1 };
         let rows = vec![shaped_row(number, variant)];
         store.push(&rows, number, Some(1));
     }
+    store
+}
+
+pub(in crate::lines::store) fn pair_store(
+    reserve_a: Reserve,
+    reserve_b: Reserve,
+) -> (LineStore, Sections, Sections) {
+    let mut store = shaped_pair_store();
     pack_all(&mut store);
     assert_eq!(store.blocks.len(), 2);
     let sections_a = accept_record(&mut store, reserve_a);

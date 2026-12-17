@@ -1,0 +1,137 @@
+use std::ops::ControlFlow;
+
+use super::release::protected_geometry_tests::{pair_store, shaped_pair_store};
+use super::release::tests::Sections;
+use super::tests::scanned_toward;
+use super::{LineStore, ScanStop};
+use crate::lines::{LineNo, Need, Toward};
+use crate::record::load;
+use crate::{Finished, Reserve};
+
+fn install(store: &mut LineStore, reserve: Reserve, sections: &Sections) {
+    let job = store.take_read_job(reserve).expect("the released read job");
+    let done = load(job, &sections.prefix, &sections.geometry, &sections.body)
+        .expect("the stored sections verify");
+    assert_eq!(store.finish_read(done), Finished::Installed);
+}
+
+fn scan_step(
+    store: &mut LineStore,
+    from: u64,
+    toward: Toward,
+    seen: &mut Vec<(u64, String)>,
+) -> ControlFlow<ScanStop> {
+    store.scan(from, toward, &mut |line, text| {
+        seen.push((line.0, text.text().to_string()));
+        ControlFlow::Continue(())
+    })
+}
+
+#[test]
+fn released_scan_requires_the_protected_pair_and_resumes_in_both_directions() {
+    let reserve_a = Reserve {
+        session: 231,
+        generation: 232,
+        id: 233,
+    };
+    let reserve_b = Reserve {
+        session: 231,
+        generation: 232,
+        id: 234,
+    };
+    let (mut store, sections_a, sections_b) = pair_store(reserve_a, reserve_b);
+    let made_a = store.blocks[0].made;
+    let made_b = store.blocks[1].made;
+    let mut reference = shaped_pair_store();
+
+    store.release_body(reserve_a, 0).expect("record A releases");
+    store.release_body(reserve_b, 0).expect("record B releases");
+    install(&mut store, reserve_a, &sections_a);
+    install(&mut store, reserve_b, &sections_b);
+    assert!(
+        store.cache.get(made_a).is_some(),
+        "record A's bytes remain in the LRU"
+    );
+    assert!(
+        store.cache.resident(made_a).is_none(),
+        "record B replaced A's protected pair"
+    );
+    assert!(store.cache.get(made_b).is_some());
+    assert!(store.cache.resident(made_b).is_some());
+
+    let mut seen = Vec::new();
+    let stop = scan_step(&mut store, 200, Toward::Older, &mut seen);
+    assert_eq!(
+        stop,
+        ControlFlow::Break(ScanStop::Need {
+            need: Need { reserve: reserve_a },
+            from: LineNo(200),
+            toward: Toward::Older,
+        }),
+        "a nonzero A scan needs A even while A's old bytes are cached"
+    );
+    assert!(
+        seen.is_empty(),
+        "no visitor runs before A's missing pair is loaded"
+    );
+
+    install(&mut store, reserve_a, &sections_a);
+    let mut first = Vec::new();
+    let stopped = store.scan(100, Toward::Older, &mut |line, text| {
+        first.push((line.0, text.text().to_string()));
+        ControlFlow::Break(())
+    });
+    assert_eq!(stopped, ControlFlow::Break(ScanStop::Visitor));
+    assert_eq!(
+        first,
+        scanned_toward(&mut reference, 100, Toward::Older)
+            .into_iter()
+            .take(1)
+            .collect::<Vec<_>>()
+    );
+
+    seen.clear();
+    let stop = scan_step(&mut store, 200, Toward::Older, &mut seen);
+    assert_eq!(stop, ControlFlow::Continue(()));
+    assert_eq!(seen, scanned_toward(&mut reference, 200, Toward::Older));
+
+    let expected_newer = scanned_toward(&mut reference, 250, Toward::Newer);
+    seen.clear();
+    let stop = scan_step(&mut store, 250, Toward::Newer, &mut seen);
+    assert_eq!(
+        stop,
+        ControlFlow::Break(ScanStop::Need {
+            need: Need { reserve: reserve_b },
+            from: LineNo(256),
+            toward: Toward::Newer,
+        }),
+        "crossing newer into B stops at B's first unread line"
+    );
+    assert_eq!(seen, expected_newer[..6]);
+    install(&mut store, reserve_b, &sections_b);
+    let stop = scan_step(&mut store, 256, Toward::Newer, &mut seen);
+    assert_eq!(stop, ControlFlow::Continue(()));
+    assert_eq!(seen, expected_newer);
+
+    let expected_older = scanned_toward(&mut reference, 260, Toward::Older);
+    seen.clear();
+    let stop = scan_step(&mut store, 260, Toward::Older, &mut seen);
+    assert_eq!(
+        stop,
+        ControlFlow::Break(ScanStop::Need {
+            need: Need { reserve: reserve_a },
+            from: LineNo(255),
+            toward: Toward::Older,
+        }),
+        "crossing older into A stops at A's newest unread line"
+    );
+    assert_eq!(seen, expected_older[..5]);
+    install(&mut store, reserve_a, &sections_a);
+    let stop = scan_step(&mut store, 255, Toward::Older, &mut seen);
+    assert_eq!(stop, ControlFlow::Continue(()));
+    assert_eq!(seen, expected_older);
+
+    store
+        .check()
+        .expect("the released scan leaves a valid store");
+}

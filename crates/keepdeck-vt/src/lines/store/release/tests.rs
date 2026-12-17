@@ -31,10 +31,10 @@ fn cells_for(number: u64) -> usize {
     }
 }
 
-pub(super) struct Sections {
-    pub(super) prefix: Vec<u8>,
-    pub(super) geometry: Vec<u8>,
-    pub(super) body: Vec<u8>,
+pub(in crate::lines::store) struct Sections {
+    pub(in crate::lines::store) prefix: Vec<u8>,
+    pub(in crate::lines::store) geometry: Vec<u8>,
+    pub(in crate::lines::store) body: Vec<u8>,
 }
 
 impl Sections {

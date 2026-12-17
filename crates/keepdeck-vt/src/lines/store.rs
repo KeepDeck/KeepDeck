@@ -581,19 +581,25 @@ impl LineStore {
             let Some(&first) = indices.peek() else {
                 return ControlFlow::Continue(());
             };
-            let bytes = match body::take(cache, block) {
-                Ok(bytes) => bytes,
+            let (bytes, shapes) = match block.source() {
+                Ok(source) => (cache.take(block.made, source), None),
                 Err(need) => {
-                    return ControlFlow::Break(ScanStop::Need {
-                        need,
-                        from: LineNo(block.number(first)),
-                        toward,
-                    });
+                    let Some((bytes, shapes)) = cache.resident(block.made) else {
+                        return ControlFlow::Break(ScanStop::Need {
+                            need,
+                            from: LineNo(block.number(first)),
+                            toward,
+                        });
+                    };
+                    (Unpacked::Bytes(bytes), Some(shapes))
                 }
             };
             let view = bytes.view();
             for index in indices {
-                let (line, shape) = block.line(&view, index);
+                let (line, shape) = match shapes {
+                    Some(shapes) => (view.line(index), shapes[index]),
+                    None => block.line(&view, index),
+                };
                 let clipped = clipped_end(clip, blocks, block, index);
                 let end = clipped.unwrap_or(shape.cells());
                 let number = LineNo(block.number(index));
@@ -1349,5 +1355,7 @@ impl StoredRows<'_> {
     }
 }
 
+#[cfg(test)]
+mod scan_protected_tests;
 #[cfg(test)]
 mod tests;

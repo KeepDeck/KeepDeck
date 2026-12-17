@@ -178,7 +178,6 @@ impl Cache {
 
     /// The protected body and its shapes for `made`, only together while
     /// `made` is still the protected key and its body is cached.
-    #[allow(dead_code)]
     pub(super) fn resident(&self, made: u64) -> Option<(&[u8], &[Shape])> {
         let protected = self.protected.as_ref()?;
         if protected.made != made {
