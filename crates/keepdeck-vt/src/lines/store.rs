@@ -14,7 +14,7 @@ use super::block::{count_line, Block, Counted, Input, Prefix};
 use super::line::{layout, LinePrefix, LineText};
 use super::pack::{Cache, PackJob, Packed, Unpacked};
 use super::reconcile::{reconcile_streaming, Fate, PendingHashes};
-use super::{LineNo, Toward};
+use super::{LineNo, Scratch, Toward};
 use crate::Row;
 
 mod partial;
@@ -486,6 +486,16 @@ impl LineStore {
         toward: Toward,
         visit: &mut dyn FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
+        self.scan_with_tail(from, toward, None, visit)
+    }
+
+    pub(crate) fn scan_with_tail(
+        &mut self,
+        from: u64,
+        toward: Toward,
+        tail: Option<(&[Row], &mut Scratch)>,
+        visit: &mut dyn FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
         let Self {
             blocks,
             cache,
@@ -493,6 +503,10 @@ impl LineStore {
             ..
         } = self;
         let clip = *clip;
+        let (tail_rows, mut scratch) = match tail {
+            Some((rows, scratch)) => (Some(rows), Some(scratch)),
+            None => (None, None),
+        };
         let mut each =
             |blocks: &VecDeque<Block>, block: &Block, indices: &mut dyn Iterator<Item = usize>| {
                 let mut indices = indices.peekable();
@@ -504,9 +518,22 @@ impl LineStore {
                 let view = bytes.view();
                 for index in indices {
                     let (line, shape) = block.line(&view, index);
-                    let end = clipped_end(clip, blocks, block, index).unwrap_or(shape.cells());
-                    let text = LineText::new(line, LinePrefix::new(shape, end));
-                    visit(LineNo(block.number(index)), &text)?;
+                    let clipped = clipped_end(clip, blocks, block, index);
+                    let end = clipped.unwrap_or(shape.cells());
+                    let number = LineNo(block.number(index));
+                    if let (Some(k), Some(rows), Some(scratch)) =
+                        (clipped, tail_rows, scratch.as_deref_mut())
+                    {
+                        let (_, text) = scratch.read_parts(
+                            Some((line, LinePrefix::new(shape, k), view.palette())),
+                            rows,
+                            block.arrival(index),
+                        );
+                        visit(number, &text)?;
+                    } else {
+                        let text = LineText::new(line, LinePrefix::new(shape, end));
+                        visit(number, &text)?;
+                    }
                 }
                 ControlFlow::Continue(())
             };
