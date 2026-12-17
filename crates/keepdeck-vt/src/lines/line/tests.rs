@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use super::encoder::encode_parts;
 use super::items::Items;
 use super::{
     encode, layout, rows_at, Encoded, LineHeader, LinePrefix, LineText, Palette, Scratch, Shape,
@@ -26,6 +27,22 @@ fn full_encode(rows: &[Row]) -> (usize, LineHeader, Vec<u8>, Vec<u8>, Vec<u8>) {
     );
     let writes = put_style_count() - before;
     (writes, header, text, runs, layout)
+}
+
+fn plain_encode(rows: &[Row]) -> (LineHeader, Vec<u8>, Vec<u8>, Vec<u8>) {
+    let mut text = Vec::new();
+    let mut runs = Vec::new();
+    let mut layout = Vec::new();
+    let header = encode(
+        rows,
+        Sink {
+            text: &mut text,
+            runs: &mut runs,
+            layout: &mut layout,
+        },
+        None,
+    );
+    (header, text, runs, layout)
 }
 
 fn run_link_rows() -> Vec<Row> {
@@ -96,10 +113,8 @@ fn scratch_text_does_not_serialize_a_gap_style() {
         .all(|cell| cell.hyperlink().is_none()));
     assert!(rows[1].wrapped());
     assert_eq!(rows[1].cells()[0].base(), '中');
-    assert_eq!(rows[1].cells()[0].hyperlink(), None);
     assert!(rows[1].cells()[1].is_spacer());
     assert!(!rows[1].cells()[1].has_content());
-    assert_eq!(rows[1].cells()[1].hyperlink(), None);
     assert!(
         rows[1]
             .cells()
@@ -668,4 +683,211 @@ fn scratch_text_matches_full_encoding_and_coordinates() {
         }
         assert!(scratch.runs.is_empty(), "{name}: Scratch leaves runs empty");
     }
+}
+
+#[test]
+fn encode_parts_joins_stored_prefix_and_screen_rows_across_k() {
+    let screen = printed(b"ab\x1b[3Ccd", 8, 20);
+    assert_eq!(screen.len(), 1);
+    let cells = screen[0].cells();
+    assert_eq!(cells.len(), 8);
+    assert_eq!((cells[0].base(), cells[1].base()), ('a', 'b'));
+    assert!(
+        cells[2..=4].iter().all(|cell| *cell == Cell::default()),
+        "the three cells between ab and cd are real empty cells"
+    );
+    assert_eq!((cells[5].base(), cells[6].base()), ('c', 'd'));
+
+    with_encoded(&screen, |_, line, shape, palette| {
+        assert_eq!(shape.width(), 8);
+        assert_eq!(shape.cells(), 7);
+        assert_eq!(line.text, "ab   cd");
+        let mut full_rows = Vec::new();
+        let mut full_starts = Vec::new();
+        layout(
+            line,
+            LinePrefix::all(shape),
+            palette,
+            4,
+            0,
+            &mut full_rows,
+            &mut full_starts,
+        );
+        assert_eq!(full_rows.len(), 2);
+        assert_eq!(full_starts, [0, 4]);
+        assert!(!full_rows[0].wrapped());
+        assert!(full_rows[1].wrapped());
+
+        let mut text = Vec::new();
+        let mut runs = Vec::new();
+        let mut layout_bytes = Vec::new();
+        let before = put_style_count();
+        let combined = encode_parts(
+            Some((line, LinePrefix::new(shape, 4), palette)),
+            &full_rows[1..],
+            Sink {
+                text: &mut text,
+                runs: &mut runs,
+                layout: &mut layout_bytes,
+            },
+            None,
+            1,
+        );
+        let writes = put_style_count() - before;
+        assert_eq!(writes, 0, "combined reading serialized {writes} style(s)");
+        let (full_header, full_text, full_runs, full_layout) = plain_encode(&full_rows);
+
+        assert_eq!(text, b"ab   cd");
+        assert_eq!(text, full_text);
+        assert_eq!(layout_bytes, [2, 0, 3], "one EMPTY_RUN on cells 2..5");
+        assert_eq!(layout_bytes, full_layout);
+        assert!(runs.is_empty());
+        assert!(full_runs.is_empty());
+        assert_eq!(combined.hash, full_header.hash);
+        assert_eq!(combined.width, 4);
+        assert_eq!(combined.width, full_header.width);
+        assert_eq!(combined.continues, full_header.continues);
+        assert_eq!(combined.shape().cells(), 7);
+        assert_eq!(combined.shape().cells(), full_header.shape().cells());
+        assert_eq!(combined.shape().has_unit(), full_header.shape().has_unit());
+        assert_eq!(combined.arrival, 1);
+        assert_eq!(full_header.arrival, 2);
+
+        let text_str = std::str::from_utf8(&text).expect("encoded text is UTF-8");
+        let items: Vec<_> = Items::new(text_str, &layout_bytes, 7, 7).collect();
+        assert_eq!(
+            items
+                .iter()
+                .filter(|item| item.empty)
+                .map(|item| item.at)
+                .collect::<Vec<_>>(),
+            [2, 3, 4],
+            "the empty run crosses k"
+        );
+        assert_eq!(
+            items
+                .iter()
+                .filter(|item| !item.empty)
+                .map(|item| (item.at, item.text.clone()))
+                .collect::<Vec<_>>(),
+            [(0, 0..1), (1, 1..2), (5, 5..6), (6, 6..7)],
+            "content positions both before and after k"
+        );
+    });
+}
+
+#[test]
+fn encode_parts_keeps_a_trailing_space_from_an_empty_wrapped_tail() {
+    let screen = printed(b"abcdx", 8, 20);
+    with_encoded(&screen, |_, line, shape, palette| {
+        assert_eq!(shape.width(), 8);
+        assert_eq!(shape.cells(), 5);
+        let mut full_rows = Vec::new();
+        let mut full_starts = Vec::new();
+        layout(
+            line,
+            LinePrefix::all(shape),
+            palette,
+            4,
+            0,
+            &mut full_rows,
+            &mut full_starts,
+        );
+        assert_eq!(full_rows.len(), 2);
+        assert!(full_rows[1].wrapped());
+        let tail = Row::of(vec![Cell::default(); 4], true);
+        let reference_rows = vec![full_rows[0].clone(), tail.clone()];
+        let mut text = Vec::new();
+        let mut runs = Vec::new();
+        let mut layout_bytes = Vec::new();
+        let before = put_style_count();
+        let combined = encode_parts(
+            Some((line, LinePrefix::new(shape, 4), palette)),
+            std::slice::from_ref(&tail),
+            Sink {
+                text: &mut text,
+                runs: &mut runs,
+                layout: &mut layout_bytes,
+            },
+            None,
+            1,
+        );
+        let writes = put_style_count() - before;
+        assert_eq!(writes, 0, "combined reading serialized {writes} style(s)");
+        let (full_header, full_text, full_runs, full_layout) = plain_encode(&reference_rows);
+
+        assert_eq!(text, b"abcd ");
+        assert_eq!(text, full_text);
+        assert_eq!(layout_bytes, [4, 0, 1], "the empty tail keeps one cell");
+        assert_eq!(layout_bytes, full_layout);
+        assert!(runs.is_empty());
+        assert!(full_runs.is_empty());
+        assert_eq!(combined.hash, full_header.hash);
+        assert_eq!(combined.width, 4);
+        assert_eq!(combined.width, full_header.width);
+        assert_eq!(combined.continues, full_header.continues);
+        assert_eq!(combined.shape().cells(), 5);
+        assert_eq!(combined.shape().cells(), full_header.shape().cells());
+        assert_eq!(combined.shape().has_unit(), full_header.shape().has_unit());
+        assert_eq!(combined.arrival, 1);
+        assert_eq!(full_header.arrival, 2);
+    });
+}
+
+#[test]
+fn encode_parts_reads_a_styled_tail_without_serializing_styles() {
+    let link = "https://e/x";
+    let input = format!("abcd\x1b]8;;{link}\x1b\\x\x1b]8;;\x1b\\");
+    let screen = printed(input.as_bytes(), 8, 20);
+    with_encoded(&screen, |_, line, shape, palette| {
+        assert_eq!(shape.width(), 8);
+        assert_eq!(shape.cells(), 5);
+        let mut full_rows = Vec::new();
+        let mut full_starts = Vec::new();
+        layout(
+            line,
+            LinePrefix::all(shape),
+            palette,
+            4,
+            0,
+            &mut full_rows,
+            &mut full_starts,
+        );
+        assert_eq!(full_rows.len(), 2);
+        assert!(full_rows[1].wrapped());
+        assert_eq!(full_rows[1].cells()[0].hyperlink(), Some(link));
+
+        let mut text = Vec::new();
+        let mut runs = Vec::new();
+        let mut layout_bytes = Vec::new();
+        let before = put_style_count();
+        let combined = encode_parts(
+            Some((line, LinePrefix::new(shape, 4), palette)),
+            &full_rows[1..],
+            Sink {
+                text: &mut text,
+                runs: &mut runs,
+                layout: &mut layout_bytes,
+            },
+            None,
+            1,
+        );
+        let writes = put_style_count() - before;
+        assert_eq!(writes, 0, "combined reading serialized {writes} style(s)");
+        let (full_header, full_text, full_runs, full_layout) = plain_encode(&full_rows);
+        assert_eq!(text, b"abcdx");
+        assert_eq!(text, full_text);
+        assert_eq!(layout_bytes, full_layout);
+        assert!(runs.is_empty());
+        assert!(full_runs.is_empty());
+        assert_eq!(combined.hash, full_header.hash);
+        assert_eq!(combined.width, full_header.width);
+        assert_eq!(combined.continues, full_header.continues);
+        assert_eq!(combined.arrival, 1);
+        assert_eq!(full_header.arrival, 2);
+
+        let (full_writes, _, _, style_runs, _) = full_encode(&full_rows);
+        assert!(full_writes >= 1, "full encoding serializes the tail style");
+        assert!(!style_runs.is_empty(), "the tail style writes runs");
+    });
 }
