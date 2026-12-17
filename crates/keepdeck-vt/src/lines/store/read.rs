@@ -1,0 +1,276 @@
+//! Exact row reads, counts and view windows over the held blocks.
+
+use std::ops::Range;
+
+use super::super::block::{count_line, Block, Counted};
+use super::super::line::{layout, LinePrefix};
+use super::super::pack::Unpacked;
+use super::{body, clipped_end, LineStore, Need, Window};
+use crate::Row;
+
+impl LineStore {
+    /// The held lines' rows at `width`: kept at the store's width, and at
+    /// another as its blocks are counted (`count`).
+    pub(crate) fn rows_at(&self, width: usize) -> Result<u64, Need> {
+        if width == self.width {
+            return Ok(self.rows);
+        }
+        let mut rows = 0;
+        for block in &self.blocks {
+            rows += self.block_rows(block, width)?;
+        }
+        Ok(rows)
+    }
+
+    /// Counts the held lines' rows at `width`, another than the store's, a
+    /// block at a time — only the blocks whose lines changed since they
+    /// were last counted at it: growth, eviction and a line taken back
+    /// change them. A block keeps the count of one other width. Bodies are
+    /// read around the cache, so a count never pushes out the bodies a view
+    /// shows. A block's count is kept only after all its lines are counted.
+    pub(crate) fn count(&mut self, width: usize) -> Result<(), Need> {
+        if width == self.width {
+            return Ok(());
+        }
+        for at in 0..self.blocks.len() {
+            let block = &self.blocks[at];
+            if block.counted(width).is_some() {
+                continue;
+            }
+            let rows = self.count_block(block, width)?;
+            let block = &mut self.blocks[at];
+            block.other = Some(Counted {
+                width,
+                front: block.front,
+                end: block.end,
+                rows,
+            });
+        }
+        Ok(())
+    }
+
+    /// Sums `block`'s held rows at `width`, reading its body only when it
+    /// holds a unit.
+    fn count_block(&self, block: &Block, width: usize) -> Result<u64, Need> {
+        let mut rows = 0;
+        for (_, line_rows) in self.lines_at(block, width)? {
+            rows += u64::from(line_rows);
+        }
+        Ok(rows)
+    }
+
+    /// `block`'s held rows at `width`: its own count at the store's width,
+    /// the count kept at another — or, not counted at it, counted now.
+    fn block_rows(&self, block: &Block, width: usize) -> Result<u64, Need> {
+        if width == self.width {
+            return Ok(block.rows);
+        }
+        if let Some(rows) = block.counted(width) {
+            return Ok(rows);
+        }
+        self.count_block(block, width)
+    }
+
+    /// `block`'s held lines, each with its rows at `width`: the headers'
+    /// at the store's width; at another laid out from the header, and from
+    /// the body — read once, around the cache — for a line with a unit.
+    fn lines_at<'a>(
+        &'a self,
+        block: &'a Block,
+        width: usize,
+    ) -> Result<impl Iterator<Item = (usize, u32)> + 'a, Need> {
+        let own = width == self.width;
+        let bytes = if !own && block.has_units() {
+            Some(body::peek(&self.cache, block)?)
+        } else {
+            None
+        };
+        Ok((block.front..block.end).map(move |index| {
+            if own {
+                return (index, block.rows(index));
+            }
+            let shape = block.shape(index);
+            let end = clipped_end(self.clip, &self.blocks, block, index).unwrap_or(shape.cells());
+            let view = bytes.as_ref().map(Unpacked::view);
+            (index, count_line(shape, end, view.as_ref(), index, width))
+        }))
+    }
+
+    /// The block and line holding held row `row` at `width` (below
+    /// `rows_at(width)`), and the row's place in its line.
+    fn locate(&self, mut row: u64, width: usize) -> Result<(usize, usize, u32), Need> {
+        for (at, block) in self.blocks.iter().enumerate() {
+            if width == self.width {
+                if row >= block.rows {
+                    row -= block.rows;
+                    continue;
+                }
+                for index in block.front..block.end {
+                    let rows = u64::from(block.rows(index));
+                    if row < rows {
+                        return Ok((at, index, row as u32));
+                    }
+                    row -= rows;
+                }
+                continue;
+            }
+            if let Some(rows) = block.counted(width) {
+                if row >= rows {
+                    row -= rows;
+                    continue;
+                }
+            }
+            for (index, rows) in self.lines_at(block, width)? {
+                let rows = u64::from(rows);
+                if row < rows {
+                    return Ok((at, index, row as u32));
+                }
+                row -= rows;
+            }
+        }
+        panic!("held row past the store's rows")
+    }
+
+    /// The held rows at `width` from `start` on, a line at a time: each
+    /// line's number, its rows from the first asked and their first cells'
+    /// offsets.
+    pub(crate) fn rows_from(&self, start: u64, width: usize) -> Result<StoredRows<'_>, Need> {
+        let total = self.rows_at(width)?;
+        let (at, index, skip) = if start < total {
+            self.locate(start, width)?
+        } else {
+            (self.blocks.len(), 0, 0)
+        };
+        Ok(StoredRows {
+            store: self,
+            width,
+            at,
+            index,
+            skip,
+            bytes: None,
+        })
+    }
+
+    /// The index among the held rows at `width` of row `sub` of line
+    /// `line` (its last row past them); the next held line's first row for
+    /// a line not held, and `rows_at(width)` past the last.
+    pub(crate) fn index_of(&self, line: u64, sub: u32, width: usize) -> Result<u64, Need> {
+        let mut before = 0;
+        for block in &self.blocks {
+            if line >= block.end_number() {
+                before += self.block_rows(block, width)?;
+                continue;
+            }
+            for (index, rows) in self.lines_at(block, width)? {
+                let number = block.number(index);
+                if number == line {
+                    return Ok(before + u64::from(sub.min(rows - 1)));
+                }
+                if number > line {
+                    return Ok(before);
+                }
+                before += u64::from(rows);
+            }
+        }
+        Ok(before)
+    }
+
+    /// View `view` (the caller's number for it), `width` wide, shows held
+    /// rows `rows` at that width (counted first: `count`): the blocks
+    /// holding their lines are unpacked into the cache, and not handed out
+    /// to be packed while the window stands. One window a view, whatever
+    /// its width: it replaces the one the view showed before, and an empty
+    /// range removes it, as `forget_view` does; the frame's close forgets
+    /// them all (`forget_windows`). A missing body leaves the view's old
+    /// window in place.
+    pub(crate) fn show(&mut self, view: u64, width: usize, rows: Range<u64>) -> Result<(), Need> {
+        if rows.start >= rows.end {
+            self.forget_view(view);
+            return Ok(());
+        }
+        let end = rows.end.min(self.rows_at(width)?);
+        if rows.start >= end {
+            self.forget_view(view);
+            return Ok(());
+        }
+        let (first_block, first_index, _) = self.locate(rows.start, width)?;
+        let (last_block, last_index, _) = self.locate(end - 1, width)?;
+        for block in self.blocks.range(first_block..=last_block) {
+            if let Some(need) = body::missing(&self.cache, block) {
+                return Err(need);
+            }
+        }
+        let first = self.blocks[first_block].number(first_index);
+        let last = self.blocks[last_block].number(last_index);
+        {
+            let Self { blocks, cache, .. } = self;
+            for block in blocks.range(first_block..=last_block) {
+                body::take(cache, block)?;
+            }
+        }
+        self.forget_view(view);
+        self.windows.push(Window { view, first, last });
+        Ok(())
+    }
+}
+
+/// The store's held rows at a width from a start, one line at a time.
+pub(crate) struct StoredRows<'a> {
+    store: &'a LineStore,
+    /// The width the lines are laid out at.
+    width: usize,
+    at: usize,
+    index: usize,
+    /// The rows of the next line to leave out.
+    skip: u32,
+    /// Block `at`'s bytes, once its first line is read: a packed body the
+    /// cache does not hold is unpacked once for the walk.
+    bytes: Option<Unpacked<'a>>,
+}
+
+impl StoredRows<'_> {
+    /// The next line's number, its rows from the first asked, and each row's
+    /// first cell's offset in the line, appended to `rows` and `starts`;
+    /// `Ok(None)` past the last and `Err(Need)` when its body is missing.
+    pub(crate) fn next_line(
+        &mut self,
+        rows: &mut Vec<Row>,
+        starts: &mut Vec<u32>,
+    ) -> Result<Option<(u64, u32)>, Need> {
+        let store = self.store;
+        let Some(block) = store.blocks.get(self.at) else {
+            return Ok(None);
+        };
+        if self.bytes.is_none() {
+            self.bytes = Some(body::peek(&store.cache, block)?);
+        }
+        let view = self
+            .bytes
+            .as_ref()
+            .expect("the block's body is cached")
+            .view();
+        let (index, skip) = (self.index, std::mem::take(&mut self.skip));
+        let (line, shape) = block.line(&view, index);
+        let end = clipped_end(store.clip, &store.blocks, block, index).unwrap_or(shape.cells());
+        layout(
+            line,
+            LinePrefix::new(shape, end),
+            view.palette(),
+            self.width,
+            skip,
+            rows,
+            starts,
+        );
+        self.index += 1;
+        if self.index >= block.end {
+            self.bytes = None;
+            self.at += 1;
+            self.index = self
+                .store
+                .blocks
+                .get(self.at)
+                .map_or(0, |block| block.front);
+        }
+        Ok(Some((block.number(index), skip)))
+    }
+}

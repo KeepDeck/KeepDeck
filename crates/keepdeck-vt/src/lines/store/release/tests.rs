@@ -60,7 +60,7 @@ pub(super) fn accept_record(store: &mut LineStore, reserve: Reserve) -> Sections
     sections
 }
 
-pub(super) fn accepted_store_sections(
+pub(in crate::lines::store) fn accepted_store_sections(
     width: usize,
     mut line: impl FnMut(u64) -> (Vec<Row>, Option<u32>),
     reserve: Reserve,
@@ -154,8 +154,12 @@ fn two_fragments_are_checked_together_with_their_max_cells() {
 #[test]
 fn a_window_over_one_fragment_refuses_the_whole_record() {
     let mut store = split_store();
-    assert_eq!(store.rows_at(8), 11, "five, one plain and five rows");
-    store.show(1, 8, 6..7);
+    assert_eq!(
+        store.rows_at(8).expect("the body is available"),
+        11,
+        "five, one plain and five rows"
+    );
+    store.show(1, 8, 6..7).expect("the body is available");
     assert_eq!(store.check_release(SPILL, 0), Err(ReleaseRefusal::Window));
 }
 
@@ -313,7 +317,7 @@ fn release_body_drops_packed_until_a_verified_read_restores_it() {
 
     let mut rows = Vec::new();
     let mut starts = Vec::new();
-    let mut walk = store.rows_from(0, 8);
+    let mut walk = store.rows_from(0, 8).expect("the body is available");
     assert_eq!(
         walk.next_line(&mut rows, &mut starts),
         Err(Need { reserve })
@@ -349,7 +353,7 @@ fn release_body_drops_packed_until_a_verified_read_restores_it() {
             toward: Toward::Newer,
         })
     );
-    let mut walk = store.rows_from(0, 8);
+    let mut walk = store.rows_from(0, 8).expect("the body is available");
     assert_eq!(
         walk.next_line(&mut Vec::new(), &mut Vec::new()),
         Err(Need { reserve })
@@ -394,19 +398,19 @@ fn a_released_missing_body_does_not_pull_cut_or_transfer() {
     let made = store.blocks[0].made;
     store.release_body(reserve, 0).expect("the record releases");
     let lines = store.lines();
-    let rows = store.rows_at(8);
+    let rows = store.rows_at(8).expect("the body is available");
     let high = store.high();
 
     assert!(store.pull().is_none());
     assert!(store.split_last(1).is_none());
     assert_eq!(store.lines(), lines);
-    assert_eq!(store.rows_at(8), rows);
+    assert_eq!(store.rows_at(8).expect("the body is available"), rows);
     assert_eq!(store.high(), high);
 
     let mut dest = LineStore::new(usize::MAX, 8);
     assert!(!dest.push_stored(&store.blocks[0], 0, 42, 8));
     assert_eq!(dest.lines(), 0);
-    assert_eq!(dest.rows_at(8), 0);
+    assert_eq!(dest.rows_at(8).expect("the body is available"), 0);
     assert!(store.cache.get(made).is_none());
     store.check().expect("the store stays valid");
 }
@@ -428,7 +432,7 @@ fn a_restored_body_split_seals_before_the_cache_leaves() {
         .release_body(reserve, 0)
         .expect("the simple record releases");
     store.set_width(4);
-    let full_rows = store.rows_at(4);
+    let full_rows = store.rows_at(4).expect("the body is available");
     let full_arrival = store.arrival();
     let full_lines = store.lines();
 
@@ -454,7 +458,11 @@ fn a_restored_body_split_seals_before_the_cache_leaves() {
         full_lines + 1,
         "the push after the split keeps the new line"
     );
-    assert_eq!(store.rows_at(4), full_rows, "rows after tail and push");
+    assert_eq!(
+        store.rows_at(4).expect("the body is available"),
+        full_rows,
+        "rows after tail and push"
+    );
     assert_eq!(
         store.arrival(),
         full_arrival + 1,

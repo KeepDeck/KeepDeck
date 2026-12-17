@@ -9,7 +9,7 @@
 use std::borrow::Cow;
 use std::ops::{ControlFlow, Range};
 
-use super::Screen;
+use super::{exact_store, Screen};
 use crate::lines::{
     given_len, Closed, Finished, LineStore, LineText, Pulled, ReadJob, Receipt, Refusal, Reserve,
     Scratch, SpillJob, PIECE,
@@ -376,14 +376,14 @@ impl Screen {
     fn stored_at(&self, width: usize) -> usize {
         self.store
             .as_ref()
-            .map_or(0, |store| store.rows_at(width) as usize)
+            .map_or(0, |store| exact_store(store.rows_at(width)) as usize)
     }
 
     /// The history's rows at `width` counted, for a view that wide to read
     /// (`LineStore::count`).
     pub(crate) fn count(&mut self, width: usize) {
         if let Some(store) = &mut self.store {
-            store.count(width);
+            exact_store(store.count(width));
         }
     }
 
@@ -452,12 +452,12 @@ impl Screen {
         let mut laid = Vec::new();
         if let (Some(store), true) = (&self.store, range.start < stored) {
             let mut want = range.end.min(stored) - range.start;
-            let mut walk = store.rows_from(range.start as u64, width);
+            let mut walk = exact_store(store.rows_from(range.start as u64, width));
             let (mut rows, mut starts) = (Vec::new(), Vec::new());
             while want > 0 {
-                let (line, skip) = match walk.next_line(&mut rows, &mut starts) {
-                    Ok(Some(next)) => next,
-                    Ok(None) | Err(_) => break,
+                let (line, skip) = match exact_store(walk.next_line(&mut rows, &mut starts)) {
+                    Some(next) => next,
+                    None => break,
                 };
                 let take = want.min(rows.len());
                 for (sub, (row, start)) in (skip..)
@@ -508,10 +508,9 @@ impl Screen {
     /// not held (0 below the first), and `held_at(width)` past the last.
     pub(crate) fn index_of_at(&self, id: RowId, width: usize) -> usize {
         if id.line.0 < self.base {
-            return self
-                .store
-                .as_ref()
-                .map_or(0, |store| store.index_of(id.line.0, id.sub, width) as usize);
+            return self.store.as_ref().map_or(0, |store| {
+                exact_store(store.index_of(id.line.0, id.sub, width)) as usize
+            });
         }
         let stored = self.stored_at(width);
         let mut found = None;
@@ -537,7 +536,7 @@ impl Screen {
         self.count(width);
         let start = self.index_of_at(top, width) as u64;
         if let Some(store) = &mut self.store {
-            store.show(view, width, start..start + rows as u64);
+            exact_store(store.show(view, width, start..start + rows as u64));
         }
     }
 

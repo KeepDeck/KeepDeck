@@ -54,7 +54,7 @@ fn recorded_arrival_keeps_first_height_when_trimmed_before_confirmation() {
         store.push(&[row_of(number)], number, None);
     }
     assert_eq!(store.arrival(), 511);
-    assert_eq!(store.rows_at(4), 383);
+    assert_eq!(store.rows_at(4).expect("the body is available"), 383);
 
     pack_all(&mut store);
     let job = store
@@ -66,7 +66,7 @@ fn recorded_arrival_keeps_first_height_when_trimmed_before_confirmation() {
     assert_eq!(store.blocks[0].end, 256);
     assert_eq!(store.lines(), 255);
     assert_eq!(store.arrival(), 255);
-    assert_eq!(store.rows_at(4), 255);
+    assert_eq!(store.rows_at(4).expect("the body is available"), 255);
 
     let prepared = prepare_spill(&job).expect("prepared after trim");
     let receipt = prepared.confirm();
@@ -85,7 +85,7 @@ fn recorded_arrival_keeps_first_height_when_trimmed_before_confirmation() {
     expected[0] = 256;
     assert_recorded_arrival(block, &expected);
     assert_eq!(store.arrival(), 255);
-    assert_eq!(store.rows_at(4), 255);
+    assert_eq!(store.rows_at(4).expect("the body is available"), 255);
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn recorded_small_stores_all_original_heights_across_pull_and_fit() {
         assert_eq!(store.first(), Some(0));
         assert_eq!(store.lines(), 256);
         assert_eq!(store.arrival(), 712);
-        assert_eq!(store.rows_at(4), 483);
+        assert_eq!(store.rows_at(4).expect("the body is available"), 483);
     }
     assert_same_reading(&mut accepted, &mut plain, 4, &expected);
 
@@ -128,7 +128,7 @@ fn recorded_small_stores_all_original_heights_across_pull_and_fit() {
         assert_eq!(store.first(), Some(0));
         assert_eq!(store.lines(), 255);
         assert_eq!(store.arrival(), 512);
-        assert_eq!(store.rows_at(4), 383);
+        assert_eq!(store.rows_at(4).expect("the body is available"), 383);
     }
     assert_recorded_arrival(&accepted.blocks[0], &arrivals);
     assert_same_reading(&mut accepted, &mut plain, 4, &expected[..255]);
@@ -146,7 +146,7 @@ fn recorded_small_stores_all_original_heights_across_pull_and_fit() {
         assert_eq!(store.first(), Some(1));
         assert_eq!(store.lines(), 254);
         assert_eq!(store.arrival(), 256);
-        assert_eq!(store.rows_at(4), 255);
+        assert_eq!(store.rows_at(4).expect("the body is available"), 255);
     }
     assert_recorded_arrival(&accepted.blocks[0], &arrivals);
     assert_same_reading(&mut accepted, &mut plain, 4, &expected[1..255]);
@@ -169,7 +169,7 @@ fn recorded_small_stores_all_original_heights_across_pull_and_fit() {
         assert_eq!(store.first(), Some(1));
         assert_eq!(store.lines(), 253);
         assert_eq!(store.arrival(), 253);
-        assert_eq!(store.rows_at(4), 253);
+        assert_eq!(store.rows_at(4).expect("the body is available"), 253);
     }
     assert_recorded_arrival(&accepted.blocks[0], &arrivals);
     assert_same_reading(&mut accepted, &mut plain, 4, &expected[1..254]);

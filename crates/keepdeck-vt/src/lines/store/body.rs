@@ -4,9 +4,18 @@ use super::super::pack::Source;
 use super::super::pack::{Cache, Unpacked};
 use super::super::Need;
 
+/// The need of block `block` when it can be read from neither the cache nor
+/// its original source.
+pub(super) fn missing(cache: &Cache, block: &Block) -> Option<Need> {
+    if cache.get(block.made).is_some() {
+        return None;
+    }
+    block.source().err()
+}
+
 /// Whether block `block` can be read from the cache or its original source.
 pub(super) fn available(cache: &Cache, block: &Block) -> bool {
-    cache.get(block.made).is_some() || block.source().is_ok()
+    missing(cache, block).is_none()
 }
 
 /// Block `block`'s body for a read that does not fill the cache.

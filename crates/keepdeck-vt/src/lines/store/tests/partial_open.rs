@@ -52,7 +52,7 @@ fn open_split_after_eviction_keeps_one_line_and_next_push_stays_in_the_block() {
     assert_eq!(store.fit(0), 0);
     assert_eq!((store.blocks[0].front, store.blocks[0].end), (1, 2));
     assert_eq!(store.lines(), 1);
-    assert_eq!(store.rows_at(4), 3);
+    assert_eq!(store.rows_at(4).expect("the body is available"), 3);
     assert_eq!(store.arrival(), 5);
     assert_eq!(store.first(), Some(1));
     assert_eq!(
@@ -84,7 +84,7 @@ fn open_split_after_eviction_keeps_one_line_and_next_push_stays_in_the_block() {
     assert_eq!(block.shape(1).cells(), 8);
     assert_eq!(block.rows(1), 2);
     assert_eq!(block.arrival(1), 2);
-    assert_eq!(store.rows_at(4), 2);
+    assert_eq!(store.rows_at(4).expect("the body is available"), 2);
     assert_eq!(store.arrival(), 2);
     assert_eq!(store.lines(), 1);
     assert_eq!(store.high(), 2);
@@ -111,7 +111,7 @@ fn open_split_after_eviction_keeps_one_line_and_next_push_stays_in_the_block() {
         builder_ptr,
         "the next line is pushed into the same builder"
     );
-    assert_eq!(store.rows_at(4), 3);
+    assert_eq!(store.rows_at(4).expect("the body is available"), 3);
     assert_eq!(store.arrival(), 3);
     assert_eq!(store.lines(), 2);
     assert_eq!(store.high(), 3);
@@ -139,7 +139,7 @@ fn open_split_preserves_the_remaining_neighbor_before_the_tail() {
     assert_eq!(store.fit(0), 0);
     assert_eq!((store.blocks[0].front, store.blocks[0].end), (1, 3));
     assert_eq!(store.lines(), 2);
-    assert_eq!(store.rows_at(4), 4);
+    assert_eq!(store.rows_at(4).expect("the body is available"), 4);
     assert_eq!(store.arrival(), 7);
     assert_eq!(store.first(), Some(1));
     assert_eq!(
@@ -179,7 +179,7 @@ fn open_split_preserves_the_remaining_neighbor_before_the_tail() {
         after_bytes, before_bytes,
         "the neighbor byte range is unchanged"
     );
-    assert_eq!(store.rows_at(4), 3);
+    assert_eq!(store.rows_at(4).expect("the body is available"), 3);
     assert_eq!(store.arrival(), 4);
     assert_eq!(store.lines(), 2);
     assert_eq!(store.high(), 3);
@@ -218,7 +218,7 @@ fn open_split_keeps_a_link_style_crossing_the_cut_without_new_palette_entries() 
     assert_eq!(block.shape(0).cells(), 8);
     assert_eq!(block.rows(0), 2);
     assert_eq!(block.arrival(0), 2);
-    assert_eq!(store.rows_at(4), 2);
+    assert_eq!(store.rows_at(4).expect("the body is available"), 2);
     assert_eq!(store.arrival(), 2);
     assert_eq!(store.lines(), 1);
     assert_eq!(store.high(), 1);
@@ -235,6 +235,7 @@ fn open_split_keeps_a_link_style_crossing_the_cut_without_new_palette_entries() 
     assert_eq!(
         store
             .rows_from(0, 4)
+            .expect("the body is available")
             .next_line(&mut head_rows, &mut starts)
             .expect("the body is available"),
         Some((0, 0))
@@ -269,7 +270,7 @@ fn open_split_refuses_a_boundary_inside_a_unit_without_changing_the_block() {
     assert_eq!(block.arrival(0), 1);
     let after_bytes = line_bytes(&store.blocks[0], 0);
     assert_eq!(after_bytes, before_bytes, "the open block is unchanged");
-    assert_eq!(store.rows_at(1), 4);
+    assert_eq!(store.rows_at(1).expect("the body is available"), 4);
     assert_eq!(store.arrival(), 1);
     assert_eq!(store.lines(), 1);
     assert_eq!(store.high(), 1);
@@ -316,6 +317,7 @@ fn open_split_preserves_both_cell_colors_in_the_head() {
     assert_eq!(
         store
             .rows_from(0, 4)
+            .expect("the body is available")
             .next_line(&mut head, &mut starts)
             .expect("the body is available"),
         Some((0, 0))
@@ -366,7 +368,7 @@ fn open_split_defers_the_plain_prefix_until_the_next_push() {
     assert_eq!(block.shape(0).cells(), 10);
     assert_eq!(block.rows(0), 2);
     assert_eq!(block.arrival(0), 2);
-    assert_eq!(store.rows_at(4), 2);
+    assert_eq!(store.rows_at(4).expect("the body is available"), 2);
     assert_eq!(store.arrival(), 2);
     assert_eq!(store.lines(), 1);
     assert_eq!(store.high(), 1);
@@ -374,9 +376,9 @@ fn open_split_defers_the_plain_prefix_until_the_next_push() {
     assert_eq!(line_bytes(&store.blocks[0], 0), source);
     assert_eq!(line_texts(&store, 4), [(0, "abcdefgh".to_string())]);
     assert_eq!(scanned(&mut store), [(0, "abcdefgh".to_string())]);
-    store.count(3);
+    store.count(3).expect("the body is available");
     assert_eq!(store.blocks[0].counted(3), Some(3));
-    assert_eq!(store.rows_at(3), 3);
+    assert_eq!(store.rows_at(3).expect("the body is available"), 3);
     assert_eq!(line_texts(&store, 3), [(0, "abcdefgh".to_string())]);
     store.check().expect("the deferred open store is valid");
 
@@ -392,7 +394,7 @@ fn open_split_defers_the_plain_prefix_until_the_next_push() {
     assert_eq!(block.made, made + 1);
     assert_eq!(block.number(0), 2);
     assert_eq!((block.rows(0), block.arrival(0)), (1, 1));
-    assert_eq!(store.rows_at(4), 3);
+    assert_eq!(store.rows_at(4).expect("the body is available"), 3);
     assert_eq!(store.arrival(), 3);
     assert_eq!(store.lines(), 2);
     assert_eq!(store.high(), 3);

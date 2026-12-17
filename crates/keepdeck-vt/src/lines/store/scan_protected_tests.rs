@@ -8,7 +8,7 @@ use crate::lines::{LineNo, Need, Toward};
 use crate::record::load;
 use crate::{Finished, Reserve};
 
-fn install(store: &mut LineStore, reserve: Reserve, sections: &Sections) {
+pub(super) fn install(store: &mut LineStore, reserve: Reserve, sections: &Sections) {
     let job = store.take_read_job(reserve).expect("the released read job");
     let done = load(job, &sections.prefix, &sections.geometry, &sections.body)
         .expect("the stored sections verify");

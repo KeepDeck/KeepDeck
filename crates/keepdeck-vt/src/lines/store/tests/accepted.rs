@@ -31,7 +31,7 @@ pub(super) fn reference_store() -> LineStore {
     }
     assert_eq!(store.lines(), 256);
     assert_eq!(store.arrival(), 512);
-    assert_eq!(store.rows_at(2), 1024);
+    assert_eq!(store.rows_at(2).expect("the body is available"), 1024);
     store
 }
 
@@ -106,16 +106,19 @@ fn assert_same_reading(
     }
     for probe_width in [2, 4] {
         assert_eq!(
-            left.rows_at(probe_width),
-            right.rows_at(probe_width),
+            left.rows_at(probe_width).expect("the body is available"),
+            right.rows_at(probe_width).expect("the body is available"),
             "rows at width {probe_width}"
         );
         assert_same_rows_from(left, right, probe_width);
         for line in [0, 1, 2, 3, 127, 254, 255, 256] {
             for sub in [0, 1, 3, 7] {
                 assert_eq!(
-                    left.index_of(line, sub, probe_width),
-                    right.index_of(line, sub, probe_width),
+                    left.index_of(line, sub, probe_width)
+                        .expect("the body is available"),
+                    right
+                        .index_of(line, sub, probe_width)
+                        .expect("the body is available"),
                     "index of line {line} row {sub} at width {probe_width}"
                 );
             }
@@ -147,8 +150,8 @@ fn confirmed_and_plain_stores_read_alike_before_and_after_trim() {
         assert_eq!(store.first(), Some(0));
         assert_eq!(store.lines(), 256);
         assert_eq!(store.arrival(), 512);
-        assert_eq!(store.rows_at(2), 1024);
-        assert_eq!(store.rows_at(4), 512);
+        assert_eq!(store.rows_at(2).expect("the body is available"), 1024);
+        assert_eq!(store.rows_at(4).expect("the body is available"), 512);
         store.check().expect("the store invariants hold");
     }
     let expected = expected_lines(0);
@@ -160,7 +163,7 @@ fn confirmed_and_plain_stores_read_alike_before_and_after_trim() {
         assert_eq!(store.first(), Some(0));
         assert_eq!(store.lines(), 256);
         assert_eq!(store.arrival(), 512);
-        assert_eq!(store.rows_at(4), 512);
+        assert_eq!(store.rows_at(4).expect("the body is available"), 512);
         store.check().expect("the store invariants hold");
     }
     assert_same_reading(&mut accepted, &mut plain, 4, &expected);
@@ -171,7 +174,7 @@ fn confirmed_and_plain_stores_read_alike_before_and_after_trim() {
         assert_eq!(store.first(), Some(0));
         assert_eq!(store.lines(), 256);
         assert_eq!(store.arrival(), 512);
-        assert_eq!(store.rows_at(2), 1024);
+        assert_eq!(store.rows_at(2).expect("the body is available"), 1024);
         store.check().expect("the store invariants hold");
     }
     assert_same_reading(&mut accepted, &mut plain, 2, &expected);
@@ -190,8 +193,8 @@ fn confirmed_and_plain_stores_read_alike_before_and_after_trim() {
         assert_eq!(store.first(), Some(2));
         assert_eq!(store.lines(), 254);
         assert_eq!(store.arrival(), 508);
-        assert_eq!(store.rows_at(2), 1016);
-        assert_eq!(store.rows_at(4), 508);
+        assert_eq!(store.rows_at(2).expect("the body is available"), 1016);
+        assert_eq!(store.rows_at(4).expect("the body is available"), 508);
         assert!(!store.holds(0));
         assert!(!store.holds(1));
         assert!(store.holds(2));
@@ -200,9 +203,18 @@ fn confirmed_and_plain_stores_read_alike_before_and_after_trim() {
         store.check().expect("the store invariants hold");
     }
     assert_recorded_arrival(&accepted.blocks[0], &[2; 256]);
-    assert_eq!(accepted.index_of(2, 0, 2), 0);
-    assert_eq!(accepted.index_of(255, 0, 2), 1012);
-    assert_eq!(accepted.index_of(256, 0, 2), 1016);
+    assert_eq!(
+        accepted.index_of(2, 0, 2).expect("the body is available"),
+        0
+    );
+    assert_eq!(
+        accepted.index_of(255, 0, 2).expect("the body is available"),
+        1012
+    );
+    assert_eq!(
+        accepted.index_of(256, 0, 2).expect("the body is available"),
+        1016
+    );
     let entries = scanned(&mut accepted);
     assert_eq!(entries, trimmed);
     assert_same_reading(&mut accepted, &mut plain, 2, &trimmed);
@@ -220,7 +232,7 @@ fn fit_on_confirmed_block_keeps_empty_cache_before_first_scan() {
     assert_eq!(store.first(), Some(2));
     assert_eq!(store.lines(), 254);
     assert_eq!(store.arrival(), 508);
-    assert_eq!(store.rows_at(2), 1016);
+    assert_eq!(store.rows_at(2).expect("the body is available"), 1016);
     let entries = scanned(&mut store);
     assert_eq!(entries, expected_lines(2));
     assert_eq!(
@@ -360,7 +372,7 @@ fn confirmed_block_keeps_original_arrival_and_rows_across_width_and_fit() {
         assert_eq!(store.first(), Some(0));
         assert_eq!(store.lines(), 2);
         assert_eq!(store.arrival(), 5);
-        assert_eq!(store.rows_at(2), 5);
+        assert_eq!(store.rows_at(2).expect("the body is available"), 5);
         assert_eq!(store.blocks.len(), 2);
         assert_eq!(store.blocks[0].base, 0);
         assert_eq!(store.blocks[0].len(), 1);
@@ -375,7 +387,7 @@ fn confirmed_block_keeps_original_arrival_and_rows_across_width_and_fit() {
         store.check().expect("the width 4 state is valid");
         assert_eq!(store.blocks[0].arrival(0), 4);
         assert_eq!(store.blocks[0].rows(0), 2);
-        assert_eq!(store.rows_at(4), 3);
+        assert_eq!(store.rows_at(4).expect("the body is available"), 3);
         assert_eq!(store.arrival(), 5);
     }
     confirm_record(&mut accepted);
@@ -390,7 +402,7 @@ fn confirmed_block_keeps_original_arrival_and_rows_across_width_and_fit() {
             assert_eq!(store.first(), Some(0));
             assert_eq!(store.lines(), 2);
             assert_eq!(store.arrival(), 5);
-            assert_eq!(store.rows_at(width), rows);
+            assert_eq!(store.rows_at(width).expect("the body is available"), rows);
             assert_eq!(store.blocks[0].arrival(0), 4);
             assert_eq!(store.blocks[0].rows(0), if width == 2 { 4 } else { 2 });
         }
@@ -407,7 +419,7 @@ fn confirmed_block_keeps_original_arrival_and_rows_across_width_and_fit() {
         assert_eq!(store.first(), Some(10));
         assert_eq!(store.lines(), 1);
         assert_eq!(store.arrival(), 1);
-        assert_eq!(store.rows_at(4), 1);
+        assert_eq!(store.rows_at(4).expect("the body is available"), 1);
         assert_eq!(store.blocks[0].base, 10);
         assert_eq!(store.blocks[0].len(), 1);
         assert!(!store.holds(0));

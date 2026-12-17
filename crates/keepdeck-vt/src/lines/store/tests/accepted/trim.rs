@@ -63,8 +63,8 @@ fn confirmed_control_survives_width_change_and_partial_pull() {
         assert_eq!(store.first(), Some(2));
         assert_eq!(store.lines(), 254);
         assert_eq!(store.arrival(), 508);
-        assert_eq!(store.rows_at(4), 256);
-        assert_eq!(store.rows_at(2), 260);
+        assert_eq!(store.rows_at(4).expect("the body is available"), 256);
+        assert_eq!(store.rows_at(2).expect("the body is available"), 260);
         assert!(!store.holds(0));
         assert!(!store.holds(1));
         assert!(store.holds(2));
@@ -91,8 +91,8 @@ fn confirmed_control_survives_width_change_and_partial_pull() {
         assert_eq!(store.first(), Some(2));
         assert_eq!(store.lines(), 253);
         assert_eq!(store.arrival(), 506);
-        assert_eq!(store.rows_at(4), 255);
-        assert_eq!(store.rows_at(2), 258);
+        assert_eq!(store.rows_at(4).expect("the body is available"), 255);
+        assert_eq!(store.rows_at(2).expect("the body is available"), 258);
         assert!(!store.holds(255));
         assert!(store.holds(254));
     }
@@ -108,8 +108,8 @@ fn confirmed_control_survives_width_change_and_partial_pull() {
         assert_eq!(store.first(), Some(2));
         assert_eq!(store.lines(), 253);
         assert_eq!(store.arrival(), 506);
-        assert_eq!(store.rows_at(2), 258);
-        assert_eq!(store.rows_at(4), 255);
+        assert_eq!(store.rows_at(2).expect("the body is available"), 258);
+        assert_eq!(store.rows_at(4).expect("the body is available"), 255);
     }
     assert_same_reading(&mut accepted, &mut plain, 2, &expected(2, 254));
     for store in [&plain, &accepted] {
@@ -118,12 +118,12 @@ fn confirmed_control_survives_width_change_and_partial_pull() {
         assert_eq!(shape.cells(), 8);
         assert_eq!(shape.width(), 4);
         assert_eq!(block.rows(2), 4);
-        assert_eq!(store.index_of(2, 3, 2), 3);
-        assert_eq!(store.index_of(3, 0, 2), 4);
+        assert_eq!(store.index_of(2, 3, 2).expect("the body is available"), 3);
+        assert_eq!(store.index_of(3, 0, 2).expect("the body is available"), 4);
     }
     let mut rows = Vec::new();
     let mut starts = Vec::new();
-    let mut walk = accepted.rows_from(0, 2);
+    let mut walk = accepted.rows_from(0, 2).expect("the body is available");
     assert_eq!(
         walk.next_line(&mut rows, &mut starts)
             .expect("the body is available"),
@@ -155,8 +155,8 @@ fn confirmed_control_survives_width_change_and_partial_pull() {
         assert_eq!(store.first(), Some(2));
         assert_eq!(store.lines(), 252);
         assert_eq!(store.arrival(), 504);
-        assert_eq!(store.rows_at(2), 255);
-        assert_eq!(store.rows_at(4), 253);
+        assert_eq!(store.rows_at(2).expect("the body is available"), 255);
+        assert_eq!(store.rows_at(4).expect("the body is available"), 253);
         assert!(!store.holds(254));
         assert!(store.holds(253));
     }
@@ -179,8 +179,8 @@ fn confirmed_control_survives_width_change_and_partial_pull() {
         assert_eq!(store.first(), Some(2));
         assert_eq!(store.lines(), 251);
         assert_eq!(store.arrival(), 502);
-        assert_eq!(store.rows_at(2), 254);
-        assert_eq!(store.rows_at(4), 252);
+        assert_eq!(store.rows_at(2).expect("the body is available"), 254);
+        assert_eq!(store.rows_at(4).expect("the body is available"), 252);
         assert!(!store.holds(253));
         assert!(store.holds(252));
     }

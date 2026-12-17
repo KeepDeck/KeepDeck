@@ -64,7 +64,7 @@ fn accessible(store: &mut LineStore, width: usize) -> (Vec<(u64, String)>, Vec<R
         ControlFlow::Continue(())
     });
     let (mut rows, mut starts) = (Vec::new(), Vec::new());
-    let mut walk = store.rows_from(0, width);
+    let mut walk = store.rows_from(0, width).expect("the body is available");
     while walk
         .next_line(&mut rows, &mut starts)
         .expect("the body is available")
@@ -193,7 +193,10 @@ fn packed_block_records_full_body_through_trimmed_window() {
         assert_eq!(visible.cells(), kept.cells());
         assert_eq!(visible.wrapped(), kept.wrapped());
     }
-    assert_eq!(store.rows_at(WIDTH), visible_before.1.len() as u64);
+    assert_eq!(
+        store.rows_at(WIDTH).expect("the body is available"),
+        visible_before.1.len() as u64
+    );
     check_block_record(&store.blocks[0], ID, &saved_raw, &selected_rows);
     let visible_after_read = accessible(&mut store, WIDTH);
     assert_eq!(visible_after_read, visible_before);

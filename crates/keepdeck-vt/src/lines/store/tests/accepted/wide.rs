@@ -42,12 +42,19 @@ fn assert_same_wide(
     width: usize,
     expected: &[(u64, String)],
 ) {
-    assert_eq!(plain.rows_at(width), accepted.rows_at(width));
+    assert_eq!(
+        plain.rows_at(width).expect("the body is available"),
+        accepted.rows_at(width).expect("the body is available")
+    );
     for line in 0..=255_u64 {
         for sub in 0..=2 {
             assert_eq!(
-                plain.index_of(line, sub, width),
-                accepted.index_of(line, sub, width),
+                plain
+                    .index_of(line, sub, width)
+                    .expect("the body is available"),
+                accepted
+                    .index_of(line, sub, width)
+                    .expect("the body is available"),
                 "index_of line {line} row {sub} at width {width}"
             );
         }
@@ -123,8 +130,8 @@ fn confirmed_wide_block_keeps_allocations_and_reflows_without_ascii_only_text() 
     plain.check().expect("the plain store is valid at width 4");
     assert_same_wide(&mut plain, &mut accepted, 4, &expected);
 
-    plain.count(5);
-    accepted.count(5);
+    plain.count(5).expect("the body is available");
+    accepted.count(5).expect("the body is available");
     assert_accepted_storage(&accepted, bytes_at, owner_at, lines_at);
     plain
         .check()

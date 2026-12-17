@@ -65,7 +65,7 @@ fn destination_store() -> LineStore {
     let previous_rows = printed(b"\x1b[35mprev", 3, 20);
     assert_eq!(previous_rows.len(), 2, "the destination is not empty");
     dest.push(&previous_rows, 0, None);
-    assert_eq!(dest.rows_at(3), 2);
+    assert_eq!(dest.rows_at(3).expect("the body is available"), 2);
     assert_eq!(dest.arrival(), 2);
     dest
 }
@@ -78,7 +78,7 @@ fn push_stored_keeps_styles_and_arrival_across_palettes() {
     source.push(&source_rows, 0, Some(1));
     assert_eq!(source.blocks[0].arrival(0), 1);
     assert_eq!(source.blocks[0].rows(0), 2);
-    assert_eq!(source.rows_at(3), 3);
+    assert_eq!(source.rows_at(3).expect("the body is available"), 3);
     let source_line = plain_line(&source, 0);
     assert_eq!(source_line.text, "abc中e\u{301}z");
     assert_eq!(source_line.layout, [3, 3, 1, 0, 0, 2, 2, 2, 1, 2]);
@@ -105,6 +105,7 @@ fn push_stored_keeps_styles_and_arrival_across_palettes() {
     let mut prev_starts_before = Vec::new();
     assert_eq!(
         dest.rows_from(0, 3)
+            .expect("the body is available")
             .next_line(&mut prev_rows_before, &mut prev_starts_before)
             .expect("the body is available"),
         Some((0, 0))
@@ -115,7 +116,7 @@ fn push_stored_keeps_styles_and_arrival_across_palettes() {
     let source_shape = source.blocks[0].shape(0);
     dest.push_stored(&source.blocks[0], 0, 1, source_shape.cells());
     assert_eq!(dest.blocks[0].rows(1), 3);
-    assert_eq!(dest.rows_at(3), 5);
+    assert_eq!(dest.rows_at(3).expect("the body is available"), 5);
     assert_eq!(dest.arrival(), before_arrival + 1);
     assert_eq!(dest.blocks[0].arrival(0), before_arrival as u32);
     assert_eq!(dest.blocks[0].arrival(1), 1);
@@ -150,6 +151,7 @@ fn push_stored_keeps_styles_and_arrival_across_palettes() {
     let mut prev_starts_after = Vec::new();
     assert_eq!(
         dest.rows_from(0, 3)
+            .expect("the body is available")
             .next_line(&mut prev_rows_after, &mut prev_starts_after)
             .expect("the body is available"),
         Some((0, 0))
@@ -193,6 +195,7 @@ fn push_stored_keeps_styles_and_arrival_across_palettes() {
     let mut transfer_starts = Vec::new();
     assert_eq!(
         dest.rows_from(prev_rows_before.len() as u64, 3)
+            .expect("the body is available")
             .next_line(&mut transfer_rows, &mut transfer_starts)
             .expect("the body is available"),
         Some((1, 0))
@@ -310,7 +313,7 @@ fn snapshot_source(source: &LineStore, state: SourceState) -> SourceSnapshot {
                 )
             })
             .collect(),
-        rows_at_source_width: source.rows_at(4),
+        rows_at_source_width: source.rows_at(4).expect("the body is available"),
     }
 }
 
@@ -476,7 +479,7 @@ fn push_stored_reads_closed_packed_and_recorded_blocks_alike() {
                 "{state:?} line {number} stored rows"
             );
             assert_eq!(
-                dest.rows_at(3),
+                dest.rows_at(3).expect("the body is available"),
                 2 + moved_rows,
                 "{state:?} line {number} rows at current width"
             );
@@ -593,11 +596,12 @@ fn push_stored_prefix_stops_at_an_empty_run_boundary() {
     assert_eq!(dest.blocks[0].arrival(0), 1);
     assert_eq!(dest.blocks[0].rows(0), 2);
     assert_eq!(dest.blocks[0].number(0), 5);
-    assert_eq!(dest.rows_at(2), 2);
+    assert_eq!(dest.rows_at(2).expect("the body is available"), 2);
     let mut laid_out = Vec::new();
     let mut starts = Vec::new();
     assert_eq!(
         dest.rows_from(0, 2)
+            .expect("the body is available")
             .next_line(&mut laid_out, &mut starts)
             .expect("the body is available"),
         Some((5, 0))
@@ -751,7 +755,7 @@ fn push_stored_prefix_matches_source_at_item_boundaries() {
                 "{state:?} {what} rows"
             );
             assert_eq!(
-                dest.rows_at(3),
+                dest.rows_at(3).expect("the body is available"),
                 2 + moved_rows,
                 "{state:?} {what} destination width rows"
             );
@@ -832,7 +836,10 @@ fn push_stored_prefix_arrival_uses_prefix_height_not_full_line() {
     assert_eq!(block.rows(1), expected.current_rows.len() as u32);
     assert_eq!(block.shape(1).cells(), 3);
     assert_eq!(block.shape(1).width(), 4);
-    assert_eq!(dest.rows_at(3), 2 + expected.current_rows.len() as u64);
+    assert_eq!(
+        dest.rows_at(3).expect("the body is available"),
+        2 + expected.current_rows.len() as u64
+    );
     let line = plain_line(&dest, 1);
     assert_eq!(line.text, "abc");
     assert_eq!(line.hash, expected.hash);

@@ -124,7 +124,7 @@ pub(super) fn pair_store(arrival: u32, state: usize) -> LineStore {
 pub(super) fn line_texts(store: &LineStore, width: usize) -> Vec<(u64, String)> {
     let (mut rows, mut starts) = (Vec::new(), Vec::new());
     let mut texts = Vec::new();
-    let mut walk = store.rows_from(0, width);
+    let mut walk = store.rows_from(0, width).expect("the body is available");
     let mut from = 0;
     while let Some((number, _)) = walk
         .next_line(&mut rows, &mut starts)
@@ -187,8 +187,8 @@ pub(super) fn assert_same_rows_from(left: &LineStore, right: &LineStore, width: 
     let mut left_starts = Vec::new();
     let mut right_rows = Vec::new();
     let mut right_starts = Vec::new();
-    let mut left_walk = left.rows_from(0, width);
-    let mut right_walk = right.rows_from(0, width);
+    let mut left_walk = left.rows_from(0, width).expect("the body is available");
+    let mut right_walk = right.rows_from(0, width).expect("the body is available");
     let (mut left_from, mut right_from) = (0, 0);
     loop {
         let left_next = left_walk
@@ -237,7 +237,7 @@ fn show_keeps_the_packed_blocks_it_shows_unpacked() {
     assert!(!cached(&store), "packing leaves the cache as it was");
     // The view shows rows of the first block: a frame read after it finds
     // the body unpacked.
-    store.show(1, 4, 5..8);
+    store.show(1, 4, 5..8).expect("the body is available");
     assert!(cached(&store));
 }
 
@@ -249,9 +249,9 @@ fn counting_another_width_leaves_the_cache_as_it_was() {
     while let Some(job) = store.take_pack_job() {
         store.install(pack(&job));
     }
-    store.show(1, 20, 5..8);
+    store.show(1, 20, 5..8).expect("the body is available");
     assert!(cached(&store), "the window's block");
-    store.count(7);
+    store.count(7).expect("the body is available");
     assert!(cached(&store), "the count read around the cache");
 }
 
@@ -276,7 +276,7 @@ fn counting_another_width_unpacks_packed_bodies_only_when_the_block_has_units() 
         );
 
         let before_first = unpack_count();
-        store.count(7);
+        store.count(7).expect("the body is available");
         let after_first = unpack_count();
         assert_eq!(
             after_first - before_first,
@@ -284,7 +284,7 @@ fn counting_another_width_unpacks_packed_bodies_only_when_the_block_has_units() 
             "the first count(7) unpack delta"
         );
         let before_second = unpack_count();
-        store.count(7);
+        store.count(7).expect("the body is available");
         let after_second = unpack_count();
         assert_eq!(
             after_second - before_second,
@@ -358,7 +358,7 @@ fn a_width_is_counted_once_a_block_and_again_only_where_the_lines_moved() {
         let blocks = store.blocks.iter();
         blocks.map(|block| block.counted(7).is_some()).collect()
     };
-    store.count(7);
+    store.count(7).expect("the body is available");
     assert_eq!(counted(&store), [true; 4], "each block's count kept");
     // A mark in a middle block's count: a block counted again loses it.
     let marked = Counted {
@@ -370,13 +370,13 @@ fn a_width_is_counted_once_a_block_and_again_only_where_the_lines_moved() {
     store.set_limit(store.arrival() as usize - 1);
     assert_eq!(store.fit(0), 0);
     assert_eq!(counted(&store), [false, true, true, true]);
-    store.count(7);
+    store.count(7).expect("the body is available");
     assert_eq!(store.blocks[0].counted(7), Some(BLOCK_LINES as u64 - 1));
     assert_eq!(store.blocks[1].counted(7), Some(999), "not counted again");
     // One line pushed: only the open block's.
     store.push(&[row_of(store.high())], store.high(), None);
     assert_eq!(counted(&store), [true, true, true, false]);
-    store.count(7);
+    store.count(7).expect("the body is available");
     assert_eq!(store.blocks[3].counted(7), Some(11));
     assert_eq!(store.blocks[1].counted(7), Some(999), "not counted again");
 }

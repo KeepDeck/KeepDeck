@@ -19,7 +19,7 @@ mod tests;
 
 use std::ops::Range;
 
-use crate::lines::LineStore;
+use crate::lines::{LineStore, Need};
 use crate::pen::SavedCursor;
 use crate::{Cell, LineNo, Row};
 pub(crate) use print::Print;
@@ -64,6 +64,17 @@ pub(crate) struct Screen {
     /// Scratch space for the grapheme cluster tests, kept so a join allocates
     /// nothing.
     scratch: String,
+}
+
+/// The one boundary for the invariant that the screen holds no record whose
+/// body has been released: until a release path exists from the emulator every
+/// exact store read here must succeed. The `Need` moves to the view readers
+/// when release is connected.
+pub(super) fn exact_store<T>(result: Result<T, Need>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(need) => panic!("the screen holds no released record: {need:?}"),
+    }
 }
 
 impl Screen {

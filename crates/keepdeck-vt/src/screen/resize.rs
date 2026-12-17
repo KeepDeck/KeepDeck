@@ -10,7 +10,7 @@
 //! the height shrinks at the same width, no stored lines come back. The
 //! lines above the screen go back to the store after.
 
-use super::Screen;
+use super::{exact_store, Screen};
 use crate::{Cell, Row};
 
 impl Screen {
@@ -38,7 +38,9 @@ impl Screen {
         let mut ybase = self.history();
         let mut pulled = 0;
         let store_rows = if grow_height {
-            self.store.as_ref().map_or(0, |store| store.rows_at(cols))
+            self.store
+                .as_ref()
+                .map_or(0, |store| exact_store(store.rows_at(cols)))
         } else {
             0
         };

@@ -51,13 +51,19 @@ fn assert_same_at_width(
     width: usize,
     expected: &[(u64, String)],
 ) {
-    assert_eq!(left.rows_at(width), right.rows_at(width));
+    assert_eq!(
+        left.rows_at(width).expect("the body is available"),
+        right.rows_at(width).expect("the body is available")
+    );
     assert_same_rows_from(left, right, width);
     for line in [9, 10, 11, 15, 20, 21, 29, 30, 31, 35, 40, 41] {
         for sub in [0, 1, 3, 7] {
             assert_eq!(
-                left.index_of(line, sub, width),
-                right.index_of(line, sub, width),
+                left.index_of(line, sub, width)
+                    .expect("the body is available"),
+                right
+                    .index_of(line, sub, width)
+                    .expect("the body is available"),
                 "index_of line {line} row {sub} at width {width}"
             );
         }
@@ -90,7 +96,7 @@ fn two_fragments_keep_offsets_across_width_changes() {
         .sum();
     assert_eq!((first_arrival, second_arrival), (39, 39));
     assert_eq!(accepted.arrival(), 78);
-    assert_eq!(accepted.rows_at(2), 78);
+    assert_eq!(accepted.rows_at(2).expect("the body is available"), 78);
     assert_eq!((first.rows(10), first.rows(20)), (4, 2));
     assert_eq!((second.rows(30), second.rows(40)), (4, 2));
     for number in [9, 21, 29, 41] {
@@ -106,8 +112,8 @@ fn two_fragments_keep_offsets_across_width_changes() {
 
     accepted.set_width(5);
     plain.set_width(5);
-    assert_eq!(accepted.rows_at(5), 38);
-    assert_eq!(plain.rows_at(5), 38);
+    assert_eq!(accepted.rows_at(5).expect("the body is available"), 38);
+    assert_eq!(plain.rows_at(5).expect("the body is available"), 38);
     assert_eq!((accepted.blocks[0].rows, accepted.blocks[1].rows), (19, 19));
     assert_eq!(accepted.arrival(), 78);
     assert_eq!(plain.arrival(), 78);
@@ -119,8 +125,8 @@ fn two_fragments_keep_offsets_across_width_changes() {
 
     accepted.set_width(2);
     plain.set_width(2);
-    assert_eq!(accepted.rows_at(2), 78);
-    assert_eq!(plain.rows_at(2), 78);
+    assert_eq!(accepted.rows_at(2).expect("the body is available"), 78);
+    assert_eq!(plain.rows_at(2).expect("the body is available"), 78);
     assert_eq!((accepted.blocks[0].rows, accepted.blocks[1].rows), (39, 39));
     assert_eq!(accepted.arrival(), 78);
     assert_eq!(plain.arrival(), 78);
@@ -195,7 +201,7 @@ fn equal_hash_changed_gap_style_keeps_original_fragment_cells() {
     fn first_rows(store: &mut LineStore) -> Vec<Row> {
         let mut rows = Vec::new();
         let mut starts = Vec::new();
-        let mut walk = store.rows_from(0, 4);
+        let mut walk = store.rows_from(0, 4).expect("the body is available");
         assert!(walk
             .next_line(&mut rows, &mut starts)
             .expect("the body is available")
@@ -296,7 +302,7 @@ fn two_nonsibling_fragments_read_like_plain_history() {
     assert_eq!(accepted.first(), Some(10));
     assert_eq!(accepted.lines(), 22);
     assert_eq!(accepted.arrival(), 44);
-    assert_eq!(accepted.rows_at(2), 88);
+    assert_eq!(accepted.rows_at(2).expect("the body is available"), 88);
     for number in 21..=29 {
         assert!(!accepted.holds(number), "line {number} is absent");
         assert!(!plain.holds(number), "line {number} is absent");

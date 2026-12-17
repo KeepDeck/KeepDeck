@@ -89,7 +89,7 @@ fn pulling_last_fragment_keeps_first_cache_and_text() {
         .collect();
     let mut rows = Vec::new();
     let mut starts = Vec::new();
-    let mut walk = store.rows_from(0, 2);
+    let mut walk = store.rows_from(0, 2).expect("the body is available");
     while walk
         .next_line(&mut rows, &mut starts)
         .expect("the body is available")

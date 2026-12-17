@@ -400,7 +400,7 @@ impl Pair {
         let mut starts = Vec::new();
         let mut held = Vec::new();
         let width = reference.width.max(1);
-        let mut walk = store.rows_from(0, width);
+        let mut walk = store.rows_from(0, width).expect("the body is available");
         while let Some((number, _)) = walk
             .next_line(&mut rows, &mut starts)
             .expect("the body is available")
@@ -411,7 +411,7 @@ impl Pair {
         assert_eq!(store.lines(), numbers.len());
         assert_eq!(store.arrival(), reference.arrival(), "the arrival rows");
         assert_eq!(
-            store.rows_at(width),
+            store.rows_at(width).expect("the body is available"),
             expected.len() as u64,
             "the rows at the width"
         );
@@ -428,7 +428,9 @@ impl Pair {
             for line in [0, *first, first + (last - first) / 2, *last, last + 1] {
                 for sub in [0, 1, 7] {
                     assert_eq!(
-                        store.index_of(line, sub, width),
+                        store
+                            .index_of(line, sub, width)
+                            .expect("the body is available"),
                         reference.index_of(line, sub),
                         "index of line {line} row {sub}"
                     );
@@ -509,9 +511,14 @@ fn stored(rows: &[Row], width: usize) -> Vec<Row> {
     let (mut out, mut starts) = (Vec::new(), Vec::new());
     store
         .rows_from(0, width)
+        .expect("the body is available")
         .next_line(&mut out, &mut starts)
         .expect("the body is available");
-    assert_eq!(store.rows_at(width), out.len() as u64, "counted as laid");
+    assert_eq!(
+        store.rows_at(width).expect("the body is available"),
+        out.len() as u64,
+        "counted as laid"
+    );
     out
 }
 
@@ -698,10 +705,15 @@ fn at_its_width_a_unit_after_its_gap_starts_a_row_where_it_would_fit() {
     let mut store = LineStore::new(usize::MAX, 5);
     store.push(&rows, 0, None);
     store.set_width(4);
-    assert_eq!(store.rows_at(4), 2, "counted");
+    assert_eq!(
+        store.rows_at(4).expect("the body is available"),
+        2,
+        "counted"
+    );
     let (mut back, mut starts) = (Vec::new(), Vec::new());
     store
         .rows_from(0, 4)
+        .expect("the body is available")
         .next_line(&mut back, &mut starts)
         .expect("the body is available");
     assert_rows(&back, &rows);
@@ -1445,7 +1457,7 @@ type ReadBack = (Vec<(Vec<Cell>, bool)>, Vec<(LineNo, String)>);
 /// What the store gives back.
 fn read_back(store: &mut LineStore) -> ReadBack {
     let (mut rows, mut starts) = (Vec::new(), Vec::new());
-    let mut walk = store.rows_from(0, 20);
+    let mut walk = store.rows_from(0, 20).expect("the body is available");
     while walk
         .next_line(&mut rows, &mut starts)
         .expect("the body is available")
@@ -1475,7 +1487,9 @@ fn first_line(job: &PackJob) -> u64 {
 
 /// The held rows of line `number`, as `show` takes them.
 fn rows_of(store: &LineStore, number: u64) -> std::ops::Range<u64> {
-    let top = store.index_of(number, 0, 20);
+    let top = store
+        .index_of(number, 0, 20)
+        .expect("the body is available");
     top..top + 3
 }
 
@@ -1541,7 +1555,9 @@ fn the_shown_window_is_not_offered() {
     let mut store = styled_store(3 * lines + 10);
     let before = read_back(&mut store);
     // The view shows rows of the second block.
-    store.show(1, 20, rows_of(&store, lines + 5));
+    store
+        .show(1, 20, rows_of(&store, lines + 5))
+        .expect("the body is available");
     let mut jobs = Vec::new();
     while let Some(job) = store.take_pack_job() {
         jobs.push(job);
@@ -1556,15 +1572,19 @@ fn the_shown_window_is_not_offered() {
         store.install(pack(job));
     }
     // The view moves off it: it is handed out.
-    store.show(1, 20, rows_of(&store, 5));
+    store
+        .show(1, 20, rows_of(&store, 5))
+        .expect("the body is available");
     let job = store.take_pack_job().expect("the block no longer shown");
     assert_eq!(first_line(&job), lines);
     // Its packing comes back while the view shows it again: it stays
     // unpacked, and is handed out once the view leaves it.
-    store.show(1, 20, rows_of(&store, lines + 200));
+    store
+        .show(1, 20, rows_of(&store, lines + 200))
+        .expect("the body is available");
     store.install(pack(&job));
     assert!(store.take_pack_job().is_none(), "shown");
-    store.show(1, 20, 0..0);
+    store.show(1, 20, 0..0).expect("the body is available");
     let again = store.take_pack_job().expect("not shown");
     assert_eq!(first_line(&again), lines);
     store.install(pack(&again));
@@ -1679,19 +1699,19 @@ fn a_late_result_for_a_gone_block_is_dropped() {
 /// reference's at that width: every row, how many, a walk from the middle,
 /// and where rows are found.
 fn assert_at(store: &mut LineStore, reference: &Reference, width: usize) {
-    store.count(width);
+    store.count(width).expect("the body is available");
     let reference = Reference {
         width,
         ..reference.clone()
     };
     let expected = reference.rows();
     assert_eq!(
-        store.rows_at(width),
+        store.rows_at(width).expect("the body is available"),
         expected.len() as u64,
         "the rows at {width}"
     );
     let (mut rows, mut starts) = (Vec::new(), Vec::new());
-    let mut walk = store.rows_from(0, width);
+    let mut walk = store.rows_from(0, width).expect("the body is available");
     while walk
         .next_line(&mut rows, &mut starts)
         .expect("the body is available")
@@ -1711,6 +1731,7 @@ fn assert_at(store: &mut LineStore, reference: &Reference, width: usize) {
     assert_eq!(
         store
             .rows_from(middle as u64, width)
+            .expect("the body is available")
             .next_line(&mut rows, &mut starts)
             .expect("the body is available"),
         Some((*number, *sub)),
@@ -1724,7 +1745,9 @@ fn assert_at(store: &mut LineStore, reference: &Reference, width: usize) {
     for line in [first, first + (last - first) / 2, last, last + 1] {
         for sub in [0, 1, 7] {
             assert_eq!(
-                store.index_of(line, sub, width),
+                store
+                    .index_of(line, sub, width)
+                    .expect("the body is available"),
                 reference.index_of(line, sub),
                 "index of line {line} row {sub} at {width}"
             );
@@ -1782,6 +1805,7 @@ fn rows_from_a_late_row_does_not_build_the_skipped_rows() {
     assert_eq!(
         store
             .rows_from(511, 2)
+            .expect("the body is available")
             .next_line(&mut out, &mut starts)
             .expect("the body is available"),
         Some((0, 511))
@@ -1820,6 +1844,7 @@ fn assert_middle_reads(store: &LineStore, width: usize) {
     assert_eq!(
         store
             .rows_from(0, width)
+            .expect("the body is available")
             .next_line(&mut full, &mut full_starts)
             .expect("the body is available"),
         Some((0, 0))
@@ -1833,6 +1858,7 @@ fn assert_middle_reads(store: &LineStore, width: usize) {
         starts.push(91);
         let next = store
             .rows_from(skip as u64, width)
+            .expect("the body is available")
             .next_line(&mut rows, &mut starts)
             .expect("the body is available");
         assert_eq!(
@@ -1856,6 +1882,7 @@ fn assert_middle_reads(store: &LineStore, width: usize) {
     assert_eq!(
         store
             .rows_from(line0_rows, width)
+            .expect("the body is available")
             .next_line(&mut line1, &mut line1_starts)
             .expect("the body is available"),
         Some((1, 0))
@@ -1865,7 +1892,9 @@ fn assert_middle_reads(store: &LineStore, width: usize) {
     let existing = Row::of(vec![Cell::default(); width], true);
     let mut rows = vec![existing.clone()];
     let mut starts = vec![23];
-    let mut walk = store.rows_from(last as u64, width);
+    let mut walk = store
+        .rows_from(last as u64, width)
+        .expect("the body is available");
     assert_eq!(
         walk.next_line(&mut rows, &mut starts)
             .expect("the body is available"),
@@ -1901,6 +1930,7 @@ fn reading_stored_rows_from_the_middle_matches_full_layout() {
     assert_eq!(
         store
             .rows_from(0, 4)
+            .expect("the body is available")
             .next_line(&mut full, &mut full_starts)
             .expect("the body is available"),
         Some((0, 0))
@@ -1916,6 +1946,7 @@ fn reading_stored_rows_from_the_middle_matches_full_layout() {
     assert_eq!(
         store
             .rows_from(1, 4)
+            .expect("the body is available")
             .next_line(&mut out, &mut starts)
             .expect("the body is available"),
         Some((0, 1))
@@ -1995,23 +2026,33 @@ fn counts_at_another_width_follow_growth_eviction_and_a_pull() {
 fn each_view_s_window_is_kept_from_packing_at_its_width_or_another_s() {
     let lines = BLOCK_LINES as u64;
     let mut store = styled_store(4 * lines + 10);
-    store.count(7);
+    store.count(7).expect("the body is available");
     let rows = |store: &LineStore, number: u64, width: usize| {
-        let top = store.index_of(number, 0, width);
+        let top = store
+            .index_of(number, 0, width)
+            .expect("the body is available");
         top..top + 3
     };
     // View 1 at the store's width shows block 0, view 2 at 7 block 1.
-    store.show(1, 20, rows(&store, 5, 20));
-    store.show(2, 7, rows(&store, lines + 5, 7));
+    store
+        .show(1, 20, rows(&store, 5, 20))
+        .expect("the body is available");
+    store
+        .show(2, 7, rows(&store, lines + 5, 7))
+        .expect("the body is available");
     let job = store.take_pack_job().expect("the block no window shows");
     assert_eq!(first_line(&job), 3 * lines);
     // View 3, at view 1's width, shows block 2: each keeps its own window.
-    store.show(3, 20, rows(&store, 2 * lines + 5, 20));
+    store
+        .show(3, 20, rows(&store, 2 * lines + 5, 20))
+        .expect("the body is available");
     assert!(store.take_pack_job().is_none(), "blocks 0 to 2 are shown");
     // View 2 moves onto block 3 while its packing is out: its window
     // replaces its own, so block 1 is offered, and block 3's packing comes
     // back to a block shown.
-    store.show(2, 7, rows(&store, 3 * lines + 5, 7));
+    store
+        .show(2, 7, rows(&store, 3 * lines + 5, 7))
+        .expect("the body is available");
     let freed = store.take_pack_job().expect("block 1, no longer shown");
     assert_eq!(first_line(&freed), lines);
     store.install(pack(&job));

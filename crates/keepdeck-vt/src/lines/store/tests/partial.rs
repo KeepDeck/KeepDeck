@@ -30,7 +30,7 @@ fn split_last_keeps_head_and_returns_tail_in_each_state() {
         assert_eq!(store.blocks[0].shape(0).cells(), 8);
         assert_eq!(store.blocks[0].rows(0), 2);
         assert_eq!(store.blocks[0].arrival(0), 2);
-        assert_eq!(store.rows_at(4), 2);
+        assert_eq!(store.rows_at(4).expect("the body is available"), 2);
         assert_eq!(store.arrival(), 2);
         assert_eq!(store.lines(), 1);
         assert_eq!(store.high(), 1);
@@ -62,7 +62,7 @@ fn split_last_keeps_the_remainder_before_the_new_prefix() {
         assert_eq!(store.blocks[1].made, 1);
         assert_eq!(store.blocks[1].number(0), 1);
         assert_eq!(store.blocks[1].shape(0).cells(), 8);
-        assert_eq!(store.rows_at(4), 3);
+        assert_eq!(store.rows_at(4).expect("the body is available"), 3);
         assert_eq!(store.arrival(), 4);
         assert_eq!(store.lines(), 2);
         assert_eq!(store.high(), 2);
@@ -86,7 +86,7 @@ fn split_last_splits_open_blocks_and_leaves_invalid_boundaries_to_pull() {
     assert_eq!((open.blocks[0].front, open.blocks[0].end), (0, 1));
     assert_eq!(open.blocks[0].rows(0), 2);
     assert_eq!(open.blocks[0].arrival(0), 2);
-    assert_eq!(open.rows_at(4), 2);
+    assert_eq!(open.rows_at(4).expect("the body is available"), 2);
     assert_eq!(open.arrival(), 2);
     assert_eq!(open.lines(), 1);
     assert_eq!(open.high(), 1);
@@ -101,7 +101,7 @@ fn split_last_splits_open_blocks_and_leaves_invalid_boundaries_to_pull() {
     assert_eq!(invalid.blocks[0].len(), 1);
     assert_eq!(invalid.blocks[0].rows(0), 4);
     assert_eq!(invalid.lines(), 1);
-    assert_eq!(invalid.rows_at(1), 4);
+    assert_eq!(invalid.rows_at(1).expect("the body is available"), 4);
     invalid.check().expect("invalid store invariants");
     let pulled = invalid.pull().expect("the ordinary whole pull");
     assert_eq!(pulled.number, 0);
@@ -130,7 +130,7 @@ fn assert_live_remainder(store: &LineStore, old_made: u64) {
     assert_eq!((head.rows(0), head.arrival(0)), (2, 2));
     assert!(closed_bytes(head).is_none());
     assert!(packed_bytes(head).is_none());
-    assert_eq!(store.rows_at(4), 3);
+    assert_eq!(store.rows_at(4).expect("the body is available"), 3);
     assert_eq!(store.arrival(), 3);
     assert_eq!(store.lines(), 2);
     assert_eq!(store.high(), 2);
@@ -152,7 +152,7 @@ fn assert_lost_source_head(store: &LineStore, line: u64, made: u64) {
     assert_eq!(store.lines(), 1);
     assert_eq!(store.high(), line + 1);
     assert!(!store.holds(line + 1));
-    assert_eq!(store.rows_at(4), 2);
+    assert_eq!(store.rows_at(4).expect("the body is available"), 2);
     assert_eq!(store.arrival(), 2);
 }
 
@@ -301,7 +301,7 @@ fn cut_last_reads_without_changing_the_store_and_refuses_a_unit_cut() {
             store.blocks[0].counted(3),
             store.first(),
             store.high(),
-            store.rows_at(width),
+            store.rows_at(width).expect("the body is available"),
             store.arrival(),
             store.lines(),
             line_texts(store, width),
@@ -354,7 +354,7 @@ fn cut_last_reads_without_changing_the_store_and_refuses_a_unit_cut() {
             vec![(0, "ab".to_string()), (1, "abcdefghij".to_string())],
         ),
     ] {
-        store.count(3);
+        store.count(3).expect("the body is available");
         assert!(
             store.blocks[0].counted(3).is_some(),
             "{kind}: the other-width count is filled"
@@ -401,7 +401,7 @@ fn cut_last_reads_without_changing_the_store_and_refuses_a_unit_cut() {
     let rows = printed("a中b".as_bytes(), 6, 20);
     let mut store = LineStore::new(usize::MAX, 1);
     store.push(&rows, 0, Some(1));
-    store.count(3);
+    store.count(3).expect("the body is available");
     let expected = line_texts(&store, 1);
     let before = snapshot(&store, 1);
     let before_bytes = body(&store, 0);

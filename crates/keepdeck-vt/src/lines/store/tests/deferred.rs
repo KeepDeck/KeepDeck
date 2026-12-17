@@ -25,7 +25,7 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
 
     for state in 0..4 {
         let mut store = pair_store(2, state);
-        store.count(3);
+        store.count(3).expect("the body is available");
         let made = store.blocks[0].made;
         let full = line_bytes(&store.blocks[0], 1);
         assert_eq!(full.0, "abcdefghij", "state {state}: full source");
@@ -40,7 +40,11 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
             (3, 0, 2, 5),
             "state {state}: Counted before split"
         );
-        assert_eq!(store.rows_at(3), 5, "state {state}");
+        assert_eq!(
+            store.rows_at(3).expect("the body is available"),
+            5,
+            "state {state}"
+        );
 
         let tail = store.split_last(1).expect("a deferrable boundary");
         assert_eq!(
@@ -68,7 +72,11 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
             full,
             "state {state}: bytes"
         );
-        assert_eq!(store.rows_at(4), 3, "state {state}: rows at 4");
+        assert_eq!(
+            store.rows_at(4).expect("the body is available"),
+            3,
+            "state {state}: rows at 4"
+        );
         assert_eq!(store.arrival(), 3, "state {state}: store arrival");
         assert_eq!(store.lines(), 2, "state {state}");
         assert_eq!(store.high(), 2, "state {state}");
@@ -104,12 +112,12 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
         for (width, want_rows, want_starts) in &expected_rows {
             let rows_want = want_rows.len() as u64;
             assert_eq!(
-                store.rows_at(*width),
+                store.rows_at(*width).expect("the body is available"),
                 1 + rows_want,
                 "state {state} width {width}: rows_at"
             );
             assert_eq!(
-                store.index_of(1, 0, *width),
+                store.index_of(1, 0, *width).expect("the body is available"),
                 1,
                 "state {state} width {width}: index_of"
             );
@@ -118,6 +126,7 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
             assert_eq!(
                 store
                     .rows_from(1, *width)
+                    .expect("the body is available")
                     .next_line(&mut rows, &mut starts)
                     .expect("the body is available"),
                 Some((1, 0)),
@@ -138,7 +147,7 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
                 "state {state} width {width}: line texts"
             );
             if *width != 4 {
-                store.count(*width);
+                store.count(*width).expect("the body is available");
                 let counted = store
                     .blocks
                     .front()
@@ -155,7 +164,7 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
                     "state {state} width {width}: counted query"
                 );
                 assert_eq!(
-                    store.rows_at(*width),
+                    store.rows_at(*width).expect("the body is available"),
                     1 + rows_want,
                     "state {state} width {width}: rows_at after count"
                 );
@@ -166,14 +175,18 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
             [(0, "ab".to_string()), (1, "abcdefgh".to_string())],
             "state {state}: back at original width"
         );
-        assert_eq!(store.rows_at(4), 3, "state {state}: original rows_at");
+        assert_eq!(
+            store.rows_at(4).expect("the body is available"),
+            3,
+            "state {state}: original rows_at"
+        );
         store.check().expect("the deferred store is valid");
     }
 
     for state in 0..4 {
         for action in 0..3 {
             let mut store = pair_store(2, state);
-            store.count(3);
+            store.count(3).expect("the body is available");
             let tail = store.split_last(1).expect("a deferrable boundary");
             assert_eq!((tail.number, tail.rows.len()), (2, 1));
             match action {
@@ -200,7 +213,11 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
                         [(0, "ab".to_string()), (1, "abcdefgh".to_string())],
                         "state {state}: set_width scan"
                     );
-                    assert_eq!(store.rows_at(3), 4, "state {state}: set_width rows");
+                    assert_eq!(
+                        store.rows_at(3).expect("the body is available"),
+                        4,
+                        "state {state}: set_width rows"
+                    );
                     assert_eq!(store.arrival(), 3, "state {state}: set_width arrival");
                     store.set_width(4);
                     let (at, index) = line_pos(&store, 1);
@@ -209,7 +226,11 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
                         8,
                         "state {state}: prefix stays after returning"
                     );
-                    assert_eq!(store.rows_at(4), 3, "state {state}: returned rows");
+                    assert_eq!(
+                        store.rows_at(4).expect("the body is available"),
+                        3,
+                        "state {state}: returned rows"
+                    );
                     assert_eq!(
                         line_texts(&store, 4),
                         [(0, "ab".to_string()), (1, "abcdefgh".to_string())],
@@ -287,7 +308,11 @@ fn foreground_eviction_keeps_the_deferred_prefix_and_l_eviction_or_pass_drops_it
         assert_eq!(store.fit(0), 0, "state {state}: front eviction");
         assert_eq!(store.lines(), 1, "state {state}: remaining line");
         assert_eq!(store.first(), Some(1), "state {state}: first");
-        assert_eq!(store.rows_at(4), 2, "state {state}: remaining rows");
+        assert_eq!(
+            store.rows_at(4).expect("the body is available"),
+            2,
+            "state {state}: remaining rows"
+        );
         assert_eq!(store.arrival(), 2, "state {state}: remaining arrival");
         let block = &store.blocks[0];
         assert_eq!(block.made, made, "state {state}: source serial");
@@ -320,7 +345,11 @@ fn foreground_eviction_keeps_the_deferred_prefix_and_l_eviction_or_pass_drops_it
         store.set_limit(1);
         assert_eq!(store.fit(0), 0, "state {state}: L eviction");
         assert_eq!(store.lines(), 0, "state {state}: lines gone");
-        assert_eq!(store.rows_at(4), 0, "state {state}: rows gone");
+        assert_eq!(
+            store.rows_at(4).expect("the body is available"),
+            0,
+            "state {state}: rows gone"
+        );
         assert_eq!(store.arrival(), 0, "state {state}: arrival gone");
         assert_eq!(store.first(), None, "state {state}: no first line");
         assert_eq!(
@@ -348,7 +377,11 @@ fn foreground_eviction_keeps_the_deferred_prefix_and_l_eviction_or_pass_drops_it
         );
         store.pass(5);
         assert_eq!(store.lines(), 0, "state {state}: pass lines");
-        assert_eq!(store.rows_at(4), 0, "state {state}: pass rows");
+        assert_eq!(
+            store.rows_at(4).expect("the body is available"),
+            0,
+            "state {state}: pass rows"
+        );
         assert_eq!(store.arrival(), 0, "state {state}: pass arrival");
         assert_eq!(store.first(), None, "state {state}: pass first");
         assert_eq!(store.high(), 6, "state {state}: pass high");
@@ -393,7 +426,11 @@ fn cold_packed_deferred_prefix_counts_unpacks_without_cached_reads() {
         ],
         "pushed content"
     );
-    assert_eq!(store.rows_at(4), 4, "pushed rows");
+    assert_eq!(
+        store.rows_at(4).expect("the body is available"),
+        4,
+        "pushed rows"
+    );
     assert_eq!(store.arrival(), 4, "pushed arrival");
     store.check().expect("the pushed store is valid");
 
@@ -443,7 +480,11 @@ fn late_pack_and_spill_finish_while_the_prefix_is_deferred() {
         [(0, "ab".to_string()), (1, "abcdefgh".to_string())],
         "pack scan"
     );
-    assert_eq!(store.rows_at(4), 3, "pack rows");
+    assert_eq!(
+        store.rows_at(4).expect("the body is available"),
+        3,
+        "pack rows"
+    );
     assert_eq!(store.arrival(), 3, "pack arrival");
     assert_eq!(store.lines(), 2, "pack lines");
     store.check().expect("the packed deferred store is valid");
@@ -458,7 +499,11 @@ fn late_pack_and_spill_finish_while_the_prefix_is_deferred() {
         ],
         "pack resolved content"
     );
-    assert_eq!(store.rows_at(4), 4, "pack resolved rows");
+    assert_eq!(
+        store.rows_at(4).expect("the body is available"),
+        4,
+        "pack resolved rows"
+    );
     assert_eq!(store.arrival(), 4, "pack resolved arrival");
     assert_eq!(store.lines(), 3, "pack resolved lines");
     assert_eq!(store.high(), 4, "pack resolved high");
@@ -497,7 +542,11 @@ fn late_pack_and_spill_finish_while_the_prefix_is_deferred() {
         [(0, "ab".to_string()), (1, "abcdefgh".to_string())],
         "spill scan"
     );
-    assert_eq!(store.rows_at(4), 3, "spill rows");
+    assert_eq!(
+        store.rows_at(4).expect("the body is available"),
+        3,
+        "spill rows"
+    );
     assert_eq!(store.arrival(), 3, "spill arrival");
     assert_eq!(store.lines(), 2, "spill lines");
     store.check().expect("the recorded deferred store is valid");
@@ -512,7 +561,11 @@ fn late_pack_and_spill_finish_while_the_prefix_is_deferred() {
         ],
         "spill resolved content"
     );
-    assert_eq!(store.rows_at(4), 4, "spill resolved rows");
+    assert_eq!(
+        store.rows_at(4).expect("the body is available"),
+        4,
+        "spill resolved rows"
+    );
     assert_eq!(store.arrival(), 4, "spill resolved arrival");
     assert_eq!(store.lines(), 3, "spill resolved lines");
     assert_eq!(store.high(), 4, "spill resolved high");
@@ -631,7 +684,11 @@ fn a_second_split_resolves_the_deferred_prefix_first() {
         [(0, "abcdefgh".to_string())],
         "the first visible prefix"
     );
-    assert_eq!(store.rows_at(4), 2, "deferred store rows");
+    assert_eq!(
+        store.rows_at(4).expect("the body is available"),
+        2,
+        "deferred store rows"
+    );
     assert_eq!(store.arrival(), 2, "deferred arrival");
     store.check().expect("the first deferred store is valid");
 
@@ -648,7 +705,11 @@ fn a_second_split_resolves_the_deferred_prefix_first() {
     assert_eq!(block.shape(0).cells(), 4, "the prefix is physical");
     assert_eq!((block.rows(0), block.arrival(0)), (1, 1), "L contribution");
     assert_eq!(line_bytes(block, 0).0, "abcd", "only the head remains");
-    assert_eq!(store.rows_at(4), 1, "store rows");
+    assert_eq!(
+        store.rows_at(4).expect("the body is available"),
+        1,
+        "store rows"
+    );
     assert_eq!(store.arrival(), 1, "store arrival");
     assert_eq!(store.lines(), 1, "store lines");
     assert_eq!(store.high(), 1, "store high");
@@ -679,7 +740,11 @@ fn a_unit_line_cuts_immediately_when_the_prefix_arrival_matches() {
     assert!(store.blocks[0].shape(0).has_unit(), "the line holds a unit");
     store.set_width(4);
     assert_eq!(store.blocks[0].rows(0), 2, "two rows at width 4");
-    assert_eq!(store.rows_at(4), 2, "width-4 count before cut");
+    assert_eq!(
+        store.rows_at(4).expect("the body is available"),
+        2,
+        "width-4 count before cut"
+    );
     assert!(store.blocks[0].shape(0).has_unit(), "still a unit line");
 
     let cut = store.cut_last(1).expect("a valid unit boundary");
@@ -699,7 +764,11 @@ fn a_unit_line_cuts_immediately_when_the_prefix_arrival_matches() {
         "the prefix row and arrival"
     );
     assert_eq!(line_bytes(block, 0).0, "ab中", "the full prefix bytes");
-    assert_eq!(store.rows_at(4), 1, "store rows");
+    assert_eq!(
+        store.rows_at(4).expect("the body is available"),
+        1,
+        "store rows"
+    );
     assert_eq!(store.arrival(), 1, "store arrival");
     assert_eq!(store.lines(), 1, "store lines");
     assert_eq!(store.high(), 1, "store high");
@@ -708,6 +777,7 @@ fn a_unit_line_cuts_immediately_when_the_prefix_arrival_matches() {
     assert_eq!(
         store
             .rows_from(0, 4)
+            .expect("the body is available")
             .next_line(&mut visible_rows, &mut starts)
             .expect("the body is available"),
         Some((0, 0)),
