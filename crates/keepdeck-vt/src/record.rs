@@ -88,14 +88,14 @@ pub enum Error {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Prefix {
-    pub id: u64,
-    pub base: u64,
-    pub lines: u16,
-    pub geom_len: u16,
-    pub raw_len: u32,
-    pub packed_len: u32,
-    pub geom_crc: u32,
-    pub body_crc: u32,
+    id: u64,
+    base: u64,
+    lines: u16,
+    geom_len: u16,
+    raw_len: u32,
+    packed_len: u32,
+    geom_crc: u32,
+    body_crc: u32,
 }
 
 struct Limits {
