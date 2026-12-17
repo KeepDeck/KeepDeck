@@ -45,7 +45,7 @@ fn narrow_store() -> LineStore {
     store
 }
 
-fn confirm_record(store: &mut LineStore) {
+pub(super) fn confirm_record(store: &mut LineStore) {
     pack_all(store);
     let job = store
         .take_spill_job(RESERVE, 0)

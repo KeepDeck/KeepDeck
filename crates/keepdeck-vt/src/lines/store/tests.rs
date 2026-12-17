@@ -2,12 +2,17 @@
 //! own fields show.
 
 use std::ops::ControlFlow;
+use std::sync::Arc;
 
 use super::LineStore;
-use crate::lines::block::tests::{packed_bytes, packed_owner, plain_headers};
-use crate::lines::block::{Counted, BLOCK_LINES};
+use crate::lines::block::tests::{
+    closed_bytes, held_lines_ptr, packed_bytes, packed_owner, plain_headers, recorded_index_ptr,
+    recorded_of,
+};
+use crate::lines::block::{BlockView, Counted, Recorded, BLOCK_LINES};
+use crate::lines::line::{layout, LinePrefix, Shape};
 use crate::lines::pack::{pack, Unpacked};
-use crate::lines::tests::{printed, styled_store};
+use crate::lines::tests::{emulator, pack_all, printed, shown_rows, styled_store};
 use crate::lines::Toward;
 use crate::record::{
     read_geometry, read_prefix, write_geometry, write_prefix, Descriptor, GeometryLine,
@@ -287,10 +292,17 @@ fn plain_line(store: &LineStore, index: usize) -> LineReading {
     }
 }
 
+fn rich_transfer_rows() -> Vec<Row> {
+    printed(
+        "abc\x1b[44m中\x1b[0me\u{301}\x1b[4;31m\x1b]8;;https://x\x1b\\z\x1b]8;;\x1b\\".as_bytes(),
+        4,
+        20,
+    )
+}
+
 #[test]
 fn push_stored_keeps_styles_and_arrival_across_palettes() {
-    let input = "abc\x1b[44m中\x1b[0me\u{301}\x1b[4;31m\x1b]8;;https://x\x1b\\z\x1b]8;;\x1b\\";
-    let source_rows = printed(input.as_bytes(), 4, 20);
+    let source_rows = rich_transfer_rows();
     assert_eq!(source_rows.len(), 2);
     let mut source = LineStore::new(usize::MAX, 4);
     source.push(&source_rows, 0, Some(1));
@@ -332,6 +344,8 @@ fn push_stored_keeps_styles_and_arrival_across_palettes() {
     assert!(prev_before.styles[0].is_some());
 
     dest.push_stored(&source.blocks[0], 0, 1);
+    assert_eq!(dest.blocks[0].rows(1), 3);
+    assert_eq!(dest.rows_at(3), 5);
     assert_eq!(dest.arrival(), before_arrival + 1);
     assert_eq!(dest.blocks[0].arrival(0), before_arrival as u32);
     assert_eq!(dest.blocks[0].arrival(1), 1);
@@ -426,4 +440,319 @@ fn push_stored_keeps_styles_and_arrival_across_palettes() {
 
     source.check().expect("source invariants");
     dest.check().expect("destination invariants");
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SourceState {
+    Closed,
+    Packed,
+    Recorded,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct SourceSnapshot {
+    state: SourceState,
+    bytes_ptr: usize,
+    bytes_len: usize,
+    bytes_crc: u32,
+    owner_ptr: Option<usize>,
+    owner_count: Option<usize>,
+    recorded: Option<Recorded>,
+    index_ptr: Option<usize>,
+    held_ptr: Option<usize>,
+    lines: Vec<(Shape, u64, u32, u32)>,
+    rows_at_source_width: u64,
+}
+
+fn source_state(source: &LineStore) -> SourceState {
+    let block = &source.blocks[0];
+    let closed = closed_bytes(block);
+    let packed = packed_bytes(block);
+    let recorded = recorded_of(block);
+    if recorded.is_some() {
+        assert!(closed.is_none());
+        assert!(packed.is_some());
+        assert!(plain_headers(block).is_none());
+        SourceState::Recorded
+    } else if packed.is_some() {
+        assert!(closed.is_none());
+        assert!(plain_headers(block).is_some());
+        SourceState::Packed
+    } else {
+        assert!(closed.is_some());
+        assert!(plain_headers(block).is_some());
+        SourceState::Closed
+    }
+}
+
+fn snapshot_source(source: &LineStore, state: SourceState) -> SourceSnapshot {
+    assert_eq!(source_state(source), state);
+    let block = &source.blocks[0];
+    let (bytes_ptr, bytes_len, bytes_crc, owner, recorded) = match state {
+        SourceState::Closed => {
+            let bytes = closed_bytes(block).expect("the source is closed");
+            (
+                bytes.as_ptr() as usize,
+                bytes.len(),
+                crc32fast::hash(bytes),
+                None,
+                None,
+            )
+        }
+        SourceState::Packed => {
+            let bytes = packed_bytes(block).expect("the source is packed");
+            let owner = packed_owner(block).expect("the packed owner");
+            (
+                bytes.as_ptr() as usize,
+                bytes.len(),
+                crc32fast::hash(bytes),
+                Some((Arc::as_ptr(owner) as usize, Arc::strong_count(owner))),
+                None,
+            )
+        }
+        SourceState::Recorded => {
+            let bytes = packed_bytes(block).expect("the record keeps packed bytes");
+            let owner = packed_owner(block).expect("the recorded owner");
+            (
+                bytes.as_ptr() as usize,
+                bytes.len(),
+                crc32fast::hash(bytes),
+                Some((Arc::as_ptr(owner) as usize, Arc::strong_count(owner))),
+                recorded_of(block),
+            )
+        }
+    };
+    let index_ptr = (state == SourceState::Recorded)
+        .then(|| recorded_index_ptr(block).expect("the recorded index") as usize);
+    let held_ptr = (state == SourceState::Recorded)
+        .then(|| held_lines_ptr(block).expect("the recorded held lines") as usize);
+    SourceSnapshot {
+        state,
+        bytes_ptr,
+        bytes_len,
+        bytes_crc,
+        owner_ptr: owner.map(|(ptr, _)| ptr),
+        owner_count: owner.map(|(_, count)| count),
+        recorded,
+        index_ptr,
+        held_ptr,
+        lines: (0..block.len())
+            .map(|index| {
+                (
+                    block.shape(index),
+                    block.hash(index),
+                    block.arrival(index),
+                    block.rows(index),
+                )
+            })
+            .collect(),
+        rows_at_source_width: source.rows_at(4),
+    }
+}
+
+struct ExpectedTransfer {
+    reading: LineReading,
+    shape: Shape,
+    hash: u64,
+    arrival: u32,
+    rows_at_current: Vec<Row>,
+    rows_at_source: Vec<Row>,
+}
+
+fn expected_transfer(source: &LineStore, index: usize, current_width: usize) -> ExpectedTransfer {
+    let block = &source.blocks[0];
+    let bytes = closed_bytes(block).expect("expectations are taken from the closed source");
+    let view = BlockView::of(bytes);
+    let (line, shape) = block.line(&view, index);
+    let reading = plain_line(source, index);
+    let expected_shape = block.shape(index);
+    let hash = block.hash(index);
+    let arrival = block.arrival(index);
+    let mut rows_at_current = Vec::new();
+    layout(
+        line,
+        LinePrefix::all(shape),
+        view.palette(),
+        current_width,
+        0,
+        &mut rows_at_current,
+        &mut Vec::new(),
+    );
+    let mut rows_at_source = Vec::new();
+    layout(
+        line,
+        LinePrefix::all(shape),
+        view.palette(),
+        usize::from(shape.width()),
+        0,
+        &mut rows_at_source,
+        &mut Vec::new(),
+    );
+    ExpectedTransfer {
+        reading,
+        shape: expected_shape,
+        hash,
+        arrival,
+        rows_at_current,
+        rows_at_source,
+    }
+}
+
+fn narrowed_transfer_rows() -> Vec<Row> {
+    let mut em = emulator(80, 8, 100, "aकोःb\r\n".as_bytes());
+    em.resize(2, 8);
+    let rows = shown_rows(&em, 0);
+    assert_eq!(rows.len(), 3, "the narrowed cluster spans three rows");
+    rows
+}
+
+fn transfer_samples() -> Vec<Vec<Row>> {
+    let mut gap = printed("  कोः\x1b[2;3Hz".as_bytes(), 4, 8);
+    assert_eq!(gap.len(), 2, "the gap sample spans two source rows");
+    assert!(gap[1].wrapped(), "the source continuation row is real");
+    let continuation = gap.split_off(1);
+    vec![
+        rich_transfer_rows(),
+        printed(b"a\x1b[44m\x1b[K", 4, 20),
+        narrowed_transfer_rows(),
+        continuation,
+    ]
+}
+
+#[test]
+fn push_stored_reads_closed_packed_and_recorded_blocks_alike() {
+    let samples = transfer_samples();
+    for state in [
+        SourceState::Closed,
+        SourceState::Packed,
+        SourceState::Recorded,
+    ] {
+        let mut source = LineStore::new(usize::MAX, 4);
+        for (index, rows) in samples.iter().enumerate() {
+            source.push(rows, index as u64, Some(1));
+        }
+        source.blocks[0].close();
+        assert_eq!(source_state(&source), SourceState::Closed);
+        let expected: Vec<ExpectedTransfer> = (0..samples.len())
+            .map(|index| expected_transfer(&source, index, 3))
+            .collect();
+        for (index, (expected, rows)) in expected.iter().zip(&samples).enumerate() {
+            assert_same_rows(
+                &expected.rows_at_source,
+                rows,
+                &format!("{state:?} source line {index} at its width"),
+            );
+        }
+        assert!(
+            expected[2].reading.has_unit,
+            "the narrowed sample carries unit columns"
+        );
+        assert!(
+            expected.last().is_some_and(|line| line.reading.continues),
+            "the common set has a real continues=true line"
+        );
+        match state {
+            SourceState::Closed => {}
+            SourceState::Packed => pack_all(&mut source),
+            SourceState::Recorded => accepted::confirm_record(&mut source),
+        }
+        assert_eq!(source_state(&source), state);
+        source.check().expect("source invariants before transfer");
+        let before = snapshot_source(&source, state);
+        let mut dest = LineStore::new(usize::MAX, 3);
+        let previous_rows = printed(b"\x1b[35mprev", 3, 20);
+        assert_eq!(previous_rows.len(), 2, "the destination is not empty");
+        dest.push(&previous_rows, 0, None);
+        assert_eq!(dest.rows_at(3), 2);
+        assert_eq!(dest.arrival(), 2);
+        let mut moved_rows = 0u64;
+        for (offset, expected) in expected.iter().enumerate() {
+            let index = offset + 1;
+            let number = index as u64;
+            dest.push_stored(&source.blocks[0], offset, number);
+            let rows_at_current = expected.rows_at_current.len() as u32;
+            moved_rows += u64::from(rows_at_current);
+            let dest_block = &dest.blocks[0];
+            assert_eq!(dest_block.number(index), number);
+            assert_eq!(
+                dest_block.arrival(index),
+                expected.arrival,
+                "{state:?} line {number} arrival"
+            );
+            assert_eq!(
+                dest_block.rows(index),
+                rows_at_current,
+                "{state:?} line {number} stored rows"
+            );
+            assert_eq!(
+                dest.rows_at(3),
+                2 + moved_rows,
+                "{state:?} line {number} rows at current width"
+            );
+            let dest_line = plain_line(&dest, index);
+            assert_eq!(
+                dest_line.text, expected.reading.text,
+                "{state:?} line {number} text"
+            );
+            assert_eq!(
+                dest.blocks[0].shape(index),
+                expected.shape,
+                "{state:?} line {number} shape"
+            );
+            assert_eq!(
+                (
+                    dest_line.cells,
+                    dest_line.has_unit,
+                    dest_line.width,
+                    dest_line.continues,
+                ),
+                (
+                    expected.reading.cells,
+                    expected.reading.has_unit,
+                    expected.reading.width,
+                    expected.reading.continues,
+                ),
+                "{state:?} line {number} cells, unit, continues and width"
+            );
+            assert_eq!(
+                dest_line.hash, expected.hash,
+                "{state:?} line {number} hash"
+            );
+            if offset == 0 {
+                assert_ne!(
+                    dest_line.runs, expected.reading.runs,
+                    "destination palette ids differ"
+                );
+                assert_ne!(
+                    dest_line.layout, expected.reading.layout,
+                    "destination GAP style ids differ"
+                );
+            }
+            let at_current = super::line_rows(&mut dest.cache, &dest.blocks[0], index, 3);
+            assert_same_rows(
+                &at_current,
+                &expected.rows_at_current,
+                &format!("{state:?} line {number} cells and styles at current width"),
+            );
+            let at_source = super::line_rows(
+                &mut dest.cache,
+                &dest.blocks[0],
+                index,
+                usize::from(expected.reading.width),
+            );
+            assert_same_rows(
+                &at_source,
+                &expected.rows_at_source,
+                &format!("{state:?} line {number} cells, runs and GAP at source width"),
+            );
+        }
+        assert_eq!(dest.arrival(), 2 + samples.len() as u64);
+        dest.check().expect("destination invariants");
+        assert_eq!(
+            snapshot_source(&source, state),
+            before,
+            "the source block is unchanged"
+        );
+        source.check().expect("source invariants");
+    }
 }
