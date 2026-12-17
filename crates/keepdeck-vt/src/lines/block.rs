@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::line::{rows_at, LineHeader, Shape};
 use super::numbers::read_u32;
 use super::pack::{Cache, PackJob, Packed, Source, Unpacked};
-use super::{Descriptor, GeometryLine};
+use super::GeometryLine;
 use crate::Row;
 
 mod body;
@@ -178,15 +178,20 @@ impl Block {
         }
     }
 
-    /// The full original geometry and packed body, when this block is packed:
-    /// every line in `0..len()`, including lines outside `front..end`.
-    pub(super) fn spill_parts(&self) -> Option<(Box<[GeometryLine]>, Arc<Packed>)> {
+    fn packed_plain(&self) -> Option<(&[LineHeader], &Arc<Packed>)> {
         let Content::Plain { headers, body } = &self.content else {
             return None;
         };
         let Body::Packed(packed) = body else {
             return None;
         };
+        Some((headers, packed))
+    }
+
+    /// The full original geometry and packed body, when this block is packed:
+    /// every line in `0..len()`, including lines outside `front..end`.
+    pub(super) fn spill_parts(&self) -> Option<(Box<[GeometryLine]>, Arc<Packed>)> {
+        let (headers, packed) = self.packed_plain()?;
         let geometry = headers
             .iter()
             .map(GeometryLine::from)
@@ -196,44 +201,27 @@ impl Block {
     }
 
     /// Whether this block carries an accepted record.
+    #[cfg(test)]
     pub(super) fn has_record(&self) -> bool {
         matches!(&self.content, Content::Recorded { .. })
     }
 
     /// Whether this block is packed and has no accepted record yet.
     pub(super) fn spillable(&self) -> bool {
-        matches!(
-            &self.content,
-            Content::Plain {
-                body: Body::Packed(_),
-                ..
-            }
-        )
-    }
-
-    /// Whether this block holds the packed record `descriptor` describes:
-    /// its base, full line count and packed body.
-    pub(super) fn accepts(&self, descriptor: &Descriptor) -> bool {
-        let Content::Plain { headers, body } = &self.content else {
-            return false;
-        };
-        descriptor.base == self.base
-            && usize::from(descriptor.lines) == headers.len()
-            && matches!(body, Body::Packed(_))
+        self.packed_plain().is_some()
     }
 
     /// Records `recorded` when this block has no record and accepts its
     /// descriptor; returns whether it was stored.
     pub(super) fn record(&mut self, recorded: Recorded) -> bool {
-        if self.has_record() || !self.accepts(&recorded.descriptor) {
+        let Some((headers, packed)) = self.packed_plain() else {
+            return false;
+        };
+        if recorded.descriptor.base != self.base
+            || usize::from(recorded.descriptor.lines) != headers.len()
+        {
             return false;
         }
-        let Content::Plain { headers, body } = &self.content else {
-            return false;
-        };
-        let Body::Packed(packed) = body else {
-            return false;
-        };
         let index = Box::new(Index::new(headers, recorded));
         let held = Held::new(headers, Arc::clone(packed));
         self.content = Content::Recorded { index, held };
