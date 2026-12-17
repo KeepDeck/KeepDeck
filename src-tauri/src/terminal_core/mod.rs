@@ -19,6 +19,7 @@
 mod clipboard;
 #[allow(dead_code)]
 pub(crate) mod history_dir;
+mod history_owner;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(any(test, feature = "host-harness"))]
@@ -33,6 +34,7 @@ pub use clipboard::PluginClipboard;
 pub use macos::web_content_gone;
 pub use window::{WindowDisplay, WindowFacts};
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use keepdeck_lifecycle_api::SessionId;
@@ -133,7 +135,8 @@ pub enum Released {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "terminal/")]
 pub enum Unclaimed {
-    /// The window's terminals did not start: a thread of theirs did not.
+    /// The window's terminals did not start: a thread of theirs did not, or
+    /// the app is shutting down.
     NoThread,
 }
 
@@ -161,6 +164,10 @@ pub struct TerminalCore {
     /// What freezes the terminals' sizes, kept for the terminals the first
     /// claim builds. Taken under the window's lock, after it.
     frozen: Arc<Mutex<Frozen>>,
+    /// The per-instance temporary history directory state.
+    history: history_owner::HistoryOwner,
+    /// Set once shutdown starts: no later claim may build new terminals.
+    shutdown: Arc<AtomicBool>,
 }
 
 /// The window's terminals, where their facts go, and what the window's
@@ -189,6 +196,36 @@ impl TerminalCore {
             cell_to: Arc::from(cell_to),
             window: Arc::default(),
             frozen: Arc::default(),
+            history: history_owner::HistoryOwner::new(),
+            shutdown: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Starts the one background preparation of this instance's temporary
+    /// history directory after the instance has been admitted. The root
+    /// choice belongs to the app setup; failures leave terminals running
+    /// without history.
+    pub(crate) fn start_history<R: tauri::Runtime>(&self, app: &tauri::AppHandle<R>) {
+        self.history.start(history_owner::app_root(app));
+    }
+
+    /// Repeats safely on every exit event: closes admission immediately,
+    /// takes any ready history owner, explicitly closes the window's
+    /// terminals even while other Arcs remain, then closes the ready
+    /// directory outside all state locks. An in-flight preparation is not
+    /// waited for; its late success closes itself in its background thread.
+    pub(crate) fn shutdown(&self) {
+        let window = {
+            let mut window = lock(&self.window);
+            self.shutdown.store(true, Ordering::SeqCst);
+            window.take()
+        };
+        let history = self.history.shutdown();
+        if let Some(window) = window {
+            window.terminals.close();
+        }
+        if let Some(dir) = history {
+            history_owner::close_history(dir);
         }
     }
 
@@ -215,6 +252,9 @@ impl TerminalCore {
         facts: FactSink,
     ) -> Result<MarkerFormat, Unclaimed> {
         let mut window = lock(&self.window);
+        if self.shutdown.load(Ordering::SeqCst) {
+            return Err(Unclaimed::NoThread);
+        }
         match &*window {
             Some(window) => {
                 self.sessions.page_gone();

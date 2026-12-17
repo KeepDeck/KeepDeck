@@ -1,0 +1,180 @@
+//! The owner of the per-instance history directory state. Preparation runs
+//! once on a blocking thread; state transitions happen under a short lock,
+//! never around file I/O, joins or cleanup. A late success after shutdown is
+//! closed in the same background thread without publication.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use super::history_dir::{self, HistoryClose, HistoryDir};
+
+/// The lifecycle of the instance history directory.
+pub(crate) enum HistoryState {
+    Preparing,
+    Ready(HistoryDir),
+    Unavailable,
+    Closed,
+}
+
+struct Slot {
+    state: HistoryState,
+    started: bool,
+}
+
+/// Shared owner stored in [`super::TerminalCore`].
+#[derive(Clone)]
+pub(crate) struct HistoryOwner {
+    slot: Arc<Mutex<Slot>>,
+}
+
+impl HistoryOwner {
+    pub(crate) fn new() -> Self {
+        Self {
+            slot: Arc::new(Mutex::new(Slot {
+                state: HistoryState::Unavailable,
+                started: false,
+            })),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Slot> {
+        self.slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Starts preparation once with `root`. No root, an already-started
+    /// preparation, or a closed owner never starts another attempt.
+    pub(crate) fn start(&self, root: Option<PathBuf>) {
+        let Some(root) = root else {
+            let mut unavailable = false;
+            {
+                let mut slot = self.lock();
+                if slot.started || matches!(&slot.state, HistoryState::Closed) {
+                    return;
+                }
+                slot.started = true;
+                slot.state = HistoryState::Unavailable;
+                unavailable = true;
+            }
+            if unavailable {
+                log::warn!("terminal history root unavailable");
+            }
+            return;
+        };
+        {
+            let mut slot = self.lock();
+            if slot.started || matches!(&slot.state, HistoryState::Closed) {
+                return;
+            }
+            slot.started = true;
+            slot.state = HistoryState::Preparing;
+        }
+        let owner = self.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let prepared = HistoryDir::create(&root);
+            owner.finish_prepare(prepared);
+        });
+    }
+
+    fn finish_prepare(&self, result: Result<HistoryDir, history_dir::Error>) {
+        let mut late = None;
+        let mut failure = None;
+        {
+            let mut slot = self.lock();
+            match result {
+                Ok(dir) => {
+                    if matches!(&slot.state, HistoryState::Preparing) {
+                        slot.state = HistoryState::Ready(dir);
+                    } else {
+                        late = Some(dir);
+                    }
+                }
+                Err(error) => {
+                    if matches!(&slot.state, HistoryState::Preparing) {
+                        slot.state = HistoryState::Unavailable;
+                    }
+                    failure = Some(error);
+                }
+            }
+        }
+        if let Some(dir) = late {
+            close_history(dir);
+        }
+        if let Some(error) = failure {
+            log::warn!("terminal history unavailable: {error:?}");
+        }
+    }
+
+    /// Moves to Closed once and returns a ready directory for the caller to
+    /// close after its own work finishes. A preparation still in flight is
+    /// not waited for; its late success closes in its own background thread.
+    pub(crate) fn shutdown(&self) -> Option<HistoryDir> {
+        let mut slot = self.lock();
+        match std::mem::replace(&mut slot.state, HistoryState::Closed) {
+            HistoryState::Ready(dir) => Some(dir),
+            _ => None,
+        }
+    }
+}
+
+/// The root for the app setup: macOS uses the app cache directory with a
+/// separate private profile folder; other platforms keep a separate root in
+/// the system temp directory. Unit tests and the host harness use an
+/// isolated temporary root rather than the real app cache.
+pub(crate) fn app_root<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<PathBuf> {
+    #[cfg(all(target_os = "macos", not(any(test, feature = "host-harness"))))]
+    {
+        use tauri::Manager as _;
+        let cache = app.path().app_cache_dir().ok()?;
+        Some(cache.join(profile_folder()))
+    }
+    #[cfg(any(not(target_os = "macos"), test, feature = "host-harness"))]
+    {
+        let _ = app;
+        Some(isolated_root())
+    }
+}
+
+#[cfg(all(target_os = "macos", not(any(test, feature = "host-harness"))))]
+fn profile_folder() -> String {
+    let profile = if cfg!(debug_assertions) {
+        "dev"
+    } else {
+        "release"
+    };
+    format!("terminal-history-{profile}")
+}
+
+#[cfg(any(not(target_os = "macos"), test, feature = "host-harness"))]
+fn isolated_root() -> PathBuf {
+    #[cfg(any(test, feature = "host-harness"))]
+    {
+        let profile = if cfg!(debug_assertions) {
+            "dev"
+        } else {
+            "release"
+        };
+        std::env::temp_dir().join(format!(
+            "keepdeck-history-test-{}-{}",
+            profile,
+            std::process::id()
+        ))
+    }
+    #[cfg(not(any(test, feature = "host-harness")))]
+    {
+        history_dir::default_root()
+    }
+}
+
+/// Closes a directory outside any state lock and records its outcome without
+/// logging terminal content.
+pub(crate) fn close_history(dir: HistoryDir) {
+    match dir.close() {
+        Ok(HistoryClose::Closed) => {}
+        Ok(HistoryClose::Retained) => {
+            log::warn!("terminal history: run retained for the next startup");
+        }
+        Err(error) => log::warn!("terminal history: close failed: {error:?}"),
+    }
+}

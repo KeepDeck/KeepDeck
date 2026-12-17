@@ -52,7 +52,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, Once, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use keepdeck_lifecycle_api::SessionId;
@@ -139,6 +139,8 @@ pub enum OpenError {
     Open,
     /// Its feeder's thread did not start.
     NoThread,
+    /// The terminals are closing or closed.
+    Closed,
 }
 
 /// The outlet every terminal hands out through.
@@ -153,7 +155,9 @@ pub struct Terminals {
     common: Common,
     /// The window's scroll gesture, on a thread of its own: stopped and
     /// waited for after the feeders.
-    gesture: Runner,
+    gesture: Mutex<Option<Runner>>,
+    /// Runs the one shutdown path shared by explicit close and Drop.
+    stop: Once,
 }
 
 /// What every feeder is given alike: the theme its screen is shown in, the
@@ -296,7 +300,8 @@ impl Terminals {
                 shown,
                 closing: Arc::new(AtomicBool::new(false)),
             },
-            gesture,
+            gesture: Mutex::new(Some(gesture)),
+            stop: Once::new(),
         })
     }
 
@@ -313,6 +318,9 @@ impl Terminals {
     ) -> Result<(), OpenError> {
         self.common.shown.opened(session, |listed| {
             let mut table = lock(&self.table);
+            if self.common.closing.load(Ordering::Relaxed) {
+                return Err(OpenError::Closed);
+            }
             if table.feeders.contains_key(&session) {
                 return Err(OpenError::Open);
             }
@@ -451,18 +459,20 @@ impl Terminals {
     /// of a view reaches the terminal the view is routed to, and a view
     /// routed to none hears nothing.
     pub fn scroll(&self, input: ScrollInput) {
-        self.gesture
-            .send(crate::domain::gesture::Event::Input(input));
+        if let Some(gesture) = lock(&self.gesture).as_ref() {
+            gesture.send(crate::domain::gesture::Event::Input(input));
+        }
     }
 
     /// The page claims the window's scroll gesture for `view`, the pointer
     /// at `point` over it — none for a view the page let go.
     pub fn claim(&self, view: ViewId, point: CssPoint) {
         let claim = crate::domain::gesture::Event::Claim { view, point };
-        let _ = self
-            .common
-            .shown
-            .unless_gone(view, claim, |claim| self.gesture.send(claim));
+        let _ = self.common.shown.unless_gone(view, claim, |claim| {
+            if let Some(gesture) = lock(&self.gesture).as_ref() {
+                gesture.send(claim);
+            }
+        });
     }
 
     /// The display's cell is `cell` at `scale`: every terminal's views
@@ -654,22 +664,39 @@ impl Terminals {
     }
 }
 
+impl Terminals {
+    /// Stops all feeders exactly once, even while other Arcs to this value
+    /// remain. The table lock is released before any thread is joined, so
+    /// the feeders that finish on Stop never wait on it. Repeated calls wait
+    /// only for the one shutdown already in progress and then do nothing.
+    pub fn close(&self) {
+        self.stop.call_once(|| {
+            self.common.closing.store(true, Ordering::Relaxed);
+            let gesture = {
+                let mut slot = lock(&self.gesture);
+                slot.take()
+            };
+            let (feeders, released) = {
+                let mut table = lock(&self.table);
+                let feeders = std::mem::take(&mut table.feeders);
+                (feeders, std::mem::take(&mut table.released))
+            };
+            // Released ones too: one that waits must not hold the close.
+            let entries: Vec<Entry> = feeders.into_values().chain(released).collect();
+            for entry in &entries {
+                let _ = entry.inbox.send(Inbound::Stop);
+            }
+            for entry in entries {
+                let _ = entry.thread.join();
+            }
+            drop(gesture);
+        });
+    }
+}
+
 impl Drop for Terminals {
     fn drop(&mut self) {
-        self.common.closing.store(true, Ordering::Relaxed);
-        let (feeders, released) = {
-            let mut table = lock(&self.table);
-            let feeders = std::mem::take(&mut table.feeders);
-            (feeders, std::mem::take(&mut table.released))
-        };
-        // Released ones too: one that waits must not hold the close.
-        let entries: Vec<Entry> = feeders.into_values().chain(released).collect();
-        for entry in &entries {
-            let _ = entry.inbox.send(Inbound::Stop);
-        }
-        for entry in entries {
-            let _ = entry.thread.join();
-        }
+        self.close();
     }
 }
 

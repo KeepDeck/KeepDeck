@@ -271,6 +271,9 @@ fn stop_children<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     app.state::<session_machine::SessionMachine>()
         .table
         .shutdown(keepdeck_pty_sessions::domain::sessions::STOP_GRACE);
+    if let Some(core) = app.try_state::<terminal_core::TerminalCore>() {
+        core.shutdown();
+    }
     app.state::<rpc_child::RpcChildPool>().shutdown();
     keepdeck_proc::stop_all(HELPER_STOP_GRACE);
 }
@@ -402,6 +405,7 @@ fn compose<R: tauri::Runtime>(
             // sizes: told at once, before the page's first claim.
             let frame = app.state::<keepdeck_window::infrastructure::WindowFrame>();
             window_frame::freeze_terminals(&frame, core.clone());
+            core.start_history(app.handle());
             app.manage(core);
             app.manage(sessions);
             app.manage(roles);
