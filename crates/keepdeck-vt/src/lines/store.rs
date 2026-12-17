@@ -664,15 +664,15 @@ impl LineStore {
             for (offset, kept) in kept {
                 let index = block.front + offset;
                 let number = block.number(index);
-                let (rows, arrival) = match kept {
+                let (source, source_index) = match kept {
                     Kept::From(i) => {
                         changed.push(LineNo(number));
                         let (at, index) = locate(i);
-                        own_rows(&mut self.cache, &cycle[at], index)
+                        (&cycle[at], index)
                     }
-                    Kept::Same => own_rows(&mut self.cache, &block, index),
+                    Kept::Same => (&block, index),
                 };
-                self.push(&rows, number, Some(arrival));
+                self.push_stored(source, source_index, number);
             }
             self.cache.forget(block.made);
         }
@@ -680,8 +680,7 @@ impl LineStore {
         for (i, fate) in fates.iter().enumerate() {
             if *fate == Fate::New {
                 let (at, index) = locate(i);
-                let (rows, arrival) = own_rows(&mut self.cache, &cycle[at], index);
-                self.push(&rows, next, Some(arrival));
+                self.push_stored(&cycle[at], index, next);
                 next += 1;
             }
         }
@@ -690,6 +689,15 @@ impl LineStore {
         }
         self.cut = cut;
         Closed::Matched { next, changed }
+    }
+
+    /// Lays out line `index` of `block` at the width it was read at and
+    /// pushes it as `number`.
+    fn push_stored(&mut self, block: &Block, index: usize, number: u64) {
+        let shape = block.shape(index);
+        let rows = line_rows(&mut self.cache, block, index, usize::from(shape.width()));
+        let arrival = block.arrival(index);
+        self.push(&rows, number, Some(arrival));
     }
 
     /// Takes `block`, a pending one, back as the newest held block.
@@ -823,14 +831,6 @@ fn line_rows(cache: &mut Cache, block: &Block, index: usize, width: usize) -> Ve
         &mut Vec::new(),
     );
     rows
-}
-
-/// Line `index` of `block` laid out at the width it was read at — the rows
-/// it was stored from — and the rows it arrived in.
-fn own_rows(cache: &mut Cache, block: &Block, index: usize) -> (Vec<Row>, u32) {
-    let shape = block.shape(index);
-    let rows = line_rows(cache, block, index, usize::from(shape.width()));
-    (rows, block.arrival(index))
 }
 
 /// The store's held rows at a width from a start, one line at a time.
