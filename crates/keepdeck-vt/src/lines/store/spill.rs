@@ -5,7 +5,7 @@ use super::super::line::GeometryLine;
 use super::super::pack::Packed;
 use super::super::Descriptor;
 use super::LineStore;
-use crate::record::Error;
+use crate::record::{Error, ReadDone};
 
 /// A caller-owned reservation for one spill.
 ///
@@ -36,7 +36,7 @@ pub struct Reserve {
     pub id: u64,
 }
 
-/// How a spill job was ended on the history's side.
+/// How a job was ended on the history's side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Finished {
     /// The matching cancellation freed its reservation cell.
@@ -45,12 +45,15 @@ pub enum Finished {
     Accepted,
     /// The matching refusal marked a packed block as not spillable.
     Refused,
-    /// The attempt ended without accepting a record or refusal. A receipt
+    /// The matching verified read body was installed into the cache.
+    Installed,
+    /// The attempt ended without accepting a record, refusal or read. A receipt
     /// for the current attempt frees its spill cell when the block is
     /// unavailable (including pending) or its descriptor does not match; a
     /// refusal for the current attempt frees it when the block is not an
-    /// unrecorded packed block. A non-matching receipt, refusal, or
-    /// cancellation leaves the occupied cell untouched.
+    /// unrecorded packed block. A matching read frees its cell and installs
+    /// only for the still-held recorded block. A non-matching receipt,
+    /// refusal, cancellation or read leaves the occupied cell untouched.
     Stale,
 }
 
@@ -301,6 +304,32 @@ impl LineStore {
     /// Cancels the read attempt if `job` is still the one in the read cell.
     pub(crate) fn cancel_read(&mut self, job: ReadJob) -> bool {
         claim_identity(&mut self.read, job.identity, |read| read.identity)
+    }
+
+    /// Installs one verified read body if `done` matches the occupied read
+    /// attempt and its record is still held.
+    pub(crate) fn finish_read(&mut self, done: ReadDone) -> Finished {
+        let (job, id, base, body) = done.into_verified();
+        let identity = job.identity;
+        if !claim_identity(&mut self.read, identity, |read| read.identity) {
+            return Finished::Stale;
+        }
+        let descriptor = job.descriptor();
+        let recorded = Recorded {
+            reserve: identity.reserve,
+            descriptor,
+        };
+        if id != descriptor.id
+            || base != descriptor.base
+            || !self
+                .blocks
+                .iter()
+                .any(|block| block.holds_recorded(identity.made, recorded))
+        {
+            return Finished::Stale;
+        }
+        self.cache.admit(identity.made, body);
+        Finished::Installed
     }
 
     /// Finishes a confirmed spill, recording its descriptor on the matching

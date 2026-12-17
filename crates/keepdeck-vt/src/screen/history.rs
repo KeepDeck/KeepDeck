@@ -14,6 +14,7 @@ use crate::lines::{
     given_len, Closed, Finished, LineStore, LineText, Pulled, ReadJob, Receipt, Refusal, Reserve,
     Scratch, SpillJob, PIECE,
 };
+use crate::record::ReadDone;
 use crate::{Cell, LineNo, PackJob, Packed, Row, RowId, ShownRow, Toward};
 
 /// The rows a line pulled back for a resize counts against the limit, by
@@ -589,6 +590,14 @@ impl Screen {
         match &mut self.store {
             Some(store) => store.cancel_read(job),
             None => false,
+        }
+    }
+
+    /// Installs a verified read (`LineStore::finish_read`).
+    pub(crate) fn finish_read(&mut self, done: ReadDone) -> Finished {
+        match &mut self.store {
+            Some(store) => store.finish_read(done),
+            None => Finished::Stale,
         }
     }
 

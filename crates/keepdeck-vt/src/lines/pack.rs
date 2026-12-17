@@ -125,15 +125,20 @@ impl Cache {
                 let entry = self.bodies.remove(at);
                 self.bodies.push(entry);
             }
-            None => {
-                if self.bodies.len() == CACHED {
-                    self.bodies.remove(0);
-                }
-                self.bodies.push((made, unpack(bytes)));
-            }
+            None => self.admit(made, unpack(bytes)),
         }
         let (_, bytes) = self.bodies.last().expect("the body just cached");
         Unpacked::Bytes(bytes)
+    }
+
+    /// Keeps a verified body for block `made` without unpacking or copying
+    /// it; the least recently used body leaves past four.
+    pub(super) fn admit(&mut self, made: u64, body: Box<[u8]>) {
+        self.bodies.retain(|(at, _)| *at != made);
+        if self.bodies.len() == CACHED {
+            self.bodies.remove(0);
+        }
+        self.bodies.push((made, body));
     }
 
     /// Block `made` left the store: its body leaves the cache.

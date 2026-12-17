@@ -1,4 +1,4 @@
-use crate::lines::{Receipt, Refusal, SpillJob, BLOCK_LINES, ENDS_LINE_LEN, HEAD};
+use crate::lines::{ReadJob, Receipt, Refusal, SpillJob, BLOCK_LINES, ENDS_LINE_LEN, HEAD};
 
 pub const PREFIX_LEN: usize = 48;
 pub const MAGIC: [u8; 4] = *b"KDH1";
@@ -41,6 +41,42 @@ impl Loaded {
     pub fn as_bytes(&self) -> &[u8] {
         &self.body
     }
+}
+
+/// One read job's verified record, tied to the job that supplied its
+/// identity and descriptor.
+pub struct ReadDone {
+    job: ReadJob,
+    loaded: Loaded,
+}
+
+impl ReadDone {
+    /// The read job this verified record was loaded for.
+    pub fn job(&self) -> &ReadJob {
+        &self.job
+    }
+
+    /// The verified loaded record.
+    pub fn loaded(&self) -> &Loaded {
+        &self.loaded
+    }
+
+    pub(crate) fn into_verified(self) -> (ReadJob, u64, u64, Box<[u8]>) {
+        let loaded = self.loaded;
+        (self.job, loaded.id, loaded.base, loaded.body)
+    }
+}
+
+/// Verifies one read job's prefix, geometry and packed body and returns the
+/// verified record tied to the job.
+///
+/// A failure here rejects that response only: the caller cancels its copy
+/// of `job` so the same record can be issued again.
+pub fn load(job: ReadJob, prefix: &[u8], geometry: &[u8], body: &[u8]) -> Result<ReadDone, Error> {
+    let prefix = read_prefix(prefix, &job.descriptor())?;
+    let geometry = read_geometry(geometry, &prefix)?;
+    let loaded = read_body(body, &geometry)?;
+    Ok(ReadDone { job, loaded })
 }
 
 /// One spill job's verified record parts, tied to the job's packed bytes and

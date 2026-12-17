@@ -4,10 +4,12 @@ use super::super::tests::{fragment_stores, row_of, store_of};
 use crate::lines::block::tests::{packed_bytes, plain_headers, recorded_of};
 use crate::lines::block::{Block, Recorded};
 use crate::lines::line::LineHeader;
-use crate::lines::pack::{pack, unpack};
+use crate::lines::pack::{pack, unpack, unpack_count, Unpacked};
 use crate::lines::tests::{feed, pack_all};
-use crate::lines::{numbered_emulator, Closed, Descriptor, LineStore};
-use crate::record::{check_prepared_spill, prepare_spill, write_geometry, GeometryLine};
+use crate::lines::{numbered_emulator, Closed, Descriptor, LineStore, LineText};
+use crate::record::{
+    check_prepared_spill, load, prepare_spill, write_geometry, Error, GeometryLine, PreparedSpill,
+};
 use crate::{Finished, LineNo, Receipt, Reserve, RowId, SpillJob, Toward, VtEmulator};
 
 pub(super) fn pack_emulator(emulator: &mut VtEmulator) {
@@ -16,18 +18,57 @@ pub(super) fn pack_emulator(emulator: &mut VtEmulator) {
     }
 }
 
-fn accepted_emulator(reserve: Reserve) -> (VtEmulator, Descriptor) {
+struct Sections {
+    descriptor: Descriptor,
+    prefix: Vec<u8>,
+    geometry: Vec<u8>,
+    body: Vec<u8>,
+}
+
+impl Sections {
+    fn of(prepared: &PreparedSpill<'_>) -> Self {
+        let parts = prepared.parts();
+        Self {
+            descriptor: *parts.descriptor(),
+            prefix: parts.prefix().to_vec(),
+            geometry: parts.geometry().to_vec(),
+            body: parts.body().to_vec(),
+        }
+    }
+}
+
+fn accepted_sections(reserve: Reserve) -> (VtEmulator, Sections) {
     let mut emulator = numbered_emulator(1300);
     pack_emulator(&mut emulator);
     let job = emulator
         .take_spill_job(reserve, 512)
         .expect("an eligible spill job");
     let prepared = prepare_spill(&job).expect("prepared spill");
-    let descriptor = *prepared.parts().descriptor();
+    let sections = Sections::of(&prepared);
     let receipt = prepared.confirm();
     drop(job);
     assert_eq!(emulator.finish_spill(receipt), Finished::Accepted);
-    (emulator, descriptor)
+    (emulator, sections)
+}
+
+fn accepted_emulator(reserve: Reserve) -> (VtEmulator, Descriptor) {
+    let (emulator, sections) = accepted_sections(reserve);
+    (emulator, sections.descriptor)
+}
+
+fn accepted_store_sections(reserve: Reserve) -> (LineStore, Sections) {
+    let mut store = store_of(256);
+    assert_eq!(store.lines(), 256, "one full stored block without screen");
+    pack_all(&mut store);
+    let job = store
+        .take_spill_job(reserve, 0)
+        .expect("an eligible spill job");
+    let prepared = prepare_spill(&job).expect("prepared spill");
+    let sections = Sections::of(&prepared);
+    let receipt = prepared.confirm();
+    drop(job);
+    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
+    (store, sections)
 }
 
 pub(super) fn store_issued(
@@ -43,12 +84,7 @@ pub(super) fn store_issued(
 }
 
 pub(super) fn recorded_store(reserve: Reserve) -> (LineStore, Recorded) {
-    let mut store = store_of(256);
-    assert_eq!(store.lines(), 256, "one full stored block without screen");
-    pack_all(&mut store);
-    let (job, receipt) = store_issued(&mut store, reserve, 0);
-    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
-    drop(job);
+    let (store, _) = accepted_store_sections(reserve);
     let saved = recorded_of(&store.blocks[0]).expect("the block has its record");
     (store, saved)
 }
@@ -654,6 +690,418 @@ fn read_and_spill_cells_are_independent_and_share_the_attempt_counter() {
         "cancelling spill leaves the read cell occupied"
     );
     assert!(emulator.cancel_read(read_final));
+}
+
+#[test]
+fn load_verifies_with_the_job_descriptor_and_rejects_corrupted_sections() {
+    let reserve = Reserve {
+        session: 90,
+        generation: 91,
+        id: 92,
+    };
+    let (mut emulator, sections) = accepted_sections(reserve);
+    let job = emulator.take_read_job(reserve).expect("accepted record");
+    let mut prefix = sections.prefix.clone();
+    prefix[8] ^= 1;
+    let crc = crc32fast::hash(&prefix[..44]);
+    prefix[44..48].copy_from_slice(&crc.to_le_bytes());
+    assert!(matches!(
+        load(job, &prefix, &sections.geometry, &sections.body),
+        Err(Error::WrongRecord)
+    ));
+    let mut geometry = sections.geometry.clone();
+    geometry[0] ^= 1;
+    assert!(matches!(
+        load(job, &sections.prefix, &geometry, &sections.body),
+        Err(Error::GeometryCrc)
+    ));
+    let mut body = sections.body.clone();
+    *body.last_mut().expect("packed body") ^= 1;
+    assert!(matches!(
+        load(job, &sections.prefix, &sections.geometry, &body),
+        Err(Error::BodyCrc)
+    ));
+    assert!(
+        emulator.take_read_job(reserve).is_none(),
+        "failed verification touches no cell"
+    );
+    let done = load(job, &sections.prefix, &sections.geometry, &sections.body)
+        .expect("the real record verifies");
+    assert_eq!(done.job().reserve(), reserve);
+    assert_eq!(done.job().descriptor(), sections.descriptor);
+    assert_eq!(done.loaded().id(), sections.descriptor.id);
+    assert_eq!(done.loaded().base(), sections.descriptor.base);
+    assert!(!done.loaded().as_bytes().is_empty());
+    assert!(emulator.cancel_read(job));
+    let retry = emulator
+        .take_read_job(reserve)
+        .expect("the record is issued after a failed load and cancellation");
+    let retry_done = load(retry, &sections.prefix, &sections.geometry, &sections.body)
+        .expect("the retry verifies");
+    assert_eq!(emulator.finish_read(retry_done), Finished::Installed);
+}
+
+#[test]
+fn finish_read_installs_a_verified_body_and_scan_reuses_it() {
+    let reserve = Reserve {
+        session: 100,
+        generation: 101,
+        id: 102,
+    };
+    let mut reference = numbered_emulator(1300);
+    let expected = history(&mut reference);
+    let (mut emulator, sections) = accepted_sections(reserve);
+    let job = emulator.take_read_job(reserve).expect("accepted record");
+    let done = load(job, &sections.prefix, &sections.geometry, &sections.body)
+        .expect("the record verifies");
+    assert_eq!(emulator.finish_read(done), Finished::Installed);
+    let next = emulator
+        .take_read_job(reserve)
+        .expect("the completion frees the read cell");
+    assert!(emulator.cancel_read(next));
+    let before = unpack_count();
+    let mut lines = Vec::new();
+    emulator.scan(LineNo(0), Toward::Newer, |line, text| {
+        lines.push((line.0, text.text().to_string()));
+        if line.0 == 255 {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    });
+    assert_eq!(
+        unpack_count(),
+        before,
+        "scan reuses the installed body without unpacking"
+    );
+    let expected: Vec<_> = expected
+        .into_iter()
+        .filter(|(number, _)| *number < 256)
+        .collect();
+    assert_eq!(lines, expected);
+}
+
+#[test]
+fn finish_read_admits_the_verified_body_into_an_empty_cache_without_copy_or_unpack() {
+    let reserve = Reserve {
+        session: 110,
+        generation: 111,
+        id: 112,
+    };
+    let (mut store, sections) = accepted_store_sections(reserve);
+    let made = store.blocks[0].made;
+    let before = unpack_count();
+    assert!(matches!(
+        store.cache.peek(made, store.blocks[0].source()),
+        Unpacked::Owned(_)
+    ));
+    assert_eq!(
+        unpack_count(),
+        before + 1,
+        "the cache is empty before installation"
+    );
+    let job = store.take_read_job(reserve).expect("accepted record");
+    let done = load(job, &sections.prefix, &sections.geometry, &sections.body)
+        .expect("the record verifies");
+    let body_at = done.loaded().as_bytes().as_ptr();
+    assert_eq!(store.finish_read(done), Finished::Installed);
+    let before = unpack_count();
+    {
+        let cached = store.cache.peek(made, store.blocks[0].source());
+        assert_eq!(unpack_count(), before, "the admitted body is reused");
+        let Unpacked::Bytes(bytes) = cached else {
+            panic!("the admitted body is cached");
+        };
+        assert_eq!(bytes.as_ptr(), body_at, "the body moved without a copy");
+    }
+    let before = unpack_count();
+    let mut lines = Vec::new();
+    let _ = store.scan(
+        0,
+        Toward::Newer,
+        &mut |line: LineNo, text: &LineText<'_>| {
+            lines.push((line.0, text.text().to_string()));
+            ControlFlow::Continue(())
+        },
+    );
+    assert_eq!(unpack_count(), before, "scan did not unpack again");
+    let expected: Vec<(u64, String)> = (0..256)
+        .map(|number| (number, format!("{number:04}")))
+        .collect();
+    assert_eq!(lines, expected);
+    store
+        .check()
+        .expect("the store stays valid after installation");
+}
+
+#[test]
+fn late_and_repeated_read_done_leave_a_new_attempt_in_place() {
+    let reserve = Reserve {
+        session: 120,
+        generation: 121,
+        id: 122,
+    };
+    let (mut emulator, sections) = accepted_sections(reserve);
+    let first_job = emulator.take_read_job(reserve).expect("first attempt");
+    let first_done = load(
+        first_job,
+        &sections.prefix,
+        &sections.geometry,
+        &sections.body,
+    )
+    .expect("first response verifies");
+    assert!(emulator.cancel_read(first_job));
+    let fresh_job = emulator
+        .take_read_job(reserve)
+        .expect("new attempt after cancellation");
+    let fresh_done = load(
+        fresh_job,
+        &sections.prefix,
+        &sections.geometry,
+        &sections.body,
+    )
+    .expect("fresh response verifies");
+    let late_done = load(
+        first_job,
+        &sections.prefix,
+        &sections.geometry,
+        &sections.body,
+    )
+    .expect("late copy still verifies its bytes");
+    assert_eq!(emulator.finish_read(late_done), Finished::Stale);
+    assert!(
+        emulator.take_read_job(reserve).is_none(),
+        "late response leaves the new attempt in place"
+    );
+    assert_eq!(emulator.finish_read(first_done), Finished::Stale);
+    assert!(
+        emulator.take_read_job(reserve).is_none(),
+        "the old attempt stays stale after the new one"
+    );
+    assert_eq!(emulator.finish_read(fresh_done), Finished::Installed);
+
+    let next_job = emulator
+        .take_read_job(reserve)
+        .expect("attempt after the installed read");
+    let next_done = load(
+        next_job,
+        &sections.prefix,
+        &sections.geometry,
+        &sections.body,
+    )
+    .expect("next response verifies");
+    let repeat = load(
+        fresh_job,
+        &sections.prefix,
+        &sections.geometry,
+        &sections.body,
+    )
+    .expect("duplicate completion verifies");
+    assert_eq!(emulator.finish_read(repeat), Finished::Stale);
+    assert!(
+        emulator.take_read_job(reserve).is_none(),
+        "a repeated completion leaves the active attempt in place"
+    );
+    assert_eq!(emulator.finish_read(next_done), Finished::Installed);
+}
+
+#[test]
+fn late_read_done_does_not_install_or_clear_the_new_attempt() {
+    let reserve = Reserve {
+        session: 125,
+        generation: 126,
+        id: 127,
+    };
+    let (mut store, sections) = accepted_store_sections(reserve);
+    let made = store.blocks[0].made;
+    let old_job = store.take_read_job(reserve).expect("first attempt");
+    let old_done = load(
+        old_job,
+        &sections.prefix,
+        &sections.geometry,
+        &sections.body,
+    )
+    .expect("first response verifies");
+    assert!(store.cancel_read(old_job));
+    let fresh_job = store
+        .take_read_job(reserve)
+        .expect("new attempt after cancellation");
+    let fresh_done = load(
+        fresh_job,
+        &sections.prefix,
+        &sections.geometry,
+        &sections.body,
+    )
+    .expect("fresh response verifies");
+    assert_eq!(store.finish_read(old_done), Finished::Stale);
+    assert!(
+        store.read.is_some(),
+        "late response keeps the fresh attempt"
+    );
+    assert!(matches!(
+        store.cache.peek(made, store.blocks[0].source()),
+        Unpacked::Owned(_)
+    ));
+    assert_eq!(store.finish_read(fresh_done), Finished::Installed);
+    assert!(matches!(
+        store.cache.peek(made, store.blocks[0].source()),
+        Unpacked::Bytes(_)
+    ));
+}
+
+#[test]
+fn finish_read_rejects_a_foreign_session_and_keeps_both_read_cells() {
+    let first_reserve = Reserve {
+        session: 130,
+        generation: 131,
+        id: 132,
+    };
+    let foreign_reserve = Reserve {
+        session: 140,
+        generation: 131,
+        id: 132,
+    };
+    let (mut first, first_sections) = accepted_sections(first_reserve);
+    let (mut foreign, foreign_sections) = accepted_sections(foreign_reserve);
+    let first_job = first.take_read_job(first_reserve).expect("first attempt");
+    let foreign_job = foreign
+        .take_read_job(foreign_reserve)
+        .expect("foreign attempt");
+    let first_done = load(
+        first_job,
+        &first_sections.prefix,
+        &first_sections.geometry,
+        &first_sections.body,
+    )
+    .expect("first response verifies");
+    let foreign_done = load(
+        foreign_job,
+        &foreign_sections.prefix,
+        &foreign_sections.geometry,
+        &foreign_sections.body,
+    )
+    .expect("foreign response verifies");
+    assert_eq!(first.finish_read(foreign_done), Finished::Stale);
+    assert!(
+        first.take_read_job(first_reserve).is_none(),
+        "foreign response keeps the first read cell"
+    );
+    assert!(
+        foreign.take_read_job(foreign_reserve).is_none(),
+        "foreign response keeps its own read cell"
+    );
+    assert_eq!(first.finish_read(first_done), Finished::Installed);
+    assert!(foreign.cancel_read(foreign_job));
+}
+
+#[test]
+fn finish_read_frees_its_cell_for_missing_and_pending_records_without_installing() {
+    let reserve = Reserve {
+        session: 150,
+        generation: 151,
+        id: 152,
+    };
+    let (mut missing, sections) = accepted_store_sections(reserve);
+    let job = missing.take_read_job(reserve).expect("accepted record");
+    let done = load(job, &sections.prefix, &sections.geometry, &sections.body)
+        .expect("the record verifies");
+    missing.evict_all();
+    assert_eq!(missing.finish_read(done), Finished::Stale);
+    assert!(
+        missing.read.is_none(),
+        "a vanished record still frees its own read cell"
+    );
+    assert!(missing.blocks.is_empty());
+
+    let pending_reserve = Reserve {
+        session: 153,
+        generation: 154,
+        id: 155,
+    };
+    let (mut pending, sections) = accepted_store_sections(pending_reserve);
+    let job = pending
+        .take_read_job(pending_reserve)
+        .expect("accepted record");
+    let done = load(job, &sections.prefix, &sections.geometry, &sections.body)
+        .expect("the record verifies");
+    pending.set_aside(256);
+    assert_eq!(pending.finish_read(done), Finished::Stale);
+    assert!(
+        pending.read.is_none(),
+        "a pending record still frees its cell"
+    );
+    let block = &pending
+        .pending
+        .as_ref()
+        .expect("the history is pending")
+        .blocks[0];
+    assert!(matches!(
+        pending.cache.peek(block.made, block.source()),
+        Unpacked::Owned(_)
+    ));
+}
+
+#[test]
+fn finish_read_installs_for_a_remaining_fragment_of_the_shared_record() {
+    let reserve = Reserve {
+        session: 160,
+        generation: 161,
+        id: 162,
+    };
+    let (mut store, sections) = accepted_store_sections(reserve);
+    let saved = recorded_of(&store.blocks[0]).expect("the block has its record");
+    store.set_aside(256);
+    for number in 10..=20 {
+        let rows = if number == 15 {
+            vec![row_of(999)]
+        } else {
+            vec![row_of(number)]
+        };
+        store.push(&rows, 256 + number, None);
+    }
+    assert_eq!(
+        store.close_frame(10),
+        Closed::Matched {
+            next: 256,
+            changed: vec![LineNo(15)],
+        }
+    );
+    assert_eq!(store.blocks.len(), 3, "two fragments and one plain line");
+    let job = store
+        .take_read_job(reserve)
+        .expect("the fragmented record is issued");
+    let done = load(job, &sections.prefix, &sections.geometry, &sections.body)
+        .expect("the original sections verify");
+    let body_at = done.loaded().as_bytes().as_ptr();
+    store.set_limit(5);
+    assert_eq!(store.fit(0), 0);
+    assert_eq!(store.blocks.len(), 1, "only one record fragment remains");
+    assert_eq!(recorded_of(&store.blocks[0]), Some(saved));
+    let before = unpack_count();
+    assert_eq!(store.finish_read(done), Finished::Installed);
+    let cached = store
+        .cache
+        .peek(store.blocks[0].made, store.blocks[0].source());
+    assert_eq!(unpack_count(), before);
+    let Unpacked::Bytes(bytes) = cached else {
+        panic!("the admitted body is cached");
+    };
+    assert_eq!(bytes.as_ptr(), body_at);
+    let before = unpack_count();
+    let mut lines = Vec::new();
+    let _ = store.scan(
+        16,
+        Toward::Newer,
+        &mut |line: LineNo, text: &LineText<'_>| {
+            lines.push((line.0, text.text().to_string()));
+            ControlFlow::Continue(())
+        },
+    );
+    assert_eq!(unpack_count(), before);
+    let expected: Vec<(u64, String)> = (16..=20)
+        .map(|number| (number, format!("{number:04}")))
+        .collect();
+    assert_eq!(lines, expected);
 }
 
 #[test]

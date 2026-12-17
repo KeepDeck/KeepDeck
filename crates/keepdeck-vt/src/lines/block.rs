@@ -230,6 +230,17 @@ impl Block {
         }
     }
 
+    /// Whether this block is a held fragment of the record `recorded` with
+    /// serial `made`.
+    pub(super) fn holds_recorded(&self, made: u64, recorded: Recorded) -> bool {
+        self.made == made
+            && self.base == recorded.descriptor.base
+            && matches!(
+                &self.content,
+                Content::Recorded { index, .. } if index.recorded == recorded
+            )
+    }
+
     /// Whether discarding this block leaves its record index without an owner.
     pub(super) fn releases_record(&self) -> bool {
         match &self.content {

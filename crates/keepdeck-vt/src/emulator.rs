@@ -16,6 +16,7 @@ use crate::encode::{self, MouseReports};
 use crate::modes::ScreenModes;
 use crate::parser::{Flow, Parser};
 use crate::pen::Pen;
+use crate::record::ReadDone;
 use std::ops::ControlFlow;
 
 use crate::{
@@ -391,6 +392,18 @@ impl VtEmulator {
     /// returns `false`. Dropping a job or a copy of it is not cancellation.
     pub fn cancel_read(&mut self, job: ReadJob) -> bool {
         self.state.buffers.main_mut().cancel_read(job)
+    }
+
+    /// Installs a verified read body if `done` completes the main history's
+    /// active read attempt and its recorded block is still held.
+    ///
+    /// A matching completion frees the read cell and installs its verified
+    /// body into the cache without another unpack; if the recorded block is
+    /// missing, pending or no longer matches, the cell is still freed and
+    /// nothing is installed. A foreign or repeated completion leaves the
+    /// occupied cell untouched and returns [`Finished::Stale`].
+    pub fn finish_read(&mut self, done: ReadDone) -> Finished {
+        self.state.buffers.main_mut().finish_read(done)
     }
 
     /// Finishes a confirmed spill on the matching held block.

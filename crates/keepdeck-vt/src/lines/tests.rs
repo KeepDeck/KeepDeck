@@ -1604,6 +1604,21 @@ fn the_cache_keeps_four_bodies() {
     // A block that leaves the store leaves the cache.
     cache.forget(3);
     assert!(!cached(&cache, 3));
+    // A verified body enters without unpacking and keeps the same bounds.
+    let mut admitted = Cache::default();
+    for made in 0..5 {
+        admitted.admit(made, closed[made as usize].to_vec().into_boxed_slice());
+    }
+    assert!(
+        !cached(&admitted, 0),
+        "past four the least recently used admitted body leaves"
+    );
+    assert!((1..5).all(|made| cached(&admitted, made)));
+    admitted.admit(3, closed[3].to_vec().into_boxed_slice());
+    admitted.admit(5, closed[5].to_vec().into_boxed_slice());
+    assert!(cached(&admitted, 3) && !cached(&admitted, 1));
+    admitted.forget(3);
+    assert!(!cached(&admitted, 3) && cached(&admitted, 4));
 }
 
 #[test]
