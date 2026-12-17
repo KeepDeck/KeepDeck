@@ -1,4 +1,5 @@
-//! Encoding one logical line from its rows into text, runs and layout.
+//! Encoding one logical line into text, runs and layout, from its rows or
+//! directly from a stored line's bytes.
 
 use super::super::numbers::put_varint;
 use super::super::style::put_style;
@@ -105,10 +106,8 @@ pub(in crate::lines) fn encode_stored<'a>(
         } else if item.unit {
             encoder.end_empties();
             if let Some((width, style)) = item.gap {
-                let bytes = palette
-                    .style(style)
-                    .expect("a verified style id lies in the palette");
-                encoder.gap(width as usize, Style::Stored(Some(style), bytes));
+                let bytes = palette_style(palette, style);
+                encoder.gap(width as usize, Style::Stored(Some((style, bytes))));
             }
             encoder.exception(UNIT, u64::from(item.columns));
             encoder.cluster_text(&line.text[item.text.clone()]);
@@ -131,29 +130,32 @@ pub(in crate::lines) fn encode_stored<'a>(
     )
 }
 
+fn palette_style<'a>(palette: Palette<'a>, id: u32) -> &'a [u8] {
+    palette
+        .style(id)
+        .expect("a verified style id lies in the palette")
+}
+
 fn stored_style<'a>(palette: Palette<'a>, runs: &mut Runs<'_>, at: u32) -> Style<'a> {
     match runs.at(at) {
-        None => Style::Stored(None, &[]),
-        Some(id) => Style::Stored(
-            Some(id),
-            palette
-                .style(id)
-                .expect("a verified style id lies in the palette"),
-        ),
+        None => Style::Stored(None),
+        Some(id) => Style::Stored(Some((id, palette_style(palette, id)))),
     }
 }
 
 #[derive(Clone, Copy)]
 enum Style<'r> {
     Cell(&'r Cell),
-    Stored(Option<u32>, &'r [u8]),
+    Stored(Option<(u32, &'r [u8])>),
 }
 
 impl<'r> Style<'r> {
     fn same(self, other: Self) -> bool {
         match (self, other) {
             (Self::Cell(left), Self::Cell(right)) => same_style(left, right),
-            (Self::Stored(left, _), Self::Stored(right, _)) => left == right,
+            (Self::Stored(left), Self::Stored(right)) => {
+                left.map(|(id, _)| id) == right.map(|(id, _)| id)
+            }
             _ => false,
         }
     }
@@ -161,7 +163,7 @@ impl<'r> Style<'r> {
     fn is_default(self) -> bool {
         match self {
             Self::Cell(cell) => is_default_style(cell),
-            Self::Stored(id, _) => id.is_none(),
+            Self::Stored(style) => style.is_none(),
         }
     }
 
@@ -175,7 +177,8 @@ impl<'r> Style<'r> {
                 put_style(scratch, cell);
                 scratch
             }
-            Self::Stored(_, bytes) => bytes,
+            Self::Stored(Some((_, bytes))) => bytes,
+            Self::Stored(None) => unreachable!("a default style has no bytes"),
         }
     }
 }

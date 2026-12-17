@@ -725,8 +725,8 @@ impl LineStore {
         Closed::Matched { next, changed }
     }
 
-    /// Lays out line `index` of `block` at the width it was read at and
-    /// pushes it as `number`, keeping the source line's arrival.
+    /// Encodes line `index` of `block` as `number` directly from its stored
+    /// bytes, without laying rows out, keeping the source line's arrival.
     fn push_stored(&mut self, block: &Block, index: usize, number: u64) {
         self.push_line(Line::Stored(block, index), number);
     }
