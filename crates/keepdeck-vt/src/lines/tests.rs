@@ -881,9 +881,14 @@ fn packed_last_block(em: &mut VtEmulator, reserve: Reserve) -> SpillJob {
     spill
 }
 
-fn assert_last_block_after_growth(em: &mut VtEmulator, what: &str) {
-    let (first_present, x_count) = scan_counts(em);
-    assert_eq!(x_count, 2720, "{what} x count after growth");
+fn assert_last_block_after_growth(
+    em: &mut VtEmulator,
+    what: &str,
+    x_count: usize,
+    visible_start: usize,
+) {
+    let (first_present, actual_x) = scan_counts(em);
+    assert_eq!(actual_x, x_count, "{what} x count after growth");
     let (cursor, post_first, post_visible, screen) = {
         let view = em.view();
         let screen: Vec<Row> = view
@@ -903,7 +908,10 @@ fn assert_last_block_after_growth(em: &mut VtEmulator, what: &str) {
     assert_eq!(cursor, (24, 3), "{what} cursor after growth");
     assert_eq!(post_first, 0, "{what} first after growth");
     assert!(first_present, "{what} FIRST after growth");
-    assert_eq!(post_visible, 10_016, "{what} visible_start after growth");
+    assert_eq!(
+        post_visible, visible_start,
+        "{what} visible_start after growth"
+    );
 }
 
 #[test]
@@ -962,7 +970,7 @@ fn the_last_block_reads_the_same_closed_packed_and_recorded() {
         assert_eq!(em.view().visible_start(), 10_017, "{state:?} after shrink");
 
         em.resize(80, 25);
-        assert_last_block_after_growth(&mut em, &format!("{state:?}"));
+        assert_last_block_after_growth(&mut em, &format!("{state:?}"), 2720, 10_016);
     }
 }
 
@@ -994,7 +1002,7 @@ fn the_last_block_grows_cold_without_prior_reads() {
 
         em.resize(80, 24);
         em.resize(80, 25);
-        assert_last_block_after_growth(&mut em, &format!("{state:?} cold"));
+        assert_last_block_after_growth(&mut em, &format!("{state:?} cold"), 2720, 10_016);
     }
 }
 
@@ -1061,44 +1069,14 @@ fn growing_height_keeps_first_and_the_open_blocks_x_run() {
         LineNo(9_991),
         "9991 stored lines end before v00"
     );
-    let stored_before_growth = short_lines + 1;
-    assert_eq!(stored_before_growth, 9_991);
     assert_ne!(
-        stored_before_growth % BLOCK_LINES,
+        visible_first.0 % BLOCK_LINES as u64,
         0,
-        "9991 stored lines must leave the newest history block open; adjust the scenario if BLOCK_LINES changes"
+        "the observed v00 number must leave the newest history block open; adjust the scenario if BLOCK_LINES changes"
     );
 
     em.resize(80, 25);
-    let (first_present, x_total) = scan_counts(&mut em);
-    assert!(first_present, "FIRST is still available after growth");
-    assert_eq!(
-        x_total, 1600,
-        "all 1600 x cells occur once in the held history"
-    );
-    let (cursor, post_first, post_visible, screen) = {
-        let view = em.view();
-        let screen: Vec<Row> = view
-            .rows(view.visible_start()..view.held())
-            .map(|shown| shown.row.into_owned())
-            .collect();
-        (
-            (view.cursor().row, view.cursor().col),
-            view.first().0,
-            view.visible_start(),
-            screen,
-        )
-    };
-    let mut expected = vec!["x".repeat(80)];
-    expected.extend((0..24).map(|v| format!("v{v:02}")));
-    assert_eq!(
-        texts(&screen),
-        expected,
-        "the top row is the x tail with v00..v23 below it"
-    );
-    assert_eq!(cursor, (24, 3), "the cursor is at v23");
-    assert_eq!(post_first, 0);
-    assert_eq!(post_visible, 10_009);
+    assert_last_block_after_growth(&mut em, "A", 1600, 10_009);
     let first = em
         .check(first)
         .expect("the emulator invariants hold after height growth");
