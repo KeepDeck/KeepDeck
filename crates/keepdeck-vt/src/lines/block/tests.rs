@@ -59,6 +59,13 @@ pub(in crate::lines) fn held_start(block: &Block) -> Option<usize> {
     }
 }
 
+pub(in crate::lines) fn held_lines_len(block: &Block) -> Option<usize> {
+    match &block.content {
+        super::Content::Recorded { held, .. } => Some(held.lines.len()),
+        super::Content::Plain { .. } => None,
+    }
+}
+
 pub(in crate::lines) fn recorded_index_ptr(block: &Block) -> Option<*const u8> {
     match &block.content {
         super::Content::Recorded { index, .. } => Some(Arc::as_ptr(index).cast::<u8>()),

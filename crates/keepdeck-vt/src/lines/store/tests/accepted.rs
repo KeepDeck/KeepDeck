@@ -11,6 +11,7 @@ use crate::record::prepare_spill;
 use crate::{Finished, Reserve};
 
 mod arrival;
+mod fragments;
 mod trim;
 mod wide;
 
