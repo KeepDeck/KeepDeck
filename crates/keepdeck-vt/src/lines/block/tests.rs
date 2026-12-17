@@ -1,8 +1,11 @@
 use std::sync::Arc;
 
-use super::super::line::LineHeader;
+use super::super::line::{GeometryLine, LineHeader};
 use super::super::pack::{Packed, Source};
 use super::{Block, Body, Recorded};
+use crate::lines::tests::printed;
+use crate::lines::{pack, Reserve};
+use crate::record::record_parts;
 
 pub(in crate::lines) fn recorded_of(block: &Block) -> Option<Recorded> {
     match &block.content {
@@ -259,4 +262,65 @@ fn arrival_selection_keeps_words_beyond_small_and_for_zero() {
         values[at] = 0;
         assert_arrival(&values, ArrivalForm::Words, 1024);
     }
+}
+
+#[test]
+fn words_arrival_shortening_reports_the_previous_length_error() {
+    let mut arrivals = vec![1; 256];
+    arrivals[0] = 256;
+    arrivals[254] = 3;
+    arrivals[255] = 200;
+    let expected = arrivals.clone();
+    let rows = printed(b"x", 4, 20);
+    let mut block = Block::new(0, 0);
+    for &arrival in &arrivals {
+        block.push_line(&rows, Some(arrival), 4);
+    }
+    assert_eq!(block.len(), 256);
+    let job = block
+        .pack_job(|_| false)
+        .expect("the closed block is packable");
+    let packed = pack(&job);
+    block.install(packed, false);
+    let id = 37;
+    let descriptor = {
+        let geometry: Vec<GeometryLine> = plain_headers(&block)
+            .expect("plain headers")
+            .iter()
+            .map(GeometryLine::from)
+            .collect();
+        let bytes = packed_bytes(&block).expect("packed bytes");
+        *record_parts(id, 0, &geometry, bytes)
+            .expect("record parts")
+            .descriptor()
+    };
+    assert!(block.record(Recorded {
+        reserve: Reserve {
+            session: 1,
+            generation: 2,
+            id,
+        },
+        descriptor,
+    }));
+    let super::Content::Recorded { index, .. } = &mut block.content else {
+        panic!("the block has a record");
+    };
+    index.arrival = super::recorded::Arrival::Words(arrivals.into_boxed_slice());
+    let super::Content::Recorded { index, .. } = &block.content else {
+        panic!("the block has a record");
+    };
+    let super::recorded::Arrival::Words(words) = &index.arrival else {
+        panic!("the test builds Words arrivals");
+    };
+    assert_eq!(words.as_ref(), expected.as_slice());
+    block.check(0, true).expect("the Words record is valid");
+    for (index, &value) in expected.iter().enumerate() {
+        assert_eq!(block.arrival(index), value, "arrival at index {index}");
+    }
+
+    corrupt(&mut block, Corruption::ShortenArrivals);
+    let error = block
+        .check(0, true)
+        .expect_err("the shortened Words record is rejected");
+    assert_eq!(error, "block 0 has 255 arrivals of 256 lines");
 }
