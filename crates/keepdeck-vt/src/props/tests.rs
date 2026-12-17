@@ -432,13 +432,15 @@ fn reflow_keeps_lines(setup: Setup, stream: &[u8], width: usize) -> Result<(), T
     // The batch is read: history an ED3 or RIS set aside is settled.
     em.close_frame();
     let (cols, rows) = (em.view().cols(), em.view().visible_rows());
-    // The resize takes the newest stored lines back into the ring, where a
-    // continuing one joins the line above. A request for the current size
-    // does nothing (`VtEmulator::resize`): no line comes back.
+    // A growing resize takes the newest stored lines back into the ring,
+    // where a continuing one joins the line above. A narrowing resize
+    // leaves closed history in the store and takes back only the chain
+    // continuing the ring's first row. A request for the current size does
+    // nothing (`VtEmulator::resize`): no line comes back.
     let pulled = if width == cols {
         usize::MAX
     } else {
-        pull_start(&em, rows)
+        pull_start(&em, rows, width < cols)
     };
     let before = logical_lines(&em, true, pulled);
     let first = em.view().first();
@@ -566,11 +568,14 @@ fn logical_lines(em: &VtEmulator, above_cursor: bool, pulled: usize) -> Vec<Vec<
 }
 
 /// The held row a resize to `rows` rows starts taking lines back into the
-/// screen's ring from (`pull_back`): the first row of the newest `rows`
-/// lines the history stores, or the ring's first row when it stores none.
-/// The ring starts at the screen's first row's line: its rows above the
-/// screen are the open line's, which the history does not store yet.
-fn pull_start(em: &VtEmulator, rows: usize) -> usize {
+/// screen's ring from (`pull_back`). A growing resize takes the first row
+/// of the newest `min(lines, rows)` lines the history stores, or the
+/// ring's first row when it stores none. A narrowing resize takes only the
+/// chain continuing into the ring's first row: the first row of the oldest
+/// pulled line, or the ring's first row when it does not continue one. The
+/// ring starts at the screen's first row's line: its rows above the screen
+/// are the open line's, which the history does not store yet.
+fn pull_start(em: &VtEmulator, rows: usize, narrow: bool) -> usize {
     let view = em.view();
     let ids: Vec<RowId> = view.rows(0..view.held()).map(|row| row.id).collect();
     let open = ids[view.visible_start()].line;
@@ -581,6 +586,19 @@ fn pull_start(em: &VtEmulator, rows: usize) -> usize {
     let starts: Vec<usize> = (0..ring)
         .filter(|&at| at == 0 || ids[at - 1].line != ids[at].line)
         .collect();
+    if narrow {
+        if starts.is_empty() || !view.row(ring).wrapped() {
+            return ring;
+        }
+        let limit = starts.len().min(rows);
+        let mut first = starts.len() - 1;
+        let mut pulled = 1;
+        while pulled < limit && first > 0 && view.row(starts[first]).wrapped() {
+            first -= 1;
+            pulled += 1;
+        }
+        return starts[first];
+    }
     match starts.len().min(rows) {
         0 => ring,
         pulled => starts[starts.len() - pulled],

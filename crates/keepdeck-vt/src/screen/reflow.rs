@@ -148,6 +148,7 @@ impl Screen {
     fn reflow_smaller(&mut self, old_cols: usize, cols: usize, rows: usize, saved: &mut usize) {
         let null = Cell::default();
         let max = self.ring_limit() + rows;
+        let beyond = self.store.as_ref().is_some_and(|store| store.lines() > 0);
         let mut ybase = self.history();
         let mut to_insert: Vec<(usize, Vec<Row>)> = Vec::new();
         let mut count_to_insert = 0;
@@ -186,7 +187,7 @@ impl Screen {
             let lengths = new_line_lengths(&source, old_cols, cols);
             let lines_to_add = lengths.len() as isize - len as isize;
             let held = kept as isize;
-            let trimmed = if ybase == 0 && self.y as isize != held - 1 {
+            let trimmed = if ybase == 0 && !beyond && self.y as isize != held - 1 {
                 (self.y as isize - max as isize + lines_to_add).max(0)
             } else {
                 (held - max as isize + lines_to_add).max(0)
@@ -239,7 +240,7 @@ impl Screen {
             let mut adjustments = lines_to_add - trimmed;
             while adjustments > 0 {
                 adjustments -= 1;
-                if ybase == 0 {
+                if ybase == 0 && !beyond {
                     if self.y < rows - 1 {
                         self.y += 1;
                         kept -= 1;

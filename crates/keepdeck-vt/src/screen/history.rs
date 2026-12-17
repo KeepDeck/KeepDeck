@@ -199,18 +199,40 @@ impl Screen {
         self.fit();
     }
 
-    /// Before a resize: the newest stored lines, as many as the screen has
-    /// rows, come back to the ring at the width they are laid out at, to be
-    /// reflowed with it; `saved`, a ring index, moves down with the ring.
-    /// Returns the rows each pulled line counts against the limit, by
-    /// number.
-    pub(super) fn pull_back(&mut self, rows: usize, saved: &mut usize) -> Vec<Arrival> {
+    /// Before a resize: the newest stored lines, at most as many as the
+    /// screen has rows, come back to the ring at the width they are laid
+    /// out at, to be reflowed with it; `saved`, a ring index, moves down
+    /// with the ring. When the width narrows without growing, only the
+    /// continuation chain into the ring's first row comes back and the
+    /// closed history stays in the store. Returns the rows each pulled line
+    /// counts against the limit, by number.
+    pub(super) fn pull_back(
+        &mut self,
+        rows: usize,
+        saved: &mut usize,
+        narrow: bool,
+    ) -> Vec<Arrival> {
         let Some(store) = &mut self.store else {
             return Vec::new();
         };
         let mut pulled = Vec::new();
-        for _ in 0..store.lines().min(rows) {
-            pulled.extend(store.pull());
+        if narrow {
+            if self.ring.lines[0].wrapped() {
+                for _ in 0..store.lines().min(rows) {
+                    let Some(line) = store.pull() else {
+                        break;
+                    };
+                    let wrapped = line.rows[0].wrapped();
+                    pulled.push(line);
+                    if !wrapped {
+                        break;
+                    }
+                }
+            }
+        } else {
+            for _ in 0..store.lines().min(rows) {
+                pulled.extend(store.pull());
+            }
         }
         if pulled.is_empty() {
             return Vec::new();

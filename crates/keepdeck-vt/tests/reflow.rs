@@ -1,7 +1,9 @@
 //! The width change on the main screen: xterm's reflow (`Buffer._reflow*`,
 //! `BufferReflow.ts`), which rewraps every line but the cursor's.
 
-use keepdeck_vt::LineNo;
+use std::ops::ControlFlow;
+
+use keepdeck_vt::{LineNo, Toward};
 
 use crate::support::{cell, cursor, feed, held_texts, row_text, screen, screen_text, wrapped};
 
@@ -90,6 +92,43 @@ fn shrinking_over_history_keeps_bottom_rows_and_saved_cursor() {
     feed(&mut em, b"\x1b8");
     assert_eq!(cursor(&em), (1, 0));
     assert_eq!(screen_text(&em), ["ef", "B", "C"]);
+}
+
+#[test]
+fn shrinking_over_history_keeps_closed_history_and_later_lines() {
+    for (tail, history_rows) in [("Y", 302), ("YYY", 303)] {
+        let mut input = vec![b'x'; 601];
+        input.extend_from_slice(format!("\r\n{tail}\r\ni\r\nj").as_bytes());
+        let mut em = screen(600, 2, 3, &input);
+        em.resize(2, 2);
+
+        assert_eq!(em.view().first(), LineNo(0));
+        assert_eq!(em.view().visible_start(), history_rows);
+        assert_eq!(screen_text(&em), ["i", "j"]);
+        let mut text = String::new();
+        let mut continues = Vec::new();
+        em.scan(LineNo(0), Toward::Newer, |_, part| {
+            text.push_str(part.text());
+            continues.push(part.continues());
+            ControlFlow::Continue(())
+        });
+        assert_eq!(text, format!("{}{tail}ij", "x".repeat(601)));
+        assert!(continues.iter().all(|&continues| !continues));
+
+        em.set_history_limit(1);
+        assert_eq!(em.view().first(), LineNo(1));
+        assert_eq!(em.view().visible_start(), if tail == "Y" { 1 } else { 2 });
+        assert_eq!(screen_text(&em), ["i", "j"]);
+        let mut remaining = String::new();
+        let mut remaining_continues = Vec::new();
+        em.scan(LineNo(0), Toward::Newer, |_, part| {
+            remaining.push_str(part.text());
+            remaining_continues.push(part.continues());
+            ControlFlow::Continue(())
+        });
+        assert_eq!(remaining, format!("{tail}ij"));
+        assert!(remaining_continues.iter().all(|&continues| !continues));
+    }
 }
 
 #[test]
