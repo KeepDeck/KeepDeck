@@ -72,6 +72,24 @@ fn widening_after_narrowing_keeps_closed_history_and_visible_rows() {
 }
 
 #[test]
+fn widening_pulls_a_history_row_back_to_the_screen() {
+    let mut em = screen(4, 3, 10, b"H\r\nabcdef\r\nB\x1b[1;2H\x1b7\x1b[3;2H");
+    assert_eq!(screen_text(&em), ["abcd", "ef", "B"]);
+    assert_eq!(held_texts(&em), ["H", "abcd", "ef", "B"]);
+    assert_eq!(em.view().visible_start(), 1);
+    assert_eq!(cursor(&em), (2, 1));
+
+    em.resize(8, 3);
+    assert_eq!(screen_text(&em), ["H", "abcdef", "B"]);
+    assert_eq!(held_texts(&em), ["H", "abcdef", "B"]);
+    assert_eq!(em.view().visible_start(), 0);
+    assert_eq!(cursor(&em), (2, 1));
+
+    feed(&mut em, b"\x1b[3;3H\x1b8");
+    assert_eq!(cursor(&em), (0, 1));
+}
+
+#[test]
 fn narrowing_rewraps_the_lines_it_popped() {
     // With no history, each row a line gains moves the cursor down and pops
     // the last line (Buffer.ts:441-448). `CircularList.pop` only lowers the
