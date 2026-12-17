@@ -104,6 +104,7 @@ fn restored_diff(original: &[Row], body: &[u8], index: usize, header: &LineHeade
         header.shape(),
         view.palette(),
         width,
+        0,
         &mut rows,
         &mut starts,
     );
@@ -120,6 +121,7 @@ fn restored_diff(original: &[Row], body: &[u8], index: usize, header: &LineHeade
         header2.shape(),
         view2.palette(),
         width,
+        0,
         &mut rows2,
         &mut starts2,
     );

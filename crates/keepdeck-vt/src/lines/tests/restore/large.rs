@@ -49,6 +49,7 @@ fn restored_line(body: &[u8], index: usize, header: &LineHeader) -> (Vec<Row>, V
         header.shape(),
         view.palette(),
         usize::from(header.width),
+        0,
         &mut rows,
         &mut starts,
     );

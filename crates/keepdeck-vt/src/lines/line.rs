@@ -677,13 +677,16 @@ impl Wrap {
     }
 }
 
-/// Lays `line` out at `width` columns (at least 1): its rows go to `rows`,
-/// and the line's cell offset of each row's first cell to `starts`.
+/// Lays `line` out at `width` columns (at least 1): its rows from `skip` on
+/// go to `rows`, and the line's cell offset of each row's first cell to
+/// `starts`. Rows before `skip` are followed through their items but not
+/// built.
 pub(super) fn layout(
     line: Encoded<'_>,
     shape: Shape,
     palette: Palette<'_>,
     width: usize,
+    skip: u32,
     rows: &mut Vec<Row>,
     starts: &mut Vec<u32>,
 ) {
@@ -694,8 +697,13 @@ pub(super) fn layout(
         palette,
         last: None,
     };
-    let mut cells: Vec<Cell> = Vec::with_capacity(width);
+    let mut cells: Vec<Cell> = if skip == 0 {
+        Vec::with_capacity(width)
+    } else {
+        Vec::new()
+    };
     let (mut wrapped, mut start) = (shape.continues, 0);
+    let mut row = 0u32;
     let mut items = Items::new(line.text, line.layout, shape.cells());
     // The columns the last unit lost to the width.
     let mut lost = 0..0;
@@ -703,40 +711,52 @@ pub(super) fn layout(
         let gap = item.gap.map(|(gap, _)| gap as usize);
         let placed = wrap.place(item.columns as usize, item.unit, gap);
         if placed.breaks {
-            let fill = match item.gap {
-                Some((_, style)) if placed.gap => styles.cell(Some(style)),
-                _ => Cell::default(),
-            };
-            cells.resize(width, fill);
-            rows.push(Row::of(
-                std::mem::replace(&mut cells, Vec::with_capacity(width)),
-                wrapped,
-            ));
-            starts.push(start);
+            if row >= skip {
+                let fill = match item.gap {
+                    Some((_, style)) if placed.gap => styles.cell(Some(style)),
+                    _ => Cell::default(),
+                };
+                cells.resize(width, fill);
+                rows.push(Row::of(
+                    std::mem::replace(&mut cells, Vec::with_capacity(width)),
+                    wrapped,
+                ));
+                starts.push(start);
+            }
+            row += 1;
             (wrapped, start) = (true, item.at);
+            if row >= skip && cells.capacity() < width {
+                cells = Vec::with_capacity(width);
+            }
         }
         let take = placed.take;
-        let text = &line.text[item.text.clone()];
         let style = styles.cell(runs.at(item.at));
-        if item.empty {
-            cells.push(style);
-        } else if !item.unit {
-            cells.push(style.holding(text.chars()));
-        } else {
-            let mut head = style.holding(text.chars());
-            head.flags_mut().set(CellFlags::WIDE, take >= 2);
-            cells.push(head);
-            for k in 1..take as u32 {
-                let mut cell = styles.cell(runs.at(item.at + k));
-                cell.flags_mut().set(CellFlags::SPACER, k == 1);
-                cells.push(cell);
+        if row >= skip {
+            let text = &line.text[item.text.clone()];
+            if item.empty {
+                cells.push(style);
+            } else if !item.unit {
+                cells.push(style.holding(text.chars()));
+            } else {
+                let mut head = style.holding(text.chars());
+                head.flags_mut().set(CellFlags::WIDE, take >= 2);
+                cells.push(head);
+                for k in 1..take as u32 {
+                    let mut cell = styles.cell(runs.at(item.at + k));
+                    cell.flags_mut().set(CellFlags::SPACER, k == 1);
+                    cells.push(cell);
+                }
             }
+        }
+        if item.unit {
             lost = item.at + take as u32..item.at + item.columns;
         }
     }
-    cells.resize(width, Cell::default());
-    rows.push(Row::of(cells, wrapped));
-    starts.push(start);
+    if row >= skip {
+        cells.resize(width, Cell::default());
+        rows.push(Row::of(cells, wrapped));
+        starts.push(start);
+    }
 }
 
 /// How many rows `shape`'s line takes at `width` (at least 1), read from

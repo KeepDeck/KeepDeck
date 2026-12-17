@@ -1167,6 +1167,36 @@ fn the_history_at_another_width_is_the_reference_s_reflow() {
 }
 
 #[test]
+fn rows_from_a_late_row_does_not_build_the_skipped_rows() {
+    let line = vec![b'x'; 1024];
+    let rows = printed(&line, 1024, 1024);
+    assert_eq!(rows.len(), 1);
+    let mut store = LineStore::new(usize::MAX, 1024);
+    store.push(&rows, 0, None);
+    store.set_width(2);
+    let existing = Row::of(vec![Cell::default(); 2], true);
+    let mut out = Vec::with_capacity(1);
+    out.push(existing.clone());
+    let mut starts = Vec::with_capacity(1);
+    starts.push(77);
+
+    assert_eq!(
+        store.rows_from(511, 2).next_line(&mut out, &mut starts),
+        Some((0, 511))
+    );
+    assert_eq!(out.len(), 2);
+    assert_eq!(
+        (out[0].cells(), out[0].wrapped()),
+        (existing.cells(), existing.wrapped())
+    );
+    assert_eq!(texts(&out[1..]), ["xx"]);
+    assert!(out[1].wrapped());
+    assert_eq!(starts, [77, 1022]);
+    assert!(out.capacity() < 512, "skipped rows were not built");
+    assert!(starts.capacity() < 512, "skipped starts were not built");
+}
+
+#[test]
 fn counts_at_another_width_follow_growth_eviction_and_a_pull() {
     let mut pair = Pair::new();
     for number in 0..200 {

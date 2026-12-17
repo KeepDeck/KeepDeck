@@ -816,6 +816,7 @@ fn line_rows(cache: &mut Cache, block: &Block, index: usize, width: usize) -> Ve
         block.shape(index),
         view.palette(),
         width,
+        0,
         &mut rows,
         &mut Vec::new(),
     );
@@ -856,7 +857,6 @@ impl StoredRows<'_> {
         let store = self.store;
         let block = store.blocks.get(self.at)?;
         let (index, skip) = (self.index, std::mem::take(&mut self.skip));
-        let (from_rows, from_starts) = (rows.len(), starts.len());
         let view = self
             .bytes
             .get_or_insert_with(|| store.cache.peek(block.made, block.source()))
@@ -866,11 +866,10 @@ impl StoredRows<'_> {
             block.shape(index),
             view.palette(),
             self.width,
+            skip,
             rows,
             starts,
         );
-        rows.drain(from_rows..from_rows + skip as usize);
-        starts.drain(from_starts..from_starts + skip as usize);
         self.index += 1;
         if self.index >= block.end {
             self.bytes = None;
