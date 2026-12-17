@@ -6,10 +6,20 @@
 //! is a side state beside the queues, never a queued item, and wakes a
 //! sleeping worker once. Later cancellation and session protocols can add
 //! their own side control here without placing it behind data slots.
+//!
+//! A waiting read job carries the exact `WorkKey` — the full sender pair
+//! (session, generation) and the read attempt id — while packing jobs stay
+//! unkeyed. Keyed promotion moves a background item to the tail of the
+//! visible queue without moving a visible one; keyed cancellation removes a
+//! still-waiting item and returns its ownership to the caller for finishing
+//! outside the lock. The worker's pop removes the key under the same lock,
+//! so operations after execution starts see only a stale key.
 
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, PoisonError};
 
+use crate::domain::packing::Sender;
+use crate::domain::reads::AttemptId;
 use crate::infrastructure::render_loop::lock;
 
 /// What kind of admitted work is being queued.
@@ -22,9 +32,18 @@ pub(super) enum Priority {
     Background,
 }
 
+/// The exact address of one waiting read job: full session/generation
+/// sender pair and read attempt id. Packing jobs have no key.
+pub(super) type WorkKey = (Sender, AttemptId);
+
+struct Entry<T> {
+    key: Option<WorkKey>,
+    item: T,
+}
+
 struct Gate<T> {
-    visible: VecDeque<T>,
-    background: VecDeque<T>,
+    visible: VecDeque<Entry<T>>,
+    background: VecDeque<Entry<T>>,
     /// The worker is waiting on the condition variable now.
     sleeping: bool,
     /// No more items will be accepted; accepted items still drain first.
@@ -43,18 +62,64 @@ impl<T> Gate<T> {
 
     /// The one place that chooses the next work: visible ahead of
     /// background, FIFO within either priority.
-    fn next(&mut self) -> Option<T> {
+    fn next(&mut self) -> Option<Entry<T>> {
         match self.visible.pop_front() {
-            Some(item) => Some(item),
+            Some(entry) => Some(entry),
             None => self.background.pop_front(),
         }
     }
 
-    fn push(&mut self, priority: Priority, item: T) {
+    fn push(&mut self, priority: Priority, entry: Entry<T>) {
         match priority {
-            Priority::Visible => self.visible.push_back(item),
-            Priority::Background => self.background.push_back(item),
+            Priority::Visible => self.visible.push_back(entry),
+            Priority::Background => self.background.push_back(entry),
         }
+    }
+
+    fn contains_key(&self, key: WorkKey) -> bool {
+        self.visible
+            .iter()
+            .chain(self.background.iter())
+            .any(|entry| entry.key == Some(key))
+    }
+
+    /// Moves the keyed background entry to the visible tail; a visible
+    /// entry stays where it is and an unknown key changes nothing.
+    fn promote_key(&mut self, key: WorkKey) {
+        if self
+            .visible
+            .iter()
+            .any(|entry| entry.key == Some(key))
+        {
+            return;
+        }
+        let Some(at) = self
+            .background
+            .iter()
+            .position(|entry| entry.key == Some(key))
+        else {
+            return;
+        };
+        if let Some(entry) = self.background.remove(at) {
+            self.visible.push_back(entry);
+        }
+    }
+
+    /// Removes and returns the keyed entry wherever it waits; an unknown
+    /// key returns nothing.
+    fn remove_key(&mut self, key: WorkKey) -> Option<Entry<T>> {
+        if let Some(at) = self
+            .visible
+            .iter()
+            .position(|entry| entry.key == Some(key))
+        {
+            return self.visible.remove(at);
+        }
+        let at = self
+            .background
+            .iter()
+            .position(|entry| entry.key == Some(key))?;
+        self.background.remove(at)
     }
 }
 
@@ -78,9 +143,16 @@ impl<T> Queue<T> {
         }
     }
 
-    /// Accepts `item` at `priority` without waiting for the worker. Returns
-    /// false only after `close`; the rejected item is dropped after the
-    /// queue lock is released.
+    fn wake_if_sleeping(&self, gate: &mut Gate<T>) {
+        if gate.sleeping {
+            gate.sleeping = false;
+            self.wake.notify_one();
+        }
+    }
+
+    /// Accepts unkeyed `item` (packing) at `priority` without waiting for
+    /// the worker. Returns false only after `close`; the rejected item is
+    /// dropped after the queue lock is released.
     pub(super) fn push(&self, priority: Priority, item: T) -> bool {
         let mut gate = lock(&self.gate);
         if gate.closed {
@@ -88,22 +160,73 @@ impl<T> Queue<T> {
             drop(item);
             return false;
         }
-        gate.push(priority, item);
-        if gate.sleeping {
-            gate.sleeping = false;
-            self.wake.notify_one();
-        }
+        gate.push(
+            priority,
+            Entry {
+                key: None,
+                item,
+            },
+        );
+        self.wake_if_sleeping(&mut *gate);
         true
+    }
+
+    /// Accepts already admitted keyed work (a read attempt) at `priority`.
+    /// Returns `Err(item)` and leaves the queue unchanged when the queue is
+    /// closed or a waiting item with this exact key already exists; the
+    /// caller owns the rejected item again after the queue lock is released.
+    pub(super) fn push_keyed(
+        &self,
+        priority: Priority,
+        key: WorkKey,
+        item: T,
+    ) -> Result<(), T> {
+        let mut gate = lock(&self.gate);
+        if gate.closed || gate.contains_key(key) {
+            drop(gate);
+            return Err(item);
+        }
+        gate.push(
+            priority,
+            Entry {
+                key: Some(key),
+                item,
+            },
+        );
+        self.wake_if_sleeping(&mut *gate);
+        Ok(())
+    }
+
+    /// Raises the still-waiting keyed item from background to the visible
+    /// queue's tail. Promoting an already visible item does not move it;
+    /// a stale key changes nothing. Does no work for unkeyed packing items.
+    pub(super) fn promote(&self, key: WorkKey) {
+        let mut gate = lock(&self.gate);
+        gate.promote_key(key);
+    }
+
+    /// Cancels and returns the still-waiting keyed item, transferring its
+    /// ownership to the caller for completion outside the lock. A stale key
+    /// (already popped, cancelled, or unknown) returns `None` and changes
+    /// nothing.
+    pub(super) fn cancel(&self, key: WorkKey) -> Option<T> {
+        let entry = {
+            let mut gate = lock(&self.gate);
+            gate.remove_key(key)
+        };
+        entry.map(|entry| entry.item)
     }
 
     /// The next admitted item, waiting without polling while work is absent.
     /// A closed queue with no items returns `None`; accepted items are always
-    /// drained first. The lock is released before the item is returned.
+    /// drained first. The lock is released before the item is returned and
+    /// the key leaves the waiting queue with it.
     pub(super) fn pop(&self) -> Option<T> {
         let mut gate = lock(&self.gate);
         loop {
-            if let Some(item) = gate.next() {
+            if let Some(entry) = gate.next() {
                 gate.sleeping = false;
+                let Entry { item, .. } = entry;
                 return Some(item);
             }
             if gate.closed {
