@@ -342,10 +342,13 @@ impl VtEmulator {
     /// One packed block of the main history to spill, if the spill cell is
     /// free and the block lies fully before the newest `keep` held lines.
     ///
-    /// The caller chooses `reserve` and guarantees that `(session, generation)`
-    /// is unique among live owners and that `id` is unique within it. The
-    /// caller must return the issued job to this same emulator for
-    /// [`cancel_spill`](Self::cancel_spill); dropping the job itself does not
+    /// The caller chooses `reserve` and guarantees that its
+    /// `(session, generation)` pair stays unique among live owners and until
+    /// every late response from a closed owner is impossible, and that `id`
+    /// is unique within that pair. The caller must return the issued job and
+    /// any receipt prepared from it to this same emulator: the job for
+    /// [`cancel_spill`](Self::cancel_spill), the receipt for
+    /// [`finish_spill`](Self::finish_spill). Dropping the job itself does not
     /// free the spill cell.
     pub fn take_spill_job(&mut self, reserve: Reserve, keep: usize) -> Option<SpillJob> {
         self.state.buffers.main_mut().take_spill_job(reserve, keep)
@@ -359,8 +362,11 @@ impl VtEmulator {
         self.state.buffers.main_mut().cancel_spill(job)
     }
 
-    /// Finishes a confirmed spill on the matching held block. The receipt is
-    /// accepted only by the emulator whose spill cell issued it.
+    /// Finishes a confirmed spill on the matching held block.
+    ///
+    /// The caller must return the receipt to the same emulator that issued
+    /// its job. The identity check against the spill cell is not a guarantee
+    /// against misrouting a receipt after reservation identifiers were reused.
     pub fn finish_spill(&mut self, receipt: Receipt) -> Finished {
         self.state.buffers.main_mut().finish_spill(receipt)
     }

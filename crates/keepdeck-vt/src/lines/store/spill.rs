@@ -8,16 +8,21 @@ use super::LineStore;
 
 /// A caller-owned reservation for one spill.
 ///
-/// The caller chooses `session`, `generation`, and `id`, and guarantees that
-/// the `(session, generation)` pair is unique among live owners and that `id`
-/// identifies the reservation within that pair. It must return the issued
-/// [`SpillJob`] to the same emulator for cancellation; dropping a job does not
-/// free its spill cell on its own.
+/// The caller chooses `session`, `generation`, and `id`. The
+/// `(session, generation)` pair must stay unique among live owners and until
+/// every late response from a closed owner is impossible; `id` must be
+/// unique within that pair. It must return the issued [`SpillJob`] to the
+/// same emulator for cancellation, and any receipt prepared from it to that
+/// emulator for confirmation; dropping a job does not free its spill cell on
+/// its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reserve {
-    /// Caller-assigned session identity, unique with `generation` among live owners.
+    /// Caller-assigned session identity; with `generation`, unique among live
+    /// owners and until every late response from a closed owner is impossible.
     pub session: u64,
-    /// Caller-assigned generation within the session.
+    /// Caller-assigned generation within the session; with `session`, unique
+    /// among live owners and until every late response from a closed owner is
+    /// impossible.
     pub generation: u64,
     /// Caller-assigned reservation id, unique within `(session, generation)`.
     pub id: u64,
