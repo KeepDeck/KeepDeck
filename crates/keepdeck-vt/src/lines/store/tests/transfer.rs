@@ -112,13 +112,7 @@ fn push_stored_keeps_styles_and_arrival_across_palettes() {
     assert!(prev_before.styles[0].is_some());
 
     let source_shape = source.blocks[0].shape(0);
-    dest.push_stored(
-        &source.blocks[0],
-        0,
-        1,
-        source_shape.cells(),
-        source.blocks[0].arrival(0),
-    );
+    dest.push_stored(&source.blocks[0], 0, 1, source_shape.cells());
     assert_eq!(dest.blocks[0].rows(1), 3);
     assert_eq!(dest.rows_at(3), 5);
     assert_eq!(dest.arrival(), before_arrival + 1);
@@ -458,13 +452,7 @@ fn push_stored_reads_closed_packed_and_recorded_blocks_alike() {
             let index = offset + 1;
             let number = index as u64;
             let shape = source.blocks[0].shape(offset);
-            dest.push_stored(
-                &source.blocks[0],
-                offset,
-                number,
-                shape.cells(),
-                source.blocks[0].arrival(offset),
-            );
+            dest.push_stored(&source.blocks[0], offset, number, shape.cells());
             let rows_at_current = expected.rows_at_current.len() as u32;
             moved_rows += u64::from(rows_at_current);
             let dest_block = &dest.blocks[0];
@@ -577,7 +565,7 @@ fn push_stored_prefix_stops_at_an_empty_run_boundary() {
     let source_shape = source.blocks[0].shape(0);
 
     let mut dest = LineStore::new(usize::MAX, 2);
-    dest.push_stored(&source.blocks[0], 0, 5, 3, source_arrival);
+    dest.push_stored(&source.blocks[0], 0, 5, 3);
     let line = plain_line(&dest, 0);
     assert_eq!(line.text, "x  ");
     assert_eq!(line.layout, [1, 0, 2]);
@@ -606,13 +594,7 @@ fn push_stored_prefix_stops_at_an_empty_run_boundary() {
     dest.check().expect("prefix destination invariants");
 
     let mut whole = LineStore::new(usize::MAX, 6);
-    whole.push_stored(
-        &source.blocks[0],
-        0,
-        1,
-        source_shape.cells(),
-        source_arrival,
-    );
+    whole.push_stored(&source.blocks[0], 0, 1, source_shape.cells());
     assert_eq!(whole.blocks[0].arrival(0), source_arrival);
     assert_eq!(whole.blocks[0].rows(0), 1);
     whole.check().expect("full destination invariants");
@@ -737,8 +719,7 @@ fn push_stored_prefix_matches_source_at_item_boundaries() {
         {
             let index = offset + 1;
             let number = index as u64;
-            let arrival = source.blocks[0].arrival(sample);
-            dest.push_stored(&source.blocks[0], sample, number, end, arrival);
+            dest.push_stored(&source.blocks[0], sample, number, end);
             let rows_at_current = expected.current_rows.len() as u32;
             moved_rows += u64::from(rows_at_current);
             let dest_block = &dest.blocks[0];
@@ -826,7 +807,7 @@ fn push_stored_prefix_arrival_uses_prefix_height_not_full_line() {
     );
     let before = snapshot_source(&source, SourceState::Closed);
     let mut dest = destination_store();
-    dest.push_stored(&source.blocks[0], 0, 1, 3, 2);
+    dest.push_stored(&source.blocks[0], 0, 1, 3);
     let block = &dest.blocks[0];
     assert_eq!(block.number(1), 1);
     assert_eq!(

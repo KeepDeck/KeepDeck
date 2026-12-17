@@ -28,7 +28,6 @@ enum Line<'a> {
         source: &'a Block,
         index: usize,
         end: u32,
-        arrival: u32,
     },
 }
 
@@ -212,18 +211,14 @@ impl LineStore {
             let block = blocks.back_mut().expect("a block takes the line");
             match line {
                 Line::Rows(rows, arrival) => block.push_line(Input::Rows(rows, arrival), *width),
-                Line::Stored {
-                    source,
-                    index,
-                    end,
-                    arrival,
-                } => {
+                Line::Stored { source, index, end } => {
                     let bytes = cache.take(source.made, source.source());
                     let view = bytes.view();
                     let (line, shape) = source.line(&view, index);
                     let palette = view.palette();
                     let prefix = LinePrefix::new(shape, end);
-                    let arrival = partial::capped_arrival(shape, line.layout, end, arrival);
+                    let arrival =
+                        partial::capped_arrival(shape, line.layout, end, source.arrival(index));
                     block.push_line(
                         Input::Stored {
                             line,
@@ -720,13 +715,7 @@ impl LineStore {
                     Kept::Same => (&block, index),
                 };
                 let shape = source.shape(source_index);
-                self.push_stored(
-                    source,
-                    source_index,
-                    number,
-                    shape.cells(),
-                    source.arrival(source_index),
-                );
+                self.push_stored(source, source_index, number, shape.cells());
             }
             self.cache.forget(block.made);
         }
@@ -736,7 +725,7 @@ impl LineStore {
                 let (at, index) = locate(i);
                 let source = &cycle[at];
                 let shape = source.shape(index);
-                self.push_stored(source, index, next, shape.cells(), source.arrival(index));
+                self.push_stored(source, index, next, shape.cells());
                 next += 1;
             }
         }
@@ -750,13 +739,12 @@ impl LineStore {
     /// Encodes line `index` of `block` as `number` directly from its stored
     /// bytes up to `end` cells, without laying rows out; a shortened prefix
     /// caps the source arrival by its rows at the write width.
-    fn push_stored(&mut self, block: &Block, index: usize, number: u64, end: u32, arrival: u32) {
+    fn push_stored(&mut self, block: &Block, index: usize, number: u64, end: u32) {
         self.push_line(
             Line::Stored {
                 source: block,
                 index,
                 end,
-                arrival,
             },
             number,
         );

@@ -16,7 +16,7 @@ impl LineStore {
             return None;
         }
         let width = self.width;
-        let (tail_rows, k, head_arrival) = {
+        let (tail_rows, k) = {
             let Self { blocks, cache, .. } = self;
             let block = blocks.back()?;
             if block.end <= block.front {
@@ -31,7 +31,6 @@ impl LineStore {
                 return None;
             }
             let skip = u32::try_from(total_rows - need).ok()?;
-            let arrival = block.arrival(index);
             let bytes = cache.take(block.made, block.source());
             let view = bytes.view();
             let (line, shape) = block.line(&view, index);
@@ -58,8 +57,7 @@ impl LineStore {
             if !text.clusters().any(|cluster| cluster.cells.start == k) {
                 return None;
             }
-            let head_arrival = capped_arrival(shape, line.layout, k, arrival);
-            (tail_rows, k, head_arrival)
+            (tail_rows, k)
         };
 
         let mut source = self.blocks.pop_back()?;
@@ -70,7 +68,7 @@ impl LineStore {
             rows: tail_rows,
             arrival: None,
         };
-        self.push_stored(&source, index, number, k, head_arrival);
+        self.push_stored(&source, index, number, k);
         let (removed_rows, removed_arrival) = source.drop_back();
         self.rows -= removed_rows;
         self.arrival -= u64::from(removed_arrival);
