@@ -2,16 +2,27 @@
 //! blocks of every terminal's history (`keepdeck_vt::pack`), so neither the
 //! thread that feeds an emulator nor the render thread spends time on it.
 //! It decides nothing: which block and when is the history's
-//! (`VtEmulator::take_pack_job`), and whoever owns an emulator sends its jobs
-//! here and hands each reply back to it (`VtEmulator::install_packed`). Every
-//! terminal shares it, so a job that panics loses its own reply alone.
+//! (`VtEmulator::take_pack_job_with`), its admission is the shared packing
+//! budget's (`domain::packing`, applied here under a short lock before the
+//! block is taken), and whoever owns an emulator sends its admitted jobs
+//! here and hands each reply back to it (`VtEmulator::install_packed`). A
+//! granted reservation travels non-cloneably with the job and reply until
+//! installed or dropped; every terminal shares the budget and this thread,
+//! so a job that panics loses its own reply alone and releases its
+//! reservation.
+
+mod budget;
 
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{self, Sender};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 use keepdeck_vt::{pack, PackJob, Packed};
+
+use self::budget::Budget;
+use crate::domain::packing::{Reservation, Sender as PackingSender};
 
 /// A job, and what takes its result.
 type Job = (PackJob, Box<dyn FnOnce(Packed) + Send>);
@@ -21,6 +32,22 @@ type Job = (PackJob, Box<dyn FnOnce(Packed) + Send>);
 pub struct Packer {
     jobs: Option<Sender<Job>>,
     thread: Option<JoinHandle<()>>,
+    budget: Arc<Budget>,
+}
+
+/// Non-cloneable ownership of one granted packing reservation. Moving it
+/// with the job and its reply keeps the reservation charged until the result
+/// is installed or discarded; dropping it releases exactly its token once,
+/// wherever that happens.
+pub(crate) struct Reserved {
+    budget: Arc<Budget>,
+    reservation: Reservation,
+}
+
+impl Drop for Reserved {
+    fn drop(&mut self) {
+        self.budget.release(self.reservation);
+    }
 }
 
 impl Packer {
@@ -39,17 +66,69 @@ impl Packer {
         Ok(Packer {
             jobs: Some(jobs),
             thread: Some(thread),
+            budget: Arc::new(Budget::default()),
         })
     }
 
-    /// Packs `job` on the thread and hands the result to `reply`, there —
-    /// it wakes whoever owns the emulator and must not block. A packing or
-    /// a reply that panics loses that reply alone: its block stays unpacked
-    /// (`VtEmulator::take_pack_job`), and the jobs after it are packed.
-    pub fn pack(&self, job: PackJob, reply: impl FnOnce(Packed) + Send + 'static) {
-        if let Some(jobs) = &self.jobs {
-            let _ = jobs.send((job, Box::new(reply)));
-        }
+    /// Registers the wake address for the exact live sender pair. A wake
+    /// whose send fails withdraws that sender's waiting request.
+    pub(crate) fn register(
+        &self,
+        sender: PackingSender,
+        wake: impl Fn() -> bool + Send + 'static,
+    ) {
+        self.budget.register(sender, wake);
+    }
+
+    pub(crate) fn unregister(&self, sender: PackingSender) {
+        self.budget.unregister(sender);
+    }
+
+    /// Synchronously asks the shared packing budget for `estimate` bytes
+    /// for `sender`. Only a grant to that exact sender returns its
+    /// non-cloneable reservation; a refusal or another sender's effect
+    /// returns `None`.
+    pub(crate) fn reserve(&self, sender: PackingSender, estimate: u64) -> Option<Reserved> {
+        let reservation = self.budget.reserve(sender, estimate)?;
+        Some(Reserved {
+            budget: Arc::clone(&self.budget),
+            reservation,
+        })
+    }
+
+    pub(crate) fn withdraw(&self, sender: PackingSender) {
+        self.budget.withdraw(sender);
+    }
+
+    /// The feeder calls this after its last reserve, on every exit path,
+    /// including a fallen screen and a refused wake. Active reservations
+    /// stay charged until their reply tokens drop.
+    pub(crate) fn gone(&self, sender: PackingSender) {
+        self.budget.gone(sender);
+    }
+
+    /// Packs a job already admitted by the budget and hands its packed
+    /// result and reservation to `reply` on the worker thread. The reply
+    /// closure owns the reservation until it moves it into its message; a
+    /// failed submission, pack panic or dropped reply releases it once.
+    pub(crate) fn pack_reserved(
+        &self,
+        job: PackJob,
+        reservation: Reserved,
+        reply: impl FnOnce(Packed, Reserved) + Send + 'static,
+    ) -> bool {
+        self.pack(job, move |packed| reply(packed, reservation))
+    }
+
+    /// Raw submission to the worker thread for [`Packer::pack_reserved`].
+    /// A packing or a reply that panics loses that reply alone: its block
+    /// stays unpacked (`VtEmulator::take_pack_job_with`), and the jobs after
+    /// it are packed.
+    fn pack(&self, job: PackJob, reply: impl FnOnce(Packed) + Send + 'static) -> bool {
+        let Some(jobs) = &self.jobs else {
+            return false;
+        };
+        jobs.send((job, Box::new(reply))).is_ok()
     }
 }
 

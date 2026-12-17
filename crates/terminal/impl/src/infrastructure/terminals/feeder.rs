@@ -56,7 +56,7 @@ use std::time::{Duration, Instant};
 use keepdeck_fsm::Next;
 use keepdeck_fsm_runtime::Timers;
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_vt::{MouseTracking, Packed, Setup, Toward, VtEmulator, Wheel};
+use keepdeck_vt::{MouseTracking, PackOutcome, Packed, Setup, Toward, VtEmulator, Wheel};
 
 use super::shown::Shown;
 use super::{Common, Credit, Out, Outs};
@@ -66,6 +66,7 @@ use crate::domain::gesture::CssPoint;
 use crate::domain::keys::{self, Input, Route, Writer};
 use crate::domain::layout::ViewId;
 use crate::domain::links::Link;
+use crate::domain::packing::Sender as PackingSender;
 use crate::domain::pointer::{self, Hit, Pointer};
 use crate::domain::reports::{self, Report};
 use crate::domain::search::{self, History, Search};
@@ -73,7 +74,7 @@ use crate::domain::selection::{self, Select};
 use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
 use crate::domain::theme::TerminalTheme;
 use crate::domain::views::{self, Draw, Views};
-use crate::infrastructure::packer::Packer;
+use crate::infrastructure::packer::{Packer, Reserved};
 
 /// What reaches a feeder, in order.
 pub(super) enum Inbound {
@@ -87,8 +88,12 @@ pub(super) enum Inbound {
     View(views::Event),
     /// Input for the program.
     Input(Input),
-    /// A block of the history, packed.
-    Packed(Packed),
+    /// A wake addressed to this terminal's exact session/generation pair:
+    /// retry the waiting packing request with the candidate VT offers now.
+    Wake,
+    /// A block of the history, packed, carrying its reservation until it is
+    /// installed or discarded.
+    Packed(PackedReply),
     /// The history limit changed.
     HistoryLimit(usize),
     /// Copy the shown buffer, or a view's selection, to the clipboard, and
@@ -107,6 +112,12 @@ pub(super) enum Inbound {
     /// The app is closing: it wakes a feeder that waits, to end with
     /// nothing released.
     Stop,
+}
+
+/// A packed block and the budget reservation that must outlive its install.
+pub(super) struct PackedReply {
+    packed: Packed,
+    reservation: Reserved,
 }
 
 /// What a copy reads.
@@ -147,6 +158,9 @@ enum Step {
 
 pub(super) struct Feeder {
     session: SessionId,
+    /// This opening of the terminal: its exact budget sender and wake
+    /// address.
+    sender: PackingSender,
     /// None until it is built, and once a panic took it down.
     screen: Option<VtEmulator>,
     machine: Terminal,
@@ -182,6 +196,8 @@ pub(super) struct Feeder {
     /// Set once the app closes: read before each message, so the end
     /// overtakes a backlog.
     closing: Arc<AtomicBool>,
+    /// Whether the budget holds a waiting request for this sender.
+    pack_waiting: bool,
 }
 
 impl Feeder {
@@ -205,6 +221,12 @@ impl Feeder {
         } = common;
         Feeder {
             session,
+            // `run` sets the opening's exact pair before any message; direct
+            // feeder harnesses have no terminal open to collide with.
+            sender: PackingSender {
+                session,
+                generation: 0,
+            },
             screen: None,
             machine: Terminal::new(grid),
             timers: Timers::default(),
@@ -223,14 +245,16 @@ impl Feeder {
             handed: None,
             kept: VecDeque::new(),
             closing,
+            pack_waiting: false,
         }
     }
 
-    /// The screen `setup` makes built, then until the machine frees it or
-    /// the app closes: the timers due by now stepped, soonest first, then
-    /// the next message handled — waiting for it, or for the next timer,
-    /// when none waits.
-    pub fn run(mut self, setup: Setup, inbound: Receiver<Inbound>) {
+    /// The screen `setup` makes built under this opening's exact sender
+    /// pair, then until the machine frees it or the app closes: the timers
+    /// due by now stepped, soonest first, then the next message handled —
+    /// waiting for it, or for the next timer, when none waits.
+    pub fn run(mut self, setup: Setup, inbound: Receiver<Inbound>, sender: PackingSender) {
+        self.sender = sender;
         self.build(setup);
         // What the terminal's machine owes from its open.
         self.timers
@@ -335,12 +359,22 @@ impl Feeder {
             Inbound::Event(event) => self.steps(Step::Terminal(event)),
             Inbound::View(event) => self.steps(Step::Views(event)),
             Inbound::Input(input) => self.input(input),
-            Inbound::Packed(packed) => {
-                // After a fall there is no history to keep it.
+            Inbound::Packed(reply) => {
+                let PackedReply {
+                    packed,
+                    reservation,
+                } = reply;
+                // After a fall there is no history to keep it; the reservation
+                // is released after the install or drop either way.
                 if let Some(screen) = &mut self.screen {
                     screen.install_packed(packed);
                 }
+                drop(reservation);
                 Flow::On
+            }
+            Inbound::Wake => {
+                self.pack_waiting = true;
+                self.steps(Step::Pack)
             }
             Inbound::HistoryLimit(rows) => {
                 let Some(screen) = &mut self.screen else {
@@ -692,17 +726,55 @@ impl Feeder {
         ]);
     }
 
-    /// Every block of the history the emulator has to pack sent to the
-    /// packer, each reply coming back through this inbox.
+    /// Every block of the history the emulator has to pack, each admitted
+    /// through the shared budget before it is taken. A refusal leaves the
+    /// candidate with VT and stops issuing until a Wake; a NoJob after a
+    /// wake or an outstanding request withdraws it so the next head can run.
+    /// Each issued reservation travels with its reply until install or drop.
     fn pack(&mut self) {
-        let Some(screen) = &mut self.screen else {
-            return;
-        };
-        while let Some(job) = screen.take_pack_job() {
-            let inbox = self.inbox.clone();
-            self.packer.pack(job, move |packed| {
-                let _ = inbox.send(Inbound::Packed(packed));
-            });
+        let Self {
+            screen,
+            packer,
+            inbox,
+            sender,
+            pack_waiting,
+            ..
+        } = self;
+        let sender = *sender;
+        let packer = &**packer;
+        loop {
+            let outcome = match screen.as_mut() {
+                Some(screen) => {
+                    screen.take_pack_job_with(|estimate| packer.reserve(sender, estimate))
+                }
+                None => PackOutcome::NoJob,
+            };
+            match outcome {
+                PackOutcome::NoJob => {
+                    if *pack_waiting {
+                        packer.withdraw(sender);
+                        *pack_waiting = false;
+                    }
+                    return;
+                }
+                PackOutcome::Waiting => {
+                    *pack_waiting = true;
+                    return;
+                }
+                PackOutcome::Issued { job, token } => {
+                    *pack_waiting = false;
+                    let reply_inbox = Sender::clone(&*inbox);
+                    let sent = packer.pack_reserved(job, token, move |packed, reservation| {
+                        let _ = reply_inbox.send(Inbound::Packed(PackedReply {
+                            packed,
+                            reservation,
+                        }));
+                    });
+                    if !sent {
+                        return;
+                    }
+                }
+            }
         }
     }
 
@@ -912,8 +984,10 @@ fn paste(clipboard: Arc<dyn Clipboard>, inbox: Sender<Inbound>, read: Pasteboard
 
 impl Drop for Feeder {
     /// However the feeder ends — freed, the app closing, a panic — nothing
-    /// reads its terminal's output any more: an output waiting returns.
+    /// reads its terminal's output any more: an output waiting returns, and
+    /// this opening's waiting packing request is gone after its last Reserve.
     fn drop(&mut self) {
+        self.packer.gone(self.sender);
         self.credit.close();
     }
 }

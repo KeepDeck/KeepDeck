@@ -72,6 +72,7 @@ use crate::domain::keys::{self, Input};
 use crate::domain::layout::{Layout, ViewId, ViewTerminal};
 use crate::domain::links::Link;
 use crate::domain::metrics::CellMetrics;
+use crate::domain::packing::Sender as PackingSender;
 use crate::domain::pointer::Hover;
 use crate::domain::search::{Findings, Search};
 use crate::domain::selection::Select;
@@ -185,6 +186,8 @@ struct Table {
     metrics: Option<Metrics>,
     style: Option<ScrollerStyle>,
     frozen: Frozen,
+    /// The generation the next terminal opening gets.
+    generation: u64,
 }
 
 impl Table {
@@ -277,6 +280,7 @@ impl Terminals {
             metrics: None,
             style: None,
             frozen: Frozen::default(),
+            generation: 1,
         }));
         let shown: Arc<Shown> = Arc::default();
         let gesture = Runner::start({
@@ -327,6 +331,16 @@ impl Terminals {
             let (inbox, inbound) = mpsc::channel();
             let credit = Arc::new(Credit::default());
             let setup = terminal::setup(grid, table.history, &self.common.theme);
+            let generation = table.generation;
+            table.generation = table
+                .generation
+                .checked_add(1)
+                .ok_or(OpenError::Closed)?;
+            let sender = PackingSender { session, generation };
+            let wake_inbox = inbox.clone();
+            self.common
+                .packer
+                .register(sender, move || wake_inbox.send(Inbound::Wake).is_ok());
             let feeder = Feeder::new(
                 session,
                 grid,
@@ -337,8 +351,11 @@ impl Terminals {
             );
             let thread = thread::Builder::new()
                 .name("keepdeck-terminal-feeder".into())
-                .spawn(move || feeder.run(setup, inbound))
-                .map_err(|_| OpenError::NoThread)?;
+                .spawn(move || feeder.run(setup, inbound, sender))
+                .map_err(|_| {
+                    self.common.packer.unregister(sender);
+                    OpenError::NoThread
+                })?;
             for by in table.frozen.reasons() {
                 let _ = inbox.send(Inbound::Event(Event::Freeze { by, on: true }));
             }
