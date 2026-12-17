@@ -72,6 +72,20 @@ fn widening_after_narrowing_keeps_closed_history_and_visible_rows() {
 }
 
 #[test]
+fn growing_height_keeps_the_arrival_height_of_a_partly_returned_line() {
+    let mut input = vec![b'x'; 1024];
+    input.extend_from_slice(b"\r\nY\r\ni\r\nj");
+    let mut em = screen(1024, 2, 300, &input);
+    em.resize(2, 2);
+    em.resize(2, 4);
+
+    assert_eq!(screen_text(&em), ["xx", "Y", "i", "j"]);
+    let lines = held_lines(&mut em);
+    let content: String = lines.iter().map(|(_, text)| text.as_str()).collect();
+    assert_eq!(content, format!("{}Yij", "x".repeat(1024)));
+}
+
+#[test]
 fn widening_pulls_a_history_row_back_to_the_screen() {
     let mut em = screen(4, 3, 10, b"H\r\nabcdef\r\nB\x1b[1;2H\x1b7\x1b[3;2H");
     assert_eq!(screen_text(&em), ["abcd", "ef", "B"]);
