@@ -1,11 +1,13 @@
 use std::sync::Arc;
 
-use super::super::tests::{line_texts, row_of, scanned, store_of};
+use super::super::tests::{cached, line_texts, row_of, scanned, store_of};
+use super::super::{clipped_end, Clip};
 use super::tests::{
     assert_made_absent, history, pack_emulator, recorded_store, store_issued, stored_rows,
 };
 use crate::lines::block::tests::{
-    held_lines_ptr, index_owners, packed_bytes, packed_owner, recorded_index_ptr, recorded_of,
+    held_lines_ptr, held_start, index_owners, packed_bytes, packed_owner, recorded_index_ptr,
+    recorded_of,
 };
 use crate::lines::block::Recorded;
 use crate::lines::pack::{Source, Unpacked};
@@ -142,7 +144,16 @@ fn close_reprinted_run(changed_line: Option<u64>) -> (LineStore, Recorded) {
         id: 9,
     };
     let (mut store, saved) = recorded_store(reserve);
-    let cached = changed_line.map(|_| filled_cache(&mut store));
+    let cache_info = changed_line.map(|_| {
+        let (made, _) = filled_cache(&mut store);
+        let block = &store.blocks[0];
+        (
+            made,
+            recorded_index_ptr(block).expect("recorded index"),
+            Arc::as_ptr(packed_owner(block).expect("packed owner")),
+            packed_bytes(block).expect("packed bytes").as_ptr(),
+        )
+    });
     let unchanged = if changed_line.is_none() {
         let block = &store.blocks[0];
         Some((
@@ -183,10 +194,41 @@ fn close_reprinted_run(changed_line: Option<u64>) -> (LineStore, Recorded) {
         })
         .collect();
     assert_eq!(line_texts(&store, 4), expected);
-    if let Some((made, bytes)) = cached {
-        assert_old_block_gone(&store, made);
-        assert_cache_forgotten(&store, made, &bytes);
-        store.check().expect("the rewritten store is valid");
+    if let Some((made, index_at, owner_at, bytes_at)) = cache_info {
+        assert_eq!(store.blocks.len(), 3, "two fragments and one plain line");
+        let first = &store.blocks[0];
+        assert_eq!((first.base, first.front, first.end), (0, 10, 15));
+        assert_eq!(first.made, made);
+        assert_eq!(held_start(first), Some(10));
+        assert_eq!(recorded_of(first), Some(saved));
+        let plain = &store.blocks[1];
+        assert_eq!((plain.base, plain.front, plain.end), (15, 0, 1));
+        assert!(recorded_of(plain).is_none());
+        let second = &store.blocks[2];
+        assert_eq!((second.base, second.front, second.end), (0, 16, 21));
+        assert_eq!(second.made, made);
+        assert_eq!(held_start(second), Some(16));
+        assert_eq!(recorded_of(second), Some(saved));
+
+        assert_eq!(recorded_index_ptr(first), Some(index_at));
+        assert_eq!(recorded_index_ptr(second), Some(index_at));
+        assert_eq!(index_owners(first), Some(2), "two record owners");
+        assert_eq!(index_owners(second), Some(2), "two record owners");
+        let first_packed = packed_owner(first).expect("first packed owner");
+        let second_packed = packed_owner(second).expect("second packed owner");
+        assert!(Arc::ptr_eq(first_packed, second_packed));
+        assert_eq!(Arc::as_ptr(first_packed), owner_at);
+        assert_eq!(Arc::strong_count(first_packed), 2, "two packed owners");
+        assert_eq!(
+            packed_bytes(first).expect("first packed bytes").as_ptr(),
+            bytes_at
+        );
+        assert_eq!(
+            packed_bytes(second).expect("second packed bytes").as_ptr(),
+            bytes_at
+        );
+        assert!(cached(&store), "the shared body stays cached");
+        store.check().expect("the fragment store is valid");
     }
     if let Some((made, index_at, lines_at, owner_at, bytes_at)) = unchanged {
         assert_eq!(store.blocks.len(), 1);
@@ -517,14 +559,20 @@ fn close_frame_without_same_drops_the_record_and_keeps_the_plain_block() {
 }
 
 #[test]
-fn close_frame_rewrite_drops_the_record() {
+fn close_frame_reprint_splits_the_record_into_fragments() {
     let (store, _saved) = close_reprinted_run(Some(15));
-    assert!(!store.blocks.is_empty());
-    assert!(store
-        .blocks
-        .iter()
-        .all(|block| recorded_of(block).is_none()));
-    store.check().expect("the rewritten store is valid");
+    let clip = Clip { k: 2, free: 0 };
+    assert_eq!(
+        clipped_end(Some(clip), &store.blocks, &store.blocks[0], 14),
+        None,
+        "an earlier fragment does not take the last block's deferred cut"
+    );
+    assert_eq!(
+        clipped_end(Some(clip), &store.blocks, &store.blocks[2], 20),
+        Some(2),
+        "the last fragment's last line takes the deferred cut"
+    );
+    store.check().expect("the fragment store is valid");
 }
 
 #[test]

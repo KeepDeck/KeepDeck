@@ -776,22 +776,7 @@ impl LineStore {
                 self.adopt(block);
                 continue;
             }
-            // Written again, each kept line laid out at its own width.
-            for (offset, kept) in kept {
-                let index = block.front + offset;
-                let number = block.number(index);
-                let (source, source_index) = match kept {
-                    Kept::From(i) => {
-                        changed.push(LineNo(number));
-                        let (at, index) = locate(i);
-                        (&cycle[at], index)
-                    }
-                    Kept::Same => (&block, index),
-                };
-                let shape = source.shape(source_index);
-                self.push_stored(source, source_index, number, shape.cells());
-            }
-            self.discard(block);
+            self.keep_kept(block, kept, &cycle, &locate, &mut changed);
         }
         let mut next = pending.end;
         for (i, fate) in fates.iter().enumerate() {
@@ -808,6 +793,120 @@ impl LineStore {
         }
         self.cut = cut;
         Closed::Matched { next, changed }
+    }
+
+    /// Keeps one pending block's matched lines after the unchanged fast path
+    /// did not apply: a recorded block splits into its Same runs, while a
+    /// plain block is written out line by line.
+    fn keep_kept(
+        &mut self,
+        block: Block,
+        kept: Vec<(usize, Kept)>,
+        cycle: &VecDeque<Block>,
+        locate: &impl Fn(usize) -> (usize, usize),
+        changed: &mut Vec<LineNo>,
+    ) {
+        if block.has_record() {
+            self.keep_recorded(block, kept, cycle, locate, changed);
+            return;
+        }
+        for (offset, kept) in kept {
+            let index = block.front + offset;
+            let number = block.number(index);
+            match kept {
+                Kept::From(incoming) => {
+                    self.keep_changed(number, incoming, cycle, locate, changed);
+                }
+                Kept::Same => {
+                    let shape = block.shape(index);
+                    self.push_stored(&block, index, number, shape.cells());
+                }
+            }
+        }
+        self.discard(block);
+    }
+
+    /// Keeps a recorded block's Same lines as fragments of its shared record,
+    /// in order, and writes Changed lines from the reprint between them.
+    fn keep_recorded(
+        &mut self,
+        block: Block,
+        kept: Vec<(usize, Kept)>,
+        cycle: &VecDeque<Block>,
+        locate: &impl Fn(usize) -> (usize, usize),
+        changed: &mut Vec<LineNo>,
+    ) {
+        let base = block.base;
+        let front = block.front;
+        let mut runs: Vec<Range<usize>> = Vec::new();
+        let mut at = 0;
+        while at < kept.len() {
+            let (offset, kept_kind) = kept[at];
+            if !matches!(kept_kind, Kept::Same) {
+                at += 1;
+                continue;
+            }
+            let start = front + offset;
+            let mut end = start + 1;
+            at += 1;
+            while at < kept.len() {
+                let (offset, kept_kind) = kept[at];
+                if matches!(kept_kind, Kept::Same) && front + offset == end {
+                    end += 1;
+                    at += 1;
+                } else {
+                    break;
+                }
+            }
+            runs.push(start..end);
+        }
+        if runs.is_empty() {
+            for (offset, kept) in kept {
+                let Kept::From(incoming) = kept else {
+                    continue;
+                };
+                let number = base + (front + offset) as u64;
+                self.keep_changed(number, incoming, cycle, locate, changed);
+            }
+            self.discard(block);
+            return;
+        }
+        let mut fragments = block.fragment(&runs).into_iter().peekable();
+        for (offset, kept) in kept {
+            let index = front + offset;
+            let number = base + index as u64;
+            match kept {
+                Kept::Same => {
+                    if fragments
+                        .peek()
+                        .is_some_and(|fragment| fragment.front == index)
+                    {
+                        let fragment = fragments.next().expect("the fragment is waiting");
+                        self.adopt(fragment);
+                    }
+                }
+                Kept::From(incoming) => {
+                    self.keep_changed(number, incoming, cycle, locate, changed);
+                }
+            }
+        }
+        debug_assert!(fragments.next().is_none(), "every fragment is adopted");
+    }
+
+    /// Writes `number` from incoming line `incoming`'s printed content.
+    fn keep_changed(
+        &mut self,
+        number: u64,
+        incoming: usize,
+        cycle: &VecDeque<Block>,
+        locate: &impl Fn(usize) -> (usize, usize),
+        changed: &mut Vec<LineNo>,
+    ) {
+        changed.push(LineNo(number));
+        let (at, index) = locate(incoming);
+        let source = &cycle[at];
+        let shape = source.shape(index);
+        self.push_stored(source, index, number, shape.cells());
     }
 
     /// Encodes line `index` of `block` as `number` directly from its stored
@@ -1096,7 +1195,8 @@ fn clipped_end(
 ) -> Option<u32> {
     let clip = clip?;
     let last = blocks.back()?;
-    (last.made == block.made && index.checked_add(1) == Some(block.end)).then_some(clip.k)
+    (last.made == block.made && last.end == block.end && index.checked_add(1) == Some(block.end))
+        .then_some(clip.k)
 }
 
 /// The store's held rows at a width from a start, one line at a time.

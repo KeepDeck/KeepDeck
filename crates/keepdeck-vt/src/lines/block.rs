@@ -1,6 +1,7 @@
 //! A block: consecutive lines and the palette their styles share, with their
 //! numbering, held range and row accounting; its bytes live in `body`.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use super::line::{rows_at, Encoded, LineHeader, LinePrefix, Palette, Shape};
@@ -214,7 +215,6 @@ impl Block {
     }
 
     /// Whether this block carries an accepted record.
-    #[cfg(test)]
     pub(super) fn has_record(&self) -> bool {
         matches!(&self.content, Content::Recorded { .. })
     }
@@ -262,6 +262,47 @@ impl Block {
         let held = Held::new(headers, Arc::clone(packed));
         self.content = Content::Recorded { index, held };
         true
+    }
+
+    /// Splits this recorded block into ordered fragments for `ranges`,
+    /// sharing its record and packed body: the last moves the original
+    /// owners, the others clone them.
+    pub(super) fn fragment(self, ranges: &[Range<usize>]) -> Vec<Self> {
+        let Self {
+            base,
+            made,
+            out,
+            content,
+            refused,
+            ..
+        } = self;
+        let Content::Recorded { index, held } = content else {
+            unreachable!("only a recorded block is split into fragments");
+        };
+        let Some((last, rest)) = ranges.split_last() else {
+            unreachable!("a recorded block yields at least one fragment");
+        };
+        let mut fragments = Vec::with_capacity(ranges.len());
+        let make = |index: Arc<Index>, held: Held, range: &Range<usize>| Self {
+            base,
+            made,
+            out,
+            front: range.start,
+            end: range.end,
+            content: Content::Recorded { index, held },
+            refused,
+            rows: 0,
+            other: None,
+        };
+        for range in rest {
+            fragments.push(make(
+                Arc::clone(&index),
+                held.slice(range.start, range.end),
+                range,
+            ));
+        }
+        fragments.push(make(index, held.into_slice(last.start, last.end), last));
+        fragments
     }
 
     /// Line `index`'s hash, for `index` in `0..self.len()`.

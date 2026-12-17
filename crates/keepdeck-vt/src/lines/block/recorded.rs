@@ -106,6 +106,34 @@ impl Held {
         index - self.start
     }
 
+    fn copy_lines(&self, from: usize, to: usize) -> Box<[HeldLine]> {
+        self.lines[from..to]
+            .iter()
+            .map(|line| HeldLine {
+                shape: line.shape,
+                rows: line.rows,
+            })
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    }
+
+    pub(super) fn slice(&self, front: usize, end: usize) -> Self {
+        let lines = self.copy_lines(self.offset(front), self.offset(end));
+        Self {
+            packed: Arc::clone(&self.packed),
+            lines,
+            start: front,
+        }
+    }
+
+    pub(super) fn into_slice(mut self, front: usize, end: usize) -> Self {
+        let from = self.offset(front);
+        let to = self.offset(end);
+        self.lines = self.copy_lines(from, to);
+        self.start = front;
+        self
+    }
+
     pub(super) fn shape(&self, index: usize) -> Shape {
         self.lines[self.offset(index)].shape
     }
