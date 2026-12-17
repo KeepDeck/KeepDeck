@@ -1027,6 +1027,90 @@ fn a_whole_last_line_and_part_of_the_closed_predecessor_keep_their_order() {
     assert_eq!((em.view().cursor().row, em.view().cursor().col), (2, 1));
 }
 
+#[test]
+fn widening_keeps_a_tall_closed_history_line_whole() {
+    let long = "ABCDEFGHIJKLMNOPQRST";
+    let mut input = String::new();
+    for number in 0..255 {
+        input.push_str(&format!("{number:04}\r\n"));
+    }
+    input.push_str(long);
+    input.push_str("\r\naaaaaaaa\r\nb");
+    let bytes = input.into_bytes();
+    let mut em = emulator(4, 3, 100_000, &bytes);
+
+    let view = em.view();
+    assert_eq!(view.first(), LineNo(0));
+    assert_eq!(
+        view.visible_start(),
+        260,
+        "256 lines fill the history block"
+    );
+    assert_eq!(view.held(), 263);
+    assert_eq!(
+        view.index_of(RowId {
+            line: LineNo(255),
+            sub: 4
+        }),
+        259,
+        "the long line is the last stored line"
+    );
+
+    em.resize(8, 3);
+    let view = em.view();
+    assert_eq!(
+        view.visible_start(),
+        257,
+        "the shortage pulls one screen row"
+    );
+    let shown: Vec<_> = view
+        .rows(view.visible_start()..view.held())
+        .map(|shown| {
+            (
+                shown.id.line.0,
+                shown.id.sub,
+                shown.start,
+                shown.row.into_owned(),
+            )
+        })
+        .collect();
+    let ids: Vec<_> = shown
+        .iter()
+        .map(|(line, sub, start, _)| (*line, *sub, *start))
+        .collect();
+    assert_eq!(
+        ids,
+        [(255, 2, 16), (256, 0, 0), (257, 0, 0)],
+        "the tail belongs to the long line under its original number"
+    );
+    let screen: Vec<Row> = shown.into_iter().map(|(_, _, _, row)| row).collect();
+    assert_eq!(
+        texts(&screen),
+        ["QRST", "aaaaaaaa", "b"],
+        "the tail is at the screen top, the neighbor follows"
+    );
+    assert_eq!(
+        (view.cursor().row, view.cursor().col),
+        (2, 1),
+        "the cursor stays on b"
+    );
+
+    let mut visited = Vec::new();
+    em.scan(LineNo(255), Toward::Newer, |line, text| {
+        visited.push((line.0, text.text().to_string()));
+        ControlFlow::Continue(())
+    });
+    assert_eq!(
+        visited,
+        [
+            (255, long.to_string()),
+            (256, "aaaaaaaa".to_string()),
+            (257, "b".to_string()),
+        ],
+        "one scan visit keeps the long line whole under its original number"
+    );
+}
+
 // --- Packing ------------------------------------------------------------------
 
 /// Line `number`, as the packing tests print it: its number first, then
