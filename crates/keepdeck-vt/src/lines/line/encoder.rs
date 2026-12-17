@@ -3,9 +3,11 @@
 use super::super::numbers::put_varint;
 use super::super::style::put_style;
 use super::exceptions::{CLUSTER, EMPTY_RUN, GAP, UNIT};
+use super::items::Items;
+use super::runs::Runs;
 use super::{
     carried_padding, is_default_style, kept_len, pack_cells, same_style, unit_columns, wrapped_len,
-    Fnv, LineHeader, Sink,
+    Encoded, Fnv, LineHeader, Palette, Shape, Sink,
 };
 use crate::{Cell, Row};
 
@@ -56,12 +58,12 @@ pub(in crate::lines) fn encode(
                 carried = padding.len();
                 encoder.end_empties();
                 if let Some((width, style)) = gap.filter(|_| x == 0) {
-                    encoder.gap(width, style);
+                    encoder.gap(width, Style::Cell(style));
                 }
                 encoder.exception(UNIT, (columns + carried) as u64);
                 encoder.cluster(cell);
                 for unit_cell in cells[x..x + columns].iter().chain(padding) {
-                    encoder.style(unit_cell);
+                    encoder.style(Style::Cell(unit_cell));
                 }
                 encoder.unit = true;
                 x += columns;
@@ -72,13 +74,110 @@ pub(in crate::lines) fn encode(
                 } else {
                     encoder.empty();
                 }
-                encoder.style(cell);
+                encoder.style(Style::Cell(cell));
                 x += 1;
             }
         }
         gap = (i < last && end < cols).then(|| (cols - end, &cells[end]));
     }
     encoder.finish(text_start, cols, continues, rows.len() as u32)
+}
+
+/// Encodes a stored line's bytes at the width and continues flag in `shape`,
+/// without laying its rows out again.
+pub(in crate::lines) fn encode_stored<'a>(
+    line: Encoded<'a>,
+    shape: Shape,
+    palette: Palette<'a>,
+    arrival: u32,
+    sink: Sink<'_>,
+    intern: &mut dyn FnMut(&[u8]) -> u32,
+) -> LineHeader {
+    let cells = shape.cells();
+    let text_start = sink.text.len();
+    let mut encoder = Encoder::new(sink, intern);
+    let mut runs = Runs::new(line.runs);
+    for item in Items::new(line.text, line.layout, cells, cells) {
+        debug_assert_eq!(item.at, encoder.at);
+        if item.empty {
+            encoder.empty();
+            encoder.style(stored_style(palette, &mut runs, item.at));
+        } else if item.unit {
+            encoder.end_empties();
+            if let Some((width, style)) = item.gap {
+                let bytes = palette
+                    .style(style)
+                    .expect("a verified style id lies in the palette");
+                encoder.gap(width as usize, Style::Stored(Some(style), bytes));
+            }
+            encoder.exception(UNIT, u64::from(item.columns));
+            encoder.cluster_text(&line.text[item.text.clone()]);
+            for at in item.at..item.at + item.columns {
+                encoder.style(stored_style(palette, &mut runs, at));
+            }
+            encoder.unit = true;
+        } else {
+            encoder.end_empties();
+            encoder.cluster_text(&line.text[item.text.clone()]);
+            encoder.style(stored_style(palette, &mut runs, item.at));
+        }
+    }
+    debug_assert_eq!(encoder.at, cells);
+    encoder.finish(
+        text_start,
+        usize::from(shape.width()),
+        shape.continues,
+        arrival,
+    )
+}
+
+fn stored_style<'a>(palette: Palette<'a>, runs: &mut Runs<'_>, at: u32) -> Style<'a> {
+    match runs.at(at) {
+        None => Style::Stored(None, &[]),
+        Some(id) => Style::Stored(
+            Some(id),
+            palette
+                .style(id)
+                .expect("a verified style id lies in the palette"),
+        ),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Style<'r> {
+    Cell(&'r Cell),
+    Stored(Option<u32>, &'r [u8]),
+}
+
+impl<'r> Style<'r> {
+    fn same(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Cell(left), Self::Cell(right)) => same_style(left, right),
+            (Self::Stored(left, _), Self::Stored(right, _)) => left == right,
+            _ => false,
+        }
+    }
+
+    fn is_default(self) -> bool {
+        match self {
+            Self::Cell(cell) => is_default_style(cell),
+            Self::Stored(id, _) => id.is_none(),
+        }
+    }
+
+    fn bytes<'a>(self, scratch: &'a mut Vec<u8>) -> &'a [u8]
+    where
+        'r: 'a,
+    {
+        match self {
+            Self::Cell(cell) => {
+                scratch.clear();
+                put_style(scratch, cell);
+                scratch
+            }
+            Self::Stored(_, bytes) => bytes,
+        }
+    }
 }
 
 /// The state of one line's encoding.
@@ -93,9 +192,9 @@ struct Encoder<'i, 's, 'r> {
     last_at: u32,
     /// A run of empty items: its first offset and its length.
     empties: Option<(u32, u32)>,
-    /// The run of cells in one style: its first offset, its length and a
-    /// cell in its style; `None` until the first cell.
-    run: Option<(u32, u32, &'r Cell)>,
+    /// The run of cells in one style: its first offset, its length and its
+    /// style; `None` until the first cell.
+    run: Option<(u32, u32, Style<'r>)>,
     /// The offset after the last run written.
     run_end: u32,
     /// Scratch for a style's bytes.
@@ -162,24 +261,36 @@ impl<'i, 's, 'r> Encoder<'i, 's, 'r> {
 
     /// The gap of `width` cells in `style`'s attributes the unit at the
     /// offset left before it; not part of the hash.
-    fn gap(&mut self, width: usize, style: &Cell) {
-        self.style.clear();
-        put_style(&mut self.style, style);
-        let id = (self.intern)(&self.style);
-        put_varint(self.sink.layout, u64::from(self.at - self.last_at));
-        self.sink.layout.push(GAP);
-        put_varint(self.sink.layout, width as u64);
-        put_varint(self.sink.layout, u64::from(id));
-        self.last_at = self.at;
+    fn gap(&mut self, width: usize, style: Style<'r>) {
+        let Self {
+            sink,
+            intern,
+            style: scratch,
+            at,
+            last_at,
+            ..
+        } = self;
+        let bytes = style.bytes(scratch);
+        let id = (*intern)(bytes);
+        put_varint(sink.layout, u64::from(*at - *last_at));
+        sink.layout.push(GAP);
+        put_varint(sink.layout, width as u64);
+        put_varint(sink.layout, u64::from(id));
+        *last_at = *at;
+    }
+
+    fn cluster_count(&mut self, points: usize) {
+        if points > 1 {
+            self.exception(CLUSTER, points as u64);
+        }
     }
 
     /// An item holding `cell`'s cluster: its text, and its count when it is
     /// more than one code point.
     fn cluster(&mut self, cell: &Cell) {
         let points = cell.cluster_len();
-        if points > 1 {
-            self.exception(CLUSTER, points as u64);
-        } else if cell.base().is_ascii() {
+        self.cluster_count(points);
+        if points == 1 && cell.base().is_ascii() {
             // Most text: one byte, with no copy of a slice to make.
             self.sink.text.push(cell.base() as u8);
             return;
@@ -192,6 +303,11 @@ impl<'i, 's, 'r> Encoder<'i, 's, 'r> {
         }
     }
 
+    fn cluster_text(&mut self, text: &str) {
+        self.cluster_count(text.chars().count());
+        self.sink.text.extend_from_slice(text.as_bytes());
+    }
+
     /// The first of `cells` that are ASCII in the open run's style, with no
     /// empty run open, each its byte and one more of the run, as `cluster`
     /// and `style` write them, in one pass; how many.
@@ -202,7 +318,7 @@ impl<'i, 's, 'r> Encoder<'i, 's, 'r> {
         let mut count = 0;
         for cell in cells {
             match cell.ascii() {
-                Some(byte) if same_style(styled, cell) => self.sink.text.push(byte),
+                Some(byte) if (*styled).same(Style::Cell(cell)) => self.sink.text.push(byte),
                 _ => break,
             }
             count += 1;
@@ -232,37 +348,44 @@ impl<'i, 's, 'r> Encoder<'i, 's, 'r> {
     }
 
     /// The next cell's style: it extends the run or starts another.
-    fn style(&mut self, cell: &'r Cell) {
+    fn style(&mut self, style: Style<'r>) {
         let at = self.at;
         self.at += 1;
         if let Some((_, len, styled)) = &mut self.run {
-            if same_style(styled, cell) {
+            if (*styled).same(style) {
                 *len += 1;
                 return;
             }
         }
         self.end_run();
-        self.run = Some((at, 1, cell));
+        self.run = Some((at, 1, style));
     }
 
     fn end_run(&mut self) {
-        let Some((start, len, cell)) = self.run.take() else {
+        let Some((start, len, style)) = self.run.take() else {
             return;
         };
-        if is_default_style(cell) {
+        if style.is_default() {
             return;
         }
-        self.style.clear();
-        put_style(&mut self.style, cell);
-        let id = (self.intern)(&self.style);
-        let gap = start - self.run_end;
-        put_varint(self.sink.runs, u64::from(gap));
-        put_varint(self.sink.runs, u64::from(len));
-        put_varint(self.sink.runs, u64::from(id));
-        self.run_end = start + len;
-        self.hash.write(b"R");
-        self.hash.number(u64::from(gap));
-        self.hash.number(u64::from(len));
-        self.hash.write(&self.style);
+        let Self {
+            sink,
+            intern,
+            hash,
+            style: scratch,
+            run_end,
+            ..
+        } = self;
+        let bytes = style.bytes(scratch);
+        let id = (*intern)(bytes);
+        let gap = start - *run_end;
+        put_varint(sink.runs, u64::from(gap));
+        put_varint(sink.runs, u64::from(len));
+        put_varint(sink.runs, u64::from(id));
+        *run_end = start + len;
+        hash.write(b"R");
+        hash.number(u64::from(gap));
+        hash.number(u64::from(len));
+        hash.write(bytes);
     }
 }

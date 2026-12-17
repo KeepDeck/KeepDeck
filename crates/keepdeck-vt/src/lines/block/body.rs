@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::super::line::{
-    encode, layout, rows_at, Encoded, LineHeader, LinePrefix, Palette, Shape, Sink,
+    encode, encode_stored, rows_at, Encoded, LineHeader, LinePrefix, Palette, Shape, Sink,
 };
 use super::super::numbers::read_u32_verified;
 use super::super::pack::{Packed, Source};
@@ -72,29 +72,18 @@ impl Builder {
                 shape,
                 palette: source_palette,
                 arrival,
-            } => {
-                let mut rows = Vec::new();
-                layout(
-                    line,
-                    LinePrefix::all(shape),
-                    source_palette,
-                    usize::from(shape.width()),
-                    0,
-                    &mut rows,
-                    &mut Vec::new(),
-                );
-                let mut header = encode(
-                    &rows,
-                    Sink {
-                        text: &mut *text,
-                        runs: &mut *runs,
-                        layout: &mut *layout_bytes,
-                    },
-                    &mut intern,
-                );
-                header.arrival = arrival;
-                header
-            }
+            } => encode_stored(
+                line,
+                shape,
+                source_palette,
+                arrival,
+                Sink {
+                    text: &mut *text,
+                    runs: &mut *runs,
+                    layout: &mut *layout_bytes,
+                },
+                &mut intern,
+            ),
         };
         for end in [text.len(), runs.len(), layout_bytes.len()] {
             ends.extend_from_slice(&(end as u32).to_le_bytes());

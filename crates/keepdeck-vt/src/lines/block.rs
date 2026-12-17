@@ -297,9 +297,9 @@ impl Block {
     /// line's contribution to `(rows, arrival)`.
     pub(super) fn push_line(&mut self, input: Input<'_>, width: usize) -> (u64, u32) {
         let end = self.end;
-        let (rows, stored) = match &input {
-            Input::Rows(rows, _) => (rows.len() as u32, false),
-            Input::Stored { .. } => (0, true),
+        let rows = match &input {
+            Input::Rows(rows, _) => Some(rows.len() as u32),
+            Input::Stored { .. } => None,
         };
         let (header, full) = {
             let Content::Plain { body, .. } = &mut self.content else {
@@ -310,15 +310,16 @@ impl Block {
             };
             let mut header = builder.push(input);
             let full = builder.is_full();
-            header.rows = if !stored && usize::from(header.width) == width {
-                rows
-            } else {
-                let view = builder.view();
-                rows_at(
-                    LinePrefix::all(header.shape()),
-                    view.line(end).layout,
-                    width,
-                )
+            header.rows = match rows {
+                Some(rows) if usize::from(header.width) == width => rows,
+                _ => {
+                    let view = builder.view();
+                    rows_at(
+                        LinePrefix::all(header.shape()),
+                        view.line(end).layout,
+                        width,
+                    )
+                }
             };
             (header, full)
         };

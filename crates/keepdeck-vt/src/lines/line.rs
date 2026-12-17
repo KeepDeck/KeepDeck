@@ -33,7 +33,7 @@ mod encoder;
 mod exceptions;
 mod items;
 mod runs;
-pub(super) use encoder::encode;
+pub(super) use encoder::{encode, encode_stored};
 use exceptions::{Exceptions, GAP, UNIT};
 pub(super) use items::check_layout;
 use items::{Item, Items};
