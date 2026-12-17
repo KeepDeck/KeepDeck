@@ -10,12 +10,12 @@ use crate::lines::style::put_style_count;
 use crate::lines::tests::{assert_rows, printed, shown_rows};
 use crate::{Cell, CellFlags, Row, TermColor};
 
-fn full_encode_style_writes(rows: &[Row]) -> usize {
+fn full_encode(rows: &[Row]) -> (usize, LineHeader, Vec<u8>, Vec<u8>, Vec<u8>) {
     let mut text = Vec::new();
     let mut runs = Vec::new();
     let mut layout = Vec::new();
     let before = put_style_count();
-    let _header = encode(
+    let header = encode(
         rows,
         Sink {
             text: &mut text,
@@ -24,7 +24,12 @@ fn full_encode_style_writes(rows: &[Row]) -> usize {
         },
         Some(&mut |_| 0),
     );
-    put_style_count() - before
+    let writes = put_style_count() - before;
+    (writes, header, text, runs, layout)
+}
+
+fn full_encode_style_writes(rows: &[Row]) -> usize {
+    full_encode(rows).0
 }
 
 fn run_link_rows() -> Vec<Row> {
@@ -577,4 +582,75 @@ fn encoded_background_empties_and_continues_hashes_match() {
         );
         assert_eq!(header.hash, 0x072f_3d55_acb4_fb13);
     });
+}
+
+#[test]
+fn scratch_text_matches_full_encoding_and_coordinates() {
+    let trailing_empty = printed(b"a\x1b[44m\x1b[K", 4, 20);
+    let mut continued = plain_rows();
+    continued[0].set_wrapped(true);
+    let cases: Vec<(&str, Vec<Row>)> = vec![
+        ("ascii", plain_rows()),
+        ("empty-run", empty_run_rows()),
+        ("trailing-empty", trailing_empty),
+        ("clusters", lost_rows()),
+        ("wide-padding", gap_unit_rows()),
+        ("gap-style", gap_style_rows()),
+        ("run-link", run_link_rows()),
+        ("gap-link", gap_link_rows()),
+        ("continued", continued),
+        ("short-after-long", run_link_rows()),
+        ("empty-string", printed(b"", 4, 20)),
+        ("empty-rows", Vec::new()),
+    ];
+    let mut scratch = Scratch::default();
+    for (name, rows) in &cases {
+        let (_, header, reference_text, reference_runs, reference_layout) = full_encode(rows);
+        let reference = LineText::new(
+            Encoded {
+                text: std::str::from_utf8(&reference_text).expect("encoded text is UTF-8"),
+                runs: &reference_runs,
+                layout: &reference_layout,
+            },
+            LinePrefix::all(header.shape()),
+        );
+        if *name == "continued" {
+            assert!(reference.continues(), "the continues=true input is covered");
+        }
+
+        let line = scratch.text(rows);
+        assert_eq!(
+            line.text().as_bytes(),
+            reference_text.as_slice(),
+            "{name}: text"
+        );
+        assert_eq!(line.layout, reference_layout.as_slice(), "{name}: layout");
+        assert_eq!(line.cells, reference.cells, "{name}: logical cells");
+        assert_eq!(line.continues(), reference.continues(), "{name}: continues");
+        assert_eq!(
+            line.clusters()
+                .map(|cluster| (cluster.bytes, cluster.cells))
+                .collect::<Vec<_>>(),
+            reference
+                .clusters()
+                .map(|cluster| (cluster.bytes, cluster.cells))
+                .collect::<Vec<_>>(),
+            "{name}: clusters"
+        );
+        for byte in 0..=reference.text().len() {
+            assert_eq!(
+                line.cell_at(byte),
+                reference.cell_at(byte),
+                "{name}: cell_at({byte})"
+            );
+        }
+        for cell in 0..=reference.cells {
+            assert_eq!(
+                line.byte_at(cell),
+                reference.byte_at(cell),
+                "{name}: byte_at({cell})"
+            );
+        }
+        assert!(scratch.runs.is_empty(), "{name}: Scratch leaves runs empty");
+    }
 }
