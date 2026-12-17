@@ -54,10 +54,14 @@ pub(in crate::lines) fn held_lines_ptr(block: &Block) -> Option<*const u8> {
 
 pub(in crate::lines) fn recorded_index_ptr(block: &Block) -> Option<*const u8> {
     match &block.content {
-        super::Content::Recorded { index, .. } => {
-            let ptr: *const super::recorded::Index = &**index;
-            Some(ptr.cast::<u8>())
-        }
+        super::Content::Recorded { index, .. } => Some(Arc::as_ptr(index).cast::<u8>()),
+        super::Content::Plain { .. } => None,
+    }
+}
+
+pub(in crate::lines) fn index_owners(block: &Block) -> Option<usize> {
+    match &block.content {
+        super::Content::Recorded { index, .. } => Some(Arc::strong_count(index)),
         super::Content::Plain { .. } => None,
     }
 }
@@ -121,6 +125,7 @@ pub(in crate::lines) fn corrupt(block: &mut Block, corruption: Corruption) {
             let super::Content::Recorded { index, .. } = &mut block.content else {
                 panic!("the block has a record");
             };
+            let index = Arc::get_mut(index).expect("the block holds its index alone");
             let mut hashes = std::mem::take(&mut index.hashes).into_vec();
             assert!(hashes.len() > 1, "the hashes stay non-empty");
             hashes.pop();
@@ -130,6 +135,7 @@ pub(in crate::lines) fn corrupt(block: &mut Block, corruption: Corruption) {
             let super::Content::Recorded { index, .. } = &mut block.content else {
                 panic!("the block has a record");
             };
+            let index = Arc::get_mut(index).expect("the block holds its index alone");
             match &mut index.arrival {
                 super::recorded::Arrival::Ones => {
                     panic!("the block stores an arrival array");
@@ -161,6 +167,7 @@ pub(in crate::lines) fn corrupt(block: &mut Block, corruption: Corruption) {
             let super::Content::Recorded { index, .. } = &mut block.content else {
                 panic!("the block has a record");
             };
+            let index = Arc::get_mut(index).expect("the block holds its index alone");
             let lines = usize::from(index.recorded.descriptor.lines);
             assert_eq!(lines, index.hashes.len(), "the fixture starts valid");
             assert!(lines > 0, "the hashes are non-empty");
@@ -305,7 +312,9 @@ fn words_arrival_shortening_reports_the_previous_length_error() {
     let super::Content::Recorded { index, .. } = &mut block.content else {
         panic!("the block has a record");
     };
-    index.arrival = super::recorded::Arrival::Words(arrivals.into_boxed_slice());
+    Arc::get_mut(index)
+        .expect("the block holds its index alone")
+        .arrival = super::recorded::Arrival::Words(arrivals.into_boxed_slice());
     let super::Content::Recorded { index, .. } = &block.content else {
         panic!("the block has a record");
     };

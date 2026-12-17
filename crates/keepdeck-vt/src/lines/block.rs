@@ -131,7 +131,7 @@ enum Content {
         body: Body,
     },
     Recorded {
-        index: Box<Index>,
+        index: Arc<Index>,
         held: Held,
     },
 }
@@ -219,6 +219,14 @@ impl Block {
         matches!(&self.content, Content::Recorded { .. })
     }
 
+    /// Whether discarding this block leaves its record index without an owner.
+    pub(super) fn releases_record(&self) -> bool {
+        match &self.content {
+            Content::Plain { .. } => true,
+            Content::Recorded { index, .. } => Arc::strong_count(index) == 1,
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn refused(&self) -> bool {
         self.refused
@@ -250,7 +258,7 @@ impl Block {
         {
             return false;
         }
-        let index = Box::new(Index::new(headers, recorded));
+        let index = Arc::new(Index::new(headers, recorded));
         let held = Held::new(headers, Arc::clone(packed));
         self.content = Content::Recorded { index, held };
         true

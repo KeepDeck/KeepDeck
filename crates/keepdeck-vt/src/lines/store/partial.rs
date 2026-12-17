@@ -150,8 +150,7 @@ impl LineStore {
                 let at = self.blocks.len() - 1;
                 self.blocks.insert(at, source);
             } else {
-                let made = source.made;
-                self.cache.forget(made);
+                self.discard(source);
             }
         }
         Some(())

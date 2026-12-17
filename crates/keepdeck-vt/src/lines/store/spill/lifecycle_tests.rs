@@ -5,7 +5,7 @@ use super::tests::{
     assert_made_absent, history, pack_emulator, recorded_store, store_issued, stored_rows,
 };
 use crate::lines::block::tests::{
-    held_lines_ptr, packed_bytes, packed_owner, recorded_index_ptr, recorded_of,
+    held_lines_ptr, index_owners, packed_bytes, packed_owner, recorded_index_ptr, recorded_of,
 };
 use crate::lines::block::Recorded;
 use crate::lines::pack::{Source, Unpacked};
@@ -196,6 +196,7 @@ fn close_reprinted_run(changed_line: Option<u64>) -> (LineStore, Recorded) {
         assert_eq!(block.front, 10);
         assert_eq!(block.end, 21);
         assert_eq!(recorded_of(block), Some(saved));
+        assert_eq!(index_owners(block), Some(1), "one owner of the record");
         assert_eq!(recorded_index_ptr(block).expect("recorded index"), index_at);
         assert_eq!(held_lines_ptr(block).expect("held lines"), lines_at);
         assert_eq!(
@@ -222,6 +223,7 @@ fn accepted_record_stays_when_close_frame_keeps_an_unchanged_run() {
     assert_eq!(store.blocks[0].front, 10);
     assert_eq!(store.blocks[0].end, 21);
     assert_eq!(recorded_of(&store.blocks[0]), Some(saved));
+    assert_eq!(index_owners(&store.blocks[0]), Some(1), "one record owner");
     store.check().expect("the fragment store is valid");
     assert!(store
         .take_spill_job(

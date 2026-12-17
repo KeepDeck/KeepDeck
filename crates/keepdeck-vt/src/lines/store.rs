@@ -256,6 +256,13 @@ impl LineStore {
         self.lines += 1;
     }
 
+    /// Drops `block`, forgetting its cached body when no owner of its record remains.
+    fn discard(&mut self, block: Block) {
+        if block.releases_record() {
+            self.cache.forget(block.made);
+        }
+    }
+
     /// Evicts the oldest lines while the history and `open` more rows are
     /// over the limit. Returns how many of the `open` rows must go too when
     /// no stored line is left.
@@ -294,10 +301,10 @@ impl LineStore {
         self.arrival -= u64::from(arrival);
         self.lines -= 1;
         self.cut = true;
-        if block.front == block.end {
-            let made = block.made;
-            self.blocks.pop_front();
-            self.cache.forget(made);
+        let emptied = block.front == block.end;
+        if emptied {
+            let block = self.blocks.pop_front().expect("the emptied block");
+            self.discard(block);
             if self.blocks.is_empty() {
                 self.clip = None;
             }
@@ -309,8 +316,8 @@ impl LineStore {
         if self.lines > 0 {
             self.cut = true;
         }
-        for block in self.blocks.drain(..) {
-            self.cache.forget(block.made);
+        while let Some(block) = self.blocks.pop_front() {
+            self.discard(block);
         }
         (self.rows, self.arrival, self.lines) = (0, 0, 0);
         self.clip = None;
@@ -327,10 +334,10 @@ impl LineStore {
         let rows = line_rows(&mut self.cache, block, index, width);
         let number = block.number(index);
         let (removed_rows, arrival) = block.drop_back();
-        if block.front == block.end {
-            let made = block.made;
-            self.blocks.pop_back();
-            self.cache.forget(made);
+        let emptied = block.front == block.end;
+        if emptied {
+            let block = self.blocks.pop_back().expect("the emptied block");
+            self.discard(block);
         }
         self.rows -= removed_rows;
         self.arrival -= u64::from(arrival);
@@ -686,8 +693,8 @@ impl LineStore {
         // No reprint: the pending lines are dropped without touching their
         // depth, so the peak does not grow with the history.
         if incoming.is_empty() {
-            for block in &pending.blocks {
-                self.cache.forget(block.made);
+            for block in pending.blocks {
+                self.discard(block);
             }
             return Closed::Unmatched;
         }
@@ -705,8 +712,8 @@ impl LineStore {
             .iter()
             .any(|fate| matches!(fate, Fate::Same(_) | Fate::Changed(_)))
         {
-            for block in &pending.blocks {
-                self.cache.forget(block.made);
+            for block in pending.blocks {
+                self.discard(block);
             }
             return Closed::Unmatched;
         }
@@ -756,7 +763,7 @@ impl LineStore {
             }
             let (Some(&(first_offset, _)), Some(&(last_offset, _))) = (kept.first(), kept.last())
             else {
-                self.cache.forget(block.made);
+                self.discard(block);
                 continue;
             };
             if last_offset - first_offset + 1 == kept.len()
@@ -784,7 +791,7 @@ impl LineStore {
                 let shape = source.shape(source_index);
                 self.push_stored(source, source_index, number, shape.cells());
             }
-            self.cache.forget(block.made);
+            self.discard(block);
         }
         let mut next = pending.end;
         for (i, fate) in fates.iter().enumerate() {
@@ -796,8 +803,8 @@ impl LineStore {
                 next += 1;
             }
         }
-        for block in &cycle {
-            self.cache.forget(block.made);
+        for block in cycle {
+            self.discard(block);
         }
         self.cut = cut;
         Closed::Matched { next, changed }
@@ -837,6 +844,8 @@ impl LineStore {
     /// block's lines, and only the last is open.
     #[cfg(test)]
     pub(crate) fn check(&self) -> Result<(), String> {
+        use super::block::tests::{index_owners, recorded_index_ptr};
+
         let (mut rows, mut arrival, mut lines) = (0, 0, 0);
         let mut next = None;
         for (at, block) in self.blocks.iter().enumerate() {
@@ -895,6 +904,82 @@ impl LineStore {
         if let Some(pending) = &self.pending {
             for (at, block) in pending.blocks.iter().enumerate() {
                 block.check_refused(at)?;
+            }
+        }
+        let all: Vec<&Block> = self
+            .blocks
+            .iter()
+            .chain(
+                self.pending
+                    .iter()
+                    .flat_map(|pending| pending.blocks.iter()),
+            )
+            .collect();
+        for (at, block) in all.iter().enumerate() {
+            if all[..at].iter().any(|earlier| earlier.made == block.made) {
+                continue;
+            }
+            let group: Vec<&Block> = all
+                .iter()
+                .copied()
+                .filter(|other| other.made == block.made)
+                .collect();
+            let Some(ptr) = recorded_index_ptr(block) else {
+                if group.len() == 1 {
+                    continue;
+                }
+                return Err(format!(
+                    "block {} made {} is shared without a record",
+                    block.number(block.front),
+                    block.made
+                ));
+            };
+            let mut previous_end = None;
+            for member in &group {
+                if recorded_index_ptr(member) != Some(ptr) {
+                    return Err(format!(
+                        "block {} made {} does not share the recorded index",
+                        member.number(member.front),
+                        member.made
+                    ));
+                }
+                if member.base != block.base {
+                    return Err(format!(
+                        "block {} made {} has base {} instead of {}",
+                        member.number(member.front),
+                        member.made,
+                        member.base,
+                        block.base
+                    ));
+                }
+                if member.front >= member.end {
+                    return Err(format!(
+                        "block {} made {} has empty range {}..{}",
+                        member.number(member.front),
+                        member.made,
+                        member.front,
+                        member.end
+                    ));
+                }
+                if previous_end.is_some_and(|end| member.front < end) {
+                    return Err(format!(
+                        "block {} made {} has range {}..{} overlapping or descending",
+                        member.number(member.front),
+                        member.made,
+                        member.front,
+                        member.end
+                    ));
+                }
+                previous_end = Some(member.end);
+            }
+            let owners = index_owners(block).expect("a recorded block has an index");
+            if owners != group.len() {
+                return Err(format!(
+                    "block {} made {} has {owners} index owners for {} blocks",
+                    block.number(block.front),
+                    block.made,
+                    group.len()
+                ));
             }
         }
         if let Some(last) = self.blocks.back().map(|block| block.end_number() - 1) {
