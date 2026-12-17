@@ -4,9 +4,11 @@ use std::sync::Arc;
 use super::{ReleaseReady, ReleaseRefusal};
 use crate::lines::block::tests::{index_owners, packed_owner};
 use crate::lines::pack::unpack_count;
-use crate::lines::store::tests::{close_reprint, line_texts, row_of, scanned, SPILL};
+use crate::lines::store::tests::{
+    close_reprint, line_texts, row_of, scanned, scanned_toward, SPILL,
+};
 use crate::lines::store::ScanStop;
-use crate::lines::tests::{pack_all, printed};
+use crate::lines::tests::{pack_all, printed, texts};
 use crate::lines::{Closed, LineNo, LineStore, Need, Toward};
 use crate::record::{load, prepare_spill};
 use crate::{Cell, Finished, Reserve, Row};
@@ -398,6 +400,67 @@ fn a_released_missing_body_does_not_pull_cut_or_transfer() {
     assert_eq!(dest.rows_at(8), 0);
     assert!(store.cache.get(made).is_none());
     store.check().expect("the store stays valid");
+}
+
+#[test]
+fn a_restored_body_split_seals_before_the_cache_leaves() {
+    let reserve = Reserve {
+        session: 205,
+        generation: 206,
+        id: 207,
+    };
+    let (mut store, sections) = accepted_store_sections(
+        8,
+        |number| (vec![simple_row(number, cells_for(number))], Some(1)),
+        reserve,
+    );
+    let made = store.blocks[0].made;
+    store
+        .release_body(reserve, 0)
+        .expect("the simple record releases");
+    store.set_width(4);
+    let full_rows = store.rows_at(4);
+    let full_arrival = store.arrival();
+    let full_lines = store.lines();
+
+    let job = store
+        .take_read_job(reserve)
+        .expect("released record read job");
+    let done = load(job, &sections.prefix, &sections.geometry, &sections.body)
+        .expect("the original sections verify");
+    assert_eq!(store.finish_read(done), Finished::Installed);
+
+    let tail = store.split_last(1).expect("the last row splits");
+    assert_eq!((tail.number, tail.arrival), (256, None));
+    assert_eq!(texts(&tail.rows), ["xxx"], "the issued tail");
+    store.cache.forget(made);
+    store.push(&printed(b"next", 4, 20), 257, Some(1));
+
+    assert!(
+        store.cache.get(made).is_none(),
+        "the split no longer needs the forgotten body"
+    );
+    assert_eq!(
+        store.lines(),
+        full_lines + 1,
+        "the push after the split keeps the new line"
+    );
+    assert_eq!(store.rows_at(4), full_rows, "rows after tail and push");
+    assert_eq!(
+        store.arrival(),
+        full_arrival + 1,
+        "arrival after tail and push"
+    );
+    assert_eq!(store.high(), 258);
+    assert_eq!(store.first(), Some(0));
+    assert_eq!(
+        scanned_toward(&mut store, 255, Toward::Newer),
+        [(255, "0255".to_string()), (257, "next".to_string())],
+        "the held prefix and the new line keep their text and numbers"
+    );
+    store
+        .check()
+        .expect("the split and push leave a valid store");
 }
 
 #[test]

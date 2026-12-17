@@ -25,7 +25,11 @@ impl LineStore {
             return None;
         }
         let cut = self.cut_last(need)?;
-        if let Some(free) = cut.free {
+        let own_source = self
+            .blocks
+            .back()
+            .is_some_and(|block| block.source().is_ok());
+        if let Some(free) = cut.free.filter(|_| own_source) {
             let tail = u32::try_from(cut.rows.len()).ok()?;
             let block = self.blocks.back()?;
             let index = block.end.checked_sub(1)?;
