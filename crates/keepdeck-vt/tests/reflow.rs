@@ -207,11 +207,16 @@ fn shrinking_without_history_moves_cursor_and_drops_bottom_row() {
     assert_eq!(screen_text(&em), ["abcd", "ef", "B"]);
 }
 
+fn a_input(prefix: &str, count: usize) -> Vec<u8> {
+    let mut stream = prefix.as_bytes().to_vec();
+    stream.extend_from_slice("a".repeat(count).as_bytes());
+    stream.extend_from_slice(b"\r\n");
+    stream
+}
+
 #[test]
 fn shrinking_continuation_over_history_keeps_text_and_closed_numbers() {
-    let mut stream = b"H\r\nI\r\n".to_vec();
-    stream.extend_from_slice("a".repeat(4 * 300).as_bytes());
-    stream.extend_from_slice(b"\r\n");
+    let stream = a_input("H\r\nI\r\n", 4 * 300);
     let mut em = screen(4, 3, 1000, &stream);
     assert_eq!(screen_text(&em), ["aaaa", "aaaa", ""]);
 
@@ -245,6 +250,51 @@ fn shrinking_continuation_over_history_keeps_text_and_closed_numbers() {
     assert_eq!(parts.iter().map(|(len, _)| len).sum::<usize>(), 1200);
     assert!(!parts[0].1);
     assert!(parts.iter().skip(1).all(|(_, continues)| *continues));
+}
+
+#[test]
+fn narrowing_keeps_a_line_across_the_whole_chain() {
+    let mut em = screen(4, 3, 2000, &a_input("", 2400));
+    assert_eq!(screen_text(&em), ["aaaa", "aaaa", ""]);
+
+    em.resize(3, 3);
+    let mut expected = vec!["aaa".to_string(); 800];
+    expected.push(String::new());
+    assert_eq!(held_texts(&em), expected);
+    assert_eq!(screen_text(&em), ["aaa", "aaa", ""]);
+}
+
+#[test]
+fn narrowing_limits_the_continuation_chain_to_the_screen_rows() {
+    let mut em = screen(4, 2, 2000, &a_input("", 3600));
+    assert_eq!(screen_text(&em), ["aaaa", ""]);
+
+    em.resize(3, 2);
+    let mut expected = Vec::with_capacity(1202);
+    expected.extend((0..341).map(|_| "aaa".to_string()));
+    expected.push("a".to_string());
+    expected.extend((0..858).map(|_| "aaa".to_string()));
+    expected.push("aa".to_string());
+    expected.push(String::new());
+    assert_eq!(held_texts(&em), expected);
+    assert_eq!(screen_text(&em), ["aa", ""]);
+}
+
+#[test]
+fn shrinking_with_cursor_at_bottom_evicts_the_oldest_history_row() {
+    let mut em = screen(4, 3, 1, b"1\r\n2\r\n3\r\n4");
+    assert_eq!(screen_text(&em), ["2", "3", "4"]);
+    assert_eq!(held_texts(&em), ["1", "2", "3", "4"]);
+    assert_eq!(em.view().visible_start(), 1);
+    assert_eq!(em.view().first(), LineNo(0));
+    assert_eq!(cursor(&em), (2, 1));
+
+    em.resize(4, 2);
+    assert_eq!(screen_text(&em), ["3", "4"]);
+    assert_eq!(held_texts(&em), ["2", "3", "4"]);
+    assert_eq!(em.view().visible_start(), 1);
+    assert_eq!(em.view().first(), LineNo(1));
+    assert_eq!(cursor(&em), (1, 1));
 }
 
 #[test]
