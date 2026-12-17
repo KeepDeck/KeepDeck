@@ -71,6 +71,7 @@ pub(in crate::lines) enum Corruption {
     ShortenHeldLines,
     EnlargeDescriptorLines,
     ExtendEnd,
+    MarkRefused,
 }
 
 pub(in crate::lines) fn corrupt(block: &mut Block, corruption: Corruption) {
@@ -118,6 +119,9 @@ pub(in crate::lines) fn corrupt(block: &mut Block, corruption: Corruption) {
         Corruption::ExtendEnd => {
             assert_eq!(block.end, block.len(), "the fixture starts valid");
             block.end = block.len() + 1;
+        }
+        Corruption::MarkRefused => {
+            block.refused = true;
         }
     }
 }

@@ -7,6 +7,7 @@ use crate::lines::{numbered_emulator, Closed, LineStore, Packed};
 use crate::record::{prepare_spill, prepare_within, Error, MAX_RAW_LEN};
 use crate::{Finished, Refusal, Reserve, SpillJob};
 
+mod check_tests;
 mod late_tests;
 mod trim_tests;
 
