@@ -1,5 +1,5 @@
 use super::super::super::block::BlockView;
-use super::super::super::line::{layout, LineHeader};
+use super::super::super::line::{layout, LineHeader, LinePrefix};
 use super::super::{feed, report_record, PALETTE};
 use super::{assert_restored, recorded, rows_diff};
 use crate::record::MAX_RAW_LEN;
@@ -46,7 +46,7 @@ fn restored_line(body: &[u8], index: usize, header: &LineHeader) -> (Vec<Row>, V
     let mut starts = Vec::new();
     layout(
         view.line(index),
-        header.shape(),
+        LinePrefix::all(header.shape()),
         view.palette(),
         usize::from(header.width),
         0,

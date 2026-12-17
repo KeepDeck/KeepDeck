@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::ops::{ControlFlow, Range};
 
 use super::block::{count_line, Block, Counted};
-use super::line::{layout, LineText};
+use super::line::{layout, LinePrefix, LineText};
 use super::pack::{Cache, PackJob, Packed, Unpacked};
 use super::reconcile::{reconcile_streaming, Fate, PendingHashes};
 use super::{LineNo, Toward};
@@ -815,7 +815,7 @@ fn line_rows(cache: &mut Cache, block: &Block, index: usize, width: usize) -> Ve
     let (line, shape) = block.line(&view, index);
     layout(
         line,
-        shape,
+        LinePrefix::all(shape),
         view.palette(),
         width,
         0,
@@ -864,7 +864,15 @@ impl StoredRows<'_> {
             .get_or_insert_with(|| store.cache.peek(block.made, block.source()))
             .view();
         let (line, shape) = block.line(&view, index);
-        layout(line, shape, view.palette(), self.width, skip, rows, starts);
+        layout(
+            line,
+            LinePrefix::all(shape),
+            view.palette(),
+            self.width,
+            skip,
+            rows,
+            starts,
+        );
         self.index += 1;
         if self.index >= block.end {
             self.bytes = None;

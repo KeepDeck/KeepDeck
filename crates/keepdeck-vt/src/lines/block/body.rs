@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::super::line::{encode, rows_at, Encoded, LineHeader, Palette, Shape, Sink};
+use super::super::line::{encode, rows_at, Encoded, LineHeader, LinePrefix, Palette, Shape, Sink};
 use super::super::numbers::read_u32_verified;
 use super::super::pack::{Packed, Source};
 use super::{Sections, BLOCK_LINES, BLOCK_TEXT, ENDS_LINE_LEN, HEAD};
@@ -212,5 +212,5 @@ pub(in crate::lines) fn count_line(
         Some(view) if shape.has_unit() => view.line(index).layout,
         _ => &[],
     };
-    rows_at(shape, layout, width)
+    rows_at(LinePrefix::all(shape), layout, width)
 }

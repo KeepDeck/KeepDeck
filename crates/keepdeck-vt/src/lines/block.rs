@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use super::line::{rows_at, Encoded, LineHeader, Shape};
+use super::line::{rows_at, Encoded, LineHeader, LinePrefix, Shape};
 use super::numbers::read_u32;
 use super::pack::{Cache, PackJob, Packed, Source, Unpacked};
 use super::GeometryLine;
@@ -306,7 +306,11 @@ impl Block {
                 rows.len() as u32
             } else {
                 let view = builder.view();
-                rows_at(header.shape(), view.line(end).layout, width)
+                rows_at(
+                    LinePrefix::all(header.shape()),
+                    view.line(end).layout,
+                    width,
+                )
             };
             (header, full)
         };

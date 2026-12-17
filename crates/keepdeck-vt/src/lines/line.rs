@@ -95,6 +95,26 @@ impl Shape {
     }
 }
 
+/// A line's shape together with the excluding cell boundary to read it up to.
+/// This is a temporary reading value, never stored in a block or index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LinePrefix {
+    shape: Shape,
+    end: u32,
+}
+
+impl LinePrefix {
+    /// Reads the whole line.
+    pub(super) fn all(shape: Shape) -> Self {
+        Self::new(shape, shape.cells())
+    }
+
+    /// Reads the line up to the item boundary `end`.
+    pub(super) fn new(shape: Shape, end: u32) -> Self {
+        Self { shape, end }
+    }
+}
+
 impl LineHeader {
     pub(super) fn shape(&self) -> Shape {
         Shape {
@@ -677,19 +697,20 @@ impl Wrap {
     }
 }
 
-/// Lays `line` out at `width` columns (at least 1): its rows from `skip` on
-/// go to `rows`, and the line's cell offset of each row's first cell to
-/// `starts`. Rows before `skip` are followed through their items but not
-/// built.
+/// Lays `line` out at `width` columns (at least 1) up to `prefix`'s boundary:
+/// its rows from `skip` on go to `rows`, and the line's cell offset of each
+/// row's first cell to `starts`. Rows before `skip` are followed through their
+/// items but not built.
 pub(super) fn layout(
     line: Encoded<'_>,
-    shape: Shape,
+    prefix: LinePrefix,
     palette: Palette<'_>,
     width: usize,
     skip: u32,
     rows: &mut Vec<Row>,
     starts: &mut Vec<u32>,
 ) {
+    let LinePrefix { shape, end } = prefix;
     let mut wrap = Wrap::new(shape, width);
     let width = wrap.width;
     let mut runs = Runs::new(line.runs);
@@ -704,7 +725,7 @@ pub(super) fn layout(
     };
     let (mut wrapped, mut start) = (shape.continues, 0);
     let mut row = 0u32;
-    let mut items = Items::new(line.text, line.layout, shape.cells(), shape.cells());
+    let mut items = Items::new(line.text, line.layout, shape.cells(), end);
     // The columns the last unit lost to the width.
     let mut lost = 0..0;
     while let Some(item) = lost.next().map(Item::lost).or_else(|| items.next()) {
@@ -759,11 +780,12 @@ pub(super) fn layout(
     }
 }
 
-/// How many rows `shape`'s line takes at `width` (at least 1), read from
-/// its layout: `shape` alone when it holds no unit.
-pub(super) fn rows_at(shape: Shape, layout: &[u8], width: usize) -> u32 {
+/// How many rows `prefix`'s line takes at `width` (at least 1), read from its
+/// layout: the shape alone when it holds no unit.
+pub(super) fn rows_at(prefix: LinePrefix, layout: &[u8], width: usize) -> u32 {
+    let LinePrefix { shape, end } = prefix;
     let mut wrap = Wrap::new(shape, width);
-    let cells = shape.cells() as usize;
+    let cells = end as usize;
     if !shape.has_unit() {
         return (1 + wrap.narrow(cells)) as u32;
     }
@@ -771,6 +793,9 @@ pub(super) fn rows_at(shape: Shape, layout: &[u8], width: usize) -> u32 {
     let mut exceptions = Exceptions::new(layout).peekable();
     while let Some(first) = exceptions.next() {
         let offset = first.at as usize;
+        if offset >= cells {
+            break;
+        }
         rows += wrap.narrow(offset - at);
         at = offset;
         let (mut unit, mut gap) = (None, None);

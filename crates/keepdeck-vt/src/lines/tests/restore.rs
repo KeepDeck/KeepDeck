@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::super::block::{BlockView, Builder};
-use super::super::line::{layout, LineHeader, LineText};
+use super::super::line::{layout, LineHeader, LinePrefix, LineText};
 use super::super::pack::{pack, PackJob};
 use super::printed;
 use crate::record::{read_body, read_geometry, read_prefix, record_parts, GeometryLine, Loaded};
@@ -101,7 +101,7 @@ fn restored_diff(original: &[Row], body: &[u8], index: usize, header: &LineHeade
     let mut starts = Vec::new();
     layout(
         line,
-        header.shape(),
+        LinePrefix::all(header.shape()),
         view.palette(),
         width,
         0,
@@ -118,7 +118,7 @@ fn restored_diff(original: &[Row], body: &[u8], index: usize, header: &LineHeade
     let mut starts2 = Vec::new();
     layout(
         line2,
-        header2.shape(),
+        LinePrefix::all(header2.shape()),
         view2.palette(),
         width,
         0,
