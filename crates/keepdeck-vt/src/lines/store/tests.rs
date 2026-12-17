@@ -17,7 +17,7 @@ use crate::lines::Toward;
 use crate::record::{
     read_geometry, read_prefix, write_geometry, write_prefix, Descriptor, GeometryLine,
 };
-use crate::{Cell, Row};
+use crate::{Cell, Row, TermColor};
 
 mod accepted;
 mod record;
@@ -606,6 +606,24 @@ fn narrowed_transfer_rows() -> Vec<Row> {
     rows
 }
 
+fn ech_unit_rows() -> Vec<Row> {
+    let rows = printed("कोः\x1b[1;3H\x1b[41m\x1b[X".as_bytes(), 4, 20);
+    assert_eq!(rows.len(), 1, "ECH leaves one source row");
+    let cells = rows[0].cells();
+    assert_eq!(cells.len(), 4, "the source row has four columns");
+    assert!(cells[0].is_wide(), "the unit head is wide");
+    assert!(cells[1].is_spacer(), "the unit has its spacer");
+    assert_eq!(cells[0].cluster().collect::<String>(), "कोः");
+    assert!(
+        !cells[2].has_content() && !cells[2].is_wide() && !cells[2].is_spacer(),
+        "ECH leaves the unit's third column empty"
+    );
+    assert_eq!(cells[0].bg(), TermColor::Default);
+    assert_eq!(cells[2].bg(), TermColor::Indexed(1));
+    assert_ne!(cells[0].bg(), cells[2].bg());
+    rows
+}
+
 fn transfer_samples() -> Vec<Vec<Row>> {
     let mut gap = printed("  कोः\x1b[2;3Hz".as_bytes(), 4, 8);
     assert_eq!(gap.len(), 2, "the gap sample spans two source rows");
@@ -616,6 +634,7 @@ fn transfer_samples() -> Vec<Vec<Row>> {
         printed(b"a\x1b[44m\x1b[K", 4, 20),
         narrowed_transfer_rows(),
         continuation,
+        ech_unit_rows(),
     ]
 }
 
@@ -648,9 +667,24 @@ fn push_stored_reads_closed_packed_and_recorded_blocks_alike() {
             "the narrowed sample carries unit columns"
         );
         assert!(
-            expected.last().is_some_and(|line| line.reading.continues),
+            expected[3].reading.continues,
             "the common set has a real continues=true line"
         );
+        let ech = &expected[4];
+        assert_eq!(ech.reading.text, "कोः", "the unit has no empty-cell space");
+        assert_eq!(
+            ech.reading.layout,
+            [0, 2, 3, 0, 1, 3],
+            "ONE event has value 3 and CLUSTER follows, with no EMPTY_RUN"
+        );
+        assert_eq!(
+            (ech.reading.cells, ech.reading.has_unit, ech.reading.width),
+            (3, true, 4)
+        );
+        let ech_cells = ech.rows_at_source[0].cells();
+        assert_eq!(ech_cells[0].bg(), TermColor::Default);
+        assert_eq!(ech_cells[2].bg(), TermColor::Indexed(1));
+        assert_ne!(ech_cells[0].bg(), ech_cells[2].bg());
         match state {
             SourceState::Closed => {}
             SourceState::Packed => pack_all(&mut source),
@@ -745,6 +779,27 @@ fn push_stored_reads_closed_packed_and_recorded_blocks_alike() {
                 &expected.rows_at_source,
                 &format!("{state:?} line {number} cells, runs and GAP at source width"),
             );
+            if offset == 4 {
+                assert_eq!(
+                    dest_line.layout,
+                    [0, 2, 3, 0, 1, 3],
+                    "{state:?} line {number} keeps ONE three-column unit and no empty cell"
+                );
+                assert_eq!(dest_line.text, "कोः");
+                assert_eq!((dest_line.cells, dest_line.has_unit), (3, true));
+                let source_cells = at_source[0].cells();
+                let current_cells = at_current[0].cells();
+                assert_eq!(source_cells[0].bg(), TermColor::Default);
+                assert_eq!(source_cells[2].bg(), TermColor::Indexed(1));
+                assert_ne!(source_cells[0].bg(), source_cells[2].bg());
+                assert_eq!(current_cells[0].bg(), TermColor::Default);
+                assert_eq!(
+                    current_cells[2].bg(),
+                    TermColor::Indexed(1),
+                    "{state:?} line {number} keeps the third column's background"
+                );
+                assert_ne!(current_cells[0].bg(), current_cells[2].bg());
+            }
         }
         assert_eq!(dest.arrival(), 2 + samples.len() as u64);
         dest.check().expect("destination invariants");
