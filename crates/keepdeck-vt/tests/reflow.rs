@@ -3,7 +3,7 @@
 
 use keepdeck_vt::LineNo;
 
-use crate::support::{cell, cursor, feed, held_texts, row_text, screen, screen_text};
+use crate::support::{cell, cursor, feed, held_texts, row_text, screen, screen_text, wrapped};
 
 #[test]
 fn narrowing_keeps_the_cursor_row_and_cuts_its_line() {
@@ -68,6 +68,28 @@ fn saved_cursor_follows_rewrap() {
     assert_eq!(held_texts(&em), ["abcdefgh", "k", ""]);
     feed(&mut em, b"\x1b[3;3H\x1b8");
     assert_eq!(cursor(&em), (1, 1));
+}
+
+#[test]
+fn shrinking_over_history_keeps_bottom_rows_and_saved_cursor() {
+    let mut em = screen(8, 3, 10, b"H\r\nabcdef\r\nB\r\nC\x1b[2;1H\x1b7\x1b[2;2H");
+    assert_eq!(screen_text(&em), ["abcdef", "B", "C"]);
+    assert_eq!(held_texts(&em), ["H", "abcdef", "B", "C"]);
+    assert_eq!(em.view().visible_start(), 1);
+    assert_eq!(cursor(&em), (1, 1));
+
+    em.resize(4, 3);
+    assert_eq!(screen_text(&em), ["ef", "B", "C"]);
+    assert_eq!(held_texts(&em), ["H", "abcd", "ef", "B", "C"]);
+    assert!(wrapped(&em, 0), "ef continues abcd");
+    assert!(!wrapped(&em, 1));
+    assert!(!wrapped(&em, 2));
+    assert_eq!(em.view().visible_start(), 2);
+    assert_eq!(cursor(&em), (1, 1));
+
+    feed(&mut em, b"\x1b8");
+    assert_eq!(cursor(&em), (1, 0));
+    assert_eq!(screen_text(&em), ["ef", "B", "C"]);
 }
 
 #[test]
