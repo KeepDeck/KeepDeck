@@ -3,13 +3,16 @@
 //! individual file performs only its own file I/O.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use keepdeck_vt::record::{self, Descriptor, PreparedSpill, ReadDone};
 use keepdeck_vt::{ReadJob, Reserve};
+
+mod write;
+pub(crate) use write::WriteError;
 
 #[derive(Debug)]
 pub(crate) enum Error {
@@ -60,19 +63,33 @@ pub(crate) enum Removal {
     Removed,
 }
 
-/// One registered record: its file, active read holds, and whether the last
-/// fragment has asked for removal.
+/// One complete registered record: its file, active read holds, and whether
+/// the last fragment has asked for removal.
 struct Registered {
     file: Arc<SpillFile>,
     reads: usize,
     removing: bool,
 }
 
+/// One failed write's leftover file, kept only so an explicit removal can
+/// retry its cleanup with the bytes actually written.
+struct Leftover {
+    path: PathBuf,
+    bytes: u64,
+}
+
+/// A record in the registry: complete and readable, or a failed write's file
+/// awaiting explicit removal only.
+enum Record {
+    Complete(Registered),
+    Leftover(Leftover),
+}
+
 /// The owner's registry and accounting, kept in one shared state so a read
 /// task can release its hold without borrowing the directory.
 #[derive(Default)]
 struct Registry {
-    records: BTreeMap<FileKey, Registered>,
+    records: BTreeMap<FileKey, Record>,
     bytes: u64,
 }
 
@@ -84,7 +101,7 @@ enum ReadRelease {
 
 impl Registry {
     fn release_read(&mut self, key: FileKey) -> ReadRelease {
-        let Some(entry) = self.records.get_mut(&key) else {
+        let Some(Record::Complete(entry)) = self.records.get_mut(&key) else {
             return ReadRelease::NotRequested;
         };
         entry.reads = entry.reads.saturating_sub(1);
@@ -99,10 +116,11 @@ impl Registry {
 
     fn request_remove(&mut self, key: FileKey) -> Result<Removal, Error> {
         let should_remove = match self.records.get_mut(&key) {
-            Some(entry) => {
+            Some(Record::Complete(entry)) => {
                 entry.removing = true;
                 entry.reads == 0
             }
+            Some(Record::Leftover(_)) => true,
             None => return Err(Error::Record(record::Error::WrongRecord)),
         };
         if should_remove {
@@ -113,24 +131,32 @@ impl Registry {
     }
 
     fn finish_removal(&mut self, key: FileKey) -> Result<Removal, Error> {
-        let Some(entry) = self.records.get(&key) else {
+        let Some(record) = self.records.get(&key) else {
             return Ok(Removal::NotRequested);
         };
-        if !entry.removing {
-            return Ok(Removal::NotRequested);
-        }
-        if entry.reads > 0 {
-            return Ok(Removal::Deferred);
+        match record {
+            Record::Complete(entry) => {
+                if !entry.removing {
+                    return Ok(Removal::NotRequested);
+                }
+                if entry.reads > 0 {
+                    return Ok(Removal::Deferred);
+                }
+            }
+            Record::Leftover(_) => return Ok(Removal::NotRequested),
         }
         self.remove_record(key)
     }
 
     fn remove_record(&mut self, key: FileKey) -> Result<Removal, Error> {
-        let Some(entry) = self.records.get(&key) else {
+        let Some(record) = self.records.get(&key) else {
             return Ok(Removal::NotRequested);
         };
-        let record_len = entry.file.descriptor.record_len;
-        match entry.file.remove() {
+        let (removed, record_len) = match record {
+            Record::Complete(entry) => (entry.file.remove(), entry.file.descriptor.record_len),
+            Record::Leftover(leftover) => (fs::remove_file(&leftover.path), leftover.bytes),
+        };
+        match removed {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(Error::Io(error)),
@@ -138,6 +164,11 @@ impl Registry {
         self.records.remove(&key);
         self.bytes -= record_len;
         Ok(Removal::Removed)
+    }
+
+    fn insert_leftover(&mut self, key: FileKey, path: PathBuf, bytes: u64) {
+        self.records.insert(key, Record::Leftover(Leftover { path, bytes }));
+        self.bytes += bytes;
     }
 }
 
@@ -185,37 +216,57 @@ impl SpillDir {
     }
 
     /// Writes `prepared`'s record through this owner and registers it exactly
-    /// once with its verified `record_len`.
-    pub(crate) fn write(&mut self, prepared: &PreparedSpill<'_>) -> Result<(), Error> {
+    /// once with its verified `record_len`. A failed write whose cleanup also
+    /// fails leaves one registered leftover with its actual written bytes,
+    /// available only for retry by `remove`.
+    pub(crate) fn write(&mut self, prepared: &PreparedSpill<'_>) -> Result<(), WriteError> {
         let key = FileKey::from(prepared.reserve());
         if self.lock().records.contains_key(&key) {
-            return Err(Error::Io(io::Error::new(
+            return Err(WriteError::Refused(Error::Io(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 "spill record is already registered",
-            )));
+            ))));
         }
-        let file = SpillFile::write(self, prepared)?;
-        let record_len = file.descriptor.record_len;
-        let mut registry = self.lock();
-        registry.records.insert(
-            key,
-            Registered {
-                file: Arc::new(file),
-                reads: 0,
-                removing: false,
-            },
-        );
-        registry.bytes += record_len;
-        Ok(())
+        match write::attempt(self, prepared) {
+            write::Attempt::Written(file) => {
+                let record_len = file.descriptor.record_len;
+                let mut registry = self.lock();
+                registry.records.insert(
+                    key,
+                    Record::Complete(Registered {
+                        file: Arc::new(file),
+                        reads: 0,
+                        removing: false,
+                    }),
+                );
+                registry.bytes += record_len;
+                Ok(())
+            }
+            write::Attempt::Refused(error) => Err(WriteError::Refused(error)),
+            write::Attempt::Cleaned(error) => Err(WriteError::Cleaned(error)),
+            write::Attempt::Leftover {
+                write,
+                cleanup,
+                path,
+                bytes,
+            } => {
+                self.lock().insert_leftover(key, path, bytes);
+                Err(WriteError::Leftover {
+                    write,
+                    cleanup,
+                    bytes,
+                })
+            }
+        }
     }
 
     /// Finds the registered file for `reserve`'s full identity without
     /// taking a read hold.
     pub(crate) fn find(&self, reserve: Reserve) -> Option<Arc<SpillFile>> {
-        self.lock()
-            .records
-            .get(&FileKey::from(reserve))
-            .map(|entry| Arc::clone(&entry.file))
+        match self.lock().records.get(&FileKey::from(reserve)) {
+            Some(Record::Complete(entry)) => Some(Arc::clone(&entry.file)),
+            _ => None,
+        }
     }
 
     /// Takes a private read task holding the file for `job`'s actual reserve
@@ -227,7 +278,7 @@ impl SpillDir {
         }
         let key = FileKey::from(reserve);
         let mut registry = self.lock();
-        let Some(entry) = registry.records.get_mut(&key) else {
+        let Some(Record::Complete(entry)) = registry.records.get_mut(&key) else {
             return Err(Error::Record(record::Error::WrongRecord));
         };
         entry.file.check_job(job)?;
@@ -400,41 +451,12 @@ impl SpillFile {
     /// Writes `prepared`'s sections into a new owner-only file in `dir` named
     /// after its record id.
     fn write(dir: &SpillDir, prepared: &PreparedSpill<'_>) -> Result<Self, Error> {
-        let reserve = prepared.reserve();
-        if !dir.accepts(reserve) {
-            return Err(Error::WrongReserve);
+        match write::attempt(dir, prepared) {
+            write::Attempt::Written(file) => Ok(file),
+            write::Attempt::Refused(error) => Err(error),
+            write::Attempt::Cleaned(error) => Err(Error::Io(error)),
+            write::Attempt::Leftover { write, .. } => Err(Error::Io(write)),
         }
-        let parts = prepared.parts();
-        let descriptor = *parts.descriptor();
-        if usize::try_from(descriptor.packed_len).ok() != Some(parts.body().len()) {
-            return Err(Error::Record(record::Error::Size));
-        }
-        checked_record_len(&descriptor, parts.geometry().len())?;
-        let path = dir.path.join(format!("block-{}", descriptor.id));
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&path).map_err(Error::Io)?;
-        let written = (|| -> io::Result<()> {
-            file.write_all(parts.prefix())?;
-            file.write_all(parts.geometry())?;
-            file.write_all(parts.body())
-        })();
-        drop(file);
-        if let Err(error) = written {
-            let _ = fs::remove_file(&path);
-            return Err(Error::Io(error));
-        }
-        Ok(Self {
-            path,
-            reserve,
-            descriptor,
-            geometry_len: parts.geometry().len(),
-        })
     }
 
     /// Reopens the file and reads its size-bounded sections back into a
