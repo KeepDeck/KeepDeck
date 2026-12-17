@@ -897,8 +897,8 @@ impl<'a> LineText<'a> {
         self.continues
     }
 
-    /// The cell of the item holding byte `byte` of the text; the line's
-    /// cell count past its end.
+    /// The cell of the item holding byte `byte` of the text. At or past the
+    /// visible prefix's end, returns the logical prefix end.
     pub fn cell_at(&self, byte: usize) -> u32 {
         Items::new(self.text, self.layout, self.cells, self.end)
             .find(|item| item.text.end > byte)
@@ -906,7 +906,8 @@ impl<'a> LineText<'a> {
     }
 
     /// The byte of the text cell `cell` stands at: a spacer's or padding's
-    /// is its head's; the text's length past the line's cells.
+    /// is its head's; at or past the visible prefix's end, returns its
+    /// visible byte length.
     pub fn byte_at(&self, cell: u32) -> usize {
         Items::new(self.text, self.layout, self.cells, self.end)
             .find(|item| cell < item.at + item.columns)
@@ -937,7 +938,7 @@ pub struct Cluster {
 impl std::fmt::Debug for LineText<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LineText")
-            .field("text", &self.text)
+            .field("text", &self.text())
             .field("continues", &self.continues)
             .finish()
     }

@@ -316,6 +316,9 @@ fn line_text_prefix_keeps_expected_offsets_and_hides_the_tail() {
         assert_eq!(with_wide.cell_at(prefix.len()), 5);
         assert!(!with_wide.text().contains("d"));
         assert!(!with_wide.text().contains("中d"));
+        let debug = format!("{with_wide:?}");
+        assert!(debug.contains("text: \"abc中\""), "{debug}");
+        assert!(!debug.contains("abc中d"), "{debug}");
     });
 
     with_encoded(&empty_run_rows(), |line, shape, _| {
