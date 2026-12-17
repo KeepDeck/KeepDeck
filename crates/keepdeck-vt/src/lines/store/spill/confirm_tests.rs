@@ -1,5 +1,7 @@
 use super::super::tests::{row_of, store_of};
-use super::tests::{block_storage, history, pack_emulator, storage_in, stored_rows, BlockStorage};
+use super::tests::{
+    block_storage, history, pack_emulator, storage_in, store_issued, stored_rows, BlockStorage,
+};
 use crate::lines::block::tests::{packed_bytes, recorded_of};
 use crate::lines::tests::pack_all;
 use crate::lines::{numbered_emulator, Closed, LineStore};
@@ -25,11 +27,8 @@ fn issued_store(reserve: Reserve) -> (LineStore, BlockStorage, SpillJob, Receipt
     let mut store = store_of(512);
     pack_all(&mut store);
     let before = block_storage(&store.blocks[0]);
-    let job = store
-        .take_spill_job(reserve, 0)
-        .expect("the oldest block is issued for spilling");
+    let (job, receipt) = store_issued(&mut store, reserve, 0);
     assert_eq!(job.base(), 0);
-    let receipt = prepare_spill(&job).expect("prepared spill").confirm();
     (store, before, job, receipt)
 }
 
@@ -308,4 +307,98 @@ fn own_receipt_with_a_corrupted_descriptor_is_stale_and_keeps_the_block_plain() 
     assert_eq!(receipt.descriptor.lines, 256);
     assert_eq!(store.finish_spill(receipt), Finished::Accepted);
     store.check().expect("the untouched receipt is accepted");
+}
+
+#[test]
+fn cancel_after_accepted_receipt_is_stale_and_next_reserve_issues_base_256() {
+    let reserve = Reserve {
+        session: 70,
+        generation: 71,
+        id: 72,
+    };
+    let next_reserve = Reserve {
+        session: 70,
+        generation: 71,
+        id: 73,
+    };
+    let (mut store, before, job, receipt) = issued_store(reserve);
+    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
+    let saved = recorded_of(&store.blocks[0]).expect("the first block has its record");
+    assert_eq!(store.blocks[0].made, before.made);
+    assert!(store.spill.is_none(), "acceptance frees the spill cell");
+    assert_eq!(store.cancel_spill(job), Finished::Stale);
+    assert!(store.spill.is_none(), "the cell stays free");
+    assert_eq!(recorded_of(&store.blocks[0]), Some(saved));
+
+    let next = store
+        .take_spill_job(next_reserve, 0)
+        .expect("the next block is issued");
+    assert_eq!(next.base(), 256);
+    assert_eq!(store.cancel_spill(next), Finished::Cancelled);
+    assert!(store.spill.is_none());
+    store.check().expect("the store invariants hold");
+}
+
+#[test]
+fn cancel_of_old_job_leaves_the_same_reserve_retry_in_the_cell() {
+    let reserve = Reserve {
+        session: 80,
+        generation: 81,
+        id: 82,
+    };
+    let other_reserve = Reserve {
+        session: 80,
+        generation: 81,
+        id: 83,
+    };
+    let (mut store, before, job, mut receipt) = issued_store(reserve);
+    let first_identity = job.identity;
+    receipt.descriptor.id = reserve.id + 1;
+    assert!(
+        receipt.identity == first_identity,
+        "only descriptor.id was corrupted"
+    );
+    assert_eq!(store.finish_spill(receipt), Finished::Stale);
+    assert!(store.spill.is_none(), "the rejected spill frees the cell");
+    assert!(recorded_of(&store.blocks[0]).is_none());
+    assert_eq!(storage_in(store.blocks.iter(), before.made), before);
+    store.check().expect("the rejected store is valid");
+
+    let retry = store
+        .take_spill_job(reserve, 0)
+        .expect("the same reserve retries the same block");
+    assert_eq!(retry.base(), 0);
+    assert_eq!(retry.identity.made, first_identity.made);
+    assert_eq!(retry.identity.made, before.made);
+    assert_eq!(retry.identity.reserve, first_identity.reserve);
+    assert_eq!(retry.identity.reserve, reserve);
+    assert_eq!(retry.reserve(), reserve);
+    assert_eq!(
+        retry.identity.attempt,
+        first_identity
+            .attempt
+            .checked_add(1)
+            .expect("the next attempt fits")
+    );
+    assert!(retry.identity != first_identity, "only the attempt changed");
+    let active = store
+        .spill
+        .as_ref()
+        .expect("the retry occupies the spill cell");
+    assert!(active.identity == retry.identity);
+    assert_eq!(store.cancel_spill(job), Finished::Stale);
+    let active = store
+        .spill
+        .as_ref()
+        .expect("the retry remains in the spill cell");
+    assert!(active.identity == retry.identity);
+    assert!(store.take_spill_job(other_reserve, 0).is_none());
+    let active = store
+        .spill
+        .as_ref()
+        .expect("the retry still occupies the spill cell");
+    assert!(active.identity == retry.identity);
+    assert_eq!(store.cancel_spill(retry), Finished::Cancelled);
+    assert!(store.spill.is_none(), "cancelling the retry frees the cell");
+    store.check().expect("the store invariants hold");
 }

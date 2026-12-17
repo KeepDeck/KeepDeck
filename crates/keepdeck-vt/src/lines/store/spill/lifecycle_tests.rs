@@ -1,19 +1,11 @@
 use super::super::tests::{line_texts, row_of, store_of};
-use super::tests::{history, pack_emulator, stored_rows};
+use super::tests::{history, pack_emulator, store_issued, stored_rows};
 use crate::lines::block::tests::recorded_of;
 use crate::lines::block::Recorded;
 use crate::lines::tests::pack_all;
 use crate::lines::{numbered_emulator, Closed, LineNo, LineStore};
 use crate::record::{check_prepared_spill, prepare_spill};
-use crate::{Finished, Receipt, Reserve, SpillJob};
-
-fn store_issued(store: &mut LineStore, reserve: Reserve, keep: usize) -> (SpillJob, Receipt) {
-    let job = store
-        .take_spill_job(reserve, keep)
-        .expect("an eligible spill job");
-    let receipt = prepare_spill(&job).expect("prepared spill").confirm();
-    (job, receipt)
-}
+use crate::{Finished, Reserve};
 
 #[test]
 fn accepted_record_survives_front_trim_through_emulator() {

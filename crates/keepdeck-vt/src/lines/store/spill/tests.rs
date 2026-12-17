@@ -8,12 +8,24 @@ use crate::lines::pack::{pack, unpack};
 use crate::lines::tests::{feed, pack_all};
 use crate::lines::{numbered_emulator, LineStore};
 use crate::record::{check_prepared_spill, prepare_spill, write_geometry, GeometryLine};
-use crate::{Finished, LineNo, Reserve, RowId, Toward, VtEmulator};
+use crate::{Finished, LineNo, Receipt, Reserve, RowId, SpillJob, Toward, VtEmulator};
 
 pub(super) fn pack_emulator(emulator: &mut VtEmulator) {
     while let Some(job) = emulator.take_pack_job() {
         emulator.install_packed(pack(&job));
     }
+}
+
+pub(super) fn store_issued(
+    store: &mut LineStore,
+    reserve: Reserve,
+    keep: usize,
+) -> (SpillJob, Receipt) {
+    let job = store
+        .take_spill_job(reserve, keep)
+        .expect("an eligible spill job");
+    let receipt = prepare_spill(&job).expect("prepared spill").confirm();
+    (job, receipt)
 }
 
 pub(super) fn history(emulator: &mut VtEmulator) -> Vec<(u64, String)> {
