@@ -89,7 +89,7 @@ fn encoded(rows: &[Row]) -> (String, Vec<u8>, u32) {
             runs: &mut runs,
             layout: &mut layout,
         },
-        &mut |_| 0,
+        Some(&mut |_| 0),
     );
     (
         String::from_utf8(text).expect("encoded text is UTF-8"),

@@ -105,6 +105,15 @@ fn the_encoder_produces_valid_empty_gapped_and_changing_runs() {
         let mut layout = Vec::new();
         let mut ids = BTreeMap::new();
         let mut styles = 0usize;
+        let mut intern = |style: &[u8]| {
+            if let Some(&id) = ids.get(style) {
+                return id;
+            }
+            let id = u32::try_from(styles).expect("a style id fits u32");
+            ids.insert(style.to_vec(), id);
+            styles += 1;
+            id
+        };
         let header = encode(
             rows,
             Sink {
@@ -112,15 +121,7 @@ fn the_encoder_produces_valid_empty_gapped_and_changing_runs() {
                 runs: &mut runs,
                 layout: &mut layout,
             },
-            &mut |style: &[u8]| {
-                if let Some(&id) = ids.get(style) {
-                    return id;
-                }
-                let id = u32::try_from(styles).expect("a style id fits u32");
-                ids.insert(style.to_vec(), id);
-                styles += 1;
-                id
-            },
+            Some(&mut intern),
         );
         (header.shape().cells(), runs, styles)
     }

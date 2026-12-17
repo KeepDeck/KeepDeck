@@ -12,14 +12,18 @@ use super::{
 };
 use crate::{Cell, Row};
 
+type Intern<'a> = &'a mut dyn FnMut(&[u8]) -> u32;
+
 /// Encodes the logical line `rows` (all of one width; the first one's
 /// `wrapped` says whether it continues the line before) into `sink`, its
-/// styles named by `intern`'s ids. The header's `rows` is left 0, its
-/// `arrival` the rows given.
+/// styles named by `intern`'s ids. With `None` only the text, layout and the
+/// header's shape are produced: styles are not serialized, runs stay empty
+/// and style bytes are left out of the hash; such a header is used only for
+/// its shape. The header's `rows` is left 0, its `arrival` the rows given.
 pub(in crate::lines) fn encode(
     rows: &[Row],
     sink: Sink<'_>,
-    intern: &mut dyn FnMut(&[u8]) -> u32,
+    intern: Option<Intern<'_>>,
 ) -> LineHeader {
     let cols = rows.first().map_or(0, |row| row.cells().len());
     let continues = rows.first().is_some_and(Row::wrapped);
@@ -97,7 +101,7 @@ pub(in crate::lines) fn encode_stored<'a>(
     let LinePrefix { shape, end } = prefix;
     let cells = shape.cells();
     let text_start = sink.text.len();
-    let mut encoder = Encoder::new(sink, intern);
+    let mut encoder = Encoder::new(sink, Some(intern));
     let mut runs = Runs::new(line.runs);
     for item in Items::new(line.text, line.layout, cells, end) {
         debug_assert_eq!(item.at, encoder.at);
@@ -187,7 +191,7 @@ impl<'r> Style<'r> {
 /// The state of one line's encoding.
 struct Encoder<'i, 's, 'r> {
     sink: Sink<'s>,
-    intern: &'i mut dyn FnMut(&[u8]) -> u32,
+    intern: Option<Intern<'i>>,
     hash: Fnv,
     /// The cell offset of the next cell.
     at: u32,
@@ -206,7 +210,7 @@ struct Encoder<'i, 's, 'r> {
 }
 
 impl<'i, 's, 'r> Encoder<'i, 's, 'r> {
-    fn new(sink: Sink<'s>, intern: &'i mut dyn FnMut(&[u8]) -> u32) -> Self {
+    fn new(sink: Sink<'s>, intern: Option<Intern<'i>>) -> Self {
         Self {
             sink,
             intern,
@@ -274,8 +278,12 @@ impl<'i, 's, 'r> Encoder<'i, 's, 'r> {
             last_at,
             ..
         } = self;
-        let bytes = style.bytes(scratch);
-        let id = (*intern)(bytes);
+        let id = if let Some(intern) = intern {
+            let bytes = style.bytes(scratch);
+            (*intern)(bytes)
+        } else {
+            0
+        };
         put_varint(sink.layout, u64::from(*at - *last_at));
         sink.layout.push(GAP);
         put_varint(sink.layout, width as u64);
@@ -380,6 +388,9 @@ impl<'i, 's, 'r> Encoder<'i, 's, 'r> {
             run_end,
             ..
         } = self;
+        let Some(intern) = intern else {
+            return;
+        };
         let bytes = style.bytes(scratch);
         let id = (*intern)(bytes);
         let gap = start - *run_end;

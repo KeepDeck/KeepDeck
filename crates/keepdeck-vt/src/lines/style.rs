@@ -31,7 +31,26 @@ fn put_color(out: &mut Vec<u8>, color: TermColor) {
     }
 }
 
+#[cfg(test)]
+mod counters {
+    use std::cell::Cell;
+
+    thread_local! {
+        static PUT_STYLES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn enter_put_style() {
+        PUT_STYLES.with(|count| count.set(count.get() + 1));
+    }
+
+    pub(super) fn put_style_count() -> usize {
+        PUT_STYLES.with(|count| count.get())
+    }
+}
+
 pub(super) fn put_style(out: &mut Vec<u8>, cell: &Cell) {
+    #[cfg(test)]
+    counters::enter_put_style();
     put_color(out, cell.fg());
     put_color(out, cell.bg());
     out.extend_from_slice(&cell.flags().style_bits().to_le_bytes());
@@ -49,6 +68,11 @@ pub(super) fn put_style(out: &mut Vec<u8>, cell: &Cell) {
             out.extend_from_slice(link.as_bytes());
         }
     }
+}
+
+#[cfg(test)]
+pub(super) fn put_style_count() -> usize {
+    counters::put_style_count()
 }
 
 fn parse_color(bytes: &[u8], at: &mut usize) -> Result<TermColor, StyleError> {

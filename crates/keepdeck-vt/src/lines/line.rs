@@ -597,7 +597,7 @@ impl Scratch {
                 runs: &mut self.runs,
                 layout: &mut self.layout,
             },
-            &mut |_| 0,
+            None,
         );
         let line = Encoded {
             text: std::str::from_utf8(&self.text).expect("an encoded line's text is UTF-8"),

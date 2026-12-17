@@ -69,7 +69,7 @@ impl Builder {
                         runs: &mut *runs,
                         layout: &mut *layout_bytes,
                     },
-                    &mut intern,
+                    Some(&mut intern),
                 );
                 header.arrival = arrival.unwrap_or(header.arrival);
                 header

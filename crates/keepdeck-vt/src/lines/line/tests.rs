@@ -1,8 +1,103 @@
+use std::sync::Arc;
+
 use super::items::Items;
-use super::{layout, rows_at, Encoded, LineHeader, LinePrefix, LineText, Palette, Shape};
+use super::{
+    encode, layout, rows_at, Encoded, LineHeader, LinePrefix, LineText, Palette, Scratch, Shape,
+    Sink,
+};
 use crate::lines::block::{Builder, Input};
+use crate::lines::style::put_style_count;
 use crate::lines::tests::{assert_rows, printed, shown_rows};
-use crate::{Cell, Row};
+use crate::{Cell, CellFlags, Row, TermColor};
+
+fn full_encode_style_writes(rows: &[Row]) -> usize {
+    let mut text = Vec::new();
+    let mut runs = Vec::new();
+    let mut layout = Vec::new();
+    let before = put_style_count();
+    let _header = encode(
+        rows,
+        Sink {
+            text: &mut text,
+            runs: &mut runs,
+            layout: &mut layout,
+        },
+        Some(&mut |_| 0),
+    );
+    put_style_count() - before
+}
+
+fn run_link_rows() -> Vec<Row> {
+    printed(b"\x1b]8;;https://e/x\x1b\\ab\x1b]8;;\x1b\\", 4, 20)
+}
+
+fn gap_link_rows() -> Vec<Row> {
+    let top = printed(b"abc", 4, 20);
+    let mut cells = top[0].cells().to_vec();
+    assert_eq!(cells.len(), 4);
+    cells[3] = Cell::new(
+        Cell::EMPTY,
+        TermColor::Default,
+        TermColor::Default,
+        CellFlags::default(),
+        None,
+        Some(Arc::from("https://e/x")),
+    );
+    let bottom = printed("中".as_bytes(), 4, 20);
+    let mut bottom_cells = bottom[0].cells().to_vec();
+    assert!(bottom_cells[0].is_wide());
+    assert!(bottom_cells[1].is_spacer());
+    bottom_cells.truncate(2);
+    vec![Row::of(cells, false), Row::of(bottom_cells, true)]
+}
+
+#[test]
+fn scratch_text_does_not_serialize_a_run_style() {
+    let rows = run_link_rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].cells()[0].hyperlink(), Some("https://e/x"));
+    assert_eq!(rows[0].cells()[1].hyperlink(), Some("https://e/x"));
+
+    let mut scratch = Scratch::default();
+    let before = put_style_count();
+    let text = scratch.text(&rows);
+    let writes = put_style_count() - before;
+    assert_eq!(text.text(), "ab");
+    assert_eq!(writes, 0, "Scratch::text serialized {writes} run style(s)");
+    assert!(full_encode_style_writes(&rows) >= 1);
+}
+
+#[test]
+fn scratch_text_does_not_serialize_a_gap_style() {
+    let rows = gap_link_rows();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows[0].cells()[0..3]
+            .iter()
+            .map(|cell| cell.base())
+            .collect::<String>(),
+        "abc"
+    );
+    assert_eq!(rows[0].cells()[3].hyperlink(), Some("https://e/x"));
+    assert!(!rows[0].cells()[3].has_content());
+    assert!(rows[0].cells()[0..3]
+        .iter()
+        .all(|cell| cell.hyperlink().is_none()));
+    assert!(rows[1].wrapped());
+    assert_eq!(rows[1].cells()[0].base(), '中');
+    assert_eq!(rows[1].cells()[0].hyperlink(), None);
+    assert!(rows[1].cells()[1].is_spacer());
+    assert!(!rows[1].cells()[1].has_content());
+    assert_eq!(rows[1].cells()[1].hyperlink(), None);
+
+    let mut scratch = Scratch::default();
+    let before = put_style_count();
+    let text = scratch.text(&rows);
+    let writes = put_style_count() - before;
+    assert_eq!(text.text(), "abc中");
+    assert_eq!(writes, 0, "Scratch::text serialized {writes} gap style(s)");
+    assert!(full_encode_style_writes(&rows) >= 1);
+}
 
 fn words(values: &[u32]) -> Vec<u8> {
     values
