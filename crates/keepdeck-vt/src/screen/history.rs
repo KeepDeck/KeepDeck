@@ -199,15 +199,14 @@ impl Screen {
         self.fit();
     }
 
-    /// Before a resize that changes the width or grows the screen: the
-    /// newest stored lines, at most as many as the screen has rows, come
-    /// back to the ring at the width they are laid out at, to be reflowed
-    /// with it; `saved`, a ring index, moves down with the ring. When
-    /// `continuation_only`, only the continuation chain into the ring's
-    /// first row comes back and the closed history stays in the store. It
-    /// is not called when only the height shrinks at the same width.
-    /// Returns the rows each pulled line counts against the limit, by
-    /// number.
+    /// Before a resize that changes the width: the newest stored lines, at
+    /// most as many as the screen has rows, come back to the ring at the
+    /// width they are laid out at, to be reflowed with it; `saved`, a ring
+    /// index, moves down with the ring. When `continuation_only` (a width
+    /// change that does not grow the height), only the continuation chain
+    /// into the ring's first row comes back and the closed history stays in
+    /// the store. A resize that changes only the height does not call it.
+    /// Returns the rows each pulled line counts against the limit, by number.
     pub(super) fn pull_back(
         &mut self,
         rows: usize,
@@ -241,16 +240,13 @@ impl Screen {
 
     /// Takes whole lines from the store's tail until they give at least
     /// `need` rows at its current width, above the ring. Adds their rows to
-    /// `saved`; their arrivals go before the older-numbered ones already in
-    /// `arrivals`. Returns the rows actually taken.
-    pub(super) fn pull_needed(
-        &mut self,
-        need: usize,
-        saved: &mut usize,
-        arrivals: &mut Vec<Arrival>,
-    ) -> usize {
+    /// `saved`; returns the pulled lines' arrivals in order and the rows
+    /// actually taken. On every call path no arrivals were pulled before
+    /// this: a continuation-only pull keeps none, and height growth pulls
+    /// from the store only here.
+    pub(super) fn pull_needed(&mut self, need: usize, saved: &mut usize) -> (Vec<Arrival>, usize) {
         let Some(store) = &mut self.store else {
-            return 0;
+            return (Vec::new(), 0);
         };
         let mut pulled = Vec::new();
         let mut rows = 0;
@@ -261,13 +257,7 @@ impl Screen {
             rows += line.rows.len();
             pulled.push(line);
         }
-        let (earlier, obtained) = self.adopt_pulled(pulled, saved);
-        if !earlier.is_empty() {
-            let mut merged = earlier;
-            merged.append(arrivals);
-            *arrivals = merged;
-        }
-        obtained
+        self.adopt_pulled(pulled, saved)
     }
 
     /// Fronts the ring with lines `pulled` newest first, and counts their

@@ -4,7 +4,9 @@
 //! growing the height, only a continuation chain into the ring comes back
 //! before reflow, and a widening takes whole stored lines after it only for
 //! the rows it lacks. When only the height grows, history rows are pulled
-//! only as far as the taller screen returns them above the cursor. When only
+//! only as far as the taller screen returns them above the cursor; a mixed
+//! resize keeps the old ring path, taking up to `rows` newest stored lines
+//! before reflow and handling a wider reflow's shortage after it. When only
 //! the height shrinks at the same width, no stored lines come back. The
 //! lines above the screen go back to the store after.
 
@@ -35,45 +37,28 @@ impl Screen {
         }
         let mut ybase = self.history();
         let mut pulled = 0;
+        let store_rows = if grow_height {
+            self.store.as_ref().map_or(0, |store| store.rows_at(cols))
+        } else {
+            0
+        };
         let mut height_need = 0;
         if rows > old_rows {
-            if grow_height {
-                for _ in old_rows..rows {
-                    let lines = self.ring.lines.len();
-                    if lines < rows + ybase {
-                        if lines <= ybase + self.y + pulled + 1 {
-                            if ybase > 0 {
-                                // One row comes back from the ring's history.
-                                ybase -= 1;
-                                pulled += 1;
-                            } else if self
-                                .store
-                                .as_ref()
-                                .is_some_and(|store| store.rows_at(cols) > height_need as u64)
-                            {
-                                // and one from the stored history, taken after.
-                                height_need += 1;
-                                pulled += 1;
-                            } else {
-                                self.ring.lines.push_back(Row::new(cols, &null, false));
-                            }
-                        } else {
-                            self.ring.lines.push_back(Row::new(cols, &null, false));
-                        }
-                    }
-                }
-            } else {
-                for _ in old_rows..rows {
-                    let lines = self.ring.lines.len();
-                    if lines < rows + ybase {
-                        if ybase > 0 && lines <= ybase + self.y + pulled + 1 {
-                            // No line below the cursor: one comes back from the
-                            // history.
-                            ybase -= 1;
-                            pulled += 1;
-                        } else {
-                            self.ring.lines.push_back(Row::new(cols, &null, false));
-                        }
+            for _ in old_rows..rows {
+                let lines = self.ring.lines.len();
+                if lines < rows + ybase {
+                    if ybase > 0 && lines <= ybase + self.y + pulled + 1 {
+                        // No line below the cursor: one comes back from the
+                        // ring's history.
+                        ybase -= 1;
+                        pulled += 1;
+                    } else if lines <= self.y + pulled + 1 && (height_need as u64) < store_rows {
+                        // One comes from the stored history, taken after the
+                        // ring's rows.
+                        height_need += 1;
+                        pulled += 1;
+                    } else {
+                        self.ring.lines.push_back(Row::new(cols, &null, false));
                     }
                 }
             }
@@ -120,10 +105,9 @@ impl Screen {
             if let Some(store) = &mut self.store {
                 store.set_width(cols);
             }
-            let obtained = self.pull_needed(need, &mut saved, &mut arrivals);
+            let (pulled_arrivals, obtained) = self.pull_needed(need, &mut saved);
+            arrivals = pulled_arrivals;
             need.saturating_sub(obtained)
-        } else if widen || grow_height {
-            0
         } else {
             need
         };
@@ -133,6 +117,7 @@ impl Screen {
                 self.ring.lines.push_back(Row::new(cols, &null, false));
             }
         }
+        // Rows pulled in front are already in `saved`; removed rows follow.
         saved = saved.saturating_sub(larger.removed);
         if cols < old_cols {
             for row in &mut self.ring.lines {

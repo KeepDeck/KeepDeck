@@ -10,6 +10,8 @@ use super::Screen;
 use crate::lines::wrapped_len;
 use crate::{Cell, Row};
 
+/// The rows a wider reflow removed, and how many were past the rows the
+/// ring had above the screen.
 #[derive(Default)]
 pub(super) struct Larger {
     pub(super) removed: usize,
@@ -19,7 +21,10 @@ pub(super) struct Larger {
 impl Screen {
     /// Rewraps the held lines from `old_cols` to `cols` columns; the height
     /// is already `rows`, the lines still `old_cols` wide when narrowing.
-    /// `saved`, the saved cursor's ring index, moves with its line.
+    /// `saved`, the saved cursor's ring index, moves with the rows when
+    /// narrowing. A widening reports the rows removed and the shortage past
+    /// the rows above the screen; its caller pulls that shortage and adjusts
+    /// `saved` after the front-added rows.
     pub(super) fn reflow(
         &mut self,
         old_cols: usize,
