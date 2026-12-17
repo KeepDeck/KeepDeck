@@ -583,7 +583,7 @@ fn width_one_lays_a_wide_unit_in_one_cell_and_its_lost_column_below() {
 }
 
 /// The rows line `line` is shown in.
-fn shown_rows(em: &VtEmulator, line: u64) -> Vec<Row> {
+pub(super) fn shown_rows(em: &VtEmulator, line: u64) -> Vec<Row> {
     let view = em.view();
     (0..view.held())
         .filter(|&at| view.rows(at..at + 1).all(|row| row.id.line == LineNo(line)))

@@ -1,7 +1,7 @@
 use super::items::Items;
 use super::{layout, rows_at, Encoded, LineHeader, LinePrefix, LineText, Palette, Shape};
 use crate::lines::block::Builder;
-use crate::lines::tests::{assert_rows, printed};
+use crate::lines::tests::{assert_rows, printed, shown_rows};
 use crate::{Cell, Row};
 
 fn words(values: &[u32]) -> Vec<u8> {
@@ -414,13 +414,7 @@ fn encoded_line_bytes_and_hash_match_the_format() {
 
     let mut em = crate::lines::tests::emulator(80, 8, 100, "aकोःb\r\n".as_bytes());
     em.resize(2, 8);
-    let narrow: Vec<Row> = {
-        let view = em.view();
-        view.rows(0..view.held())
-            .filter(|row| row.id.line.0 == 0)
-            .map(|row| row.row.into_owned())
-            .collect()
-    };
+    let narrow = shown_rows(&em, 0);
     assert_eq!(narrow.len(), 3);
     with_encoded(&narrow, |header, line, shape, _| {
         assert_eq!(line.text, "aकोःb");
@@ -450,4 +444,42 @@ fn encoded_line_bytes_and_hash_match_the_format() {
     assert_eq!(red.2, green.2);
     assert_eq!(red.0, 0x067d_6dfb_28e8_17d6);
     assert_eq!(green.0, 0x1b89_6ff6_36fe_89b5);
+}
+
+#[test]
+fn encoded_background_empties_and_continues_hashes_match() {
+    let rows = printed(b"a\x1b[44m\x1b[K", 4, 20);
+    with_encoded(&rows, |header, line, shape, _| {
+        assert_eq!(line.text, "a   ");
+        assert_eq!(line.layout, [1, 0, 3]);
+        assert_eq!(line.runs, [1, 3, 0]);
+        assert_eq!(
+            (
+                shape.cells(),
+                shape.has_unit(),
+                header.width,
+                header.continues
+            ),
+            (4, false, 4, false)
+        );
+        assert_eq!(header.hash, 0x072f_3c55_acb4_f960);
+    });
+
+    let mut continued = rows;
+    continued[0].set_wrapped(true);
+    with_encoded(&continued, |header, line, shape, _| {
+        assert_eq!(line.text, "a   ");
+        assert_eq!(line.layout, [1, 0, 3]);
+        assert_eq!(line.runs, [1, 3, 0]);
+        assert_eq!(
+            (
+                shape.cells(),
+                shape.has_unit(),
+                header.width,
+                header.continues
+            ),
+            (4, false, 4, true)
+        );
+        assert_eq!(header.hash, 0x072f_3d55_acb4_fb13);
+    });
 }
