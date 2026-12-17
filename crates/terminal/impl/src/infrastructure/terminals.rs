@@ -50,6 +50,7 @@ mod shown;
 
 use std::collections::BTreeMap;
 use std::io;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, Once, PoisonError};
@@ -273,6 +274,19 @@ impl Terminals {
         clipboard: Arc<dyn Clipboard>,
         out: impl Fn(SessionId, Out) + Send + Sync + 'static,
     ) -> io::Result<Terminals> {
+        Self::new_with_history(theme, history, clipboard, out, None)
+    }
+
+    /// Like [`Terminals::new`], with the ready history run path when the
+    /// owner prepared it before this instance existed. The path is handed
+    /// only to the history worker, not retained by the terminals.
+    pub fn new_with_history(
+        theme: TerminalTheme,
+        history: usize,
+        clipboard: Arc<dyn Clipboard>,
+        out: impl Fn(SessionId, Out) + Send + Sync + 'static,
+        history_path: Option<PathBuf>,
+    ) -> io::Result<Terminals> {
         let table = Arc::new(Mutex::new(Table {
             feeders: BTreeMap::new(),
             released: Vec::new(),
@@ -298,7 +312,7 @@ impl Terminals {
             table,
             common: Common {
                 theme,
-                packer: Arc::new(Packer::start()?),
+                packer: Arc::new(Packer::start_with_history(history_path)?),
                 out: Arc::new(out),
                 clipboard,
                 shown,
@@ -307,6 +321,16 @@ impl Terminals {
             gesture: Mutex::new(Some(gesture)),
             stop: Once::new(),
         })
+    }
+
+    /// Publishes the ready history run path to the one history worker once,
+    /// waking it even with no work. A closing or closed terminals instance
+    /// rejects it, as does a repeated publication.
+    pub fn publish_history(&self, path: PathBuf) -> bool {
+        if self.common.closing.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.common.packer.publish_history(path)
     }
 
     /// Opens `session`'s terminal: a screen of `grid`, alive, its PTY `pty`

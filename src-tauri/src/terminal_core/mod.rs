@@ -189,15 +189,31 @@ impl TerminalCore {
         display: Box<dyn WindowDisplay>,
         cell_to: Box<CellSink>,
     ) -> TerminalCore {
+        let window: Arc<Mutex<Option<Window>>> = Arc::default();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let ready_window = Arc::downgrade(&window);
+        let ready_shutdown = Arc::clone(&shutdown);
+        let history = history_owner::HistoryOwner::new(move |path| {
+            let Some(window) = ready_window.upgrade() else {
+                return;
+            };
+            let window = lock(&window);
+            if ready_shutdown.load(Ordering::SeqCst) {
+                return;
+            }
+            if let Some(window) = &*window {
+                let _ = window.terminals.publish_history(path);
+            }
+        });
         TerminalCore {
             sessions,
             clipboard,
             display: Arc::from(display),
             cell_to: Arc::from(cell_to),
-            window: Arc::default(),
+            window,
             frozen: Arc::default(),
-            history: history_owner::HistoryOwner::new(),
-            shutdown: Arc::new(AtomicBool::new(false)),
+            history,
+            shutdown,
         }
     }
 
@@ -264,11 +280,13 @@ impl TerminalCore {
             }
             None => {
                 let facts = Arc::new(Mutex::new(facts));
-                let terminals = Terminals::new(
+                let history_path = self.history.ready_path();
+                let terminals = Terminals::new_with_history(
                     theme,
                     HISTORY_ROWS,
                     Arc::clone(&self.clipboard),
                     outlet(Arc::clone(&facts)),
+                    history_path,
                 )
                 .map_err(|_| Unclaimed::NoThread)?;
                 for by in lock(&self.frozen).reasons() {

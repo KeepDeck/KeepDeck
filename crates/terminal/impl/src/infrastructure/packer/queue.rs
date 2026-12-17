@@ -14,8 +14,14 @@
 //! still-waiting item and returns its ownership to the caller for finishing
 //! outside the lock. The worker's pop removes the key under the same lock,
 //! so operations after execution starts see only a stale key.
+//!
+//! The ready history run path is a separate one-shot side publication in
+//! the same locked state, not queued data and not part of any budget: it is
+//! delivered to the worker once, waking a sleeping worker, and ignoring
+//! closed or repeated publications. It does not reorder or alter work.
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, PoisonError};
 
 use crate::domain::packing::Sender;
@@ -41,6 +47,23 @@ struct Entry<T> {
     item: T,
 }
 
+/// One-shot history-path side publication, outside the work queues.
+enum HistorySlot {
+    /// No path has been published yet.
+    Unpublished,
+    /// The path is waiting for the worker to take it.
+    Published(PathBuf),
+    /// The worker already took the path; repeated publications are stale.
+    Taken,
+}
+
+/// What the worker receives from the queue: admitted work, or the one-shot
+/// ready history path in between work.
+pub(super) enum QueueEvent<T> {
+    Work(T),
+    History(PathBuf),
+}
+
 struct Gate<T> {
     visible: VecDeque<Entry<T>>,
     background: VecDeque<Entry<T>>,
@@ -48,15 +71,20 @@ struct Gate<T> {
     sleeping: bool,
     /// No more items will be accepted; accepted items still drain first.
     closed: bool,
+    history: HistorySlot,
 }
 
 impl<T> Gate<T> {
-    fn new() -> Self {
+    fn new(history: Option<PathBuf>) -> Self {
         Self {
             visible: VecDeque::new(),
             background: VecDeque::new(),
             sleeping: false,
             closed: false,
+            history: match history {
+                Some(path) => HistorySlot::Published(path),
+                None => HistorySlot::Unpublished,
+            },
         }
     }
 
@@ -137,8 +165,12 @@ impl<T> Default for Queue<T> {
 
 impl<T> Queue<T> {
     pub(super) fn new() -> Self {
+        Self::with_history(None)
+    }
+
+    pub(super) fn with_history(history: Option<PathBuf>) -> Self {
         Self {
-            gate: Mutex::new(Gate::new()),
+            gate: Mutex::new(Gate::new(history)),
             wake: Condvar::new(),
         }
     }
@@ -148,6 +180,22 @@ impl<T> Queue<T> {
             gate.sleeping = false;
             self.wake.notify_one();
         }
+    }
+
+    /// Publishes the ready history run path once, waking a sleeping worker
+    /// even when no work is queued. A closed queue, or one that already had
+    /// a path published or taken, rejects the repeated path; the rejected
+    /// path is dropped after the queue lock is released.
+    pub(super) fn publish_history(&self, path: PathBuf) -> bool {
+        let mut gate = lock(&self.gate);
+        if gate.closed || !matches!(&gate.history, HistorySlot::Unpublished) {
+            drop(gate);
+            drop(path);
+            return false;
+        }
+        gate.history = HistorySlot::Published(path);
+        self.wake_if_sleeping(&mut *gate);
+        true
     }
 
     /// Accepts unkeyed `item` (packing) at `priority` without waiting for
@@ -217,17 +265,27 @@ impl<T> Queue<T> {
         entry.map(|entry| entry.item)
     }
 
-    /// The next admitted item, waiting without polling while work is absent.
-    /// A closed queue with no items returns `None`; accepted items are always
-    /// drained first. The lock is released before the item is returned and
-    /// the key leaves the waiting queue with it.
-    pub(super) fn pop(&self) -> Option<T> {
+    /// The next admitted item or the one-shot ready history path, waiting
+    /// without polling while neither is present. A closed queue with no
+    /// items and no pending history returns `None`; accepted items are
+    /// always drained first. The lock is released before the result is
+    /// returned and the key leaves the waiting queue with work.
+    pub(super) fn pop(&self) -> Option<QueueEvent<T>> {
         let mut gate = lock(&self.gate);
         loop {
+            if matches!(&gate.history, HistorySlot::Published(_)) {
+                let HistorySlot::Published(path) =
+                    std::mem::replace(&mut gate.history, HistorySlot::Taken)
+                else {
+                    unreachable!("history was just checked as published")
+                };
+                gate.sleeping = false;
+                return Some(QueueEvent::History(path));
+            }
             if let Some(entry) = gate.next() {
                 gate.sleeping = false;
                 let Entry { item, .. } = entry;
-                return Some(item);
+                return Some(QueueEvent::Work(item));
             }
             if gate.closed {
                 gate.sleeping = false;

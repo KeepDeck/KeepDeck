@@ -17,17 +17,45 @@ mod queue;
 
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 use keepdeck_vt::{pack, PackJob, Packed};
 
 use self::budget::Budget;
-use self::queue::{Priority, Queue};
+use self::queue::{Priority, Queue, QueueEvent};
 use crate::domain::packing::{Reservation, Sender as PackingSender};
 
 /// A job, and what takes its result.
 type Job = (PackJob, Box<dyn FnOnce(Packed) + Send>);
+
+/// The one worker's state: the queue it draws from and the ready run path
+/// handed over once by the instance owner; file work in the next step reads
+/// that path here on the worker thread.
+struct Worker {
+    queue: Arc<Queue<Job>>,
+    history: Option<PathBuf>,
+}
+
+impl Worker {
+    fn run(mut self) {
+        while let Some(event) = self.queue.pop() {
+            match event {
+                QueueEvent::Work((job, reply)) => {
+                    // One that panics loses its reply: its block stays
+                    // unpacked, and the jobs after it go on.
+                    let _ = panic::catch_unwind(AssertUnwindSafe(|| reply(pack(&job))));
+                }
+                QueueEvent::History(path) => {
+                    if self.history.is_none() {
+                        self.history = Some(path);
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// The packer's thread; dropping it ends the thread once the jobs sent
 /// before are packed.
@@ -53,24 +81,34 @@ impl Drop for Reserved {
 }
 
 impl Packer {
-    /// Starts the thread; an error if it does not start.
+    /// Starts the thread with no history path yet; an error if it does
+    /// not start.
     pub fn start() -> io::Result<Packer> {
-        let queue = Arc::new(Queue::new());
-        let worker = Arc::clone(&queue);
+        Self::start_with_history(None)
+    }
+
+    /// Starts the thread with the ready run path, if the owner prepared it
+    /// before the terminals were created.
+    pub(crate) fn start_with_history(history: Option<PathBuf>) -> io::Result<Packer> {
+        let queue = Arc::new(Queue::with_history(history));
+        let worker = Worker {
+            queue: Arc::clone(&queue),
+            history: None,
+        };
         let thread = thread::Builder::new()
             .name("keepdeck-terminal-history-packer".into())
-            .spawn(move || {
-                while let Some((job, reply)) = worker.pop() {
-                    // One that panics loses its reply: its block stays
-                    // unpacked, and the jobs after it go on.
-                    let _ = panic::catch_unwind(AssertUnwindSafe(|| reply(pack(&job))));
-                }
-            })?;
+            .spawn(move || worker.run())?;
         Ok(Packer {
             queue,
             thread: Some(thread),
             budget: Arc::new(Budget::default()),
         })
+    }
+
+    /// Publishes the ready run path to the one worker once, waking it even
+    /// when no work waits. Closed or repeated publication is rejected.
+    pub(crate) fn publish_history(&self, path: PathBuf) -> bool {
+        self.queue.publish_history(path)
     }
 
     /// Registers the wake address for the exact live sender pair. A wake

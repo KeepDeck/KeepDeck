@@ -1,7 +1,9 @@
 //! The owner of the per-instance history directory state. Preparation runs
 //! once on a blocking thread; state transitions happen under a short lock,
 //! never around file I/O, joins or cleanup. A late success after shutdown is
-//! closed in the same background thread without publication.
+//! closed in the same background thread without publication. The ready run
+//! path is published once to the supplied owner callback outside the lock;
+//! the held directory itself stays here.
 
 use std::fs;
 use std::io;
@@ -23,19 +25,25 @@ struct Slot {
     started: bool,
 }
 
+/// Called once with the published run path after Ready is entered; never
+/// called for Unavailable or after shutdown.
+type ReadySink = Arc<dyn Fn(PathBuf) + Send + Sync>;
+
 /// Shared owner stored in [`super::TerminalCore`].
 #[derive(Clone)]
 pub(crate) struct HistoryOwner {
     slot: Arc<Mutex<Slot>>,
+    ready: ReadySink,
 }
 
 impl HistoryOwner {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(ready: impl Fn(PathBuf) + Send + Sync + 'static) -> Self {
         Self {
             slot: Arc::new(Mutex::new(Slot {
                 state: HistoryState::Unavailable,
                 started: false,
             })),
+            ready: Arc::new(ready),
         }
     }
 
@@ -84,12 +92,14 @@ impl HistoryOwner {
 
     fn finish_prepare(&self, result: Result<HistoryDir, history_dir::Error>) {
         let mut late = None;
+        let mut published = None;
         let mut failure = None;
         {
             let mut slot = self.lock();
             match result {
                 Ok(dir) => {
                     if matches!(&slot.state, HistoryState::Preparing) {
+                        published = Some(dir.path().to_path_buf());
                         slot.state = HistoryState::Ready(dir);
                     } else {
                         late = Some(dir);
@@ -108,6 +118,20 @@ impl HistoryOwner {
         }
         if let Some(error) = failure {
             log::warn!("terminal history unavailable: {error:?}");
+        }
+        if let Some(path) = published {
+            let ready: &(dyn Fn(PathBuf) + Send + Sync) = self.ready.as_ref();
+            ready(path);
+        }
+    }
+
+    /// The ready run directory's path, cloned for handing to terminals; the
+    /// directory owner remains here. None before Ready or after shutdown.
+    pub(crate) fn ready_path(&self) -> Option<PathBuf> {
+        let slot = self.lock();
+        match &slot.state {
+            HistoryState::Ready(dir) => Some(dir.path().to_path_buf()),
+            _ => None,
         }
     }
 
