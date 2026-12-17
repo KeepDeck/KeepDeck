@@ -1,7 +1,7 @@
-use super::super::super::tests::{line_texts, row_of};
-use super::{packed_store, real_refusal};
+use super::super::super::tests::line_texts;
+use super::{changed_reprint, packed_store, real_refusal};
 use crate::lines::tests::pack_all;
-use crate::lines::{Closed, LineStore};
+use crate::lines::LineStore;
 use crate::{Finished, Reserve};
 
 fn assert_made_absent(store: &LineStore, made: u64) {
@@ -17,22 +17,6 @@ fn assert_made_absent(store: &LineStore, made: u64) {
             .any(|block| block.made == made),
         "the old block is not pending"
     );
-}
-
-fn reprint_changed(store: &mut LineStore, changed: u64, replacement: u64) {
-    store.set_aside(256);
-    for number in 0..256 {
-        let rows = if number == changed {
-            vec![row_of(replacement)]
-        } else {
-            vec![row_of(number)]
-        };
-        store.push(&rows, 256 + number, None);
-    }
-    assert!(matches!(
-        store.close_frame(10),
-        Closed::Matched { next: 256, .. }
-    ));
 }
 
 #[test]
@@ -116,8 +100,10 @@ fn late_refusal_after_a_changed_reprint_is_stale_and_the_replacement_is_issued()
     let old_made = first_identity.made;
     let refusal = real_refusal(&job);
 
-    reprint_changed(&mut store, 15, 999);
-    reprint_changed(&mut reference, 15, 999);
+    store.set_aside(256);
+    reference.set_aside(256);
+    changed_reprint(&mut store);
+    changed_reprint(&mut reference);
     assert_made_absent(&store, old_made);
     assert!(!store.has_pending());
     assert_eq!(store.blocks.len(), 1);

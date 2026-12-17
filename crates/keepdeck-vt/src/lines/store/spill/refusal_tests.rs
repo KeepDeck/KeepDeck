@@ -25,6 +25,21 @@ fn real_refusal(job: &SpillJob) -> Refusal {
     refusal
 }
 
+fn changed_reprint(store: &mut LineStore) {
+    for number in 0..256 {
+        let rows = if number == 15 {
+            vec![row_of(999)]
+        } else {
+            vec![row_of(number)]
+        };
+        store.push(&rows, 256 + number, None);
+    }
+    assert!(matches!(
+        store.close_frame(10),
+        Closed::Matched { next: 256, .. }
+    ));
+}
+
 #[test]
 fn permanent_refusal_skips_the_block_and_keeps_cancel_repeatable() {
     let mut store = packed_store(512);
@@ -429,18 +444,7 @@ fn refusal_in_pending_is_replaced_by_a_changed_reprint_with_a_new_made() {
     assert!(store.pending.as_ref().expect("the pending block").blocks[0].refused());
     store.check().expect("the pending store is valid");
 
-    for number in 0..256 {
-        let rows = if number == 15 {
-            vec![row_of(999)]
-        } else {
-            vec![row_of(number)]
-        };
-        store.push(&rows, 256 + number, None);
-    }
-    assert!(matches!(
-        store.close_frame(10),
-        Closed::Matched { next: 256, .. }
-    ));
+    changed_reprint(&mut store);
     assert!(!store.has_pending());
     assert_eq!(store.blocks.len(), 1);
     let block = &store.blocks[0];

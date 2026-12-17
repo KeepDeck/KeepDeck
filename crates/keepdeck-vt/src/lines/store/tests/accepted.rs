@@ -1,13 +1,12 @@
-use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use super::{cached, line_texts, row_of, store_of};
+use super::{assert_same_rows_from, cached, line_texts, row_of, scanned, store_of};
 use crate::lines::block::tests::{
     assert_recorded_arrival, corrupt, packed_bytes, packed_owner, plain_headers, recorded_of,
     Corruption,
 };
 use crate::lines::tests::{pack_all, printed};
-use crate::lines::{LineStore, Toward};
+use crate::lines::LineStore;
 use crate::record::prepare_spill;
 use crate::{Finished, Reserve};
 
@@ -75,58 +74,6 @@ fn expected_lines(start: u64) -> Vec<(u64, String)> {
     (start..=255)
         .map(|number| (number, format!("{number:03}abcde")))
         .collect()
-}
-
-fn scanned(store: &mut LineStore) -> Vec<(u64, String)> {
-    let mut texts = Vec::new();
-    let _ = store.scan(0, Toward::Newer, &mut |line, text| {
-        texts.push((line.0, text.text().to_string()));
-        ControlFlow::Continue(())
-    });
-    texts
-}
-
-fn assert_same_rows_from(left: &LineStore, right: &LineStore, width: usize) {
-    let mut left_rows = Vec::new();
-    let mut left_starts = Vec::new();
-    let mut right_rows = Vec::new();
-    let mut right_starts = Vec::new();
-    let mut left_walk = left.rows_from(0, width);
-    let mut right_walk = right.rows_from(0, width);
-    let (mut left_from, mut right_from) = (0, 0);
-    loop {
-        let left_next = left_walk.next_line(&mut left_rows, &mut left_starts);
-        let right_next = right_walk.next_line(&mut right_rows, &mut right_starts);
-        assert_eq!(left_next, right_next, "rows_from next at width {width}");
-        assert_eq!(
-            left_rows[left_from..].len(),
-            right_rows[right_from..].len(),
-            "rows_from row count at width {width}"
-        );
-        for (left_row, right_row) in left_rows[left_from..].iter().zip(&right_rows[right_from..]) {
-            assert_eq!(
-                left_row.cells(),
-                right_row.cells(),
-                "row cells at width {width}"
-            );
-            assert_eq!(
-                left_row.wrapped(),
-                right_row.wrapped(),
-                "row wrapped at width {width}"
-            );
-        }
-        assert_eq!(
-            &left_starts[left_from..],
-            &right_starts[right_from..],
-            "rows_from starts at width {width}"
-        );
-        left_from = left_rows.len();
-        right_from = right_rows.len();
-        if left_next.is_none() {
-            assert!(right_next.is_none());
-            break;
-        }
-    }
 }
 
 fn assert_same_reading(

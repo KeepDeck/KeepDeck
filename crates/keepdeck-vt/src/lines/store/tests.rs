@@ -1,11 +1,14 @@
 //! What the store keeps in its cache and its blocks' counts, which only its
 //! own fields show.
 
+use std::ops::ControlFlow;
+
 use super::LineStore;
 use crate::lines::block::tests::{packed_bytes, packed_owner, plain_headers};
 use crate::lines::block::{Counted, BLOCK_LINES};
 use crate::lines::pack::{pack, Unpacked};
 use crate::lines::tests::{printed, styled_store};
+use crate::lines::Toward;
 use crate::record::{
     read_geometry, read_prefix, write_geometry, write_prefix, Descriptor, GeometryLine,
 };
@@ -49,6 +52,54 @@ pub(super) fn line_texts(store: &LineStore, width: usize) -> Vec<(u64, String)> 
         from = rows.len();
     }
     texts
+}
+
+pub(super) fn scanned(store: &mut LineStore) -> Vec<(u64, String)> {
+    let mut texts = Vec::new();
+    let _ = store.scan(0, Toward::Newer, &mut |line, text| {
+        texts.push((line.0, text.text().to_string()));
+        ControlFlow::Continue(())
+    });
+    texts
+}
+
+pub(super) fn assert_same_rows(left: &[Row], right: &[Row], what: &str) {
+    assert_eq!(left.len(), right.len(), "{what}");
+    for (left, right) in left.iter().zip(right) {
+        assert_eq!(left.cells(), right.cells(), "{what}");
+        assert_eq!(left.wrapped(), right.wrapped(), "{what}");
+    }
+}
+
+pub(super) fn assert_same_rows_from(left: &LineStore, right: &LineStore, width: usize) {
+    let mut left_rows = Vec::new();
+    let mut left_starts = Vec::new();
+    let mut right_rows = Vec::new();
+    let mut right_starts = Vec::new();
+    let mut left_walk = left.rows_from(0, width);
+    let mut right_walk = right.rows_from(0, width);
+    let (mut left_from, mut right_from) = (0, 0);
+    loop {
+        let left_next = left_walk.next_line(&mut left_rows, &mut left_starts);
+        let right_next = right_walk.next_line(&mut right_rows, &mut right_starts);
+        assert_eq!(left_next, right_next, "rows_from next at width {width}");
+        assert_same_rows(
+            &left_rows[left_from..],
+            &right_rows[right_from..],
+            &format!("rows_from at width {width}"),
+        );
+        assert_eq!(
+            &left_starts[left_from..],
+            &right_starts[right_from..],
+            "rows_from starts at width {width}"
+        );
+        left_from = left_rows.len();
+        right_from = right_rows.len();
+        if left_next.is_none() {
+            assert!(right_next.is_none());
+            break;
+        }
+    }
 }
 
 pub(super) fn cached(store: &LineStore) -> bool {

@@ -1,59 +1,9 @@
-use std::ops::ControlFlow;
-
-use super::super::super::tests::row_of;
+use super::super::super::tests::{assert_same_rows, assert_same_rows_from, row_of, scanned};
 use super::super::tests::{block_storage, storage_in};
 use super::{packed_store, real_refusal};
 use crate::lines::tests::pack_all;
-use crate::lines::{LineStore, Toward};
-use crate::{Finished, Reserve, Row};
-
-fn scanned(store: &mut LineStore) -> Vec<(u64, String)> {
-    let mut texts = Vec::new();
-    let _ = store.scan(0, Toward::Newer, &mut |line, text| {
-        texts.push((line.0, text.text().to_string()));
-        ControlFlow::Continue(())
-    });
-    texts
-}
-
-fn assert_same_rows(left: &[Row], right: &[Row], what: &str) {
-    assert_eq!(left.len(), right.len(), "{what}");
-    for (left, right) in left.iter().zip(right) {
-        assert_eq!(left.cells(), right.cells(), "{what}");
-        assert_eq!(left.wrapped(), right.wrapped(), "{what}");
-    }
-}
-
-fn assert_same_rows_from(left: &LineStore, right: &LineStore, width: usize) {
-    let mut left_rows = Vec::new();
-    let mut left_starts = Vec::new();
-    let mut right_rows = Vec::new();
-    let mut right_starts = Vec::new();
-    let mut left_walk = left.rows_from(0, width);
-    let mut right_walk = right.rows_from(0, width);
-    let (mut left_from, mut right_from) = (0, 0);
-    loop {
-        let left_next = left_walk.next_line(&mut left_rows, &mut left_starts);
-        let right_next = right_walk.next_line(&mut right_rows, &mut right_starts);
-        assert_eq!(left_next, right_next, "rows_from next at width {width}");
-        assert_same_rows(
-            &left_rows[left_from..],
-            &right_rows[right_from..],
-            &format!("rows_from rows at width {width}"),
-        );
-        assert_eq!(
-            &left_starts[left_from..],
-            &right_starts[right_from..],
-            "rows_from starts at width {width}"
-        );
-        left_from = left_rows.len();
-        right_from = right_rows.len();
-        if left_next.is_none() {
-            assert!(right_next.is_none());
-            break;
-        }
-    }
-}
+use crate::lines::LineStore;
+use crate::{Finished, Reserve};
 
 fn fill_and_issue(store: &mut LineStore, base: u64) -> u64 {
     for number in base..base + 256 {
