@@ -21,18 +21,7 @@ pub(in crate::lines) fn encode(
     let cols = rows.first().map_or(0, |row| row.cells().len());
     let continues = rows.first().is_some_and(Row::wrapped);
     let text_start = sink.text.len();
-    let mut encoder = Encoder {
-        sink,
-        intern,
-        hash: Fnv::new(),
-        at: 0,
-        unit: false,
-        last_at: 0,
-        empties: None,
-        run: None,
-        run_end: 0,
-        style: Vec::new(),
-    };
+    let mut encoder = Encoder::new(sink, intern);
     let last = rows.len().saturating_sub(1);
     let mut gap: Option<(usize, &Cell)> = None;
     // The cells that start the rows ahead which a cut unit holds as its
@@ -89,28 +78,7 @@ pub(in crate::lines) fn encode(
         }
         gap = (i < last && end < cols).then(|| (cols - end, &cells[end]));
     }
-    encoder.end_empties();
-    encoder.end_run();
-    let Encoder {
-        sink,
-        mut hash,
-        at,
-        unit,
-        ..
-    } = encoder;
-    let text = &sink.text[text_start..];
-    hash.write(b"T");
-    hash.number(text.len() as u64);
-    hash.write(text);
-    hash.write(&[b'C', u8::from(continues)]);
-    LineHeader {
-        cells: pack_cells(at, unit),
-        width: cols as u16,
-        arrival: rows.len() as u32,
-        rows: 0,
-        continues,
-        hash: hash.finish(),
-    }
+    encoder.finish(text_start, cols, continues, rows.len() as u32)
 }
 
 /// The state of one line's encoding.
@@ -134,7 +102,53 @@ struct Encoder<'i, 's, 'r> {
     style: Vec<u8>,
 }
 
-impl<'r> Encoder<'_, '_, 'r> {
+impl<'i, 's, 'r> Encoder<'i, 's, 'r> {
+    fn new(sink: Sink<'s>, intern: &'i mut dyn FnMut(&[u8]) -> u32) -> Self {
+        Self {
+            sink,
+            intern,
+            hash: Fnv::new(),
+            at: 0,
+            unit: false,
+            last_at: 0,
+            empties: None,
+            run: None,
+            run_end: 0,
+            style: Vec::new(),
+        }
+    }
+
+    fn finish(
+        mut self,
+        text_start: usize,
+        width: usize,
+        continues: bool,
+        arrival: u32,
+    ) -> LineHeader {
+        self.end_empties();
+        self.end_run();
+        let Encoder {
+            sink,
+            mut hash,
+            at,
+            unit,
+            ..
+        } = self;
+        let text = &sink.text[text_start..];
+        hash.write(b"T");
+        hash.number(text.len() as u64);
+        hash.write(text);
+        hash.write(&[b'C', u8::from(continues)]);
+        LineHeader {
+            cells: pack_cells(at, unit),
+            width: width as u16,
+            arrival,
+            rows: 0,
+            continues,
+            hash: hash.finish(),
+        }
+    }
+
     fn exception(&mut self, kind: u8, value: u64) {
         let at = self.at;
         put_varint(self.sink.layout, u64::from(at - self.last_at));
