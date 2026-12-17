@@ -11,8 +11,8 @@ use std::ops::{ControlFlow, Range};
 
 use super::Screen;
 use crate::lines::{
-    given_len, Closed, Finished, LineStore, LineText, Pulled, Receipt, Refusal, Reserve, Scratch,
-    SpillJob, PIECE,
+    given_len, Closed, Finished, LineStore, LineText, Pulled, ReadJob, Receipt, Refusal, Reserve,
+    Scratch, SpillJob, PIECE,
 };
 use crate::{Cell, LineNo, PackJob, Packed, Row, RowId, ShownRow, Toward};
 
@@ -576,6 +576,19 @@ impl Screen {
         match &mut self.store {
             Some(store) => store.cancel_spill(job),
             None => Finished::Stale,
+        }
+    }
+
+    /// An accepted record to read (`LineStore::take_read_job`).
+    pub(crate) fn take_read_job(&mut self, reserve: Reserve) -> Option<ReadJob> {
+        self.store.as_mut()?.take_read_job(reserve)
+    }
+
+    /// Cancels a read job (`LineStore::cancel_read`).
+    pub(crate) fn cancel_read(&mut self, job: ReadJob) -> bool {
+        match &mut self.store {
+            Some(store) => store.cancel_read(job),
+            None => false,
         }
     }
 

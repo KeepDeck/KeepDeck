@@ -20,8 +20,8 @@ use std::ops::ControlFlow;
 
 use crate::{
     Changes, Colors, CursorShape, CursorState, Fact, Finished, LineNo, LineText, Modes, MouseEvent,
-    PackJob, Packed, Palette, Receipt, Refusal, RenderView, Reserve, RowId, SpillJob, Toward,
-    Wheel,
+    PackJob, Packed, Palette, ReadJob, Receipt, Refusal, RenderView, Reserve, RowId, SpillJob,
+    Toward, Wheel,
 };
 
 /// What the emulator starts with.
@@ -370,6 +370,27 @@ impl VtEmulator {
     /// release its cell.
     pub fn cancel_spill(&mut self, job: SpillJob) -> Finished {
         self.state.buffers.main_mut().cancel_spill(job)
+    }
+
+    /// One accepted record to read, if the read cell is free, no frame is
+    /// pending and a held fragment carries a record with exactly `reserve`.
+    ///
+    /// The caller must return this job to [`cancel_read`](Self::cancel_read)
+    /// on the same emulator to free the read cell. Dropping the job or a
+    /// copy of it does not free the cell. The reservation must stay unique
+    /// among live owners until every late response from a closed owner is
+    /// impossible; a late cancellation can only clear its own attempt.
+    pub fn take_read_job(&mut self, reserve: Reserve) -> Option<ReadJob> {
+        self.state.buffers.main_mut().take_read_job(reserve)
+    }
+
+    /// Cancels a read job if it is still the one the main history holds.
+    ///
+    /// A matching job frees the read cell even if its block has gone; a
+    /// foreign or repeated cancellation leaves the cell untouched and
+    /// returns `false`. Dropping a job or a copy of it is not cancellation.
+    pub fn cancel_read(&mut self, job: ReadJob) -> bool {
+        self.state.buffers.main_mut().cancel_read(job)
     }
 
     /// Finishes a confirmed spill on the matching held block.

@@ -1,12 +1,12 @@
 use std::ops::ControlFlow;
 
-use super::super::tests::{row_of, store_of};
+use super::super::tests::{fragment_stores, row_of, store_of};
 use crate::lines::block::tests::{packed_bytes, plain_headers, recorded_of};
 use crate::lines::block::{Block, Recorded};
 use crate::lines::line::LineHeader;
 use crate::lines::pack::{pack, unpack};
 use crate::lines::tests::{feed, pack_all};
-use crate::lines::{numbered_emulator, LineStore};
+use crate::lines::{numbered_emulator, Closed, Descriptor, LineStore};
 use crate::record::{check_prepared_spill, prepare_spill, write_geometry, GeometryLine};
 use crate::{Finished, LineNo, Receipt, Reserve, RowId, SpillJob, Toward, VtEmulator};
 
@@ -14,6 +14,20 @@ pub(super) fn pack_emulator(emulator: &mut VtEmulator) {
     while let Some(job) = emulator.take_pack_job() {
         emulator.install_packed(pack(&job));
     }
+}
+
+fn accepted_emulator(reserve: Reserve) -> (VtEmulator, Descriptor) {
+    let mut emulator = numbered_emulator(1300);
+    pack_emulator(&mut emulator);
+    let job = emulator
+        .take_spill_job(reserve, 512)
+        .expect("an eligible spill job");
+    let prepared = prepare_spill(&job).expect("prepared spill");
+    let descriptor = *prepared.parts().descriptor();
+    let receipt = prepared.confirm();
+    drop(job);
+    assert_eq!(emulator.finish_spill(receipt), Finished::Accepted);
+    (emulator, descriptor)
 }
 
 pub(super) fn store_issued(
@@ -408,6 +422,238 @@ fn spill_boundary_counts_trimmed_front_and_end_lines() {
     assert_eq!(job.geometry().len(), 256);
     assert_eq!(job.geometry(), last_geometry.as_slice());
     assert_eq!(store.cancel_spill(job), Finished::Cancelled);
+}
+
+#[test]
+fn read_job_issues_descriptor_blocks_a_second_and_reissues_after_cancel() {
+    let reserve = Reserve {
+        session: 80,
+        generation: 81,
+        id: 82,
+    };
+    let (mut emulator, descriptor) = accepted_emulator(reserve);
+    let job = emulator
+        .take_read_job(reserve)
+        .expect("the accepted record is issued");
+    assert_eq!(job.reserve(), reserve);
+    assert_eq!(job.descriptor(), descriptor);
+    assert!(emulator.take_read_job(reserve).is_none());
+    {
+        let copy = job;
+        assert_eq!(copy.descriptor(), descriptor);
+    }
+    assert!(
+        emulator.take_read_job(reserve).is_none(),
+        "dropping a copy leaves the cell occupied"
+    );
+    assert!(emulator.cancel_read(job));
+    assert!(!emulator.cancel_read(job));
+    let next = emulator
+        .take_read_job(reserve)
+        .expect("the record is issued again");
+    assert_eq!(next.reserve(), reserve);
+    assert_eq!(next.descriptor(), descriptor);
+    assert!(emulator.cancel_read(next));
+}
+
+#[test]
+fn late_copy_and_a_foreign_session_leave_the_new_read_request_in_place() {
+    let reserve = Reserve {
+        session: 1,
+        generation: 2,
+        id: 3,
+    };
+    let (mut first, descriptor) = accepted_emulator(reserve);
+    let old = first.take_read_job(reserve).expect("first read request");
+    assert!(first.cancel_read(old));
+    let fresh = first.take_read_job(reserve).expect("fresh read request");
+    assert!(!first.cancel_read(old), "late copy is stale");
+    assert!(
+        first.take_read_job(reserve).is_none(),
+        "late copy did not clear the fresh request"
+    );
+
+    let foreign_reserve = Reserve {
+        session: 9,
+        generation: 2,
+        id: 3,
+    };
+    let (mut foreign, foreign_descriptor) = accepted_emulator(foreign_reserve);
+    assert_eq!(foreign_descriptor, descriptor);
+    let dummy = foreign
+        .take_read_job(foreign_reserve)
+        .expect("foreign first request");
+    assert!(foreign.cancel_read(dummy));
+    let foreign_job = foreign
+        .take_read_job(foreign_reserve)
+        .expect("foreign request");
+    assert_eq!(foreign_job.identity.made, fresh.identity.made);
+    assert_eq!(foreign_job.identity.attempt, fresh.identity.attempt);
+    assert!(!first.cancel_read(foreign_job), "foreign session is stale");
+    assert!(
+        first.take_read_job(reserve).is_none(),
+        "foreign session did not clear the fresh request"
+    );
+    assert!(first.cancel_read(fresh));
+    assert!(foreign.cancel_read(foreign_job));
+}
+
+#[test]
+fn read_job_still_cancels_after_its_block_is_gone() {
+    let reserve = Reserve {
+        session: 10,
+        generation: 11,
+        id: 12,
+    };
+    let (mut store, recorded) = recorded_store(reserve);
+    let job = store.take_read_job(reserve).expect("accepted record");
+    assert_eq!(job.descriptor(), recorded.descriptor);
+    store.evict_all();
+    assert!(store.blocks.is_empty());
+    assert!(store.cancel_read(job));
+    assert!(!store.cancel_read(job));
+    assert!(store.take_read_job(reserve).is_none());
+}
+
+#[test]
+fn read_job_serves_all_fragments_of_the_record() {
+    let (mut store, _) = fragment_stores();
+    assert_eq!(store.blocks.len(), 2);
+    let first = recorded_of(&store.blocks[0]).expect("first fragment");
+    let second = recorded_of(&store.blocks[1]).expect("second fragment");
+    assert_eq!(first, second);
+    let job = store
+        .take_read_job(first.reserve)
+        .expect("the fragmented record is issued");
+    assert_eq!(job.reserve(), first.reserve);
+    assert_eq!(job.descriptor(), first.descriptor);
+    assert!(store.take_read_job(first.reserve).is_none());
+    assert!(store.cancel_read(job));
+}
+
+#[test]
+fn read_job_refuses_pending_missing_and_wrong_records_without_side_effects() {
+    let reserve = Reserve {
+        session: 20,
+        generation: 21,
+        id: 22,
+    };
+    let (mut store, _) = recorded_store(reserve);
+    let before = store.attempt;
+    for wrong in [
+        Reserve {
+            session: 19,
+            generation: 21,
+            id: 22,
+        },
+        Reserve {
+            session: 20,
+            generation: 19,
+            id: 22,
+        },
+        Reserve {
+            session: 20,
+            generation: 21,
+            id: 23,
+        },
+    ] {
+        assert!(store.take_read_job(wrong).is_none());
+        assert_eq!(store.attempt, before, "a wrong key takes no attempt");
+        assert!(store.read.is_none());
+    }
+    let job = store
+        .take_read_job(reserve)
+        .expect("the refusal left the cell free");
+    assert!(store.cancel_read(job));
+
+    let before = store.attempt;
+    store.set_aside(256);
+    assert!(store.take_read_job(reserve).is_none());
+    assert_eq!(store.attempt, before, "a pending record takes no attempt");
+    assert!(store.read.is_none());
+    assert_eq!(store.close_frame(0), Closed::Unmatched);
+    assert!(store.take_read_job(reserve).is_none());
+    assert_eq!(store.attempt, before, "a missing record takes no attempt");
+    assert!(store.read.is_none());
+
+    let mut emulator = numbered_emulator(1300);
+    pack_emulator(&mut emulator);
+    assert!(
+        emulator.take_read_job(reserve).is_none(),
+        "an unrecorded packed block is not issued"
+    );
+    let (mut pending, _) = accepted_emulator(reserve);
+    feed(&mut pending, b"\x1b[3J");
+    assert!(pending.take_read_job(reserve).is_none());
+}
+
+#[test]
+fn read_attempt_does_not_wrap_after_maximum() {
+    let reserve = Reserve {
+        session: 30,
+        generation: 31,
+        id: 32,
+    };
+    let (mut store, _) = recorded_store(reserve);
+    store.attempt = u64::MAX - 1;
+    let job = store.take_read_job(reserve).expect("one last attempt");
+    assert_eq!(job.identity.attempt, u64::MAX);
+    assert!(store.cancel_read(job));
+    assert!(store.take_read_job(reserve).is_none());
+    assert_eq!(store.attempt, u64::MAX);
+    assert!(store.read.is_none());
+}
+
+#[test]
+fn read_and_spill_cells_are_independent_and_share_the_attempt_counter() {
+    let read_reserve = Reserve {
+        session: 40,
+        generation: 41,
+        id: 42,
+    };
+    let spill_reserve = Reserve {
+        session: 43,
+        generation: 44,
+        id: 45,
+    };
+    let (mut emulator, descriptor) = accepted_emulator(read_reserve);
+    let read_job = emulator
+        .take_read_job(read_reserve)
+        .expect("accepted record");
+    assert_eq!(read_job.descriptor(), descriptor);
+    let spill_job = emulator
+        .take_spill_job(spill_reserve, 512)
+        .expect("the read leaves the spill cell free");
+    assert_eq!(spill_job.reserve(), spill_reserve);
+    assert_eq!(spill_job.base(), 256);
+    assert_eq!(
+        spill_job.identity.attempt,
+        read_job.identity.attempt.checked_add(1).expect("attempt")
+    );
+    assert!(emulator.take_read_job(read_reserve).is_none());
+    assert!(emulator.take_spill_job(spill_reserve, 512).is_none());
+
+    assert!(emulator.cancel_read(read_job));
+    let read_again = emulator
+        .take_read_job(read_reserve)
+        .expect("the read cell is free while spill stays occupied");
+    assert_eq!(read_again.descriptor(), descriptor);
+    assert_eq!(emulator.cancel_spill(spill_job), Finished::Cancelled);
+    assert!(emulator.cancel_read(read_again));
+
+    let spill_again = emulator
+        .take_spill_job(spill_reserve, 512)
+        .expect("the spill cell is free");
+    assert_eq!(spill_again.reserve(), spill_reserve);
+    let read_final = emulator
+        .take_read_job(read_reserve)
+        .expect("the read cell is free");
+    assert_eq!(emulator.cancel_spill(spill_again), Finished::Cancelled);
+    assert!(
+        emulator.take_read_job(read_reserve).is_none(),
+        "cancelling spill leaves the read cell occupied"
+    );
+    assert!(emulator.cancel_read(read_final));
 }
 
 #[test]

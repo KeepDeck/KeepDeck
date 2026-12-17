@@ -19,8 +19,8 @@ use crate::Row;
 
 mod partial;
 mod spill;
-use spill::Spill;
-pub use spill::{Finished, Receipt, Refusal, Reserve, SpillJob};
+pub use spill::{Finished, ReadJob, Receipt, Refusal, Reserve, SpillJob};
+use spill::{Read, Spill};
 
 enum Line<'a> {
     Rows(&'a [Row], Option<u32>),
@@ -86,6 +86,8 @@ pub(crate) struct LineStore {
     cache: Cache,
     /// The one spill job in flight, if any.
     spill: Option<Spill>,
+    /// The one read job in flight, if any.
+    read: Option<Read>,
     /// Monotonic spill attempt counter.
     attempt: u64,
 }
@@ -148,6 +150,7 @@ impl LineStore {
             windows: Vec::new(),
             cache: Cache::default(),
             spill: None,
+            read: None,
             attempt: 0,
         }
     }

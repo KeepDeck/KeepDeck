@@ -62,6 +62,31 @@ struct Attempt {
     reserve: Reserve,
 }
 
+/// One accepted record handed out to be read.
+///
+/// The caller must return this job to [`cancel_read`](crate::VtEmulator::cancel_read)
+/// on the original emulator to free the read cell. Dropping the job or a copy
+/// of it does not free the cell. The reservation must stay unique among live
+/// owners until every late response from a closed owner is impossible; a
+/// late cancellation can only clear its own attempt.
+#[derive(Clone, Copy)]
+pub struct ReadJob {
+    identity: Attempt,
+    descriptor: Descriptor,
+}
+
+impl ReadJob {
+    /// The reservation this read attempt was issued for.
+    pub fn reserve(&self) -> Reserve {
+        self.identity.reserve
+    }
+
+    /// The accepted record's descriptor.
+    pub fn descriptor(&self) -> Descriptor {
+        self.descriptor
+    }
+}
+
 /// One packed block handed out for spilling.
 ///
 /// To cancel its spill attempt, the caller must return the job to the same
@@ -150,6 +175,10 @@ pub(super) struct Spill {
     identity: Attempt,
 }
 
+pub(super) struct Read {
+    identity: Attempt,
+}
+
 #[cfg(test)]
 impl Spill {
     pub(super) fn made(&self) -> u64 {
@@ -197,18 +226,32 @@ fn eligible_block(store: &LineStore, boundary: KeepBoundary) -> Option<&Block> {
         .find(|block| block.spillable() && before_boundary(block, boundary))
 }
 
+fn next_attempt(counter: &mut u64, made: u64, reserve: Reserve) -> Option<Attempt> {
+    let attempt = counter.checked_add(1)?;
+    *counter = attempt;
+    Some(Attempt {
+        made,
+        attempt,
+        reserve,
+    })
+}
+
+fn claim_identity<T>(
+    cell: &mut Option<T>,
+    identity: Attempt,
+    held: impl FnOnce(&T) -> Attempt,
+) -> bool {
+    if cell.as_ref().is_some_and(|value| held(value) == identity) {
+        *cell = None;
+        true
+    } else {
+        false
+    }
+}
+
 impl LineStore {
     fn claim(&mut self, identity: &Attempt) -> bool {
-        if self
-            .spill
-            .as_ref()
-            .is_some_and(|spill| spill.identity == *identity)
-        {
-            self.spill = None;
-            true
-        } else {
-            false
-        }
+        claim_identity(&mut self.spill, *identity, |spill| spill.identity)
     }
 
     /// Takes one packed block for spilling, if the spill cell is free, no
@@ -223,15 +266,10 @@ impl LineStore {
             return None;
         }
         let block = eligible_block(self, boundary)?;
-        let attempt = self.attempt.checked_add(1)?;
-        let identity = Attempt {
-            made: block.made,
-            attempt,
-            reserve,
-        };
+        let made = block.made;
         let base = block.base;
         let (geometry, packed) = block.spill_parts()?;
-        self.attempt = attempt;
+        let identity = next_attempt(&mut self.attempt, made, reserve)?;
         self.spill = Some(Spill { identity });
         Some(SpillJob {
             identity,
@@ -239,6 +277,30 @@ impl LineStore {
             geometry,
             packed,
         })
+    }
+
+    /// Takes one accepted record to read if the read cell is free, no frame
+    /// is pending and some held fragment carries a record matching `reserve`.
+    pub(crate) fn take_read_job(&mut self, reserve: Reserve) -> Option<ReadJob> {
+        if self.pending.is_some() || self.read.is_some() {
+            return None;
+        }
+        let (made, descriptor) = self.blocks.iter().find_map(|block| {
+            block
+                .recorded_descriptor(reserve)
+                .map(|descriptor| (block.made, descriptor))
+        })?;
+        let identity = next_attempt(&mut self.attempt, made, reserve)?;
+        self.read = Some(Read { identity });
+        Some(ReadJob {
+            identity,
+            descriptor,
+        })
+    }
+
+    /// Cancels the read attempt if `job` is still the one in the read cell.
+    pub(crate) fn cancel_read(&mut self, job: ReadJob) -> bool {
+        claim_identity(&mut self.read, job.identity, |read| read.identity)
     }
 
     /// Finishes a confirmed spill, recording its descriptor on the matching

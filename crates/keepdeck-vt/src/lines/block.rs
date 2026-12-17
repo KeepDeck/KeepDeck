@@ -8,6 +8,7 @@ use super::line::{rows_at, Encoded, LineHeader, LinePrefix, Palette, Shape};
 use super::numbers::read_u32;
 use super::pack::{Cache, PackJob, Packed, Source, Unpacked};
 use super::GeometryLine;
+use super::{Descriptor, Reserve};
 use crate::Row;
 
 mod body;
@@ -217,6 +218,16 @@ impl Block {
     /// Whether this block carries an accepted record.
     pub(super) fn has_record(&self) -> bool {
         matches!(&self.content, Content::Recorded { .. })
+    }
+
+    /// This recorded block's descriptor when its record has exactly `reserve`.
+    pub(super) fn recorded_descriptor(&self, reserve: Reserve) -> Option<Descriptor> {
+        match &self.content {
+            Content::Recorded { index, .. } if index.recorded.reserve == reserve => {
+                Some(index.recorded.descriptor)
+            }
+            _ => None,
+        }
     }
 
     /// Whether discarding this block leaves its record index without an owner.
