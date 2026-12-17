@@ -31,7 +31,7 @@ pub(super) enum Input<'a> {
     Rows(&'a [Row], Option<u32>),
     Stored {
         line: Encoded<'a>,
-        shape: Shape,
+        prefix: LinePrefix,
         palette: Palette<'a>,
         arrival: u32,
     },

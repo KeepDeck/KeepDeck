@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::ops::{ControlFlow, Range};
 
 use super::block::{count_line, Block, Counted, Input};
-use super::line::{layout, LinePrefix, LineText};
+use super::line::{layout, rows_at, LinePrefix, LineText};
 use super::pack::{Cache, PackJob, Packed, Unpacked};
 use super::reconcile::{reconcile_streaming, Fate, PendingHashes};
 use super::{LineNo, Toward};
@@ -23,7 +23,12 @@ pub use spill::{Finished, Receipt, Refusal, Reserve, SpillJob};
 
 enum Line<'a> {
     Rows(&'a [Row], Option<u32>),
-    Stored(&'a Block, usize),
+    Stored {
+        source: &'a Block,
+        index: usize,
+        end: u32,
+        arrival: u32,
+    },
 }
 
 struct PendingLines<'a> {
@@ -205,16 +210,26 @@ impl LineStore {
             let block = blocks.back_mut().expect("a block takes the line");
             match line {
                 Line::Rows(rows, arrival) => block.push_line(Input::Rows(rows, arrival), *width),
-                Line::Stored(source, index) => {
+                Line::Stored {
+                    source,
+                    index,
+                    end,
+                    arrival,
+                } => {
                     let bytes = cache.take(source.made, source.source());
                     let view = bytes.view();
                     let (line, shape) = source.line(&view, index);
                     let palette = view.palette();
-                    let arrival = source.arrival(index);
+                    let prefix = LinePrefix::new(shape, end);
+                    let arrival = if end < shape.cells() {
+                        arrival.min(rows_at(prefix, line.layout, usize::from(shape.width())))
+                    } else {
+                        arrival
+                    };
                     block.push_line(
                         Input::Stored {
                             line,
-                            shape,
+                            prefix,
                             palette,
                             arrival,
                         },
@@ -706,7 +721,14 @@ impl LineStore {
                     }
                     Kept::Same => (&block, index),
                 };
-                self.push_stored(source, source_index, number);
+                let shape = source.shape(source_index);
+                self.push_stored(
+                    source,
+                    source_index,
+                    number,
+                    shape.cells(),
+                    source.arrival(source_index),
+                );
             }
             self.cache.forget(block.made);
         }
@@ -714,7 +736,9 @@ impl LineStore {
         for (i, fate) in fates.iter().enumerate() {
             if *fate == Fate::New {
                 let (at, index) = locate(i);
-                self.push_stored(&cycle[at], index, next);
+                let source = &cycle[at];
+                let shape = source.shape(index);
+                self.push_stored(source, index, next, shape.cells(), source.arrival(index));
                 next += 1;
             }
         }
@@ -726,9 +750,18 @@ impl LineStore {
     }
 
     /// Encodes line `index` of `block` as `number` directly from its stored
-    /// bytes, without laying rows out, keeping the source line's arrival.
-    fn push_stored(&mut self, block: &Block, index: usize, number: u64) {
-        self.push_line(Line::Stored(block, index), number);
+    /// bytes up to `end` cells, without laying rows out; a shortened prefix
+    /// caps the source arrival by its rows at the write width.
+    fn push_stored(&mut self, block: &Block, index: usize, number: u64, end: u32, arrival: u32) {
+        self.push_line(
+            Line::Stored {
+                source: block,
+                index,
+                end,
+                arrival,
+            },
+            number,
+        );
     }
 
     /// Takes `block`, a pending one, back as the newest held block.

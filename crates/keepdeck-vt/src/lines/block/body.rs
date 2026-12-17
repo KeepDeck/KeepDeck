@@ -69,12 +69,12 @@ impl Builder {
             }
             Input::Stored {
                 line,
-                shape,
+                prefix,
                 palette: source_palette,
                 arrival,
             } => encode_stored(
                 line,
-                shape,
+                prefix,
                 source_palette,
                 arrival,
                 Sink {

@@ -110,7 +110,14 @@ fn push_stored_keeps_styles_and_arrival_across_palettes() {
     assert_eq!(prev_rows_before.len(), 2);
     assert!(prev_before.styles[0].is_some());
 
-    dest.push_stored(&source.blocks[0], 0, 1);
+    let source_shape = source.blocks[0].shape(0);
+    dest.push_stored(
+        &source.blocks[0],
+        0,
+        1,
+        source_shape.cells(),
+        source.blocks[0].arrival(0),
+    );
     assert_eq!(dest.blocks[0].rows(1), 3);
     assert_eq!(dest.rows_at(3), 5);
     assert_eq!(dest.arrival(), before_arrival + 1);
@@ -449,7 +456,14 @@ fn push_stored_reads_closed_packed_and_recorded_blocks_alike() {
         for (offset, expected) in expected.iter().enumerate() {
             let index = offset + 1;
             let number = index as u64;
-            dest.push_stored(&source.blocks[0], offset, number);
+            let shape = source.blocks[0].shape(offset);
+            dest.push_stored(
+                &source.blocks[0],
+                offset,
+                number,
+                shape.cells(),
+                source.blocks[0].arrival(offset),
+            );
             let rows_at_current = expected.rows_at_current.len() as u32;
             moved_rows += u64::from(rows_at_current);
             let dest_block = &dest.blocks[0];
@@ -541,4 +555,71 @@ fn push_stored_reads_closed_packed_and_recorded_blocks_alike() {
         );
         source.check().expect("source invariants");
     }
+}
+
+#[test]
+fn push_stored_prefix_stops_at_an_empty_run_boundary() {
+    let rows = printed(b"x\x1b[4CY", 6, 20);
+    assert_eq!(rows.len(), 1, "the source line is one screen row");
+    let cells = rows[0].cells();
+    assert_eq!(cells.len(), 6, "the source row has six columns");
+    assert_eq!(cells[0].base(), 'x');
+    assert_eq!(cells[5].base(), 'Y');
+    assert!(cells[1..5].iter().all(|cell| !cell.has_content()));
+
+    let source_arrival = 2;
+    let mut source = LineStore::new(usize::MAX, 6);
+    source.push(&rows, 0, Some(source_arrival));
+    source.blocks[0].close();
+    assert!(closed_bytes(&source.blocks[0]).is_some());
+    let before = plain_line(&source, 0);
+    let source_shape = source.blocks[0].shape(0);
+
+    let mut dest = LineStore::new(usize::MAX, 2);
+    dest.push_stored(&source.blocks[0], 0, 5, 3, source_arrival);
+    let line = plain_line(&dest, 0);
+    assert_eq!(line.text, "x  ");
+    assert_eq!(line.layout, [1, 0, 2]);
+    assert!(line.runs.is_empty());
+    assert_eq!(
+        (
+            line.cells,
+            line.has_unit,
+            line.width,
+            line.continues,
+            line.hash
+        ),
+        (3, false, 6, false, 0x44ee_6b39_9946_afe0)
+    );
+    assert_eq!(dest.blocks[0].arrival(0), 1);
+    assert_eq!(dest.blocks[0].rows(0), 2);
+    assert_eq!(dest.blocks[0].number(0), 5);
+    assert_eq!(dest.rows_at(2), 2);
+    let mut laid_out = Vec::new();
+    let mut starts = Vec::new();
+    assert_eq!(
+        dest.rows_from(0, 2).next_line(&mut laid_out, &mut starts),
+        Some((5, 0))
+    );
+    assert_eq!(laid_out.len(), 2);
+    dest.check().expect("prefix destination invariants");
+
+    let mut whole = LineStore::new(usize::MAX, 6);
+    whole.push_stored(
+        &source.blocks[0],
+        0,
+        1,
+        source_shape.cells(),
+        source_arrival,
+    );
+    assert_eq!(whole.blocks[0].arrival(0), source_arrival);
+    assert_eq!(whole.blocks[0].rows(0), 1);
+    whole.check().expect("full destination invariants");
+
+    assert_eq!(
+        plain_line(&source, 0),
+        before,
+        "the source line is unchanged"
+    );
+    source.check().expect("source invariants");
 }

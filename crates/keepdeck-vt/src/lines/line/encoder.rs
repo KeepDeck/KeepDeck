@@ -8,7 +8,7 @@ use super::items::Items;
 use super::runs::Runs;
 use super::{
     carried_padding, is_default_style, kept_len, pack_cells, same_style, unit_columns, wrapped_len,
-    Encoded, Fnv, LineHeader, Palette, Shape, Sink,
+    Encoded, Fnv, LineHeader, LinePrefix, Palette, Sink,
 };
 use crate::{Cell, Row};
 
@@ -84,21 +84,22 @@ pub(in crate::lines) fn encode(
     encoder.finish(text_start, cols, continues, rows.len() as u32)
 }
 
-/// Encodes a stored line's bytes at the width and continues flag in `shape`,
-/// without laying its rows out again.
+/// Encodes a stored line's bytes up to `prefix`'s boundary at the width and
+/// continues flag in its shape, without laying its rows out again.
 pub(in crate::lines) fn encode_stored<'a>(
     line: Encoded<'a>,
-    shape: Shape,
+    prefix: LinePrefix,
     palette: Palette<'a>,
     arrival: u32,
     sink: Sink<'_>,
     intern: &mut dyn FnMut(&[u8]) -> u32,
 ) -> LineHeader {
+    let LinePrefix { shape, end } = prefix;
     let cells = shape.cells();
     let text_start = sink.text.len();
     let mut encoder = Encoder::new(sink, intern);
     let mut runs = Runs::new(line.runs);
-    for item in Items::new(line.text, line.layout, cells, cells) {
+    for item in Items::new(line.text, line.layout, cells, end) {
         debug_assert_eq!(item.at, encoder.at);
         if item.empty {
             encoder.empty();
@@ -121,7 +122,7 @@ pub(in crate::lines) fn encode_stored<'a>(
             encoder.style(stored_style(palette, &mut runs, item.at));
         }
     }
-    debug_assert_eq!(encoder.at, cells);
+    debug_assert_eq!(encoder.at, end);
     encoder.finish(
         text_start,
         usize::from(shape.width()),
