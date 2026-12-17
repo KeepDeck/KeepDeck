@@ -11,6 +11,7 @@ use crate::record::prepare_spill;
 use crate::{Finished, Reserve};
 
 mod trim;
+mod wide;
 
 const RESERVE: Reserve = Reserve {
     session: 14,

@@ -42,6 +42,13 @@ pub(in crate::lines) fn packed_owner(block: &Block) -> Option<&Arc<Packed>> {
     }
 }
 
+pub(in crate::lines) fn held_lines_ptr(block: &Block) -> Option<*const u8> {
+    match &block.content {
+        super::Content::Recorded { held, .. } => Some(held.lines.as_ptr().cast::<u8>()),
+        super::Content::Plain { .. } => None,
+    }
+}
+
 pub(in crate::lines) fn assert_recorded_arrival(block: &Block, expected: &[u32]) {
     let super::Content::Recorded { index, held } = &block.content else {
         panic!("the block has a record");
