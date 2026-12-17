@@ -26,6 +26,7 @@ impl LineStore {
             return None;
         }
         let cut = self.cut_last(need)?;
+        self.pack_next = None;
         let own_source = self
             .blocks
             .back()
@@ -149,6 +150,7 @@ impl LineStore {
     }
 
     fn seal_last(&mut self, k: u32) -> Option<()> {
+        self.pack_next = None;
         let index = self.blocks.back()?.end.checked_sub(1)?;
         let number = self.blocks.back()?.number(index);
         if !body::available(&self.cache, self.blocks.back()?) {

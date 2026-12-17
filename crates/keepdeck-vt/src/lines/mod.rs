@@ -32,7 +32,7 @@ pub use descriptor::Descriptor;
 pub use line::WIDE_BIT;
 pub(crate) use line::{given_len, wrapped_len, Scratch};
 pub use line::{Cluster, GeometryLine, LineText};
-pub use pack::{pack, PackJob, Packed};
+pub use pack::{pack, PackJob, PackOutcome, Packed};
 pub(crate) use store::{Closed, LineStore, Pulled};
 pub use store::{Finished, ReadJob, Receipt, Refusal, Reserve, SpillJob};
 

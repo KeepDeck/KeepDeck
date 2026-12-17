@@ -121,6 +121,9 @@ pub(super) struct Block {
     pub(super) end: usize,
     content: Content,
     refused: bool,
+    /// A limited packing scan left this closed block behind for good while
+    /// its body did not change.
+    pack_skipped: bool,
     /// The held lines' rows at the store's width.
     pub(super) rows: u64,
     /// Their rows at one other width, as last counted.
@@ -151,6 +154,7 @@ impl Block {
                 body: Body::Open(Box::default()),
             },
             refused: false,
+            pack_skipped: false,
             rows: 0,
             other: None,
         }
@@ -362,6 +366,7 @@ impl Block {
             end: range.end,
             content: Content::Recorded { index, held },
             refused,
+            pack_skipped: false,
             rows: 0,
             other: None,
         };
@@ -505,9 +510,7 @@ impl Block {
         *rows += u64::from(header.rows);
     }
 
-    /// Takes this closed block for packing when it is not out and `shown`
-    /// says it is not visible; `shown` is called only after those checks.
-    pub(super) fn pack_job(&mut self, shown: impl FnOnce(&Block) -> bool) -> Option<PackJob> {
+    fn pack_body<'a>(&'a self, shown: impl FnOnce(&Block) -> bool) -> Option<&'a Arc<[u8]>> {
         let Content::Plain { body, .. } = &self.content else {
             return None;
         };
@@ -517,10 +520,33 @@ impl Block {
         if self.out || shown(self) {
             return None;
         }
+        Some(body)
+    }
+
+    /// The raw length of this closed block when packing could take it now.
+    pub(super) fn pack_body_len(&self, shown: impl FnOnce(&Block) -> bool) -> Option<usize> {
+        self.pack_body(shown).map(|body| body.len())
+    }
+
+    /// Whether a limited scan left this closed block behind for good.
+    pub(super) fn pack_skipped(&self) -> bool {
+        self.pack_skipped
+    }
+
+    /// Leaves this closed block out of later limited scans while its body
+    /// stays the same.
+    pub(super) fn skip_pack(&mut self) {
+        self.pack_skipped = true;
+    }
+
+    /// Takes this closed block for packing when it is not out and `shown`
+    /// says it is not visible; `shown` is called only after those checks.
+    pub(super) fn pack_job(&mut self, shown: impl FnOnce(&Block) -> bool) -> Option<PackJob> {
+        let body = Arc::clone(self.pack_body(shown)?);
         self.out = true;
         Some(PackJob {
             made: self.made,
-            body: Arc::clone(body),
+            body,
         })
     }
 
@@ -652,6 +678,7 @@ impl Block {
         let builder = std::mem::take(&mut **builder);
         *body = Body::Closed(builder.close());
         headers.shrink_to_fit();
+        self.pack_skipped = false;
     }
 
     /// The open block that takes line `number` next: open, not full, and

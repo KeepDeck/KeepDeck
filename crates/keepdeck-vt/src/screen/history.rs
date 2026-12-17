@@ -15,7 +15,7 @@ use crate::lines::{
     Scratch, SpillJob, PIECE,
 };
 use crate::record::ReadDone;
-use crate::{Cell, LineNo, PackJob, Packed, Row, RowId, ShownRow, Toward};
+use crate::{Cell, LineNo, PackJob, PackOutcome, Packed, Row, RowId, ShownRow, Toward};
 
 /// The rows a line pulled back for a resize counts against the limit, by
 /// its number: it keeps them when it goes back to the history.
@@ -558,6 +558,17 @@ impl Screen {
     /// A closed block of the history to pack (`LineStore::take_pack_job`).
     pub(crate) fn take_pack_job(&mut self) -> Option<PackJob> {
         self.store.as_mut()?.take_pack_job()
+    }
+
+    /// One non-blocking packing admission (`LineStore::take_pack_job_with`).
+    pub(crate) fn take_pack_job_with<R>(
+        &mut self,
+        admit: impl FnOnce(u64) -> Option<R>,
+    ) -> PackOutcome<R> {
+        match self.store.as_mut() {
+            Some(store) => store.take_pack_job_with(admit),
+            None => PackOutcome::NoJob,
+        }
     }
 
     /// A packing comes back (`LineStore::install`).

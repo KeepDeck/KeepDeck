@@ -321,6 +321,7 @@ impl LineStore {
         }
         self.forget_view(view);
         self.windows.push(Window { view, first, last });
+        self.pack_next = None;
         Ok(())
     }
 }

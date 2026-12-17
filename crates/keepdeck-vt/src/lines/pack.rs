@@ -25,6 +25,17 @@ pub struct Packed {
     pub(super) bytes: Box<[u8]>,
 }
 
+/// What one non-blocking attempt to take a block for packing did.
+pub enum PackOutcome<R> {
+    /// No closed block is eligible to be packed now.
+    NoJob,
+    /// The chosen candidate waits for the caller to free room; it is not
+    /// out, and a later attempt offers the same candidate again.
+    Waiting,
+    /// The block was taken exactly once and tied to the caller's token.
+    Issued { job: PackJob, token: R },
+}
+
 /// Packs a job's body. Pure; any thread may run it.
 pub fn pack(job: &PackJob) -> Packed {
     Packed {

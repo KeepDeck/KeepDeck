@@ -169,6 +169,32 @@ struct Limits {
     record_len: u64,
 }
 
+/// The most bytes a packed body of raw length `raw_len` can take: the
+/// four-byte compressed length and the LZ4 worst-case output.
+fn max_packed_len(raw_len: usize) -> Result<u64, Error> {
+    let max_output = lz4_flex::block::get_maximum_output_size(raw_len);
+    u64::try_from(max_output)
+        .map_err(|_| Error::Size)?
+        .checked_add(u64::from(LZ4_SIZE_LEN))
+        .ok_or(Error::Size)
+}
+
+/// The most bytes packing a raw body of `raw_len` can reserve: its input and
+/// the worst-case packed result. The one source for the encoded body's
+/// packed-length limit and the packing queue's estimate.
+pub fn pack_reservation(raw_len: usize) -> Result<u64, Error> {
+    let raw = u32::try_from(raw_len).map_err(|_| Error::TooLarge)?;
+    if raw > MAX_RAW_LEN {
+        return Err(Error::TooLarge);
+    }
+    let raw_len = usize::try_from(raw).map_err(|_| Error::TooLarge)?;
+    let max_packed = max_packed_len(raw_len)?;
+    u64::try_from(raw_len)
+        .map_err(|_| Error::Size)?
+        .checked_add(max_packed)
+        .ok_or(Error::Size)
+}
+
 pub(crate) fn geometry_len(lines: u16) -> Result<u16, Error> {
     if lines == 0 || lines > MAX_LINES {
         return Err(Error::Size);
@@ -188,11 +214,7 @@ fn limits(base: u64, lines: u16, raw_len: u32, packed_len: u32) -> Result<Limits
         return Err(Error::Size);
     }
     let raw_len = usize::try_from(raw_len).map_err(|_| Error::Size)?;
-    let max_output = lz4_flex::block::get_maximum_output_size(raw_len);
-    let max_packed = u64::try_from(max_output)
-        .map_err(|_| Error::Size)?
-        .checked_add(u64::from(LZ4_SIZE_LEN))
-        .ok_or(Error::Size)?;
+    let max_packed = max_packed_len(raw_len)?;
     if packed_len <= LZ4_SIZE_LEN || u64::from(packed_len) > max_packed {
         return Err(Error::Size);
     }

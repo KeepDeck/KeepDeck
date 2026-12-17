@@ -21,8 +21,8 @@ use std::ops::ControlFlow;
 
 use crate::{
     Changes, Colors, CursorShape, CursorState, Fact, Finished, LineNo, LineText, Modes, MouseEvent,
-    PackJob, Packed, Palette, ReadJob, Receipt, Refusal, RenderView, Reserve, RowId, SpillJob,
-    Toward, Wheel,
+    PackJob, PackOutcome, Packed, Palette, ReadJob, Receipt, Refusal, RenderView, Reserve, RowId,
+    SpillJob, Toward, Wheel,
 };
 
 /// What the emulator starts with.
@@ -331,6 +331,26 @@ impl VtEmulator {
     /// read unpacked for as long as it is held.
     pub fn take_pack_job(&mut self) -> Option<PackJob> {
         self.state.buffers.main_mut().take_pack_job()
+    }
+
+    /// One non-blocking attempt to take a closed block for packing. Before
+    /// the block goes out, `admit` receives the worst-case bytes its input
+    /// and packed result can take and returns the caller's reservation token
+    /// when it reserves them, or `None` when no room is available now.
+    ///
+    /// [`PackOutcome::Waiting`] leaves the same candidate packable for the
+    /// next attempt, without setting it out or offering another block.
+    /// Blocks over the input limit or with an unrepresentable reservation
+    /// are skipped for good by later limited attempts while their body is
+    /// unchanged; they stay readable and unpacked. [`PackOutcome::Issued`]
+    /// carries the job and the token for that one block; hand it to
+    /// [`install_packed`](Self::install_packed) as for [`take_pack_job`](Self::take_pack_job).
+    /// The existing `take_pack_job` keeps its contract.
+    pub fn take_pack_job_with<R>(
+        &mut self,
+        admit: impl FnOnce(u64) -> Option<R>,
+    ) -> PackOutcome<R> {
+        self.state.buffers.main_mut().take_pack_job_with(admit)
     }
 
     /// A packing comes back: the block it was made from keeps the packed
