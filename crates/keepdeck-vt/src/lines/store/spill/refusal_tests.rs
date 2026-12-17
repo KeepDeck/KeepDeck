@@ -1,10 +1,10 @@
 use super::super::tests::{line_texts, store_of};
-use super::tests::{block_storage, storage_in, store_issued};
-use crate::lines::block::tests::recorded_of;
+use super::tests::{block_storage, history, pack_emulator, storage_in, store_issued};
+use crate::lines::block::tests::{packed_bytes, recorded_of};
 use crate::lines::pack::unpack;
 use crate::lines::tests::pack_all;
-use crate::lines::LineStore;
-use crate::record::{prepare_spill, prepare_within, Error};
+use crate::lines::{numbered_emulator, LineStore, Packed};
+use crate::record::{prepare_spill, prepare_within, Error, MAX_RAW_LEN};
 use crate::{Finished, Refusal, Reserve, SpillJob};
 
 fn packed_store(count: u64) -> LineStore {
@@ -240,4 +240,80 @@ fn refusal_after_an_accepted_finish_is_stale() {
     assert_eq!(recorded_of(&store.blocks[0]), Some(saved));
     assert!(!store.blocks[0].refused());
     store.check().expect("the accepted store remains valid");
+}
+
+#[test]
+fn public_prepare_spill_refuses_an_oversized_header_and_marks_the_block() {
+    let mut store = store_of(256);
+    let made = store.blocks[0].made;
+    let mut bytes = Vec::with_capacity(8);
+    bytes.extend_from_slice(&(MAX_RAW_LEN + 1).to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    let bytes = bytes.into_boxed_slice();
+    let bytes_at = bytes.as_ptr();
+    store.install(Packed { made, bytes });
+    let job = store
+        .take_spill_job(
+            Reserve {
+                session: 190,
+                generation: 191,
+                id: 192,
+            },
+            0,
+        )
+        .expect("the artificially packed block is issued");
+    assert_eq!(job.base(), 0);
+    assert_eq!(job.bytes().as_ptr(), bytes_at);
+    assert_eq!(&job.bytes()[..4], &(MAX_RAW_LEN + 1).to_le_bytes());
+
+    let refusal = prepare_spill(&job)
+        .err()
+        .expect("the public limit refuses the oversized header");
+    assert_eq!(refusal.error(), Error::TooLarge);
+    assert_eq!(store.refuse_spill(refusal), Finished::Refused);
+    assert!(store.spill.is_none());
+    assert!(store.blocks[0].refused());
+    assert_eq!(
+        packed_bytes(&store.blocks[0])
+            .expect("packed bytes")
+            .as_ptr(),
+        bytes_at
+    );
+    store.check().expect("the refused store is valid");
+}
+
+#[test]
+fn vt_emulator_refusal_skips_a_and_issues_b_after_the_same_history() {
+    let mut emulator = numbered_emulator(1300);
+    pack_emulator(&mut emulator);
+    let before = history(&mut emulator);
+    let job_a = emulator
+        .take_spill_job(
+            Reserve {
+                session: 200,
+                generation: 201,
+                id: 202,
+            },
+            512,
+        )
+        .expect("A is issued");
+    assert_eq!(job_a.base(), 0);
+    let refusal = real_refusal(&job_a);
+    assert_eq!(emulator.refuse_spill(refusal), Finished::Refused);
+    assert_eq!(history(&mut emulator), before);
+
+    let job_b = emulator
+        .take_spill_job(
+            Reserve {
+                session: 203,
+                generation: 204,
+                id: 205,
+            },
+            512,
+        )
+        .expect("B is issued after the refusal");
+    assert_eq!(job_b.base(), 256);
+    assert_eq!(history(&mut emulator), before);
+    assert_eq!(emulator.cancel_spill(job_b), Finished::Cancelled);
+    assert_eq!(history(&mut emulator), before);
 }
