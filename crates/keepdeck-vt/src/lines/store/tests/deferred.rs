@@ -31,9 +31,12 @@ fn row_texts(rows: &[Row]) -> Vec<String> {
         .map(|row| {
             row.cells()
                 .iter()
-                .filter_map(|cell| cell.ascii())
-                .map(char::from)
-                .collect()
+                .filter(|cell| !cell.is_spacer())
+                .flat_map(|cell| cell.cluster())
+                .collect::<String>()
+                .replace('\0', " ")
+                .trim_end()
+                .to_string()
         })
         .collect()
 }
@@ -430,14 +433,17 @@ fn cold_packed_deferred_prefix_counts_unpacks_without_cached_reads() {
     let mut store = pair_store(2, 2);
     let tail = store.split_last(1).expect("a deferrable boundary");
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (2, 1, None));
-    let made = store.made;
-    let before = unpack_count();
+    let block_made = store.blocks[0].made;
+    store.cache.forget(block_made);
+    let next_made = store.made;
     store.set_limit(1);
-    assert_eq!(store.fit(0), 0, "the low limit evicts");
+    let before = unpack_count();
+    let over = store.fit(0);
     let delete_unpacks = unpack_count() - before;
+    assert_eq!(over, 0, "the low limit evicts");
     assert_eq!(delete_unpacks, 0, "low-limit deletion unpacks nothing");
     assert_eq!(store.lines(), 0, "low-limit deletion lines");
-    assert_eq!(store.made, made, "low-limit deletion rewrite");
+    assert_eq!(store.made, next_made, "low-limit deletion rewrite");
     assert!(line_texts(&store, 4).is_empty(), "low-limit deletion text");
     store.check().expect("the low-limit store is valid");
 }
@@ -544,4 +550,119 @@ fn late_pack_and_spill_finish_while_the_prefix_is_deferred() {
     assert_eq!(store.lines(), 3, "spill resolved lines");
     assert_eq!(store.high(), 4, "spill resolved high");
     store.check().expect("the resolved recorded store is valid");
+}
+
+#[test]
+fn a_second_split_resolves_the_deferred_prefix_first() {
+    let long = printed(b"abcdefghij", 4, 20);
+    let mut store = LineStore::new(usize::MAX, 4);
+    store.push(&long, 0, Some(2));
+
+    let first = store.split_last(1).expect("the first split is deferrable");
+    assert_eq!(
+        (first.number, first.rows.len(), first.arrival),
+        (1, 1, None)
+    );
+    assert_eq!(row_texts(&first.rows), ["ij"], "first tail");
+    assert_eq!(store.blocks[0].shape(0).cells(), 10, "still full source");
+    assert_eq!(store.blocks[0].rows(0), 2, "deferred prefix rows");
+    assert_eq!(store.clip, Some(8), "the first boundary is on eight");
+    assert_eq!(
+        line_texts(&store, 4),
+        [(0, "abcdefgh".to_string())],
+        "the first visible prefix"
+    );
+    assert_eq!(store.rows_at(4), 2, "deferred store rows");
+    assert_eq!(store.arrival(), 2, "deferred arrival");
+    store.check().expect("the first deferred store is valid");
+
+    let second = store.split_last(1).expect("the second split succeeds");
+    assert_eq!(
+        (second.number, second.rows.len(), second.arrival),
+        (1, 1, None)
+    );
+    assert_eq!(row_texts(&second.rows), ["efgh"], "second tail");
+    assert_eq!(store.blocks.len(), 1, "one source block remains");
+    let block = &store.blocks[0];
+    assert_eq!(block.made, 0, "same source block serial");
+    assert_eq!((block.front, block.end), (0, 1), "one held line");
+    assert_eq!(block.shape(0).cells(), 4, "the prefix is physical");
+    assert_eq!((block.rows(0), block.arrival(0)), (1, 1), "L contribution");
+    assert_eq!(line_bytes(block, 0).0, "abcd", "only the head remains");
+    assert_eq!(store.rows_at(4), 1, "store rows");
+    assert_eq!(store.arrival(), 1, "store arrival");
+    assert_eq!(store.lines(), 1, "store lines");
+    assert_eq!(store.high(), 1, "store high");
+    assert_eq!(
+        line_texts(&store, 4),
+        [(0, "abcd".to_string())],
+        "visible head"
+    );
+    assert_eq!(
+        scanned_toward(&mut store, 0, Toward::Newer),
+        [(0, "abcd".to_string())],
+        "newer scan has no issued part"
+    );
+    assert_eq!(
+        scanned_toward(&mut store, 1, Toward::Older),
+        [(0, "abcd".to_string())],
+        "older scan has no issued part"
+    );
+    store.check().expect("the twice-split store is valid");
+}
+
+#[test]
+fn a_unit_line_cuts_immediately_when_the_prefix_arrival_matches() {
+    let rows = printed("ab中ef".as_bytes(), 8, 20);
+    assert_eq!(rows.len(), 1, "the unit line arrives on one row");
+    let mut store = LineStore::new(usize::MAX, 8);
+    store.push(&rows, 0, Some(1));
+    assert!(store.blocks[0].shape(0).has_unit(), "the line holds a unit");
+    store.set_width(4);
+    assert_eq!(store.blocks[0].rows(0), 2, "two rows at width 4");
+    assert_eq!(store.rows_at(4), 2, "width-4 count before cut");
+    assert!(store.blocks[0].shape(0).has_unit(), "still a unit line");
+
+    let cut = store.cut_last(1).expect("a valid unit boundary");
+    assert_eq!(cut.k, 4, "the boundary is at the prefix edge");
+    assert_eq!(row_texts(&cut.rows), ["ef"], "the cut tail is ef");
+    let tail = store.split_last(1).expect("the unit cut is valid");
+    assert_eq!((tail.number, tail.rows.len(), tail.arrival), (1, 1, None));
+    assert_eq!(row_texts(&tail.rows), ["ef"], "the tail is ef");
+    assert_eq!(store.clip, None, "a unit line is written immediately");
+    let block = &store.blocks[0];
+    assert_eq!(block.made, 0, "the source serial stays");
+    assert_eq!(block.shape(0).cells(), 4, "the physical prefix cells");
+    assert!(block.shape(0).has_unit(), "the prefix keeps its unit");
+    assert_eq!(
+        (block.rows(0), block.arrival(0)),
+        (1, 1),
+        "the prefix row and arrival"
+    );
+    assert_eq!(line_bytes(block, 0).0, "ab中", "the full prefix bytes");
+    assert_eq!(store.rows_at(4), 1, "store rows");
+    assert_eq!(store.arrival(), 1, "store arrival");
+    assert_eq!(store.lines(), 1, "store lines");
+    assert_eq!(store.high(), 1, "store high");
+    let mut visible_rows = Vec::new();
+    let mut starts = Vec::new();
+    assert_eq!(
+        store
+            .rows_from(0, 4)
+            .next_line(&mut visible_rows, &mut starts),
+        Some((0, 0)),
+        "one visible row"
+    );
+    assert_eq!(row_texts(&visible_rows), ["ab中"], "visible prefix");
+    assert_eq!(
+        scanned_toward(&mut store, 0, Toward::Newer),
+        [(0, "ab中".to_string())],
+        "newer scan prefix"
+    );
+    assert_eq!(
+        scanned_toward(&mut store, 1, Toward::Older),
+        [(0, "ab中".to_string())],
+        "older scan prefix"
+    );
+    store.check().expect("the unit-cut store is valid");
 }
