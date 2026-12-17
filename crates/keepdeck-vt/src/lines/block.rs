@@ -213,16 +213,17 @@ impl Block {
         self.refused
     }
 
-    /// Marks this unconfirmed packed block as permanently unspillable.
+    /// Marks this spillable block as permanently unspillable.
     pub(super) fn refuse(&mut self) -> bool {
-        if self.refused || self.packed_plain().is_none() {
+        if !self.spillable() {
             return false;
         }
         self.refused = true;
         true
     }
 
-    /// Whether this block is packed and has no accepted record yet.
+    /// Whether this block is packed without an accepted record and has not
+    /// been refused.
     pub(super) fn spillable(&self) -> bool {
         self.packed_plain().is_some() && !self.refused
     }

@@ -742,7 +742,7 @@ impl LineStore {
             ));
         }
         if let Some(spill) = &self.spill {
-            let points_to_recorded = self
+            let block = self
                 .blocks
                 .iter()
                 .chain(
@@ -750,27 +750,20 @@ impl LineStore {
                         .iter()
                         .flat_map(|pending| pending.blocks.iter()),
                 )
-                .any(|block| block.has_record() && spill.made() == block.made);
-            if points_to_recorded {
-                return Err(format!(
-                    "spill cell points to a recorded block {}",
-                    spill.made()
-                ));
-            }
-            let points_to_refused = self
-                .blocks
-                .iter()
-                .chain(
-                    self.pending
-                        .iter()
-                        .flat_map(|pending| pending.blocks.iter()),
-                )
-                .any(|block| block.refused() && spill.made() == block.made);
-            if points_to_refused {
-                return Err(format!(
-                    "spill cell points to a refused block {}",
-                    spill.made()
-                ));
+                .find(|block| spill.made() == block.made);
+            if let Some(block) = block {
+                if block.has_record() {
+                    return Err(format!(
+                        "spill cell points to a recorded block {}",
+                        spill.made()
+                    ));
+                }
+                if block.refused() {
+                    return Err(format!(
+                        "spill cell points to a refused block {}",
+                        spill.made()
+                    ));
+                }
             }
         }
         if let Some(pending) = &self.pending {
