@@ -50,8 +50,23 @@ pub(super) const SPILL: Reserve = Reserve {
 /// An accepted store split into fragments 10..21 and 30..41, with an
 /// independent plain store that went through the same reprint.
 pub(super) fn fragment_stores() -> (LineStore, LineStore) {
-    let mut plain = accepted::reference_store();
-    let mut accepted = accepted::reference_store();
+    fragment_stores_with(
+        accepted::reference_store(),
+        accepted::reference_store(),
+        |number| {
+            let text = format!("{number:03}abcde");
+            let rows = printed(text.as_bytes(), 2, 20);
+            assert_eq!(rows.len(), 4, "line {number}");
+            (rows, 2)
+        },
+    )
+}
+
+pub(super) fn fragment_stores_with(
+    mut plain: LineStore,
+    mut accepted: LineStore,
+    mut line_for: impl FnMut(u64) -> (Vec<Row>, u32),
+) -> (LineStore, LineStore) {
     accepted::confirm_record(&mut accepted);
     assert!(recorded_of(&accepted.blocks[0]).is_some());
     assert!(recorded_of(&plain.blocks[0]).is_none());
@@ -59,10 +74,8 @@ pub(super) fn fragment_stores() -> (LineStore, LineStore) {
     for store in [&mut plain, &mut accepted] {
         store.set_aside(256);
         for number in (10..=20).chain(30..=40) {
-            let text = format!("{number:03}abcde");
-            let rows = printed(text.as_bytes(), 2, 20);
-            assert_eq!(rows.len(), 4, "line {number}");
-            store.push(&rows, 256 + number, Some(2));
+            let (rows, arrival) = line_for(number);
+            store.push(&rows, 256 + number, Some(arrival));
         }
         assert_eq!(
             store.close_frame(10),
