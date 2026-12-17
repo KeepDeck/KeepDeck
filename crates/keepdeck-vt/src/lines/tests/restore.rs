@@ -210,7 +210,7 @@ fn recorded(lines: &[&[Row]], id: u64, base: u64) -> Recorded {
     }
 }
 
-fn with_background(cell: &Cell, bg: TermColor) -> Cell {
+pub(crate) fn with_background(cell: &Cell, bg: TermColor) -> Cell {
     let ch = if cell.has_content() {
         cell.base()
     } else {

@@ -47,18 +47,41 @@ pub(super) const SPILL: Reserve = Reserve {
     id: 43,
 };
 
+/// A reference line: its number and `abcde` printed at the initial width.
+pub(super) fn reference_line(number: u64) -> Vec<Row> {
+    let text = format!("{number:03}abcde");
+    let rows = printed(text.as_bytes(), 2, 20);
+    assert_eq!(rows.len(), 4, "line {number}");
+    rows
+}
+
+/// Reprints `numbers` in one ED3 cycle and closes the frame unchanged.
+pub(super) fn close_reprint(
+    store: &mut LineStore,
+    numbers: &[u64],
+    line_for: &mut impl FnMut(u64) -> (Vec<Row>, u32),
+) {
+    store.set_aside(256);
+    for (at, &number) in numbers.iter().enumerate() {
+        let (rows, arrival) = line_for(number);
+        store.push(&rows, 256 + at as u64, Some(arrival));
+    }
+    assert_eq!(
+        store.close_frame(10),
+        Closed::Matched {
+            next: 256,
+            changed: Vec::new(),
+        }
+    );
+}
+
 /// An accepted store split into fragments 10..21 and 30..41, with an
 /// independent plain store that went through the same reprint.
 pub(super) fn fragment_stores() -> (LineStore, LineStore) {
     fragment_stores_with(
         accepted::reference_store(),
         accepted::reference_store(),
-        |number| {
-            let text = format!("{number:03}abcde");
-            let rows = printed(text.as_bytes(), 2, 20);
-            assert_eq!(rows.len(), 4, "line {number}");
-            (rows, 2)
-        },
+        |number| (reference_line(number), 2),
     )
 }
 
@@ -71,19 +94,9 @@ pub(super) fn fragment_stores_with(
     assert!(recorded_of(&accepted.blocks[0]).is_some());
     assert!(recorded_of(&plain.blocks[0]).is_none());
 
+    let numbers: Vec<u64> = (10..=20).chain(30..=40).collect();
     for store in [&mut plain, &mut accepted] {
-        store.set_aside(256);
-        for number in (10..=20).chain(30..=40) {
-            let (rows, arrival) = line_for(number);
-            store.push(&rows, 256 + number, Some(arrival));
-        }
-        assert_eq!(
-            store.close_frame(10),
-            Closed::Matched {
-                next: 256,
-                changed: Vec::new(),
-            }
-        );
+        close_reprint(store, &numbers, &mut line_for);
     }
     (accepted, plain)
 }

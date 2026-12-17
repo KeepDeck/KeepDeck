@@ -3,7 +3,9 @@ use std::sync::Arc;
 use super::{assert_cache_forgotten, assert_old_block_gone, filled_cache};
 use crate::lines::block::tests::{index_owners, packed_owner};
 use crate::lines::pack::{Source, Unpacked};
-use crate::lines::store::tests::{assert_same_rows, fragment_stores, line_texts};
+use crate::lines::store::tests::{
+    assert_same_rows, close_reprint, fragment_stores, line_texts, reference_line, scanned,
+};
 use crate::lines::tests::printed;
 use crate::lines::Closed;
 use crate::Reserve;
@@ -116,6 +118,47 @@ fn evict_all_drops_both_fragments_and_their_cache() {
             0
         )
         .is_none());
+    store.check().expect("the emptied store is valid");
+}
+
+#[test]
+fn repeated_ed3_removes_one_fragment_then_the_other() {
+    let (mut store, _) = fragment_stores();
+    let (made, bytes) = filled_cache(&mut store);
+    let numbers: Vec<u64> = (30..=40).collect();
+    let mut reprint = |number| (reference_line(number), 2);
+    close_reprint(&mut store, &numbers, &mut reprint);
+
+    assert_eq!(store.blocks.len(), 1);
+    assert_eq!(store.first(), Some(30));
+    assert_eq!(store.lines(), 11);
+    assert_eq!(store.arrival(), 22);
+    let remaining = &store.blocks[0];
+    assert_eq!(
+        (remaining.base, remaining.front, remaining.end),
+        (0, 30, 41)
+    );
+    assert_eq!(index_owners(remaining), Some(1));
+    assert_eq!(
+        Arc::strong_count(packed_owner(remaining).expect("the packed owner")),
+        1
+    );
+    assert!(matches!(
+        store.cache.peek(made, Source::Packed(&bytes)),
+        Unpacked::Bytes(_)
+    ));
+    let expected = expected_lines(30..=40);
+    assert_eq!(scanned(&mut store), expected);
+    assert_eq!(line_texts(&store, 2), expected);
+    store
+        .check()
+        .expect("the store after the repeated ED3 is valid");
+
+    store.set_limit(0);
+    assert_eq!(store.fit(0), 0);
+    assert!(store.blocks.is_empty());
+    assert_old_block_gone(&store, made);
+    assert_cache_forgotten(&store, made, &bytes);
     store.check().expect("the emptied store is valid");
 }
 

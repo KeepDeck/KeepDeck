@@ -1,16 +1,18 @@
 use std::sync::Arc;
 
 use super::super::{
-    assert_same_rows_from, fragment_stores, fragment_stores_with, line_texts, scanned,
+    assert_same_rows, assert_same_rows_from, close_reprint, fragment_stores, fragment_stores_with,
+    line_texts, reference_line, scanned,
 };
-use super::{assert_same_reading, RESERVE};
+use super::{assert_same_reading, confirm_record, RESERVE};
 use crate::lines::block::tests::{
     held_lines_len, held_start, index_owners, packed_bytes, packed_owner, recorded_index_ptr,
     recorded_of,
 };
-use crate::lines::tests::printed;
-use crate::lines::LineStore;
-use crate::Row;
+use crate::lines::block::{Builder, Input};
+use crate::lines::tests::{printed, with_background};
+use crate::lines::{Closed, LineStore};
+use crate::{Row, TermColor};
 
 fn edge_text(number: u64) -> String {
     let phase = usize::try_from(number % 4).expect("row phase fits");
@@ -129,6 +131,133 @@ fn two_fragments_keep_offsets_across_width_changes() {
     plain
         .check()
         .expect("the returned width 2 plain store is valid");
+}
+
+#[test]
+fn equal_hash_changed_gap_style_keeps_original_fragment_cells() {
+    let original = printed("abc\x1b[44m中\x1b[0md".as_bytes(), 4, 8);
+    assert_eq!(original.len(), 2);
+    let gap = &original[0].cells()[3];
+    assert!(!gap.has_content());
+    assert_ne!(gap.bg(), TermColor::Default);
+    let mut reprint = original.clone();
+    reprint[0].cells_mut()[3] = with_background(gap, TermColor::Rgb { r: 1, g: 2, b: 3 });
+    assert_ne!(reprint[0].cells()[3].bg(), gap.bg());
+    assert_ne!(reprint[0].cells()[3], *gap);
+
+    let mut original_builder = Builder::default();
+    let original_header = original_builder.push(Input::Rows(&original, None));
+    let mut reprint_builder = Builder::default();
+    let reprint_header = reprint_builder.push(Input::Rows(&reprint, None));
+    assert_eq!(original_header.hash, reprint_header.hash);
+
+    let middle = printed(b"middle", 4, 20);
+    let tail = printed(b"tail", 4, 20);
+    let build = || {
+        let mut store = LineStore::new(usize::MAX, 4);
+        for (number, rows) in [&original, &middle, &tail].into_iter().enumerate() {
+            let arrival = u32::try_from(rows.len()).expect("line height fits");
+            store.push(rows, number as u64, Some(arrival));
+        }
+        store.blocks[0].close();
+        store
+    };
+    let mut plain = build();
+    let mut accepted = build();
+    confirm_record(&mut accepted);
+    assert!(recorded_of(&accepted.blocks[0]).is_some());
+    assert!(recorded_of(&plain.blocks[0]).is_none());
+
+    for store in [&mut plain, &mut accepted] {
+        store.set_aside(3);
+        let arrival = u32::try_from(reprint.len()).expect("reprint height fits");
+        store.push(&reprint, 3, Some(arrival));
+        let arrival = u32::try_from(tail.len()).expect("tail height fits");
+        store.push(&tail, 4, Some(arrival));
+        assert_eq!(
+            store.close_frame(10),
+            Closed::Matched {
+                next: 3,
+                changed: Vec::new(),
+            }
+        );
+    }
+
+    assert_eq!(accepted.blocks.len(), 2);
+    assert!(recorded_of(&accepted.blocks[0]).is_some());
+    assert!(recorded_of(&accepted.blocks[1]).is_some());
+    assert!(accepted.holds(0));
+    assert!(!accepted.holds(1));
+    assert!(accepted.holds(2));
+    assert!(!accepted.holds(3));
+    assert_same_rows_from(&accepted, &plain, 4);
+
+    fn first_rows(store: &mut LineStore) -> Vec<Row> {
+        let mut rows = Vec::new();
+        let mut starts = Vec::new();
+        let mut walk = store.rows_from(0, 4);
+        assert!(walk.next_line(&mut rows, &mut starts).is_some());
+        rows
+    }
+
+    let accepted_rows = first_rows(&mut accepted);
+    let plain_rows = first_rows(&mut plain);
+    assert_same_rows(&accepted_rows, &original, "the fragment keeps the rows");
+    assert_same_rows(&plain_rows, &original, "the plain twin keeps the rows");
+    let kept_gap = &accepted_rows[0].cells()[3];
+    let plain_gap = &plain_rows[0].cells()[3];
+    let reprint_gap = &reprint[0].cells()[3];
+    assert_eq!(kept_gap, gap);
+    assert_eq!(plain_gap, gap);
+    assert_eq!(kept_gap, plain_gap);
+    assert_eq!(kept_gap.bg(), gap.bg());
+    assert_ne!(kept_gap.bg(), reprint_gap.bg());
+    assert_ne!(kept_gap, reprint_gap);
+    accepted.check().expect("the GAP fragment store is valid");
+    plain.check().expect("the GAP plain store is valid");
+}
+
+#[test]
+fn second_ed3_splits_a_fragment_with_the_same_index() {
+    let (mut accepted, mut plain) = fragment_stores();
+    let made = accepted.blocks[0].made;
+    let index_at = recorded_index_ptr(&accepted.blocks[0]).expect("recorded index");
+    assert_eq!(
+        (accepted.blocks[0].front, held_start(&accepted.blocks[0])),
+        (10, Some(10))
+    );
+
+    let numbers = [12, 13, 14, 17, 18, 19];
+    let mut reprint = |number| (reference_line(number), 2);
+    close_reprint(&mut accepted, &numbers, &mut reprint);
+    close_reprint(&mut plain, &numbers, &mut reprint);
+
+    assert_eq!(accepted.blocks.len(), 2);
+    let first = &accepted.blocks[0];
+    let second = &accepted.blocks[1];
+    assert_eq!((first.base, first.front, first.end), (0, 12, 15));
+    assert_eq!((second.base, second.front, second.end), (0, 17, 20));
+    assert_eq!((first.made, second.made), (made, made));
+    assert_eq!(held_start(first), Some(12));
+    assert_eq!(held_start(second), Some(17));
+    assert_eq!(held_lines_len(first), Some(3));
+    assert_eq!(held_lines_len(second), Some(3));
+    assert_eq!(recorded_index_ptr(first), Some(index_at));
+    assert_eq!(recorded_index_ptr(second), Some(index_at));
+    assert_eq!(index_owners(first), Some(2));
+    assert_eq!(index_owners(second), Some(2));
+    assert_eq!((first.rows, second.rows), (12, 12));
+    assert_eq!(accepted.arrival(), 12);
+
+    let expected: Vec<(u64, String)> = (12..=14)
+        .chain(17..=19)
+        .map(|number| (number, format!("{number:03}abcde")))
+        .collect();
+    assert_same_reading(&mut accepted, &mut plain, 2, &expected);
+    accepted
+        .check()
+        .expect("the resplit fragment store is valid");
+    plain.check().expect("the resplit plain store is valid");
 }
 
 #[test]
