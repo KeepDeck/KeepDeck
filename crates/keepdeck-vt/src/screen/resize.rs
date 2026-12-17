@@ -105,7 +105,7 @@ impl Screen {
         };
         let missing = if (widen || grow_height) && need > 0 {
             if let Some(store) = &mut self.store {
-                store.set_width(cols);
+                exact_store(store.set_width(cols));
             }
             let (pulled_arrivals, obtained) = self.pull_needed(need, &mut saved, grow_height);
             arrivals = pulled_arrivals;

@@ -226,7 +226,7 @@ impl Pair {
                 self.push(rows);
             }
             Op::Width(width) => {
-                self.store.set_width(*width);
+                self.store.set_width(*width).expect("the body is available");
                 self.reference.width = *width;
             }
             Op::Limit(limit) => {
@@ -507,7 +507,7 @@ proptest! {
 fn stored(rows: &[Row], width: usize) -> Vec<Row> {
     let mut store = LineStore::new(usize::MAX, rows[0].cells().len());
     store.push(rows, 0, None);
-    store.set_width(width);
+    store.set_width(width).expect("the body is available");
     let (mut out, mut starts) = (Vec::new(), Vec::new());
     store
         .rows_from(0, width)
@@ -704,7 +704,7 @@ fn at_its_width_a_unit_after_its_gap_starts_a_row_where_it_would_fit() {
     assert_eq!(texts(&rows), ["", "कोःz"]);
     let mut store = LineStore::new(usize::MAX, 5);
     store.push(&rows, 0, None);
-    store.set_width(4);
+    store.set_width(4).expect("the body is available");
     assert_eq!(
         store.rows_at(4).expect("the body is available"),
         2,
@@ -1795,7 +1795,7 @@ fn rows_from_a_late_row_does_not_build_the_skipped_rows() {
     assert_eq!(rows.len(), 1);
     let mut store = LineStore::new(usize::MAX, 1024);
     store.push(&rows, 0, None);
-    store.set_width(2);
+    store.set_width(2).expect("the body is available");
     let existing = Row::of(vec![Cell::default(); 2], true);
     let mut out = Vec::with_capacity(1);
     out.push(existing.clone());
@@ -1835,7 +1835,7 @@ fn closed_store_with(
     for number in 2..BLOCK_LINES as u64 {
         store.push(std::slice::from_ref(&filler), number, None);
     }
-    store.set_width(width);
+    store.set_width(width).expect("the body is available");
     store
 }
 

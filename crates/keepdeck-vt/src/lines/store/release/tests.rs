@@ -431,7 +431,7 @@ fn a_restored_body_split_seals_before_the_cache_leaves() {
     store
         .release_body(reserve, 0)
         .expect("the simple record releases");
-    store.set_width(4);
+    store.set_width(4).expect("the body is available");
     let full_rows = store.rows_at(4).expect("the body is available");
     let full_arrival = store.arrival();
     let full_lines = store.lines();

@@ -188,25 +188,28 @@ impl Held {
     pub(super) fn recount(
         &mut self,
         made: u64,
+        reserve: Reserve,
         first: usize,
         last: usize,
         width: usize,
         cache: &mut Cache,
         units: bool,
-    ) -> Option<u64> {
+    ) -> Result<u64, Need> {
         let start = self.offset(first);
         let end = self.offset(last);
         let Self { body, lines, .. } = self;
         let bytes = if units {
             match body {
                 HeldBody::Packed(packed) => Some(cache.take(made, Source::Packed(&packed.bytes))),
-                HeldBody::Released => Some(Unpacked::Bytes(cache.get(made)?)),
+                HeldBody::Released => Some(Unpacked::Bytes(
+                    cache.get(made).ok_or(Need { reserve })?,
+                )),
             }
         } else {
             None
         };
         let view = bytes.as_ref().map(Unpacked::view);
-        Some(super::recount_lines(
+        Ok(super::recount_lines(
             lines[start..end]
                 .iter_mut()
                 .map(|line| (line.shape, &mut line.rows)),

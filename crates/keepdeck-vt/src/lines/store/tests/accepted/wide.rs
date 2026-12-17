@@ -114,8 +114,8 @@ fn confirmed_wide_block_keeps_allocations_and_reflows_without_ascii_only_text() 
     assert_accepted_storage(&accepted, bytes_at, owner_at, lines_at);
     plain.check().expect("the plain store is valid");
 
-    plain.set_width(3);
-    accepted.set_width(3);
+    plain.set_width(3).expect("the body is available");
+    accepted.set_width(3).expect("the body is available");
     assert!(
         cached(&accepted),
         "width 3 recount fills the cache before scan"
@@ -124,8 +124,8 @@ fn confirmed_wide_block_keeps_allocations_and_reflows_without_ascii_only_text() 
     plain.check().expect("the plain store is valid at width 3");
     assert_same_wide(&mut plain, &mut accepted, 3, &expected);
 
-    plain.set_width(4);
-    accepted.set_width(4);
+    plain.set_width(4).expect("the body is available");
+    accepted.set_width(4).expect("the body is available");
     assert_accepted_storage(&accepted, bytes_at, owner_at, lines_at);
     plain.check().expect("the plain store is valid at width 4");
     assert_same_wide(&mut plain, &mut accepted, 4, &expected);

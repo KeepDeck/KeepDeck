@@ -24,6 +24,7 @@ mod partial;
 mod read;
 mod release;
 mod spill;
+mod width;
 pub use spill::{Finished, ReadJob, Receipt, Refusal, Reserve, SpillJob};
 use spill::{Read, Spill};
 
@@ -375,32 +376,6 @@ impl LineStore {
             rows,
             arrival: Some(arrival),
         })
-    }
-
-    /// Lays every held line out at `width` from now on: only their rows are
-    /// counted again.
-    pub(crate) fn set_width(&mut self, width: usize) {
-        if width == self.width {
-            return;
-        }
-        if !self.resolve_clip() {
-            return;
-        }
-        if self
-            .blocks
-            .iter()
-            .any(|block| block.has_units() && !body::available(&self.cache, block))
-        {
-            return;
-        }
-        self.width = width;
-        self.rows = 0;
-        for block in &mut self.blocks {
-            let Some(rows) = block.recount(width, &mut self.cache) else {
-                return;
-            };
-            self.rows += rows;
-        }
     }
 
     /// Visits the held lines from `from` (or the next held one that way)

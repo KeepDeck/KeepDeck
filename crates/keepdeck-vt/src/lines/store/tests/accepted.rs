@@ -157,8 +157,8 @@ fn confirmed_and_plain_stores_read_alike_before_and_after_trim() {
     let expected = expected_lines(0);
     assert_same_reading(&mut accepted, &mut plain, 2, &expected);
 
-    accepted.set_width(4);
-    plain.set_width(4);
+    accepted.set_width(4).expect("the body is available");
+    plain.set_width(4).expect("the body is available");
     for store in [&plain, &accepted] {
         assert_eq!(store.first(), Some(0));
         assert_eq!(store.lines(), 256);
@@ -168,8 +168,8 @@ fn confirmed_and_plain_stores_read_alike_before_and_after_trim() {
     }
     assert_same_reading(&mut accepted, &mut plain, 4, &expected);
 
-    accepted.set_width(2);
-    plain.set_width(2);
+    accepted.set_width(2).expect("the body is available");
+    plain.set_width(2).expect("the body is available");
     for store in [&plain, &accepted] {
         assert_eq!(store.first(), Some(0));
         assert_eq!(store.lines(), 256);
@@ -381,8 +381,8 @@ fn confirmed_block_keeps_original_arrival_and_rows_across_width_and_fit() {
         assert_eq!(store.blocks[1].base, 10);
     }
 
-    plain.set_width(4);
-    accepted.set_width(4);
+    plain.set_width(4).expect("the body is available");
+    accepted.set_width(4).expect("the body is available");
     for store in [&plain, &accepted] {
         store.check().expect("the width 4 state is valid");
         assert_eq!(store.blocks[0].arrival(0), 4);
@@ -395,8 +395,8 @@ fn confirmed_block_keeps_original_arrival_and_rows_across_width_and_fit() {
     assert!(recorded_of(&accepted.blocks[0]).is_some());
 
     for (width, rows) in [(4, 3), (2, 5), (4, 3)] {
-        plain.set_width(width);
-        accepted.set_width(width);
+        plain.set_width(width).expect("the body is available");
+        accepted.set_width(width).expect("the body is available");
         for store in [&plain, &accepted] {
             store.check().expect("the store invariants hold");
             assert_eq!(store.first(), Some(0));

@@ -191,7 +191,7 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
             assert_eq!((tail.number, tail.rows.len()), (2, 1));
             match action {
                 0 => {
-                    store.set_width(3);
+                    store.set_width(3).expect("the body is available");
                     let (at, index) = line_pos(&store, 1);
                     assert_eq!(
                         store.blocks[at].shape(index).cells(),
@@ -219,7 +219,7 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
                         "state {state}: set_width rows"
                     );
                     assert_eq!(store.arrival(), 3, "state {state}: set_width arrival");
-                    store.set_width(4);
+                    store.set_width(4).expect("the body is available");
                     let (at, index) = line_pos(&store, 1);
                     assert_eq!(
                         store.blocks[at].shape(index).cells(),
@@ -577,7 +577,7 @@ fn a_deferred_split_records_k_and_free_cells() {
     let defer = |width0: usize, rows: &[Row]| {
         let mut store = LineStore::new(usize::MAX, width0);
         store.push(rows, 0, Some(1));
-        store.set_width(4);
+        store.set_width(4).expect("the body is available");
         let _tail = store.split_last(1).expect("a deferrable boundary");
         store
     };
@@ -738,7 +738,7 @@ fn a_unit_line_cuts_immediately_when_the_prefix_arrival_matches() {
     let mut store = LineStore::new(usize::MAX, 8);
     store.push(&rows, 0, Some(1));
     assert!(store.blocks[0].shape(0).has_unit(), "the line holds a unit");
-    store.set_width(4);
+    store.set_width(4).expect("the body is available");
     assert_eq!(store.blocks[0].rows(0), 2, "two rows at width 4");
     assert_eq!(
         store.rows_at(4).expect("the body is available"),

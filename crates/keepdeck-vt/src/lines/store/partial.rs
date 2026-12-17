@@ -3,7 +3,7 @@
 
 use super::super::line::{layout, rows_at, LinePrefix, LineText, Shape};
 use super::super::pack::Source;
-use super::{body, Clip, Line, LineStore, Pulled};
+use super::{body, Clip, Line, LineStore, Need, Pulled};
 use crate::Row;
 
 pub(super) struct Cut {
@@ -105,6 +105,13 @@ impl LineStore {
             rows,
             free,
         })
+    }
+
+    /// The need of the newest held block while a deferred prefix still has
+    /// to be resolved, when its body cannot be read.
+    pub(super) fn clip_need(&self) -> Option<Need> {
+        self.clip?;
+        body::missing(&self.cache, self.blocks.back()?)
     }
 
     /// Writes a deferred prefix into its line before the store changes the

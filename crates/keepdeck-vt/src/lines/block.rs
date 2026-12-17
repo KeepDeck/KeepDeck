@@ -523,7 +523,7 @@ impl Block {
 
     /// Counts the held lines in `self.front..self.end` at `width`, updating
     /// their rows and the block's row sum.
-    pub(super) fn recount(&mut self, width: usize, cache: &mut Cache) -> Option<u64> {
+    pub(super) fn recount(&mut self, width: usize, cache: &mut Cache) -> Result<u64, Need> {
         let units = self.has_units();
         let Self {
             made,
@@ -547,12 +547,40 @@ impl Block {
                     view.as_ref(),
                 )
             }
-            Content::Recorded { held, .. } => {
-                held.recount(*made, first, last, width, cache, units)?
-            }
+            Content::Recorded { index, held } => held.recount(
+                *made,
+                index.recorded.reserve,
+                first,
+                last,
+                width,
+                cache,
+                units,
+            )?,
         };
         *block_rows = total;
-        Some(total)
+        Ok(total)
+    }
+
+    /// Writes already counted rows into this block's held lines and returns
+    /// their total.
+    pub(super) fn set_recounted_rows(&mut self, rows: &[u32]) -> u64 {
+        let mut total = 0u64;
+        match &mut self.content {
+            Content::Plain { headers, .. } => {
+                for (header, &rows) in headers[self.front..self.end].iter_mut().zip(rows) {
+                    header.rows = rows;
+                    total += u64::from(rows);
+                }
+            }
+            Content::Recorded { held, .. } => {
+                for (offset, &rows) in rows.iter().enumerate() {
+                    held.set_rows(self.front + offset, rows);
+                    total += u64::from(rows);
+                }
+            }
+        }
+        self.rows = total;
+        total
     }
 
     /// Whether a held line in `self.front..self.end` holds a unit.

@@ -394,7 +394,7 @@ fn geometry_is_encoded_from_real_line_headers() {
     assert!(continuation[0].wrapped(), "a real continuation row");
     store.push(continuation, 102, None);
     assert_eq!(store.blocks[0].len(), 3);
-    store.set_width(2);
+    store.set_width(2).expect("the body is available");
     let headers = plain_headers(&store.blocks[0])
         .expect("plain headers")
         .to_vec();

@@ -98,8 +98,8 @@ fn confirmed_control_survives_width_change_and_partial_pull() {
     }
     assert_same_reading(&mut accepted, &mut plain, 4, &expected(2, 254));
 
-    plain.set_width(2);
-    accepted.set_width(2);
+    plain.set_width(2).expect("the body is available");
+    accepted.set_width(2).expect("the body is available");
     for store in [&plain, &accepted] {
         store.check().expect("the store is valid at width 2");
         assert_eq!(store.blocks[0].front, 2);

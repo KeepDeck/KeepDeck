@@ -77,7 +77,7 @@ fn count_indices_and_rows_match_the_reference_on_another_width() {
 
     let mut reference = shaped_pair_store();
     let width = 4;
-    reference.set_width(width);
+    reference.set_width(width).expect("the body is available");
     store.count(width).expect("the first exact count");
     assert!(store
         .blocks

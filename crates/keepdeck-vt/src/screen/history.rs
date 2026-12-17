@@ -337,7 +337,7 @@ impl Screen {
         let Some(store) = &mut self.store else {
             return;
         };
-        store.set_width(self.cols);
+        exact_store(store.set_width(self.cols));
         let before = self.ring.history();
         self.settle(arrivals);
         let gone = before - self.ring.history();

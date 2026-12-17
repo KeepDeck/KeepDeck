@@ -110,8 +110,8 @@ fn two_fragments_keep_offsets_across_width_changes() {
         .expect("the width 2 fragment store is valid");
     plain.check().expect("the width 2 plain store is valid");
 
-    accepted.set_width(5);
-    plain.set_width(5);
+    accepted.set_width(5).expect("the body is available");
+    plain.set_width(5).expect("the body is available");
     assert_eq!(accepted.rows_at(5).expect("the body is available"), 38);
     assert_eq!(plain.rows_at(5).expect("the body is available"), 38);
     assert_eq!((accepted.blocks[0].rows, accepted.blocks[1].rows), (19, 19));
@@ -123,8 +123,8 @@ fn two_fragments_keep_offsets_across_width_changes() {
         .expect("the width 5 fragment store is valid");
     plain.check().expect("the width 5 plain store is valid");
 
-    accepted.set_width(2);
-    plain.set_width(2);
+    accepted.set_width(2).expect("the body is available");
+    plain.set_width(2).expect("the body is available");
     assert_eq!(accepted.rows_at(2).expect("the body is available"), 78);
     assert_eq!(plain.rows_at(2).expect("the body is available"), 78);
     assert_eq!((accepted.blocks[0].rows, accepted.blocks[1].rows), (39, 39));
