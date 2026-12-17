@@ -462,7 +462,7 @@ pub(super) fn pack_all(store: &mut LineStore) {
     }
 }
 
-fn assert_rows(got: &[Row], want: &[Row]) {
+pub(super) fn assert_rows(got: &[Row], want: &[Row]) {
     assert_eq!(got.len(), want.len(), "rows");
     for (got, want) in got.iter().zip(want) {
         assert_eq!((got.cells(), got.wrapped()), (want.cells(), want.wrapped()));

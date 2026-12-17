@@ -1,7 +1,7 @@
 use super::items::Items;
-use super::{layout, rows_at, LinePrefix, LineText, Palette};
+use super::{layout, rows_at, Encoded, LinePrefix, LineText, Palette, Shape};
 use crate::lines::block::Builder;
-use crate::lines::tests::printed;
+use crate::lines::tests::{assert_rows, printed};
 use crate::{Cell, Row};
 
 fn words(values: &[u32]) -> Vec<u8> {
@@ -11,316 +11,338 @@ fn words(values: &[u32]) -> Vec<u8> {
         .collect()
 }
 
-fn assert_same_rows(got: &[Row], want: &[Row]) {
-    assert_eq!(got.len(), want.len(), "rows");
-    for (got, want) in got.iter().zip(want) {
-        assert_eq!(
-            (got.cells(), got.wrapped()),
-            (want.cells(), want.wrapped()),
-            "row cells and wrapping"
-        );
-    }
-}
-
-fn check_prefixes(rows: &[Row], widths: &[usize]) {
+fn with_encoded<R>(
+    rows: &[Row],
+    read: impl for<'a> FnOnce(Encoded<'a>, Shape, Palette<'a>) -> R,
+) -> R {
     let mut builder = Builder::default();
     let header = builder.push(rows);
     let view = builder.view();
-    let line = view.line(0);
-    let shape = header.shape();
-    let palette = view.palette();
-    let cells = shape.cells();
-    let items: Vec<_> = Items::new(line.text, line.layout, cells, cells).collect();
-    let internal = |end: u32| {
-        items
-            .iter()
-            .any(|item| item.at < end && end < item.at + item.columns)
-    };
-    for end in 0..=cells {
-        if internal(end) {
-            continue;
-        }
-        let prefix = LinePrefix::new(shape, end);
-        let text = LineText::new(line, prefix);
-        let included: Vec<_> = items.iter().filter(|item| item.at < end).collect();
-        let visible = included.last().map_or(0, |item| item.text.end);
-        assert_eq!(
-            text.text(),
-            &line.text[..visible],
-            "LineText text at end {end}"
-        );
-        let got_clusters: Vec<_> = text
-            .clusters()
-            .map(|cluster| (cluster.bytes, cluster.cells))
-            .collect();
-        let want_clusters: Vec<_> = included
-            .iter()
-            .map(|item| (item.text.clone(), item.at..item.at + item.columns))
-            .collect();
-        assert_eq!(got_clusters, want_clusters, "clusters at end {end}");
-        for byte in 0..=line.text.len() {
-            let want = included
+    read(view.line(0), header.shape(), view.palette())
+}
+
+fn gap_style_rows() -> Vec<Row> {
+    printed("abc\x1b[44m中\x1b[0md".as_bytes(), 4, 8)
+}
+
+fn lost_rows() -> Vec<Row> {
+    printed("aकोःb".as_bytes(), 80, 80)
+}
+
+fn gap_unit_rows() -> Vec<Row> {
+    printed("  कोः\x1b[2;3Hz".as_bytes(), 4, 8)
+}
+
+fn plain_rows() -> Vec<Row> {
+    printed(b"  abc", 6, 20)
+}
+
+fn empty_run_rows() -> Vec<Row> {
+    printed(b"a\x1b[3Cb", 6, 20)
+}
+
+fn check_prefixes(rows: &[Row], widths: &[usize]) {
+    with_encoded(rows, |line, shape, palette| {
+        let cells = shape.cells();
+        let items: Vec<_> = Items::new(line.text, line.layout, cells, cells).collect();
+        let internal = |end: u32| {
+            items
                 .iter()
-                .find(|item| item.text.end > byte)
-                .map_or(end, |item| item.at);
-            assert_eq!(text.cell_at(byte), want, "cell_at({byte}) at end {end}");
-        }
-        for cell in 0..=cells {
-            let want = included
-                .iter()
-                .find(|item| cell < item.at + item.columns)
-                .map_or(visible, |item| item.text.start);
-            assert_eq!(text.byte_at(cell), want, "byte_at({cell}) at end {end}");
-        }
-    }
-    for &width in widths {
-        let mut full_rows = Vec::new();
-        let mut full_starts = Vec::new();
-        layout(
-            line,
-            LinePrefix::all(shape),
-            palette,
-            width,
-            0,
-            &mut full_rows,
-            &mut full_starts,
-        );
-        assert_eq!(
-            rows_at(LinePrefix::all(shape), line.layout, width) as usize,
-            full_rows.len(),
-            "full rows at width {width}"
-        );
-        for (r, &end) in full_starts.iter().enumerate().skip(1) {
-            if internal(end) {
-                continue;
-            }
-            assert_eq!(
-                rows_at(LinePrefix::new(shape, end), line.layout, width),
-                r as u32,
-                "rows at starts[{r}]={end}, width {width}"
-            );
-        }
+                .any(|item| item.at < end && end < item.at + item.columns)
+        };
         for end in 0..=cells {
             if internal(end) {
                 continue;
             }
             let prefix = LinePrefix::new(shape, end);
-            let (mut prefix_rows, mut prefix_starts) = (Vec::new(), Vec::new());
+            let text = LineText::new(line, prefix);
+            let included: Vec<_> = items.iter().filter(|item| item.at < end).collect();
+            let visible = included.last().map_or(0, |item| item.text.end);
+            assert_eq!(
+                text.text(),
+                &line.text[..visible],
+                "LineText text at end {end}"
+            );
+            let got_clusters: Vec<_> = text
+                .clusters()
+                .map(|cluster| (cluster.bytes, cluster.cells))
+                .collect();
+            let want_clusters: Vec<_> = included
+                .iter()
+                .map(|item| (item.text.clone(), item.at..item.at + item.columns))
+                .collect();
+            assert_eq!(got_clusters, want_clusters, "clusters at end {end}");
+            for byte in 0..=line.text.len() {
+                let want = included
+                    .iter()
+                    .find(|item| item.text.end > byte)
+                    .map_or(end, |item| item.at);
+                assert_eq!(text.cell_at(byte), want, "cell_at({byte}) at end {end}");
+            }
+            for cell in 0..=cells {
+                let want = included
+                    .iter()
+                    .find(|item| cell < item.at + item.columns)
+                    .map_or(visible, |item| item.text.start);
+                assert_eq!(text.byte_at(cell), want, "byte_at({cell}) at end {end}");
+            }
+        }
+        for &width in widths {
+            let mut full_rows = Vec::new();
+            let mut full_starts = Vec::new();
             layout(
                 line,
-                prefix,
+                LinePrefix::all(shape),
                 palette,
                 width,
                 0,
-                &mut prefix_rows,
-                &mut prefix_starts,
+                &mut full_rows,
+                &mut full_starts,
             );
             assert_eq!(
-                rows_at(prefix, line.layout, width) as usize,
-                prefix_rows.len(),
-                "rows_at/layout at width {width}, end {end}"
+                rows_at(LinePrefix::all(shape), line.layout, width) as usize,
+                full_rows.len(),
+                "full rows at width {width}"
             );
-            if end == 0 {
-                assert_eq!(prefix_rows.len(), 1, "empty prefix at width {width}");
-                assert_eq!(prefix_starts, [0]);
-                assert!(prefix_rows[0]
-                    .cells()
-                    .iter()
-                    .all(|cell| *cell == Cell::default()));
-                let (mut skipped_rows, mut skipped_starts) = (Vec::new(), Vec::new());
+            for (r, &end) in full_starts.iter().enumerate().skip(1) {
+                if internal(end) {
+                    continue;
+                }
+                assert_eq!(
+                    rows_at(LinePrefix::new(shape, end), line.layout, width),
+                    r as u32,
+                    "rows at starts[{r}]={end}, width {width}"
+                );
+            }
+            for end in 0..=cells {
+                if internal(end) {
+                    continue;
+                }
+                let prefix = LinePrefix::new(shape, end);
+                let (mut prefix_rows, mut prefix_starts) = (Vec::new(), Vec::new());
                 layout(
                     line,
                     prefix,
                     palette,
                     width,
-                    1,
-                    &mut skipped_rows,
-                    &mut skipped_starts,
+                    0,
+                    &mut prefix_rows,
+                    &mut prefix_starts,
                 );
-                assert!(skipped_rows.is_empty() && skipped_starts.is_empty());
-            }
-            assert_eq!(
-                &prefix_starts[..],
-                &full_starts[..prefix_starts.len()],
-                "prefix starts at width {width}, end {end}"
-            );
-            for r in 0..prefix_starts.len() {
                 assert_eq!(
-                    prefix_rows[r].wrapped(),
-                    full_rows[r].wrapped(),
-                    "row {r} wrapping at width {width}, end {end}"
+                    rows_at(prefix, line.layout, width) as usize,
+                    prefix_rows.len(),
+                    "rows_at/layout at width {width}, end {end}"
                 );
-                for c in 0..width {
-                    let offset = prefix_starts[r] + c as u32;
-                    if offset < end {
-                        assert_eq!(
-                            prefix_rows[r].cells()[c],
-                            full_rows[r].cells()[c],
-                            "cell {offset} at width {width}, end {end}"
-                        );
-                    } else {
-                        assert_eq!(
-                            prefix_rows[r].cells()[c],
-                            Cell::default(),
-                            "padding beyond {end} at width {width}"
-                        );
+                if end == 0 {
+                    assert_eq!(prefix_rows.len(), 1, "empty prefix at width {width}");
+                    assert_eq!(prefix_starts, [0]);
+                    assert!(prefix_rows[0]
+                        .cells()
+                        .iter()
+                        .all(|cell| *cell == Cell::default()));
+                    let (mut skipped_rows, mut skipped_starts) = (Vec::new(), Vec::new());
+                    layout(
+                        line,
+                        prefix,
+                        palette,
+                        width,
+                        1,
+                        &mut skipped_rows,
+                        &mut skipped_starts,
+                    );
+                    assert!(skipped_rows.is_empty() && skipped_starts.is_empty());
+                }
+                assert_eq!(
+                    &prefix_starts[..],
+                    &full_starts[..prefix_starts.len()],
+                    "prefix starts at width {width}, end {end}"
+                );
+                for r in 0..prefix_starts.len() {
+                    assert_eq!(
+                        prefix_rows[r].wrapped(),
+                        full_rows[r].wrapped(),
+                        "row {r} wrapping at width {width}, end {end}"
+                    );
+                    for c in 0..width {
+                        let offset = prefix_starts[r] + c as u32;
+                        if offset < end {
+                            assert_eq!(
+                                prefix_rows[r].cells()[c],
+                                full_rows[r].cells()[c],
+                                "cell {offset} at width {width}, end {end}"
+                            );
+                        } else {
+                            assert_eq!(
+                                prefix_rows[r].cells()[c],
+                                Cell::default(),
+                                "padding beyond {end} at width {width}"
+                            );
+                        }
                     }
                 }
-            }
-            if prefix_rows.len() > 1 {
-                let (mut skipped_rows, mut skipped_starts) = (Vec::new(), Vec::new());
-                layout(
-                    line,
-                    prefix,
-                    palette,
-                    width,
-                    1,
-                    &mut skipped_rows,
-                    &mut skipped_starts,
-                );
-                assert_same_rows(&skipped_rows, &prefix_rows[1..]);
-                assert_eq!(skipped_starts, prefix_starts[1..]);
+                if prefix_rows.len() > 1 {
+                    let (mut skipped_rows, mut skipped_starts) = (Vec::new(), Vec::new());
+                    layout(
+                        line,
+                        prefix,
+                        palette,
+                        width,
+                        1,
+                        &mut skipped_rows,
+                        &mut skipped_starts,
+                    );
+                    assert_rows(&skipped_rows, &prefix_rows[1..]);
+                    assert_eq!(skipped_starts, prefix_starts[1..]);
+                }
             }
         }
-    }
+    });
 }
 
 #[test]
 fn line_prefix_layout_and_rows_at_track_the_boundary() {
-    let gap_style = printed("abc\x1b[44m中\x1b[0md".as_bytes(), 4, 8);
-    check_prefixes(&gap_style, &[2, 3, 4]);
-    let lost = printed("aकोःb".as_bytes(), 80, 80);
-    check_prefixes(&lost, &[2, 3, 80]);
-    let gap_unit = printed("  कोः\x1b[2;3Hz".as_bytes(), 4, 8);
-    check_prefixes(&gap_unit, &[2, 3, 4]);
+    check_prefixes(&gap_style_rows(), &[2, 3, 4]);
+    check_prefixes(&lost_rows(), &[2, 3, 80]);
+    check_prefixes(&gap_unit_rows(), &[2, 3, 4]);
+    check_prefixes(&empty_run_rows(), &[2, 3, 6]);
 
-    let plain_rows = printed(b"  abc", 6, 20);
-    let mut builder = Builder::default();
-    let header = builder.push(&plain_rows);
-    let view = builder.view();
-    let line = view.line(0);
-    let shape = header.shape();
-    let palette = view.palette();
-    assert!(!shape.has_unit(), "the plain sample has no unit");
-    for width in [2, 3, 6] {
-        for end in 0..=shape.cells() {
-            let prefix = LinePrefix::new(shape, end);
-            let (mut rows, mut starts) = (Vec::new(), Vec::new());
-            layout(line, prefix, palette, width, 0, &mut rows, &mut starts);
-            assert_eq!(
-                rows_at(prefix, &[], width) as usize,
-                rows.len(),
-                "width {width}, end {end} without a body"
-            );
+    with_encoded(&plain_rows(), |line, shape, palette| {
+        assert!(!shape.has_unit(), "the plain sample has no unit");
+        for width in [2, 3, 6] {
+            for end in 0..=shape.cells() {
+                let prefix = LinePrefix::new(shape, end);
+                let (mut rows, mut starts) = (Vec::new(), Vec::new());
+                layout(line, prefix, palette, width, 0, &mut rows, &mut starts);
+                assert_eq!(
+                    rows_at(prefix, &[], width) as usize,
+                    rows.len(),
+                    "width {width}, end {end} without a body"
+                );
+            }
         }
-    }
+    });
 }
 
 #[test]
 fn line_text_prefix_keeps_expected_offsets_and_hides_the_tail() {
-    let plain_rows = printed(b"  abc", 6, 20);
-    let mut builder = Builder::default();
-    let header = builder.push(&plain_rows);
-    let view = builder.view();
-    let line = view.line(0);
-    let shape = header.shape();
-    let first_space = LineText::new(line, LinePrefix::new(shape, 1));
-    assert_eq!(first_space.text(), " ");
-    assert_eq!(
-        first_space
-            .clusters()
-            .map(|cluster| (cluster.bytes, cluster.cells))
-            .collect::<Vec<_>>(),
-        [(0..1, 0..1)]
-    );
-    assert_eq!(first_space.byte_at(0), 0);
-    assert_eq!(first_space.byte_at(1), 1);
-    assert_eq!(first_space.byte_at(2), 1);
-    assert_eq!(first_space.cell_at(0), 0);
-    assert_eq!(first_space.cell_at(1), 1);
-    assert_eq!(first_space.cell_at(2), 1);
-    let two_spaces = LineText::new(line, LinePrefix::new(shape, 2));
-    assert_eq!(two_spaces.text(), "  ");
-    assert_eq!(
-        two_spaces
-            .clusters()
-            .map(|cluster| (cluster.bytes, cluster.cells))
-            .collect::<Vec<_>>(),
-        [(0..1, 0..1), (1..2, 1..2)]
-    );
-    assert_eq!(two_spaces.byte_at(2), 2);
-    assert_eq!(two_spaces.cell_at(2), 2);
-    assert!(!two_spaces.text().contains("abc"));
-    assert!(!two_spaces.text().contains("  a"));
+    with_encoded(&plain_rows(), |line, shape, _| {
+        let first_space = LineText::new(line, LinePrefix::new(shape, 1));
+        assert_eq!(first_space.text(), " ");
+        assert_eq!(
+            first_space
+                .clusters()
+                .map(|cluster| (cluster.bytes, cluster.cells))
+                .collect::<Vec<_>>(),
+            [(0..1, 0..1)]
+        );
+        assert_eq!(first_space.byte_at(0), 0);
+        assert_eq!(first_space.byte_at(1), 1);
+        assert_eq!(first_space.byte_at(2), 1);
+        assert_eq!(first_space.cell_at(0), 0);
+        assert_eq!(first_space.cell_at(1), 1);
+        assert_eq!(first_space.cell_at(2), 1);
+        let two_spaces = LineText::new(line, LinePrefix::new(shape, 2));
+        assert_eq!(two_spaces.text(), "  ");
+        assert_eq!(
+            two_spaces
+                .clusters()
+                .map(|cluster| (cluster.bytes, cluster.cells))
+                .collect::<Vec<_>>(),
+            [(0..1, 0..1), (1..2, 1..2)]
+        );
+        assert_eq!(two_spaces.byte_at(2), 2);
+        assert_eq!(two_spaces.cell_at(2), 2);
+        assert!(!two_spaces.text().contains("abc"));
+        assert!(!two_spaces.text().contains("  a"));
+    });
 
-    let unit_rows = printed("  कोः\x1b[2;3Hz".as_bytes(), 4, 8);
-    let mut builder = Builder::default();
-    let header = builder.push(&unit_rows);
-    let view = builder.view();
-    let line = view.line(0);
-    let shape = header.shape();
-    let full = LineText::new(line, LinePrefix::all(shape));
-    assert_eq!(full.text(), "  कोःz");
-    let before_unit = LineText::new(line, LinePrefix::new(shape, 2));
-    assert_eq!(before_unit.text(), "  ");
-    assert_eq!(before_unit.byte_at(2), 2);
-    assert_eq!(before_unit.cell_at(2), 2);
-    assert!(!before_unit.text().contains("कोःz"));
-    let with_unit = LineText::new(line, LinePrefix::new(shape, 4));
-    let prefix = "  कोः";
-    assert_eq!(with_unit.text(), prefix);
-    assert_eq!(
-        with_unit
-            .clusters()
-            .map(|cluster| (cluster.bytes, cluster.cells))
-            .collect::<Vec<_>>(),
-        [(0..1, 0..1), (1..2, 1..2), (2..prefix.len(), 2..4)]
-    );
-    assert_eq!(with_unit.byte_at(2), 2);
-    assert_eq!(with_unit.byte_at(3), 2);
-    assert_eq!(with_unit.byte_at(4), prefix.len());
-    assert_eq!(with_unit.cell_at(prefix.len() - 1), 2);
-    assert_eq!(with_unit.cell_at(prefix.len()), 4);
-    assert!(!with_unit.text().contains("z"));
-    assert!(!with_unit.text().contains("ःz"));
+    with_encoded(&gap_unit_rows(), |line, shape, _| {
+        let full = LineText::new(line, LinePrefix::all(shape));
+        assert_eq!(full.text(), "  कोःz");
+        let before_unit = LineText::new(line, LinePrefix::new(shape, 2));
+        assert_eq!(before_unit.text(), "  ");
+        assert_eq!(before_unit.byte_at(2), 2);
+        assert_eq!(before_unit.cell_at(2), 2);
+        assert!(!before_unit.text().contains("कोःz"));
+        let with_unit = LineText::new(line, LinePrefix::new(shape, 4));
+        let prefix = "  कोः";
+        assert_eq!(with_unit.text(), prefix);
+        assert_eq!(
+            with_unit
+                .clusters()
+                .map(|cluster| (cluster.bytes, cluster.cells))
+                .collect::<Vec<_>>(),
+            [(0..1, 0..1), (1..2, 1..2), (2..prefix.len(), 2..4)]
+        );
+        assert_eq!(with_unit.byte_at(2), 2);
+        assert_eq!(with_unit.byte_at(3), 2);
+        assert_eq!(with_unit.byte_at(4), prefix.len());
+        assert_eq!(with_unit.cell_at(prefix.len() - 1), 2);
+        assert_eq!(with_unit.cell_at(prefix.len()), 4);
+        assert!(!with_unit.text().contains("z"));
+        assert!(!with_unit.text().contains("ःz"));
+    });
 
-    let wide_rows = printed("abc\x1b[44m中\x1b[0md".as_bytes(), 4, 8);
-    let mut builder = Builder::default();
-    let header = builder.push(&wide_rows);
-    let view = builder.view();
-    let line = view.line(0);
-    let shape = header.shape();
-    let before_wide = LineText::new(line, LinePrefix::new(shape, 3));
-    assert_eq!(before_wide.text(), "abc");
-    assert_eq!(before_wide.byte_at(2), 2);
-    assert_eq!(before_wide.byte_at(3), 3);
-    assert_eq!(before_wide.cell_at(2), 2);
-    assert_eq!(before_wide.cell_at(3), 3);
-    assert!(!before_wide.text().contains("中"));
-    assert!(!before_wide.text().contains("c中"));
-    let with_wide = LineText::new(line, LinePrefix::new(shape, 5));
-    let prefix = "abc中";
-    assert_eq!(with_wide.text(), prefix);
-    assert_eq!(
-        with_wide
-            .clusters()
-            .map(|cluster| (cluster.bytes, cluster.cells))
-            .collect::<Vec<_>>(),
-        [
-            (0..1, 0..1),
-            (1..2, 1..2),
-            (2..3, 2..3),
-            (3..prefix.len(), 3..5)
-        ]
-    );
-    assert_eq!(with_wide.byte_at(3), 3);
-    assert_eq!(with_wide.byte_at(4), 3);
-    assert_eq!(with_wide.byte_at(5), prefix.len());
-    assert_eq!(with_wide.cell_at(3), 3);
-    assert_eq!(with_wide.cell_at(prefix.len() - 1), 3);
-    assert_eq!(with_wide.cell_at(prefix.len()), 5);
-    assert!(!with_wide.text().contains("d"));
-    assert!(!with_wide.text().contains("中d"));
+    with_encoded(&gap_style_rows(), |line, shape, _| {
+        let before_wide = LineText::new(line, LinePrefix::new(shape, 3));
+        assert_eq!(before_wide.text(), "abc");
+        assert_eq!(before_wide.byte_at(2), 2);
+        assert_eq!(before_wide.byte_at(3), 3);
+        assert_eq!(before_wide.cell_at(2), 2);
+        assert_eq!(before_wide.cell_at(3), 3);
+        assert!(!before_wide.text().contains("中"));
+        assert!(!before_wide.text().contains("c中"));
+        let with_wide = LineText::new(line, LinePrefix::new(shape, 5));
+        let prefix = "abc中";
+        assert_eq!(with_wide.text(), prefix);
+        assert_eq!(
+            with_wide
+                .clusters()
+                .map(|cluster| (cluster.bytes, cluster.cells))
+                .collect::<Vec<_>>(),
+            [
+                (0..1, 0..1),
+                (1..2, 1..2),
+                (2..3, 2..3),
+                (3..prefix.len(), 3..5)
+            ]
+        );
+        assert_eq!(with_wide.byte_at(3), 3);
+        assert_eq!(with_wide.byte_at(4), 3);
+        assert_eq!(with_wide.byte_at(5), prefix.len());
+        assert_eq!(with_wide.cell_at(3), 3);
+        assert_eq!(with_wide.cell_at(prefix.len() - 1), 3);
+        assert_eq!(with_wide.cell_at(prefix.len()), 5);
+        assert!(!with_wide.text().contains("d"));
+        assert!(!with_wide.text().contains("中d"));
+    });
+
+    with_encoded(&empty_run_rows(), |line, shape, _| {
+        let cells = shape.cells();
+        let items: Vec<_> = Items::new(line.text, line.layout, cells, cells).collect();
+        assert_eq!(
+            items
+                .iter()
+                .filter(|item| item.empty)
+                .map(|item| item.at)
+                .collect::<Vec<_>>(),
+            [1, 2, 3],
+            "printed cursor motion leaves three empty cells"
+        );
+        let prefix = LineText::new(line, LinePrefix::new(shape, 3));
+        assert_eq!(prefix.text(), "a  ");
+        assert_eq!(prefix.byte_at(3), 3);
+        assert_eq!(prefix.cell_at(3), 3);
+        assert_eq!(
+            prefix
+                .clusters()
+                .map(|cluster| (cluster.bytes, cluster.cells))
+                .collect::<Vec<_>>(),
+            [(0..1, 0..1), (1..2, 1..2), (2..3, 2..3)]
+        );
+        assert!(!prefix.text().contains('b'));
+    });
 }
 
 #[test]
