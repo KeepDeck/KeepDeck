@@ -17,6 +17,7 @@ use crate::{Cell, Reserve, Row};
 mod accepted;
 mod deferred;
 mod joined;
+mod memory;
 mod partial;
 mod partial_open;
 mod record;

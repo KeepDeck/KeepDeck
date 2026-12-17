@@ -1,7 +1,10 @@
+use std::alloc::Layout;
+use std::mem::size_of;
 use std::sync::Arc;
 
 use super::super::line::{GeometryLine, LineHeader};
 use super::super::pack::{Packed, Source};
+use super::recorded::{Arrival, HeldLine, Index};
 use super::{Block, Body, Input, Recorded};
 use crate::lines::tests::printed;
 use crate::lines::{pack, Reserve};
@@ -124,6 +127,107 @@ pub(in crate::lines) fn assert_recorded_arrival(block: &Block, expected: &[u32])
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::lines) struct MemorySizes {
+    pub(in crate::lines) line_header: usize,
+    pub(in crate::lines) block: usize,
+    pub(in crate::lines) held_line: usize,
+    pub(in crate::lines) index: usize,
+    pub(in crate::lines) recorded: usize,
+}
+
+pub(in crate::lines) fn memory_sizes() -> MemorySizes {
+    MemorySizes {
+        line_header: size_of::<LineHeader>(),
+        block: size_of::<Block>(),
+        held_line: size_of::<HeldLine>(),
+        index: size_of::<Index>(),
+        recorded: size_of::<Recorded>(),
+    }
+}
+
+fn arc_header<T: ?Sized>(arc: &Arc<T>) -> usize {
+    let value = std::mem::size_of_val(&**arc);
+    let layout = Layout::new::<[usize; 2]>()
+        .extend(Layout::for_value(&**arc))
+        .expect("the Arc allocation layout fits")
+        .0
+        .pad_to_align();
+    layout.size() - value
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::lines) struct BlockMemory {
+    pub(in crate::lines) recorded: bool,
+    pub(in crate::lines) index_ptr: Option<usize>,
+    pub(in crate::lines) index_inline: usize,
+    pub(in crate::lines) index_header: usize,
+    pub(in crate::lines) hashes: usize,
+    pub(in crate::lines) arrival: usize,
+    pub(in crate::lines) held_lines: usize,
+    pub(in crate::lines) packed_ptr: Option<usize>,
+    pub(in crate::lines) packed_inline: usize,
+    pub(in crate::lines) packed_header: usize,
+    pub(in crate::lines) packed_bytes: usize,
+    pub(in crate::lines) plain_headers: usize,
+    pub(in crate::lines) plain_headers_spare: usize,
+    pub(in crate::lines) plain_body: usize,
+    pub(in crate::lines) plain_packed_ptr: Option<usize>,
+    pub(in crate::lines) plain_packed_inline: usize,
+    pub(in crate::lines) plain_packed_header: usize,
+    pub(in crate::lines) plain_packed_bytes: usize,
+    pub(in crate::lines) builder_box: usize,
+    pub(in crate::lines) builder_buffers: usize,
+    pub(in crate::lines) builder_spare: usize,
+}
+
+pub(in crate::lines) fn block_memory(block: &Block) -> BlockMemory {
+    let mut out = BlockMemory::default();
+    match &block.content {
+        super::Content::Recorded { index, held } => {
+            out.recorded = true;
+            out.index_ptr = Some(Arc::as_ptr(index).cast::<u8>() as usize);
+            out.index_inline = size_of::<Index>();
+            out.index_header = arc_header(index);
+            out.hashes = index.hashes.len() * size_of::<u64>();
+            out.arrival = match &index.arrival {
+                Arrival::Ones => 0,
+                Arrival::Small(bytes) => bytes.len(),
+                Arrival::Words(words) => words.len() * size_of::<u32>(),
+            };
+            out.held_lines = held.lines.len() * size_of::<HeldLine>();
+            out.packed_ptr = Some(Arc::as_ptr(&held.packed).cast::<u8>() as usize);
+            out.packed_inline = size_of::<Packed>();
+            out.packed_header = arc_header(&held.packed);
+            out.packed_bytes = held.packed.bytes.len();
+        }
+        super::Content::Plain { headers, body } => {
+            let line_header = size_of::<LineHeader>();
+            out.plain_headers = headers.capacity() * line_header;
+            out.plain_headers_spare = (headers.capacity() - headers.len()) * line_header;
+            match body {
+                Body::Open(builder) => {
+                    let memory = super::body::memory::builder_memory(builder);
+                    out.builder_box = memory.boxed;
+                    out.builder_buffers = memory.buffers;
+                    out.builder_spare = memory.spare;
+                }
+                Body::Closed(bytes) => {
+                    out.plain_body = arc_header(bytes) + bytes.len();
+                }
+                Body::Packed(packed) => {
+                    out.plain_packed_ptr = Some(Arc::as_ptr(packed).cast::<u8>() as usize);
+                    out.plain_packed_inline = size_of::<Packed>();
+                    out.plain_packed_header = arc_header(packed);
+                    out.plain_packed_bytes = packed.bytes.len();
+                }
+            }
+        }
+    }
+    out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::lines) enum Corruption {
     ShortenHashes,
     ShortenArrivals,

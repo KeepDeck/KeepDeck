@@ -16,6 +16,9 @@ use super::super::numbers::read_u32_verified;
 use super::super::pack::{Packed, Source};
 use super::{Input, Sections, BLOCK_LINES, BLOCK_TEXT, ENDS_LINE_LEN, HEAD};
 
+#[cfg(test)]
+pub(super) mod memory;
+
 pub(in crate::lines) struct Prefix {
     text: Vec<u8>,
     runs: Vec<u8>,
