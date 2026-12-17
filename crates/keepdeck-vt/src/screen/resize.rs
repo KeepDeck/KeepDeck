@@ -1,13 +1,12 @@
 //! A size change (xterm's `Buffer.resize`, `common/buffer/Buffer.ts:150-265`):
 //! the height goes through the history, the width through the reflow (the
-//! main buffer) or a cut (the alternate one). On a growing height the main
-//! buffer's newest stored lines come back to the ring first, as many as the
-//! screen has rows, so the screen can grow into them; when the width changes
-//! without growing, only a continuation chain into the ring comes back
+//! main buffer) or a cut (the alternate one). When the width changes without
+//! growing the height, only a continuation chain into the ring comes back
 //! before reflow, and a widening takes whole stored lines after it only for
-//! the rows it lacks. When only the height shrinks at the same width, no
-//! stored lines come back either. The lines above the screen go back to the
-//! store after.
+//! the rows it lacks. When only the height grows, history rows are pulled
+//! only as far as the taller screen returns them above the cursor. When only
+//! the height shrinks at the same width, no stored lines come back. The
+//! lines above the screen go back to the store after.
 
 use super::Screen;
 use crate::{Cell, Row};
@@ -23,7 +22,8 @@ impl Screen {
         let mut saved = self.history() + self.saved.row;
         let chain = cols != old_cols && rows <= old_rows;
         let widen = cols > old_cols && rows <= old_rows;
-        let mut arrivals = if cols == old_cols && rows < old_rows {
+        let grow_height = cols == old_cols && rows > old_rows;
+        let mut arrivals = if (cols == old_cols && rows < old_rows) || grow_height {
             Vec::new()
         } else {
             self.pull_back(rows, &mut saved, chain)
@@ -35,17 +35,45 @@ impl Screen {
         }
         let mut ybase = self.history();
         let mut pulled = 0;
+        let mut height_need = 0;
         if rows > old_rows {
-            for _ in old_rows..rows {
-                let lines = self.ring.lines.len();
-                if lines < rows + ybase {
-                    if ybase > 0 && lines <= ybase + self.y + pulled + 1 {
-                        // No line below the cursor: one comes back from the
-                        // history.
-                        ybase -= 1;
-                        pulled += 1;
-                    } else {
-                        self.ring.lines.push_back(Row::new(cols, &null, false));
+            if grow_height {
+                for _ in old_rows..rows {
+                    let lines = self.ring.lines.len();
+                    if lines < rows + ybase {
+                        if lines <= ybase + self.y + pulled + 1 {
+                            if ybase > 0 {
+                                // One row comes back from the ring's history.
+                                ybase -= 1;
+                                pulled += 1;
+                            } else if self
+                                .store
+                                .as_ref()
+                                .is_some_and(|store| store.rows_at(cols) > height_need as u64)
+                            {
+                                // and one from the stored history, taken after.
+                                height_need += 1;
+                                pulled += 1;
+                            } else {
+                                self.ring.lines.push_back(Row::new(cols, &null, false));
+                            }
+                        } else {
+                            self.ring.lines.push_back(Row::new(cols, &null, false));
+                        }
+                    }
+                }
+            } else {
+                for _ in old_rows..rows {
+                    let lines = self.ring.lines.len();
+                    if lines < rows + ybase {
+                        if ybase > 0 && lines <= ybase + self.y + pulled + 1 {
+                            // No line below the cursor: one comes back from the
+                            // history.
+                            ybase -= 1;
+                            pulled += 1;
+                        } else {
+                            self.ring.lines.push_back(Row::new(cols, &null, false));
+                        }
                     }
                 }
             }
@@ -83,18 +111,21 @@ impl Screen {
         } else {
             Default::default()
         };
-        let missing = if widen {
-            if larger.need > 0 {
-                if let Some(store) = &mut self.store {
-                    store.set_width(cols);
-                }
-                let obtained = self.pull_needed(larger.need, &mut saved, &mut arrivals);
-                larger.need.saturating_sub(obtained)
-            } else {
-                0
-            }
+        let need = if grow_height {
+            height_need
         } else {
             larger.need
+        };
+        let missing = if (widen || grow_height) && need > 0 {
+            if let Some(store) = &mut self.store {
+                store.set_width(cols);
+            }
+            let obtained = self.pull_needed(need, &mut saved, &mut arrivals);
+            need.saturating_sub(obtained)
+        } else if widen || grow_height {
+            0
+        } else {
+            need
         };
         for _ in 0..missing {
             self.y = self.y.saturating_sub(1);

@@ -180,3 +180,45 @@ fn grow_pulls_lines_back_with_their_numbers() {
     let numbers: Vec<u64> = held_lines(&mut em).iter().map(|line| line.0).collect();
     assert_eq!(numbers, [0, 1, 2, 3]);
 }
+
+#[test]
+fn growing_height_returns_only_the_history_row_the_screen_needs() {
+    let mut input = vec![b'x'; 1024];
+    input.extend_from_slice(b"\r\nY\r\ni\r\nj");
+    let mut em = screen(1024, 2, 2, &input);
+    em.resize(2, 2);
+    em.resize(2, 3);
+
+    assert_eq!(screen_text(&em), ["Y", "i", "j"]);
+    let mut expected = vec!["xx".to_string(); 512];
+    expected.extend(["Y", "i", "j"].map(str::to_string));
+    assert_eq!(held_texts(&em), expected);
+    assert_eq!(em.view().visible_start(), 512);
+    assert_eq!(em.view().first(), LineNo(0));
+    let lines = held_lines(&mut em);
+    assert_eq!(
+        lines,
+        vec![
+            (0, "x".repeat(1024)),
+            (1, "Y".to_string()),
+            (2, "i".to_string()),
+            (3, "j".to_string())
+        ]
+    );
+}
+
+#[test]
+fn growing_height_fills_with_one_history_row_and_leaves_blanks() {
+    let mut em = screen(4, 2, 10, b"1\r\n2\r\n3\x1b7");
+    assert_eq!(screen_text(&em), ["2", "3"]);
+    assert_eq!(held_texts(&em), ["1", "2", "3"]);
+    assert_eq!(cursor(&em), (1, 1));
+
+    em.resize(4, 5);
+    assert_eq!(screen_text(&em), ["1", "2", "3", "", ""]);
+    assert_eq!(em.view().visible_start(), 0);
+    assert_eq!(cursor(&em), (2, 1));
+
+    feed(&mut em, b"\x1b[1;1H\x1b8");
+    assert_eq!(cursor(&em), (2, 1));
+}
