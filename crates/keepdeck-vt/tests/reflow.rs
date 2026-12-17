@@ -5,7 +5,9 @@ use std::ops::ControlFlow;
 
 use keepdeck_vt::{LineNo, Toward};
 
-use crate::support::{cell, cursor, feed, held_texts, row_text, screen, screen_text, wrapped};
+use crate::support::{
+    cell, cursor, feed, held_lines, held_texts, row_text, screen, screen_text, wrapped,
+};
 
 #[test]
 fn narrowing_keeps_the_cursor_row_and_cuts_its_line() {
@@ -128,6 +130,51 @@ fn shrinking_over_history_keeps_closed_history_and_later_lines() {
         });
         assert_eq!(remaining, format!("{tail}ij"));
         assert!(remaining_continues.iter().all(|&continues| !continues));
+    }
+}
+
+#[test]
+fn shrinking_wide_history_keeps_all_lines_at_the_user_limit() {
+    for (short_lines, x_count, long_rows) in [(9870, 20_481, 257), (9871, 20_480, 256)] {
+        let mut expected = Vec::with_capacity(short_lines + 26);
+        expected.push("FIRST".to_string());
+        for number in 1..short_lines {
+            expected.push(format!("line {number}"));
+        }
+        expected.push("x".repeat(x_count));
+        expected.push("Y".to_string());
+        for v in 0..24 {
+            expected.push(format!("v{v:02}"));
+        }
+        let input = expected.join("\r\n").into_bytes();
+        let mut em = screen(160, 24, 10_000, &input);
+        let visible: Vec<String> = (0..24).map(|v| format!("v{v:02}")).collect();
+        assert_eq!(em.view().first(), LineNo(0));
+        assert_eq!(em.view().visible_start(), 10_000);
+        assert_eq!(screen_text(&em), visible);
+
+        em.resize(80, 24);
+        assert_eq!(em.view().first(), LineNo(0));
+        assert_eq!(em.view().visible_start(), 10_128);
+        assert_eq!(em.view().held(), 10_152);
+        assert_eq!(screen_text(&em), visible);
+        let lines = held_lines(&mut em);
+        assert_eq!(lines[0], (0, "FIRST".to_string()));
+        assert_eq!(lines[1], (1, "line 1".to_string()));
+        let expected: Vec<(u64, String)> = expected
+            .into_iter()
+            .enumerate()
+            .map(|(number, text)| (number as u64, text))
+            .collect();
+        assert_eq!(lines, expected);
+        let long_line = lines[short_lines].0;
+        let counted = {
+            let view = em.view();
+            view.rows(0..view.held())
+                .filter(|shown| shown.id.line.0 == long_line)
+                .count()
+        };
+        assert_eq!(counted, long_rows);
     }
 }
 
