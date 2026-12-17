@@ -6,8 +6,6 @@ use std::path::{Path, PathBuf};
 
 use keepdeck_vt::record::{self, Descriptor, Loaded, PreparedSpill};
 
-const FILE_NAME: &str = "block";
-
 #[derive(Debug)]
 pub(crate) enum Error {
     Io(io::Error),
@@ -34,10 +32,12 @@ pub(crate) struct SpillFile {
 }
 
 impl SpillFile {
-    /// Writes `prepared`'s sections into a new owner-only file in `dir`.
+    /// Writes `prepared`'s sections into a new owner-only file in `dir` named
+    /// after its record id.
     pub(crate) fn write(dir: &Path, prepared: &PreparedSpill<'_>) -> Result<Self, Error> {
         let parts = prepared.parts();
-        let path = dir.join(FILE_NAME);
+        let descriptor = *parts.descriptor();
+        let path = dir.join(format!("block-{}", descriptor.id));
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -58,7 +58,7 @@ impl SpillFile {
         }
         Ok(Self {
             path,
-            descriptor: *parts.descriptor(),
+            descriptor,
             geometry_len: parts.geometry().len(),
         })
     }
@@ -92,8 +92,9 @@ impl SpillFile {
         Ok(record::read_body(&body, &geometry)?)
     }
 
-    /// Removes this record's file.
-    pub(crate) fn remove(self) -> io::Result<()> {
+    /// Removes this record's file, keeping the path and descriptor available
+    /// to the owner if the removal fails.
+    pub(crate) fn remove(&self) -> io::Result<()> {
         fs::remove_file(&self.path)
     }
 }
