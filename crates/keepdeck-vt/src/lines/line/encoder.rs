@@ -7,8 +7,8 @@ use super::exceptions::{CLUSTER, EMPTY_RUN, GAP, UNIT};
 use super::items::Items;
 use super::runs::Runs;
 use super::{
-    carried_padding, is_default_style, kept_len, pack_cells, same_style, unit_columns, wrapped_len,
-    Encoded, Fnv, LineHeader, LinePrefix, Palette, Sink,
+    carried_padding, head_gap, is_default_style, kept_len, pack_cells, same_style, unit_columns,
+    wrapped_len, Encoded, Fnv, LineHeader, LinePrefix, Palette, Sink,
 };
 use crate::{Cell, Row};
 
@@ -68,7 +68,19 @@ pub(super) fn encode_parts<'r>(
     if let Some((line, prefix, palette)) = stored {
         encoder.stored(line, prefix, palette);
     }
-    encoder.rows(rows, cols);
+    let taken = match (prefix, rows.first()) {
+        (Some(_), Some(first)) => {
+            let open = encoder.empties.map_or(0, |(_, count)| count as usize);
+            head_gap(open.min(cols), first, cols)
+        }
+        _ => 0,
+    };
+    if taken > 0 {
+        encoder.give_back(taken as u32);
+        encoder.rows(rows, cols, Some((taken, Style::Stored(None))));
+    } else {
+        encoder.rows(rows, cols, None);
+    }
     encoder.finish(text_start, cols, continues, arrival)
 }
 
@@ -181,10 +193,9 @@ impl<'i, 's, 'r> Encoder<'i, 's, 'r> {
         }
     }
 
-    fn rows(&mut self, rows: &'r [Row], cols: usize) {
+    fn rows(&mut self, rows: &'r [Row], cols: usize, mut gap: Option<(usize, Style<'r>)>) {
         let at = self.at;
         let last = rows.len().saturating_sub(1);
-        let mut gap: Option<(usize, &Cell)> = None;
         // The cells that start the rows ahead which a cut unit holds as its
         // padding: read with the unit, skipped in their rows.
         let mut carried = 0;
@@ -217,7 +228,7 @@ impl<'i, 's, 'r> Encoder<'i, 's, 'r> {
                     carried = padding.len();
                     self.end_empties();
                     if let Some((width, style)) = gap.filter(|_| x == 0) {
-                        self.gap(width, Style::Cell(style));
+                        self.gap(width, style);
                     }
                     self.exception(UNIT, (columns + carried) as u64);
                     self.cluster(cell);
@@ -237,8 +248,21 @@ impl<'i, 's, 'r> Encoder<'i, 's, 'r> {
                     x += 1;
                 }
             }
-            gap = (i < last && end < cols).then(|| (cols - end, &cells[end]));
+            gap = (i < last && end < cols).then(|| (cols - end, Style::Cell(&cells[end])));
         }
+    }
+
+    fn give_back(&mut self, taken: u32) {
+        debug_assert!(self.intern.is_none());
+        let (start, count) = self
+            .empties
+            .expect("give_back takes cells from an open empty run");
+        debug_assert!(taken > 0 && taken <= count);
+        let len = self.sink.text.len() - taken as usize;
+        self.sink.text.truncate(len);
+        self.at -= taken;
+        self.empties = (count > taken).then_some((start, count - taken));
+        self.run = None;
     }
 
     fn stored(&mut self, line: Encoded<'r>, prefix: LinePrefix, palette: Palette<'r>) {

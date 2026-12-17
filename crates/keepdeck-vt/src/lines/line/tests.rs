@@ -891,3 +891,174 @@ fn encode_parts_reads_a_styled_tail_without_serializing_styles() {
         assert!(!style_runs.is_empty(), "the tail style writes runs");
     });
 }
+
+#[test]
+fn encode_parts_early_wraps_before_a_wide_tail() {
+    struct Want<'a> {
+        input: &'a [u8],
+        text: &'a [u8],
+        layout: &'a [u8],
+        cells: u32,
+        wide_at: u32,
+        gap: Option<(u32, u32)>,
+        d_at: u32,
+        prefix_empty: bool,
+    }
+
+    let check = |case: &str, want: Want<'_>| {
+        let screen = printed(want.input, 8, 20);
+        assert_eq!(screen.len(), 1);
+        with_encoded(&screen, |_, line, shape, palette| {
+            assert_eq!(shape.width(), 8);
+            let mut full_rows = Vec::new();
+            let mut starts = Vec::new();
+            layout(
+                line,
+                LinePrefix::all(shape),
+                palette,
+                4,
+                0,
+                &mut full_rows,
+                &mut starts,
+            );
+            assert_eq!(full_rows.len(), 2, "{case}: two rows at W=4");
+            assert_eq!(starts, [0, 4], "{case}: prefix ends at k=4");
+            if want.prefix_empty {
+                assert!(
+                    full_rows[0].cells()[2..=3]
+                        .iter()
+                        .all(|cell| !cell.has_content()),
+                    "{case}: the prefix ends with two empty cells"
+                );
+            } else {
+                assert!(
+                    full_rows[0].cells()[2..=3]
+                        .iter()
+                        .all(|cell| cell.has_content() && cell.base() == ' '),
+                    "{case}: the prefix ends with two printed spaces"
+                );
+            }
+            assert!(!full_rows[1].cells()[0].has_content());
+            assert_eq!(full_rows[1].cells()[1].base(), 'c');
+            assert_eq!(full_rows[1].cells()[2].base(), 'd');
+
+            let changed_tail = printed("中d".as_bytes(), 4, 20);
+            assert_eq!(changed_tail.len(), 1);
+            let changed_tail = Row::of(changed_tail[0].cells().to_vec(), true);
+            assert!(changed_tail.cells()[0].is_wide());
+            assert!(changed_tail.cells()[1].is_spacer());
+            assert_eq!(changed_tail.cells()[2].base(), 'd');
+            assert!(!changed_tail.cells()[3].has_content());
+
+            let rows = [full_rows[0].clone(), changed_tail];
+            let (full_header, full_text, full_runs, full_layout) = plain_encode(&rows);
+            let mut text = Vec::new();
+            let mut runs = Vec::new();
+            let mut layout_bytes = Vec::new();
+            let combined = encode_parts(
+                Some((line, LinePrefix::new(shape, 4), palette)),
+                &rows[1..],
+                Sink {
+                    text: &mut text,
+                    runs: &mut runs,
+                    layout: &mut layout_bytes,
+                },
+                None,
+                1,
+            );
+            assert_eq!(runs, full_runs, "{case}: both paths omit runs");
+            assert_eq!(
+                (
+                    combined.shape().cells(),
+                    text.as_slice(),
+                    layout_bytes.as_slice(),
+                    combined.hash,
+                ),
+                (
+                    full_header.shape().cells(),
+                    full_text.as_slice(),
+                    full_layout.as_slice(),
+                    full_header.hash,
+                ),
+                "{case}: the combined reading matches the full encoding"
+            );
+            assert_eq!(combined.width, full_header.width, "{case}: width");
+            assert_eq!(combined.width, 4);
+            assert_eq!(
+                combined.continues, full_header.continues,
+                "{case}: continues"
+            );
+            assert_eq!(combined.arrival, 1, "{case}: combined arrival");
+            assert_eq!(full_header.arrival, 2, "{case}: full arrival");
+            assert_eq!(combined.shape().cells(), want.cells);
+            assert_eq!(full_header.shape().cells(), want.cells);
+            assert_eq!(text.as_slice(), want.text);
+            assert_eq!(full_text.as_slice(), want.text);
+            assert_eq!(layout_bytes.as_slice(), want.layout);
+            assert_eq!(full_layout.as_slice(), want.layout);
+
+            let text = std::str::from_utf8(&text).expect("encoded text is UTF-8");
+            let items: Vec<_> = Items::new(text, &layout_bytes, want.cells, want.cells).collect();
+            assert_eq!(
+                items
+                    .iter()
+                    .filter(|item| item.empty)
+                    .map(|item| item.at)
+                    .collect::<Vec<_>>(),
+                if want.prefix_empty {
+                    vec![2]
+                } else {
+                    Vec::new()
+                },
+                "{case}: empty cell positions"
+            );
+            let wide = items.iter().find(|item| item.unit).expect("wide item");
+            assert_eq!(
+                (wide.at, wide.columns, wide.text.clone(), wide.gap),
+                (
+                    want.wide_at,
+                    2,
+                    want.wide_at as usize..want.wide_at as usize + 3,
+                    want.gap,
+                ),
+                "{case}: wide item cells and bytes"
+            );
+            let d = items
+                .iter()
+                .find(|item| !item.unit && item.at == want.d_at)
+                .expect("d item");
+            assert_eq!(
+                (d.columns, d.text.clone()),
+                (1, want.d_at as usize + 1..want.d_at as usize + 2,),
+                "{case}: d item cells and bytes"
+            );
+        });
+    };
+
+    check(
+        "empty prefix cell",
+        Want {
+            input: b"ab\x1b[3Ccd",
+            text: "ab 中d".as_bytes(),
+            layout: &[2, 0, 1, 1, 3, 1, 0, 0, 2, 2],
+            cells: 6,
+            wide_at: 3,
+            gap: Some((1, 0)),
+            d_at: 5,
+            prefix_empty: true,
+        },
+    );
+    check(
+        "printed prefix spaces",
+        Want {
+            input: b"ab  \x1b[1Ccd",
+            text: "ab  中d".as_bytes(),
+            layout: &[4, 2, 2],
+            cells: 7,
+            wide_at: 4,
+            gap: None,
+            d_at: 6,
+            prefix_empty: false,
+        },
+    );
+}

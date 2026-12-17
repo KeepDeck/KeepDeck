@@ -263,14 +263,20 @@ pub(crate) fn wrapped_len(rows: &[Row], i: usize, cols: usize) -> usize {
     }
 }
 
-/// How many cells `row` gives its line when `next` continues it.
-pub(crate) fn given_len(row: &Row, next: &Row, cols: usize) -> usize {
+/// How many cells a wide cluster at the start of `next` leaves empty at the
+/// end of the row before it, up to `free`.
+fn head_gap(free: usize, next: &Row, cols: usize) -> usize {
     let gap = next
         .cells()
         .first()
         .filter(|cell| cell.width() == 2)
         .map_or(0, |head| head.span(cols) - 1);
-    cols - gap.min(cols - covered_len(row, cols))
+    gap.min(free)
+}
+
+/// How many cells `row` gives its line when `next` continues it.
+pub(crate) fn given_len(row: &Row, next: &Row, cols: usize) -> usize {
+    cols - head_gap(cols - covered_len(row, cols), next, cols)
 }
 
 /// The column after the row's last cluster, its padding included.
