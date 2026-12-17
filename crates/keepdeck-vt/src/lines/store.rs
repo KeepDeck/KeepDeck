@@ -10,7 +10,7 @@
 use std::collections::VecDeque;
 use std::ops::{ControlFlow, Range};
 
-use super::block::{count_line, Block, Counted};
+use super::block::{count_line, Block, Counted, Input};
 use super::line::{layout, LinePrefix, LineText};
 use super::pack::{Cache, PackJob, Packed, Unpacked};
 use super::reconcile::{reconcile_streaming, Fate, PendingHashes};
@@ -20,6 +20,11 @@ use crate::Row;
 mod spill;
 use spill::Spill;
 pub use spill::{Finished, Receipt, Refusal, Reserve, SpillJob};
+
+enum Line<'a> {
+    Rows(&'a [Row], Option<u32>),
+    Stored(&'a Block, usize),
+}
 
 struct PendingLines<'a> {
     blocks: &'a VecDeque<Block>,
@@ -178,6 +183,10 @@ impl LineStore {
     /// Stores the logical line `rows` as line `number`, above every held one;
     /// it counts `arrival` rows against the limit (by default, its rows).
     pub(crate) fn push(&mut self, rows: &[Row], number: u64, arrival: Option<u32>) {
+        self.push_line(Line::Rows(rows, arrival), number);
+    }
+
+    fn push_line(&mut self, line: Line<'_>, number: u64) {
         self.high = self.high.max(number + 1);
         if !self.blocks.back().is_some_and(|block| block.takes(number)) {
             if let Some(last) = self.blocks.back_mut() {
@@ -186,9 +195,34 @@ impl LineStore {
             self.blocks.push_back(Block::new(number, self.made));
             self.made += 1;
         }
-        let width = self.width;
-        let block = self.blocks.back_mut().expect("a block takes the line");
-        let (rows, arrival) = block.push_line(rows, arrival, width);
+        let (rows, arrival) = {
+            let Self {
+                blocks,
+                cache,
+                width,
+                ..
+            } = self;
+            let block = blocks.back_mut().expect("a block takes the line");
+            match line {
+                Line::Rows(rows, arrival) => block.push_line(Input::Rows(rows, arrival), *width),
+                Line::Stored(source, index) => {
+                    let bytes = cache.take(source.made, source.source());
+                    let view = bytes.view();
+                    let (line, shape) = source.line(&view, index);
+                    let palette = view.palette();
+                    let arrival = source.arrival(index);
+                    block.push_line(
+                        Input::Stored {
+                            line,
+                            shape,
+                            palette,
+                            arrival,
+                        },
+                        *width,
+                    )
+                }
+            }
+        };
         self.rows += rows;
         self.arrival += u64::from(arrival);
         self.lines += 1;
@@ -692,12 +726,9 @@ impl LineStore {
     }
 
     /// Lays out line `index` of `block` at the width it was read at and
-    /// pushes it as `number`.
+    /// pushes it as `number`, keeping the source line's arrival.
     fn push_stored(&mut self, block: &Block, index: usize, number: u64) {
-        let shape = block.shape(index);
-        let rows = line_rows(&mut self.cache, block, index, usize::from(shape.width()));
-        let arrival = block.arrival(index);
-        self.push(&rows, number, Some(arrival));
+        self.push_line(Line::Stored(block, index), number);
     }
 
     /// Takes `block`, a pending one, back as the newest held block.

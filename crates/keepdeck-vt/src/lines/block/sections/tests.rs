@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::super::{BlockView, Builder};
+use super::super::{BlockView, Builder, Input};
 use super::{check_sections, walk_lines, SectionError};
 use crate::lines::style::put_style;
 use crate::lines::tests::{printed, styled_line};
@@ -59,7 +59,7 @@ fn a_real_closed_block_passes_the_shared_sections() {
     let mut builder = Builder::default();
     let mut shapes = Vec::new();
     for rows in [printed(b"", 20, 40), styled_line(0), styled_line(1)] {
-        let header = builder.push(&rows);
+        let header = builder.push(Input::Rows(&rows, None));
         shapes.push(LineShape {
             cells: header.shape().cells(),
             has_unit: header.shape().has_unit(),
@@ -246,9 +246,9 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
 #[test]
 fn style_content_errors_are_checked_even_for_unused_styles() {
     let mut builder = Builder::default();
-    builder.push(&printed(b"plain", 20, 40));
+    builder.push(Input::Rows(&printed(b"plain", 20, 40), None));
     assert!(builder.view().palette().offsets.is_empty());
-    builder.push(&printed(b"\x1b[31mred", 20, 40));
+    builder.push(Input::Rows(&printed(b"\x1b[31mred", 20, 40), None));
     assert_eq!(builder.view().palette().offsets.len(), 4);
     assert!(!builder.view().palette().bytes.is_empty());
 

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::{check_style, parse_style, put_style, style_cell, StyleError};
-use crate::lines::block::Builder;
+use crate::lines::block::{Builder, Input};
 use crate::lines::numbers::NumberError;
 use crate::lines::tests::printed;
 use crate::{Cell, CellFlags, TermColor, UnderlineStyle};
@@ -109,7 +109,7 @@ fn the_encoder_and_parser_share_color_flag_underline_and_link_rules() {
 #[test]
 fn an_empty_palette_passes_from_a_real_block() {
     let mut builder = Builder::default();
-    builder.push(&printed(b"", 20, 40));
+    builder.push(Input::Rows(&printed(b"", 20, 40), None));
     let raw = builder.close();
     assert_eq!(
         crate::lines::check_sections(&raw, 1, |_| Some(crate::lines::LineShape {

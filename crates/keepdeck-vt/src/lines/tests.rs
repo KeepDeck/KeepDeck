@@ -7,7 +7,7 @@ use std::sync::Arc;
 use proptest::collection::vec;
 use proptest::prelude::*;
 
-use super::block::{BlockView, Body, Builder, BLOCK_LINES};
+use super::block::{BlockView, Body, Builder, Input, BLOCK_LINES};
 use super::pack::{unpack, Cache, Unpacked};
 use super::reference::{self, RefLine, Reference};
 use super::{pack, Closed, Finished, LineNo, LineStore, PackJob, Reserve, RowId, Toward, PIECE};
@@ -1123,7 +1123,7 @@ fn the_cache_keeps_four_bodies() {
     let closed: Vec<_> = (0..6)
         .map(|number| {
             let mut builder = Builder::default();
-            builder.push(&styled_line(number));
+            builder.push(Input::Rows(&styled_line(number), None));
             builder.close()
         })
         .collect();
@@ -1539,7 +1539,7 @@ fn each_view_s_window_is_kept_from_packing_at_its_width_or_another_s() {
 
 pub(crate) fn packed_record_block() -> (Vec<u8>, Vec<u8>, Vec<GeometryLine>) {
     let mut builder = Builder::default();
-    let header = builder.push(&styled_line(0));
+    let header = builder.push(Input::Rows(&styled_line(0), None));
     let body = builder.close();
     let raw = body.to_vec();
     let job = PackJob { made: 1, body };
@@ -1553,8 +1553,8 @@ pub(crate) fn packed_record_block() -> (Vec<u8>, Vec<u8>, Vec<GeometryLine>) {
 
 pub(crate) fn styled_two_line_record_block() -> (Vec<u8>, Vec<u8>, Vec<GeometryLine>) {
     let mut builder = Builder::default();
-    let first = builder.push(&printed(b"abcd", 10, 20));
-    let second = builder.push(&printed(b"\x1b[31mxy", 10, 20));
+    let first = builder.push(Input::Rows(&printed(b"abcd", 10, 20), None));
+    let second = builder.push(Input::Rows(&printed(b"\x1b[31mxy", 10, 20), None));
     let body = builder.close();
     let raw = body.to_vec();
     let packed = pack_record_body(body.to_vec());
@@ -1567,7 +1567,7 @@ pub(crate) fn styled_two_line_record_block() -> (Vec<u8>, Vec<u8>, Vec<GeometryL
 
 fn record_block_from_rows(rows: &[Row]) -> (Vec<u8>, Vec<u8>, Vec<GeometryLine>) {
     let mut builder = Builder::default();
-    let header = builder.push(rows);
+    let header = builder.push(Input::Rows(rows, None));
     let body = builder.close();
     let raw = body.to_vec();
     let packed = pack_record_body(body.to_vec());
@@ -1599,7 +1599,7 @@ pub(crate) fn two_packed_record_blocks() -> [(Vec<u8>, Vec<u8>, Vec<GeometryLine
     ]
     .map(|(text, width, bound)| {
         let mut builder = Builder::default();
-        let header = builder.push(&printed(text, width, bound));
+        let header = builder.push(Input::Rows(&printed(text, width, bound), None));
         let body = builder.close();
         let raw = body.to_vec();
         let job = PackJob { made: 1, body };

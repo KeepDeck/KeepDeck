@@ -1,6 +1,6 @@
 use super::items::Items;
 use super::{layout, rows_at, Encoded, LineHeader, LinePrefix, LineText, Palette, Shape};
-use crate::lines::block::Builder;
+use crate::lines::block::{Builder, Input};
 use crate::lines::tests::{assert_rows, printed, shown_rows};
 use crate::{Cell, Row};
 
@@ -16,7 +16,7 @@ fn with_encoded<R>(
     read: impl for<'a> FnOnce(LineHeader, Encoded<'a>, Shape, Palette<'a>) -> R,
 ) -> R {
     let mut builder = Builder::default();
-    let header = builder.push(rows);
+    let header = builder.push(Input::Rows(rows, None));
     let view = builder.view();
     read(header, view.line(0), header.shape(), view.palette())
 }

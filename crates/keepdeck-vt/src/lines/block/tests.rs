@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::super::line::{GeometryLine, LineHeader};
 use super::super::pack::{Packed, Source};
-use super::{Block, Body, Recorded};
+use super::{Block, Body, Input, Recorded};
 use crate::lines::tests::printed;
 use crate::lines::{pack, Reserve};
 use crate::record::record_parts;
@@ -274,7 +274,7 @@ fn words_arrival_shortening_reports_the_previous_length_error() {
     let rows = printed(b"x", 4, 20);
     let mut block = Block::new(0, 0);
     for &arrival in &arrivals {
-        block.push_line(&rows, Some(arrival), 4);
+        block.push_line(Input::Rows(&rows, Some(arrival)), 4);
     }
     assert_eq!(block.len(), 256);
     let job = block

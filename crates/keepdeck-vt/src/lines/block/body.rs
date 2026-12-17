@@ -9,11 +9,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::super::line::{encode, rows_at, Encoded, LineHeader, LinePrefix, Palette, Shape, Sink};
+use super::super::line::{
+    encode, layout, rows_at, Encoded, LineHeader, LinePrefix, Palette, Shape, Sink,
+};
 use super::super::numbers::read_u32_verified;
 use super::super::pack::{Packed, Source};
-use super::{Sections, BLOCK_LINES, BLOCK_TEXT, ENDS_LINE_LEN, HEAD};
-use crate::Row;
+use super::{Input, Sections, BLOCK_LINES, BLOCK_TEXT, ENDS_LINE_LEN, HEAD};
 
 /// The open block: its lines' bytes as they grow, and the styles they use.
 #[derive(Default)]
@@ -31,18 +32,18 @@ pub(in crate::lines) struct Builder {
 }
 
 impl Builder {
-    /// Encodes `rows` as the next line.
-    pub(in crate::lines) fn push(&mut self, rows: &[Row]) -> LineHeader {
+    /// Encodes `input` as the next line.
+    pub(in crate::lines) fn push(&mut self, input: Input<'_>) -> LineHeader {
         let Self {
             text,
             runs,
-            layout,
+            layout: layout_bytes,
             ends,
             palette,
             offsets,
             ids,
         } = self;
-        let header = encode(rows, Sink { text, runs, layout }, &mut |style: &[u8]| {
+        let mut intern = |style: &[u8]| {
             if let Some(&id) = ids.get(style) {
                 return id;
             }
@@ -51,8 +52,51 @@ impl Builder {
             palette.extend_from_slice(style);
             ids.insert(style.to_vec(), id);
             id
-        });
-        for end in [text.len(), runs.len(), layout.len()] {
+        };
+        let header = match input {
+            Input::Rows(rows, arrival) => {
+                let mut header = encode(
+                    rows,
+                    Sink {
+                        text: &mut *text,
+                        runs: &mut *runs,
+                        layout: &mut *layout_bytes,
+                    },
+                    &mut intern,
+                );
+                header.arrival = arrival.unwrap_or(header.arrival);
+                header
+            }
+            Input::Stored {
+                line,
+                shape,
+                palette: source_palette,
+                arrival,
+            } => {
+                let mut rows = Vec::new();
+                layout(
+                    line,
+                    LinePrefix::all(shape),
+                    source_palette,
+                    usize::from(shape.width()),
+                    0,
+                    &mut rows,
+                    &mut Vec::new(),
+                );
+                let mut header = encode(
+                    &rows,
+                    Sink {
+                        text: &mut *text,
+                        runs: &mut *runs,
+                        layout: &mut *layout_bytes,
+                    },
+                    &mut intern,
+                );
+                header.arrival = arrival;
+                header
+            }
+        };
+        for end in [text.len(), runs.len(), layout_bytes.len()] {
             ends.extend_from_slice(&(end as u32).to_le_bytes());
         }
         header

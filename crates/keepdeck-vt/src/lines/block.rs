@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use super::line::{rows_at, Encoded, LineHeader, LinePrefix, Shape};
+use super::line::{rows_at, Encoded, LineHeader, LinePrefix, Palette, Shape};
 use super::numbers::read_u32;
 use super::pack::{Cache, PackJob, Packed, Source, Unpacked};
 use super::GeometryLine;
@@ -26,6 +26,16 @@ const BLOCK_TEXT: usize = 64 * 1024;
 
 pub(crate) const HEAD: usize = 6 * 4;
 pub(crate) const ENDS_LINE_LEN: usize = 3 * 4;
+
+pub(super) enum Input<'a> {
+    Rows(&'a [Row], Option<u32>),
+    Stored {
+        line: Encoded<'a>,
+        shape: Shape,
+        palette: Palette<'a>,
+        arrival: u32,
+    },
+}
 
 struct Sections<'a> {
     lines: usize,
@@ -282,16 +292,15 @@ impl Block {
         }
     }
 
-    /// Encodes `rows` as the next held line at `width`, updating `end`,
+    /// Encodes `input` as the next held line at `width`, updating `end`,
     /// the block's row sum and closing the block when full. Returns the
     /// line's contribution to `(rows, arrival)`.
-    pub(super) fn push_line(
-        &mut self,
-        rows: &[Row],
-        arrival: Option<u32>,
-        width: usize,
-    ) -> (u64, u32) {
+    pub(super) fn push_line(&mut self, input: Input<'_>, width: usize) -> (u64, u32) {
         let end = self.end;
+        let (rows, stored) = match &input {
+            Input::Rows(rows, _) => (rows.len() as u32, false),
+            Input::Stored { .. } => (0, true),
+        };
         let (header, full) = {
             let Content::Plain { body, .. } = &mut self.content else {
                 unreachable!("the block that takes a line is open")
@@ -299,11 +308,10 @@ impl Block {
             let Body::Open(builder) = body else {
                 unreachable!("the block that takes a line is open")
             };
-            let mut header = builder.push(rows);
+            let mut header = builder.push(input);
             let full = builder.is_full();
-            header.arrival = arrival.unwrap_or(header.arrival);
-            header.rows = if usize::from(header.width) == width {
-                rows.len() as u32
+            header.rows = if !stored && usize::from(header.width) == width {
+                rows
             } else {
                 let view = builder.view();
                 rows_at(

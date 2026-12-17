@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::super::block::{BlockView, Builder};
+use super::super::block::{BlockView, Builder, Input};
 use super::super::line::{layout, LineHeader, LinePrefix, LineText};
 use super::super::pack::{pack, PackJob};
 use super::printed;
@@ -110,7 +110,7 @@ fn restored_diff(original: &[Row], body: &[u8], index: usize, header: &LineHeade
     );
 
     let mut builder = Builder::default();
-    let header2 = builder.push(&rows);
+    let header2 = builder.push(Input::Rows(&rows, None));
     assert_eq!(header.hash, header2.hash);
     let view2 = builder.view();
     let line2 = view2.line(0);
@@ -168,7 +168,10 @@ struct Recorded {
 
 fn recorded(lines: &[&[Row]], id: u64, base: u64) -> Recorded {
     let mut builder = Builder::default();
-    let headers: Vec<LineHeader> = lines.iter().map(|rows| builder.push(rows)).collect();
+    let headers: Vec<LineHeader> = lines
+        .iter()
+        .map(|rows| builder.push(Input::Rows(rows, None)))
+        .collect();
     let raw = builder.close();
     let geometry_lines: Vec<GeometryLine> = headers.iter().map(GeometryLine::from).collect();
     let job = PackJob {
@@ -255,9 +258,9 @@ fn restored_rows_match_colored_gap_and_hash_ignores_changed_background() {
     assert_ne!(altered[0].cells()[3].bg(), rows[0].cells()[3].bg());
 
     let mut original_builder = Builder::default();
-    let original_header = original_builder.push(&rows);
+    let original_header = original_builder.push(Input::Rows(&rows, None));
     let mut altered_builder = Builder::default();
-    let altered_header = altered_builder.push(&altered);
+    let altered_header = altered_builder.push(Input::Rows(&altered, None));
     let altered_body = altered_builder.close();
     assert_eq!(original_header.hash, altered_header.hash);
     assert_eq!(
