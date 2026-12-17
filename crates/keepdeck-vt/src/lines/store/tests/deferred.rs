@@ -1,45 +1,9 @@
-use super::accepted::confirm_record;
-use super::partial::SPILL;
-use super::{line_bytes, line_texts, scanned_toward};
+use super::{line_bytes, line_texts, pair_store, scanned_toward, SPILL};
 use crate::lines::pack::unpack_count;
-use crate::lines::tests::{pack_all, printed};
+use crate::lines::tests::{printed, texts};
 use crate::lines::{pack, Closed, LineStore, Toward};
 use crate::record::prepare_spill;
-use crate::{Finished, Row};
-
-pub(super) fn pair_store(arrival: u32, state: usize) -> LineStore {
-    let mut store = LineStore::new(usize::MAX, 4);
-    store.push(&printed(b"ab", 4, 20), 0, Some(1));
-    store.push(&printed(b"abcdefghij", 4, 20), 1, Some(arrival));
-    match state {
-        0 => {}
-        1 => store.blocks[0].close(),
-        2 => {
-            store.blocks[0].close();
-            pack_all(&mut store);
-        }
-        _ => {
-            store.blocks[0].close();
-            confirm_record(&mut store);
-        }
-    }
-    store
-}
-
-fn row_texts(rows: &[Row]) -> Vec<String> {
-    rows.iter()
-        .map(|row| {
-            row.cells()
-                .iter()
-                .filter(|cell| !cell.is_spacer())
-                .flat_map(|cell| cell.cluster())
-                .collect::<String>()
-                .replace('\0', " ")
-                .trim_end()
-                .to_string()
-        })
-        .collect()
-}
+use crate::Finished;
 
 #[test]
 fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
@@ -84,7 +48,7 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
             (2, 1, None),
             "state {state}: tail"
         );
-        assert_eq!(row_texts(&tail.rows), ["ij"], "state {state}: tail text");
+        assert_eq!(texts(&tail.rows), ["ij"], "state {state}: tail text");
 
         assert_eq!(store.blocks.len(), 1, "state {state}: deferred source");
         let block = &store.blocks[0];
@@ -157,7 +121,7 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
                 "state {state} width {width}: rows_from"
             );
             assert_eq!(
-                row_texts(&rows),
+                texts(&rows),
                 *want_rows,
                 "state {state} width {width}: row texts"
             );
@@ -258,7 +222,7 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
                         "state {state}: pull"
                     );
                     assert_eq!(
-                        row_texts(&pulled.rows),
+                        texts(&pulled.rows),
                         ["abcd", "efgh"],
                         "state {state}: pulled rows"
                     );
@@ -407,7 +371,7 @@ fn cold_packed_deferred_prefix_counts_unpacks_without_cached_reads() {
     let split_unpacks = unpack_count() - before;
     assert_eq!(split_unpacks, 1, "a cold packed split_last unpacks once");
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (2, 1, None));
-    assert_eq!(row_texts(&tail.rows), ["ij"]);
+    assert_eq!(texts(&tail.rows), ["ij"]);
     store.check().expect("the cold split store is valid");
 
     let mut store = pair_store(2, 2);
@@ -563,7 +527,7 @@ fn a_second_split_resolves_the_deferred_prefix_first() {
         (first.number, first.rows.len(), first.arrival),
         (1, 1, None)
     );
-    assert_eq!(row_texts(&first.rows), ["ij"], "first tail");
+    assert_eq!(texts(&first.rows), ["ij"], "first tail");
     assert_eq!(store.blocks[0].shape(0).cells(), 10, "still full source");
     assert_eq!(store.blocks[0].rows(0), 2, "deferred prefix rows");
     assert_eq!(store.clip, Some(8), "the first boundary is on eight");
@@ -581,7 +545,7 @@ fn a_second_split_resolves_the_deferred_prefix_first() {
         (second.number, second.rows.len(), second.arrival),
         (1, 1, None)
     );
-    assert_eq!(row_texts(&second.rows), ["efgh"], "second tail");
+    assert_eq!(texts(&second.rows), ["efgh"], "second tail");
     assert_eq!(store.blocks.len(), 1, "one source block remains");
     let block = &store.blocks[0];
     assert_eq!(block.made, 0, "same source block serial");
@@ -625,10 +589,10 @@ fn a_unit_line_cuts_immediately_when_the_prefix_arrival_matches() {
 
     let cut = store.cut_last(1).expect("a valid unit boundary");
     assert_eq!(cut.k, 4, "the boundary is at the prefix edge");
-    assert_eq!(row_texts(&cut.rows), ["ef"], "the cut tail is ef");
+    assert_eq!(texts(&cut.rows), ["ef"], "the cut tail is ef");
     let tail = store.split_last(1).expect("the unit cut is valid");
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (1, 1, None));
-    assert_eq!(row_texts(&tail.rows), ["ef"], "the tail is ef");
+    assert_eq!(texts(&tail.rows), ["ef"], "the tail is ef");
     assert_eq!(store.clip, None, "a unit line is written immediately");
     let block = &store.blocks[0];
     assert_eq!(block.made, 0, "the source serial stays");
@@ -653,7 +617,7 @@ fn a_unit_line_cuts_immediately_when_the_prefix_arrival_matches() {
         Some((0, 0)),
         "one visible row"
     );
-    assert_eq!(row_texts(&visible_rows), ["ab中"], "visible prefix");
+    assert_eq!(texts(&visible_rows), ["ab中"], "visible prefix");
     assert_eq!(
         scanned_toward(&mut store, 0, Toward::Newer),
         [(0, "ab中".to_string())],

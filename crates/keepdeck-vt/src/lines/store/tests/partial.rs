@@ -1,12 +1,11 @@
 use super::accepted::confirm_record;
-use super::deferred::pair_store;
-use super::{assert_same_rows, cached, line_texts, scanned};
+use super::{assert_same_rows, cached, line_texts, pair_store, scanned, SPILL};
 use crate::lines::block::tests::{closed_bytes, packed_bytes, plain_headers, recorded_of};
 use crate::lines::pack::{Source, Unpacked};
 use crate::lines::tests::{pack_all, printed};
 use crate::lines::{pack, LineStore};
 use crate::record::prepare_spill;
-use crate::{Finished, Reserve, Row};
+use crate::{Finished, Row};
 
 #[test]
 fn split_last_keeps_head_and_returns_tail_in_each_state() {
@@ -111,12 +110,6 @@ fn split_last_splits_open_blocks_and_leaves_invalid_boundaries_to_pull() {
     assert!(invalid.blocks.is_empty());
     invalid.check().expect("pulled store invariants");
 }
-
-pub(super) const SPILL: Reserve = Reserve {
-    session: 41,
-    generation: 42,
-    id: 43,
-};
 
 fn two_line_store() -> LineStore {
     pair_store(5, 1)

@@ -12,7 +12,7 @@ use crate::lines::Toward;
 use crate::record::{
     read_geometry, read_prefix, write_geometry, write_prefix, Descriptor, GeometryLine,
 };
-use crate::{Cell, Row};
+use crate::{Cell, Reserve, Row};
 
 mod accepted;
 mod deferred;
@@ -38,6 +38,31 @@ pub(super) fn row_of(number: u64) -> Row {
         .map(|c| Cell::default().holding(std::iter::once(c)))
         .collect();
     Row::of(cells, false)
+}
+
+pub(super) const SPILL: Reserve = Reserve {
+    session: 41,
+    generation: 42,
+    id: 43,
+};
+
+pub(super) fn pair_store(arrival: u32, state: usize) -> LineStore {
+    let mut store = LineStore::new(usize::MAX, 4);
+    store.push(&printed(b"ab", 4, 20), 0, Some(1));
+    store.push(&printed(b"abcdefghij", 4, 20), 1, Some(arrival));
+    match state {
+        0 => {}
+        1 => store.blocks[0].close(),
+        2 => {
+            store.blocks[0].close();
+            pack_all(&mut store);
+        }
+        _ => {
+            store.blocks[0].close();
+            accepted::confirm_record(&mut store);
+        }
+    }
+    store
 }
 
 pub(super) fn line_texts(store: &LineStore, width: usize) -> Vec<(u64, String)> {

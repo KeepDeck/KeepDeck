@@ -1,6 +1,6 @@
 use super::{line_bytes, line_texts, scanned};
 use crate::lines::pack::Source;
-use crate::lines::tests::printed;
+use crate::lines::tests::{printed, texts};
 use crate::lines::LineStore;
 use crate::TermColor;
 
@@ -353,14 +353,7 @@ fn open_split_defers_the_plain_prefix_until_the_next_push() {
 
     let tail = store.split_last(1).expect("a valid open item boundary");
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (1, 1, None));
-    let tail_text: String = tail
-        .rows
-        .iter()
-        .flat_map(|row| row.cells())
-        .filter_map(|cell| cell.ascii())
-        .map(char::from)
-        .collect();
-    assert_eq!(tail_text, "ij");
+    assert_eq!(texts(&tail.rows), ["ij"]);
 
     let block = &store.blocks[0];
     assert_eq!(block.made, made);

@@ -509,7 +509,7 @@ fn stored(rows: &[Row], width: usize) -> Vec<Row> {
     out
 }
 
-fn texts(rows: &[Row]) -> Vec<String> {
+pub(super) fn texts(rows: &[Row]) -> Vec<String> {
     rows.iter()
         .map(|row| {
             row.cells()
