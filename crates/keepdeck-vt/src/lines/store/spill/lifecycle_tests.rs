@@ -1,6 +1,10 @@
+use std::sync::Arc;
+
 use super::super::tests::{line_texts, row_of, scanned, store_of};
 use super::tests::{history, pack_emulator, store_issued, stored_rows};
-use crate::lines::block::tests::{packed_bytes, recorded_of};
+use crate::lines::block::tests::{
+    held_lines_ptr, packed_bytes, packed_owner, recorded_index_ptr, recorded_of,
+};
 use crate::lines::block::Recorded;
 use crate::lines::pack::{Source, Unpacked};
 use crate::lines::tests::pack_all;
@@ -157,6 +161,18 @@ fn close_reprinted_run(changed_line: Option<u64>) -> (LineStore, Recorded) {
     };
     let (mut store, saved) = recorded_store(reserve);
     let cached = changed_line.map(|_| filled_cache(&mut store));
+    let unchanged = if changed_line.is_none() {
+        let block = &store.blocks[0];
+        Some((
+            block.made,
+            recorded_index_ptr(block).expect("recorded index"),
+            held_lines_ptr(block).expect("held lines"),
+            Arc::as_ptr(packed_owner(block).expect("packed owner")),
+            packed_bytes(block).expect("packed bytes").as_ptr(),
+        ))
+    } else {
+        None
+    };
 
     store.set_aside(256);
     for number in 10..=20 {
@@ -189,6 +205,29 @@ fn close_reprinted_run(changed_line: Option<u64>) -> (LineStore, Recorded) {
         assert_old_block_gone(&store, made);
         assert_cache_forgotten(&store, made, &bytes);
         store.check().expect("the rewritten store is valid");
+    }
+    if let Some((made, index_at, lines_at, owner_at, bytes_at)) = unchanged {
+        assert_eq!(store.blocks.len(), 1);
+        let block = &store.blocks[0];
+        assert_eq!(block.made, made);
+        assert_eq!(block.base, 0);
+        assert_eq!(block.front, 10);
+        assert_eq!(block.end, 21);
+        assert_eq!(recorded_of(block), Some(saved));
+        assert_eq!(recorded_index_ptr(block).expect("recorded index"), index_at);
+        assert_eq!(held_lines_ptr(block).expect("held lines"), lines_at);
+        assert_eq!(
+            Arc::as_ptr(packed_owner(block).expect("packed owner")),
+            owner_at
+        );
+        assert_eq!(
+            packed_bytes(block).expect("packed bytes").as_ptr(),
+            bytes_at
+        );
+        assert_eq!(line_texts(&store, 4), expected);
+        store
+            .check()
+            .expect("the unchanged fragment store is valid");
     }
     (store, saved)
 }

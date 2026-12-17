@@ -49,6 +49,16 @@ pub(in crate::lines) fn held_lines_ptr(block: &Block) -> Option<*const u8> {
     }
 }
 
+pub(in crate::lines) fn recorded_index_ptr(block: &Block) -> Option<*const u8> {
+    match &block.content {
+        super::Content::Recorded { index, .. } => {
+            let ptr: *const super::recorded::Index = &**index;
+            Some(ptr.cast::<u8>())
+        }
+        super::Content::Plain { .. } => None,
+    }
+}
+
 pub(in crate::lines) fn assert_recorded_arrival(block: &Block, expected: &[u32]) {
     let super::Content::Recorded { index, held } = &block.content else {
         panic!("the block has a record");
