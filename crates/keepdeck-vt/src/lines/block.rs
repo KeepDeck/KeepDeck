@@ -107,6 +107,7 @@ pub(super) struct Block {
     pub(super) front: usize,
     pub(super) end: usize,
     content: Content,
+    refused: bool,
     /// The held lines' rows at the store's width.
     pub(super) rows: u64,
     /// Their rows at one other width, as last counted.
@@ -136,6 +137,7 @@ impl Block {
                 headers: Vec::new(),
                 body: Body::Open(Box::default()),
             },
+            refused: false,
             rows: 0,
             other: None,
         }
@@ -206,9 +208,23 @@ impl Block {
         matches!(&self.content, Content::Recorded { .. })
     }
 
+    #[cfg(test)]
+    pub(super) fn refused(&self) -> bool {
+        self.refused
+    }
+
+    /// Marks this unconfirmed packed block as permanently unspillable.
+    pub(super) fn refuse(&mut self) -> bool {
+        if self.refused || self.packed_plain().is_none() {
+            return false;
+        }
+        self.refused = true;
+        true
+    }
+
     /// Whether this block is packed and has no accepted record yet.
     pub(super) fn spillable(&self) -> bool {
-        self.packed_plain().is_some()
+        self.packed_plain().is_some() && !self.refused
     }
 
     /// Records `recorded` when this block has no record and accepts its
@@ -463,7 +479,23 @@ impl Block {
     }
 
     #[cfg(test)]
+    pub(super) fn check_refused(&self, at: usize) -> Result<(), String> {
+        if !self.refused {
+            return Ok(());
+        }
+        match &self.content {
+            Content::Plain {
+                body: Body::Packed(_),
+                ..
+            } => Ok(()),
+            Content::Plain { .. } => Err(format!("block {at} is refused without a packed body")),
+            Content::Recorded { .. } => Err(format!("block {at} is refused after recording")),
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn check(&self, at: usize, last: bool) -> Result<(), String> {
+        self.check_refused(at)?;
         match &self.content {
             Content::Plain { headers, body } => {
                 let len = headers.len();

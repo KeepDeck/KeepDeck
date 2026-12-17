@@ -34,7 +34,7 @@ pub(crate) use line::{given_len, wrapped_len, Scratch};
 pub use line::{Cluster, GeometryLine, LineText};
 pub use pack::{pack, PackJob, Packed};
 pub(crate) use store::{Closed, LineStore};
-pub use store::{Finished, Receipt, Reserve, SpillJob};
+pub use store::{Finished, Receipt, Refusal, Reserve, SpillJob};
 
 /// A logical line's number: a line of output from one line break to the
 /// next, however many rows it wraps into. The main screen's settled numbers

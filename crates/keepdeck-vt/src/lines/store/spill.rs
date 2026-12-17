@@ -5,6 +5,7 @@ use super::super::line::GeometryLine;
 use super::super::pack::Packed;
 use super::super::Descriptor;
 use super::LineStore;
+use crate::record::Error;
 
 /// A caller-owned reservation for one spill.
 ///
@@ -14,11 +15,14 @@ use super::LineStore;
 /// closed owner must not be redirected to a new owner. `id` must be unique
 /// within that pair.
 ///
-/// A spill attempt ends in one of two ways, not both: to cancel it, pass the
-/// issued [`SpillJob`] to `cancel_spill` on the original emulator; to confirm
-/// it, pass the [`Receipt`] prepared from that job to `finish_spill` on the
+/// A spill attempt ends in one of three ways, not more than one: to cancel
+/// it, pass the issued [`SpillJob`] to `cancel_spill` on the original
+/// emulator; to confirm it, pass the [`Receipt`] prepared from that job to
+/// `finish_spill` on the original emulator; or, when `prepare_spill` rejects
+/// the immutable job data, pass its [`Refusal`] to `refuse_spill` on the
 /// original emulator. A successful confirmation needs no cancellation, and
-/// dropping the job alone does not free the spill cell.
+/// dropping the job alone does not free the spill cell. Use cancellation for
+/// an I/O error after preparation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reserve {
     /// Caller-assigned session identity; with `generation`, unique among live
@@ -39,10 +43,14 @@ pub enum Finished {
     Cancelled,
     /// The matching receipt was recorded on the held block.
     Accepted,
-    /// No record was accepted. A receipt for the current attempt frees its
-    /// spill cell when the block is unavailable (including pending) or its
-    /// descriptor does not match. A non-matching receipt or cancellation
-    /// leaves the occupied cell untouched.
+    /// The matching refusal marked a packed block as not spillable.
+    Refused,
+    /// The attempt ended without accepting a record or refusal. A receipt
+    /// for the current attempt frees its spill cell when the block is
+    /// unavailable (including pending) or its descriptor does not match; a
+    /// refusal for the current attempt frees it when the block is not an
+    /// unrecorded packed block. A non-matching receipt, refusal, or
+    /// cancellation leaves the occupied cell untouched.
     Stale,
 }
 
@@ -57,8 +65,9 @@ struct Attempt {
 /// One packed block handed out for spilling.
 ///
 /// To cancel its spill attempt, the caller must return the job to the same
-/// emulator; cancellation is not required after its receipt is accepted.
-/// Dropping the job itself does not free the emulator's spill cell.
+/// emulator; cancellation is not required after its receipt is accepted or
+/// its job is refused. Dropping the job itself does not free the emulator's
+/// spill cell.
 pub struct SpillJob {
     identity: Attempt,
     base: u64,
@@ -82,6 +91,40 @@ impl Receipt {
             identity: job.identity,
             descriptor,
         }
+    }
+}
+
+/// A permanent refusal to prepare one spill job.
+///
+/// This is returned when the pure preparation of the immutable job data
+/// fails; the same job and data cannot be prepared later. Pass it to
+/// `refuse_spill` on the original emulator. An I/O failure after successful
+/// preparation is not a refusal: cancel the job so the block may be issued
+/// again.
+pub struct Refusal {
+    identity: Attempt,
+    error: Error,
+}
+
+impl Refusal {
+    pub(crate) fn new(job: &SpillJob, error: Error) -> Self {
+        Self {
+            identity: job.identity,
+            error,
+        }
+    }
+
+    /// The preparation error behind this refusal.
+    pub fn error(&self) -> Error {
+        self.error
+    }
+}
+
+impl std::fmt::Debug for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Refusal")
+            .field("error", &self.error)
+            .finish()
     }
 }
 
@@ -223,6 +266,36 @@ impl LineStore {
             return Finished::Stale;
         }
         Finished::Accepted
+    }
+
+    /// Marks the unrecorded packed block named by a permanent preparation
+    /// refusal as not spillable, if the refusal matches the spill cell.
+    pub(crate) fn refuse_spill(&mut self, refusal: Refusal) -> Finished {
+        let Refusal { identity, .. } = refusal;
+        if !self.claim(&identity) {
+            return Finished::Stale;
+        }
+        let Self {
+            blocks, pending, ..
+        } = self;
+        let block = blocks
+            .iter_mut()
+            .chain(
+                pending
+                    .iter_mut()
+                    .flat_map(|pending| pending.blocks.iter_mut()),
+            )
+            .find(|block| block.made == identity.made);
+        match block {
+            Some(block) => {
+                if block.refuse() {
+                    Finished::Refused
+                } else {
+                    Finished::Stale
+                }
+            }
+            None => Finished::Stale,
+        }
     }
 
     /// Cancels one spill job if it is still the one in the cell.

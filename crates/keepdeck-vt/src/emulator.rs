@@ -20,7 +20,8 @@ use std::ops::ControlFlow;
 
 use crate::{
     Changes, Colors, CursorShape, CursorState, Fact, Finished, LineNo, LineText, Modes, MouseEvent,
-    PackJob, Packed, Palette, Receipt, RenderView, Reserve, RowId, SpillJob, Toward, Wheel,
+    PackJob, Packed, Palette, Receipt, Refusal, RenderView, Reserve, RowId, SpillJob, Toward,
+    Wheel,
 };
 
 /// What the emulator starts with.
@@ -348,11 +349,15 @@ impl VtEmulator {
     /// is unique within that pair. A late result of a closed owner must not
     /// be redirected to a new owner.
     ///
-    /// A spill attempt ends in one of two ways, not both: pass the issued job
-    /// to [`cancel_spill`](Self::cancel_spill) on this emulator to cancel it,
-    /// or pass its receipt to [`finish_spill`](Self::finish_spill) on this
-    /// emulator to confirm it. A successful confirmation needs no
-    /// cancellation, and dropping the job alone does not free the spill cell.
+    /// A spill attempt ends in one of three ways, not more than one: pass the
+    /// issued job to [`cancel_spill`](Self::cancel_spill) on this emulator to
+    /// cancel it; pass its receipt to [`finish_spill`](Self::finish_spill) on
+    /// this emulator to confirm it; or pass its [`Refusal`] to
+    /// [`refuse_spill`](Self::refuse_spill) on this emulator when
+    /// `prepare_spill` rejects the immutable job data. A successful
+    /// confirmation needs no cancellation, and dropping the job alone does
+    /// not free the spill cell. Use cancellation for an I/O error after
+    /// preparation.
     pub fn take_spill_job(&mut self, reserve: Reserve, keep: usize) -> Option<SpillJob> {
         self.state.buffers.main_mut().take_spill_job(reserve, keep)
     }
@@ -361,7 +366,8 @@ impl VtEmulator {
     ///
     /// To cancel an attempt, the caller must return its original job to the
     /// same emulator; cancellation is not required after a receipt is
-    /// accepted. Dropping a job alone does not release its cell.
+    /// accepted or a refusal is applied. Dropping a job alone does not
+    /// release its cell.
     pub fn cancel_spill(&mut self, job: SpillJob) -> Finished {
         self.state.buffers.main_mut().cancel_spill(job)
     }
@@ -376,6 +382,16 @@ impl VtEmulator {
     /// receipt after reservation identifiers were reused.
     pub fn finish_spill(&mut self, receipt: Receipt) -> Finished {
         self.state.buffers.main_mut().finish_spill(receipt)
+    }
+
+    /// Marks a packed block as permanently unspillable after a [`Refusal`].
+    ///
+    /// The caller must return the refusal to the same emulator that issued
+    /// its job. A matching refusal frees the spill cell and marks the
+    /// unrecorded packed block, whether held or pending; a non-matching
+    /// refusal leaves the occupied cell untouched.
+    pub fn refuse_spill(&mut self, refusal: Refusal) -> Finished {
+        self.state.buffers.main_mut().refuse_spill(refusal)
     }
 
     /// The modes the caller encodes input and draws by.

@@ -19,7 +19,7 @@ use crate::Row;
 
 mod spill;
 use spill::Spill;
-pub use spill::{Finished, Receipt, Reserve, SpillJob};
+pub use spill::{Finished, Receipt, Refusal, Reserve, SpillJob};
 
 struct PendingLines<'a> {
     blocks: &'a VecDeque<Block>,
@@ -756,6 +756,26 @@ impl LineStore {
                     "spill cell points to a recorded block {}",
                     spill.made()
                 ));
+            }
+            let points_to_refused = self
+                .blocks
+                .iter()
+                .chain(
+                    self.pending
+                        .iter()
+                        .flat_map(|pending| pending.blocks.iter()),
+                )
+                .any(|block| block.refused() && spill.made() == block.made);
+            if points_to_refused {
+                return Err(format!(
+                    "spill cell points to a refused block {}",
+                    spill.made()
+                ));
+            }
+        }
+        if let Some(pending) = &self.pending {
+            for (at, block) in pending.blocks.iter().enumerate() {
+                block.check_refused(at)?;
             }
         }
         if let Some(last) = self.blocks.back().map(|block| block.end_number() - 1) {

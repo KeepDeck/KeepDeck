@@ -1,4 +1,4 @@
-use crate::lines::{Receipt, SpillJob, BLOCK_LINES, ENDS_LINE_LEN, HEAD};
+use crate::lines::{Receipt, Refusal, SpillJob, BLOCK_LINES, ENDS_LINE_LEN, HEAD};
 
 pub const PREFIX_LEN: usize = 48;
 pub const MAGIC: [u8; 4] = *b"KDH1";
@@ -62,8 +62,27 @@ impl<'a> PreparedSpill<'a> {
 }
 
 /// Builds the verified record parts of one spill job.
-pub fn prepare_spill<'a>(job: &'a SpillJob) -> Result<PreparedSpill<'a>, Error> {
-    let parts = record_parts(job.reserve().id, job.base(), job.geometry(), job.bytes())?;
+///
+/// A failure in the pure preparation of the immutable job data is permanent
+/// and returned as a [`Refusal`] for `refuse_spill` on the original emulator.
+/// An I/O failure after preparation is not a refusal: cancel the job so the
+/// block may be issued again.
+pub fn prepare_spill<'a>(job: &'a SpillJob) -> Result<PreparedSpill<'a>, Refusal> {
+    prepare_within(job, MAX_RAW_LEN)
+}
+
+pub(crate) fn prepare_within<'a>(
+    job: &'a SpillJob,
+    max_raw: u32,
+) -> Result<PreparedSpill<'a>, Refusal> {
+    let parts = parts::parts_within(
+        job.reserve().id,
+        job.base(),
+        job.geometry(),
+        job.bytes(),
+        max_raw,
+    )
+    .map_err(|error| Refusal::new(job, error))?;
     Ok(PreparedSpill { job, parts })
 }
 
