@@ -2,7 +2,7 @@ use std::ops::ControlFlow;
 
 use super::super::tests::{row_of, store_of};
 use crate::lines::block::tests::{packed_bytes, plain_headers, recorded_of};
-use crate::lines::block::Block;
+use crate::lines::block::{Block, Recorded};
 use crate::lines::line::LineHeader;
 use crate::lines::pack::{pack, unpack};
 use crate::lines::tests::{feed, pack_all};
@@ -26,6 +26,32 @@ pub(super) fn store_issued(
         .expect("an eligible spill job");
     let receipt = prepare_spill(&job).expect("prepared spill").confirm();
     (job, receipt)
+}
+
+pub(super) fn recorded_store(reserve: Reserve) -> (LineStore, Recorded) {
+    let mut store = store_of(256);
+    assert_eq!(store.lines(), 256, "one full stored block without screen");
+    pack_all(&mut store);
+    let (job, receipt) = store_issued(&mut store, reserve, 0);
+    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
+    drop(job);
+    let saved = recorded_of(&store.blocks[0]).expect("the block has its record");
+    (store, saved)
+}
+
+pub(super) fn assert_made_absent(store: &LineStore, made: u64) {
+    assert!(
+        !store.blocks.iter().any(|block| block.made == made),
+        "the old block is no longer held"
+    );
+    assert!(
+        !store
+            .pending
+            .iter()
+            .flat_map(|pending| pending.blocks.iter())
+            .any(|block| block.made == made),
+        "the old block is not pending"
+    );
 }
 
 pub(super) fn history(emulator: &mut VtEmulator) -> Vec<(u64, String)> {

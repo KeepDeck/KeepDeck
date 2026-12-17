@@ -1,29 +1,16 @@
 use super::super::super::tests::store_of;
-use super::super::tests::store_issued;
+use super::super::tests::recorded_store;
 use super::packed_store;
 use crate::lines::block::tests::{corrupt, Corruption};
-use crate::lines::LineStore;
-use crate::{Finished, Reserve};
-
-fn recorded_store() -> LineStore {
-    let mut store = packed_store(256);
-    let (job, receipt) = store_issued(
-        &mut store,
-        Reserve {
-            session: 300,
-            generation: 301,
-            id: 302,
-        },
-        0,
-    );
-    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
-    drop(job);
-    store
-}
+use crate::Reserve;
 
 #[test]
 fn refused_mark_on_a_held_recorded_block_is_rejected() {
-    let mut store = recorded_store();
+    let (mut store, _) = recorded_store(Reserve {
+        session: 300,
+        generation: 301,
+        id: 302,
+    });
     store.check().expect("the valid state passes");
     corrupt(&mut store.blocks[0], Corruption::MarkRefused);
     assert_eq!(
@@ -34,7 +21,11 @@ fn refused_mark_on_a_held_recorded_block_is_rejected() {
 
 #[test]
 fn refused_mark_on_a_pending_recorded_block_is_rejected() {
-    let mut store = recorded_store();
+    let (mut store, _) = recorded_store(Reserve {
+        session: 300,
+        generation: 301,
+        id: 302,
+    });
     store.set_aside(256);
     store.check().expect("the valid pending state passes");
     corrupt(

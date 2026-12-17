@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use super::super::tests::{line_texts, row_of, scanned, store_of};
-use super::tests::{history, pack_emulator, store_issued, stored_rows};
+use super::tests::{
+    assert_made_absent, history, pack_emulator, recorded_store, store_issued, stored_rows,
+};
 use crate::lines::block::tests::{
     held_lines_ptr, packed_bytes, packed_owner, recorded_index_ptr, recorded_of,
 };
@@ -50,17 +52,6 @@ fn push_lines(store: &mut LineStore, numbers: impl IntoIterator<Item = u64>) {
     }
 }
 
-fn recorded_store(reserve: Reserve) -> (LineStore, Recorded) {
-    let mut store = store_of(256);
-    assert_eq!(store.lines(), 256, "one full stored block without screen");
-    pack_all(&mut store);
-    let (job, receipt) = store_issued(&mut store, reserve, 0);
-    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
-    drop(job);
-    let saved = recorded_of(&store.blocks[0]).expect("the block has its record");
-    (store, saved)
-}
-
 fn filled_cache(store: &mut LineStore) -> (u64, Vec<u8>) {
     let made = store.blocks[0].made;
     let bytes = packed_bytes(&store.blocks[0])
@@ -75,16 +66,7 @@ fn filled_cache(store: &mut LineStore) -> (u64, Vec<u8>) {
 }
 
 fn assert_old_block_gone(store: &LineStore, made: u64) {
-    assert!(store
-        .blocks
-        .iter()
-        .chain(
-            store
-                .pending
-                .iter()
-                .flat_map(|pending| pending.blocks.iter())
-        )
-        .all(|block| block.made != made));
+    assert_made_absent(store, made);
     assert!(store
         .blocks
         .iter()

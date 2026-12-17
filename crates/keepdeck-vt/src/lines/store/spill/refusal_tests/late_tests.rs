@@ -1,23 +1,8 @@
 use super::super::super::tests::line_texts;
+use super::super::tests::assert_made_absent;
 use super::{changed_reprint, packed_store, real_refusal};
 use crate::lines::tests::pack_all;
-use crate::lines::LineStore;
 use crate::{Finished, Reserve};
-
-fn assert_made_absent(store: &LineStore, made: u64) {
-    assert!(
-        !store.blocks.iter().any(|block| block.made == made),
-        "the old block is no longer held"
-    );
-    assert!(
-        !store
-            .pending
-            .iter()
-            .flat_map(|pending| pending.blocks.iter())
-            .any(|block| block.made == made),
-        "the old block is not pending"
-    );
-}
 
 #[test]
 fn late_refusal_after_full_eviction_is_stale_and_the_next_block_is_issued() {
