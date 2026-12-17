@@ -3,11 +3,11 @@
 
 use std::ops::ControlFlow;
 
-use super::LineStore;
+use super::{line_rows, LineStore};
 use crate::lines::block::tests::{packed_bytes, packed_owner, plain_headers};
 use crate::lines::block::{Counted, BLOCK_LINES};
-use crate::lines::pack::{pack, Unpacked};
-use crate::lines::tests::{printed, styled_store};
+use crate::lines::pack::{pack, unpack_count, Unpacked};
+use crate::lines::tests::{pack_all, printed, styled_store};
 use crate::lines::Toward;
 use crate::record::{
     read_geometry, read_prefix, write_geometry, write_prefix, Descriptor, GeometryLine,
@@ -139,6 +139,97 @@ fn counting_another_width_leaves_the_cache_as_it_was() {
     assert!(cached(&store), "the window's block");
     store.count(7);
     assert!(cached(&store), "the count read around the cache");
+}
+
+#[test]
+fn counting_another_width_unpacks_packed_bodies_only_when_the_block_has_units() {
+    for (has_units, mut store) in [
+        (false, store_of(BLOCK_LINES as u64)),
+        (true, styled_store(BLOCK_LINES as u64)),
+    ] {
+        pack_all(&mut store);
+        assert_eq!(store.blocks.len(), 1);
+        assert!(
+            packed_bytes(&store.blocks[0]).is_some(),
+            "the single block is packed"
+        );
+        let headers = plain_headers(&store.blocks[0]).expect("plain headers");
+        assert_eq!(headers.len(), BLOCK_LINES);
+        assert_eq!(
+            headers.iter().any(|header| header.shape().has_unit()),
+            has_units,
+            "the headers decide whether the block has a unit"
+        );
+
+        let before_first = unpack_count();
+        store.count(7);
+        let after_first = unpack_count();
+        assert_eq!(
+            after_first - before_first,
+            usize::from(has_units),
+            "the first count(7) unpack delta"
+        );
+        let before_second = unpack_count();
+        store.count(7);
+        let after_second = unpack_count();
+        assert_eq!(
+            after_second - before_second,
+            0,
+            "a repeated count(7) must reuse Counted"
+        );
+
+        let expected_rows = if has_units {
+            (0..BLOCK_LINES)
+                .map(|index| line_rows(&mut store.cache, &store.blocks[0], index, 7).len() as u64)
+                .sum()
+        } else {
+            BLOCK_LINES as u64
+        };
+        let counted = store.blocks[0]
+            .other
+            .as_ref()
+            .expect("Counted is stored for width 7");
+        assert_eq!(
+            (counted.width, counted.front, counted.end),
+            (7, 0, BLOCK_LINES),
+            "the stored width-7 Counted range"
+        );
+        assert_eq!(counted.rows, expected_rows, "the width-7 Counted row count");
+        assert_eq!(store.blocks[0].counted(7), Some(expected_rows));
+    }
+}
+
+#[test]
+fn split_last_unpacks_a_cold_packed_source_once() {
+    let mut store = LineStore::new(usize::MAX, 4);
+    store.push(&printed(b"ab", 4, 20), 0, Some(1));
+    store.push(&printed(b"abcdefghij", 4, 20), 1, Some(5));
+    store.blocks[0].close();
+    pack_all(&mut store);
+    assert!(
+        packed_bytes(&store.blocks[0]).is_some(),
+        "the source is packed"
+    );
+
+    let before = unpack_count();
+    let tail = store
+        .split_last(1)
+        .expect("a cold packed source splits at an item boundary");
+    let after = unpack_count();
+    assert_eq!(
+        after - before,
+        1,
+        "the whole split_last including the immediate write unpacks once"
+    );
+    assert_eq!((tail.number, tail.rows.len(), tail.arrival), (2, 1, None));
+    let text: String = tail.rows[0]
+        .cells()
+        .iter()
+        .filter_map(|cell| cell.ascii())
+        .map(char::from)
+        .collect();
+    assert_eq!(text, "ij");
+    store.check().expect("the split store is valid");
 }
 
 #[test]

@@ -32,11 +32,35 @@ pub fn pack(job: &PackJob) -> Packed {
     }
 }
 
+#[cfg(test)]
+mod counters {
+    use std::cell::Cell;
+
+    thread_local! {
+        static UNPACKS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn enter_unpack() {
+        UNPACKS.with(|count| count.set(count.get() + 1));
+    }
+
+    pub(super) fn unpack_count() -> usize {
+        UNPACKS.with(|count| count.get())
+    }
+}
+
 /// A packed body, unpacked.
 pub(super) fn unpack(bytes: &[u8]) -> Box<[u8]> {
+    #[cfg(test)]
+    counters::enter_unpack();
     lz4_flex::block::decompress_size_prepended(bytes)
         .expect("a packed body is one the store packed")
         .into_boxed_slice()
+}
+
+#[cfg(test)]
+pub(super) fn unpack_count() -> usize {
+    counters::unpack_count()
 }
 
 /// A borrowed block body to read through the cache.
