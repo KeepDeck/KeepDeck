@@ -8,7 +8,7 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 
 use super::block::{BlockView, Body, Builder, Input, BLOCK_LINES};
-use super::pack::{unpack, Cache, Unpacked};
+use super::pack::{unpack, unpack_count, Cache, Unpacked};
 use super::reference::{self, RefLine, Reference};
 use super::{
     pack, Closed, Finished, LineNo, LineStore, PackJob, Reserve, RowId, SpillJob, Toward, PIECE,
@@ -871,12 +871,14 @@ fn spill_reserve(id: u64) -> Reserve {
     }
 }
 
-fn packed_last_block(em: &mut VtEmulator, reserve: Reserve) -> SpillJob {
+fn packed_block(em: &mut VtEmulator, reserve: Reserve) -> SpillJob {
     let job = em.take_pack_job().expect("the newest closed block");
     em.install_packed(pack(&job));
-    let spill = em
-        .take_spill_job(reserve, 0)
-        .expect("the packed last block");
+    em.take_spill_job(reserve, 0).expect("the packed block")
+}
+
+fn packed_last_block(em: &mut VtEmulator, reserve: Reserve) -> SpillJob {
+    let spill = packed_block(em, reserve);
     assert_eq!((spill.base(), spill.geometry().len()), LAST_BLOCK);
     spill
 }
@@ -1003,6 +1005,146 @@ fn the_last_block_grows_cold_without_prior_reads() {
         em.resize(80, 24);
         em.resize(80, 25);
         assert_last_block_after_growth(&mut em, &format!("{state:?} cold"), 2720, 10_016);
+    }
+}
+
+/// The sequence of VT calls `draw` makes on the Follow/Bottom path, with
+/// no feeder or UI: a view at width 7 reads the last 3 or 2 rows of one
+/// packed closed block once cold and once warm.
+#[test]
+fn follow_bottom_vt_calls_measure_a_repeated_view_at_another_width() {
+    let mut input = String::new();
+    for number in 0..255 {
+        input.push_str(&format!("{number:04}\r\n"));
+    }
+    input.push_str("ab中cd\r\nv0\r\nv1");
+    let input = input.into_bytes();
+
+    struct Measured {
+        seat_held: usize,
+        top: RowId,
+        visible: Option<(LineNo, LineNo)>,
+        rows: Vec<(RowId, Row)>,
+        deltas: [usize; 3],
+    }
+
+    fn measure(em: &mut VtEmulator, view_rows: usize) -> Measured {
+        let width = 7;
+        let before = unpack_count();
+        let seat_held = em.view_at(width).held();
+        let top = {
+            let view = em.view_at(width);
+            let start = view.held().saturating_sub(view_rows);
+            view.rows(start..start + 1)
+                .next()
+                .expect("the bottom of the held rows has a row")
+                .id
+        };
+        let before_show = unpack_count();
+        em.show(1, width, top, view_rows);
+        let after_show = unpack_count();
+
+        let before_reads = unpack_count();
+        let visible = {
+            let view = em.view_at(width);
+            let start = view.index_of(top).min(view.held());
+            let first = view
+                .rows(start..(start + 1).min(view.held()))
+                .next()
+                .map(|row| row.id.line);
+            let last = view
+                .rows(start + view_rows.saturating_sub(1)..(start + view_rows).min(view.held()))
+                .last()
+                .map(|row| row.id.line);
+            first.zip(last)
+        };
+        let rows = {
+            let view = em.view_at(width);
+            let held = view.held();
+            let start = held.saturating_sub(view_rows);
+            view.rows(start..held)
+                .map(|row| (row.id, row.row.into_owned()))
+                .collect()
+        };
+        let after_reads = unpack_count();
+        Measured {
+            seat_held,
+            top,
+            visible,
+            rows,
+            deltas: [
+                before_show - before,
+                after_show - before_show,
+                after_reads - before_reads,
+            ],
+        }
+    }
+
+    for view_rows in [3_usize, 2_usize] {
+        let mut em = emulator(8, 2, 10_000, &input);
+        let spill = packed_block(&mut em, spill_reserve(1));
+        assert_eq!((spill.base(), spill.geometry().len()), (0, BLOCK_LINES));
+        assert_eq!(
+            spill
+                .geometry()
+                .iter()
+                .filter(|line| line.has_unit())
+                .count(),
+            1,
+            "the closed block has one line with a unit"
+        );
+        assert_eq!(em.cancel_spill(spill), Finished::Cancelled);
+
+        let cold = measure(&mut em, view_rows);
+        let warm = measure(&mut em, view_rows);
+        // The cold deltas are measurements, not expectations; only a
+        // repeated show of the same window must unpack no body.
+        let _cold_deltas = cold.deltas;
+
+        let (want_ids, want_texts, want_top, want_visible) = if view_rows == 3 {
+            (
+                [(255_u64, 0_u32), (256, 0), (257, 0)].to_vec(),
+                vec!["ab中cd".to_string(), "v0".to_string(), "v1".to_string()],
+                RowId {
+                    line: LineNo(255),
+                    sub: 0,
+                },
+                Some((LineNo(255), LineNo(257))),
+            )
+        } else {
+            (
+                [(256_u64, 0_u32), (257, 0)].to_vec(),
+                vec!["v0".to_string(), "v1".to_string()],
+                RowId {
+                    line: LineNo(256),
+                    sub: 0,
+                },
+                Some((LineNo(256), LineNo(257))),
+            )
+        };
+        for (what, measured) in [("cold", &cold), ("warm", &warm)] {
+            assert_eq!(measured.seat_held, 258, "{what}: held rows");
+            assert_eq!(measured.top, want_top, "{what}: top row");
+            assert_eq!(measured.visible, want_visible, "{what}: visible lines");
+            let ids: Vec<(u64, u32)> = measured
+                .rows
+                .iter()
+                .map(|(id, _)| (id.line.0, id.sub))
+                .collect();
+            assert_eq!(ids, want_ids, "{what}: shown row numbers");
+            let shown: Vec<Row> = measured.rows.iter().map(|(_, row)| row.clone()).collect();
+            assert_eq!(texts(&shown), want_texts, "{what}: shown row texts");
+            assert_eq!(
+                measured.rows.first().map(|(id, _)| *id),
+                Some(want_top),
+                "{what}: top row is the first shown"
+            );
+        }
+        assert_eq!(
+            warm.deltas,
+            [0, 0, 0],
+            "repeating the same window at width 7 unpacks no body"
+        );
     }
 }
 
