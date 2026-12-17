@@ -250,3 +250,180 @@ fn install_keeps_the_packed_bytes_address_and_all_line_texts() {
     assert_eq!(packed_blocks, 2);
     assert_eq!(line_texts(&store, 4), before);
 }
+
+#[derive(Debug, PartialEq, Eq)]
+struct LineReading {
+    text: String,
+    layout: Vec<u8>,
+    runs: Vec<u8>,
+    cells: u32,
+    has_unit: bool,
+    width: u16,
+    continues: bool,
+    hash: u64,
+    styles: [Option<Vec<u8>>; 3],
+}
+
+fn plain_line(store: &LineStore, index: usize) -> LineReading {
+    let block = &store.blocks[0];
+    let view = match block.source() {
+        crate::lines::pack::Source::Builder(builder) => builder.view(),
+        crate::lines::pack::Source::Closed(bytes) => crate::lines::block::BlockView::of(bytes),
+        crate::lines::pack::Source::Packed(_) => panic!("a plain block is expected"),
+    };
+    let (line, shape) = block.line(&view, index);
+    let header = &plain_headers(block).expect("plain headers")[index];
+    let palette = view.palette();
+    LineReading {
+        text: line.text.to_string(),
+        layout: line.layout.to_vec(),
+        runs: line.runs.to_vec(),
+        cells: shape.cells(),
+        has_unit: shape.has_unit(),
+        width: header.width,
+        continues: header.continues,
+        hash: header.hash,
+        styles: [0, 1, 2].map(|id| palette.style(id).map(<[u8]>::to_vec)),
+    }
+}
+
+#[test]
+fn push_stored_keeps_styles_and_arrival_across_palettes() {
+    let input = "abc\x1b[44m中\x1b[0me\u{301}\x1b[4;31m\x1b]8;;https://x\x1b\\z\x1b]8;;\x1b\\";
+    let source_rows = printed(input.as_bytes(), 4, 20);
+    assert_eq!(source_rows.len(), 2);
+    let mut source = LineStore::new(usize::MAX, 4);
+    source.push(&source_rows, 0, Some(1));
+    assert_eq!(source.blocks[0].arrival(0), 1);
+    assert_eq!(source.blocks[0].rows(0), 2);
+    assert_eq!(source.rows_at(3), 3);
+    let source_line = plain_line(&source, 0);
+    assert_eq!(source_line.text, "abc中e\u{301}z");
+    assert_eq!(source_line.layout, [3, 3, 1, 0, 0, 2, 2, 2, 1, 2]);
+    assert_eq!(source_line.runs, [3, 2, 0, 1, 1, 1]);
+    assert_eq!(
+        (
+            source_line.cells,
+            source_line.has_unit,
+            source_line.width,
+            source_line.continues,
+            source_line.hash
+        ),
+        (7, true, 4, false, 0x8fa8_1b71_12da_7c83)
+    );
+    assert!(source_line.styles[0].is_some());
+    assert!(source_line.styles[1].is_some());
+    assert!(source_line.styles[2].is_none());
+
+    let previous_rows = printed(b"\x1b[35mprev", 3, 20);
+    let mut dest = LineStore::new(usize::MAX, 3);
+    dest.push(&previous_rows, 0, None);
+    let before_arrival = dest.arrival();
+    assert_eq!(before_arrival, 2);
+    let prev_before = plain_line(&dest, 0);
+    let mut prev_rows_before = Vec::new();
+    let mut prev_starts_before = Vec::new();
+    assert_eq!(
+        dest.rows_from(0, 3)
+            .next_line(&mut prev_rows_before, &mut prev_starts_before),
+        Some((0, 0))
+    );
+    assert_eq!(prev_rows_before.len(), 2);
+    assert!(prev_before.styles[0].is_some());
+
+    dest.push_stored(&source.blocks[0], 0, 1);
+    assert_eq!(dest.arrival(), before_arrival + 1);
+    assert_eq!(dest.blocks[0].arrival(0), before_arrival as u32);
+    assert_eq!(dest.blocks[0].arrival(1), 1);
+    assert_eq!(dest.blocks[0].number(1), 1);
+    assert_eq!(source_line, plain_line(&source, 0));
+
+    let prev_after = plain_line(&dest, 0);
+    assert_eq!(
+        (
+            &prev_after.text,
+            &prev_after.layout,
+            &prev_after.runs,
+            prev_after.cells,
+            prev_after.has_unit,
+            prev_after.width,
+            prev_after.continues,
+            prev_after.hash
+        ),
+        (
+            &prev_before.text,
+            &prev_before.layout,
+            &prev_before.runs,
+            prev_before.cells,
+            prev_before.has_unit,
+            prev_before.width,
+            prev_before.continues,
+            prev_before.hash
+        )
+    );
+    assert_eq!(prev_after.styles[0], prev_before.styles[0]);
+    let mut prev_rows_after = Vec::new();
+    let mut prev_starts_after = Vec::new();
+    assert_eq!(
+        dest.rows_from(0, 3)
+            .next_line(&mut prev_rows_after, &mut prev_starts_after),
+        Some((0, 0))
+    );
+    assert_same_rows(
+        &prev_rows_after,
+        &prev_rows_before,
+        "previous destination line",
+    );
+    assert_eq!(prev_starts_after, prev_starts_before);
+
+    let dest_line = plain_line(&dest, 1);
+    assert_eq!(dest_line.text, source_line.text);
+    assert_eq!(dest_line.layout, [3, 3, 1, 1, 0, 2, 2, 2, 1, 2]);
+    assert_eq!(dest_line.runs, [3, 2, 1, 1, 1, 2]);
+    assert_eq!(
+        (
+            dest_line.cells,
+            dest_line.has_unit,
+            dest_line.width,
+            dest_line.continues,
+            dest_line.hash
+        ),
+        (7, true, 4, false, source_line.hash)
+    );
+    assert_ne!(dest_line.layout, source_line.layout);
+    assert_ne!(dest_line.runs, source_line.runs);
+    assert_ne!(dest_line.styles[0], source_line.styles[0]);
+    assert_eq!(dest_line.styles[1], source_line.styles[0]);
+    assert_eq!(dest_line.styles[2], source_line.styles[1]);
+    assert_eq!(dest_line.styles[0], prev_after.styles[0]);
+
+    let source_at3 = super::line_rows(&mut source.cache, &source.blocks[0], 0, 3);
+    assert_eq!(source_at3.len(), 3);
+    let dest_at3 = super::line_rows(&mut dest.cache, &dest.blocks[0], 1, 3);
+    assert_eq!(dest_at3.len(), 3);
+    assert_same_rows(&dest_at3, &source_at3, "transferred line at current width");
+    let mut transfer_rows = Vec::new();
+    let mut transfer_starts = Vec::new();
+    assert_eq!(
+        dest.rows_from(prev_rows_before.len() as u64, 3)
+            .next_line(&mut transfer_rows, &mut transfer_starts),
+        Some((1, 0))
+    );
+    assert_eq!(transfer_rows.len(), 3);
+    assert_same_rows(&transfer_rows, &source_at3, "transferred number and rows");
+    let dest_at4 = super::line_rows(&mut dest.cache, &dest.blocks[0], 1, 4);
+    assert_eq!(dest_at4.len(), 2);
+    assert_same_rows(&dest_at4, &source_rows, "transferred line at source width");
+    assert_ne!(dest_at4[0].cells()[3], Cell::default());
+    assert_eq!(dest_at4[0].cells()[3], source_rows[0].cells()[3]);
+    assert!(
+        dest_at4
+            .iter()
+            .flat_map(|row| row.cells())
+            .any(|cell| cell.hyperlink() == Some("https://x")),
+        "the short link survives the transfer"
+    );
+
+    source.check().expect("source invariants");
+    dest.check().expect("destination invariants");
+}
