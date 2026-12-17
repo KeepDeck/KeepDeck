@@ -16,6 +16,8 @@ use crate::lines::{numbered_emulator, Closed, LineNo, LineStore};
 use crate::record::{check_prepared_spill, prepare_spill};
 use crate::{Finished, Reserve, SpillJob};
 
+mod fragments;
+
 fn issued_block(reserve: Reserve) -> (LineStore, SpillJob) {
     let mut store = store_of(256);
     pack_all(&mut store);

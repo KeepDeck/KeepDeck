@@ -3,8 +3,8 @@
 
 use std::ops::ControlFlow;
 
-use super::{line_rows, LineStore};
-use crate::lines::block::tests::{packed_bytes, packed_owner, plain_headers};
+use super::{line_rows, Closed, LineStore};
+use crate::lines::block::tests::{packed_bytes, packed_owner, plain_headers, recorded_of};
 use crate::lines::block::{Block, Counted, BLOCK_LINES};
 use crate::lines::pack::{pack, unpack, unpack_count, Source, Unpacked};
 use crate::lines::tests::{pack_all, printed, styled_store};
@@ -46,6 +46,34 @@ pub(super) const SPILL: Reserve = Reserve {
     generation: 42,
     id: 43,
 };
+
+/// An accepted store split into fragments 10..21 and 30..41, with an
+/// independent plain store that went through the same reprint.
+pub(super) fn fragment_stores() -> (LineStore, LineStore) {
+    let mut plain = accepted::reference_store();
+    let mut accepted = accepted::reference_store();
+    accepted::confirm_record(&mut accepted);
+    assert!(recorded_of(&accepted.blocks[0]).is_some());
+    assert!(recorded_of(&plain.blocks[0]).is_none());
+
+    for store in [&mut plain, &mut accepted] {
+        store.set_aside(256);
+        for number in (10..=20).chain(30..=40) {
+            let text = format!("{number:03}abcde");
+            let rows = printed(text.as_bytes(), 2, 20);
+            assert_eq!(rows.len(), 4, "line {number}");
+            store.push(&rows, 256 + number, Some(2));
+        }
+        assert_eq!(
+            store.close_frame(10),
+            Closed::Matched {
+                next: 256,
+                changed: Vec::new(),
+            }
+        );
+    }
+    (accepted, plain)
+}
 
 pub(super) fn pair_store(arrival: u32, state: usize) -> LineStore {
     let mut store = LineStore::new(usize::MAX, 4);

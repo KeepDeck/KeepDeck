@@ -21,7 +21,7 @@ const RESERVE: Reserve = Reserve {
     id: 16,
 };
 
-fn reference_store() -> LineStore {
+pub(super) fn reference_store() -> LineStore {
     let mut store = LineStore::new(usize::MAX, 2);
     for number in 0..256 {
         let text = format!("{number:03}abcde");

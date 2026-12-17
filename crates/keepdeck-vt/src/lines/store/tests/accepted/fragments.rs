@@ -1,38 +1,11 @@
 use std::sync::Arc;
 
-use super::{assert_same_reading, confirm_record, reference_store, RESERVE};
+use super::super::fragment_stores;
+use super::{assert_same_reading, RESERVE};
 use crate::lines::block::tests::{
     held_lines_len, held_start, index_owners, packed_bytes, packed_owner, recorded_index_ptr,
     recorded_of,
 };
-use crate::lines::tests::printed;
-use crate::lines::{Closed, LineStore};
-
-fn fragment_stores() -> (LineStore, LineStore) {
-    let mut plain = reference_store();
-    let mut accepted = reference_store();
-    confirm_record(&mut accepted);
-    assert!(recorded_of(&accepted.blocks[0]).is_some());
-    assert!(recorded_of(&plain.blocks[0]).is_none());
-
-    for store in [&mut plain, &mut accepted] {
-        store.set_aside(256);
-        for number in (10..=20).chain(30..=40) {
-            let text = format!("{number:03}abcde");
-            let rows = printed(text.as_bytes(), 2, 20);
-            assert_eq!(rows.len(), 4, "line {number}");
-            store.push(&rows, 256 + number, Some(2));
-        }
-        assert_eq!(
-            store.close_frame(10),
-            Closed::Matched {
-                next: 256,
-                changed: Vec::new(),
-            }
-        );
-    }
-    (accepted, plain)
-}
 
 #[test]
 fn two_nonsibling_fragments_read_like_plain_history() {
