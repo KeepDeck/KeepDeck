@@ -9,19 +9,21 @@
 //! granted reservation travels non-cloneably with the job and reply until
 //! installed or dropped; every terminal shares the budget and this thread,
 //! so a job that panics loses its own reply alone and releases its
-//! reservation.
+//! reservation. Admitted jobs wait in the internal two-priority queue
+//! (visible ahead of background, FIFO within each); packing is background.
 
 mod budget;
+mod queue;
 
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 use keepdeck_vt::{pack, PackJob, Packed};
 
 use self::budget::Budget;
+use self::queue::{Priority, Queue};
 use crate::domain::packing::{Reservation, Sender as PackingSender};
 
 /// A job, and what takes its result.
@@ -30,7 +32,7 @@ type Job = (PackJob, Box<dyn FnOnce(Packed) + Send>);
 /// The packer's thread; dropping it ends the thread once the jobs sent
 /// before are packed.
 pub struct Packer {
-    jobs: Option<Sender<Job>>,
+    queue: Arc<Queue<Job>>,
     thread: Option<JoinHandle<()>>,
     budget: Arc<Budget>,
 }
@@ -53,18 +55,19 @@ impl Drop for Reserved {
 impl Packer {
     /// Starts the thread; an error if it does not start.
     pub fn start() -> io::Result<Packer> {
-        let (jobs, taken) = mpsc::channel::<Job>();
+        let queue = Arc::new(Queue::new());
+        let worker = Arc::clone(&queue);
         let thread = thread::Builder::new()
             .name("keepdeck-terminal-history-packer".into())
             .spawn(move || {
-                for (job, reply) in taken {
+                while let Some((job, reply)) = worker.pop() {
                     // One that panics loses its reply: its block stays
                     // unpacked, and the jobs after it go on.
                     let _ = panic::catch_unwind(AssertUnwindSafe(|| reply(pack(&job))));
                 }
             })?;
         Ok(Packer {
-            jobs: Some(jobs),
+            queue,
             thread: Some(thread),
             budget: Arc::new(Budget::default()),
         })
@@ -120,21 +123,24 @@ impl Packer {
         self.pack(job, move |packed| reply(packed, reservation))
     }
 
-    /// Raw submission to the worker thread for [`Packer::pack_reserved`].
-    /// A packing or a reply that panics loses that reply alone: its block
-    /// stays unpacked (`VtEmulator::take_pack_job_with`), and the jobs after
-    /// it are packed.
+    /// Enqueues already admitted work at its internal priority. Packing is
+    /// background; the queue itself makes no second admission decision.
+    fn submit(&self, priority: Priority, job: Job) -> bool {
+        self.queue.push(priority, job)
+    }
+
+    /// Raw background submission to the worker thread for
+    /// [`Packer::pack_reserved`]. A packing or a reply that panics loses
+    /// that reply alone: its block stays unpacked
+    /// (`VtEmulator::take_pack_job_with`), and the jobs after it are packed.
     fn pack(&self, job: PackJob, reply: impl FnOnce(Packed) + Send + 'static) -> bool {
-        let Some(jobs) = &self.jobs else {
-            return false;
-        };
-        jobs.send((job, Box::new(reply))).is_ok()
+        self.submit(Priority::Background, (job, Box::new(reply)))
     }
 }
 
 impl Drop for Packer {
     fn drop(&mut self) {
-        drop(self.jobs.take());
+        self.queue.close();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
