@@ -126,7 +126,10 @@ pub(super) fn line_texts(store: &LineStore, width: usize) -> Vec<(u64, String)> 
     let mut texts = Vec::new();
     let mut walk = store.rows_from(0, width);
     let mut from = 0;
-    while let Some((number, _)) = walk.next_line(&mut rows, &mut starts) {
+    while let Some((number, _)) = walk
+        .next_line(&mut rows, &mut starts)
+        .expect("the body is available")
+    {
         let text: String = rows[from..]
             .iter()
             .flat_map(|row| row.cells())
@@ -188,8 +191,12 @@ pub(super) fn assert_same_rows_from(left: &LineStore, right: &LineStore, width: 
     let mut right_walk = right.rows_from(0, width);
     let (mut left_from, mut right_from) = (0, 0);
     loop {
-        let left_next = left_walk.next_line(&mut left_rows, &mut left_starts);
-        let right_next = right_walk.next_line(&mut right_rows, &mut right_starts);
+        let left_next = left_walk
+            .next_line(&mut left_rows, &mut left_starts)
+            .expect("the body is available");
+        let right_next = right_walk
+            .next_line(&mut right_rows, &mut right_starts)
+            .expect("the body is available");
         assert_eq!(left_next, right_next, "rows_from next at width {width}");
         assert_same_rows(
             &left_rows[left_from..],

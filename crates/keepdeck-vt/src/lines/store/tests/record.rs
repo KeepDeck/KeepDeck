@@ -65,7 +65,11 @@ fn accessible(store: &mut LineStore, width: usize) -> (Vec<(u64, String)>, Vec<R
     });
     let (mut rows, mut starts) = (Vec::new(), Vec::new());
     let mut walk = store.rows_from(0, width);
-    while walk.next_line(&mut rows, &mut starts).is_some() {}
+    while walk
+        .next_line(&mut rows, &mut starts)
+        .expect("the body is available")
+        .is_some()
+    {}
     (texts, rows)
 }
 

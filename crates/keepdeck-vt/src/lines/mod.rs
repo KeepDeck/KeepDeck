@@ -36,6 +36,12 @@ pub use pack::{pack, PackJob, Packed};
 pub(crate) use store::{Closed, LineStore, Pulled};
 pub use store::{Finished, ReadJob, Receipt, Refusal, Reserve, SpillJob};
 
+/// One held record whose body must be loaded before its lines can be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Need {
+    pub(crate) reserve: Reserve,
+}
+
 /// A logical line's number: a line of output from one line break to the
 /// next, however many rows it wraps into. The main screen's settled numbers
 /// are for good: a stored line keeps its number, and no settled number is

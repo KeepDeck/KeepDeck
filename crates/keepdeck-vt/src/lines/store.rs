@@ -14,9 +14,10 @@ use super::block::{count_line, Block, Counted, Input, Prefix};
 use super::line::{layout, LinePrefix, LineText};
 use super::pack::{Cache, PackJob, Packed, Unpacked};
 use super::reconcile::{reconcile_streaming, Fate, PendingHashes};
-use super::{LineNo, Scratch, Toward};
+use super::{LineNo, Need, Scratch, Toward};
 use crate::Row;
 
+mod body;
 mod partial;
 mod release;
 mod spill;
@@ -132,6 +133,19 @@ pub(crate) enum Closed {
     /// Nothing matched: the pending lines are gone, and the lines stored
     /// since keep their numbers.
     Unmatched,
+}
+
+/// Why a scan stopped before the end of the held lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScanStop {
+    /// The visitor returned `Break`.
+    Visitor,
+    /// The next line belongs to a record whose body must be loaded.
+    Need {
+        need: Need,
+        from: LineNo,
+        toward: Toward,
+    },
 }
 
 impl LineStore {
@@ -499,14 +513,13 @@ impl LineStore {
     }
 
     /// Visits the held lines from `from` (or the next held one that way)
-    /// toward `toward`, until `visit` breaks; returns whether it did. A
-    /// packed block is read through the cache.
+    /// toward `toward`, until `visit` breaks or a body must be loaded.
     pub(crate) fn scan(
         &mut self,
         from: u64,
         toward: Toward,
         visit: &mut dyn FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
-    ) -> ControlFlow<()> {
+    ) -> ControlFlow<ScanStop> {
         self.scan_with_tail(from, toward, None, visit)
     }
 
@@ -516,7 +529,7 @@ impl LineStore {
         toward: Toward,
         tail: Option<(&[Row], &mut Scratch)>,
         visit: &mut dyn FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
-    ) -> ControlFlow<()> {
+    ) -> ControlFlow<ScanStop> {
         let Self {
             blocks,
             cache,
@@ -528,41 +541,59 @@ impl LineStore {
             Some((rows, scratch)) => (Some(rows), Some(scratch)),
             None => (None, None),
         };
-        let mut each =
-            |blocks: &VecDeque<Block>, block: &Block, indices: &mut dyn Iterator<Item = usize>| {
-                let mut indices = indices.peekable();
-                if indices.peek().is_none() {
-                    // A block none of whose lines is visited is not unpacked.
-                    return ControlFlow::Continue(());
+        let mut each = |blocks: &VecDeque<Block>,
+                        block: &Block,
+                        indices: &mut dyn Iterator<Item = usize>|
+         -> ControlFlow<ScanStop> {
+            let mut indices = indices.peekable();
+            let Some(&first) = indices.peek() else {
+                return ControlFlow::Continue(());
+            };
+            let bytes = match body::take(cache, block) {
+                Ok(bytes) => bytes,
+                Err(need) => {
+                    return ControlFlow::Break(ScanStop::Need {
+                        need,
+                        from: LineNo(block.number(first)),
+                        toward,
+                    });
                 }
-                let bytes = cache.take(block.made, block.source());
-                let view = bytes.view();
-                for index in indices {
-                    let (line, shape) = block.line(&view, index);
-                    let clipped = clipped_end(clip, blocks, block, index);
-                    let end = clipped.unwrap_or(shape.cells());
-                    let number = LineNo(block.number(index));
-                    if let (Some(k), Some(rows), Some(scratch)) =
-                        (clipped, tail_rows, scratch.as_deref_mut())
-                    {
-                        let (_, text) = scratch.read_parts(
-                            Some((line, LinePrefix::new(shape, k), view.palette())),
-                            rows,
-                            block.arrival(index),
-                        );
-                        visit(number, &text)?;
-                    } else {
-                        let text = LineText::new(line, LinePrefix::new(shape, end));
-                        visit(number, &text)?;
+            };
+            let view = bytes.view();
+            for index in indices {
+                let (line, shape) = block.line(&view, index);
+                let clipped = clipped_end(clip, blocks, block, index);
+                let end = clipped.unwrap_or(shape.cells());
+                let number = LineNo(block.number(index));
+                if let (Some(k), Some(rows), Some(scratch)) =
+                    (clipped, tail_rows, scratch.as_deref_mut())
+                {
+                    let (_, text) = scratch.read_parts(
+                        Some((line, LinePrefix::new(shape, k), view.palette())),
+                        rows,
+                        block.arrival(index),
+                    );
+                    if visit(number, &text).is_break() {
+                        return ControlFlow::Break(ScanStop::Visitor);
+                    }
+                } else {
+                    let text = LineText::new(line, LinePrefix::new(shape, end));
+                    if visit(number, &text).is_break() {
+                        return ControlFlow::Break(ScanStop::Visitor);
                     }
                 }
-                ControlFlow::Continue(())
-            };
+            }
+            ControlFlow::Continue(())
+        };
         match toward {
             Toward::Newer => {
                 for block in blocks.iter() {
                     let start = from.saturating_sub(block.base).max(block.front as u64);
-                    each(blocks, block, &mut (start as usize..block.end))?;
+                    if let ControlFlow::Break(stop) =
+                        each(blocks, block, &mut (start as usize..block.end))
+                    {
+                        return ControlFlow::Break(stop);
+                    }
                 }
             }
             Toward::Older => {
@@ -571,7 +602,11 @@ impl LineStore {
                         .saturating_add(1)
                         .saturating_sub(block.base)
                         .min(block.end as u64);
-                    each(blocks, block, &mut (block.front..end as usize).rev())?;
+                    if let ControlFlow::Break(stop) =
+                        each(blocks, block, &mut (block.front..end as usize).rev())
+                    {
+                        return ControlFlow::Break(stop);
+                    }
                 }
             }
         }
@@ -1220,19 +1255,25 @@ pub(crate) struct StoredRows<'a> {
 impl StoredRows<'_> {
     /// The next line's number, its rows from the first asked, and each row's
     /// first cell's offset in the line, appended to `rows` and `starts`;
-    /// `None` past the last.
+    /// `Ok(None)` past the last and `Err(Need)` when its body is missing.
     pub(crate) fn next_line(
         &mut self,
         rows: &mut Vec<Row>,
         starts: &mut Vec<u32>,
-    ) -> Option<(u64, u32)> {
+    ) -> Result<Option<(u64, u32)>, Need> {
         let store = self.store;
-        let block = store.blocks.get(self.at)?;
-        let (index, skip) = (self.index, std::mem::take(&mut self.skip));
+        let Some(block) = store.blocks.get(self.at) else {
+            return Ok(None);
+        };
+        if self.bytes.is_none() {
+            self.bytes = Some(body::peek(&store.cache, block)?);
+        }
         let view = self
             .bytes
-            .get_or_insert_with(|| store.cache.peek(block.made, block.source()))
+            .as_ref()
+            .expect("the block's body is cached")
             .view();
+        let (index, skip) = (self.index, std::mem::take(&mut self.skip));
         let (line, shape) = block.line(&view, index);
         let end = clipped_end(store.clip, &store.blocks, block, index).unwrap_or(shape.cells());
         layout(
@@ -1254,7 +1295,7 @@ impl StoredRows<'_> {
                 .get(self.at)
                 .map_or(0, |block| block.front);
         }
-        Some((block.number(index), skip))
+        Ok(Some((block.number(index), skip)))
     }
 }
 

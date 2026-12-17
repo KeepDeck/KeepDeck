@@ -124,10 +124,18 @@ fn confirmed_control_survives_width_change_and_partial_pull() {
     let mut rows = Vec::new();
     let mut starts = Vec::new();
     let mut walk = accepted.rows_from(0, 2);
-    assert_eq!(walk.next_line(&mut rows, &mut starts), Some((2, 0)));
+    assert_eq!(
+        walk.next_line(&mut rows, &mut starts)
+            .expect("the body is available"),
+        Some((2, 0))
+    );
     assert_eq!(starts, [0, 2, 4, 6]);
     assert_eq!(rows.len(), 4);
-    assert_eq!(walk.next_line(&mut rows, &mut starts), Some((3, 0)));
+    assert_eq!(
+        walk.next_line(&mut rows, &mut starts)
+            .expect("the body is available"),
+        Some((3, 0))
+    );
     assert_eq!(rows.len(), 5);
 
     let left = plain.pull().expect("line 254 is pulled from plain");

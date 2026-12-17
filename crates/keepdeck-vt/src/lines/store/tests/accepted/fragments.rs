@@ -196,7 +196,10 @@ fn equal_hash_changed_gap_style_keeps_original_fragment_cells() {
         let mut rows = Vec::new();
         let mut starts = Vec::new();
         let mut walk = store.rows_from(0, 4);
-        assert!(walk.next_line(&mut rows, &mut starts).is_some());
+        assert!(walk
+            .next_line(&mut rows, &mut starts)
+            .expect("the body is available")
+            .is_some());
         rows
     }
 

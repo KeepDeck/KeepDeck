@@ -233,7 +233,10 @@ fn open_split_keeps_a_link_style_crossing_the_cut_without_new_palette_entries() 
     let mut head_rows = Vec::new();
     let mut starts = Vec::new();
     assert_eq!(
-        store.rows_from(0, 4).next_line(&mut head_rows, &mut starts),
+        store
+            .rows_from(0, 4)
+            .next_line(&mut head_rows, &mut starts)
+            .expect("the body is available"),
         Some((0, 0))
     );
     assert_eq!(head_rows.len(), 2);
@@ -311,7 +314,10 @@ fn open_split_preserves_both_cell_colors_in_the_head() {
     let mut head = Vec::new();
     let mut starts = Vec::new();
     assert_eq!(
-        store.rows_from(0, 4).next_line(&mut head, &mut starts),
+        store
+            .rows_from(0, 4)
+            .next_line(&mut head, &mut starts)
+            .expect("the body is available"),
         Some((0, 0))
     );
     assert_eq!(head.len(), 2);

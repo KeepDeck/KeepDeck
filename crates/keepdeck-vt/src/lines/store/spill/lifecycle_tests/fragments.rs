@@ -90,7 +90,11 @@ fn pulling_last_fragment_keeps_first_cache_and_text() {
     let mut rows = Vec::new();
     let mut starts = Vec::new();
     let mut walk = store.rows_from(0, 2);
-    while walk.next_line(&mut rows, &mut starts).is_some() {}
+    while walk
+        .next_line(&mut rows, &mut starts)
+        .expect("the body is available")
+        .is_some()
+    {}
     assert_eq!(rows.len(), 44);
     assert_same_rows(&rows, &expected_rows, "the remaining fragment's cells");
     store

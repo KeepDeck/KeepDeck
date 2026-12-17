@@ -1,5 +1,6 @@
 use std::ops::ControlFlow;
 
+use super::super::ScanStop;
 use super::{line_bytes, line_texts, pair_store, scanned_toward};
 use crate::lines::pack::unpack_count;
 use crate::lines::tests::{printed, texts};
@@ -25,7 +26,7 @@ fn run_with_tail(
     toward: Toward,
     tail: &[Row],
     stop_at: Option<u64>,
-) -> (Vec<(u64, String)>, ControlFlow<()>) {
+) -> (Vec<(u64, String)>, ControlFlow<ScanStop>) {
     let mut scratch = Scratch::default();
     let mut visited = Vec::new();
     let flow = store.scan_with_tail(
@@ -141,7 +142,11 @@ fn scan_with_tail_stops_before_and_on_the_joined_line() {
 
     for (toward, from, stop_at, want) in cases {
         let (visited, flow) = run_with_tail(&mut store, from, toward, &tail, Some(stop_at));
-        assert_eq!(flow, ControlFlow::Break(()), "stop {stop_at} {toward:?}");
+        assert_eq!(
+            flow,
+            ControlFlow::Break(ScanStop::Visitor),
+            "stop {stop_at} {toward:?}"
+        );
         assert_eq!(visited, want, "stop {stop_at} {toward:?}");
     }
 

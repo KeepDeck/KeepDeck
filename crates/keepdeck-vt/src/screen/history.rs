@@ -455,8 +455,9 @@ impl Screen {
             let mut walk = store.rows_from(range.start as u64, width);
             let (mut rows, mut starts) = (Vec::new(), Vec::new());
             while want > 0 {
-                let Some((line, skip)) = walk.next_line(&mut rows, &mut starts) else {
-                    break;
+                let (line, skip) = match walk.next_line(&mut rows, &mut starts) {
+                    Ok(Some(next)) => next,
+                    Ok(None) | Err(_) => break,
                 };
                 let take = want.min(rows.len());
                 for (sub, (row, start)) in (skip..)

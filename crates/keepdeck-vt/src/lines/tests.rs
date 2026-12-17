@@ -401,7 +401,10 @@ impl Pair {
         let mut held = Vec::new();
         let width = reference.width.max(1);
         let mut walk = store.rows_from(0, width);
-        while let Some((number, _)) = walk.next_line(&mut rows, &mut starts) {
+        while let Some((number, _)) = walk
+            .next_line(&mut rows, &mut starts)
+            .expect("the body is available")
+        {
             held.push(number);
         }
         assert_eq!(held, numbers, "the held numbers");
@@ -504,7 +507,10 @@ fn stored(rows: &[Row], width: usize) -> Vec<Row> {
     store.push(rows, 0, None);
     store.set_width(width);
     let (mut out, mut starts) = (Vec::new(), Vec::new());
-    store.rows_from(0, width).next_line(&mut out, &mut starts);
+    store
+        .rows_from(0, width)
+        .next_line(&mut out, &mut starts)
+        .expect("the body is available");
     assert_eq!(store.rows_at(width), out.len() as u64, "counted as laid");
     out
 }
@@ -694,7 +700,10 @@ fn at_its_width_a_unit_after_its_gap_starts_a_row_where_it_would_fit() {
     store.set_width(4);
     assert_eq!(store.rows_at(4), 2, "counted");
     let (mut back, mut starts) = (Vec::new(), Vec::new());
-    store.rows_from(0, 4).next_line(&mut back, &mut starts);
+    store
+        .rows_from(0, 4)
+        .next_line(&mut back, &mut starts)
+        .expect("the body is available");
     assert_rows(&back, &rows);
 }
 
@@ -1437,7 +1446,11 @@ type ReadBack = (Vec<(Vec<Cell>, bool)>, Vec<(LineNo, String)>);
 fn read_back(store: &mut LineStore) -> ReadBack {
     let (mut rows, mut starts) = (Vec::new(), Vec::new());
     let mut walk = store.rows_from(0, 20);
-    while walk.next_line(&mut rows, &mut starts).is_some() {}
+    while walk
+        .next_line(&mut rows, &mut starts)
+        .expect("the body is available")
+        .is_some()
+    {}
     let rows = rows
         .iter()
         .map(|row| (row.cells().to_vec(), row.wrapped()))
@@ -1679,7 +1692,11 @@ fn assert_at(store: &mut LineStore, reference: &Reference, width: usize) {
     );
     let (mut rows, mut starts) = (Vec::new(), Vec::new());
     let mut walk = store.rows_from(0, width);
-    while walk.next_line(&mut rows, &mut starts).is_some() {}
+    while walk
+        .next_line(&mut rows, &mut starts)
+        .expect("the body is available")
+        .is_some()
+    {}
     assert_eq!(rows.len(), expected.len(), "the rows walked at {width}");
     for (at, (row, (number, sub, want))) in rows.iter().zip(&expected).enumerate() {
         assert_eq!(
@@ -1694,7 +1711,8 @@ fn assert_at(store: &mut LineStore, reference: &Reference, width: usize) {
     assert_eq!(
         store
             .rows_from(middle as u64, width)
-            .next_line(&mut rows, &mut starts),
+            .next_line(&mut rows, &mut starts)
+            .expect("the body is available"),
         Some((*number, *sub)),
         "the walk from row {middle} at {width}"
     );
@@ -1762,7 +1780,10 @@ fn rows_from_a_late_row_does_not_build_the_skipped_rows() {
     starts.push(77);
 
     assert_eq!(
-        store.rows_from(511, 2).next_line(&mut out, &mut starts),
+        store
+            .rows_from(511, 2)
+            .next_line(&mut out, &mut starts)
+            .expect("the body is available"),
         Some((0, 511))
     );
     assert_eq!(out.len(), 2);
@@ -1799,7 +1820,8 @@ fn assert_middle_reads(store: &LineStore, width: usize) {
     assert_eq!(
         store
             .rows_from(0, width)
-            .next_line(&mut full, &mut full_starts),
+            .next_line(&mut full, &mut full_starts)
+            .expect("the body is available"),
         Some((0, 0))
     );
     assert!(full.len() > 1, "the line has an internal row");
@@ -1811,7 +1833,8 @@ fn assert_middle_reads(store: &LineStore, width: usize) {
         starts.push(91);
         let next = store
             .rows_from(skip as u64, width)
-            .next_line(&mut rows, &mut starts);
+            .next_line(&mut rows, &mut starts)
+            .expect("the body is available");
         assert_eq!(
             next,
             Some((0, skip as u32)),
@@ -1833,7 +1856,8 @@ fn assert_middle_reads(store: &LineStore, width: usize) {
     assert_eq!(
         store
             .rows_from(line0_rows, width)
-            .next_line(&mut line1, &mut line1_starts),
+            .next_line(&mut line1, &mut line1_starts)
+            .expect("the body is available"),
         Some((1, 0))
     );
     assert!(!line1.is_empty());
@@ -1843,7 +1867,8 @@ fn assert_middle_reads(store: &LineStore, width: usize) {
     let mut starts = vec![23];
     let mut walk = store.rows_from(last as u64, width);
     assert_eq!(
-        walk.next_line(&mut rows, &mut starts),
+        walk.next_line(&mut rows, &mut starts)
+            .expect("the body is available"),
         Some((0, last as u32))
     );
     assert_eq!(rows.len(), 2);
@@ -1856,7 +1881,8 @@ fn assert_middle_reads(store: &LineStore, width: usize) {
     let rows_from = rows.len();
     let starts_from = starts.len();
     assert_eq!(
-        walk.next_line(&mut rows, &mut starts),
+        walk.next_line(&mut rows, &mut starts)
+            .expect("the body is available"),
         Some((1, 0)),
         "second line skip resets"
     );
@@ -1873,7 +1899,10 @@ fn reading_stored_rows_from_the_middle_matches_full_layout() {
     let mut store = closed_store_with(&gap, &second, 4, 4);
     let (mut full, mut full_starts) = (Vec::new(), Vec::new());
     assert_eq!(
-        store.rows_from(0, 4).next_line(&mut full, &mut full_starts),
+        store
+            .rows_from(0, 4)
+            .next_line(&mut full, &mut full_starts)
+            .expect("the body is available"),
         Some((0, 0))
     );
     assert_eq!(full_starts, [0, 3]);
@@ -1885,7 +1914,10 @@ fn reading_stored_rows_from_the_middle_matches_full_layout() {
     let mut out = vec![Row::of(vec![Cell::default(); 4], true)];
     let mut starts = vec![99];
     assert_eq!(
-        store.rows_from(1, 4).next_line(&mut out, &mut starts),
+        store
+            .rows_from(1, 4)
+            .next_line(&mut out, &mut starts)
+            .expect("the body is available"),
         Some((0, 1))
     );
     assert_eq!(texts(&out[1..]), ["中d"]);

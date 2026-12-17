@@ -105,7 +105,8 @@ fn push_stored_keeps_styles_and_arrival_across_palettes() {
     let mut prev_starts_before = Vec::new();
     assert_eq!(
         dest.rows_from(0, 3)
-            .next_line(&mut prev_rows_before, &mut prev_starts_before),
+            .next_line(&mut prev_rows_before, &mut prev_starts_before)
+            .expect("the body is available"),
         Some((0, 0))
     );
     assert_eq!(prev_rows_before.len(), 2);
@@ -149,7 +150,8 @@ fn push_stored_keeps_styles_and_arrival_across_palettes() {
     let mut prev_starts_after = Vec::new();
     assert_eq!(
         dest.rows_from(0, 3)
-            .next_line(&mut prev_rows_after, &mut prev_starts_after),
+            .next_line(&mut prev_rows_after, &mut prev_starts_after)
+            .expect("the body is available"),
         Some((0, 0))
     );
     assert_same_rows(
@@ -189,7 +191,8 @@ fn push_stored_keeps_styles_and_arrival_across_palettes() {
     let mut transfer_starts = Vec::new();
     assert_eq!(
         dest.rows_from(prev_rows_before.len() as u64, 3)
-            .next_line(&mut transfer_rows, &mut transfer_starts),
+            .next_line(&mut transfer_rows, &mut transfer_starts)
+            .expect("the body is available"),
         Some((1, 0))
     );
     assert_eq!(transfer_rows.len(), 3);
@@ -587,7 +590,9 @@ fn push_stored_prefix_stops_at_an_empty_run_boundary() {
     let mut laid_out = Vec::new();
     let mut starts = Vec::new();
     assert_eq!(
-        dest.rows_from(0, 2).next_line(&mut laid_out, &mut starts),
+        dest.rows_from(0, 2)
+            .next_line(&mut laid_out, &mut starts)
+            .expect("the body is available"),
         Some((5, 0))
     );
     assert_eq!(laid_out.len(), 2);

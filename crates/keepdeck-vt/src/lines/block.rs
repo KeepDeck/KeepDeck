@@ -8,7 +8,7 @@ use super::line::{rows_at, Encoded, LineHeader, LinePrefix, Palette, Shape};
 use super::numbers::read_u32;
 use super::pack::{Cache, PackJob, Packed, Source, Unpacked};
 use super::GeometryLine;
-use super::{Descriptor, Reserve};
+use super::{Descriptor, Need, Reserve};
 use crate::Row;
 
 mod body;
@@ -191,6 +191,11 @@ impl Block {
             Content::Plain { body, .. } => body.source(),
             Content::Recorded { held, .. } => Source::Packed(&held.packed.bytes),
         }
+    }
+
+    /// The original body source, or the need to load it.
+    pub(super) fn read_source(&self) -> Result<Source<'_>, Need> {
+        Ok(self.source())
     }
 
     fn packed_plain(&self) -> Option<(&[LineHeader], &Arc<Packed>)> {

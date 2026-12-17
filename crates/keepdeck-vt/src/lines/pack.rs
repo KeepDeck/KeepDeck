@@ -136,6 +136,18 @@ impl Cache {
         }
     }
 
+    /// Mark block `made`'s body most recently used, if it is cached.
+    pub(super) fn touch(&mut self, made: u64) -> bool {
+        let Some(at) = self.position(made) else {
+            return false;
+        };
+        if at + 1 != self.bodies.len() {
+            let entry = self.bodies.remove(at);
+            self.bodies.push(entry);
+        }
+        true
+    }
+
     /// Block `made`'s bytes, a packed body read through the cache: unpacked
     /// into it when it is not there, the least recently used unprotected
     /// body leaving past four.
@@ -143,12 +155,8 @@ impl Cache {
         let Source::Packed(bytes) = source else {
             return self.peek(made, source);
         };
-        match self.position(made) {
-            Some(at) => {
-                let entry = self.bodies.remove(at);
-                self.bodies.push(entry);
-            }
-            None => self.admit(made, unpack(bytes)),
+        if !self.touch(made) {
+            self.admit(made, unpack(bytes));
         }
         let (_, bytes) = self.bodies.last().expect("the body just cached");
         Unpacked::Bytes(bytes)

@@ -116,7 +116,10 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
             let mut rows = Vec::new();
             let mut starts = Vec::new();
             assert_eq!(
-                store.rows_from(1, *width).next_line(&mut rows, &mut starts),
+                store
+                    .rows_from(1, *width)
+                    .next_line(&mut rows, &mut starts)
+                    .expect("the body is available"),
                 Some((1, 0)),
                 "state {state} width {width}: rows_from"
             );
@@ -705,7 +708,8 @@ fn a_unit_line_cuts_immediately_when_the_prefix_arrival_matches() {
     assert_eq!(
         store
             .rows_from(0, 4)
-            .next_line(&mut visible_rows, &mut starts),
+            .next_line(&mut visible_rows, &mut starts)
+            .expect("the body is available"),
         Some((0, 0)),
         "one visible row"
     );
