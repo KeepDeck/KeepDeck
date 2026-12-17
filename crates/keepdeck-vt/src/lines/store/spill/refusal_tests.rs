@@ -1,9 +1,9 @@
-use super::super::tests::{line_texts, store_of};
+use super::super::tests::{line_texts, row_of, store_of};
 use super::tests::{block_storage, history, pack_emulator, storage_in, store_issued};
 use crate::lines::block::tests::{packed_bytes, recorded_of};
 use crate::lines::pack::unpack;
 use crate::lines::tests::pack_all;
-use crate::lines::{numbered_emulator, LineStore, Packed};
+use crate::lines::{numbered_emulator, Closed, LineStore, Packed};
 use crate::record::{prepare_spill, prepare_within, Error, MAX_RAW_LEN};
 use crate::{Finished, Refusal, Reserve, SpillJob};
 
@@ -316,4 +316,214 @@ fn vt_emulator_refusal_skips_a_and_issues_b_after_the_same_history() {
     assert_eq!(history(&mut emulator), before);
     assert_eq!(emulator.cancel_spill(job_b), Finished::Cancelled);
     assert_eq!(history(&mut emulator), before);
+}
+
+#[test]
+fn refusal_in_pending_survives_matched_unchanged_close_frame_and_skips_to_b() {
+    let mut store = packed_store(256);
+    let mut reference = packed_store(256);
+    let job = store
+        .take_spill_job(
+            Reserve {
+                session: 210,
+                generation: 211,
+                id: 212,
+            },
+            0,
+        )
+        .expect("A is issued");
+    let old_made = job.identity.made;
+    let refusal = real_refusal(&job);
+    store.set_aside(256);
+    reference.set_aside(256);
+    assert_eq!(store.refuse_spill(refusal), Finished::Refused);
+    assert!(store.spill.is_none(), "the refusal frees the cell");
+    assert!(store.has_pending());
+    assert!(store.pending.as_ref().expect("the pending block").blocks[0].refused());
+    store.check().expect("the pending store is valid");
+
+    for number in 10..=20 {
+        let rows = [row_of(number)];
+        store.push(&rows, 256 + number, None);
+        reference.push(&rows, 256 + number, None);
+    }
+    assert_eq!(
+        store.close_frame(10),
+        Closed::Matched {
+            next: 256,
+            changed: Vec::new(),
+        }
+    );
+    assert_eq!(
+        reference.close_frame(10),
+        Closed::Matched {
+            next: 256,
+            changed: Vec::new(),
+        }
+    );
+    assert_eq!(store.blocks.len(), 1);
+    let block = &store.blocks[0];
+    assert_eq!(block.made, old_made);
+    assert_eq!(block.base, 0);
+    assert_eq!(block.front, 10);
+    assert_eq!(block.end, 21);
+    assert!(block.refused());
+    assert_eq!(line_texts(&store, 4), line_texts(&reference, 4));
+    assert!(store
+        .take_spill_job(
+            Reserve {
+                session: 213,
+                generation: 214,
+                id: 215,
+            },
+            0,
+        )
+        .is_none());
+    store.check().expect("the matched store is valid");
+
+    let base = 512;
+    for number in base..base + 256 {
+        store.push(&[row_of(number)], number, None);
+    }
+    let new_made = store.blocks[1].made;
+    assert_ne!(new_made, old_made);
+    pack_all(&mut store);
+    let job_b = store
+        .take_spill_job(
+            Reserve {
+                session: 216,
+                generation: 217,
+                id: 218,
+            },
+            0,
+        )
+        .expect("B is issued after the refused block");
+    assert_eq!(job_b.base(), base);
+    assert_eq!(job_b.identity.made, new_made);
+    assert_eq!(store.cancel_spill(job_b), Finished::Cancelled);
+    assert!(store.spill.is_none());
+    store.check().expect("the store with B is valid");
+}
+
+#[test]
+fn refusal_in_pending_is_replaced_by_a_changed_reprint_with_a_new_made() {
+    let mut store = packed_store(256);
+    let job = store
+        .take_spill_job(
+            Reserve {
+                session: 220,
+                generation: 221,
+                id: 222,
+            },
+            0,
+        )
+        .expect("A is issued");
+    let old_made = job.identity.made;
+    let refusal = real_refusal(&job);
+    store.set_aside(256);
+    assert_eq!(store.refuse_spill(refusal), Finished::Refused);
+    assert!(store.spill.is_none());
+    assert!(store.pending.as_ref().expect("the pending block").blocks[0].refused());
+    store.check().expect("the pending store is valid");
+
+    for number in 0..256 {
+        let rows = if number == 15 {
+            vec![row_of(999)]
+        } else {
+            vec![row_of(number)]
+        };
+        store.push(&rows, 256 + number, None);
+    }
+    assert!(matches!(
+        store.close_frame(10),
+        Closed::Matched { next: 256, .. }
+    ));
+    assert!(!store.has_pending());
+    assert_eq!(store.blocks.len(), 1);
+    let block = &store.blocks[0];
+    assert_ne!(block.made, old_made);
+    assert!(!block.refused());
+    let new_made = block.made;
+    assert_eq!(
+        line_texts(&store, 4)
+            .into_iter()
+            .find(|(number, _)| *number == 15)
+            .map(|(_, text)| text),
+        Some("0999".to_string())
+    );
+    store.check().expect("the rewritten store is valid");
+
+    pack_all(&mut store);
+    let job = store
+        .take_spill_job(
+            Reserve {
+                session: 223,
+                generation: 224,
+                id: 225,
+            },
+            0,
+        )
+        .expect("the rewritten block is issued after packing");
+    assert_eq!(job.base(), 0);
+    assert_eq!(job.identity.made, new_made);
+    assert_eq!(store.cancel_spill(job), Finished::Cancelled);
+    assert!(store.spill.is_none());
+    store.check().expect("the rewritten store stays valid");
+}
+
+#[test]
+fn refusal_in_pending_is_dropped_by_unmatched_close_frame() {
+    let mut store = packed_store(256);
+    let job = store
+        .take_spill_job(
+            Reserve {
+                session: 230,
+                generation: 231,
+                id: 232,
+            },
+            0,
+        )
+        .expect("A is issued");
+    let refusal = real_refusal(&job);
+    store.set_aside(256);
+    assert_eq!(store.refuse_spill(refusal), Finished::Refused);
+    assert!(store.spill.is_none());
+    assert!(store.pending.as_ref().expect("the pending block").blocks[0].refused());
+    store.check().expect("the pending store is valid");
+
+    assert_eq!(store.close_frame(3), Closed::Unmatched);
+    assert!(!store.has_pending());
+    assert!(store.blocks.is_empty());
+    assert_eq!(store.lines(), 0);
+    assert!(store
+        .take_spill_job(
+            Reserve {
+                session: 233,
+                generation: 234,
+                id: 235,
+            },
+            0,
+        )
+        .is_none());
+    store.check().expect("the empty store is valid");
+
+    let base = 256;
+    for number in base..base + 256 {
+        store.push(&[row_of(number)], number, None);
+    }
+    pack_all(&mut store);
+    let next = store
+        .take_spill_job(
+            Reserve {
+                session: 236,
+                generation: 237,
+                id: 238,
+            },
+            0,
+        )
+        .expect("the next block is issued after Unmatched");
+    assert_eq!(next.base(), base);
+    assert_eq!(store.cancel_spill(next), Finished::Cancelled);
+    assert!(store.spill.is_none());
+    store.check().expect("the next block leaves a valid store");
 }
