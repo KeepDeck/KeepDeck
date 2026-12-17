@@ -10,7 +10,8 @@ use proptest::prelude::*;
 use super::block::{BlockView, Body, Builder, BLOCK_LINES};
 use super::pack::{unpack, Cache, Unpacked};
 use super::reference::{self, RefLine, Reference};
-use super::{pack, Closed, LineNo, LineStore, PackJob, RowId, Toward, PIECE};
+use super::{pack, Closed, Finished, LineNo, LineStore, PackJob, Reserve, RowId, Toward, PIECE};
+use crate::record::prepare_spill;
 use crate::record::GeometryLine;
 use crate::{Cell, Palette, Row, Setup, TermColor, VtEmulator};
 
@@ -828,6 +829,130 @@ fn the_open_line_is_split_at_256_rows() {
         ControlFlow::Continue(())
     });
     assert_eq!(texts, [(0, 4 * PIECE, false), (1, 4 * 44, true)]);
+}
+
+#[test]
+fn the_last_block_reads_the_same_closed_packed_and_recorded() {
+    let mut lines = Vec::with_capacity(9983 + 1 + 24);
+    lines.push("FIRST".to_string());
+    for number in 1..9983 {
+        lines.push(format!("line {number}"));
+    }
+    lines.push("x".repeat(2720));
+    for v in 0..24 {
+        lines.push(format!("v{v:02}"));
+    }
+    let bytes = lines.join("\r\n").into_bytes();
+    let scan_counts = |em: &mut VtEmulator| {
+        let (mut first, mut x) = (false, 0);
+        em.scan(LineNo(0), Toward::Newer, |_, part| {
+            let text = part.text();
+            first |= text == "FIRST";
+            x += text.bytes().filter(|&b| b == b'x').count();
+            ControlFlow::Continue(())
+        });
+        (first, x)
+    };
+    let reserve = |id: u64| Reserve {
+        session: 1828,
+        generation: 1,
+        id,
+    };
+
+    // The closed branch cannot be packed without changing its state; an
+    // identical probe confirms the newest closed block's range through the
+    // shape of its packed body's spill.
+    let closed_range = {
+        let mut probe = emulator(160, 24, 10_000, &bytes);
+        let job = probe.take_pack_job().expect("the newest closed block");
+        probe.install_packed(pack(&job));
+        let spill = probe
+            .take_spill_job(reserve(1), 0)
+            .expect("the packed last block");
+        let range = (spill.base(), spill.geometry().len());
+        assert_eq!(probe.cancel_spill(spill), Finished::Cancelled);
+        range
+    };
+    assert_eq!(closed_range, (9728, 256));
+
+    #[derive(Clone, Copy, Debug)]
+    enum State {
+        Closed,
+        Packed,
+        Recorded,
+    }
+    for (index, state) in [State::Closed, State::Packed, State::Recorded]
+        .into_iter()
+        .enumerate()
+    {
+        let mut em = emulator(160, 24, 10_000, &bytes);
+        let id = 10 + index as u64 * 10;
+        match state {
+            State::Closed => {
+                assert!(
+                    em.take_spill_job(reserve(id), 0).is_none(),
+                    "the closed branch has no packed block"
+                );
+            }
+            State::Packed => {
+                let job = em.take_pack_job().expect("the newest closed block");
+                em.install_packed(pack(&job));
+                let spill = em
+                    .take_spill_job(reserve(id), 0)
+                    .expect("the packed last block");
+                assert_eq!((spill.base(), spill.geometry().len()), (9728, 256));
+                assert_eq!(em.cancel_spill(spill), Finished::Cancelled);
+            }
+            State::Recorded => {
+                let job = em.take_pack_job().expect("the newest closed block");
+                em.install_packed(pack(&job));
+                let spill = em
+                    .take_spill_job(reserve(id), 0)
+                    .expect("the packed last block");
+                assert_eq!((spill.base(), spill.geometry().len()), (9728, 256));
+                let prepared = prepare_spill(&spill).expect("prepared spill");
+                let receipt = prepared.confirm();
+                assert_eq!(em.finish_spill(receipt), Finished::Accepted);
+                assert!(
+                    em.take_spill_job(reserve(id + 1), 0).is_none(),
+                    "the recorded block is not spillable"
+                );
+            }
+        }
+
+        assert_eq!(em.view().first(), LineNo(0), "{state:?} before shrink");
+        assert!(scan_counts(&mut em).0, "{state:?} FIRST before shrink");
+        assert_eq!(em.view().visible_start(), 10_000, "{state:?} before shrink");
+
+        em.resize(80, 24);
+        assert_eq!(em.view().first(), LineNo(0), "{state:?} after shrink");
+        assert!(scan_counts(&mut em).0, "{state:?} FIRST after shrink");
+        assert_eq!(em.view().visible_start(), 10_017, "{state:?} after shrink");
+
+        em.resize(80, 25);
+        let (first_present, x_count) = scan_counts(&mut em);
+        assert_eq!(x_count, 2720, "{state:?} x count after growth");
+        let (cursor, post_first, post_visible, screen) = {
+            let view = em.view();
+            let screen: Vec<Row> = view
+                .rows(view.visible_start()..view.held())
+                .map(|shown| shown.row.into_owned())
+                .collect();
+            (
+                (view.cursor().row, view.cursor().col),
+                view.first().0,
+                view.visible_start(),
+                screen,
+            )
+        };
+        let mut expected = vec!["x".repeat(80)];
+        expected.extend((0..24).map(|v| format!("v{v:02}")));
+        assert_eq!(texts(&screen), expected, "{state:?} screen after growth");
+        assert_eq!(cursor, (24, 3), "{state:?} cursor after growth");
+        println!(
+            "{state:?} after growth: first={post_first} FIRST={first_present} visible_start={post_visible}"
+        );
+    }
 }
 
 // --- Packing ------------------------------------------------------------------
