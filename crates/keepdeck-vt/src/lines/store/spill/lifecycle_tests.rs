@@ -1,7 +1,8 @@
-use super::super::tests::{line_texts, row_of, store_of};
+use super::super::tests::{line_texts, row_of, scanned, store_of};
 use super::tests::{history, pack_emulator, store_issued, stored_rows};
-use crate::lines::block::tests::recorded_of;
+use crate::lines::block::tests::{packed_bytes, recorded_of};
 use crate::lines::block::Recorded;
+use crate::lines::pack::{Source, Unpacked};
 use crate::lines::tests::pack_all;
 use crate::lines::{numbered_emulator, Closed, LineNo, LineStore};
 use crate::record::{check_prepared_spill, prepare_spill};
@@ -43,6 +44,60 @@ fn push_lines(store: &mut LineStore, numbers: impl IntoIterator<Item = u64>) {
     for number in numbers {
         store.push(&[row_of(number)], number, None);
     }
+}
+
+fn recorded_store(reserve: Reserve) -> (LineStore, Recorded) {
+    let mut store = store_of(256);
+    assert_eq!(store.lines(), 256, "one full stored block without screen");
+    pack_all(&mut store);
+    let (job, receipt) = store_issued(&mut store, reserve, 0);
+    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
+    drop(job);
+    let saved = recorded_of(&store.blocks[0]).expect("the block has its record");
+    (store, saved)
+}
+
+fn filled_cache(store: &mut LineStore) -> (u64, Vec<u8>) {
+    let made = store.blocks[0].made;
+    let bytes = packed_bytes(&store.blocks[0])
+        .expect("the block is packed")
+        .to_vec();
+    let _ = scanned(store);
+    assert!(matches!(
+        store.cache.peek(made, Source::Packed(&bytes)),
+        Unpacked::Bytes(_)
+    ));
+    (made, bytes)
+}
+
+fn assert_old_block_gone(store: &LineStore, made: u64) {
+    assert!(store
+        .blocks
+        .iter()
+        .chain(
+            store
+                .pending
+                .iter()
+                .flat_map(|pending| pending.blocks.iter())
+        )
+        .all(|block| block.made != made));
+    assert!(store
+        .blocks
+        .iter()
+        .chain(
+            store
+                .pending
+                .iter()
+                .flat_map(|pending| pending.blocks.iter())
+        )
+        .all(|block| recorded_of(block).is_none()));
+}
+
+fn assert_cache_forgotten(store: &LineStore, made: u64, bytes: &[u8]) {
+    assert!(matches!(
+        store.cache.peek(made, Source::Packed(bytes)),
+        Unpacked::Owned(_)
+    ));
 }
 
 #[test]
@@ -95,17 +150,13 @@ fn accepted_record_stays_on_trimmed_block_and_check_is_green() {
 }
 
 fn close_reprinted_run(changed_line: Option<u64>) -> (LineStore, Recorded) {
-    let mut store = store_of(256);
-    assert_eq!(store.lines(), 256, "one full stored block without screen");
-    pack_all(&mut store);
     let reserve = Reserve {
         session: 7,
         generation: 8,
         id: 9,
     };
-    let (job, receipt) = store_issued(&mut store, reserve, 0);
-    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
-    let saved = recorded_of(&store.blocks[0]).expect("the block has its record");
+    let (mut store, saved) = recorded_store(reserve);
+    let cached = changed_line.map(|_| filled_cache(&mut store));
 
     store.set_aside(256);
     for number in 10..=20 {
@@ -134,7 +185,11 @@ fn close_reprinted_run(changed_line: Option<u64>) -> (LineStore, Recorded) {
         })
         .collect();
     assert_eq!(line_texts(&store, 4), expected);
-    drop(job);
+    if let Some((made, bytes)) = cached {
+        assert_old_block_gone(&store, made);
+        assert_cache_forgotten(&store, made, &bytes);
+        store.check().expect("the rewritten store is valid");
+    }
     (store, saved)
 }
 
@@ -340,16 +395,13 @@ fn evicting_the_last_recorded_line_drops_the_record() {
 
 #[test]
 fn pulling_the_last_recorded_line_drops_the_record() {
-    let mut store = store_of(256);
-    pack_all(&mut store);
     let reserve = Reserve {
         session: 63,
         generation: 64,
         id: 65,
     };
-    let (job, receipt) = store_issued(&mut store, reserve, 0);
-    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
-    drop(job);
+    let (mut store, _saved) = recorded_store(reserve);
+    let (made, bytes) = filled_cache(&mut store);
     for number in (0..255).rev() {
         let pulled = store.pull().expect("a held line is taken back");
         assert_eq!(pulled.number, number + 1);
@@ -359,6 +411,24 @@ fn pulling_the_last_recorded_line_drops_the_record() {
     let last = store.pull().expect("the last held line is taken back");
     assert_eq!(last.number, 0);
     assert!(store.blocks.is_empty());
+    assert_old_block_gone(&store, made);
+    assert_cache_forgotten(&store, made, &bytes);
+    store.check().expect("the emptied store is valid");
+}
+
+#[test]
+fn evict_all_drops_the_record_and_cache() {
+    let reserve = Reserve {
+        session: 70,
+        generation: 71,
+        id: 72,
+    };
+    let (mut store, _saved) = recorded_store(reserve);
+    let (made, bytes) = filled_cache(&mut store);
+    store.evict_all();
+    assert!(store.blocks.is_empty());
+    assert_old_block_gone(&store, made);
+    assert_cache_forgotten(&store, made, &bytes);
     store.check().expect("the emptied store is valid");
 }
 
