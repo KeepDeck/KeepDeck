@@ -1,4 +1,4 @@
-use super::{line_texts, scanned};
+use super::{line_bytes, line_texts, scanned};
 use crate::lines::pack::Source;
 use crate::lines::tests::printed;
 use crate::lines::LineStore;
@@ -38,19 +38,6 @@ fn palette_snapshot(store: &LineStore) -> PaletteState {
             .style(0)
             .map(|style| (style.len(), crc32fast::hash(style))),
     }
-}
-
-fn open_line_bytes(store: &LineStore, index: usize) -> (String, Vec<u8>, Vec<u8>) {
-    let Source::Builder(builder) = store.blocks[0].source() else {
-        panic!("an open block");
-    };
-    let view = builder.view();
-    let line = view.line(index);
-    (
-        line.text.to_string(),
-        line.runs.to_vec(),
-        line.layout.to_vec(),
-    )
 }
 
 #[test]
@@ -160,7 +147,7 @@ fn open_split_preserves_the_remaining_neighbor_before_the_tail() {
         [(1, "prev".to_string()), (2, "abcdefghij".to_string())]
     );
     let before_hash = store.blocks[0].hash(1);
-    let before_bytes = open_line_bytes(&store, 1);
+    let before_bytes = line_bytes(&store.blocks[0], 1);
 
     let tail = store.split_last(1).expect("a valid open item boundary");
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (3, 1, None));
@@ -187,7 +174,7 @@ fn open_split_preserves_the_remaining_neighbor_before_the_tail() {
         [(1, "prev".to_string()), (2, "abcdefgh".to_string())],
         "the evicted line is absent from search"
     );
-    let after_bytes = open_line_bytes(&store, 1);
+    let after_bytes = line_bytes(&store.blocks[0], 1);
     assert_eq!(
         after_bytes, before_bytes,
         "the neighbor byte range is unchanged"
@@ -217,7 +204,7 @@ fn open_split_keeps_a_link_style_crossing_the_cut_without_new_palette_entries() 
     store.push(&rows, 0, Some(5));
     let before_palette = palette_snapshot(&store);
     assert!(before_palette.style.is_some());
-    let before = open_line_bytes(&store, 0);
+    let before = line_bytes(&store.blocks[0], 0);
     assert_eq!(before.0, "abcdefghij");
     assert_eq!(before.1, [0, 10, 0], "the link style crosses k = 8");
 
@@ -240,7 +227,7 @@ fn open_split_keeps_a_link_style_crossing_the_cut_without_new_palette_entries() 
         before_palette,
         "the link style, palette bytes and offsets stay unchanged"
     );
-    let head = open_line_bytes(&store, 0);
+    let head = line_bytes(&store.blocks[0], 0);
     assert_eq!(head.0, "abcdefgh");
     assert_eq!(head.1, [0, 8, 0], "the head uses the existing style id");
     let mut head_rows = Vec::new();
@@ -267,7 +254,7 @@ fn open_split_refuses_a_boundary_inside_a_unit_without_changing_the_block() {
     assert_eq!(store.blocks[0].rows(0), 4);
     let before_made = store.blocks[0].made;
     let before_hash = store.blocks[0].hash(0);
-    let before_bytes = open_line_bytes(&store, 0);
+    let before_bytes = line_bytes(&store.blocks[0], 0);
     assert!(store.split_last(2).is_none());
     assert_eq!(store.blocks.len(), 1);
     let block = &store.blocks[0];
@@ -277,7 +264,7 @@ fn open_split_refuses_a_boundary_inside_a_unit_without_changing_the_block() {
     assert_eq!(block.hash(0), before_hash);
     assert_eq!(block.rows(0), 4);
     assert_eq!(block.arrival(0), 1);
-    let after_bytes = open_line_bytes(&store, 0);
+    let after_bytes = line_bytes(&store.blocks[0], 0);
     assert_eq!(after_bytes, before_bytes, "the open block is unchanged");
     assert_eq!(store.rows_at(1), 4);
     assert_eq!(store.arrival(), 1);
@@ -361,7 +348,7 @@ fn open_split_defers_the_plain_prefix_until_the_next_push() {
     let mut store = LineStore::new(usize::MAX, 4);
     store.push(&long, 0, Some(2));
     let made = store.blocks[0].made;
-    let source = open_line_bytes(&store, 0);
+    let source = line_bytes(&store.blocks[0], 0);
     assert_eq!(source.0, "abcdefghij");
 
     let tail = store.split_last(1).expect("a valid open item boundary");
@@ -385,7 +372,7 @@ fn open_split_defers_the_plain_prefix_until_the_next_push() {
     assert_eq!(store.lines(), 1);
     assert_eq!(store.high(), 1);
     assert_eq!(store.first(), Some(0));
-    assert_eq!(open_line_bytes(&store, 0), source);
+    assert_eq!(line_bytes(&store.blocks[0], 0), source);
     assert_eq!(line_texts(&store, 4), [(0, "abcdefgh".to_string())]);
     assert_eq!(scanned(&mut store), [(0, "abcdefgh".to_string())]);
     store.count(3);

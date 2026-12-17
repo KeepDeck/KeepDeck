@@ -1,9 +1,9 @@
 use super::accepted::confirm_record;
-use super::{assert_same_rows, cached, line_texts, scanned};
+use super::{assert_same_rows, cached, line_bytes, line_texts, scanned, scanned_toward};
 use crate::lines::block::tests::{closed_bytes, packed_bytes, plain_headers, recorded_of};
 use crate::lines::pack::{Source, Unpacked};
 use crate::lines::tests::{pack_all, printed};
-use crate::lines::{pack, LineStore};
+use crate::lines::{pack, Closed, LineStore, Toward};
 use crate::record::prepare_spill;
 use crate::{Finished, Reserve, Row};
 
@@ -117,12 +117,27 @@ const SPILL: Reserve = Reserve {
     id: 43,
 };
 
-fn two_line_store() -> LineStore {
+fn pair_store(arrival: u32, state: usize) -> LineStore {
     let mut store = LineStore::new(usize::MAX, 4);
     store.push(&printed(b"ab", 4, 20), 0, Some(1));
-    store.push(&printed(b"abcdefghij", 4, 20), 1, Some(5));
-    store.blocks[0].close();
+    store.push(&printed(b"abcdefghij", 4, 20), 1, Some(arrival));
+    match state {
+        0 => {}
+        1 => store.blocks[0].close(),
+        2 => {
+            store.blocks[0].close();
+            pack_all(&mut store);
+        }
+        _ => {
+            store.blocks[0].close();
+            confirm_record(&mut store);
+        }
+    }
     store
+}
+
+fn two_line_store() -> LineStore {
+    pair_store(5, 1)
 }
 
 fn assert_live_remainder(store: &LineStore, old_made: u64) {
@@ -164,6 +179,279 @@ fn assert_lost_source_head(store: &LineStore, line: u64, made: u64) {
     assert!(!store.holds(line + 1));
     assert_eq!(store.rows_at(4), 2);
     assert_eq!(store.arrival(), 2);
+}
+
+#[test]
+fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
+    let row_texts = |rows: &[Row]| -> Vec<String> {
+        rows.iter()
+            .map(|row| {
+                row.cells()
+                    .iter()
+                    .filter_map(|cell| cell.ascii())
+                    .map(char::from)
+                    .collect()
+            })
+            .collect()
+    };
+    let line_pos = |store: &LineStore, number: u64| -> (usize, usize) {
+        for (at, block) in store.blocks.iter().enumerate() {
+            for index in block.front..block.end {
+                if block.number(index) == number {
+                    return (at, index);
+                }
+            }
+        }
+        panic!("line {number} is not held");
+    };
+    let expected_rows = [
+        (3_usize, vec!["abc", "def", "gh"], vec![0_u32, 3, 6]),
+        (8, vec!["abcdefgh"], vec![0]),
+        (4, vec!["abcd", "efgh"], vec![0, 4]),
+    ];
+
+    for state in 0..4 {
+        let mut store = pair_store(2, state);
+        store.count(3);
+        let made = store.blocks[0].made;
+        let full = line_bytes(&store.blocks[0], 1);
+        assert_eq!(full.0, "abcdefghij", "state {state}: full source");
+        assert_eq!(store.blocks[0].shape(1).cells(), 10, "state {state}");
+        let counted = store
+            .blocks
+            .front()
+            .and_then(|block| block.other.as_ref())
+            .expect("Counted before split");
+        assert_eq!(
+            (counted.width, counted.front, counted.end, counted.rows),
+            (3, 0, 2, 5),
+            "state {state}: Counted before split"
+        );
+        assert_eq!(store.rows_at(3), 5, "state {state}");
+
+        let tail = store.split_last(1).expect("a deferrable boundary");
+        assert_eq!(
+            (tail.number, tail.rows.len(), tail.arrival),
+            (2, 1, None),
+            "state {state}: tail"
+        );
+        assert_eq!(row_texts(&tail.rows), ["ij"], "state {state}: tail text");
+
+        assert_eq!(store.blocks.len(), 1, "state {state}: deferred source");
+        let block = &store.blocks[0];
+        assert!(block.other.is_none(), "state {state}: Counted reset");
+        assert_eq!(block.made, made, "state {state}: made");
+        assert_eq!((block.front, block.end), (0, 2), "state {state}");
+        assert_eq!((block.number(0), block.number(1)), (0, 1), "state {state}");
+        assert_eq!(block.shape(1).cells(), 10, "state {state}: source cells");
+        assert_eq!((block.rows(0), block.rows(1)), (1, 2), "state {state}");
+        assert_eq!(
+            (block.arrival(0), block.arrival(1)),
+            (1, 2),
+            "state {state}: arrival"
+        );
+        assert_eq!(
+            line_bytes(&store.blocks[0], 1),
+            full,
+            "state {state}: bytes"
+        );
+        assert_eq!(store.rows_at(4), 3, "state {state}: rows at 4");
+        assert_eq!(store.arrival(), 3, "state {state}: store arrival");
+        assert_eq!(store.lines(), 2, "state {state}");
+        assert_eq!(store.high(), 2, "state {state}");
+        assert_eq!(store.first(), Some(0), "state {state}");
+        assert_eq!(
+            scanned_toward(&mut store, 0, Toward::Newer),
+            [(0, "ab".to_string()), (1, "abcdefgh".to_string())],
+            "state {state}: scan newer"
+        );
+        assert_eq!(
+            scanned_toward(&mut store, 1, Toward::Older),
+            [(1, "abcdefgh".to_string()), (0, "ab".to_string())],
+            "state {state}: scan older"
+        );
+
+        assert_eq!(
+            store.close_frame(2),
+            Closed::Nothing,
+            "state {state}: empty close_frame"
+        );
+        assert_eq!(
+            store.blocks[0].shape(1).cells(),
+            10,
+            "state {state}: still deferred"
+        );
+        assert_eq!(
+            line_bytes(&store.blocks[0], 1),
+            full,
+            "state {state}: bytes after close_frame"
+        );
+        store.check().expect("the deferred store is valid");
+
+        for (width, want_rows, want_starts) in &expected_rows {
+            let rows_want = want_rows.len() as u64;
+            assert_eq!(
+                store.rows_at(*width),
+                1 + rows_want,
+                "state {state} width {width}: rows_at"
+            );
+            assert_eq!(
+                store.index_of(1, 0, *width),
+                1,
+                "state {state} width {width}: index_of"
+            );
+            let mut rows = Vec::new();
+            let mut starts = Vec::new();
+            assert_eq!(
+                store.rows_from(1, *width).next_line(&mut rows, &mut starts),
+                Some((1, 0)),
+                "state {state} width {width}: rows_from"
+            );
+            assert_eq!(
+                row_texts(&rows),
+                *want_rows,
+                "state {state} width {width}: row texts"
+            );
+            assert_eq!(
+                starts, *want_starts,
+                "state {state} width {width}: row starts"
+            );
+            assert_eq!(
+                line_texts(&store, *width),
+                [(0, "ab".to_string()), (1, "abcdefgh".to_string())],
+                "state {state} width {width}: line texts"
+            );
+            if *width != 4 {
+                store.count(*width);
+                let counted = store
+                    .blocks
+                    .front()
+                    .and_then(|block| block.other.as_ref())
+                    .expect("Counted after split");
+                assert_eq!(
+                    (counted.width, counted.front, counted.end, counted.rows),
+                    (*width, 0, 2, 1 + rows_want),
+                    "state {state} width {width}: Counted"
+                );
+                assert_eq!(
+                    store.blocks[0].counted(*width),
+                    Some(1 + rows_want),
+                    "state {state} width {width}: counted query"
+                );
+                assert_eq!(
+                    store.rows_at(*width),
+                    1 + rows_want,
+                    "state {state} width {width}: rows_at after count"
+                );
+            }
+        }
+        assert_eq!(
+            line_texts(&store, 4),
+            [(0, "ab".to_string()), (1, "abcdefgh".to_string())],
+            "state {state}: back at original width"
+        );
+        assert_eq!(store.rows_at(4), 3, "state {state}: original rows_at");
+        store.check().expect("the deferred store is valid");
+    }
+
+    for state in 0..4 {
+        for action in 0..3 {
+            let mut store = pair_store(2, state);
+            store.count(3);
+            let tail = store.split_last(1).expect("a deferrable boundary");
+            assert_eq!((tail.number, tail.rows.len()), (2, 1));
+            match action {
+                0 => {
+                    store.set_width(3);
+                    let (at, index) = line_pos(&store, 1);
+                    assert_eq!(
+                        store.blocks[at].shape(index).cells(),
+                        8,
+                        "state {state}: set_width sealed the prefix"
+                    );
+                    assert_eq!(
+                        line_bytes(&store.blocks[at], index).0,
+                        "abcdefgh",
+                        "state {state}: no tail after set_width"
+                    );
+                    assert_eq!(
+                        line_texts(&store, 3),
+                        [(0, "ab".to_string()), (1, "abcdefgh".to_string())],
+                        "state {state}: set_width texts"
+                    );
+                    assert_eq!(
+                        scanned_toward(&mut store, 0, Toward::Newer),
+                        [(0, "ab".to_string()), (1, "abcdefgh".to_string())],
+                        "state {state}: set_width scan"
+                    );
+                    assert_eq!(store.rows_at(3), 4, "state {state}: set_width rows");
+                    assert_eq!(store.arrival(), 3, "state {state}: set_width arrival");
+                    store.set_width(4);
+                    let (at, index) = line_pos(&store, 1);
+                    assert_eq!(
+                        store.blocks[at].shape(index).cells(),
+                        8,
+                        "state {state}: prefix stays after returning"
+                    );
+                    assert_eq!(store.rows_at(4), 3, "state {state}: returned rows");
+                    assert_eq!(
+                        line_texts(&store, 4),
+                        [(0, "ab".to_string()), (1, "abcdefgh".to_string())],
+                        "state {state}: returned texts"
+                    );
+                    store.check().expect("the resolved store is valid");
+                }
+                1 => {
+                    let pulled = store.pull().expect("the prefix line");
+                    assert_eq!(
+                        (pulled.number, pulled.rows.len(), pulled.arrival),
+                        (1, 2, Some(2)),
+                        "state {state}: pull"
+                    );
+                    assert_eq!(
+                        row_texts(&pulled.rows),
+                        ["abcd", "efgh"],
+                        "state {state}: pulled rows"
+                    );
+                    assert_eq!(store.lines(), 1, "state {state}: pull lines");
+                    assert_eq!(store.first(), Some(0), "state {state}: pull first");
+                    assert_eq!(
+                        line_texts(&store, 4),
+                        [(0, "ab".to_string())],
+                        "state {state}: after pull"
+                    );
+                    assert_eq!(
+                        scanned_toward(&mut store, 0, Toward::Newer),
+                        [(0, "ab".to_string())],
+                        "state {state}: pull scan"
+                    );
+                    store.check().expect("the pulled store is valid");
+                }
+                _ => {
+                    store.set_aside(2);
+                    assert!(store.has_pending(), "state {state}: pending");
+                    assert_eq!(store.lines(), 0, "state {state}: aside lines");
+                    let pending = store.pending.as_ref().expect("pending blocks");
+                    let mut kept = Vec::new();
+                    for block in &pending.blocks {
+                        for index in block.front..block.end {
+                            kept.push((
+                                block.number(index),
+                                block.shape(index).cells(),
+                                line_bytes(block, index).0,
+                            ));
+                        }
+                    }
+                    assert_eq!(
+                        kept,
+                        [(0, 2, "ab".to_string()), (1, 8, "abcdefgh".to_string())],
+                        "state {state}: no tail after set_aside"
+                    );
+                    store.check().expect("the aside store is valid");
+                }
+            }
+        }
+    }
 }
 
 #[test]

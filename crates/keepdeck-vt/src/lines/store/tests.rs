@@ -5,8 +5,8 @@ use std::ops::ControlFlow;
 
 use super::{line_rows, LineStore};
 use crate::lines::block::tests::{packed_bytes, packed_owner, plain_headers};
-use crate::lines::block::{Counted, BLOCK_LINES};
-use crate::lines::pack::{pack, unpack_count, Unpacked};
+use crate::lines::block::{Block, Counted, BLOCK_LINES};
+use crate::lines::pack::{pack, unpack, unpack_count, Source, Unpacked};
 use crate::lines::tests::{pack_all, printed, styled_store};
 use crate::lines::Toward;
 use crate::record::{
@@ -57,13 +57,36 @@ pub(super) fn line_texts(store: &LineStore, width: usize) -> Vec<(u64, String)> 
     texts
 }
 
-pub(super) fn scanned(store: &mut LineStore) -> Vec<(u64, String)> {
+pub(super) fn line_bytes(block: &Block, index: usize) -> (String, Vec<u8>, Vec<u8>) {
+    let bytes = match block.source() {
+        Source::Builder(builder) => Unpacked::Builder(builder),
+        Source::Closed(bytes) => Unpacked::Bytes(bytes),
+        Source::Packed(bytes) => Unpacked::Owned(unpack(bytes)),
+    };
+    let view = bytes.view();
+    let line = view.line(index);
+    (
+        line.text.to_string(),
+        line.runs.to_vec(),
+        line.layout.to_vec(),
+    )
+}
+
+pub(super) fn scanned_toward(
+    store: &mut LineStore,
+    from: u64,
+    toward: Toward,
+) -> Vec<(u64, String)> {
     let mut texts = Vec::new();
-    let _ = store.scan(0, Toward::Newer, &mut |line, text| {
+    let _ = store.scan(from, toward, &mut |line, text| {
         texts.push((line.0, text.text().to_string()));
         ControlFlow::Continue(())
     });
     texts
+}
+
+pub(super) fn scanned(store: &mut LineStore) -> Vec<(u64, String)> {
+    scanned_toward(store, 0, Toward::Newer)
 }
 
 pub(super) fn assert_same_rows(left: &[Row], right: &[Row], what: &str) {
