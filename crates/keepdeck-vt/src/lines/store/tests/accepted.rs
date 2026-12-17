@@ -1,7 +1,11 @@
 use std::ops::ControlFlow;
+use std::sync::Arc;
 
-use super::{cached, line_texts};
-use crate::lines::block::tests::recorded_of;
+use super::{cached, line_texts, row_of, store_of};
+use crate::lines::block::tests::{
+    assert_recorded_arrival, corrupt, packed_bytes, packed_owner, plain_headers, recorded_of,
+    Corruption,
+};
 use crate::lines::tests::{pack_all, printed};
 use crate::lines::{LineStore, Toward};
 use crate::record::prepare_spill;
@@ -42,6 +46,29 @@ fn confirmed_store() -> LineStore {
     let mut store = reference_store();
     confirm_record(&mut store);
     store
+}
+
+fn recorded_store() -> LineStore {
+    let mut store = store_of(512);
+    confirm_record(&mut store);
+    store
+}
+
+fn accepted_mixed_store() -> (LineStore, Vec<u32>) {
+    let arrivals: Vec<u32> = (0..256)
+        .map(|index| match index % 4 {
+            0 => 1,
+            1 => 2,
+            2 => 1,
+            _ => 3,
+        })
+        .collect();
+    let mut store = LineStore::new(usize::MAX, 4);
+    for (index, &arrival) in arrivals.iter().enumerate() {
+        store.push(&[row_of(index as u64)], index as u64, Some(arrival));
+    }
+    confirm_record(&mut store);
+    (store, arrivals)
 }
 
 fn expected_lines(start: u64) -> Vec<(u64, String)> {
@@ -235,4 +262,115 @@ fn fit_on_confirmed_block_keeps_empty_cache_before_first_scan() {
         Some((2, "002abcde"))
     );
     store.check().expect("the store invariants hold");
+}
+
+#[test]
+fn confirmed_block_keeps_packed_owner_and_bytes_with_live_job() {
+    let mut store = store_of(512);
+    pack_all(&mut store);
+    let job = store
+        .take_spill_job(RESERVE, 0)
+        .expect("the oldest block is issued");
+    let receipt = prepare_spill(&job).expect("prepared spill").confirm();
+
+    let (bytes_ptr, owner_ptr, strong_count) = {
+        let block = &store.blocks[0];
+        assert!(recorded_of(block).is_none());
+        assert!(!plain_headers(block).expect("plain headers").is_empty());
+        let owner = packed_owner(block).expect("packed owner");
+        let bytes = packed_bytes(block).expect("packed bytes");
+        assert!(!bytes.is_empty());
+        (
+            bytes.as_ptr(),
+            Arc::as_ptr(owner) as usize,
+            Arc::strong_count(owner),
+        )
+    };
+    assert_eq!(
+        strong_count, 2,
+        "the block and live job share the packed owner"
+    );
+
+    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
+    let block = &store.blocks[0];
+    assert!(plain_headers(block).is_none());
+    assert!(recorded_of(block).is_some());
+    assert_eq!(
+        packed_bytes(block).expect("packed bytes").as_ptr(),
+        bytes_ptr
+    );
+    let owner = packed_owner(block).expect("packed owner");
+    assert_eq!(Arc::as_ptr(owner) as usize, owner_ptr);
+    assert_eq!(Arc::strong_count(owner), strong_count);
+    assert!(store.spill.is_none());
+    store.check().expect("the store invariants hold");
+    drop(job);
+}
+
+#[test]
+fn recorded_arrival_stores_ones_and_each_by_original_index() {
+    let store = recorded_store();
+    assert_recorded_arrival(&store.blocks[0], &[1; 256]);
+    store.check().expect("the store invariants hold");
+
+    let (mut store, arrivals) = accepted_mixed_store();
+    assert!(arrivals.contains(&1), "the arrivals include ones");
+    assert!(
+        arrivals.iter().any(|&value| value != 1),
+        "the arrivals include other values"
+    );
+    assert_recorded_arrival(&store.blocks[0], &arrivals);
+    store.check().expect("the store invariants hold");
+
+    let full_arrival = store.arrival();
+    let trimmed_arrival = u64::from(arrivals[0]) + u64::from(arrivals[1]);
+    let remaining = full_arrival - trimmed_arrival;
+    let limit = usize::try_from(remaining).expect("the remaining arrival fits");
+    store.set_limit(limit);
+    assert_eq!(store.fit(0), 0);
+    assert_eq!(store.blocks[0].front, 2);
+    assert_eq!(store.blocks[0].end, 256);
+    assert_eq!(store.blocks[0].len(), 256);
+    assert_eq!(store.lines(), 254);
+    assert_eq!(store.arrival(), remaining);
+    assert_recorded_arrival(&store.blocks[0], &arrivals);
+    store.check().expect("the store invariants hold");
+}
+
+#[test]
+fn recorded_check_rejects_corrupted_lengths_and_bounds() {
+    let cases = [
+        (
+            Corruption::ShortenHashes,
+            "block 0 has 255 hashes of 256 lines",
+        ),
+        (
+            Corruption::ShortenHeldLines,
+            "block 0 holds 255 lines of 256",
+        ),
+        (
+            Corruption::EnlargeDescriptorLines,
+            "block 0 has 256 hashes of 257 lines",
+        ),
+        (Corruption::ExtendEnd, "block 0 holds 0..257 of 256"),
+    ];
+    for (corruption, expected) in cases {
+        let mut store = recorded_store();
+        let block = &mut store.blocks[0];
+        block.check(0, true).expect("the fresh record is valid");
+        corrupt(block, corruption);
+        let error = block
+            .check(0, true)
+            .expect_err("the corrupted record is rejected without panicking");
+        assert_eq!(error, expected);
+    }
+
+    let (mut store, _) = accepted_mixed_store();
+    let block = &mut store.blocks[0];
+    block.check(0, true).expect("the fresh record is valid");
+    corrupt(block, Corruption::ShortenArrivals);
+    let error = block
+        .check(0, true)
+        .expect_err("the corrupted record is rejected without panicking");
+    assert_eq!(error, "block 0 has 255 arrivals of 256 lines");
 }
