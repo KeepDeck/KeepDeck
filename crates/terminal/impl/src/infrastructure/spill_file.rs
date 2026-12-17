@@ -48,7 +48,19 @@ impl From<Reserve> for FileKey {
     }
 }
 
-/// One registered record: its file, active read tasks, and whether the last
+/// Whether a release or removal request left a record in place or completed
+/// its file removal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Removal {
+    /// No removal had been requested for the record.
+    NotRequested,
+    /// Removal was requested but reads still hold the record.
+    Deferred,
+    /// The file and its accounting entry are gone (including `NotFound`).
+    Removed,
+}
+
+/// One registered record: its file, active read holds, and whether the last
 /// fragment has asked for removal.
 struct Registered {
     file: Arc<SpillFile>,
@@ -64,23 +76,28 @@ struct Registry {
     bytes: u64,
 }
 
+enum ReadRelease {
+    NotRequested,
+    Deferred,
+    Due,
+}
+
 impl Registry {
-    fn release_read(&mut self, key: FileKey) -> Result<(), Error> {
-        let should_remove = match self.records.get_mut(&key) {
-            Some(entry) => {
-                debug_assert!(entry.reads > 0, "a read hold was registered");
-                entry.reads -= 1;
-                entry.reads == 0 && entry.removing
-            }
-            None => false,
+    fn release_read(&mut self, key: FileKey) -> ReadRelease {
+        let Some(entry) = self.records.get_mut(&key) else {
+            return ReadRelease::NotRequested;
         };
-        if should_remove {
-            self.remove_record(key)?;
+        entry.reads = entry.reads.saturating_sub(1);
+        if !entry.removing {
+            ReadRelease::NotRequested
+        } else if entry.reads > 0 {
+            ReadRelease::Deferred
+        } else {
+            ReadRelease::Due
         }
-        Ok(())
     }
 
-    fn request_remove(&mut self, key: FileKey) -> Result<(), Error> {
+    fn request_remove(&mut self, key: FileKey) -> Result<Removal, Error> {
         let should_remove = match self.records.get_mut(&key) {
             Some(entry) => {
                 entry.removing = true;
@@ -89,14 +106,28 @@ impl Registry {
             None => return Err(Error::Record(record::Error::WrongRecord)),
         };
         if should_remove {
-            self.remove_record(key)?;
+            self.remove_record(key)
+        } else {
+            Ok(Removal::Deferred)
         }
-        Ok(())
     }
 
-    fn remove_record(&mut self, key: FileKey) -> Result<(), Error> {
+    fn finish_removal(&mut self, key: FileKey) -> Result<Removal, Error> {
         let Some(entry) = self.records.get(&key) else {
-            return Ok(());
+            return Ok(Removal::NotRequested);
+        };
+        if !entry.removing {
+            return Ok(Removal::NotRequested);
+        }
+        if entry.reads > 0 {
+            return Ok(Removal::Deferred);
+        }
+        self.remove_record(key)
+    }
+
+    fn remove_record(&mut self, key: FileKey) -> Result<Removal, Error> {
+        let Some(entry) = self.records.get(&key) else {
+            return Ok(Removal::NotRequested);
         };
         let record_len = entry.file.descriptor.record_len;
         match entry.file.remove() {
@@ -106,7 +137,7 @@ impl Registry {
         }
         self.records.remove(&key);
         self.bytes -= record_len;
-        Ok(())
+        Ok(Removal::Removed)
     }
 }
 
@@ -209,21 +240,29 @@ impl SpillDir {
         Ok(SpillRead {
             file,
             job,
-            key,
-            owner: Arc::downgrade(&self.registry),
+            hold: Some(ReadHold {
+                key,
+                owner: Arc::downgrade(&self.registry),
+            }),
         })
     }
 
     /// Reads `job` through one temporary hold; kept as the same single read
-    /// path for callers that do not need to run the task separately.
-    pub(crate) fn read(&self, job: ReadJob) -> Result<ReadDone, Error> {
-        self.take_read(job)?.read()
+    /// path and returning the independent read and removal outcomes.
+    pub(crate) fn read(&self, job: ReadJob) -> SpillReadOutcome {
+        match self.take_read(job) {
+            Ok(task) => task.read(),
+            Err(error) => SpillReadOutcome {
+                read: Err(error),
+                removal: Ok(Removal::NotRequested),
+            },
+        }
     }
 
     /// Signals that the record's last fragment is gone. With no active read
     /// tasks the file is removed now by the step 1 rules; otherwise removal
     /// waits for the actual completion of the last held read task.
-    pub(crate) fn remove(&mut self, reserve: Reserve) -> Result<(), Error> {
+    pub(crate) fn remove(&mut self, reserve: Reserve) -> Result<Removal, Error> {
         if !self.accepts(reserve) {
             return Err(Error::WrongReserve);
         }
@@ -241,104 +280,84 @@ impl SpillDir {
     }
 }
 
-#[derive(Default)]
-struct ReadGate {
-    started: bool,
-    cancelled: bool,
-    released: bool,
-}
-
-/// A closed, non-cloneable read task holding one file and its original job.
-/// It borrows no directory; its actual completion releases the hold once.
-pub(crate) struct SpillRead {
-    file: Arc<SpillFile>,
-    job: ReadJob,
+/// A memory-only read hold: releasing it removes the record's active read
+/// exactly once and never performs file I/O.
+struct ReadHold {
     key: FileKey,
     owner: Weak<Mutex<Registry>>,
-    gate: Mutex<ReadGate>,
 }
 
-impl SpillRead {
-    fn gate(&self) -> MutexGuard<'_, ReadGate> {
-        self.gate
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Runs the held file's I/O and releases the hold when it actually
-    /// finishes, including a read refusal or a late response after cancel.
-    pub(crate) fn read(&self) -> Result<ReadDone, Error> {
-        {
-            let mut gate = self.gate();
-            if gate.started {
-                return Err(Error::Io(io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    "spill read task already started",
-                )));
-            }
-            if gate.cancelled || gate.released {
-                return Err(Error::Io(io::Error::new(
-                    io::ErrorKind::Interrupted,
-                    "spill read task was cancelled",
-                )));
-            }
-            gate.started = true;
-        }
-        let result = self.file.read(self.job);
-        let release_now = {
-            let mut gate = self.gate();
-            if gate.released {
-                false
-            } else {
-                gate.released = true;
-                true
-            }
-        };
-        let released = if release_now {
-            self.release_once()
-        } else {
-            Ok(())
-        };
-        match result {
-            Err(error) => Err(error),
-            Ok(done) => {
-                let _ = released;
-                Ok(done)
-            }
-        }
-    }
-
-    /// Cancels a task before its I/O starts, releasing its hold without
-    /// opening the file. Once I/O has started, its own completion releases.
-    pub(crate) fn cancel(&self) -> Result<(), Error> {
-        let release_now = {
-            let mut gate = self.gate();
-            if gate.released {
-                return Ok(());
-            }
-            gate.cancelled = true;
-            if gate.started {
-                false
-            } else {
-                gate.released = true;
-                true
-            }
-        };
-        if release_now {
-            self.release_once()
-        } else {
-            Ok(())
-        }
-    }
-
-    fn release_once(&self) -> Result<(), Error> {
+impl ReadHold {
+    fn release(self) -> ReadRelease {
         let Some(owner) = self.owner.upgrade() else {
-            return Ok(());
+            return ReadRelease::NotRequested;
         };
         let mut registry = owner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         registry.release_read(self.key)
+    }
+
+    fn finish(self) -> Result<Removal, Error> {
+        let Some(owner) = self.owner.upgrade() else {
+            return Ok(Removal::NotRequested);
+        };
+        let mut registry = owner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match registry.release_read(self.key) {
+            ReadRelease::NotRequested => Ok(Removal::NotRequested),
+            ReadRelease::Deferred => Ok(Removal::Deferred),
+            ReadRelease::Due => registry.finish_removal(self.key),
+        }
+    }
+}
+
+/// The independent results of an explicit read task completion.
+pub(crate) struct SpillReadOutcome {
+    pub(crate) read: Result<ReadDone, Error>,
+    pub(crate) removal: Result<Removal, Error>,
+}
+
+/// A closed, non-cloneable read task holding one file and its original job.
+/// It borrows no directory; consuming it with `read` or `cancel` releases
+/// the hold and tries any deferred removal, while dropping it only releases
+/// the memory hold.
+pub(crate) struct SpillRead {
+    file: Arc<SpillFile>,
+    job: ReadJob,
+    hold: Option<ReadHold>,
+}
+
+impl SpillRead {
+    fn finish_hold(&mut self) -> Result<Removal, Error> {
+        let Some(hold) = self.hold.take() else {
+            return Ok(Removal::NotRequested);
+        };
+        hold.finish()
+    }
+
+    /// Runs the held file's I/O and independently returns its result and any
+    /// deferred removal result; a read result or `ReadDone` is never lost
+    /// when removal fails, and a failure after an error keeps both errors.
+    pub(crate) fn read(mut self) -> SpillReadOutcome {
+        let read = self.file.read(self.job);
+        let removal = self.finish_hold();
+        SpillReadOutcome { read, removal }
+    }
+
+    /// Cancels a task before its I/O starts, releases its hold without
+    /// opening the file, and returns any deferred removal outcome.
+    pub(crate) fn cancel(mut self) -> Result<Removal, Error> {
+        self.finish_hold()
+    }
+}
+
+impl Drop for SpillRead {
+    fn drop(&mut self) {
+        if let Some(hold) = self.hold.take() {
+            let _ = hold.release();
+        }
     }
 }
 
