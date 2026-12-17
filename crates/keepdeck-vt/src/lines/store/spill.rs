@@ -65,6 +65,13 @@ struct Attempt {
     reserve: Reserve,
 }
 
+impl Attempt {
+    #[allow(dead_code)]
+    fn is_on(&self, made: u64, reserve: Reserve) -> bool {
+        self.made == made && self.reserve == reserve
+    }
+}
+
 /// One accepted record handed out to be read.
 ///
 /// The caller must return this job to [`cancel_read`](crate::VtEmulator::cancel_read)
@@ -178,8 +185,22 @@ pub(super) struct Spill {
     identity: Attempt,
 }
 
+impl Spill {
+    #[allow(dead_code)]
+    pub(super) fn is_on(&self, made: u64, reserve: Reserve) -> bool {
+        self.identity.is_on(made, reserve)
+    }
+}
+
 pub(super) struct Read {
     identity: Attempt,
+}
+
+impl Read {
+    #[allow(dead_code)]
+    pub(super) fn is_on(&self, made: u64, reserve: Reserve) -> bool {
+        self.identity.is_on(made, reserve)
+    }
 }
 
 #[cfg(test)]
@@ -190,13 +211,13 @@ impl Spill {
 }
 
 #[derive(Clone, Copy)]
-enum KeepBoundary {
+pub(super) enum KeepBoundary {
     Closed,
     All,
     Before(u64),
 }
 
-fn keep_boundary(store: &LineStore, keep: usize) -> KeepBoundary {
+pub(super) fn keep_boundary(store: &LineStore, keep: usize) -> KeepBoundary {
     if keep >= store.lines {
         return KeepBoundary::Closed;
     }

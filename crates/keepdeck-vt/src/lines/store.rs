@@ -18,6 +18,7 @@ use super::{LineNo, Scratch, Toward};
 use crate::Row;
 
 mod partial;
+mod release;
 mod spill;
 pub use spill::{Finished, ReadJob, Receipt, Refusal, Reserve, SpillJob};
 use spill::{Read, Spill};

@@ -18,7 +18,7 @@ mod sections;
 pub(in crate::lines) mod tests;
 pub(super) use body::{count_line, BlockView, Body, Builder, Prefix};
 pub(super) use recorded::Recorded;
-use recorded::{Held, Index};
+use recorded::{Arrival, Held, Index};
 pub(crate) use sections::{check_sections, SectionError};
 
 /// A block closes when it holds this many lines…
@@ -227,6 +227,15 @@ impl Block {
                 Some(index.recorded.descriptor)
             }
             _ => None,
+        }
+    }
+
+    /// Whether every original line of this recorded block arrived in one row.
+    #[allow(dead_code)]
+    pub(super) fn arrival_is_ones(&self) -> bool {
+        match &self.content {
+            Content::Recorded { index, .. } => matches!(index.arrival, Arrival::Ones),
+            Content::Plain { .. } => false,
         }
     }
 
