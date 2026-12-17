@@ -134,25 +134,28 @@ fn refusal_for_the_old_attempt_is_stale_while_the_new_attempt_is_active() {
         generation: 151,
         id: 152,
     };
-    let retry_reserve = Reserve {
-        session: 153,
-        generation: 154,
-        id: 155,
-    };
     let job = store.take_spill_job(reserve, 0).expect("the first job");
     let before = block_storage(&store.blocks[0]);
-    let first_attempt = job.identity.attempt;
+    let first_identity = job.identity;
     let refusal = real_refusal(&job);
     assert_eq!(store.cancel_spill(job), Finished::Cancelled);
     assert!(store.spill.is_none());
     let retry = store
-        .take_spill_job(retry_reserve, 0)
-        .expect("the retry is issued");
+        .take_spill_job(reserve, 0)
+        .expect("the retry uses the same reserve");
+    assert_eq!(retry.identity.made, first_identity.made);
     assert_eq!(retry.identity.made, before.made);
+    assert_eq!(retry.identity.reserve, first_identity.reserve);
+    assert_eq!(retry.identity.reserve, reserve);
+    assert_eq!(retry.reserve(), reserve);
     assert_eq!(
         retry.identity.attempt,
-        first_attempt.checked_add(1).expect("the next attempt")
+        first_identity
+            .attempt
+            .checked_add(1)
+            .expect("the next attempt fits")
     );
+    assert!(retry.identity != first_identity, "only the attempt changed");
     let active = store.spill.as_ref().expect("the retry occupies the cell");
     assert!(active.identity == retry.identity);
     assert_eq!(store.refuse_spill(refusal), Finished::Stale);
