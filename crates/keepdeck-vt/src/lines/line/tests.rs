@@ -28,10 +28,6 @@ fn full_encode(rows: &[Row]) -> (usize, LineHeader, Vec<u8>, Vec<u8>, Vec<u8>) {
     (writes, header, text, runs, layout)
 }
 
-fn full_encode_style_writes(rows: &[Row]) -> usize {
-    full_encode(rows).0
-}
-
 fn run_link_rows() -> Vec<Row> {
     printed(b"\x1b]8;;https://e/x\x1b\\ab\x1b]8;;\x1b\\", 4, 20)
 }
@@ -49,10 +45,10 @@ fn gap_link_rows() -> Vec<Row> {
         Some(Arc::from("https://e/x")),
     );
     let bottom = printed("中".as_bytes(), 4, 20);
-    let mut bottom_cells = bottom[0].cells().to_vec();
+    let bottom_cells = bottom[0].cells().to_vec();
     assert!(bottom_cells[0].is_wide());
     assert!(bottom_cells[1].is_spacer());
-    bottom_cells.truncate(2);
+    assert_eq!(bottom_cells.len(), 4, "the second row keeps its width");
     vec![Row::of(cells, false), Row::of(bottom_cells, true)]
 }
 
@@ -69,13 +65,23 @@ fn scratch_text_does_not_serialize_a_run_style() {
     let writes = put_style_count() - before;
     assert_eq!(text.text(), "ab");
     assert_eq!(writes, 0, "Scratch::text serialized {writes} run style(s)");
-    assert!(full_encode_style_writes(&rows) >= 1);
+    let (full_writes, _, _, runs, _) = full_encode(&rows);
+    assert!(
+        full_writes >= 1,
+        "the full encoding serializes the run style"
+    );
+    assert!(!runs.is_empty(), "the full run writes its style bytes");
 }
 
 #[test]
 fn scratch_text_does_not_serialize_a_gap_style() {
     let rows = gap_link_rows();
     assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows.iter().map(|row| row.cells().len()).collect::<Vec<_>>(),
+        [4, 4],
+        "both rows have the width they arrived at"
+    );
     assert_eq!(
         rows[0].cells()[0..3]
             .iter()
@@ -94,6 +100,13 @@ fn scratch_text_does_not_serialize_a_gap_style() {
     assert!(rows[1].cells()[1].is_spacer());
     assert!(!rows[1].cells()[1].has_content());
     assert_eq!(rows[1].cells()[1].hyperlink(), None);
+    assert!(
+        rows[1]
+            .cells()
+            .iter()
+            .all(|cell| cell.hyperlink().is_none()),
+        "only the empty last cell of the first row is linked"
+    );
 
     let mut scratch = Scratch::default();
     let before = put_style_count();
@@ -101,7 +114,9 @@ fn scratch_text_does_not_serialize_a_gap_style() {
     let writes = put_style_count() - before;
     assert_eq!(text.text(), "abc中");
     assert_eq!(writes, 0, "Scratch::text serialized {writes} gap style(s)");
-    assert!(full_encode_style_writes(&rows) >= 1);
+    let (full_writes, _, _, runs, _) = full_encode(&rows);
+    assert_eq!(full_writes, 1, "the gap serializes one style");
+    assert!(runs.is_empty(), "the gap writes no run style");
 }
 
 fn words(values: &[u32]) -> Vec<u8> {
