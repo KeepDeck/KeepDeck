@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use super::line::{rows_at, LineHeader, Shape};
+use super::line::{rows_at, Encoded, LineHeader, Shape};
 use super::numbers::read_u32;
 use super::pack::{Cache, PackJob, Packed, Source, Unpacked};
 use super::GeometryLine;
@@ -267,6 +267,11 @@ impl Block {
             Content::Plain { headers, .. } => headers[index].shape(),
             Content::Recorded { held, .. } => held.shape(index),
         }
+    }
+
+    /// Line `index`'s bytes in `view` and shape, from one index.
+    pub(super) fn line<'a>(&self, view: &BlockView<'a>, index: usize) -> (Encoded<'a>, Shape) {
+        (view.line(index), self.shape(index))
     }
 
     /// Line `index`'s current rows, only for held `index` in `self.front..self.end`.

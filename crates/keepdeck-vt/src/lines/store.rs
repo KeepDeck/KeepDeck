@@ -435,7 +435,8 @@ impl LineStore {
             let bytes = cache.take(block.made, block.source());
             let view = bytes.view();
             for index in indices {
-                let text = LineText::new(view.line(index), block.shape(index));
+                let (line, shape) = block.line(&view, index);
+                let text = LineText::new(line, shape);
                 visit(LineNo(block.number(index)), &text)?;
             }
             ControlFlow::Continue(())
@@ -811,9 +812,10 @@ fn line_rows(cache: &mut Cache, block: &Block, index: usize, width: usize) -> Ve
     let bytes = cache.take(block.made, block.source());
     let view = bytes.view();
     let mut rows = Vec::new();
+    let (line, shape) = block.line(&view, index);
     layout(
-        view.line(index),
-        block.shape(index),
+        line,
+        shape,
         view.palette(),
         width,
         0,
@@ -861,15 +863,8 @@ impl StoredRows<'_> {
             .bytes
             .get_or_insert_with(|| store.cache.peek(block.made, block.source()))
             .view();
-        layout(
-            view.line(index),
-            block.shape(index),
-            view.palette(),
-            self.width,
-            skip,
-            rows,
-            starts,
-        );
+        let (line, shape) = block.line(&view, index);
+        layout(line, shape, view.palette(), self.width, skip, rows, starts);
         self.index += 1;
         if self.index >= block.end {
             self.bytes = None;
