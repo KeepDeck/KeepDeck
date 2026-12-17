@@ -1,9 +1,7 @@
-use std::ops::ControlFlow;
-
 use super::{line_bytes, line_texts, pair_store, scanned_toward, SPILL};
 use crate::lines::pack::unpack_count;
 use crate::lines::tests::{printed, texts};
-use crate::lines::{pack, Closed, LineStore, Scratch, Toward};
+use crate::lines::{pack, Closed, LineStore, Toward};
 use crate::record::prepare_spill;
 use crate::Finished;
 
@@ -631,37 +629,4 @@ fn a_unit_line_cuts_immediately_when_the_prefix_arrival_matches() {
         "older scan prefix"
     );
     store.check().expect("the unit-cut store is valid");
-}
-
-#[test]
-fn scan_with_tail_joins_the_deferred_prefix_with_its_screen_tail() {
-    for state in 0..4 {
-        let mut store = pair_store(2, state);
-        let tail = store.split_last(1).expect("a deferrable boundary");
-        assert_eq!(texts(&tail.rows), ["ij"], "state {state}: tail");
-
-        assert_eq!(
-            scanned_toward(&mut store, 0, Toward::Newer),
-            [(0, "ab".to_string()), (1, "abcdefgh".to_string())],
-            "state {state}: without tail"
-        );
-
-        let mut scratch = Scratch::default();
-        let mut visited = Vec::new();
-        let _ = store.scan_with_tail(
-            0,
-            Toward::Newer,
-            Some((&tail.rows, &mut scratch)),
-            &mut |line, text| {
-                visited.push((line.0, text.text().to_string()));
-                ControlFlow::Continue(())
-            },
-        );
-        assert_eq!(
-            visited,
-            [(0, "ab".to_string()), (1, "abcdefghij".to_string())],
-            "state {state}: with tail"
-        );
-        store.check().expect("the store is valid after the scan");
-    }
 }
