@@ -455,6 +455,68 @@ fn evict_all_drops_the_record_and_cache() {
 }
 
 #[test]
+fn close_frame_without_same_drops_the_record_and_keeps_the_plain_block() {
+    let mut store = store_of(300);
+    pack_all(&mut store);
+    let reserve = Reserve {
+        session: 11,
+        generation: 12,
+        id: 13,
+    };
+    let (job, receipt) = store_issued(&mut store, reserve, 0);
+    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
+    drop(job);
+    assert!(recorded_of(&store.blocks[0]).is_some());
+    assert!(recorded_of(&store.blocks[1]).is_none());
+    let plain_made = store.blocks[1].made;
+
+    let (made, bytes) = filled_cache(&mut store);
+    store.set_aside(300);
+    for (number, row) in (300..=310).zip((9250..=9255).chain(256..=260)) {
+        store.push(&[row_of(row)], number, None);
+    }
+    assert_eq!(
+        store.close_frame(10),
+        Closed::Matched {
+            next: 300,
+            changed: (250..=255).map(LineNo).collect(),
+        }
+    );
+    assert_eq!(store.first(), Some(250));
+    assert_eq!(store.lines(), 11);
+    for line in 0..300 {
+        assert_eq!(
+            store.holds(line),
+            (250..=260).contains(&line),
+            "holds {line}"
+        );
+    }
+    let expected: Vec<(u64, String)> = (250..=255)
+        .map(|number| (number, format!("{:04}", 9250 + number - 250)))
+        .chain((256..=260).map(|number| (number, format!("{:04}", number))))
+        .collect();
+    assert_eq!(line_texts(&store, 4), expected);
+
+    assert_old_block_gone(&store, made);
+    assert_cache_forgotten(&store, made, &bytes);
+    let kept = store
+        .blocks
+        .iter()
+        .find(|block| block.made == plain_made)
+        .expect("the plain block is kept");
+    assert_eq!((kept.base, kept.front, kept.end), (256, 0, 5));
+    assert_eq!(
+        store
+            .blocks
+            .iter()
+            .filter(|block| block.made == plain_made)
+            .count(),
+        1
+    );
+    store.check().expect("the rewritten store is valid");
+}
+
+#[test]
 fn close_frame_rewrite_drops_the_record() {
     let (store, _saved) = close_reprinted_run(Some(15));
     assert!(!store.blocks.is_empty());
