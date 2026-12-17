@@ -3,7 +3,9 @@
 //! never around file I/O, joins or cleanup. A late success after shutdown is
 //! closed in the same background thread without publication.
 
-use std::path::PathBuf;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::history_dir::{self, HistoryClose, HistoryDir};
@@ -72,7 +74,10 @@ impl HistoryOwner {
         }
         let owner = self.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || {
-            let prepared = HistoryDir::create(&root);
+            let prepared = match ensure_parent_dirs(&root) {
+                Ok(()) => HistoryDir::create(&root),
+                Err(error) => Err(history_dir::Error::Io(error)),
+            };
             owner.finish_prepare(prepared);
         });
     }
@@ -165,6 +170,65 @@ fn isolated_root() -> PathBuf {
     {
         history_dir::default_root()
     }
+}
+
+/// Ensure the parent directory of `root` exists before the strict root
+/// creation. Missing components are made owner-only; existing components
+/// keep their permissions and must be directories (never followed links).
+/// Concurrent creators may race on the same component and simply accept the
+/// other creator's directory.
+fn ensure_parent_dirs(root: &Path) -> io::Result<()> {
+    let Some(parent) = root.parent() else {
+        return Ok(());
+    };
+    if parent.as_os_str().is_empty() {
+        return Ok(());
+    }
+    let mut missing = Vec::new();
+    let mut at = parent;
+    loop {
+        match fs::symlink_metadata(at) {
+            Ok(meta) => {
+                if !meta.file_type().is_dir() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        "history parent is not a directory",
+                    ));
+                }
+                break;
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                missing.push(at.to_path_buf());
+                match at.parent() {
+                    Some(up) if !up.as_os_str().is_empty() => at = up,
+                    _ => break,
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    for dir in missing.into_iter().rev() {
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        match builder.create(&dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                let meta = fs::symlink_metadata(&dir)?;
+                if !meta.file_type().is_dir() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        "history parent is not a directory",
+                    ));
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 /// Closes a directory outside any state lock and records its outcome without
