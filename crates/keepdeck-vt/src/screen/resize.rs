@@ -1,12 +1,13 @@
 //! A size change (xterm's `Buffer.resize`, `common/buffer/Buffer.ts:150-265`):
 //! the height goes through the history, the width through the reflow (the
-//! main buffer) or a cut (the alternate one). On a growing width or height
-//! the main buffer's newest stored lines come back to the ring first, as
-//! many as the screen has rows, so the screen can grow into them; when the
-//! width narrows without growing, closed history stays in the store and
-//! only a continuation chain into the ring comes back. When only the
-//! height shrinks at the same width, no stored lines come back either. The
-//! lines above the screen go back to the store after.
+//! main buffer) or a cut (the alternate one). On a growing height the main
+//! buffer's newest stored lines come back to the ring first, as many as the
+//! screen has rows, so the screen can grow into them; when the width changes
+//! without growing, only a continuation chain into the ring comes back
+//! before reflow, and a widening takes whole stored lines after it only for
+//! the rows it lacks. When only the height shrinks at the same width, no
+//! stored lines come back either. The lines above the screen go back to the
+//! store after.
 
 use super::Screen;
 use crate::{Cell, Row};
@@ -20,11 +21,12 @@ impl Screen {
         self.close_frame();
         // The saved row as an index into the ring, so it moves with its line.
         let mut saved = self.history() + self.saved.row;
-        let narrow = cols < old_cols && rows <= old_rows;
-        let arrivals = if cols == old_cols && rows < old_rows {
+        let chain = cols != old_cols && rows <= old_rows;
+        let widen = cols > old_cols && rows <= old_rows;
+        let mut arrivals = if cols == old_cols && rows < old_rows {
             Vec::new()
         } else {
-            self.pull_back(rows, &mut saved, narrow)
+            self.pull_back(rows, &mut saved, chain)
         };
         if cols > old_cols {
             for row in &mut self.ring.lines {
@@ -76,9 +78,31 @@ impl Screen {
         self.saved.x = self.saved.x.min(cols - 1);
         self.top = 0;
         self.bottom = rows - 1;
-        if self.store.is_some() {
-            self.reflow(old_cols, cols, rows, &mut saved);
+        let larger = if self.store.is_some() {
+            self.reflow(old_cols, cols, rows, &mut saved)
+        } else {
+            Default::default()
+        };
+        let missing = if widen {
+            if larger.need > 0 {
+                if let Some(store) = &mut self.store {
+                    store.set_width(cols);
+                }
+                let obtained = self.pull_needed(larger.need, &mut saved, &mut arrivals);
+                larger.need.saturating_sub(obtained)
+            } else {
+                0
+            }
+        } else {
+            larger.need
+        };
+        for _ in 0..missing {
+            self.y = self.y.saturating_sub(1);
+            if self.ring.lines.len() < rows {
+                self.ring.lines.push_back(Row::new(cols, &null, false));
+            }
         }
+        saved = saved.saturating_sub(larger.removed);
         if cols < old_cols {
             for row in &mut self.ring.lines {
                 row.resize(cols, &null);

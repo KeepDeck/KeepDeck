@@ -41,6 +41,37 @@ fn widening_pulls_history_down_and_keeps_the_cursor_row() {
 }
 
 #[test]
+fn widening_after_narrowing_keeps_closed_history_and_visible_rows() {
+    let mut input = vec![b'x'; 1024];
+    input.extend_from_slice(b"\r\nY\r\ni\r\nj");
+    let mut em = screen(1024, 2, 2, &input);
+    assert_eq!(screen_text(&em), ["i", "j"]);
+
+    em.resize(2, 2);
+    em.resize(3, 2);
+    assert_eq!(em.view().first(), LineNo(0));
+    assert_eq!(em.view().visible_start(), 343);
+    assert_eq!(screen_text(&em), ["i", "j"]);
+    let mut expected = vec!["xxx".to_string(); 341];
+    expected.push("x".to_string());
+    expected.extend(["Y", "i", "j"].map(str::to_string));
+    assert_eq!(held_texts(&em), expected);
+
+    em.resize(1024, 2);
+    assert_eq!(em.view().first(), LineNo(0));
+    assert_eq!(screen_text(&em), ["i", "j"]);
+    assert_eq!(
+        held_texts(&em),
+        vec![
+            "x".repeat(1024),
+            "Y".to_string(),
+            "i".to_string(),
+            "j".to_string()
+        ]
+    );
+}
+
+#[test]
 fn narrowing_rewraps_the_lines_it_popped() {
     // With no history, each row a line gains moves the cursor down and pops
     // the last line (Buffer.ts:441-448). `CircularList.pop` only lowers the

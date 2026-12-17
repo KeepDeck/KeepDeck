@@ -10,45 +10,49 @@ use super::Screen;
 use crate::lines::wrapped_len;
 use crate::{Cell, Row};
 
+#[derive(Default)]
+pub(super) struct Larger {
+    pub(super) removed: usize,
+    pub(super) need: usize,
+}
+
 impl Screen {
     /// Rewraps the held lines from `old_cols` to `cols` columns; the height
     /// is already `rows`, the lines still `old_cols` wide when narrowing.
     /// `saved`, the saved cursor's ring index, moves with its line.
-    pub(super) fn reflow(&mut self, old_cols: usize, cols: usize, rows: usize, saved: &mut usize) {
+    pub(super) fn reflow(
+        &mut self,
+        old_cols: usize,
+        cols: usize,
+        rows: usize,
+        saved: &mut usize,
+    ) -> Larger {
         if cols > old_cols {
-            self.reflow_larger(old_cols, cols, rows, saved);
+            self.reflow_larger(old_cols, cols)
         } else if cols < old_cols {
             self.reflow_smaller(old_cols, cols, rows, saved);
+            Larger::default()
+        } else {
+            Larger::default()
         }
     }
 
     /// `_reflowLarger`: wrapped lines rejoin and the rows they no longer need
-    /// go.
-    fn reflow_larger(&mut self, old_cols: usize, cols: usize, rows: usize, saved: &mut usize) {
-        let cursor = self.history() + self.y;
-        let mut ybase = self.history();
+    /// go. Returns the rows removed and how many were past the ring's rows
+    /// above the screen.
+    fn reflow_larger(&mut self, old_cols: usize, cols: usize) -> Larger {
+        let ybase = self.history();
+        let cursor = ybase + self.y;
         let to_remove = self.lines_to_remove(old_cols, cols, cursor);
         let mut removed = 0;
         for &(start, count) in to_remove.iter().rev() {
             self.ring.lines.drain(start..start + count);
             removed += count;
         }
-        if removed == 0 {
-            return;
+        Larger {
+            removed,
+            need: removed.saturating_sub(ybase),
         }
-        // `_reflowLargerAdjustViewport`.
-        let null = Cell::default();
-        for _ in 0..removed {
-            if ybase == 0 {
-                self.y = self.y.saturating_sub(1);
-                if self.ring.lines.len() < rows {
-                    self.ring.lines.push_back(Row::new(cols, &null, false));
-                }
-            } else {
-                ybase -= 1;
-            }
-        }
-        *saved = saved.saturating_sub(removed);
     }
 
     /// `reflowLargerGetLinesToRemove`: rejoins every wrapped line but the

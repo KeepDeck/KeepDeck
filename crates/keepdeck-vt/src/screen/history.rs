@@ -11,8 +11,8 @@ use std::ops::{ControlFlow, Range};
 
 use super::Screen;
 use crate::lines::{
-    given_len, Closed, Finished, LineStore, LineText, Receipt, Refusal, Reserve, Scratch, SpillJob,
-    PIECE,
+    given_len, Closed, Finished, LineStore, LineText, Pulled, Receipt, Refusal, Reserve, Scratch,
+    SpillJob, PIECE,
 };
 use crate::{Cell, LineNo, PackJob, Packed, Row, RowId, ShownRow, Toward};
 
@@ -202,23 +202,23 @@ impl Screen {
     /// Before a resize that changes the width or grows the screen: the
     /// newest stored lines, at most as many as the screen has rows, come
     /// back to the ring at the width they are laid out at, to be reflowed
-    /// with it; `saved`, a ring index, moves down with the ring. When the
-    /// width narrows without growing, only the continuation chain into the
-    /// ring's first row comes back and the closed history stays in the
-    /// store. It is not called when only the height shrinks at the same
-    /// width. Returns the rows each pulled line counts against the limit,
-    /// by number.
+    /// with it; `saved`, a ring index, moves down with the ring. When
+    /// `continuation_only`, only the continuation chain into the ring's
+    /// first row comes back and the closed history stays in the store. It
+    /// is not called when only the height shrinks at the same width.
+    /// Returns the rows each pulled line counts against the limit, by
+    /// number.
     pub(super) fn pull_back(
         &mut self,
         rows: usize,
         saved: &mut usize,
-        narrow: bool,
+        continuation_only: bool,
     ) -> Vec<Arrival> {
         let Some(store) = &mut self.store else {
             return Vec::new();
         };
         let mut pulled = Vec::new();
-        if narrow {
+        if continuation_only {
             if self.ring.lines[0].wrapped() {
                 for _ in 0..store.lines().min(rows) {
                     let Some(line) = store.pull() else {
@@ -236,12 +236,52 @@ impl Screen {
                 pulled.extend(store.pull());
             }
         }
+        self.adopt_pulled(pulled, saved).0
+    }
+
+    /// Takes whole lines from the store's tail until they give at least
+    /// `need` rows at its current width, above the ring. Adds their rows to
+    /// `saved`; their arrivals go before the older-numbered ones already in
+    /// `arrivals`. Returns the rows actually taken.
+    pub(super) fn pull_needed(
+        &mut self,
+        need: usize,
+        saved: &mut usize,
+        arrivals: &mut Vec<Arrival>,
+    ) -> usize {
+        let Some(store) = &mut self.store else {
+            return 0;
+        };
+        let mut pulled = Vec::new();
+        let mut rows = 0;
+        while rows < need {
+            let Some(line) = store.pull() else {
+                break;
+            };
+            rows += line.rows.len();
+            pulled.push(line);
+        }
+        let (earlier, obtained) = self.adopt_pulled(pulled, saved);
+        if !earlier.is_empty() {
+            let mut merged = earlier;
+            merged.append(arrivals);
+            *arrivals = merged;
+        }
+        obtained
+    }
+
+    /// Fronts the ring with lines `pulled` newest first, and counts their
+    /// rows in `saved`. The pulled lines and the ring keep their numbers
+    /// only if each follows the one before and stays a line of its own.
+    fn adopt_pulled(
+        &mut self,
+        mut pulled: Vec<Pulled>,
+        saved: &mut usize,
+    ) -> (Vec<Arrival>, usize) {
         if pulled.is_empty() {
-            return Vec::new();
+            return (Vec::new(), 0);
         }
         pulled.reverse();
-        // The pulled lines and the ring keep their numbers only if each
-        // follows the one before and stays a line of its own.
         let keeps = pulled
             .windows(2)
             .all(|pair| pair[1].number == pair[0].number + 1)
@@ -264,7 +304,10 @@ impl Screen {
         self.base = if keeps {
             pulled[0].number
         } else {
-            store.high().max(self.base)
+            self.store
+                .as_ref()
+                .map_or(self.base, |store| store.high())
+                .max(self.base)
         };
         let mut count = 0;
         for line in pulled.into_iter().rev() {
@@ -274,7 +317,7 @@ impl Screen {
             }
         }
         *saved += count;
-        arrivals
+        (arrivals, count)
     }
 
     /// After a resize: the store lays its lines out at the new width and the
