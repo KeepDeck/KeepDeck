@@ -20,6 +20,8 @@ pub mod macos;
 pub mod packer;
 pub mod paint;
 pub(crate) mod render_loop;
+#[allow(dead_code)]
+pub(crate) mod spill_file;
 pub mod terminals;
 
 /// Now, on the clock the window's events are timed by: the system's uptime
