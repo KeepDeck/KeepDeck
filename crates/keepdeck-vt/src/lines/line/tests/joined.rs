@@ -531,3 +531,70 @@ fn encode_parts_exhausts_a_one_cell_empty_prefix_without_writing_style() {
         });
     }
 }
+
+#[test]
+fn scratch_reuses_its_buffers_for_plain_joined_and_short_lines() {
+    let first_rows = printed(b"a\x1b[3Cb", 6, 20);
+    let mut scratch = Scratch::default();
+    {
+        let first = scratch.text(&first_rows);
+        assert_eq!(first.text(), "a   b");
+        assert!(!first.continues());
+        assert_eq!(first.layout, [1, 0, 3].as_slice());
+    }
+
+    let screen = printed(b"ab\x1b[3Ccd", 8, 20);
+    let tail = printed("中d".as_bytes(), 4, 20);
+    assert_eq!(tail.len(), 1);
+    let tail = Row::of(tail[0].cells().to_vec(), true);
+    with_encoded(&screen, |_, line, shape, palette| {
+        assert_eq!(shape.width(), 8);
+        let (_, text) = scratch.read_parts(
+            Some((line, LinePrefix::new(shape, 4), palette)),
+            std::slice::from_ref(&tail),
+            1,
+        );
+        assert_eq!(text.text(), "ab 中d");
+        assert!(!text.continues());
+        assert_eq!(text.layout, [2, 0, 1, 1, 3, 1, 0, 0, 2, 2].as_slice());
+        assert_eq!(
+            text.clusters()
+                .map(|cluster| (cluster.bytes, cluster.cells))
+                .collect::<Vec<_>>(),
+            vec![
+                (0..1, 0..1),
+                (1..2, 1..2),
+                (2..3, 2..3),
+                (3..6, 3..5),
+                (6..7, 5..6),
+            ]
+        );
+        assert_eq!(
+            (text.cell_at(3), text.cell_at(4), text.cell_at(5)),
+            (3, 3, 3)
+        );
+        assert_eq!(text.cell_at(6), 5);
+        assert_eq!(text.cell_at(7), 6);
+        assert_eq!((text.byte_at(3), text.byte_at(4)), (3, 3));
+        assert_eq!(text.byte_at(5), 6);
+        assert_eq!(text.byte_at(6), 7);
+    });
+
+    let short = scratch.text(&printed(b"xy", 4, 20));
+    assert_eq!(short.text(), "xy");
+    assert!(!short.continues());
+    assert!(
+        short.layout.is_empty(),
+        "GAP or UNIT leaked into the short line: {:?}",
+        short.layout
+    );
+    assert_eq!(
+        short
+            .clusters()
+            .map(|cluster| (cluster.bytes, cluster.cells))
+            .collect::<Vec<_>>(),
+        vec![(0..1, 0..1), (1..2, 1..2)]
+    );
+    assert_eq!((short.byte_at(1), short.cell_at(1)), (1, 1));
+    assert_eq!((short.byte_at(2), short.cell_at(2)), (2, 2));
+}
