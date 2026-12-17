@@ -40,6 +40,8 @@ pub(crate) enum WriteError {
         cleanup: io::Error,
         bytes: u64,
     },
+    /// The owning directory has started or completed closing.
+    Closed,
 }
 
 struct CountedWriter<'a> {

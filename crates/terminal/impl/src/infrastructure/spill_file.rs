@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
+use std::ops::Bound::{Excluded, Unbounded};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
@@ -108,6 +109,30 @@ pub(crate) enum Removal {
     Removed,
 }
 
+/// The lifecycle of one SpillDir. Once closing starts it never accepts new
+/// writes or reads again, and Closed performs no further path operations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lifecycle {
+    Open,
+    Closing,
+    Closed,
+}
+
+impl Default for Lifecycle {
+    fn default() -> Self {
+        Self::Open
+    }
+}
+
+/// The outcome of one explicit close attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CloseOutcome {
+    /// All records and the session directory are gone.
+    Closed,
+    /// At least one read hold still keeps a record in place.
+    Held,
+}
+
 /// One complete registered record: its file, active read holds, and whether
 /// the last fragment has asked for removal.
 struct Registered {
@@ -136,6 +161,7 @@ enum Record {
 struct Registry {
     records: BTreeMap<FileKey, Record>,
     bytes: u64,
+    lifecycle: Lifecycle,
 }
 
 enum ReadRelease {
@@ -266,11 +292,17 @@ impl SpillDir {
     /// available only for retry by `remove`.
     pub(crate) fn write(&mut self, prepared: &PreparedSpill<'_>) -> Result<(), WriteError> {
         let key = FileKey::from(prepared.reserve());
-        if self.lock().records.contains_key(&key) {
-            return Err(WriteError::Refused(Error::Io(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "spill record is already registered",
-            ))));
+        {
+            let registry = self.lock();
+            if registry.lifecycle != Lifecycle::Open {
+                return Err(WriteError::Closed);
+            }
+            if registry.records.contains_key(&key) {
+                return Err(WriteError::Refused(Error::Io(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "spill record is already registered",
+                ))));
+            }
         }
         match write::attempt(self, prepared) {
             write::Attempt::Written(file) => {
@@ -323,6 +355,12 @@ impl SpillDir {
         }
         let key = FileKey::from(reserve);
         let mut registry = self.lock();
+        if registry.lifecycle != Lifecycle::Open {
+            return Err(Error::Io(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "spill session is not open",
+            )));
+        }
         let Some(Record::Complete(entry)) = registry.records.get_mut(&key) else {
             return Err(Error::Record(record::Error::WrongRecord));
         };
@@ -363,6 +401,62 @@ impl SpillDir {
             return Err(Error::WrongReserve);
         }
         self.lock().request_remove(FileKey::from(reserve))
+    }
+
+    /// Irreversibly stops new writes and reads, marks every record for
+    /// removal, removes the unheld ones through the existing removal path,
+    /// and removes this session's empty directory once no records remain.
+    /// An error leaves the directory closable for another explicit attempt;
+    /// a closed directory never touches its path again.
+    pub(crate) fn close(&mut self) -> Result<CloseOutcome, Error> {
+        {
+            let mut registry = self.lock();
+            match registry.lifecycle {
+                Lifecycle::Closed => return Ok(CloseOutcome::Closed),
+                Lifecycle::Open => registry.lifecycle = Lifecycle::Closing,
+                Lifecycle::Closing => {}
+            }
+        }
+
+        let mut first_error: Option<Error> = None;
+        let mut cursor: Option<FileKey> = None;
+        loop {
+            let found = {
+                let mut registry = self.lock();
+                let next = match cursor {
+                    None => registry.records.keys().next().copied(),
+                    Some(after) => registry
+                        .records
+                        .range((Excluded(after), Unbounded))
+                        .next()
+                        .map(|(key, _)| *key),
+                };
+                next.map(|key| (key, registry.request_remove(key)))
+            };
+            let Some((key, result)) = found else {
+                break;
+            };
+            cursor = Some(key);
+            if let Err(error) = result {
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+            }
+        }
+
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        if !self.lock().records.is_empty() {
+            return Ok(CloseOutcome::Held);
+        }
+        match fs::remove_dir(&self.path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(Error::Io(error)),
+        }
+        self.lock().lifecycle = Lifecycle::Closed;
+        Ok(CloseOutcome::Closed)
     }
 
     /// How many records are registered in this directory.
