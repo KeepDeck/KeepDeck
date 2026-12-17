@@ -238,19 +238,33 @@ impl Screen {
         self.adopt_pulled(pulled, saved).0
     }
 
-    /// Takes whole lines from the store's tail until they give at least
-    /// `need` rows at its current width, above the ring. Adds their rows to
-    /// `saved`; returns the pulled lines' arrivals in order and the rows
-    /// actually taken. On every call path no arrivals were pulled before
-    /// this: a continuation-only pull keeps none, and height growth pulls
-    /// from the store only here.
-    pub(super) fn pull_needed(&mut self, need: usize, saved: &mut usize) -> (Vec<Arrival>, usize) {
+    /// Takes lines from the store's tail until they give at least `need`
+    /// rows at its current width, above the ring. When `partial` (a height
+    /// growth at the same width), a last line taller than the remaining need
+    /// is split at an item boundary, keeping its head in the store and
+    /// returning only its tail rows. Adds their rows to `saved`; returns the
+    /// pulled lines' arrivals in order and the rows actually taken. On every
+    /// call path no arrivals were pulled before this: a continuation-only
+    /// pull keeps none, and height growth pulls from the store only here.
+    pub(super) fn pull_needed(
+        &mut self,
+        need: usize,
+        saved: &mut usize,
+        partial: bool,
+    ) -> (Vec<Arrival>, usize) {
         let Some(store) = &mut self.store else {
             return (Vec::new(), 0);
         };
         let mut pulled = Vec::new();
         let mut rows = 0;
         while rows < need {
+            if partial {
+                let remaining = need - rows;
+                if let Some(tail) = store.split_last(remaining) {
+                    pulled.push(tail);
+                    break;
+                }
+            }
             let Some(line) = store.pull() else {
                 break;
             };
@@ -271,10 +285,12 @@ impl Screen {
         if pulled.is_empty() {
             return (Vec::new(), 0);
         }
+        let split = pulled.iter().any(|line| line.arrival.is_none());
         pulled.reverse();
-        let keeps = pulled
-            .windows(2)
-            .all(|pair| pair[1].number == pair[0].number + 1)
+        let keeps = !split
+            && pulled
+                .windows(2)
+                .all(|pair| pair[1].number == pair[0].number + 1)
             && pulled
                 .last()
                 .is_some_and(|last| last.number + 1 == self.base)
@@ -285,7 +301,7 @@ impl Screen {
                 .iter()
                 .map(|line| Arrival {
                     line: line.number,
-                    rows: line.arrival,
+                    rows: line.arrival.expect("a whole pulled line has its arrival"),
                 })
                 .collect()
         } else {
@@ -299,6 +315,9 @@ impl Screen {
                 .map_or(self.base, |store| store.high())
                 .max(self.base)
         };
+        if split {
+            self.renumbered = true;
+        }
         let mut count = 0;
         for line in pulled.into_iter().rev() {
             count += line.rows.len();

@@ -78,8 +78,8 @@ fn confirmed_control_survives_width_change_and_partial_pull() {
         .expect("a line is pulled from the accepted store");
     assert_eq!(left.number, 255);
     assert_eq!(right.number, 255);
-    assert_eq!(left.arrival, 2);
-    assert_eq!(right.arrival, 2);
+    assert_eq!(left.arrival, Some(2));
+    assert_eq!(right.arrival, Some(2));
     assert_eq!(left.rows.len(), 1);
     assert_eq!(right.rows.len(), 1);
     assert_same_rows(&left.rows, &right.rows, "pulled LAST");
@@ -134,8 +134,8 @@ fn confirmed_control_survives_width_change_and_partial_pull() {
     let right = accepted.pull().expect("line 254 is pulled from accepted");
     assert_eq!(left.number, 254);
     assert_eq!(right.number, 254);
-    assert_eq!(left.arrival, 2);
-    assert_eq!(right.arrival, 2);
+    assert_eq!(left.arrival, Some(2));
+    assert_eq!(right.arrival, Some(2));
     assert_eq!(left.rows.len(), 3);
     assert_eq!(right.rows.len(), 3);
     assert_same_rows(&left.rows, &right.rows, "pulled ijklmn");
@@ -158,8 +158,8 @@ fn confirmed_control_survives_width_change_and_partial_pull() {
     let right = accepted.pull().expect("line 253 is pulled from accepted");
     assert_eq!(left.number, 253);
     assert_eq!(right.number, 253);
-    assert_eq!(left.arrival, 2);
-    assert_eq!(right.arrival, 2);
+    assert_eq!(left.arrival, Some(2));
+    assert_eq!(right.arrival, Some(2));
     assert_eq!(left.rows.len(), 1);
     assert_eq!(right.rows.len(), 1);
     assert_same_rows(&left.rows, &right.rows, "pulled x");

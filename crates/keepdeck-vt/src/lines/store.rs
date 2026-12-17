@@ -11,12 +11,13 @@ use std::collections::VecDeque;
 use std::ops::{ControlFlow, Range};
 
 use super::block::{count_line, Block, Counted, Input};
-use super::line::{layout, rows_at, LinePrefix, LineText};
+use super::line::{layout, LinePrefix, LineText};
 use super::pack::{Cache, PackJob, Packed, Unpacked};
 use super::reconcile::{reconcile_streaming, Fate, PendingHashes};
 use super::{LineNo, Toward};
 use crate::Row;
 
+mod partial;
 mod spill;
 use spill::Spill;
 pub use spill::{Finished, Receipt, Refusal, Reserve, SpillJob};
@@ -99,7 +100,8 @@ pub(crate) struct Pulled {
     pub(crate) number: u64,
     /// Its rows at the store's width.
     pub(crate) rows: Vec<Row>,
-    pub(crate) arrival: u32,
+    /// Its arrival rows when it is a whole line; a split tail has none.
+    pub(crate) arrival: Option<u32>,
 }
 
 /// What closing a frame did.
@@ -221,11 +223,7 @@ impl LineStore {
                     let (line, shape) = source.line(&view, index);
                     let palette = view.palette();
                     let prefix = LinePrefix::new(shape, end);
-                    let arrival = if end < shape.cells() {
-                        arrival.min(rows_at(prefix, line.layout, usize::from(shape.width())))
-                    } else {
-                        arrival
-                    };
+                    let arrival = partial::capped_arrival(shape, line.layout, end, arrival);
                     block.push_line(
                         Input::Stored {
                             line,
@@ -318,7 +316,7 @@ impl LineStore {
         Some(Pulled {
             number,
             rows,
-            arrival,
+            arrival: Some(arrival),
         })
     }
 

@@ -114,8 +114,8 @@ fn recorded_small_stores_all_original_heights_across_pull_and_fit() {
     let right = accepted.pull().expect("accepted pulls line 255");
     assert_eq!(left.number, 255);
     assert_eq!(right.number, 255);
-    assert_eq!(left.arrival, 200);
-    assert_eq!(right.arrival, 200);
+    assert_eq!(left.arrival, Some(200));
+    assert_eq!(right.arrival, Some(200));
     assert_eq!(left.rows.len(), 100);
     assert_eq!(right.rows.len(), 100);
     assert_same_rows(&left.rows, &right.rows, "pulled line 255");
@@ -155,8 +155,8 @@ fn recorded_small_stores_all_original_heights_across_pull_and_fit() {
     let right = accepted.pull().expect("accepted pulls line 254");
     assert_eq!(left.number, 254);
     assert_eq!(right.number, 254);
-    assert_eq!(left.arrival, 3);
-    assert_eq!(right.arrival, 3);
+    assert_eq!(left.arrival, Some(3));
+    assert_eq!(right.arrival, Some(3));
     assert_eq!(left.rows.len(), 2);
     assert_eq!(right.rows.len(), 2);
     assert_same_rows(&left.rows, &right.rows, "pulled line 254");

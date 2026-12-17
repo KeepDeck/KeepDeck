@@ -105,7 +105,7 @@ impl Screen {
             if let Some(store) = &mut self.store {
                 store.set_width(cols);
             }
-            let (pulled_arrivals, obtained) = self.pull_needed(need, &mut saved);
+            let (pulled_arrivals, obtained) = self.pull_needed(need, &mut saved, grow_height);
             arrivals = pulled_arrivals;
             need.saturating_sub(obtained)
         } else {

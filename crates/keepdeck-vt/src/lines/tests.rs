@@ -241,7 +241,7 @@ impl Pair {
                         break;
                     };
                     assert_eq!(pulled.number, line.number);
-                    assert_eq!(pulled.arrival, line.arrival);
+                    assert_eq!(pulled.arrival, Some(line.arrival));
                     assert_rows(
                         &pulled.rows,
                         &reference::layout(&line.rows, self.reference.width),
@@ -949,9 +949,9 @@ fn the_last_block_reads_the_same_closed_packed_and_recorded() {
         expected.extend((0..24).map(|v| format!("v{v:02}")));
         assert_eq!(texts(&screen), expected, "{state:?} screen after growth");
         assert_eq!(cursor, (24, 3), "{state:?} cursor after growth");
-        println!(
-            "{state:?} after growth: first={post_first} FIRST={first_present} visible_start={post_visible}"
-        );
+        assert_eq!(post_first, 0, "{state:?} first after growth");
+        assert!(first_present, "{state:?} FIRST after growth");
+        assert_eq!(post_visible, 10_016, "{state:?} visible_start after growth");
     }
 }
 
