@@ -107,6 +107,7 @@ fn lengths_lines_and_overflow_are_checked_before_slicing() {
     let shapes = |index: usize| [1_u32, 1].get(index).copied().map(shape);
     assert_eq!(check_sections(&base, 2, shapes), Ok(()));
     assert_eq!(check_sections(&base, 1, shapes), Err(SectionError::Lines));
+    assert_eq!(check_sections(&base, 3, shapes), Err(SectionError::Lines));
 
     for len in 0..base.len() {
         assert_eq!(

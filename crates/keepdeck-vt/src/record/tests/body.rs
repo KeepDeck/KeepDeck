@@ -187,6 +187,56 @@ fn read_body_rejects_lengths_crc_embedded_size_and_prefixes() {
 }
 
 #[test]
+fn read_body_rejects_both_limits_before_other_checks() {
+    let block = real_block();
+    let raw_len = u32::try_from(block.raw.len()).expect("raw length");
+    let packed_len = u32::try_from(block.packed.len()).expect("packed length");
+    assert_eq!(block.prefix.raw_len, raw_len);
+    assert_eq!(block.prefix.packed_len, packed_len);
+
+    let mut oversized_raw = block.packed.clone();
+    oversized_raw[..4].copy_from_slice(&(MAX_RAW_LEN + 1).to_le_bytes());
+    let oversized_prefix = Prefix {
+        raw_len: MAX_RAW_LEN + 1,
+        body_crc: crc32fast::hash(&oversized_raw),
+        ..block.prefix
+    };
+    assert_eq!(
+        u32::from_le_bytes(
+            oversized_raw[..4]
+                .try_into()
+                .expect("an embedded raw length")
+        ),
+        oversized_prefix.raw_len
+    );
+    assert_eq!(
+        usize::try_from(oversized_prefix.packed_len).expect("packed length"),
+        oversized_raw.len()
+    );
+    assert_eq!(
+        read_pair(&block.geometry, &oversized_prefix, &oversized_raw),
+        Err(Error::Size)
+    );
+
+    let four = raw_len.to_le_bytes();
+    let four_prefix = Prefix {
+        packed_len: 4,
+        body_crc: crc32fast::hash(&four),
+        ..block.prefix
+    };
+    assert!(raw_len <= MAX_RAW_LEN, "the raw length is acceptable");
+    assert_eq!(
+        usize::try_from(four_prefix.packed_len).expect("packed length"),
+        four.len()
+    );
+    assert_eq!(u32::from_le_bytes(four), four_prefix.raw_len);
+    assert_eq!(
+        read_pair(&block.geometry, &four_prefix, &four),
+        Err(Error::Size)
+    );
+}
+
+#[test]
 fn read_body_rejects_bad_streams_and_wrong_output_lengths() {
     let block = real_block();
     let packed = &block.packed;
