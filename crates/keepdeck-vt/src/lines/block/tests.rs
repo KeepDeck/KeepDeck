@@ -114,9 +114,18 @@ pub(in crate::lines) enum Corruption {
     ShortenHashes,
     ShortenArrivals,
     ShortenHeldLines,
+    ShiftHeldStart,
+    OverflowHeldStart,
     EnlargeDescriptorLines,
     ExtendEnd,
     MarkRefused,
+}
+
+fn shorten<T>(items: &mut Box<[T]>, what: &str) {
+    let mut shortened = std::mem::take(items).into_vec();
+    assert!(shortened.len() > 1, "{what}");
+    shortened.pop();
+    *items = shortened.into_boxed_slice();
 }
 
 pub(in crate::lines) fn corrupt(block: &mut Block, corruption: Corruption) {
@@ -126,10 +135,7 @@ pub(in crate::lines) fn corrupt(block: &mut Block, corruption: Corruption) {
                 panic!("the block has a record");
             };
             let index = Arc::get_mut(index).expect("the block holds its index alone");
-            let mut hashes = std::mem::take(&mut index.hashes).into_vec();
-            assert!(hashes.len() > 1, "the hashes stay non-empty");
-            hashes.pop();
-            index.hashes = hashes.into_boxed_slice();
+            shorten(&mut index.hashes, "the hashes stay non-empty");
         }
         Corruption::ShortenArrivals => {
             let super::Content::Recorded { index, .. } = &mut block.content else {
@@ -141,16 +147,10 @@ pub(in crate::lines) fn corrupt(block: &mut Block, corruption: Corruption) {
                     panic!("the block stores an arrival array");
                 }
                 super::recorded::Arrival::Small(arrivals) => {
-                    let mut shortened = std::mem::take(arrivals).into_vec();
-                    assert!(shortened.len() > 1, "the arrivals stay non-empty");
-                    shortened.pop();
-                    *arrivals = shortened.into_boxed_slice();
+                    shorten(arrivals, "the arrivals stay non-empty");
                 }
                 super::recorded::Arrival::Words(arrivals) => {
-                    let mut shortened = std::mem::take(arrivals).into_vec();
-                    assert!(shortened.len() > 1, "the arrivals stay non-empty");
-                    shortened.pop();
-                    *arrivals = shortened.into_boxed_slice();
+                    shorten(arrivals, "the arrivals stay non-empty");
                 }
             }
         }
@@ -158,10 +158,20 @@ pub(in crate::lines) fn corrupt(block: &mut Block, corruption: Corruption) {
             let super::Content::Recorded { held, .. } = &mut block.content else {
                 panic!("the block has a record");
             };
-            let mut lines = std::mem::take(&mut held.lines).into_vec();
-            assert!(lines.len() > 1, "the held lines stay non-empty");
-            lines.pop();
-            held.lines = lines.into_boxed_slice();
+            shorten(&mut held.lines, "the held lines stay non-empty");
+        }
+        Corruption::ShiftHeldStart => {
+            let front = block.front;
+            let super::Content::Recorded { held, .. } = &mut block.content else {
+                panic!("the block has a record");
+            };
+            held.start = front + 1;
+        }
+        Corruption::OverflowHeldStart => {
+            let super::Content::Recorded { held, .. } = &mut block.content else {
+                panic!("the block has a record");
+            };
+            held.start = usize::MAX;
         }
         Corruption::EnlargeDescriptorLines => {
             let super::Content::Recorded { index, .. } = &mut block.content else {

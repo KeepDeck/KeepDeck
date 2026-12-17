@@ -304,6 +304,10 @@ fn recorded_arrival_stores_ones_and_small_by_original_index() {
 
 #[test]
 fn recorded_check_rejects_corrupted_lengths_and_bounds() {
+    let overflow = format!(
+        "block 0 holds 0..256 outside held {}+256 of 256",
+        usize::MAX
+    );
     let cases = [
         (
             Corruption::ShortenHashes,
@@ -311,8 +315,13 @@ fn recorded_check_rejects_corrupted_lengths_and_bounds() {
         ),
         (
             Corruption::ShortenHeldLines,
-            "block 0 holds 255 lines of 256",
+            "block 0 holds 0..256 outside held 0+255 of 256",
         ),
+        (
+            Corruption::ShiftHeldStart,
+            "block 0 holds 0..256 outside held 1+256 of 256",
+        ),
+        (Corruption::OverflowHeldStart, overflow.as_str()),
         (
             Corruption::EnlargeDescriptorLines,
             "block 0 has 256 hashes of 257 lines",

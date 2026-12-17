@@ -325,7 +325,7 @@ impl Block {
         debug_assert!(rows <= before);
         match &mut self.content {
             Content::Plain { headers, .. } => headers[index].rows = rows,
-            Content::Recorded { held, .. } => held.lines[index].rows = rows,
+            Content::Recorded { held, .. } => held.set_rows(index, rows),
         }
         self.rows = self.rows - u64::from(before) + u64::from(rows);
         self.other = None;
@@ -465,19 +465,7 @@ impl Block {
                     view.as_ref(),
                 )
             }
-            Content::Recorded { held, .. } => {
-                let Held { packed, lines } = held;
-                let bytes = units.then(|| cache.take(*made, Source::Packed(&packed.bytes)));
-                let view = bytes.as_ref().map(Unpacked::view);
-                recount_lines(
-                    lines[first..last]
-                        .iter_mut()
-                        .map(|line| (line.shape, &mut line.rows)),
-                    first,
-                    width,
-                    view.as_ref(),
-                )
-            }
+            Content::Recorded { held, .. } => held.recount(*made, first, last, width, cache, units),
         };
         *block_rows = total;
         total
@@ -489,9 +477,7 @@ impl Block {
             Content::Plain { headers, .. } => headers[self.front..self.end]
                 .iter()
                 .any(|header| header.shape().has_unit()),
-            Content::Recorded { held, .. } => held.lines[self.front..self.end]
-                .iter()
-                .any(|line| line.shape.has_unit()),
+            Content::Recorded { held, .. } => held.has_units(self.front, self.end),
         }
     }
 
@@ -601,17 +587,23 @@ impl Block {
                         return Err(format!("block {at} has {arrivals} arrivals of {len} lines"));
                     }
                 }
-                if held.lines.len() != len {
-                    return Err(format!(
-                        "block {at} holds {} lines of {len}",
-                        held.lines.len()
-                    ));
-                }
                 if self.front >= self.end || self.end > len {
                     return Err(format!(
                         "block {at} holds {}..{} of {len}",
                         self.front, self.end
                     ));
+                }
+                let held_len = held.lines.len();
+                let record_len = index.len();
+                let outside = format!(
+                    "block {at} holds {}..{} outside held {}+{held_len} of {record_len}",
+                    self.front, self.end, held.start
+                );
+                let Some(held_end) = held.start.checked_add(held_len) else {
+                    return Err(outside);
+                };
+                if held.start > self.front || self.end > held_end || held_end > record_len {
+                    return Err(outside);
                 }
                 if len > BLOCK_LINES {
                     return Err(format!("block {at} has {len} lines"));

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::super::line::{LineHeader, Shape};
-use super::super::pack::Packed;
+use super::super::pack::{Cache, Packed, Source, Unpacked};
 use super::super::{Descriptor, Reserve};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +82,7 @@ impl Arrival {
 pub(super) struct Held {
     pub(super) packed: Arc<Packed>,
     pub(super) lines: Box<[HeldLine]>,
+    pub(super) start: usize,
 }
 
 impl Held {
@@ -94,15 +95,57 @@ impl Held {
             })
             .collect::<Vec<_>>()
             .into_boxed_slice();
-        Self { packed, lines }
+        Self {
+            packed,
+            lines,
+            start: 0,
+        }
+    }
+
+    fn offset(&self, index: usize) -> usize {
+        index - self.start
     }
 
     pub(super) fn shape(&self, index: usize) -> Shape {
-        self.lines[index].shape
+        self.lines[self.offset(index)].shape
     }
 
     pub(super) fn rows(&self, index: usize) -> u32 {
-        self.lines[index].rows
+        self.lines[self.offset(index)].rows
+    }
+
+    pub(super) fn set_rows(&mut self, index: usize, rows: u32) {
+        self.lines[self.offset(index)].rows = rows;
+    }
+
+    pub(super) fn has_units(&self, front: usize, end: usize) -> bool {
+        self.lines[self.offset(front)..self.offset(end)]
+            .iter()
+            .any(|line| line.shape.has_unit())
+    }
+
+    pub(super) fn recount(
+        &mut self,
+        made: u64,
+        first: usize,
+        last: usize,
+        width: usize,
+        cache: &mut Cache,
+        units: bool,
+    ) -> u64 {
+        let start = self.offset(first);
+        let end = self.offset(last);
+        let Self { packed, lines, .. } = self;
+        let bytes = units.then(|| cache.take(made, Source::Packed(&packed.bytes)));
+        let view = bytes.as_ref().map(Unpacked::view);
+        super::recount_lines(
+            lines[start..end]
+                .iter_mut()
+                .map(|line| (line.shape, &mut line.rows)),
+            first,
+            width,
+            view.as_ref(),
+        )
     }
 }
 
