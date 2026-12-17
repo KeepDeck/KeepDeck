@@ -1,6 +1,7 @@
 //! Taking only the tail of the newest held line when a resize needs fewer
 //! rows than that line has at the store's width.
 
+use super::super::block::count_line;
 use super::super::line::{layout, rows_at, LinePrefix, LineText, Shape};
 use super::super::pack::Source;
 use super::{body, Clip, Line, LineStore, Need, Pulled};
@@ -63,17 +64,36 @@ impl LineStore {
             return None;
         }
         let index = block.end - 1;
-        let total_rows = block.rows(index) as usize;
-        if need >= total_rows {
+        let simple = block.simple_max_cells();
+        if simple.is_some_and(|max_cells| width >= max_cells as usize) {
             return None;
         }
-        let skip = u32::try_from(total_rows - need).ok()?;
-        let bytes = match body::take(cache, block) {
-            Ok(bytes) => bytes,
+        let known_rows = if simple.is_some() {
+            None
+        } else {
+            let rows = block.rows(index) as usize;
+            if need >= rows {
+                return None;
+            }
+            Some(rows)
+        };
+        let read = match body::take_block(cache, block) {
+            Ok(read) => read,
             Err(_) => return None,
         };
-        let view = bytes.view();
-        let (line, shape) = block.line(&view, index);
+        let view = read.bytes.view();
+        let (line, shape) = body::line(block, &view, read.shapes, index);
+        let total_rows = match known_rows {
+            Some(rows) => rows,
+            None => {
+                let rows = count_line(shape, shape.cells(), Some(&view), index, width) as usize;
+                if need >= rows {
+                    return None;
+                }
+                rows
+            }
+        };
+        let skip = u32::try_from(total_rows - need).ok()?;
         let mut rows = Vec::new();
         let mut starts = Vec::new();
         layout(
@@ -151,17 +171,37 @@ impl LineStore {
             }
         };
         let mut closed_source = None;
+        let mut sole_source = false;
         let (removed_rows, removed_arrival) = if prefix.is_some() {
             self.blocks.back_mut()?.drop_back()
         } else {
             let mut source = self.blocks.pop_back()?;
+            sole_source = self.blocks.is_empty();
+            let removed_rows = if source.simple_max_cells().is_some() {
+                let Some((_, shapes)) = self.cache.resident(source.made) else {
+                    self.blocks.push_back(source);
+                    return None;
+                };
+                let shape = shapes[index];
+                u64::from(count_line(
+                    shape,
+                    shape.cells(),
+                    None,
+                    index,
+                    self.width,
+                ))
+            } else {
+                u64::from(source.rows(index))
+            };
             if !self.push_stored(&source, index, number, k) {
                 self.blocks.push_back(source);
                 return None;
             }
-            let removed = source.drop_back();
+            let (removed_rows, arrival) = source.drop_back_with_rows(
+                u32::try_from(removed_rows).expect("line rows fit in u32"),
+            );
             closed_source = Some(source);
-            removed
+            (removed_rows, arrival)
         };
         self.rows -= removed_rows;
         self.arrival -= u64::from(removed_arrival);
@@ -173,6 +213,15 @@ impl LineStore {
                 let at = self.blocks.len() - 1;
                 self.blocks.insert(at, source);
             } else {
+                if sole_source
+                    && self
+                        .trimmed
+                        .as_ref()
+                        .is_some_and(|trimmed| trimmed.made == source.made)
+                {
+                    self.rows -= source.rows;
+                    self.trimmed = None;
+                }
                 self.discard(source);
             }
         }

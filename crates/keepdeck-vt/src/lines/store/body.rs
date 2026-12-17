@@ -72,10 +72,16 @@ pub(super) fn line<'a>(
 /// The need of block `block` when it can be read from neither the cache nor
 /// its original source.
 pub(super) fn missing(cache: &Cache, block: &Block) -> Option<Need> {
-    if cache.get(block.made).is_some() {
-        return None;
+    match block.source() {
+        Ok(_) => None,
+        Err(need) => {
+            if cache.resident(block.made).is_some() {
+                None
+            } else {
+                Some(need)
+            }
+        }
     }
-    block.source().err()
 }
 
 /// Whether block `block` can be read from the cache or its original source.
@@ -87,7 +93,14 @@ pub(super) fn available(cache: &Cache, block: &Block) -> bool {
 pub(super) fn peek<'a>(cache: &'a Cache, block: &'a Block) -> Result<Unpacked<'a>, Need> {
     match block.source() {
         Ok(source) => Ok(cache.peek(block.made, source)),
-        Err(need) => cache.get(block.made).map(Unpacked::Bytes).ok_or(need),
+        Err(need) => {
+            if cache.resident(block.made).is_none() {
+                return Err(need);
+            }
+            Ok(Unpacked::Bytes(
+                cache.get(block.made).expect("the resident body is cached"),
+            ))
+        }
     }
 }
 
@@ -96,13 +109,13 @@ pub(super) fn take<'a>(cache: &'a mut Cache, block: &'a Block) -> Result<Unpacke
     match block.source() {
         Ok(source) => Ok(cache.take(block.made, source)),
         Err(need) => {
-            if cache.touch(block.made) {
-                Ok(Unpacked::Bytes(
-                    cache.get(block.made).expect("the body was just touched"),
-                ))
-            } else {
-                Err(need)
+            if cache.resident(block.made).is_none() {
+                return Err(need);
             }
+            cache.touch(block.made);
+            Ok(Unpacked::Bytes(
+                cache.get(block.made).expect("the resident body is cached"),
+            ))
         }
     }
 }

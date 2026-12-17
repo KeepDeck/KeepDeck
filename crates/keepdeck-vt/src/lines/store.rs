@@ -10,7 +10,6 @@
 use std::collections::VecDeque;
 use std::ops::{ControlFlow, Range};
 
-#[cfg(test)]
 use super::block::count_line;
 use super::block::{Block, Input, Prefix};
 use super::line::{layout, LinePrefix, LineText};
@@ -83,6 +82,9 @@ pub(crate) struct LineStore {
     /// shape, arrival, bytes and serial stand; reading sees its prefix, and
     /// a change seals it first.
     clip: Option<Clip>,
+    /// The head Simple record's rows trimmed at a width below its
+    /// `max_cells`, deferred until its forms are loaded.
+    trimmed: Option<Trimmed>,
     /// The next block's serial.
     made: u64,
     /// The windows the views shown since the frame's last close show, one
@@ -96,6 +98,15 @@ pub(crate) struct LineStore {
     read: Option<Read>,
     /// Monotonic spill attempt counter.
     attempt: u64,
+}
+
+/// A head Simple record trimmed while narrower than its `max_cells`: its
+/// block's rows still include the phantom rows `from..front`, resolved when
+/// the record's forms are loaded or a new width is committed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Trimmed {
+    made: u64,
+    from: usize,
 }
 
 /// The history ED3 or RIS set aside: matched to the reprint when the frame
@@ -165,6 +176,7 @@ impl LineStore {
             cut: false,
             pending: None,
             clip: None,
+            trimmed: None,
             made: 0,
             windows: Vec::new(),
             cache: Cache::default(),
@@ -233,11 +245,13 @@ impl LineStore {
             lines,
             ..
         } = self;
-        let (line, bytes) = match line {
-            Line::Stored { source, index, end } => match body::take(cache, source) {
-                Ok(bytes) => (Line::Stored { source, index, end }, Some(bytes)),
-                Err(_) => return false,
-            },
+        let (line, read) = match line {
+            Line::Stored { source, index, end } => {
+                match body::take_block(cache, source) {
+                    Ok(read) => (Line::Stored { source, index, end }, Some(read)),
+                    Err(_) => return false,
+                }
+            }
             line => (line, None),
         };
         let width = *width;
@@ -253,9 +267,9 @@ impl LineStore {
         let (line_rows, line_arrival) = match line {
             Line::Rows(rows, arrival) => block.push_line(Input::Rows(rows, arrival), width),
             Line::Stored { source, index, end } => {
-                let bytes = bytes.as_ref().expect("a stored line read its body");
-                let view = bytes.view();
-                let (line, shape) = source.line(&view, index);
+                let read = read.as_ref().expect("a stored line read its body");
+                let view = read.bytes.view();
+                let (line, shape) = body::line(source, &view, read.shapes, index);
                 let palette = view.palette();
                 let prefix = LinePrefix::new(shape, end);
                 let arrival =
@@ -316,7 +330,52 @@ impl LineStore {
     }
 
     /// The oldest held line leaves, in O(1): its block with its last line.
+    /// A Simple head narrower than its `max_cells` has unknown per-line
+    /// rows, so its removed rows stay deferred at the head until its forms
+    /// are loaded.
     fn evict(&mut self) {
+        let narrow_simple = self
+            .blocks
+            .front()
+            .and_then(Block::simple_max_cells)
+            .is_some_and(|max_cells| self.width < max_cells as usize);
+        if narrow_simple {
+            let (made, from, arrival) = {
+                let block = self.blocks.front_mut().expect("a held line");
+                let index = block.front;
+                let made = block.made;
+                let from = block.front;
+                let arrival = block.arrival(index);
+                block.front += 1;
+                (made, from, arrival)
+            };
+            self.arrival -= u64::from(arrival);
+            self.lines -= 1;
+            self.cut = true;
+            if self.trimmed.is_none() {
+                self.trimmed = Some(Trimmed { made, from });
+            }
+            let emptied = self
+                .blocks
+                .front()
+                .is_some_and(|block| block.front == block.end);
+            if emptied {
+                let block = self.blocks.pop_front().expect("the emptied block");
+                self.rows -= block.rows;
+                if self
+                    .trimmed
+                    .as_ref()
+                    .is_some_and(|trimmed| trimmed.made == made)
+                {
+                    self.trimmed = None;
+                }
+                self.discard(block);
+                if self.blocks.is_empty() {
+                    self.clip = None;
+                }
+            }
+            return;
+        }
         let block = self.blocks.front_mut().expect("a held line");
         let (rows, arrival) = block.drop_front();
         self.rows -= rows;
@@ -326,6 +385,13 @@ impl LineStore {
         let emptied = block.front == block.end;
         if emptied {
             let block = self.blocks.pop_front().expect("the emptied block");
+            if self
+                .trimmed
+                .as_ref()
+                .is_some_and(|trimmed| trimmed.made == block.made)
+            {
+                self.trimmed = None;
+            }
             self.discard(block);
             if self.blocks.is_empty() {
                 self.clip = None;
@@ -343,6 +409,7 @@ impl LineStore {
         }
         (self.rows, self.arrival, self.lines) = (0, 0, 0);
         self.clip = None;
+        self.trimmed = None;
     }
 
     /// Takes the newest held line back, laid out at the store's width.
@@ -361,11 +428,21 @@ impl LineStore {
             Ok(rows) => rows,
             Err(_) => return None,
         };
+        let row_count = u32::try_from(rows.len()).ok()?;
         let number = block.number(index);
-        let (removed_rows, arrival) = block.drop_back();
+        let (removed_rows, arrival) = block.drop_back_with_rows(row_count);
         let emptied = block.front == block.end;
         if emptied {
             let block = self.blocks.pop_back().expect("the emptied block");
+            if self.blocks.is_empty()
+                && self
+                    .trimmed
+                    .as_ref()
+                    .is_some_and(|trimmed| trimmed.made == block.made)
+            {
+                self.rows -= block.rows;
+                self.trimmed = None;
+            }
             self.discard(block);
         }
         self.rows -= removed_rows;
@@ -553,6 +630,7 @@ impl LineStore {
             end,
             cut: self.cut,
         });
+        self.trimmed = None;
         (self.rows, self.arrival, self.lines, self.cut) = (0, 0, 0, false);
     }
 
@@ -662,7 +740,10 @@ impl LineStore {
             if *fate == Fate::New {
                 let (at, index) = locate(i);
                 let source = &cycle[at];
-                let shape = source.shape(index);
+                let Some(shape) = source.shape_cached(&self.cache, index) else {
+                    next += 1;
+                    continue;
+                };
                 self.push_stored(source, index, next, shape.cells());
                 next += 1;
             }
@@ -784,7 +865,9 @@ impl LineStore {
         changed.push(LineNo(number));
         let (at, index) = locate(incoming);
         let source = &cycle[at];
-        let shape = source.shape(index);
+        let Some(shape) = source.shape_cached(&self.cache, index) else {
+            return;
+        };
         self.push_stored(source, index, number, shape.cells());
     }
 
@@ -811,7 +894,32 @@ impl LineStore {
             last.close();
         }
         let held = block.front..block.end;
-        block.rows = held.clone().map(|index| u64::from(block.rows(index))).sum();
+        block.rows = if let Some(max_cells) = block.simple_max_cells() {
+            if self.width >= max_cells as usize {
+                (block.end - block.front) as u64
+            } else if let Some(rows) = block.counted(self.width) {
+                rows
+            } else if let Some((_, shapes)) = self.cache.resident(block.made) {
+                let mut rows = 0u64;
+                for index in block.front..block.end {
+                    let shape = shapes[index];
+                    rows += u64::from(count_line(
+                        shape,
+                        shape.cells(),
+                        None,
+                        index,
+                        self.width,
+                    ));
+                }
+                rows
+            } else {
+                block.rows
+            }
+        } else {
+            held.clone()
+                .map(|index| u64::from(block.rows(index)))
+                .sum()
+        };
         self.rows += block.rows;
         self.arrival += held
             .map(|index| u64::from(block.arrival(index)))
@@ -835,16 +943,65 @@ impl LineStore {
                 return Err(format!("block {at}'s numbers go back"));
             }
             next = Some(block.end_number());
-            let block_rows: u64 = (block.front..block.end)
-                .map(|index| u64::from(block.rows(index)))
-                .sum();
-            if block_rows != block.rows {
-                return Err(format!(
-                    "block {at} counts {} rows of {block_rows}",
-                    block.rows
-                ));
+            if let Some(max_cells) = block.simple_max_cells() {
+                if self.width >= max_cells as usize {
+                    let expected = (block.end - block.front) as u64;
+                    if block.rows != expected {
+                        return Err(format!(
+                            "block {at} simple rows {} instead of {expected}",
+                            block.rows
+                        ));
+                    }
+                } else if let Some((_, shapes)) = self.cache.resident(block.made) {
+                    let mut live = 0u64;
+                    for index in block.front..block.end {
+                        let shape = shapes[index];
+                        live += u64::from(count_line(
+                            shape,
+                            shape.cells(),
+                            None,
+                            index,
+                            self.width,
+                        ));
+                    }
+                    let mut expected = live;
+                    if at == 0 {
+                        if let Some(trimmed) = self
+                            .trimmed
+                            .as_ref()
+                            .filter(|trimmed| trimmed.made == block.made)
+                        {
+                            for index in trimmed.from..block.front {
+                                let shape = shapes[index];
+                                expected += u64::from(count_line(
+                                    shape,
+                                    shape.cells(),
+                                    None,
+                                    index,
+                                    self.width,
+                                ));
+                            }
+                        }
+                    }
+                    if block.rows != expected {
+                        return Err(format!(
+                            "block {at} simple counts {} rows of {expected}",
+                            block.rows
+                        ));
+                    }
+                }
+            } else {
+                let block_rows: u64 = (block.front..block.end)
+                    .map(|index| u64::from(block.rows(index)))
+                    .sum();
+                if block_rows != block.rows {
+                    return Err(format!(
+                        "block {at} counts {} rows of {block_rows}",
+                        block.rows
+                    ));
+                }
             }
-            rows += block_rows;
+            rows += block.rows;
             arrival += (block.front..block.end)
                 .map(|index| u64::from(block.arrival(index)))
                 .sum::<u64>();
@@ -971,6 +1128,33 @@ impl LineStore {
         if self.clip.is_some() && self.pending.is_some() {
             return Err("a deferred prefix stands while lines are pending".to_string());
         }
+        if let Some(trimmed) = &self.trimmed {
+            let head = self
+                .blocks
+                .front()
+                .ok_or_else(|| "trimmed rows stand without a held line".to_string())?;
+            if head.made != trimmed.made {
+                return Err(format!(
+                    "trimmed record {} is not head {}",
+                    trimmed.made, head.made
+                ));
+            }
+            let Some(max_cells) = head.simple_max_cells() else {
+                return Err("trimmed rows stand on a non-simple block".to_string());
+            };
+            if self.width >= max_cells as usize {
+                return Err(format!(
+                    "trimmed rows stand at width {} not below {max_cells}",
+                    self.width
+                ));
+            }
+            if trimmed.from >= head.front || head.front >= head.end {
+                return Err(format!(
+                    "trimmed rows {}..{} outside head {}..{}",
+                    trimmed.from, head.front, head.front, head.end
+                ));
+            }
+        }
         if let Some(clip) = self.clip {
             let Clip { k, free } = clip;
             let last = self
@@ -978,7 +1162,15 @@ impl LineStore {
                 .back()
                 .ok_or_else(|| "a deferred prefix stands without a held line".to_string())?;
             let index = last.end - 1;
-            let shape = last.shape(index);
+            let shape = if last.simple_max_cells().is_some() {
+                let (_, shapes) = self
+                    .cache
+                    .resident(last.made)
+                    .ok_or_else(|| "a clip on a simple block lacks resident forms".to_string())?;
+                shapes[index]
+            } else {
+                last.shape(index)
+            };
             if k == 0 || k >= shape.cells() {
                 return Err(format!(
                     "the deferred prefix {k} is outside the {} cells of line {}",
@@ -1011,7 +1203,7 @@ impl LineStore {
                 ));
             }
             let rows = count_line(shape, k, None, index, self.width);
-            if last.rows(index) != rows {
+            if last.simple_max_cells().is_none() && last.rows(index) != rows {
                 return Err(format!(
                     "the deferred prefix of line {} displays {} rows for {rows}",
                     last.number(index),
@@ -1056,10 +1248,10 @@ fn line_rows(
     index: usize,
     width: usize,
 ) -> Result<Vec<Row>, Need> {
-    let bytes = body::take(cache, block)?;
-    let view = bytes.view();
+    let read = body::take_block(cache, block)?;
+    let view = read.bytes.view();
     let mut rows = Vec::new();
-    let (line, shape) = block.line(&view, index);
+    let (line, shape) = body::line(block, &view, read.shapes, index);
     layout(
         line,
         LinePrefix::all(shape),

@@ -3,6 +3,7 @@ use std::sync::Arc;
 use super::super::line::{LineHeader, Shape};
 use super::super::pack::{Cache, Packed, Source, Unpacked};
 use super::super::{Descriptor, Need, Reserve};
+use super::body::count_line;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::lines) struct Recorded {
@@ -93,9 +94,14 @@ impl Clone for HeldBody {
     }
 }
 
+pub(super) enum HeldLines {
+    Lines(Box<[HeldLine]>),
+    Simple { max_cells: u32 },
+}
+
 pub(super) struct Held {
     body: HeldBody,
-    pub(super) lines: Box<[HeldLine]>,
+    pub(super) lines: HeldLines,
     pub(super) start: usize,
 }
 
@@ -111,8 +117,44 @@ impl Held {
             .into_boxed_slice();
         Self {
             body: HeldBody::Packed(packed),
-            lines,
+            lines: HeldLines::Lines(lines),
             start: 0,
+        }
+    }
+
+    pub(super) fn body_released(&self) -> bool {
+        matches!(self.body, HeldBody::Released)
+    }
+
+    pub(super) fn release_geometry(&mut self, max_cells: u32) -> bool {
+        if !self.body_released() {
+            return false;
+        }
+        if matches!(self.lines, HeldLines::Simple { .. }) {
+            return true;
+        }
+        self.lines = HeldLines::Simple { max_cells };
+        true
+    }
+
+    pub(super) fn simple_max_cells(&self) -> Option<u32> {
+        match &self.lines {
+            HeldLines::Lines(_) => None,
+            HeldLines::Simple { max_cells } => Some(*max_cells),
+        }
+    }
+
+    pub(super) fn lines_ptr(&self) -> Option<*const u8> {
+        match &self.lines {
+            HeldLines::Lines(lines) => Some(lines.as_ptr().cast::<u8>()),
+            HeldLines::Simple { .. } => None,
+        }
+    }
+
+    pub(super) fn lines_len(&self) -> Option<usize> {
+        match &self.lines {
+            HeldLines::Lines(lines) => Some(lines.len()),
+            HeldLines::Simple { .. } => None,
         }
     }
 
@@ -139,8 +181,8 @@ impl Held {
         index - self.start
     }
 
-    fn copy_lines(&self, from: usize, to: usize) -> Box<[HeldLine]> {
-        self.lines[from..to]
+    fn copy_lines(lines: &[HeldLine], from: usize, to: usize) -> Box<[HeldLine]> {
+        lines[from..to]
             .iter()
             .map(|line| HeldLine {
                 shape: line.shape,
@@ -151,38 +193,72 @@ impl Held {
     }
 
     pub(super) fn slice(&self, front: usize, end: usize) -> Self {
-        let lines = self.copy_lines(self.offset(front), self.offset(end));
-        Self {
-            body: self.body.clone(),
-            lines,
-            start: front,
+        match &self.lines {
+            HeldLines::Lines(lines) => {
+                let from = self.offset(front);
+                let to = self.offset(end);
+                Self {
+                    body: self.body.clone(),
+                    lines: HeldLines::Lines(Self::copy_lines(lines, from, to)),
+                    start: front,
+                }
+            }
+            HeldLines::Simple { max_cells } => Self {
+                body: self.body.clone(),
+                lines: HeldLines::Simple {
+                    max_cells: *max_cells,
+                },
+                start: front,
+            },
         }
     }
 
     pub(super) fn into_slice(mut self, front: usize, end: usize) -> Self {
-        let from = self.offset(front);
-        let to = self.offset(end);
-        self.lines = self.copy_lines(from, to);
-        self.start = front;
-        self
+        match &mut self.lines {
+            HeldLines::Lines(lines) => {
+                let from = front - self.start;
+                let to = end - self.start;
+                *lines = Self::copy_lines(lines, from, to);
+                self.start = front;
+                self
+            }
+            HeldLines::Simple { .. } => {
+                self.start = front;
+                self
+            }
+        }
     }
 
     pub(super) fn shape(&self, index: usize) -> Shape {
-        self.lines[self.offset(index)].shape
+        match &self.lines {
+            HeldLines::Lines(lines) => lines[self.offset(index)].shape,
+            HeldLines::Simple { .. } => {
+                unreachable!("simple geometry has no held shapes")
+            }
+        }
     }
 
     pub(super) fn rows(&self, index: usize) -> u32 {
-        self.lines[self.offset(index)].rows
+        match &self.lines {
+            HeldLines::Lines(lines) => lines[self.offset(index)].rows,
+            HeldLines::Simple { .. } => 1,
+        }
     }
 
     pub(super) fn set_rows(&mut self, index: usize, rows: u32) {
-        self.lines[self.offset(index)].rows = rows;
+        match &mut self.lines {
+            HeldLines::Lines(lines) => lines[self.offset(index)].rows = rows,
+            HeldLines::Simple { .. } => {}
+        }
     }
 
     pub(super) fn has_units(&self, front: usize, end: usize) -> bool {
-        self.lines[self.offset(front)..self.offset(end)]
-            .iter()
-            .any(|line| line.shape.has_unit())
+        match &self.lines {
+            HeldLines::Lines(lines) => lines[self.offset(front)..self.offset(end)]
+                .iter()
+                .any(|line| line.shape.has_unit()),
+            HeldLines::Simple { .. } => false,
+        }
     }
 
     pub(super) fn recount(
@@ -195,14 +271,38 @@ impl Held {
         cache: &mut Cache,
         units: bool,
     ) -> Result<u64, Need> {
+        if let Some(max_cells) = self.simple_max_cells() {
+            if width >= max_cells as usize {
+                return Ok((last - first) as u64);
+            }
+            let (_, shapes) = cache.resident(made).ok_or(Need { reserve })?;
+            let mut total = 0u64;
+            for index in first..last {
+                let shape = shapes[index];
+                total += u64::from(count_line(
+                    shape,
+                    shape.cells(),
+                    None,
+                    index,
+                    width,
+                ));
+            }
+            return Ok(total);
+        }
         let start = self.offset(first);
         let end = self.offset(last);
         let Self { body, lines, .. } = self;
+        let HeldLines::Lines(lines) = lines else {
+            unreachable!("simple geometry was handled above");
+        };
         let bytes = if units {
             match body {
                 HeldBody::Packed(packed) => Some(cache.take(made, Source::Packed(&packed.bytes))),
                 HeldBody::Released => Some(Unpacked::Bytes(
-                    cache.get(made).ok_or(Need { reserve })?,
+                    cache
+                        .resident(made)
+                        .map(|(bytes, _)| bytes)
+                        .ok_or(Need { reserve })?,
                 )),
             }
         } else {

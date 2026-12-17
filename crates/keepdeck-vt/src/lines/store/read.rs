@@ -3,10 +3,71 @@
 use std::ops::Range;
 
 use super::super::block::{count_line, Block, Counted};
-use super::super::line::{layout, LinePrefix};
+use super::super::line::{layout, LinePrefix, Shape};
 use super::super::pack::Unpacked;
 use super::{body, clipped_end, LineStore, Need, Window};
 use crate::Row;
+
+/// The rows of one block's held lines at one width.
+pub(super) struct LinesAt<'a> {
+    store: &'a LineStore,
+    block: &'a Block,
+    width: usize,
+    own: bool,
+    simple_max: Option<u32>,
+    shapes: Option<&'a [Shape]>,
+    bytes: Option<Unpacked<'a>>,
+    next: usize,
+    end: usize,
+}
+
+impl Iterator for LinesAt<'_> {
+    type Item = (usize, u32);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let index = self.next;
+        if index >= self.end {
+            return None;
+        }
+        self.next += 1;
+        if let Some(max_cells) = self.simple_max {
+            if self.width >= max_cells as usize {
+                return Some((index, 1));
+            }
+            let shapes = self
+                .shapes
+                .expect("simple width below max_cells read its resident forms");
+            let shape = shapes[index];
+            let end =
+                clipped_end(self.store.clip, &self.store.blocks, self.block, index)
+                    .unwrap_or(shape.cells());
+            return Some((
+                index,
+                count_line(shape, end, None, index, self.width),
+            ));
+        }
+        if self.own {
+            return Some((index, self.block.rows(index)));
+        }
+        let shape = self.block.shape(index);
+        let end =
+            clipped_end(self.store.clip, &self.store.blocks, self.block, index)
+                .unwrap_or(shape.cells());
+        let view = self.bytes.as_ref().map(Unpacked::view);
+        Some((
+            index,
+            count_line(shape, end, view.as_ref(), index, self.width),
+        ))
+    }
+}
+
+fn head_need(block: &Block) -> Need {
+    Need {
+        reserve: block
+            .recorded_reserve()
+            .expect("a trimmed head is a recorded block"),
+    }
+}
 
 impl LineStore {
     /// The held lines' rows at `width`: kept at the store's width, and at
@@ -50,8 +111,9 @@ impl LineStore {
     }
 
     /// Sums `block`'s held rows at `width`, reading its body only when it
-    /// holds a unit.
-    fn count_block(&self, block: &Block, width: usize) -> Result<u64, Need> {
+    /// holds a unit, and its protected forms when a Simple record is
+    /// narrower than its `max_cells`.
+    pub(super) fn count_block(&self, block: &Block, width: usize) -> Result<u64, Need> {
         let mut rows = 0;
         for (_, line_rows) in self.lines_at(block, width)? {
             rows += u64::from(line_rows);
@@ -68,53 +130,91 @@ impl LineStore {
         if let Some(rows) = block.counted(width) {
             return Ok(rows);
         }
+        if let Some(max_cells) = block.simple_max_cells() {
+            if width >= max_cells as usize {
+                return Ok((block.end - block.front) as u64);
+            }
+        }
         self.count_block(block, width)
     }
 
     /// `block`'s held lines, each with its rows at `width`: the headers'
     /// at the store's width; at another laid out from the header, and from
     /// the body — read once, around the cache — for a line with a unit.
+    /// Simple geometry uses one row at `width >= max_cells`, and otherwise
+    /// the protected forms for its original line indices.
     fn lines_at<'a>(
         &'a self,
         block: &'a Block,
         width: usize,
-    ) -> Result<impl Iterator<Item = (usize, u32)> + 'a, Need> {
+    ) -> Result<LinesAt<'a>, Need> {
         let own = width == self.width;
-        let bytes = if !own && block.has_units() {
-            Some(body::peek(&self.cache, block)?)
-        } else {
-            None
-        };
-        Ok((block.front..block.end).map(move |index| {
-            if own {
-                return (index, block.rows(index));
+        let simple_max = block.simple_max_cells();
+        let mut shapes = None;
+        let mut bytes = None;
+        if let Some(max_cells) = simple_max {
+            if width < max_cells as usize {
+                let Some((_, resident_shapes)) = self.cache.resident(block.made) else {
+                    return Err(Need {
+                        reserve: block
+                            .recorded_reserve()
+                            .expect("simple geometry belongs to a recorded block"),
+                    });
+                };
+                shapes = Some(resident_shapes);
             }
-            let shape = block.shape(index);
-            let end = clipped_end(self.clip, &self.blocks, block, index).unwrap_or(shape.cells());
-            let view = bytes.as_ref().map(Unpacked::view);
-            (index, count_line(shape, end, view.as_ref(), index, width))
-        }))
+        } else if !own && block.has_units() {
+            bytes = Some(body::peek(&self.cache, block)?);
+        }
+        Ok(LinesAt {
+            store: self,
+            block,
+            width,
+            own,
+            simple_max,
+            shapes,
+            bytes,
+            next: block.front,
+            end: block.end,
+        })
     }
 
     /// The block and line holding held row `row` at `width` (below
     /// `rows_at(width)`), and the row's place in its line.
     fn locate(&self, mut row: u64, width: usize) -> Result<(usize, usize, u32), Need> {
+        let own = width == self.width;
         for (at, block) in self.blocks.iter().enumerate() {
-            if width == self.width {
+            if own && at == 0 {
+                if let Some(trimmed) = &self.trimmed {
+                    if trimmed.made == block.made {
+                        if row < block.rows {
+                            return Err(head_need(block));
+                        }
+                        row -= block.rows;
+                        continue;
+                    }
+                }
+            }
+            if let Some(max_cells) = block.simple_max_cells() {
+                let known = if own {
+                    Some(block.rows)
+                } else if width >= max_cells as usize {
+                    Some((block.end - block.front) as u64)
+                } else {
+                    block.counted(width)
+                };
+                if let Some(rows) = known {
+                    if row >= rows {
+                        row -= rows;
+                        continue;
+                    }
+                }
+            } else if own {
                 if row >= block.rows {
                     row -= block.rows;
                     continue;
                 }
-                for index in block.front..block.end {
-                    let rows = u64::from(block.rows(index));
-                    if row < rows {
-                        return Ok((at, index, row as u32));
-                    }
-                    row -= rows;
-                }
-                continue;
-            }
-            if let Some(rows) = block.counted(width) {
+            } else if let Some(rows) = block.counted(width) {
                 if row >= rows {
                     row -= rows;
                     continue;
@@ -156,7 +256,18 @@ impl LineStore {
     /// a line not held, and `rows_at(width)` past the last.
     pub(crate) fn index_of(&self, line: u64, sub: u32, width: usize) -> Result<u64, Need> {
         let mut before = 0;
-        for block in &self.blocks {
+        for (at, block) in self.blocks.iter().enumerate() {
+            if width == self.width && at == 0 {
+                if let Some(trimmed) = &self.trimmed {
+                    if trimmed.made == block.made {
+                        if line < block.end_number() {
+                            return Err(head_need(block));
+                        }
+                        before += block.rows;
+                        continue;
+                    }
+                }
+            }
             if line >= block.end_number() {
                 before += self.block_rows(block, width)?;
                 continue;

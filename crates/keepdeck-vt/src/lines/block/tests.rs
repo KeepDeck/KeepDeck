@@ -50,7 +50,7 @@ pub(in crate::lines) fn packed_owner(block: &Block) -> Option<&Arc<Packed>> {
 
 pub(in crate::lines) fn held_lines_ptr(block: &Block) -> Option<*const u8> {
     match &block.content {
-        super::Content::Recorded { held, .. } => Some(held.lines.as_ptr().cast::<u8>()),
+        super::Content::Recorded { held, .. } => held.lines_ptr(),
         super::Content::Plain { .. } => None,
     }
 }
@@ -64,7 +64,7 @@ pub(in crate::lines) fn held_start(block: &Block) -> Option<usize> {
 
 pub(in crate::lines) fn held_lines_len(block: &Block) -> Option<usize> {
     match &block.content {
-        super::Content::Recorded { held, .. } => Some(held.lines.len()),
+        super::Content::Recorded { held, .. } => held.lines_len(),
         super::Content::Plain { .. } => None,
     }
 }
@@ -89,7 +89,9 @@ pub(in crate::lines) fn assert_recorded_arrival(block: &Block, expected: &[u32])
     };
     assert_eq!(block.len(), expected.len());
     assert_eq!(index.hashes.len(), expected.len());
-    assert_eq!(held.lines.len(), expected.len());
+    if let Some(len) = held.lines_len() {
+        assert_eq!(len, expected.len());
+    }
     let ones = expected.iter().all(|&value| value == 1);
     let small = expected.iter().all(|&value| (1..=256).contains(&value));
     let bytes = match &index.arrival {
@@ -195,7 +197,7 @@ pub(in crate::lines) fn block_memory(block: &Block) -> BlockMemory {
                 Arrival::Small(bytes) => bytes.len(),
                 Arrival::Words(words) => words.len() * size_of::<u32>(),
             };
-            out.held_lines = held.lines.len() * size_of::<HeldLine>();
+            out.held_lines = held.lines_len().unwrap_or(0) * size_of::<HeldLine>();
             if let Some(packed) = held.packed() {
                 out.packed_ptr = Some(Arc::as_ptr(packed).cast::<u8>() as usize);
                 out.packed_inline = size_of::<Packed>();
@@ -278,7 +280,10 @@ pub(in crate::lines) fn corrupt(block: &mut Block, corruption: Corruption) {
             let super::Content::Recorded { held, .. } = &mut block.content else {
                 panic!("the block has a record");
             };
-            shorten(&mut held.lines, "the held lines stay non-empty");
+            let super::recorded::HeldLines::Lines(lines) = &mut held.lines else {
+                panic!("the block holds recorded line geometry");
+            };
+            shorten(lines, "the held lines stay non-empty");
         }
         Corruption::ShiftHeldStart => {
             let front = block.front;

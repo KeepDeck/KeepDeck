@@ -204,6 +204,36 @@ impl Block {
         }
     }
 
+    pub(super) fn body_released(&self) -> bool {
+        match &self.content {
+            Content::Recorded { held, .. } => held.body_released(),
+            Content::Plain { .. } => false,
+        }
+    }
+
+    pub(super) fn release_geometry(&mut self, reserve: Reserve, max_cells: u32) -> bool {
+        match &mut self.content {
+            Content::Recorded { index, held } if index.recorded.reserve == reserve => {
+                held.release_geometry(max_cells)
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn simple_max_cells(&self) -> Option<u32> {
+        match &self.content {
+            Content::Recorded { held, .. } => held.simple_max_cells(),
+            Content::Plain { .. } => None,
+        }
+    }
+
+    pub(super) fn recorded_reserve(&self) -> Option<Reserve> {
+        match &self.content {
+            Content::Recorded { index, .. } => Some(index.recorded.reserve),
+            Content::Plain { .. } => None,
+        }
+    }
+
     fn packed_plain(&self) -> Option<(&[LineHeader], &Arc<Packed>)> {
         let Content::Plain { headers, body } = &self.content else {
             return None;
@@ -370,6 +400,16 @@ impl Block {
         }
     }
 
+    /// Line `index`'s shape when it can be read without holding the forms:
+    /// a Simple record takes it only from the protected cache pair.
+    pub(super) fn shape_cached(&self, cache: &Cache, index: usize) -> Option<Shape> {
+        if self.simple_max_cells().is_some() {
+            cache.resident(self.made).map(|(_, shapes)| shapes[index])
+        } else {
+            Some(self.shape(index))
+        }
+    }
+
     /// Line `index`'s bytes in `view` and shape, from one index.
     pub(super) fn line<'a>(&self, view: &BlockView<'a>, index: usize) -> (Encoded<'a>, Shape) {
         (view.line(index), self.shape(index))
@@ -511,14 +551,20 @@ impl Block {
 
     /// Drops the newest held line, returning its rows and arrival.
     pub(super) fn drop_back(&mut self) -> (u64, u32) {
+        let rows = self.rows(self.end - 1);
+        self.drop_back_with_rows(rows)
+    }
+
+    /// Drops the newest held line whose exact rows at the current width are
+    /// already known.
+    pub(super) fn drop_back_with_rows(&mut self, rows: u32) -> (u64, u32) {
         let index = self.end - 1;
-        let rows = u64::from(self.rows(index));
         let arrival = self.arrival(index);
         self.end -= 1;
-        self.rows -= rows;
+        self.rows -= u64::from(rows);
         self.trim_open();
         self.other = None;
-        (rows, arrival)
+        (u64::from(rows), arrival)
     }
 
     /// Counts the held lines in `self.front..self.end` at `width`, updating
@@ -573,9 +619,11 @@ impl Block {
                 }
             }
             Content::Recorded { held, .. } => {
-                for (offset, &rows) in rows.iter().enumerate() {
-                    held.set_rows(self.front + offset, rows);
-                    total += u64::from(rows);
+                if held.simple_max_cells().is_none() {
+                    for (offset, &rows) in rows.iter().enumerate() {
+                        held.set_rows(self.front + offset, rows);
+                        total += u64::from(rows);
+                    }
                 }
             }
         }
@@ -705,17 +753,23 @@ impl Block {
                         self.front, self.end
                     ));
                 }
-                let held_len = held.lines.len();
                 let record_len = index.len();
-                let outside = format!(
-                    "block {at} holds {}..{} outside held {}+{held_len} of {record_len}",
-                    self.front, self.end, held.start
-                );
-                let Some(held_end) = held.start.checked_add(held_len) else {
-                    return Err(outside);
-                };
-                if held.start > self.front || self.end > held_end || held_end > record_len {
-                    return Err(outside);
+                if let Some(held_len) = held.lines_len() {
+                    let outside = format!(
+                        "block {at} holds {}..{} outside held {}+{held_len} of {record_len}",
+                        self.front, self.end, held.start
+                    );
+                    let Some(held_end) = held.start.checked_add(held_len) else {
+                        return Err(outside);
+                    };
+                    if held.start > self.front || self.end > held_end || held_end > record_len {
+                        return Err(outside);
+                    }
+                } else if held.start > self.front || self.end > record_len {
+                    return Err(format!(
+                        "block {at} holds {}..{} outside held {}+simple of {record_len}",
+                        self.front, self.end, held.start
+                    ));
                 }
                 if len > BLOCK_LINES {
                     return Err(format!("block {at} has {len} lines"));

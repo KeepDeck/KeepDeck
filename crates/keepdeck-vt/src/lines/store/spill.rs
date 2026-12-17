@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use super::super::block::{Block, Recorded};
+use super::super::block::count_line;
 use super::super::line::{GeometryLine, Shape};
 use super::super::pack::Packed;
 use super::super::Descriptor;
@@ -352,6 +353,35 @@ impl LineStore {
             .copied()
             .map(Shape::from)
             .collect::<Box<[Shape]>>();
+        if self
+            .trimmed
+            .as_ref()
+            .is_some_and(|trimmed| trimmed.made == identity.made)
+        {
+            let width = self.width;
+            let mut resolved = 0u64;
+            if let Some(head) = self.blocks.front_mut() {
+                if let Some(trimmed) = self.trimmed {
+                    if head.made == trimmed.made && head.simple_max_cells().is_some() {
+                        for index in trimmed.from..head.front {
+                            let shape = shapes[index];
+                            resolved += u64::from(count_line(
+                                shape,
+                                shape.cells(),
+                                None,
+                                index,
+                                width,
+                            ));
+                        }
+                        head.rows -= resolved;
+                    }
+                }
+            }
+            if resolved > 0 {
+                self.rows -= resolved;
+            }
+            self.trimmed = None;
+        }
         self.cache.protect(identity.made, body, shapes);
         Finished::Installed
     }

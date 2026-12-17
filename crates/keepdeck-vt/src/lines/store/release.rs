@@ -19,6 +19,7 @@ pub(crate) enum ReleaseRefusal {
     Clip,
     Arrival,
     Unit,
+    Body,
     Rows,
     Width,
 }
@@ -41,6 +42,35 @@ impl LineStore {
             return Err(ReleaseRefusal::Missing);
         }
         self.cache.forget(ready.made);
+        Ok(ready)
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn release_geometry(
+        &mut self,
+        reserve: Reserve,
+        keep: usize,
+    ) -> Result<ReleaseReady, ReleaseRefusal> {
+        let ready = self.check_release(reserve, keep)?;
+        let mut matched = false;
+        for block in &self.blocks {
+            if block.recorded_descriptor(reserve).is_some() {
+                matched = true;
+                if !block.body_released() {
+                    return Err(ReleaseRefusal::Body);
+                }
+            }
+        }
+        if !matched {
+            return Err(ReleaseRefusal::Missing);
+        }
+        for block in &mut self.blocks {
+            if block.recorded_descriptor(reserve).is_some()
+                && !block.release_geometry(reserve, ready.max_cells)
+            {
+                return Err(ReleaseRefusal::Inconsistent);
+            }
+        }
         Ok(ready)
     }
 
@@ -96,6 +126,10 @@ impl LineStore {
             }
             if block.has_units() {
                 return Err(ReleaseRefusal::Unit);
+            }
+            if let Some(simple_max) = block.simple_max_cells() {
+                max_cells = max_cells.max(simple_max);
+                continue;
             }
             for index in block.front..block.end {
                 if block.rows(index) != 1 {
