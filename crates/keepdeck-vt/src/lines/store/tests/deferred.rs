@@ -517,6 +517,18 @@ fn late_pack_and_spill_finish_while_the_prefix_is_deferred() {
 }
 
 #[test]
+fn a_deferred_split_records_k_and_free_cells() {
+    let rows = printed(b"ab\x1b[3Ccd", 8, 20);
+    let mut store = LineStore::new(usize::MAX, 8);
+    store.push(&rows, 0, Some(1));
+    store.set_width(4);
+    let _tail = store.split_last(1).expect("a deferrable boundary");
+    let clip = store.clip.expect("the split is deferred");
+    assert_eq!((clip.k, clip.free), (4, 2));
+    store.check().expect("the deferred store is valid");
+}
+
+#[test]
 fn a_second_split_resolves_the_deferred_prefix_first() {
     let long = printed(b"abcdefghij", 4, 20);
     let mut store = LineStore::new(usize::MAX, 4);
@@ -530,7 +542,12 @@ fn a_second_split_resolves_the_deferred_prefix_first() {
     assert_eq!(texts(&first.rows), ["ij"], "first tail");
     assert_eq!(store.blocks[0].shape(0).cells(), 10, "still full source");
     assert_eq!(store.blocks[0].rows(0), 2, "deferred prefix rows");
-    assert_eq!(store.clip, Some(8), "the first boundary is on eight");
+    let clip = store.clip.expect("the first boundary is deferred");
+    assert_eq!(
+        (clip.k, clip.free),
+        (8, 0),
+        "the first boundary is on eight with no free cells"
+    );
     assert_eq!(
         line_texts(&store, 4),
         [(0, "abcdefgh".to_string())],

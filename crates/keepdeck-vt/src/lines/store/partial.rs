@@ -3,14 +3,14 @@
 
 use super::super::line::{layout, rows_at, LinePrefix, LineText, Shape};
 use super::super::pack::Source;
-use super::{Line, LineStore, Pulled};
+use super::{Clip, Line, LineStore, Pulled};
 use crate::Row;
 
 pub(super) struct Cut {
     pub(super) number: u64,
     pub(super) k: u32,
     pub(super) rows: Vec<Row>,
-    defer: bool,
+    pub(super) free: Option<u32>,
 }
 
 impl LineStore {
@@ -25,7 +25,7 @@ impl LineStore {
             return None;
         }
         let cut = self.cut_last(need)?;
-        if cut.defer {
+        if let Some(free) = cut.free {
             let tail = u32::try_from(cut.rows.len()).ok()?;
             let block = self.blocks.back()?;
             let index = block.end.checked_sub(1)?;
@@ -37,7 +37,7 @@ impl LineStore {
             let block = self.blocks.back_mut()?;
             block.set_last_rows(after);
             self.rows -= u64::from(tail);
-            self.clip = Some(cut.k);
+            self.clip = Some(Clip { k: cut.k, free });
         } else {
             self.seal_last(cut.k)?;
         }
@@ -87,29 +87,29 @@ impl LineStore {
             return None;
         }
         let text = LineText::new(line, LinePrefix::all(shape));
-        if !text.clusters().any(|cluster| cluster.cells.start == k) {
-            return None;
-        }
+        let series = text.boundary(k)?;
         let arrival = block.arrival(index);
-        let defer = !shape.has_unit() && capped_arrival(shape, &[], k, arrival) == arrival;
+        let max_free = u32::try_from(width).unwrap_or(u32::MAX);
+        let free = (!shape.has_unit() && capped_arrival(shape, &[], k, arrival) == arrival)
+            .then_some(series.min(max_free));
         Some(Cut {
             number: block.number(index),
             k,
             rows,
-            defer,
+            free,
         })
     }
 
     /// Writes a deferred prefix into its line before the store changes the
     /// line's shape, rows, bytes or capacity; a refusal keeps the boundary.
     pub(super) fn resolve_clip(&mut self) -> bool {
-        let Some(k) = self.clip.take() else {
+        let Some(clip) = self.clip.take() else {
             return true;
         };
-        if self.seal_last(k).is_some() {
+        if self.seal_last(clip.k).is_some() {
             true
         } else {
-            self.clip = Some(k);
+            self.clip = Some(clip);
             false
         }
     }

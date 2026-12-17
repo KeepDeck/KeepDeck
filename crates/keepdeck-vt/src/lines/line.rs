@@ -702,6 +702,27 @@ impl<'a> LineText<'a> {
             cells: item.at..item.at + item.columns,
         })
     }
+
+    /// The consecutive empty cells immediately before `k`, when an item
+    /// starts there; `None` when `k` falls inside a unit or past the last
+    /// item.
+    pub(super) fn boundary(&self, k: u32) -> Option<u32> {
+        let mut empties = 0;
+        for item in Items::new(self.text, self.layout, self.cells, self.end) {
+            if item.at == k {
+                return Some(empties);
+            }
+            if item.at > k {
+                return None;
+            }
+            if item.empty {
+                empties += item.columns;
+            } else {
+                empties = 0;
+            }
+        }
+        None
+    }
 }
 
 /// One cluster of a line: its bytes of the line's text, and the cells of

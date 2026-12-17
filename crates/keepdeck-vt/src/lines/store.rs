@@ -72,10 +72,11 @@ pub(crate) struct LineStore {
     cut: bool,
     /// The lines ED3 or RIS set aside until the frame closes.
     pending: Option<Pending>,
-    /// The item boundary `k` of the newest held line while its tail has
-    /// been returned and its original shape, arrival, bytes and serial
-    /// stand; reading sees its prefix, and a change seals it first.
-    clip: Option<u32>,
+    /// The deferred prefix boundary and its trailing empty cells of the
+    /// newest held line while its tail has been returned and its original
+    /// shape, arrival, bytes and serial stand; reading sees its prefix, and
+    /// a change seals it first.
+    clip: Option<Clip>,
     /// The next block's serial.
     made: u64,
     /// The windows the views shown since the frame's last close show, one
@@ -91,6 +92,15 @@ pub(crate) struct LineStore {
 
 /// The history ED3 or RIS set aside: matched to the reprint when the frame
 /// closes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Clip {
+    /// The physical cell boundary `k` of the newest held line.
+    k: u32,
+    /// The empty cells immediately before `k` at the end of its last row,
+    /// capped by the store's width.
+    free: u32,
+}
+
 struct Pending {
     blocks: VecDeque<Block>,
     /// Every pending number is below it: the ring's first line's number
@@ -895,7 +905,8 @@ impl LineStore {
         if self.clip.is_some() && self.pending.is_some() {
             return Err("a deferred prefix stands while lines are pending".to_string());
         }
-        if let Some(k) = self.clip {
+        if let Some(clip) = self.clip {
+            let Clip { k, free } = clip;
             let last = self
                 .blocks
                 .back()
@@ -913,6 +924,24 @@ impl LineStore {
                 return Err(format!(
                     "the deferred prefix stands on unit line {}",
                     last.number(index)
+                ));
+            }
+            let free_in_width = usize::try_from(free)
+                .ok()
+                .is_some_and(|free| free <= self.width);
+            if free > k || !free_in_width {
+                return Err(format!(
+                    "the deferred prefix {k} has {free} free cells outside k and width {}",
+                    self.width
+                ));
+            }
+            let on_row = usize::try_from(k)
+                .ok()
+                .is_some_and(|k| self.width > 0 && k % self.width == 0);
+            if !on_row {
+                return Err(format!(
+                    "the deferred prefix {k} is not on a row at width {}",
+                    self.width
                 ));
             }
             let rows = count_line(shape, k, None, index, self.width);
@@ -975,14 +1004,14 @@ fn line_rows(cache: &mut Cache, block: &Block, index: usize, width: usize) -> Ve
 /// The deferred prefix boundary, when `index` of `block` is the newest
 /// held line of the last block and `clip` is set.
 fn clipped_end(
-    clip: Option<u32>,
+    clip: Option<Clip>,
     blocks: &VecDeque<Block>,
     block: &Block,
     index: usize,
 ) -> Option<u32> {
-    let k = clip?;
+    let clip = clip?;
     let last = blocks.back()?;
-    (last.made == block.made && index.checked_add(1) == Some(block.end)).then_some(k)
+    (last.made == block.made && index.checked_add(1) == Some(block.end)).then_some(clip.k)
 }
 
 /// The store's held rows at a width from a start, one line at a time.
