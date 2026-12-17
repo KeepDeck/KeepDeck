@@ -534,12 +534,14 @@ impl Block {
                         index.hashes.len()
                     ));
                 }
-                if let recorded::Arrival::Each(arrivals) = &index.arrival {
-                    if arrivals.len() != len {
-                        return Err(format!(
-                            "block {at} has {} arrivals of {len} lines",
-                            arrivals.len()
-                        ));
+                let arrivals = match &index.arrival {
+                    recorded::Arrival::Ones => None,
+                    recorded::Arrival::Small(arrivals) => Some(arrivals.len()),
+                    recorded::Arrival::Words(arrivals) => Some(arrivals.len()),
+                };
+                if let Some(arrivals) = arrivals {
+                    if arrivals != len {
+                        return Err(format!("block {at} has {arrivals} arrivals of {len} lines"));
                     }
                 }
                 if held.lines.len() != len {

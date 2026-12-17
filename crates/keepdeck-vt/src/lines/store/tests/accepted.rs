@@ -134,6 +134,8 @@ fn confirmed_and_plain_stores_read_alike_before_and_after_trim() {
     assert!(recorded_of(&accepted.blocks[0]).is_none());
     confirm_record(&mut accepted);
     assert!(recorded_of(&plain.blocks[0]).is_none());
+    assert!(recorded_of(&accepted.blocks[0]).is_some());
+    assert_recorded_arrival(&accepted.blocks[0], &[2; 256]);
     let record = recorded_of(&accepted.blocks[0]).expect("the block has its record");
     assert_eq!(record.reserve, RESERVE);
     assert_eq!(record.descriptor.id, RESERVE.id);
@@ -196,6 +198,7 @@ fn confirmed_and_plain_stores_read_alike_before_and_after_trim() {
         assert!(!store.holds(256));
         store.check().expect("the store invariants hold");
     }
+    assert_recorded_arrival(&accepted.blocks[0], &[2; 256]);
     assert_eq!(accepted.index_of(2, 0, 2), 0);
     assert_eq!(accepted.index_of(255, 0, 2), 1012);
     assert_eq!(accepted.index_of(256, 0, 2), 1016);
@@ -270,7 +273,7 @@ fn confirmed_block_keeps_packed_owner_and_bytes_with_live_job() {
 }
 
 #[test]
-fn recorded_arrival_stores_ones_and_each_by_original_index() {
+fn recorded_arrival_stores_ones_and_small_by_original_index() {
     let store = recorded_store();
     assert_recorded_arrival(&store.blocks[0], &[1; 256]);
     store.check().expect("the store invariants hold");

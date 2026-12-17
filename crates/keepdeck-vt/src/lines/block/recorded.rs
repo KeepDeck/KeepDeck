@@ -23,17 +23,7 @@ impl Index {
             .map(|header| header.hash)
             .collect::<Vec<_>>()
             .into_boxed_slice();
-        let arrival = if headers.iter().all(|header| header.arrival == 1) {
-            Arrival::Ones
-        } else {
-            Arrival::Each(
-                headers
-                    .iter()
-                    .map(|header| header.arrival)
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice(),
-            )
-        };
+        let arrival = Arrival::of(headers.iter().map(|header| &header.arrival));
         Self {
             recorded,
             hashes,
@@ -56,14 +46,35 @@ impl Index {
 
 pub(super) enum Arrival {
     Ones,
-    Each(Box<[u32]>),
+    Small(Box<[u8]>),
+    Words(Box<[u32]>),
 }
 
 impl Arrival {
+    pub(super) fn of<'a>(values: impl IntoIterator<Item = &'a u32> + Clone) -> Self {
+        if values.clone().into_iter().all(|&value| value == 1) {
+            return Self::Ones;
+        }
+        let small = values
+            .clone()
+            .into_iter()
+            .map(|&value| {
+                value
+                    .checked_sub(1)
+                    .and_then(|decremented| u8::try_from(decremented).ok())
+            })
+            .collect::<Option<Vec<u8>>>();
+        match small {
+            Some(bytes) => Self::Small(bytes.into_boxed_slice()),
+            None => Self::Words(values.into_iter().copied().collect()),
+        }
+    }
+
     pub(super) fn get(&self, index: usize) -> u32 {
         match self {
             Self::Ones => 1,
-            Self::Each(arrivals) => arrivals[index],
+            Self::Small(arrivals) => u32::from(arrivals[index]) + 1,
+            Self::Words(arrivals) => arrivals[index],
         }
     }
 }

@@ -66,17 +66,38 @@ pub(in crate::lines) fn assert_recorded_arrival(block: &Block, expected: &[u32])
     assert_eq!(block.len(), expected.len());
     assert_eq!(index.hashes.len(), expected.len());
     assert_eq!(held.lines.len(), expected.len());
-    if expected.iter().all(|&value| value == 1) {
-        assert!(
-            matches!(&index.arrival, super::recorded::Arrival::Ones),
-            "all-ones arrivals are stored as Ones"
-        );
+    let ones = expected.iter().all(|&value| value == 1);
+    let small = expected.iter().all(|&value| (1..=256).contains(&value));
+    let bytes = match &index.arrival {
+        super::recorded::Arrival::Ones => {
+            assert!(ones, "all-ones arrivals are stored as Ones");
+            0
+        }
+        super::recorded::Arrival::Small(arrivals) => {
+            assert!(
+                small && !ones,
+                "mixed arrivals up to 256 are stored as Small"
+            );
+            assert_eq!(arrivals.len(), expected.len());
+            for (at, (&stored, &value)) in arrivals.iter().zip(expected).enumerate() {
+                assert_eq!(u32::from(stored) + 1, value, "stored arrival at index {at}");
+            }
+            std::mem::size_of_val(&**arrivals)
+        }
+        super::recorded::Arrival::Words(arrivals) => {
+            assert!(!small, "arrivals outside 1..=256 are stored as Words");
+            assert_eq!(arrivals.as_ref(), expected);
+            std::mem::size_of_val(&**arrivals)
+        }
+    };
+    let expected_bytes = if ones {
+        0
+    } else if small {
+        expected.len()
     } else {
-        let super::recorded::Arrival::Each(arrivals) = &index.arrival else {
-            panic!("mixed arrivals are stored as Each");
-        };
-        assert_eq!(arrivals.as_ref(), expected);
-    }
+        std::mem::size_of_val(expected)
+    };
+    assert_eq!(bytes, expected_bytes, "arrival payload bytes");
     for (index, &value) in expected.iter().enumerate() {
         assert_eq!(block.arrival(index), value, "arrival at index {index}");
     }
@@ -106,13 +127,23 @@ pub(in crate::lines) fn corrupt(block: &mut Block, corruption: Corruption) {
             let super::Content::Recorded { index, .. } = &mut block.content else {
                 panic!("the block has a record");
             };
-            let super::recorded::Arrival::Each(arrivals) = &mut index.arrival else {
-                panic!("the block stores Each arrivals");
-            };
-            let mut shortened = std::mem::take(arrivals).into_vec();
-            assert!(shortened.len() > 1, "the arrivals stay non-empty");
-            shortened.pop();
-            *arrivals = shortened.into_boxed_slice();
+            match &mut index.arrival {
+                super::recorded::Arrival::Ones => {
+                    panic!("the block stores an arrival array");
+                }
+                super::recorded::Arrival::Small(arrivals) => {
+                    let mut shortened = std::mem::take(arrivals).into_vec();
+                    assert!(shortened.len() > 1, "the arrivals stay non-empty");
+                    shortened.pop();
+                    *arrivals = shortened.into_boxed_slice();
+                }
+                super::recorded::Arrival::Words(arrivals) => {
+                    let mut shortened = std::mem::take(arrivals).into_vec();
+                    assert!(shortened.len() > 1, "the arrivals stay non-empty");
+                    shortened.pop();
+                    *arrivals = shortened.into_boxed_slice();
+                }
+            }
         }
         Corruption::ShortenHeldLines => {
             let super::Content::Recorded { held, .. } = &mut block.content else {
