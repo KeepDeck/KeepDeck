@@ -29,62 +29,7 @@ pub(in crate::lines) fn encode(
     let continues = rows.first().is_some_and(Row::wrapped);
     let text_start = sink.text.len();
     let mut encoder = Encoder::new(sink, intern);
-    let last = rows.len().saturating_sub(1);
-    let mut gap: Option<(usize, &Cell)> = None;
-    // The cells that start the rows ahead which a cut unit holds as its
-    // padding: read with the unit, skipped in their rows.
-    let mut carried = 0;
-    for (i, row) in rows.iter().enumerate() {
-        let cells = row.cells();
-        let end = if i < last {
-            wrapped_len(rows, i, cols)
-        } else {
-            kept_len(cells, cols, last > 0)
-        };
-        let mut x = carried.min(end);
-        carried -= x;
-        while x < end {
-            let plain = encoder.plain(&cells[x..end]);
-            if plain > 0 {
-                x += plain;
-                continue;
-            }
-            let cell = &cells[x];
-            if cell.is_wide() {
-                let columns = unit_columns(cells, x, end, cols);
-                // A unit a narrowing cut at the row's end keeps the columns
-                // it lost, at the start of the rows after it.
-                let padding = if x + columns == end {
-                    let missing = cell.span(usize::MAX).saturating_sub(columns);
-                    carried_padding(rows, i, cols, missing)
-                } else {
-                    Vec::new()
-                };
-                carried = padding.len();
-                encoder.end_empties();
-                if let Some((width, style)) = gap.filter(|_| x == 0) {
-                    encoder.gap(width, Style::Cell(style));
-                }
-                encoder.exception(UNIT, (columns + carried) as u64);
-                encoder.cluster(cell);
-                for unit_cell in cells[x..x + columns].iter().chain(padding) {
-                    encoder.style(Style::Cell(unit_cell));
-                }
-                encoder.unit = true;
-                x += columns;
-            } else {
-                if cell.has_content() {
-                    encoder.end_empties();
-                    encoder.cluster(cell);
-                } else {
-                    encoder.empty();
-                }
-                encoder.style(Style::Cell(cell));
-                x += 1;
-            }
-        }
-        gap = (i < last && end < cols).then(|| (cols - end, &cells[end]));
-    }
+    encoder.rows(rows, cols);
     encoder.finish(text_start, cols, continues, rows.len() as u32)
 }
 
@@ -98,35 +43,10 @@ pub(in crate::lines) fn encode_stored<'a>(
     sink: Sink<'_>,
     intern: &mut dyn FnMut(&[u8]) -> u32,
 ) -> LineHeader {
-    let LinePrefix { shape, end } = prefix;
-    let cells = shape.cells();
+    let LinePrefix { shape, .. } = prefix;
     let text_start = sink.text.len();
     let mut encoder = Encoder::new(sink, Some(intern));
-    let mut runs = Runs::new(line.runs);
-    for item in Items::new(line.text, line.layout, cells, end) {
-        debug_assert_eq!(item.at, encoder.at);
-        if item.empty {
-            encoder.empty();
-            encoder.style(stored_style(palette, &mut runs, item.at));
-        } else if item.unit {
-            encoder.end_empties();
-            if let Some((width, style)) = item.gap {
-                let bytes = palette_style(palette, style);
-                encoder.gap(width as usize, Style::Stored(Some((style, bytes))));
-            }
-            encoder.exception(UNIT, u64::from(item.columns));
-            encoder.cluster_text(&line.text[item.text.clone()]);
-            for at in item.at..item.at + item.columns {
-                encoder.style(stored_style(palette, &mut runs, at));
-            }
-            encoder.unit = true;
-        } else {
-            encoder.end_empties();
-            encoder.cluster_text(&line.text[item.text.clone()]);
-            encoder.style(stored_style(palette, &mut runs, item.at));
-        }
-    }
-    debug_assert_eq!(encoder.at, end);
+    encoder.stored(line, prefix, palette);
     encoder.finish(
         text_start,
         usize::from(shape.width()),
@@ -223,6 +143,95 @@ impl<'i, 's, 'r> Encoder<'i, 's, 'r> {
             run_end: 0,
             style: Vec::new(),
         }
+    }
+
+    fn rows(&mut self, rows: &'r [Row], cols: usize) {
+        let last = rows.len().saturating_sub(1);
+        let mut gap: Option<(usize, &Cell)> = None;
+        // The cells that start the rows ahead which a cut unit holds as its
+        // padding: read with the unit, skipped in their rows.
+        let mut carried = 0;
+        for (i, row) in rows.iter().enumerate() {
+            let cells = row.cells();
+            let end = if i < last {
+                wrapped_len(rows, i, cols)
+            } else {
+                kept_len(cells, cols, last > 0)
+            };
+            let mut x = carried.min(end);
+            carried -= x;
+            while x < end {
+                let plain = self.plain(&cells[x..end]);
+                if plain > 0 {
+                    x += plain;
+                    continue;
+                }
+                let cell = &cells[x];
+                if cell.is_wide() {
+                    let columns = unit_columns(cells, x, end, cols);
+                    // A unit a narrowing cut at the row's end keeps the columns
+                    // it lost, at the start of the rows after it.
+                    let padding = if x + columns == end {
+                        let missing = cell.span(usize::MAX).saturating_sub(columns);
+                        carried_padding(rows, i, cols, missing)
+                    } else {
+                        Vec::new()
+                    };
+                    carried = padding.len();
+                    self.end_empties();
+                    if let Some((width, style)) = gap.filter(|_| x == 0) {
+                        self.gap(width, Style::Cell(style));
+                    }
+                    self.exception(UNIT, (columns + carried) as u64);
+                    self.cluster(cell);
+                    for unit_cell in cells[x..x + columns].iter().chain(padding) {
+                        self.style(Style::Cell(unit_cell));
+                    }
+                    self.unit = true;
+                    x += columns;
+                } else {
+                    if cell.has_content() {
+                        self.end_empties();
+                        self.cluster(cell);
+                    } else {
+                        self.empty();
+                    }
+                    self.style(Style::Cell(cell));
+                    x += 1;
+                }
+            }
+            gap = (i < last && end < cols).then(|| (cols - end, &cells[end]));
+        }
+    }
+
+    fn stored(&mut self, line: Encoded<'r>, prefix: LinePrefix, palette: Palette<'r>) {
+        let LinePrefix { shape, end } = prefix;
+        let cells = shape.cells();
+        let mut runs = Runs::new(line.runs);
+        for item in Items::new(line.text, line.layout, cells, end) {
+            debug_assert_eq!(item.at, self.at);
+            if item.empty {
+                self.empty();
+                self.style(stored_style(palette, &mut runs, item.at));
+            } else if item.unit {
+                self.end_empties();
+                if let Some((width, style)) = item.gap {
+                    let bytes = palette_style(palette, style);
+                    self.gap(width as usize, Style::Stored(Some((style, bytes))));
+                }
+                self.exception(UNIT, u64::from(item.columns));
+                self.cluster_text(&line.text[item.text.clone()]);
+                for at in item.at..item.at + item.columns {
+                    self.style(stored_style(palette, &mut runs, at));
+                }
+                self.unit = true;
+            } else {
+                self.end_empties();
+                self.cluster_text(&line.text[item.text.clone()]);
+                self.style(stored_style(palette, &mut runs, item.at));
+            }
+        }
+        debug_assert_eq!(self.at, end);
     }
 
     fn finish(
