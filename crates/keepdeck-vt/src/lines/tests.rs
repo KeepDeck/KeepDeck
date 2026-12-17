@@ -1196,6 +1196,142 @@ fn rows_from_a_late_row_does_not_build_the_skipped_rows() {
     assert!(starts.capacity() < 512, "skipped starts were not built");
 }
 
+fn closed_store_with(
+    first: &[Row],
+    second: &[Row],
+    arrival_width: usize,
+    width: usize,
+) -> LineStore {
+    let mut store = LineStore::new(usize::MAX, arrival_width);
+    store.push(first, 0, None);
+    store.push(second, 1, None);
+    let filler = Row::new(arrival_width, &Cell::default(), false);
+    for number in 2..BLOCK_LINES as u64 {
+        store.push(std::slice::from_ref(&filler), number, None);
+    }
+    store.set_width(width);
+    store
+}
+
+fn assert_middle_reads(store: &LineStore, width: usize) {
+    let (mut full, mut full_starts) = (Vec::new(), Vec::new());
+    assert_eq!(
+        store
+            .rows_from(0, width)
+            .next_line(&mut full, &mut full_starts),
+        Some((0, 0))
+    );
+    assert!(full.len() > 1, "the line has an internal row");
+    for skip in 0..full.len() {
+        let existing = Row::of(vec![Cell::default(); width], true);
+        let mut rows = Vec::with_capacity(1);
+        rows.push(existing.clone());
+        let mut starts = Vec::with_capacity(1);
+        starts.push(91);
+        let next = store
+            .rows_from(skip as u64, width)
+            .next_line(&mut rows, &mut starts);
+        assert_eq!(
+            next,
+            Some((0, skip as u32)),
+            "number and skip at row {skip}"
+        );
+        assert_eq!(
+            (rows[0].cells(), rows[0].wrapped()),
+            (existing.cells(), existing.wrapped()),
+            "prefix row at skip {skip}"
+        );
+        assert_rows(&rows[1..], &full[skip..]);
+        let mut want_starts = vec![91];
+        want_starts.extend_from_slice(&full_starts[skip..]);
+        assert_eq!(starts, want_starts, "starts from skip {skip}");
+    }
+
+    let line0_rows = full.len() as u64;
+    let (mut line1, mut line1_starts) = (Vec::new(), Vec::new());
+    assert_eq!(
+        store
+            .rows_from(line0_rows, width)
+            .next_line(&mut line1, &mut line1_starts),
+        Some((1, 0))
+    );
+    assert!(!line1.is_empty());
+    let last = full.len() - 1;
+    let existing = Row::of(vec![Cell::default(); width], true);
+    let mut rows = vec![existing.clone()];
+    let mut starts = vec![23];
+    let mut walk = store.rows_from(last as u64, width);
+    assert_eq!(
+        walk.next_line(&mut rows, &mut starts),
+        Some((0, last as u32))
+    );
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        (rows[0].cells(), rows[0].wrapped()),
+        (existing.cells(), existing.wrapped())
+    );
+    assert_rows(&rows[1..], &full[last..]);
+    assert_eq!(starts, [23, full_starts[last]]);
+    let rows_from = rows.len();
+    let starts_from = starts.len();
+    assert_eq!(
+        walk.next_line(&mut rows, &mut starts),
+        Some((1, 0)),
+        "second line skip resets"
+    );
+    assert_eq!(rows[0].cells(), existing.cells());
+    assert_eq!(starts[0], 23);
+    assert_rows(&rows[rows_from..], &line1);
+    assert_eq!(&starts[starts_from..], line1_starts.as_slice());
+}
+
+#[test]
+fn reading_stored_rows_from_the_middle_matches_full_layout() {
+    let gap = printed("abc\x1b[44m中\x1b[0md".as_bytes(), 4, 8);
+    let second = printed(b"0123456789", 4, 80);
+    let mut store = closed_store_with(&gap, &second, 4, 4);
+    let (mut full, mut full_starts) = (Vec::new(), Vec::new());
+    assert_eq!(
+        store.rows_from(0, 4).next_line(&mut full, &mut full_starts),
+        Some((0, 0))
+    );
+    assert_eq!(full_starts, [0, 3]);
+    assert_eq!(full[1].cells()[0].base(), '中');
+    assert!(full[1].cells()[0].is_wide());
+    assert!(full[1].cells()[1].is_spacer());
+    assert_eq!(full[1].cells()[2].base(), 'd');
+    assert!(!full[1].cells()[3].has_content());
+    let mut out = vec![Row::of(vec![Cell::default(); 4], true)];
+    let mut starts = vec![99];
+    assert_eq!(
+        store.rows_from(1, 4).next_line(&mut out, &mut starts),
+        Some((0, 1))
+    );
+    assert_eq!(texts(&out[1..]), ["中d"]);
+    assert_eq!(starts, [99, 3]);
+    assert!(out[1].cells()[0].is_wide());
+    assert!(out[1].cells()[1].is_spacer());
+    assert_eq!(out[1].cells()[2].base(), 'd');
+
+    assert_middle_reads(&store, 4);
+    let job = store.take_pack_job().expect("the closed block packs");
+    store.install(pack(&job));
+    assert!(store.take_pack_job().is_none(), "the block is packed");
+    assert_middle_reads(&store, 4);
+
+    for (text, arrival, width) in [("a中b", 6, 1), ("aकोःb", 80, 2), ("  कोः\x1b[2;3Hz", 4, 4)]
+    {
+        let first = printed(text.as_bytes(), arrival, arrival * 8);
+        let second = printed(b"0123456789", arrival, arrival * 8);
+        let mut store = closed_store_with(&first, &second, arrival, width);
+        assert_middle_reads(&store, width);
+        let job = store.take_pack_job().expect("the closed block packs");
+        store.install(pack(&job));
+        assert!(store.take_pack_job().is_none(), "the block is packed");
+        assert_middle_reads(&store, width);
+    }
+}
+
 #[test]
 fn counts_at_another_width_follow_growth_eviction_and_a_pull() {
     let mut pair = Pair::new();
