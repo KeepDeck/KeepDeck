@@ -5,12 +5,13 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use keepdeck_vt::record::{self, Descriptor, PreparedSpill, ReadDone};
-use keepdeck_vt::ReadJob;
+use keepdeck_vt::{ReadJob, Reserve};
 
 #[derive(Debug)]
 pub(crate) enum Error {
     Io(io::Error),
     Record(record::Error),
+    WrongReserve,
 }
 
 impl From<io::Error> for Error {
@@ -25,9 +26,45 @@ impl From<record::Error> for Error {
     }
 }
 
+/// The directory of one session generation, created under the caller's root.
+pub(crate) struct SpillDir {
+    path: PathBuf,
+    session: u64,
+    generation: u64,
+}
+
+impl SpillDir {
+    /// Creates the directory for `session` and `generation`, refusing an
+    /// existing one.
+    pub(crate) fn create(root: &Path, session: u64, generation: u64) -> Result<Self, Error> {
+        let path = root.join(format!("session-{session}-generation-{generation}"));
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&path)?;
+        Ok(Self {
+            path,
+            session,
+            generation,
+        })
+    }
+
+    fn accepts(&self, reserve: Reserve) -> bool {
+        same_pair(self.session, self.generation, reserve)
+    }
+}
+
+fn same_pair(session: u64, generation: u64, reserve: Reserve) -> bool {
+    reserve.session == session && reserve.generation == generation
+}
+
 /// One record file: its path and the trusted details needed to read it.
 pub(crate) struct SpillFile {
     path: PathBuf,
+    reserve: Reserve,
     descriptor: Descriptor,
     geometry_len: usize,
 }
@@ -35,10 +72,14 @@ pub(crate) struct SpillFile {
 impl SpillFile {
     /// Writes `prepared`'s sections into a new owner-only file in `dir` named
     /// after its record id.
-    pub(crate) fn write(dir: &Path, prepared: &PreparedSpill<'_>) -> Result<Self, Error> {
+    pub(crate) fn write(dir: &SpillDir, prepared: &PreparedSpill<'_>) -> Result<Self, Error> {
+        let reserve = prepared.reserve();
+        if !dir.accepts(reserve) {
+            return Err(Error::WrongReserve);
+        }
         let parts = prepared.parts();
         let descriptor = *parts.descriptor();
-        let path = dir.join(format!("block-{}", descriptor.id));
+        let path = dir.path.join(format!("block-{}", descriptor.id));
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -59,6 +100,7 @@ impl SpillFile {
         }
         Ok(Self {
             path,
+            reserve,
             descriptor,
             geometry_len: parts.geometry().len(),
         })
@@ -67,7 +109,10 @@ impl SpillFile {
     /// Reopens the file and reads its size-bounded sections back into a
     /// record for `job`.
     pub(crate) fn read(&self, job: ReadJob) -> Result<ReadDone, Error> {
-        if job.descriptor() != self.descriptor {
+        if !same_pair(self.reserve.session, self.reserve.generation, job.reserve()) {
+            return Err(Error::WrongReserve);
+        }
+        if job.reserve() != self.reserve || job.descriptor() != self.descriptor {
             return Err(Error::Record(record::Error::WrongRecord));
         }
         let mut file = File::open(&self.path)?;

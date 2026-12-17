@@ -1,4 +1,6 @@
-use crate::lines::{ReadJob, Receipt, Refusal, SpillJob, BLOCK_LINES, ENDS_LINE_LEN, HEAD};
+use crate::lines::{
+    ReadJob, Receipt, Refusal, Reserve, SpillJob, BLOCK_LINES, ENDS_LINE_LEN, HEAD,
+};
 
 pub const PREFIX_LEN: usize = 48;
 pub const MAGIC: [u8; 4] = *b"KDH1";
@@ -89,6 +91,10 @@ pub struct PreparedSpill<'a> {
 impl<'a> PreparedSpill<'a> {
     pub fn parts(&self) -> &Parts<'a> {
         &self.parts
+    }
+
+    pub fn reserve(&self) -> Reserve {
+        self.job.reserve()
     }
 
     /// Finishes the preparation with a receipt for the same job and parts.
