@@ -16,6 +16,13 @@ use super::super::numbers::read_u32_verified;
 use super::super::pack::{Packed, Source};
 use super::{Input, Sections, BLOCK_LINES, BLOCK_TEXT, ENDS_LINE_LEN, HEAD};
 
+pub(in crate::lines) struct Prefix {
+    text: Vec<u8>,
+    runs: Vec<u8>,
+    layout: Vec<u8>,
+    header: LineHeader,
+}
+
 /// The open block: its lines' bytes as they grow, and the styles they use.
 #[derive(Default)]
 pub(in crate::lines) struct Builder {
@@ -84,6 +91,12 @@ impl Builder {
                 },
                 &mut intern,
             ),
+            Input::Encoded(prefix) => {
+                text.extend_from_slice(&prefix.text);
+                runs.extend_from_slice(&prefix.runs);
+                layout_bytes.extend_from_slice(&prefix.layout);
+                prefix.header
+            }
         };
         for end in [text.len(), runs.len(), layout_bytes.len()] {
             ends.extend_from_slice(&(end as u32).to_le_bytes());
@@ -91,8 +104,46 @@ impl Builder {
         header
     }
 
-    fn lines(&self) -> usize {
+    pub(in crate::lines) fn lines(&self) -> usize {
         self.ends.len() / ENDS_LINE_LEN
+    }
+
+    pub(in crate::lines) fn encode_prefix(
+        &self,
+        index: usize,
+        shape: Shape,
+        end: u32,
+        arrival: u32,
+    ) -> Prefix {
+        let view = self.view();
+        let line = view.line(index);
+        let mut text = Vec::new();
+        let mut runs = Vec::new();
+        let mut layout = Vec::new();
+        let mut intern = |style: &[u8]| {
+            *self
+                .ids
+                .get(style)
+                .expect("a prefix style is already in the builder palette")
+        };
+        let header = encode_stored(
+            line,
+            LinePrefix::new(shape, end),
+            view.palette(),
+            arrival,
+            Sink {
+                text: &mut text,
+                runs: &mut runs,
+                layout: &mut layout,
+            },
+            &mut intern,
+        );
+        Prefix {
+            text,
+            runs,
+            layout,
+            header,
+        }
     }
 
     /// Whether it holds as much as a block holds.

@@ -3,26 +3,22 @@
 
 use super::super::line::{layout, rows_at, LinePrefix, LineText, Shape};
 use super::super::pack::Source;
-use super::{LineStore, Pulled};
+use super::{Line, LineStore, Pulled};
 
 impl LineStore {
     /// Takes only the last `need` rows of the newest held line when it is
     /// taller at the store's width and the cut starts a whole item; replaces
     /// that line with its prefix under the same number and returns the tail
-    /// as a new line after it. Invalid cuts and open blocks fall back to
-    /// `pull`.
+    /// as a new line after it. Invalid cuts fall back to `pull`.
     pub(crate) fn split_last(&mut self, need: usize) -> Option<Pulled> {
         if need == 0 {
             return None;
         }
         let width = self.width;
-        let (tail_rows, k) = {
+        let (tail_rows, k, prefix) = {
             let Self { blocks, cache, .. } = self;
             let block = blocks.back()?;
             if block.end <= block.front {
-                return None;
-            }
-            if matches!(block.source(), Source::Builder(_)) {
                 return None;
             }
             let index = block.end - 1;
@@ -57,28 +53,45 @@ impl LineStore {
             if !text.clusters().any(|cluster| cluster.cells.start == k) {
                 return None;
             }
-            (tail_rows, k)
+            let prefix = if matches!(block.source(), Source::Builder(_)) {
+                let arrival = capped_arrival(shape, line.layout, k, block.arrival(index));
+                Some(block.encode_prefix(index, k, arrival)?)
+            } else {
+                None
+            };
+            (tail_rows, k, prefix)
         };
 
-        let mut source = self.blocks.pop_back()?;
-        let index = source.end - 1;
-        let number = source.number(index);
+        let index = self.blocks.back()?.end - 1;
+        let number = self.blocks.back()?.number(index);
         let tail = Pulled {
             number: number + 1,
             rows: tail_rows,
             arrival: None,
         };
-        self.push_stored(&source, index, number, k);
-        let (removed_rows, removed_arrival) = source.drop_back();
+        let mut closed_source = None;
+        let (removed_rows, removed_arrival) = if prefix.is_some() {
+            self.blocks.back_mut()?.drop_back()
+        } else {
+            let mut source = self.blocks.pop_back()?;
+            self.push_stored(&source, index, number, k);
+            let removed = source.drop_back();
+            closed_source = Some(source);
+            removed
+        };
         self.rows -= removed_rows;
         self.arrival -= u64::from(removed_arrival);
         self.lines -= 1;
-        if source.front < source.end {
-            let at = self.blocks.len() - 1;
-            self.blocks.insert(at, source);
-        } else {
-            let made = source.made;
-            self.cache.forget(made);
+        if let Some(prefix) = prefix {
+            self.push_line(Line::Encoded(&prefix), number);
+        } else if let Some(source) = closed_source {
+            if source.front < source.end {
+                let at = self.blocks.len() - 1;
+                self.blocks.insert(at, source);
+            } else {
+                let made = source.made;
+                self.cache.forget(made);
+            }
         }
         Some(tail)
     }

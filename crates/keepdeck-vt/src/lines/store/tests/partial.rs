@@ -71,15 +71,26 @@ fn split_last_keeps_the_remainder_before_the_new_prefix() {
 }
 
 #[test]
-fn split_last_leaves_open_lines_and_invalid_boundaries_to_pull() {
+fn split_last_splits_open_blocks_and_leaves_invalid_boundaries_to_pull() {
     let rows = printed(b"abcdefghij", 4, 20);
     let mut open = LineStore::new(usize::MAX, 4);
     open.push(&rows, 0, Some(5));
-    assert!(open.split_last(1).is_none());
-    assert_eq!(open.blocks[0].len(), 1);
+    let tail = open.split_last(1).expect("a valid open item boundary");
+    assert_eq!(tail.number, 1);
+    assert_eq!(tail.rows.len(), 1);
+    assert!(tail.arrival.is_none());
+    assert_eq!(open.blocks.len(), 1);
+    assert_eq!(open.blocks[0].made, 0);
+    assert_eq!(open.blocks[0].number(0), 0);
+    assert_eq!(open.blocks[0].shape(0).cells(), 8);
+    assert_eq!((open.blocks[0].front, open.blocks[0].end), (0, 1));
+    assert_eq!(open.blocks[0].rows(0), 2);
+    assert_eq!(open.blocks[0].arrival(0), 2);
+    assert_eq!(open.rows_at(4), 2);
+    assert_eq!(open.arrival(), 2);
     assert_eq!(open.lines(), 1);
-    assert_eq!(open.rows_at(4), 3);
-    open.check().expect("open store invariants");
+    assert_eq!(open.high(), 1);
+    open.check().expect("split open store invariants");
 
     let rows = printed("a中b".as_bytes(), 6, 20);
     let mut invalid = LineStore::new(usize::MAX, 1);

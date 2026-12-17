@@ -10,7 +10,7 @@
 use std::collections::VecDeque;
 use std::ops::{ControlFlow, Range};
 
-use super::block::{count_line, Block, Counted, Input};
+use super::block::{count_line, Block, Counted, Input, Prefix};
 use super::line::{layout, LinePrefix, LineText};
 use super::pack::{Cache, PackJob, Packed, Unpacked};
 use super::reconcile::{reconcile_streaming, Fate, PendingHashes};
@@ -29,6 +29,7 @@ enum Line<'a> {
         index: usize,
         end: u32,
     },
+    Encoded(&'a Prefix),
 }
 
 struct PendingLines<'a> {
@@ -229,6 +230,7 @@ impl LineStore {
                         *width,
                     )
                 }
+                Line::Encoded(prefix) => block.push_line(Input::Encoded(prefix), *width),
             }
         };
         self.rows += rows;

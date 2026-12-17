@@ -14,7 +14,7 @@ mod recorded;
 mod sections;
 #[cfg(test)]
 pub(in crate::lines) mod tests;
-pub(super) use body::{count_line, BlockView, Body, Builder};
+pub(super) use body::{count_line, BlockView, Body, Builder, Prefix};
 pub(super) use recorded::Recorded;
 use recorded::{Held, Index};
 pub(crate) use sections::{check_sections, SectionError};
@@ -35,6 +35,7 @@ pub(super) enum Input<'a> {
         palette: Palette<'a>,
         arrival: u32,
     },
+    Encoded(&'a Prefix),
 }
 
 struct Sections<'a> {
@@ -284,6 +285,22 @@ impl Block {
         (view.line(index), self.shape(index))
     }
 
+    pub(super) fn encode_prefix(&self, index: usize, end: u32, arrival: u32) -> Option<Prefix> {
+        let Content::Plain { headers, body } = &self.content else {
+            return None;
+        };
+        let Body::Open(builder) = body else {
+            return None;
+        };
+        if index.checked_add(1) != Some(self.end)
+            || self.end != headers.len()
+            || self.end != builder.lines()
+        {
+            return None;
+        }
+        Some(builder.encode_prefix(index, self.shape(index), end, arrival))
+    }
+
     /// Line `index`'s current rows, only for held `index` in `self.front..self.end`.
     pub(super) fn rows(&self, index: usize) -> u32 {
         match &self.content {
@@ -299,7 +316,7 @@ impl Block {
         let end = self.end;
         let rows = match &input {
             Input::Rows(rows, _) => Some(rows.len() as u32),
-            Input::Stored { .. } => None,
+            Input::Stored { .. } | Input::Encoded(_) => None,
         };
         let (header, full) = {
             let Content::Plain { body, .. } = &mut self.content else {
