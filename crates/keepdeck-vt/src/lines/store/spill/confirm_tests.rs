@@ -1,8 +1,8 @@
 use super::super::tests::{row_of, store_of};
-use super::tests::{block_storage, history, pack_emulator, storage_in, stored_rows};
+use super::tests::{block_storage, history, pack_emulator, storage_in, stored_rows, BlockStorage};
 use crate::lines::block::tests::{packed_bytes, recorded_of};
 use crate::lines::tests::pack_all;
-use crate::lines::{numbered_emulator, Closed};
+use crate::lines::{numbered_emulator, Closed, LineStore};
 use crate::record::{check_prepared_spill, prepare_spill};
 use crate::{Finished, Receipt, Reserve, SpillJob, VtEmulator};
 
@@ -19,6 +19,61 @@ fn issued(emulator: &mut VtEmulator, reserve: Reserve, keep: usize) -> (SpillJob
     let prepared = prepare_spill(&job).expect("prepared spill");
     let receipt = prepared.confirm();
     (job, receipt)
+}
+
+fn issued_store(reserve: Reserve) -> (LineStore, BlockStorage, SpillJob, Receipt) {
+    let mut store = store_of(512);
+    pack_all(&mut store);
+    let before = block_storage(&store.blocks[0]);
+    let job = store
+        .take_spill_job(reserve, 0)
+        .expect("the oldest block is issued for spilling");
+    assert_eq!(job.base(), 0);
+    let receipt = prepare_spill(&job).expect("prepared spill").confirm();
+    (store, before, job, receipt)
+}
+
+fn reject_corrupted_receipt(corrupt: impl FnOnce(&mut Receipt, Reserve)) {
+    let reserve = Reserve {
+        session: 60,
+        generation: 61,
+        id: 62,
+    };
+    let retry_reserve = Reserve {
+        session: 63,
+        generation: 64,
+        id: 65,
+    };
+    let (mut store, before, job, mut receipt) = issued_store(reserve);
+    let identity = job.identity;
+    assert_eq!(receipt.descriptor.id, reserve.id);
+    assert_eq!(receipt.descriptor.base, 0);
+    assert_eq!(receipt.descriptor.lines, 256);
+    corrupt(&mut receipt, reserve);
+    assert!(
+        receipt.identity == identity,
+        "the attempt identity is unchanged"
+    );
+    let active = store.spill.as_ref().expect("the spill cell stays occupied");
+    assert!(
+        active.identity == identity,
+        "finish sees the same occupied attempt"
+    );
+    assert_eq!(store.finish_spill(receipt), Finished::Stale);
+    assert!(store.spill.is_none(), "the rejected spill frees its cell");
+    assert_eq!(storage_in(store.blocks.iter(), before.made), before);
+    store
+        .check()
+        .expect("the rejected spill leaves a valid store");
+
+    let retry = store
+        .take_spill_job(retry_reserve, 0)
+        .expect("the unchanged block is issued again");
+    assert_eq!(retry.base(), 0);
+    assert_eq!(retry.identity.made, before.made);
+    let receipt = prepare_spill(&retry).expect("prepared retry").confirm();
+    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
+    store.check().expect("the accepted retry is valid");
 }
 
 #[test]
@@ -227,4 +282,30 @@ fn receipt_after_set_aside_is_stale_and_close_frame_fragment_is_issued_again() {
         .expect("a fragment without a record is issued again");
     assert_eq!(again.base(), 0);
     assert_eq!(store.cancel_spill(again), Finished::Cancelled);
+}
+
+#[test]
+fn own_receipt_with_a_corrupted_descriptor_is_stale_and_keeps_the_block_plain() {
+    reject_corrupted_receipt(|receipt, reserve| {
+        receipt.descriptor.id = reserve.id + 1;
+    });
+    reject_corrupted_receipt(|receipt, _| {
+        receipt.descriptor.base += 1;
+    });
+    reject_corrupted_receipt(|receipt, _| {
+        receipt.descriptor.lines = 255;
+    });
+
+    let reserve = Reserve {
+        session: 66,
+        generation: 67,
+        id: 68,
+    };
+    let (mut store, before, job, receipt) = issued_store(reserve);
+    assert_eq!(job.identity.made, before.made);
+    assert_eq!(receipt.descriptor.id, reserve.id);
+    assert_eq!(receipt.descriptor.base, 0);
+    assert_eq!(receipt.descriptor.lines, 256);
+    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
+    store.check().expect("the untouched receipt is accepted");
 }
