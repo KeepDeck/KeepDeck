@@ -23,6 +23,8 @@ use std::path::{Path, PathBuf};
 
 use crate::fs_beneath::{self as fsb, Publish};
 
+mod cleanup;
+
 const ROOT_PREFIX: &str = "keepdeck-history";
 const STAGING_PREFIX: &str = ".staging-";
 const RUN_PREFIX: &str = "run-";
@@ -76,8 +78,9 @@ impl HistoryDir {
         let root_dir = open_or_create_root(root)?;
         let startup_lock = open_startup_lock(&root_dir)?;
 
-        // Step 2's cleanup of confirmed leftovers runs here, while the short
+        // Confirmed leftovers of earlier runs are reaped here, while the short
         // startup lock is held over preparation and publication.
+        cleanup::reap(&root_dir);
         let result = stage_and_publish(&root_dir, root);
         drop(startup_lock);
         result
