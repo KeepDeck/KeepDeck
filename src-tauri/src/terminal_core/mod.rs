@@ -17,6 +17,8 @@
 //! display reports for the page goes out on the window's one facts channel.
 
 mod clipboard;
+#[allow(dead_code)]
+pub(crate) mod history_dir;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(any(test, feature = "host-harness"))]
