@@ -309,6 +309,20 @@ impl Block {
         }
     }
 
+    /// Sets the newest held line's displayed rows after its tail has left,
+    /// adjusting the block's row sum and dropping its other-width count.
+    pub(super) fn set_last_rows(&mut self, rows: u32) {
+        let index = self.end - 1;
+        let before = self.rows(index);
+        debug_assert!(rows <= before);
+        match &mut self.content {
+            Content::Plain { headers, .. } => headers[index].rows = rows,
+            Content::Recorded { held, .. } => held.lines[index].rows = rows,
+        }
+        self.rows = self.rows - u64::from(before) + u64::from(rows);
+        self.other = None;
+    }
+
     /// Encodes `input` as the next held line at `width`, updating `end`,
     /// the block's row sum and closing the block when full. Returns the
     /// line's contribution to `(rows, arrival)`.
@@ -608,7 +622,7 @@ fn recount_lines<'a>(
 ) -> u64 {
     let mut total = 0;
     for (offset, (shape, rows)) in lines.enumerate() {
-        let line_rows = count_line(shape, view, first + offset, width);
+        let line_rows = count_line(shape, shape.cells(), view, first + offset, width);
         *rows = line_rows;
         total += u64::from(line_rows);
     }

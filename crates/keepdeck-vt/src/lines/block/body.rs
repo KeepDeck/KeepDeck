@@ -283,11 +283,12 @@ impl Body {
     }
 }
 
-/// Line `index`'s rows at `width`: from its shape alone, or with its layout
-/// too when it holds a unit — `body` is its block's, given when a held line
-/// of the block holds one.
+/// Line `index`'s rows at `width` up to `end` cells: from its shape alone,
+/// or with its layout too when it holds a unit — `body` is its block's,
+/// given when a held line of the block holds one.
 pub(in crate::lines) fn count_line(
     shape: Shape,
+    end: u32,
     body: Option<&BlockView<'_>>,
     index: usize,
     width: usize,
@@ -296,5 +297,5 @@ pub(in crate::lines) fn count_line(
         Some(view) if shape.has_unit() => view.line(index).layout,
         _ => &[],
     };
-    rows_at(LinePrefix::all(shape), layout, width)
+    rows_at(LinePrefix::new(shape, end), layout, width)
 }

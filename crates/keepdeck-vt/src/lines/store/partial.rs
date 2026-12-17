@@ -10,16 +10,37 @@ pub(super) struct Cut {
     pub(super) number: u64,
     pub(super) k: u32,
     pub(super) rows: Vec<Row>,
+    defer: bool,
 }
 
 impl LineStore {
     /// Takes only the last `need` rows of the newest held line when it is
     /// taller at the store's width and the cut starts a whole item; replaces
     /// that line with its prefix under the same number and returns the tail
-    /// as a new line after it. Invalid cuts fall back to `pull`.
+    /// as a new line after it. A plain line whose prefix keeps its arrival
+    /// contribution holds its original source until the store changes it.
+    /// Invalid cuts fall back to `pull`.
     pub(crate) fn split_last(&mut self, need: usize) -> Option<Pulled> {
+        if !self.resolve_clip() {
+            return None;
+        }
         let cut = self.cut_last(need)?;
-        self.seal_last(cut.k)?;
+        if cut.defer {
+            let tail = u32::try_from(cut.rows.len()).ok()?;
+            let block = self.blocks.back()?;
+            let index = block.end.checked_sub(1)?;
+            let before = block.rows(index);
+            let after = before.checked_sub(tail)?;
+            if self.rows < u64::from(tail) {
+                return None;
+            }
+            let block = self.blocks.back_mut()?;
+            block.set_last_rows(after);
+            self.rows -= u64::from(tail);
+            self.clip = Some(cut.k);
+        } else {
+            self.seal_last(cut.k)?;
+        }
         Some(Pulled {
             number: cut.number + 1,
             rows: cut.rows,
@@ -69,11 +90,28 @@ impl LineStore {
         if !text.clusters().any(|cluster| cluster.cells.start == k) {
             return None;
         }
+        let arrival = block.arrival(index);
+        let defer = !shape.has_unit() && capped_arrival(shape, &[], k, arrival) == arrival;
         Some(Cut {
             number: block.number(index),
             k,
             rows,
+            defer,
         })
+    }
+
+    /// Writes a deferred prefix into its line before the store changes the
+    /// line's shape, rows, bytes or capacity; a refusal keeps the boundary.
+    pub(super) fn resolve_clip(&mut self) -> bool {
+        let Some(k) = self.clip.take() else {
+            return true;
+        };
+        if self.seal_last(k).is_some() {
+            true
+        } else {
+            self.clip = Some(k);
+            false
+        }
     }
 
     fn seal_last(&mut self, k: u32) -> Option<()> {

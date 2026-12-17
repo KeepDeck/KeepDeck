@@ -354,3 +354,69 @@ fn open_split_preserves_both_cell_colors_in_the_head() {
         .check()
         .expect("the split colored open store is valid");
 }
+
+#[test]
+fn open_split_defers_the_plain_prefix_until_the_next_push() {
+    let long = printed(b"abcdefghij", 4, 20);
+    let mut store = LineStore::new(usize::MAX, 4);
+    store.push(&long, 0, Some(2));
+    let made = store.blocks[0].made;
+    let source = open_line_bytes(&store, 0);
+    assert_eq!(source.0, "abcdefghij");
+
+    let tail = store.split_last(1).expect("a valid open item boundary");
+    assert_eq!((tail.number, tail.rows.len(), tail.arrival), (1, 1, None));
+    let tail_text: String = tail
+        .rows
+        .iter()
+        .flat_map(|row| row.cells())
+        .filter_map(|cell| cell.ascii())
+        .map(char::from)
+        .collect();
+    assert_eq!(tail_text, "ij");
+
+    let block = &store.blocks[0];
+    assert_eq!(block.made, made);
+    assert_eq!(block.shape(0).cells(), 10);
+    assert_eq!(block.rows(0), 2);
+    assert_eq!(block.arrival(0), 2);
+    assert_eq!(store.rows_at(4), 2);
+    assert_eq!(store.arrival(), 2);
+    assert_eq!(store.lines(), 1);
+    assert_eq!(store.high(), 1);
+    assert_eq!(store.first(), Some(0));
+    assert_eq!(open_line_bytes(&store, 0), source);
+    assert_eq!(line_texts(&store, 4), [(0, "abcdefgh".to_string())]);
+    assert_eq!(scanned(&mut store), [(0, "abcdefgh".to_string())]);
+    store.count(3);
+    assert_eq!(store.blocks[0].counted(3), Some(3));
+    assert_eq!(store.rows_at(3), 3);
+    assert_eq!(line_texts(&store, 3), [(0, "abcdefgh".to_string())]);
+    store.check().expect("the deferred open store is valid");
+
+    let next = printed(b"next", 4, 20);
+    store.push(&next, 2, Some(1));
+    assert_eq!(store.blocks.len(), 2);
+    let block = &store.blocks[0];
+    assert_eq!(block.made, made);
+    assert_eq!(block.shape(0).cells(), 8);
+    assert_eq!(block.rows(0), 2);
+    assert_eq!(block.arrival(0), 2);
+    let block = &store.blocks[1];
+    assert_eq!(block.made, made + 1);
+    assert_eq!(block.number(0), 2);
+    assert_eq!((block.rows(0), block.arrival(0)), (1, 1));
+    assert_eq!(store.rows_at(4), 3);
+    assert_eq!(store.arrival(), 3);
+    assert_eq!(store.lines(), 2);
+    assert_eq!(store.high(), 3);
+    assert_eq!(
+        line_texts(&store, 4),
+        [(0, "abcdefgh".to_string()), (2, "next".to_string())]
+    );
+    assert_eq!(
+        scanned(&mut store),
+        [(0, "abcdefgh".to_string()), (2, "next".to_string())]
+    );
+    store.check().expect("the resolved open store is valid");
+}

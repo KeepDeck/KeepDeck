@@ -72,6 +72,10 @@ pub(crate) struct LineStore {
     cut: bool,
     /// The lines ED3 or RIS set aside until the frame closes.
     pending: Option<Pending>,
+    /// The item boundary `k` of the newest held line while its tail has
+    /// been returned and its original shape, arrival, bytes and serial
+    /// stand; reading sees its prefix, and a change seals it first.
+    clip: Option<u32>,
     /// The next block's serial.
     made: u64,
     /// The windows the views shown since the frame's last close show, one
@@ -129,6 +133,7 @@ impl LineStore {
             high: 0,
             cut: false,
             pending: None,
+            clip: None,
             made: 0,
             windows: Vec::new(),
             cache: Cache::default(),
@@ -190,6 +195,9 @@ impl LineStore {
     /// Stores the logical line `rows` as line `number`, above every held one;
     /// it counts `arrival` rows against the limit (by default, its rows).
     pub(crate) fn push(&mut self, rows: &[Row], number: u64, arrival: Option<u32>) {
+        if !self.resolve_clip() {
+            return;
+        }
         self.push_line(Line::Rows(rows, arrival), number);
     }
 
@@ -257,6 +265,7 @@ impl LineStore {
     /// evicted at once, with every held line before it.
     pub(crate) fn pass(&mut self, number: u64) {
         self.evict_all();
+        self.clip = None;
         self.high = self.high.max(number + 1);
         self.cut = true;
     }
@@ -280,6 +289,9 @@ impl LineStore {
             let made = block.made;
             self.blocks.pop_front();
             self.cache.forget(made);
+            if self.blocks.is_empty() {
+                self.clip = None;
+            }
         }
     }
 
@@ -292,10 +304,14 @@ impl LineStore {
             self.cache.forget(block.made);
         }
         (self.rows, self.arrival, self.lines) = (0, 0, 0);
+        self.clip = None;
     }
 
     /// Takes the newest held line back, laid out at the store's width.
     pub(crate) fn pull(&mut self) -> Option<Pulled> {
+        if !self.resolve_clip() {
+            return None;
+        }
         let width = self.width;
         let block = self.blocks.back_mut()?;
         let index = block.end - 1;
@@ -321,6 +337,9 @@ impl LineStore {
     /// counted again.
     pub(crate) fn set_width(&mut self, width: usize) {
         if width == self.width {
+            return;
+        }
+        if !self.resolve_clip() {
             return;
         }
         self.width = width;
@@ -389,12 +408,19 @@ impl LineStore {
             if own {
                 return (index, block.rows(index));
             }
+            let shape = block.shape(index);
+            let end = self.clipped(block, index).unwrap_or(shape.cells());
             let view = bytes.as_ref().map(Unpacked::view);
-            (
-                index,
-                count_line(block.shape(index), view.as_ref(), index, width),
-            )
+            (index, count_line(shape, end, view.as_ref(), index, width))
         })
+    }
+
+    /// The deferred prefix boundary, when `index` of `block` is the newest
+    /// held line it belongs to.
+    fn clipped(&self, block: &Block, index: usize) -> Option<u32> {
+        let k = self.clip?;
+        let last = self.blocks.back()?;
+        (last.made == block.made && index.checked_add(1) == Some(block.end)).then_some(k)
     }
 
     /// The block and line holding held row `row` at `width` (below
@@ -469,7 +495,14 @@ impl LineStore {
         toward: Toward,
         visit: &mut dyn FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
-        let Self { blocks, cache, .. } = self;
+        let Self {
+            blocks,
+            cache,
+            clip,
+            ..
+        } = self;
+        let clip = *clip;
+        let last = blocks.back().map(|block| (block.made, block.end));
         let mut each = |block: &Block, indices: &mut dyn Iterator<Item = usize>| {
             let mut indices = indices.peekable();
             if indices.peek().is_none() {
@@ -480,7 +513,15 @@ impl LineStore {
             let view = bytes.view();
             for index in indices {
                 let (line, shape) = block.line(&view, index);
-                let text = LineText::new(line, LinePrefix::all(shape));
+                let end = match (clip, last) {
+                    (Some(k), Some((made, end)))
+                        if block.made == made && index.checked_add(1) == Some(end) =>
+                    {
+                        k
+                    }
+                    _ => shape.cells(),
+                };
+                let text = LineText::new(line, LinePrefix::new(shape, end));
                 visit(LineNo(block.number(index)), &text)?;
             }
             ControlFlow::Continue(())
@@ -594,9 +635,13 @@ impl LineStore {
     /// no line. Lines must not be pending already.
     pub(crate) fn set_aside(&mut self, end: u64) {
         debug_assert!(self.pending.is_none(), "one cycle at a time");
+        if !self.resolve_clip() {
+            return;
+        }
         if self.lines == 0 {
             return;
         }
+        debug_assert!(self.clip.is_none());
         self.pending = Some(Pending {
             blocks: std::mem::take(&mut self.blocks),
             end,
@@ -837,6 +882,38 @@ impl LineStore {
                 return Err(format!("line {last} at or past high {}", self.high));
             }
         }
+        if self.clip.is_some() && self.pending.is_some() {
+            return Err("a deferred prefix stands while lines are pending".to_string());
+        }
+        if let Some(k) = self.clip {
+            let last = self
+                .blocks
+                .back()
+                .ok_or_else(|| "a deferred prefix stands without a held line".to_string())?;
+            let index = last.end - 1;
+            let shape = last.shape(index);
+            if k == 0 || k >= shape.cells() {
+                return Err(format!(
+                    "the deferred prefix {k} is outside the {} cells of line {}",
+                    shape.cells(),
+                    last.number(index)
+                ));
+            }
+            if shape.has_unit() {
+                return Err(format!(
+                    "the deferred prefix stands on unit line {}",
+                    last.number(index)
+                ));
+            }
+            let rows = count_line(shape, k, None, index, self.width);
+            if last.rows(index) != rows {
+                return Err(format!(
+                    "the deferred prefix of line {} displays {} rows for {rows}",
+                    last.number(index),
+                    last.rows(index)
+                ));
+            }
+        }
         Ok(())
     }
 }
@@ -916,9 +993,10 @@ impl StoredRows<'_> {
             .get_or_insert_with(|| store.cache.peek(block.made, block.source()))
             .view();
         let (line, shape) = block.line(&view, index);
+        let end = store.clipped(block, index).unwrap_or(shape.cells());
         layout(
             line,
-            LinePrefix::all(shape),
+            LinePrefix::new(shape, end),
             view.palette(),
             self.width,
             skip,
