@@ -114,6 +114,47 @@ fn two_line_store() -> LineStore {
     store
 }
 
+fn assert_live_remainder(store: &LineStore, old_made: u64) {
+    assert_eq!(store.blocks.len(), 2);
+    let source = &store.blocks[0];
+    assert_eq!(source.made, old_made);
+    assert_eq!((source.front, source.end), (0, 1));
+    assert_eq!((source.rows(0), source.arrival(0)), (1, 1));
+    let head = &store.blocks[1];
+    assert_eq!(head.made, old_made + 1);
+    assert_eq!(head.base, 1);
+    assert_eq!(head.number(0), 1);
+    assert_eq!((head.front, head.end), (0, 1));
+    assert_eq!(head.shape(0).cells(), 8);
+    assert_eq!((head.rows(0), head.arrival(0)), (2, 2));
+    assert!(closed_bytes(head).is_none());
+    assert!(packed_bytes(head).is_none());
+    assert_eq!(store.rows_at(4), 3);
+    assert_eq!(store.arrival(), 3);
+    assert_eq!(store.lines(), 2);
+    assert_eq!(store.high(), 2);
+}
+
+fn assert_lost_source_head(store: &LineStore, line: u64, made: u64) {
+    assert_eq!(store.blocks.len(), 1);
+    let head = &store.blocks[0];
+    assert_eq!(head.made, made);
+    assert_eq!(head.base, line);
+    assert_eq!(head.number(0), line);
+    assert_eq!((head.front, head.end), (0, 1));
+    assert_eq!(head.shape(0).cells(), 8);
+    assert_eq!((head.rows(0), head.arrival(0)), (2, 2));
+    assert!(plain_headers(head).is_some());
+    assert!(closed_bytes(head).is_none());
+    assert!(packed_bytes(head).is_none());
+    assert_eq!(store.first(), Some(line));
+    assert_eq!(store.lines(), 1);
+    assert_eq!(store.high(), line + 1);
+    assert!(!store.holds(line + 1));
+    assert_eq!(store.rows_at(4), 2);
+    assert_eq!(store.arrival(), 2);
+}
+
 #[test]
 fn pending_pack_job_on_live_remainder_keeps_head_and_neighbor_lines() {
     let mut store = two_line_store();
@@ -121,52 +162,18 @@ fn pending_pack_job_on_live_remainder_keeps_head_and_neighbor_lines() {
     let job = store.take_pack_job().expect("the closed source is offered");
     let tail = store.split_last(1).expect("a valid item boundary");
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (2, 1, None));
-    assert_eq!(store.blocks.len(), 2);
-    assert_eq!(store.blocks[0].made, old_made);
-    assert_eq!((store.blocks[0].front, store.blocks[0].end), (0, 1));
+    assert_live_remainder(&store, old_made);
     assert!(closed_bytes(&store.blocks[0]).is_some());
-    assert_eq!(store.blocks[1].made, old_made + 1);
-    assert_eq!(store.blocks[1].base, 1);
-    assert_eq!(store.blocks[1].number(0), 1);
-    assert_eq!((store.blocks[1].front, store.blocks[1].end), (0, 1));
-    assert_eq!(store.blocks[1].shape(0).cells(), 8);
-    assert_eq!(store.blocks[1].rows(0), 2);
-    assert_eq!(store.blocks[1].arrival(0), 2);
-    assert!(closed_bytes(&store.blocks[1]).is_none());
-    assert!(packed_bytes(&store.blocks[1]).is_none());
-    assert_eq!(store.rows_at(4), 3);
-    assert_eq!(store.arrival(), 3);
-    assert_eq!(store.lines(), 2);
-    assert_eq!(store.high(), 2);
     store.check().expect("the split store is valid");
 
     store.install(pack(&job));
-    assert_eq!(store.blocks.len(), 2);
-    assert_eq!(store.blocks[0].made, old_made);
-    assert_eq!((store.blocks[0].front, store.blocks[0].end), (0, 1));
-    assert_eq!(
-        (store.blocks[0].rows(0), store.blocks[0].arrival(0)),
-        (1, 1)
-    );
+    assert_live_remainder(&store, old_made);
     assert!(packed_bytes(&store.blocks[0]).is_some());
-    assert_eq!(store.blocks[1].made, old_made + 1);
-    assert_eq!(store.blocks[1].base, 1);
-    assert_eq!(store.blocks[1].number(0), 1);
-    assert_eq!((store.blocks[1].front, store.blocks[1].end), (0, 1));
-    assert_eq!(store.blocks[1].shape(0).cells(), 8);
-    assert_eq!(
-        (store.blocks[1].rows(0), store.blocks[1].arrival(0)),
-        (2, 2)
-    );
-    assert!(closed_bytes(&store.blocks[1]).is_none());
-    assert!(packed_bytes(&store.blocks[1]).is_none());
     assert!(!cached(&store), "installation leaves the cache empty");
     assert_eq!(
         scanned(&mut store),
         [(0, "ab".to_string()), (1, "abcdefgh".to_string())]
     );
-    assert_eq!(store.rows_at(4), 3);
-    assert_eq!(store.arrival(), 3);
     store.check().expect("the packed split store is valid");
 }
 
@@ -181,56 +188,24 @@ fn pending_spill_job_on_live_remainder_is_accepted_without_expanding_the_source(
     let receipt = prepare_spill(&job).expect("prepared spill").confirm();
     let tail = store.split_last(1).expect("a valid item boundary");
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (2, 1, None));
-    assert_eq!(store.blocks.len(), 2);
-    assert_eq!(store.blocks[0].made, old_made);
-    assert_eq!((store.blocks[0].front, store.blocks[0].end), (0, 1));
+    assert_live_remainder(&store, old_made);
     assert!(
         cached(&store),
         "the split read the live source through the cache"
     );
-    assert_eq!(store.blocks[1].made, old_made + 1);
-    assert_eq!(store.blocks[1].base, 1);
-    assert_eq!(store.blocks[1].number(0), 1);
-    assert_eq!((store.blocks[1].front, store.blocks[1].end), (0, 1));
-    assert_eq!(store.blocks[1].shape(0).cells(), 8);
-    assert_eq!(store.blocks[1].rows(0), 2);
-    assert_eq!(store.blocks[1].arrival(0), 2);
-    assert!(packed_bytes(&store.blocks[1]).is_none());
-    assert_eq!(store.rows_at(4), 3);
-    assert_eq!(store.arrival(), 3);
     store.check().expect("the split store is valid");
 
     assert_eq!(store.finish_spill(receipt), Finished::Accepted);
     assert!(recorded_of(&store.blocks[0]).is_some());
-    assert_eq!(store.blocks[0].made, old_made);
-    assert_eq!((store.blocks[0].front, store.blocks[0].end), (0, 1));
-    assert_eq!(
-        (store.blocks[0].rows(0), store.blocks[0].arrival(0)),
-        (1, 1)
-    );
+    assert_live_remainder(&store, old_made);
     assert!(
         cached(&store),
         "recording kept the live source in the cache"
     );
-    assert_eq!(store.blocks[1].made, old_made + 1);
-    assert_eq!(store.blocks[1].base, 1);
-    assert_eq!(store.blocks[1].number(0), 1);
-    assert_eq!((store.blocks[1].front, store.blocks[1].end), (0, 1));
-    assert_eq!(store.blocks[1].shape(0).cells(), 8);
-    assert_eq!(
-        (store.blocks[1].rows(0), store.blocks[1].arrival(0)),
-        (2, 2)
-    );
-    assert!(closed_bytes(&store.blocks[1]).is_none());
-    assert!(packed_bytes(&store.blocks[1]).is_none());
     assert_eq!(
         scanned(&mut store),
         [(0, "ab".to_string()), (1, "abcdefgh".to_string())]
     );
-    assert_eq!(store.rows_at(4), 3);
-    assert_eq!(store.arrival(), 3);
-    assert_eq!(store.lines(), 2);
-    assert_eq!(store.high(), 2);
     store.check().expect("the recorded split store is valid");
 }
 
@@ -244,24 +219,9 @@ fn pack_job_after_last_held_source_line_leaves_the_new_head_unchanged() {
     let packed = pack(&job);
     let tail = store.split_last(1).expect("a valid item boundary");
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (1, 1, None));
-    assert_eq!(store.blocks.len(), 1);
-    let head = &store.blocks[0];
-    assert_ne!(head.made, old_made);
-    assert_eq!(head.base, 0);
-    assert_eq!(head.number(0), 0);
-    assert_eq!((head.front, head.end), (0, 1));
-    assert_eq!(head.shape(0).cells(), 8);
-    assert_eq!(head.rows(0), 2);
-    assert_eq!(head.arrival(0), 2);
-    assert!(plain_headers(head).is_some());
-    assert!(closed_bytes(head).is_none());
-    assert!(packed_bytes(head).is_none());
-    assert_eq!(store.first(), Some(0));
-    assert_eq!(store.lines(), 1);
-    assert_eq!(store.high(), 1);
-    assert!(!store.holds(1));
-    assert_eq!(store.rows_at(4), 2);
-    assert_eq!(store.arrival(), 2);
+    let made = store.blocks[0].made;
+    assert_ne!(made, old_made);
+    assert_lost_source_head(&store, 0, made);
     assert!(matches!(
         store
             .cache
@@ -270,24 +230,8 @@ fn pack_job_after_last_held_source_line_leaves_the_new_head_unchanged() {
     ));
     store.check().expect("the split store is valid");
 
-    let made = head.made;
     store.install(packed);
-    assert_eq!(store.blocks.len(), 1);
-    let head = &store.blocks[0];
-    assert_eq!(head.made, made);
-    assert_eq!(head.base, 0);
-    assert_eq!(head.number(0), 0);
-    assert_eq!((head.front, head.end), (0, 1));
-    assert_eq!(head.shape(0).cells(), 8);
-    assert_eq!((head.rows(0), head.arrival(0)), (2, 2));
-    assert!(plain_headers(head).is_some());
-    assert!(closed_bytes(head).is_none());
-    assert!(packed_bytes(head).is_none());
-    assert_eq!(store.first(), Some(0));
-    assert_eq!(store.lines(), 1);
-    assert_eq!(store.high(), 1);
-    assert_eq!(store.rows_at(4), 2);
-    assert_eq!(store.arrival(), 2);
+    assert_lost_source_head(&store, 0, made);
     assert_eq!(scanned(&mut store), [(0, "abcdefgh".to_string())]);
     store.check().expect("the unchanged split store is valid");
 }
@@ -320,48 +264,18 @@ fn late_spill_after_last_held_source_line_is_stale_and_leaves_the_new_head() {
             (tail.number, tail.rows.len(), tail.arrival),
             (front as u64 + 1, 1, None)
         );
-        assert_eq!(store.blocks.len(), 1);
-        let head = &store.blocks[0];
-        assert_ne!(head.made, old_made);
-        assert_eq!(head.base, front as u64);
-        assert_eq!(head.number(0), front as u64);
-        assert_eq!((head.front, head.end), (0, 1));
-        assert_eq!(head.shape(0).cells(), 8);
-        assert_eq!(head.rows(0), 2);
-        assert_eq!(head.arrival(0), 2);
-        assert!(plain_headers(head).is_some());
-        assert!(closed_bytes(head).is_none());
-        assert!(packed_bytes(head).is_none());
-        assert_eq!(store.first(), Some(front as u64));
-        assert_eq!(store.lines(), 1);
-        assert_eq!(store.high(), front as u64 + 1);
-        assert!(!store.holds(front as u64 + 1));
-        assert_eq!(store.rows_at(4), 2);
-        assert_eq!(store.arrival(), 2);
+        let made = store.blocks[0].made;
+        assert_ne!(made, old_made);
+        assert_lost_source_head(&store, front as u64, made);
         assert!(matches!(
             store.cache.peek(old_made, Source::Packed(job.bytes())),
             Unpacked::Owned(_)
         ));
         store.check().expect("the split store is valid");
 
-        let made = head.made;
         assert_eq!(store.finish_spill(receipt), Finished::Stale);
         assert!(store.spill.is_none());
-        let head = &store.blocks[0];
-        assert_eq!(head.made, made);
-        assert_eq!(head.base, front as u64);
-        assert_eq!(head.number(0), front as u64);
-        assert_eq!((head.front, head.end), (0, 1));
-        assert_eq!(head.shape(0).cells(), 8);
-        assert_eq!((head.rows(0), head.arrival(0)), (2, 2));
-        assert!(plain_headers(head).is_some());
-        assert!(closed_bytes(head).is_none());
-        assert!(packed_bytes(head).is_none());
-        assert_eq!(store.first(), Some(front as u64));
-        assert_eq!(store.lines(), 1);
-        assert_eq!(store.high(), front as u64 + 1);
-        assert_eq!(store.rows_at(4), 2);
-        assert_eq!(store.arrival(), 2);
+        assert_lost_source_head(&store, front as u64, made);
         assert!(matches!(
             store.cache.peek(old_made, Source::Packed(job.bytes())),
             Unpacked::Owned(_)
