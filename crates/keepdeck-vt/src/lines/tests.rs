@@ -10,7 +10,9 @@ use proptest::prelude::*;
 use super::block::{BlockView, Body, Builder, Input, BLOCK_LINES};
 use super::pack::{unpack, Cache, Unpacked};
 use super::reference::{self, RefLine, Reference};
-use super::{pack, Closed, Finished, LineNo, LineStore, PackJob, Reserve, RowId, Toward, PIECE};
+use super::{
+    pack, Closed, Finished, LineNo, LineStore, PackJob, Reserve, RowId, SpillJob, Toward, PIECE,
+};
 use crate::record::prepare_spill;
 use crate::record::GeometryLine;
 use crate::{Cell, Palette, Row, Setup, TermColor, VtEmulator};
@@ -831,8 +833,9 @@ fn the_open_line_is_split_at_256_rows() {
     assert_eq!(texts, [(0, 4 * PIECE, false), (1, 4 * 44, true)]);
 }
 
-#[test]
-fn the_last_block_reads_the_same_closed_packed_and_recorded() {
+const LAST_BLOCK: (u64, usize) = (9728, 256);
+
+fn v_input() -> Vec<u8> {
     let mut lines = Vec::with_capacity(9983 + 1 + 24);
     lines.push("FIRST".to_string());
     for number in 1..9983 {
@@ -842,38 +845,73 @@ fn the_last_block_reads_the_same_closed_packed_and_recorded() {
     for v in 0..24 {
         lines.push(format!("v{v:02}"));
     }
-    let bytes = lines.join("\r\n").into_bytes();
-    let scan_counts = |em: &mut VtEmulator| {
-        let (mut first, mut x) = (false, 0);
-        em.scan(LineNo(0), Toward::Newer, |_, part| {
-            let text = part.text();
-            first |= text == "FIRST";
-            x += text.bytes().filter(|&b| b == b'x').count();
-            ControlFlow::Continue(())
-        });
-        (first, x)
-    };
-    let reserve = |id: u64| Reserve {
+    lines.join("\r\n").into_bytes()
+}
+
+fn scan_counts(em: &mut VtEmulator) -> (bool, usize) {
+    let (mut first, mut x) = (false, 0);
+    em.scan(LineNo(0), Toward::Newer, |_, part| {
+        let text = part.text();
+        first |= text == "FIRST";
+        x += text.bytes().filter(|&b| b == b'x').count();
+        ControlFlow::Continue(())
+    });
+    (first, x)
+}
+
+fn spill_reserve(id: u64) -> Reserve {
+    Reserve {
         session: 1828,
         generation: 1,
         id,
+    }
+}
+
+fn packed_last_block(em: &mut VtEmulator, reserve: Reserve) -> SpillJob {
+    let job = em.take_pack_job().expect("the newest closed block");
+    em.install_packed(pack(&job));
+    let spill = em
+        .take_spill_job(reserve, 0)
+        .expect("the packed last block");
+    assert_eq!((spill.base(), spill.geometry().len()), LAST_BLOCK);
+    spill
+}
+
+fn assert_last_block_after_growth(em: &mut VtEmulator, what: &str) {
+    let (first_present, x_count) = scan_counts(em);
+    assert_eq!(x_count, 2720, "{what} x count after growth");
+    let (cursor, post_first, post_visible, screen) = {
+        let view = em.view();
+        let screen: Vec<Row> = view
+            .rows(view.visible_start()..view.held())
+            .map(|shown| shown.row.into_owned())
+            .collect();
+        (
+            (view.cursor().row, view.cursor().col),
+            view.first().0,
+            view.visible_start(),
+            screen,
+        )
     };
+    let mut expected = vec!["x".repeat(80)];
+    expected.extend((0..24).map(|v| format!("v{v:02}")));
+    assert_eq!(texts(&screen), expected, "{what} screen after growth");
+    assert_eq!(cursor, (24, 3), "{what} cursor after growth");
+    assert_eq!(post_first, 0, "{what} first after growth");
+    assert!(first_present, "{what} FIRST after growth");
+    assert_eq!(post_visible, 10_016, "{what} visible_start after growth");
+}
+
+#[test]
+fn the_last_block_reads_the_same_closed_packed_and_recorded() {
+    let bytes = v_input();
 
     // The closed branch cannot be packed without changing its state; an
     // identical probe confirms the newest closed block's range through the
     // shape of its packed body's spill.
-    let closed_range = {
-        let mut probe = emulator(160, 24, 10_000, &bytes);
-        let job = probe.take_pack_job().expect("the newest closed block");
-        probe.install_packed(pack(&job));
-        let spill = probe
-            .take_spill_job(reserve(1), 0)
-            .expect("the packed last block");
-        let range = (spill.base(), spill.geometry().len());
-        assert_eq!(probe.cancel_spill(spill), Finished::Cancelled);
-        range
-    };
-    assert_eq!(closed_range, (9728, 256));
+    let mut probe = emulator(160, 24, 10_000, &bytes);
+    let spill = packed_last_block(&mut probe, spill_reserve(1));
+    assert_eq!(probe.cancel_spill(spill), Finished::Cancelled);
 
     #[derive(Clone, Copy, Debug)]
     enum State {
@@ -890,31 +928,21 @@ fn the_last_block_reads_the_same_closed_packed_and_recorded() {
         match state {
             State::Closed => {
                 assert!(
-                    em.take_spill_job(reserve(id), 0).is_none(),
+                    em.take_spill_job(spill_reserve(id), 0).is_none(),
                     "the closed branch has no packed block"
                 );
             }
             State::Packed => {
-                let job = em.take_pack_job().expect("the newest closed block");
-                em.install_packed(pack(&job));
-                let spill = em
-                    .take_spill_job(reserve(id), 0)
-                    .expect("the packed last block");
-                assert_eq!((spill.base(), spill.geometry().len()), (9728, 256));
+                let spill = packed_last_block(&mut em, spill_reserve(id));
                 assert_eq!(em.cancel_spill(spill), Finished::Cancelled);
             }
             State::Recorded => {
-                let job = em.take_pack_job().expect("the newest closed block");
-                em.install_packed(pack(&job));
-                let spill = em
-                    .take_spill_job(reserve(id), 0)
-                    .expect("the packed last block");
-                assert_eq!((spill.base(), spill.geometry().len()), (9728, 256));
+                let spill = packed_last_block(&mut em, spill_reserve(id));
                 let prepared = prepare_spill(&spill).expect("prepared spill");
                 let receipt = prepared.confirm();
                 assert_eq!(em.finish_spill(receipt), Finished::Accepted);
                 assert!(
-                    em.take_spill_job(reserve(id + 1), 0).is_none(),
+                    em.take_spill_job(spill_reserve(id + 1), 0).is_none(),
                     "the recorded block is not spillable"
                 );
             }
@@ -930,29 +958,73 @@ fn the_last_block_reads_the_same_closed_packed_and_recorded() {
         assert_eq!(em.view().visible_start(), 10_017, "{state:?} after shrink");
 
         em.resize(80, 25);
-        let (first_present, x_count) = scan_counts(&mut em);
-        assert_eq!(x_count, 2720, "{state:?} x count after growth");
-        let (cursor, post_first, post_visible, screen) = {
-            let view = em.view();
-            let screen: Vec<Row> = view
-                .rows(view.visible_start()..view.held())
-                .map(|shown| shown.row.into_owned())
-                .collect();
-            (
-                (view.cursor().row, view.cursor().col),
-                view.first().0,
-                view.visible_start(),
-                screen,
-            )
-        };
-        let mut expected = vec!["x".repeat(80)];
-        expected.extend((0..24).map(|v| format!("v{v:02}")));
-        assert_eq!(texts(&screen), expected, "{state:?} screen after growth");
-        assert_eq!(cursor, (24, 3), "{state:?} cursor after growth");
-        assert_eq!(post_first, 0, "{state:?} first after growth");
-        assert!(first_present, "{state:?} FIRST after growth");
-        assert_eq!(post_visible, 10_016, "{state:?} visible_start after growth");
+        assert_last_block_after_growth(&mut em, &format!("{state:?}"));
     }
+}
+
+#[test]
+fn the_last_block_grows_cold_without_prior_reads() {
+    let bytes = v_input();
+
+    #[derive(Clone, Copy, Debug)]
+    enum State {
+        Packed,
+        Recorded,
+    }
+    for (index, state) in [State::Packed, State::Recorded].into_iter().enumerate() {
+        let mut em = emulator(160, 24, 10_000, &bytes);
+        let id = 40 + index as u64 * 10;
+        match state {
+            State::Packed => {
+                let spill = packed_last_block(&mut em, spill_reserve(id));
+                assert_eq!(em.cancel_spill(spill), Finished::Cancelled);
+            }
+            State::Recorded => {
+                let spill = packed_last_block(&mut em, spill_reserve(id));
+                let prepared = prepare_spill(&spill).expect("prepared spill");
+                let receipt = prepared.confirm();
+                assert_eq!(em.finish_spill(receipt), Finished::Accepted);
+                assert!(em.take_spill_job(spill_reserve(id + 1), 0).is_none());
+            }
+        }
+
+        em.resize(80, 24);
+        em.resize(80, 25);
+        assert_last_block_after_growth(&mut em, &format!("{state:?} cold"));
+    }
+}
+
+#[test]
+fn a_whole_last_line_and_part_of_the_closed_predecessor_keep_their_order() {
+    let mut input = Vec::new();
+    for number in 0..254 {
+        input.extend_from_slice(format!("{number:04}\r\n").as_bytes());
+    }
+    input.extend_from_slice(b"abcdefghij\r\n");
+    input.extend_from_slice(b"2555\r\ns0\r\ns1");
+    let mut em = emulator(4, 2, 1000, &input);
+    feed(&mut em, b"\x1b[1;2H\x1b7\x1b[2;3H");
+    assert_eq!((em.view().cursor().row, em.view().cursor().col), (1, 2));
+
+    em.resize(4, 4);
+
+    let view = em.view();
+    let start = view.visible_start();
+    let ids: Vec<(u64, u32)> = view
+        .rows(start..view.held())
+        .map(|shown| (shown.id.line.0, shown.id.sub))
+        .collect();
+    assert_eq!(ids, [(256, 0), (257, 0), (258, 0), (259, 0)]);
+    let rows: Vec<Row> = view
+        .rows(start..view.held())
+        .map(|shown| shown.row.into_owned())
+        .collect();
+    assert_eq!(texts(&rows), ["ij", "2555", "s0", "s1"]);
+    assert_eq!((view.cursor().row, view.cursor().col), (3, 2));
+    assert_eq!(start, 256);
+
+    feed(&mut em, b"\x1b8");
+    assert_eq!((em.view().cursor().row, em.view().cursor().col), (2, 1));
 }
 
 // --- Packing ------------------------------------------------------------------
