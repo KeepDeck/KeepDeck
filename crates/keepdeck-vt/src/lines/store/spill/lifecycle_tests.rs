@@ -5,7 +5,45 @@ use crate::lines::block::Recorded;
 use crate::lines::tests::pack_all;
 use crate::lines::{numbered_emulator, Closed, LineNo, LineStore};
 use crate::record::{check_prepared_spill, prepare_spill};
-use crate::{Finished, Reserve};
+use crate::{Finished, Reserve, SpillJob};
+
+fn issued_block(reserve: Reserve) -> (LineStore, SpillJob) {
+    let mut store = store_of(256);
+    pack_all(&mut store);
+    let job = store
+        .take_spill_job(reserve, 0)
+        .expect("the single packed block is issued");
+    assert_eq!(job.base(), 0);
+    (store, job)
+}
+
+fn cancel_checked(store: &mut LineStore, job: SpillJob) {
+    let active = store.spill.as_ref().expect("the spill cell is occupied");
+    assert!(
+        active.identity == job.identity,
+        "the occupied attempt matches the issued job"
+    );
+    assert_eq!(store.cancel_spill(job), Finished::Cancelled);
+    assert!(store.spill.is_none(), "cancelling the job frees its cell");
+}
+
+fn issue_and_cancel(store: &mut LineStore, reserve: Reserve, base: u64) -> u64 {
+    let job = store
+        .take_spill_job(reserve, 0)
+        .expect("a packed block is issued");
+    assert_eq!(job.reserve(), reserve);
+    assert_eq!(job.base(), base);
+    let made = job.identity.made;
+    cancel_checked(store, job);
+    store.check().expect("the store invariants hold");
+    made
+}
+
+fn push_lines(store: &mut LineStore, numbers: impl IntoIterator<Item = u64>) {
+    for number in numbers {
+        store.push(&[row_of(number)], number, None);
+    }
+}
 
 #[test]
 fn accepted_record_survives_front_trim_through_emulator() {
@@ -333,4 +371,117 @@ fn close_frame_rewrite_drops_the_record() {
         .iter()
         .all(|block| recorded_of(block).is_none()));
     store.check().expect("the rewritten store is valid");
+}
+
+#[test]
+fn cancel_during_pending_survives_matched_close_frame() {
+    let reserve = Reserve {
+        session: 90,
+        generation: 91,
+        id: 92,
+    };
+    let next_reserve = Reserve {
+        session: 93,
+        generation: 94,
+        id: 95,
+    };
+    let (mut store, job) = issued_block(reserve);
+    let made = job.identity.made;
+    store.set_aside(256);
+    assert!(store.has_pending(), "the history is set aside");
+    assert!(store.blocks.is_empty(), "no block is active while pending");
+    assert_eq!(store.lines(), 0, "no active line is held while pending");
+
+    cancel_checked(&mut store, job);
+    assert!(
+        store.has_pending(),
+        "cancellation leaves the history pending"
+    );
+    assert!(store.spill.is_none(), "the spill cell is free");
+    assert_eq!(store.lines(), 0, "still no active lines are held");
+    assert!(
+        store.take_spill_job(next_reserve, 0).is_none(),
+        "no block is issued while the history is pending"
+    );
+    assert!(
+        store.spill.is_none(),
+        "the refused take leaves the cell free"
+    );
+    assert!(
+        store.has_pending(),
+        "the refused take keeps the history pending"
+    );
+
+    for number in 10..=20 {
+        store.push(&[row_of(number)], 256 + number, None);
+    }
+    assert_eq!(
+        store.close_frame(10),
+        Closed::Matched {
+            next: 256,
+            changed: Vec::new(),
+        }
+    );
+    assert!(!store.has_pending());
+    assert_eq!(store.blocks.len(), 1);
+    let block = &store.blocks[0];
+    assert_eq!(block.made, made);
+    assert_eq!(block.base, 0);
+    assert_eq!(block.front, 10);
+    assert_eq!(block.end, 21);
+    assert!(recorded_of(block).is_none());
+
+    let again_made = issue_and_cancel(&mut store, next_reserve, 0);
+    assert_eq!(again_made, made);
+}
+
+#[test]
+fn cancel_after_evict_all_allows_a_fresh_block_at_base_zero() {
+    let reserve = Reserve {
+        session: 100,
+        generation: 101,
+        id: 102,
+    };
+    let next_reserve = Reserve {
+        session: 103,
+        generation: 104,
+        id: 105,
+    };
+    let (mut store, job) = issued_block(reserve);
+    store.evict_all();
+    assert!(store.blocks.is_empty(), "evict_all removes the block");
+    assert_eq!(store.lines(), 0);
+    assert!(!store.has_pending());
+    cancel_checked(&mut store, job);
+    assert!(store.spill.is_none(), "the spill cell is free");
+
+    push_lines(&mut store, 0..256);
+    pack_all(&mut store);
+    issue_and_cancel(&mut store, next_reserve, 0);
+}
+
+#[test]
+fn cancel_after_unmatched_close_frame_allows_a_fresh_block_at_base_256() {
+    let reserve = Reserve {
+        session: 110,
+        generation: 111,
+        id: 112,
+    };
+    let next_reserve = Reserve {
+        session: 113,
+        generation: 114,
+        id: 115,
+    };
+    let (mut store, job) = issued_block(reserve);
+    store.set_aside(256);
+    assert_eq!(store.close_frame(3), Closed::Unmatched);
+    assert!(!store.has_pending(), "the pending history is gone");
+    assert!(store.blocks.is_empty(), "no block remains");
+    assert_eq!(store.lines(), 0);
+
+    cancel_checked(&mut store, job);
+    assert!(store.spill.is_none(), "the spill cell is free");
+    push_lines(&mut store, 256..512);
+    pack_all(&mut store);
+    issue_and_cancel(&mut store, next_reserve, 256);
 }
