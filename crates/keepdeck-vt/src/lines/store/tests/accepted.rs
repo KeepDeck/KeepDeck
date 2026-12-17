@@ -10,6 +10,7 @@ use crate::lines::LineStore;
 use crate::record::prepare_spill;
 use crate::{Finished, Reserve};
 
+mod arrival;
 mod trim;
 mod wide;
 
