@@ -16,6 +16,7 @@ use crate::{Cell, Row};
 
 mod accepted;
 mod partial;
+mod partial_open;
 mod record;
 mod transfer;
 
