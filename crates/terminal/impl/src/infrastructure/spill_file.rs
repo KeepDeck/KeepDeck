@@ -3,14 +3,15 @@
 //! individual file performs only its own file I/O.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::{self, Read};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use keepdeck_vt::record::{self, Descriptor, PreparedSpill, ReadDone};
 use keepdeck_vt::{ReadJob, Reserve};
 
+mod read;
 mod write;
 pub(crate) use write::WriteError;
 
@@ -365,8 +366,8 @@ impl ReadHold {
 }
 
 /// The independent results of an explicit read task completion.
-pub(crate) struct SpillReadOutcome {
-    pub(crate) read: Result<ReadDone, Error>,
+pub(crate) struct SpillReadOutcome<T = ReadDone> {
+    pub(crate) read: Result<T, Error>,
     pub(crate) removal: Result<Removal, Error>,
 }
 
@@ -388,13 +389,25 @@ impl SpillRead {
         hold.finish()
     }
 
+    fn finish<T>(&mut self, read: Result<T, Error>) -> SpillReadOutcome<T> {
+        let removal = self.finish_hold();
+        SpillReadOutcome { read, removal }
+    }
+
     /// Runs the held file's I/O and independently returns its result and any
     /// deferred removal result; a read result or `ReadDone` is never lost
     /// when removal fails, and a failure after an error keeps both errors.
     pub(crate) fn read(mut self) -> SpillReadOutcome {
         let read = self.file.read(self.job);
-        let removal = self.finish_hold();
-        SpillReadOutcome { read, removal }
+        self.finish(read)
+    }
+
+    /// Reads only the verified prefix and geometry from the held file,
+    /// without reading or unpacking the body, and independently releases the
+    /// hold with any deferred removal outcome.
+    pub(crate) fn read_geometry(mut self) -> SpillReadOutcome<record::Geometry> {
+        let read = self.file.read_geometry(self.job);
+        self.finish(read)
     }
 
     /// Cancels a task before its I/O starts, releases its hold without
@@ -462,24 +475,13 @@ impl SpillFile {
     /// Reopens the file and reads its size-bounded sections back into a
     /// record for `job`.
     fn read(&self, job: ReadJob) -> Result<ReadDone, Error> {
-        self.check_job(job)?;
-        let mut file = File::open(&self.path)?;
-        let size = file.metadata()?.len();
-        if size != self.descriptor.record_len {
-            return Err(Error::Record(record::Error::Size));
-        }
-        checked_record_len(&self.descriptor, self.geometry_len)?;
-        let body_len = usize::try_from(self.descriptor.packed_len)
-            .expect("the checked record length has a body length");
+        read::full(self, job)
+    }
 
-        let mut prefix = [0u8; record::PREFIX_LEN];
-        file.read_exact(&mut prefix)?;
-        let mut geometry = vec![0u8; self.geometry_len];
-        file.read_exact(&mut geometry)?;
-        let mut body = vec![0u8; body_len];
-        file.read_exact(&mut body)?;
-
-        Ok(record::load(job, &prefix, &geometry, &body)?)
+    /// Reads only the verified prefix and geometry, leaving the body unread
+    /// and unverified.
+    fn read_geometry(&self, job: ReadJob) -> Result<record::Geometry, Error> {
+        read::geometry(self, job)
     }
 
     /// Removes this record's file, keeping the path and descriptor available
