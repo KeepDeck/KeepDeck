@@ -14,6 +14,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read as _};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::ops::ControlFlow;
 use std::path::{Component, Path};
 
 /// How much one tree copy may carry: far above any skill library, low enough
@@ -214,10 +215,15 @@ pub(crate) fn stat_of(file: &File) -> io::Result<Stat> {
     })
 }
 
-/// The names in the open directory `dir`, sorted, without `.` and `..` — or
-/// None once it holds more than `at_most`, before the rest is read: a
-/// directory someone else can fill is never gathered whole just to be refused.
-pub(crate) fn names_in(dir: &File, at_most: usize) -> io::Result<Option<Vec<OsString>>> {
+/// Visit the names in the open directory `dir`, one at a time, without `.` and
+/// `..`, in directory order. The callback may break early or return an error;
+/// the directory stream is closed on every path. A callback may remove the
+/// entry it is given, so callers that need every entry should repeat the walk
+/// when deletions occurred.
+pub(crate) fn walk_names_in(
+    dir: &File,
+    mut visit: impl FnMut(&OsStr) -> io::Result<ControlFlow<()>>,
+) -> io::Result<()> {
     // fdopendir takes its descriptor over: hand it a copy, so `dir` stays ours.
     // SAFETY: an open descriptor, duplicated close-on-exec.
     let fd = unsafe { libc::fcntl(dir.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
@@ -235,32 +241,55 @@ pub(crate) fn names_in(dir: &File, at_most: usize) -> io::Result<Option<Vec<OsSt
     // The copy shares the original's offset: start from the top.
     // SAFETY: a stream fdopendir just opened.
     unsafe { libc::rewinddir(stream) };
-    let mut names = Vec::new();
-    let mut overflowed = false;
-    let failed = loop {
+    let mut failed = None;
+    loop {
         clear_errno();
         // SAFETY: an open stream; the entry it answers lives until the next
-        // readdir on it, and is copied out before that.
+        // readdir on it and is visited before that.
         let entry = unsafe { libc::readdir(stream) };
         if entry.is_null() {
             let e = io::Error::last_os_error();
-            break (e.raw_os_error() != Some(0)).then_some(e);
+            if e.raw_os_error() != Some(0) {
+                failed = Some(e);
+            }
+            break;
         }
         // SAFETY: readdir answered an entry whose name is NUL-terminated.
         let name = unsafe { std::ffi::CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
-        if name != b"." && name != b".." {
-            if names.len() == at_most {
-                overflowed = true;
-                break None;
-            }
-            names.push(OsString::from_vec(name.to_vec()));
+        if name == b"." || name == b".." {
+            continue;
         }
-    };
+        match visit(OsStr::from_bytes(name)) {
+            Ok(ControlFlow::Continue(())) => {}
+            Ok(ControlFlow::Break(())) => break,
+            Err(error) => {
+                failed = Some(error);
+                break;
+            }
+        }
+    }
     // SAFETY: the stream, closed once; it closes its descriptor.
     unsafe { libc::closedir(stream) };
-    if let Some(e) = failed {
-        return Err(e);
+    match failed {
+        Some(error) => Err(error),
+        None => Ok(()),
     }
+}
+
+/// The names in the open directory `dir`, sorted, without `.` and `..` — or
+/// None once it holds more than `at_most`, before the rest is read: a
+/// directory someone else can fill is never gathered whole just to be refused.
+pub(crate) fn names_in(dir: &File, at_most: usize) -> io::Result<Option<Vec<OsString>>> {
+    let mut names = Vec::new();
+    let mut overflowed = false;
+    walk_names_in(dir, |name| {
+        if names.len() == at_most {
+            overflowed = true;
+            return Ok(ControlFlow::Break(()));
+        }
+        names.push(OsString::from_vec(name.as_bytes().to_vec()));
+        Ok(ControlFlow::Continue(()))
+    })?;
     if overflowed {
         return Ok(None);
     }

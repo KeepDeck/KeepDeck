@@ -3,6 +3,7 @@
 //! individual file performs only its own file I/O.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -50,6 +51,49 @@ impl From<Reserve> for FileKey {
             id: reserve.id,
         }
     }
+}
+
+/// The canonical directory name of one session generation.
+fn session_dir_name(session: u64, generation: u64) -> String {
+    format!("session-{session}-generation-{generation}")
+}
+
+/// Whether `name` is exactly the canonical directory name of a session
+/// generation.
+pub fn is_session_dir_name(name: &OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    let Some(rest) = name.strip_prefix("session-") else {
+        return false;
+    };
+    let Some((session, generation)) = rest.split_once("-generation-") else {
+        return false;
+    };
+    let (Ok(session), Ok(generation)) = (session.parse::<u64>(), generation.parse::<u64>()) else {
+        return false;
+    };
+    session_dir_name(session, generation) == name
+}
+
+/// The canonical file name of one stored block record.
+fn block_file_name(id: u64) -> String {
+    format!("block-{id}")
+}
+
+/// Whether `name` is exactly the canonical file name of a stored block
+/// record.
+pub fn is_block_file_name(name: &OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    let Some(id) = name.strip_prefix("block-") else {
+        return false;
+    };
+    let Ok(id) = id.parse::<u64>() else {
+        return false;
+    };
+    block_file_name(id) == name
 }
 
 /// Whether a release or removal request left a record in place or completed
@@ -190,7 +234,7 @@ impl SpillDir {
     /// Creates the directory for `session` and `generation`, refusing an
     /// existing one.
     pub(crate) fn create(root: &Path, session: u64, generation: u64) -> Result<Self, Error> {
-        let path = root.join(format!("session-{session}-generation-{generation}"));
+        let path = root.join(session_dir_name(session, generation));
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {

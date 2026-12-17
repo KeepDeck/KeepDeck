@@ -83,7 +83,7 @@ pub(super) fn attempt(dir: &SpillDir, prepared: &PreparedSpill<'_>) -> Attempt {
         return Attempt::Refused(error);
     }
     let geometry_len = parts.geometry().len();
-    let path = dir.path.join(format!("block-{}", descriptor.id));
+    let path = dir.path.join(super::block_file_name(descriptor.id));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
