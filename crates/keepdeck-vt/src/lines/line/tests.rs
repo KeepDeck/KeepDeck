@@ -1,5 +1,5 @@
 use super::items::Items;
-use super::{layout, rows_at, LinePrefix, Palette};
+use super::{layout, rows_at, LinePrefix, LineText, Palette};
 use crate::lines::block::Builder;
 use crate::lines::tests::printed;
 use crate::{Cell, Row};
@@ -36,6 +36,43 @@ fn check_prefixes(rows: &[Row], widths: &[usize]) {
             .iter()
             .any(|item| item.at < end && end < item.at + item.columns)
     };
+    for end in 0..=cells {
+        if internal(end) {
+            continue;
+        }
+        let prefix = LinePrefix::new(shape, end);
+        let text = LineText::new(line, prefix);
+        let included: Vec<_> = items.iter().filter(|item| item.at < end).collect();
+        let visible = included.last().map_or(0, |item| item.text.end);
+        assert_eq!(
+            text.text(),
+            &line.text[..visible],
+            "LineText text at end {end}"
+        );
+        let got_clusters: Vec<_> = text
+            .clusters()
+            .map(|cluster| (cluster.bytes, cluster.cells))
+            .collect();
+        let want_clusters: Vec<_> = included
+            .iter()
+            .map(|item| (item.text.clone(), item.at..item.at + item.columns))
+            .collect();
+        assert_eq!(got_clusters, want_clusters, "clusters at end {end}");
+        for byte in 0..=line.text.len() {
+            let want = included
+                .iter()
+                .find(|item| item.text.end > byte)
+                .map_or(end, |item| item.at);
+            assert_eq!(text.cell_at(byte), want, "cell_at({byte}) at end {end}");
+        }
+        for cell in 0..=cells {
+            let want = included
+                .iter()
+                .find(|item| cell < item.at + item.columns)
+                .map_or(visible, |item| item.text.start);
+            assert_eq!(text.byte_at(cell), want, "byte_at({cell}) at end {end}");
+        }
+    }
     for &width in widths {
         let mut full_rows = Vec::new();
         let mut full_starts = Vec::new();
@@ -177,6 +214,113 @@ fn line_prefix_layout_and_rows_at_track_the_boundary() {
             );
         }
     }
+}
+
+#[test]
+fn line_text_prefix_keeps_expected_offsets_and_hides_the_tail() {
+    let plain_rows = printed(b"  abc", 6, 20);
+    let mut builder = Builder::default();
+    let header = builder.push(&plain_rows);
+    let view = builder.view();
+    let line = view.line(0);
+    let shape = header.shape();
+    let first_space = LineText::new(line, LinePrefix::new(shape, 1));
+    assert_eq!(first_space.text(), " ");
+    assert_eq!(
+        first_space
+            .clusters()
+            .map(|cluster| (cluster.bytes, cluster.cells))
+            .collect::<Vec<_>>(),
+        [(0..1, 0..1)]
+    );
+    assert_eq!(first_space.byte_at(0), 0);
+    assert_eq!(first_space.byte_at(1), 1);
+    assert_eq!(first_space.byte_at(2), 1);
+    assert_eq!(first_space.cell_at(0), 0);
+    assert_eq!(first_space.cell_at(1), 1);
+    assert_eq!(first_space.cell_at(2), 1);
+    let two_spaces = LineText::new(line, LinePrefix::new(shape, 2));
+    assert_eq!(two_spaces.text(), "  ");
+    assert_eq!(
+        two_spaces
+            .clusters()
+            .map(|cluster| (cluster.bytes, cluster.cells))
+            .collect::<Vec<_>>(),
+        [(0..1, 0..1), (1..2, 1..2)]
+    );
+    assert_eq!(two_spaces.byte_at(2), 2);
+    assert_eq!(two_spaces.cell_at(2), 2);
+    assert!(!two_spaces.text().contains("abc"));
+    assert!(!two_spaces.text().contains("  a"));
+
+    let unit_rows = printed("  कोः\x1b[2;3Hz".as_bytes(), 4, 8);
+    let mut builder = Builder::default();
+    let header = builder.push(&unit_rows);
+    let view = builder.view();
+    let line = view.line(0);
+    let shape = header.shape();
+    let full = LineText::new(line, LinePrefix::all(shape));
+    assert_eq!(full.text(), "  कोःz");
+    let before_unit = LineText::new(line, LinePrefix::new(shape, 2));
+    assert_eq!(before_unit.text(), "  ");
+    assert_eq!(before_unit.byte_at(2), 2);
+    assert_eq!(before_unit.cell_at(2), 2);
+    assert!(!before_unit.text().contains("कोःz"));
+    let with_unit = LineText::new(line, LinePrefix::new(shape, 4));
+    let prefix = "  कोः";
+    assert_eq!(with_unit.text(), prefix);
+    assert_eq!(
+        with_unit
+            .clusters()
+            .map(|cluster| (cluster.bytes, cluster.cells))
+            .collect::<Vec<_>>(),
+        [(0..1, 0..1), (1..2, 1..2), (2..prefix.len(), 2..4)]
+    );
+    assert_eq!(with_unit.byte_at(2), 2);
+    assert_eq!(with_unit.byte_at(3), 2);
+    assert_eq!(with_unit.byte_at(4), prefix.len());
+    assert_eq!(with_unit.cell_at(prefix.len() - 1), 2);
+    assert_eq!(with_unit.cell_at(prefix.len()), 4);
+    assert!(!with_unit.text().contains("z"));
+    assert!(!with_unit.text().contains("ःz"));
+
+    let wide_rows = printed("abc\x1b[44m中\x1b[0md".as_bytes(), 4, 8);
+    let mut builder = Builder::default();
+    let header = builder.push(&wide_rows);
+    let view = builder.view();
+    let line = view.line(0);
+    let shape = header.shape();
+    let before_wide = LineText::new(line, LinePrefix::new(shape, 3));
+    assert_eq!(before_wide.text(), "abc");
+    assert_eq!(before_wide.byte_at(2), 2);
+    assert_eq!(before_wide.byte_at(3), 3);
+    assert_eq!(before_wide.cell_at(2), 2);
+    assert_eq!(before_wide.cell_at(3), 3);
+    assert!(!before_wide.text().contains("中"));
+    assert!(!before_wide.text().contains("c中"));
+    let with_wide = LineText::new(line, LinePrefix::new(shape, 5));
+    let prefix = "abc中";
+    assert_eq!(with_wide.text(), prefix);
+    assert_eq!(
+        with_wide
+            .clusters()
+            .map(|cluster| (cluster.bytes, cluster.cells))
+            .collect::<Vec<_>>(),
+        [
+            (0..1, 0..1),
+            (1..2, 1..2),
+            (2..3, 2..3),
+            (3..prefix.len(), 3..5)
+        ]
+    );
+    assert_eq!(with_wide.byte_at(3), 3);
+    assert_eq!(with_wide.byte_at(4), 3);
+    assert_eq!(with_wide.byte_at(5), prefix.len());
+    assert_eq!(with_wide.cell_at(3), 3);
+    assert_eq!(with_wide.cell_at(prefix.len() - 1), 3);
+    assert_eq!(with_wide.cell_at(prefix.len()), 5);
+    assert!(!with_wide.text().contains("d"));
+    assert!(!with_wide.text().contains("中d"));
 }
 
 #[test]

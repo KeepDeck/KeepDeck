@@ -436,7 +436,7 @@ impl LineStore {
             let view = bytes.view();
             for index in indices {
                 let (line, shape) = block.line(&view, index);
-                let text = LineText::new(line, shape);
+                let text = LineText::new(line, LinePrefix::all(shape));
                 visit(LineNo(block.number(index)), &text)?;
             }
             ControlFlow::Continue(())

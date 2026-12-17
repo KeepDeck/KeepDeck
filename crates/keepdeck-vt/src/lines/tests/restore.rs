@@ -127,8 +127,8 @@ fn restored_diff(original: &[Row], body: &[u8], index: usize, header: &LineHeade
     );
 
     if let Some(diff) = text_diff(
-        LineText::new(line, header.shape()),
-        LineText::new(line2, header2.shape()),
+        LineText::new(line, LinePrefix::all(header.shape())),
+        LineText::new(line2, LinePrefix::all(header2.shape())),
     ) {
         return Some(diff);
     }

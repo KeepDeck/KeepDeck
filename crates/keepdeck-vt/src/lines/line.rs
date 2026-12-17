@@ -846,7 +846,7 @@ impl Scratch {
             runs: &self.runs,
             layout: &self.layout,
         };
-        LineText::new(line, header.shape())
+        LineText::new(line, LinePrefix::all(header.shape()))
     }
 }
 
@@ -859,21 +859,36 @@ pub struct LineText<'a> {
     text: &'a str,
     layout: &'a [u8],
     cells: u32,
+    end: u32,
+    visible: usize,
     continues: bool,
 }
 
 impl<'a> LineText<'a> {
-    pub(super) fn new(line: Encoded<'a>, shape: Shape) -> Self {
+    pub(super) fn new(line: Encoded<'a>, prefix: LinePrefix) -> Self {
+        let LinePrefix { shape, end } = prefix;
+        let cells = shape.cells();
+        let visible = if end == cells {
+            line.text.len()
+        } else {
+            let mut visible = 0;
+            for item in Items::new(line.text, line.layout, cells, end) {
+                visible = item.text.end;
+            }
+            visible
+        };
         Self {
             text: line.text,
             layout: line.layout,
-            cells: shape.cells(),
+            cells,
+            end,
+            visible,
             continues: shape.continues,
         }
     }
 
     pub fn text(&self) -> &'a str {
-        self.text
+        &self.text[..self.visible]
     }
 
     /// Whether the line continues the one before it, with no line break
@@ -885,17 +900,17 @@ impl<'a> LineText<'a> {
     /// The cell of the item holding byte `byte` of the text; the line's
     /// cell count past its end.
     pub fn cell_at(&self, byte: usize) -> u32 {
-        Items::new(self.text, self.layout, self.cells, self.cells)
+        Items::new(self.text, self.layout, self.cells, self.end)
             .find(|item| item.text.end > byte)
-            .map_or(self.cells, |item| item.at)
+            .map_or(self.end, |item| item.at)
     }
 
     /// The byte of the text cell `cell` stands at: a spacer's or padding's
     /// is its head's; the text's length past the line's cells.
     pub fn byte_at(&self, cell: u32) -> usize {
-        Items::new(self.text, self.layout, self.cells, self.cells)
+        Items::new(self.text, self.layout, self.cells, self.end)
             .find(|item| cell < item.at + item.columns)
-            .map_or(self.text.len(), |item| item.text.start)
+            .map_or(self.visible, |item| item.text.start)
     }
 
     /// The line's clusters in order, in one walk: each one's bytes of the
@@ -904,7 +919,7 @@ impl<'a> LineText<'a> {
     /// narrower width cut off it included, which are no clusters of their
     /// own.
     pub fn clusters(&self) -> impl Iterator<Item = Cluster> + 'a {
-        Items::new(self.text, self.layout, self.cells, self.cells).map(|item| Cluster {
+        Items::new(self.text, self.layout, self.cells, self.end).map(|item| Cluster {
             bytes: item.text,
             cells: item.at..item.at + item.columns,
         })
