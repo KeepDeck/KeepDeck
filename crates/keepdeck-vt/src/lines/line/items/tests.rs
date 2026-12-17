@@ -39,8 +39,8 @@ fn seen(item: &Item) -> Seen {
     )
 }
 
-fn collect(text: &str, layout: &[u8], cells: u32) -> Result<Vec<Item>, ItemError> {
-    let mut items = Items::new(text, layout, cells);
+fn collect_end(text: &str, layout: &[u8], cells: u32, end: u32) -> Result<Vec<Item>, ItemError> {
+    let mut items = Items::new(text, layout, cells, end);
     let mut found = Vec::new();
     loop {
         match items.try_next() {
@@ -51,6 +51,10 @@ fn collect(text: &str, layout: &[u8], cells: u32) -> Result<Vec<Item>, ItemError
     }
 }
 
+fn collect(text: &str, layout: &[u8], cells: u32) -> Result<Vec<Item>, ItemError> {
+    collect_end(text, layout, cells, cells)
+}
+
 fn ok(text: &str, layout: &[u8], cells: u32) -> Vec<Seen> {
     collect(text, layout, cells)
         .expect("valid items")
@@ -59,8 +63,8 @@ fn ok(text: &str, layout: &[u8], cells: u32) -> Vec<Seen> {
         .collect()
 }
 
-fn error(text: &str, layout: &[u8], cells: u32) -> ItemError {
-    let mut items = Items::new(text, layout, cells);
+fn error_end(text: &str, layout: &[u8], cells: u32, end: u32) -> ItemError {
+    let mut items = Items::new(text, layout, cells, end);
     loop {
         match items.try_next() {
             Ok(Some(_)) => {}
@@ -68,6 +72,10 @@ fn error(text: &str, layout: &[u8], cells: u32) -> ItemError {
             Err(error) => return error,
         }
     }
+}
+
+fn error(text: &str, layout: &[u8], cells: u32) -> ItemError {
+    error_end(text, layout, cells, cells)
 }
 
 fn encoded(rows: &[Row]) -> (String, Vec<u8>, u32) {
@@ -106,6 +114,69 @@ fn cluster_cell(points: usize) -> Cell {
 fn lost_item_is_an_empty_item_at_its_cell() {
     let lost = Item::lost(3);
     assert_eq!(seen(&lost), (3, 1, false, true, 0..0, None));
+}
+
+#[test]
+fn item_walk_respects_the_cell_boundary() {
+    let text = "  ab中W";
+    let mixed = layout(&[
+        (0, EMPTY_RUN, 2, None),
+        (2, CLUSTER, 2, None),
+        (1, UNIT, 2, None),
+        (2, UNIT, 3, None),
+    ]);
+    let cells = 8;
+    let full = collect_end(text, &mixed, cells, cells).expect("the mixed line");
+    assert_eq!(
+        full.iter().map(seen).collect::<Vec<_>>(),
+        [
+            (0, 1, false, true, 0..1, None),
+            (1, 1, false, true, 1..2, None),
+            (2, 1, false, false, 2..4, None),
+            (3, 2, true, false, 4..7, None),
+            (5, 3, true, false, 7..8, None),
+        ]
+    );
+    for end in 0..=cells {
+        let split = full
+            .iter()
+            .any(|item| item.at < end && end < item.at + item.columns);
+        if split {
+            assert_eq!(
+                error_end(text, &mixed, cells, end),
+                ItemError::Split,
+                "end {end}"
+            );
+        } else {
+            let got: Vec<Seen> = collect_end(text, &mixed, cells, end)
+                .unwrap_or_else(|error| panic!("end {end}: {error:?}"))
+                .iter()
+                .map(seen)
+                .collect();
+            let want: Vec<Seen> = full.iter().filter(|item| item.at < end).map(seen).collect();
+            assert_eq!(got, want, "end {end}");
+        }
+    }
+    assert!(collect_end(text, &mixed, cells, 0)
+        .expect("end 0")
+        .is_empty());
+    assert_eq!(
+        error_end(text, &mixed, cells, cells + 1),
+        ItemError::PastCells
+    );
+    assert_eq!(error_end("a", &[], 0, 0), ItemError::Leftover);
+    assert!(collect_end("", &[], 0, 0)
+        .expect("empty at end 0")
+        .is_empty());
+    let run = layout(&[(0, EMPTY_RUN, 2, None)]);
+    assert_eq!(
+        collect_end(" x", &run, 2, 1)
+            .expect("boundary inside the empty run")
+            .iter()
+            .map(seen)
+            .collect::<Vec<_>>(),
+        [(0, 1, false, true, 0..1, None)]
+    );
 }
 
 #[test]
@@ -325,7 +396,7 @@ fn rejects_cluster_counts_outside_two_to_cap() {
 #[test]
 fn rejects_inexact_empty_run_spaces_lazily() {
     let run = layout(&[(0, EMPTY_RUN, 2, None)]);
-    let mut items = Items::new("  ", &run, 2);
+    let mut items = Items::new("  ", &run, 2, 2);
     assert_eq!(
         seen(&items.try_next().expect("first").expect("first item")),
         (0, 1, false, true, 0..1, None)
@@ -336,7 +407,7 @@ fn rejects_inexact_empty_run_spaces_lazily() {
     );
     assert!(items.try_next().expect("end").is_none());
 
-    let mut items = Items::new(" x", &run, 2);
+    let mut items = Items::new(" x", &run, 2, 2);
     assert_eq!(
         seen(&items.try_next().expect("first").expect("first item")),
         (0, 1, false, true, 0..1, None)

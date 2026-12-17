@@ -704,7 +704,7 @@ pub(super) fn layout(
     };
     let (mut wrapped, mut start) = (shape.continues, 0);
     let mut row = 0u32;
-    let mut items = Items::new(line.text, line.layout, shape.cells());
+    let mut items = Items::new(line.text, line.layout, shape.cells(), shape.cells());
     // The columns the last unit lost to the width.
     let mut lost = 0..0;
     while let Some(item) = lost.next().map(Item::lost).or_else(|| items.next()) {
@@ -860,7 +860,7 @@ impl<'a> LineText<'a> {
     /// The cell of the item holding byte `byte` of the text; the line's
     /// cell count past its end.
     pub fn cell_at(&self, byte: usize) -> u32 {
-        Items::new(self.text, self.layout, self.cells)
+        Items::new(self.text, self.layout, self.cells, self.cells)
             .find(|item| item.text.end > byte)
             .map_or(self.cells, |item| item.at)
     }
@@ -868,7 +868,7 @@ impl<'a> LineText<'a> {
     /// The byte of the text cell `cell` stands at: a spacer's or padding's
     /// is its head's; the text's length past the line's cells.
     pub fn byte_at(&self, cell: u32) -> usize {
-        Items::new(self.text, self.layout, self.cells)
+        Items::new(self.text, self.layout, self.cells, self.cells)
             .find(|item| cell < item.at + item.columns)
             .map_or(self.text.len(), |item| item.text.start)
     }
@@ -879,7 +879,7 @@ impl<'a> LineText<'a> {
     /// narrower width cut off it included, which are no clusters of their
     /// own.
     pub fn clusters(&self) -> impl Iterator<Item = Cluster> + 'a {
-        Items::new(self.text, self.layout, self.cells).map(|item| Cluster {
+        Items::new(self.text, self.layout, self.cells, self.cells).map(|item| Cluster {
             bytes: item.text,
             cells: item.at..item.at + item.columns,
         })

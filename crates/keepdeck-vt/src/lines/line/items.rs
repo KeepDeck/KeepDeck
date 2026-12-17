@@ -10,6 +10,7 @@ pub(crate) enum ItemError {
     Layout(ExceptionError),
     Order,
     Inside,
+    Split,
     Zero,
     Cluster,
     Overflow,
@@ -67,11 +68,12 @@ pub(super) struct Items<'a> {
     pending: Option<Result<Exception, ExceptionError>>,
     at: u32,
     cells: u32,
+    end: u32,
     empties: u32,
 }
 
 impl<'a> Items<'a> {
-    pub(super) fn new(text: &'a str, layout: &'a [u8], cells: u32) -> Self {
+    pub(super) fn new(text: &'a str, layout: &'a [u8], cells: u32, end: u32) -> Self {
         Self {
             text,
             pos: 0,
@@ -79,6 +81,7 @@ impl<'a> Items<'a> {
             pending: None,
             at: 0,
             cells,
+            end,
             empties: 0,
         }
     }
@@ -176,6 +179,9 @@ impl<'a> Items<'a> {
         if end_at > self.cells {
             return Err(ItemError::PastCells);
         }
+        if self.at < self.end && self.end < end_at {
+            return Err(ItemError::Split);
+        }
         self.check_no_exception_before(end_at)?;
         let text = self.take_text(points)?;
         let end = text.end;
@@ -203,6 +209,12 @@ impl<'a> Items<'a> {
     }
 
     pub(super) fn try_next(&mut self) -> Result<Option<Item>, ItemError> {
+        if self.end > self.cells {
+            return Err(ItemError::PastCells);
+        }
+        if self.at == self.end && self.end < self.cells {
+            return Ok(None);
+        }
         if self.empties > 0 {
             return self.empty().map(Some);
         }
@@ -322,7 +334,7 @@ pub(crate) fn check_layout(
     shape: LineShape,
     styles: usize,
 ) -> Result<(), LayoutError> {
-    let mut items = Items::new(line.text, line.layout, shape.cells);
+    let mut items = Items::new(line.text, line.layout, shape.cells, shape.cells);
     let mut has_unit = false;
     while let Some(item) = items.try_next().map_err(LayoutError::Items)? {
         if item.unit {
