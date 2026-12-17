@@ -1,11 +1,12 @@
 use std::fs;
 use std::io::ErrorKind;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use keepdeck_vt::record::{self, prepare_spill, Descriptor, Loaded, PreparedSpill};
-use keepdeck_vt::{pack, Palette, Reserve, Setup, VtEmulator};
+use keepdeck_vt::{pack, Finished, LineNo, Palette, ReadJob, Reserve, Setup, Toward, VtEmulator};
 
 use super::{Error, SpillFile};
 
@@ -43,7 +44,7 @@ fn feed(emulator: &mut VtEmulator, bytes: &[u8]) {
     }
 }
 
-fn emulator_with_packed_block(first: u32) -> VtEmulator {
+fn emulator_with_history(first: u32) -> VtEmulator {
     let mut emulator = VtEmulator::new(Setup {
         cols: 8,
         rows: 2,
@@ -60,9 +61,18 @@ fn emulator_with_packed_block(first: u32) -> VtEmulator {
     for number in first..first + 300 {
         feed(&mut emulator, format!("{number:04}\r\n").as_bytes());
     }
+    emulator
+}
+
+fn pack_all(emulator: &mut VtEmulator) {
     while let Some(job) = emulator.take_pack_job() {
         emulator.install_packed(pack(&job));
     }
+}
+
+fn emulator_with_packed_block(first: u32) -> VtEmulator {
+    let mut emulator = emulator_with_history(first);
+    pack_all(&mut emulator);
     emulator
 }
 
@@ -87,30 +97,68 @@ fn with_prepared<T>(
     use_prepared(&prepared)
 }
 
-fn write_record(
-    dir: &Path,
+struct Written {
     emulator: VtEmulator,
-    reserve: Reserve,
-) -> (SpillFile, Descriptor, Loaded) {
-    with_prepared(emulator, reserve, |prepared| {
+    file: SpillFile,
+    descriptor: Descriptor,
+    expected: Loaded,
+    job: ReadJob,
+}
+
+fn write_record(dir: &Path, mut emulator: VtEmulator, reserve: Reserve) -> Written {
+    let spill = emulator
+        .take_spill_job(reserve, 0)
+        .expect("a packed block to spill");
+    assert_eq!(spill.reserve(), reserve);
+    let prepared = prepare_spill(&spill).expect("the job prepares");
+    let (descriptor, expected) = {
         let parts = prepared.parts();
         let descriptor = *parts.descriptor();
         assert_eq!(descriptor.id, reserve.id);
-        let expected = {
-            let prefix = record::read_prefix(parts.prefix(), &descriptor).expect("prefix");
-            let geometry = record::read_geometry(parts.geometry(), &prefix).expect("geometry");
-            record::read_body(parts.body(), &geometry).expect("body")
-        };
-        let file = SpillFile::write(dir, prepared).expect("the record file");
-        (file, descriptor, expected)
-    })
+        let prefix = record::read_prefix(parts.prefix(), &descriptor).expect("prefix");
+        let geometry = record::read_geometry(parts.geometry(), &prefix).expect("geometry");
+        let expected = record::read_body(parts.body(), &geometry).expect("body");
+        (descriptor, expected)
+    };
+    let file = SpillFile::write(dir, &prepared).expect("the record file");
+    let receipt = prepared.confirm();
+    assert_eq!(emulator.finish_spill(receipt), Finished::Accepted);
+    drop(spill);
+    let job = emulator
+        .take_read_job(reserve)
+        .expect("the accepted record's read job");
+    assert_eq!(job.reserve(), reserve);
+    assert_eq!(job.descriptor(), descriptor);
+    Written {
+        emulator,
+        file,
+        descriptor,
+        expected,
+        job,
+    }
+}
+
+fn scanned_lines(emulator: &mut VtEmulator) -> Vec<(u64, String)> {
+    let mut lines = Vec::new();
+    emulator.scan(LineNo(0), Toward::Newer, |line, text| {
+        lines.push((line.0, text.text().to_string()));
+        ControlFlow::Continue(())
+    });
+    lines
 }
 
 #[test]
 fn a_spill_file_survives_its_source_and_is_removed_explicitly() {
     let dir = TemporaryDir::new();
     let reserve = reserve(73);
-    let (file, descriptor, expected) = write_record(&dir.0, emulator_with_packed_block(0), reserve);
+    let Written {
+        emulator,
+        file,
+        descriptor,
+        expected,
+        job,
+    } = write_record(&dir.0, emulator_with_packed_block(0), reserve);
+    drop(emulator);
     let metadata = fs::metadata(&file.path).expect("the written file");
     let expected_len = record::PREFIX_LEN
         + file.geometry_len
@@ -126,7 +174,8 @@ fn a_spill_file_survives_its_source_and_is_removed_explicitly() {
         assert_eq!(metadata.permissions().mode() & 0o077, 0);
     }
 
-    let loaded = file.read().expect("the record from disk");
+    let done = file.read(job).expect("the record from disk");
+    let loaded = done.loaded();
     assert_eq!(loaded.id(), expected.id());
     assert_eq!(loaded.base(), expected.base());
     assert_eq!(loaded.as_bytes(), expected.as_bytes());
@@ -147,23 +196,31 @@ fn two_records_in_one_directory_can_be_read_and_removed_with_retry() {
     let dir = TemporaryDir::new();
     let first_reserve = reserve(80);
     let second_reserve = reserve(81);
-    let (first, first_descriptor, first_expected) =
-        write_record(&dir.0, emulator_with_packed_block(0), first_reserve);
-    let (second, second_descriptor, second_expected) =
-        write_record(&dir.0, emulator_with_packed_block(1000), second_reserve);
-    assert_ne!(first_descriptor.id, second_descriptor.id);
-    assert_ne!(first_expected.as_bytes(), second_expected.as_bytes());
+    let first = write_record(&dir.0, emulator_with_packed_block(0), first_reserve);
+    drop(first.emulator);
+    let second = write_record(&dir.0, emulator_with_packed_block(1000), second_reserve);
+    drop(second.emulator);
+    assert_ne!(first.descriptor.id, second.descriptor.id);
+    assert_ne!(first.expected.as_bytes(), second.expected.as_bytes());
     assert!(first
+        .file
         .path
-        .ends_with(format!("block-{}", first_descriptor.id)));
+        .ends_with(format!("block-{}", first.descriptor.id)));
     assert!(second
+        .file
         .path
-        .ends_with(format!("block-{}", second_descriptor.id)));
-    assert_ne!(first.path, second.path);
+        .ends_with(format!("block-{}", second.descriptor.id)));
+    assert_ne!(first.file.path, second.file.path);
+
+    match first.file.read(second.job) {
+        Ok(_) => panic!("the second record's job must not read the first file"),
+        Err(Error::Record(record::Error::WrongRecord)) => {}
+        Err(other) => panic!("unexpected mismatched-job error: {other:?}"),
+    }
 
     let duplicate = with_prepared(
         emulator_with_packed_block(2000),
-        reserve(first_descriptor.id),
+        reserve(first.descriptor.id),
         |prepared| match SpillFile::write(&dir.0, prepared) {
             Ok(_) => panic!("the occupied record name is not overwritten"),
             Err(error) => error,
@@ -181,37 +238,57 @@ fn two_records_in_one_directory_can_be_read_and_removed_with_retry() {
         "the duplicate write leaves both original files"
     );
 
-    let first_loaded = first.read().expect("the first record from disk");
-    assert_eq!(first_loaded.id(), first_expected.id());
-    assert_eq!(first_loaded.base(), first_expected.base());
-    assert_eq!(first_loaded.as_bytes(), first_expected.as_bytes());
-    let second_loaded = second.read().expect("the second record from disk");
-    assert_eq!(second_loaded.id(), second_expected.id());
-    assert_eq!(second_loaded.base(), second_expected.base());
-    assert_eq!(second_loaded.as_bytes(), second_expected.as_bytes());
+    let first_done = first
+        .file
+        .read(first.job)
+        .expect("the first record from disk");
+    let first_loaded = first_done.loaded();
+    assert_eq!(first_loaded.id(), first.expected.id());
+    assert_eq!(first_loaded.base(), first.expected.base());
+    assert_eq!(first_loaded.as_bytes(), first.expected.as_bytes());
+    let second_done = second
+        .file
+        .read(second.job)
+        .expect("the second record from disk");
+    let second_loaded = second_done.loaded();
+    assert_eq!(second_loaded.id(), second.expected.id());
+    assert_eq!(second_loaded.base(), second.expected.base());
+    assert_eq!(second_loaded.as_bytes(), second.expected.as_bytes());
 
-    first.remove().expect("remove the first record file");
-    assert!(!first.path.exists());
-    let second_loaded = second.read().expect("the second record stays readable");
-    assert_eq!(second_loaded.id(), second_expected.id());
-    assert_eq!(second_loaded.as_bytes(), second_expected.as_bytes());
+    first.file.remove().expect("remove the first record file");
+    assert!(!first.file.path.exists());
+    let second_done = second
+        .file
+        .read(second.job)
+        .expect("the second record stays readable");
+    let second_loaded = second_done.loaded();
+    assert_eq!(second_loaded.id(), second.expected.id());
+    assert_eq!(second_loaded.as_bytes(), second.expected.as_bytes());
 
-    let path = second.path.clone();
+    let path = second.file.path.clone();
     let descriptor = second.descriptor;
     let moved = dir.0.join("second-moved");
     fs::rename(&path, &moved).expect("move the second file aside");
-    let error = second.remove().expect_err("removing a missing file fails");
+    let error = second
+        .file
+        .remove()
+        .expect_err("removing a missing file fails");
     assert_eq!(error.kind(), ErrorKind::NotFound);
-    assert_eq!(second.path, path, "the owner keeps the record path");
+    assert_eq!(second.file.path, path, "the owner keeps the record path");
     assert_eq!(
         second.descriptor, descriptor,
         "the owner keeps the descriptor"
     );
     fs::rename(&moved, &path).expect("put the second file back");
-    let restored = second.read().expect("the restored record is readable");
-    assert_eq!(restored.id(), second_expected.id());
-    assert_eq!(restored.as_bytes(), second_expected.as_bytes());
-    second.remove().expect("the retried removal succeeds");
+    let restored = second
+        .file
+        .read(second.job)
+        .expect("the restored record is readable");
+    let restored_loaded = restored.loaded();
+    assert_eq!(restored_loaded.id(), second.expected.id());
+    assert_eq!(restored_loaded.base(), second.expected.base());
+    assert_eq!(restored_loaded.as_bytes(), second.expected.as_bytes());
+    second.file.remove().expect("the retried removal succeeds");
     assert_eq!(
         fs::read_dir(Path::new(&dir.0))
             .expect("the temporary directory")
@@ -219,4 +296,65 @@ fn two_records_in_one_directory_can_be_read_and_removed_with_retry() {
         0,
         "the directory is empty after both removals"
     );
+}
+
+#[test]
+fn a_live_emulator_reads_the_file_and_scans_the_installed_body() {
+    let dir = TemporaryDir::new();
+    let reserve = reserve(74);
+    let mut emulator = emulator_with_history(0);
+    let before = scanned_lines(&mut emulator);
+    assert!(!before.is_empty(), "the emulator holds history");
+    pack_all(&mut emulator);
+    let Written {
+        mut emulator,
+        file,
+        descriptor,
+        expected,
+        job,
+    } = write_record(&dir.0, emulator, reserve);
+    let done = file.read(job).expect("the record from disk");
+    assert_eq!(done.job().reserve(), reserve);
+    assert_eq!(done.job().descriptor(), descriptor);
+    assert_eq!(done.loaded().id(), expected.id());
+    assert_eq!(done.loaded().base(), expected.base());
+    assert_eq!(done.loaded().as_bytes(), expected.as_bytes());
+    assert_eq!(emulator.finish_read(done), Finished::Installed);
+    assert_eq!(scanned_lines(&mut emulator), before);
+}
+
+#[test]
+fn a_corrupted_body_is_rejected_and_a_retry_after_cancel_reads_the_file() {
+    let dir = TemporaryDir::new();
+    let reserve = reserve(75);
+    let Written {
+        mut emulator,
+        file,
+        expected,
+        job,
+        ..
+    } = write_record(&dir.0, emulator_with_packed_block(0), reserve);
+    let good = fs::read(&file.path).expect("the written file");
+    let mut bad = good.clone();
+    *bad.last_mut().expect("the record body") ^= 1;
+    fs::write(&file.path, &bad).expect("corrupt the record body");
+    match file.read(job) {
+        Ok(_) => panic!("a corrupted body must not load"),
+        Err(Error::Record(record::Error::BodyCrc)) => {}
+        Err(other) => panic!("unexpected read error: {other:?}"),
+    }
+    assert!(
+        emulator.cancel_read(job),
+        "the failed read still owns its attempt until cancelled"
+    );
+    fs::write(&file.path, &good).expect("restore the record file");
+    let retry = emulator
+        .take_read_job(reserve)
+        .expect("the cancelled read can be requested again");
+    let done = file.read(retry).expect("the restored record reads");
+    assert_eq!(done.job().reserve(), reserve);
+    assert_eq!(done.loaded().id(), expected.id());
+    assert_eq!(done.loaded().base(), expected.base());
+    assert_eq!(done.loaded().as_bytes(), expected.as_bytes());
+    assert_eq!(emulator.finish_read(done), Finished::Installed);
 }

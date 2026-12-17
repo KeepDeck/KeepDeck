@@ -4,7 +4,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use keepdeck_vt::record::{self, Descriptor, Loaded, PreparedSpill};
+use keepdeck_vt::record::{self, Descriptor, PreparedSpill, ReadDone};
+use keepdeck_vt::ReadJob;
 
 #[derive(Debug)]
 pub(crate) enum Error {
@@ -63,8 +64,12 @@ impl SpillFile {
         })
     }
 
-    /// Reopens the file and reads its size-bounded sections back into a record.
-    pub(crate) fn read(&self) -> Result<Loaded, Error> {
+    /// Reopens the file and reads its size-bounded sections back into a
+    /// record for `job`.
+    pub(crate) fn read(&self, job: ReadJob) -> Result<ReadDone, Error> {
+        if job.descriptor() != self.descriptor {
+            return Err(Error::Record(record::Error::WrongRecord));
+        }
         let mut file = File::open(&self.path)?;
         let size = file.metadata()?.len();
         if size != self.descriptor.record_len {
@@ -87,9 +92,7 @@ impl SpillFile {
         let mut body = vec![0u8; body_len];
         file.read_exact(&mut body)?;
 
-        let prefix = record::read_prefix(&prefix, &self.descriptor)?;
-        let geometry = record::read_geometry(&geometry, &prefix)?;
-        Ok(record::read_body(&body, &geometry)?)
+        Ok(record::load(job, &prefix, &geometry, &body)?)
     }
 
     /// Removes this record's file, keeping the path and descriptor available
