@@ -4,8 +4,9 @@
 //! the main buffer's newest stored lines come back to the ring first, as
 //! many as the screen has rows, so the screen can grow into them; when the
 //! width narrows without growing, closed history stays in the store and
-//! only a continuation chain into the ring comes back. The lines above the
-//! screen go back to the store after.
+//! only a continuation chain into the ring comes back. When only the
+//! height shrinks at the same width, no stored lines come back either. The
+//! lines above the screen go back to the store after.
 
 use super::Screen;
 use crate::{Cell, Row};
@@ -20,7 +21,11 @@ impl Screen {
         // The saved row as an index into the ring, so it moves with its line.
         let mut saved = self.history() + self.saved.row;
         let narrow = cols < old_cols && rows <= old_rows;
-        let arrivals = self.pull_back(rows, &mut saved, narrow);
+        let arrivals = if cols == old_cols && rows < old_rows {
+            Vec::new()
+        } else {
+            self.pull_back(rows, &mut saved, narrow)
+        };
         if cols > old_cols {
             for row in &mut self.ring.lines {
                 row.resize(cols, &null);

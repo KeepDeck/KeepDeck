@@ -175,6 +175,15 @@ fn shrinking_wide_history_keeps_all_lines_at_the_user_limit() {
                 .count()
         };
         assert_eq!(counted, long_rows);
+
+        feed(&mut em, b"\x1b[H");
+        em.resize(80, 23);
+        assert_eq!(em.view().first(), LineNo(0));
+        assert_eq!(em.view().visible_start(), 10_128);
+        assert_eq!(em.view().held(), 10_151);
+        assert_eq!(screen_text(&em), visible[..23].to_vec());
+        let lines = held_lines(&mut em);
+        assert_eq!(lines.as_slice(), &expected[..expected.len() - 1]);
     }
 }
 

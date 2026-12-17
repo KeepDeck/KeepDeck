@@ -199,13 +199,15 @@ impl Screen {
         self.fit();
     }
 
-    /// Before a resize: the newest stored lines, at most as many as the
-    /// screen has rows, come back to the ring at the width they are laid
-    /// out at, to be reflowed with it; `saved`, a ring index, moves down
-    /// with the ring. When the width narrows without growing, only the
-    /// continuation chain into the ring's first row comes back and the
-    /// closed history stays in the store. Returns the rows each pulled line
-    /// counts against the limit, by number.
+    /// Before a resize that changes the width or grows the screen: the
+    /// newest stored lines, at most as many as the screen has rows, come
+    /// back to the ring at the width they are laid out at, to be reflowed
+    /// with it; `saved`, a ring index, moves down with the ring. When the
+    /// width narrows without growing, only the continuation chain into the
+    /// ring's first row comes back and the closed history stays in the
+    /// store. It is not called when only the height shrinks at the same
+    /// width. Returns the rows each pulled line counts against the limit,
+    /// by number.
     pub(super) fn pull_back(
         &mut self,
         rows: usize,
