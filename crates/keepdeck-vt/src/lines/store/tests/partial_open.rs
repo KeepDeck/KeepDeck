@@ -2,6 +2,7 @@ use super::{line_texts, scanned};
 use crate::lines::pack::Source;
 use crate::lines::tests::printed;
 use crate::lines::LineStore;
+use crate::TermColor;
 
 #[derive(Debug, PartialEq, Eq)]
 struct BytesState {
@@ -37,6 +38,19 @@ fn palette_snapshot(store: &LineStore) -> PaletteState {
             .style(0)
             .map(|style| (style.len(), crc32fast::hash(style))),
     }
+}
+
+fn open_line_bytes(store: &LineStore, index: usize) -> (String, Vec<u8>, Vec<u8>) {
+    let Source::Builder(builder) = store.blocks[0].source() else {
+        panic!("an open block");
+    };
+    let view = builder.view();
+    let line = view.line(index);
+    (
+        line.text.to_string(),
+        line.runs.to_vec(),
+        line.layout.to_vec(),
+    )
 }
 
 #[test]
@@ -146,18 +160,7 @@ fn open_split_preserves_the_remaining_neighbor_before_the_tail() {
         [(1, "prev".to_string()), (2, "abcdefghij".to_string())]
     );
     let before_hash = store.blocks[0].hash(1);
-    let before_bytes = {
-        let Source::Builder(builder) = store.blocks[0].source() else {
-            panic!("an open block");
-        };
-        let view = builder.view();
-        let line = view.line(1);
-        (
-            line.text.to_string(),
-            line.runs.to_vec(),
-            line.layout.to_vec(),
-        )
-    };
+    let before_bytes = open_line_bytes(&store, 1);
 
     let tail = store.split_last(1).expect("a valid open item boundary");
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (3, 1, None));
@@ -184,18 +187,7 @@ fn open_split_preserves_the_remaining_neighbor_before_the_tail() {
         [(1, "prev".to_string()), (2, "abcdefgh".to_string())],
         "the evicted line is absent from search"
     );
-    let after_bytes = {
-        let Source::Builder(builder) = store.blocks[0].source() else {
-            panic!("an open block");
-        };
-        let view = builder.view();
-        let line = view.line(1);
-        (
-            line.text.to_string(),
-            line.runs.to_vec(),
-            line.layout.to_vec(),
-        )
-    };
+    let after_bytes = open_line_bytes(&store, 1);
     assert_eq!(
         after_bytes, before_bytes,
         "the neighbor byte range is unchanged"
@@ -225,14 +217,9 @@ fn open_split_keeps_a_link_style_crossing_the_cut_without_new_palette_entries() 
     store.push(&rows, 0, Some(5));
     let before_palette = palette_snapshot(&store);
     assert!(before_palette.style.is_some());
-    {
-        let Source::Builder(builder) = store.blocks[0].source() else {
-            panic!("an open block");
-        };
-        let line = builder.view().line(0);
-        assert_eq!(line.text, "abcdefghij");
-        assert_eq!(line.runs, [0, 10, 0], "the link style crosses k = 8");
-    }
+    let before = open_line_bytes(&store, 0);
+    assert_eq!(before.0, "abcdefghij");
+    assert_eq!(before.1, [0, 10, 0], "the link style crosses k = 8");
 
     let tail = store.split_last(1).expect("a valid open item boundary");
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (1, 1, None));
@@ -253,14 +240,7 @@ fn open_split_keeps_a_link_style_crossing_the_cut_without_new_palette_entries() 
         before_palette,
         "the link style, palette bytes and offsets stay unchanged"
     );
-    let head = {
-        let Source::Builder(builder) = store.blocks[0].source() else {
-            panic!("an open block");
-        };
-        let view = builder.view();
-        let line = view.line(0);
-        (line.text.to_string(), line.runs.to_vec())
-    };
+    let head = open_line_bytes(&store, 0);
     assert_eq!(head.0, "abcdefgh");
     assert_eq!(head.1, [0, 8, 0], "the head uses the existing style id");
     let mut head_rows = Vec::new();
@@ -287,18 +267,7 @@ fn open_split_refuses_a_boundary_inside_a_unit_without_changing_the_block() {
     assert_eq!(store.blocks[0].rows(0), 4);
     let before_made = store.blocks[0].made;
     let before_hash = store.blocks[0].hash(0);
-    let before_bytes = {
-        let Source::Builder(builder) = store.blocks[0].source() else {
-            panic!("an open block");
-        };
-        let view = builder.view();
-        let line = view.line(0);
-        (
-            line.text.to_string(),
-            line.runs.to_vec(),
-            line.layout.to_vec(),
-        )
-    };
+    let before_bytes = open_line_bytes(&store, 0);
     assert!(store.split_last(2).is_none());
     assert_eq!(store.blocks.len(), 1);
     let block = &store.blocks[0];
@@ -308,18 +277,7 @@ fn open_split_refuses_a_boundary_inside_a_unit_without_changing_the_block() {
     assert_eq!(block.hash(0), before_hash);
     assert_eq!(block.rows(0), 4);
     assert_eq!(block.arrival(0), 1);
-    let after_bytes = {
-        let Source::Builder(builder) = store.blocks[0].source() else {
-            panic!("an open block");
-        };
-        let view = builder.view();
-        let line = view.line(0);
-        (
-            line.text.to_string(),
-            line.runs.to_vec(),
-            line.layout.to_vec(),
-        )
-    };
+    let after_bytes = open_line_bytes(&store, 0);
     assert_eq!(after_bytes, before_bytes, "the open block is unchanged");
     assert_eq!(store.rows_at(1), 4);
     assert_eq!(store.arrival(), 1);
@@ -336,4 +294,63 @@ fn open_split_refuses_a_boundary_inside_a_unit_without_changing_the_block() {
     assert_eq!(pulled.arrival, Some(1));
     assert!(store.blocks.is_empty());
     store.check().expect("the pulled open store is valid");
+}
+
+#[test]
+fn open_split_preserves_both_cell_colors_in_the_head() {
+    let rows = printed(b"\x1b[31mab\x1b[32mcdefghij", 4, 20);
+    let red = TermColor::Indexed(1);
+    let green = TermColor::Indexed(2);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].cells()[0].fg(), red);
+    assert_eq!(rows[0].cells()[1].fg(), red);
+    assert_eq!(rows[0].cells()[2].fg(), green);
+    assert_eq!(rows[0].cells()[3].fg(), green);
+    assert!(rows[1].cells().iter().all(|cell| cell.fg() == green));
+    assert_ne!(red, green);
+
+    let mut store = LineStore::new(usize::MAX, 4);
+    store.push(&rows, 0, Some(5));
+    let tail = store.split_last(1).expect("a valid open item boundary");
+    assert_eq!((tail.number, tail.rows.len(), tail.arrival), (1, 1, None));
+    let tail_text: String = tail.rows[0]
+        .cells()
+        .iter()
+        .filter(|cell| cell.has_content())
+        .map(|cell| cell.base())
+        .collect();
+    assert_eq!(tail_text, "ij");
+
+    let mut head = Vec::new();
+    let mut starts = Vec::new();
+    assert_eq!(
+        store.rows_from(0, 4).next_line(&mut head, &mut starts),
+        Some((0, 0))
+    );
+    assert_eq!(head.len(), 2);
+    for (row_index, (got_row, want_row)) in head.iter().zip(&rows[..2]).enumerate() {
+        assert_eq!(got_row.cells().len(), want_row.cells().len());
+        for (col, (got, want)) in got_row.cells().iter().zip(want_row.cells()).enumerate() {
+            assert_eq!(
+                got, want,
+                "head cell row {row_index} col {col} must keep its real cell and color"
+            );
+            let expected = if row_index == 0 && col < 2 {
+                red
+            } else {
+                green
+            };
+            assert_eq!(
+                got.fg(),
+                expected,
+                "head cell row {row_index} col {col} has the expected fg"
+            );
+        }
+    }
+    assert_eq!(store.blocks[0].shape(0).cells(), 8);
+    assert_eq!(store.blocks[0].rows(0), 2);
+    assert_eq!(store.blocks[0].arrival(0), 2);
+    store
+        .check()
+        .expect("the split colored open store is valid");
 }
