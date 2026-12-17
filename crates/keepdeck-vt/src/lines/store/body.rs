@@ -1,8 +1,73 @@
-use super::super::block::Block;
+use super::super::block::{Block, BlockView};
+use super::super::line::{Encoded, Shape};
 #[cfg(test)]
 use super::super::pack::Source;
 use super::super::pack::{Cache, Unpacked};
 use super::super::Need;
+
+/// One block's bytes and, for a record without a local source, the forms
+/// that belong to the protected cache pair.
+pub(super) struct BlockRead<'a> {
+    pub(super) bytes: Unpacked<'a>,
+    pub(super) shapes: Option<&'a [Shape]>,
+}
+
+/// Block `block`'s bytes and forms for a read that does not fill the cache.
+pub(super) fn peek_block<'a>(
+    cache: &'a Cache,
+    block: &'a Block,
+) -> Result<BlockRead<'a>, Need> {
+    match block.source() {
+        Ok(source) => Ok(BlockRead {
+            bytes: cache.peek(block.made, source),
+            shapes: None,
+        }),
+        Err(need) => {
+            let Some((bytes, shapes)) = cache.resident(block.made) else {
+                return Err(need);
+            };
+            Ok(BlockRead {
+                bytes: Unpacked::Bytes(bytes),
+                shapes: Some(shapes),
+            })
+        }
+    }
+}
+
+/// Block `block`'s bytes and forms for a read through the cache.
+pub(super) fn take_block<'a>(
+    cache: &'a mut Cache,
+    block: &'a Block,
+) -> Result<BlockRead<'a>, Need> {
+    match block.source() {
+        Ok(source) => Ok(BlockRead {
+            bytes: cache.take(block.made, source),
+            shapes: None,
+        }),
+        Err(need) => {
+            let Some((bytes, shapes)) = cache.resident(block.made) else {
+                return Err(need);
+            };
+            Ok(BlockRead {
+                bytes: Unpacked::Bytes(bytes),
+                shapes: Some(shapes),
+            })
+        }
+    }
+}
+
+/// Line `index` from `block`'s view and the shape belonging to it.
+pub(super) fn line<'a>(
+    block: &Block,
+    view: &BlockView<'a>,
+    shapes: Option<&[Shape]>,
+    index: usize,
+) -> (Encoded<'a>, Shape) {
+    match shapes {
+        Some(shapes) => (view.line(index), shapes[index]),
+        None => block.line(view, index),
+    }
+}
 
 /// The need of block `block` when it can be read from neither the cache nor
 /// its original source.

@@ -14,7 +14,7 @@ use std::ops::{ControlFlow, Range};
 use super::block::count_line;
 use super::block::{Block, Input, Prefix};
 use super::line::{layout, LinePrefix, LineText};
-use super::pack::{Cache, PackJob, Packed, Unpacked};
+use super::pack::{Cache, PackJob, Packed};
 use super::reconcile::{reconcile_streaming, Fate, PendingHashes};
 use super::{LineNo, Need, Scratch, Toward};
 use crate::Row;
@@ -415,25 +415,19 @@ impl LineStore {
             let Some(&first) = indices.peek() else {
                 return ControlFlow::Continue(());
             };
-            let (bytes, shapes) = match block.source() {
-                Ok(source) => (cache.take(block.made, source), None),
+            let read = match body::take_block(cache, block) {
+                Ok(read) => read,
                 Err(need) => {
-                    let Some((bytes, shapes)) = cache.resident(block.made) else {
-                        return ControlFlow::Break(ScanStop::Need {
-                            need,
-                            from: LineNo(block.number(first)),
-                            toward,
-                        });
-                    };
-                    (Unpacked::Bytes(bytes), Some(shapes))
+                    return ControlFlow::Break(ScanStop::Need {
+                        need,
+                        from: LineNo(block.number(first)),
+                        toward,
+                    });
                 }
             };
-            let view = bytes.view();
+            let view = read.bytes.view();
             for index in indices {
-                let (line, shape) = match shapes {
-                    Some(shapes) => (view.line(index), shapes[index]),
-                    None => block.line(&view, index),
-                };
+                let (line, shape) = body::line(block, &view, read.shapes, index);
                 let clipped = clipped_end(clip, blocks, block, index);
                 let end = clipped.unwrap_or(shape.cells());
                 let number = LineNo(block.number(index));

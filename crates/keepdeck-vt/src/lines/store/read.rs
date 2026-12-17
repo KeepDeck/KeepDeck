@@ -147,7 +147,7 @@ impl LineStore {
             at,
             index,
             skip,
-            bytes: None,
+            read: None,
         })
     }
 
@@ -223,9 +223,9 @@ pub(crate) struct StoredRows<'a> {
     index: usize,
     /// The rows of the next line to leave out.
     skip: u32,
-    /// Block `at`'s bytes, once its first line is read: a packed body the
-    /// cache does not hold is unpacked once for the walk.
-    bytes: Option<Unpacked<'a>>,
+    /// Block `at`'s body and forms, once its first line is read: a packed
+    /// body the cache does not hold is unpacked once for the walk.
+    read: Option<body::BlockRead<'a>>,
 }
 
 impl StoredRows<'_> {
@@ -241,16 +241,13 @@ impl StoredRows<'_> {
         let Some(block) = store.blocks.get(self.at) else {
             return Ok(None);
         };
-        if self.bytes.is_none() {
-            self.bytes = Some(body::peek(&store.cache, block)?);
+        if self.read.is_none() {
+            self.read = Some(body::peek_block(&store.cache, block)?);
         }
-        let view = self
-            .bytes
-            .as_ref()
-            .expect("the block's body is cached")
-            .view();
-        let (index, skip) = (self.index, std::mem::take(&mut self.skip));
-        let (line, shape) = block.line(&view, index);
+        let source = self.read.as_ref().expect("the block's body is read");
+        let view = source.bytes.view();
+        let (index, skip) = (self.index, self.skip);
+        let (line, shape) = body::line(block, &view, source.shapes, index);
         let end = clipped_end(store.clip, &store.blocks, block, index).unwrap_or(shape.cells());
         layout(
             line,
@@ -261,9 +258,10 @@ impl StoredRows<'_> {
             rows,
             starts,
         );
+        self.skip = 0;
         self.index += 1;
         if self.index >= block.end {
-            self.bytes = None;
+            self.read = None;
             self.at += 1;
             self.index = self
                 .store
