@@ -10,8 +10,9 @@ use crate::lines::block::tests::{
     recorded_of,
 };
 use crate::lines::block::Recorded;
-use crate::lines::line::Shape;
+use crate::lines::line::{layout, LinePrefix, Shape};
 use crate::lines::tests::{emulator, pack_all, printed, shown_rows};
+use crate::lines::LineText;
 use crate::{Cell, Row, TermColor};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -622,4 +623,196 @@ fn push_stored_prefix_stops_at_an_empty_run_boundary() {
         "the source line is unchanged"
     );
     source.check().expect("source invariants");
+}
+
+struct PrefixExpectation {
+    text: String,
+    cells: u32,
+    has_unit: bool,
+    width: u16,
+    continues: bool,
+    hash: u64,
+    source_width: usize,
+    source_rows: Vec<Row>,
+    current_rows: Vec<Row>,
+}
+
+fn expected_prefix(
+    source: &LineStore,
+    index: usize,
+    end: u32,
+    current_width: usize,
+) -> PrefixExpectation {
+    let block = &source.blocks[0];
+    let bytes = closed_bytes(block).expect("expected prefix reads a closed source");
+    let view = crate::lines::block::BlockView::of(bytes);
+    let (line, shape) = block.line(&view, index);
+    let prefix = LinePrefix::new(shape, end);
+    let text = LineText::new(line, prefix).text().to_string();
+    let source_width = usize::from(shape.width());
+    let mut source_rows = Vec::new();
+    layout(
+        line,
+        prefix,
+        view.palette(),
+        source_width,
+        0,
+        &mut source_rows,
+        &mut Vec::new(),
+    );
+    let mut current_rows = Vec::new();
+    layout(
+        line,
+        prefix,
+        view.palette(),
+        current_width,
+        0,
+        &mut current_rows,
+        &mut Vec::new(),
+    );
+    let mut reference_rows = Vec::new();
+    layout(
+        line,
+        prefix,
+        view.palette(),
+        end as usize,
+        0,
+        &mut reference_rows,
+        &mut Vec::new(),
+    );
+    let mut reference = LineStore::new(usize::MAX, end as usize);
+    reference.push(&reference_rows, 0, None);
+    let reference_line = plain_line(&reference, 0);
+    assert_eq!(
+        reference_line.text, text,
+        "prefix read matches its encoding"
+    );
+    let reference_shape = reference.blocks[0].shape(0);
+    assert_eq!(reference_shape.cells(), end);
+    PrefixExpectation {
+        text,
+        cells: reference_shape.cells(),
+        has_unit: reference_shape.has_unit(),
+        width: shape.width(),
+        continues: reference_line.continues,
+        hash: reference_line.hash,
+        source_width,
+        source_rows,
+        current_rows,
+    }
+}
+
+#[test]
+fn push_stored_prefix_matches_source_at_item_boundaries() {
+    let mut samples = transfer_samples();
+    samples.push(printed("中中".as_bytes(), 4, 20));
+    samples.push(printed(
+        b"\x1b[4;31m\x1b]8;;https://x\x1b\\zz\x1b]8;;\x1b\\",
+        4,
+        20,
+    ));
+    let boundaries = [
+        (1, 2, "inside styled empty cells"),
+        (0, 3, "before wide element with GAP"),
+        (0, 5, "after wide element with GAP"),
+        (5, 2, "before last unit with unit in head"),
+        (2, 1, "before sole unit with no unit in head"),
+        (6, 1, "inside a short-link style run"),
+        (3, 2, "continues=true prefix"),
+    ];
+
+    for state in [
+        SourceState::Closed,
+        SourceState::Packed,
+        SourceState::Recorded,
+    ] {
+        let mut source = LineStore::new(usize::MAX, 4);
+        for (index, rows) in samples.iter().enumerate() {
+            source.push(rows, index as u64, Some(1));
+        }
+        source.blocks[0].close();
+        assert_eq!(source_state(&source), SourceState::Closed);
+        let expected: Vec<PrefixExpectation> = boundaries
+            .iter()
+            .map(|&(sample, end, _)| expected_prefix(&source, sample, end, 3))
+            .collect();
+        match state {
+            SourceState::Closed => {}
+            SourceState::Packed => pack_all(&mut source),
+            SourceState::Recorded => accepted::confirm_record(&mut source),
+        }
+        assert_eq!(source_state(&source), state);
+        source.check().expect("source invariants before transfer");
+        let before = snapshot_source(&source, state);
+        let mut dest = destination_store();
+        let mut moved_rows = 0u64;
+        for (offset, (&(sample, end, what), expected)) in
+            boundaries.iter().zip(&expected).enumerate()
+        {
+            let index = offset + 1;
+            let number = index as u64;
+            let arrival = source.blocks[0].arrival(sample);
+            dest.push_stored(&source.blocks[0], sample, number, end, arrival);
+            let rows_at_current = expected.current_rows.len() as u32;
+            moved_rows += u64::from(rows_at_current);
+            let dest_block = &dest.blocks[0];
+            let dest_shape = dest_block.shape(index);
+            assert_eq!(dest_block.number(index), number, "{state:?} {what}");
+            assert_eq!(dest_shape.cells(), expected.cells, "{state:?} {what} cells");
+            assert_eq!(
+                dest_shape.has_unit(),
+                expected.has_unit,
+                "{state:?} {what} unit"
+            );
+            assert_eq!(dest_shape.width(), expected.width, "{state:?} {what} width");
+            assert_eq!(dest_block.arrival(index), 1, "{state:?} {what} arrival");
+            assert_eq!(
+                dest_block.rows(index),
+                rows_at_current,
+                "{state:?} {what} rows"
+            );
+            assert_eq!(
+                dest.rows_at(3),
+                2 + moved_rows,
+                "{state:?} {what} destination width rows"
+            );
+            let dest_line = plain_line(&dest, index);
+            assert_eq!(dest_line.text, expected.text, "{state:?} {what} text");
+            assert_eq!(
+                dest_line.continues, expected.continues,
+                "{state:?} {what} continues"
+            );
+            assert_eq!(dest_line.hash, expected.hash, "{state:?} {what} hash");
+            let at_source = line_rows(
+                &mut dest.cache,
+                &dest.blocks[0],
+                index,
+                expected.source_width,
+            );
+            assert_same_rows(
+                &at_source,
+                &expected.source_rows,
+                &format!("{state:?} {what} at write width"),
+            );
+            let at_current = line_rows(&mut dest.cache, &dest.blocks[0], index, 3);
+            assert_same_rows(
+                &at_current,
+                &expected.current_rows,
+                &format!("{state:?} {what} at destination width"),
+            );
+            if sample == 0 && end == 5 {
+                assert_eq!(expected.source_rows.len(), 2, "prefix geometry at width 4");
+                assert_eq!(dest_block.arrival(index), 1, "min keeps source arrival 1");
+                assert_eq!(dest_block.rows(index), 2, "rows at destination width 3");
+            }
+        }
+        assert_eq!(dest.arrival(), 2 + boundaries.len() as u64);
+        dest.check().expect("destination invariants");
+        assert_eq!(
+            snapshot_source(&source, state),
+            before,
+            "the source block is unchanged"
+        );
+        source.check().expect("source invariants");
+    }
 }
