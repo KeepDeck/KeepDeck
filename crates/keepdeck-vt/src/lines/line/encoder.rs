@@ -25,12 +25,51 @@ pub(in crate::lines) fn encode(
     sink: Sink<'_>,
     intern: Option<Intern<'_>>,
 ) -> LineHeader {
-    let cols = rows.first().map_or(0, |row| row.cells().len());
-    let continues = rows.first().is_some_and(Row::wrapped);
+    encode_parts(None, rows, sink, intern, rows.len() as u32)
+}
+
+/// Encodes an optional stored prefix and screen rows through one encoder.
+pub(super) fn encode_parts<'r>(
+    stored: Option<(Encoded<'r>, LinePrefix, Palette<'r>)>,
+    rows: &'r [Row],
+    sink: Sink<'_>,
+    intern: Option<Intern<'_>>,
+    arrival: u32,
+) -> LineHeader {
+    let prefix = stored.map(|(_, prefix, _)| prefix);
+    let cols = rows.first().map_or_else(
+        || {
+            prefix.map_or(0, |prefix| {
+                let LinePrefix { shape, .. } = prefix;
+                usize::from(shape.width())
+            })
+        },
+        |row| row.cells().len(),
+    );
+    let continues = prefix.map_or_else(
+        || rows.first().is_some_and(Row::wrapped),
+        |prefix| {
+            let LinePrefix { shape, .. } = prefix;
+            shape.continues
+        },
+    );
+    if let (Some(prefix), Some(first)) = (prefix, rows.first()) {
+        let LinePrefix { shape, end } = prefix;
+        debug_assert!(intern.is_none(), "combined encoding reads without intern");
+        debug_assert!(!shape.has_unit(), "combined prefix has no unit");
+        debug_assert!(first.wrapped(), "combined tail starts wrapped");
+        debug_assert!(
+            cols > 0 && (end as usize).is_multiple_of(cols),
+            "combined tail starts on a full row boundary"
+        );
+    }
     let text_start = sink.text.len();
     let mut encoder = Encoder::new(sink, intern);
+    if let Some((line, prefix, palette)) = stored {
+        encoder.stored(line, prefix, palette);
+    }
     encoder.rows(rows, cols);
-    encoder.finish(text_start, cols, continues, rows.len() as u32)
+    encoder.finish(text_start, cols, continues, arrival)
 }
 
 /// Encodes a stored line's bytes up to `prefix`'s boundary at the width and
@@ -43,14 +82,11 @@ pub(in crate::lines) fn encode_stored<'a>(
     sink: Sink<'_>,
     intern: &mut dyn FnMut(&[u8]) -> u32,
 ) -> LineHeader {
-    let LinePrefix { shape, .. } = prefix;
-    let text_start = sink.text.len();
-    let mut encoder = Encoder::new(sink, Some(intern));
-    encoder.stored(line, prefix, palette);
-    encoder.finish(
-        text_start,
-        usize::from(shape.width()),
-        shape.continues,
+    encode_parts(
+        Some((line, prefix, palette)),
+        &[],
+        sink,
+        Some(intern),
         arrival,
     )
 }
@@ -146,6 +182,7 @@ impl<'i, 's, 'r> Encoder<'i, 's, 'r> {
     }
 
     fn rows(&mut self, rows: &'r [Row], cols: usize) {
+        let at = self.at;
         let last = rows.len().saturating_sub(1);
         let mut gap: Option<(usize, &Cell)> = None;
         // The cells that start the rows ahead which a cut unit holds as its
@@ -156,7 +193,7 @@ impl<'i, 's, 'r> Encoder<'i, 's, 'r> {
             let end = if i < last {
                 wrapped_len(rows, i, cols)
             } else {
-                kept_len(cells, cols, last > 0)
+                kept_len(cells, cols, last > 0 || at > 0)
             };
             let mut x = carried.min(end);
             carried -= x;
