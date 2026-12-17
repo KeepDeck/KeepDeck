@@ -1,11 +1,11 @@
 use super::accepted::confirm_record;
-use super::{cached, scanned};
+use super::{assert_same_rows, cached, line_texts, scanned};
 use crate::lines::block::tests::{closed_bytes, packed_bytes, plain_headers, recorded_of};
 use crate::lines::pack::{Source, Unpacked};
 use crate::lines::tests::{pack_all, printed};
 use crate::lines::{pack, LineStore};
 use crate::record::prepare_spill;
-use crate::{Finished, Reserve};
+use crate::{Finished, Reserve, Row};
 
 #[test]
 fn split_last_keeps_head_and_returns_tail_in_each_state() {
@@ -297,4 +297,136 @@ fn late_spill_after_last_held_source_line_is_stale_and_leaves_the_new_head() {
         );
         store.check().expect("the stale split store is valid");
     }
+}
+
+#[test]
+fn cut_last_reads_without_changing_the_store_and_refuses_a_unit_cut() {
+    let snapshot = |store: &LineStore, width: usize| {
+        (
+            plain_headers(&store.blocks[0])
+                .expect("plain headers")
+                .to_vec(),
+            (store.blocks[0].front, store.blocks[0].end),
+            store.blocks[0].made,
+            store.blocks[0].counted(3),
+            store.first(),
+            store.high(),
+            store.rows_at(width),
+            store.arrival(),
+            store.lines(),
+            line_texts(store, width),
+        )
+    };
+    let body = |store: &LineStore, index: usize| -> Vec<u8> {
+        match store.blocks[0].source() {
+            Source::Builder(builder) => {
+                let view = builder.view();
+                let line = view.line(index);
+                let palette = view.palette();
+                let mut bytes = Vec::new();
+                bytes.extend_from_slice(line.text.as_bytes());
+                bytes.extend_from_slice(line.runs);
+                bytes.extend_from_slice(line.layout);
+                bytes.extend_from_slice(palette.offsets);
+                bytes.extend_from_slice(palette.bytes);
+                bytes
+            }
+            Source::Closed(bytes) => bytes.to_vec(),
+            _ => panic!("an open or closed source"),
+        }
+    };
+    let tail_text = |rows: &[Row]| -> String {
+        rows.iter()
+            .flat_map(|row| row.cells())
+            .filter_map(|cell| cell.ascii())
+            .map(char::from)
+            .collect()
+    };
+    let open = || {
+        let mut store = LineStore::new(usize::MAX, 4);
+        store.push(&printed(b"abcdefghij", 4, 20), 0, Some(5));
+        store
+    };
+
+    for (kind, mut store, line, index, expected) in [
+        (
+            "open",
+            open(),
+            0u64,
+            0usize,
+            vec![(0, "abcdefghij".to_string())],
+        ),
+        (
+            "closed",
+            two_line_store(),
+            1,
+            1,
+            vec![(0, "ab".to_string()), (1, "abcdefghij".to_string())],
+        ),
+    ] {
+        store.count(3);
+        assert!(
+            store.blocks[0].counted(3).is_some(),
+            "{kind}: the other-width count is filled"
+        );
+        store.check().expect("the store is valid before cut_last");
+        assert_eq!(
+            line_texts(&store, 4),
+            expected,
+            "{kind}: full line before cut"
+        );
+        let before = snapshot(&store, 4);
+        let before_bytes = body(&store, index);
+
+        let cut = store
+            .cut_last(1)
+            .expect("a valid item boundary before mutation");
+        assert_eq!(cut.number, line, "{kind}: the original L is returned");
+        assert_eq!(cut.k, 8, "{kind}: k is the independent cell boundary");
+        assert_eq!(cut.rows.len(), 1, "{kind}: the tail is one row");
+        assert_eq!(tail_text(&cut.rows), "ij", "{kind}: the tail text");
+        assert_eq!(snapshot(&store, 4), before, "{kind}: cut_last only reads");
+        assert_eq!(body(&store, index), before_bytes, "{kind}: body bytes stay");
+        store.check().expect("cut_last leaves the store valid");
+
+        let mut split_store = if kind == "open" {
+            open()
+        } else {
+            two_line_store()
+        };
+        let split = split_store
+            .split_last(1)
+            .expect("split_last accepts the same cut");
+        assert_eq!(split.number, cut.number + 1, "{kind}: split tail number");
+        assert_eq!(split.arrival, None, "{kind}: split tail has no arrival");
+        assert_eq!(tail_text(&split.rows), "ij", "{kind}: split tail text");
+        assert_same_rows(
+            &split.rows,
+            &cut.rows,
+            &format!("{kind}: cut tail matches split_last"),
+        );
+        split_store.check().expect("the split store is valid");
+    }
+
+    let rows = printed("a中b".as_bytes(), 6, 20);
+    let mut store = LineStore::new(usize::MAX, 1);
+    store.push(&rows, 0, Some(1));
+    store.count(3);
+    let expected = line_texts(&store, 1);
+    let before = snapshot(&store, 1);
+    let before_bytes = body(&store, 0);
+    assert!(
+        store.cut_last(2).is_none(),
+        "a boundary inside the wide unit is refused"
+    );
+    assert_eq!(snapshot(&store, 1), before, "a refused cut only reads");
+    assert_eq!(
+        body(&store, 0),
+        before_bytes,
+        "a refused cut keeps body bytes"
+    );
+    assert_eq!(line_texts(&store, 1), expected);
+    store
+        .check()
+        .expect("the refused cut leaves the open store valid");
 }

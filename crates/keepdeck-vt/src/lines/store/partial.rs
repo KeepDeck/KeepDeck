@@ -4,6 +4,13 @@
 use super::super::line::{layout, rows_at, LinePrefix, LineText, Shape};
 use super::super::pack::Source;
 use super::{Line, LineStore, Pulled};
+use crate::Row;
+
+pub(super) struct Cut {
+    pub(super) number: u64,
+    pub(super) k: u32,
+    pub(super) rows: Vec<Row>,
+}
 
 impl LineStore {
     /// Takes only the last `need` rows of the newest held line when it is
@@ -11,63 +18,79 @@ impl LineStore {
     /// that line with its prefix under the same number and returns the tail
     /// as a new line after it. Invalid cuts fall back to `pull`.
     pub(crate) fn split_last(&mut self, need: usize) -> Option<Pulled> {
+        let cut = self.cut_last(need)?;
+        self.seal_last(cut.k)?;
+        Some(Pulled {
+            number: cut.number + 1,
+            rows: cut.rows,
+            arrival: None,
+        })
+    }
+
+    pub(super) fn cut_last(&mut self, need: usize) -> Option<Cut> {
         if need == 0 {
             return None;
         }
         let width = self.width;
-        let (tail_rows, k, prefix) = {
+        let Self { blocks, cache, .. } = self;
+        let block = blocks.back()?;
+        if block.end <= block.front {
+            return None;
+        }
+        let index = block.end - 1;
+        let total_rows = block.rows(index) as usize;
+        if need >= total_rows {
+            return None;
+        }
+        let skip = u32::try_from(total_rows - need).ok()?;
+        let bytes = cache.take(block.made, block.source());
+        let view = bytes.view();
+        let (line, shape) = block.line(&view, index);
+        let mut rows = Vec::new();
+        let mut starts = Vec::new();
+        layout(
+            line,
+            LinePrefix::all(shape),
+            view.palette(),
+            width,
+            skip,
+            &mut rows,
+            &mut starts,
+        );
+        if rows.len() != need || starts.is_empty() {
+            return None;
+        }
+        let k = starts[0];
+        let cells = shape.cells();
+        if k == 0 || k >= cells {
+            return None;
+        }
+        let text = LineText::new(line, LinePrefix::all(shape));
+        if !text.clusters().any(|cluster| cluster.cells.start == k) {
+            return None;
+        }
+        Some(Cut {
+            number: block.number(index),
+            k,
+            rows,
+        })
+    }
+
+    fn seal_last(&mut self, k: u32) -> Option<()> {
+        let index = self.blocks.back()?.end.checked_sub(1)?;
+        let number = self.blocks.back()?.number(index);
+        let prefix = {
             let Self { blocks, cache, .. } = self;
             let block = blocks.back()?;
-            if block.end <= block.front {
-                return None;
-            }
-            let index = block.end - 1;
-            let total_rows = block.rows(index) as usize;
-            if need >= total_rows {
-                return None;
-            }
-            let skip = u32::try_from(total_rows - need).ok()?;
-            let bytes = cache.take(block.made, block.source());
-            let view = bytes.view();
-            let (line, shape) = block.line(&view, index);
-            let mut tail_rows = Vec::new();
-            let mut starts = Vec::new();
-            layout(
-                line,
-                LinePrefix::all(shape),
-                view.palette(),
-                width,
-                skip,
-                &mut tail_rows,
-                &mut starts,
-            );
-            if tail_rows.len() != need || starts.is_empty() {
-                return None;
-            }
-            let k = starts[0];
-            let cells = shape.cells();
-            if k == 0 || k >= cells {
-                return None;
-            }
-            let text = LineText::new(line, LinePrefix::all(shape));
-            if !text.clusters().any(|cluster| cluster.cells.start == k) {
-                return None;
-            }
-            let prefix = if matches!(block.source(), Source::Builder(_)) {
+            if matches!(block.source(), Source::Builder(_)) {
+                let bytes = cache.take(block.made, block.source());
+                let view = bytes.view();
+                let (line, shape) = block.line(&view, index);
                 let arrival = capped_arrival(shape, line.layout, k, block.arrival(index));
                 Some(block.encode_prefix(index, k, arrival)?)
             } else {
                 None
-            };
-            (tail_rows, k, prefix)
-        };
-
-        let index = self.blocks.back()?.end - 1;
-        let number = self.blocks.back()?.number(index);
-        let tail = Pulled {
-            number: number + 1,
-            rows: tail_rows,
-            arrival: None,
+            }
         };
         let mut closed_source = None;
         let (removed_rows, removed_arrival) = if prefix.is_some() {
@@ -93,7 +116,7 @@ impl LineStore {
                 self.cache.forget(made);
             }
         }
-        Some(tail)
+        Some(())
     }
 }
 
