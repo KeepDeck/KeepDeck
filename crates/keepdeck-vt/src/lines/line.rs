@@ -591,12 +591,18 @@ pub(crate) struct Scratch {
 }
 
 impl Scratch {
-    /// The text of the logical line `rows`.
-    pub(crate) fn text(&mut self, rows: &[Row]) -> LineText<'_> {
+    /// Reads a logical line from an optional stored prefix and screen rows.
+    pub(super) fn read_parts<'a, 'r>(
+        &'a mut self,
+        stored: Option<(Encoded<'r>, LinePrefix, Palette<'r>)>,
+        rows: &'r [Row],
+        arrival: u32,
+    ) -> (LineHeader, LineText<'a>) {
         self.text.clear();
         self.runs.clear();
         self.layout.clear();
-        let header = encode(
+        let header = encoder::encode_parts(
+            stored,
             rows,
             Sink {
                 text: &mut self.text,
@@ -604,13 +610,20 @@ impl Scratch {
                 layout: &mut self.layout,
             },
             None,
+            arrival,
         );
         let line = Encoded {
             text: std::str::from_utf8(&self.text).expect("an encoded line's text is UTF-8"),
             runs: &self.runs,
             layout: &self.layout,
         };
-        LineText::new(line, LinePrefix::all(header.shape()))
+        let text = LineText::new(line, LinePrefix::all(header.shape()));
+        (header, text)
+    }
+
+    /// The text of the logical line `rows`.
+    pub(crate) fn text(&mut self, rows: &[Row]) -> LineText<'_> {
+        self.read_parts(None, rows, rows.len() as u32).1
     }
 }
 

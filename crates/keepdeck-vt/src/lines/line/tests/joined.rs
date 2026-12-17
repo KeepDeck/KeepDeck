@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
-use super::super::encoder::encode_parts;
 use super::super::exceptions::{Exceptions, GAP, UNIT};
 use super::super::items::Items;
-use super::super::{given_len, layout, LinePrefix, Sink};
+use super::super::{given_len, layout, LinePrefix, Scratch};
 use super::{encode_rows, with_encoded};
 use crate::lines::style::put_style_count;
 use crate::lines::tests::{assert_rows, emulator, feed, printed};
@@ -42,30 +41,26 @@ fn encode_parts_joins_stored_prefix_and_screen_rows_across_k() {
         assert!(!full_rows[0].wrapped());
         assert!(full_rows[1].wrapped());
 
-        let mut text = Vec::new();
-        let mut runs = Vec::new();
-        let mut layout_bytes = Vec::new();
+        let mut scratch = Scratch::default();
         let before = put_style_count();
-        let combined = encode_parts(
+        let (combined, text) = scratch.read_parts(
             Some((line, LinePrefix::new(shape, 4), palette)),
             &full_rows[1..],
-            Sink {
-                text: &mut text,
-                runs: &mut runs,
-                layout: &mut layout_bytes,
-            },
-            None,
             1,
         );
         let writes = put_style_count() - before;
         assert_eq!(writes, 0, "combined reading serialized {writes} style(s)");
         let (_, full_header, full_text, full_runs, full_layout) = encode_rows(&full_rows, false);
 
-        assert_eq!(text, b"ab   cd");
-        assert_eq!(text, full_text);
-        assert_eq!(layout_bytes, [2, 0, 3], "one EMPTY_RUN on cells 2..5");
-        assert_eq!(layout_bytes, full_layout);
-        assert!(runs.is_empty());
+        assert_eq!(text.text(), "ab   cd");
+        assert_eq!(text.text.as_bytes(), b"ab   cd");
+        assert_eq!(text.text.as_bytes(), full_text.as_slice());
+        assert_eq!(
+            text.layout,
+            [2, 0, 3].as_slice(),
+            "one EMPTY_RUN on cells 2..5"
+        );
+        assert_eq!(text.layout, full_layout.as_slice());
         assert!(full_runs.is_empty());
         assert_eq!(combined.hash, full_header.hash);
         assert_eq!(combined.width, 4);
@@ -77,8 +72,7 @@ fn encode_parts_joins_stored_prefix_and_screen_rows_across_k() {
         assert_eq!(combined.arrival, 1);
         assert_eq!(full_header.arrival, 2);
 
-        let text_str = std::str::from_utf8(&text).expect("encoded text is UTF-8");
-        let items: Vec<_> = Items::new(text_str, &layout_bytes, 7, 7).collect();
+        let items: Vec<_> = Items::new(text.text, text.layout, 7, 7).collect();
         assert_eq!(
             items
                 .iter()
@@ -97,6 +91,7 @@ fn encode_parts_joins_stored_prefix_and_screen_rows_across_k() {
             [(0, 0..1), (1, 1..2), (5, 5..6), (6, 6..7)],
             "content positions both before and after k"
         );
+        assert!(scratch.runs.is_empty(), "combined reading writes no runs");
     });
 }
 
@@ -121,19 +116,11 @@ fn encode_parts_keeps_a_trailing_space_from_an_empty_wrapped_tail() {
         assert!(full_rows[1].wrapped());
         let tail = Row::of(vec![Cell::default(); 4], true);
         let reference_rows = vec![full_rows[0].clone(), tail.clone()];
-        let mut text = Vec::new();
-        let mut runs = Vec::new();
-        let mut layout_bytes = Vec::new();
+        let mut scratch = Scratch::default();
         let before = put_style_count();
-        let combined = encode_parts(
+        let (combined, text) = scratch.read_parts(
             Some((line, LinePrefix::new(shape, 4), palette)),
             std::slice::from_ref(&tail),
-            Sink {
-                text: &mut text,
-                runs: &mut runs,
-                layout: &mut layout_bytes,
-            },
-            None,
             1,
         );
         let writes = put_style_count() - before;
@@ -141,11 +128,14 @@ fn encode_parts_keeps_a_trailing_space_from_an_empty_wrapped_tail() {
         let (_, full_header, full_text, full_runs, full_layout) =
             encode_rows(&reference_rows, false);
 
-        assert_eq!(text, b"abcd ");
-        assert_eq!(text, full_text);
-        assert_eq!(layout_bytes, [4, 0, 1], "the empty tail keeps one cell");
-        assert_eq!(layout_bytes, full_layout);
-        assert!(runs.is_empty());
+        assert_eq!(text.text.as_bytes(), b"abcd ");
+        assert_eq!(text.text.as_bytes(), full_text.as_slice());
+        assert_eq!(
+            text.layout,
+            [4, 0, 1].as_slice(),
+            "the empty tail keeps one cell"
+        );
+        assert_eq!(text.layout, full_layout.as_slice());
         assert!(full_runs.is_empty());
         assert_eq!(combined.hash, full_header.hash);
         assert_eq!(combined.width, 4);
@@ -156,6 +146,7 @@ fn encode_parts_keeps_a_trailing_space_from_an_empty_wrapped_tail() {
         assert_eq!(combined.shape().has_unit(), full_header.shape().has_unit());
         assert_eq!(combined.arrival, 1);
         assert_eq!(full_header.arrival, 2);
+        assert!(scratch.runs.is_empty(), "combined reading writes no runs");
     });
 }
 
@@ -182,28 +173,19 @@ fn encode_parts_reads_a_styled_tail_without_serializing_styles() {
         assert!(full_rows[1].wrapped());
         assert_eq!(full_rows[1].cells()[0].hyperlink(), Some(link));
 
-        let mut text = Vec::new();
-        let mut runs = Vec::new();
-        let mut layout_bytes = Vec::new();
+        let mut scratch = Scratch::default();
         let before = put_style_count();
-        let combined = encode_parts(
+        let (combined, text) = scratch.read_parts(
             Some((line, LinePrefix::new(shape, 4), palette)),
             &full_rows[1..],
-            Sink {
-                text: &mut text,
-                runs: &mut runs,
-                layout: &mut layout_bytes,
-            },
-            None,
             1,
         );
         let writes = put_style_count() - before;
         assert_eq!(writes, 0, "combined reading serialized {writes} style(s)");
         let (_, full_header, full_text, full_runs, full_layout) = encode_rows(&full_rows, false);
-        assert_eq!(text, b"abcdx");
-        assert_eq!(text, full_text);
-        assert_eq!(layout_bytes, full_layout);
-        assert!(runs.is_empty());
+        assert_eq!(text.text.as_bytes(), b"abcdx");
+        assert_eq!(text.text.as_bytes(), full_text.as_slice());
+        assert_eq!(text.layout, full_layout.as_slice());
         assert!(full_runs.is_empty());
         assert_eq!(combined.hash, full_header.hash);
         assert_eq!(combined.width, full_header.width);
@@ -214,6 +196,7 @@ fn encode_parts_reads_a_styled_tail_without_serializing_styles() {
         let (full_writes, _, _, style_runs, _) = encode_rows(&full_rows, true);
         assert!(full_writes >= 1, "full encoding serializes the tail style");
         assert!(!style_runs.is_empty(), "the tail style writes runs");
+        assert!(scratch.runs.is_empty(), "combined reading writes no runs");
     });
 }
 
@@ -329,26 +312,17 @@ fn encode_parts_early_wraps_before_a_wide_tail() {
             assert_rows(&before_rows, &laid_rows);
 
             let (_, full_header, full_text, full_runs, full_layout) = encode_rows(&rows, false);
-            let mut text = Vec::new();
-            let mut runs = Vec::new();
-            let mut layout_bytes = Vec::new();
-            let combined = encode_parts(
+            let mut scratch = Scratch::default();
+            let (combined, text) = scratch.read_parts(
                 Some((line, LinePrefix::new(shape, 4), palette)),
                 &rows[1..],
-                Sink {
-                    text: &mut text,
-                    runs: &mut runs,
-                    layout: &mut layout_bytes,
-                },
-                None,
                 1,
             );
-            assert_eq!(runs, full_runs, "{case}: both paths omit runs");
             assert_eq!(
                 (
                     combined.shape().cells(),
-                    text.as_slice(),
-                    layout_bytes.as_slice(),
+                    text.text.as_bytes(),
+                    text.layout,
                     combined.hash,
                 ),
                 (
@@ -369,15 +343,15 @@ fn encode_parts_early_wraps_before_a_wide_tail() {
             assert_eq!(full_header.arrival, 2, "{case}: full arrival");
             assert_eq!(combined.shape().cells(), want.cells);
             assert_eq!(full_header.shape().cells(), want.cells);
-            assert_eq!(text.as_slice(), want.text);
+            assert_eq!(text.text.as_bytes(), want.text);
             assert_eq!(full_text.as_slice(), want.text);
-            assert_eq!(layout_bytes.as_slice(), want.layout);
+            assert_eq!(text.layout, want.layout);
             assert_eq!(full_layout.as_slice(), want.layout);
             assert_eq!(combined.hash, want.hash);
             assert_eq!(full_header.hash, want.hash);
 
-            let text = std::str::from_utf8(&text).expect("encoded text is UTF-8");
-            let items: Vec<_> = Items::new(text, &layout_bytes, want.cells, want.cells).collect();
+            let items: Vec<_> =
+                Items::new(text.text, text.layout, want.cells, want.cells).collect();
             assert_eq!(
                 items
                     .iter()
@@ -411,6 +385,7 @@ fn encode_parts_early_wraps_before_a_wide_tail() {
                 (1, want.d_at as usize + 1..want.d_at as usize + 2,),
                 "{case}: d item cells and bytes"
             );
+            assert_eq!(scratch.runs, full_runs, "{case}: both paths omit runs");
         });
     };
 
@@ -504,19 +479,11 @@ fn encode_parts_exhausts_a_one_cell_empty_prefix_without_writing_style() {
             assert!(!full_rows[0].cells()[3].has_content());
             let rows = [full_rows[0].clone(), changed_tail.clone()];
             let (_, full_header, full_text, full_runs, full_layout) = encode_rows(&rows, false);
-            let mut text = Vec::new();
-            let mut runs = Vec::new();
-            let mut layout_bytes = Vec::new();
+            let mut scratch = Scratch::default();
             let before = put_style_count();
-            let combined = encode_parts(
+            let (combined, text) = scratch.read_parts(
                 Some((line, LinePrefix::new(shape, 4), palette)),
                 &rows[1..],
-                Sink {
-                    text: &mut text,
-                    runs: &mut runs,
-                    layout: &mut layout_bytes,
-                },
-                None,
                 1,
             );
             let writes = put_style_count() - before;
@@ -524,12 +491,11 @@ fn encode_parts_exhausts_a_one_cell_empty_prefix_without_writing_style() {
                 writes, 0,
                 "{case}: combined reading serialized {writes} style(s)"
             );
-            assert_eq!(runs, full_runs, "{case}: both paths omit runs");
             assert_eq!(
                 (
                     combined.shape().cells(),
-                    text.as_slice(),
-                    layout_bytes.as_slice(),
+                    text.text.as_bytes(),
+                    text.layout,
                     combined.hash,
                 ),
                 (
@@ -540,11 +506,11 @@ fn encode_parts_exhausts_a_one_cell_empty_prefix_without_writing_style() {
                 ),
                 "{case}: combined reading matches full encoding"
             );
-            assert_eq!(text.as_slice(), "abc中d".as_bytes());
+            assert_eq!(text.text.as_bytes(), "abc中d".as_bytes());
             assert_eq!(combined.shape().cells(), 6);
-            assert_eq!(layout_bytes, [3, 3, 1, 0, 0, 2, 2]);
+            assert_eq!(text.layout, [3, 3, 1, 0, 0, 2, 2].as_slice());
             assert_eq!(
-                Exceptions::new(&layout_bytes)
+                Exceptions::new(text.layout)
                     .map(|entry| (entry.at, entry.kind, entry.value, entry.style))
                     .collect::<Vec<_>>(),
                 [(3, GAP, 1, 0), (3, UNIT, 2, 0)],
@@ -554,6 +520,7 @@ fn encode_parts_exhausts_a_one_cell_empty_prefix_without_writing_style() {
             assert!(!combined.continues);
             assert_eq!(combined.arrival, 1);
             assert_eq!(full_header.arrival, 2);
+            assert_eq!(scratch.runs, full_runs, "{case}: both paths omit runs");
             if styled {
                 let (full_writes, _, _, _, _) = encode_rows(&rows, true);
                 assert!(
