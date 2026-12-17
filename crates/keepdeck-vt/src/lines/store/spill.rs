@@ -39,10 +39,10 @@ pub enum Finished {
     Cancelled,
     /// The matching receipt was recorded on the held block.
     Accepted,
-    /// No record was accepted. When a matching receipt's block is gone or
-    /// pending, its own stale reservation cell is freed; a foreign receipt
-    /// leaves another owner's occupied cell untouched. A non-matching
-    /// cancellation likewise leaves the cell untouched.
+    /// No record was accepted. A receipt for the current attempt frees its
+    /// spill cell when the block is unavailable (including pending) or its
+    /// descriptor does not match. A non-matching receipt or cancellation
+    /// leaves the occupied cell untouched.
     Stale,
 }
 
@@ -56,7 +56,8 @@ struct Attempt {
 
 /// One packed block handed out for spilling.
 ///
-/// The caller must return the job to the same emulator for cancellation.
+/// To cancel its spill attempt, the caller must return the job to the same
+/// emulator; cancellation is not required after its receipt is accepted.
 /// Dropping the job itself does not free the emulator's spill cell.
 pub struct SpillJob {
     identity: Attempt,
@@ -65,8 +66,11 @@ pub struct SpillJob {
     packed: Arc<Packed>,
 }
 
-/// A confirmed preparation for one spill job; only the matching emulator can
-/// accept it.
+/// A confirmed preparation for one spill job.
+///
+/// The caller must return the receipt to the same emulator that issued its
+/// job. The identity check against the spill cell is not a guarantee against
+/// misrouting a receipt after reservation identifiers were reused.
 pub struct Receipt {
     identity: Attempt,
     descriptor: Descriptor,

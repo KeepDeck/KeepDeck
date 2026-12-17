@@ -359,8 +359,9 @@ impl VtEmulator {
 
     /// Cancels a spill job if it is still the one the main history holds.
     ///
-    /// The caller must return the original job to the same emulator. Dropping
-    /// a job alone does not release its cell.
+    /// To cancel an attempt, the caller must return its original job to the
+    /// same emulator; cancellation is not required after a receipt is
+    /// accepted. Dropping a job alone does not release its cell.
     pub fn cancel_spill(&mut self, job: SpillJob) -> Finished {
         self.state.buffers.main_mut().cancel_spill(job)
     }
