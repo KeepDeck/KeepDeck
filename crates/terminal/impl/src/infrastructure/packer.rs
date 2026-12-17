@@ -27,7 +27,9 @@ use keepdeck_vt::{pack, PackJob, Packed};
 use self::budget::Budget;
 use self::queue::{Priority, Queue, QueueEvent};
 use self::spill::SpillDirs;
-use crate::domain::packing::{Reservation, Sender as PackingSender};
+use crate::domain::packing::{
+    Kind, Priority as WaitPriority, Reservation, Sender as PackingSender,
+};
 
 /// A job, and what takes its result.
 type Job = (PackJob, Box<dyn FnOnce(Packed) + Send>);
@@ -69,10 +71,10 @@ pub struct Packer {
     budget: Arc<Budget>,
 }
 
-/// Non-cloneable ownership of one granted packing reservation. Moving it
-/// with the job and its reply keeps the reservation charged until the result
-/// is installed or discarded; dropping it releases exactly its token once,
-/// wherever that happens.
+/// Non-cloneable ownership of one granted history-work reservation. Moving
+/// it with the job and its reply keeps the reservation charged until the
+/// result is installed or discarded; dropping it releases exactly its token
+/// once, wherever that happens.
 pub(crate) struct Reserved {
     budget: Arc<Budget>,
     reservation: Reservation,
@@ -121,7 +123,7 @@ impl Packer {
     pub(crate) fn register(
         &self,
         sender: PackingSender,
-        wake: impl Fn() -> bool + Send + 'static,
+        wake: impl Fn(Kind) -> bool + Send + 'static,
     ) {
         self.budget.register(sender, wake);
     }
@@ -130,20 +132,32 @@ impl Packer {
         self.budget.unregister(sender);
     }
 
-    /// Synchronously asks the shared packing budget for `estimate` bytes
-    /// for `sender`. Only a grant to that exact sender returns its
-    /// non-cloneable reservation; a refusal or another sender's effect
+    /// Synchronously asks the shared history budget for `estimate` bytes
+    /// for `sender` and `kind`. Only a grant to that exact request returns
+    /// its non-cloneable reservation; a refusal or another request's effect
     /// returns `None`.
-    pub(crate) fn reserve(&self, sender: PackingSender, estimate: u64) -> Option<Reserved> {
-        let reservation = self.budget.reserve(sender, estimate)?;
+    pub(crate) fn reserve(
+        &self,
+        sender: PackingSender,
+        kind: Kind,
+        estimate: u64,
+        priority: WaitPriority,
+    ) -> Option<Reserved> {
+        let reservation = self.budget.reserve(sender, kind, estimate, priority)?;
         Some(Reserved {
             budget: Arc::clone(&self.budget),
             reservation,
         })
     }
 
-    pub(crate) fn withdraw(&self, sender: PackingSender) {
-        self.budget.withdraw(sender);
+    pub(crate) fn withdraw(&self, sender: PackingSender, kind: Kind) {
+        self.budget.withdraw(sender, kind);
+    }
+
+    /// Whether the shared budget holds a waiting request for this exact
+    /// sender and kind; a late wake for an answered wait is ignored.
+    pub(crate) fn is_waiting(&self, sender: PackingSender, kind: Kind) -> bool {
+        self.budget.is_waiting(sender, kind)
     }
 
     /// The feeder calls this after its last reserve, on every exit path,

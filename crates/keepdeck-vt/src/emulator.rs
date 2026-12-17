@@ -21,8 +21,8 @@ use std::ops::ControlFlow;
 
 use crate::{
     Changes, Colors, CursorShape, CursorState, Fact, Finished, LineNo, LineText, Modes, MouseEvent,
-    PackJob, PackOutcome, Packed, Palette, ReadJob, Receipt, Refusal, RenderView, Reserve, RowId,
-    SpillJob, Toward, Wheel,
+    PackJob, PackOutcome, Packed, Palette, ReadJob, ReadKind, ReadOutcome, Receipt, Refusal,
+    RenderView, Reserve, RowId, SpillJob, SpillOutcome, Toward, Wheel,
 };
 
 /// What the emulator starts with.
@@ -383,6 +383,24 @@ impl VtEmulator {
         self.state.buffers.main_mut().take_spill_job(reserve, keep)
     }
 
+    /// One non-blocking attempt to take a packed block for spilling. Before
+    /// the block goes out, `admit` receives the worst-case bytes its prepared
+    /// buffers and job data can take and returns the caller's reservation
+    /// token when it reserves them, or `None` when no room is available now.
+    /// A refusal leaves the spill cell unoccupied and the block available for
+    /// a later attempt.
+    pub fn take_spill_job_with<R>(
+        &mut self,
+        reserve: Reserve,
+        keep: usize,
+        admit: impl FnOnce(u64) -> Option<R>,
+    ) -> SpillOutcome<R> {
+        self.state
+            .buffers
+            .main_mut()
+            .take_spill_job_with(reserve, keep, admit)
+    }
+
     /// Cancels a spill job if it is still the one the main history holds.
     ///
     /// To cancel an attempt, the caller must return its original job to the
@@ -403,6 +421,23 @@ impl VtEmulator {
     /// impossible; a late cancellation can only clear its own attempt.
     pub fn take_read_job(&mut self, reserve: Reserve) -> Option<ReadJob> {
         self.state.buffers.main_mut().take_read_job(reserve)
+    }
+
+    /// One non-blocking attempt to take an accepted record for `kind` of
+    /// read. Before the read cell is occupied, `admit` receives the
+    /// worst-case bytes the buffers and result can take and returns the
+    /// caller's reservation token when it reserves them. A refusal leaves
+    /// the read cell unoccupied and the record available for another try.
+    pub fn take_read_job_with<R>(
+        &mut self,
+        reserve: Reserve,
+        kind: ReadKind,
+        admit: impl FnOnce(u64) -> Option<R>,
+    ) -> ReadOutcome<R> {
+        self.state
+            .buffers
+            .main_mut()
+            .take_read_job_with(reserve, kind, admit)
     }
 
     /// Cancels a read job if it is still the one the main history holds.

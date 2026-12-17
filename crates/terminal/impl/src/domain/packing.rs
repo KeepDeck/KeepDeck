@@ -30,13 +30,17 @@
 //! longer fits, is refused and its notification cleared; the next selected
 //! head is then considered once. A release, withdrawal or gone sender
 //! recomputes the selection. `Withdraw` removes only the named kind for that
-//! sender; `Gone` removes both kinds of that exact opening and leaves active
+//! sender; `Gone` removes every kind of that exact opening and leaves active
 //! reservations until their tokens release.
 //!
-//! With only packing requests (all background), this is the same FIFO wait
-//! and admission rule as before. The machine is pure and has no ports,
-//! channels, threads or timers: it owes no work, and every effect follows
-//! from the event that makes it due.
+//! The selected head is admitted directly when its own reserve fits,
+//! including a visible read that overtakes waiting background work. A
+//! response to a wake is the next `Reserve` or `Withdraw`; a repeated
+//! `Reserve` clears the notification first, so a late wake cannot create a
+//! second reservation. With only packing requests (all background), this is
+//! the same FIFO wait and admission rule as before. The machine is pure and
+//! has no ports, channels, threads or timers: it owes no work, and every
+//! effect follows from the event that makes it due.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -61,21 +65,23 @@ pub struct Sender {
     pub generation: u64,
 }
 
-/// The two kinds of history work sharing the budget.
+/// The three kinds of history work sharing the budget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     /// Packing a closed history block; always background.
     Packing,
     /// Reading one history record; takes its priority from reading needs.
     Read,
+    /// Writing one prepared history record; always background.
+    Write,
 }
 
 impl Kind {
-    /// The effective waiting priority: packing is always background, a read
-    /// uses the priority requested from it.
+    /// The effective waiting priority: packing and writing are always
+    /// background, a read uses the priority requested from it.
     pub fn priority(self, requested: Priority) -> Priority {
         match self {
-            Kind::Packing => Priority::Background,
+            Kind::Packing | Kind::Write => Priority::Background,
             Kind::Read => requested,
         }
     }
@@ -212,10 +218,11 @@ impl Packing {
         self.active.len()
     }
 
-    /// Whether `sender` has a waiting request of either kind.
+    /// Whether `sender` has a waiting request of any kind.
     pub fn is_waiting(&self, sender: Sender) -> bool {
-        self.is_waiting_kind(sender, Kind::Packing)
-            || self.is_waiting_kind(sender, Kind::Read)
+        [Kind::Packing, Kind::Read, Kind::Write]
+            .into_iter()
+            .any(|kind| self.is_waiting_kind(sender, kind))
     }
 
     /// Whether `sender` has a waiting request of `kind`.
@@ -280,8 +287,8 @@ pub enum Event {
     /// kind is removed and the selection is recomputed. Active reservations
     /// are untouched.
     Withdraw { sender: Sender, kind: Kind },
-    /// `sender` is gone (its terminal closed); both waiting kinds of this
-    /// exact opening leave and the selection is recomputed. Active
+    /// `sender` is gone (its terminal closed); every waiting kind of this
+    /// exact opening leaves and the selection is recomputed. Active
     /// reservations stay until released by their tokens. No later `Reserve`
     /// or `Withdraw` of this opening follows.
     Gone { sender: Sender },
@@ -344,6 +351,7 @@ fn reserve(
     effects: &mut Vec<Effect>,
 ) {
     let priority = kind.priority(requested);
+    let existing = state.waiting.locate(sender, kind).is_some();
     if let Some((old_priority, _)) = state.waiting.locate(sender, kind) {
         if old_priority == priority {
             if let Some(wait) = state.waiting.get_mut(sender, kind) {
@@ -358,36 +366,32 @@ fn reserve(
             wait.estimate = estimate;
             state.waiting.push(wait);
         }
-        let selected = state
-            .waiting
-            .front()
-            .is_some_and(|wait| wait.sender == sender && wait.kind == kind);
-        if selected && state.fits(estimate) {
-            if let Some(effect) = state.issue(sender, kind, estimate) {
-                let _ = state.waiting.remove(sender, kind);
-                effects.push(effect);
-                return;
-            }
-        }
-        if let Some(wait) = state.waiting.get_mut(sender, kind) {
-            wait.notified = false;
-        }
-        return;
+    } else {
+        state.waiting.push(Wait {
+            sender,
+            kind,
+            priority,
+            estimate,
+            notified: false,
+        });
     }
-    if state.waiting.is_empty() && state.fits(estimate) {
+    let selected = state
+        .waiting
+        .front()
+        .is_some_and(|wait| wait.sender == sender && wait.kind == kind);
+    if selected && state.fits(estimate) {
         if let Some(effect) = state.issue(sender, kind, estimate) {
+            let _ = state.waiting.remove(sender, kind);
             effects.push(effect);
             return;
         }
     }
-    state.waiting.push(Wait {
-        sender,
-        kind,
-        priority,
-        estimate,
-        notified: false,
-    });
-    effects.push(Effect::Waiting { sender, kind });
+    if let Some(wait) = state.waiting.get_mut(sender, kind) {
+        wait.notified = false;
+    }
+    if !existing {
+        effects.push(Effect::Waiting { sender, kind });
+    }
 }
 
 fn release(state: &mut Packing, reservation: Reservation) {

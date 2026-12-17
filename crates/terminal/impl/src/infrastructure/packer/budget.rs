@@ -1,12 +1,12 @@
 //! The shared history budget's state: the domain packing machine and the
-//! wake registrations addressed by exact sender pair.
+//! wake registrations addressed by exact sender and work kind.
 //!
 //! Every event is applied synchronously under one short lock; wake
-//! notifications are delivered after it is released. A wake whose target is
-//! missing or no longer accepts messages withdraws that sender's waiting
-//! request so a head cannot stay unanswered in the queue. This existing
-//! Packer path currently maps only `Kind::Packing` requests and wakes; read
-//! callers map their kind and priority here in a later step.
+//! notifications are delivered after it is released. Each notification
+//! carries the exact sender and kind; a wake whose target is missing or no
+//! longer accepts messages withdraws only that kind's waiting request so a
+//! head cannot stay unanswered in the queue while the sender's other waits
+//! are untouched.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -21,18 +21,18 @@ use crate::infrastructure::render_loop::lock;
 /// The registered target for one live sender. Kept behind its own lock so a
 /// wake callback need only be `Send`, not `Sync`, and is invoked with the
 /// budget lock released.
-struct WakeSlot(Mutex<Box<dyn Fn() -> bool + Send>>);
+struct WakeSlot(Mutex<Box<dyn Fn(Kind) -> bool + Send>>);
 
 impl WakeSlot {
-    fn new(wake: impl Fn() -> bool + Send + 'static) -> Self {
-        let wake: Box<dyn Fn() -> bool + Send> = Box::new(wake);
+    fn new(wake: impl Fn(Kind) -> bool + Send + 'static) -> Self {
+        let wake: Box<dyn Fn(Kind) -> bool + Send> = Box::new(wake);
         Self(Mutex::new(wake))
     }
 
-    fn wake(&self) -> bool {
+    fn wake(&self, kind: Kind) -> bool {
         let slot = lock(&self.0);
-        let wake: &(dyn Fn() -> bool + Send) = &**slot;
-        wake()
+        let wake: &(dyn Fn(Kind) -> bool + Send) = &**slot;
+        wake(kind)
     }
 }
 
@@ -49,7 +49,7 @@ pub(super) struct Budget {
 }
 
 impl Budget {
-    pub(super) fn register(&self, sender: Sender, wake: impl Fn() -> bool + Send + 'static) {
+    pub(super) fn register(&self, sender: Sender, wake: impl Fn(Kind) -> bool + Send + 'static) {
         lock(&self.gate)
             .wakes
             .insert(sender, Arc::new(WakeSlot::new(wake)));
@@ -59,31 +59,40 @@ impl Budget {
         lock(&self.gate).wakes.remove(&sender);
     }
 
-    /// Reserves `estimate` for `sender` if the machine grants it to that
-    /// exact sender, returning its token.
-    pub(super) fn reserve(&self, sender: Sender, estimate: u64) -> Option<Reservation> {
+    /// Reserves `estimate` for `sender` and `kind` if the machine grants it
+    /// to that exact request, returning its token.
+    pub(super) fn reserve(
+        &self,
+        sender: Sender,
+        kind: Kind,
+        estimate: u64,
+        priority: Priority,
+    ) -> Option<Reservation> {
         let effects = self.apply(Event::Reserve {
             sender,
-            kind: Kind::Packing,
+            kind,
             estimate,
-            priority: Priority::Background,
+            priority,
         });
         effects.into_iter().find_map(|effect| match effect {
             Effect::Reserved {
                 sender: owner,
-                kind: Kind::Packing,
+                kind: granted,
                 reservation,
                 ..
-            } if owner == sender => Some(reservation),
+            } if owner == sender && granted == kind => Some(reservation),
             _ => None,
         })
     }
 
-    pub(super) fn withdraw(&self, sender: Sender) {
-        let _ = self.apply(Event::Withdraw {
-            sender,
-            kind: Kind::Packing,
-        });
+    pub(super) fn withdraw(&self, sender: Sender, kind: Kind) {
+        let _ = self.apply(Event::Withdraw { sender, kind });
+    }
+
+    /// Whether the budget still holds a waiting request for this exact
+    /// sender and kind.
+    pub(super) fn is_waiting(&self, sender: Sender, kind: Kind) -> bool {
+        lock(&self.gate).packing.is_waiting_kind(sender, kind)
     }
 
     pub(super) fn gone(&self, sender: Sender) {
@@ -105,7 +114,7 @@ impl Budget {
         &self,
         event: Event,
         unregister: Option<Sender>,
-    ) -> (Vec<Effect>, Vec<(Sender, Option<Arc<WakeSlot>>)>) {
+    ) -> (Vec<Effect>, Vec<(Sender, Kind, Option<Arc<WakeSlot>>)>) {
         let mut gate = lock(&self.gate);
         let Next { state, effects } = packing::update(&gate.packing, event);
         if let Some(state) = state {
@@ -117,10 +126,9 @@ impl Budget {
         let wakes = effects
             .iter()
             .filter_map(|effect| match effect {
-                Effect::Wake {
-                    sender,
-                    kind: Kind::Packing,
-                } => Some((*sender, gate.wakes.get(sender).cloned())),
+                Effect::Wake { sender, kind } => {
+                    Some((*sender, *kind, gate.wakes.get(sender).cloned()))
+                }
                 _ => None,
             })
             .collect();
@@ -129,20 +137,15 @@ impl Budget {
     }
 
     /// Delivers every wake outside the budget lock. A wake with no target or
-    /// whose target refuses the notification withdraws that sender, letting
-    /// the next waiter proceed instead of leaving an unanswered head.
-    fn deliver(&self, wakes: Vec<(Sender, Option<Arc<WakeSlot>>)>) {
+    /// whose target refuses the notification withdraws that exact sender and
+    /// kind, letting the next waiter proceed without disturbing the sender's
+    /// other waiting kinds.
+    fn deliver(&self, wakes: Vec<(Sender, Kind, Option<Arc<WakeSlot>>)>) {
         let mut pending: VecDeque<_> = wakes.into();
-        while let Some((sender, wake)) = pending.pop_front() {
-            let delivered = wake.is_some_and(|wake| wake.wake());
+        while let Some((sender, kind, wake)) = pending.pop_front() {
+            let delivered = wake.is_some_and(|wake| wake.wake(kind));
             if !delivered {
-                let (_, next) = self.step(
-                    Event::Withdraw {
-                        sender,
-                        kind: Kind::Packing,
-                    },
-                    None,
-                );
+                let (_, next) = self.step(Event::Withdraw { sender, kind }, None);
                 pending.extend(next);
             }
         }

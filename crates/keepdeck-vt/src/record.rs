@@ -195,6 +195,79 @@ pub fn pack_reservation(raw_len: usize) -> Result<u64, Error> {
         .ok_or(Error::Size)
 }
 
+/// The bytes a geometry-only read of a record described by `descriptor`
+/// holds at once: the prefix and geometry section buffers and the parsed
+/// geometry result. `descriptor` must already be verified against its
+/// prefix; its bounds and section length are checked again here, and every
+/// sum is checked for overflow.
+pub fn geometry_read_reservation(descriptor: &Descriptor) -> Result<u64, Error> {
+    let checked = checked_descriptor(descriptor)?;
+    let input = u64::from(checked.geom_len);
+    let result = geometry_lines_len(descriptor.lines)?;
+    prefix_len()?
+        .checked_add(input)
+        .and_then(|bytes| bytes.checked_add(result))
+        .ok_or(Error::Size)
+}
+
+/// The bytes a full read of a record described by `descriptor` holds at
+/// once: the prefix, geometry and packed body buffers and the decoded raw
+/// body and geometry results. `descriptor` must already be verified; bounds,
+/// section length and every sum are checked.
+pub fn full_read_reservation(descriptor: &Descriptor) -> Result<u64, Error> {
+    let checked = checked_descriptor(descriptor)?;
+    let geometry_input = u64::from(checked.geom_len);
+    let geometry_result = geometry_lines_len(descriptor.lines)?;
+    let packed = u64::from(descriptor.packed_len);
+    let raw = u64::from(descriptor.raw_len);
+    prefix_len()?
+        .checked_add(geometry_input)
+        .and_then(|bytes| bytes.checked_add(packed))
+        .and_then(|bytes| bytes.checked_add(geometry_result))
+        .and_then(|bytes| bytes.checked_add(raw))
+        .ok_or(Error::Size)
+}
+
+/// The bytes a spill write of a record described by `descriptor` holds at
+/// once: the prepared prefix and geometry buffers, the job's geometry lines
+/// and its packed body source. `descriptor` must already be verified;
+/// bounds, section length and every sum are checked.
+pub fn write_reservation(descriptor: &Descriptor) -> Result<u64, Error> {
+    let checked = checked_descriptor(descriptor)?;
+    let geometry_input = u64::from(checked.geom_len);
+    let geometry_job = geometry_lines_len(descriptor.lines)?;
+    let packed = u64::from(descriptor.packed_len);
+    prefix_len()?
+        .checked_add(geometry_input)
+        .and_then(|bytes| bytes.checked_add(geometry_job))
+        .and_then(|bytes| bytes.checked_add(packed))
+        .ok_or(Error::Size)
+}
+
+fn prefix_len() -> Result<u64, Error> {
+    u64::try_from(PREFIX_LEN).map_err(|_| Error::Size)
+}
+
+fn geometry_lines_len(lines: u16) -> Result<u64, Error> {
+    let line = u64::try_from(std::mem::size_of::<GeometryLine>()).map_err(|_| Error::Size)?;
+    u64::from(lines)
+        .checked_mul(line)
+        .ok_or(Error::Size)
+}
+
+fn checked_descriptor(descriptor: &Descriptor) -> Result<Limits, Error> {
+    let checked = limits(
+        descriptor.base,
+        descriptor.lines,
+        descriptor.raw_len,
+        descriptor.packed_len,
+    )?;
+    if checked.record_len != descriptor.record_len {
+        return Err(Error::WrongRecord);
+    }
+    Ok(checked)
+}
+
 pub(crate) fn geometry_len(lines: u16) -> Result<u16, Error> {
     if lines == 0 || lines > MAX_LINES {
         return Err(Error::Size);

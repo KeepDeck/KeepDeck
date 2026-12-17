@@ -324,13 +324,21 @@ impl Terminals {
     }
 
     /// Publishes the ready history run path to the one history worker once,
-    /// waking it even with no work. A closing or closed terminals instance
-    /// rejects it, as does a repeated publication.
+    /// waking it even with no work, and wakes every already-open feeder so a
+    /// late Ready retries history packing without new output. A closing or
+    /// closed terminals instance rejects it, as does a repeated publication.
     pub fn publish_history(&self, path: PathBuf) -> bool {
         if self.common.closing.load(Ordering::Relaxed) {
             return false;
         }
-        self.common.packer.publish_history(path)
+        if !self.common.packer.publish_history(path) {
+            return false;
+        }
+        let table = lock(&self.table);
+        for entry in table.feeders.values() {
+            let _ = entry.inbox.send(Inbound::Ready);
+        }
+        true
     }
 
     /// Opens `session`'s terminal: a screen of `grid`, alive, its PTY `pty`
@@ -364,7 +372,7 @@ impl Terminals {
             let wake_inbox = inbox.clone();
             self.common
                 .packer
-                .register(sender, move || wake_inbox.send(Inbound::Wake).is_ok());
+                .register(sender, move |kind| wake_inbox.send(Inbound::Wake(kind)).is_ok());
             let feeder = Feeder::new(
                 session,
                 grid,

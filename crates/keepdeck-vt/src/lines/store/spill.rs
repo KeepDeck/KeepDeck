@@ -6,7 +6,7 @@ use super::super::line::{GeometryLine, Shape};
 use super::super::pack::Packed;
 use super::super::Descriptor;
 use super::LineStore;
-use crate::record::{Error, ReadDone};
+use crate::record::{self, Error, ReadDone};
 
 /// A caller-owned reservation for one spill.
 ///
@@ -70,6 +70,35 @@ impl Attempt {
     fn is_on(&self, made: u64, reserve: Reserve) -> bool {
         self.made == made && self.reserve == reserve
     }
+}
+
+/// Which part of an accepted record a read attempt needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadKind {
+    /// Only the verified geometry section.
+    Geometry,
+    /// The full verified record.
+    Full,
+}
+
+/// What one non-blocking attempt to take a read job did.
+pub enum ReadOutcome<R> {
+    /// No record matches the reserve, or the read cell is unavailable.
+    NoJob,
+    /// The matching record waits for admission; no VT cell was occupied.
+    Waiting,
+    /// The record was taken exactly once and tied to the caller's token.
+    Issued { job: ReadJob, token: R },
+}
+
+/// What one non-blocking attempt to take a spill job did.
+pub enum SpillOutcome<R> {
+    /// No spillable block matches, or the spill cell is unavailable.
+    NoJob,
+    /// A spillable block waits for admission; no VT cell was occupied.
+    Waiting,
+    /// The block was taken exactly once and tied to the caller's token.
+    Issued { job: SpillJob, token: R },
 }
 
 /// One accepted record handed out to be read.
@@ -276,6 +305,68 @@ impl LineStore {
         claim_identity(&mut self.spill, *identity, |spill| spill.identity)
     }
 
+    /// One non-blocking attempt to take a packed block for spilling, asking
+    /// `admit` to reserve its worst-case bytes after verifying the record
+    /// descriptor and before the spill cell is occupied. A refusal returns
+    /// `Waiting` and leaves the same block available for a later attempt.
+    pub(crate) fn take_spill_job_with<R>(
+        &mut self,
+        reserve: Reserve,
+        keep: usize,
+        admit: impl FnOnce(u64) -> Option<R>,
+    ) -> SpillOutcome<R> {
+        if self.pending.is_some() || self.spill.is_some() {
+            return SpillOutcome::NoJob;
+        }
+        let boundary = keep_boundary(self, keep);
+        if matches!(boundary, KeepBoundary::Closed) {
+            return SpillOutcome::NoJob;
+        }
+        let Some(block) = eligible_block(self, boundary) else {
+            return SpillOutcome::NoJob;
+        };
+        let made = block.made;
+        let base = block.base;
+        let Some((geometry, packed)) = block.spill_parts() else {
+            return SpillOutcome::NoJob;
+        };
+        let descriptor = match record::record_parts(
+            reserve.id,
+            base,
+            geometry.as_ref(),
+            packed.bytes.as_ref(),
+        ) {
+            Ok(parts) => *parts.descriptor(),
+            Err(_) => return SpillOutcome::NoJob,
+        };
+        let estimate = match record::write_reservation(&descriptor) {
+            Ok(estimate) => estimate,
+            Err(_) => return SpillOutcome::NoJob,
+        };
+        let Some(next) = self.attempt.checked_add(1) else {
+            return SpillOutcome::NoJob;
+        };
+        let Some(token) = admit(estimate) else {
+            return SpillOutcome::Waiting;
+        };
+        self.attempt = next;
+        let identity = Attempt {
+            made,
+            attempt: next,
+            reserve,
+        };
+        self.spill = Some(Spill { identity });
+        SpillOutcome::Issued {
+            job: SpillJob {
+                identity,
+                base,
+                geometry,
+                packed,
+            },
+            token,
+        }
+    }
+
     /// Takes one packed block for spilling, if the spill cell is free, no
     /// frame lines are pending, and the block lies fully before the newest
     /// `keep` held lines.
@@ -318,6 +409,55 @@ impl LineStore {
             identity,
             descriptor,
         })
+    }
+
+    /// One non-blocking attempt to take an accepted record for `kind` of
+    /// read, asking `admit` to reserve its worst-case bytes before the read
+    /// cell is occupied. A refusal returns `Waiting` and leaves the same
+    /// record available for a later attempt.
+    pub(crate) fn take_read_job_with<R>(
+        &mut self,
+        reserve: Reserve,
+        kind: ReadKind,
+        admit: impl FnOnce(u64) -> Option<R>,
+    ) -> ReadOutcome<R> {
+        if self.pending.is_some() || self.read.is_some() {
+            return ReadOutcome::NoJob;
+        }
+        let Some((made, descriptor)) = self.blocks.iter().find_map(|block| {
+            block
+                .recorded_descriptor(reserve)
+                .map(|descriptor| (block.made, descriptor))
+        }) else {
+            return ReadOutcome::NoJob;
+        };
+        let estimate = match kind {
+            ReadKind::Geometry => record::geometry_read_reservation(&descriptor),
+            ReadKind::Full => record::full_read_reservation(&descriptor),
+        };
+        let Ok(estimate) = estimate else {
+            return ReadOutcome::NoJob;
+        };
+        let Some(next) = self.attempt.checked_add(1) else {
+            return ReadOutcome::NoJob;
+        };
+        let Some(token) = admit(estimate) else {
+            return ReadOutcome::Waiting;
+        };
+        self.attempt = next;
+        let identity = Attempt {
+            made,
+            attempt: next,
+            reserve,
+        };
+        self.read = Some(Read { identity });
+        ReadOutcome::Issued {
+            job: ReadJob {
+                identity,
+                descriptor,
+            },
+            token,
+        }
     }
 
     /// Cancels the read attempt if `job` is still the one in the read cell.

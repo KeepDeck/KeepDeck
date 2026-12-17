@@ -25,7 +25,9 @@ mod read;
 mod release;
 mod spill;
 mod width;
-pub use spill::{Finished, ReadJob, Receipt, Refusal, Reserve, SpillJob};
+pub use spill::{
+    Finished, ReadJob, ReadKind, ReadOutcome, Receipt, Refusal, Reserve, SpillJob, SpillOutcome,
+};
 use spill::{Read, Spill};
 
 enum Line<'a> {

@@ -66,7 +66,7 @@ use crate::domain::gesture::CssPoint;
 use crate::domain::keys::{self, Input, Route, Writer};
 use crate::domain::layout::ViewId;
 use crate::domain::links::Link;
-use crate::domain::packing::Sender as PackingSender;
+use crate::domain::packing::{Kind, Priority as WaitPriority, Sender as PackingSender};
 use crate::domain::pointer::{self, Hit, Pointer};
 use crate::domain::reports::{self, Report};
 use crate::domain::search::{self, History, Search};
@@ -88,9 +88,13 @@ pub(super) enum Inbound {
     View(views::Event),
     /// Input for the program.
     Input(Input),
-    /// A wake addressed to this terminal's exact session/generation pair:
-    /// retry the waiting packing request with the candidate VT offers now.
-    Wake,
+    /// A wake addressed to this terminal's exact session/generation pair and
+    /// work kind: retry that request, or withdraw only that waiting kind if
+    /// nothing is offered now.
+    Wake(Kind),
+    /// The history run path became ready after this terminal opened: retry
+    /// history packing without new output.
+    Ready,
     /// A block of the history, packed, carrying its reservation until it is
     /// installed or discarded.
     Packed(PackedReply),
@@ -372,10 +376,8 @@ impl Feeder {
                 drop(reservation);
                 Flow::On
             }
-            Inbound::Wake => {
-                self.pack_waiting = true;
-                self.steps(Step::Pack)
-            }
+            Inbound::Wake(kind) => self.wake(kind),
+            Inbound::Ready => self.steps(Step::Pack),
             Inbound::HistoryLimit(rows) => {
                 let Some(screen) = &mut self.screen else {
                     return Flow::On;
@@ -726,6 +728,27 @@ impl Feeder {
         ]);
     }
 
+    /// Handles one budget wake for `kind`. A late wake for a request that
+    /// was already answered is ignored so it cannot reserve a second job.
+    /// A packing wake retries with the candidate VT offers now; a no-job
+    /// withdraws only packing. Read and write wakes have no live operation
+    /// yet and withdraw only their own waiting request.
+    fn wake(&mut self, kind: Kind) -> Flow {
+        if !self.packer.is_waiting(self.sender, kind) {
+            return Flow::On;
+        }
+        match kind {
+            Kind::Packing => {
+                self.pack_waiting = true;
+                self.steps(Step::Pack)
+            }
+            Kind::Read | Kind::Write => {
+                self.packer.withdraw(self.sender, kind);
+                Flow::On
+            }
+        }
+    }
+
     /// Every block of the history the emulator has to pack, each admitted
     /// through the shared budget before it is taken. A refusal leaves the
     /// candidate with VT and stops issuing until a Wake; a NoJob after a
@@ -744,15 +767,15 @@ impl Feeder {
         let packer = &**packer;
         loop {
             let outcome = match screen.as_mut() {
-                Some(screen) => {
-                    screen.take_pack_job_with(|estimate| packer.reserve(sender, estimate))
-                }
+                Some(screen) => screen.take_pack_job_with(|estimate| {
+                    packer.reserve(sender, Kind::Packing, estimate, WaitPriority::Background)
+                }),
                 None => PackOutcome::NoJob,
             };
             match outcome {
                 PackOutcome::NoJob => {
                     if *pack_waiting {
-                        packer.withdraw(sender);
+                        packer.withdraw(sender, Kind::Packing);
                         *pack_waiting = false;
                     }
                     return;
