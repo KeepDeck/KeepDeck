@@ -19,8 +19,12 @@
 //! the same locked state, not queued data and not part of any budget: it is
 //! delivered to the worker once, waking a sleeping worker, and ignoring
 //! closed or repeated publications. It does not reorder or alter work.
+//!
+//! A session close is likewise side state beside the queues: exact sender
+//! pairs are coalesced and delivered ahead of data and history, so a full
+//! budget or a waiting job cannot delay stopping a session's spill work.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, PoisonError};
 
@@ -57,11 +61,12 @@ enum HistorySlot {
     Taken,
 }
 
-/// What the worker receives from the queue: admitted work, or the one-shot
-/// ready history path in between work.
+/// What the worker receives from the queue: admitted work, the one-shot
+/// ready history path, or an exact sender whose session is closing.
 pub(super) enum QueueEvent<T> {
     Work(T),
     History(PathBuf),
+    Close(Sender),
 }
 
 struct Gate<T> {
@@ -72,6 +77,8 @@ struct Gate<T> {
     /// No more items will be accepted; accepted items still drain first.
     closed: bool,
     history: HistorySlot,
+    /// Exact sender pairs whose closing has not reached the worker yet.
+    closing: BTreeSet<Sender>,
 }
 
 impl<T> Gate<T> {
@@ -85,6 +92,7 @@ impl<T> Gate<T> {
                 Some(path) => HistorySlot::Published(path),
                 None => HistorySlot::Unpublished,
             },
+            closing: BTreeSet::new(),
         }
     }
 
@@ -198,6 +206,20 @@ impl<T> Queue<T> {
         true
     }
 
+    /// Coalesces one exact sender for closing and wakes a sleeping worker.
+    /// Returns false only after `close`; an already waiting sender stays one
+    /// entry and keeps its place.
+    pub(super) fn close_session(&self, sender: Sender) -> bool {
+        let mut gate = lock(&self.gate);
+        if gate.closed {
+            return false;
+        }
+        if gate.closing.insert(sender) {
+            self.wake_if_sleeping(&mut *gate);
+        }
+        true
+    }
+
     /// Accepts unkeyed `item` (packing) at `priority` without waiting for
     /// the worker. Returns false only after `close`; the rejected item is
     /// dropped after the queue lock is released.
@@ -265,14 +287,18 @@ impl<T> Queue<T> {
         entry.map(|entry| entry.item)
     }
 
-    /// The next admitted item or the one-shot ready history path, waiting
-    /// without polling while neither is present. A closed queue with no
-    /// items and no pending history returns `None`; accepted items are
+    /// The next closing sender, one-shot ready history path, or admitted
+    /// item, waiting without polling while none is present. A closed queue
+    /// with no pending control or items returns `None`; accepted items are
     /// always drained first. The lock is released before the result is
     /// returned and the key leaves the waiting queue with work.
     pub(super) fn pop(&self) -> Option<QueueEvent<T>> {
         let mut gate = lock(&self.gate);
         loop {
+            if let Some(sender) = gate.closing.pop_first() {
+                gate.sleeping = false;
+                return Some(QueueEvent::Close(sender));
+            }
             if matches!(&gate.history, HistorySlot::Published(_)) {
                 let HistorySlot::Published(path) =
                     std::mem::replace(&mut gate.history, HistorySlot::Taken)

@@ -985,7 +985,8 @@ fn paste(clipboard: Arc<dyn Clipboard>, inbox: Sender<Inbound>, read: Pasteboard
 impl Drop for Feeder {
     /// However the feeder ends — freed, the app closing, a panic — nothing
     /// reads its terminal's output any more: an output waiting returns, and
-    /// this opening's waiting packing request is gone after its last Reserve.
+    /// after its last Reserve this opening's waiting packing request is gone
+    /// and its session is closed on the packer worker.
     fn drop(&mut self) {
         self.packer.gone(self.sender);
         self.credit.close();

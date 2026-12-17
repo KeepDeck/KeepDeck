@@ -14,6 +14,7 @@
 
 mod budget;
 mod queue;
+mod spill;
 
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
@@ -25,17 +26,19 @@ use keepdeck_vt::{pack, PackJob, Packed};
 
 use self::budget::Budget;
 use self::queue::{Priority, Queue, QueueEvent};
+use self::spill::SpillDirs;
 use crate::domain::packing::{Reservation, Sender as PackingSender};
 
 /// A job, and what takes its result.
 type Job = (PackJob, Box<dyn FnOnce(Packed) + Send>);
 
-/// The one worker's state: the queue it draws from and the ready run path
-/// handed over once by the instance owner; file work in the next step reads
-/// that path here on the worker thread.
+/// The one worker's state: the queue it draws from, the ready run path
+/// handed over once by the instance owner, and the spill directories owned
+/// only on this thread.
 struct Worker {
     queue: Arc<Queue<Job>>,
     history: Option<PathBuf>,
+    spill: SpillDirs,
 }
 
 impl Worker {
@@ -52,6 +55,7 @@ impl Worker {
                         self.history = Some(path);
                     }
                 }
+                QueueEvent::Close(sender) => self.spill.close(sender),
             }
         }
     }
@@ -94,6 +98,7 @@ impl Packer {
         let worker = Worker {
             queue: Arc::clone(&queue),
             history: None,
+            spill: SpillDirs::new(),
         };
         let thread = thread::Builder::new()
             .name("keepdeck-terminal-history-packer".into())
@@ -142,9 +147,11 @@ impl Packer {
     }
 
     /// The feeder calls this after its last reserve, on every exit path,
-    /// including a fallen screen and a refused wake. Active reservations
-    /// stay charged until their reply tokens drop.
+    /// including a fallen screen and a refused wake. Its session close goes
+    /// to the worker as side control, independent of the budget; active
+    /// reservations stay charged until their reply tokens drop.
     pub(crate) fn gone(&self, sender: PackingSender) {
+        self.queue.close_session(sender);
         self.budget.gone(sender);
     }
 

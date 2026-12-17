@@ -468,6 +468,14 @@ impl SpillDir {
     pub(crate) fn bytes(&self) -> u64 {
         self.lock().bytes
     }
+
+    /// Whether any complete record still has an active read hold.
+    pub(crate) fn has_holds(&self) -> bool {
+        self.lock()
+            .records
+            .values()
+            .any(|record| matches!(record, Record::Complete(entry) if entry.reads > 0))
+    }
 }
 
 /// A memory-only read hold: releasing it removes the record's active read
