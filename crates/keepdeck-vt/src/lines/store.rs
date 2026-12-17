@@ -265,7 +265,6 @@ impl LineStore {
     /// evicted at once, with every held line before it.
     pub(crate) fn pass(&mut self, number: u64) {
         self.evict_all();
-        self.clip = None;
         self.high = self.high.max(number + 1);
         self.cut = true;
     }
@@ -409,18 +408,10 @@ impl LineStore {
                 return (index, block.rows(index));
             }
             let shape = block.shape(index);
-            let end = self.clipped(block, index).unwrap_or(shape.cells());
+            let end = clipped_end(self.clip, &self.blocks, block, index).unwrap_or(shape.cells());
             let view = bytes.as_ref().map(Unpacked::view);
             (index, count_line(shape, end, view.as_ref(), index, width))
         })
-    }
-
-    /// The deferred prefix boundary, when `index` of `block` is the newest
-    /// held line it belongs to.
-    fn clipped(&self, block: &Block, index: usize) -> Option<u32> {
-        let k = self.clip?;
-        let last = self.blocks.back()?;
-        (last.made == block.made && index.checked_add(1) == Some(block.end)).then_some(k)
     }
 
     /// The block and line holding held row `row` at `width` (below
@@ -502,35 +493,28 @@ impl LineStore {
             ..
         } = self;
         let clip = *clip;
-        let last = blocks.back().map(|block| (block.made, block.end));
-        let mut each = |block: &Block, indices: &mut dyn Iterator<Item = usize>| {
-            let mut indices = indices.peekable();
-            if indices.peek().is_none() {
-                // A block none of whose lines is visited is not unpacked.
-                return ControlFlow::Continue(());
-            }
-            let bytes = cache.take(block.made, block.source());
-            let view = bytes.view();
-            for index in indices {
-                let (line, shape) = block.line(&view, index);
-                let end = match (clip, last) {
-                    (Some(k), Some((made, end)))
-                        if block.made == made && index.checked_add(1) == Some(end) =>
-                    {
-                        k
-                    }
-                    _ => shape.cells(),
-                };
-                let text = LineText::new(line, LinePrefix::new(shape, end));
-                visit(LineNo(block.number(index)), &text)?;
-            }
-            ControlFlow::Continue(())
-        };
+        let mut each =
+            |blocks: &VecDeque<Block>, block: &Block, indices: &mut dyn Iterator<Item = usize>| {
+                let mut indices = indices.peekable();
+                if indices.peek().is_none() {
+                    // A block none of whose lines is visited is not unpacked.
+                    return ControlFlow::Continue(());
+                }
+                let bytes = cache.take(block.made, block.source());
+                let view = bytes.view();
+                for index in indices {
+                    let (line, shape) = block.line(&view, index);
+                    let end = clipped_end(clip, blocks, block, index).unwrap_or(shape.cells());
+                    let text = LineText::new(line, LinePrefix::new(shape, end));
+                    visit(LineNo(block.number(index)), &text)?;
+                }
+                ControlFlow::Continue(())
+            };
         match toward {
             Toward::Newer => {
                 for block in blocks.iter() {
                     let start = from.saturating_sub(block.base).max(block.front as u64);
-                    each(block, &mut (start as usize..block.end))?;
+                    each(blocks, block, &mut (start as usize..block.end))?;
                 }
             }
             Toward::Older => {
@@ -539,7 +523,7 @@ impl LineStore {
                         .saturating_add(1)
                         .saturating_sub(block.base)
                         .min(block.end as u64);
-                    each(block, &mut (block.front..end as usize).rev())?;
+                    each(blocks, block, &mut (block.front..end as usize).rev())?;
                 }
             }
         }
@@ -641,7 +625,6 @@ impl LineStore {
         if self.lines == 0 {
             return;
         }
-        debug_assert!(self.clip.is_none());
         self.pending = Some(Pending {
             blocks: std::mem::take(&mut self.blocks),
             end,
@@ -962,6 +945,19 @@ fn line_rows(cache: &mut Cache, block: &Block, index: usize, width: usize) -> Ve
     rows
 }
 
+/// The deferred prefix boundary, when `index` of `block` is the newest
+/// held line of the last block and `clip` is set.
+fn clipped_end(
+    clip: Option<u32>,
+    blocks: &VecDeque<Block>,
+    block: &Block,
+    index: usize,
+) -> Option<u32> {
+    let k = clip?;
+    let last = blocks.back()?;
+    (last.made == block.made && index.checked_add(1) == Some(block.end)).then_some(k)
+}
+
 /// The store's held rows at a width from a start, one line at a time.
 pub(crate) struct StoredRows<'a> {
     store: &'a LineStore,
@@ -993,7 +989,7 @@ impl StoredRows<'_> {
             .get_or_insert_with(|| store.cache.peek(block.made, block.source()))
             .view();
         let (line, shape) = block.line(&view, index);
-        let end = store.clipped(block, index).unwrap_or(shape.cells());
+        let end = clipped_end(store.clip, &store.blocks, block, index).unwrap_or(shape.cells());
         layout(
             line,
             LinePrefix::new(shape, end),
