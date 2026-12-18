@@ -1,27 +1,34 @@
 //! The history memory-window policy for one Pane.
 //!
 //! The policy is a pure decision over exact facts supplied by its owner: the
-//! exact protected tail at the current width, the compressed bodies resident
-//! in memory, and whether the disk can accept a write now. It chooses old
-//! blocks for ordinary unloading (writing an unwritten body or releasing an
-//! already written one) and, only when ordinary unloading cannot keep the
-//! beyond-window compressed bodies within the starting allowance, the oldest
-//! contiguous prefix to trim with the incomplete mark.
+//! exact protected tail at the current width, the one write slot's state, and
+//! the compressed bodies resident in memory. It chooses one executable
+//! release of an already written body first, then the minimal oldest
+//! contiguous trim when the waiting bodies exceed the 16 MiB allowance, or
+//! one executable write when the slot is ready and the waiting bodies fit.
 //!
-//! Bodies are counted once by their identity: a body referenced by several
-//! fragments or retained by another live reference still occupies its bytes
-//! once. A body crossing into the protected tail is protected whole and is
-//! accounted separately, never trimmed or unloaded by this decision. A
-//! logical trim is only a decision: it does not release retained references
-//! or reduce the counted memory until the owner executes the release.
+//! A body is one identity with one cost and all held line ranges referencing
+//! it. Several fragments share that identity and count its bytes once; if
+//! any fragment touches the protected tail, the whole body is protected and
+//! accounted separately. A retained, reference-less or temporarily
+//! non-executable body is never offered repeatedly and its bytes are never
+//! counted as freed by a logical trim.
+//!
+//! One write body actually accepted into work may be temporarily above the
+//! waiting allowance. Its bytes remain accounted until released; while busy
+//! no second write is offered and no trim is made merely because that body is
+//! above the allowance. If it is refused, it returns to the waiting allowance
+//! in the next facts. The screen, fresh tail, crossing block, shared queue,
+//! read caches and index remain counted separately.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use keepdeck_vt::{LineNo, ProtectedTail};
 
-/// Starting allowance for compressed bodies outside the protected window,
-/// per Pane. The screen, fresh tail, crossing block, shared queue, read
-/// caches and index are counted separately.
+/// Starting allowance for compressed bodies waiting outside the protected
+/// window, per Pane. One body accepted into a write attempt may temporarily
+/// be over this allowance. The screen, fresh tail, crossing block, shared
+/// queue, read caches and index are counted separately.
 pub const MAX_BEYOND_WINDOW_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Stable identity of one compressed body in memory.
@@ -37,7 +44,7 @@ pub struct LineRef {
     pub last: LineNo,
 }
 
-/// What the policy knows about an unwritten or retained body's write state.
+/// What the policy knows about a body's write state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BodyState {
     /// Packed in memory and not written to disk yet.
@@ -49,25 +56,110 @@ pub enum BodyState {
     Written,
 }
 
-/// One compressed body currently resident in memory, with all held line
-/// references to it. The body's bytes are counted once however many
-/// references it has.
+/// One compressed body currently resident in memory. All fragments and live
+/// references to the same identity are collected in one entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Body {
     /// The body's stable identity.
     pub id: BodyId,
-    /// Compressed body size in bytes.
+    /// Compressed body size in bytes; the same for every reference to `id`.
     pub bytes: u64,
     /// Whether the body can still be written, is permanently refused, or is
     /// already written.
     pub state: BodyState,
-    /// Held line references to this body, including fragments of one record.
+    /// All held line references to this body, including fragments of one
+    /// record. A reference is never lost when several fragments name `id`.
     pub refs: Vec<LineRef>,
     /// A live reference outside those line references keeps the body
     /// resident. Its bytes still count, but trimming cannot free it and the
     /// policy does not select it for writing or release until the reference
     /// is gone.
     pub retained: bool,
+    /// Whether the owner can execute an action on this body now. A
+    /// temporarily non-executable body still counts in memory but is not
+    /// proposed for release or writing and is not counted as freed by a
+    /// trim until it becomes executable again.
+    pub executable: bool,
+}
+
+/// Why two facts for the same body identity cannot be reconciled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BodyConflict {
+    /// The same identity was given two different costs.
+    Bytes(BodyId),
+    /// The same identity was given two different write states.
+    State(BodyId),
+}
+
+/// The unique bodies of one decision, assembled by identity. Inserting a
+/// fragment with the same identity merges its line ranges and never silently
+/// drops a range; conflicting cost or state is returned as an error.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Bodies {
+    entries: BTreeMap<BodyId, Body>,
+}
+
+impl Bodies {
+    /// An empty body collection.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds one body or merges one more fragment of an existing identity.
+    /// Equal costs and states keep every reference range; retained is true
+    /// if any fragment retains the body and executable is true only while
+    /// every fragment remains executable.
+    pub fn insert(&mut self, body: Body) -> Result<(), BodyConflict> {
+        let id = body.id;
+        match self.entries.get_mut(&id) {
+            None => {
+                self.entries.insert(id, body);
+                Ok(())
+            }
+            Some(existing) => {
+                if existing.bytes != body.bytes {
+                    return Err(BodyConflict::Bytes(id));
+                }
+                if existing.state != body.state {
+                    return Err(BodyConflict::State(id));
+                }
+                existing.refs.extend(body.refs);
+                existing.retained |= body.retained;
+                existing.executable &= body.executable;
+                Ok(())
+            }
+        }
+    }
+
+    /// Builds a collection from bodies, merging shared identities and
+    /// refusing conflicting costs or states.
+    pub fn from_bodies(
+        bodies: impl IntoIterator<Item = Body>,
+    ) -> Result<Self, BodyConflict> {
+        let mut assembled = Self::new();
+        for body in bodies {
+            assembled.insert(body)?;
+        }
+        Ok(assembled)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Body> {
+        self.entries.values()
+    }
+}
+
+/// The state of the Pane's one write slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteState {
+    /// One write attempt may be accepted now.
+    Ready,
+    /// One accepted body is in progress; no second write is offered while it
+    /// remains busy. Its body is the one allowed temporarily above the
+    /// waiting allowance.
+    Busy(BodyId),
+    /// The disk cannot accept a write now (paused, not open or otherwise
+    /// unavailable).
+    Unavailable,
 }
 
 /// The exact boundary fact needed before deciding.
@@ -85,39 +177,61 @@ pub enum Boundary {
 /// The exact memory accounting derived from the ready boundary and bodies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Memory {
-    /// Resident compressed bytes of bodies wholly outside the protected tail.
+    /// All resident compressed bytes of bodies wholly outside the protected
+    /// tail, including the one accepted in-flight body.
     pub beyond_window: u64,
+    /// The portion of `beyond_window` belonging to the accepted in-flight
+    /// body while the write slot is busy.
+    pub in_flight: u64,
     /// Resident compressed bytes of bodies touching the protected tail,
     /// including the whole crossing block.
     pub protected: u64,
-    /// The currently configured beyond-window allowance.
+    /// The currently configured waiting allowance.
     pub limit: u64,
 }
 
 impl Memory {
-    /// Whether the beyond-window allowance is exceeded.
-    pub fn over_limit(&self) -> bool {
-        self.beyond_window > self.limit
+    /// Compressed bytes outside the window that must fit the waiting
+    /// allowance; the one accepted in-flight body is temporarily allowed
+    /// above it and still remains counted in `beyond_window`.
+    pub fn waiting(&self) -> u64 {
+        self.beyond_window.saturating_sub(self.in_flight)
     }
 
-    /// Bytes beyond the allowance, zero when within it.
+    /// Whether the waiting allowance is exceeded.
+    pub fn over_limit(&self) -> bool {
+        self.waiting() > self.limit
+    }
+
+    /// Waiting bytes beyond the allowance, zero when within it.
     pub fn excess(&self) -> u64 {
-        self.beyond_window.saturating_sub(self.limit)
+        self.waiting().saturating_sub(self.limit)
     }
 }
 
 /// All pure facts the policy decides on.
-pub struct Facts<'a> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Facts {
     /// Exact protected tail readiness or the reason it is deferred.
     pub boundary: Boundary,
-    /// Whether disk work may be attempted now; a paused or unavailable disk
-    /// makes unwritten bodies wait within the allowance.
-    pub disk_available: bool,
-    /// All compressed bodies currently resident in memory, each identity once.
-    pub bodies: &'a [Body],
+    /// Whether one write may start, one is already busy, or writes are
+    /// unavailable now.
+    pub write: WriteState,
+    /// All compressed bodies currently resident in memory, assembled by
+    /// unique identity with all their reference ranges.
+    pub bodies: Bodies,
 }
 
-impl Facts<'_> {
+impl Facts {
+    /// Facts with no bodies.
+    pub fn new(boundary: Boundary, write: WriteState) -> Self {
+        Self {
+            boundary,
+            write,
+            bodies: Bodies::new(),
+        }
+    }
+
     /// Exact memory classification for a ready boundary. `None` when the
     /// boundary is not ready or a frame is open.
     pub fn memory(&self) -> Option<Memory> {
@@ -125,17 +239,26 @@ impl Facts<'_> {
             return None;
         };
         let first = tail.first();
+        let busy = match self.write {
+            WriteState::Busy(id) => Some(id),
+            WriteState::Ready | WriteState::Unavailable => None,
+        };
         let mut beyond_window = 0u64;
+        let mut in_flight = 0u64;
         let mut protected = 0u64;
-        for body in self.bodies {
+        for body in self.bodies.iter() {
             if outside(body, first) {
                 beyond_window = beyond_window.saturating_add(body.bytes);
+                if busy == Some(body.id) {
+                    in_flight = in_flight.saturating_add(body.bytes);
+                }
             } else {
                 protected = protected.saturating_add(body.bytes);
             }
         }
         Some(Memory {
             beyond_window,
+            in_flight,
             protected,
             limit: MAX_BEYOND_WINDOW_BYTES,
         })
@@ -143,25 +266,20 @@ impl Facts<'_> {
 }
 
 /// What the window policy decides the owner should do next.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
-    /// No action now: the boundary is not ready or a frame is open, there is
-    /// nothing suitable to unload, or the allowance cannot be met by any
-    /// available action without trimming protected or immovable memory.
+    /// No action now: the boundary is not ready or a frame is open, the one
+    /// write slot is unavailable or busy, or no executable action can reduce
+    /// the waiting allowance without touching protected or immovable data.
     Wait,
-    /// Ordinary unloading is available for these old bodies, oldest first in
-    /// each list. Written bodies may be released; unwritten bodies may be
-    /// written when the disk is available.
-    Unload {
-        /// Old written bodies that may be released now.
-        release: Vec<BodyId>,
-        /// Old unwritten bodies that may be written now.
-        write: Vec<BodyId>,
-    },
-    /// Ordinary unloading is exhausted and the allowance is exceeded: trim
-    /// the oldest contiguous history prefix through `through` (inclusive)
-    /// and mark the history incomplete. Logical trimming does not itself
-    /// release retained references or reduce counted memory.
+    /// Release this executable written old body's compressed bytes.
+    Release { body: BodyId },
+    /// Start one write attempt for this executable unwritten old body.
+    Write { body: BodyId },
+    /// The waiting allowance is exceeded and ordinary unloading cannot help:
+    /// trim the oldest contiguous history prefix through `through`
+    /// (inclusive) and mark the history incomplete. Logical trimming does not
+    /// itself release retained references or reduce counted memory.
     Trim {
         /// The last line of the oldest prefix to trim, inclusive.
         through: LineNo,
@@ -172,13 +290,15 @@ pub enum Decision {
 
 /// Decides the next action from exact facts.
 ///
-/// Ordinary unloading is chosen first while any suitable old body remains.
-/// Only when none remains and the beyond-window compressed bytes exceed the
-/// allowance may the oldest contiguous prefix be trimmed. A body is counted
-/// as freed by that prefix only when it is not retained and every line
-/// reference to it lies inside the prefix; a remaining Arc or reference is
-/// not mistaken for freed memory.
-pub fn decide(facts: &Facts<'_>) -> Decision {
+/// Priority is: an executable release of a written old body; then, when the
+/// waiting bytes exceed the allowance, the minimal oldest contiguous trim;
+/// then one write when the slot is ready and waiting bytes fit. A retained,
+/// reference-less or temporarily non-executable body is never offered and is
+/// never counted as freed by a trim. A busy write body is excluded from the
+/// waiting allowance only while it remains accepted; its bytes stay in
+/// `Memory::beyond_window` until released, and are waiting again as soon as
+/// the next facts no longer name it busy.
+pub fn decide(facts: &Facts) -> Decision {
     let Boundary::Ready(tail) = facts.boundary else {
         return Decision::Wait;
     };
@@ -186,37 +306,56 @@ pub fn decide(facts: &Facts<'_>) -> Decision {
         return Decision::Wait;
     };
     let first = tail.first();
-    let mut release: Vec<(LineNo, BodyId)> = Vec::new();
-    let mut write: Vec<(LineNo, BodyId)> = Vec::new();
-    for body in facts.bodies {
-        if body.retained || !outside(body, first) {
-            continue;
-        }
-        let key = oldest_line(body);
-        match body.state {
-            BodyState::Written => release.push((key, body.id)),
-            BodyState::Unwritten if facts.disk_available => write.push((key, body.id)),
-            BodyState::Unwritten | BodyState::TooLarge => {}
-        }
+    let busy = match facts.write {
+        WriteState::Busy(id) => Some(id),
+        WriteState::Ready | WriteState::Unavailable => None,
+    };
+    let releasable = facts
+        .bodies
+        .iter()
+        .filter(|body| executable_release(body, first))
+        .min_by_key(|body| (oldest_line(body), body.id));
+    if let Some(body) = releasable {
+        return Decision::Release { body: body.id };
     }
-    release.sort_unstable();
-    write.sort_unstable();
-    if !release.is_empty() || !write.is_empty() {
-        return Decision::Unload {
-            release: release.into_iter().map(|(_, id)| id).collect(),
-            write: write.into_iter().map(|(_, id)| id).collect(),
+    if memory.over_limit() {
+        let Some(through) = trim_through(&facts.bodies, first, busy, memory.excess()) else {
+            return Decision::Wait;
+        };
+        return Decision::Trim {
+            through,
+            incomplete: true,
         };
     }
-    if !memory.over_limit() {
-        return Decision::Wait;
+    if facts.write == WriteState::Ready {
+        let writable = facts
+            .bodies
+            .iter()
+            .filter(|body| executable_write(body, first))
+            .min_by_key(|body| (oldest_line(body), body.id));
+        if let Some(body) = writable {
+            return Decision::Write { body: body.id };
+        }
     }
-    let Some(through) = trim_through(facts.bodies, first, memory.excess()) else {
-        return Decision::Wait;
-    };
-    Decision::Trim {
-        through,
-        incomplete: true,
-    }
+    Decision::Wait
+}
+
+/// A written old body whose release can be executed now.
+fn executable_release(body: &Body, first: Option<LineNo>) -> bool {
+    body.state == BodyState::Written
+        && body.executable
+        && !body.retained
+        && !body.refs.is_empty()
+        && outside(body, first)
+}
+
+/// An unwritten old body whose write can be executed now.
+fn executable_write(body: &Body, first: Option<LineNo>) -> bool {
+    body.state == BodyState::Unwritten
+        && body.executable
+        && !body.retained
+        && !body.refs.is_empty()
+        && outside(body, first)
 }
 
 /// Whether every reference to `body` is strictly older than the first
@@ -235,12 +374,18 @@ fn oldest_line(body: &Body) -> LineNo {
         .unwrap_or(LineNo(u64::MAX))
 }
 
-/// The earliest contiguous prefix end whose complete non-retained bodies
-/// cover at least `excess` bytes. A body with any remaining reference or a
-/// retained reference is never counted as freed.
-fn trim_through(bodies: &[Body], first: Option<LineNo>, excess: u64) -> Option<LineNo> {
+/// The earliest contiguous prefix end whose complete removable bodies cover
+/// at least `excess` waiting bytes. A body is counted only when it is
+/// outside the window, executable, not retained, has references, is not the
+/// busy in-flight body, and every reference lies inside the prefix.
+fn trim_through(
+    bodies: &Bodies,
+    first: Option<LineNo>,
+    busy: Option<BodyId>,
+    excess: u64,
+) -> Option<LineNo> {
     let mut cuts: BTreeSet<LineNo> = BTreeSet::new();
-    for body in bodies {
+    for body in bodies.iter() {
         if !outside(body, first) {
             continue;
         }
@@ -250,8 +395,13 @@ fn trim_through(bodies: &[Body], first: Option<LineNo>, excess: u64) -> Option<L
     }
     for cut in cuts {
         let mut freed = 0u64;
-        for body in bodies {
-            if body.retained || body.refs.is_empty() || !outside(body, first) {
+        for body in bodies.iter() {
+            if busy == Some(body.id)
+                || body.retained
+                || !body.executable
+                || body.refs.is_empty()
+                || !outside(body, first)
+            {
                 continue;
             }
             if body.refs.iter().all(|line| line.last <= cut) {
