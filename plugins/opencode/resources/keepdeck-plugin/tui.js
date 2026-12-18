@@ -42,13 +42,15 @@ export const routeOfV2 = (current) => {
  * stop.
  * @param {{ current: () => unknown, navigate?: (route: { type: string, sessionID: string }) => unknown }} router
  * @param {string} dir
+ * @param {() => boolean} [hasDraft]
  */
-export function obeyShowRequests(router, dir) {
+export function obeyShowRequests(router, dir, hasDraft = () => false) {
   const timer = setInterval(() => {
     try {
       const sessionID = takeShowRequest(dir);
       const current = router.current();
       if (!sessionID || !current || typeof current !== "object" || !("type" in current) || current.type !== "home") return;
+      if (hasDraft()) return;
       router.navigate?.({ type: "session", sessionID });
     } catch {
       // Best-effort: a request not obeyed costs one empty session, and the
@@ -61,14 +63,21 @@ export function obeyShowRequests(router, dir) {
 
 export default {
   id: "keepdeck-screen",
-  /** @param {{ ui?: { router?: { current: () => unknown, navigate?: (route: { type: string, sessionID: string }) => unknown } } } | undefined} context */
+  /** @param {{ renderer?: { currentFocusedRenderable?: { plainText?: string } }, ui?: { router?: { current: () => unknown, navigate?: (route: { type: string, sessionID: string }) => unknown } } } | undefined} context */
   setup(context) {
     try {
       const bridge = readBridge();
       const router = context?.ui?.router;
       if (!bridge || typeof router?.current !== "function") return undefined;
-      const stopRoute = observeRoute(() => routeOfV2(router.current()), bridge.dir);
-      const stopShow = obeyShowRequests(router, bridge.dir);
+      // A draft on home belongs to the user. Report only that the screen
+      // is unavailable, never the draft. Check again at navigation time.
+      const hasDraft = () => Boolean(context?.renderer?.currentFocusedRenderable?.plainText);
+      const readRoute = () => {
+        const route = routeOfV2(router.current());
+        return route.route === "home" && hasDraft() ? { route: "other" } : route;
+      };
+      const stopRoute = observeRoute(readRoute, bridge.dir);
+      const stopShow = obeyShowRequests(router, bridge.dir, hasDraft);
       // opencode 2.x calls this on reload and shutdown: a reloaded plugin
       // must not leave the old watch writing beside the new one.
       return () => {

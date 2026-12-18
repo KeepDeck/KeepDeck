@@ -88,6 +88,26 @@ describe("the 2.x TUI half in a pane", () => {
     cleanup();
   });
 
+  it("keeps a home draft private and refuses navigation even before the next screen update", () => {
+    vi.useFakeTimers();
+    inPane();
+    const tui = routerAt({ type: "home" });
+    const input = { plainText: "" };
+    const cleanup = startTui({ ui: { router: tui.router }, renderer: { currentFocusedRenderable: input } });
+    vi.advanceTimersByTime(500);
+    expect(readForeground(dir)).toEqual({ kind: "home" });
+    input.plainText = "still typing";
+    requestShow(dir, "ses_mail");
+    vi.advanceTimersByTime(500);
+    expect(tui.navigated).toEqual([]);
+    expect(readForeground(dir)).toEqual({ kind: "other" });
+    input.plainText = "";
+    vi.advanceTimersByTime(500);
+    expect(readForeground(dir)).toEqual({ kind: "home" });
+    expect(tui.navigated).toEqual([]);
+    cleanup();
+  });
+
   it("does not take the user away from a session they opened meanwhile — the request is dropped", () => {
     vi.useFakeTimers();
     inPane();

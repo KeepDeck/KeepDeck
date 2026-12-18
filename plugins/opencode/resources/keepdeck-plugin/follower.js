@@ -59,6 +59,8 @@ function create() {
    * twice. The latest to join is the one told. */
   /** @type {(() => void) | undefined} */
   let settled;
+  /** @type {(() => void) | undefined} */
+  let initialHome;
   let chain = Promise.resolve();
   let started = false;
   /** The TUI this process serves: its pid, and the bridge dir it writes to. */
@@ -78,6 +80,7 @@ function create() {
     lastScreen = state.kind;
     const pane = paneSession();
     if (state.kind === "home") {
+      if (!pane.bound && !pane.left) initialHome?.();
       if (from !== "session" || !pane.bound) return;
       if (leave && pane.root) await leave(pane.root);
       await tell();
@@ -111,6 +114,12 @@ function create() {
     /** @param {() => void} listener */
     onSettled(listener) {
       settled = listener;
+    },
+    /** A ring can precede the TUI's first screen on 2.x.
+     * @param {() => void} listener
+     */
+    onInitialHome(listener) {
+      initialHome = listener;
     },
     /** What the TUI shows now, read as the follower reads it — the courier
      * asks here rather than naming the TUI's pid itself. */
