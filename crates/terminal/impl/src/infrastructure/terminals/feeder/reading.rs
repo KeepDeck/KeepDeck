@@ -257,6 +257,32 @@ impl Feeder {
         }
     }
 
+    /// Applies the VT finish status shared by full and geometry-only reads.
+    /// Returns `None` after `Pending` released the attempt for a later frame
+    /// close retry; an installed result is `Loaded` and a stale one fails
+    /// after freeing its own VT cell.
+    fn finish_installed(
+        &mut self,
+        attempt: AttemptId,
+        job: ReadJob,
+        status: VtReadFinish,
+    ) -> Option<Outcome> {
+        match status {
+            VtReadFinish::Installed => Some(Outcome::Loaded),
+            VtReadFinish::Pending => {
+                // VT freed the read cell once; release the attempt here and
+                // let the caller drop its reservation, keeping current needs
+                // for the next frame-close Step::Reads.
+                self.apply_read_event(Event::Release { attempt });
+                None
+            }
+            VtReadFinish::Stale => {
+                self.cancel_obtained_read(job);
+                Some(Outcome::Failed)
+            }
+        }
+    }
+
     fn finish_read_result(&mut self, result: SpillReadResult) -> bool {
         let SpillReadResult {
             request,
@@ -280,40 +306,33 @@ impl Feeder {
             drop(request);
             return false;
         }
-        let outcome = match data {
-            Ok(SpillReadData::Full(done)) if kind == ReadKind::Full => {
+        let outcome = match (data, kind) {
+            (Ok(SpillReadData::Full(done)), ReadKind::Full) => {
                 let status = match &mut self.screen {
                     Some(screen) => screen.finish_read_status(done),
                     None => VtReadFinish::Stale,
                 };
-                match status {
-                    VtReadFinish::Installed => Outcome::Loaded,
-                    VtReadFinish::Pending => {
-                        // VT freed the read cell once; release only the
-                        // attempt and its reservation, keeping current needs
-                        // for the next frame-close Step::Reads.
-                        self.apply_read_event(Event::Release { attempt });
-                        drop(request);
-                        return false;
-                    }
-                    VtReadFinish::Stale => {
-                        self.cancel_obtained_read(job);
-                        Outcome::Failed
-                    }
-                }
+                self.finish_installed(attempt, job, status)
             }
-            Ok(SpillReadData::Full(_)) => {
+            (Ok(SpillReadData::Geometry(done)), ReadKind::Geometry) => {
+                let status = match &mut self.screen {
+                    Some(screen) => screen.finish_geometry_status(done),
+                    None => VtReadFinish::Stale,
+                };
+                self.finish_installed(attempt, job, status)
+            }
+            (Ok(SpillReadData::Full(_)), _) | (Ok(SpillReadData::Geometry(_)), _) => {
                 self.cancel_obtained_read(job);
-                Outcome::Failed
+                Some(Outcome::Failed)
             }
-            Ok(SpillReadData::Geometry(_)) => {
+            (Err(SpillReadFailure::Error(_)), _) | (Err(SpillReadFailure::Panicked), _) => {
                 self.cancel_obtained_read(job);
-                Outcome::Loaded
+                Some(Outcome::Failed)
             }
-            Err(SpillReadFailure::Error(_)) | Err(SpillReadFailure::Panicked) => {
-                self.cancel_obtained_read(job);
-                Outcome::Failed
-            }
+        };
+        let Some(outcome) = outcome else {
+            drop(request);
+            return false;
         };
         self.apply_read_event(Event::Finished { attempt, outcome });
         drop(request);

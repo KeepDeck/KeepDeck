@@ -4,7 +4,7 @@
 use std::fs::File;
 use std::io::Read;
 
-use keepdeck_vt::record::{self, Geometry, ReadDone};
+use keepdeck_vt::record::{self, GeometryDone, ReadDone};
 use keepdeck_vt::ReadJob;
 
 use super::{checked_record_len, Error, SpillFile};
@@ -54,8 +54,11 @@ pub(super) fn full(spill: &SpillFile, job: ReadJob) -> Result<ReadDone, Error> {
 
 /// Reads only the verified prefix and geometry; the body is neither read nor
 /// unpacked nor considered verified.
-pub(super) fn geometry(spill: &SpillFile, job: ReadJob) -> Result<Geometry, Error> {
+pub(super) fn geometry(spill: &SpillFile, job: ReadJob) -> Result<GeometryDone, Error> {
     let prepared = prepare(spill, job)?;
-    let prefix = record::read_prefix(&prepared.prefix, &job.descriptor())?;
-    Ok(record::read_geometry(&prepared.geometry, &prefix)?)
+    Ok(record::load_geometry(
+        job,
+        &prepared.prefix,
+        &prepared.geometry,
+    )?)
 }

@@ -114,11 +114,12 @@ pub(crate) struct SpillRemoveResult {
     pub(crate) outcome: Result<Removal, SpillError>,
 }
 
-/// The data a spill read produced: full verified record or geometry alone.
+/// The data a spill read produced: full verified record or verified geometry
+/// tied to its original read job.
 #[allow(dead_code)]
 pub(crate) enum SpillReadData {
     Full(record::ReadDone),
-    Geometry(record::Geometry),
+    Geometry(record::GeometryDone),
 }
 
 /// Why a spill read did not produce data.

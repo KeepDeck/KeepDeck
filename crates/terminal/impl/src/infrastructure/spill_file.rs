@@ -611,7 +611,7 @@ impl SpillRead {
     /// Reads only the verified prefix and geometry from the held file,
     /// without reading or unpacking the body, and independently releases the
     /// hold with any deferred removal outcome.
-    pub(crate) fn read_geometry(mut self) -> SpillReadOutcome<record::Geometry> {
+    pub(crate) fn read_geometry(mut self) -> SpillReadOutcome<record::GeometryDone> {
         let read = self.file.read_geometry(self.job);
         self.finish(read)
     }
@@ -686,7 +686,7 @@ impl SpillFile {
 
     /// Reads only the verified prefix and geometry, leaving the body unread
     /// and unverified.
-    fn read_geometry(&self, job: ReadJob) -> Result<record::Geometry, Error> {
+    fn read_geometry(&self, job: ReadJob) -> Result<record::GeometryDone, Error> {
         read::geometry(self, job)
     }
 
