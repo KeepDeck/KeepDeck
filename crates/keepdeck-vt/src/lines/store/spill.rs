@@ -122,7 +122,10 @@ pub enum ReadAvailability {
 pub enum SpillOutcome<R> {
     /// No spillable block matches, or the spill cell is unavailable.
     NoJob,
-    /// A spillable block waits for admission; no VT cell was occupied.
+    /// A spillable block waits for admission; no VT cell or attempt is
+    /// occupied and no reservation token is returned. A targeted call keeps
+    /// its target decision outside VT and must obtain a fresh decision after
+    /// a wake before taking again.
     Waiting,
     /// The block was taken exactly once and tied to the caller's token.
     Issued { job: SpillJob, token: R },
@@ -188,6 +191,11 @@ impl Receipt {
             descriptor,
         }
     }
+
+    /// The `made` serial of the block this receipt belongs to.
+    pub fn made(&self) -> u64 {
+        self.identity.made
+    }
 }
 
 /// A permanent refusal to prepare one spill job.
@@ -214,6 +222,11 @@ impl Refusal {
     pub fn error(&self) -> Error {
         self.error
     }
+
+    /// The `made` serial of the block this refusal belongs to.
+    pub fn made(&self) -> u64 {
+        self.identity.made
+    }
 }
 
 impl std::fmt::Debug for Refusal {
@@ -227,6 +240,11 @@ impl std::fmt::Debug for Refusal {
 impl SpillJob {
     pub fn reserve(&self) -> Reserve {
         self.identity.reserve
+    }
+
+    /// The `made` serial of the packed block this job was taken from.
+    pub fn made(&self) -> u64 {
+        self.identity.made
     }
 
     pub(crate) fn base(&self) -> u64 {
@@ -303,11 +321,20 @@ fn before_boundary(block: &Block, boundary: KeepBoundary) -> bool {
     }
 }
 
-fn eligible_block(store: &LineStore, boundary: KeepBoundary) -> Option<&Block> {
-    store
-        .blocks
-        .iter()
-        .find(|block| block.spillable() && before_boundary(block, boundary))
+fn eligible_block(
+    store: &LineStore,
+    boundary: KeepBoundary,
+    target: Option<u64>,
+) -> Option<&Block> {
+    match target {
+        Some(made) => store.blocks.iter().find(|block| {
+            block.made == made && block.spillable() && before_boundary(block, boundary)
+        }),
+        None => store
+            .blocks
+            .iter()
+            .find(|block| block.spillable() && before_boundary(block, boundary)),
+    }
 }
 
 fn next_attempt(counter: &mut u64, made: u64, reserve: Reserve) -> Option<Attempt> {
@@ -355,6 +382,33 @@ impl LineStore {
         keep: usize,
         admit: impl FnOnce(u64) -> Option<R>,
     ) -> SpillOutcome<R> {
+        self.take_spill_job_with_target(reserve, None, keep, admit)
+    }
+
+    /// One non-blocking attempt to take the packed block `made` for
+    /// spilling. `made` must match the chosen block even when an older
+    /// eligible block exists; missing, changed or unavailable targets return
+    /// `NoJob` without substituting another block, calling `admit`, or
+    /// occupying the spill cell. Admission refusal returns `Waiting` without
+    /// leaving a cell, attempt change or reservation token; a later wake must
+    /// get a fresh decision before taking again.
+    pub(crate) fn take_spill_job_for_with<R>(
+        &mut self,
+        reserve: Reserve,
+        made: u64,
+        keep: usize,
+        admit: impl FnOnce(u64) -> Option<R>,
+    ) -> SpillOutcome<R> {
+        self.take_spill_job_with_target(reserve, Some(made), keep, admit)
+    }
+
+    fn take_spill_job_with_target<R>(
+        &mut self,
+        reserve: Reserve,
+        target: Option<u64>,
+        keep: usize,
+        admit: impl FnOnce(u64) -> Option<R>,
+    ) -> SpillOutcome<R> {
         if self.pending.is_some() || self.spill.is_some() {
             return SpillOutcome::NoJob;
         }
@@ -362,7 +416,7 @@ impl LineStore {
         if matches!(boundary, KeepBoundary::Closed) {
             return SpillOutcome::NoJob;
         }
-        let Some(block) = eligible_block(self, boundary) else {
+        let Some(block) = eligible_block(self, boundary, target) else {
             return SpillOutcome::NoJob;
         };
         let made = block.made;
@@ -432,6 +486,27 @@ impl LineStore {
     /// frame lines are pending, and the block lies fully before the newest
     /// `keep` held lines.
     pub(crate) fn take_spill_job(&mut self, reserve: Reserve, keep: usize) -> Option<SpillJob> {
+        self.take_spill_job_target(reserve, None, keep)
+    }
+
+    /// Takes the packed block `made` for spilling under the plain-job path.
+    /// Missing, changed or unavailable targets return `None` without
+    /// substituting another block or occupying the spill cell.
+    pub(crate) fn take_spill_job_for(
+        &mut self,
+        reserve: Reserve,
+        made: u64,
+        keep: usize,
+    ) -> Option<SpillJob> {
+        self.take_spill_job_target(reserve, Some(made), keep)
+    }
+
+    fn take_spill_job_target(
+        &mut self,
+        reserve: Reserve,
+        target: Option<u64>,
+        keep: usize,
+    ) -> Option<SpillJob> {
         if self.pending.is_some() || self.spill.is_some() {
             return None;
         }
@@ -439,7 +514,7 @@ impl LineStore {
         if matches!(boundary, KeepBoundary::Closed) {
             return None;
         }
-        let block = eligible_block(self, boundary)?;
+        let block = eligible_block(self, boundary, target)?;
         let made = block.made;
         let base = block.base;
         let (geometry, packed) = block.spill_parts()?;

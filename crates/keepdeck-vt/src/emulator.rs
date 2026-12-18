@@ -429,6 +429,23 @@ impl VtEmulator {
         self.state.buffers.main_mut().take_spill_job(reserve, keep)
     }
 
+    /// One packed block with serial `made` of the main history to spill, if
+    /// the spill cell is free and that block lies fully before the newest
+    /// `keep` held lines. A missing, changed or unavailable target returns
+    /// `None`; another eligible earlier block is never substituted, and the
+    /// spill cell is left unoccupied.
+    pub fn take_spill_job_for(
+        &mut self,
+        reserve: Reserve,
+        made: u64,
+        keep: usize,
+    ) -> Option<SpillJob> {
+        self.state
+            .buffers
+            .main_mut()
+            .take_spill_job_for(reserve, made, keep)
+    }
+
     /// One non-blocking attempt to take a packed block for spilling. Before
     /// the block goes out, `admit` receives the worst-case bytes its prepared
     /// buffers and job data can take and returns the caller's reservation
@@ -448,6 +465,27 @@ impl VtEmulator {
             .buffers
             .main_mut()
             .take_spill_job_with(reserve, keep, admit)
+    }
+
+    /// One non-blocking targeted attempt to take packed block `made` for
+    /// spilling. The block's serial must match `made` even when an older
+    /// eligible block exists. A missing, changed or unavailable target
+    /// returns [`SpillOutcome::NoJob`] without substituting another block,
+    /// calling `admit`, or occupying the spill cell. An admission refusal
+    /// returns [`SpillOutcome::Waiting`] without a cell, attempt change or
+    /// reservation token; after a wake a fresh decision must be made before
+    /// taking again.
+    pub fn take_spill_job_for_with<R>(
+        &mut self,
+        reserve: Reserve,
+        made: u64,
+        keep: usize,
+        admit: impl FnOnce(u64) -> Option<R>,
+    ) -> SpillOutcome<R> {
+        self.state
+            .buffers
+            .main_mut()
+            .take_spill_job_for_with(reserve, made, keep, admit)
     }
 
     /// Cancels a spill job if it is still the one the main history holds.
