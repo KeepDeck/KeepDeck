@@ -13,8 +13,9 @@
 //! it. Several fragments share that identity and count its bytes once; if
 //! any fragment touches the protected tail, the whole body is protected and
 //! accounted separately. A retained, reference-less or temporarily
-//! non-executable body is never offered repeatedly and its bytes are never
-//! counted as freed by a logical trim.
+//! non-executable body is never offered for Write/Release repeatedly; a
+//! trim counts only bodies whose complete reference coverage is trimmable,
+//! so units keep their bytes counted but still let trimming free memory.
 //!
 //! One write body actually accepted into work may be temporarily above the
 //! waiting allowance. Its bytes remain accounted until released; while busy
@@ -79,11 +80,16 @@ pub struct Body {
     /// policy does not select it for writing or release until the reference
     /// is gone.
     pub retained: bool,
-    /// Whether the owner can execute an action on this body now. A
-    /// temporarily non-executable body still counts in memory but is not
-    /// proposed for release or writing and is not counted as freed by a
-    /// trim until it becomes executable again.
+    /// Whether the owner can execute the state-appropriate Write or Release
+    /// on this body now. Units forbid both until stepwise width recount
+    /// exists; temporary holds also clear it. A temporarily non-executable
+    /// body still counts in memory.
     pub executable: bool,
+    /// Whether a logical trim may drop this body's complete reference
+    /// coverage and count its bytes freed now. Units forbid Write and
+    /// Release, not trimming; shows, reads, spills, clips, retention and
+    /// non-ready boundaries keep this false.
+    pub trimmable: bool,
 }
 
 /// Why two facts for the same body identity cannot be reconciled.
@@ -111,8 +117,9 @@ impl Bodies {
 
     /// Adds one body or merges one more fragment of an existing identity.
     /// Equal costs and states keep every reference range; retained is true
-    /// if any fragment retains the body and executable is true only while
-    /// every fragment remains executable.
+    /// if any fragment retains the body, executable is true only while
+    /// every fragment remains executable, and trimmable only while every
+    /// fragment remains trimmable.
     pub fn insert(&mut self, body: Body) -> Result<(), BodyConflict> {
         let id = body.id;
         match self.entries.get_mut(&id) {
@@ -130,6 +137,7 @@ impl Bodies {
                 existing.refs.extend(body.refs);
                 existing.retained |= body.retained;
                 existing.executable &= body.executable;
+                existing.trimmable &= body.trimmable;
                 Ok(())
             }
         }
@@ -269,6 +277,7 @@ impl Facts {
                     .collect(),
                 retained: body.retained,
                 executable: body.executable,
+                trimmable: body.trimmable,
             })
             .collect::<Vec<_>>();
         let bodies = Bodies::from_bodies(bodies)
@@ -349,8 +358,9 @@ pub enum Decision {
 /// the waiting allowance at or below the limit (also when the waiting bytes
 /// already fit); otherwise the minimal oldest contiguous trim when the
 /// waiting bytes exceed the allowance. A retained, reference-less or
-/// temporarily non-executable body is never offered and is never counted as
-/// freed by a trim. A busy write body is excluded from the waiting allowance
+/// temporarily non-executable body is never offered; a trim counts only
+/// trimmable bodies once all their references lie inside the cut. A busy
+/// write body is excluded from the waiting allowance
 /// only while it remains accepted; its bytes stay in `Memory::beyond_window`
 /// until released, and are waiting again as soon as the next facts no longer
 /// name it busy. The projection for a possible write changes only the
@@ -440,7 +450,7 @@ fn oldest_line(body: &Body) -> LineNo {
 
 /// The earliest contiguous prefix end whose complete removable bodies cover
 /// at least `excess` waiting bytes. A body is counted only when it is
-/// outside the window, executable, not retained, has references, is not the
+/// outside the window, trimmable, not retained, has references, is not the
 /// busy in-flight body, and every reference lies inside the prefix.
 fn trim_through(
     bodies: &Bodies,
@@ -459,7 +469,7 @@ fn trim_through(
     for body in bodies.iter() {
         if busy == Some(body.id)
             || body.retained
-            || !body.executable
+            || !body.trimmable
             || body.refs.is_empty()
         {
             continue;

@@ -68,6 +68,11 @@ pub struct WindowBody {
     /// temporary read, window, clip, pending-frame and refused-write holds
     /// also clear it.
     pub executable: bool,
+    /// Whether a trim may drop this body's complete line coverage and count
+    /// its bytes freed now. Units forbid Write and Release, not trimming;
+    /// shows, reads, spills, clips, retention, non-ready boundaries and open
+    /// frames keep this false.
+    pub trimmable: bool,
 }
 
 /// Facts gathered on demand for one Pane's window policy.
@@ -91,6 +96,7 @@ struct BodyBuild {
     clipped: bool,
     read_active: bool,
     spill_active: bool,
+    outside: bool,
 }
 
 impl LineStore {
@@ -114,6 +120,10 @@ impl LineStore {
                 Ok(tail) => WindowBoundary::Ready(tail),
                 Err(_) => WindowBoundary::NotReady,
             }
+        };
+        let (boundary_ready, protected_first) = match boundary {
+            WindowBoundary::Ready(tail) => (true, tail.first()),
+            WindowBoundary::NotReady | WindowBoundary::FrameOpen => (false, None),
         };
         let accepted = if self.spill_accepted {
             self.spill.as_ref().map(|spill| spill.made())
@@ -161,6 +171,7 @@ impl LineStore {
                         clipped: false,
                         read_active: false,
                         spill_active: false,
+                        outside: true,
                     });
                     slot
                 }
@@ -168,10 +179,12 @@ impl LineStore {
             let entry = &mut raw[slot];
             debug_assert_eq!(entry.bytes, bytes, "one body has one compressed size");
             debug_assert_eq!(entry.state, state, "one body has one write state");
-            entry.refs.push(WindowLineRef {
-                first: LineNo(block.number(block.front)),
-                last: LineNo(block.number(block.end - 1)),
-            });
+            let first = LineNo(block.number(block.front));
+            let last = LineNo(block.number(block.end - 1));
+            if protected_first.is_some_and(|protected| last >= protected) {
+                entry.outside = false;
+            }
+            entry.refs.push(WindowLineRef { first, last });
             entry.own_refs += 1;
             entry.strong = entry.strong.max(Arc::strong_count(packed));
             entry.units |= block.has_units();
@@ -204,6 +217,13 @@ impl LineStore {
                         WindowBodyState::TooLarge | WindowBodyState::Written => !held,
                     }
                 };
+                let trimmable = boundary_ready
+                    && build.outside
+                    && !retained
+                    && !build.read_active
+                    && !build.spill_active
+                    && !build.shown
+                    && !build.clipped;
                 WindowBody {
                     id: build.id,
                     bytes: build.bytes,
@@ -211,6 +231,7 @@ impl LineStore {
                     refs: build.refs,
                     retained,
                     executable,
+                    trimmable,
                 }
             })
             .collect();

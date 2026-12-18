@@ -465,10 +465,13 @@ impl Screen {
             };
         };
         let mut facts = store.window_facts(rows);
-        if self.cols != store.width()
-            && !matches!(facts.boundary, WindowBoundary::FrameOpen)
-        {
-            facts.boundary = WindowBoundary::NotReady;
+        if self.cols != store.width() {
+            if !matches!(facts.boundary, WindowBoundary::FrameOpen) {
+                facts.boundary = WindowBoundary::NotReady;
+            }
+            for body in &mut facts.bodies {
+                body.trimmable = false;
+            }
         }
         facts
     }
