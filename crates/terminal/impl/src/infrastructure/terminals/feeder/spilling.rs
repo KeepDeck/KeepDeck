@@ -13,7 +13,7 @@ use keepdeck_vt::{Finished, Receipt, Refusal, Reserve, SpillJob, SpillOutcome};
 use super::{Feeder, Flow, Inbound};
 use crate::domain::packing::{Kind, Priority as WaitPriority};
 use crate::domain::spilling::{
-    self, AttemptId, Effect, Event, RemovalOutcome, Spilling, WriteFailure,
+    self, AttemptId, Effect, Event, Phase, RemovalOutcome, Spilling, WriteFailure,
 };
 use crate::infrastructure::packer::{
     Reserved, SpillRemoveResult, SpillWriteOutcome, SpillWriteResult,
@@ -361,8 +361,13 @@ impl Feeder {
             return Flow::On;
         }
         let outcome = removal_outcome(&outcome);
+        let paused = matches!(self.spilling.phase(), Phase::Paused { .. });
         self.spill_event(Event::RemovalResult { reserve, outcome });
-        self.window_facts_changed();
+        if paused && !matches!(self.spilling.phase(), Phase::Paused { .. }) {
+            self.window_facts_changed();
+        } else {
+            self.window_delay_changed();
+        }
         Flow::On
     }
 
@@ -378,8 +383,13 @@ impl Feeder {
             return;
         }
         let outcome = removal_outcome(&removal);
+        let paused = matches!(self.spilling.phase(), Phase::Paused { .. });
         self.spill_event(Event::ReadRemoval { reserve, outcome });
-        self.window_facts_changed();
+        if paused && !matches!(self.spilling.phase(), Phase::Paused { .. }) {
+            self.window_facts_changed();
+        } else {
+            self.window_delay_changed();
+        }
     }
 
     /// Reports each record whose last held fragment left the history; the

@@ -442,7 +442,7 @@ impl Feeder {
                     screen.install_packed(packed);
                 }
                 drop(reservation);
-                self.window_facts_changed();
+                self.window_delay_changed();
                 Flow::On
             }
             Inbound::Wake(kind) => self.wake(kind),

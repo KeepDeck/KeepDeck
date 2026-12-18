@@ -120,36 +120,16 @@ pub struct WindowSignal {
 }
 
 impl WindowSignal {
-    /// Whether the difference from `earlier` is ordinary history growth or
-    /// depth-limit shift: at least one of `lines`, `high`, `made`, `newest`,
-    /// `rows`, `first`, `oldest` or held block count changed, and no
-    /// significant field other than the shown-view window hash changed.
-    /// Windows may follow the tail on redraw, so they do not make ordinary
-    /// growth significant; width, frames, clip/trimmed state, holds,
-    /// spill/read attempts and wipes remain significant.
-    pub fn output_growth_only(self, earlier: WindowSignal) -> bool {
-        if self == earlier {
-            return false;
-        }
-        let growth = self.lines != earlier.lines
-            || self.high != earlier.high
-            || self.made != earlier.made
-            || self.newest != earlier.newest
-            || self.rows != earlier.rows
-            || self.first != earlier.first
-            || self.oldest != earlier.oldest
-            || self.blocks != earlier.blocks;
-        growth
-            && self.width == earlier.width
-            && self.pending == earlier.pending
-            && self.pending_blocks == earlier.pending_blocks
-            && self.clip == earlier.clip
-            && self.trimmed == earlier.trimmed
-            && self.attempt == earlier.attempt
-            && self.spill == earlier.spill
-            && self.spill_accepted == earlier.spill_accepted
-            && self.read == earlier.read
-            && self.wipes == earlier.wipes
+    /// Whether the difference from `earlier` is an ordinary coalesced change
+    /// rather than an immediate width change. Ordinary changes include
+    /// history growth and depth-limit shift, shown-window redraw or scroll,
+    /// close/frame pending transitions and per-frame TUI updates, clip/trim
+    /// state, read/spill hold changes and wipes. Geometry, wake, needed read
+    /// or write results, width/depth changes and real progress reach the
+    /// window through explicit owner events and are not decided by this cheap
+    /// signal. A width difference stays significant as a fallback.
+    pub fn ordinary_change(self, earlier: WindowSignal) -> bool {
+        self != earlier && self.width == earlier.width
     }
 }
 

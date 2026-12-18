@@ -58,7 +58,7 @@ impl Feeder {
     /// required, and then tries the next waiting read.
     pub(super) fn read_finished(&mut self, result: SpillReadResult) -> Flow {
         if self.finish_read_result(result) {
-            self.window_facts_changed();
+            self.window_delay_changed();
             self.drive_reads();
         }
         Flow::On
@@ -143,7 +143,7 @@ impl Feeder {
         };
         drop(request);
         if cancelled {
-            self.window_facts_changed();
+            self.window_delay_changed();
         }
     }
 
@@ -153,7 +153,7 @@ impl Feeder {
             None => false,
         };
         if cancelled {
-            self.window_facts_changed();
+            self.window_delay_changed();
         }
     }
 
@@ -286,7 +286,7 @@ impl Feeder {
                 // let the caller drop its reservation, keeping current needs
                 // for the next frame-close Step::Reads.
                 self.apply_read_event(Event::Release { attempt });
-                self.window_facts_changed();
+                self.window_delay_changed();
                 None
             }
             VtReadFinish::Stale => {

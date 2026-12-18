@@ -175,9 +175,27 @@ impl Feeder {
     /// The first unprocessed output batch fixes the deadline; later packets
     /// do not move it.
     fn window_output_changed(&mut self, now: Instant) {
-        if self.window.enabled && self.window.output_due.is_none() {
+        if self.window.enabled && self.screen.is_some() && self.window.output_due.is_none() {
             self.window.output_due = Some(now + WINDOW_OUTPUT_INTERVAL);
         }
+    }
+
+    /// Defers an ordinary fact change (packing install, window redraw/scroll,
+    /// ordinary read cancellation or removal result) to the same coalescing
+    /// deadline. A full collection already requested, geometry wait, deferred
+    /// frame/width wait, or pending continuation will cover it instead.
+    pub(super) fn window_delay_changed(&mut self) {
+        if !self.window.enabled
+            || self.screen.is_none()
+            || self.window.dirty
+            || self.window.scheduled
+            || self.window.geometry.is_some()
+            || self.window.frame_deferred
+            || self.window.width_deferred
+        {
+            return;
+        }
+        self.window_output_changed(Instant::now());
     }
 
     /// Earliest output-driven collection deadline for the feeder's wait.
@@ -265,8 +283,12 @@ impl Feeder {
             if geometry {
                 // Geometry resolution gathers the latest facts and signals
                 // the window itself.
-            } else if previous.is_some_and(|earlier| signal.output_growth_only(earlier)) {
-                if !self.window.dirty && !self.window.scheduled {
+            } else if previous.is_some_and(|earlier| signal.ordinary_change(earlier)) {
+                if !self.window.dirty
+                    && !self.window.scheduled
+                    && !self.window.frame_deferred
+                    && !self.window.width_deferred
+                {
                     self.window_output_changed(now);
                 }
             } else {
