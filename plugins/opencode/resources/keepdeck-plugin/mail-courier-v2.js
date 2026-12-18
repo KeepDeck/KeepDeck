@@ -14,16 +14,14 @@
  * The brief is standing context and starts no turn (`session.synthetic`,
  * `resume: false`); somebody's words are worth one (`session.prompt`).
  *
- * A pane with no conversation yet has no session to write into, and 2.x has
- * no prompt box a plugin can type in — its mail waits for the first turn.
- *
  * WHERE mail may go is shared with 1.x (courier-policy.js): only into the
- * conversation the TUI shows, and on the home screen after `/new`, into a
+ * conversation the TUI shows, and on the home screen, into a
  * session made for it and shown first — through the TUI half, which alone
  * can navigate on 2.x (show-request.js, tui.js).
  */
 import { createCourierPolicy } from "./courier-policy.js";
 import { watchDoorbell } from "./doorbell.js";
+import { POLL_MS } from "./foreground.js";
 import { follower } from "./follower.js";
 import { answerText, askMail } from "./mail-ask.js";
 import { requestShow } from "./show-request.js";
@@ -120,8 +118,8 @@ export async function startCourierV2({ context, bridge, pane, resumed }) {
     ask: (target) => inTurn(() => ask(target)),
     deliverToPane: () => collect(),
     adapter: {
+      initialSelection: /** @type {Selection} */ ({}),
       selectionOf: async (sessionID) => {
-        if (!sessionID) return undefined;
         const found = await context.session.get({ sessionID });
         return { agent: found?.agent, model: found?.model };
       },
@@ -148,6 +146,36 @@ export async function startCourierV2({ context, bridge, pane, resumed }) {
     return work;
   };
 
+  // READY may precede the first screen. Remember a ring until the TUI
+  // confirms home, then allow one route change (two polls) for a user
+  // starting their own conversation at the same time.
+  /** @type {"idle" | "pending" | "opening"} */
+  let firstRing = "idle";
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let opening;
+  const cancelOpening = () => {
+    firstRing = "idle";
+    clearTimeout(opening);
+    opening = undefined;
+  };
+  const openOnRing = () => {
+    if (firstRing !== "pending" || opening || follower().screen().kind !== "home") return;
+    opening = setTimeout(() => {
+      opening = undefined;
+      if (follower().screen().kind !== "home") return;
+      if (pane.bound || pane.left) return cancelOpening();
+      firstRing = "opening";
+      void enqueue(async () => {
+        try {
+          await policy.collect({ rung: true });
+        } finally {
+          firstRing = "idle";
+        }
+      });
+    }, 2 * POLL_MS);
+  };
+  follower().onInitialHome(openOnRing);
+
   // The courier READS the pane's conversation and never moves it: the
   // reporter does, in the order of its own events. Moving it here, ahead of
   // the reporter's queue, made the reporter read its previous events against
@@ -162,8 +190,16 @@ export async function startCourierV2({ context, bridge, pane, resumed }) {
     if (type === "session.created" && data.sessionID && !data.parentID) {
       // Told at once, not in turn: one the user started while a session for
       // mail is being made must stop that before it shows its own.
-      policy.rootAppeared(data.sessionID);
-      if (!policy.ours(data.sessionID)) void collect(data.sessionID);
+      const id = data.sessionID;
+      policy.rootAppeared(id);
+      // During the first ring, the user's prompt hook or the confirmed
+      // home delivery takes the mail. Neither needs a separate turn here.
+      if (firstRing === "opening") return;
+      if (firstRing === "pending") return cancelOpening();
+      // After /new the session can announce itself before create returns.
+      void enqueue(async () => {
+        if (!policy.ours(id)) await collect(id);
+      });
       return;
     }
     if (typeof type === "string" && TURN_ENDS.has(type) && data.sessionID && data.sessionID === pane.root) {
@@ -171,11 +207,22 @@ export async function startCourierV2({ context, bridge, pane, resumed }) {
     }
   };
 
-  const stopDoorbell = watchDoorbell(bridge.dir, () => void enqueue(() => policy.collect({ rung: true })));
+  const stopDoorbell = watchDoorbell(bridge.dir, () => {
+    if (pane.bound || pane.left) {
+      void enqueue(() => policy.collect({ rung: true }));
+      return;
+    }
+    if (firstRing === "opening") return;
+    firstRing = "pending";
+    openOnRing();
+  });
 
   // The pane moved to the session the user opened, or was left, and the deck
   // knows (follower.js): whatever waits belongs where the user is now.
-  follower().onSettled(() => void enqueue(() => policy.collect()));
+  follower().onSettled(() => {
+    cancelOpening();
+    void enqueue(() => policy.collect());
+  });
 
   // The user is sending something: anything waiting rides in the same
   // message, and nobody pays for a turn. The prompt is opencode's to send
@@ -214,7 +261,13 @@ export async function startCourierV2({ context, bridge, pane, resumed }) {
     };
   });
 
-  return { onEvent, stop: stopDoorbell };
+  return {
+    onEvent,
+    stop() {
+      cancelOpening();
+      stopDoorbell();
+    },
+  };
 }
 
 /**

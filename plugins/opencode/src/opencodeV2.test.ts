@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, type FSWatcher } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, type FSWatcher } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { admitMail } from "@keepdeck/plugin-api";
@@ -848,6 +848,92 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       await until(() => prompts.length > 0);
       expect(asks()).toBe(1);
       expect(prompts).toEqual([{ sessionID: "ses_a", text: "should wait" }]);
+    });
+
+    const ring = async () => {
+      const wake = join(dir, "mail.wake");
+      writeFileSync(wake, "");
+      await until(() => !existsSync(wake));
+    };
+
+    it.each(["before", "after"])("opens the first conversation for a ring %s the first screen", async (when) => {
+      const { context, created, prompts, synthetics } = createContext();
+      pending.push({ v: 1, context: "brief", prompt: "first task" });
+      if (when === "before") writeFileSync(join(dir, "mail.wake"), "");
+      // 2.x can announce its own session before create resolves.
+      const create = context.session.create;
+      context.session.create = async (input) => {
+        const session = await create(input);
+        await until(() => posted().includes("session.bound"));
+        return session;
+      };
+      await setup(context);
+      await show({ route: "home" }, process.pid);
+      await reported();
+      expect(created).toEqual([]);
+      await show({ route: "home" });
+      if (when === "after") {
+        await reported();
+        expect(created).toEqual([]);
+        await ring();
+      }
+      await advance(HEARTBEAT_MS);
+      await until(() => existsSync(join(dir, "show.json")));
+      expect(JSON.parse(readFileSync(join(dir, "show.json"), "utf8"))).toMatchObject({ sessionID: "ses_made1" });
+      await reported();
+      expect(asks()).toBe(0);
+      // Repeated wake while navigation is pending cannot start another session.
+      await ring();
+      await show({ route: "session", sessionID: "ses_made1" });
+      await until(() => prompts.length > 0);
+      await reported();
+      expect(created).toEqual([{}]);
+      expect(posted().indexOf("mail.ask")).toBeGreaterThan(posted().indexOf("session.bound"));
+      expect(synthetics).toEqual([{ sessionID: "ses_made1", text: "brief", resume: false }]);
+      expect(prompts).toEqual([{ sessionID: "ses_made1", text: "first task" }]);
+    });
+
+    it("lets a simultaneous first prompt carry the mail without another session or turn", async () => {
+      const { context, bus, hooks, prompts, created } = createContext();
+      await setup(context);
+      await show({ route: "home" });
+      pending.push({ v: 1, prompt: "first task" });
+      await ring();
+      bus.push("session.created", { sessionID: "ses_user" });
+      await until(() => posted().includes("session.bound"));
+      const mine = { sessionID: "ses_user", prompt: { text: "hello" } };
+      await present(hooks["session.prompt"], "the session.prompt hook")(mine);
+      await show({ route: "session", sessionID: "ses_user" });
+      await reported();
+      expect(mine.prompt.text).toBe("hello\n\nfirst task");
+      expect(asks()).toBe(1);
+      expect(created).toEqual([]);
+      expect(prompts).toEqual([]);
+    });
+
+    it("waits while home is occupied and opens once the user clears the draft", async () => {
+      const { context, created } = createContext();
+      await setup(context);
+      await show({ route: "home" });
+      await ring();
+      await show({ route: "other" });
+      expect(created).toEqual([]);
+      await show({ route: "home" });
+      await advance(HEARTBEAT_MS);
+      await until(() => created.length === 1);
+      await advance(4_000);
+      expect(asks()).toBe(0);
+    });
+
+    it("cancels a pending first ring when the plugin stops", async () => {
+      const { context, created } = createContext();
+      const cleanup = await setup(context);
+      await show({ route: "home" });
+      await ring();
+      present(cleanup, "the cleanup")();
+      await advance(HEARTBEAT_MS);
+      expect(created).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
     });
 
     it("after /new, a ring makes a session in the left one's agent and model, has the TUI show it, then delivers", async () => {

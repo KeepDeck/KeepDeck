@@ -17,7 +17,8 @@
  *   deliver(answer, id, selection) put an answer into a session
  *
  * and `deliverToPane()` — the delivery into the pane as it stands, which is
- * also what an unbound pane on opencode's own start gets.
+ * how 1.x starts from home. On 2.x the adapter supplies an initialSelection
+ * so the first ring can open a session even without a previous one.
  */
 import { drained } from "./keepdeck-bridge.js";
 
@@ -41,7 +42,7 @@ export const visibleOn = (screen, pane) =>
 
 /**
  * @template Selection, Answer
- * @param {{ pane: PaneView, screen: () => Screen, ask: (classification: string) => Promise<Answer | undefined>, adapter: { selectionOf: (id: string) => Promise<Selection>, createSession: (selection: Selection) => Promise<string | null>, show: (id: string) => Promise<unknown>, deliver: (answer: Answer, id: string, selection: Selection) => Promise<unknown> }, deliverToPane: () => Promise<unknown> }} options
+ * @param {{ pane: PaneView, screen: () => Screen, ask: (classification: string) => Promise<Answer | undefined>, adapter: { initialSelection?: Selection, selectionOf: (id: string) => Promise<Selection>, createSession: (selection: Selection) => Promise<string | null>, show: (id: string) => Promise<unknown>, deliver: (answer: Answer, id: string, selection: Selection) => Promise<unknown> }, deliverToPane: () => Promise<unknown> }} options
  */
 export function createCourierPolicy({ pane, screen, ask, adapter, deliverToPane }) {
   /** After a session the TUI did not show, nothing is tried again until the
@@ -59,7 +60,7 @@ export function createCourierPolicy({ pane, screen, ask, adapter, deliverToPane 
   let creating = null;
 
   /**
-   * Mail for a pane the user left for the home screen (`/new`): what the user
+   * Mail for a pane on the home screen: what the user
    * would do — a session, shown, then the words — and the user sees it.
    *
    * The ORDER is what makes it safe. The session is made and shown first;
@@ -70,9 +71,13 @@ export function createCourierPolicy({ pane, screen, ask, adapter, deliverToPane 
    * screen; this one stops (`theirs`).
    */
   const viaHome = async () => {
-    if (homeFailed || !pane.left) return;
-    const chosen = await adapter.selectionOf(pane.left);
+    if (homeFailed || pane.bound) return;
     theirs = false;
+    let chosen;
+    if (pane.left) chosen = await adapter.selectionOf(pane.left);
+    else if (adapter.initialSelection !== undefined) chosen = adapter.initialSelection;
+    else return;
+    if (theirs || pane.bound || screen().kind !== "home") return;
     creating = [];
     /** @type {string | null} */
     let id = null;
@@ -93,7 +98,7 @@ export function createCourierPolicy({ pane, screen, ask, adapter, deliverToPane 
       const now = screen();
       return now.kind === "session" && now.sessionID === id && pane.root === id;
     };
-    for (let waited = 0; !shown() && waited < SHOW_WAIT_MS; waited += 50) {
+    for (let waited = 0; !theirs && !shown() && waited < SHOW_WAIT_MS; waited += 50) {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     if (!shown() || theirs) {
@@ -101,7 +106,9 @@ export function createCourierPolicy({ pane, screen, ask, adapter, deliverToPane 
       return;
     }
     await drained();
-    const answer = await ask(await pane.classify(id));
+    const target = await pane.classify(id);
+    if (theirs || !shown()) return;
+    const answer = await ask(target);
     if (!answer) return;
     try {
       await adapter.deliver(answer, id, chosen);
@@ -124,8 +131,8 @@ export function createCourierPolicy({ pane, screen, ask, adapter, deliverToPane 
      * session is made for the mail (`viaHome`) — but only when the deck RANG
      * (`rung`), which it does only for mail that waits: nothing tells
      * otherwise whether any does, and every `/new` would leave an empty
-     * session behind. Before any leaving the home screen is opencode's own
-     * start, or the native fork's, and the pane is reached as it always was.
+     * session behind. A bound pane on its startup screen is still opening
+     * its own session (resume or fork).
      */
     /** @param {{ rung?: boolean }} [options] */
     async collect({ rung = false } = {}) {
@@ -133,7 +140,8 @@ export function createCourierPolicy({ pane, screen, ask, adapter, deliverToPane 
       if (now.kind !== "home") homeFailed = false;
       if (visibleOn(now, pane)) return deliverToPane();
       if (now.kind !== "home") return;
-      if (pane.left === undefined) return pane.bound ? undefined : deliverToPane();
+      if (pane.bound) return;
+      if (pane.left === undefined && adapter.initialSelection === undefined) return deliverToPane();
       if (rung) return viaHome();
     },
 
