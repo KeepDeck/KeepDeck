@@ -31,6 +31,7 @@ struct ReleaseCheck {
     geometry: Result<u32, ReleaseRefusal>,
     has_packed_body: bool,
     has_lines_geometry: bool,
+    has_units: bool,
 }
 
 impl LineStore {
@@ -79,6 +80,9 @@ impl LineStore {
         let geometry_work = geometry_max.is_some();
         if !packed_work && !cache_work && !geometry_work {
             return WindowOutcome::Stale;
+        }
+        if check.has_units {
+            return WindowOutcome::Deferred;
         }
         if packed_work || geometry_work {
             for block in &mut self.blocks {
@@ -181,6 +185,7 @@ impl LineStore {
         let mut geometry = Ok(0u32);
         let mut has_packed_body = false;
         let mut has_lines_geometry = false;
+        let mut has_units = false;
         for block in &self.blocks {
             let Some(descriptor) = block.recorded_descriptor(reserve) else {
                 continue;
@@ -218,8 +223,10 @@ impl LineStore {
             }
             has_packed_body |= !block.body_released();
             has_lines_geometry |= block.simple_max_cells().is_none();
+            let units = block.has_units();
+            has_units |= units;
             if let Ok(max_cells) = geometry {
-                geometry = match geometry_ready(block) {
+                geometry = match geometry_ready(block, units) {
                     Ok(block_max) => Ok(max_cells.max(block_max)),
                     Err(refusal) => Err(refusal),
                 };
@@ -240,15 +247,16 @@ impl LineStore {
             geometry,
             has_packed_body,
             has_lines_geometry,
+            has_units,
         })
     }
 }
 
-fn geometry_ready(block: &Block) -> Result<u32, ReleaseRefusal> {
+fn geometry_ready(block: &Block, has_units: bool) -> Result<u32, ReleaseRefusal> {
     if !block.arrival_is_ones() {
         return Err(ReleaseRefusal::Arrival);
     }
-    if block.has_units() {
+    if has_units {
         return Err(ReleaseRefusal::Unit);
     }
     if let Some(simple_max) = block.simple_max_cells() {
