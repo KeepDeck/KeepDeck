@@ -1,3 +1,4 @@
+use super::super::block::Block;
 use super::super::LineNo;
 use super::spill::{keep_boundary, KeepBoundary};
 use super::{clipped_end, shown, LineStore, ProtectedTail, Reserve, WindowOutcome};
@@ -23,6 +24,13 @@ pub(crate) enum ReleaseRefusal {
     Body,
     Rows,
     Width,
+}
+
+struct ReleaseCheck {
+    made: u64,
+    geometry: Result<u32, ReleaseRefusal>,
+    has_packed_body: bool,
+    has_lines_geometry: bool,
 }
 
 impl LineStore {
@@ -57,37 +65,44 @@ impl LineStore {
         reserve: Reserve,
         protected: ProtectedTail,
     ) -> WindowOutcome {
-        let ready = match self.check_release_protected(reserve, protected) {
-            Ok(ready) => ready,
+        let check = match self.release_check(reserve, protected) {
+            Ok(check) => check,
             Err(refusal) => return release_outcome(refusal),
         };
-        let released_body = self
-            .blocks
-            .iter()
-            .filter(|block| block.recorded_descriptor(reserve).is_some())
-            .any(|block| !block.body_released());
-        let released_geometry = self
-            .blocks
-            .iter()
-            .filter(|block| block.recorded_descriptor(reserve).is_some())
-            .any(|block| block.simple_max_cells().is_none());
-        if !released_body
-            && !released_geometry
-            && self.cache.get(ready.made).is_none()
-        {
+        let packed_work = check.has_packed_body;
+        let cache_work = self.cache.get(check.made).is_some();
+        let geometry_max = if check.has_lines_geometry {
+            check.geometry.ok()
+        } else {
+            None
+        };
+        let geometry_work = geometry_max.is_some();
+        if !packed_work && !cache_work && !geometry_work {
             return WindowOutcome::Stale;
         }
-        if !self.release_bodies(reserve, ready.made) {
-            return WindowOutcome::Stale;
-        }
-        for block in &mut self.blocks {
-            if block.recorded_descriptor(reserve).is_some() {
-                let converted = block.release_geometry(reserve, ready.max_cells);
-                debug_assert!(
-                    converted,
-                    "release readiness checked every recorded fragment"
-                );
+        if packed_work || geometry_work {
+            for block in &mut self.blocks {
+                if block.recorded_descriptor(reserve).is_none() {
+                    continue;
+                }
+                if packed_work {
+                    let released = block.release_body(reserve);
+                    debug_assert!(
+                        released,
+                        "release safety checked every recorded fragment"
+                    );
+                }
+                if let Some(max_cells) = geometry_max {
+                    let converted = block.release_geometry(reserve, max_cells);
+                    debug_assert!(
+                        converted,
+                        "release safety checked every recorded fragment"
+                    );
+                }
             }
+        }
+        if packed_work || cache_work {
+            self.cache.forget(check.made);
         }
         WindowOutcome::Applied
     }
@@ -146,11 +161,26 @@ impl LineStore {
         reserve: Reserve,
         protected: ProtectedTail,
     ) -> Result<ReleaseReady, ReleaseRefusal> {
+        let check = self.release_check(reserve, protected)?;
+        let max_cells = check.geometry?;
+        Ok(ReleaseReady {
+            made: check.made,
+            max_cells,
+        })
+    }
+
+    fn release_check(
+        &self,
+        reserve: Reserve,
+        protected: ProtectedTail,
+    ) -> Result<ReleaseCheck, ReleaseRefusal> {
         if self.pending.is_some() {
             return Err(ReleaseRefusal::Pending);
         }
         let mut identity = None;
-        let mut max_cells = 0u32;
+        let mut geometry = Ok(0u32);
+        let mut has_packed_body = false;
+        let mut has_lines_geometry = false;
         for block in &self.blocks {
             let Some(descriptor) = block.recorded_descriptor(reserve) else {
                 continue;
@@ -186,32 +216,52 @@ impl LineStore {
             if clipped_end(self.clip, &self.blocks, block, block.end - 1).is_some() {
                 return Err(ReleaseRefusal::Clip);
             }
-            if !block.arrival_is_ones() {
-                return Err(ReleaseRefusal::Arrival);
-            }
-            if block.has_units() {
-                return Err(ReleaseRefusal::Unit);
-            }
-            if let Some(simple_max) = block.simple_max_cells() {
-                max_cells = max_cells.max(simple_max);
-                continue;
-            }
-            for index in block.front..block.end {
-                if block.rows(index) != 1 {
-                    return Err(ReleaseRefusal::Rows);
-                }
-                max_cells = max_cells.max(block.shape(index).cells());
+            has_packed_body |= !block.body_released();
+            has_lines_geometry |= block.simple_max_cells().is_none();
+            if let Ok(max_cells) = geometry {
+                geometry = match geometry_ready(block) {
+                    Ok(block_max) => Ok(max_cells.max(block_max)),
+                    Err(refusal) => Err(refusal),
+                };
             }
         }
         let Some((made, _)) = identity else {
             return Err(ReleaseRefusal::Missing);
         };
-        let max_cells_usize = usize::try_from(max_cells).map_err(|_| ReleaseRefusal::Width)?;
-        if max_cells_usize > self.width {
-            return Err(ReleaseRefusal::Width);
-        }
-        Ok(ReleaseReady { made, max_cells })
+        let geometry = match geometry {
+            Ok(max_cells) => match usize::try_from(max_cells) {
+                Ok(max_cells) if max_cells <= self.width => Ok(max_cells),
+                _ => Err(ReleaseRefusal::Width),
+            },
+            Err(refusal) => Err(refusal),
+        };
+        Ok(ReleaseCheck {
+            made,
+            geometry,
+            has_packed_body,
+            has_lines_geometry,
+        })
     }
+}
+
+fn geometry_ready(block: &Block) -> Result<u32, ReleaseRefusal> {
+    if !block.arrival_is_ones() {
+        return Err(ReleaseRefusal::Arrival);
+    }
+    if block.has_units() {
+        return Err(ReleaseRefusal::Unit);
+    }
+    if let Some(simple_max) = block.simple_max_cells() {
+        return Ok(simple_max);
+    }
+    let mut max_cells = 0u32;
+    for index in block.front..block.end {
+        if block.rows(index) != 1 {
+            return Err(ReleaseRefusal::Rows);
+        }
+        max_cells = max_cells.max(block.shape(index).cells());
+    }
+    Ok(max_cells)
 }
 
 fn release_outcome(refusal: ReleaseRefusal) -> WindowOutcome {
