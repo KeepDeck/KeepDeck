@@ -23,7 +23,7 @@ use crate::{
     Changes, Colors, CursorShape, CursorState, Fact, Finished, LineNo, LineText, Modes, MouseEvent,
     Need, PackJob, PackOutcome, Packed, Palette, ProtectedTail, ReadAvailability, ReadFinish,
     ReadJob, ReadKind, ReadOutcome, Receipt, Refusal, RenderView, Reserve, RowId, SpillJob,
-    SpillOutcome, Toward, Wheel,
+    SpillOutcome, Toward, Wheel, WindowAction, WindowOutcome,
 };
 
 /// What the emulator starts with.
@@ -253,6 +253,23 @@ impl VtEmulator {
             .buffers
             .main()
             .protected_tail_at(width.max(1), rows)
+    }
+
+    /// Applies one owner-chosen memory-window action when `rows` displayed
+    /// history rows still have `expected` as their protected tail at the
+    /// store's width. Defers on an open frame, active job, displayed prefix,
+    /// unavailable exact geometry or unsettled width; stale decisions change
+    /// nothing.
+    pub fn apply_window(
+        &mut self,
+        action: WindowAction,
+        rows: usize,
+        expected: ProtectedTail,
+    ) -> WindowOutcome {
+        self.state
+            .buffers
+            .main_mut()
+            .apply_window(action, rows, expected)
     }
 
     /// The shown screen as a view `width` wide reads it.

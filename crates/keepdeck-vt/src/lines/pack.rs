@@ -244,6 +244,15 @@ impl Cache {
         });
     }
 
+    /// Whether shapes for block `made` are resident, without touching the
+    /// geometry cache's recency.
+    pub(super) fn has_shapes(&self, made: u64) -> bool {
+        self.protected
+            .as_ref()
+            .is_some_and(|protected| protected.made == made)
+            || self.geometry.iter().any(|entry| entry.made == made)
+    }
+
     /// Verified shapes for block `made`, from the protected body-shape pair
     /// when it is that record or from the bounded geometry cache.
     pub(super) fn shapes(&self, made: u64) -> Option<&[Shape]> {

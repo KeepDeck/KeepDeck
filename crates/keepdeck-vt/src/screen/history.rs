@@ -13,7 +13,7 @@ use super::{exact_store, Screen};
 use crate::lines::{
     given_len, Closed, Finished, LineStore, LineText, Need, ProtectedTail, Pulled, ReadAvailability,
     ReadJob, ReadKind, ReadFinish, ReadOutcome, Receipt, Refusal, Reserve, Scratch, SpillJob,
-    SpillOutcome, PIECE,
+    SpillOutcome, WindowAction, WindowOutcome, PIECE,
 };
 use crate::record::{GeometryDone, ReadDone};
 use crate::{Cell, LineNo, PackJob, PackOutcome, Packed, Row, RowId, ShownRow, Toward};
@@ -433,6 +433,25 @@ impl Screen {
             Some(store) => store.protected_tail(width.max(1), rows),
             None => Ok(ProtectedTail::Between { first: None }),
         }
+    }
+
+    /// Applies one owner-chosen release or trim at the store's current width
+    /// when `rows` displayed history rows still have `expected` as their
+    /// protected tail. A width not yet committed to the store defers.
+    pub(crate) fn apply_window(
+        &mut self,
+        action: WindowAction,
+        rows: usize,
+        expected: ProtectedTail,
+    ) -> WindowOutcome {
+        let cols = self.cols;
+        let Some(store) = &mut self.store else {
+            return WindowOutcome::Deferred;
+        };
+        if cols != store.width() {
+            return WindowOutcome::Deferred;
+        }
+        store.apply_window(action, rows, expected)
     }
 
     /// The number the alternate buffer's first row takes.

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::super::{LineNo, Need};
-use super::LineStore;
+use super::{clipped_end, shown, LineStore, Reserve};
 
 /// Where the protected fresh history tail begins for a requested number of
 /// displayed history rows at a width.
@@ -32,6 +32,115 @@ impl ProtectedTail {
     /// whole.
     pub fn crosses_block(&self) -> bool {
         matches!(self, Self::Crossing { .. })
+    }
+}
+
+/// One memory-window action chosen by the owner of the protected tail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowAction {
+    /// Release the resident bytes of `reserve`'s already written body and
+    /// the geometry headers that can be compressed for it.
+    Release { reserve: Reserve },
+    /// Drop the held prefix through `through`, inclusive, after the policy
+    /// explicitly chose a trim. VT never chooses a trim by itself.
+    Trim { through: LineNo },
+}
+
+/// What applying a [`WindowAction`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowOutcome {
+    /// The action changed memory as asked.
+    Applied,
+    /// The action cannot run now; nothing changed. Retry only after a new
+    /// event (a held job ends, the frame closes, geometry is prepared, or
+    /// the width is settled).
+    Deferred,
+    /// The action no longer matches the held record, prefix or protected
+    /// boundary; nothing changed.
+    Stale,
+}
+
+impl LineStore {
+    /// Applies one owner-chosen window action when `rows` displayed history
+    /// rows still have the boundary `expected` at the store's own width.
+    /// Rechecks all states before changing anything.
+    pub(crate) fn apply_window(
+        &mut self,
+        action: WindowAction,
+        rows: usize,
+        expected: ProtectedTail,
+    ) -> WindowOutcome {
+        if self.pending.is_some() {
+            return WindowOutcome::Deferred;
+        }
+        let current = match self.protected_tail(self.width, rows) {
+            Ok(current) => current,
+            Err(_) => return WindowOutcome::Deferred,
+        };
+        if current != expected {
+            return WindowOutcome::Stale;
+        }
+        match action {
+            WindowAction::Release { reserve } => self.release_recorded(reserve, current),
+            WindowAction::Trim { through } => self.trim_prefix(through, current),
+        }
+    }
+
+    fn trim_prefix(&mut self, through: LineNo, protected: ProtectedTail) -> WindowOutcome {
+        let Some(first) = self.first() else {
+            return WindowOutcome::Stale;
+        };
+        if first > through.0 {
+            return WindowOutcome::Stale;
+        }
+        if protected
+            .first()
+            .is_some_and(|protected_first| through.0 >= protected_first.0)
+        {
+            return WindowOutcome::Stale;
+        }
+
+        for block in &self.blocks {
+            if block.number(block.front) > through.0 {
+                break;
+            }
+            if shown(block, &self.windows) {
+                return WindowOutcome::Deferred;
+            }
+            if self
+                .spill
+                .as_ref()
+                .is_some_and(|spill| spill.made() == block.made)
+                || self
+                    .read
+                    .as_ref()
+                    .is_some_and(|read| read.made() == block.made)
+            {
+                return WindowOutcome::Deferred;
+            }
+            if block
+                .simple_max_cells()
+                .is_some_and(|max_cells| self.width < max_cells as usize)
+                && !self.cache.has_shapes(block.made)
+            {
+                return WindowOutcome::Deferred;
+            }
+            if self.clip.is_some() {
+                for index in block.front..block.end {
+                    if block.number(index) > through.0 {
+                        break;
+                    }
+                    if clipped_end(self.clip, &self.blocks, block, index).is_some() {
+                        return WindowOutcome::Deferred;
+                    }
+                }
+            }
+        }
+
+        while self.first().is_some_and(|first| first <= through.0) {
+            self.evict();
+        }
+        WindowOutcome::Applied
     }
 }
 

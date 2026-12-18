@@ -30,7 +30,7 @@ pub use spill::{
     Finished, ReadAvailability, ReadFinish, ReadJob, ReadKind, ReadOutcome, Receipt, Refusal,
     Reserve, SpillJob, SpillOutcome,
 };
-pub use window::ProtectedTail;
+pub use window::{ProtectedTail, WindowAction, WindowOutcome};
 use spill::{Read, Spill};
 
 enum Line<'a> {
@@ -218,6 +218,10 @@ impl LineStore {
 
     pub(crate) fn limit(&self) -> usize {
         self.limit
+    }
+
+    pub(crate) fn width(&self) -> usize {
+        self.width
     }
 
     /// A new limit: a lower one is applied by the caller's `fit`; a higher

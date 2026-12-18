@@ -250,6 +250,10 @@ impl Spill {
     pub(super) fn is_on(&self, made: u64, reserve: Reserve) -> bool {
         self.identity.is_on(made, reserve)
     }
+
+    pub(super) fn made(&self) -> u64 {
+        self.identity.made
+    }
 }
 
 pub(super) struct Read {
@@ -260,10 +264,7 @@ impl Read {
     pub(super) fn is_on(&self, made: u64, reserve: Reserve) -> bool {
         self.identity.is_on(made, reserve)
     }
-}
 
-#[cfg(test)]
-impl Spill {
     pub(super) fn made(&self) -> u64 {
         self.identity.made
     }

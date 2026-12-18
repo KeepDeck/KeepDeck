@@ -1,5 +1,6 @@
+use super::super::LineNo;
 use super::spill::{keep_boundary, KeepBoundary};
-use super::{clipped_end, shown, LineStore, Reserve};
+use super::{clipped_end, shown, LineStore, ProtectedTail, Reserve, WindowOutcome};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ReleaseReady {
@@ -32,17 +33,63 @@ impl LineStore {
         keep: usize,
     ) -> Result<ReleaseReady, ReleaseRefusal> {
         let ready = self.check_release(reserve, keep)?;
+        if !self.release_bodies(reserve, ready.made) {
+            return Err(ReleaseRefusal::Missing);
+        }
+        Ok(ready)
+    }
+
+    fn release_bodies(&mut self, reserve: Reserve, made: u64) -> bool {
         let mut released = false;
         for block in &mut self.blocks {
             if block.release_body(reserve) {
                 released = true;
             }
         }
-        if !released {
-            return Err(ReleaseRefusal::Missing);
+        if released {
+            self.cache.forget(made);
         }
-        self.cache.forget(ready.made);
-        Ok(ready)
+        released
+    }
+
+    pub(super) fn release_recorded(
+        &mut self,
+        reserve: Reserve,
+        protected: ProtectedTail,
+    ) -> WindowOutcome {
+        let ready = match self.check_release_protected(reserve, protected) {
+            Ok(ready) => ready,
+            Err(refusal) => return release_outcome(refusal),
+        };
+        let released_body = self
+            .blocks
+            .iter()
+            .filter(|block| block.recorded_descriptor(reserve).is_some())
+            .any(|block| !block.body_released());
+        let released_geometry = self
+            .blocks
+            .iter()
+            .filter(|block| block.recorded_descriptor(reserve).is_some())
+            .any(|block| block.simple_max_cells().is_none());
+        if !released_body
+            && !released_geometry
+            && self.cache.get(ready.made).is_none()
+        {
+            return WindowOutcome::Stale;
+        }
+        if !self.release_bodies(reserve, ready.made) {
+            return WindowOutcome::Stale;
+        }
+        for block in &mut self.blocks {
+            if block.recorded_descriptor(reserve).is_some() {
+                let converted = block.release_geometry(reserve, ready.max_cells);
+                debug_assert!(
+                    converted,
+                    "release readiness checked every recorded fragment"
+                );
+            }
+        }
+        WindowOutcome::Applied
     }
 
     #[allow(dead_code)]
@@ -79,10 +126,29 @@ impl LineStore {
         reserve: Reserve,
         keep: usize,
     ) -> Result<ReleaseReady, ReleaseRefusal> {
+        self.check_release_protected(reserve, self.keep_tail(keep))
+    }
+
+    fn keep_tail(&self, keep: usize) -> ProtectedTail {
+        match keep_boundary(self, keep) {
+            KeepBoundary::Closed => ProtectedTail::Between {
+                first: self.first().map(LineNo),
+            },
+            KeepBoundary::All => ProtectedTail::Between { first: None },
+            KeepBoundary::Before(boundary) => ProtectedTail::Between {
+                first: Some(LineNo(boundary)),
+            },
+        }
+    }
+
+    fn check_release_protected(
+        &self,
+        reserve: Reserve,
+        protected: ProtectedTail,
+    ) -> Result<ReleaseReady, ReleaseRefusal> {
         if self.pending.is_some() {
             return Err(ReleaseRefusal::Pending);
         }
-        let boundary = keep_boundary(self, keep);
         let mut identity = None;
         let mut max_cells = 0u32;
         for block in &self.blocks {
@@ -108,11 +174,10 @@ impl LineStore {
             {
                 return Err(ReleaseRefusal::ReadActive);
             }
-            if match boundary {
-                KeepBoundary::Closed => true,
-                KeepBoundary::All => false,
-                KeepBoundary::Before(boundary) => block.end_number() > boundary,
-            } {
+            if protected
+                .first()
+                .is_some_and(|first| block.end_number() > first.0)
+            {
                 return Err(ReleaseRefusal::Keep);
             }
             if shown(block, &self.windows) {
@@ -146,6 +211,15 @@ impl LineStore {
             return Err(ReleaseRefusal::Width);
         }
         Ok(ReleaseReady { made, max_cells })
+    }
+}
+
+fn release_outcome(refusal: ReleaseRefusal) -> WindowOutcome {
+    match refusal {
+        ReleaseRefusal::Missing | ReleaseRefusal::Inconsistent | ReleaseRefusal::Keep => {
+            WindowOutcome::Stale
+        }
+        _ => WindowOutcome::Deferred,
     }
 }
 
