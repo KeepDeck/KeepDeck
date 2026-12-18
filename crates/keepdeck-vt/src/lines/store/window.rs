@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 
-use super::super::block::Block;
 use super::super::{LineNo, Need};
 use super::LineStore;
 
@@ -56,8 +55,7 @@ impl LineStore {
         let mut selected = None;
         let mut crossing = false;
         for at in (0..self.blocks.len()).rev() {
-            let block = &self.blocks[at];
-            let block_rows = self.display_rows(block, width)?;
+            let block_rows = self.display_rows(at, width)?;
             let next = counted.saturating_add(block_rows);
             if next >= requested {
                 selected = Some(at);
@@ -83,9 +81,23 @@ impl LineStore {
         }
     }
 
-    /// The displayed rows of one held block at `width`, reading forms or
-    /// body through the cache where exact geometry requires them.
-    fn display_rows(&self, block: &Block, width: usize) -> Result<u64, Need> {
+    /// The displayed rows of held block `at` at `width`, reading forms or
+    /// body through the cache only when exact layout requires them. At the
+    /// store's width, held rows are already exact for every block except a
+    /// head whose trimmed rows are still deferred.
+    fn display_rows(&self, at: usize, width: usize) -> Result<u64, Need> {
+        let block = &self.blocks[at];
+        if width == self.width {
+            if at == 0
+                && self
+                    .trimmed
+                    .as_ref()
+                    .is_some_and(|trimmed| trimmed.made == block.made)
+            {
+                return self.count_block(block, width);
+            }
+            return Ok(block.rows);
+        }
         if let Some(rows) = block.counted(width) {
             return Ok(rows);
         }
@@ -93,8 +105,6 @@ impl LineStore {
             if width >= max_cells as usize {
                 return Ok((block.end - block.front) as u64);
             }
-        } else if width == self.width {
-            return Ok(block.rows);
         }
         self.count_block(block, width)
     }
