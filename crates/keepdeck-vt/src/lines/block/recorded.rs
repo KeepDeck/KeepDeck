@@ -252,12 +252,26 @@ impl Held {
         }
     }
 
-    pub(super) fn has_units(&self, front: usize, end: usize) -> bool {
+    pub(super) fn unit(&self, index: usize) -> bool {
         match &self.lines {
-            HeldLines::Lines(lines) => lines[self.offset(front)..self.offset(end)]
-                .iter()
-                .any(|line| line.shape.has_unit()),
+            HeldLines::Lines(lines) => lines[self.offset(index)].shape.has_unit(),
             HeldLines::Simple { .. } => false,
+        }
+    }
+
+    pub(super) fn unit_count(&self, first: usize, last: usize) -> usize {
+        match &self.lines {
+            HeldLines::Lines(lines) => (first..last)
+                .filter(|&index| lines[self.offset(index)].shape.has_unit())
+                .count(),
+            HeldLines::Simple { .. } => 0,
+        }
+    }
+
+    pub(super) fn packed(&self) -> Option<&Arc<Packed>> {
+        match &self.body {
+            HeldBody::Packed(packed) => Some(packed),
+            HeldBody::Released => None,
         }
     }
 

@@ -13,7 +13,8 @@ use super::{exact_store, Screen};
 use crate::lines::{
     given_len, Closed, Finished, LineStore, LineText, Need, ProtectedTail, Pulled, ReadAvailability,
     ReadJob, ReadKind, ReadFinish, ReadOutcome, Receipt, Refusal, Reserve, Scratch, SpillJob,
-    SpillOutcome, WindowAction, WindowOutcome, PIECE,
+    SpillOutcome, WindowAction, WindowBoundary, WindowFacts, WindowOutcome, WindowWriteState,
+    PIECE,
 };
 use crate::record::{GeometryDone, ReadDone};
 use crate::{Cell, LineNo, PackJob, PackOutcome, Packed, Row, RowId, ShownRow, Toward};
@@ -452,6 +453,24 @@ impl Screen {
             return WindowOutcome::Deferred;
         }
         store.apply_window(action, rows, expected)
+    }
+
+    /// Builds the window policy's facts at the store's agreed width.
+    pub(crate) fn window_facts(&self, rows: usize) -> WindowFacts {
+        let Some(store) = &self.store else {
+            return WindowFacts {
+                boundary: WindowBoundary::NotReady,
+                write: WindowWriteState::Unavailable,
+                bodies: Vec::new(),
+            };
+        };
+        let mut facts = store.window_facts(rows);
+        if self.cols != store.width()
+            && !matches!(facts.boundary, WindowBoundary::FrameOpen)
+        {
+            facts.boundary = WindowBoundary::NotReady;
+        }
+        facts
     }
 
     /// The number the alternate buffer's first row takes.

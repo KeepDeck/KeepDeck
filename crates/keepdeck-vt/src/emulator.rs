@@ -23,7 +23,7 @@ use crate::{
     Changes, Colors, CursorShape, CursorState, Fact, Finished, LineNo, LineText, Modes, MouseEvent,
     Need, PackJob, PackOutcome, Packed, Palette, ProtectedTail, ReadAvailability, ReadFinish,
     ReadJob, ReadKind, ReadOutcome, Receipt, Refusal, RenderView, Reserve, RowId, SpillJob,
-    SpillOutcome, Toward, Wheel, WindowAction, WindowOutcome,
+    SpillOutcome, Toward, Wheel, WindowAction, WindowFacts, WindowOutcome,
 };
 
 /// What the emulator starts with.
@@ -272,6 +272,14 @@ impl VtEmulator {
             .buffers
             .main_mut()
             .apply_window(action, rows, expected)
+    }
+
+    /// Gathers one Pane's window-policy facts at the store's agreed width:
+    /// boundary readiness, open frame, the write slot and every resident
+    /// compressed body with its intervals, holds and executability. Does not
+    /// copy or unpack bodies, walk lines, read disk or make a decision.
+    pub fn window_facts(&self, rows: usize) -> WindowFacts {
+        self.state.buffers.main().window_facts(rows)
     }
 
     /// The shown screen as a view `width` wide reads it.

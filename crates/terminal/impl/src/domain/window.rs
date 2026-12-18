@@ -25,7 +25,9 @@
 
 use std::collections::BTreeMap;
 
-use keepdeck_vt::{LineNo, ProtectedTail};
+use keepdeck_vt::{
+    LineNo, ProtectedTail, WindowBodyState, WindowBoundary, WindowWriteState,
+};
 
 /// Starting allowance for compressed bodies waiting outside the protected
 /// window, per Pane. One body accepted into a write attempt may temporarily
@@ -234,6 +236,50 @@ impl Facts {
         }
     }
 
+    /// Translates one Pane's gathered VT window facts into domain input.
+    pub fn from_vt(facts: keepdeck_vt::WindowFacts) -> Self {
+        let boundary = match facts.boundary {
+            WindowBoundary::Ready(tail) => Boundary::Ready(tail),
+            WindowBoundary::NotReady => Boundary::NotReady,
+            WindowBoundary::FrameOpen => Boundary::FrameOpen,
+        };
+        let write = match facts.write {
+            WindowWriteState::Ready => WriteState::Ready,
+            WindowWriteState::Busy(id) => WriteState::Busy(BodyId(id)),
+            WindowWriteState::Unavailable => WriteState::Unavailable,
+        };
+        let bodies = facts
+            .bodies
+            .into_iter()
+            .map(|body| Body {
+                id: BodyId(body.id),
+                bytes: body.bytes,
+                state: match body.state {
+                    WindowBodyState::Unwritten => BodyState::Unwritten,
+                    WindowBodyState::TooLarge => BodyState::TooLarge,
+                    WindowBodyState::Written => BodyState::Written,
+                },
+                refs: body
+                    .refs
+                    .into_iter()
+                    .map(|line| LineRef {
+                        first: line.first,
+                        last: line.last,
+                    })
+                    .collect(),
+                retained: body.retained,
+                executable: body.executable,
+            })
+            .collect::<Vec<_>>();
+        let bodies = Bodies::from_bodies(bodies)
+            .expect("VT window facts hold one state per body identity");
+        Self {
+            boundary,
+            write,
+            bodies,
+        }
+    }
+
     /// Exact memory classification for a ready boundary. `None` when the
     /// boundary is not ready or a frame is open.
     pub fn memory(&self) -> Option<Memory> {
@@ -264,6 +310,12 @@ impl Facts {
             protected,
             limit: MAX_BEYOND_WINDOW_BYTES,
         })
+    }
+}
+
+impl From<keepdeck_vt::WindowFacts> for Facts {
+    fn from(facts: keepdeck_vt::WindowFacts) -> Self {
+        Self::from_vt(facts)
     }
 }
 

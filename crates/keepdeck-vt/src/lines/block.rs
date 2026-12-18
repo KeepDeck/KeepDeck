@@ -126,6 +126,8 @@ pub(super) struct Block {
     pack_skipped: bool,
     /// The held lines' rows at the store's width.
     pub(super) rows: u64,
+    /// How many held lines hold a unit.
+    unit_lines: usize,
     /// Their rows at one other width, as last counted.
     pub(super) other: Option<Counted>,
 }
@@ -156,6 +158,7 @@ impl Block {
             refused: false,
             pack_skipped: false,
             rows: 0,
+            unit_lines: 0,
             other: None,
         }
     }
@@ -216,12 +219,47 @@ impl Block {
     }
 
     pub(super) fn release_geometry(&mut self, reserve: Reserve, max_cells: u32) -> bool {
-        match &mut self.content {
+        let converted = match &mut self.content {
             Content::Recorded { index, held } if index.recorded.reserve == reserve => {
                 held.release_geometry(max_cells)
             }
             _ => false,
+        };
+        if converted {
+            self.unit_lines = 0;
         }
+        converted
+    }
+
+    /// Whether this block's body bytes as returned by `packed_body` are
+    /// available.
+    pub(super) fn packed_body(&self) -> Option<&Arc<Packed>> {
+        match &self.content {
+            Content::Plain {
+                body: Body::Packed(packed),
+                ..
+            } => Some(packed),
+            Content::Recorded { held, .. } => held.packed(),
+            _ => None,
+        }
+    }
+
+    fn unit_at(&self, index: usize) -> bool {
+        match &self.content {
+            Content::Plain { headers, .. } => headers[index].shape().has_unit(),
+            Content::Recorded { held, .. } => held.unit(index),
+        }
+    }
+
+    /// Recomputes the held unit-line count after the held range changed.
+    pub(super) fn refresh_units(&mut self) {
+        self.unit_lines = match &self.content {
+            Content::Plain { headers, .. } => headers[self.front..self.end]
+                .iter()
+                .filter(|header| header.shape().has_unit())
+                .count(),
+            Content::Recorded { held, .. } => held.unit_count(self.front, self.end),
+        };
     }
 
     pub(super) fn simple_max_cells(&self) -> Option<u32> {
@@ -302,7 +340,7 @@ impl Block {
         }
     }
 
-    #[cfg(test)]
+    /// Whether this block was permanently refused for spilling.
     pub(super) fn refused(&self) -> bool {
         self.refused
     }
@@ -358,7 +396,7 @@ impl Block {
             unreachable!("a recorded block yields at least one fragment");
         };
         let mut fragments = Vec::with_capacity(ranges.len());
-        let make = |index: Arc<Index>, held: Held, range: &Range<usize>| Self {
+        let make = |index: Arc<Index>, held: Held, range: &Range<usize>, units: usize| Self {
             base,
             made,
             out,
@@ -368,16 +406,25 @@ impl Block {
             refused,
             pack_skipped: false,
             rows: 0,
+            unit_lines: units,
             other: None,
         };
         for range in rest {
+            let units = held.unit_count(range.start, range.end);
             fragments.push(make(
                 Arc::clone(&index),
                 held.slice(range.start, range.end),
                 range,
+                units,
             ));
         }
-        fragments.push(make(index, held.into_slice(last.start, last.end), last));
+        let units = held.unit_count(last.start, last.end);
+        fragments.push(make(
+            index,
+            held.into_slice(last.start, last.end),
+            last,
+            units,
+        ));
         fragments
     }
 
@@ -489,9 +536,13 @@ impl Block {
             };
             (header, full)
         };
+        let unit = header.shape().has_unit();
         let rows = u64::from(header.rows);
         let arrival = header.arrival;
         self.hold(header);
+        if unit {
+            self.unit_lines += 1;
+        }
         if full {
             self.close();
         }
@@ -568,9 +619,13 @@ impl Block {
 
     /// Drops the oldest held line, returning its rows and arrival.
     pub(super) fn drop_front(&mut self) -> (u64, u32) {
+        let unit = self.unit_at(self.front);
         let rows = u64::from(self.rows(self.front));
         let arrival = self.arrival(self.front);
         self.front += 1;
+        if unit {
+            self.unit_lines -= 1;
+        }
         self.rows -= rows;
         (rows, arrival)
     }
@@ -585,8 +640,12 @@ impl Block {
     /// already known.
     pub(super) fn drop_back_with_rows(&mut self, rows: u32) -> (u64, u32) {
         let index = self.end - 1;
+        let unit = self.unit_at(index);
         let arrival = self.arrival(index);
         self.end -= 1;
+        if unit {
+            self.unit_lines -= 1;
+        }
         self.rows -= u64::from(rows);
         self.trim_open();
         self.other = None;
@@ -659,12 +718,7 @@ impl Block {
 
     /// Whether a held line in `self.front..self.end` holds a unit.
     pub(super) fn has_units(&self) -> bool {
-        match &self.content {
-            Content::Plain { headers, .. } => headers[self.front..self.end]
-                .iter()
-                .any(|header| header.shape().has_unit()),
-            Content::Recorded { held, .. } => held.has_units(self.front, self.end),
-        }
+        self.unit_lines > 0
     }
 
     /// Closes the block if it is open, keeping only its held headers.

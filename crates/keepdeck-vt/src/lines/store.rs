@@ -26,11 +26,15 @@ mod release;
 mod spill;
 mod width;
 mod window;
+mod window_facts;
 pub use spill::{
     Finished, ReadAvailability, ReadFinish, ReadJob, ReadKind, ReadOutcome, Receipt, Refusal,
     Reserve, SpillJob, SpillOutcome,
 };
 pub use window::{ProtectedTail, WindowAction, WindowOutcome};
+pub use window_facts::{
+    WindowBody, WindowBodyState, WindowBoundary, WindowFacts, WindowLineRef, WindowWriteState,
+};
 use spill::{Read, Spill};
 
 enum Line<'a> {
@@ -103,6 +107,9 @@ pub(crate) struct LineStore {
     cache: Cache,
     /// The one spill job in flight, if any.
     spill: Option<Spill>,
+    /// Whether `spill` holds one actually accepted write attempt whose job
+    /// was issued, rather than an attempt waiting for its refusal.
+    spill_accepted: bool,
     /// The one read job in flight, if any.
     read: Option<Read>,
     /// Accepted records whose last held fragment has left, once each.
@@ -208,6 +215,7 @@ impl LineStore {
             windows: Vec::new(),
             cache: Cache::default(),
             spill: None,
+            spill_accepted: false,
             read: None,
             released_records: Vec::new(),
             attempt: 0,
@@ -915,6 +923,7 @@ impl LineStore {
                 block.front += first_offset;
                 block.end -= lines_len - 1 - last_offset;
                 block.trim_open();
+                block.refresh_units();
                 self.adopt(block);
                 continue;
             }

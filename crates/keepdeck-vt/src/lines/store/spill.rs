@@ -335,7 +335,11 @@ fn claim_identity<T>(
 
 impl LineStore {
     fn claim(&mut self, identity: &Attempt) -> bool {
-        claim_identity(&mut self.spill, *identity, |spill| spill.identity)
+        let claimed = claim_identity(&mut self.spill, *identity, |spill| spill.identity);
+        if claimed {
+            self.spill_accepted = false;
+        }
+        claimed
     }
 
     /// One non-blocking attempt to take a packed block for spilling, asking
@@ -391,6 +395,7 @@ impl LineStore {
                 };
                 let refusal = Refusal::new(&job, error);
                 self.spill = Some(Spill { identity });
+                self.spill_accepted = false;
                 return SpillOutcome::Refused(refusal);
             }
         };
@@ -411,6 +416,7 @@ impl LineStore {
             reserve,
         };
         self.spill = Some(Spill { identity });
+        self.spill_accepted = true;
         SpillOutcome::Issued {
             job: SpillJob {
                 identity,
@@ -439,6 +445,7 @@ impl LineStore {
         let (geometry, packed) = block.spill_parts()?;
         let identity = next_attempt(&mut self.attempt, made, reserve)?;
         self.spill = Some(Spill { identity });
+        self.spill_accepted = true;
         Some(SpillJob {
             identity,
             base,

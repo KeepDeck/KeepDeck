@@ -1,6 +1,6 @@
 //! The protected fresh history tail boundary.
 
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 use super::super::{LineNo, Need};
 use super::{shown, LineStore, Reserve};
@@ -225,29 +225,23 @@ impl LineStore {
     /// suffix from `first` onward.
     fn record_fragment_start(&self, first: usize) -> usize {
         let mut first = first;
-        let mut records: BTreeSet<u64> = self
+        let mut records: HashSet<u64> = self
             .blocks
             .iter()
             .skip(first)
             .map(|block| block.made)
             .collect();
-        loop {
-            let Some(earlier) = self
-                .blocks
-                .iter()
-                .take(first)
-                .position(|block| records.contains(&block.made))
-            else {
-                return first;
-            };
-            records.extend(
-                self.blocks
-                    .iter()
-                    .skip(earlier)
-                    .take(first - earlier)
-                    .map(|block| block.made),
-            );
-            first = earlier;
+        let mut pending = Vec::new();
+        let mut at = first;
+        while at > 0 {
+            at -= 1;
+            let made = self.blocks[at].made;
+            pending.push(made);
+            if records.contains(&made) {
+                records.extend(pending.drain(..));
+                first = at;
+            }
         }
+        first
     }
 }
