@@ -24,10 +24,17 @@ use crate::infrastructure::spill_file::{
 
 pub(super) struct SpillDirs {
     entries: BTreeMap<Sender, Entry>,
-    /// Records whose removal this worker has already confirmed.
-    confirmed_removed: BTreeSet<(u64, u64, u64)>,
-    /// Records whose removal this worker requested and still awaits.
-    pending_removed: BTreeSet<(u64, u64, u64)>,
+    /// Removal bookkeeping scoped to each still-open pair and cleared when
+    /// that pair closes.
+    removals: BTreeMap<Sender, Removals>,
+}
+
+#[derive(Default)]
+struct Removals {
+    /// Full Reserves whose removal was requested and awaits confirmation.
+    pending: BTreeSet<(u64, u64, u64)>,
+    /// Successful removals whose one expected repeat may still arrive.
+    confirmed: BTreeSet<(u64, u64, u64)>,
 }
 
 enum Entry {
@@ -46,8 +53,7 @@ impl SpillDirs {
     pub(super) fn new() -> Self {
         Self {
             entries: BTreeMap::new(),
-            confirmed_removed: BTreeSet::new(),
-            pending_removed: BTreeSet::new(),
+            removals: BTreeMap::new(),
         }
     }
 
@@ -94,9 +100,7 @@ impl SpillDirs {
     ) -> Result<(), WriteError> {
         match result {
             Ok(()) => {
-                let key = reserve_key(reserve);
-                self.confirmed_removed.remove(&key);
-                self.pending_removed.remove(&key);
+                self.clear_removal(sender, reserve);
                 Ok(())
             }
             Err(WriteError::Leftover {
@@ -106,9 +110,7 @@ impl SpillDirs {
             }) => {
                 // The owner registered the actual bytes before returning
                 // Leftover, including when zero bytes reached the file.
-                let key = reserve_key(reserve);
-                self.confirmed_removed.remove(&key);
-                self.pending_removed.remove(&key);
+                self.clear_removal(sender, reserve);
                 let _ = self.remove(sender, reserve);
                 Err(WriteError::Leftover {
                     write,
@@ -133,12 +135,15 @@ impl SpillDirs {
 
     /// Removes one record from an open directory through the same owner.
     /// A confirmed repeat of this worker's own successful deletion returns
-    /// `Removed`; an unknown or foreign record still reports `WrongRecord`.
+    /// `Removed` once; an unknown or foreign record still reports
+    /// `WrongRecord`.
     #[allow(dead_code)]
     pub(super) fn remove(&mut self, sender: Sender, reserve: Reserve) -> Result<Removal, Error> {
         let key = reserve_key(reserve);
-        if self.confirmed_removed.contains(&key) {
-            return Ok(Removal::Removed);
+        if let Some(state) = self.removals.get_mut(&sender) {
+            if state.confirmed.remove(&key) {
+                return Ok(Removal::Removed);
+            }
         }
         let result = match self.entries.get_mut(&sender) {
             Some(Entry::Open(dir)) => dir.remove(reserve),
@@ -146,37 +151,60 @@ impl SpillDirs {
         };
         match result {
             Ok(Removal::Removed) => {
-                self.pending_removed.remove(&key);
-                self.confirmed_removed.insert(key);
+                let state = self.removals.entry(sender).or_default();
+                state.pending.remove(&key);
+                state.confirmed.insert(key);
                 Ok(Removal::Removed)
             }
             Ok(Removal::Deferred) => {
-                self.pending_removed.insert(key);
+                self.removals.entry(sender).or_default().pending.insert(key);
                 Ok(Removal::Deferred)
             }
             Ok(Removal::NotRequested) => Ok(Removal::NotRequested),
-            Err(Error::Record(record::Error::WrongRecord))
-                if self.pending_removed.contains(&key) =>
-            {
-                self.pending_removed.remove(&key);
-                self.confirmed_removed.insert(key);
-                Ok(Removal::Removed)
+            Err(Error::Record(record::Error::WrongRecord)) => {
+                if self
+                    .removals
+                    .get_mut(&sender)
+                    .is_some_and(|state| state.pending.remove(&key))
+                {
+                    Ok(Removal::Removed)
+                } else {
+                    Err(Error::Record(record::Error::WrongRecord))
+                }
             }
             Err(error) => Err(error),
         }
     }
 
-    /// Tells the registry that one held read for `sender` has ended. A close
+    /// Tells the registry that one held read for `sender` has ended and
+    /// carries its full-Reserve removal outcome. Confirming a pending
+    /// removal clears pending and keeps only its one expected repeat; a close
     /// waiting on holds retries once the last hold is gone, without waiting
     /// for another event.
     #[allow(dead_code)]
-    pub(super) fn operation_done(&mut self, sender: Sender) {
+    pub(super) fn operation_done(
+        &mut self,
+        sender: Sender,
+        reserve: Reserve,
+        removal: &Result<Removal, Error>,
+    ) {
+        if matches!(removal, Ok(Removal::Removed)) {
+            let key = reserve_key(reserve);
+            if let Some(state) = self.removals.get_mut(&sender) {
+                if state.pending.remove(&key) {
+                    state.confirmed.insert(key);
+                }
+            }
+        }
         self.retry_if_idle(sender);
     }
 
-    /// Stops new work for `sender` and closes its directory. A pair that was
-    /// never written becomes a closed marker without touching the filesystem.
+    /// Stops new work for `sender` and closes its directory. Removal
+    /// confirmations belong to the pair and are cleared here. A pair that
+    /// was never written becomes a closed marker without touching the
+    /// filesystem.
     pub(super) fn close(&mut self, sender: Sender) {
+        self.removals.remove(&sender);
         match self.entries.get(&sender) {
             None => {
                 self.entries.insert(sender, Entry::Closed);
@@ -190,6 +218,14 @@ impl SpillDirs {
             }
             Some(Entry::Closing(_)) => self.retry_if_idle(sender),
             Some(Entry::Retained(_)) | Some(Entry::Closed) => {}
+        }
+    }
+
+    fn clear_removal(&mut self, sender: Sender, reserve: Reserve) {
+        let key = reserve_key(reserve);
+        if let Some(state) = self.removals.get_mut(&sender) {
+            state.pending.remove(&key);
+            state.confirmed.remove(&key);
         }
     }
 
