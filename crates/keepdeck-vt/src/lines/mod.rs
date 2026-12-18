@@ -35,7 +35,8 @@ pub use line::{Cluster, GeometryLine, LineText};
 pub use pack::{pack, PackJob, PackOutcome, Packed};
 pub(crate) use store::{Closed, LineStore, Pulled};
 pub use store::{
-    Finished, ReadJob, ReadKind, ReadOutcome, Receipt, Refusal, Reserve, SpillJob, SpillOutcome,
+    Finished, ReadAvailability, ReadJob, ReadKind, ReadOutcome, Receipt, Refusal, Reserve,
+    SpillJob, SpillOutcome,
 };
 
 /// One held record whose body must be loaded before its lines can be read.

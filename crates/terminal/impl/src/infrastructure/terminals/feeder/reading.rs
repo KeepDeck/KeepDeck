@@ -1,0 +1,307 @@
+//! The feeder's history-read path: one coalesced [`Reads`] attempt at a time,
+//! joined to the VT read cell and the packer worker without duplicating the
+//! [`Reads`] machine's selection or priority rules. The VT cell and budget
+//! reservation are obtained together before the attempt is issued, and a
+//! started read is always finished once by its worker or its owner.
+
+use keepdeck_fsm::Next;
+use keepdeck_vt::{
+    Finished as VtFinished, ReadAvailability, ReadJob, ReadKind as VtReadKind,
+    ReadOutcome as VtReadOutcome,
+};
+
+use super::{Feeder, Flow, Inbound};
+use crate::domain::packing::Kind;
+use crate::domain::reads::{self, AttemptId, Choice, Effect, Event, Outcome, ReadKind};
+use crate::infrastructure::packer::{
+    ReadRequest, SpillReadData, SpillReadFailure, SpillReadResult,
+};
+
+/// What one attempt to join a chosen read need to VT produced.
+enum IssueStep {
+    /// A request is now queued or running on the worker.
+    Active,
+    /// The budget put the request in its wait queue; a Wake retries it.
+    Waiting,
+    /// VT temporarily could not issue a cell; Keep the needs for Ready, Wake
+    /// or a frame close to retry.
+    Temporary,
+    /// VT reported the record missing or invalid; fail its needs without
+    /// waiting.
+    Unavailable,
+    /// VT gave a job/reservation that was cleaned up without a running
+    /// attempt; do not spin retrying it now.
+    Lost,
+}
+
+impl Feeder {
+    /// Applies one consumer need/cancellation and tries to issue the current
+    /// read choice if no attempt is already running.
+    pub(super) fn read_event(&mut self, event: Event) -> Flow {
+        match event {
+            Event::Need { .. } | Event::Cancel { .. } => {
+                self.apply_read_event(event);
+                self.drive_reads();
+            }
+            _ => {}
+        }
+        Flow::On
+    }
+
+    /// Feeds one Started notification from the worker into [`Reads`].
+    pub(super) fn read_started(&mut self, attempt: AttemptId) -> Flow {
+        self.apply_read_event(Event::Started { attempt });
+        Flow::On
+    }
+
+    /// Applies one worker read result, frees or installs its VT cell as
+    /// required, and then tries the next waiting read.
+    pub(super) fn read_finished(&mut self, result: SpillReadResult) -> Flow {
+        self.finish_read_result(result);
+        self.drive_reads();
+        Flow::On
+    }
+
+    /// Drives at most one new read attempt whenever the [`Reads`] machine has
+    /// no issued attempt. VT temporary refusals preserve the current needs;
+    /// unavailable records fail their waiting needs and are removed by
+    /// [`Reads`], so one error is never retried in a loop.
+    pub(super) fn drive_reads(&mut self) {
+        loop {
+            if self.reads.attempt().is_some() {
+                return;
+            }
+            let Some(choice) = self.reads.choice() else {
+                self.withdraw_read_wait();
+                return;
+            };
+            match self.try_issue_read(choice) {
+                IssueStep::Active
+                | IssueStep::Waiting
+                | IssueStep::Temporary
+                | IssueStep::Lost => return,
+                IssueStep::Unavailable => {
+                    self.apply_read_event(Event::Unavailable {
+                        reserve: choice.reserve,
+                    });
+                }
+            }
+        }
+    }
+
+    fn apply_read_event(&mut self, event: Event) {
+        let Next { state, effects } = reads::update(&self.reads, event);
+        if let Some(state) = state {
+            self.reads = state;
+        }
+        for effect in effects {
+            self.carry_out_read(effect);
+        }
+    }
+
+    fn carry_out_read(&mut self, effect: Effect) {
+        match effect {
+            // Enqueue is carried out directly by try_issue_read, where the
+            // VT job and reservation just obtained are held together.
+            Effect::Enqueue { .. } => {}
+            Effect::Promote { attempt, .. } => {
+                self.packer.promote_read(self.sender, attempt);
+            }
+            Effect::Cancel { attempt } => {
+                if let Some(request) = self.packer.cancel_read(self.sender, attempt) {
+                    self.release_unrun_read(request);
+                    self.apply_read_event(Event::Finished {
+                        attempt,
+                        outcome: Outcome::Cancelled,
+                    });
+                }
+                // A started job cannot be cancelled by the queue; its worker
+                // result will finish this attempt exactly once.
+            }
+            // Recipient delivery of loaded/failed needs belongs to the UI and
+            // search consumers (stage 03); Reads has already removed needs.
+            Effect::Loaded { .. } | Effect::Failed { .. } => {}
+        }
+    }
+
+    fn withdraw_read_wait(&mut self) {
+        if self.read_waiting {
+            self.packer.withdraw(self.sender, Kind::Read);
+            self.read_waiting = false;
+        }
+    }
+
+    fn release_unrun_read(&mut self, request: ReadRequest) {
+        if let Some(screen) = &mut self.screen {
+            let _ = screen.cancel_read(request.job);
+        }
+        drop(request);
+    }
+
+    fn cancel_obtained_read(&mut self, job: ReadJob) {
+        if let Some(screen) = &mut self.screen {
+            let _ = screen.cancel_read(job);
+        }
+    }
+
+    fn try_issue_read(&mut self, choice: Choice) -> IssueStep {
+        if self.screen.is_none() {
+            self.withdraw_read_wait();
+            return IssueStep::Unavailable;
+        }
+        let vt_kind = match choice.kind {
+            ReadKind::Geometry => VtReadKind::Geometry,
+            ReadKind::Full => VtReadKind::Full,
+        };
+        let outcome = {
+            let screen = self.screen.as_mut().expect("screen checked above");
+            let packer = &*self.packer;
+            let sender = self.sender;
+            screen.take_read_job_with(choice.reserve, vt_kind, |estimate| {
+                packer.reserve(sender, Kind::Read, estimate, choice.priority)
+            })
+        };
+        match outcome {
+            VtReadOutcome::Waiting => {
+                self.read_waiting = true;
+                IssueStep::Waiting
+            }
+            VtReadOutcome::NoJob => {
+                self.withdraw_read_wait();
+                let availability = match &self.screen {
+                    Some(screen) => screen.read_availability(choice.reserve, vt_kind),
+                    None => ReadAvailability::Missing,
+                };
+                match availability {
+                    ReadAvailability::FramePending | ReadAvailability::Busy => {
+                        IssueStep::Temporary
+                    }
+                    ReadAvailability::Missing
+                    | ReadAvailability::Invalid
+                    | ReadAvailability::Ready => IssueStep::Unavailable,
+                }
+            }
+            VtReadOutcome::Issued { job, token } => {
+                self.read_waiting = false;
+                self.issue_obtained_read(choice, job, token)
+            }
+        }
+    }
+
+    fn issue_obtained_read(
+        &mut self,
+        choice: Choice,
+        job: ReadJob,
+        token: crate::infrastructure::packer::Reserved,
+    ) -> IssueStep {
+        let Next { state, effects } = reads::update(&self.reads, Event::Issue);
+        if let Some(state) = state {
+            self.reads = state;
+        }
+        let mut enqueue = None;
+        for effect in effects {
+            if let Effect::Enqueue {
+                attempt,
+                reserve,
+                kind,
+                priority,
+            } = effect
+            {
+                enqueue = Some((attempt, reserve, kind, priority));
+            }
+        }
+        let Some((attempt, reserve, kind, priority)) = enqueue else {
+            self.cancel_obtained_read(job);
+            drop(token);
+            return IssueStep::Lost;
+        };
+        if reserve != choice.reserve || kind != choice.kind {
+            self.cancel_obtained_read(job);
+            drop(token);
+            self.apply_read_event(Event::Finished {
+                attempt,
+                outcome: Outcome::Cancelled,
+            });
+            return IssueStep::Lost;
+        }
+        let request = ReadRequest {
+            attempt,
+            kind,
+            priority,
+            job,
+            reservation: token,
+        };
+        let started_inbox = self.inbox.clone();
+        let finished_inbox = self.inbox.clone();
+        let sent = self.packer.read_spill(
+            request,
+            move || {
+                let _ = started_inbox.send(Inbound::ReadStarted(attempt));
+            },
+            move |result| {
+                let _ = finished_inbox.send(Inbound::ReadFinished(result));
+            },
+        );
+        match sent {
+            Ok(()) => IssueStep::Active,
+            Err(request) => {
+                let attempt = request.attempt;
+                self.release_unrun_read(request);
+                self.apply_read_event(Event::Finished {
+                    attempt,
+                    outcome: Outcome::Cancelled,
+                });
+                IssueStep::Lost
+            }
+        }
+    }
+
+    fn finish_read_result(&mut self, result: SpillReadResult) {
+        let SpillReadResult {
+            request,
+            data,
+            removal: _removal,
+        } = result;
+        let attempt = request.attempt;
+        let kind = request.kind;
+        let job = request.job;
+        let own = self.reads.attempt().is_some_and(|active| {
+            active.id == attempt && active.reserve == job.reserve() && active.kind == kind
+        });
+        if !own {
+            // A stale result is never installed over a newer attempt; its
+            // copy of the job can only free its own still-matching VT cell.
+            self.cancel_obtained_read(job);
+            drop(request);
+            return;
+        }
+        let outcome = match data {
+            Ok(SpillReadData::Full(done)) if kind == ReadKind::Full => {
+                let installed = match &mut self.screen {
+                    Some(screen) => matches!(screen.finish_read(done), VtFinished::Installed),
+                    None => false,
+                };
+                if installed {
+                    Outcome::Loaded
+                } else {
+                    self.cancel_obtained_read(job);
+                    Outcome::Failed
+                }
+            }
+            Ok(SpillReadData::Full(_)) => {
+                self.cancel_obtained_read(job);
+                Outcome::Failed
+            }
+            Ok(SpillReadData::Geometry(_)) => {
+                self.cancel_obtained_read(job);
+                Outcome::Loaded
+            }
+            Err(SpillReadFailure::Error(_)) | Err(SpillReadFailure::Panicked) => {
+                self.cancel_obtained_read(job);
+                Outcome::Failed
+            }
+        };
+        self.apply_read_event(Event::Finished { attempt, outcome });
+        drop(request);
+    }
+}

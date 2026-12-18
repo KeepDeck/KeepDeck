@@ -21,8 +21,8 @@ use std::ops::ControlFlow;
 
 use crate::{
     Changes, Colors, CursorShape, CursorState, Fact, Finished, LineNo, LineText, Modes, MouseEvent,
-    PackJob, PackOutcome, Packed, Palette, ReadJob, ReadKind, ReadOutcome, Receipt, Refusal,
-    RenderView, Reserve, RowId, SpillJob, SpillOutcome, Toward, Wheel,
+    PackJob, PackOutcome, Packed, Palette, ReadAvailability, ReadJob, ReadKind, ReadOutcome,
+    Receipt, Refusal, RenderView, Reserve, RowId, SpillJob, SpillOutcome, Toward, Wheel,
 };
 
 /// What the emulator starts with.
@@ -438,6 +438,19 @@ impl VtEmulator {
             .buffers
             .main_mut()
             .take_read_job_with(reserve, kind, admit)
+    }
+
+    /// Classifies why `reserve` can or cannot be taken for a read of `kind`
+    /// now, without occupying the read cell or reserving memory.
+    pub fn read_availability(
+        &self,
+        reserve: Reserve,
+        kind: ReadKind,
+    ) -> ReadAvailability {
+        self.state
+            .buffers
+            .main()
+            .read_availability(reserve, kind)
     }
 
     /// Cancels a read job if it is still the one the main history holds.

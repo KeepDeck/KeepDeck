@@ -35,8 +35,9 @@ pub use encode::{
 };
 pub use facts::{Clipboard, Fact, ProgramStatus, PromptMark};
 pub use lines::{
-    pack, Cluster, Finished, LineNo, LineText, PackJob, PackOutcome, Packed, ReadJob, ReadKind,
-    ReadOutcome, Receipt, Refusal, Reserve, RowId, SpillJob, SpillOutcome, Toward,
+    pack, Cluster, Finished, LineNo, LineText, PackJob, PackOutcome, Packed, ReadAvailability,
+    ReadJob, ReadKind, ReadOutcome, Receipt, Refusal, Reserve, RowId, SpillJob, SpillOutcome,
+    Toward,
 };
 pub use modes::{Modes, MouseEncoding, MouseProtocol, MouseTracking};
 pub use view::{CursorShape, CursorState, RenderView, ShownRow};

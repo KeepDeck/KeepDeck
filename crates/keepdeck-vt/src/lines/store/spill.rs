@@ -91,6 +91,21 @@ pub enum ReadOutcome<R> {
     Issued { job: ReadJob, token: R },
 }
 
+/// Why a spill record cannot be taken for reading right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadAvailability {
+    /// A valid recorded block matches and the read cell is free.
+    Ready,
+    /// A frame is pending, so the record cannot be read until it closes.
+    FramePending,
+    /// Another read attempt occupies the read cell.
+    Busy,
+    /// No held recorded block matches the reserve.
+    Missing,
+    /// The matching record's descriptor cannot be represented for the read.
+    Invalid,
+}
+
 /// What one non-blocking attempt to take a spill job did.
 pub enum SpillOutcome<R> {
     /// No spillable block matches, or the spill cell is unavailable.
@@ -409,6 +424,38 @@ impl LineStore {
             identity,
             descriptor,
         })
+    }
+
+    /// Classifies whether one accepted record can be handed out for `kind`
+    /// now, without taking the read cell or reserving anything.
+    pub(crate) fn read_availability(
+        &self,
+        reserve: Reserve,
+        kind: ReadKind,
+    ) -> ReadAvailability {
+        let pending = self.pending.iter().flat_map(|pending| pending.blocks.iter());
+        let Some(descriptor) = self
+            .blocks
+            .iter()
+            .chain(pending)
+            .find_map(|block| block.recorded_descriptor(reserve))
+        else {
+            return ReadAvailability::Missing;
+        };
+        let estimate = match kind {
+            ReadKind::Geometry => record::geometry_read_reservation(&descriptor),
+            ReadKind::Full => record::full_read_reservation(&descriptor),
+        };
+        if estimate.is_err() {
+            return ReadAvailability::Invalid;
+        }
+        if self.pending.is_some() {
+            return ReadAvailability::FramePending;
+        }
+        if self.read.is_some() {
+            return ReadAvailability::Busy;
+        }
+        ReadAvailability::Ready
     }
 
     /// One non-blocking attempt to take an accepted record for `kind` of

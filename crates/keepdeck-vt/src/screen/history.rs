@@ -11,8 +11,8 @@ use std::ops::{ControlFlow, Range};
 
 use super::{exact_store, Screen};
 use crate::lines::{
-    given_len, Closed, Finished, LineStore, LineText, Pulled, ReadJob, Receipt, Refusal, Reserve,
-    Scratch, SpillJob, PIECE,
+    given_len, Closed, Finished, LineStore, LineText, Pulled, ReadAvailability, ReadJob, ReadKind,
+    ReadOutcome, Receipt, Refusal, Reserve, Scratch, SpillJob, SpillOutcome, PIECE,
 };
 use crate::record::ReadDone;
 use crate::{Cell, LineNo, PackJob, PackOutcome, Packed, Row, RowId, ShownRow, Toward};
@@ -583,6 +583,19 @@ impl Screen {
         self.store.as_mut()?.take_spill_job(reserve, keep)
     }
 
+    /// One non-blocking spill admission (`LineStore::take_spill_job_with`).
+    pub(crate) fn take_spill_job_with<R>(
+        &mut self,
+        reserve: Reserve,
+        keep: usize,
+        admit: impl FnOnce(u64) -> Option<R>,
+    ) -> SpillOutcome<R> {
+        match &mut self.store {
+            Some(store) => store.take_spill_job_with(reserve, keep, admit),
+            None => SpillOutcome::NoJob,
+        }
+    }
+
     /// Cancels a spill job (`LineStore::cancel_spill`).
     pub(crate) fn cancel_spill(&mut self, job: SpillJob) -> Finished {
         match &mut self.store {
@@ -594,6 +607,32 @@ impl Screen {
     /// An accepted record to read (`LineStore::take_read_job`).
     pub(crate) fn take_read_job(&mut self, reserve: Reserve) -> Option<ReadJob> {
         self.store.as_mut()?.take_read_job(reserve)
+    }
+
+    /// One non-blocking read admission (`LineStore::take_read_job_with`).
+    pub(crate) fn take_read_job_with<R>(
+        &mut self,
+        reserve: Reserve,
+        kind: ReadKind,
+        admit: impl FnOnce(u64) -> Option<R>,
+    ) -> ReadOutcome<R> {
+        match &mut self.store {
+            Some(store) => store.take_read_job_with(reserve, kind, admit),
+            None => ReadOutcome::NoJob,
+        }
+    }
+
+    /// Classifies whether a record can be read now
+    /// (`LineStore::read_availability`).
+    pub(crate) fn read_availability(
+        &self,
+        reserve: Reserve,
+        kind: ReadKind,
+    ) -> ReadAvailability {
+        match &self.store {
+            Some(store) => store.read_availability(reserve, kind),
+            None => ReadAvailability::Missing,
+        }
     }
 
     /// Cancels a read job (`LineStore::cancel_read`).

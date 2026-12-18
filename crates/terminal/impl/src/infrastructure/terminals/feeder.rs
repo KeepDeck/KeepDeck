@@ -45,6 +45,8 @@
 //! read and what it found posted to this inbox, behind whatever waits
 //! there. It decides nothing.
 
+mod reading;
+
 use std::collections::VecDeque;
 use std::ops::ControlFlow;
 use std::panic::{self, AssertUnwindSafe};
@@ -67,6 +69,7 @@ use crate::domain::keys::{self, Input, Route, Writer};
 use crate::domain::layout::ViewId;
 use crate::domain::links::Link;
 use crate::domain::packing::{Kind, Priority as WaitPriority, Sender as PackingSender};
+use crate::domain::reads::{self, AttemptId, Reads};
 use crate::domain::pointer::{self, Hit, Pointer};
 use crate::domain::reports::{self, Report};
 use crate::domain::search::{self, History, Search};
@@ -74,7 +77,7 @@ use crate::domain::selection::{self, Select};
 use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
 use crate::domain::theme::TerminalTheme;
 use crate::domain::views::{self, Draw, Views};
-use crate::infrastructure::packer::{Packer, Reserved};
+use crate::infrastructure::packer::{Packer, Reserved, SpillReadResult};
 
 /// What reaches a feeder, in order.
 pub(super) enum Inbound {
@@ -98,6 +101,12 @@ pub(super) enum Inbound {
     /// A block of the history, packed, carrying its reservation until it is
     /// installed or discarded.
     Packed(PackedReply),
+    /// A read need or cancellation from a consumer of this terminal.
+    Read(reads::Event),
+    /// The worker started this spill read attempt; arrives before its result.
+    ReadStarted(AttemptId),
+    /// The worker finished a spill read attempt with this result.
+    ReadFinished(SpillReadResult),
     /// The history limit changed.
     HistoryLimit(usize),
     /// Copy the shown buffer, or a view's selection, to the clipboard, and
@@ -155,6 +164,8 @@ enum Step {
     /// packer, once the views drew what they show now: a block a view
     /// shows is not one to pack.
     Pack,
+    /// Retry the coalesced read needs after a frame close or ready signal.
+    Reads,
     /// The terminal is freed and its views let go: the screen goes, its
     /// last word is handed out, and the feeder ends.
     Gone,
@@ -202,6 +213,10 @@ pub(super) struct Feeder {
     closing: Arc<AtomicBool>,
     /// Whether the budget holds a waiting request for this sender.
     pack_waiting: bool,
+    /// Coalesced read needs and the one issued read attempt.
+    reads: Reads,
+    /// Whether the budget holds a waiting request for this sender's reads.
+    read_waiting: bool,
 }
 
 impl Feeder {
@@ -250,6 +265,8 @@ impl Feeder {
             kept: VecDeque::new(),
             closing,
             pack_waiting: false,
+            reads: Reads::new(),
+            read_waiting: false,
         }
     }
 
@@ -377,7 +394,16 @@ impl Feeder {
                 Flow::On
             }
             Inbound::Wake(kind) => self.wake(kind),
-            Inbound::Ready => self.steps(Step::Pack),
+            Inbound::Ready => {
+                let flow = self.steps(Step::Pack);
+                if flow == Flow::On {
+                    self.drive_reads();
+                }
+                flow
+            }
+            Inbound::Read(event) => self.read_event(event),
+            Inbound::ReadStarted(attempt) => self.read_started(attempt),
+            Inbound::ReadFinished(result) => self.read_finished(result),
             Inbound::HistoryLimit(rows) => {
                 let Some(screen) = &mut self.screen else {
                     return Flow::On;
@@ -631,6 +657,7 @@ impl Feeder {
                 Step::Terminal(event) => self.step(event, &mut queue),
                 Step::Views(event) => self.step_views(event, &mut queue),
                 Step::Pack => self.pack(),
+                Step::Reads => self.drive_reads(),
                 Step::Gone => {
                     self.shown.forget(self.session);
                     self.screen = None;
@@ -675,6 +702,7 @@ impl Feeder {
             Effect::Resize(grid) => {
                 if let Some(screen) = &mut self.screen {
                     screen.resize(grid.cols.into(), grid.rows.into());
+                    queue.push_back(Step::Reads);
                 }
             }
             Effect::PtySize(grid) => self.pty.resize(grid),
@@ -725,24 +753,32 @@ impl Feeder {
             Step::Views(blinks),
             Step::Views(changed),
             Step::Pack,
+            Step::Reads,
         ]);
     }
 
     /// Handles one budget wake for `kind`. A late wake for a request that
     /// was already answered is ignored so it cannot reserve a second job.
-    /// A packing wake retries with the candidate VT offers now; a no-job
-    /// withdraws only packing. Read and write wakes have no live operation
-    /// yet and withdraw only their own waiting request.
+    /// A packing wake retries with the candidate VT offers now; a read wake
+    /// retries the current read need; write wakes have no live operation yet
+    /// and withdraw only their own waiting request.
     fn wake(&mut self, kind: Kind) -> Flow {
-        if !self.packer.is_waiting(self.sender, kind) {
-            return Flow::On;
-        }
         match kind {
             Kind::Packing => {
+                if !self.packer.is_waiting(self.sender, kind) {
+                    return Flow::On;
+                }
                 self.pack_waiting = true;
                 self.steps(Step::Pack)
             }
-            Kind::Read | Kind::Write => {
+            Kind::Read => {
+                self.drive_reads();
+                Flow::On
+            }
+            Kind::Write => {
+                if !self.packer.is_waiting(self.sender, kind) {
+                    return Flow::On;
+                }
                 self.packer.withdraw(self.sender, kind);
                 Flow::On
             }

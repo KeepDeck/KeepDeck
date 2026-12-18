@@ -148,6 +148,10 @@ pub enum Event {
     /// The attempt with this exact identity ended. Only a matching issued
     /// attempt changes state; a late result of an older attempt is ignored.
     Finished { attempt: AttemptId, outcome: Outcome },
+    /// `reserve` vanished or is invalid before an attempt was issued. Every
+    /// current waiting need for that reserve fails once without waiting or
+    /// retrying, emitting `Failed` for each.
+    Unavailable { reserve: Reserve },
 }
 
 /// How the issued attempt ended.
@@ -178,6 +182,9 @@ pub enum Effect {
     Promote { attempt: AttemptId, priority: Priority },
     /// Cancel the still-waiting queued job with this exact attempt id.
     Cancel { attempt: AttemptId },
+    /// Tell the consumer that this exact current request loaded successfully
+    /// once.
+    Loaded { source: Source, request: RequestId },
     /// Tell the consumer that this exact current request failed once.
     Failed { source: Source, request: RequestId },
 }
@@ -411,11 +418,27 @@ impl Reads {
             .collect();
         for (source, request) in affected {
             self.needs.remove(&source);
-            if matches!(outcome, Outcome::Failed | Outcome::Cancelled) {
-                effects.push(Effect::Failed { source, request });
+            match outcome {
+                Outcome::Loaded => effects.push(Effect::Loaded { source, request }),
+                Outcome::Failed | Outcome::Cancelled => {
+                    effects.push(Effect::Failed { source, request });
+                }
             }
         }
         self.attempt = None;
+    }
+
+    fn unavailable(&mut self, reserve: Reserve, effects: &mut Vec<Effect>) {
+        let affected: Vec<(Source, RequestId)> = self
+            .needs
+            .values()
+            .filter(|need| need.reserve == reserve && !self.attached(need))
+            .map(|need| (need.source, need.request))
+            .collect();
+        for (source, request) in affected {
+            self.needs.remove(&source);
+            effects.push(Effect::Failed { source, request });
+        }
     }
 
     /// A queued attempt that lost its last covered need is canceled once
@@ -460,6 +483,7 @@ pub fn update(state: &Reads, event: Event) -> Next<Reads, Effect> {
         Event::Issue => next.issue(&mut effects),
         Event::Started { attempt } => next.started(attempt),
         Event::Finished { attempt, outcome } => next.finished(attempt, outcome, &mut effects),
+        Event::Unavailable { reserve } => next.unavailable(reserve, &mut effects),
     }
     let mut done: Next<Reads, Effect> = if next == *state {
         stay()
