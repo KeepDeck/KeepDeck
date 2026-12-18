@@ -42,7 +42,7 @@ enum Job {
     Pack(PackJob, Box<dyn FnOnce(Packed) + Send>),
     Write(WriteWork),
     Remove(RemoveWork),
-    Read(ReadWork),
+    Read(ReadRequest, ReadEvents),
 }
 
 struct WriteWork {
@@ -56,14 +56,22 @@ struct RemoveWork {
     reply: Box<dyn FnOnce(SpillRemoveResult) + Send>,
 }
 
-struct ReadWork {
-    sender: PackingSender,
-    attempt: AttemptId,
-    kind: ReadKind,
-    job: VtReadJob,
-    reservation: Reserved,
+/// One spill read request carried with its admission reservation from queue
+/// submission through cancellation, rejection, or completion. The sender is
+/// derived from `job.reserve()`, never stored separately.
+#[allow(dead_code)]
+pub(crate) struct ReadRequest {
+    pub(crate) attempt: AttemptId,
+    pub(crate) kind: ReadKind,
+    pub(crate) priority: ReadPriority,
+    pub(crate) job: VtReadJob,
+    pub(crate) reservation: Reserved,
+}
+
+/// Event delivery for one queued read, kept separate from the request data.
+struct ReadEvents {
     started: Box<dyn FnOnce() + Send>,
-    reply: Box<dyn FnOnce(SpillReadResult) + Send>,
+    finished: Box<dyn FnOnce(SpillReadResult) + Send>,
 }
 
 /// The outcome of preparing and writing one spill job on the worker. The
@@ -114,49 +122,14 @@ pub(crate) enum SpillReadFailure {
     Panicked,
 }
 
-/// The worker's reply for one spill read: original attempt, read result,
-/// independent deferred-removal outcome, and reservation token.
+/// The worker's reply for one spill read: the same request carried by the
+/// queue (including its reservation token), with the read outcome and the
+/// independent deferred-removal outcome.
 #[allow(dead_code)]
 pub(crate) struct SpillReadResult {
-    pub(crate) sender: PackingSender,
-    pub(crate) attempt: AttemptId,
-    pub(crate) kind: ReadKind,
-    pub(crate) job: VtReadJob,
+    pub(crate) request: ReadRequest,
     pub(crate) data: Result<SpillReadData, SpillReadFailure>,
     pub(crate) removal: Result<Removal, SpillError>,
-    pub(crate) reservation: Reserved,
-}
-
-/// A waiting read returned before execution because it could not be queued
-/// or was cancelled: the original job and reservation are returned to the
-/// owner with the generation and attempt key.
-#[allow(dead_code)]
-pub(crate) struct SpillReadReturned {
-    pub(crate) sender: PackingSender,
-    pub(crate) attempt: AttemptId,
-    pub(crate) kind: ReadKind,
-    pub(crate) job: VtReadJob,
-    pub(crate) reservation: Reserved,
-}
-
-impl ReadWork {
-    fn into_returned(self) -> SpillReadReturned {
-        let ReadWork {
-            sender,
-            attempt,
-            kind,
-            job,
-            reservation,
-            ..
-        } = self;
-        SpillReadReturned {
-            sender,
-            attempt,
-            kind,
-            job,
-            reservation,
-        }
-    }
 }
 
 fn queue_priority(priority: ReadPriority) -> Priority {
@@ -197,8 +170,9 @@ impl Worker {
                 QueueEvent::Work(Job::Remove(work)) => {
                     let _ = panic::catch_unwind(AssertUnwindSafe(|| self.remove(work)));
                 }
-                QueueEvent::Work(Job::Read(work)) => {
-                    let _ = panic::catch_unwind(AssertUnwindSafe(|| self.read(work)));
+                QueueEvent::Work(Job::Read(request, events)) => {
+                    let _ =
+                        panic::catch_unwind(AssertUnwindSafe(|| self.read(request, events)));
                 }
                 QueueEvent::History(path) => {
                     if self.history.is_none() {
@@ -247,17 +221,12 @@ impl Worker {
         });
     }
 
-    fn read(&mut self, work: ReadWork) {
-        let ReadWork {
-            sender,
-            attempt,
-            kind,
-            job,
-            reservation,
-            started,
-            reply,
-        } = work;
+    fn read(&mut self, request: ReadRequest, events: ReadEvents) {
+        let job = request.job;
+        let kind = request.kind;
         let reserve = job.reserve();
+        let sender = sender_for(reserve);
+        let ReadEvents { started, finished } = events;
         // Started is sent once right after pop; a panicking observer must not
         // prevent the started read from completing and finishing once.
         let _ = panic::catch_unwind(AssertUnwindSafe(move || started()));
@@ -269,14 +238,10 @@ impl Worker {
         let _ = panic::catch_unwind(AssertUnwindSafe(|| {
             self.spill.operation_done(sender, reserve, &removal);
         }));
-        reply(SpillReadResult {
-            sender,
-            attempt,
-            kind,
-            job,
+        finished(SpillReadResult {
+            request,
             data,
             removal,
-            reservation,
         });
     }
 
@@ -481,38 +446,33 @@ impl Packer {
         )
     }
 
-    /// Queues one spill read keyed by its exact session/generation pair and
-    /// attempt id, with its admission reservation. A closed queue or an
-    /// existing waiting key returns the original job and reservation to the
-    /// owner instead of accepting it.
+    /// Queues one spill read request with its event callbacks. The request
+    /// (including its reservation) is carried whole; a closed queue or an
+    /// existing waiting key returns that same request to the caller.
     #[allow(dead_code)]
     pub(crate) fn read_spill(
         &self,
-        attempt: AttemptId,
-        kind: ReadKind,
-        priority: ReadPriority,
-        job: VtReadJob,
-        reservation: Reserved,
+        request: ReadRequest,
         started: impl FnOnce() + Send + 'static,
-        reply: impl FnOnce(SpillReadResult) + Send + 'static,
-    ) -> Result<(), SpillReadReturned> {
-        let sender = sender_for(job.reserve());
-        let work = ReadWork {
-            sender,
-            attempt,
-            kind,
-            job,
-            reservation,
+        finished: impl FnOnce(SpillReadResult) + Send + 'static,
+    ) -> Result<(), ReadRequest> {
+        let sender = sender_for(request.job.reserve());
+        let key = (sender, request.attempt);
+        let priority = queue_priority(request.priority);
+        let events = ReadEvents {
             started: Box::new(started),
-            reply: Box::new(reply),
+            finished: Box::new(finished),
         };
         match self
             .queue
-            .push_keyed(queue_priority(priority), (sender, attempt), Job::Read(work))
+            .push_keyed(priority, key, Job::Read(request, events))
         {
             Ok(()) => Ok(()),
-            Err(Job::Read(work)) => Err(work.into_returned()),
-            Err(_) => unreachable!("keyed read submission returns its own work"),
+            Err(Job::Read(request, events)) => {
+                drop(events);
+                Err(request)
+            }
+            Err(_) => unreachable!("keyed read submission returns its own request"),
         }
     }
 
@@ -523,17 +483,20 @@ impl Packer {
         self.queue.promote((sender, attempt));
     }
 
-    /// Cancels a still-waiting keyed read and returns its original job and
-    /// reservation to the owner. A read already popped for execution cannot
-    /// be cancelled here and returns `None`.
+    /// Cancels a still-waiting keyed read and returns its original request
+    /// (with reservation) to the owner. A read already popped for execution
+    /// cannot be cancelled here and returns `None`.
     #[allow(dead_code)]
     pub(crate) fn cancel_read(
         &self,
         sender: PackingSender,
         attempt: AttemptId,
-    ) -> Option<SpillReadReturned> {
+    ) -> Option<ReadRequest> {
         match self.queue.cancel((sender, attempt)) {
-            Some(Job::Read(work)) => Some(work.into_returned()),
+            Some(Job::Read(request, events)) => {
+                drop(events);
+                Some(request)
+            }
             _ => None,
         }
     }
