@@ -47,6 +47,7 @@
 
 mod reading;
 mod spilling;
+mod window;
 
 use std::collections::VecDeque;
 use std::ops::ControlFlow;
@@ -230,6 +231,8 @@ pub(super) struct Feeder {
     read_waiting: bool,
     /// Pure spill-write, record and removal decisions for this generation.
     spilling: Spilling,
+    /// Owner window policy, disabled until explicit isolated integration.
+    window: window::WindowDriver,
 }
 
 impl Feeder {
@@ -281,6 +284,7 @@ impl Feeder {
             reads: Reads::new(),
             read_waiting: false,
             spilling: Spilling::new(),
+            window: window::WindowDriver::new(),
         }
     }
 
@@ -354,7 +358,15 @@ impl Feeder {
                     None => return Flow::On,
                 },
             };
-            if self.guarded(|feeder| feeder.steps(step)) == Flow::End {
+            let flow = self.guarded(|feeder| {
+                let flow = feeder.steps(step);
+                if flow == Flow::On {
+                    feeder.settle_window();
+                    feeder.drain_released();
+                }
+                flow
+            });
+            if flow == Flow::End {
                 return Flow::End;
             }
         }
@@ -389,6 +401,15 @@ impl Feeder {
     }
 
     fn handle(&mut self, message: Inbound) -> Flow {
+        let flow = self.dispatch(message);
+        if flow == Flow::On {
+            self.settle_window();
+            self.drain_released();
+        }
+        flow
+    }
+
+    fn dispatch(&mut self, message: Inbound) -> Flow {
         match message {
             Inbound::Output(bytes) => self.output(&bytes),
             Inbound::Event(event) => self.steps(Step::Terminal(event)),
@@ -405,6 +426,7 @@ impl Feeder {
                     screen.install_packed(packed);
                 }
                 drop(reservation);
+                self.window_facts_changed();
                 Flow::On
             }
             Inbound::Wake(kind) => self.wake(kind),
@@ -427,7 +449,9 @@ impl Feeder {
                     return Flow::On;
                 };
                 screen.set_history_limit(rows);
-                self.steps(Step::Terminal(Event::Limited))
+                let flow = self.steps(Step::Terminal(Event::Limited));
+                self.window_facts_changed();
+                flow
             }
             Inbound::Copy(copying, done) => {
                 self.copies.push_back((copying, done));
@@ -723,6 +747,7 @@ impl Feeder {
                     screen.resize(grid.cols.into(), grid.rows.into());
                     queue.push_back(Step::Reads);
                 }
+                self.window_facts_changed();
             }
             Effect::PtySize(grid) => self.pty.resize(grid),
             // Its views are let go first, while their routes still name it.
@@ -774,6 +799,7 @@ impl Feeder {
             Step::Pack,
             Step::Reads,
         ]);
+        self.window_facts_changed();
     }
 
     /// Handles one budget wake for `kind`. A late wake for a request that
@@ -794,7 +820,13 @@ impl Feeder {
                 self.drive_reads();
                 Flow::On
             }
-            Kind::Write => self.spill_wake(),
+            Kind::Write => {
+                if self.window_write_wake() {
+                    Flow::On
+                } else {
+                    self.spill_wake()
+                }
+            }
         }
     }
 
@@ -1033,6 +1065,7 @@ impl Feeder {
             caret: built.caret,
             thumb,
         }));
+        self.window_facts_changed();
     }
 }
 

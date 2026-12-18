@@ -578,6 +578,12 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
     }
 }
 
+/// Whether the terminal is still waiting to commit a pending size. A window
+/// decision waits while this is true and resumes after the settled resize.
+pub fn unsettled(state: &Terminal) -> bool {
+    matches!(state, Terminal::Running { settle: Some(_), .. })
+}
+
 /// The timers a terminal's state needs: an open update's timeout, the
 /// wait while a size waits for quiet and nothing freezes it — each names
 /// its attempt, so a late one changes nothing — and the deck's input's wait

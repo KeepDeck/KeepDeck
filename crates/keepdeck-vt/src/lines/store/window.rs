@@ -42,6 +42,12 @@ pub enum WindowAction {
     /// Release the resident bytes of `reserve`'s already written body and
     /// the geometry headers that can be compressed for it.
     Release { reserve: Reserve },
+    /// Release the resident bytes of the already written body whose stable
+    /// identity (`made`) is the one reported by `WindowFacts`, together
+    /// with the geometry headers that can be compressed for it. VT resolves
+    /// that identity to its exact record and applies the same release rules
+    /// as [`WindowAction::Release`].
+    ReleaseBody { made: u64 },
     /// Drop the held prefix through `through`, inclusive, after the policy
     /// explicitly chose a trim. VT never chooses a trim by itself.
     Trim { through: LineNo },
@@ -105,7 +111,46 @@ impl LineStore {
         }
         match action {
             WindowAction::Release { reserve } => self.release_recorded(reserve, current),
+            WindowAction::ReleaseBody { made } => self.release_recorded_body(made, current),
             WindowAction::Trim { through } => self.trim_prefix(through, current),
+        }
+    }
+
+    /// The exact `keep` number of newest held lines whose boundary matches
+    /// `protected` for the store's spill selection. `None` when `protected`
+    /// names no held block boundary.
+    pub(crate) fn keep_for_protected_tail(&self, protected: ProtectedTail) -> Option<usize> {
+        let first = match protected {
+            ProtectedTail::Between { first: None } => return Some(0),
+            ProtectedTail::Between {
+                first: Some(first),
+            }
+            | ProtectedTail::Crossing { first } => first,
+        };
+        let mut before = 0usize;
+        let mut found = false;
+        for block in &self.blocks {
+            if LineNo(block.number(block.front)) >= first {
+                found = true;
+                break;
+            }
+            before = before.saturating_add(block.end - block.front);
+        }
+        if !found {
+            return None;
+        }
+        Some(self.lines.saturating_sub(before))
+    }
+
+    fn release_recorded_body(&mut self, made: u64, protected: ProtectedTail) -> WindowOutcome {
+        let reserve = self
+            .blocks
+            .iter()
+            .find(|block| block.made == made)
+            .and_then(|block| block.recorded_reserve());
+        match reserve {
+            Some(reserve) => self.release_recorded(reserve, protected),
+            None => WindowOutcome::Stale,
         }
     }
 

@@ -274,6 +274,30 @@ impl VtEmulator {
             .apply_window(action, rows, expected)
     }
 
+    /// The exact `keep` number of newest held lines whose spill boundary is
+    /// `protected`, derived inside VT from the same exact protected tail the
+    /// owner uses for its window decision at the store's agreed width.
+    /// `None` when `protected` is no longer the current boundary or names no
+    /// held block boundary.
+    pub fn keep_for_protected_tail(
+        &self,
+        protected: ProtectedTail,
+        rows: usize,
+    ) -> Option<usize> {
+        let screen = self.state.buffers.main();
+        if screen.protected_tail(rows).ok()? != protected {
+            return None;
+        }
+        screen.keep_for_protected_tail(protected)
+    }
+
+    /// Whether the main history has a pending frame (set-aside lines not yet
+    /// matched by a frame close), in which case window facts report
+    /// [`WindowBoundary::FrameOpen`](crate::WindowBoundary::FrameOpen).
+    pub fn has_pending_frame(&self) -> bool {
+        self.state.buffers.main().has_pending()
+    }
+
     /// Gathers one Pane's window-policy facts at the store's agreed width:
     /// boundary readiness, open frame, the write slot and every resident
     /// compressed body with its intervals, holds and executability. Does not

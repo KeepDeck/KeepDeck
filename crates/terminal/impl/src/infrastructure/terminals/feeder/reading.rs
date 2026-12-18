@@ -58,6 +58,7 @@ impl Feeder {
     /// required, and then tries the next waiting read.
     pub(super) fn read_finished(&mut self, result: SpillReadResult) -> Flow {
         if self.finish_read_result(result) {
+            self.window_facts_changed();
             self.drive_reads();
         }
         Flow::On
@@ -90,7 +91,7 @@ impl Feeder {
         }
     }
 
-    fn apply_read_event(&mut self, event: Event) {
+    pub(super) fn apply_read_event(&mut self, event: Event) {
         let Next { state, effects } = reads::update(&self.reads, event);
         if let Some(state) = state {
             self.reads = state;
@@ -121,7 +122,10 @@ impl Feeder {
             }
             // Recipient delivery of loaded/failed needs belongs to the UI and
             // search consumers (stage 03); Reads has already removed needs.
-            Effect::Loaded { .. } | Effect::Failed { .. } => {}
+            // The Pane window only watches its own geometry-recovery source.
+            Effect::Loaded { source, request } | Effect::Failed { source, request } => {
+                self.window_read_done(source, request);
+            }
         }
     }
 
@@ -133,15 +137,23 @@ impl Feeder {
     }
 
     fn release_unrun_read(&mut self, request: ReadRequest) {
-        if let Some(screen) = &mut self.screen {
-            let _ = screen.cancel_read(request.job);
-        }
+        let cancelled = match &mut self.screen {
+            Some(screen) => screen.cancel_read(request.job),
+            None => false,
+        };
         drop(request);
+        if cancelled {
+            self.window_facts_changed();
+        }
     }
 
     fn cancel_obtained_read(&mut self, job: ReadJob) {
-        if let Some(screen) = &mut self.screen {
-            let _ = screen.cancel_read(job);
+        let cancelled = match &mut self.screen {
+            Some(screen) => screen.cancel_read(job),
+            None => false,
+        };
+        if cancelled {
+            self.window_facts_changed();
         }
     }
 
@@ -274,6 +286,7 @@ impl Feeder {
                 // let the caller drop its reservation, keeping current needs
                 // for the next frame-close Step::Reads.
                 self.apply_read_event(Event::Release { attempt });
+                self.window_facts_changed();
                 None
             }
             VtReadFinish::Stale => {

@@ -36,8 +36,15 @@ impl Feeder {
     }
 
     /// Translates one explicit policy depth fact (and the current readiness
-    /// fact) into the domain machine and executes its effects.
+    /// fact) into the domain machine and executes its effects. With the
+    /// window policy enabled, the same internal message only marks a depth
+    /// event for coalesced policy evaluation; the Pane chooses its own
+    /// boundary.
     pub(super) fn spill_request(&mut self, keep: usize) -> Flow {
+        if self.window_policy_enabled() {
+            self.window_facts_changed();
+            return Flow::On;
+        }
         let ready = self.packer.history_ready();
         self.spill_event(Event::DepthChanged { keep, ready })
     }
@@ -48,7 +55,9 @@ impl Feeder {
         if !self.packer.history_ready() {
             return Flow::On;
         }
-        self.spill_event(Event::Ready)
+        self.spill_event(Event::Ready);
+        self.window_facts_changed();
+        Flow::On
     }
 
     /// A write-budget wake resumes the one waiting boundary. The guard is the
@@ -65,6 +74,20 @@ impl Feeder {
     pub(super) fn spill_event(&mut self, event: Event) -> Flow {
         self.apply_spill_outcome(event, Settlement::default());
         Flow::On
+    }
+
+    /// Applies the owner window policy's exact target choice (`Some`) or
+    /// its clear (`None`) through the shared spill machine.
+    pub(super) fn spill_window_choice(&mut self, target: Option<u64>, keep: usize) {
+        let ready = self.packer.history_ready();
+        self.apply_spill_outcome(
+            Event::WindowChoice {
+                target,
+                keep,
+                ready,
+            },
+            Settlement::default(),
+        );
     }
 
     /// Applies one machine decision and executes its effects in order. Every
@@ -87,7 +110,22 @@ impl Feeder {
                         drop(settlement.refusal.take());
                         drop(settlement.job.take());
                         if let Some((next, next_settlement)) =
-                            self.issue_spill_attempt(attempt, keep)
+                            self.issue_spill_attempt(attempt, keep, None)
+                        {
+                            pending.push_back((next, next_settlement));
+                        }
+                    }
+                    Effect::TakeTarget {
+                        attempt,
+                        keep,
+                        target,
+                    } => {
+                        drop(settlement.reservation.take());
+                        drop(settlement.receipt.take());
+                        drop(settlement.refusal.take());
+                        drop(settlement.job.take());
+                        if let Some((next, next_settlement)) =
+                            self.issue_spill_attempt(attempt, keep, Some(target))
                         {
                             pending.push_back((next, next_settlement));
                         }
@@ -141,8 +179,13 @@ impl Feeder {
         &mut self,
         attempt: AttemptId,
         keep: usize,
+        target: Option<u64>,
     ) -> Option<(Event, Settlement)> {
         if self.screen.is_none() {
+            if let Some(made) = target {
+                self.window.clear_write_wait();
+                self.window.no_job(made);
+            }
             return Some((Event::NoJob { attempt }, Settlement::default()));
         }
         let reserve = Reserve {
@@ -150,21 +193,61 @@ impl Feeder {
             generation: self.sender.generation,
             id: attempt.0,
         };
+        let tail = target.and_then(|_| self.window.current_tail());
+        let old_estimate = target.and_then(|made| {
+            self.window
+                .wait_estimate_for(made, keep, tail)
+        });
+        let mut estimate_seen = None;
         let outcome = {
             let screen = self.screen.as_mut().expect("screen checked above");
             let packer = &*self.packer;
             let sender = self.sender;
-            screen.take_spill_job_with(reserve, keep, |estimate| {
-                packer.reserve(sender, Kind::Write, estimate, WaitPriority::Background)
-            })
+            match target {
+                Some(made) => screen.take_spill_job_for_with(
+                    reserve,
+                    made,
+                    keep,
+                    |estimate| {
+                        estimate_seen = Some(estimate);
+                        if old_estimate.is_some_and(|old| old != estimate) {
+                            packer.withdraw(sender, Kind::Write);
+                        }
+                        packer.reserve(sender, Kind::Write, estimate, WaitPriority::Background)
+                    },
+                ),
+                None => screen.take_spill_job_with(reserve, keep, |estimate| {
+                    estimate_seen = Some(estimate);
+                    packer.reserve(sender, Kind::Write, estimate, WaitPriority::Background)
+                }),
+            }
         };
         match outcome {
-            SpillOutcome::NoJob => Some((Event::NoJob { attempt }, Settlement::default())),
-            SpillOutcome::Waiting => Some((
-                Event::BudgetWaiting { attempt },
-                Settlement::default(),
-            )),
+            SpillOutcome::NoJob => {
+                if let Some(made) = target {
+                    self.window.clear_write_wait();
+                    self.window.no_job(made);
+                }
+                Some((Event::NoJob { attempt }, Settlement::default()))
+            }
+            SpillOutcome::Waiting => {
+                if let Some(made) = target {
+                    match estimate_seen {
+                        Some(estimate) => {
+                            self.window.remember_wait(made, keep, tail, estimate);
+                        }
+                        None => self.window.clear_write_wait(),
+                    }
+                }
+                Some((
+                    Event::BudgetWaiting { attempt },
+                    Settlement::default(),
+                ))
+            }
             SpillOutcome::Issued { job, token } => {
+                if target.is_some() {
+                    self.window.clear_write_wait();
+                }
                 let inbox = self.inbox.clone();
                 let sent = self.packer.write_spill(job, token, move |result| {
                     let _ = inbox.send(Inbound::SpillWritten(result));
@@ -176,6 +259,12 @@ impl Feeder {
                 }
             }
             SpillOutcome::Refused(refusal) => {
+                if target.is_some() {
+                    self.window.clear_write_wait();
+                    if self.packer.is_waiting(self.sender, Kind::Write) {
+                        self.packer.withdraw(self.sender, Kind::Write);
+                    }
+                }
                 let settlement = Settlement {
                     reserve: Some(reserve),
                     receipt: None,
@@ -256,6 +345,7 @@ impl Feeder {
             },
         };
         self.apply_spill_outcome(event, settlement);
+        self.window_facts_changed();
         Flow::On
     }
 
@@ -271,7 +361,9 @@ impl Feeder {
             return Flow::On;
         }
         let outcome = removal_outcome(&outcome);
-        self.spill_event(Event::RemovalResult { reserve, outcome })
+        self.spill_event(Event::RemovalResult { reserve, outcome });
+        self.window_facts_changed();
+        Flow::On
     }
 
     /// Accounts the removal outcome carried by every read result once before
@@ -287,6 +379,7 @@ impl Feeder {
         }
         let outcome = removal_outcome(&removal);
         self.spill_event(Event::ReadRemoval { reserve, outcome });
+        self.window_facts_changed();
     }
 
     /// Reports each record whose last held fragment left the history; the

@@ -38,6 +38,14 @@ impl Screen {
         self.store.as_ref().map_or(0, LineStore::limit)
     }
 
+    /// The exact keep number of newest held lines matching `protected` for
+    /// the store's spill selection.
+    pub(crate) fn keep_for_protected_tail(&self, protected: ProtectedTail) -> Option<usize> {
+        self.store
+            .as_ref()
+            .and_then(|store| store.keep_for_protected_tail(protected))
+    }
+
     /// How many times ED3 or RIS wiped the history; always 0 for the
     /// alternate buffer, which keeps none.
     pub(crate) fn wipes(&self) -> u64 {

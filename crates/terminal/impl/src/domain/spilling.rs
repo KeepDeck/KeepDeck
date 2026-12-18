@@ -122,6 +122,15 @@ pub enum Event {
         failure: WriteFailure,
         ready: bool,
     },
+    /// The window policy selected (`Some`) or cleared (`None`) the exact
+    /// body it wants written, with the derived `keep` boundary and current
+    /// run-path readiness. In this mode the owner re-decides on later facts;
+    /// the machine never chooses another target or depth itself.
+    WindowChoice {
+        target: Option<u64>,
+        keep: usize,
+        ready: bool,
+    },
     /// The generation or its worker stopped accepting work.
     Closed,
     /// A confirmed removal released stored space.
@@ -150,6 +159,13 @@ pub enum Effect {
     /// its admission outcome back as `NoJob`, `BudgetWaiting`, or leave the
     /// phase active once the worker accepts it.
     Take { attempt: AttemptId, keep: usize },
+    /// Take exactly the body identity chosen by the window policy for this
+    /// attempt id and derived keep depth.
+    TakeTarget {
+        attempt: AttemptId,
+        keep: usize,
+        target: u64,
+    },
     /// Apply the receipt of the active successful write to VT.
     Finish { attempt: AttemptId },
     /// Apply the permanent refusal of the active write to VT.
@@ -181,6 +197,12 @@ pub struct Spilling {
     /// At least one confirmed removal released space while a write attempt
     /// was active; coalesced until that attempt ends.
     space_released: bool,
+    /// Whether window policy scheduling owns attempts instead of the
+    /// legacy external keep-depth trigger.
+    window: bool,
+    /// The exact body identity selected by the window policy for the
+    /// current waiting or active attempt.
+    target: Option<u64>,
 }
 
 impl Default for Spilling {
@@ -196,12 +218,25 @@ impl Spilling {
             phase: Phase::Idle,
             records: BTreeMap::new(),
             space_released: false,
+            window: false,
+            target: None,
         }
     }
 
     /// The current phase, for observation by the owner and tests.
     pub fn phase(&self) -> Phase {
         self.phase
+    }
+
+    /// Whether the owner's window policy drives this write path.
+    pub fn is_window(&self) -> bool {
+        self.window
+    }
+
+    /// The body identity chosen by the window policy for the current
+    /// waiting or active attempt.
+    pub fn target(&self) -> Option<u64> {
+        self.target
     }
 
     fn take_id(&mut self) -> Option<AttemptId> {
@@ -217,17 +252,33 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
     let mut next = state.clone();
     let mut effects = Vec::new();
     match event {
-        Event::DepthChanged { keep, ready } => depth(&mut next, keep, ready, &mut effects),
+        Event::DepthChanged { keep, ready } => {
+            if !next.window {
+                depth(&mut next, keep, ready, &mut effects);
+            }
+        }
         Event::Ready => {
-            if let Phase::WaitingReady { keep } | Phase::Paused { keep } = next.phase {
+            if next.window {
+                if matches!(next.phase, Phase::WaitingReady { .. } | Phase::Paused { .. }) {
+                    next.phase = Phase::Idle;
+                    next.target = None;
+                }
+            } else if let Phase::WaitingReady { keep } | Phase::Paused { keep } = next.phase {
                 begin(&mut next, keep, true, &mut effects);
             }
         }
         Event::BudgetWake => {
-            if let Phase::WaitingBudget { keep } = next.phase {
-                begin(&mut next, keep, true, &mut effects);
+            if !next.window {
+                if let Phase::WaitingBudget { keep } = next.phase {
+                    begin(&mut next, keep, true, &mut effects);
+                }
             }
         }
+        Event::WindowChoice {
+            target,
+            keep,
+            ready,
+        } => window_choice(&mut next, target, keep, ready, &mut effects),
         Event::NoJob { attempt } => {
             if let Phase::Active {
                 attempt: active, ..
@@ -236,6 +287,9 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                 if active == attempt {
                     next.phase = Phase::Idle;
                     next.space_released = false;
+                    if next.window {
+                        next.target = None;
+                    }
                     effects.push(Effect::Withdraw);
                 }
             }
@@ -283,7 +337,12 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                     {
                         effects.push(Effect::Remove { reserve });
                     }
-                    begin(&mut next, keep, true, &mut effects);
+                    if next.window {
+                        next.phase = Phase::Idle;
+                        next.target = None;
+                    } else {
+                        begin(&mut next, keep, true, &mut effects);
+                    }
                 }
             }
         }
@@ -296,7 +355,12 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                 if active == attempt {
                     next.space_released = false;
                     effects.push(Effect::Refuse { attempt });
-                    begin(&mut next, keep, true, &mut effects);
+                    if next.window {
+                        next.phase = Phase::Idle;
+                        next.target = None;
+                    } else {
+                        begin(&mut next, keep, true, &mut effects);
+                    }
                 }
             }
         }
@@ -312,21 +376,39 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             {
                 if active == attempt {
                     effects.push(Effect::Cancel { attempt });
-                    match failure {
-                        WriteFailure::Closed => {
-                            next.space_released = false;
-                            next.phase = Phase::Closed;
-                        }
-                        WriteFailure::NotOpen if !ready => {
-                            next.space_released = false;
-                            next.phase = Phase::WaitingReady { keep };
-                        }
-                        _ => {
-                            if next.space_released {
+                    if next.window {
+                        let released = std::mem::take(&mut next.space_released);
+                        next.target = None;
+                        match failure {
+                            WriteFailure::Closed => {
                                 next.space_released = false;
-                                begin(&mut next, keep, true, &mut effects);
-                            } else {
+                                next.phase = Phase::Closed;
+                            }
+                            _ if released => {
+                                next.phase = Phase::Idle;
+                            }
+                            _ => {
+                                next.space_released = false;
                                 next.phase = Phase::Paused { keep };
+                            }
+                        }
+                    } else {
+                        match failure {
+                            WriteFailure::Closed => {
+                                next.space_released = false;
+                                next.phase = Phase::Closed;
+                            }
+                            WriteFailure::NotOpen if !ready => {
+                                next.space_released = false;
+                                next.phase = Phase::WaitingReady { keep };
+                            }
+                            _ => {
+                                if next.space_released {
+                                    next.space_released = false;
+                                    begin(&mut next, keep, true, &mut effects);
+                                } else {
+                                    next.phase = Phase::Paused { keep };
+                                }
                             }
                         }
                     }
@@ -339,10 +421,17 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             }
             next.space_released = false;
             next.phase = Phase::Closed;
+            next.target = None;
         }
         Event::SpaceReleased => emit_space_released(&mut next, &mut effects),
         Event::Cleaned => {
-            if let Phase::Paused { keep } = next.phase {
+            if next.window {
+                if matches!(next.phase, Phase::Paused { .. }) {
+                    next.space_released = false;
+                    next.phase = Phase::Idle;
+                    next.target = None;
+                }
+            } else if let Phase::Paused { keep } = next.phase {
                 next.space_released = false;
                 begin(&mut next, keep, true, &mut effects);
             }
@@ -399,6 +488,18 @@ fn confirm_removed(
 /// consumes it immediately for one attempt, an active write defers one
 /// coalesced signal until that attempt's outcome, and other phases ignore it.
 fn emit_space_released(next: &mut Spilling, effects: &mut Vec<Effect>) {
+    if next.window {
+        match next.phase {
+            Phase::Paused { .. } => {
+                next.space_released = false;
+                next.phase = Phase::Idle;
+                next.target = None;
+            }
+            Phase::Active { .. } => next.space_released = true,
+            _ => {}
+        }
+        return;
+    }
     match next.phase {
         Phase::Paused { keep } => {
             next.space_released = false;
@@ -447,6 +548,71 @@ fn depth(next: &mut Spilling, keep: usize, ready: bool, effects: &mut Vec<Effect
             }
         }
     }
+}
+
+/// Applies one owner window-policy choice. A selected target starts one
+/// attempt for that exact identity and derived keep boundary; clearing it
+/// withdraws any waiting request without disturbing an accepted write.
+fn window_choice(
+    next: &mut Spilling,
+    target: Option<u64>,
+    keep: usize,
+    ready: bool,
+    effects: &mut Vec<Effect>,
+) {
+    next.window = true;
+    match target {
+        Some(target) => {
+            if matches!(next.phase, Phase::Closed | Phase::Active { .. }) {
+                return;
+            }
+            if let Phase::WaitingBudget { keep: old } = next.phase {
+                if old != keep || next.target != Some(target) {
+                    effects.push(Effect::Withdraw);
+                }
+            }
+            next.target = Some(target);
+            if ready {
+                begin_window(next, keep, target, effects);
+            } else {
+                next.phase = Phase::WaitingReady { keep };
+            }
+        }
+        None => match next.phase {
+            Phase::WaitingBudget { .. } => {
+                effects.push(Effect::Withdraw);
+                next.phase = Phase::Idle;
+                next.space_released = false;
+                next.target = None;
+            }
+            Phase::WaitingReady { .. } | Phase::Idle => {
+                next.phase = Phase::Idle;
+                next.target = None;
+            }
+            Phase::Paused { .. } => next.target = None,
+            Phase::Active { .. } | Phase::Closed => {}
+        },
+    }
+}
+
+fn begin_window(
+    next: &mut Spilling,
+    keep: usize,
+    target: u64,
+    effects: &mut Vec<Effect>,
+) {
+    let Some(attempt) = next.take_id() else {
+        next.phase = Phase::Closed;
+        next.target = None;
+        return;
+    };
+    next.phase = Phase::Active { keep, attempt };
+    next.target = Some(target);
+    effects.push(Effect::TakeTarget {
+        attempt,
+        keep,
+        target,
+    });
 }
 
 /// Begins one attempt when ready; a missing readiness fact waits, and an
