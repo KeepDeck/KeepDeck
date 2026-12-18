@@ -12,7 +12,8 @@
 //! display its views are shown in, the attempts its machines' timers
 //! name, the shared history budget and its priority wait, the coalesced read
 //! needs and their one issued attempt, the history spill write and removal
-//! state, and a search of its lines and a view's search. Pure — no IO, no
+//! state, the history memory-window policy, and a search of its lines and a
+//! view's search. Pure — no IO, no
 //! clock, no threads, no GPU, nothing of the infrastructure; `tests/domain_is_pure.rs` reads the
 //! source and holds it to that.
 
@@ -42,3 +43,4 @@ pub mod spilling;
 pub mod terminal;
 pub mod theme;
 pub mod views;
+pub mod window;
