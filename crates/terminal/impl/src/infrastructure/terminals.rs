@@ -150,8 +150,9 @@ type Outs = Arc<dyn Fn(SessionId, Out) + Send + Sync>;
 
 /// Every open terminal. Dropping it is the app closing: every feeder — a
 /// released one still reading what came before its release too — ends
-/// before its next message, nothing released, and the drop waits for each,
-/// so the outlet is called no more once it returns.
+/// before its next message, nothing released, the history worker drains its
+/// accepted jobs and stops, and the drop waits for both, so the outlet is
+/// called no more and no worker uses history files once it returns.
 pub struct Terminals {
     table: Arc<Mutex<Table>>,
     common: Common,
@@ -714,10 +715,13 @@ impl Terminals {
 }
 
 impl Terminals {
-    /// Stops all feeders exactly once, even while other Arcs to this value
-    /// remain. The table lock is released before any thread is joined, so
-    /// the feeders that finish on Stop never wait on it. Repeated calls wait
-    /// only for the one shutdown already in progress and then do nothing.
+    /// Stops all feeders and the history worker exactly once, even while
+    /// other Arcs to this value remain. Every state lock is released before
+    /// messages are sent, threads are joined or worker file work runs, so a
+    /// feeder that finishes on Stop never waits on a lock held here. The
+    /// history worker is joined after the feeders, once their session closes
+    /// are queued, and before this returns. Repeated calls wait only for the
+    /// one shutdown already in progress and then do nothing.
     pub fn close(&self) {
         self.stop.call_once(|| {
             self.common.closing.store(true, Ordering::Relaxed);
@@ -738,6 +742,7 @@ impl Terminals {
             for entry in entries {
                 let _ = entry.thread.join();
             }
+            self.common.packer.shutdown();
             drop(gesture);
         });
     }

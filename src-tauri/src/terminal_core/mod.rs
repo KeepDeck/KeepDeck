@@ -35,7 +35,7 @@ pub use macos::web_content_gone;
 pub use window::{WindowDisplay, WindowFacts};
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
 
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_terminal::domain::clipboard::{Clipboard, Copied};
@@ -168,6 +168,8 @@ pub struct TerminalCore {
     history: history_owner::HistoryOwner,
     /// Set once shutdown starts: no later claim may build new terminals.
     shutdown: Arc<AtomicBool>,
+    /// Serializes the one shutdown through its full terminal-then-directory order.
+    stop: Arc<Once>,
 }
 
 /// The window's terminals, where their facts go, and what the window's
@@ -214,6 +216,7 @@ impl TerminalCore {
             frozen: Arc::default(),
             history,
             shutdown,
+            stop: Arc::new(Once::new()),
         }
     }
 
@@ -225,24 +228,29 @@ impl TerminalCore {
         self.history.start(history_owner::app_root(app));
     }
 
-    /// Repeats safely on every exit event: closes admission immediately,
-    /// takes any ready history owner, explicitly closes the window's
-    /// terminals even while other Arcs remain, then closes the ready
-    /// directory outside all state locks. An in-flight preparation is not
-    /// waited for; its late success closes itself in its background thread.
+    /// Repeats safely on every exit event and runs the whole shutdown once:
+    /// closes admission immediately, explicitly closes the window's terminals
+    /// even while other Arcs remain so their feeders finish and their history
+    /// worker stops with all sessions closed, then takes and closes the ready
+    /// history directory outside every state lock. An in-flight preparation
+    /// is not waited for; its late success closes itself in its background
+    /// thread. Concurrent callers wait for that one owner to finish before
+    /// returning.
     pub(crate) fn shutdown(&self) {
-        let window = {
-            let mut window = lock(&self.window);
-            self.shutdown.store(true, Ordering::SeqCst);
-            window.take()
-        };
-        let history = self.history.shutdown();
-        if let Some(window) = window {
-            window.terminals.close();
-        }
-        if let Some(dir) = history {
-            history_owner::close_history(dir);
-        }
+        self.stop.call_once(|| {
+            let window = {
+                let mut window = lock(&self.window);
+                self.shutdown.store(true, Ordering::SeqCst);
+                window.take()
+            };
+            if let Some(window) = window {
+                window.terminals.close();
+            }
+            let history = self.history.shutdown();
+            if let Some(dir) = history {
+                history_owner::close_history(dir);
+            }
+        });
     }
 
     /// A page life claims the window's terminals, and every claim makes

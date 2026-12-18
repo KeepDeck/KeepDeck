@@ -292,6 +292,10 @@ pub enum Event {
     /// reservations stay until released by their tokens. No later `Reserve`
     /// or `Withdraw` of this opening follows.
     Gone { sender: Sender },
+    /// Shutdown: every waiting request leaves, while active reservations stay
+    /// charged until their own tokens release. No later waiting request can
+    /// arrive after this.
+    Shutdown,
 }
 
 /// What the shared history budget asks of the outside.
@@ -329,6 +333,7 @@ pub fn update(state: &Packing, event: Event) -> Next<Packing, Effect> {
             let _ = next.waiting.remove(sender, kind);
         }
         Event::Gone { sender } => next.waiting.remove_sender(sender),
+        Event::Shutdown => next.waiting = Waiting::default(),
     }
     settle(&mut next, &mut effects);
     let mut done: Next<Packing, Effect> = if next == *state {

@@ -20,7 +20,7 @@ use std::io;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Once};
 use std::thread::{self, JoinHandle};
 
 use keepdeck_lifecycle_api::SessionId;
@@ -36,6 +36,7 @@ use crate::domain::packing::{
     Kind, Priority as WaitPriority, Reservation, Sender as PackingSender,
 };
 use crate::domain::reads::{AttemptId, Priority as ReadPriority, ReadKind};
+use crate::infrastructure::render_loop::lock;
 use crate::infrastructure::spill_file::{Error as SpillError, Removal, WriteError};
 
 /// What one queued worker operation carries to the one Packer thread.
@@ -303,13 +304,14 @@ impl Worker {
     }
 }
 
-/// The packer's thread; dropping it ends the thread once the jobs sent
-/// before are packed.
+/// The packer's thread. Explicit shutdown or dropping the last owner stops
+/// admission, clears waiting requests, drains accepted jobs and joins it.
 pub struct Packer {
     queue: Arc<Queue<Job>>,
-    thread: Option<JoinHandle<()>>,
+    thread: Mutex<Option<JoinHandle<()>>>,
     budget: Arc<Budget>,
     history_ready: AtomicBool,
+    stop: Once,
 }
 
 /// Non-cloneable ownership of one granted history-work reservation. Moving
@@ -349,9 +351,10 @@ impl Packer {
             .spawn(move || worker.run())?;
         Ok(Packer {
             queue,
-            thread: Some(thread),
+            thread: Mutex::new(Some(thread)),
             budget: Arc::new(Budget::default()),
             history_ready: AtomicBool::new(history_ready),
+            stop: Once::new(),
         })
     }
 
@@ -420,6 +423,28 @@ impl Packer {
     pub(crate) fn gone(&self, sender: PackingSender) {
         self.queue.close_session(sender);
         self.budget.gone(sender);
+    }
+
+    /// Stops admission, removes waiting budget requests, lets the worker
+    /// finish accepted jobs and close their sessions, and waits for the
+    /// worker thread to stop even while other Arcs to this Packer remain.
+    /// The thread handle lock and all budget/queue state locks are released
+    /// before the join; repeated calls wait for the one shutdown and then
+    /// return. A dead or panicked worker is joined once, never retried.
+    pub(crate) fn shutdown(&self) {
+        self.stop.call_once(|| {
+            self.queue.close();
+            self.budget.shutdown();
+            let worker = {
+                let mut slot = lock(&self.thread);
+                slot.take()
+            };
+            if let Some(worker) = worker {
+                if worker.thread().id() != thread::current().id() {
+                    let _ = worker.join();
+                }
+            }
+        });
     }
 
     /// Packs a job already admitted by the budget and hands its packed
@@ -547,10 +572,7 @@ impl Packer {
 
 impl Drop for Packer {
     fn drop(&mut self) {
-        self.queue.close();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        self.shutdown();
     }
 }
 

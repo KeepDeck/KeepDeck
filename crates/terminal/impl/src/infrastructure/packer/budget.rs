@@ -40,6 +40,8 @@ impl WakeSlot {
 struct Gate {
     packing: Packing,
     wakes: BTreeMap<Sender, Arc<WakeSlot>>,
+    /// Set at shutdown: no new reservation or wake registration is accepted.
+    closed: bool,
 }
 
 /// The budget shared by all packers and feeder senders of one app instance.
@@ -50,9 +52,15 @@ pub(super) struct Budget {
 
 impl Budget {
     pub(super) fn register(&self, sender: Sender, wake: impl Fn(Kind) -> bool + Send + 'static) {
-        lock(&self.gate)
-            .wakes
-            .insert(sender, Arc::new(WakeSlot::new(wake)));
+        let slot = Arc::new(WakeSlot::new(wake));
+        let old = {
+            let mut gate = lock(&self.gate);
+            if gate.closed {
+                return;
+            }
+            gate.wakes.insert(sender, slot)
+        };
+        drop(old);
     }
 
     pub(super) fn unregister(&self, sender: Sender) {
@@ -104,6 +112,22 @@ impl Budget {
         let _ = self.apply(Event::Release { reservation });
     }
 
+    /// Removes every waiting request and its wake registration at shutdown.
+    /// Active reservations stay charged until the results that own them are
+    /// released; nothing is delivered under the state lock.
+    pub(super) fn shutdown(&self) {
+        let wakes = {
+            let mut gate = lock(&self.gate);
+            gate.closed = true;
+            let Next { state, .. } = packing::update(&gate.packing, Event::Shutdown);
+            if let Some(state) = state {
+                gate.packing = state;
+            }
+            std::mem::take(&mut gate.wakes)
+        };
+        drop(wakes);
+    }
+
     fn apply(&self, event: Event) -> Vec<Effect> {
         let (effects, wakes) = self.step(event, None);
         self.deliver(wakes);
@@ -116,6 +140,9 @@ impl Budget {
         unregister: Option<Sender>,
     ) -> (Vec<Effect>, Vec<(Sender, Kind, Option<Arc<WakeSlot>>)>) {
         let mut gate = lock(&self.gate);
+        if gate.closed && matches!(event, Event::Reserve { .. }) {
+            return (Vec::new(), Vec::new());
+        }
         let Next { state, effects } = packing::update(&gate.packing, event);
         if let Some(state) = state {
             gate.packing = state;
