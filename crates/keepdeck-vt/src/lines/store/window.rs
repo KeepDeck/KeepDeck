@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::super::{LineNo, Need};
-use super::{clipped_end, shown, LineStore, Reserve};
+use super::{shown, LineStore, Reserve};
 
 /// Where the protected fresh history tail begins for a requested number of
 /// displayed history rows at a width.
@@ -51,6 +51,10 @@ pub enum WindowAction {
 pub enum WindowOutcome {
     /// The action changed memory as asked.
     Applied,
+    /// The action changed memory as asked, and the remaining trimmed head
+    /// needs this record's exact geometry before its height is exact. Do not
+    /// repeat the applied trim; load the needed forms.
+    AppliedNeed(Need),
     /// The action cannot run now; nothing changed. Retry only after a new
     /// event (a held job ends, the frame closes, geometry is prepared, or
     /// the width is settled).
@@ -72,6 +76,11 @@ impl LineStore {
     ) -> WindowOutcome {
         if self.pending.is_some() {
             return WindowOutcome::Deferred;
+        }
+        if let WindowAction::Trim { through } = action {
+            if self.first().is_none_or(|first| first > through.0) {
+                return WindowOutcome::Stale;
+            }
         }
         let current = match self.protected_tail(self.width, rows) {
             Ok(current) => current,
@@ -99,6 +108,11 @@ impl LineStore {
         {
             return WindowOutcome::Stale;
         }
+        let clip_removed = self.clip.is_some()
+            && self
+                .blocks
+                .back()
+                .is_some_and(|block| block.number(block.end - 1) <= through.0);
 
         for block in &self.blocks {
             if block.number(block.front) > through.0 {
@@ -118,29 +132,18 @@ impl LineStore {
             {
                 return WindowOutcome::Deferred;
             }
-            if block
-                .simple_max_cells()
-                .is_some_and(|max_cells| self.width < max_cells as usize)
-                && !self.cache.has_shapes(block.made)
-            {
-                return WindowOutcome::Deferred;
-            }
-            if self.clip.is_some() {
-                for index in block.front..block.end {
-                    if block.number(index) > through.0 {
-                        break;
-                    }
-                    if clipped_end(self.clip, &self.blocks, block, index).is_some() {
-                        return WindowOutcome::Deferred;
-                    }
-                }
-            }
+        }
+        if clip_removed {
+            return WindowOutcome::Deferred;
         }
 
         while self.first().is_some_and(|first| first <= through.0) {
             self.evict();
         }
-        WindowOutcome::Applied
+        match self.trimmed_need() {
+            Some(need) => WindowOutcome::AppliedNeed(need),
+            None => WindowOutcome::Applied,
+        }
     }
 }
 

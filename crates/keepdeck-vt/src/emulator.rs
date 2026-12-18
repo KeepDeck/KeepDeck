@@ -257,9 +257,11 @@ impl VtEmulator {
 
     /// Applies one owner-chosen memory-window action when `rows` displayed
     /// history rows still have `expected` as their protected tail at the
-    /// store's width. Defers on an open frame, active job, displayed prefix,
-    /// unavailable exact geometry or unsettled width; stale decisions change
-    /// nothing.
+    /// store's width. Defers before changing anything on an open frame,
+    /// active job, displayed prefix, unavailable exact geometry or unsettled
+    /// width; stale decisions change nothing. A trim that leaves a trimmed
+    /// head reports its concrete `Need` in `AppliedNeed` instead of repeating
+    /// the completed trim.
     pub fn apply_window(
         &mut self,
         action: WindowAction,

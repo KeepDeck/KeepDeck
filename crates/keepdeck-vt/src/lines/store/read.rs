@@ -70,10 +70,26 @@ fn head_need(block: &Block) -> Need {
 }
 
 impl LineStore {
+    /// The exact geometry needed before the trimmed head's deferred rows
+    /// become exact.
+    pub(super) fn trimmed_need(&self) -> Option<Need> {
+        let trimmed = self.trimmed.as_ref()?;
+        let head = self
+            .blocks
+            .front()
+            .expect("a trimmed head remains held");
+        debug_assert_eq!(head.made, trimmed.made, "trimmed rows belong to the head");
+        Some(head_need(head))
+    }
+
     /// The held lines' rows at `width`: kept at the store's width, and at
-    /// another as its blocks are counted (`count`).
+    /// another as its blocks are counted (`count`). While the head's trimmed
+    /// rows are unresolved, the store's width has no exact height to report.
     pub(crate) fn rows_at(&self, width: usize) -> Result<u64, Need> {
         if width == self.width {
+            if let Some(need) = self.trimmed_need() {
+                return Err(need);
+            }
             return Ok(self.rows);
         }
         let mut rows = 0;
@@ -182,19 +198,13 @@ impl LineStore {
     /// The block and line holding held row `row` at `width` (below
     /// `rows_at(width)`), and the row's place in its line.
     fn locate(&self, mut row: u64, width: usize) -> Result<(usize, usize, u32), Need> {
+        if width == self.width {
+            if let Some(need) = self.trimmed_need() {
+                return Err(need);
+            }
+        }
         let own = width == self.width;
         for (at, block) in self.blocks.iter().enumerate() {
-            if own && at == 0 {
-                if let Some(trimmed) = &self.trimmed {
-                    if trimmed.made == block.made {
-                        if row < block.rows {
-                            return Err(head_need(block));
-                        }
-                        row -= block.rows;
-                        continue;
-                    }
-                }
-            }
             if let Some(max_cells) = block.simple_max_cells() {
                 let known = if own {
                     Some(block.rows)
@@ -255,19 +265,13 @@ impl LineStore {
     /// `line` (its last row past them); the next held line's first row for
     /// a line not held, and `rows_at(width)` past the last.
     pub(crate) fn index_of(&self, line: u64, sub: u32, width: usize) -> Result<u64, Need> {
-        let mut before = 0;
-        for (at, block) in self.blocks.iter().enumerate() {
-            if width == self.width && at == 0 {
-                if let Some(trimmed) = &self.trimmed {
-                    if trimmed.made == block.made {
-                        if line < block.end_number() {
-                            return Err(head_need(block));
-                        }
-                        before += block.rows;
-                        continue;
-                    }
-                }
+        if width == self.width {
+            if let Some(need) = self.trimmed_need() {
+                return Err(need);
             }
+        }
+        let mut before = 0;
+        for block in &self.blocks {
             if line >= block.end_number() {
                 before += self.block_rows(block, width)?;
                 continue;
