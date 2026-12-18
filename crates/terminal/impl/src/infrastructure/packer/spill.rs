@@ -70,6 +70,7 @@ impl SpillDirs {
         prepared: &PreparedSpill<'_>,
     ) -> Result<(), WriteError> {
         let reserve = prepared.reserve();
+        self.clear_removal(sender, reserve);
         if self.entries.contains_key(&sender) {
             let result = match self.entries.get_mut(&sender) {
                 Some(Entry::Open(dir)) => dir.write(prepared),
@@ -111,7 +112,7 @@ impl SpillDirs {
                 // The owner registered the actual bytes before returning
                 // Leftover, including when zero bytes reached the file.
                 self.clear_removal(sender, reserve);
-                let _ = self.remove(sender, reserve);
+                let _ = self.remove_record(sender, reserve, true);
                 Err(WriteError::Leftover {
                     write,
                     cleanup,
@@ -134,11 +135,24 @@ impl SpillDirs {
     }
 
     /// Removes one record from an open directory through the same owner.
-    /// A confirmed repeat of this worker's own successful deletion returns
-    /// `Removed` once; an unknown or foreign record still reports
+    /// A direct successful removal leaves no confirmation marker; only a
+    /// single expected repeat from a special removal path is redeemed here,
+    /// once, by the full Reserve. An unknown or foreign record still reports
     /// `WrongRecord`.
     #[allow(dead_code)]
     pub(super) fn remove(&mut self, sender: Sender, reserve: Reserve) -> Result<Removal, Error> {
+        self.remove_record(sender, reserve, false)
+    }
+
+    /// Performs one removal; `expect_repeat` is true only for a deletion the
+    /// worker itself initiated (a Leftover cleanup), whose one repeat may
+    /// consume a confirmation. Direct removals do not retain confirmation.
+    fn remove_record(
+        &mut self,
+        sender: Sender,
+        reserve: Reserve,
+        expect_repeat: bool,
+    ) -> Result<Removal, Error> {
         let key = reserve_key(reserve);
         if let Some(state) = self.removals.get_mut(&sender) {
             if state.confirmed.remove(&key) {
@@ -153,7 +167,11 @@ impl SpillDirs {
             Ok(Removal::Removed) => {
                 let state = self.removals.entry(sender).or_default();
                 state.pending.remove(&key);
-                state.confirmed.insert(key);
+                if expect_repeat {
+                    state.confirmed.insert(key);
+                } else {
+                    state.confirmed.remove(&key);
+                }
                 Ok(Removal::Removed)
             }
             Ok(Removal::Deferred) => {
@@ -188,12 +206,14 @@ impl SpillDirs {
         reserve: Reserve,
         removal: &Result<Removal, Error>,
     ) {
-        if matches!(removal, Ok(Removal::Removed)) {
-            let key = reserve_key(reserve);
-            if let Some(state) = self.removals.get_mut(&sender) {
-                if state.pending.remove(&key) {
-                    state.confirmed.insert(key);
-                }
+        let key = reserve_key(reserve);
+        if let Some(state) = self.removals.get_mut(&sender) {
+            if matches!(removal, Ok(Removal::Removed)) && state.pending.remove(&key) {
+                state.confirmed.insert(key);
+            } else if !state.pending.contains(&key) {
+                // This operation for the same full Reserve finished without
+                // an unredeemed repeat; expire its stale confirmation here.
+                state.confirmed.remove(&key);
             }
         }
         self.retry_if_idle(sender);
