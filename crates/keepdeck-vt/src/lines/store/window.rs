@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use super::super::block::Block;
 use super::super::{LineNo, Need};
 use super::{shown, LineStore, Reserve};
 
@@ -64,6 +65,19 @@ pub enum WindowOutcome {
     Stale,
 }
 
+/// The holds of one block that make `trim_prefix` defer when touched.
+pub(super) struct TrimHolds {
+    pub(super) shown: bool,
+    pub(super) read: bool,
+    pub(super) spill: bool,
+}
+
+impl TrimHolds {
+    pub(super) fn blocks(&self) -> bool {
+        self.shown || self.read || self.spill
+    }
+}
+
 impl LineStore {
     /// Applies one owner-chosen window action when `rows` displayed history
     /// rows still have the boundary `expected` at the store's own width.
@@ -108,33 +122,20 @@ impl LineStore {
         {
             return WindowOutcome::Stale;
         }
-        let clip_removed = self.clip.is_some()
-            && self
-                .blocks
-                .back()
-                .is_some_and(|block| block.number(block.end - 1) <= through.0);
+        if self
+            .clip_trim_barrier()
+            .is_some_and(|barrier| through.0 >= barrier.0)
+        {
+            return WindowOutcome::Deferred;
+        }
 
         for block in &self.blocks {
             if block.number(block.front) > through.0 {
                 break;
             }
-            if shown(block, &self.windows) {
+            if self.trim_holds(block).blocks() {
                 return WindowOutcome::Deferred;
             }
-            if self
-                .spill
-                .as_ref()
-                .is_some_and(|spill| spill.made() == block.made)
-                || self
-                    .read
-                    .as_ref()
-                    .is_some_and(|read| read.made() == block.made)
-            {
-                return WindowOutcome::Deferred;
-            }
-        }
-        if clip_removed {
-            return WindowOutcome::Deferred;
         }
 
         while self.first().is_some_and(|first| first <= through.0) {
@@ -143,6 +144,25 @@ impl LineStore {
         match self.trimmed_need() {
             Some(need) => WindowOutcome::AppliedNeed(need),
             None => WindowOutcome::Applied,
+        }
+    }
+
+    /// The first clipped line whose removal would defer a trim, exclusive.
+    pub(super) fn clip_trim_barrier(&self) -> Option<LineNo> {
+        self.clip?;
+        let last = self.blocks.back()?;
+        Some(LineNo(last.number(last.end - 1)))
+    }
+
+    /// The holds that make a trim touching `block` defer.
+    pub(super) fn trim_holds(&self, block: &Block) -> TrimHolds {
+        TrimHolds {
+            shown: shown(block, &self.windows),
+            read: self.read.as_ref().is_some_and(|read| read.made() == block.made),
+            spill: self
+                .spill
+                .as_ref()
+                .is_some_and(|spill| spill.made() == block.made),
         }
     }
 }

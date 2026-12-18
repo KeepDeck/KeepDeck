@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::super::LineNo;
-use super::{clipped_end, shown, LineStore, ProtectedTail};
+use super::{clipped_end, LineStore, ProtectedTail};
 
 /// The exact boundary status reported to the window policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +81,11 @@ pub struct WindowFacts {
     pub boundary: WindowBoundary,
     pub write: WindowWriteState,
     pub bodies: Vec<WindowBody>,
+    /// Exclusive upper bound for a trim: a cut `through` is valid only while
+    /// `through < line`. It is the first line of the oldest block whose show,
+    /// read/spill hold blocks trimming, or the clipped line; `None` when no
+    /// block or line forbids a cut.
+    pub trim_before: Option<LineNo>,
 }
 
 #[derive(Debug)]
@@ -138,10 +143,16 @@ impl LineStore {
             None => WindowWriteState::Ready,
         };
 
+        let mut trim_before = self.clip_trim_barrier();
         let mut index: HashMap<u64, usize> = HashMap::new();
         let mut raw: Vec<BodyBuild> = Vec::new();
         let pending = self.pending.iter().flat_map(|pending| pending.blocks.iter());
         for block in pending.chain(self.blocks.iter()) {
+            let holds = self.trim_holds(block);
+            if holds.blocks() {
+                let at = LineNo(block.number(block.front));
+                trim_before = Some(trim_before.map_or(at, |current| current.min(at)));
+            }
             let Some(packed) = block.packed_body() else {
                 continue;
             };
@@ -188,13 +199,11 @@ impl LineStore {
             entry.own_refs += 1;
             entry.strong = entry.strong.max(Arc::strong_count(packed));
             entry.units |= block.has_units();
-            entry.shown |= shown(block, &self.windows);
+            entry.shown |= holds.shown;
             entry.clipped |=
                 clipped_end(self.clip, &self.blocks, block, block.end - 1).is_some();
-            entry.read_active |=
-                self.read.as_ref().is_some_and(|read| read.made() == id);
-            entry.spill_active |=
-                self.spill.as_ref().is_some_and(|spill| spill.made() == id);
+            entry.read_active |= holds.read;
+            entry.spill_active |= holds.spill;
         }
 
         let bodies = raw
@@ -239,6 +248,7 @@ impl LineStore {
             boundary,
             write,
             bodies,
+            trim_before,
         }
     }
 }

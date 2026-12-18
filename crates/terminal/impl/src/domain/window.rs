@@ -232,6 +232,10 @@ pub struct Facts {
     /// All compressed bodies currently resident in memory, assembled by
     /// unique identity with all their reference ranges.
     pub bodies: Bodies,
+    /// Exclusive upper bound for a trim cut: `through < line` must hold.
+    /// The first line of the oldest block that forbids trimming, or the
+    /// clipped line; `None` when nothing forbids a cut.
+    pub trim_before: Option<LineNo>,
 }
 
 impl Facts {
@@ -241,23 +245,29 @@ impl Facts {
             boundary,
             write,
             bodies: Bodies::new(),
+            trim_before: None,
         }
     }
 
     /// Translates one Pane's gathered VT window facts into domain input.
     pub fn from_vt(facts: keepdeck_vt::WindowFacts) -> Self {
-        let boundary = match facts.boundary {
+        let keepdeck_vt::WindowFacts {
+            boundary,
+            write,
+            bodies,
+            trim_before,
+        } = facts;
+        let boundary = match boundary {
             WindowBoundary::Ready(tail) => Boundary::Ready(tail),
             WindowBoundary::NotReady => Boundary::NotReady,
             WindowBoundary::FrameOpen => Boundary::FrameOpen,
         };
-        let write = match facts.write {
+        let write = match write {
             WindowWriteState::Ready => WriteState::Ready,
             WindowWriteState::Busy(id) => WriteState::Busy(BodyId(id)),
             WindowWriteState::Unavailable => WriteState::Unavailable,
         };
-        let bodies = facts
-            .bodies
+        let bodies = bodies
             .into_iter()
             .map(|body| Body {
                 id: BodyId(body.id),
@@ -286,6 +296,7 @@ impl Facts {
             boundary,
             write,
             bodies,
+            trim_before,
         }
     }
 
@@ -357,10 +368,12 @@ pub enum Decision {
 /// slot is ready, one oldest executable write whose own bytes would leave
 /// the waiting allowance at or below the limit (also when the waiting bytes
 /// already fit); otherwise the minimal oldest contiguous trim when the
-/// waiting bytes exceed the allowance. A retained, reference-less or
-/// temporarily non-executable body is never offered; a trim counts only
-/// trimmable bodies once all their references lie inside the cut. A busy
-/// write body is excluded from the waiting allowance
+/// waiting bytes exceed the allowance and a cut before `trim_before` frees
+/// enough; if no such cut reaches the excess, one executable Ready write
+/// even when it alone is insufficient, otherwise Wait. A retained,
+/// reference-less or temporarily non-executable body is never offered; a
+/// trim counts only trimmable bodies once all their references lie inside
+/// the cut. A busy write body is excluded from the waiting allowance
 /// only while it remains accepted; its bytes stay in `Memory::beyond_window`
 /// until released, and are waiting again as soon as the next facts no longer
 /// name it busy. The projection for a possible write changes only the
@@ -400,13 +413,22 @@ pub fn decide(facts: &Facts) -> Decision {
                 return Decision::Write { body: body.id };
             }
         }
-        let Some(through) = trim_through(&facts.bodies, first, busy, memory.excess()) else {
-            return Decision::Wait;
-        };
-        return Decision::Trim {
-            through,
-            incomplete: true,
-        };
+        if let Some(through) = trim_through(
+            &facts.bodies,
+            first,
+            busy,
+            facts.trim_before,
+            memory.excess(),
+        ) {
+            return Decision::Trim {
+                through,
+                incomplete: true,
+            };
+        }
+        if let Some(body) = writable {
+            return Decision::Write { body: body.id };
+        }
+        return Decision::Wait;
     }
     if let Some(body) = writable {
         return Decision::Write { body: body.id };
@@ -451,11 +473,13 @@ fn oldest_line(body: &Body) -> LineNo {
 /// The earliest contiguous prefix end whose complete removable bodies cover
 /// at least `excess` waiting bytes. A body is counted only when it is
 /// outside the window, trimmable, not retained, has references, is not the
-/// busy in-flight body, and every reference lies inside the prefix.
+/// busy in-flight body, and every reference lies inside the prefix. Cuts at
+/// or past `trim_before` are never returned.
 fn trim_through(
     bodies: &Bodies,
     first: Option<LineNo>,
     busy: Option<BodyId>,
+    trim_before: Option<LineNo>,
     excess: u64,
 ) -> Option<LineNo> {
     if excess == 0 {
@@ -463,6 +487,7 @@ fn trim_through(
             .iter()
             .filter(|body| outside(body, first))
             .flat_map(|body| body.refs.iter().map(|line| line.last))
+            .filter(|last| trim_before.is_none_or(|barrier| *last < barrier))
             .min();
     }
     let mut cuts: Vec<(LineNo, u64)> = Vec::new();
@@ -478,6 +503,9 @@ fn trim_through(
             continue;
         };
         if first.is_some_and(|first| last >= first) {
+            continue;
+        }
+        if trim_before.is_some_and(|barrier| last >= barrier) {
             continue;
         }
         cuts.push((last, body.bytes));

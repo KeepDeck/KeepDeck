@@ -462,6 +462,7 @@ impl Screen {
                 boundary: WindowBoundary::NotReady,
                 write: WindowWriteState::Unavailable,
                 bodies: Vec::new(),
+                trim_before: None,
             };
         };
         let mut facts = store.window_facts(rows);
