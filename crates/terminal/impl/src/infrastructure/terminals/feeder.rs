@@ -61,7 +61,7 @@ use keepdeck_fsm_runtime::Timers;
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::{MouseTracking, PackOutcome, Packed, Setup, Toward, VtEmulator, Wheel};
 
-use self::spilling::Spilling;
+use self::spilling::SpillFiles;
 use super::shown::Shown;
 use super::{Common, Credit, Out, Outs};
 use crate::domain::clipboard::{self, Clipboard, Copied, PasteboardNext, PasteboardRead, Text};
@@ -71,6 +71,7 @@ use crate::domain::keys::{self, Input, Route, Writer};
 use crate::domain::layout::ViewId;
 use crate::domain::links::Link;
 use crate::domain::packing::{Kind, Priority as WaitPriority, Sender as PackingSender};
+use crate::domain::spilling::Spilling;
 use crate::domain::reads::{self, AttemptId, Reads};
 use crate::domain::pointer::{self, Hit, Pointer};
 use crate::domain::reports::{self, Report};
@@ -228,9 +229,11 @@ pub(super) struct Feeder {
     reads: Reads,
     /// Whether the budget holds a waiting request for this sender's reads.
     read_waiting: bool,
-    /// Explicitly requested spill boundary, one write at a time, and the
-    /// actual records whose removal still needs accounting.
+    /// Pure spill-write phase decisions for this generation.
     spilling: Spilling,
+    /// File accounting and removal state for actual records, kept apart
+    /// from the write-phase machine.
+    spill_files: SpillFiles,
 }
 
 impl Feeder {
@@ -282,6 +285,7 @@ impl Feeder {
             reads: Reads::new(),
             read_waiting: false,
             spilling: Spilling::new(),
+            spill_files: SpillFiles::new(),
         }
     }
 

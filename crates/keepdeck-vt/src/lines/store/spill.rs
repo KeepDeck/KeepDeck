@@ -126,6 +126,11 @@ pub enum SpillOutcome<R> {
     Waiting,
     /// The block was taken exactly once and tied to the caller's token.
     Issued { job: SpillJob, token: R },
+    /// The selected block cannot be prepared permanently (for example it is
+    /// too large); its refusal has been registered on the spill cell and
+    /// must be returned to `refuse_spill`, after which later candidates may
+    /// be issued. No budget token was reserved because no file work starts.
+    Refused(Refusal),
 }
 
 /// One accepted record handed out to be read.
@@ -334,8 +339,11 @@ impl LineStore {
 
     /// One non-blocking attempt to take a packed block for spilling, asking
     /// `admit` to reserve its worst-case bytes after verifying the record
-    /// descriptor and before the spill cell is occupied. A refusal returns
-    /// `Waiting` and leaves the same block available for a later attempt.
+    /// descriptor and before the spill cell is occupied. An admission
+    /// refusal returns `Waiting` and leaves the same block available for a
+    /// later attempt. A pure preparation refusal returns `Refused` with the
+    /// spill cell occupied by that refusal's attempt, without a budget token;
+    /// pass it to `refuse_spill` so later blocks can be issued.
     pub(crate) fn take_spill_job_with<R>(
         &mut self,
         reserve: Reserve,
@@ -364,7 +372,26 @@ impl LineStore {
             packed.bytes.as_ref(),
         ) {
             Ok(parts) => *parts.descriptor(),
-            Err(_) => return SpillOutcome::NoJob,
+            Err(error) => {
+                let Some(next) = self.attempt.checked_add(1) else {
+                    return SpillOutcome::NoJob;
+                };
+                self.attempt = next;
+                let identity = Attempt {
+                    made,
+                    attempt: next,
+                    reserve,
+                };
+                let job = SpillJob {
+                    identity,
+                    base,
+                    geometry,
+                    packed,
+                };
+                let refusal = Refusal::new(&job, error);
+                self.spill = Some(Spill { identity });
+                return SpillOutcome::Refused(refusal);
+            }
         };
         let estimate = match record::write_reservation(&descriptor) {
             Ok(estimate) => estimate,

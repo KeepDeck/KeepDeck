@@ -388,8 +388,11 @@ impl VtEmulator {
     /// the block goes out, `admit` receives the worst-case bytes its prepared
     /// buffers and job data can take and returns the caller's reservation
     /// token when it reserves them, or `None` when no room is available now.
-    /// A refusal leaves the spill cell unoccupied and the block available for
-    /// a later attempt.
+    /// An admission refusal leaves the spill cell unoccupied and the block
+    /// available for a later attempt. A block whose pure preparation is
+    /// permanently refused is returned as [`SpillOutcome::Refused`] without
+    /// a budget token; pass its refusal to [`refuse_spill`](Self::refuse_spill)
+    /// before taking later blocks.
     pub fn take_spill_job_with<R>(
         &mut self,
         reserve: Reserve,

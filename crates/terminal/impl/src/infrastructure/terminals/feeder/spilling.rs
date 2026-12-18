@@ -1,18 +1,20 @@
-//! The feeder's history-spill path: the VT owner turns a window policy's
-//! explicit keep boundary into one write at a time on the packer worker,
-//! applies its outcome to VT exactly once, and initiates one removal for a
-//! record when its last held fragment leaves. It never chooses a window,
-//! schedule, or automatic spill trigger; only a caller's request starts it.
+//! The feeder's history-spill path: the VT owner translates window and I/O
+//! facts into events for the pure spill-write state machine, executes its
+//! effects against VT, the worker and the budget, and separately keeps the
+//! file accounting for accepted and rejected records. It never chooses a
+//! window, schedule, or automatic spill trigger.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io;
 
-use keepdeck_vt::{Finished, Reserve, SpillOutcome};
+use keepdeck_fsm::Next;
+use keepdeck_vt::{Finished, Receipt, Refusal, Reserve, SpillJob, SpillOutcome};
 
 use super::{Feeder, Flow, Inbound};
 use crate::domain::packing::{Kind, Priority as WaitPriority};
+use crate::domain::spilling::{self, AttemptId, Effect, Event, WriteFailure, Spilling};
 use crate::infrastructure::packer::{
-    SpillRemoveResult, SpillWriteOutcome, SpillWriteResult,
+    Reserved, SpillRemoveResult, SpillWriteOutcome, SpillWriteResult,
 };
 use crate::infrastructure::spill_file::{Error, Removal, WriteError};
 
@@ -22,21 +24,10 @@ fn reserve_key(reserve: Reserve) -> RecordKey {
     (reserve.session, reserve.generation, reserve.id)
 }
 
-/// One terminal's spill state: what an explicit keep request is waiting on,
-/// and the records that are still actual VT/disk records.
-pub(super) struct Spilling {
-    next_id: Option<u64>,
-    phase: Phase,
+/// File-side accounting for actual records, kept apart from the write-phase
+/// machine until the removal rules move to the domain.
+pub(super) struct SpillFiles {
     records: BTreeMap<RecordKey, TrackedRecord>,
-}
-
-enum Phase {
-    Idle,
-    WaitingReady(usize),
-    WaitingBudget(usize),
-    Busy { keep: usize, reserve: Reserve },
-    Closed,
-    Failed,
 }
 
 enum TrackedRecord {
@@ -58,25 +49,11 @@ enum RemovalStage {
     Repeating,
 }
 
-enum WriteFailure {
-    WaitingReady,
-    Closed,
-    Permanent,
-}
-
-impl Spilling {
+impl SpillFiles {
     pub(super) fn new() -> Self {
         Self {
-            next_id: Some(0),
-            phase: Phase::Idle,
             records: BTreeMap::new(),
         }
-    }
-
-    fn take_id(&mut self) -> Option<u64> {
-        let id = self.next_id?;
-        self.next_id = id.checked_add(1);
-        Some(id)
     }
 
     fn accepted(&mut self, reserve: Reserve) {
@@ -166,96 +143,135 @@ impl Spilling {
     }
 }
 
+/// The owned worker outcome of one active write, consumed by its effects.
+#[derive(Default)]
+struct Settlement {
+    reserve: Option<Reserve>,
+    receipt: Option<Receipt>,
+    refusal: Option<Refusal>,
+    job: Option<SpillJob>,
+    reservation: Option<Reserved>,
+}
+
 impl Feeder {
     fn same_spill_pair(&self, reserve: Reserve) -> bool {
         reserve.session == self.sender.session.0 && reserve.generation == self.sender.generation
     }
 
-    /// One window policy's explicit request: spill packed blocks before the
-    /// newest `keep` held lines. The newest request replaces the boundary
-    /// still waiting or being processed; closed, failed or in-flight work
-    /// keeps its ownership.
+    /// Translates one explicit policy depth fact (and the current readiness
+    /// fact) into the domain machine and executes its effects.
     pub(super) fn spill_request(&mut self, keep: usize) -> Flow {
-        match &mut self.spilling.phase {
-            Phase::Closed | Phase::Failed => return Flow::On,
-            Phase::Busy {
-                keep: current_keep, ..
-            } => {
-                *current_keep = keep;
-                return Flow::On;
-            }
-            Phase::Idle | Phase::WaitingReady(_) | Phase::WaitingBudget(_) => {}
-        }
-        if !self.packer.history_ready() {
-            self.spilling.phase = Phase::WaitingReady(keep);
-            return Flow::On;
-        }
-        self.spilling.phase = Phase::Idle;
-        self.drive_spill(keep);
-        Flow::On
+        let ready = self.packer.history_ready();
+        self.spill_event(Event::DepthChanged { keep, ready })
     }
 
-    /// The run path became ready after this terminal's earlier request was
-    /// waiting for it.
+    /// A new run-path readiness fact arrived. A stale Ready after the path
+    /// was not actually ready changes nothing.
     pub(super) fn spill_ready(&mut self) -> Flow {
-        let Phase::WaitingReady(keep) = &self.spilling.phase else {
-            return Flow::On;
-        };
-        let keep = *keep;
         if !self.packer.history_ready() {
             return Flow::On;
         }
-        self.spilling.phase = Phase::Idle;
-        self.drive_spill(keep);
-        Flow::On
+        self.spill_event(Event::Ready)
     }
 
-    /// A write-budget wake resumes the one boundary that was waiting for
-    /// admission. A late wake for an already answered request changes
-    /// nothing.
+    /// A write-budget wake resumes the one waiting boundary. The guard is the
+    /// budget's own fact that a write request is still waiting; late wakes
+    /// never create another reservation.
     pub(super) fn spill_wake(&mut self) -> Flow {
         if !self.packer.is_waiting(self.sender, Kind::Write) {
             return Flow::On;
         }
-        let keep = match &self.spilling.phase {
-            Phase::WaitingBudget(keep) => *keep,
-            _ => {
-                self.packer.withdraw(self.sender, Kind::Write);
-                return Flow::On;
-            }
-        };
-        self.spilling.phase = Phase::Idle;
-        self.drive_spill(keep);
+        self.spill_event(Event::BudgetWake)
+    }
+
+    /// Feeds one fact directly to the pure phase machine, for sources (such
+    /// as confirmed space release or cleanup) that are not wired yet.
+    pub(super) fn spill_event(&mut self, event: Event) -> Flow {
+        self.apply_spill_outcome(event, Settlement::default());
         Flow::On
     }
 
-    /// Takes at most one packed block for the active policy boundary and
-    /// hands it to the worker. Wait reasons are recorded as the phase that
-    /// the next wake or ready signal resumes.
-    fn drive_spill(&mut self, keep: usize) {
-        if matches!(
-            &self.spilling.phase,
-            Phase::Closed | Phase::Failed | Phase::Busy { .. }
-        ) {
-            return;
+    /// Applies one machine decision and executes its effects in order. Every
+    /// effect works only on the settlement of the active attempt, so a stale
+    /// or foreign result cannot touch the current VT cell or reservation.
+    /// Synchronous take outcomes are queued back into the same loop rather
+    /// than recursing per skipped block.
+    fn apply_spill_outcome(&mut self, event: Event, settlement: Settlement) {
+        let mut pending = VecDeque::from([(event, settlement)]);
+        while let Some((event, mut settlement)) = pending.pop_front() {
+            let Next { state, effects } = spilling::update(&self.spilling, event);
+            if let Some(state) = state {
+                self.spilling = state;
+            }
+            for effect in effects {
+                match effect {
+                    Effect::Take { attempt, keep } => {
+                        drop(settlement.reservation.take());
+                        drop(settlement.receipt.take());
+                        drop(settlement.refusal.take());
+                        drop(settlement.job.take());
+                        if let Some((next, next_settlement)) =
+                            self.issue_spill_attempt(attempt, keep)
+                        {
+                            pending.push_back((next, next_settlement));
+                        }
+                    }
+                    Effect::Finish { attempt } => {
+                        if settlement
+                            .reserve
+                            .is_some_and(|reserve| AttemptId(reserve.id) == attempt)
+                        {
+                            if let Some(receipt) = settlement.receipt.take() {
+                                self.finish_spill(receipt, settlement.reserve);
+                            }
+                        }
+                    }
+                    Effect::Refuse { attempt } => {
+                        if settlement
+                            .reserve
+                            .is_some_and(|reserve| AttemptId(reserve.id) == attempt)
+                        {
+                            if let Some(refusal) = settlement.refusal.take() {
+                                if let Some(screen) = &mut self.screen {
+                                    let _ = screen.refuse_spill(refusal);
+                                }
+                            }
+                        }
+                    }
+                    Effect::Cancel { attempt } => {
+                        if settlement
+                            .reserve
+                            .is_some_and(|reserve| AttemptId(reserve.id) == attempt)
+                        {
+                            if let Some(job) = settlement.job.take() {
+                                if let Some(screen) = &mut self.screen {
+                                    let _ = screen.cancel_spill(job);
+                                }
+                            }
+                        }
+                    }
+                    Effect::Withdraw => self.withdraw_spill_wait(),
+                }
+            }
         }
-        if !self.packer.history_ready() {
-            self.spilling.phase = Phase::WaitingReady(keep);
-            return;
-        }
+    }
+
+    /// Executes one `Take` decision. The target Reserve carries the feeder's
+    /// exact session/generation and the attempt id minted by the machine.
+    /// A synchronous result is returned as the next event for the executor's
+    /// loop; an issued job or a closed submit completes asynchronously.
+    fn issue_spill_attempt(
+        &mut self,
+        attempt: AttemptId,
+        keep: usize,
+    ) -> Option<(Event, Settlement)> {
         if self.screen.is_none() {
-            self.withdraw_spill_wait();
-            self.spilling.phase = Phase::Idle;
-            return;
+            return Some((Event::NoJob { attempt }, Settlement::default()));
         }
-        let Some(id) = self.spilling.take_id() else {
-            self.spilling.phase = Phase::Failed;
-            return;
-        };
         let reserve = Reserve {
             session: self.sender.session.0,
             generation: self.sender.generation,
-            id,
+            id: attempt.0,
         };
         let outcome = {
             let screen = self.screen.as_mut().expect("screen checked above");
@@ -266,22 +282,31 @@ impl Feeder {
             })
         };
         match outcome {
-            SpillOutcome::NoJob => {
-                self.withdraw_spill_wait();
-                self.spilling.phase = Phase::Idle;
-            }
-            SpillOutcome::Waiting => {
-                self.spilling.phase = Phase::WaitingBudget(keep);
-            }
+            SpillOutcome::NoJob => Some((Event::NoJob { attempt }, Settlement::default())),
+            SpillOutcome::Waiting => Some((
+                Event::BudgetWaiting { attempt },
+                Settlement::default(),
+            )),
             SpillOutcome::Issued { job, token } => {
-                self.spilling.phase = Phase::Busy { keep, reserve };
                 let inbox = self.inbox.clone();
                 let sent = self.packer.write_spill(job, token, move |result| {
                     let _ = inbox.send(Inbound::SpillWritten(result));
                 });
-                if !sent {
-                    self.spilling.phase = Phase::Closed;
+                if sent {
+                    None
+                } else {
+                    Some((Event::Closed, Settlement::default()))
                 }
+            }
+            SpillOutcome::Refused(refusal) => {
+                let settlement = Settlement {
+                    reserve: Some(reserve),
+                    receipt: None,
+                    refusal: Some(refusal),
+                    job: None,
+                    reservation: None,
+                };
+                Some((Event::Refused { attempt }, settlement))
             }
         }
     }
@@ -292,9 +317,23 @@ impl Feeder {
         }
     }
 
-    /// Applies one worker write result to VT and the current attempt. Every
-    /// outcome frees the VT cell (or completes it) and drops the reservation;
-    /// a new pass continues only for accepted, refused or stale writes.
+    fn finish_spill(&mut self, receipt: Receipt, reserve: Option<Reserve>) {
+        let status = match &mut self.screen {
+            Some(screen) => screen.finish_spill(receipt),
+            None => Finished::Stale,
+        };
+        let Some(reserve) = reserve else {
+            return;
+        };
+        if status == Finished::Accepted {
+            self.spill_files.accepted(reserve);
+        } else if self.spill_files.rejected_write(reserve) {
+            self.send_removal(reserve);
+        }
+    }
+
+    /// Translates one worker write result into the domain machine's event
+    /// and lets it decide whether to finish, refuse, cancel or continue.
     pub(super) fn spill_written(&mut self, result: SpillWriteResult) -> Flow {
         let SpillWriteResult {
             sender,
@@ -303,69 +342,39 @@ impl Feeder {
             reservation,
         } = result;
         let reserve = job.reserve();
-        let active = if sender == self.sender && self.same_spill_pair(reserve) {
-            match &self.spilling.phase {
-                Phase::Busy {
-                    keep,
-                    reserve: active,
-                } if *active == reserve => Some(*keep),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        let Some(keep) = active else {
+        if sender != self.sender || !self.same_spill_pair(reserve) {
             drop(reservation);
             return Flow::On;
+        }
+        let attempt = AttemptId(reserve.id);
+        let mut settlement = Settlement {
+            reserve: Some(reserve),
+            receipt: None,
+            refusal: None,
+            job: Some(job),
+            reservation: Some(reservation),
         };
-        let mut continue_with = None;
-        let mut remove_stale = false;
-        match outcome {
+        let event = match outcome {
             SpillWriteOutcome::Written(receipt) => {
-                let status = match &mut self.screen {
-                    Some(screen) => screen.finish_spill(receipt),
-                    None => Finished::Stale,
-                };
-                if status == Finished::Accepted {
-                    self.spilling.accepted(reserve);
-                } else {
-                    remove_stale = true;
-                }
-                continue_with = Some(keep);
+                settlement.receipt = Some(receipt);
+                Event::Written { attempt }
             }
             SpillWriteOutcome::Refused(refusal) => {
-                if let Some(screen) = &mut self.screen {
-                    let _ = screen.refuse_spill(refusal);
-                }
-                continue_with = Some(keep);
+                settlement.refusal = Some(refusal);
+                Event::Refused { attempt }
             }
-            SpillWriteOutcome::Failed(error) => {
-                if let Some(screen) = &mut self.screen {
-                    let _ = screen.cancel_spill(job);
-                }
-                self.spilling.phase = match write_failure(self.packer.history_ready(), &error) {
-                    WriteFailure::WaitingReady => Phase::WaitingReady(keep),
-                    WriteFailure::Closed => Phase::Closed,
-                    WriteFailure::Permanent => Phase::Failed,
-                };
-            }
-            SpillWriteOutcome::Panicked => {
-                if let Some(screen) = &mut self.screen {
-                    let _ = screen.cancel_spill(job);
-                }
-                // Free both owned resources, stop this request, and leave the
-                // source available for a later explicit policy request.
-                self.spilling.phase = Phase::Idle;
-            }
-        }
-        drop(reservation);
-        if remove_stale && self.spilling.rejected_write(reserve) {
-            self.send_removal(reserve);
-        }
-        if let Some(keep) = continue_with {
-            self.spilling.phase = Phase::Idle;
-            self.drive_spill(keep);
-        }
+            SpillWriteOutcome::Failed(error) => Event::Failed {
+                attempt,
+                failure: io_failure(&error),
+                ready: self.packer.history_ready(),
+            },
+            SpillWriteOutcome::Panicked => Event::Failed {
+                attempt,
+                failure: WriteFailure::Panicked,
+                ready: self.packer.history_ready(),
+            },
+        };
+        self.apply_spill_outcome(event, settlement);
         Flow::On
     }
 
@@ -381,7 +390,7 @@ impl Feeder {
         if sender != self.sender || !self.same_spill_pair(reserve) {
             return Flow::On;
         }
-        if self.spilling.removal_result(reserve, &outcome) {
+        if self.spill_files.removal_result(reserve, &outcome) {
             self.send_removal(reserve);
         }
         Flow::On
@@ -398,7 +407,7 @@ impl Feeder {
         if !matches!(removal, Ok(Removal::Removed)) || !self.same_spill_pair(reserve) {
             return;
         }
-        if self.spilling.confirm_removed(reserve) {
+        if self.spill_files.confirm_removed(reserve) {
             self.send_removal(reserve);
         }
     }
@@ -411,7 +420,9 @@ impl Feeder {
             None => return,
         };
         for reserve in released {
-            if self.same_spill_pair(reserve) && self.spilling.release_last_fragment(reserve) {
+            if self.same_spill_pair(reserve)
+                && self.spill_files.release_last_fragment(reserve)
+            {
                 self.send_removal(reserve);
             }
         }
@@ -425,14 +436,16 @@ impl Feeder {
     }
 }
 
-fn write_failure(ready: bool, error: &WriteError) -> WriteFailure {
+/// Translates the worker's I/O error shape into domain facts; the domain
+/// decides whether those facts mean waiting, pause or a closed generation.
+fn io_failure(error: &WriteError) -> WriteFailure {
     match error {
         WriteError::Closed => WriteFailure::Closed,
         WriteError::Refused(Error::Io(error))
-            if error.kind() == io::ErrorKind::NotConnected && !ready =>
+            if error.kind() == io::ErrorKind::NotConnected =>
         {
-            WriteFailure::WaitingReady
+            WriteFailure::NotOpen
         }
-        _ => WriteFailure::Permanent,
+        _ => WriteFailure::Disk,
     }
 }
