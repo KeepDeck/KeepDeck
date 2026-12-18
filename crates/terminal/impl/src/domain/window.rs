@@ -3,9 +3,11 @@
 //! The policy is a pure decision over exact facts supplied by its owner: the
 //! exact protected tail at the current width, the one write slot's state, and
 //! the compressed bodies resident in memory. It chooses one executable
-//! release of an already written body first, then the minimal oldest
-//! contiguous trim when the waiting bodies exceed the 16 MiB allowance, or
-//! one executable write when the slot is ready and the waiting bodies fit.
+//! release of an already written body first, then one oldest executable write
+//! when the slot is ready and its bytes would leave the waiting allowance at
+//! or below the 16 MiB limit, otherwise the minimal oldest contiguous trim
+//! when the waiting bodies exceed the allowance, and waits when no such
+//! action exists.
 //!
 //! A body is one identity with one cost and all held line ranges referencing
 //! it. Several fragments share that identity and count its bytes once; if
@@ -21,7 +23,7 @@
 //! in the next facts. The screen, fresh tail, crossing block, shared queue,
 //! read caches and index remain counted separately.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use keepdeck_vt::{LineNo, ProtectedTail};
 
@@ -291,13 +293,16 @@ pub enum Decision {
 /// Decides the next action from exact facts.
 ///
 /// Priority is: an executable release of a written old body; then, when the
-/// waiting bytes exceed the allowance, the minimal oldest contiguous trim;
-/// then one write when the slot is ready and waiting bytes fit. A retained,
-/// reference-less or temporarily non-executable body is never offered and is
-/// never counted as freed by a trim. A busy write body is excluded from the
-/// waiting allowance only while it remains accepted; its bytes stay in
-/// `Memory::beyond_window` until released, and are waiting again as soon as
-/// the next facts no longer name it busy.
+/// slot is ready, one oldest executable write whose own bytes would leave
+/// the waiting allowance at or below the limit (also when the waiting bytes
+/// already fit); otherwise the minimal oldest contiguous trim when the
+/// waiting bytes exceed the allowance. A retained, reference-less or
+/// temporarily non-executable body is never offered and is never counted as
+/// freed by a trim. A busy write body is excluded from the waiting allowance
+/// only while it remains accepted; its bytes stay in `Memory::beyond_window`
+/// until released, and are waiting again as soon as the next facts no longer
+/// name it busy. The projection for a possible write changes only the
+/// decision, never the accounted bytes before the write is actually accepted.
 pub fn decide(facts: &Facts) -> Decision {
     let Boundary::Ready(tail) = facts.boundary else {
         return Decision::Wait;
@@ -318,7 +323,21 @@ pub fn decide(facts: &Facts) -> Decision {
     if let Some(body) = releasable {
         return Decision::Release { body: body.id };
     }
+    let writable = if facts.write == WriteState::Ready {
+        facts
+            .bodies
+            .iter()
+            .filter(|body| executable_write(body, first))
+            .min_by_key(|body| (oldest_line(body), body.id))
+    } else {
+        None
+    };
     if memory.over_limit() {
+        if let Some(body) = writable {
+            if memory.waiting().saturating_sub(body.bytes) <= memory.limit {
+                return Decision::Write { body: body.id };
+            }
+        }
         let Some(through) = trim_through(&facts.bodies, first, busy, memory.excess()) else {
             return Decision::Wait;
         };
@@ -327,15 +346,8 @@ pub fn decide(facts: &Facts) -> Decision {
             incomplete: true,
         };
     }
-    if facts.write == WriteState::Ready {
-        let writable = facts
-            .bodies
-            .iter()
-            .filter(|body| executable_write(body, first))
-            .min_by_key(|body| (oldest_line(body), body.id));
-        if let Some(body) = writable {
-            return Decision::Write { body: body.id };
-        }
+    if let Some(body) = writable {
+        return Decision::Write { body: body.id };
     }
     Decision::Wait
 }
