@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use super::super::block::{count_line, Block, Counted};
-use super::super::line::{layout, LinePrefix, Shape};
+use super::super::line::{layout_until, LinePrefix, Shape};
 use super::super::pack::Unpacked;
 use super::{body, clipped_end, LineStore, Need, Window};
 use crate::Row;
@@ -349,6 +349,19 @@ impl StoredRows<'_> {
         rows: &mut Vec<Row>,
         starts: &mut Vec<u32>,
     ) -> Result<Option<(u64, u32)>, Need> {
+        self.next_line_within(rows, starts, usize::MAX)
+    }
+
+    /// Reads at most `limit` rows of the next line, so a range read does not
+    /// build the rest of a long line. When the line ends within `limit` rows
+    /// the walk advances; otherwise `skip` advances by the rows built and a
+    /// later call continues the same line.
+    pub(crate) fn next_line_within(
+        &mut self,
+        rows: &mut Vec<Row>,
+        starts: &mut Vec<u32>,
+        limit: usize,
+    ) -> Result<Option<(u64, u32)>, Need> {
         let store = self.store;
         let Some(block) = store.blocks.get(self.at) else {
             return Ok(None);
@@ -361,25 +374,34 @@ impl StoredRows<'_> {
         let (index, skip) = (self.index, self.skip);
         let (line, shape) = body::line(block, &view, source.shapes, index);
         let end = clipped_end(store.clip, &store.blocks, block, index).unwrap_or(shape.cells());
-        layout(
+        let before = rows.len();
+        let complete = layout_until(
             line,
             LinePrefix::new(shape, end),
             view.palette(),
             self.width,
             skip,
+            Some(limit),
             rows,
             starts,
         );
-        self.skip = 0;
-        self.index += 1;
-        if self.index >= block.end {
-            self.read = None;
-            self.at += 1;
-            self.index = self
-                .store
-                .blocks
-                .get(self.at)
-                .map_or(0, |block| block.front);
+        if complete {
+            self.skip = 0;
+            self.index += 1;
+            if self.index >= block.end {
+                self.read = None;
+                self.at += 1;
+                self.index = self
+                    .store
+                    .blocks
+                    .get(self.at)
+                    .map_or(0, |block| block.front);
+            }
+        } else {
+            let produced = rows.len() - before;
+            self.skip = skip
+                .checked_add(u32::try_from(produced).expect("a line's rows fit in u32"))
+                .expect("the next row fits in u32");
         }
         Ok(Some((block.number(index), skip)))
     }

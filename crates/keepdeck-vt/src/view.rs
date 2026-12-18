@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::screen::Screen;
-use crate::{Colors, LineNo, Row, RowId};
+use crate::{Colors, LineNo, Need, ProtectedTail, Row, RowId};
 
 /// A view of the shown screen at a width (`width`): the held rows (history
 /// first, then the screen), each known by its `RowId`, the cursor and the
@@ -100,6 +100,12 @@ impl<'a> RenderView<'a> {
     /// The first held line.
     pub fn first(&self) -> LineNo {
         self.screen.first_line()
+    }
+
+    /// The protected fresh history tail for `rows` displayed history rows at
+    /// this view's width.
+    pub fn protected_tail(&self, rows: usize) -> Result<ProtectedTail, Need> {
+        self.screen.protected_tail_at(self.width, rows)
     }
 
     /// Held row `index`; it panics past `held()`.

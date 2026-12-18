@@ -11,8 +11,9 @@ use std::ops::{ControlFlow, Range};
 
 use super::{exact_store, Screen};
 use crate::lines::{
-    given_len, Closed, Finished, LineStore, LineText, Pulled, ReadAvailability, ReadJob, ReadKind,
-    ReadFinish, ReadOutcome, Receipt, Refusal, Reserve, Scratch, SpillJob, SpillOutcome, PIECE,
+    given_len, Closed, Finished, LineStore, LineText, Need, ProtectedTail, Pulled, ReadAvailability,
+    ReadJob, ReadKind, ReadFinish, ReadOutcome, Receipt, Refusal, Reserve, Scratch, SpillJob,
+    SpillOutcome, PIECE,
 };
 use crate::record::{GeometryDone, ReadDone};
 use crate::{Cell, LineNo, PackJob, PackOutcome, Packed, Row, RowId, ShownRow, Toward};
@@ -415,6 +416,25 @@ impl Screen {
         )
     }
 
+    /// The protected fresh history tail for `rows` displayed history rows at
+    /// the screen's width (`LineStore::protected_tail`).
+    pub(crate) fn protected_tail(&self, rows: usize) -> Result<ProtectedTail, Need> {
+        self.protected_tail_at(self.cols, rows)
+    }
+
+    /// The protected fresh history tail for `rows` displayed history rows at
+    /// `width` (`LineStore::protected_tail`).
+    pub(crate) fn protected_tail_at(
+        &self,
+        width: usize,
+        rows: usize,
+    ) -> Result<ProtectedTail, Need> {
+        match &self.store {
+            Some(store) => store.protected_tail(width.max(1), rows),
+            None => Ok(ProtectedTail::Between { first: None }),
+        }
+    }
+
     /// The number the alternate buffer's first row takes.
     pub(crate) fn set_base(&mut self, base: LineNo) {
         if self.base != base.0 {
@@ -455,10 +475,11 @@ impl Screen {
             let mut walk = exact_store(store.rows_from(range.start as u64, width));
             let (mut rows, mut starts) = (Vec::new(), Vec::new());
             while want > 0 {
-                let (line, skip) = match exact_store(walk.next_line(&mut rows, &mut starts)) {
-                    Some(next) => next,
-                    None => break,
-                };
+                let (line, skip) =
+                    match exact_store(walk.next_line_within(&mut rows, &mut starts, want)) {
+                        Some(next) => next,
+                        None => break,
+                    };
                 let take = want.min(rows.len());
                 for (sub, (row, start)) in (skip..)
                     .zip(rows.drain(..).zip(starts.drain(..)))

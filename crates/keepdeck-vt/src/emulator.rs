@@ -21,9 +21,9 @@ use std::ops::ControlFlow;
 
 use crate::{
     Changes, Colors, CursorShape, CursorState, Fact, Finished, LineNo, LineText, Modes, MouseEvent,
-    PackJob, PackOutcome, Packed, Palette, ReadAvailability, ReadFinish, ReadJob, ReadKind,
-    ReadOutcome, Receipt, Refusal, RenderView, Reserve, RowId, SpillJob, SpillOutcome, Toward,
-    Wheel,
+    Need, PackJob, PackOutcome, Packed, Palette, ProtectedTail, ReadAvailability, ReadFinish,
+    ReadJob, ReadKind, ReadOutcome, Receipt, Refusal, RenderView, Reserve, RowId, SpillJob,
+    SpillOutcome, Toward, Wheel,
 };
 
 /// What the emulator starts with.
@@ -235,6 +235,24 @@ impl VtEmulator {
         let width = width.max(1);
         self.state.buffers.active_mut().count(width);
         self.render(width)
+    }
+
+    /// The protected fresh history tail for `rows` displayed history rows at
+    /// the current screen width, using the standard line wrapping. The live
+    /// screen and open line remain in the ring outside the stored history.
+    /// Returns `Need` when exact geometry or a body is unavailable instead of
+    /// changing the reported boundary.
+    pub fn protected_tail(&self, rows: usize) -> Result<ProtectedTail, Need> {
+        self.state.buffers.main().protected_tail(rows)
+    }
+
+    /// The protected fresh history tail for `rows` displayed history rows at
+    /// `width`.
+    pub fn protected_tail_at(&self, width: usize, rows: usize) -> Result<ProtectedTail, Need> {
+        self.state
+            .buffers
+            .main()
+            .protected_tail_at(width.max(1), rows)
     }
 
     /// The shown screen as a view `width` wide reads it.

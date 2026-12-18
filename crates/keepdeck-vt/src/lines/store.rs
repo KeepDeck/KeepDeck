@@ -25,10 +25,12 @@ mod read;
 mod release;
 mod spill;
 mod width;
+mod window;
 pub use spill::{
     Finished, ReadAvailability, ReadFinish, ReadJob, ReadKind, ReadOutcome, Receipt, Refusal,
     Reserve, SpillJob, SpillOutcome,
 };
+pub use window::ProtectedTail;
 use spill::{Read, Spill};
 
 enum Line<'a> {

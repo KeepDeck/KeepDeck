@@ -35,14 +35,16 @@ pub use line::{Cluster, GeometryLine, LineText};
 pub use pack::{pack, PackJob, PackOutcome, Packed};
 pub(crate) use store::{Closed, LineStore, Pulled};
 pub use store::{
-    Finished, ReadAvailability, ReadFinish, ReadJob, ReadKind, ReadOutcome, Receipt, Refusal,
-    Reserve, SpillJob, SpillOutcome,
+    Finished, ProtectedTail, ReadAvailability, ReadFinish, ReadJob, ReadKind, ReadOutcome, Receipt,
+    Refusal, Reserve, SpillJob, SpillOutcome,
 };
 
-/// One held record whose body must be loaded before its lines can be read.
+/// One held record whose exact data must be loaded before its lines can be
+/// read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Need {
-    pub(crate) reserve: Reserve,
+pub struct Need {
+    /// The record whose exact geometry or body is unavailable.
+    pub reserve: Reserve,
 }
 
 /// A logical line's number: a line of output from one line break to the

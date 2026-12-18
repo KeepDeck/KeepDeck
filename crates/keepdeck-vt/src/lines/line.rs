@@ -489,10 +489,30 @@ pub(super) fn layout(
     rows: &mut Vec<Row>,
     starts: &mut Vec<u32>,
 ) {
+    let _ = layout_until(line, prefix, palette, width, skip, None, rows, starts);
+}
+
+/// Lays out at most `limit` rows of `line` from `skip` on. Returns whether
+/// the line was laid out to its end; `false` means `limit` rows were built
+/// before the line's end.
+pub(super) fn layout_until(
+    line: Encoded<'_>,
+    prefix: LinePrefix,
+    palette: Palette<'_>,
+    width: usize,
+    skip: u32,
+    limit: Option<usize>,
+    rows: &mut Vec<Row>,
+    starts: &mut Vec<u32>,
+) -> bool {
+    if limit == Some(0) {
+        return false;
+    }
     let LinePrefix { shape, end } = prefix;
     let mut wrap = Wrap::new(shape, width);
     let width = wrap.width;
     let mut runs = Runs::new(line.runs);
+    let start_rows = rows.len();
     let mut styles = Styles {
         palette,
         last: None,
@@ -522,6 +542,11 @@ pub(super) fn layout(
                     wrapped,
                 ));
                 starts.push(start);
+                if let Some(limit) = limit {
+                    if rows.len() - start_rows >= limit {
+                        return false;
+                    }
+                }
             }
             row += 1;
             (wrapped, start) = (true, item.at);
@@ -557,6 +582,7 @@ pub(super) fn layout(
         rows.push(Row::of(cells, wrapped));
         starts.push(start);
     }
+    true
 }
 
 /// How many rows `prefix`'s line takes at `width` (at least 1), read from its
