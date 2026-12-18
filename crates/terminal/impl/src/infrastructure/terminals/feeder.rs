@@ -305,10 +305,23 @@ impl Feeder {
             if self.timers_due() == Flow::End {
                 return;
             }
-            let next = [self.timers.next(), self.view_timers.next()]
-                .into_iter()
-                .flatten()
-                .min();
+            if self.window_output_is_due() {
+                let flow = self.guarded(|feeder| {
+                    feeder.window_after_event();
+                    Flow::On
+                });
+                if flow == Flow::End {
+                    return;
+                }
+            }
+            let next = [
+                self.timers.next(),
+                self.view_timers.next(),
+                self.window_output_deadline(),
+            ]
+            .into_iter()
+            .flatten()
+            .min();
             let message = match next {
                 Some(at) => {
                     match inbound.recv_timeout(at.saturating_duration_since(Instant::now())) {

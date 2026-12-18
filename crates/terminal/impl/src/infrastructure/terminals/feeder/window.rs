@@ -11,6 +11,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 use keepdeck_vt::{
     ProtectedTail, ReadAvailability, ReadKind as VtReadKind, Reserve, WindowAction, WindowBoundary,
@@ -27,6 +28,11 @@ use crate::domain::window::{Decision, Facts};
 
 /// Displayed history rows protected from memory pressure by the Pane window.
 pub(super) const WINDOW_ROWS: usize = 5_000;
+
+/// Fixed coalescing interval for ordinary output growth or depth-limit shift
+/// before one Pane's next full window-facts collection. Provisional until
+/// the measurements of stage 05 tune it.
+pub(super) const WINDOW_OUTPUT_INTERVAL: Duration = Duration::from_millis(50);
 
 /// The read-needs source reserved for the window's geometry recovery.
 pub(super) const GEOMETRY_SOURCE: reads::Source = reads::Source(u64::MAX);
@@ -63,6 +69,7 @@ pub(super) struct WindowDriver {
     frame_deferred: bool,
     width_deferred: bool,
     signal: Option<WindowSignal>,
+    output_due: Option<Instant>,
     geometry: Option<GeometryWait>,
     wait: Option<WriteWait>,
     current: Option<WriteChoice>,
@@ -80,6 +87,7 @@ impl WindowDriver {
             frame_deferred: false,
             width_deferred: false,
             signal: None,
+            output_due: None,
             geometry: None,
             wait: None,
             current: None,
@@ -160,6 +168,36 @@ impl Feeder {
         }
         self.window.dirty = true;
         self.window.no_job.clear();
+        self.window.output_due = None;
+    }
+
+    /// Defers an ordinary output-driven collection to the fixed interval.
+    /// The first unprocessed output batch fixes the deadline; later packets
+    /// do not move it.
+    fn window_output_changed(&mut self, now: Instant) {
+        if self.window.enabled && self.window.output_due.is_none() {
+            self.window.output_due = Some(now + WINDOW_OUTPUT_INTERVAL);
+        }
+    }
+
+    /// Earliest output-driven collection deadline for the feeder's wait.
+    pub(super) fn window_output_deadline(&self) -> Option<Instant> {
+        if self.window.enabled && self.screen.is_some() {
+            self.window.output_due
+        } else {
+            None
+        }
+    }
+
+    /// Whether the output-driven deadline has come and is ready to run after
+    /// a timeout while the inbox is idle.
+    pub(super) fn window_output_is_due(&self) -> bool {
+        self.window.enabled
+            && self.screen.is_some()
+            && self
+                .window
+                .output_due
+                .is_some_and(|deadline| Instant::now() >= deadline)
     }
 
     /// Records actual policy progress: an action changed window facts, so
@@ -187,16 +225,20 @@ impl Feeder {
     }
 
     /// Cheap scheduling step after one message or timer step: compare the
-    /// window material signal, resume a frame/width-deferred decision once,
-    /// and post at most one continuation behind queued input and Stop.
+    /// window material signal, expire the output coalescing deadline, resume
+    /// a frame/width-deferred decision once, and post at most one continuation
+    /// behind queued input and Stop.
     pub(super) fn window_after_event(&mut self) {
         if !self.window.enabled {
             return;
         }
+        if self.screen.is_none() {
+            self.window.output_due = None;
+            return;
+        }
+        let now = Instant::now();
         let (signal, frame_open, width_wait, geometry) = {
-            let Some(screen) = self.screen.as_ref() else {
-                return;
-            };
+            let screen = self.screen.as_ref().expect("screen checked above");
             (
                 screen.window_signal(),
                 self.machine.holds() || screen.has_pending_frame(),
@@ -204,19 +246,32 @@ impl Feeder {
                 self.window.geometry.is_some(),
             )
         };
-        if self.window.signal != Some(signal) {
-            self.window.signal = Some(signal);
-            if !geometry {
-                self.window_facts_changed();
-            }
-        }
         if self.window.frame_deferred && !frame_open {
             self.window.frame_deferred = false;
             self.window.dirty = true;
+            self.window.output_due = None;
         }
         if self.window.width_deferred && !width_wait {
             self.window.width_deferred = false;
             self.window.dirty = true;
+            self.window.output_due = None;
+        }
+        if self.window.output_due.is_some_and(|deadline| now >= deadline) {
+            self.window_facts_changed();
+        }
+        if self.window.signal != Some(signal) {
+            let previous = self.window.signal;
+            self.window.signal = Some(signal);
+            if geometry {
+                // Geometry resolution gathers the latest facts and signals
+                // the window itself.
+            } else if previous.is_some_and(|earlier| signal.output_growth_only(earlier)) {
+                if !self.window.dirty && !self.window.scheduled {
+                    self.window_output_changed(now);
+                }
+            } else {
+                self.window_facts_changed();
+            }
         }
         if geometry || frame_open || width_wait {
             return;
@@ -347,6 +402,7 @@ impl Feeder {
         self.window.dirty = false;
         self.window.frame_deferred = false;
         self.window.width_deferred = false;
+        self.window.output_due = None;
         let waiting_budget = matches!(self.spilling.phase(), Phase::WaitingBudget { .. });
         let woke = self.window.wake;
 
@@ -459,6 +515,7 @@ impl Feeder {
         }
         self.window.wake = true;
         self.window.dirty = true;
+        self.window.output_due = None;
         true
     }
 }

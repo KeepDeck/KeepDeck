@@ -119,6 +119,40 @@ pub struct WindowSignal {
     wipes: u64,
 }
 
+impl WindowSignal {
+    /// Whether the difference from `earlier` is ordinary history growth or
+    /// depth-limit shift: at least one of `lines`, `high`, `made`, `newest`,
+    /// `rows`, `first`, `oldest` or held block count changed, and no
+    /// significant field other than the shown-view window hash changed.
+    /// Windows may follow the tail on redraw, so they do not make ordinary
+    /// growth significant; width, frames, clip/trimmed state, holds,
+    /// spill/read attempts and wipes remain significant.
+    pub fn output_growth_only(self, earlier: WindowSignal) -> bool {
+        if self == earlier {
+            return false;
+        }
+        let growth = self.lines != earlier.lines
+            || self.high != earlier.high
+            || self.made != earlier.made
+            || self.newest != earlier.newest
+            || self.rows != earlier.rows
+            || self.first != earlier.first
+            || self.oldest != earlier.oldest
+            || self.blocks != earlier.blocks;
+        growth
+            && self.width == earlier.width
+            && self.pending == earlier.pending
+            && self.pending_blocks == earlier.pending_blocks
+            && self.clip == earlier.clip
+            && self.trimmed == earlier.trimmed
+            && self.attempt == earlier.attempt
+            && self.spill == earlier.spill
+            && self.spill_accepted == earlier.spill_accepted
+            && self.read == earlier.read
+            && self.wipes == earlier.wipes
+    }
+}
+
 impl PartialEq for WindowSignal {
     fn eq(&self, other: &Self) -> bool {
         self.width == other.width
