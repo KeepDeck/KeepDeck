@@ -13,9 +13,13 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use keepdeck_vt::record::{self, Descriptor, PreparedSpill, ReadDone};
 use keepdeck_vt::{ReadJob, Reserve};
 
+mod quota;
 mod read;
 mod write;
+pub(crate) use quota::Quota;
 pub(crate) use write::WriteError;
+
+use quota::{ReserveError, Reservation};
 
 #[derive(Debug)]
 pub(crate) enum Error {
@@ -162,6 +166,7 @@ struct Registry {
     records: BTreeMap<FileKey, Record>,
     bytes: u64,
     lifecycle: Lifecycle,
+    quota: Option<Arc<Quota>>,
 }
 
 enum ReadRelease {
@@ -234,6 +239,9 @@ impl Registry {
         }
         self.records.remove(&key);
         self.bytes -= record_len;
+        if let Some(quota) = &self.quota {
+            quota.release_used(record_len);
+        }
         Ok(Removal::Removed)
     }
 
@@ -260,6 +268,25 @@ impl SpillDir {
     /// Creates the directory for `session` and `generation`, refusing an
     /// existing one.
     pub(crate) fn create(root: &Path, session: u64, generation: u64) -> Result<Self, Error> {
+        Self::create_inner(root, session, generation, None)
+    }
+
+    /// Creates the directory tied to the instance's shared space quota.
+    pub(crate) fn create_with_quota(
+        root: &Path,
+        session: u64,
+        generation: u64,
+        quota: Arc<Quota>,
+    ) -> Result<Self, Error> {
+        Self::create_inner(root, session, generation, Some(quota))
+    }
+
+    fn create_inner(
+        root: &Path,
+        session: u64,
+        generation: u64,
+        quota: Option<Arc<Quota>>,
+    ) -> Result<Self, Error> {
         let path = root.join(session_dir_name(session, generation));
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
@@ -272,7 +299,10 @@ impl SpillDir {
             path,
             session,
             generation,
-            registry: Arc::new(Mutex::new(Registry::default())),
+            registry: Arc::new(Mutex::new(Registry {
+                quota,
+                ..Registry::default()
+            })),
         })
     }
 
@@ -287,12 +317,14 @@ impl SpillDir {
     }
 
     /// Writes `prepared`'s record through this owner and registers it exactly
-    /// once with its verified `record_len`. A failed write whose cleanup also
-    /// fails leaves one registered leftover with its actual written bytes,
-    /// available only for retry by `remove`.
+    /// once with its verified `record_len`. Before opening the file, a quota
+    /// owner (when present) reserves its exact record length against both the
+    /// instance quota and the free-space floor. A failed write whose cleanup
+    /// also fails leaves one registered leftover with its actual written bytes,
+    /// replacing the reservation and remaining accounted until removed.
     pub(crate) fn write(&mut self, prepared: &PreparedSpill<'_>) -> Result<(), WriteError> {
         let key = FileKey::from(prepared.reserve());
-        {
+        let quota = {
             let registry = self.lock();
             if registry.lifecycle != Lifecycle::Open {
                 return Err(WriteError::Closed);
@@ -303,10 +335,29 @@ impl SpillDir {
                     "spill record is already registered",
                 ))));
             }
+            registry.quota.clone()
+        };
+        if !self.accepts(prepared.reserve()) {
+            return Err(WriteError::Refused(Error::WrongReserve));
         }
+        let record_len = match write::measure(prepared) {
+            Ok((_, _, record_len)) => record_len,
+            Err(error) => return Err(WriteError::Refused(error)),
+        };
+        let reservation: Option<Reservation> = match quota {
+            Some(quota) => match quota.reserve(record_len, &self.path) {
+                Ok(reservation) => Some(reservation),
+                Err(ReserveError::NoSpace) => return Err(WriteError::NoSpace),
+                Err(ReserveError::FreeSpace(error)) => return Err(WriteError::FreeSpace(error)),
+            },
+            None => None,
+        };
         match write::attempt(self, prepared) {
             write::Attempt::Written(file) => {
                 let record_len = file.descriptor.record_len;
+                if let Some(reservation) = reservation {
+                    reservation.commit(record_len);
+                }
                 let mut registry = self.lock();
                 registry.records.insert(
                     key,
@@ -319,14 +370,23 @@ impl SpillDir {
                 registry.bytes += record_len;
                 Ok(())
             }
-            write::Attempt::Refused(error) => Err(WriteError::Refused(error)),
-            write::Attempt::Cleaned(error) => Err(WriteError::Cleaned(error)),
+            write::Attempt::Refused(error) => {
+                drop(reservation);
+                Err(WriteError::Refused(error))
+            }
+            write::Attempt::Cleaned(error) => {
+                drop(reservation);
+                Err(WriteError::Cleaned(error))
+            }
             write::Attempt::Leftover {
                 write,
                 cleanup,
                 path,
                 bytes,
             } => {
+                if let Some(reservation) = reservation {
+                    reservation.commit(bytes);
+                }
                 self.lock().insert_leftover(key, path, bytes);
                 Err(WriteError::Leftover {
                     write,

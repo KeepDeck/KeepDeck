@@ -329,6 +329,8 @@ fn io_failure(error: &WriteError) -> WriteFailure {
         {
             WriteFailure::NotOpen
         }
+        WriteError::NoSpace => WriteFailure::NoSpace,
+        WriteError::FreeSpace(_) => WriteFailure::FreeSpace,
         _ => WriteFailure::Disk,
     }
 }

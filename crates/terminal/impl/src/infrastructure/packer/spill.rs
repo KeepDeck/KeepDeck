@@ -13,13 +13,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
 use keepdeck_vt::record::{self, PreparedSpill};
 use keepdeck_vt::{ReadJob, Reserve};
 
 use crate::domain::packing::Sender;
 use crate::infrastructure::spill_file::{
-    CloseOutcome, Error, Removal, SpillDir, SpillRead, WriteError,
+    CloseOutcome, Error, Quota, Removal, SpillDir, SpillRead, WriteError,
 };
 
 pub(super) struct SpillDirs {
@@ -27,6 +28,8 @@ pub(super) struct SpillDirs {
     /// Removal bookkeeping scoped to each still-open pair and cleared when
     /// that pair closes.
     removals: BTreeMap<Sender, Removals>,
+    /// One accounting owner for the whole application instance.
+    quota: Arc<Quota>,
 }
 
 #[derive(Default)]
@@ -51,9 +54,14 @@ struct Closing {
 
 impl SpillDirs {
     pub(super) fn new() -> Self {
+        Self::with_quota(Arc::new(Quota::default()))
+    }
+
+    pub(super) fn with_quota(quota: Arc<Quota>) -> Self {
         Self {
             entries: BTreeMap::new(),
             removals: BTreeMap::new(),
+            quota,
         }
     }
 
@@ -84,7 +92,12 @@ impl SpillDirs {
         let Some(root) = root else {
             return Err(WriteError::Refused(not_open()));
         };
-        let mut dir = match SpillDir::create(root, sender.session.0, sender.generation) {
+        let mut dir = match SpillDir::create_with_quota(
+            root,
+            sender.session.0,
+            sender.generation,
+            Arc::clone(&self.quota),
+        ) {
             Ok(dir) => dir,
             Err(error) => return Err(WriteError::Refused(error)),
         };

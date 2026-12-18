@@ -6,7 +6,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-use keepdeck_vt::record::{self, PreparedSpill};
+use keepdeck_vt::record::{self, Descriptor, PreparedSpill};
 
 use super::{checked_record_len, Error, SpillDir, SpillFile};
 
@@ -28,6 +28,11 @@ pub(super) enum Attempt {
 /// A write failure returned through the owning directory.
 #[derive(Debug)]
 pub(crate) enum WriteError {
+    /// The instance quota or the required free-space floor cannot fit the
+    /// record before a file was opened.
+    NoSpace,
+    /// The free-space query itself failed before a file was opened.
+    FreeSpace(io::Error),
     /// Refused before a file was created or registered.
     Refused(Error),
     /// A created file's write failed and its cleanup removed it (or it was
@@ -71,20 +76,29 @@ impl Write for CountedWriter<'_> {
     }
 }
 
+/// Verifies the prepared sections before any file or quota change and returns
+/// the descriptor, geometry length, and exact record length to reserve.
+pub(super) fn measure(prepared: &PreparedSpill<'_>) -> Result<(Descriptor, usize, u64), Error> {
+    let parts = prepared.parts();
+    let descriptor = *parts.descriptor();
+    if usize::try_from(descriptor.packed_len).ok() != Some(parts.body().len()) {
+        return Err(Error::Record(record::Error::Size));
+    }
+    let geometry_len = parts.geometry().len();
+    let record_len = checked_record_len(&descriptor, geometry_len)?;
+    Ok((descriptor, geometry_len, record_len))
+}
+
 pub(super) fn attempt(dir: &SpillDir, prepared: &PreparedSpill<'_>) -> Attempt {
     let reserve = prepared.reserve();
     if !dir.accepts(reserve) {
         return Attempt::Refused(Error::WrongReserve);
     }
     let parts = prepared.parts();
-    let descriptor = *parts.descriptor();
-    if usize::try_from(descriptor.packed_len).ok() != Some(parts.body().len()) {
-        return Attempt::Refused(Error::Record(record::Error::Size));
-    }
-    if let Err(error) = checked_record_len(&descriptor, parts.geometry().len()) {
-        return Attempt::Refused(error);
-    }
-    let geometry_len = parts.geometry().len();
+    let (descriptor, geometry_len, _) = match measure(prepared) {
+        Ok(measured) => measured,
+        Err(error) => return Attempt::Refused(error),
+    };
     let path = dir.path.join(super::block_file_name(descriptor.id));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);

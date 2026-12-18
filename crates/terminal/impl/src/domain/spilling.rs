@@ -65,6 +65,10 @@ pub enum WriteFailure {
     Closed,
     /// The directory was not open when the write was attempted.
     NotOpen,
+    /// The instance quota or the free-space floor could not fit the record.
+    NoSpace,
+    /// Reading the filesystem's available space failed.
+    FreeSpace,
     /// Any other disk or write failure.
     Disk,
     /// The worker panicked while preparing or writing.

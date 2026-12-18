@@ -37,7 +37,7 @@ use crate::domain::packing::{
 };
 use crate::domain::reads::{AttemptId, Priority as ReadPriority, ReadKind};
 use crate::infrastructure::render_loop::lock;
-use crate::infrastructure::spill_file::{Error as SpillError, Removal, WriteError};
+use crate::infrastructure::spill_file::{Error as SpillError, Quota, Removal, WriteError};
 
 /// What one queued worker operation carries to the one Packer thread.
 enum Job {
@@ -339,12 +339,26 @@ impl Packer {
     /// Starts the thread with the ready run path, if the owner prepared it
     /// before the terminals were created.
     pub(crate) fn start_with_history(history: Option<PathBuf>) -> io::Result<Packer> {
+        Self::start_with_spill(history, SpillDirs::new())
+    }
+
+    /// Starts the thread with an explicit instance quota owner, for checks
+    /// against the same worker accounting without filling the initial GiB.
+    #[allow(dead_code)]
+    pub(crate) fn start_with_history_and_quota(
+        history: Option<PathBuf>,
+        quota: Arc<Quota>,
+    ) -> io::Result<Packer> {
+        Self::start_with_spill(history, SpillDirs::with_quota(quota))
+    }
+
+    fn start_with_spill(history: Option<PathBuf>, spill: SpillDirs) -> io::Result<Packer> {
         let history_ready = history.is_some();
         let queue = Arc::new(Queue::with_history(history));
         let worker = Worker {
             queue: Arc::clone(&queue),
             history: None,
-            spill: SpillDirs::new(),
+            spill,
         };
         let thread = thread::Builder::new()
             .name("keepdeck-terminal-history-packer".into())
