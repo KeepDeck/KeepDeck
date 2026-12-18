@@ -7,6 +7,7 @@
 //! is never given to another, so a result that comes back late is right for
 //! its block, or for no block at all.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::block::{BlockView, Builder};
@@ -115,6 +116,7 @@ struct Protected {
 pub(super) struct Cache {
     bodies: Vec<(u64, Box<[u8]>)>,
     protected: Option<Protected>,
+    geometry: BTreeMap<u64, Box<[Shape]>>,
 }
 
 impl Cache {
@@ -187,6 +189,30 @@ impl Cache {
         self.bodies.push((made, body));
     }
 
+    /// Verified shapes for block `made`, from the protected body-shape pair
+    /// when it is that record or from geometry installed without a body.
+    pub(super) fn shapes(&self, made: u64) -> Option<&[Shape]> {
+        if let Some(protected) = &self.protected {
+            if protected.made == made {
+                return Some(&protected.shapes);
+            }
+        }
+        self.geometry.get(&made).map(|shapes| shapes.as_ref())
+    }
+
+    /// Keeps verified geometry shapes for block `made` without touching any
+    /// cached body or the protected body-shape pair.
+    pub(super) fn keep_shapes(&mut self, made: u64, shapes: Box<[Shape]>) {
+        if self
+            .protected
+            .as_ref()
+            .is_some_and(|protected| protected.made == made)
+        {
+            return;
+        }
+        self.geometry.insert(made, shapes);
+    }
+
     /// The protected body and its shapes for `made`, only together while
     /// `made` is still the protected key and its body is cached.
     pub(super) fn resident(&self, made: u64) -> Option<(&[u8], &[Shape])> {
@@ -204,6 +230,7 @@ impl Cache {
     /// unprotected leaves.
     pub(super) fn protect(&mut self, made: u64, body: Box<[u8]>, shapes: Box<[Shape]>) {
         self.bodies.retain(|(at, _)| *at != made);
+        self.geometry.remove(&made);
         self.protected = Some(Protected { made, shapes });
         self.evict_unprotected();
         self.bodies.push((made, body));
@@ -212,6 +239,7 @@ impl Cache {
     /// Block `made` left the store: its body and protected pair leave the cache.
     pub(super) fn forget(&mut self, made: u64) {
         self.bodies.retain(|(at, _)| *at != made);
+        self.geometry.remove(&made);
         if self
             .protected
             .as_ref()

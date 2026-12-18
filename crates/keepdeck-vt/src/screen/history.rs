@@ -14,7 +14,7 @@ use crate::lines::{
     given_len, Closed, Finished, LineStore, LineText, Pulled, ReadAvailability, ReadJob, ReadKind,
     ReadFinish, ReadOutcome, Receipt, Refusal, Reserve, Scratch, SpillJob, SpillOutcome, PIECE,
 };
-use crate::record::ReadDone;
+use crate::record::{GeometryDone, ReadDone};
 use crate::{Cell, LineNo, PackJob, PackOutcome, Packed, Row, RowId, ShownRow, Toward};
 
 /// The rows a line pulled back for a resize counts against the limit, by
@@ -660,6 +660,15 @@ impl Screen {
         }
     }
 
+    /// Installs verified geometry forms and reports the detailed reason
+    /// (`LineStore::finish_geometry_status`).
+    pub(crate) fn finish_geometry_status(&mut self, done: GeometryDone) -> ReadFinish {
+        match &mut self.store {
+            Some(store) => store.finish_geometry_status(done),
+            None => ReadFinish::Stale,
+        }
+    }
+
     /// Finishes a confirmed spill (`LineStore::finish_spill`).
     pub(crate) fn finish_spill(&mut self, receipt: Receipt) -> Finished {
         match &mut self.store {
@@ -751,7 +760,12 @@ impl Screen {
     /// none, so the lines stored before it are not recorded.
     pub(crate) fn take_changes(&mut self, lines: &mut Vec<LineNo>) -> bool {
         let never_taken = self.stored_changes.is_none();
-        let all = std::mem::take(&mut self.renumbered) | never_taken;
+        let renumbered = std::mem::take(&mut self.renumbered);
+        let shifted = self
+            .store
+            .as_mut()
+            .is_some_and(|store| store.take_trim_shifted());
+        let all = renumbered | shifted | never_taken;
         let record = self.stored_changes.get_or_insert_with(Vec::new);
         if let Some(store) = &self.store {
             let first = store.first().unwrap_or(u64::MAX);

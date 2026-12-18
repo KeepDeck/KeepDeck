@@ -70,6 +70,46 @@ impl ReadDone {
     }
 }
 
+/// One geometry-only read's verified forms, tied to the job that supplied
+/// their identity and descriptor.
+pub struct GeometryDone {
+    job: ReadJob,
+    geometry: Geometry,
+}
+
+impl GeometryDone {
+    /// The read job this verified geometry was loaded for.
+    pub fn job(&self) -> &ReadJob {
+        &self.job
+    }
+
+    /// The verified geometry section.
+    pub fn geometry(&self) -> &Geometry {
+        &self.geometry
+    }
+
+    pub(crate) fn into_verified(self) -> (ReadJob, u64, u64, Geometry) {
+        let prefix = self.geometry.prefix();
+        let (id, base) = (prefix.id, prefix.base);
+        (self.job, id, base, self.geometry)
+    }
+}
+
+/// Verifies one read job's prefix and geometry section and returns the
+/// verified forms tied to the job, without reading or checking a body.
+///
+/// A failure here rejects that response only: the caller cancels its copy of
+/// `job` so the same record can be issued again.
+pub fn load_geometry(
+    job: ReadJob,
+    prefix: &[u8],
+    geometry: &[u8],
+) -> Result<GeometryDone, Error> {
+    let prefix = read_prefix(prefix, &job.descriptor())?;
+    let geometry = read_geometry(geometry, &prefix)?;
+    Ok(GeometryDone { job, geometry })
+}
+
 /// Verifies one read job's prefix, geometry and packed body and returns the
 /// verified record tied to the job.
 ///

@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
 use super::super::block::{Block, Recorded};
-use super::super::block::count_line;
 use super::super::line::{GeometryLine, Shape};
 use super::super::pack::Packed;
 use super::super::Descriptor;
+use super::count_shapes;
 use super::LineStore;
-use crate::record::{self, Error, ReadDone};
+use crate::record::{self, Error, Geometry, GeometryDone, ReadDone};
 
 /// A caller-owned reservation for one spill.
 ///
@@ -46,7 +46,7 @@ pub enum Finished {
     Accepted,
     /// The matching refusal marked a packed block as not spillable.
     Refused,
-    /// The matching verified read body was installed into the cache.
+    /// The matching verified read data was installed into the cache.
     Installed,
     /// The attempt ended without accepting a record, refusal or read. A receipt
     /// for the current attempt frees its spill cell when the block is
@@ -94,7 +94,7 @@ pub enum ReadOutcome<R> {
 /// The detailed outcome of completing one read attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadFinish {
-    /// The verified body was installed into the cache.
+    /// The verified body or geometry forms were installed.
     Installed,
     /// The matching record is set aside in a pending frame; the read cell
     /// was freed and the read can be tried again after the frame closes.
@@ -560,14 +560,13 @@ impl LineStore {
         }
     }
 
-    /// Completes one read attempt with the reason: installed, temporarily
-    /// pending in a set-aside frame, or permanently stale. A matching read
-    /// cell is freed exactly once before the record is classified.
-    pub(crate) fn finish_read_status(&mut self, done: ReadDone) -> ReadFinish {
-        let (job, id, base, body, geometry) = done.into_verified();
+    /// Claims the matching read cell and validates the verified record
+    /// identity and actuality against the held or pending record. Returns the
+    /// held record's serial, or the reason the completion cannot install.
+    fn accept_read(&mut self, job: ReadJob, id: u64, base: u64) -> Result<u64, ReadFinish> {
         let identity = job.identity;
         if !claim_identity(&mut self.read, identity, |read| read.identity) {
-            return ReadFinish::Stale;
+            return Err(ReadFinish::Stale);
         }
         let descriptor = job.descriptor();
         let recorded = Recorded {
@@ -575,7 +574,7 @@ impl LineStore {
             descriptor,
         };
         if id != descriptor.id || base != descriptor.base {
-            return ReadFinish::Stale;
+            return Err(ReadFinish::Stale);
         }
         let held = self
             .blocks
@@ -584,10 +583,17 @@ impl LineStore {
         if !held {
             let mut pending = self.pending.iter().flat_map(|pending| pending.blocks.iter());
             if pending.any(|block| block.holds_recorded(identity.made, recorded)) {
-                return ReadFinish::Pending;
+                return Err(ReadFinish::Pending);
             }
-            return ReadFinish::Stale;
+            return Err(ReadFinish::Stale);
         }
+        Ok(identity.made)
+    }
+
+    /// Converts verified geometry into forms and immediately resolves the
+    /// trimmed head's deferred rows if this record owns them, noting the row
+    /// shift for the owner's standard changes channel.
+    fn install_geometry(&mut self, made: u64, geometry: Geometry) -> Box<[Shape]> {
         let shapes = geometry
             .lines()
             .iter()
@@ -597,34 +603,64 @@ impl LineStore {
         if self
             .trimmed
             .as_ref()
-            .is_some_and(|trimmed| trimmed.made == identity.made)
+            .is_some_and(|trimmed| trimmed.made == made)
         {
             let width = self.width;
-            let mut resolved = 0u64;
-            if let Some(head) = self.blocks.front_mut() {
+            let resolved = if let Some(head) = self.blocks.front_mut() {
                 if let Some(trimmed) = self.trimmed {
                     if head.made == trimmed.made && head.simple_max_cells().is_some() {
-                        for index in trimmed.from..head.front {
-                            let shape = shapes[index];
-                            resolved += u64::from(count_line(
-                                shape,
-                                shape.cells(),
-                                None,
-                                index,
-                                width,
-                            ));
-                        }
-                        head.rows -= resolved;
+                        let rows = count_shapes(&shapes, trimmed.from..head.front, width);
+                        head.rows -= rows;
+                        rows
+                    } else {
+                        0
                     }
+                } else {
+                    0
                 }
-            }
+            } else {
+                0
+            };
             if resolved > 0 {
                 self.rows -= resolved;
+                self.trim_shifted = true;
             }
             self.trimmed = None;
         }
-        self.cache.protect(identity.made, body, shapes);
+        shapes
+    }
+
+    /// Completes one read attempt with the reason: installed, temporarily
+    /// pending in a set-aside frame, or permanently stale. A matching read
+    /// cell is freed exactly once before the record is classified.
+    pub(crate) fn finish_read_status(&mut self, done: ReadDone) -> ReadFinish {
+        let (job, id, base, body, geometry) = done.into_verified();
+        let made = match self.accept_read(job, id, base) {
+            Ok(made) => made,
+            Err(status) => return status,
+        };
+        let shapes = self.install_geometry(made, geometry);
+        self.cache.protect(made, body, shapes);
         ReadFinish::Installed
+    }
+
+    /// Installs verified geometry forms without touching any cached body or
+    /// protected body-shape pair, and advances the matching read attempt.
+    pub(crate) fn finish_geometry_status(&mut self, done: GeometryDone) -> ReadFinish {
+        let (job, id, base, geometry) = done.into_verified();
+        let made = match self.accept_read(job, id, base) {
+            Ok(made) => made,
+            Err(status) => return status,
+        };
+        let shapes = self.install_geometry(made, geometry);
+        self.cache.keep_shapes(made, shapes);
+        ReadFinish::Installed
+    }
+
+    /// Takes whether resolving the trimmed head has shifted the store's rows
+    /// since the owner last took the notification.
+    pub(crate) fn take_trim_shifted(&mut self) -> bool {
+        std::mem::take(&mut self.trim_shifted)
     }
 
     /// Finishes a confirmed spill, recording its descriptor on the matching

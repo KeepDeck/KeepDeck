@@ -154,14 +154,14 @@ impl LineStore {
         let mut bytes = None;
         if let Some(max_cells) = simple_max {
             if width < max_cells as usize {
-                let Some((_, resident_shapes)) = self.cache.resident(block.made) else {
+                let Some(known) = self.cache.shapes(block.made) else {
                     return Err(Need {
                         reserve: block
                             .recorded_reserve()
                             .expect("simple geometry belongs to a recorded block"),
                     });
                 };
-                shapes = Some(resident_shapes);
+                shapes = Some(known);
             }
         } else if !own && block.has_units() {
             bytes = Some(body::peek(&self.cache, block)?);

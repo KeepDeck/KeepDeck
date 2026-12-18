@@ -12,7 +12,7 @@ use std::ops::{ControlFlow, Range};
 
 use super::block::count_line;
 use super::block::{Block, Input, Prefix};
-use super::line::{layout, LinePrefix, LineText};
+use super::line::{layout, LinePrefix, LineText, Shape};
 use super::pack::{Cache, PackJob, PackOutcome, Packed};
 use super::reconcile::{reconcile_streaming, Fate, PendingHashes};
 use super::{LineNo, Need, Scratch, Toward};
@@ -89,6 +89,9 @@ pub(crate) struct LineStore {
     /// The head Simple record's rows trimmed at a width below its
     /// `max_cells`, deferred until its forms are loaded.
     trimmed: Option<Trimmed>,
+    /// Resolving the trimmed head changed the store's rows since the owner
+    /// last took the notification.
+    trim_shifted: bool,
     /// The next block's serial.
     made: u64,
     /// The windows the views shown since the frame's last close show, one
@@ -119,6 +122,15 @@ pub(crate) struct LineStore {
 struct Trimmed {
     made: u64,
     from: usize,
+}
+
+fn count_shapes(shapes: &[Shape], indices: Range<usize>, width: usize) -> u64 {
+    indices
+        .map(|index| {
+            let shape = shapes[index];
+            u64::from(count_line(shape, shape.cells(), None, index, width))
+        })
+        .sum()
 }
 
 /// The history ED3 or RIS set aside: matched to the reprint when the frame
@@ -189,6 +201,7 @@ impl LineStore {
             pending: None,
             clip: None,
             trimmed: None,
+            trim_shifted: false,
             made: 0,
             windows: Vec::new(),
             cache: Cache::default(),
@@ -357,9 +370,9 @@ impl LineStore {
     }
 
     /// The oldest held line leaves, in O(1): its block with its last line.
-    /// A Simple head narrower than its `max_cells` has unknown per-line
-    /// rows, so its removed rows stay deferred at the head until its forms
-    /// are loaded.
+    /// A Simple head narrower than its `max_cells` subtracts its exact rows
+    /// when its forms are cached, and otherwise keeps the removed rows
+    /// deferred at the head until its forms are loaded.
     fn evict(&mut self) {
         self.pack_next = None;
         let narrow_simple = self
@@ -368,25 +381,42 @@ impl LineStore {
             .and_then(Block::simple_max_cells)
             .is_some_and(|max_cells| self.width < max_cells as usize);
         if narrow_simple {
-            let (made, from, arrival) = {
-                let block = self.blocks.front_mut().expect("a held line");
+            let (made, index, arrival) = {
+                let block = self.blocks.front().expect("a held line");
                 let index = block.front;
-                let made = block.made;
-                let from = block.front;
-                let arrival = block.arrival(index);
-                block.front += 1;
-                (made, from, arrival)
+                (block.made, index, block.arrival(index))
             };
+            let deferred_from = self
+                .trimmed
+                .filter(|trimmed| trimmed.made == made)
+                .map(|trimmed| trimmed.from);
+            let removed = self.cache.shapes(made).map(|shapes| {
+                count_shapes(
+                    shapes,
+                    deferred_from.unwrap_or(index)..index + 1,
+                    self.width,
+                )
+            });
+            let emptied = {
+                let block = self.blocks.front_mut().expect("a held line");
+                block.front += 1;
+                if let Some(removed) = removed {
+                    block.rows -= removed;
+                }
+                block.front == block.end
+            };
+            if let Some(removed) = removed {
+                self.rows -= removed;
+                self.trim_shifted = true;
+                if deferred_from.is_some() {
+                    self.trimmed = None;
+                }
+            } else if self.trimmed.is_none() {
+                self.trimmed = Some(Trimmed { made, from: index });
+            }
             self.arrival -= u64::from(arrival);
             self.lines -= 1;
             self.cut = true;
-            if self.trimmed.is_none() {
-                self.trimmed = Some(Trimmed { made, from });
-            }
-            let emptied = self
-                .blocks
-                .front()
-                .is_some_and(|block| block.front == block.end);
             if emptied {
                 let block = self.blocks.pop_front().expect("the emptied block");
                 self.rows -= block.rows;
@@ -396,6 +426,7 @@ impl LineStore {
                     .is_some_and(|trimmed| trimmed.made == made)
                 {
                     self.trimmed = None;
+                    self.trim_shifted = true;
                 }
                 self.discard(block);
                 if self.blocks.is_empty() {
@@ -1047,19 +1078,8 @@ impl LineStore {
                 (block.end - block.front) as u64
             } else if let Some(rows) = block.counted(self.width) {
                 rows
-            } else if let Some((_, shapes)) = self.cache.resident(block.made) {
-                let mut rows = 0u64;
-                for index in block.front..block.end {
-                    let shape = shapes[index];
-                    rows += u64::from(count_line(
-                        shape,
-                        shape.cells(),
-                        None,
-                        index,
-                        self.width,
-                    ));
-                }
-                rows
+            } else if let Some(shapes) = self.cache.shapes(block.made) {
+                count_shapes(shapes, block.front..block.end, self.width)
             } else {
                 block.rows
             }
@@ -1100,35 +1120,20 @@ impl LineStore {
                             block.rows
                         ));
                     }
-                } else if let Some((_, shapes)) = self.cache.resident(block.made) {
-                    let mut live = 0u64;
-                    for index in block.front..block.end {
-                        let shape = shapes[index];
-                        live += u64::from(count_line(
-                            shape,
-                            shape.cells(),
-                            None,
-                            index,
-                            self.width,
-                        ));
-                    }
-                    let mut expected = live;
+                } else if let Some(shapes) = self.cache.shapes(block.made) {
+                    let mut expected =
+                        count_shapes(shapes, block.front..block.end, self.width);
                     if at == 0 {
                         if let Some(trimmed) = self
                             .trimmed
                             .as_ref()
                             .filter(|trimmed| trimmed.made == block.made)
                         {
-                            for index in trimmed.from..block.front {
-                                let shape = shapes[index];
-                                expected += u64::from(count_line(
-                                    shape,
-                                    shape.cells(),
-                                    None,
-                                    index,
-                                    self.width,
-                                ));
-                            }
+                            expected += count_shapes(
+                                shapes,
+                                trimmed.from..block.front,
+                                self.width,
+                            );
                         }
                     }
                     if block.rows != expected {
@@ -1311,9 +1316,9 @@ impl LineStore {
                 .ok_or_else(|| "a deferred prefix stands without a held line".to_string())?;
             let index = last.end - 1;
             let shape = if last.simple_max_cells().is_some() {
-                let (_, shapes) = self
+                let shapes = self
                     .cache
-                    .resident(last.made)
+                    .shapes(last.made)
                     .ok_or_else(|| "a clip on a simple block lacks resident forms".to_string())?;
                 shapes[index]
             } else {

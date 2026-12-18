@@ -275,7 +275,7 @@ impl Held {
             if width >= max_cells as usize {
                 return Ok((last - first) as u64);
             }
-            let (_, shapes) = cache.resident(made).ok_or(Need { reserve })?;
+            let shapes = cache.shapes(made).ok_or(Need { reserve })?;
             let mut total = 0u64;
             for index in first..last {
                 let shape = shapes[index];

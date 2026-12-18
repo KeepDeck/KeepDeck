@@ -16,7 +16,7 @@ use crate::encode::{self, MouseReports};
 use crate::modes::ScreenModes;
 use crate::parser::{Flow, Parser};
 use crate::pen::Pen;
-use crate::record::ReadDone;
+use crate::record::{GeometryDone, ReadDone};
 use std::ops::ControlFlow;
 
 use crate::{
@@ -484,6 +484,20 @@ impl VtEmulator {
     /// to retry after the frame closes.
     pub fn finish_read_status(&mut self, done: ReadDone) -> ReadFinish {
         self.state.buffers.main_mut().finish_read_status(done)
+    }
+
+    /// Completes a verified geometry-only read. A matching cell is freed once;
+    /// only `Installed` stores the verified forms, without replacing any
+    /// cached body or the protected body-shape pair, and resolves the trimmed
+    /// head's exact rows. `Pending` leaves the forms uninstalled for retry
+    /// after the frame closes; foreign, repeated or missing responses are
+    /// `Stale`. After `Installed`, the read cell is free, so the body can
+    /// still be requested separately.
+    pub fn finish_geometry_status(&mut self, done: GeometryDone) -> ReadFinish {
+        self.state
+            .buffers
+            .main_mut()
+            .finish_geometry_status(done)
     }
 
     /// Finishes a confirmed spill on the matching held block.
