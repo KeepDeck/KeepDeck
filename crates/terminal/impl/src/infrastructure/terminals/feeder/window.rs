@@ -1,20 +1,23 @@
 //! The Pane's memory-window integration.
 //!
-//! The policy itself lives in [`crate::domain::window`]; this module gathers
-//! its exact facts at the agreed store width, carries out one owner decision
-//! per fact-changing event, and keeps budget and geometry waits without
-//! rebuilding facts on unrelated frames or packets. Automatic activation is
-//! off in the running application until stage 03; isolated integration tests
-//! may enable it through [`Feeder::enable_window_policy`].
+//! The policy itself lives in [`crate::domain::window`]; this module watches a
+//! cheap material-change signal, posts at most one non-blocking continuation
+//! behind queued input, gathers exact facts at the agreed store width on that
+//! turn, and carries out one owner decision before rescheduling only on real
+//! progress. Budget and geometry waits pause continuation without rebuilding
+//! facts on unrelated frames or packets. Automatic activation is off in the
+//! running application until stage 03; isolated integration tests may enable
+//! it through [`Feeder::enable_window_policy`].
 
 use std::collections::BTreeSet;
+use std::sync::atomic::Ordering;
 
 use keepdeck_vt::{
     ProtectedTail, ReadAvailability, ReadKind as VtReadKind, Reserve, WindowAction, WindowBoundary,
-    WindowOutcome, WindowWriteState,
+    WindowOutcome, WindowSignal, WindowWriteState,
 };
 
-use super::Feeder;
+use super::{Feeder, Inbound};
 use crate::domain::packing::Kind;
 use crate::domain::reads;
 use crate::domain::spilling::Phase;
@@ -56,6 +59,10 @@ pub(super) struct WindowDriver {
     enabled: bool,
     dirty: bool,
     wake: bool,
+    scheduled: bool,
+    frame_deferred: bool,
+    width_deferred: bool,
+    signal: Option<WindowSignal>,
     geometry: Option<GeometryWait>,
     wait: Option<WriteWait>,
     current: Option<WriteChoice>,
@@ -69,6 +76,10 @@ impl WindowDriver {
             enabled: false,
             dirty: false,
             wake: false,
+            scheduled: false,
+            frame_deferred: false,
+            width_deferred: false,
+            signal: None,
             geometry: None,
             wait: None,
             current: None,
@@ -80,6 +91,11 @@ impl WindowDriver {
     fn enable(&mut self) {
         self.enabled = true;
         self.dirty = true;
+        self.signal = None;
+    }
+
+    pub(super) fn continuation_started(&mut self) {
+        self.scheduled = false;
     }
 
     pub(super) fn current_tail(&self) -> Option<ProtectedTail> {
@@ -128,6 +144,7 @@ impl Feeder {
     /// construction leaves it off until the later terminal wiring stage.
     pub(super) fn enable_window_policy(&mut self) {
         self.window.enable();
+        self.window_after_event();
     }
 
     /// Whether the Pane window policy is enabled for this feeder.
@@ -135,13 +152,78 @@ impl Feeder {
         self.window.enabled
     }
 
-    /// Marks window facts changed and coalesces the next evaluation.
+    /// Marks a material fact change: clears targeted NoJob skips and
+    /// coalesces one future evaluation behind already queued messages.
     pub(super) fn window_facts_changed(&mut self) {
         if !self.window.enabled {
             return;
         }
         self.window.dirty = true;
         self.window.no_job.clear();
+    }
+
+    /// Records actual policy progress: an action changed window facts, so
+    /// targeted NoJob skips may be retried once on the next bounded turn.
+    fn window_progress(&mut self) {
+        if self.window.enabled {
+            self.window.dirty = true;
+            self.window.no_job.clear();
+        }
+    }
+
+    /// Posts one non-blocking continuation to the end of this Feeder's inbox.
+    /// At most one continuation is outstanding; input and Stop already in the
+    /// inbox stay ahead of it.
+    fn schedule_window_continue(&mut self) {
+        if !self.window.enabled
+            || self.window.scheduled
+            || self.closing.load(Ordering::Relaxed)
+        {
+            return;
+        }
+        if self.inbox.send(Inbound::WindowContinue).is_ok() {
+            self.window.scheduled = true;
+        }
+    }
+
+    /// Cheap scheduling step after one message or timer step: compare the
+    /// window material signal, resume a frame/width-deferred decision once,
+    /// and post at most one continuation behind queued input and Stop.
+    pub(super) fn window_after_event(&mut self) {
+        if !self.window.enabled {
+            return;
+        }
+        let (signal, frame_open, width_wait, geometry) = {
+            let Some(screen) = self.screen.as_ref() else {
+                return;
+            };
+            (
+                screen.window_signal(),
+                self.machine.holds() || screen.has_pending_frame(),
+                terminal::unsettled(&self.machine),
+                self.window.geometry.is_some(),
+            )
+        };
+        if self.window.signal != Some(signal) {
+            self.window.signal = Some(signal);
+            if !geometry {
+                self.window_facts_changed();
+            }
+        }
+        if self.window.frame_deferred && !frame_open {
+            self.window.frame_deferred = false;
+            self.window.dirty = true;
+        }
+        if self.window.width_deferred && !width_wait {
+            self.window.width_deferred = false;
+            self.window.dirty = true;
+        }
+        if geometry || frame_open || width_wait {
+            return;
+        }
+        if self.window.dirty {
+            self.schedule_window_continue();
+        }
     }
 
     /// Clears a geometry wait when its exact read request resolves. A stale
@@ -196,8 +278,10 @@ impl Feeder {
         self.spill_window_choice(Some(target), keep);
         self.window.current = None;
         self.window.wake = false;
-        if matches!(self.spilling.phase(), Phase::Idle) {
-            self.window.dirty = true;
+        match self.spilling.phase() {
+            Phase::Active { .. } => self.window_progress(),
+            Phase::Idle if !self.window.no_job.contains(&target) => self.window_progress(),
+            _ => {}
         }
     }
 
@@ -234,34 +318,37 @@ impl Feeder {
         self.drive_reads();
     }
 
-    /// One coalesced window-policy evaluation after the handling of an
-    /// event. Facts are gathered only when enabled, dirty, not waiting on
-    /// geometry, established width or a closed frame.
+    /// One bounded window-policy evaluation on an internal continuation.
+    /// Exact facts are gathered only here, after material facts changed or a
+    /// budget wake arrived; one decision is carried out per turn.
     pub(super) fn settle_window(&mut self) {
         if !self.window.enabled || !self.window.dirty {
             return;
         }
-        self.window.dirty = false;
         if self.window.geometry.is_some() || self.screen.is_none() {
+            self.window.dirty = false;
             return;
         }
-        if terminal::unsettled(&self.machine) || self.machine.holds() {
-            self.window.dirty = true;
+        if terminal::unsettled(&self.machine) {
+            self.window.dirty = false;
+            self.window.width_deferred = true;
             return;
         }
-        let waiting_budget = matches!(self.spilling.phase(), Phase::WaitingBudget { .. });
-        if waiting_budget && !self.window.wake {
-            return;
-        }
-        if self
-            .screen
-            .as_ref()
-            .is_some_and(|screen| screen.has_pending_frame())
+        if self.machine.holds()
+            || self
+                .screen
+                .as_ref()
+                .is_some_and(|screen| screen.has_pending_frame())
         {
-            self.window.dirty = true;
+            self.window.dirty = false;
+            self.window.frame_deferred = true;
             return;
         }
-        self.window.wake = false;
+        self.window.dirty = false;
+        self.window.frame_deferred = false;
+        self.window.width_deferred = false;
+        let waiting_budget = matches!(self.spilling.phase(), Phase::WaitingBudget { .. });
+        let woke = self.window.wake;
 
         let rows = WINDOW_ROWS;
         let mut raw = match &self.screen {
@@ -290,7 +377,9 @@ impl Feeder {
         match decision {
             Decision::Wait => self.window_wait_clear(),
             Decision::Release { body } => {
-                self.window_wait_clear();
+                if !waiting_budget {
+                    self.window_wait_clear();
+                }
                 let outcome = match (tail, self.screen.as_mut()) {
                     (Some(tail), Some(screen)) => Some(screen.apply_window(
                         WindowAction::ReleaseBody { made: body.0 },
@@ -300,11 +389,13 @@ impl Feeder {
                     _ => None,
                 };
                 if matches!(outcome, Some(WindowOutcome::Applied)) {
-                    self.window_facts_changed();
+                    self.window_progress();
                 }
             }
             Decision::Trim { through, .. } => {
-                self.window_wait_clear();
+                if !waiting_budget {
+                    self.window_wait_clear();
+                }
                 let outcome = match (tail, self.screen.as_mut()) {
                     (Some(tail), Some(screen)) => {
                         Some(screen.apply_window(WindowAction::Trim { through }, rows, tail))
@@ -312,10 +403,10 @@ impl Feeder {
                     _ => None,
                 };
                 match outcome {
-                    Some(WindowOutcome::Applied) => self.window_facts_changed(),
+                    Some(WindowOutcome::Applied) => self.window_progress(),
                     Some(WindowOutcome::AppliedNeed(need)) => {
                         self.request_geometry(need.reserve);
-                        self.window_facts_changed();
+                        self.window_progress();
                     }
                     _ => {}
                 }
@@ -323,6 +414,7 @@ impl Feeder {
             Decision::Write { body } => {
                 let Some(tail) = tail else {
                     self.window_wait_clear();
+                    self.window.no_job(body.0);
                     return;
                 };
                 let keep = match self
@@ -333,10 +425,24 @@ impl Feeder {
                     Some(keep) => keep,
                     None => {
                         self.window_wait_clear();
+                        self.window.no_job(body.0);
                         return;
                     }
                 };
-                self.start_window_write(body.0, keep, tail);
+                if waiting_budget && !woke {
+                    if self.window.wait.is_some_and(|wait| {
+                        wait.target == body.0 && wait.keep == keep && wait.tail == tail
+                    }) {
+                        return;
+                    }
+                    self.window_wait_clear();
+                    self.start_window_write(body.0, keep, tail);
+                } else {
+                    if !waiting_budget {
+                        self.window_wait_clear();
+                    }
+                    self.start_window_write(body.0, keep, tail);
+                }
             }
         }
     }

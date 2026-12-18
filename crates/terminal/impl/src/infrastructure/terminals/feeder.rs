@@ -121,6 +121,9 @@ pub(super) enum Inbound {
     SpillRemoved(SpillRemoveResult),
     /// The history limit changed.
     HistoryLimit(usize),
+    /// Internal coalesced window-policy continuation, posted to this
+    /// feeder's own inbox at most once while one is pending.
+    WindowContinue,
     /// Copy the shown buffer, or a view's selection, to the clipboard, and
     /// tell what was handed to it.
     Copy(Copying, Answer),
@@ -361,7 +364,7 @@ impl Feeder {
             let flow = self.guarded(|feeder| {
                 let flow = feeder.steps(step);
                 if flow == Flow::On {
-                    feeder.settle_window();
+                    feeder.window_after_event();
                     feeder.drain_released();
                 }
                 flow
@@ -403,7 +406,7 @@ impl Feeder {
     fn handle(&mut self, message: Inbound) -> Flow {
         let flow = self.dispatch(message);
         if flow == Flow::On {
-            self.settle_window();
+            self.window_after_event();
             self.drain_released();
         }
         flow
@@ -452,6 +455,11 @@ impl Feeder {
                 let flow = self.steps(Step::Terminal(Event::Limited));
                 self.window_facts_changed();
                 flow
+            }
+            Inbound::WindowContinue => {
+                self.window.continuation_started();
+                self.settle_window();
+                Flow::On
             }
             Inbound::Copy(copying, done) => {
                 self.copies.push_back((copying, done));
@@ -799,7 +807,6 @@ impl Feeder {
             Step::Pack,
             Step::Reads,
         ]);
-        self.window_facts_changed();
     }
 
     /// Handles one budget wake for `kind`. A late wake for a request that
@@ -1065,7 +1072,6 @@ impl Feeder {
             caret: built.caret,
             thumb,
         }));
-        self.window_facts_changed();
     }
 }
 

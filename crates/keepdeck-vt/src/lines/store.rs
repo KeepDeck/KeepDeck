@@ -33,7 +33,8 @@ pub use spill::{
 };
 pub use window::{ProtectedTail, WindowAction, WindowOutcome};
 pub use window_facts::{
-    WindowBody, WindowBodyState, WindowBoundary, WindowFacts, WindowLineRef, WindowWriteState,
+    WindowBody, WindowBodyState, WindowBoundary, WindowFacts, WindowLineRef, WindowSignal,
+    WindowWriteState,
 };
 use spill::{Read, Spill};
 

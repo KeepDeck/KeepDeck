@@ -23,7 +23,7 @@ use crate::{
     Changes, Colors, CursorShape, CursorState, Fact, Finished, LineNo, LineText, Modes, MouseEvent,
     Need, PackJob, PackOutcome, Packed, Palette, ProtectedTail, ReadAvailability, ReadFinish,
     ReadJob, ReadKind, ReadOutcome, Receipt, Refusal, RenderView, Reserve, RowId, SpillJob,
-    SpillOutcome, Toward, Wheel, WindowAction, WindowFacts, WindowOutcome,
+    SpillOutcome, Toward, Wheel, WindowAction, WindowFacts, WindowOutcome, WindowSignal,
 };
 
 /// What the emulator starts with.
@@ -296,6 +296,12 @@ impl VtEmulator {
     /// [`WindowBoundary::FrameOpen`](crate::WindowBoundary::FrameOpen).
     pub fn has_pending_frame(&self) -> bool {
         self.state.buffers.main().has_pending()
+    }
+
+    /// The cheap material-change signal for window-policy scheduling: no
+    /// block, row or line scan and no protected-tail computation.
+    pub fn window_signal(&self) -> WindowSignal {
+        self.state.buffers.main().window_signal()
     }
 
     /// Gathers one Pane's window-policy facts at the store's agreed width:

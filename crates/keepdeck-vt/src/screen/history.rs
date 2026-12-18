@@ -13,8 +13,8 @@ use super::{exact_store, Screen};
 use crate::lines::{
     given_len, Closed, Finished, LineStore, LineText, Need, ProtectedTail, Pulled, ReadAvailability,
     ReadJob, ReadKind, ReadFinish, ReadOutcome, Receipt, Refusal, Reserve, Scratch, SpillJob,
-    SpillOutcome, WindowAction, WindowBoundary, WindowFacts, WindowOutcome, WindowWriteState,
-    PIECE,
+    SpillOutcome, WindowAction, WindowBoundary, WindowFacts, WindowOutcome, WindowSignal,
+    WindowWriteState, PIECE,
 };
 use crate::record::{GeometryDone, ReadDone};
 use crate::{Cell, LineNo, PackJob, PackOutcome, Packed, Row, RowId, ShownRow, Toward};
@@ -31,6 +31,14 @@ impl Screen {
     /// matched yet.
     pub(crate) fn has_pending(&self) -> bool {
         self.store.as_ref().is_some_and(LineStore::has_pending)
+    }
+
+    /// The cheap window-policy material-change signal of the main history.
+    pub(crate) fn window_signal(&self) -> WindowSignal {
+        match &self.store {
+            Some(store) => store.window_signal(self.wipes),
+            None => WindowSignal::default(),
+        }
     }
 
     /// The history's limit in rows, 0 for the alternate buffer.

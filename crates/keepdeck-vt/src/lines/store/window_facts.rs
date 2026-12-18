@@ -88,6 +88,61 @@ pub struct WindowFacts {
     pub trim_before: Option<LineNo>,
 }
 
+/// A cheap material-change signal for one Pane's window policy.
+///
+/// Comparing this value avoids gathering exact window facts or recomputing
+/// the protected tail on every output packet, frame close or redraw. It
+/// includes the history's geometry counters, block edges, pending/clip/trim
+/// state, active spill/read holds and an order-independent hash of the shown
+/// view windows; body packing and write results signal explicitly through the
+/// owner because they do not alter these cheap fields.
+#[derive(Clone, Copy, Debug, Default, Eq)]
+pub struct WindowSignal {
+    width: usize,
+    rows: u64,
+    lines: usize,
+    first: Option<u64>,
+    high: u64,
+    made: u64,
+    blocks: usize,
+    oldest: Option<(u64, usize, usize, u64)>,
+    newest: Option<(u64, usize, usize, u64)>,
+    pending: bool,
+    pending_blocks: usize,
+    clip: Option<(u32, u32)>,
+    trimmed: Option<(u64, usize)>,
+    attempt: u64,
+    spill: Option<u64>,
+    spill_accepted: bool,
+    read: Option<u64>,
+    windows: u64,
+    wipes: u64,
+}
+
+impl PartialEq for WindowSignal {
+    fn eq(&self, other: &Self) -> bool {
+        self.width == other.width
+            && self.rows == other.rows
+            && self.lines == other.lines
+            && self.first == other.first
+            && self.high == other.high
+            && self.made == other.made
+            && self.blocks == other.blocks
+            && self.oldest == other.oldest
+            && self.newest == other.newest
+            && self.pending == other.pending
+            && self.pending_blocks == other.pending_blocks
+            && self.clip == other.clip
+            && self.trimmed == other.trimmed
+            && self.attempt == other.attempt
+            && self.spill == other.spill
+            && self.spill_accepted == other.spill_accepted
+            && self.read == other.read
+            && self.windows == other.windows
+            && self.wipes == other.wipes
+    }
+}
+
 #[derive(Debug)]
 struct BodyBuild {
     id: u64,
@@ -105,6 +160,43 @@ struct BodyBuild {
 }
 
 impl LineStore {
+    /// Builds the cheap material-change signal for the window policy without
+    /// scanning blocks, rows or lines. Cost is O(shown views).
+    pub(crate) fn window_signal(&self, wipes: u64) -> WindowSignal {
+        let windows = self.windows.iter().fold(0u64, |sum, window| {
+            let mut mixed = window.view.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            mixed ^= window.first.rotate_left(17) ^ window.last.rotate_left(41);
+            sum.wrapping_add(mixed)
+        });
+        WindowSignal {
+            width: self.width,
+            rows: self.rows,
+            lines: self.lines,
+            first: self.first(),
+            high: self.high,
+            made: self.made,
+            blocks: self.blocks.len(),
+            oldest: self
+                .blocks
+                .front()
+                .map(|block| (block.made, block.front, block.end, block.rows)),
+            newest: self
+                .blocks
+                .back()
+                .map(|block| (block.made, block.front, block.end, block.rows)),
+            pending: self.pending.is_some(),
+            pending_blocks: self.pending.as_ref().map_or(0, |pending| pending.blocks.len()),
+            clip: self.clip.map(|clip| (clip.k, clip.free)),
+            trimmed: self.trimmed.map(|trimmed| (trimmed.made, trimmed.from)),
+            attempt: self.attempt,
+            spill: self.spill.as_ref().map(|spill| spill.made()),
+            spill_accepted: self.spill_accepted,
+            read: self.read.as_ref().map(|read| read.made()),
+            windows,
+            wipes,
+        }
+    }
+
     /// Builds the Pane's window facts on demand, at the store's agreed width,
     /// without copying or unpacking contents or walking lines.
     ///
