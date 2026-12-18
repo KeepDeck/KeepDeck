@@ -91,6 +91,18 @@ pub enum ReadOutcome<R> {
     Issued { job: ReadJob, token: R },
 }
 
+/// The detailed outcome of completing one read attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadFinish {
+    /// The verified body was installed into the cache.
+    Installed,
+    /// The matching record is set aside in a pending frame; the read cell
+    /// was freed and the read can be tried again after the frame closes.
+    Pending,
+    /// Foreign, repeated, mismatched, or vanished record; no retry.
+    Stale,
+}
+
 /// Why a spill record cannot be taken for reading right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadAvailability {
@@ -515,24 +527,39 @@ impl LineStore {
     /// Installs one verified read body if `done` matches the occupied read
     /// attempt and its record is still held.
     pub(crate) fn finish_read(&mut self, done: ReadDone) -> Finished {
+        match self.finish_read_status(done) {
+            ReadFinish::Installed => Finished::Installed,
+            ReadFinish::Pending | ReadFinish::Stale => Finished::Stale,
+        }
+    }
+
+    /// Completes one read attempt with the reason: installed, temporarily
+    /// pending in a set-aside frame, or permanently stale. A matching read
+    /// cell is freed exactly once before the record is classified.
+    pub(crate) fn finish_read_status(&mut self, done: ReadDone) -> ReadFinish {
         let (job, id, base, body, geometry) = done.into_verified();
         let identity = job.identity;
         if !claim_identity(&mut self.read, identity, |read| read.identity) {
-            return Finished::Stale;
+            return ReadFinish::Stale;
         }
         let descriptor = job.descriptor();
         let recorded = Recorded {
             reserve: identity.reserve,
             descriptor,
         };
-        if id != descriptor.id
-            || base != descriptor.base
-            || !self
-                .blocks
-                .iter()
-                .any(|block| block.holds_recorded(identity.made, recorded))
-        {
-            return Finished::Stale;
+        if id != descriptor.id || base != descriptor.base {
+            return ReadFinish::Stale;
+        }
+        let held = self
+            .blocks
+            .iter()
+            .any(|block| block.holds_recorded(identity.made, recorded));
+        if !held {
+            let mut pending = self.pending.iter().flat_map(|pending| pending.blocks.iter());
+            if pending.any(|block| block.holds_recorded(identity.made, recorded)) {
+                return ReadFinish::Pending;
+            }
+            return ReadFinish::Stale;
         }
         let shapes = geometry
             .lines()
@@ -570,7 +597,7 @@ impl LineStore {
             self.trimmed = None;
         }
         self.cache.protect(identity.made, body, shapes);
-        Finished::Installed
+        ReadFinish::Installed
     }
 
     /// Finishes a confirmed spill, recording its descriptor on the matching

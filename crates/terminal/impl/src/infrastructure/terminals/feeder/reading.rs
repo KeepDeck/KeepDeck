@@ -6,7 +6,7 @@
 
 use keepdeck_fsm::Next;
 use keepdeck_vt::{
-    Finished as VtFinished, ReadAvailability, ReadJob, ReadKind as VtReadKind,
+    ReadAvailability, ReadFinish as VtReadFinish, ReadJob, ReadKind as VtReadKind,
     ReadOutcome as VtReadOutcome,
 };
 
@@ -57,8 +57,9 @@ impl Feeder {
     /// Applies one worker read result, frees or installs its VT cell as
     /// required, and then tries the next waiting read.
     pub(super) fn read_finished(&mut self, result: SpillReadResult) -> Flow {
-        self.finish_read_result(result);
-        self.drive_reads();
+        if self.finish_read_result(result) {
+            self.drive_reads();
+        }
         Flow::On
     }
 
@@ -256,7 +257,7 @@ impl Feeder {
         }
     }
 
-    fn finish_read_result(&mut self, result: SpillReadResult) {
+    fn finish_read_result(&mut self, result: SpillReadResult) -> bool {
         let SpillReadResult {
             request,
             data,
@@ -271,21 +272,31 @@ impl Feeder {
         if !own {
             // A stale result is never installed over a newer attempt; its
             // copy of the job can only free its own still-matching VT cell.
+            // It must not drive or change a newer attempt either.
             self.cancel_obtained_read(job);
             drop(request);
-            return;
+            return false;
         }
         let outcome = match data {
             Ok(SpillReadData::Full(done)) if kind == ReadKind::Full => {
-                let installed = match &mut self.screen {
-                    Some(screen) => matches!(screen.finish_read(done), VtFinished::Installed),
-                    None => false,
+                let status = match &mut self.screen {
+                    Some(screen) => screen.finish_read_status(done),
+                    None => VtReadFinish::Stale,
                 };
-                if installed {
-                    Outcome::Loaded
-                } else {
-                    self.cancel_obtained_read(job);
-                    Outcome::Failed
+                match status {
+                    VtReadFinish::Installed => Outcome::Loaded,
+                    VtReadFinish::Pending => {
+                        // VT freed the read cell once; release only the
+                        // attempt and its reservation, keeping current needs
+                        // for the next frame-close Step::Reads.
+                        self.apply_read_event(Event::Release { attempt });
+                        drop(request);
+                        return false;
+                    }
+                    VtReadFinish::Stale => {
+                        self.cancel_obtained_read(job);
+                        Outcome::Failed
+                    }
                 }
             }
             Ok(SpillReadData::Full(_)) => {
@@ -303,5 +314,6 @@ impl Feeder {
         };
         self.apply_read_event(Event::Finished { attempt, outcome });
         drop(request);
+        true
     }
 }

@@ -12,7 +12,7 @@ use std::ops::{ControlFlow, Range};
 use super::{exact_store, Screen};
 use crate::lines::{
     given_len, Closed, Finished, LineStore, LineText, Pulled, ReadAvailability, ReadJob, ReadKind,
-    ReadOutcome, Receipt, Refusal, Reserve, Scratch, SpillJob, SpillOutcome, PIECE,
+    ReadFinish, ReadOutcome, Receipt, Refusal, Reserve, Scratch, SpillJob, SpillOutcome, PIECE,
 };
 use crate::record::ReadDone;
 use crate::{Cell, LineNo, PackJob, PackOutcome, Packed, Row, RowId, ShownRow, Toward};
@@ -648,6 +648,15 @@ impl Screen {
         match &mut self.store {
             Some(store) => store.finish_read(done),
             None => Finished::Stale,
+        }
+    }
+
+    /// Installs a verified read and reports the detailed reason
+    /// (`LineStore::finish_read_status`).
+    pub(crate) fn finish_read_status(&mut self, done: ReadDone) -> ReadFinish {
+        match &mut self.store {
+            Some(store) => store.finish_read_status(done),
+            None => ReadFinish::Stale,
         }
     }
 

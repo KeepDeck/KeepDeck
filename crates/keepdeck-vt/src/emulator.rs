@@ -21,8 +21,9 @@ use std::ops::ControlFlow;
 
 use crate::{
     Changes, Colors, CursorShape, CursorState, Fact, Finished, LineNo, LineText, Modes, MouseEvent,
-    PackJob, PackOutcome, Packed, Palette, ReadAvailability, ReadJob, ReadKind, ReadOutcome,
-    Receipt, Refusal, RenderView, Reserve, RowId, SpillJob, SpillOutcome, Toward, Wheel,
+    PackJob, PackOutcome, Packed, Palette, ReadAvailability, ReadFinish, ReadJob, ReadKind,
+    ReadOutcome, Receipt, Refusal, RenderView, Reserve, RowId, SpillJob, SpillOutcome, Toward,
+    Wheel,
 };
 
 /// What the emulator starts with.
@@ -472,6 +473,14 @@ impl VtEmulator {
     /// occupied cell untouched and returns [`Finished::Stale`].
     pub fn finish_read(&mut self, done: ReadDone) -> Finished {
         self.state.buffers.main_mut().finish_read(done)
+    }
+
+    /// Completes a verified read with its explicit reason. A matching cell is
+    /// freed once even when the record is temporarily pending or stale; only
+    /// `Installed` installs the body, and `Pending` is the temporary obstacle
+    /// to retry after the frame closes.
+    pub fn finish_read_status(&mut self, done: ReadDone) -> ReadFinish {
+        self.state.buffers.main_mut().finish_read_status(done)
     }
 
     /// Finishes a confirmed spill on the matching held block.

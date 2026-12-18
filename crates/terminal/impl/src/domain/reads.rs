@@ -30,7 +30,9 @@
 //! finish (loaded, failed or cancelled); a late finish or start of another
 //! attempt id changes nothing. A failed finished attempt reports each
 //! attached current need once and removes it, without an automatic retry,
-//! leaving the next waiting needs for a new admission. The state keeps only
+//! leaving the next waiting needs for a new admission. A temporary obstacle
+//! emits `Release`, clearing that exact issued attempt while keeping every
+//! current need waiting and emitting neither success nor failure. The state keeps only
 //! metadata — ids, full [`Reserve`]s, kinds, priorities, wait order and
 //! attempt phase — never bodies, results or queued work. Matching a result
 //! to the VT read job that produced it remains the VT owner's
@@ -152,6 +154,10 @@ pub enum Event {
     /// current waiting need for that reserve fails once without waiting or
     /// retrying, emitting `Failed` for each.
     Unavailable { reserve: Reserve },
+    /// The attempt stopped on a temporary obstacle and is released back to
+    /// waiting: the issued attempt is cleared only when its id matches, all
+    /// current needs stay as they are, and no Loaded/Failed is emitted.
+    Release { attempt: AttemptId },
 }
 
 /// How the issued attempt ended.
@@ -428,6 +434,12 @@ impl Reads {
         self.attempt = None;
     }
 
+    fn release(&mut self, id: AttemptId) {
+        if self.attempt.is_some_and(|attempt| attempt.id == id) {
+            self.attempt = None;
+        }
+    }
+
     fn unavailable(&mut self, reserve: Reserve, effects: &mut Vec<Effect>) {
         let affected: Vec<(Source, RequestId)> = self
             .needs
@@ -484,6 +496,7 @@ pub fn update(state: &Reads, event: Event) -> Next<Reads, Effect> {
         Event::Started { attempt } => next.started(attempt),
         Event::Finished { attempt, outcome } => next.finished(attempt, outcome, &mut effects),
         Event::Unavailable { reserve } => next.unavailable(reserve, &mut effects),
+        Event::Release { attempt } => next.release(attempt),
     }
     let mut done: Next<Reads, Effect> = if next == *state {
         stay()

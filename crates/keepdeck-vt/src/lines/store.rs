@@ -26,8 +26,8 @@ mod release;
 mod spill;
 mod width;
 pub use spill::{
-    Finished, ReadAvailability, ReadJob, ReadKind, ReadOutcome, Receipt, Refusal, Reserve,
-    SpillJob, SpillOutcome,
+    Finished, ReadAvailability, ReadFinish, ReadJob, ReadKind, ReadOutcome, Receipt, Refusal,
+    Reserve, SpillJob, SpillOutcome,
 };
 use spill::{Read, Spill};
 
