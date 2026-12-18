@@ -1,10 +1,10 @@
-//! The feeder's history-spill path: the VT owner translates window and I/O
-//! facts into events for the pure spill-write state machine, executes its
-//! effects against VT, the worker and the budget, and separately keeps the
-//! file accounting for accepted and rejected records. It never chooses a
-//! window, schedule, or automatic spill trigger.
+//! The feeder's history-spill path: the VT owner translates window,
+//! record, confirmation and I/O facts into events for the pure spill state
+//! machine, executes its effects against VT, the worker and the budget, and
+//! performs the worker removal commands the machine decides. It never chooses
+//! a window, schedule, or automatic spill trigger.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::io;
 
 use keepdeck_fsm::Next;
@@ -12,136 +12,13 @@ use keepdeck_vt::{Finished, Receipt, Refusal, Reserve, SpillJob, SpillOutcome};
 
 use super::{Feeder, Flow, Inbound};
 use crate::domain::packing::{Kind, Priority as WaitPriority};
-use crate::domain::spilling::{self, AttemptId, Effect, Event, WriteFailure, Spilling};
+use crate::domain::spilling::{
+    self, AttemptId, Effect, Event, RemovalOutcome, Spilling, WriteFailure,
+};
 use crate::infrastructure::packer::{
     Reserved, SpillRemoveResult, SpillWriteOutcome, SpillWriteResult,
 };
 use crate::infrastructure::spill_file::{Error, Removal, WriteError};
-
-type RecordKey = (u64, u64, u64);
-
-fn reserve_key(reserve: Reserve) -> RecordKey {
-    (reserve.session, reserve.generation, reserve.id)
-}
-
-/// File-side accounting for actual records, kept apart from the write-phase
-/// machine until the removal rules move to the domain.
-pub(super) struct SpillFiles {
-    records: BTreeMap<RecordKey, TrackedRecord>,
-}
-
-enum TrackedRecord {
-    Stored,
-    Removing(RemovalStage),
-}
-
-enum RemovalStage {
-    /// The first removal command was sent; its result is not known yet.
-    Requested,
-    /// The first removal command is still unanswered, and a read already
-    /// confirmed the record removed.
-    RequestedConfirmed,
-    /// The first removal command returned Deferred; the last read has not
-    /// confirmed removal yet.
-    Deferred,
-    /// The read confirmed removal; the repeat command that consumes the
-    /// worker's one confirmation is in flight.
-    Repeating,
-}
-
-impl SpillFiles {
-    pub(super) fn new() -> Self {
-        Self {
-            records: BTreeMap::new(),
-        }
-    }
-
-    fn accepted(&mut self, reserve: Reserve) {
-        self.records
-            .insert(reserve_key(reserve), TrackedRecord::Stored);
-    }
-
-    /// Starts removal tracking for a file written for a job VT rejected as
-    /// stale. One command is emitted for this actual file.
-    fn rejected_write(&mut self, reserve: Reserve) -> bool {
-        let key = reserve_key(reserve);
-        if self.records.contains_key(&key) {
-            return false;
-        }
-        self.records
-            .insert(key, TrackedRecord::Removing(RemovalStage::Requested));
-        true
-    }
-
-    /// The record's last held fragment has left; require removal once.
-    fn release_last_fragment(&mut self, reserve: Reserve) -> bool {
-        let key = reserve_key(reserve);
-        let Some(TrackedRecord::Stored) = self.records.get(&key) else {
-            return false;
-        };
-        self.records
-            .insert(key, TrackedRecord::Removing(RemovalStage::Requested));
-        true
-    }
-
-    /// Accounts one deferred-removal confirmation from a read result. Returns
-    /// whether the worker's expected repeat removal must be sent now. A
-    /// repeated confirmation changes nothing.
-    fn confirm_removed(&mut self, reserve: Reserve) -> bool {
-        let key = reserve_key(reserve);
-        if matches!(self.records.get(&key), Some(TrackedRecord::Stored)) {
-            self.records.remove(&key);
-            return false;
-        }
-        let Some(TrackedRecord::Removing(stage)) = self.records.get_mut(&key) else {
-            return false;
-        };
-        match stage {
-            RemovalStage::Requested => {
-                *stage = RemovalStage::RequestedConfirmed;
-                false
-            }
-            RemovalStage::Deferred => {
-                *stage = RemovalStage::Repeating;
-                true
-            }
-            RemovalStage::RequestedConfirmed | RemovalStage::Repeating => false,
-        }
-    }
-
-    /// Applies one removal-command result. Returns whether the single repeat
-    /// command must be sent now.
-    fn removal_result(
-        &mut self,
-        reserve: Reserve,
-        outcome: &Result<Removal, Error>,
-    ) -> bool {
-        let key = reserve_key(reserve);
-        match outcome {
-            Ok(Removal::Removed) => {
-                self.records.remove(&key);
-                false
-            }
-            Ok(Removal::Deferred) => {
-                let Some(TrackedRecord::Removing(stage)) = self.records.get_mut(&key) else {
-                    return false;
-                };
-                match stage {
-                    RemovalStage::Requested => {
-                        *stage = RemovalStage::Deferred;
-                        false
-                    }
-                    RemovalStage::RequestedConfirmed => {
-                        *stage = RemovalStage::Repeating;
-                        true
-                    }
-                    RemovalStage::Deferred | RemovalStage::Repeating => false,
-                }
-            }
-            Ok(Removal::NotRequested) | Err(_) => false,
-        }
-    }
-}
 
 /// The owned worker outcome of one active write, consumed by its effects.
 #[derive(Default)]
@@ -184,8 +61,7 @@ impl Feeder {
         self.spill_event(Event::BudgetWake)
     }
 
-    /// Feeds one fact directly to the pure phase machine, for sources (such
-    /// as confirmed space release or cleanup) that are not wired yet.
+    /// Feeds one fact directly to the pure state machine.
     pub(super) fn spill_event(&mut self, event: Event) -> Flow {
         self.apply_spill_outcome(event, Settlement::default());
         Flow::On
@@ -194,8 +70,8 @@ impl Feeder {
     /// Applies one machine decision and executes its effects in order. Every
     /// effect works only on the settlement of the active attempt, so a stale
     /// or foreign result cannot touch the current VT cell or reservation.
-    /// Synchronous take outcomes are queued back into the same loop rather
-    /// than recursing per skipped block.
+    /// Synchronous take and finish outcomes are queued back into the same
+    /// loop rather than recursing per skipped block or recorded result.
     fn apply_spill_outcome(&mut self, event: Event, settlement: Settlement) {
         let mut pending = VecDeque::from([(event, settlement)]);
         while let Some((event, mut settlement)) = pending.pop_front() {
@@ -217,12 +93,12 @@ impl Feeder {
                         }
                     }
                     Effect::Finish { attempt } => {
-                        if settlement
-                            .reserve
-                            .is_some_and(|reserve| AttemptId(reserve.id) == attempt)
-                        {
-                            if let Some(receipt) = settlement.receipt.take() {
-                                self.finish_spill(receipt, settlement.reserve);
+                        if let Some(reserve) = settlement.reserve {
+                            if AttemptId(reserve.id) == attempt {
+                                if let Some(receipt) = settlement.receipt.take() {
+                                    let event = self.finish_spill(attempt, receipt, reserve);
+                                    pending.push_back((event, Settlement::default()));
+                                }
                             }
                         }
                     }
@@ -251,6 +127,7 @@ impl Feeder {
                         }
                     }
                     Effect::Withdraw => self.withdraw_spill_wait(),
+                    Effect::Remove { reserve } => self.send_removal(reserve),
                 }
             }
         }
@@ -317,18 +194,22 @@ impl Feeder {
         }
     }
 
-    fn finish_spill(&mut self, receipt: Receipt, reserve: Option<Reserve>) {
+    /// Applies the receipt to VT and reports the VT result; the domain then
+    /// decides whether to keep the record or remove a rejected file.
+    fn finish_spill(
+        &mut self,
+        attempt: AttemptId,
+        receipt: Receipt,
+        reserve: Reserve,
+    ) -> Event {
         let status = match &mut self.screen {
             Some(screen) => screen.finish_spill(receipt),
             None => Finished::Stale,
         };
-        let Some(reserve) = reserve else {
-            return;
-        };
-        if status == Finished::Accepted {
-            self.spill_files.accepted(reserve);
-        } else if self.spill_files.rejected_write(reserve) {
-            self.send_removal(reserve);
+        Event::Finished {
+            attempt,
+            reserve,
+            accepted: status == Finished::Accepted,
         }
     }
 
@@ -378,9 +259,8 @@ impl Feeder {
         Flow::On
     }
 
-    /// Applies one removal command result. A Deferred result waits for the
-    /// last read's confirmation; that confirmation sends one repeat so the
-    /// worker's temporary confirmation marker is consumed by its Reserve.
+    /// Applies one removal command result through the common confirmation
+    /// path; a confirmed removal may release space and resume a paused write.
     pub(super) fn spill_removed(&mut self, result: SpillRemoveResult) -> Flow {
         let SpillRemoveResult {
             sender,
@@ -390,40 +270,35 @@ impl Feeder {
         if sender != self.sender || !self.same_spill_pair(reserve) {
             return Flow::On;
         }
-        if self.spill_files.removal_result(reserve, &outcome) {
-            self.send_removal(reserve);
-        }
-        Flow::On
+        let outcome = removal_outcome(&outcome);
+        self.spill_event(Event::RemovalResult { reserve, outcome })
     }
 
-    /// Accounts the removal outcome carried by every read result exactly once
-    /// before any frame or retry decision, keyed by the full Reserve so an
-    /// old generation cannot touch a newer one.
+    /// Accounts the removal outcome carried by every read result once before
+    /// any frame decision, keyed by the full Reserve so an old generation
+    /// cannot touch a newer one.
     pub(super) fn account_read_removal(
         &mut self,
         reserve: Reserve,
         removal: Result<Removal, Error>,
     ) {
-        if !matches!(removal, Ok(Removal::Removed)) || !self.same_spill_pair(reserve) {
+        if !self.same_spill_pair(reserve) {
             return;
         }
-        if self.spill_files.confirm_removed(reserve) {
-            self.send_removal(reserve);
-        }
+        let outcome = removal_outcome(&removal);
+        self.spill_event(Event::ReadRemoval { reserve, outcome });
     }
 
-    /// Initiates one removal command for a record's last held fragment.
-    /// Duplicate or unknown notifications do not emit a second command.
+    /// Reports each record whose last held fragment left the history; the
+    /// domain initiates at most one removal for a stored record.
     pub(super) fn drain_released(&mut self) {
         let released = match &mut self.screen {
             Some(screen) => screen.take_released_records(),
             None => return,
         };
         for reserve in released {
-            if self.same_spill_pair(reserve)
-                && self.spill_files.release_last_fragment(reserve)
-            {
-                self.send_removal(reserve);
+            if self.same_spill_pair(reserve) {
+                self.spill_event(Event::LastFragmentGone { reserve });
             }
         }
     }
@@ -433,6 +308,14 @@ impl Feeder {
         let _ = self.packer.remove_spill(reserve, move |result| {
             let _ = inbox.send(Inbound::SpillRemoved(result));
         });
+    }
+}
+
+fn removal_outcome(outcome: &Result<Removal, Error>) -> RemovalOutcome {
+    match outcome {
+        Ok(Removal::Removed) => RemovalOutcome::Removed,
+        Ok(Removal::Deferred) => RemovalOutcome::Deferred,
+        Ok(Removal::NotRequested) | Err(_) => RemovalOutcome::Unconfirmed,
     }
 }
 

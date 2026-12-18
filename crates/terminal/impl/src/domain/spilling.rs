@@ -1,22 +1,42 @@
-//! The decision state of writing history records to the spill store for one
-//! terminal generation.
+//! The decision state of writing history records to the spill store and
+//! accounting for their removal, for one terminal generation.
 //!
-//! The machine owns only the phase and the next attempt identity: it takes
-//! facts as events and returns effects for the feeder to execute. A write
-//! attempt is active until its I/O outcome arrives. A disk error or worker
-//! panic cancels the attempt's VT cell, preserving the source, and pauses
-//! the phase; a new readiness fact, confirmed space release, depth change or
-//! cleanup may start at most one new attempt per event. A repeated failure
-//! pauses again without another attempt. Output and timers are not events of
-//! this machine and never resume a pause. A closed generation is absorbing.
-//! A permanent preparation refusal is executed through `Refuse` and the
-//! machine continues with the next candidate. File accounting and removal
-//! transitions are separate from this state.
+//! The machine owns the write phase, the next attempt identity, the actual
+//! records keyed by their full VT [`Reserve`], and the one coalesced
+//! space-release fact deferred during an active write. It takes facts as
+//! events and returns effects for the feeder to execute. A write attempt is
+//! active until its I/O outcome arrives. A disk error or worker panic cancels
+//! the attempt's VT cell, preserving the source, and pauses the phase; a new
+//! readiness fact, confirmed space release, depth change or cleanup may start
+//! at most one new attempt per event. A repeated failure pauses again without
+//! another attempt. Output and timers are not events of this machine and
+//! never resume a pause. A closed generation is absorbing. A permanent
+//! preparation refusal is executed through `Refuse` and the machine continues
+//! with the next candidate.
+//!
+//! Removal is part of this machine, but its file commands remain feeder
+//! effects. The last held fragment leaving or VT rejecting a successful write
+//! starts exactly one removal. A confirmed removal releases the record entry
+//! instead of keeping completed records. A read result's independent removal
+//! outcome is accounted once before any frame decision; its confirmation is
+//! the same confirmation path as a remove command result, and a confirmed
+//! read sends the one repeat command that consumes the worker's confirmation
+//! marker. With the current single worker, a remove command cannot run while
+//! a read hold exists, so `Deferred` cannot be reached through that worker;
+//! the record state therefore has no separate Deferred/Repeating states, and
+//! a Deferred outcome simply leaves the record removing until a later
+//! confirmation. Space is reported released only by a confirmed removal, once
+//! per tracked record, and coalesced into one deferred signal while a write is
+//! active. A retryable failure consumes that signal once; success or closing
+//! clears it.
+
+use std::collections::BTreeMap;
 
 use keepdeck_fsm::{stay, to, Next};
+use keepdeck_vt::Reserve;
 
 /// One spill-write attempt minted by this machine. The feeder forms the VT
-/// [`Reserve`](keepdeck_vt::Reserve) with this attempt's numeric id.
+/// [`Reserve`] with this attempt's numeric id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AttemptId(pub u64);
 
@@ -51,7 +71,19 @@ pub enum WriteFailure {
     Panicked,
 }
 
-/// Facts that can change the spill-write phase or report one attempt.
+/// The removal result delivered by the worker for one full Reserve.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemovalOutcome {
+    /// The record's file and space are confirmed removed.
+    Removed,
+    /// A read still held the file; removal waits for that read's confirmation.
+    Deferred,
+    /// No removal was performed or it failed; the record remains tracked.
+    Unconfirmed,
+}
+
+/// Facts that can change the spill-write phase, record accounting or space
+/// release.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     /// A window policy asks for this keep depth, or changes it, with the
@@ -68,8 +100,14 @@ pub enum Event {
     /// active attempt.
     BudgetWaiting { attempt: AttemptId },
     /// The worker wrote the record for this active attempt; VT must finish
-    /// it with the receipt, then the next candidate may be taken.
+    /// it with the receipt before the record and next attempt are decided.
     Written { attempt: AttemptId },
+    /// VT finished the written record for this active attempt.
+    Finished {
+        attempt: AttemptId,
+        reserve: Reserve,
+        accepted: bool,
+    },
     /// The worker permanently refused preparation for this active attempt;
     /// VT must refuse its block and the next candidate may be taken.
     Refused { attempt: AttemptId },
@@ -82,13 +120,26 @@ pub enum Event {
     },
     /// The generation or its worker stopped accepting work.
     Closed,
-    /// A removal was confirmed to have released stored space.
+    /// A confirmed removal released stored space.
     SpaceReleased,
     /// A history cleanup/clear fact occurred.
     Cleaned,
+    /// The last held fragment carrying this record left the history.
+    LastFragmentGone { reserve: Reserve },
+    /// One remove command finished with this outcome for the full Reserve.
+    RemovalResult {
+        reserve: Reserve,
+        outcome: RemovalOutcome,
+    },
+    /// One read result carried its independent removal outcome for the full
+    /// Reserve; it is accounted once regardless of the read frame's fate.
+    ReadRemoval {
+        reserve: Reserve,
+        outcome: RemovalOutcome,
+    },
 }
 
-/// What the feeder executes after a phase decision.
+/// What the feeder executes after a decision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
     /// Take one candidate for this attempt id and keep depth, then report
@@ -103,13 +154,29 @@ pub enum Effect {
     Cancel { attempt: AttemptId },
     /// Remove any waiting write-budget request.
     Withdraw,
+    /// Send one remove command for this tracked record. A second effect for
+    /// the same record is the protocol repeat after a read confirmation.
+    Remove { reserve: Reserve },
 }
 
-/// One terminal generation's pure spill-write phase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Record {
+    /// VT holds the accepted record and its file exists.
+    Stored,
+    /// One removal has been initiated and not yet confirmed.
+    Removing,
+}
+
+/// One terminal generation's pure spill-write and record state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Spilling {
     next_id: Option<u64>,
     phase: Phase,
+    /// The actual stored or removing records, keyed by their full Reserve.
+    records: BTreeMap<Reserve, Record>,
+    /// At least one confirmed removal released space while a write attempt
+    /// was active; coalesced until that attempt ends.
+    space_released: bool,
 }
 
 impl Default for Spilling {
@@ -123,6 +190,8 @@ impl Spilling {
         Self {
             next_id: Some(0),
             phase: Phase::Idle,
+            records: BTreeMap::new(),
+            space_released: false,
         }
     }
 
@@ -138,8 +207,8 @@ impl Spilling {
     }
 }
 
-/// Applies one fact to the spill-write phase and returns the effects the
-/// feeder must execute in order.
+/// Applies one fact to the spill state and returns the effects the feeder
+/// must execute in order.
 pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
     let mut next = state.clone();
     let mut effects = Vec::new();
@@ -162,6 +231,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             {
                 if active == attempt {
                     next.phase = Phase::Idle;
+                    next.space_released = false;
                     effects.push(Effect::Withdraw);
                 }
             }
@@ -174,17 +244,41 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             {
                 if active == attempt {
                     next.phase = Phase::WaitingBudget { keep };
+                    next.space_released = false;
                 }
             }
         }
         Event::Written { attempt } => {
+            if let Phase::Active {
+                attempt: active, ..
+            } = next.phase
+            {
+                if active == attempt {
+                    effects.push(Effect::Finish { attempt });
+                }
+            }
+        }
+        Event::Finished {
+            attempt,
+            reserve,
+            accepted,
+        } => {
             if let Phase::Active {
                 keep,
                 attempt: active,
             } = next.phase
             {
                 if active == attempt {
-                    effects.push(Effect::Finish { attempt });
+                    next.space_released = false;
+                    if accepted {
+                        next.records.insert(reserve, Record::Stored);
+                    } else if next
+                        .records
+                        .insert(reserve, Record::Removing)
+                        .is_none()
+                    {
+                        effects.push(Effect::Remove { reserve });
+                    }
                     begin(&mut next, keep, true, &mut effects);
                 }
             }
@@ -196,6 +290,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             } = next.phase
             {
                 if active == attempt {
+                    next.space_released = false;
                     effects.push(Effect::Refuse { attempt });
                     begin(&mut next, keep, true, &mut effects);
                 }
@@ -212,8 +307,25 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             } = next.phase
             {
                 if active == attempt {
-                    next.phase = failed_phase(keep, failure, ready);
                     effects.push(Effect::Cancel { attempt });
+                    match failure {
+                        WriteFailure::Closed => {
+                            next.space_released = false;
+                            next.phase = Phase::Closed;
+                        }
+                        WriteFailure::NotOpen if !ready => {
+                            next.space_released = false;
+                            next.phase = Phase::WaitingReady { keep };
+                        }
+                        _ => {
+                            if next.space_released {
+                                next.space_released = false;
+                                begin(&mut next, keep, true, &mut effects);
+                            } else {
+                                next.phase = Phase::Paused { keep };
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -221,11 +333,35 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             if matches!(next.phase, Phase::WaitingBudget { .. }) {
                 effects.push(Effect::Withdraw);
             }
+            next.space_released = false;
             next.phase = Phase::Closed;
         }
-        Event::SpaceReleased | Event::Cleaned => {
+        Event::SpaceReleased => emit_space_released(&mut next, &mut effects),
+        Event::Cleaned => {
             if let Phase::Paused { keep } = next.phase {
+                next.space_released = false;
                 begin(&mut next, keep, true, &mut effects);
+            }
+        }
+        Event::LastFragmentGone { reserve } => {
+            let stored = matches!(next.records.get(&reserve), Some(Record::Stored));
+            if stored {
+                next.records.insert(reserve, Record::Removing);
+                effects.push(Effect::Remove { reserve });
+            }
+        }
+        Event::RemovalResult { reserve, outcome } => match outcome {
+            RemovalOutcome::Removed => {
+                confirm_removed(&mut next, reserve, false, &mut effects);
+            }
+            // With one serial worker no read hold overlaps a remove command,
+            // so Deferred is not reachable here; if it is supplied anyway the
+            // record simply stays Removing until a confirmation arrives.
+            RemovalOutcome::Deferred | RemovalOutcome::Unconfirmed => {}
+        },
+        Event::ReadRemoval { reserve, outcome } => {
+            if outcome == RemovalOutcome::Removed {
+                confirm_removed(&mut next, reserve, true, &mut effects);
             }
         }
     }
@@ -234,6 +370,39 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
         done = done.run(effect);
     }
     done
+}
+
+/// The one confirmation path for a remove-command result and a read result.
+/// A duplicate or unknown Reserve has no tracked record and does nothing.
+/// A read confirmation of a still-removing record sends the one protocol
+/// repeat; both paths then report the released space once.
+fn confirm_removed(
+    next: &mut Spilling,
+    reserve: Reserve,
+    from_read: bool,
+    effects: &mut Vec<Effect>,
+) {
+    let Some(record) = next.records.remove(&reserve) else {
+        return;
+    };
+    if from_read && record == Record::Removing {
+        effects.push(Effect::Remove { reserve });
+    }
+    emit_space_released(next, effects);
+}
+
+/// The only place a confirmed release reaches the write phase: a pause
+/// consumes it immediately for one attempt, an active write defers one
+/// coalesced signal until that attempt's outcome, and other phases ignore it.
+fn emit_space_released(next: &mut Spilling, effects: &mut Vec<Effect>) {
+    match next.phase {
+        Phase::Paused { keep } => {
+            next.space_released = false;
+            begin(next, keep, true, effects);
+        }
+        Phase::Active { .. } => next.space_released = true,
+        _ => {}
+    }
 }
 
 /// A depth request or change. The same depth never resumes a pause: only a
@@ -272,16 +441,6 @@ fn depth(next: &mut Spilling, keep: usize, ready: bool, effects: &mut Vec<Effect
             if keep != old {
                 begin(next, keep, ready, effects);
             }
-        }
-    }
-}
-
-fn failed_phase(keep: usize, failure: WriteFailure, ready: bool) -> Phase {
-    match failure {
-        WriteFailure::Closed => Phase::Closed,
-        WriteFailure::NotOpen if !ready => Phase::WaitingReady { keep },
-        WriteFailure::NotOpen | WriteFailure::Disk | WriteFailure::Panicked => {
-            Phase::Paused { keep }
         }
     }
 }

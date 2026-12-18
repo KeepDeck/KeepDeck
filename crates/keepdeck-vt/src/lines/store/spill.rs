@@ -24,7 +24,7 @@ use crate::record::{self, Error, ReadDone};
 /// original emulator. A successful confirmation needs no cancellation, and
 /// dropping the job alone does not free the spill cell. Use cancellation for
 /// an I/O error after preparation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Reserve {
     /// Caller-assigned session identity; with `generation`, unique among live
     /// owners and until every late response from a closed owner is impossible.
