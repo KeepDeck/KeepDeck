@@ -23,7 +23,7 @@
 //! in the next facts. The screen, fresh tail, crossing block, shared queue,
 //! read caches and index remain counted separately.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use keepdeck_vt::{LineNo, ProtectedTail};
 
@@ -396,32 +396,41 @@ fn trim_through(
     busy: Option<BodyId>,
     excess: u64,
 ) -> Option<LineNo> {
-    let mut cuts: BTreeSet<LineNo> = BTreeSet::new();
+    if excess == 0 {
+        return bodies
+            .iter()
+            .filter(|body| outside(body, first))
+            .flat_map(|body| body.refs.iter().map(|line| line.last))
+            .min();
+    }
+    let mut cuts: Vec<(LineNo, u64)> = Vec::new();
     for body in bodies.iter() {
-        if !outside(body, first) {
+        if busy == Some(body.id)
+            || body.retained
+            || !body.executable
+            || body.refs.is_empty()
+        {
             continue;
         }
-        for line in &body.refs {
-            cuts.insert(line.last);
+        let Some(last) = body.refs.iter().map(|line| line.last).max() else {
+            continue;
+        };
+        if first.is_some_and(|first| last >= first) {
+            continue;
         }
+        cuts.push((last, body.bytes));
     }
-    for cut in cuts {
-        let mut freed = 0u64;
-        for body in bodies.iter() {
-            if busy == Some(body.id)
-                || body.retained
-                || !body.executable
-                || body.refs.is_empty()
-                || !outside(body, first)
-            {
-                continue;
-            }
-            if body.refs.iter().all(|line| line.last <= cut) {
-                freed = freed.saturating_add(body.bytes);
-            }
+    cuts.sort_unstable_by_key(|(last, _)| *last);
+    let mut freed = 0u64;
+    let mut index = 0usize;
+    while index < cuts.len() {
+        let through = cuts[index].0;
+        while index < cuts.len() && cuts[index].0 == through {
+            freed = freed.saturating_add(cuts[index].1);
+            index += 1;
         }
         if freed >= excess {
-            return Some(cut);
+            return Some(through);
         }
     }
     None
