@@ -30,7 +30,8 @@
 //! active. A retryable failure consumes that signal once; success or closing
 //! clears it.
 
-use std::collections::BTreeMap;
+use std::cmp::Ordering;
+use std::sync::Arc;
 
 use keepdeck_fsm::{stay, to, Next};
 use keepdeck_vt::Reserve;
@@ -187,13 +188,297 @@ enum Record {
     Removing,
 }
 
+type Link = Option<Arc<Node>>;
+
+/// One immutable AVL node. Path copying on insert/remove keeps untouched
+/// subtrees shared between the old and new record registries.
+#[derive(Clone, Debug)]
+struct Node {
+    key: Reserve,
+    value: Record,
+    height: u32,
+    left: Link,
+    right: Link,
+}
+
+/// The record registry as a persistent AVL tree keyed by the full Reserve.
+///
+/// Cloning shares the root in O(1); a one-record insert or removal copies
+/// only its O(log R) path. A no-op returns the same root pointer, so the
+/// owner event can detect real change without comparing the whole map.
+#[derive(Clone, Debug, Default)]
+struct Records {
+    root: Link,
+    len: usize,
+}
+
+impl Records {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        self.len == other.len
+            && match (&self.root, &other.root) {
+                (None, None) => true,
+                (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+                _ => false,
+            }
+    }
+
+    fn get(&self, key: &Reserve) -> Option<&Record> {
+        let mut tree = &self.root;
+        while let Some(node) = tree {
+            match key.cmp(&node.key) {
+                Ordering::Equal => return Some(&node.value),
+                Ordering::Less => tree = &node.left,
+                Ordering::Greater => tree = &node.right,
+            }
+        }
+        None
+    }
+
+    fn insert(&mut self, key: Reserve, value: Record) -> Option<Record> {
+        let (root, old, changed) = insert_tree(&self.root, key, value);
+        if changed {
+            self.root = root;
+            if old.is_none() {
+                self.len += 1;
+            }
+        }
+        old
+    }
+
+    fn remove(&mut self, key: &Reserve) -> Option<Record> {
+        let (root, old, changed) = remove_tree(&self.root, key);
+        if changed {
+            self.root = root;
+            self.len -= 1;
+        }
+        old
+    }
+
+    fn entries(&self) -> Vec<(Reserve, Record)> {
+        let mut entries = Vec::with_capacity(self.len);
+        collect_entries(&self.root, &mut entries);
+        entries
+    }
+}
+
+impl PartialEq for Records {
+    fn eq(&self, other: &Self) -> bool {
+        if self.same(other) {
+            return true;
+        }
+        self.len == other.len && self.entries() == other.entries()
+    }
+}
+
+impl Eq for Records {}
+
+fn collect_entries(tree: &Link, entries: &mut Vec<(Reserve, Record)>) {
+    if let Some(node) = tree {
+        collect_entries(&node.left, entries);
+        entries.push((node.key, node.value));
+        collect_entries(&node.right, entries);
+    }
+}
+
+fn height(tree: &Link) -> u32 {
+    tree.as_ref().map_or(0, |node| node.height)
+}
+
+fn make(key: Reserve, value: Record, left: Link, right: Link) -> Link {
+    let height = height(&left).max(height(&right)).saturating_add(1);
+    Some(Arc::new(Node {
+        key,
+        value,
+        height,
+        left,
+        right,
+    }))
+}
+
+fn balanced(key: Reserve, value: Record, left: Link, right: Link) -> Link {
+    let left_height = height(&left);
+    let right_height = height(&right);
+    if left_height > right_height + 1 {
+        let left_node = left.as_ref().expect("left subtree is taller than empty");
+        if height(&left_node.left) >= height(&left_node.right) {
+            let new_right = make(key, value, left_node.right.clone(), right);
+            return make(
+                left_node.key,
+                left_node.value,
+                left_node.left.clone(),
+                new_right,
+            );
+        }
+        let middle = left_node
+            .right
+            .as_ref()
+            .expect("double right rotation needs a left-right child");
+        let new_left = make(
+            left_node.key,
+            left_node.value,
+            left_node.left.clone(),
+            middle.left.clone(),
+        );
+        let new_right = make(key, value, middle.right.clone(), right);
+        return make(middle.key, middle.value, new_left, new_right);
+    }
+    if right_height > left_height + 1 {
+        let right_node = right
+            .as_ref()
+            .expect("right subtree is taller than empty");
+        if height(&right_node.right) >= height(&right_node.left) {
+            let new_left = make(key, value, left, right_node.left.clone());
+            return make(
+                right_node.key,
+                right_node.value,
+                new_left,
+                right_node.right.clone(),
+            );
+        }
+        let middle = right_node
+            .left
+            .as_ref()
+            .expect("double left rotation needs a right-left child");
+        let new_left = make(key, value, left, middle.left.clone());
+        let new_right = make(
+            right_node.key,
+            right_node.value,
+            middle.right.clone(),
+            right_node.right.clone(),
+        );
+        return make(middle.key, middle.value, new_left, new_right);
+    }
+    make(key, value, left, right)
+}
+
+fn insert_tree(
+    tree: &Link,
+    key: Reserve,
+    value: Record,
+) -> (Link, Option<Record>, bool) {
+    let Some(node) = tree else {
+        return (make(key, value, None, None), None, true);
+    };
+    match key.cmp(&node.key) {
+        Ordering::Equal => {
+            let old = Some(node.value);
+            if node.value == value {
+                (Some(Arc::clone(node)), old, false)
+            } else {
+                (
+                    make(key, value, node.left.clone(), node.right.clone()),
+                    old,
+                    true,
+                )
+            }
+        }
+        Ordering::Less => {
+            let (left, old, changed) = insert_tree(&node.left, key, value);
+            if !changed {
+                (Some(Arc::clone(node)), old, false)
+            } else {
+                (
+                    balanced(node.key, node.value, left, node.right.clone()),
+                    old,
+                    true,
+                )
+            }
+        }
+        Ordering::Greater => {
+            let (right, old, changed) = insert_tree(&node.right, key, value);
+            if !changed {
+                (Some(Arc::clone(node)), old, false)
+            } else {
+                (
+                    balanced(node.key, node.value, node.left.clone(), right),
+                    old,
+                    true,
+                )
+            }
+        }
+    }
+}
+
+fn remove_min(node: &Arc<Node>) -> (Reserve, Record, Link) {
+    if let Some(left) = &node.left {
+        let (key, value, new_left) = remove_min(left);
+        (
+            key,
+            value,
+            balanced(node.key, node.value, new_left, node.right.clone()),
+        )
+    } else {
+        (node.key, node.value, node.right.clone())
+    }
+}
+
+fn remove_tree(
+    tree: &Link,
+    key: &Reserve,
+) -> (Link, Option<Record>, bool) {
+    let Some(node) = tree else {
+        return (None, None, false);
+    };
+    match key.cmp(&node.key) {
+        Ordering::Equal => {
+            let old = Some(node.value);
+            let root = if node.left.is_none() {
+                node.right.clone()
+            } else if node.right.is_none() {
+                node.left.clone()
+            } else {
+                let (next_key, next_value, new_right) = remove_min(
+                    node.right
+                        .as_ref()
+                        .expect("both children exist for a successor"),
+                );
+                balanced(
+                    next_key,
+                    next_value,
+                    node.left.clone(),
+                    new_right,
+                )
+            };
+            (root, old, true)
+        }
+        Ordering::Less => {
+            let (left, old, changed) = remove_tree(&node.left, key);
+            if !changed {
+                (Some(Arc::clone(node)), old, false)
+            } else {
+                (
+                    balanced(node.key, node.value, left, node.right.clone()),
+                    old,
+                    true,
+                )
+            }
+        }
+        Ordering::Greater => {
+            let (right, old, changed) = remove_tree(&node.right, key);
+            if !changed {
+                (Some(Arc::clone(node)), old, false)
+            } else {
+                (
+                    balanced(node.key, node.value, node.left.clone(), right),
+                    old,
+                    true,
+                )
+            }
+        }
+    }
+}
+
 /// One terminal generation's pure spill-write and record state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Spilling {
     next_id: Option<u64>,
     phase: Phase,
     /// The actual stored or removing records, keyed by their full Reserve.
-    records: BTreeMap<Reserve, Record>,
+    records: Records,
     /// At least one confirmed removal released space while a write attempt
     /// was active; coalesced until that attempt ends.
     space_released: bool,
@@ -216,7 +501,7 @@ impl Spilling {
         Self {
             next_id: Some(0),
             phase: Phase::Idle,
-            records: BTreeMap::new(),
+            records: Records::new(),
             space_released: false,
             window: false,
             target: None,
@@ -458,7 +743,13 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             }
         }
     }
-    let mut done = if next == *state { stay() } else { to(next) };
+    let changed = next.next_id != state.next_id
+        || next.phase != state.phase
+        || next.space_released != state.space_released
+        || next.window != state.window
+        || next.target != state.target
+        || !next.records.same(&state.records);
+    let mut done = if changed { to(next) } else { stay() };
     for effect in effects {
         done = done.run(effect);
     }
