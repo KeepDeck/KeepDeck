@@ -22,7 +22,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
-use keepdeck_vt::{pack, PackJob, Packed};
+use keepdeck_lifecycle_api::SessionId;
+use keepdeck_vt::record::prepare_spill;
+use keepdeck_vt::{pack, PackJob, Packed, Receipt, Refusal, Reserve, SpillJob};
 
 use self::budget::Budget;
 use self::queue::{Priority, Queue, QueueEvent};
@@ -30,9 +32,66 @@ use self::spill::SpillDirs;
 use crate::domain::packing::{
     Kind, Priority as WaitPriority, Reservation, Sender as PackingSender,
 };
+use crate::infrastructure::spill_file::{Error as SpillError, Removal, WriteError};
 
-/// A job, and what takes its result.
-type Job = (PackJob, Box<dyn FnOnce(Packed) + Send>);
+/// What one queued worker operation carries to the one Packer thread.
+enum Job {
+    Pack(PackJob, Box<dyn FnOnce(Packed) + Send>),
+    Write(WriteWork),
+    Remove(RemoveWork),
+}
+
+struct WriteWork {
+    job: SpillJob,
+    reservation: Reserved,
+    reply: Box<dyn FnOnce(SpillWriteResult) + Send>,
+}
+
+struct RemoveWork {
+    reserve: Reserve,
+    reply: Box<dyn FnOnce(SpillRemoveResult) + Send>,
+}
+
+/// The outcome of preparing and writing one spill job on the worker. The
+/// owner applies it to VT or discards it; the worker never calls VT itself.
+#[allow(dead_code)]
+pub(crate) enum SpillWriteOutcome {
+    /// The record was written; finish the original attempt with this receipt.
+    Written(Receipt),
+    /// Preparation permanently refused the job; pass its refusal to VT.
+    Refused(Refusal),
+    /// No record was written, including closed or not-open sessions. The
+    /// owner cancels the original spill job to free its VT cell and releases
+    /// the reservation; a retry uses a new Reserve id while the source stays
+    /// available.
+    Failed(WriteError),
+}
+
+/// The worker's reply for one spill write: the original VT job (carrying its
+/// generation and attempt), the outcome, and the reservation token, all
+/// returned to its owner before application or discard.
+#[allow(dead_code)]
+pub(crate) struct SpillWriteResult {
+    pub(crate) sender: PackingSender,
+    pub(crate) job: SpillJob,
+    pub(crate) outcome: SpillWriteOutcome,
+    pub(crate) reservation: Reserved,
+}
+
+/// The worker's reply for one full-Reserve record removal.
+#[allow(dead_code)]
+pub(crate) struct SpillRemoveResult {
+    pub(crate) sender: PackingSender,
+    pub(crate) reserve: Reserve,
+    pub(crate) outcome: Result<Removal, SpillError>,
+}
+
+fn sender_for(reserve: Reserve) -> PackingSender {
+    PackingSender {
+        session: SessionId(reserve.session),
+        generation: reserve.generation,
+    }
+}
 
 /// The one worker's state: the queue it draws from, the ready run path
 /// handed over once by the instance owner, and the spill directories owned
@@ -47,10 +106,16 @@ impl Worker {
     fn run(mut self) {
         while let Some(event) = self.queue.pop() {
             match event {
-                QueueEvent::Work((job, reply)) => {
+                QueueEvent::Work(Job::Pack(job, reply)) => {
                     // One that panics loses its reply: its block stays
                     // unpacked, and the jobs after it go on.
                     let _ = panic::catch_unwind(AssertUnwindSafe(|| reply(pack(&job))));
+                }
+                QueueEvent::Work(Job::Write(work)) => {
+                    let _ = panic::catch_unwind(AssertUnwindSafe(|| self.write(work)));
+                }
+                QueueEvent::Work(Job::Remove(work)) => {
+                    let _ = panic::catch_unwind(AssertUnwindSafe(|| self.remove(work)));
                 }
                 QueueEvent::History(path) => {
                     if self.history.is_none() {
@@ -60,6 +125,43 @@ impl Worker {
                 QueueEvent::Close(sender) => self.spill.close(sender),
             }
         }
+    }
+
+    fn write(&mut self, work: WriteWork) {
+        let WriteWork {
+            job,
+            reservation,
+            reply,
+        } = work;
+        let reserve = job.reserve();
+        let sender = sender_for(reserve);
+        let outcome = match prepare_spill(&job) {
+            Ok(prepared) => {
+                let history = self.history.as_deref();
+                match self.spill.write(history, sender, &prepared) {
+                    Ok(()) => SpillWriteOutcome::Written(prepared.confirm()),
+                    Err(error) => SpillWriteOutcome::Failed(error),
+                }
+            }
+            Err(refusal) => SpillWriteOutcome::Refused(refusal),
+        };
+        reply(SpillWriteResult {
+            sender,
+            job,
+            outcome,
+            reservation,
+        });
+    }
+
+    fn remove(&mut self, work: RemoveWork) {
+        let RemoveWork { reserve, reply } = work;
+        let sender = sender_for(reserve);
+        let outcome = self.spill.remove(sender, reserve);
+        reply(SpillRemoveResult {
+            sender,
+            reserve,
+            outcome,
+        });
     }
 }
 
@@ -182,6 +284,45 @@ impl Packer {
         self.pack(job, move |packed| reply(packed, reservation))
     }
 
+    /// Writes one admitted spill job on the existing worker thread and hands
+    /// its original job, outcome and reservation token back to `reply`. The
+    /// worker does not finish VT; the owner applies the outcome (or cancels
+    /// the original job) and releases the token. If the receiver is gone the
+    /// result is dropped once, releasing the reservation exactly once.
+    #[allow(dead_code)]
+    pub(crate) fn write_spill(
+        &self,
+        job: SpillJob,
+        reservation: Reserved,
+        reply: impl FnOnce(SpillWriteResult) + Send + 'static,
+    ) -> bool {
+        self.submit(
+            Priority::Background,
+            Job::Write(WriteWork {
+                job,
+                reservation,
+                reply: Box::new(reply),
+            }),
+        )
+    }
+
+    /// Removes one record by its full Reserve on the existing worker thread
+    /// and hands the outcome back to `reply`.
+    #[allow(dead_code)]
+    pub(crate) fn remove_spill(
+        &self,
+        reserve: Reserve,
+        reply: impl FnOnce(SpillRemoveResult) + Send + 'static,
+    ) -> bool {
+        self.submit(
+            Priority::Background,
+            Job::Remove(RemoveWork {
+                reserve,
+                reply: Box::new(reply),
+            }),
+        )
+    }
+
     /// Enqueues already admitted work at its internal priority. Packing is
     /// background; the queue itself makes no second admission decision.
     fn submit(&self, priority: Priority, job: Job) -> bool {
@@ -189,11 +330,12 @@ impl Packer {
     }
 
     /// Raw background submission to the worker thread for
-    /// [`Packer::pack_reserved`]. A packing or a reply that panics loses
-    /// that reply alone: its block stays unpacked
-    /// (`VtEmulator::take_pack_job_with`), and the jobs after it are packed.
+    /// [`Packer::pack_reserved`]. A job or reply that panics loses that
+    /// reply alone: its block stays unpacked
+    /// (`VtEmulator::take_pack_job_with`), its reservation drops once, and
+    /// the jobs after it go on.
     fn pack(&self, job: PackJob, reply: impl FnOnce(Packed) + Send + 'static) -> bool {
-        self.submit(Priority::Background, (job, Box::new(reply)))
+        self.submit(Priority::Background, Job::Pack(job, Box::new(reply)))
     }
 }
 

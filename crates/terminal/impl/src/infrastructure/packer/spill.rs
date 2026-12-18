@@ -10,11 +10,11 @@
 //! cannot be closed stays owned and accounted here until instance cleanup,
 //! without any I/O on drop.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
 
-use keepdeck_vt::record::PreparedSpill;
+use keepdeck_vt::record::{self, PreparedSpill};
 use keepdeck_vt::{ReadJob, Reserve};
 
 use crate::domain::packing::Sender;
@@ -24,6 +24,10 @@ use crate::infrastructure::spill_file::{
 
 pub(super) struct SpillDirs {
     entries: BTreeMap<Sender, Entry>,
+    /// Records whose removal this worker has already confirmed.
+    confirmed_removed: BTreeSet<(u64, u64, u64)>,
+    /// Records whose removal this worker requested and still awaits.
+    pending_removed: BTreeSet<(u64, u64, u64)>,
 }
 
 enum Entry {
@@ -42,11 +46,16 @@ impl SpillDirs {
     pub(super) fn new() -> Self {
         Self {
             entries: BTreeMap::new(),
+            confirmed_removed: BTreeSet::new(),
+            pending_removed: BTreeSet::new(),
         }
     }
 
     /// Writes `prepared` into `sender`'s directory, creating it on the first
     /// write. A pair already closing, retained or closed never opens again.
+    /// A leftover whose cleanup failed is already registered by the owner
+    /// with its actual bytes (including zero); this worker also initiates
+    /// its removal immediately instead of waiting for a separate request.
     #[allow(dead_code)]
     pub(super) fn write(
         &mut self,
@@ -54,19 +63,19 @@ impl SpillDirs {
         sender: Sender,
         prepared: &PreparedSpill<'_>,
     ) -> Result<(), WriteError> {
-        if let Some(entry) = self.entries.get_mut(&sender) {
-            return match entry {
-                Entry::Open(dir) => dir.write(prepared),
-                Entry::Closing(_) | Entry::Retained(_) | Entry::Closed => {
+        let reserve = prepared.reserve();
+        if self.entries.contains_key(&sender) {
+            let result = match self.entries.get_mut(&sender) {
+                Some(Entry::Open(dir)) => dir.write(prepared),
+                Some(Entry::Closing(_)) | Some(Entry::Retained(_)) | Some(Entry::Closed) => {
                     Err(WriteError::Closed)
                 }
+                None => unreachable!("the entry was just checked as present"),
             };
+            return self.after_write(sender, reserve, result);
         }
         let Some(root) = root else {
-            return Err(WriteError::Refused(Error::Io(io::Error::new(
-                io::ErrorKind::NotConnected,
-                "history run is not ready",
-            ))));
+            return Err(WriteError::Refused(not_open()));
         };
         let mut dir = match SpillDir::create(root, sender.session.0, sender.generation) {
             Ok(dir) => dir,
@@ -74,7 +83,41 @@ impl SpillDirs {
         };
         let result = dir.write(prepared);
         self.entries.insert(sender, Entry::Open(dir));
-        result
+        self.after_write(sender, reserve, result)
+    }
+
+    fn after_write(
+        &mut self,
+        sender: Sender,
+        reserve: Reserve,
+        result: Result<(), WriteError>,
+    ) -> Result<(), WriteError> {
+        match result {
+            Ok(()) => {
+                let key = reserve_key(reserve);
+                self.confirmed_removed.remove(&key);
+                self.pending_removed.remove(&key);
+                Ok(())
+            }
+            Err(WriteError::Leftover {
+                write,
+                cleanup,
+                bytes,
+            }) => {
+                // The owner registered the actual bytes before returning
+                // Leftover, including when zero bytes reached the file.
+                let key = reserve_key(reserve);
+                self.confirmed_removed.remove(&key);
+                self.pending_removed.remove(&key);
+                let _ = self.remove(sender, reserve);
+                Err(WriteError::Leftover {
+                    write,
+                    cleanup,
+                    bytes,
+                })
+            }
+            other => other,
+        }
     }
 
     /// Takes a read task from an open directory. The hold it carries keeps
@@ -89,11 +132,37 @@ impl SpillDirs {
     }
 
     /// Removes one record from an open directory through the same owner.
+    /// A confirmed repeat of this worker's own successful deletion returns
+    /// `Removed`; an unknown or foreign record still reports `WrongRecord`.
     #[allow(dead_code)]
     pub(super) fn remove(&mut self, sender: Sender, reserve: Reserve) -> Result<Removal, Error> {
-        match self.entries.get_mut(&sender) {
+        let key = reserve_key(reserve);
+        if self.confirmed_removed.contains(&key) {
+            return Ok(Removal::Removed);
+        }
+        let result = match self.entries.get_mut(&sender) {
             Some(Entry::Open(dir)) => dir.remove(reserve),
             _ => Err(not_open()),
+        };
+        match result {
+            Ok(Removal::Removed) => {
+                self.pending_removed.remove(&key);
+                self.confirmed_removed.insert(key);
+                Ok(Removal::Removed)
+            }
+            Ok(Removal::Deferred) => {
+                self.pending_removed.insert(key);
+                Ok(Removal::Deferred)
+            }
+            Ok(Removal::NotRequested) => Ok(Removal::NotRequested),
+            Err(Error::Record(record::Error::WrongRecord))
+                if self.pending_removed.contains(&key) =>
+            {
+                self.pending_removed.remove(&key);
+                self.confirmed_removed.insert(key);
+                Ok(Removal::Removed)
+            }
+            Err(error) => Err(error),
         }
     }
 
@@ -183,6 +252,10 @@ impl SpillDirs {
             }
         }
     }
+}
+
+fn reserve_key(reserve: Reserve) -> (u64, u64, u64) {
+    (reserve.session, reserve.generation, reserve.id)
 }
 
 fn not_open() -> Error {
