@@ -19,6 +19,7 @@ mod spill;
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
@@ -87,6 +88,10 @@ pub(crate) enum SpillWriteOutcome {
     /// the reservation; a retry uses a new Reserve id while the source stays
     /// available.
     Failed(WriteError),
+    /// The worker panicked while preparing or writing. The owner cancels
+    /// the original spill job to free its VT cell and releases the
+    /// reservation, keeping the source available.
+    Panicked,
 }
 
 /// The worker's reply for one spill write: the original VT job (carrying its
@@ -192,7 +197,7 @@ impl Worker {
         } = work;
         let reserve = job.reserve();
         let sender = sender_for(reserve);
-        let outcome = match prepare_spill(&job) {
+        let operation = panic::catch_unwind(AssertUnwindSafe(|| match prepare_spill(&job) {
             Ok(prepared) => {
                 let history = self.history.as_deref();
                 match self.spill.write(history, sender, &prepared) {
@@ -201,6 +206,10 @@ impl Worker {
                 }
             }
             Err(refusal) => SpillWriteOutcome::Refused(refusal),
+        }));
+        let outcome = match operation {
+            Ok(outcome) => outcome,
+            Err(_) => SpillWriteOutcome::Panicked,
         };
         reply(SpillWriteResult {
             sender,
@@ -213,7 +222,13 @@ impl Worker {
     fn remove(&mut self, work: RemoveWork) {
         let RemoveWork { reserve, reply } = work;
         let sender = sender_for(reserve);
-        let outcome = self.spill.remove(sender, reserve);
+        let outcome =
+            match panic::catch_unwind(AssertUnwindSafe(|| self.spill.remove(sender, reserve))) {
+                Ok(outcome) => outcome,
+                Err(_) => Err(crate::infrastructure::spill_file::Error::Io(
+                    io::Error::new(io::ErrorKind::Other, "spill removal worker panicked"),
+                )),
+            };
         reply(SpillRemoveResult {
             sender,
             reserve,
@@ -294,6 +309,7 @@ pub struct Packer {
     queue: Arc<Queue<Job>>,
     thread: Option<JoinHandle<()>>,
     budget: Arc<Budget>,
+    history_ready: AtomicBool,
 }
 
 /// Non-cloneable ownership of one granted history-work reservation. Moving
@@ -321,6 +337,7 @@ impl Packer {
     /// Starts the thread with the ready run path, if the owner prepared it
     /// before the terminals were created.
     pub(crate) fn start_with_history(history: Option<PathBuf>) -> io::Result<Packer> {
+        let history_ready = history.is_some();
         let queue = Arc::new(Queue::with_history(history));
         let worker = Worker {
             queue: Arc::clone(&queue),
@@ -334,13 +351,24 @@ impl Packer {
             queue,
             thread: Some(thread),
             budget: Arc::new(Budget::default()),
+            history_ready: AtomicBool::new(history_ready),
         })
     }
 
     /// Publishes the ready run path to the one worker once, waking it even
     /// when no work waits. Closed or repeated publication is rejected.
     pub(crate) fn publish_history(&self, path: PathBuf) -> bool {
-        self.queue.publish_history(path)
+        if !self.queue.publish_history(path) {
+            return false;
+        }
+        self.history_ready.store(true, Ordering::Release);
+        true
+    }
+
+    /// Whether the ready run path has been published, whether before or
+    /// after terminals opened.
+    pub(crate) fn history_ready(&self) -> bool {
+        self.history_ready.load(Ordering::Acquire)
     }
 
     /// Registers the wake address for the exact live sender pair. A wake

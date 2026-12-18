@@ -676,6 +676,15 @@ impl Screen {
         }
     }
 
+    /// Accepted records whose last held fragment has left
+    /// (`LineStore::take_released_records`).
+    pub(crate) fn take_released_records(&mut self) -> Vec<Reserve> {
+        match &mut self.store {
+            Some(store) => store.take_released_records(),
+            None => Vec::new(),
+        }
+    }
+
     // --- Text -----------------------------------------------------------------
 
     /// Visits the held lines from `from` (or the next held one that way)

@@ -46,6 +46,7 @@
 //! there. It decides nothing.
 
 mod reading;
+mod spilling;
 
 use std::collections::VecDeque;
 use std::ops::ControlFlow;
@@ -60,6 +61,7 @@ use keepdeck_fsm_runtime::Timers;
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::{MouseTracking, PackOutcome, Packed, Setup, Toward, VtEmulator, Wheel};
 
+use self::spilling::Spilling;
 use super::shown::Shown;
 use super::{Common, Credit, Out, Outs};
 use crate::domain::clipboard::{self, Clipboard, Copied, PasteboardNext, PasteboardRead, Text};
@@ -77,7 +79,9 @@ use crate::domain::selection::{self, Select};
 use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
 use crate::domain::theme::TerminalTheme;
 use crate::domain::views::{self, Draw, Views};
-use crate::infrastructure::packer::{Packer, Reserved, SpillReadResult};
+use crate::infrastructure::packer::{
+    Packer, Reserved, SpillReadResult, SpillRemoveResult, SpillWriteResult,
+};
 
 /// What reaches a feeder, in order.
 pub(super) enum Inbound {
@@ -107,6 +111,13 @@ pub(super) enum Inbound {
     ReadStarted(AttemptId),
     /// The worker finished a spill read attempt with this result.
     ReadFinished(SpillReadResult),
+    /// The window policy asks to spill packed history blocks before the
+    /// newest `keep` held lines; the feeder chooses no boundary itself.
+    Spill(usize),
+    /// The worker finished a spill write attempt with this result.
+    SpillWritten(SpillWriteResult),
+    /// The worker finished a spill removal attempt with this result.
+    SpillRemoved(SpillRemoveResult),
     /// The history limit changed.
     HistoryLimit(usize),
     /// Copy the shown buffer, or a view's selection, to the clipboard, and
@@ -217,6 +228,9 @@ pub(super) struct Feeder {
     reads: Reads,
     /// Whether the budget holds a waiting request for this sender's reads.
     read_waiting: bool,
+    /// Explicitly requested spill boundary, one write at a time, and the
+    /// actual records whose removal still needs accounting.
+    spilling: Spilling,
 }
 
 impl Feeder {
@@ -267,6 +281,7 @@ impl Feeder {
             pack_waiting: false,
             reads: Reads::new(),
             read_waiting: false,
+            spilling: Spilling::new(),
         }
     }
 
@@ -398,12 +413,16 @@ impl Feeder {
                 let flow = self.steps(Step::Pack);
                 if flow == Flow::On {
                     self.drive_reads();
+                    self.spill_ready();
                 }
                 flow
             }
             Inbound::Read(event) => self.read_event(event),
             Inbound::ReadStarted(attempt) => self.read_started(attempt),
             Inbound::ReadFinished(result) => self.read_finished(result),
+            Inbound::Spill(keep) => self.spill_request(keep),
+            Inbound::SpillWritten(result) => self.spill_written(result),
+            Inbound::SpillRemoved(result) => self.spill_removed(result),
             Inbound::HistoryLimit(rows) => {
                 let Some(screen) = &mut self.screen else {
                     return Flow::On;
@@ -666,6 +685,7 @@ impl Feeder {
                 }
             }
         }
+        self.drain_released();
         Flow::On
     }
 
@@ -760,8 +780,8 @@ impl Feeder {
     /// Handles one budget wake for `kind`. A late wake for a request that
     /// was already answered is ignored so it cannot reserve a second job.
     /// A packing wake retries with the candidate VT offers now; a read wake
-    /// retries the current read need; write wakes have no live operation yet
-    /// and withdraw only their own waiting request.
+    /// retries the current read need; a write wake resumes the explicit
+    /// spill issuance that was waiting for admission.
     fn wake(&mut self, kind: Kind) -> Flow {
         match kind {
             Kind::Packing => {
@@ -775,13 +795,7 @@ impl Feeder {
                 self.drive_reads();
                 Flow::On
             }
-            Kind::Write => {
-                if !self.packer.is_waiting(self.sender, kind) {
-                    return Flow::On;
-                }
-                self.packer.withdraw(self.sender, kind);
-                Flow::On
-            }
+            Kind::Write => self.spill_wake(),
         }
     }
 

@@ -100,6 +100,8 @@ pub(crate) struct LineStore {
     spill: Option<Spill>,
     /// The one read job in flight, if any.
     read: Option<Read>,
+    /// Accepted records whose last held fragment has left, once each.
+    released_records: Vec<Reserve>,
     /// Monotonic spill attempt counter.
     attempt: u64,
     /// The next block index (toward older) a limited packing scan resumes
@@ -192,6 +194,7 @@ impl LineStore {
             cache: Cache::default(),
             spill: None,
             read: None,
+            released_records: Vec::new(),
             attempt: 0,
             pack_next: None,
             pack_wait: None,
@@ -306,11 +309,21 @@ impl LineStore {
     }
 
     /// Drops `block`, forgetting its cached body when no owner of its record remains.
+    /// A recorded block that was the last holder of its record reports its reserve once.
     fn discard(&mut self, block: Block) {
         self.pack_next = None;
         if block.releases_record() {
+            if let Some(reserve) = block.recorded_reserve() {
+                self.released_records.push(reserve);
+            }
             self.cache.forget(block.made);
         }
+    }
+
+    /// Takes the reserves of recorded blocks whose last fragment has left
+    /// since the last call, once per record.
+    pub(crate) fn take_released_records(&mut self) -> Vec<Reserve> {
+        std::mem::take(&mut self.released_records)
     }
 
     /// Evicts the oldest lines while the history and `open` more rows are

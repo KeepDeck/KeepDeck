@@ -505,6 +505,13 @@ impl VtEmulator {
         self.state.buffers.main_mut().refuse_spill(refusal)
     }
 
+    /// Reserves of accepted records whose last held fragment has left the
+    /// history since the last call. Each record appears once; the caller
+    /// owns initiating its removal from the spill directory.
+    pub fn take_released_records(&mut self) -> Vec<Reserve> {
+        self.state.buffers.main_mut().take_released_records()
+    }
+
     /// The modes the caller encodes input and draws by.
     pub fn modes(&self) -> Modes {
         Modes {

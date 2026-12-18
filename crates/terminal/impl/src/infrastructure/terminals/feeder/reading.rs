@@ -261,8 +261,11 @@ impl Feeder {
         let SpillReadResult {
             request,
             data,
-            removal: _removal,
+            removal,
         } = result;
+        // Every read result carries an independent removal outcome; account
+        // it once before any early return or frame decision.
+        self.account_read_removal(request.job.reserve(), removal);
         let attempt = request.attempt;
         let kind = request.kind;
         let job = request.job;
