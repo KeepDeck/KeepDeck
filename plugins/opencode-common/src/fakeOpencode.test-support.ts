@@ -1,4 +1,10 @@
-import type { PluginSessionEvent, PluginSqlite } from "@keepdeck/plugin-api";
+import {
+  mergeSectionValues,
+  type PluginSessionEvent,
+  type PluginSettings,
+  type PluginSqlite,
+  type SettingsSectionContribution,
+} from "@keepdeck/plugin-api";
 import type { CommandRun } from "./exec";
 import type { OpeningPorts } from "./opening";
 
@@ -19,6 +25,19 @@ import type { OpeningPorts } from "./opening";
 
 /** 1.x's colour codes around `Error:`, as captured. */
 export const V1_ERROR = "\x1b[91m\x1b[1mError: \x1b[0m";
+
+export function fakeOpencodeSettings(
+  stored: Record<string, unknown> = {},
+): Pick<PluginSettings, "registerSection" | "read"> {
+  let section: SettingsSectionContribution | undefined;
+  return {
+    registerSection(value) {
+      section = value;
+      return { dispose() {} };
+    },
+    read: async () => mergeSectionValues(section, stored),
+  };
+}
 
 export interface FakeRun {
   args: readonly string[];

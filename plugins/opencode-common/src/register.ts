@@ -8,6 +8,7 @@
 import {
   launchPlans,
   type PluginAgents,
+  type PluginSettings,
   type SpawnPlanInput,
   type SpawnPlanOutput,
 } from "@keepdeck/plugin-api";
@@ -21,13 +22,17 @@ import { skillsConfigDirs, type LayoutPorts } from "./layout";
 import { OPENCODE_MAIL_CHANNELS, renderOpencodeMail } from "./mail";
 import { sessionOpening, type OpeningPorts } from "./opening";
 import { attributeOpencodeEvent, normalizeOpencodeStatus } from "./status";
+import { SESSION_TABS, sessionTabs } from "./tabs";
 import { normalizeOpencodeUsage } from "./usage";
 
 /** What the plugin needs from the host — the parts of its context it uses. */
-export type OpencodePorts = Omit<LaunchPorts, "configDirs" | "client"> &
+export type OpencodePorts = Omit<LaunchPorts, "configDirs" | "client" | "tabs"> &
   LayoutPorts &
   Omit<OpeningPorts, "client"> &
-  HistoryPorts & { agents: PluginAgents };
+  HistoryPorts & {
+    agents: PluginAgents;
+    settings: Pick<PluginSettings, "registerSection" | "read">;
+  };
 
 interface ClientRegistration {
   client: Client;
@@ -40,8 +45,9 @@ export function registerOpencode(
   registration: ClientRegistration,
 ): void {
   const { client, label, prepareLocal } = registration;
+  ctx.settings.registerSection({ label, fields: [SESSION_TABS] });
   const opening = sessionOpening({ ...ctx, client });
-  const launchPorts: LaunchPorts = { ...ctx, client, configDirs: skillsConfigDirs(ctx) };
+  const launchPorts: LaunchPorts = { ...ctx, client, configDirs: skillsConfigDirs(ctx), tabs: sessionTabs(ctx.settings) };
   ctx.agents.register({
     id: client,
     label,
