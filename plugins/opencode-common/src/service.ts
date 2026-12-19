@@ -1,7 +1,7 @@
 import type { AgentHooks, PluginSettings, SettingsField } from "@keepdeck/plugin-api";
 import { plainText, runOpencode, type ExecPorts } from "./exec";
-import { localServerConfig } from "./launch";
-import { tabsDefault } from "./tabs";
+import { DECK_SOCKET_ENV } from "../resources/keepdeck-plugin/deck-socket.js";
+import { OPENCODE_SESSION_ENV } from "./opening";
 import { opencodeVersion, type Client } from "./version";
 
 const SHARED_SERVER = "sharedServer";
@@ -9,21 +9,21 @@ const VERSION_TIMEOUT_MS = 3_000;
 
 export function sharedServerField(client: Client): SettingsField {
   const requirement = client === "opencode-native"
-    ? "OpenCode Native requires OpenCode 2 (opencode) on PATH."
-    : "Requires OpenCode 2.";
+    ? "Native needs opencode 2.6.4+ on PATH and approval of the KeepDeck TUI plugin in /plugins."
+    : "Requires OpenCode 2.6.4 or later.";
   return {
     kind: "boolean",
     key: SHARED_SERVER,
-    label: "Share a local server (experimental)",
-    description: "Only new local panes in the same directory within one team can share a server. " +
-      "Shared panes have no KeepDeck tools, mail, session tracking or automatic resume. " +
-      "YOLO panes always start separately. " + requirement,
-    default: false,
+    label: "Share a local server",
+    description: "Compatible local panes can share a server across project directories. " +
+      "Each terminal checks direct KeepDeck calls against its active conversation. " +
+      "YOLO panes and panes with extra injected MCP servers start separately. " + requirement,
+    default: true,
   };
 }
 
 // Native reports its own release. The service runs the separate opencode
-// binary, so check that binary only after the user opts in.
+// binary, so check that binary only when sharing is enabled.
 async function nativeServerVersion(ctx: ExecPorts): Promise<string | undefined> {
   try {
     const server = { services: ctx.services, client: "opencode" as const };
@@ -37,28 +37,50 @@ async function nativeServerVersion(ctx: ExecPorts): Promise<string | undefined> 
 export function servicePlan(
   ctx: ExecPorts & { settings: Pick<PluginSettings, "read"> },
   client: Client,
-): NonNullable<AgentHooks["service.plan"]> {
-  return async ({ cliVersion }) => {
+): NonNullable<AgentHooks["service.connect"]> {
+  return async ({ cliVersion, target, yolo, mcp }, direct) => {
+    if (target || yolo || direct.args[0] !== "--standalone") return null;
+    // A library server can depend on values scoped to this terminal.
+    // Forwarding it without those values would silently drop its tools.
+    if (mcp?.servers.some((server) => server.transport !== "stdio" || !server.deckSocket)) return null;
+    const config = direct.env.find(([name]) => name === "OPENCODE_CONFIG_CONTENT");
+    const deck = direct.env.find(([name]) => name === DECK_SOCKET_ENV);
+    if (!config || !deck) return null;
     const values = await ctx.settings.read();
-    if (values[SHARED_SERVER] !== true) return null;
+    if (values[SHARED_SERVER] === false) return null;
     const clientVersion = opencodeVersion(cliVersion);
     if (!clientVersion) return null;
     const native = client === "opencode-native";
+    const resumed = direct.env.find(([name]) => name === OPENCODE_SESSION_ENV);
     const version = native ? await nativeServerVersion(ctx) : clientVersion;
     if (!version?.startsWith("2.")) return null;
+    const [, minor, patch] = version.split(".").map(Number);
+    if (minor < 6 || (minor === 6 && patch < 4)) return null;
     return {
       service: {
         key: native ? `${client}-${clientVersion}-${version}` : `opencode-${version}`,
         command: "opencode",
         args: ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"],
-        env: [["OPENCODE_CONFIG_CONTENT", JSON.stringify(localServerConfig())]],
+        // The normal launch has already separated the deck socket and
+        // the pane's identity from the location's plugin and skill paths.
+        env: [config],
+        channelEnv: "OPENCODE_KEEPDECK_CHANNEL",
         // OpenCode 2's server-process.ts and database-path.ts select the
         // profile by path. Inline config can carry pane tools and credentials.
         inheritEnv: ["OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "OPENCODE_DB", "OPENCODE_DISABLE_CHANNEL_DB"],
         ready: { kind: "jsonLine", field: "url", passwordEnv: "OPENCODE_PASSWORD", probe: "tcp" },
         clientFlag: "--server",
       },
-      envDefaults: [tabsDefault(values)],
+      // Native passes only OPENCODE_* variables to the TUI plugin worker.
+      ...(native && {
+        clientBridgeEnv: "OPENCODE_KEEPDECK_BRIDGE",
+        env: [
+          ...direct.env,
+          ["OPENCODE_KEEPDECK_DECK", deck[1]] as [string, string],
+          ...(resumed ? [["OPENCODE_KEEPDECK_SESSION", resumed[1]] as [string, string]] : []),
+        ],
+      }),
+      args: direct.args.slice(1),
     };
   };
 }

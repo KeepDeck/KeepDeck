@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,10 @@ import {
   encodeDeckSocket,
   greetingLine,
 } from "../resources/keepdeck-plugin/deck-socket.js";
+import { connectPanel, matchesCall } from "../resources/keepdeck-plugin/shared-client.js";
+import { channelPath } from "../resources/keepdeck-plugin/shared-channel.js";
+import { resumedSession, setupV2 } from "../resources/keepdeck-plugin/opencode-v2.js";
+import tui from "../resources/keepdeck-plugin/tui.js";
 import { NAMESPACE, startDeckTools } from "../resources/keepdeck-plugin/deck-tools.js";
 
 /**
@@ -486,5 +490,182 @@ describe("the variable a 2.x launch writes", () => {
     );
     if (!isJsonRecord(shared) || typeof shared.token !== "string") throw new Error("the shared greeting has no token");
     expect(greetingLine(shared.token)).toBe(shared.line);
+  });
+});
+
+describe("tools in terminals of a shared server", () => {
+  const part = {
+    type: "tool", id: "call_1", name: "keepdeck_mail_send", executed: false,
+    state: { status: "running", input: { to: "lead" } },
+  };
+  const message = { type: "assistant", id: "msg_1", content: [part] };
+
+  it("accepts only a unique, running, direct call with the original input", () => {
+    const proposed = { ...call(), name: "mail_send", args: { to: "lead" } };
+    expect(matchesCall(message, proposed)).toBe(true);
+    for (const content of [
+      [part, part], [{ ...part, name: "execute" }], [{ ...part, executed: true }],
+      [{ ...part, state: { ...part.state, status: "completed" } }],
+    ]) expect(matchesCall({ ...message, content }, proposed)).toBe(false);
+    expect(matchesCall(message, { ...proposed, args: { to: "other" } })).toBe(false);
+    expect(matchesCall(message, { ...proposed, messageID: "different" })).toBe(false);
+  });
+
+  async function setup(directory?: string, clientDirectory = directory) {
+    const host = standInHost();
+    deck.answer((req) => req.method === "tools/list" ? listing(MAIL_SEND) : text("sent"));
+    vi.stubEnv("OPENCODE_KEEPDECK_CHANNEL", dir);
+    const channel = channelPath(clientDirectory);
+    if (!channel) throw new Error("Missing shared channel");
+    const hooks = new Map<string, (event: Record<string, unknown>) => Promise<void>>();
+    const hook = async (name: string, handler: (event: Record<string, unknown>) => Promise<void>) => {
+      hooks.set(name, handler);
+    };
+    const stop = await setupV2({
+      ...host.context, location: { directory }, event: { subscribe: vi.fn() }, session: { get: vi.fn(), hook },
+      tool: { ...host.context.tool, hook },
+    });
+    if (!stop) throw new Error("Shared plugin did not start");
+    stops.push(stop);
+    const attach = (sessionID: string) => {
+      const current = { type: "session", sessionID };
+      const get = vi.fn(async () => message);
+      const boundary = vi.fn(async (id: string, after: boolean) => after ? "post-" + id : "role-" + id);
+      stops.push(connectPanel(channel, { current: () => current }, { get }, { on: () => () => {} }, boundary));
+      return { current, get, boundary };
+    };
+    const first = attach("ses_1");
+    await vi.waitFor(() => expect(host.registered().tools.length).toBe(1));
+    async function fire(name: string, event: Record<string, unknown>) {
+      const handler = hooks.get(name);
+      if (!handler) throw new Error("Unregistered hook " + name);
+      await handler(event);
+    }
+    return { host, attach, first, fire, channel, run: host.tool("mail_send") };
+  }
+
+  it("isolates locations even for identical session and call ids, resolving aliases on both ends", async () => {
+    const a = mkdtempSync(join(dir, "project-"));
+    const b = mkdtempSync(join(dir, "project-"));
+    const alias = join(dir, "alias");
+    symlinkSync(a, alias);
+    const left = await setup(a, alias);
+    const right = await setup(b);
+    expect(channelPath()).toBe(channelPath(process.cwd()));
+    expect(channelPath(a)).toBe(left.channel);
+    expect(left.channel).not.toBe(right.channel);
+    await left.run({ to: "lead" }, call());
+    expect(left.first.get).toHaveBeenCalledOnce();
+    expect(right.first.get).not.toHaveBeenCalled();
+    await right.run({ to: "lead" }, call());
+    expect(right.first.get).toHaveBeenCalledOnce();
+    await right.fire("prompt", { sessionID: "ses_1", prompt: { text: "hello" } });
+    expect(left.first.boundary).not.toHaveBeenCalled();
+    expect(right.first.boundary).toHaveBeenCalledOnce();
+  });
+
+  it("uses the Native worker's project location and resumed session independently of its cwd", async () => {
+    const directory = mkdtempSync(join(dir, "project-"));
+    const { host, run, first } = await setup(directory);
+    const sessionID = "ses_native";
+    vi.stubEnv("OPENCODE_KEEPDECK_SCREEN_DIR", join(dir, "screen"));
+    vi.stubEnv("OPENCODE_KEEPDECK_BRIDGE", JSON.stringify({
+      v: 3, dir, pane: "native", token: "native-token", socket: join(dir, "bridge.sock"),
+    }));
+    vi.stubEnv(DECK_SOCKET_ENV, undefined);
+    vi.stubEnv("OPENCODE_KEEPDECK_DECK", encodeDeckSocket({ path }));
+    vi.stubEnv("OPENCODE_KEEPDECK_SESSION", sessionID);
+    expect(resumedSession()).toBe(sessionID);
+    const get = vi.fn(async () => message);
+    const context = {
+      location: { directory },
+      client: { session: { message: { get }, get: async () => ({ id: sessionID }) } },
+      data: { on: () => () => {} },
+      ui: { router: { current: () => ({ type: "session", sessionID }) } },
+    };
+    const stop = tui.setup(context);
+    if (!stop) throw new Error("Native TUI did not start");
+    stops.push(stop);
+    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(2));
+    await run({ to: "lead" }, call({ sessionID }));
+    expect(get).toHaveBeenCalledOnce();
+    expect(first.get).not.toHaveBeenCalled();
+  });
+
+  it("waits for Native navigation at the first step, then asks only that terminal for mail", async () => {
+    const { fire, first, attach } = await setup();
+    const sessionID = "ses_2";
+    const prompt = { text: "hello" };
+    await fire("prompt", { sessionID, prompt });
+    expect(prompt.text).toBe("hello");
+    const step = { sessionID, first: true, messages: [] };
+    const pending = fire("experimental.step", step);
+    const second = attach(sessionID);
+    await pending;
+    await fire("experimental.step", step);
+    expect(step.messages).toEqual([{ text: "role-ses_2", metadata: { keepdeck: "mail" } }]);
+    const completed = { sessionID, status: "completed", result: { content: "output" } };
+    await fire("execute.after", completed);
+    expect(completed.result.content).toEqual([
+      { type: "text", text: "output" }, { type: "text", text: "post-ses_2" },
+    ]);
+    await fire("prompt", { sessionID, prompt, metadata: { keepdeck: "mail" } });
+    expect(second.boundary.mock.calls).toEqual([[sessionID, false], [sessionID, true]]);
+    expect(first.boundary).not.toHaveBeenCalled();
+  });
+
+  it("keeps mail taken during navigation for the original session only", async () => {
+    const { fire, first } = await setup();
+    const prompt = { text: "hello" };
+    first.boundary.mockImplementationOnce(async () => {
+      first.current.sessionID = "ses_2";
+      return "alpha-only";
+    });
+    await fire("prompt", { sessionID: "ses_1", prompt });
+    expect(prompt.text).toBe("hello");
+    const other = { text: "other" };
+    await fire("prompt", { sessionID: "ses_2", prompt: other });
+    expect(other.text).toBe("other\n\nrole-ses_2");
+    first.current.sessionID = "ses_1";
+    await new Promise((resolve) => setTimeout(resolve, 160));
+    await fire("prompt", { sessionID: "ses_1", prompt });
+    expect(prompt.text).toBe("hello\n\nalpha-only");
+    await fire("prompt", { sessionID: "ses_1", prompt });
+    expect(prompt.text).toBe("hello\n\nalpha-only\n\nrole-ses_1");
+  });
+
+  it("separates identical call ids and refuses replay or ambiguous viewers", async () => {
+    const { attach, first, run, host } = await setup();
+    const second = attach("ses_2");
+    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(2));
+    await Promise.all(["ses_1", "ses_2"].map((sessionID) => run({ to: "lead" }, call({ sessionID }))));
+    expect(first.get).toHaveBeenCalledOnce();
+    expect(second.get).toHaveBeenCalledOnce();
+    await expect(run({ to: "lead" }, call())).rejects.toThrow("verify");
+    attach("ses_1");
+    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(3));
+    await expect(run({ to: "lead" }, call())).rejects.toThrow("one active terminal");
+    expect(deck.requests("tools/call")).toHaveLength(2);
+  });
+
+  it("does not transfer a pending approval when the conversation changes terminal", async () => {
+    const { host, attach, first, run } = await setup();
+    host.assert.mockImplementationOnce(async () => {
+      first.current.sessionID = "elsewhere";
+      attach("ses_1");
+      await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(2));
+    });
+    await expect(run({ to: "lead" }, call())).rejects.toThrow("changed during approval");
+    expect(deck.requests("tools/call")).toHaveLength(0);
+  });
+
+  it("checks the route again after reading the assistant message", async () => {
+    const { first, run } = await setup();
+    first.get.mockImplementationOnce(async () => {
+      first.current.sessionID = "other";
+      return message;
+    });
+    await expect(run({ to: "lead" }, call())).rejects.toThrow("verify");
+    expect(deck.requests("tools/call")).toHaveLength(0);
   });
 });

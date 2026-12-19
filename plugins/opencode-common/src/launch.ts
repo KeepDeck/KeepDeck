@@ -126,8 +126,8 @@ const reachedByPlugin = (
  * which runs in a session of its own, outside the pane's terminal. The deck
  * places a socket caller by that terminal, so a shim there is nobody's pane.
  * The plugin's deck tools (resources/keepdeck-plugin/deck-tools.js) call the
- * socket from `serve` itself, which the deck places through its parent, the
- * TUI. So the server that names its socket is left out of opencode's servers,
+ * socket from a standalone server (placed through its parent) or the
+ * managed service’s TUI client. The deck is left out of opencode's servers,
  * and its socket and secret are handed to the plugin.
  *
  * One part decides the plugin and both halves of the handoff, so a pane never

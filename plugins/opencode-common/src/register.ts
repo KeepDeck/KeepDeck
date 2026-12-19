@@ -92,7 +92,7 @@ export function registerOpencode(
       wake: "bridge",
     },
     hooks: {
-      "service.plan": servicePlan(ctx, client),
+      "service.connect": servicePlan(ctx, client),
       ...launchPlans({
         async stage(input, output) {
           const settled = await stageLaunch(launchPorts, input, output);

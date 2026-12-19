@@ -52,7 +52,7 @@ const TURN_STARTED = "session.execution.started";
 /** Whether `context` offers what this component uses.
  * @param {unknown} context
  * @returns {context is DeckToolsContext} */
-function isDeckToolsContext(context) {
+export function isDeckToolsContext(context) {
   if (!isRecord(context) || !isRecord(context.tool) || !isRecord(context.permission)) return false;
   return (
     typeof context.tool.transform === "function" &&
@@ -137,41 +137,8 @@ export async function startDeckTools({ context }) {
     }
   };
 
-  /** @param {string} name */
-  const execute = (name) => async (/** @type {unknown} */ input, /** @type {CallContext} */ call) => {
-    const args = isRecord(input) ? input : {};
-    // A refusal propagates as it came, as opencode asks of a plugin: what it
-    // makes of it is opencode's (packages/plugin/src/promise/permission.ts at
-    // v2.4.1). Measured on 2.4.1: the model gets a Tool.Error and the turn
-    // goes on.
-    await context.permission.assert({
-      sessionID: call.sessionID,
-      ...(call.agent === undefined ? {} : { agent: call.agent }),
-      action: `${NAMESPACE}_${name}`,
-      resources: ["*"],
-      save: ["*"],
-      metadata: { input: args },
-      source: { type: "tool", messageID: call.messageID, id: call.id },
-    });
-    return resultOf(await ask("tools/call", { name, arguments: args }, call.signal));
-  };
-
-  await context.tool.transform((editor) => {
-    if (tools.length === 0) return;
-    editor.namespace({ name: NAMESPACE, description: NAMESPACE_DESCRIPTION });
-    for (const tool of tools) {
-      editor.add({
-        name: tool.name,
-        options: { namespace: NAMESPACE },
-        description: tool.description,
-        input: tool.inputSchema,
-        // No declared output, as an MCP tool without one: the model is told
-        // the result's shape is unknown.
-        output: {},
-        execute: execute(tool.name),
-      });
-    }
-  });
+  await registerTools(context, () => tools, (name, args, call) =>
+    ask("tools/call", { name, arguments: args }, call.signal));
   void relist();
 
   return {
@@ -201,7 +168,7 @@ export async function startDeckTools({ context }) {
  * }} request
  * @returns {Promise<unknown>}
  */
-function request({ path, token, method, params, signal, open }) {
+export function request({ path, token, method, params, signal, open }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(new Error("the call was interrupted"));
@@ -246,7 +213,7 @@ function request({ path, token, method, params, signal, open }) {
 /** The commands a `tools/list` answer offers, each with what a tool needs.
  * @param {unknown} answer
  * @returns {DeckTool[]} */
-function toolsOf(answer) {
+export function toolsOf(answer) {
   const result = rpcResult(answer);
   const listed = isRecord(result) && Array.isArray(result.tools) ? result.tools : [];
   return listed.flatMap((tool) =>
@@ -298,4 +265,50 @@ function outputOf(text) {
 /** @param {unknown} error */
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** The same tool schema, permission request and result conversion for both transports.
+ * @param {DeckToolsContext} context
+ * @param {() => DeckTool[]} list
+ * @param {(name: string, args: Record<string, unknown>, call: CallContext) => Promise<unknown>} invoke
+ * @param {(call: CallContext) => Promise<() => boolean>} [pin] */
+export async function registerTools(context, list, invoke, pin) {
+  /** @param {string} name */
+  const execute = (name) => async (/** @type {unknown} */ input, /** @type {CallContext} */ call) => {
+    const args = isRecord(input) ? input : {};
+    // A refusal propagates as it came, as opencode asks of a plugin: what it
+    // makes of it is opencode's (packages/plugin/src/promise/permission.ts at
+    // v2.4.1). Measured on 2.4.1: the model gets a Tool.Error and the turn
+    // goes on.
+    const current = await pin?.(call);
+    await context.permission.assert({
+      sessionID: call.sessionID,
+      ...(call.agent === undefined ? {} : { agent: call.agent }),
+      action: `${NAMESPACE}_${name}`,
+      resources: ["*"],
+      save: ["*"],
+      metadata: { input: args },
+      source: { type: "tool", messageID: call.messageID, id: call.id },
+    });
+    if (current && !current()) throw new Error("KeepDeck terminal changed during approval");
+    return resultOf(await invoke(name, args, call));
+  };
+
+  await context.tool.transform((editor) => {
+    const tools = list();
+    if (tools.length === 0) return;
+    editor.namespace({ name: NAMESPACE, description: NAMESPACE_DESCRIPTION });
+    for (const tool of tools) {
+      editor.add({
+        name: tool.name,
+        options: { namespace: NAMESPACE, ...(pin && { codemode: false }) },
+        description: tool.description,
+        input: tool.inputSchema,
+        // No declared output, as an MCP tool without one: the model is told
+        // the result's shape is unknown.
+        output: {},
+        execute: execute(tool.name),
+      });
+    }
+  });
 }

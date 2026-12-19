@@ -219,50 +219,30 @@ export async function startCourierV2({ context, bridge, pane, resumed }) {
 
   // The pane moved to the session the user opened, or was left, and the deck
   // knows (follower.js): whatever waits belongs where the user is now.
-  follower().onSettled(() => {
+  follower().onSettled((prompt) => {
     cancelOpening();
+    // A verified prompt is already waiting to carry this brief, in turn.
+    if (prompt) return;
     void enqueue(() => policy.collect());
   });
 
-  // The user is sending something: anything waiting rides in the same
-  // message, and nobody pays for a turn. The prompt is opencode's to send
-  // after this hook, so its text is what changes.
-  await context.session.hook("prompt", async (event) => {
-    if (!event?.sessionID || event.sessionID !== pane.root) return;
-    const sessionID = event.sessionID;
-    if (typeof event.prompt?.text !== "string") return;
-    if (event.metadata?.keepdeck === MAIL_METADATA.keepdeck) return;
-    const answer = await inTurn(async () => ask(await pane.classify(sessionID))).catch(
-      () => null,
-    );
-    const text = answer ? answerText(answer) : "";
-    if (text) event.prompt.text = `${event.prompt.text}\n\n${text}`;
-  });
-
-  // A tool call returned while the turn runs: anything waiting rides back to
-  // the model with its result, in this same turn — the boundary the deck
-  // holds a working pane's mail for. opencode reads `result.content` back
-  // after this hook (packages/core/src/tool.ts at v2.1.2).
-  await context.tool.hook("execute.after", async (event) => {
-    if (!event?.sessionID || event.sessionID !== pane.root) return;
-    const sessionID = event.sessionID;
-    // A turn running where the user is not looking — a tab left behind — is
-    // not reached.
-    if (!policy.visible()) return;
-    if (event.status !== "completed" || !event.result) return;
+  /** The caller supplies only the boundary. The terminal determines
+   * visibility, parentage and the recipient of the deck's mail.
+   * @param {string} sessionID @param {boolean} afterTool */
+  const boundary = async (sessionID, afterTool) => {
+    if (sessionID !== pane.root || (afterTool && !policy.visible())) return "";
     const answer = await inTurn(async () =>
-      ask(await pane.classify(sessionID), "mail.ask.tool"),
+      ask(await pane.classify(sessionID), afterTool ? "mail.ask.tool" : "mail.ask"),
     ).catch(() => null);
-    const text = answer ? answerText(answer) : "";
-    if (!text) return;
-    event.result = {
-      ...event.result,
-      content: [...contentOf(event.result), { type: "text", text }],
-    };
-  });
+    return answer ? answerText(answer) : "";
+  };
+  if (typeof context.session.hook === "function" && typeof context.tool?.hook === "function") {
+    await installMailHooks(context, boundary);
+  }
 
   return {
     onEvent,
+    boundary,
     stop() {
       cancelOpening();
       stopDoorbell();
@@ -282,4 +262,25 @@ function contentOf(result) {
   if (Array.isArray(content) && content.length > 0) return content;
   if (output === undefined) return [];
   return [{ type: "text", text: typeof output === "string" ? output : JSON.stringify(output) ?? "" }];
+}
+
+/** The mutation happens where OpenCode runs its hooks. Neither the user's
+ * prompt nor a tool's result needs to cross the private channel.
+ * @param {Context} context
+ * @param {(sessionID:string, afterTool:boolean)=>Promise<string>} boundary */
+export async function installMailHooks(context, boundary) {
+  await context.session.hook("prompt", async (event) => {
+    if (!event?.sessionID || typeof event.prompt?.text !== "string") return;
+    if (event.metadata?.keepdeck === MAIL_METADATA.keepdeck) return;
+    const text = await boundary(event.sessionID, false);
+    if (text) event.prompt.text += "\n\n" + text;
+  });
+  await context.tool.hook("execute.after", async (event) => {
+    if (!event?.sessionID || event.status !== "completed" || !event.result) return;
+    const text = await boundary(event.sessionID, true);
+    if (text) event.result = {
+      ...event.result,
+      content: [...contentOf(event.result), { type: "text", text }],
+    };
+  });
 }

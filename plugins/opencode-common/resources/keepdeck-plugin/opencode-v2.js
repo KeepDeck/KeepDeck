@@ -11,15 +11,16 @@
  * the pane's session, the wire, the mail ask and the doorbell, and the deck's
  * tools (deck-tools.js), which only 2.x has.
  *
- * Every local 2.x pane runs with `--standalone`, so this process serves one
- * pane: the TUI spawns it as `opencode serve`, and that TUI is its parent
- * process — whose screen the follower reads (tui.js writes it; task-436), and
- * through which the deck places this process as the pane's. A remote pane is
- * a `--server` client and loads no plugin.
+ * With --standalone the TUI spawns a private server and the reporter
+ * follows its parent's screen. With a managed shared service each TUI
+ * hosts its own reporter, courier and authenticated deck client. The
+ * service only implements the tool and mail hooks for those clients.
  */
 import { mkdirSync, realpathSync } from "node:fs";
 import { startComponents } from "./components.js";
-import { startDeckTools } from "./deck-tools.js";
+import { isDeckToolsContext, startDeckTools } from "./deck-tools.js";
+import { channelPath } from "./shared-channel.js";
+import { servePanels } from "./shared-server.js";
 import { nativeScreenDir } from "./foreground.js";
 import { follower } from "./follower.js";
 import { isRecord } from "./guards.js";
@@ -30,7 +31,7 @@ import { announceReady } from "./ready.js";
 import { startReporterV2 } from "./session-reporter-v2.js";
 
 /** @typedef {{ content?: unknown, output?: unknown }} ToolResult */
-/** @typedef {{ sessionID?: string, parentID?: string, prompt?: { text?: string }, metadata?: Record<string, unknown>, status?: string, result?: ToolResult }} EventData */
+/** @typedef {{ sessionID?: string, parentID?: string, first?: boolean, messages?: unknown[], prompt?: { text?: string }, metadata?: Record<string, unknown>, status?: string, result?: ToolResult }} EventData */
 /** @typedef {{ location?: { directory?: string }, event: { subscribe: () => AsyncIterable<unknown> }, model: { list: () => Promise<{ data?: Array<{ providerID: string, id: string, limit?: { context?: number } }> }> }, session: { get: (query: { sessionID: string }) => Promise<{ id?: string, parentID?: string, agent?: unknown, model?: unknown }>, create: (query: Record<string, unknown>) => Promise<{ id?: string } | undefined>, synthetic: (input: { sessionID: string, text: string, resume: boolean }) => Promise<unknown>, prompt: (input: { sessionID: string, text: string, metadata: Record<string, unknown> }) => Promise<unknown>, hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> }, tool: { hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> } }} V2Context */
 
 /** Whether `context` is a 2.x host's: the domains this plugin uses.
@@ -61,7 +62,8 @@ export const parentLookupV2 = (context) => async (/** @type {string} */ sessionI
  * runs in the child `opencode serve`, whose arguments carry no `-s`, while
  * the environment passes through (task-382, measured). Mirrors
  * OPENCODE_SESSION_ENV in plugins/opencode-common/src/opening.ts. */
-export const resumedSession = () => process.env.KEEPDECK_OPENCODE_SESSION || undefined;
+export const resumedSession = () => process.env.KEEPDECK_OPENCODE_SESSION ||
+  (channelPath() && nativeScreenDir() ? process.env.OPENCODE_KEEPDECK_SESSION : undefined);
 
 /** @param {string} directory */
 function launchDirectory(directory) {
@@ -87,6 +89,11 @@ function launchDirectory(directory) {
  */
 export async function setupV2(context) {
   if (!isV2Context(context)) return;
+  const path = channelPath(context.location?.directory);
+  if (path) {
+    if (!isDeckToolsContext(context)) return;
+    return servePanels(context, path);
+  }
   // The deck's tools first, and whether or not the pane has a bridge: the two
   // are separate facts. Their list is then on its way before READY lets the
   // deck deliver the pane its mail.
@@ -129,7 +136,7 @@ export async function setupV2(context) {
  * @param {V2Context} context
  * @param {import("./keepdeck-wire.js").Bridge} bridge
  */
-async function startReporting(context, bridge) {
+export async function startReporting(context, bridge) {
   const pane = paneSession(parentLookupV2(context));
   // Bound before anything starts: a resumed session says nothing until it
   // works, and a ring already waiting on disk would otherwise find the pane
