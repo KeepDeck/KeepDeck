@@ -11,11 +11,12 @@
 //! drawn), what goes on the clipboard and its port, the port of the
 //! display its views are shown in, the attempts its machines' timers
 //! name, the shared history budget and its priority wait, the coalesced read
-//! needs and their one issued attempt, the history spill write and removal
-//! state, the history memory-window policy, and a search of its lines and a
-//! view's search. Pure — no IO, no
-//! clock, no threads, no GPU, nothing of the infrastructure; `tests/domain_is_pure.rs` reads the
-//! source and holds it to that.
+//! needs and their one issued attempt, the thumb jumps that wait for the
+//! exact height, the history spill write and removal state, the history
+//! memory-window policy, and a search of its lines and a view's search.
+//! Pure — no IO, no clock, no threads, no GPU, nothing of the
+//! infrastructure; `tests/domain_is_pure.rs` reads the source and holds it
+//! to that.
 
 pub mod attempt;
 pub mod clipboard;
@@ -23,6 +24,7 @@ pub mod display;
 pub mod epochs;
 pub mod frame;
 pub mod gesture;
+pub mod jumps;
 pub mod keys;
 pub mod layout;
 pub mod links;
