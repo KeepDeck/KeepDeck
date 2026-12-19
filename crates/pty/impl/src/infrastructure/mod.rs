@@ -11,6 +11,7 @@ pub mod boundary;
 pub mod delivery;
 pub mod output;
 pub mod reader;
+pub(crate) mod service_process;
 pub mod sessions;
 pub mod standing;
 pub mod table;

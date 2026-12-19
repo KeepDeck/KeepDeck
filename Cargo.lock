@@ -3137,9 +3137,11 @@ name = "keepdeck-pty-sessions"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "keepdeck-env",
  "keepdeck-fsm",
  "keepdeck-fsm-runtime",
  "keepdeck-lifecycle-api",
+ "keepdeck-proc",
  "keepdeck-pty",
  "keepdeck-purity",
  "libc",
@@ -3149,6 +3151,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "ts-rs",
+ "uuid",
 ]
 
 [[package]]
