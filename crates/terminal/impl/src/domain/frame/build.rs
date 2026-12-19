@@ -5,12 +5,12 @@
 //! laid over the cells at the cursor, and where the scrollbar's thumb stands.
 
 use std::iter;
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 use std::time::Duration;
 
 use keepdeck_vt::{
-    clusters, Cell, CellFlags, Colors, CursorShape as VtCursorShape, RenderView, RowId, TermColor,
-    UnderlineStyle as VtUnderline,
+    clusters, Cell, CellFlags, Colors, CursorShape as VtCursorShape, DisplayRow, LineNo, RenderView,
+    RowId, SeekFrom, SeekResult, TermColor, UnderlineStyle as VtUnderline,
 };
 
 use super::contrast::readable;
@@ -49,14 +49,125 @@ pub fn build(
     theme: &TerminalTheme,
     overlay: &Overlay<'_>,
 ) -> Built {
-    let tall = rows.max(1);
     let shown = Shown::of(&screen, viewport, rows);
-    let colors = screen.colors();
+    let display: Vec<_> = screen
+        .rows(shown.start..shown.end)
+        .map(|row| DisplayRow {
+            id: row.id,
+            start: row.start,
+            row: row.row,
+        })
+        .collect();
+    prepare_range(&screen, shown, rows, &display, theme, overlay).finish(&[], theme)
+}
+
+/// Owned painting data. The screen may be borrowed again to find hits
+/// before any highlights are applied.
+pub(crate) struct Prepared {
+    built: Built,
+    first: usize,
+    starts: Vec<u32>,
+    marks: Vec<Mark>,
+}
+
+impl Prepared {
+    pub(crate) fn lines(&self) -> Option<RangeInclusive<LineNo>> {
+        let rows = &self.built.frame.rows;
+        Some(rows.first()?.id.line..=rows.last()?.id.line)
+    }
+
+    /// Search produces linear hits. Lay them under the existing overlays,
+    /// with the original cell offsets even where preedit replaced cells.
+    pub(crate) fn finish(mut self, hits: &[Highlight], theme: &TerminalTheme) -> Built {
+        let frame = &mut self.built.frame;
+        frame.highlights = spans(
+            hits.iter().map(Mark::linear).chain(self.marks),
+            &frame.rows,
+            &self.starts,
+            self.first,
+            theme,
+            block_cursor(frame.cursor),
+        );
+        self.built
+    }
+}
+
+/// Paint the display rows already obtained for the current viewport.
+pub(crate) fn prepare(
+    screen: &RenderView<'_>,
+    viewport: Viewport,
+    rows: usize,
+    display: &[DisplayRow<'_>],
+    theme: &TerminalTheme,
+    overlay: &Overlay<'_>,
+) -> Prepared {
+    let shown = Shown::of(screen, viewport, rows);
+    prepare_range(screen, shown, rows, display, theme, overlay)
+}
+
+fn prepare_range(
+    screen: &RenderView<'_>,
+    shown: Shown,
+    rows: usize,
+    display: &[DisplayRow<'_>],
+    theme: &TerminalTheme,
+    overlay: &Overlay<'_>,
+) -> Prepared {
+    let marks = overlay
+        .found
+        .unwrap_or_default()
+        .iter()
+        .chain(overlay.highlights)
+        .filter_map(|highlight| Mark::resolve(screen, highlight))
+        .collect();
+    let bar = FrameBar {
+        track_px: overlay.bar.track_px,
+        thumb: thumb_at(
+            shown.top(),
+            screen.held(),
+            rows.max(1),
+            &overlay.bar,
+            theme.scrollbar,
+        ),
+    };
+    let paint = Paint {
+        colors: screen.colors(),
+        cursor: Cursor::of(screen),
+        width: screen.width(),
+        bar,
+        offset_px: shown.offset_px,
+        glide: shown.glide,
+    };
+    let (built, starts) = paint_rows(display, paint, theme, overlay);
+    Prepared {
+        built,
+        first: shown.start,
+        starts,
+        marks,
+    }
+}
+
+struct Paint<'a> {
+    colors: &'a Colors,
+    cursor: Option<Cursor>,
+    width: usize,
+    bar: FrameBar,
+    offset_px: f32,
+    glide: Option<FrameGlide>,
+}
+
+fn paint_rows(
+    display: &[DisplayRow<'_>],
+    paint: Paint<'_>,
+    theme: &TerminalTheme,
+    overlay: &Overlay<'_>,
+) -> (Built, Vec<u32>) {
+    let colors = paint.colors;
     let background = rgba(colors.background());
-    let at = cursor_at(&screen, &shown);
+    let at = paint.cursor.and_then(|cursor| cursor.at(display));
     let composed = at.zip(overlay.preedit.filter(|text| !text.is_empty()));
     let composed = composed.map(|(at, text)| {
-        let room = (shown.end - shown.start, screen.width());
+        let room = (display.len(), paint.width);
         compose(text, at, room, theme, background)
     });
     let after = composed
@@ -65,12 +176,14 @@ pub fn build(
     // The text input follows the cursor's cell, hidden or not; only a
     // cursor the program shows is drawn.
     let caret = after;
-    let drawn = after.filter(|_| screen.cursor().visible);
-    let cursor = cursor(&screen, &shown, drawn, overlay.cursor);
-    let block = cursor.filter(|cursor| cursor.shape == CursorShape::Block);
-    let mut starts = Vec::with_capacity(shown.end - shown.start);
-    let mut rows: Vec<FrameRow> = screen
-        .rows(shown.start..shown.end)
+    let cursor = paint
+        .cursor
+        .filter(|cursor| cursor.visible)
+        .and_then(|state| cursor(display, after?, overlay.cursor, state.shape, colors));
+    let block = block_cursor(cursor);
+    let mut starts = Vec::with_capacity(display.len());
+    let mut rows: Vec<FrameRow> = display
+        .iter()
         .enumerate()
         .map(|(index, shown)| {
             starts.push(shown.start);
@@ -92,38 +205,19 @@ pub fn build(
             *slot = cell;
         }
     }
-    let found: &[Highlight] = overlay.found.unwrap_or(&[]);
-    let highlights = spans(
-        &screen,
-        found.iter().chain(overlay.highlights),
-        &rows,
-        &starts,
-        shown.start,
-        theme,
-        block,
-    );
-    let bar = FrameBar {
-        track_px: overlay.bar.track_px,
-        thumb: thumb_at(
-            shown.top(),
-            screen.held(),
-            tall,
-            &overlay.bar,
-            theme.scrollbar,
-        ),
-    };
-    Built {
+    let built = Built {
         frame: Frame {
             rows,
-            offset_px: shown.offset_px,
+            offset_px: paint.offset_px,
             cursor,
-            highlights,
+            highlights: Vec::new(),
             background,
-            glide: shown.glide,
-            bar,
+            glide: paint.glide,
+            bar: paint.bar,
         },
         caret,
-    }
+    };
+    (built, starts)
 }
 
 /// The thumb of a view `rows` rows tall whose top stands `top` rows down
@@ -302,25 +396,42 @@ fn travel(segment: &Segment, stop: Duration) -> f64 {
     }
 }
 
-/// The cursor's cell in the Frame — where the text composed is laid,
-/// whether the program shows the cursor or not — when its line is shown:
-/// on the screen's last column while a wrap is pending, whatever the view's
-/// width; none past the view's last column.
-fn cursor_at(screen: &RenderView<'_>, shown: &Shown) -> Option<Caret> {
-    let state = screen.cursor();
-    let at = screen.visible_start() + state.row;
-    if at < shown.start || at >= shown.end {
-        return None;
+#[derive(Clone, Copy)]
+struct Cursor {
+    id: RowId,
+    col: usize,
+    visible: bool,
+    shape: VtCursorShape,
+}
+
+impl Cursor {
+    /// The cursor is always in the live ring. A pending wrap stands on
+    /// the program's last column even in a wider view.
+    fn of(screen: &RenderView<'_>) -> Option<Self> {
+        let state = screen.cursor();
+        let back = screen
+            .visible_rows()
+            .checked_sub(1)?
+            .checked_sub(state.row)?;
+        let step = screen.step(SeekFrom::Last, -i64::try_from(back).ok()?);
+        let SeekResult::Reached { position, .. } = step else {
+            return None;
+        };
+        Some(Self {
+            id: position,
+            col: state.col.min(screen.cols().saturating_sub(1)),
+            visible: state.visible,
+            shape: state.shape,
+        })
     }
-    let col = state.col.min(screen.cols().saturating_sub(1));
-    // Past a narrower view's cut: every row of the view is `width` cells.
-    if col >= screen.width() {
-        return None;
+
+    fn at(self, display: &[DisplayRow<'_>]) -> Option<Caret> {
+        let row = display.binary_search_by_key(&self.id, |row| row.id).ok()?;
+        (self.col < display[row].row.cells().len()).then(|| Caret {
+            row: to_u16(row),
+            col: to_u16(self.col),
+        })
     }
-    Some(Caret {
-        row: to_u16(at - shown.start),
-        col: to_u16(col),
-    })
 }
 
 /// The cursor drawn at `at` (its cell, or the cell after the text
@@ -330,24 +441,21 @@ fn cursor_at(screen: &RenderView<'_>, shown: &Shown) -> Option<Caret> {
 /// phase — and hollow in a view without; two columns wide on a wide
 /// character, in the screen's cursor colour.
 fn cursor(
-    screen: &RenderView<'_>,
-    shown: &Shown,
-    at: Option<Caret>,
+    display: &[DisplayRow<'_>],
+    at: Caret,
     look: CursorLook,
+    program: VtCursorShape,
+    colors: &Colors,
 ) -> Option<FrameCursor> {
-    let at = at?;
     let shape = match look {
-        CursorLook::Focused { on: true } => shape(screen.cursor().shape),
+        CursorLook::Focused { on: true } => shape(program),
         CursorLook::Focused { on: false } => return None,
         CursorLook::Unfocused => CursorShape::Hollow,
     };
     let col = usize::from(at.col);
-    let row = screen.row(shown.start + usize::from(at.row));
-    let wide = row
-        .cells()
-        .get(col)
-        .is_some_and(|cell| cell.flags().wide_char());
-    let columns = if wide && col + 1 < screen.width() {
+    let cells = display.get(usize::from(at.row))?.row.cells();
+    let wide = cells.get(col)?.flags().wide_char();
+    let columns = if wide && col + 1 < cells.len() {
         2
     } else {
         1
@@ -357,8 +465,12 @@ fn cursor(
         col: at.col,
         columns,
         shape,
-        color: rgba(screen.colors().cursor()),
+        color: rgba(colors.cursor()),
     })
+}
+
+fn block_cursor(cursor: Option<FrameCursor>) -> Option<FrameCursor> {
+    cursor.filter(|cursor| cursor.shape == CursorShape::Block)
 }
 
 /// The text an input method composes, laid over the Frame's cells: each
@@ -536,7 +648,7 @@ fn underline_style(cell: &Cell) -> Option<UnderlineStyle> {
     if flags.hidden() {
         return None;
     }
-    if cell.hyperlink().is_some() {
+    if cell.has_hyperlink() {
         return Some(UnderlineStyle::Dashed);
     }
     match flags.underline_style() {
@@ -634,6 +746,43 @@ fn rgba([r, g, b]: [u8; 3]) -> Rgba {
     Rgba { r, g, b, a: 255 }
 }
 
+/// Rectangle corners can both be outside the displayed rows. Resolve them
+/// while the resident view is available, before clipping to the frame.
+struct Mark {
+    kind: HighlightKind,
+    bounds: Bounds,
+}
+
+enum Bounds {
+    Linear(TextPoint, TextPoint),
+    Rect(Located, Located),
+}
+
+impl Mark {
+    fn linear(highlight: &Highlight) -> Self {
+        Self {
+            kind: highlight.kind,
+            bounds: Bounds::Linear(
+                highlight.start.min(highlight.end),
+                highlight.start.max(highlight.end),
+            ),
+        }
+    }
+
+    fn resolve(screen: &RenderView<'_>, highlight: &Highlight) -> Option<Self> {
+        match highlight.shape {
+            Shape::Linear => Some(Self::linear(highlight)),
+            Shape::Rect => Some(Self {
+                kind: highlight.kind,
+                bounds: Bounds::Rect(
+                    locate(screen, highlight.start)?,
+                    locate(screen, highlight.end)?,
+                ),
+            }),
+        }
+    }
+}
+
 /// Each highlight as one span per frame row it covers, in its kind's colour
 /// and look, in the order given, split at a focused `block` cursor's cells
 /// ([`around`]); an empty one draws nothing.
@@ -646,9 +795,8 @@ fn rgba([r, g, b]: [u8; 3]) -> Rgba {
 ///   at the view's width ([`locate`]); every row from the upper one to the
 ///   lower one spans the same columns, from the left point's to the right
 ///   one's. The Frame's first row is held row `first`.
-fn spans<'h>(
-    screen: &RenderView<'_>,
-    highlights: impl IntoIterator<Item = &'h Highlight>,
+fn spans(
+    highlights: impl IntoIterator<Item = Mark>,
     rows: &[FrameRow],
     starts: &[u32],
     first: usize,
@@ -679,10 +827,8 @@ fn spans<'h>(
             };
             (start_col < end_col).then_some((span, on_block))
         };
-        match highlight.shape {
-            Shape::Linear => {
-                let start = highlight.start.min(highlight.end);
-                let end = highlight.start.max(highlight.end);
+        match highlight.bounds {
+            Bounds::Linear(start, end) => {
                 let at = rows.partition_point(|row| row.id.line < start.line);
                 let covered = rows[at..].iter().zip(&starts[at..]);
                 let covered = (at..)
@@ -697,13 +843,7 @@ fn spans<'h>(
                     span(index, clip(from), clip(to))
                 }));
             }
-            Shape::Rect => {
-                let (Some(a), Some(b)) = (
-                    locate(screen, highlight.start),
-                    locate(screen, highlight.end),
-                ) else {
-                    continue;
-                };
+            Bounds::Rect(a, b) => {
                 let (top, bottom) = (a.row.min(b.row), a.row.max(b.row));
                 let (left, right) = (a.col.min(b.col), a.col.max(b.col));
                 spans.extend(rows.iter().enumerate().filter_map(|(index, row)| {

@@ -8,6 +8,7 @@ mod contrast;
 mod glide;
 
 pub use build::{build, locate, origin, window, Built, Located};
+pub(crate) use build::prepare;
 pub use glide::glide_at;
 
 use std::time::Duration;

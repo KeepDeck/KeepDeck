@@ -61,7 +61,7 @@ use std::time::{Duration, Instant};
 use keepdeck_fsm::Next;
 use keepdeck_fsm_runtime::Timers;
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_vt::{MouseTracking, PackOutcome, Packed, Setup, Toward, VtEmulator, Wheel};
+use keepdeck_vt::{DisplayStop, MouseTracking, PackOutcome, Packed, Setup, Toward, VtEmulator, Wheel};
 
 use super::shown::Shown;
 use super::{Common, Credit, Out, Outs};
@@ -1099,34 +1099,33 @@ impl Feeder {
         let rows = usize::from(draw.rows);
         let (top, count) = frame::window(&screen.view_at(cols), seated.viewport, rows);
         screen.show(draw.view.0, cols, top, count);
-        let visible_lines = {
-            let view = screen.view_at(cols);
-            let start = view.index_of(top).min(view.held());
-            let first = view.rows(start..(start + 1).min(view.held())).next().map(|row| row.id.line);
-            let last = view
-                .rows(start + count.saturating_sub(1)..(start + count).min(view.held()))
-                .last()
-                .map(|row| row.id.line);
-            first.zip(last)
-        };
-        let found_highlights = match (draw.found.as_deref(), visible_lines) {
-            (Some(found), Some((first, last))) => found.shown(screen, first..=last),
-            _ => Vec::new(),
-        };
         let overlay = Overlay {
-            found: Some(&found_highlights),
+            found: None,
             highlights: &draw.highlights,
             cursor: draw.cursor,
             preedit: draw.preedit.as_deref(),
             bar: draw.bar,
         };
-        let built = frame::build(
-            screen.view_at(cols),
-            seated.viewport,
-            rows,
-            &self.theme,
-            &overlay,
-        );
+        let prepared = {
+            let view = screen.view_at(cols);
+            let display = view.display_rows(top, count);
+            if matches!(display.stop, DisplayStop::Need { .. } | DisplayStop::Lost) {
+                return;
+            }
+            frame::prepare(
+                &view,
+                seated.viewport,
+                rows,
+                &display.rows,
+                &self.theme,
+                &overlay,
+            )
+        };
+        let hits = match (draw.found.as_deref(), prepared.lines()) {
+            (Some(found), Some(lines)) => found.shown(screen, lines),
+            _ => Vec::new(),
+        };
+        let built = prepared.finish(&hits, &self.theme);
         let thumb = built.frame.bar.thumb;
         self.shown
             .show(self.session, draw.view, Arc::new(built.frame));
