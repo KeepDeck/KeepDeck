@@ -17,7 +17,7 @@ use super::pack::{Cache, PackJob, PackOutcome, Packed};
 use super::reconcile::{reconcile_streaming, Fate, PendingHashes};
 use super::{LineNo, Need, Scratch, Toward};
 use crate::record;
-use crate::Row;
+use crate::{Row, RowId};
 
 mod body;
 mod partial;
@@ -37,6 +37,47 @@ pub use window_facts::{
     WindowWriteState,
 };
 use spill::{Read, Spill};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SeekFrom {
+    First,
+    Last,
+    Row(RowId),
+}
+
+/// A relative move at one width. On a miss only the current row and
+/// remaining distance change. No block or queue index survives the read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Seek {
+    from: SeekFrom,
+    width: usize,
+    by: i64,
+    remaining: u64,
+}
+
+impl Seek {
+    pub(crate) fn new(from: SeekFrom, width: usize, by: i64) -> Self {
+        Self {
+            from,
+            width: width.max(1),
+            by,
+            remaining: by.unsigned_abs(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SeekResult {
+    Reached {
+        position: RowId,
+        moved: i64,
+        first: bool,
+        last: bool,
+    },
+    Need { need: Need, resume: Seek },
+    Lost,
+    Empty,
+}
 
 enum Line<'a> {
     Rows(&'a [Row], Option<u32>),
@@ -379,9 +420,14 @@ impl LineStore {
 
     /// Whether line `number` is held.
     pub(crate) fn holds(&self, number: u64) -> bool {
-        self.blocks
-            .iter()
-            .any(|block| number >= block.number(block.front) && number < block.end_number())
+        self.holding(number).is_some()
+    }
+
+    /// Fragments are ordered by line number, with possible gaps between them.
+    fn holding(&self, number: u64) -> Option<usize> {
+        let at = self.blocks.partition_point(|block| block.end_number() <= number);
+        let block = self.blocks.get(at)?;
+        (number >= block.number(block.front)).then_some(at)
     }
 
     /// The oldest held line leaves, in O(1): its block with its last line.
