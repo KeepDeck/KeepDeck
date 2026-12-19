@@ -36,6 +36,7 @@ struct Inner {
 
 #[derive(Default)]
 pub struct Table {
+    pub(super) services: super::service_pool::Pool,
     inner: Mutex<Inner>,
     /// How many spawns are between the OS spawn and their handle's transfer
     /// here. Their processes may already run, and nothing places them yet.
@@ -166,6 +167,7 @@ impl Table {
             inner.exiting = true;
             inner.sessions.drain().map(|(_, session)| session).collect()
         };
+        self.services.shutdown();
         if sessions.is_empty() {
             return;
         }

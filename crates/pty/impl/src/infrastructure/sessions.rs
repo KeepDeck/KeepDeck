@@ -245,6 +245,18 @@ where
         mut page: impl FnMut(SessionEvent) -> bool + Send + 'static,
         screens: Arc<dyn Screens>,
     ) -> Result<SessionId, NotStarted> {
+        if spec.service.is_some()
+            && (pane.is_none()
+                || spec.mode != SessionMode::Pane
+                || spec.command.is_none()
+                || spec.secrets.mcp.is_some()
+                || spec.secrets.bridge.is_some()
+                || !spec.env.is_empty())
+        {
+            return Err(NotStarted::Failed(
+                "expected an unconnected pane client".into(),
+            ));
+        }
         let command = resolve_command(spec.command, std::env::var("SHELL").ok());
         let secrets = spec.secrets.held();
         log::info!(
@@ -258,7 +270,7 @@ where
             )
         );
         let (mode, cols, rows) = (spec.mode, spec.cols, spec.rows);
-        let pty = PtySpec {
+        let mut pty = PtySpec {
             command,
             args: spec.args,
             env: spec.env,
@@ -272,6 +284,19 @@ where
         let this = self.clone();
         let screen = screens.clone();
         let crossed = supervised(move || {
+            // Readiness can block. Keep it outside the attempt lock so
+            // cancellation can win until the actual PTY spawn.
+            let lease = if let Some(plan) = spec.service {
+                if let Err(why) = this.boundary.check(attempt) {
+                    return Ok(Err(why));
+                }
+                match this.table.services.attach(&plan, &mut pty) {
+                    Ok(lease) => Some(lease),
+                    Err(why) => return Ok(Err(NotStarted::Failed(why))),
+                }
+            } else {
+                None
+            };
             let mut read: Option<PtyOutput> = None;
             let crossed = this.boundary.cross(attempt, || {
                 // From the OS spawn until the handle is in the table, the
@@ -298,13 +323,15 @@ where
                 Ok(id)
             });
             Ok(match (crossed, read) {
-                (Ok(id), Some(output)) => this.screen(mode, id, cols, rows, output, &*screen),
+                (Ok(id), Some(output)) => this
+                    .screen(mode, id, cols, rows, output, &*screen)
+                    .map(|(id, output)| (id, output, lease)),
                 (Err(why), _) => Err(why),
                 (Ok(_), None) => Err(NotStarted::Failed("the spawn did not finish".into())),
             })
         })
         .await;
-        let (id, output) = match crossed {
+        let (id, output, lease) = match crossed {
             Ok(opened) => opened?,
             Err(_) => return Err(NotStarted::Failed("the spawn did not finish".into())),
         };
@@ -352,6 +379,7 @@ where
                     }));
                 }
             }
+            drop(lease);
             this.table.remove(id);
             this.machine.send(Event::Exited { id: id.0 });
         });

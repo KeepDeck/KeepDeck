@@ -48,6 +48,7 @@ fn each_launch_has_its_own_password_and_keeps_stdin_open_until_drop() {
             test "$expected" = "$FIXTURE_PASSWORD" || exit 4
             # A full stdout pipe must not keep this process from seeing EOF.
             /usr/bin/perl -e 'print "x" x 1048576'
+            touch drained
             read -r extra || echo done > eof
         "#,
             &json(),
@@ -62,6 +63,15 @@ fn each_launch_has_its_own_password_and_keeps_stdin_open_until_drop() {
         previous = Some(id);
         assert!(service.alive());
         writeln!(service.child.stdin.as_mut().unwrap(), "{id}").unwrap();
+        // The large write may take longer than the shutdown grace on a
+        // busy machine. Start that clock once the fixture is waiting for EOF.
+        let drained = dir.path().join("drained");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !drained.exists() {
+            assert!(service.alive() && Instant::now() < deadline);
+            thread::sleep(POLL);
+        }
+        fs::remove_file(drained).unwrap();
         drop(service);
         assert_eq!(
             fs::read_to_string(dir.path().join("eof")).unwrap(),

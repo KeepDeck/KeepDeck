@@ -46,6 +46,16 @@ impl Boundary {
             .clone()
     }
 
+    /// A cancelled launch must not start a helper. The final cross
+    /// checks again after any time spent waiting for that helper.
+    pub(super) fn check(&self, attempt: AttemptId) -> Result<(), NotStarted> {
+        match *self.record(attempt).lock().expect("attempt") {
+            Attempt::Cancelled => Err(NotStarted::Cancelled),
+            Attempt::Exists(_) => Err(NotStarted::AlreadyStarted),
+            Attempt::Admitted => Ok(()),
+        }
+    }
+
     /// Cross the boundary: under the attempt's lock, `start` the process and
     /// hand it over — unless the attempt was cancelled. Only an admitted
     /// attempt enters the OS spawn.

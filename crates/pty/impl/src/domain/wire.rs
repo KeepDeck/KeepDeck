@@ -17,6 +17,7 @@ use super::sessions::{PaneSecrets, Secret};
 pub struct SharedService {
     pub plugin: String,
     pub workspace: String,
+    pub team: String,
     pub key: String,
     pub command: String,
     pub args: Vec<String>,

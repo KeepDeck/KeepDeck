@@ -144,6 +144,12 @@ pub async fn open(
             return Err(OpenError::Unavailable)
         }
     };
+    if spec.service.is_some() && !matches!(owner, LaunchOwner::Pane { .. }) {
+        lifecycle.send(LifecycleEvent::NotStarted { attempt });
+        return Err(OpenError::NotStarted(NotStarted::Failed(
+            "only a local pane can use a shared service".into(),
+        )));
+    }
     let pane = owner.pane();
     match sessions
         .open(
