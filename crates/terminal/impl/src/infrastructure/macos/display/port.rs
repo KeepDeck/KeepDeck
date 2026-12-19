@@ -26,7 +26,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
 use super::wake_main;
-use crate::domain::display::TerminalDisplay;
+use crate::domain::display::{DrawnThumb, TerminalDisplay};
 use crate::domain::frame::Frame;
 use crate::domain::layout::{Layout, ViewId};
 use crate::infrastructure::render_loop::{lock, Input, Shared};
@@ -76,7 +76,7 @@ impl TerminalDisplay for Port {
     /// Every Frame is forgotten at once, so a Frame shown in a view after
     /// this is its first again.
     fn connect(&self) {
-        lock(&self.shared.latest).clear();
+        self.shared.forget_all();
         self.mailbox.connect();
     }
 
@@ -86,7 +86,7 @@ impl TerminalDisplay for Port {
 
     fn show(&self, view: ViewId, frame: Arc<Frame>) {
         let background = frame.background;
-        let before = lock(&self.shared.latest).insert(view, frame);
+        let before = self.shared.submit(view, frame);
         if before.is_none_or(|before| before.background != background) {
             self.mailbox.note(view);
         }
@@ -96,7 +96,7 @@ impl TerminalDisplay for Port {
     /// The Frame is forgotten at once, so a Frame shown in the view after
     /// this is its first again; its panes go in the stage's next pass.
     fn release(&self, view: ViewId) {
-        lock(&self.shared.latest).remove(&view);
+        self.shared.forget(view);
         self.mailbox.post(Call::Release(view));
     }
 
@@ -105,7 +105,11 @@ impl TerminalDisplay for Port {
     /// drops the panes it has as it drops a hidden view's — in the commit
     /// that places a layout no longer listing it.
     fn forget(&self, view: ViewId) {
-        lock(&self.shared.latest).remove(&view);
+        self.shared.forget(view);
+    }
+
+    fn drawn(&self, view: ViewId) -> Option<DrawnThumb> {
+        self.shared.drawn(view)
     }
 }
 

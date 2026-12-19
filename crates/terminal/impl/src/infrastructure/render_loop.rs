@@ -20,8 +20,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::domain::display::FrameTick;
-use crate::domain::frame::{self, Frame};
+use crate::domain::display::{DrawnThumb, FrameTick};
+use crate::domain::frame::{self, Frame, GlideCut};
 use crate::domain::layout::{Slot, ViewId};
 use crate::infrastructure::paint::{
     Acquired, Face, GpuFault, PaintError, Painter, Pane, PaneSurface,
@@ -32,10 +32,18 @@ pub(crate) struct Shared {
     pub painting: Mutex<Painting>,
     /// What each view should show: the one table of Frames.
     pub latest: Mutex<BTreeMap<ViewId, Arc<Frame>>>,
+    /// What each view with a Frame was last drawn with. An entry comes with
+    /// the view's first Frame and goes when its Frame is forgotten, both
+    /// under the lock of `latest`: a draw of a forgotten Frame, still under
+    /// way, writes where nobody reads any more.
+    drawn: Mutex<BTreeMap<ViewId, DrawnEntry>>,
     /// `painting.generation`, read without the lock by whoever prepares
     /// panes, every turn.
     pub generation: AtomicU64,
 }
+
+/// The thumb a view's hole was last drawn with.
+type DrawnEntry = Arc<Mutex<Option<DrawnThumb>>>;
 
 /// The painter, and which one it is. Held only around the painter's own
 /// calls — never while a drawable is awaited or shown, never while a painter
@@ -57,7 +65,48 @@ impl Shared {
                 painter: Some(painter),
             }),
             latest: Mutex::default(),
+            drawn: Mutex::default(),
             generation: AtomicU64::new(0),
+        }
+    }
+
+    /// `frame` is `view`'s latest; the one before it, if it had one.
+    pub(crate) fn submit(&self, view: ViewId, frame: Arc<Frame>) -> Option<Arc<Frame>> {
+        let mut latest = lock(&self.latest);
+        let before = latest.insert(view, frame);
+        if before.is_none() {
+            lock(&self.drawn).insert(view, DrawnEntry::default());
+        }
+        before
+    }
+
+    /// `view`'s Frame is forgotten, with what was drawn of it.
+    pub(crate) fn forget(&self, view: ViewId) {
+        let mut latest = lock(&self.latest);
+        latest.remove(&view);
+        lock(&self.drawn).remove(&view);
+    }
+
+    /// Every view's Frame is forgotten, with what was drawn of them.
+    pub(crate) fn forget_all(&self) {
+        let mut latest = lock(&self.latest);
+        latest.clear();
+        lock(&self.drawn).clear();
+    }
+
+    /// The thumb `view`'s hole was last drawn with, if it shows one.
+    pub(crate) fn drawn(&self, view: ViewId) -> Option<DrawnThumb> {
+        let entry = lock(&self.drawn).get(&view).cloned()?;
+        let drawn = *lock(&entry);
+        drawn
+    }
+
+    /// `slot` has no pane that shows a draw any more.
+    fn undrawn(&self, slot: Slot) {
+        if let Slot::Hole(view) = slot {
+            if let Some(entry) = lock(&self.drawn).get(&view) {
+                *lock(entry) = None;
+            }
         }
     }
 
@@ -140,6 +189,15 @@ struct Driven {
     pane: Pane,
 }
 
+/// What a pane is to show at a refresh.
+struct Wanted {
+    frame: Arc<Frame>,
+    /// The moment of its glide the Frame was cut at.
+    glide: Option<GlideCut>,
+    /// Where its draw is told.
+    drawn: Option<DrawnEntry>,
+}
+
 pub(crate) struct RenderLoop {
     shared: Arc<Shared>,
     /// What a new painter is built of after a lost device.
@@ -205,9 +263,7 @@ impl RenderLoop {
             }
             Input::Submitted | Input::Stop => {}
             Input::Adopt(adopted) => self.adopt(adopted),
-            Input::Release(slot) => {
-                self.panes.remove(&slot);
-            }
+            Input::Release(slot) => self.drop_pane(slot),
             Input::Occluded(occluded) => self.occluded = occluded,
             Input::Asleep(asleep) => self.asleep = asleep,
             Input::Rescale(scale) => self.rescale(scale),
@@ -230,9 +286,17 @@ impl RenderLoop {
     }
 
     /// The latest Frame of `view`, as it shows at the latest tick's time.
-    fn wanted(&self, view: ViewId) -> Option<Arc<Frame>> {
-        let latest = lock(&self.shared.latest).get(&view).cloned()?;
-        Some(shown_at(&latest, self.refresh))
+    fn wanted(&self, view: ViewId) -> Option<Wanted> {
+        let (latest, drawn) = {
+            let latest = lock(&self.shared.latest);
+            let frame = Arc::clone(latest.get(&view)?);
+            (frame, lock(&self.shared.drawn).get(&view).cloned())
+        };
+        Some(Wanted {
+            frame: shown_at(&latest, self.refresh),
+            glide: latest.glide.map(|glide| glide.cut(self.refresh.at)),
+            drawn,
+        })
     }
 
     /// Whether the latest Frame of `slot`'s view, as it shows at the latest
@@ -244,7 +308,7 @@ impl RenderLoop {
     /// reading a cell.
     fn dirty(&self, slot: Slot) -> bool {
         self.wanted(slot.view())
-            .is_some_and(|wanted| self.differs(slot, &wanted))
+            .is_some_and(|wanted| self.differs(slot, &wanted.frame))
     }
 
     /// Whether `slot` has a pane that does not show `wanted`.
@@ -279,7 +343,15 @@ impl RenderLoop {
             pane,
             ..
         } = *adopted;
+        // The pane it replaces, if any, goes with what it showed.
+        self.shared.undrawn(slot);
         self.panes.insert(slot, Driven { surface, pane });
+    }
+
+    /// `slot`'s pane goes, and what it showed with it.
+    fn drop_pane(&mut self, slot: Slot) {
+        self.panes.remove(&slot);
+        self.shared.undrawn(slot);
     }
 
     /// Draw every dirty pane; whether there was one.
@@ -287,18 +359,19 @@ impl RenderLoop {
         if !self.drawing() {
             return false;
         }
-        let dirty: Vec<(Slot, Arc<Frame>)> = self
+        let dirty: Vec<(Slot, Wanted)> = self
             .panes
             .keys()
             .filter_map(|&slot| {
                 let wanted = self.wanted(slot.view())?;
-                self.differs(slot, &wanted).then_some((slot, wanted))
+                self.differs(slot, &wanted.frame)
+                    .then_some((slot, wanted))
             })
             .collect();
         let found = !dirty.is_empty();
-        for (slot, frame) in dirty {
-            if let Err(error) = self.draw(slot, frame) {
-                self.panes.remove(&slot);
+        for (slot, wanted) in dirty {
+            if let Err(error) = self.draw(slot, &wanted) {
+                self.drop_pane(slot);
                 outputs.push(Output::Fact(GpuFact::Surface(slot, error)));
             }
         }
@@ -308,21 +381,26 @@ impl RenderLoop {
         found
     }
 
-    /// Draw `frame` into `slot`'s pane, resized to its grid first. A hidden
-    /// window or a late drawable leaves it to the next tick.
-    fn draw(&mut self, slot: Slot, frame: Arc<Frame>) -> Result<(), PaintError> {
+    /// Draw `wanted` into `slot`'s pane, resized to its grid first, and tell
+    /// the thumb a hole was drawn with. A hidden window or a late drawable
+    /// leaves it to the next tick, and what was told before stands.
+    fn draw(&mut self, slot: Slot, wanted: &Wanted) -> Result<(), PaintError> {
+        let frame = &wanted.frame;
         let Some(driven) = self.panes.get_mut(&slot) else {
             return Ok(());
         };
-        driven.surface.resize(driven.pane.size_for(&frame));
+        driven.surface.resize(driven.pane.size_for(frame));
         let Acquired::Ready(drawable) = driven.surface.acquire()? else {
             return Ok(());
         };
         match lock(&self.shared.painting).painter.as_mut() {
-            Some(painter) => painter.draw(&mut driven.pane, drawable.view(), &frame),
+            Some(painter) => painter.draw(&mut driven.pane, drawable.view(), frame),
             None => return Ok(()),
         }
         drawable.present();
+        if let (Slot::Hole(_), Some(drawn)) = (slot, &wanted.drawn) {
+            *lock(drawn) = DrawnThumb::of(frame, wanted.glide);
+        }
         Ok(())
     }
 
@@ -344,7 +422,9 @@ impl RenderLoop {
         if !lost {
             return;
         }
-        self.panes.clear();
+        for slot in std::mem::take(&mut self.panes).into_keys() {
+            self.shared.undrawn(slot);
+        }
         let input = self.input.clone();
         let built = Painter::new(self.face.clone(), move |fault| {
             let _ = input.send(Input::Fault(fault));

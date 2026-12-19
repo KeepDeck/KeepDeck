@@ -11,7 +11,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use super::epochs::CommitSync;
-use super::frame::Frame;
+use super::frame::{Frame, GlideCut, Thumb};
 use super::layout::{Layout, ViewId};
 use super::metrics::CellMetrics;
 
@@ -43,6 +43,39 @@ pub trait TerminalDisplay: Send + Sync {
     /// layout that no longer lists it — as a hidden view's do — so its hole
     /// is never shown empty while the page still shows it.
     fn forget(&self, view: ViewId);
+
+    /// The thumb `view`'s hole was last drawn with: none before its first
+    /// draw, after one without a thumb, and once the hole has no pane or
+    /// the view's Frame is forgotten. A Frame shown and not drawn yet
+    /// changes nothing here. It answers at once, from what the last draw
+    /// left.
+    fn drawn(&self, view: ViewId) -> Option<DrawnThumb>;
+}
+
+/// The thumb of a Frame as it was drawn: a gliding one's, where its cut put
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawnThumb {
+    /// Its place as fractions of the height of `rows` rows; drawn only if it
+    /// is `shown`.
+    pub thumb: Thumb,
+    /// The rows of the grid it was drawn along.
+    pub rows: u16,
+    /// The moment of the glide it was drawn at; none when the Frame stood
+    /// still.
+    pub glide: Option<GlideCut>,
+}
+
+impl DrawnThumb {
+    /// The thumb of `frame`, drawn as it is, cut from a glide at `glide`;
+    /// none without one.
+    pub fn of(frame: &Frame, glide: Option<GlideCut>) -> Option<DrawnThumb> {
+        frame.bar.thumb.map(|thumb| DrawnThumb {
+            thumb,
+            rows: frame.grid().rows,
+            glide,
+        })
+    }
 }
 
 /// One refresh of the display: `at` is when the frame drawn for it shows,

@@ -54,7 +54,7 @@ mod measure {
     use std::time::{Duration, Instant};
 
     use keepdeck_lifecycle_api::SessionId;
-    use keepdeck_terminal::domain::display::TerminalDisplay;
+    use keepdeck_terminal::domain::display::{DrawnThumb, TerminalDisplay};
     use keepdeck_terminal::domain::frame::Frame;
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
     use keepdeck_terminal::domain::metrics::{CellMetrics, TextSize};
@@ -151,6 +151,10 @@ mod measure {
         fn release(&self, _: ViewId) {}
 
         fn forget(&self, _: ViewId) {}
+
+        fn drawn(&self, _: ViewId) -> Option<DrawnThumb> {
+            None
+        }
     }
 
     /// Waits until no Frame has come for [`QUIET`].

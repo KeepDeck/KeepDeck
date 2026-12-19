@@ -18,7 +18,7 @@ use keepdeck_vt::{Fact, LineNo, Mods, RowId};
 
 use super::{OpenError, Out, Terminals, Took, OUTPUT_IN_FLIGHT};
 use crate::domain::clipboard::{Clipboard, Copied, Reply};
-use crate::domain::display::{ScrollerStyle, TerminalDisplay};
+use crate::domain::display::{DrawnThumb, ScrollerStyle, TerminalDisplay};
 use crate::domain::frame::{Caret, CellText, CursorShape, Frame};
 use crate::domain::gesture::{CssPoint, Phase, ScrollInput};
 use crate::domain::keys::{Dropped, Entry, Input, Press, PressKey, Writer};
@@ -166,6 +166,10 @@ impl TerminalDisplay for Recorder {
 
     fn forget(&self, view: ViewId) {
         self.0.say(SessionId(view.0), Said::Forgot);
+    }
+
+    fn drawn(&self, _: ViewId) -> Option<DrawnThumb> {
+        None
     }
 }
 
