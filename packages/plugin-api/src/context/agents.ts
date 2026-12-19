@@ -172,11 +172,12 @@ export interface AgentIconPath {
 }
 
 export interface AgentHooks {
-  /** Experimental, built-in plugins only. A fresh, local terminal without
-   * pane tools or tracking. Return null to use the normal launch path.
-   * The host adds the endpoint at spawn and owns the process lifetime. */
-  "service.plan"?(
-    input: Pick<SpawnPlanInput, "cwd" | "cliVersion">,
+  /** Built-ins only. Called after the normal launch has prepared the
+   * terminal's tools and skills. Only a client that executes KeepDeck calls
+   * in its own PTY may connect. A null result keeps the prepared launch. */
+  "service.connect"?(
+    input: SpawnPlanInput,
+    direct: Readonly<SpawnPlanOutput>,
   ): Promise<SharedClientPlan | null>;
   /** Fill in how THIS CLI spawns for a pane: args, env, config injection. */
   "spawn.plan"?(
@@ -619,8 +620,8 @@ export interface ForkPlanInput extends SpawnPlanInput {
 }
 
 /** A declarative service and the remaining client arguments. No pane
- * credentials belong here. The host scopes reuse by plugin, workspace,
- * directory and the entire recipe, including the plugin's compatibility key. */
+ * credentials belong here. The host owns one server per plugin. A
+ * concurrent incompatible recipe is refused. Working directories belong to clients. */
 export interface SharedClientPlan {
   service: {
     key: string;
@@ -648,7 +649,17 @@ export interface SharedClientPlan {
         };
     /** Prepended to the client's arguments, followed by the ready endpoint. */
     clientFlag: string;
+    /** Insert before this argument. Defaults to zero. */
+    clientArgIndex?: number;
+    /** Private directory shared by this generation and its clients only. */
+    channelEnv?: string;
   };
+  /** Additional variable in the terminal for clients that filter the
+   * environment of their plugin workers. Never forwarded to the service. */
+  clientBridgeEnv?: string;
+  /** Overrides for the PTY only. The host adds its bridge afterwards. */
+  command?: string;
+  env?: [string, string][];
   args?: string[];
   envDefaults?: [string, string][];
 }

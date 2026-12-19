@@ -1,5 +1,5 @@
 /**
- * The watch that notices a continuation whose start has gone quiet.
+ * The watch for a quiet continuation or shared server launch.
  *
  * Resuming or forking a session normally paints within a couple of seconds.
  * When it does not, the pane looks exactly the same as one that is merely
@@ -31,7 +31,7 @@ export const SLOW_START_MS = 10_000;
 const TICK_MS = 1_000;
 
 export interface StartupSilenceWatch {
-  /** Start watching a pane that has just been asked to continue a session.
+  /** Start watching a pane waiting for its service or a continued session.
    *
    * There is no matching "stop watching": every way a wait can end — the pane
    * paints, the process dies, the spawn fails, the pane closes — is already

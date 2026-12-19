@@ -139,9 +139,11 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
       },
       launch,
     );
-    // Only a continuation gets the silence watch: a fresh start paints
-    // sooner still.
-    if (plan.resumeOf !== undefined || plan.forkOf !== undefined) startupSilence.arm(pane.id);
+    // A shared launch can spend the whole handshake waiting for its
+    // endpoint before the terminal has a chance to paint.
+    if (plan.service || plan.resumeOf !== undefined || plan.forkOf !== undefined) {
+      startupSilence.arm(pane.id);
+    }
   }
 
   const startFacts = createStartFacts({

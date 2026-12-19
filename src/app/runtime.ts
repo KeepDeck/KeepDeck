@@ -116,7 +116,6 @@ import {
   paneLaunched,
   paneOfSession,
   paneOpened,
-  paneUsesSharedService,
   paneSessionState,
   subscribeSessions,
 } from "./ptyManager";
@@ -529,9 +528,6 @@ export function createAppRuntime(
         subscribe: statusTracker.subscribe,
         onContextRebuilt: statusTracker.onContextRebuilt,
       },
-      // The pending plan can precede the PTY, and teardown can drop the
-      // plan before the PTY stops. Cover both ends of that interval.
-      mailDisabled: (id) => paneUsesSharedService(id) || !!peekPaneSpawnSpec(id)?.service,
       subscribeChannels: subscribeSessions,
       onSessionBegan,
       // The brief owed is the catalog's: a launch is no change, so none is

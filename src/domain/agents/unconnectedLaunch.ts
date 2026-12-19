@@ -19,7 +19,6 @@
  * builder's, in app/spawnSpecs/plans.ts.
  */
 export type UnconnectedLaunch =
-  | { cause: "shared-service" }
   /** The agent's plugin failed while building the plan. `error` is the
    * failure's own words. */
   | { cause: "plan-failed"; error: string }

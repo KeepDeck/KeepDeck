@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { useHost } from "../../testing/host/host";
@@ -13,6 +13,47 @@ describe("shared services through the host", () => {
     deck = null;
   });
 
+  it("retires both terminals on service loss and waits for an explicit new launch", async () => {
+    const d = deck = await startDeck(host(), {
+      shared: {
+        service: {
+          command: "node",
+          args: ["-e", `
+            const fs = require("node:fs");
+            process.chdir(${JSON.stringify(host().work)});
+            fs.appendFileSync("starts", "1");
+            const generation = fs.statSync("starts").size;
+            console.log(JSON.stringify({url:"http://127.0.0.1:1234"}));
+            process.stdin.on("end", () => process.exit(0)).resume();
+            setInterval(() => {
+              if (generation === 1 && fs.existsSync("crash")) process.exit(23);
+            }, 25);
+          `],
+          key: "loss",
+          clientFlag: "--title",
+          ready: { kind: "jsonLine", field: "url", passwordEnv: "FIXTURE_PASSWORD" },
+          env: [],
+        },
+        args: ["-e", "setInterval(() => {}, 1000)"],
+      },
+    });
+    const first = await d.addAgent({ role: "lead", asker: "user" });
+    const team = d.pane(first).team.teamId;
+    const second = await d.addAgent({ team, role: "impl-1", asker: "user" });
+    await host().until("both clients are up", () => d.slot(first) === "live" && d.slot(second) === "live");
+    const starts = () => readFileSync(join(host().work, "starts"), "utf8");
+    expect(starts()).toBe("1");
+    writeFileSync(join(host().work, "crash"), "");
+    await host().until("both clients heard the loss", () => d.slot(first) === "exited" && d.slot(second) === "exited");
+    expect(starts()).toBe("1");
+    const third = await d.addAgent({ team, role: "impl-2", asker: "user" });
+    await host().until("one new generation", () => d.slot(third) === "live");
+    expect(starts()).toBe("11");
+    await d.closeAgent(third);
+    await d.closeAgent(second);
+    await d.closeAgent(first);
+  }, 45000);
+
   // Through the real launch planner, permit, command wire, PTYs and close.
   // The fixture announces a URL but opens no network listener.
   it("holds one helper for two independent shared terminals until the last close", async () => {
@@ -22,6 +63,7 @@ describe("shared services through the host", () => {
           command: "node",
           args: ["-e", `
             const fs = require("node:fs");
+            process.chdir(${JSON.stringify(host().work)});
             if (!process.env.FIXTURE_PASSWORD || process.env.KEEPDECK_BRIDGE) process.exit(1);
             fs.appendFileSync("started", "1");
             console.log(JSON.stringify({url:"http://127.0.0.1:1234"}));
@@ -32,28 +74,37 @@ describe("shared services through the host", () => {
           ready: { kind: "jsonLine", field: "url", passwordEnv: "FIXTURE_PASSWORD" },
           env: [],
         },
-        args: ["-e", `
-          if (!process.env.FIXTURE_PASSWORD) process.exit(11);
-          if (process.env.KEEPDECK_BRIDGE) process.exit(12);
-          if (process.execArgv[1] !== "http://127.0.0.1:1234") process.exit(2);
-          require("node:fs").appendFileSync("clients", "1");
-          setInterval(() => {}, 1000);
-        `],
       },
     });
     const { paneUsesSharedService } = await import("../ptyManager");
     const a = await d.addAgent({ role: "lead", asker: "user" });
     const file = (name: string) => join(host().work, name);
     const read = (name: string) => existsSync(file(name)) ? readFileSync(file(name), "utf8") : "";
-    await host().until("the first client connects", () => read("clients") === "1");
-    const b = await d.addAgent({ team: d.pane(a).team.teamId, role: "impl-1", asker: "user" });
-    await host().until("the second client connects", () => read("clients") === "11");
+    await host().until("the first client connects", () => d.slot(a) === "live" && !!d.pane(a).session?.id);
+    const b = await d.addAgent({ role: "lead", asker: "user" });
+    expect(d.pane(a).team.teamId).not.toBe(d.pane(b).team.teamId);
+    await host().until("the second client connects", () => d.slot(b) === "live" && !!d.pane(b).session?.id);
     expect(read("started")).toBe("1");
     expect(paneUsesSharedService(a)).toBe(true);
     expect(paneUsesSharedService(b)).toBe(true);
+    expect(d.pane(a).session?.id).not.toBe(d.pane(b).session?.id);
+    await host().until("the tool socket is available", () => !!d.runtime.mcp.status().socket);
+    const socket = d.runtime.mcp.status().socket;
+    const call = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "workspace_list", arguments: {} } });
+    async function ask(pane: string, key: string) {
+      await d.type(pane, `mcp ${socket} ${file(key)} ${call}`);
+      await host().until("the client received its answer", () => !!read(key));
+      expect(JSON.parse(read(key))).toMatchObject({ id: 1, result: { isError: false } });
+      expect(d.journal()).toContainEqual(expect.objectContaining({
+        commandId: "workspace.list",
+        source: expect.objectContaining({ pane: expect.objectContaining({ id: pane }) }),
+      }));
+    }
+    await Promise.all([ask(a, "first"), ask(b, "second")]);
     await d.closeAgent(a);
     expect(d.slot(b)).toBe("live");
     expect(read("stopped")).toBe("");
+    await ask(b, "after-close");
     await d.closeAgent(b);
     await host().until("last exit releases the service", () => read("stopped") === "1");
     await host().until("both slots released", () => !paneUsesSharedService(a) && !paneUsesSharedService(b));

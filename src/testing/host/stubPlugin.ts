@@ -428,7 +428,7 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
         ...(control.covers && { companion: { covers: ["status-records"] } }),
         ...(!control.voiceless && { status }),
         hooks: {
-          "service.plan": async () => control.shared ?? null,
+          "service.connect": async () => control.shared ?? null,
           "spawn.plan"(input, output) {
             control.plans.push({ hook: "spawn", input, folderStood: existsSync(input.cwd) });
             if (control.spawnPlanFails !== null) throw new Error(control.spawnPlanFails);

@@ -55,8 +55,6 @@ export interface StagedSkillsViews {
 /** The pane-side facts a plan is built from — the hook input's shape minus
  * the resume session (that arrives with the resume request, not the pane). */
 export interface PaneSpawnFacts extends SpawnPlanInput {
-  /** Absent for continuations. Only fresh starts may share a service. */
-  teamId?: string;
   /** This workspace's staged shared skills, resolved by whoever owns the
    * worktrees — asked for here, never computed here. Absent = this build has
    * no skills source and the hook input stays sparse.
@@ -209,37 +207,6 @@ export async function buildPlan(
   const { paneId } = facts;
   const owner = plugins.installed(pluginId);
   const cliVersion = await plugins.cliVersion(entry.id);
-  const shared = entry.hooks["service.plan"];
-  // A shared server has no per-pane caller identity. Decide before even
-  // asking for MCP access, staging files or minting a pane credential.
-  if (
-    variant.kind === "spawn" && facts.teamId && !facts.target && !facts.yolo &&
-    owner?.source === "builtin" && shared
-  ) {
-    const client = await shared({ cwd: facts.cwd, ...(cliVersion ? { cliVersion } : {}) });
-    if (client) {
-      const grants = owner.manifest.capabilities;
-      if (!execCovers(grants, entry.detect.bin) || !execCovers(grants, client.service.command)) {
-        throw new Error(`${pluginId}: shared launch requires exec grants for both commands`);
-      }
-      return {
-        plan: {
-          command: entry.detect.bin,
-          args: client.args ?? [],
-          env: [],
-          ...(client.envDefaults?.length ? { envDefaults: client.envDefaults } : {}),
-          service: {
-            ...client.service,
-            plugin: pluginId,
-            workspace: facts.workspace.instance,
-            team: facts.teamId,
-          },
-          unconnected: { cause: "shared-service" },
-        },
-        deliver: async () => {},
-      };
-    }
-  }
   const output: SpawnPlanOutput = {
     // Prefilled with the detected command; a hook may override (null = the
     // user's shell).
@@ -463,6 +430,36 @@ export async function buildPlan(
         ? { cause: "pane-dir-failed", error: paneDir.error }
         : { cause: "bridge-down" };
   }
+  // The client is a normal authenticated terminal. Neither the host
+  // bridge nor the client's MCP environment is inherited by the service.
+  let service: SpawnPlan["service"];
+  const connect = entry.hooks["service.connect"];
+  if (!facts.target && !facts.yolo && !unconnected &&
+      owner?.source === "builtin" && connect) {
+    const client = await connect(base, output);
+    if (client) {
+      const grants = owner.manifest.capabilities;
+      const command = client.command ?? output.command;
+      if (!command || !execCovers(grants, command) || !execCovers(grants, client.service.command)) {
+        throw new Error(`${pluginId}: shared launch requires exec grants for both commands`);
+      }
+      if (client.clientBridgeEnv) {
+        const name = client.clientBridgeEnv;
+        if (!/^[A-Z][A-Z0-9_]*$/.test(name) || !name.endsWith("_BRIDGE") || name === BRIDGE_ENV) {
+          throw new Error(`${pluginId}: invalid client bridge variable`);
+        }
+        bridge.push([name, bridge[0][1]]);
+      }
+      service = {
+        ...client.service,
+        plugin: pluginId,
+      };
+      output.command = command;
+      output.args = client.args ?? output.args;
+      output.env = client.env ?? output.env;
+      output.envDefaults = client.envDefaults ?? output.envDefaults;
+    }
+  }
   const env = paneEnv(entry.id, mcpEnv, output.env, bridge);
   // Only a fork's surgery leaves scaffolding: a spawn or resume that declared
   // some is ignored. The removal is the lifecycle's, made as the plugin, held
@@ -480,6 +477,7 @@ export async function buildPlan(
   return {
     plan: {
       command: output.command,
+      ...(service && { service }),
       args: output.args,
       env,
       ...(output.envDefaults?.length ? { envDefaults: output.envDefaults } : {}),
