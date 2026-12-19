@@ -450,3 +450,35 @@ describe("scanAgentHistories", () => {
     expect(said).toBeUndefined();
   });
 });
+
+describe("shared store upgrade", () => {
+  const source = (complete: boolean) => ({
+    agentId: "base",
+    aliases: ["second"],
+    history: history({ listing: async () => ({ stubs: [stub("a")], complete }) }),
+  });
+
+  it("re-reads conflicts even at the same stamp and skips the first prune", async () => {
+    const { mock } = ops([{ reference: "/s/a", mtime: 5, size: 10 }]);
+    const merge = vi.fn<NonNullable<ScanIndexOps["merge"]>>()
+      .mockResolvedValueOnce({ status: "conflicts", ids: ["a"] })
+      .mockResolvedValueOnce({ status: "merged", backup: "copy.sqlite" });
+    await scanAgentHistories([source(true)], { ...mock, merge });
+    expect(merge).toHaveBeenLastCalledWith("base", "second", [
+      expect.objectContaining({ sessionId: "a", content: "content of /s/a" }),
+    ]);
+    expect(mock.upsert).not.toHaveBeenCalled();
+    expect(mock.prune).not.toHaveBeenCalled();
+  });
+
+  it("leaves a conflicting store alone on incomplete enumeration", async () => {
+    const { mock } = ops([]);
+    await scanAgentHistories([source(false)], {
+      ...mock,
+      merge: async () => ({ status: "conflicts", ids: ["a"] }),
+    });
+    expect(mock.refs).not.toHaveBeenCalled();
+    expect(mock.upsert).not.toHaveBeenCalled();
+    expect(mock.prune).not.toHaveBeenCalled();
+  });
+});

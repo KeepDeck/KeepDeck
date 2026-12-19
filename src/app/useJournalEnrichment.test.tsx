@@ -13,7 +13,7 @@ vi.mock("../ipc/log", () => ({
   log: { warn: (_tag: string, msg: string) => ipc.lookupWarns.push(msg) },
 }));
 
-import { useJournalEnrichment, type RowKey } from "./useJournalEnrichment";
+import { lookupJournalKeys, useJournalEnrichment, type RowKey } from "./useJournalEnrichment";
 import { rowKeyOf } from "../domain/journal/sessionRow";
 import { joinJournalRow } from "../domain/journal";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -651,4 +651,14 @@ describe("useJournalEnrichment", () => {
     expect(after.read).toEqual({ source: "index", reference: "/store/s-1" });
     expect(after.status).toBeNull();
   });
+});
+
+it("looks up a shared session once and routes reordered answers to both clients", async () => {
+  const base = { agent: "base", sessionId: "a" };
+  const sibling = { ...base, agent: "second" };
+  const other = { ...base, agent: "other" };
+  ipc.indexLookup.mockResolvedValueOnce([ans(other, "absent"), ans(base, "hit")]);
+  const answers = await lookupJournalKeys([sibling, base, other], (id) => id === "second" ? "base" : id);
+  expect(ipc.indexLookup).toHaveBeenLastCalledWith([base, other]);
+  expect(answers).toEqual([ans(other, "absent"), ans(sibling, "hit"), ans(base, "hit")]);
 });

@@ -1,3 +1,4 @@
+import { historyStores } from "./historyStores";
 import { invoke } from "@tauri-apps/api/core";
 import { execRunOnce } from "../ipc/exec";
 import { pluginRpcRequest, pluginRpcStop } from "../ipc/rpc";
@@ -766,6 +767,7 @@ export function createPluginManager(
 
   /** Built-in plugins' categories, recorded at install — `isEnabled(id)` is a
    * narrow port and needs the category to resolve the default policy. */
+  let stores = historyStores([]);
   const builtinCategories = new Map<string, PluginCategory>();
 
   // ----------------------------------------------------- external discovery
@@ -880,6 +882,9 @@ export function createPluginManager(
       // default policy before the file was read.
       await initSettings();
       const builtins = await discovery;
+      // Resolve identity before activation. A missing binary does not
+      // revoke its old history or make the remaining client a new store.
+      stores = historyStores(builtins.flatMap(({ manifest }) => manifest.contributes.agents ?? []));
       for (const install of builtins) {
         builtinCategories.set(install.manifest.id, install.manifest.category);
         await applyBuiltinDownloadMigrations(
@@ -1119,6 +1124,7 @@ export function createPluginManager(
 
   return {
     pluginRegistries,
+    historyStores: () => stores,
     wireDeckAccess,
     wireDeckUi,
     revealPluginDockTab,

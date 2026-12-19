@@ -400,3 +400,17 @@ describe("composeSessionList — the workspace's records from elsewhere", () => 
     expect(composed.otherLane.total).toBe(3);
   });
 });
+
+it("folds a shared index hit into its original client binding, keeping independent stores", () => {
+  const result = compose({
+    storeId: (id) => id === "second" ? "base" : id,
+    records: [record({ agent: "second" })],
+    workspaceHits: [
+      hit({ agent: "base", sessionId: "s-1", mtime: T0 }),
+      hit({ agent: "other", sessionId: "s-1", mtime: T0 }),
+    ],
+    workspaceTotal: 2,
+  });
+  expect(result.listCount).toEqual({ shown: 2, total: 2 });
+  expect(result.workspaceLane.rows.map((row) => row.handle.agent)).toEqual(["second", "other"]);
+});

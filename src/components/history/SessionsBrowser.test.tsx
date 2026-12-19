@@ -231,6 +231,23 @@ describe("SessionsBrowser", () => {
       ),
     );
 
+  it("continues an unbound hit through the installed client of a shared store", async () => {
+    const onResume = vi.fn();
+    const onFork = vi.fn();
+    const shared = api([hit({ agent: "base" })]);
+    shared.storeId = (id) => id === "second" ? "base" : id;
+    await act(async () => root.render(createElement(SessionsBrowser, {
+      team: null, api: shared, ready: true, rows: [], otherRecords: NO_RECORDS,
+      agents: [{ ...CAPABLE_AGENT, id: "second" }], onResume, onFork,
+    })));
+    for (const [action, callback] of [["resume", onResume], ["fork", onFork]] as const) {
+      act(() => present(document.querySelector<HTMLButtonElement>(`.history__${action}`), action).click());
+      expect(callback).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ agent: "second", sessionId: "u-1" }),
+      );
+    }
+  });
+
   it("declares the index need on mount, searches as you type, and hands resume/fork the record", async () => {
     const a = api([hit()]);
     const onResume = vi.fn();

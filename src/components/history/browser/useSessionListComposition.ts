@@ -27,6 +27,28 @@ export function useSessionListComposition({
   rows,
   otherRecords,
 }: SessionListCompositionInput) {
+  // Unbound hits carry a store key. Choose an installed reader for the
+  // UI and continuation, keeping the original binding on content matches.
+  const hits = useMemo(() => {
+    const storeId = api.storeId ?? ((id: string) => id);
+    const readers = new Map<string, string>();
+    for (const { id, installed } of agents) {
+      if (!installed) continue;
+      const store = storeId(id);
+      if (id === store || !readers.has(store)) readers.set(store, id);
+    }
+    const bindings = new Map<string, string>();
+    for (const { agent, sessionId } of [...rows, ...otherRecords]) {
+      const key = rowKeyOf({ agent: storeId(agent), sessionId });
+      if (!bindings.has(key)) bindings.set(key, agent);
+    }
+    const project = (hit: SessionsBrowserApi["workspace"]["hits"][number]) => {
+      const agent = bindings.get(rowKeyOf(hit)) ?? readers.get(hit.agent) ?? hit.agent;
+      return agent === hit.agent ? hit : { ...hit, agent };
+    };
+    return { workspace: api.workspace.hits.map(project), other: api.other.hits.map(project) };
+  }, [agents, rows, otherRecords, api.storeId, api.workspace.hits, api.other.hits]);
+
   // The list's composition lives in the domain (`composeSessionList`)
   // — one entry point owning the query predicate, the union, the dedup,
   // the time axis AND the counters (numerator the drawn rows,
@@ -40,14 +62,15 @@ export function useSessionListComposition({
   const composed = useMemo(
     () =>
       composeSessionList({
+        storeId: api.storeId,
         records: rows,
         otherRecords,
         query: api.query.trim(),
         entries: api.enrichment.entries,
         agentLabel: (agentId) => agents.find((a) => a.id === agentId)?.label,
         answerMayChange: api.scanning || api.enrichment.pending,
-        workspaceHits: api.workspace.hits.map(rowOfHit),
-        otherHits: api.other.hits.map(rowOfHit),
+        workspaceHits: hits.workspace.map(rowOfHit),
+        otherHits: hits.other.map(rowOfHit),
         workspaceTotal: api.workspace.total,
         otherTotal: api.other.total,
       }),
@@ -61,8 +84,8 @@ export function useSessionListComposition({
       api.enrichment.entries,
       api.enrichment.pending,
       api.scanning,
-      api.workspace.hits,
-      api.other.hits,
+      hits,
+      api.storeId,
       api.workspace.total,
       api.other.total,
       agents,
@@ -103,8 +126,8 @@ export function useSessionListComposition({
   const answerMutable = api.scanning || api.enrichment.pending;
   const sources = useMemo(() => {
     const hitByKey = new Map<string, unknown>();
-    for (const h of api.workspace.hits) hitByKey.set(rowKeyOf(h), h);
-    for (const h of api.other.hits) hitByKey.set(rowKeyOf(h), h);
+    for (const h of hits.workspace) hitByKey.set(rowKeyOf(h), h);
+    for (const h of hits.other) hitByKey.set(rowKeyOf(h), h);
     const recordByKey = new Map([...rows, ...otherRecords].map((r) => [rowKeyOf(r), r]));
     const entries = api.enrichment.entries;
     const sourceOfKey = (key: string): unknown =>
@@ -117,7 +140,7 @@ export function useSessionListComposition({
     // The hits arrays and entries are the engines'/table's own state:
     // a new page or a landed answer is a new reference — exactly when
     // the source map SHOULD rebuild.
-  }, [rows, otherRecords, api.workspace.hits, api.other.hits, api.enrichment.entries, answerMutable]);
+  }, [rows, otherRecords, hits, api.enrichment.entries, answerMutable]);
   const workspaceRows = useMemo(
     () => workspaceRowsAll.map((row) => stabilize(row, sources.sourceOfKey(rowKeyOf(row)))),
     [workspaceRowsAll, sources],

@@ -33,6 +33,7 @@
           },
           {
             "id": "session.history",
+            "parameters": { "storeId": "opencode" },
             "label": "Session history",
             "group": "sessions"
           },

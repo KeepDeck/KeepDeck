@@ -1,3 +1,4 @@
+import { historyStores } from "./historyStores";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentHistory } from "@keepdeck/plugin-api";
 import { createSessionIndexManager } from "./sessionIndexManager";
@@ -469,5 +470,35 @@ describe("sessionIndexManager locateTranscript", () => {
     await flush();
     manager.dispose();
     await expect(pending).resolves.toBeNull();
+  });
+});
+
+describe("shared history", () => {
+  const stores = historyStores(["base", "second"].map((id) => ({
+    id, features: [{ id: "session.history", label: "History", parameters: { storeId: "base" } }],
+  })));
+  const client = (id: string) => ({ entry: { id, history: history(id) } });
+
+  it("picks one reader, shares freshness and invalidation and works with the alias alone", async () => {
+    const { registry, set } = fakeRegistry([client("second"), client("base")]);
+    const manager = createSessionIndexManager(registry, { stores: () => stores });
+    manager.ensureFresh("second");
+    await flush();
+    expect(sourcesOf(0)).toEqual([{ agentId: "base", history: history("base"), aliases: ["second"] }]);
+    manager.ensureFresh("base");
+    expect(scans.scanAgentHistories).toHaveBeenCalledTimes(1);
+    set([client("second")]);
+    manager.invalidate("second");
+    manager.ensureFresh("base");
+    expect(sourcesOf(1)).toEqual([{ agentId: "base", history: history("second"), aliases: ["second"] }]);
+    manager.dispose();
+  });
+
+  it("requires the owner to opt in and never groups unrelated stores by session id", () => {
+    const lone = historyStores([{
+      id: "second", features: [{ id: "session.history", label: "History", parameters: { storeId: "base" } }],
+    }]);
+    expect(lone.storeId("second")).toBe("second");
+    expect(stores.storeId("other")).toBe("other");
   });
 });

@@ -166,6 +166,7 @@ export function useAgentDialog(
   blockedPanes: Record<string, string>,
   /** Where a confirmed dialog goes — the "+ Team" and "Add member" doors. */
   agentDoors: AgentDoors,
+  storeId: (agent: string) => string = (agent) => agent,
 ) {
   const [dialog, setDialog] = useState<AgentDialogSpec | null>(null);
   /** The open "create anyway?" question, if one is standing. */
@@ -385,11 +386,12 @@ export function useAgentDialog(
     limit: number,
     offset: number,
   ): Promise<Page<SessionPickRow>> => {
-    const page = await indexSearch(query, limit, offset, agent);
+    const page = await indexSearch(query, limit, offset, storeId(agent));
     const journal = deckRef.current.journal.records;
     return {
       rows: page.hits.map((hit) => {
-        const handle = handleFromHit(hit);
+        // The index key says where to search. The picker owns which CLI to launch.
+        const handle = handleFromHit({ ...hit, agent });
         const ranYolo = dialog ? recordedYolo(journal, handle, dialog.workspace.id) : undefined;
         return { handle, mtime: hit.mtime, ...(ranYolo !== undefined && { ranYolo }) };
       }),
@@ -408,8 +410,9 @@ export function useAgentDialog(
         deckRef.current.workspaces,
         session,
         (paneId) => paneId in blockedPanes,
+        storeId,
       )?.reads ?? null,
-    [blockedPanes],
+    [blockedPanes, storeId],
   );
 
   /**

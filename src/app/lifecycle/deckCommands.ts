@@ -111,6 +111,7 @@ export function createDeckCommands(
   writes: DeckWrites,
   doors: RosterDoors,
   ports: {
+    storeId?(agent: string): string;
     /** Whether a pane the person suspends goes to the tray: where they keep
      * suspended agents, read at each suspend. */
     suspendedToTray(paneId: string): boolean;
@@ -188,7 +189,7 @@ export function createDeckCommands(
     for (const member of members) {
       const resumes = member.draft.session;
       const deck = on.getSnapshot().workspaces.map((other) => (other.id === ws.id ? prospective : other));
-      if (resumes && sessionClaimant(deck, { agent: member.draft.agentType, sessionId: resumes.id }, () => false)) {
+      if (resumes && sessionClaimant(deck, { agent: member.draft.agentType, sessionId: resumes.id }, () => false, ports.storeId)) {
         return { kind: "sessionHeld" };
       }
       prospective = { ...prospective, panes: [...prospective.panes, paneOf(member, teamId)] };

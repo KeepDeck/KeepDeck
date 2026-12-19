@@ -44,6 +44,7 @@ export interface ComposedLane {
 }
 
 export interface ComposeSessionListInput {
+  storeId?(agent: string): string;
   /** The workspace's journal records (newest binding first). */
   records: SessionRecord[];
   /** Journal records that belong in the OTHER lane — recorded here, but
@@ -122,13 +123,21 @@ export function composeSessionList(
         answerMayChange,
       ),
     );
-  const journalFiltered = records.filter((record) =>
-    journalRecordMatches(record, query),
-  );
+  // Binding metadata and enrichment stay keyed by client. Only the
+  // conversation's membership in the list is shared between clients.
+  const keyOf = ({ agent, sessionId }: { agent: string; sessionId: string }) =>
+    rowKeyOf({ agent: input.storeId?.(agent) ?? agent, sessionId });
+  const journalKeys = new Set<string>();
+  const visible = (record: SessionRecord) => {
+    if (!journalRecordMatches(record, query)) return false;
+    const key = keyOf(record);
+    if (journalKeys.has(key)) return false;
+    journalKeys.add(key);
+    return true;
+  };
+  const journalFiltered = records.filter(visible);
   const journalPart = journalFiltered.map(joined);
-  const otherJournalFiltered = otherRecords.filter((record) =>
-    journalRecordMatches(record, query),
-  );
+  const otherJournalFiltered = otherRecords.filter(visible);
   const otherJournalPart = otherJournalFiltered.map(joined);
 
   // The VISIBLE journal keys — the dedup base for BOTH index halves: an
@@ -136,12 +145,11 @@ export function composeSessionList(
   // binding FACT, wherever its (possibly EMPTY) cwd falls. Visible, not
   // full: a journal row the query hid (its match is content-only) must
   // still be findable through its index hit, not vanish from the list.
-  const journalKeys = new Set([...journalFiltered, ...otherJournalFiltered].map(rowKeyOf));
 
   const workspaceKept = workspaceHits.filter(
-    (hit) => !journalKeys.has(rowKeyOf(hit)),
+    (hit) => !journalKeys.has(keyOf(hit)),
   );
-  const otherKept = otherHits.filter((hit) => !journalKeys.has(rowKeyOf(hit)));
+  const otherKept = otherHits.filter((hit) => !journalKeys.has(keyOf(hit)));
 
   // ── ONE axis for the workspace lane ───────────────────────────────
   // The conversation's last move (the row's `when` — index mtime where

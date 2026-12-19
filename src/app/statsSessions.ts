@@ -9,12 +9,13 @@ import type { StatsSessions } from "./useStatsView";
  * holds any longer (it closed while the row was on screen) opens nothing.
  */
 export function createStatsSessions(deps: {
+  storeId?(agent: string): string;
   workspaces(): readonly { id: string; panes: Pane[] }[];
   blocked(paneId: string): boolean;
   closeStats(): void;
   showPane(wsId: string, paneId: string): void;
 }): StatsSessions {
-  const claimantOf = (session: SessionClaimKey) => sessionClaimant(deps.workspaces(), session, deps.blocked);
+  const claimantOf = (session: SessionClaimKey) => sessionClaimant(deps.workspaces(), session, deps.blocked, deps.storeId);
   return {
     held: (session) => claimantOf(session) !== null,
     reveal: (session) => {

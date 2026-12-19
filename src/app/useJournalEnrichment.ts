@@ -15,6 +15,25 @@ export type RowKey = IndexLookupKey;
  * for nothing. */
 const NO_INVALIDATION: ReadonlySet<string> = new Set();
 
+/** Ask once per store key, then route the answer back to every original
+ * journal key. Rust rejects duplicate keys, and answers may be reordered. */
+export function lookupJournalKeys(keys: RowKey[], storeId?: (agent: string) => string) {
+  if (!storeId) return indexLookup(keys);
+  const stores = new Map<string, RowKey>();
+  const clients = new Map<string, RowKey[]>();
+  for (const key of keys) {
+    const store = { ...key, agent: storeId(key.agent) };
+    const id = rowKeyOf(store);
+    stores.set(id, store);
+    clients.set(id, [...(clients.get(id) ?? []), key]);
+  }
+  return indexLookup([...stores.values()]).then((answers) =>
+    answers.flatMap((answer) =>
+      (clients.get(rowKeyOf(answer)) ?? []).map(({ agent }) => ({ ...answer, agent })),
+    ),
+  );
+}
+
 /**
  * The journal rows' shared enrichment table — the answer side of the
  * browser seam's join with the session index.
@@ -66,6 +85,7 @@ export function useJournalEnrichment(
    * each new identity purges its keys from the table, and the ask in
    * the same effect run re-covers them (rowKeyOf format). */
   invalidated: ReadonlySet<string> = NO_INVALIDATION,
+  storeId?: (agent: string) => string,
 ): {
   entries: ReadonlyMap<string, JoinEntry>;
   /** The table may still change: an ask is in flight, or the index has
@@ -305,14 +325,14 @@ export function useJournalEnrichment(
       }
     };
 
-    void indexLookup(ask).then(
+    void lookupJournalKeys(ask, storeId).then(
       (answers) => landed(answers, false),
       (e: unknown) => {
         log.warn("web:history", `journal join lookup failed: ${errorMessage(e)}`);
         landed(null, true);
       },
     );
-  }, [revision, scanning, declaredTick, chaseTick, invalidated]);
+  }, [revision, scanning, declaredTick, chaseTick, invalidated, storeId]);
 
   return {
     entries,

@@ -38,6 +38,7 @@ export interface LaneApi {
  * each browser — membership in the query made them workspace-shaped BY
  * DESIGN. */
 export interface BrowserSharedSeam {
+  storeId?(agent: string): string;
   /** Scan in flight — witnesses: SessionsBrowser.test's busy-sign rows.
    * (One freshness lifecycle with revision/enrichment below.) */
   scanning: boolean;
@@ -75,6 +76,7 @@ export interface BrowserSharedSeam {
 }
 
 export interface SessionsBrowserApi {
+  storeId?(agent: string): string;
   /** The WORKSPACE lane: index hits from the workspace's OWN folders —
    * the list draws it first; belonging outranks time. */
   workspace: LaneApi;
@@ -138,6 +140,7 @@ export function useBrowserSharedSeam(): BrowserSharedSeam {
     index.revision,
     index.scanning,
     index.invalidated,
+    sessionIndex.storeId,
   );
   const ensureFresh = useCallback(
     (agent?: string) => sessionIndex.ensureFresh(agent),
@@ -145,16 +148,17 @@ export function useBrowserSharedSeam(): BrowserSharedSeam {
   );
   const transcript = useCallback(
     async (agent: string, ref: string, offset: number, limit: number) => {
-      const contribution = plugins.pluginRegistries.agents
-        .list()
-        .find((c) => c.entry.id === agent);
-      const history = contribution?.entry.history;
+      const agents = plugins.pluginRegistries.agents.list();
+      const history = agents.find((c) => c.entry.id === agent)?.entry.history ??
+        agents.find(({ entry }) => entry.history &&
+          sessionIndex.storeId(entry.id) === sessionIndex.storeId(agent))?.entry.history;
       if (!history) return { entries: [] };
       return readTranscriptPage(history, ref, { offset, limit });
     },
-    [plugins],
+    [plugins, sessionIndex],
   );
   return {
+    storeId: sessionIndex.storeId,
     scanning: index.scanning,
     revision: index.revision,
     enrichment,
@@ -290,6 +294,7 @@ export function useSessionsBrowser(
     query: workspace.query,
     firstPagePending: workspace.firstPagePending || other.firstPagePending,
     scanning,
+    storeId: shared.storeId,
     enrichment: shared.enrichment,
     search,
     ensureFresh: shared.ensureFresh,
