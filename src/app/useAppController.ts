@@ -155,7 +155,7 @@ export function useAppController(runtime: AppRuntime) {
     onForkFailed: (message) => pushAlert("Could not fork the session", message),
     onCreateFailed: (message) => pushAlert("Could not add the agent", message),
     onTeamFailed: (message) => pushAlert("Could not start the team", message),
-  }, runView.blocked, runtime.agentDoors);
+  }, runView.blocked, runtime.agentDoors, runtime.sessionIndex.storeId);
   const closeFlow = useAppCloseFlow(runtime, deck, runView.blocked, pushAlert);
   const archiveFlow = useArchiveFlow({
     workspaces: deck.workspaces,
@@ -399,6 +399,7 @@ export function useAppController(runtime: AppRuntime) {
     [deck.journal.records, deck.workspaces],
   );
   const statsSessions = createStatsSessions({
+    storeId: runtime.sessionIndex.storeId,
     workspaces: () => deck.workspaces,
     blocked: (paneId) => paneId in runView.blocked,
     closeStats: modal.closeStats,

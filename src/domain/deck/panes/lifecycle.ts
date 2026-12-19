@@ -196,17 +196,18 @@ export function paneBlock(
  * [`idleReadsAsStopped`] takes it: such a pane is staying down whatever its
  * own marker says.
  */
-/** What names a session to [`sessionClaimant`]: its agent and its id. */
+/** What names a session to [`sessionClaimant`]: its history store and its id. */
 export type SessionClaimKey = { agent: string; sessionId: string };
 
 export function sessionClaimant(
   workspaces: readonly { id: string; panes: Pane[] }[],
   session: SessionClaimKey,
   blocked: (paneId: string) => boolean,
+  storeId: (agent: string) => string = (agent) => agent,
 ): { wsId: string; pane: Pane; reads: "running" | "stopped" } | null {
   for (const ws of workspaces) {
     for (const pane of ws.panes) {
-      if (pane.agentType !== session.agent || pane.session?.id !== session.sessionId) continue;
+      if (pane.session?.id !== session.sessionId || storeId(pane.agentType) !== storeId(session.agent)) continue;
       // "Stopped" only for a pane STAYING down: one on its way up will be
       // running in a moment, and sending the user to resume it there points at
       // a card with no button.

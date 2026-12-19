@@ -324,6 +324,7 @@ export interface FirstSizePort {
 /** Where a recorded session's transcript file is, when the journal never
  * learned it — the session index's answer. */
 export interface TranscriptLocatorPort {
+  storeId?(agent: string): string;
   locateTranscript(agent: string, sessionId: string): Promise<string | null>;
 }
 

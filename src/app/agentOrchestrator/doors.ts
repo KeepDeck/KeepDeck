@@ -148,7 +148,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
    * the one a fork of it stands right after — or none: a conversation no
    * member of that team holds. The arrangement checks the member again. */
   function holderOn(ws: Workspace, team: string, record: SessionHandle): string | undefined {
-    const holder = sessionClaimant([ws], { agent: record.agent, sessionId: record.sessionId }, () => false);
+    const holder = sessionClaimant([ws], { agent: record.agent, sessionId: record.sessionId }, () => false, deps.transcripts.storeId);
     return holder?.pane.team.teamId === team ? holder.pane.id : undefined;
   }
 

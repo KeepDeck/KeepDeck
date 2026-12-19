@@ -354,6 +354,13 @@ describe("sessionClaimant", () => {
   const S1 = { agent: "claude", sessionId: "s-1" };
   const free = () => false;
 
+  it("recognizes the same session through another client of a shared store", () => {
+    const holder: Pane = { id: "p", agentType: "base", team: ON_ROOT, session: { id: "s", boundAt: "t" } };
+    const store = (id: string) => id === "second" ? "base" : id;
+    expect(sessionClaimant(decks([holder]), { agent: "second", sessionId: "s" }, free, store)?.pane).toBe(holder);
+    expect(sessionClaimant(decks([holder]), { agent: "other", sessionId: "s" }, free, store)).toBeNull();
+  });
+
   it("says nothing when no pane holds the session", () => {
     expect(sessionClaimant(decks([{ id: "p1", agentType: "claude", team: ON_ROOT }]), S1, free)).toBeNull();
   });
