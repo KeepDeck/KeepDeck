@@ -6,7 +6,13 @@ use super::super::block::{count_line, Block, Counted};
 use super::super::line::{layout_until, LinePrefix, Shape};
 use super::super::pack::Unpacked;
 use super::{body, clipped_end, LineStore, Need, Window};
-use crate::Row;
+use crate::{LineNo, Row, RowId};
+
+/// A row in one held fragment, or the offset left after passing it.
+pub(super) enum FragmentRow {
+    At { index: usize, sub: u32 },
+    Past { remaining: u64 },
+}
 
 /// The rows of one block's held lines at one width.
 pub(super) struct LinesAt<'a> {
@@ -137,21 +143,24 @@ impl LineStore {
         Ok(rows)
     }
 
-    /// `block`'s held rows at `width`: its own count at the store's width,
-    /// the count kept at another — or, not counted at it, counted now.
-    fn block_rows(&self, block: &Block, width: usize) -> Result<u64, Need> {
+    /// The count available without walking lines. At the store's width
+    /// the caller must first rule out a deferred trim on this fragment.
+    fn known_rows(&self, block: &Block, width: usize) -> Option<u64> {
         if width == self.width {
-            return Ok(block.rows);
+            return Some(block.rows);
         }
         if let Some(rows) = block.counted(width) {
-            return Ok(rows);
+            return Some(rows);
         }
-        if let Some(max_cells) = block.simple_max_cells() {
-            if width >= max_cells as usize {
-                return Ok((block.end - block.front) as u64);
-            }
+        let max_cells = block.simple_max_cells()?;
+        (width >= max_cells as usize).then_some((block.end - block.front) as u64)
+    }
+
+    fn block_rows(&self, block: &Block, width: usize) -> Result<u64, Need> {
+        match self.known_rows(block, width) {
+            Some(rows) => Ok(rows),
+            None => self.count_block(block, width),
         }
-        self.count_block(block, width)
     }
 
     /// `block`'s held lines, each with its rows at `width`: the headers'
@@ -191,47 +200,68 @@ impl LineStore {
         })
     }
 
-    /// The block and line holding held row `row` at `width` (below
-    /// `rows_at(width)`), and the row's place in its line.
-    fn locate(&self, mut row: u64, width: usize) -> Result<(usize, usize, u32), Need> {
-        if width == self.width {
+    /// Locate `row` relative to the first held line of fragment `at`.
+    /// Only the head itself depends on its deferred trim.
+    pub(super) fn locate_in(
+        &self,
+        at: usize,
+        mut row: u64,
+        width: usize,
+    ) -> Result<FragmentRow, Need> {
+        let block = &self.blocks[at];
+        if at == 0 && width == self.width {
             if let Some(need) = self.trimmed_need() {
                 return Err(need);
             }
         }
-        let own = width == self.width;
-        for (at, block) in self.blocks.iter().enumerate() {
-            if let Some(max_cells) = block.simple_max_cells() {
-                let known = if own {
-                    Some(block.rows)
-                } else if width >= max_cells as usize {
-                    Some((block.end - block.front) as u64)
-                } else {
-                    block.counted(width)
-                };
-                if let Some(rows) = known {
-                    if row >= rows {
-                        row -= rows;
-                        continue;
-                    }
-                }
-            } else if own {
-                if row >= block.rows {
-                    row -= block.rows;
-                    continue;
-                }
-            } else if let Some(rows) = block.counted(width) {
-                if row >= rows {
-                    row -= rows;
-                    continue;
-                }
+        if let Some(rows) = self.known_rows(block, width) {
+            if row >= rows {
+                return Ok(FragmentRow::Past {
+                    remaining: row - rows,
+                });
             }
-            for (index, rows) in self.lines_at(block, width)? {
-                let rows = u64::from(rows);
-                if row < rows {
-                    return Ok((at, index, row as u32));
-                }
-                row -= rows;
+        }
+        for (index, rows) in self.lines_at(block, width)? {
+            let rows = u64::from(rows);
+            if row < rows {
+                return Ok(FragmentRow::At {
+                    index,
+                    sub: row as u32,
+                });
+            }
+            row -= rows;
+        }
+        Ok(FragmentRow::Past { remaining: row })
+    }
+
+    /// Offset in the held fragment, clamping an oversized sub-row to the
+    /// line's last row. A line outside the fragment needs no geometry.
+    pub(super) fn offset_in(
+        &self,
+        block: &Block,
+        id: RowId,
+        width: usize,
+    ) -> Result<Option<u64>, Need> {
+        if !(block.number(block.front)..block.end_number()).contains(&id.line.0) {
+            return Ok(None);
+        }
+        let mut offset = 0;
+        for (index, rows) in self.lines_at(block, width)? {
+            if block.number(index) == id.line.0 {
+                return Ok(Some(offset + u64::from(id.sub.min(rows - 1))));
+            }
+            offset += u64::from(rows);
+        }
+        Ok(None)
+    }
+
+    /// The block and line holding held row `row` at `width` (below
+    /// `rows_at(width)`), and the row's place in its line.
+    fn locate(&self, mut row: u64, width: usize) -> Result<(usize, usize, u32), Need> {
+        for at in 0..self.blocks.len() {
+            match self.locate_in(at, row, width)? {
+                FragmentRow::At { index, sub } => return Ok((at, index, sub)),
+                FragmentRow::Past { remaining } => row = remaining,
             }
         }
         panic!("held row past the store's rows")
@@ -266,22 +296,21 @@ impl LineStore {
                 return Err(need);
             }
         }
+        let id = RowId {
+            line: LineNo(line),
+            sub,
+        };
         let mut before = 0;
         for block in &self.blocks {
-            if line >= block.end_number() {
-                before += self.block_rows(block, width)?;
-                continue;
+            // A gap belongs to the first row of the next held line.
+            let first = RowId {
+                line: LineNo(block.number(block.front)),
+                sub: 0,
+            };
+            if let Some(offset) = self.offset_in(block, id.max(first), width)? {
+                return Ok(before + offset);
             }
-            for (index, rows) in self.lines_at(block, width)? {
-                let number = block.number(index);
-                if number == line {
-                    return Ok(before + u64::from(sub.min(rows - 1)));
-                }
-                if number > line {
-                    return Ok(before);
-                }
-                before += u64::from(rows);
-            }
+            before += self.block_rows(block, width)?;
         }
         Ok(before)
     }
