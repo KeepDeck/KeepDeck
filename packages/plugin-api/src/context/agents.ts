@@ -631,8 +631,21 @@ export interface SharedClientPlan {
      * The host supplies their values when starting the service. */
     inheritEnv?: string[];
     ready:
-      | { kind: "jsonLine"; field: string; passwordEnv: string }
-      | { kind: "unixSocket"; prefix: string };
+      | { kind: "jsonLine"; field: string; passwordEnv: string; probe?: "tcp" }
+      | {
+          kind: "unixSocket";
+          prefix: string;
+          /** Exchange one request and notification over the private socket. */
+          probe?: {
+            kind: "webSocket";
+            method: string;
+            /** JSON-encoded request parameters. */
+            params: string;
+            /** Required nonempty string in the matching response's result. */
+            resultField: string;
+            then: string;
+          };
+        };
     /** Prepended to the client's arguments, followed by the ready endpoint. */
     clientFlag: string;
   };

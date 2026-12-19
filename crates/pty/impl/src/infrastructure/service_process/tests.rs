@@ -1,5 +1,4 @@
-//! All children here are fixtures. The HTTP address is just a JSON string.
-//! The only socket is a fixture's listener inside the adapter's own directory.
+//! All children are fixtures. Only private sockets and local ephemeral ports.
 
 use super::*;
 use std::fs;
@@ -8,16 +7,14 @@ use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::Path;
 
 fn json() -> Readiness {
-    Readiness::JsonLine {
-        field: "location".into(),
-        password_env: "FIXTURE_PASSWORD".into(),
-    }
+    serde_json::from_str(
+        r#"{"kind":"jsonLine","field":"location","passwordEnv":"FIXTURE_PASSWORD"}"#,
+    )
+    .unwrap()
 }
 
 fn socket() -> Readiness {
-    Readiness::UnixSocket {
-        prefix: "unix://".into(),
-    }
+    serde_json::from_str(r#"{"kind":"unixSocket","prefix":"unix://"}"#).unwrap()
 }
 
 fn fixture(dir: &TempDir, script: &str, ready: &Readiness) -> Result<ServiceProcess, String> {
@@ -103,6 +100,168 @@ fn only_a_canonical_ipv4_loopback_http_address_with_a_port_is_ready() {
     }
     for line in ["{}", "null", r#"{"location":1}"#, "garbage"] {
         assert!(loopback_endpoint(line.as_bytes(), "location").is_err());
+    }
+}
+
+#[test]
+fn tcp_probe_requires_a_listener_on_the_announced_port() {
+    use socket2::{Domain, Socket, Type};
+    let dir = tempfile::tempdir().unwrap();
+    let ready: Readiness = serde_json::from_str(
+        r#"{"kind":"jsonLine","field":"location","passwordEnv":"SECRET","probe":"tcp"}"#,
+    )
+    .unwrap();
+    // Reserve the port without listening. The same announcement only
+    // becomes ready once this fixture actually accepts connections.
+    let listener = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+    listener
+        .bind(&SocketAddr::from((Ipv4Addr::LOCALHOST, 0)).into())
+        .unwrap();
+    let address = listener.local_addr().unwrap().as_socket().unwrap();
+    let script = format!(r#"echo '{{"location":"http://{address}"}}'; read -r line"#);
+    let command = service_command(
+        "/bin/sh",
+        &["-c".into(), script.clone()],
+        &[],
+        dir.path().to_str().unwrap(),
+    );
+    let err = ServiceProcess::launch(command, &ready, Duration::from_millis(150), &|| false)
+        .err()
+        .unwrap();
+    assert!(err.contains("timed out"), "{err}");
+    listener.listen(1).unwrap();
+    let service = fixture(&dir, &script, &ready).unwrap();
+    assert_eq!(service.endpoint(), format!("http://{address}"));
+    listener.set_nonblocking(true).unwrap();
+    let (mut client, _) = listener.accept().unwrap();
+    client.set_nonblocking(false).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    assert_eq!(client.read(&mut [0]).unwrap(), 0, "probe must send no data");
+}
+
+fn ws_probe() -> WebSocketProbe {
+    WebSocketProbe {
+        method: "hello".into(),
+        params: r#"{"version":2}"#.into(),
+        result_field: "version".into(),
+        then: "ack".into(),
+    }
+}
+
+#[test]
+fn socket_probe_only_acknowledges_a_matching_successful_reply() {
+    use serde_json::{json, Value};
+    use std::os::unix::net::UnixStream;
+    use tungstenite::Message;
+
+    let valid = json!({"id":1, "result":{"version":"2"}});
+    for reply in [
+        Message::text(valid.to_string()),
+        Message::text(r#"{"id":2,"result":{"version":"2"}}"#),
+        Message::text(r#"{"id":1,"error":"private","result":{"version":"2"}}"#),
+        Message::text(r#"{"id":1,"result":{}}"#),
+        Message::text(r#"{"id":1,"result":{"version":""}}"#),
+        Message::text("private invalid JSON"),
+        Message::binary(valid.to_string().into_bytes()),
+        Message::text(json!({"id":1,"result":{"version":"x".repeat(LINE_LIMIT)}}).to_string()),
+    ] {
+        let success = reply == Message::text(valid.to_string());
+        let (client, server) = UnixStream::pair().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let worker = thread::spawn(move || websocket_probe(&client, &ws_probe()));
+        let mut ws = tungstenite::accept(server).unwrap();
+        let request = ws.read().unwrap().into_text().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&request).unwrap(),
+            json!({"id":1,"method":"hello","params":{"version":2}})
+        );
+        // An oversized frame can be rejected as soon as its header arrives.
+        let oversized = reply.len() > LINE_LIMIT;
+        if let Err(error) = ws.send(reply) {
+            assert!(oversized, "{error}");
+        }
+        let outcome = worker.join().unwrap();
+        if success {
+            outcome.unwrap();
+            assert_eq!(ws.read().unwrap(), Message::text(r#"{"method":"ack"}"#));
+        } else {
+            assert!(!outcome.unwrap_err().contains("private"));
+            assert!(ws.read().is_err());
+        }
+    }
+}
+
+#[test]
+fn malformed_or_oversized_probe_settings_fail_before_upgrade() {
+    let (client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    for params in [
+        "private invalid JSON".to_owned(),
+        "x".repeat(LINE_LIMIT + 1),
+        format!(r#""{}""#, "x".repeat(LINE_LIMIT - 2)),
+    ] {
+        let probe = WebSocketProbe {
+            params,
+            ..ws_probe()
+        };
+        let error = websocket_probe(&client, &probe).unwrap_err();
+        assert!(!error.contains("private"));
+    }
+    drop(client);
+    assert_eq!(server.read(&mut [0]).unwrap(), 0);
+}
+
+#[test]
+fn stalled_upgrade_obeys_deadline_and_cancellation_and_removes_socket() {
+    let ready = Readiness::UnixSocket {
+        prefix: "unix://".into(),
+        probe: Some(ws_probe()),
+    };
+    for cancel in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let script = r#"
+            use IO::Socket::UNIX;
+            my $path = shift;
+            $path =~ s{^unix://}{};
+            my $listener = IO::Socket::UNIX->new(Local => $path, Listen => 1) or die;
+            my $peer = $listener->accept() or die;
+            open my $f, ">", "address" or die;
+            print $f $path;
+            close $f;
+            <STDIN>;
+        "#;
+        let command = service_command(
+            "/usr/bin/perl",
+            &["-e".into(), script.into()],
+            &[],
+            dir.path().to_str().unwrap(),
+        );
+        let address = dir.path().join("address");
+        let wait = if cancel {
+            START_WAIT
+        } else {
+            Duration::from_millis(500)
+        };
+        let start = Instant::now();
+        let error = ServiceProcess::launch(command, &ready, wait, &|| cancel && address.exists())
+            .err()
+            .unwrap();
+        assert!(
+            error.contains(if cancel { "cancelled" } else { "timed out" }),
+            "{error}"
+        );
+        assert!(start.elapsed() < Duration::from_secs(3));
+        let path = fs::read_to_string(address).unwrap();
+        assert!(!Path::new(&path).parent().unwrap().exists());
     }
 }
 

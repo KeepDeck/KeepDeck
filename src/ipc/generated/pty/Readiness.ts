@@ -3,4 +3,4 @@
 /**
  * A loopback URL announced on stdout, or an endpoint in a private directory.
  */
-export type Readiness = { "kind": "jsonLine", field: string, passwordEnv: string, } | { "kind": "unixSocket", prefix: string, };
+export type Readiness = { "kind": "jsonLine", field: string, passwordEnv: string, probe?: "tcp", } | { "kind": "unixSocket", prefix: string, probe?: { "kind": "webSocket", method: string, params: string, resultField: string, then: string, }, };

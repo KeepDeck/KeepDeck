@@ -1,9 +1,10 @@
 //! Blocking ownership of one service and its readiness handshake. The pool
 //! decides when to reuse or release it. Nothing here opens a pane or a PTY.
 
-use crate::domain::wire::Readiness;
+use crate::domain::wire::{Readiness, WebSocketProbe};
 use keepdeck_proc::Helper;
 use std::io::{self, BufRead, BufReader, Read};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::process::{ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, TryRecvError};
 use std::thread;
@@ -55,6 +56,7 @@ impl ServiceProcess {
             Readiness::JsonLine {
                 field,
                 password_env,
+                ..
             } => {
                 if field.is_empty() || !valid_key(password_env) {
                     return Err("invalid service readiness settings".into());
@@ -63,7 +65,7 @@ impl ServiceProcess {
                 command.env(password_env, &password).stdout(Stdio::piped());
                 client_env = Some((password_env.clone(), password));
             }
-            Readiness::UnixSocket { prefix } => {
+            Readiness::UnixSocket { prefix, .. } => {
                 let dir = socket_directory()?;
                 endpoint = format!("{prefix}{}", dir.path().join("s").display());
                 command.arg(&endpoint).stdout(Stdio::null());
@@ -84,25 +86,30 @@ impl ServiceProcess {
         };
         let deadline = Instant::now() + wait;
         match ready {
-            Readiness::JsonLine { field, .. } => {
+            Readiness::JsonLine { field, probe, .. } => {
                 let stdout = service
                     .child
                     .stdout
                     .take()
                     .ok_or("missing service stdout")?;
                 let line = first_line(stdout)?;
-                let bytes =
-                    service.until_ready(deadline, cancelled, |_| match line.try_recv() {
-                        Ok(bytes) => bytes.map(Some),
-                        Err(TryRecvError::Empty) => Ok(None),
-                        Err(TryRecvError::Disconnected) => Err("service reader stopped".into()),
+                let bytes = service.until_ready(deadline, cancelled, |_| received(&line))?;
+                let address = loopback_endpoint(&bytes, field)?;
+                if probe.is_some() {
+                    service.until_ready(deadline, cancelled, |_| {
+                        connected(TcpStream::connect_timeout(&address, POLL))
                     })?;
-                service.endpoint = loopback_endpoint(&bytes, field)?;
+                }
+                service.endpoint = format!("http://{address}");
             }
-            Readiness::UnixSocket { prefix } => {
-                service.until_ready(deadline, cancelled, |service| {
-                    socket_ready(&service.endpoint[prefix.len()..])
-                })?;
+            Readiness::UnixSocket { prefix, probe } => {
+                if let Some(probe) = probe {
+                    service.probe_socket(prefix, probe, deadline, cancelled)?;
+                } else {
+                    service.until_ready(deadline, cancelled, |service| {
+                        socket_ready(&service.endpoint[prefix.len()..])
+                    })?;
+                }
             }
         }
         check_cancelled(cancelled)?;
@@ -123,15 +130,67 @@ impl ServiceProcess {
             if !self.alive() {
                 return Err("service exited before readiness".into());
             }
-            if let Some(result) = check(self)? {
-                return Ok(result);
-            }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Err("timed out waiting for service readiness".into());
             }
+            if let Some(result) = check(self)? {
+                return Ok(result);
+            }
             thread::sleep(POLL.min(left));
         }
+    }
+
+    #[cfg(unix)]
+    fn probe_socket(
+        &mut self,
+        prefix: &str,
+        probe: &WebSocketProbe,
+        deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), String> {
+        use socket2::{Domain, SockAddr, Socket, Type};
+        use std::os::unix::net::UnixStream;
+        let address = SockAddr::unix(&self.endpoint[prefix.len()..])
+            .map_err(|_| "invalid service socket address")?;
+        let stream = self.until_ready(deadline, cancelled, |service| {
+            if socket_ready(&service.endpoint[prefix.len()..])?.is_none() {
+                return Ok(None);
+            }
+            let socket = Socket::new(Domain::UNIX, Type::STREAM, None)
+                .map_err(|_| "could not create service socket")?;
+            connected(
+                socket
+                    .connect_timeout(&address, POLL)
+                    .map(|_| UnixStream::from(std::os::fd::OwnedFd::from(socket))),
+            )
+        })?;
+        // One deadline covers connect, upgrade and both messages. Interrupt
+        // blocked I/O before joining the worker, even on cancellation.
+        thread::scope(|scope| {
+            let (send, receive) = mpsc::channel();
+            let stream = &stream;
+            thread::Builder::new()
+                .name("service-probe".into())
+                .spawn_scoped(scope, move || {
+                    let _ = send.send(websocket_probe(stream, probe));
+                })
+                .map_err(|_| "could not start service probe")?;
+            let result = self.until_ready(deadline, cancelled, |_| received(&receive));
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+            result
+        })
+    }
+
+    #[cfg(not(unix))]
+    fn probe_socket(
+        &mut self,
+        _: &str,
+        _: &WebSocketProbe,
+        _: Instant,
+        _: &dyn Fn() -> bool,
+    ) -> Result<(), String> {
+        unreachable!("socket_directory rejects Unix sockets before spawn")
     }
 
     pub(crate) fn alive(&mut self) -> bool {
@@ -242,7 +301,85 @@ fn first_line(stdout: ChildStdout) -> Result<mpsc::Receiver<Result<Vec<u8>, Stri
     Ok(receive)
 }
 
-fn loopback_endpoint(bytes: &[u8], field: &str) -> Result<String, String> {
+fn received<T>(receiver: &mpsc::Receiver<Result<T, String>>) -> Result<Option<T>, String> {
+    match receiver.try_recv() {
+        Ok(value) => value.map(Some),
+        Err(TryRecvError::Empty) => Ok(None),
+        Err(TryRecvError::Disconnected) => Err("service reader stopped".into()),
+    }
+}
+
+#[cfg(unix)]
+fn websocket_probe(
+    stream: &std::os::unix::net::UnixStream,
+    probe: &WebSocketProbe,
+) -> Result<(), String> {
+    use serde_json::{json, Value};
+    use tungstenite::{client::client_with_config, protocol::WebSocketConfig, Message};
+
+    if [
+        &probe.method,
+        &probe.params,
+        &probe.result_field,
+        &probe.then,
+    ]
+    .iter()
+    .any(|s| s.is_empty() || s.len() > LINE_LIMIT)
+    {
+        return Err("invalid service probe settings".into());
+    }
+    let params: Value =
+        serde_json::from_str(&probe.params).map_err(|_| "invalid service probe parameters")?;
+    let request = json!({"id": 1, "method": probe.method, "params": params}).to_string();
+    let notification = json!({"method": probe.then}).to_string();
+    if request.len() > LINE_LIMIT || notification.len() > LINE_LIMIT {
+        return Err("service probe message too long".into());
+    }
+    let config = WebSocketConfig::default()
+        .max_frame_size(Some(LINE_LIMIT))
+        .max_message_size(Some(LINE_LIMIT));
+    // The URL supplies only the HTTP upgrade headers on the connected stream.
+    let (mut socket, _) = client_with_config("ws://localhost/", stream, Some(config))
+        .map_err(|_| "service socket upgrade failed")?;
+    socket
+        .send(Message::text(request))
+        .map_err(|_| "service probe write failed")?;
+    let Message::Text(text) = socket.read().map_err(|_| "service probe read failed")? else {
+        return Err("expected service probe text".into());
+    };
+    let reply: Value = serde_json::from_str(&text).map_err(|_| "invalid service probe JSON")?;
+    if reply.get("id").and_then(Value::as_u64) != Some(1)
+        || reply.get("error").is_some()
+        || reply["result"][&probe.result_field]
+            .as_str()
+            .is_none_or(str::is_empty)
+    {
+        return Err("invalid service probe response".into());
+    }
+    socket
+        .send(Message::text(notification))
+        .map_err(|_| "service notification failed")?;
+    let _ = socket.close(None);
+    Ok(())
+}
+
+fn connected<T>(result: io::Result<T>) -> Result<Option<T>, String> {
+    use io::ErrorKind::*;
+    match result {
+        Ok(stream) => Ok(Some(stream)),
+        Err(err)
+            if matches!(
+                err.kind(),
+                ConnectionRefused | NotFound | TimedOut | WouldBlock | Interrupted
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(_) => Err("could not connect to service".into()),
+    }
+}
+
+fn loopback_endpoint(bytes: &[u8], field: &str) -> Result<SocketAddr, String> {
     let json: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|_| "invalid service readiness JSON")?;
     let endpoint = json
@@ -257,7 +394,7 @@ fn loopback_endpoint(bytes: &[u8], field: &str) -> Result<String, String> {
     if endpoint != format!("http://127.0.0.1:{port}") {
         return Err("invalid service endpoint".into());
     }
-    Ok(endpoint.into())
+    Ok(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
 }
 
 #[cfg(unix)]

@@ -38,10 +38,29 @@ pub enum Readiness {
         field: String,
         #[serde(rename = "passwordEnv")]
         password_env: String,
+        #[ts(optional, inline)]
+        probe: Option<LoopbackProbe>,
     },
     UnixSocket {
         prefix: String,
+        #[ts(optional, inline)]
+        probe: Option<WebSocketProbe>,
     },
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum LoopbackProbe {
+    Tcp,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, TS)]
+#[serde(tag = "kind", rename = "webSocket", rename_all = "camelCase")]
+pub struct WebSocketProbe {
+    pub method: String,
+    pub params: String,
+    pub result_field: String,
+    pub then: String,
 }
 
 /// The spawn request on the wire. `command` defaults to the user's shell.

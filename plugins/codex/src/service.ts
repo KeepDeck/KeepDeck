@@ -1,4 +1,5 @@
 import type { AgentHooks, PluginSettings, SettingsField } from "@keepdeck/plugin-api";
+import manifest from "../manifest.json";
 import { releasedSince } from "./version";
 
 export const SHARED_SERVER = {
@@ -25,7 +26,17 @@ export function servicePlan(
         args: ["app-server", "--listen"],
         env: [],
         inheritEnv: ["CODEX_HOME"],
-        ready: { kind: "unixSocket", prefix: "unix://" },
+        ready: {
+          kind: "unixSocket",
+          prefix: "unix://",
+          probe: {
+            kind: "webSocket",
+            method: "initialize",
+            params: JSON.stringify({ clientInfo: { name: "keepdeck", title: "KeepDeck", version: manifest.version } }),
+            resultField: "userAgent",
+            then: "initialized",
+          },
+        },
         clientFlag: "--remote",
       },
       args: ["--cd", cwd],

@@ -869,6 +869,7 @@ fn shared_spec(dir: &std::path::Path) -> SpawnSpec {
         ready: Readiness::JsonLine {
             field: "url".into(),
             password_env: "CLIENT_PASSWORD".into(),
+            probe: None,
         },
         // /bin/sh <script> <endpoint>
         client_flag: "client.sh".into(),
