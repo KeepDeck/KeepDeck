@@ -21,7 +21,7 @@
  */
 import { createCourierPolicy } from "./courier-policy.js";
 import { watchDoorbell } from "./doorbell.js";
-import { POLL_MS } from "./foreground.js";
+import { POLL_MS, nativeScreenDir } from "./foreground.js";
 import { follower } from "./follower.js";
 import { answerText, askMail } from "./mail-ask.js";
 import { requestShow } from "./show-request.js";
@@ -130,7 +130,7 @@ export async function startCourierV2({ context, bridge, pane, resumed }) {
         });
         return made?.id ?? null;
       },
-      show: async (sessionID) => requestShow(bridge.dir, sessionID),
+      show: async (sessionID) => requestShow(nativeScreenDir() ?? bridge.dir, sessionID),
       // Our own prompt is marked, so it does not wait on the asks chain.
       deliver: (answer, sessionID) => deliver(answer, sessionID),
     },

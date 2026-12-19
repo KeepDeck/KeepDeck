@@ -65,7 +65,8 @@ let wire = null;
 /** @param {Bridge} bridge @returns {Wire} */
 function wireFor(bridge) {
   if (wire === null || wire.bridge.socket !== bridge.socket || wire.bridge.token !== bridge.token) {
-    wire = createWire({ bridge, agent: "opencode", reporter: REPORTER, post });
+    const agent = process.env.OPENCODE_KEEPDECK_SCREEN_DIR ? "opencode-native" : "opencode";
+    wire = createWire({ bridge, agent, reporter: REPORTER, post });
   }
   return wire;
 }
