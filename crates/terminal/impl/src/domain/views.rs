@@ -115,6 +115,7 @@
 mod tests;
 
 mod press;
+pub(crate) mod relative;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
@@ -633,6 +634,29 @@ pub struct Seated {
     pub attempt: Attempt,
     pub position: Position,
     pub viewport: Viewport,
+}
+
+impl Draw {
+    fn stays_revealed(&self) -> bool {
+        matches!(
+            self.position,
+            Position::Pinned { revealed: true, .. }
+        ) && self.by == 0.0
+            && self.glide.is_none()
+    }
+
+    fn seated(&self, position: Position) -> Seated {
+        let glide = if self.reveal.is_some() {
+            None
+        } else {
+            self.glide
+        };
+        Seated {
+            attempt: self.attempt,
+            position,
+            viewport: viewport(position, glide, self.metrics),
+        }
+    }
 }
 
 /// A cell of the terminal's screen: its column and its row, 0-based.
@@ -2018,7 +2042,7 @@ pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
     let rows = usize::from(draw.rows).max(1);
     let bottom = held.saturating_sub(rows);
     let row_pt = draw.metrics.and_then(|metrics| metrics.row_pt());
-    let (from, revealed) = match (draw.jump, draw.position) {
+    let (from, stays) = match (draw.jump, draw.position) {
         (Some(down), _) => (
             ((down.clamp(0.0, 1.0) * bottom as f64).round() as usize, 0.0),
             false,
@@ -2030,12 +2054,12 @@ pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
                 top,
                 into,
                 wipes: seen,
-                revealed,
+                ..
             },
         ) => {
             let index = screen.index_of(top);
             if row_id(screen, index).is_some_and(|id| id.line == top.line) {
-                ((index, into), revealed)
+                ((index, into), draw.stays_revealed() && bottom > 0)
             } else if wipes > seen {
                 // ED3 or RIS took its line, and no reprint brought it back.
                 ((bottom, 0.0), false)
@@ -2060,13 +2084,8 @@ pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
             },
             _ => Position::Follow,
         };
-        return Seated {
-            attempt: draw.attempt,
-            position,
-            viewport: viewport(position, None, draw.metrics),
-        };
+        return draw.seated(position);
     }
-    let stays = revealed && by == 0.0 && draw.glide.is_none() && bottom > 0;
     let index = if stays { index.min(bottom) } else { index };
     let at_bottom = !stays
         && match row_pt {
@@ -2084,11 +2103,7 @@ pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
             wipes,
             revealed: stays,
         });
-    Seated {
-        attempt: draw.attempt,
-        position,
-        viewport: viewport(position, draw.glide, draw.metrics),
-    }
+    draw.seated(position)
 }
 
 /// The id of held row `index`, if it is held.
