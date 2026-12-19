@@ -450,9 +450,8 @@ impl Feeder {
             }
             Inbound::Wake(kind) => self.wake(kind),
             Inbound::Ready => {
-                let flow = self.steps(Step::Pack);
+                let flow = self.run_steps(VecDeque::from([Step::Pack, Step::Reads]));
                 if flow == Flow::On {
-                    self.drive_reads();
                     self.spill_ready();
                 }
                 flow
@@ -474,8 +473,9 @@ impl Feeder {
             }
             Inbound::WindowContinue => {
                 self.window.continuation_started();
-                self.settle_window();
-                Flow::On
+                let mut queue = VecDeque::new();
+                self.settle_window(&mut queue);
+                self.run_steps(queue)
             }
             Inbound::Copy(copying, done) => {
                 self.copies.push_back((copying, done));
@@ -721,19 +721,32 @@ impl Feeder {
     }
 
     fn run_steps(&mut self, mut queue: VecDeque<Step>) -> Flow {
-        while let Some(step) = queue.pop_front() {
-            match step {
-                Step::Terminal(event) => self.step(event, &mut queue),
-                Step::Views(event) => self.step_views(event, &mut queue),
-                Step::Pack => self.pack(),
-                Step::Reads => self.drive_reads(),
-                Step::Gone => {
-                    self.shown.forget(self.session);
-                    self.screen = None;
-                    self.say(Out::Freed);
-                    return Flow::End;
+        if queue.is_empty() {
+            return Flow::On;
+        }
+        // A read may replace the installed record. Finish every delivery
+        // and its queued work first, including any terminal close.
+        let mut reads_due = false;
+        loop {
+            while let Some(step) = queue.pop_front() {
+                match step {
+                    Step::Terminal(event) => self.step(event, &mut queue),
+                    Step::Views(event) => self.step_views(event, &mut queue),
+                    Step::Pack => self.pack(),
+                    Step::Reads => reads_due = true,
+                    Step::Gone => {
+                        self.shown.forget(self.session);
+                        self.screen = None;
+                        self.say(Out::Freed);
+                        return Flow::End;
+                    }
                 }
             }
+            if !reads_due {
+                break;
+            }
+            reads_due = false;
+            self.drive_reads(&mut queue);
         }
         self.drain_released();
         Flow::On
@@ -842,10 +855,7 @@ impl Feeder {
                 self.pack_waiting = true;
                 self.steps(Step::Pack)
             }
-            Kind::Read => {
-                self.drive_reads();
-                Flow::On
-            }
+            Kind::Read => self.steps(Step::Reads),
             Kind::Write => {
                 if self.window_write_wake() {
                     Flow::On
@@ -933,12 +943,20 @@ impl Feeder {
                     Self::resume_frame(view, resume);
                 }
             }
+            views::Effect::ReadFailed {
+                view,
+                attempt,
+                request,
+                need,
+            } => self.frame_read_failed(view, attempt, request, need),
             views::Effect::CancelRead { view, request } => {
-                self.apply_read_event(reads::Event::Cancel {
-                    source: reads::Source::Frame(view),
-                    request,
-                });
-                queue.push_back(Step::Reads);
+                self.queue_read(
+                    reads::Event::Cancel {
+                        source: reads::Source::Frame(view),
+                        request,
+                    },
+                    queue,
+                );
             }
             views::Effect::Turn {
                 view,

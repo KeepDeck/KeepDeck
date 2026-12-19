@@ -536,6 +536,13 @@ pub enum Event {
 pub enum Effect {
     /// Consume the installed record before another read can displace it.
     Resume(Resume),
+    /// End just this continuation. The last frame and owed scroll stand.
+    ReadFailed {
+        view: ViewId,
+        attempt: Attempt,
+        request: RequestId,
+        need: Need,
+    },
     /// Withdraw this view's exact request, leaving other readers alone.
     CancelRead { view: ViewId, request: RequestId },
     /// The terminal takes this size; once it has, its screen changed.
@@ -1535,7 +1542,12 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 to(next).run(Effect::Resume(resume))
             } else {
                 row.read = FrameRead::Failed(need);
-                to(next)
+                to(next).run(Effect::ReadFailed {
+                    view,
+                    attempt,
+                    request,
+                    need,
+                })
             }
         }
         Event::Seated {

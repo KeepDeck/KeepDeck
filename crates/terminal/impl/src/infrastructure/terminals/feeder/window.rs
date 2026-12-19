@@ -9,7 +9,7 @@
 //! running application until stage 03; isolated integration tests may enable
 //! it through [`Feeder::enable_window_policy`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -18,7 +18,7 @@ use keepdeck_vt::{
     WindowOutcome, WindowSignal, WindowWriteState,
 };
 
-use super::{Feeder, Inbound};
+use super::{Feeder, Inbound, Step};
 use crate::domain::packing::Kind;
 use crate::domain::reads;
 use crate::domain::spilling::Phase;
@@ -355,7 +355,7 @@ impl Feeder {
     /// Requests geometry for the remaining trimmed head through the shared
     /// read-needs machine and VT read availability. A missing record cancels
     /// the wait without retrying.
-    fn request_geometry(&mut self, reserve: Reserve) {
+    fn request_geometry(&mut self, reserve: Reserve, queue: &mut VecDeque<Step>) {
         if self.window.geometry.is_some() {
             return;
         }
@@ -375,20 +375,22 @@ impl Feeder {
         self.window.next_request = id.checked_add(1);
         let request = reads::RequestId(id);
         self.window.geometry = Some(GeometryWait { request, reserve });
-        self.apply_read_event(reads::Event::Need {
-            source: reads::Source::Window,
-            request,
-            reserve,
-            kind: reads::ReadKind::Geometry,
-            priority: reads::Priority::Background,
-        });
-        self.drive_reads();
+        self.queue_read(
+            reads::Event::Need {
+                source: reads::Source::Window,
+                request,
+                reserve,
+                kind: reads::ReadKind::Geometry,
+                priority: reads::Priority::Background,
+            },
+            queue,
+        );
     }
 
     /// One bounded window-policy evaluation on an internal continuation.
     /// Exact facts are gathered only here, after material facts changed or a
     /// budget wake arrived; one decision is carried out per turn.
-    pub(super) fn settle_window(&mut self) {
+    pub(super) fn settle_window(&mut self, queue: &mut VecDeque<Step>) {
         if !self.window.enabled || !self.window.dirty {
             return;
         }
@@ -473,7 +475,7 @@ impl Feeder {
                 match outcome {
                     Some(WindowOutcome::Applied) => self.window_progress(),
                     Some(WindowOutcome::AppliedNeed(need)) => {
-                        self.request_geometry(need.reserve);
+                        self.request_geometry(need.reserve, queue);
                         self.window_progress();
                     }
                     _ => {}

@@ -35,8 +35,8 @@ enum IssueStep {
     /// VT reported the record missing or invalid; fail its needs without
     /// waiting.
     Unavailable,
-    /// The issued attempt ended synchronously and notified its consumers.
-    Finished,
+    /// The issued attempt ended before the worker took it.
+    Cancelled(AttemptId),
 }
 
 impl Feeder {
@@ -69,17 +69,19 @@ impl Feeder {
             return None;
         }
         self.next_frame_request = id.checked_add(1);
-        self.apply_read_event(Event::Need {
-            source: Source::Frame(view),
-            request,
-            reserve: need.reserve,
-            kind: match need.kind {
-                VtReadKind::Geometry => ReadKind::Geometry,
-                VtReadKind::Full => ReadKind::Full,
+        self.queue_read(
+            Event::Need {
+                source: Source::Frame(view),
+                request,
+                reserve: need.reserve,
+                kind: match need.kind {
+                    VtReadKind::Geometry => ReadKind::Geometry,
+                    VtReadKind::Full => ReadKind::Full,
+                },
+                priority: Priority::Visible,
             },
-            priority: Priority::Visible,
-        });
-        queue.push_back(Step::Reads);
+            queue,
+        );
         Some(request)
     }
 
@@ -87,71 +89,79 @@ impl Feeder {
     /// ends here, before the next admission. Frame assembly is not wired yet.
     pub(super) fn resume_frame(_view: RenderView<'_>, _resume: views::Resume) {}
 
+    /// The matching continuation ends here even if no draw follows. There
+    /// is no stored walk to discard yet, and no frame to publish or seat.
+    pub(super) fn frame_read_failed(
+        &mut self,
+        _view: ViewId,
+        _attempt: views::Attempt,
+        _request: RequestId,
+        _need: Need,
+    ) {
+    }
+
+    /// Update the binding now. Admission waits for the current queue to drain.
+    pub(super) fn queue_read(&mut self, event: Event, queue: &mut VecDeque<Step>) {
+        self.apply_read_event(event, queue);
+        queue.push_back(Step::Reads);
+    }
+
     /// Applies one consumer need/cancellation and tries to issue the current
     /// read choice if no attempt is already running.
     pub(super) fn read_event(&mut self, event: Event) -> Flow {
-        match event {
-            Event::Need { .. } | Event::Cancel { .. } => {
-                self.apply_read_event(event);
-                self.drive_reads();
-            }
-            _ => {}
+        if !matches!(event, Event::Need { .. } | Event::Cancel { .. }) {
+            return Flow::On;
         }
-        Flow::On
+        let mut queue = VecDeque::new();
+        self.queue_read(event, &mut queue);
+        self.run_steps(queue)
     }
 
     /// Feeds one Started notification from the worker into [`Reads`].
     pub(super) fn read_started(&mut self, attempt: AttemptId) -> Flow {
-        self.apply_read_event(Event::Started { attempt });
-        Flow::On
+        let mut queue = VecDeque::new();
+        self.apply_read_event(Event::Started { attempt }, &mut queue);
+        self.run_steps(queue)
     }
 
     /// Applies one worker read result, frees or installs its VT cell as
     /// required, and then tries the next waiting read.
     pub(super) fn read_finished(&mut self, result: SpillReadResult) -> Flow {
-        if self.finish_read_result(result) {
-            self.window_delay_changed();
-            self.drive_reads();
-        }
-        Flow::On
+        let mut queue = VecDeque::new();
+        self.finish_read_result(result, &mut queue);
+        self.run_steps(queue)
     }
 
-    /// Stop at one live attempt or a temporary wait. A synchronous failure
-    /// removes its consumers before the next choice, so another record
-    /// does not have to wait for a wake that will never arrive.
-    pub(super) fn drive_reads(&mut self) {
-        loop {
-            if self.reads.attempt().is_some() {
-                return;
-            }
-            let Some(choice) = self.reads.choice() else {
-                self.withdraw_read_wait();
-                return;
-            };
-            match self.try_issue_read(choice) {
-                IssueStep::Active | IssueStep::Waiting | IssueStep::Temporary => return,
-                IssueStep::Finished => continue,
-                IssueStep::Unavailable => {
-                    self.apply_read_event(Event::Unavailable {
-                        reserve: choice.reserve,
-                    });
-                }
-            }
+    /// Try one choice. A synchronous failure queues its deliveries before
+    /// the next choice, without waiting for another wake or nesting steps.
+    pub(super) fn drive_reads(&mut self, queue: &mut VecDeque<Step>) {
+        if self.reads.attempt().is_some() {
+            return;
         }
+        let Some(choice) = self.reads.choice() else {
+            self.withdraw_read_wait();
+            return;
+        };
+        let event = match self.try_issue_read(choice) {
+            IssueStep::Active | IssueStep::Waiting | IssueStep::Temporary => return,
+            IssueStep::Cancelled(attempt) => Event::Finished {
+                attempt,
+                outcome: Outcome::Cancelled,
+            },
+            IssueStep::Unavailable => Event::Unavailable {
+                reserve: choice.reserve,
+            },
+        };
+        self.queue_read(event, queue);
     }
 
-    pub(super) fn apply_read_event(&mut self, event: Event) {
+    fn apply_read_event(&mut self, event: Event, queue: &mut VecDeque<Step>) {
         let Next { state, effects } = reads::update(&self.reads, event);
         if let Some(state) = state {
             self.reads = state;
         }
-        // All recipients precede any Step::Reads appended by a consumer.
-        let mut deliveries = VecDeque::new();
         for effect in effects {
-            self.carry_out_read(effect, &mut deliveries);
-        }
-        if !deliveries.is_empty() {
-            self.run_steps(deliveries);
+            self.carry_out_read(effect, queue);
         }
     }
 
@@ -166,10 +176,13 @@ impl Feeder {
             Effect::Cancel { attempt } => {
                 if let Some(request) = self.packer.cancel_read(self.sender, attempt) {
                     self.release_unrun_read(request);
-                    self.apply_read_event(Event::Finished {
-                        attempt,
-                        outcome: Outcome::Cancelled,
-                    });
+                    self.apply_read_event(
+                        Event::Finished {
+                            attempt,
+                            outcome: Outcome::Cancelled,
+                        },
+                        deliveries,
+                    );
                 }
                 // A started job cannot be cancelled by the queue; its worker
                 // result will finish this attempt exactly once.
@@ -295,11 +308,7 @@ impl Feeder {
         if reserve != choice.reserve || kind != choice.kind {
             self.cancel_obtained_read(job);
             drop(token);
-            self.apply_read_event(Event::Finished {
-                attempt,
-                outcome: Outcome::Cancelled,
-            });
-            return IssueStep::Finished;
+            return IssueStep::Cancelled(attempt);
         }
         let request = ReadRequest {
             attempt,
@@ -324,35 +333,17 @@ impl Feeder {
             Err(request) => {
                 let attempt = request.attempt;
                 self.release_unrun_read(request);
-                self.apply_read_event(Event::Finished {
-                    attempt,
-                    outcome: Outcome::Cancelled,
-                });
-                IssueStep::Finished
+                IssueStep::Cancelled(attempt)
             }
         }
     }
 
     /// Applies the VT finish status shared by full and geometry-only reads.
-    /// Returns `None` after `Pending` released the attempt for a later frame
-    /// close retry; an installed result is `Loaded` and a stale one fails
-    /// after freeing its own VT cell.
-    fn finish_installed(
-        &mut self,
-        attempt: AttemptId,
-        job: ReadJob,
-        status: VtReadFinish,
-    ) -> Option<Outcome> {
+    /// A pending frame leaves the needs for the next frame close.
+    fn finish_installed(&mut self, job: ReadJob, status: VtReadFinish) -> Option<Outcome> {
         match status {
             VtReadFinish::Installed => Some(Outcome::Loaded),
-            VtReadFinish::Pending => {
-                // VT freed the read cell once; release the attempt here and
-                // let the caller drop its reservation, keeping current needs
-                // for the next frame-close Step::Reads.
-                self.apply_read_event(Event::Release { attempt });
-                self.window_delay_changed();
-                None
-            }
+            VtReadFinish::Pending => None,
             VtReadFinish::Stale => {
                 self.cancel_obtained_read(job);
                 Some(Outcome::Failed)
@@ -360,7 +351,7 @@ impl Feeder {
         }
     }
 
-    fn finish_read_result(&mut self, result: SpillReadResult) -> bool {
+    fn finish_read_result(&mut self, result: SpillReadResult, queue: &mut VecDeque<Step>) {
         let SpillReadResult {
             request,
             data,
@@ -381,7 +372,7 @@ impl Feeder {
             // It must not drive or change a newer attempt either.
             self.cancel_obtained_read(job);
             drop(request);
-            return false;
+            return;
         }
         let outcome = match (data, kind) {
             (Ok(SpillReadData::Full(done)), ReadKind::Full) => {
@@ -389,14 +380,14 @@ impl Feeder {
                     Some(screen) => screen.finish_read_status(done),
                     None => VtReadFinish::Stale,
                 };
-                self.finish_installed(attempt, job, status)
+                self.finish_installed(job, status)
             }
             (Ok(SpillReadData::Geometry(done)), ReadKind::Geometry) => {
                 let status = match &mut self.screen {
                     Some(screen) => screen.finish_geometry_status(done),
                     None => VtReadFinish::Stale,
                 };
-                self.finish_installed(attempt, job, status)
+                self.finish_installed(job, status)
             }
             (Ok(SpillReadData::Full(_)), _) | (Ok(SpillReadData::Geometry(_)), _) => {
                 self.cancel_obtained_read(job);
@@ -407,12 +398,11 @@ impl Feeder {
                 Some(Outcome::Failed)
             }
         };
-        let Some(outcome) = outcome else {
-            drop(request);
-            return false;
-        };
-        self.apply_read_event(Event::Finished { attempt, outcome });
+        match outcome {
+            Some(outcome) => self.queue_read(Event::Finished { attempt, outcome }, queue),
+            None => self.apply_read_event(Event::Release { attempt }, queue),
+        }
         drop(request);
-        true
+        self.window_delay_changed();
     }
 }
