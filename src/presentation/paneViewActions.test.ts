@@ -83,6 +83,23 @@ describe("PaneViewActions.keep — Keep on the stage from a header", () => {
 });
 
 describe("PaneViewActions.shapeTeam — an item of a team's shape from a ⋯", () => {
+  it("uses the keyboard target at each Focus click without changing the shared menu intent", async () => {
+    const deck = deckWith({ select: "pane-2" });
+    const stage = stageOn(deck);
+    const shape = vi.spyOn(stage, "shape");
+    const actions = createPaneViewActions(stage, { requestFocus: vi.fn() }, deck);
+    const focus: ShapeAsk = { asker: "crumb", intent: { kind: "leadOthers" } };
+    await actions.shapeTeam("ws-1", "team-1", focus);
+    deck.dispatch({ type: "selectPane", wsId: "ws-1", paneId: "pane-3" });
+    await actions.shapeTeam("ws-1", "team-1", focus);
+
+    expect(shape.mock.calls.map(([, , ask]) => ask.intent)).toEqual([
+      { kind: "leadOthers", selected: "pane-2" },
+      { kind: "leadOthers", selected: "pane-3" },
+    ]);
+    expect(focus.intent).toEqual({ kind: "leadOthers" });
+  });
+
   it("gives the keyboard back to the pane selected as the item is chosen — the ⋯ took it — and asks nothing once the answer comes, by when the person may be typing elsewhere", async () => {
     const deck = deckWith({ select: "pane-2" });
     const requestFocus = vi.fn();
