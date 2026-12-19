@@ -1,4 +1,5 @@
 import { errorMessage, type AgentHistory } from "@keepdeck/plugin-api";
+import { historyStores } from "./historyStores";
 import { log } from "../ipc/log";
 import { indexLookup, type IndexLookupKey, type IndexLookupAnswer } from "../ipc/history";
 import { rowKeyOf } from "../domain/journal/sessionRow";
@@ -38,6 +39,7 @@ export interface SessionIndexRegistry {
 }
 
 export interface SessionIndexManager {
+  storeId(agent: string): string;
   /** The live snapshot (stable between changes — the `useSyncExternalStore`
    * snapshot contract). */
   snapshot(): SessionIndexSnapshot;
@@ -82,6 +84,7 @@ export interface SessionIndexManager {
 const FRESH_MS = 60_000;
 
 export interface SessionIndexOptions {
+  stores?: () => ReturnType<typeof historyStores>;
   /** Injected so tests move time instead of waiting for it. */
   now?: () => number;
   /** The index's keyed lookup; the IPC command unless a test hands one in. */
@@ -119,6 +122,9 @@ export function createSessionIndexManager(
   registry: SessionIndexRegistry,
   options: SessionIndexOptions = {},
 ): SessionIndexManager {
+  const independent = historyStores([]);
+  const stores = options.stores ?? (() => independent);
+  const storeId = (agent: string) => stores().storeId(agent);
   const now = options.now ?? (() => Date.now());
   const lookup = options.lookup ?? indexLookup;
   const scan = options.scan ?? ((sources, onBatch) => scanAgentHistories(sources, undefined, onBatch));
@@ -181,14 +187,20 @@ export function createSessionIndexManager(
   }
 
   function sourcesOf(agent?: string): HistorySource[] {
-    return registry
-      .list()
-      .flatMap((c) =>
-        c.entry.history
-          ? [{ agentId: c.entry.id, history: c.entry.history }]
-          : [],
-      )
-      .filter((s) => agent === undefined || s.agentId === agent);
+    const sources = new Map<string, HistorySource>();
+    for (const { entry } of registry.list()) {
+      if (!entry.history) continue;
+      const agentId = storeId(entry.id);
+      if (agent !== undefined && agentId !== agent) continue;
+      if (sources.has(agentId) && entry.id !== agentId) continue;
+      const aliases = stores().aliases(agentId);
+      sources.set(agentId, {
+        agentId,
+        history: entry.history,
+        ...(aliases.length && { aliases }),
+      });
+    }
+    return [...sources.values()];
   }
 
   /** The ONE way the snapshot moves: adopt the next state and notify — but
@@ -236,7 +248,9 @@ export function createSessionIndexManager(
         // through the same helper, and a second pen would miss in
         // silence.
         if (report.dropped.length > 0) {
-          invalidNow = new Set(report.dropped.map((k) => rowKeyOf(k)));
+          invalidNow = new Set(report.dropped.flatMap(({ agent, sessionId }) =>
+            [agent, ...stores().aliases(agent)].map((id) => rowKeyOf({ agent: id, sessionId })),
+          ));
         }
       })
       .catch((e: unknown) => {
@@ -305,7 +319,7 @@ export function createSessionIndexManager(
     // narrow need read a store we know has moved.
     fullSettledAt = null;
     if (agent === undefined) agentSettledAt.clear();
-    else agentSettledAt.delete(agent);
+    else agentSettledAt.delete(storeId(agent));
   }
 
   /** A pass over `agent`'s store that starts NOW — not the one already
@@ -333,6 +347,7 @@ export function createSessionIndexManager(
   }
 
   return {
+    storeId,
     snapshot() {
       return snapshot;
     },
@@ -346,7 +361,7 @@ export function createSessionIndexManager(
 
     ensureFresh(agent) {
       if (disposed) return;
-      const need: Need = agent === undefined ? {} : { agent };
+      const need: Need = agent === undefined ? {} : { agent: storeId(agent) };
       // Answered already — the cheapest pass is the one that never runs.
       // Asked before the running/deferred branches because a fresh answer
       // is a fresh answer whatever else is in flight.
@@ -371,10 +386,11 @@ export function createSessionIndexManager(
 
 
     async locateTranscript(agent, sessionId) {
-      const known = await lookupTranscript(agent, sessionId);
+      const store = storeId(agent);
+      const known = await lookupTranscript(store, sessionId);
       if (known !== null) return known;
-      await rescan(agent);
-      return lookupTranscript(agent, sessionId);
+      await rescan(store);
+      return lookupTranscript(store, sessionId);
     },
 
     dispose() {

@@ -8,6 +8,7 @@ import {
 import { readNothing } from "../domain/history/unread";
 import {
   indexCarry,
+  indexMergeStore,
   indexPrune,
   indexRefs,
   indexUpsert,
@@ -23,6 +24,7 @@ const BATCH = 16;
 export interface HistorySource {
   agentId: string;
   history: AgentHistory;
+  aliases?: string[];
 }
 
 /**
@@ -65,6 +67,7 @@ function nameShortfall(
 
 /** Injected index ops (the ipc surface) — swapped in tests. */
 export interface ScanIndexOps {
+  merge?: typeof indexMergeStore;
   refs: typeof indexRefs;
   upsert: typeof indexUpsert;
   carry: typeof indexCarry;
@@ -169,6 +172,56 @@ async function enumerate(
   return { stubs: await history.list(), complete: true, legacy: true };
 }
 
+async function readRow(
+  history: AgentHistory,
+  stub: AgentSessionStub,
+  facts: AgentSessionFacts,
+): Promise<IndexRowInput> {
+  return {
+    sessionId: stub.sessionId,
+    reference: stub.ref,
+    cwd: facts.cwd,
+    title: facts.title ?? null,
+    transcriptPath: facts.transcriptPath ?? null,
+    mtime: stub.mtime,
+    size: stub.size,
+    content: (await history.content(stub.ref)).slice(0, CONTENT_CAP),
+  };
+}
+
+/** Resolve divergent cached versions from the live store only. A refusal
+ * must exit the entire store pass before ordinary upserts or pruning. */
+async function mergeAliases(
+  source: HistorySource,
+  listing: Enumeration,
+  merge: typeof indexMergeStore,
+): Promise<boolean> {
+  const { agentId, history } = source;
+  let moved = false;
+  for (const alias of source.aliases ?? []) {
+    let result = await merge(agentId, alias, []);
+    if (result.status === "conflicts") {
+      if (!listing.complete || listing.legacy) throw new Error("incomplete history, merge deferred");
+      const stubs = new Map(listing.stubs.map((stub) => [stub.sessionId, stub]));
+      const fresh: IndexRowInput[] = [];
+      for (const id of result.ids) {
+        const stub = stubs.get(id);
+        if (!stub) throw new Error(`missing session ${id}, merge deferred`);
+        const facts = await history.describe(stub.ref);
+        if (facts.shortfall?.length) throw new Error(`partial session ${id}, merge deferred`);
+        fresh.push(await readRow(history, stub, facts));
+      }
+      result = await merge(agentId, alias, fresh);
+      if (result.status === "conflicts") throw new Error("history changed, merge deferred");
+    }
+    if (result.status === "merged") {
+      moved = true;
+      log.info("web:history", `Merged ${alias} into ${agentId}, backup at ${result.backup}`);
+    }
+  }
+  return moved;
+}
+
 /**
  * One incremental scan pass ([F8] browser): per agent, diff the plugin's
  * stat-level enumeration against the index by (ref, mtime, size), open
@@ -188,9 +241,15 @@ export async function scanAgentHistories(
   onProgress?: () => void,
 ): Promise<ScanReport> {
   const dropped: PrunedKey[] = [];
-  for (const { agentId, history } of sources) {
+  for (const source of sources) {
+    const { agentId, history } = source;
     try {
-      const { stubs, complete, legacy } = await enumerate(agentId, history);
+      const listing = await enumerate(agentId, history);
+      const { stubs, complete, legacy } = listing;
+      const moved = source.aliases?.length
+        ? await mergeAliases(source, listing, ops.merge ?? indexMergeStore)
+        : false;
+      if (moved) onProgress?.();
       const stored = new Map(
         (await ops.refs(agentId)).map((r) => [r.reference, r]),
       );
@@ -207,23 +266,7 @@ export async function scanAgentHistories(
               const facts = await history.describe(stub.ref);
               if (readNothing(facts)) return { kind: "unread", stub, facts };
               nameShortfall(agentId, stub.sessionId, facts);
-              const content = await history.content(stub.ref);
-              return {
-                kind: "read",
-                row: {
-                  sessionId: stub.sessionId,
-                  reference: stub.ref,
-                  cwd: facts.cwd,
-                  title: facts.title ?? null,
-                  transcriptPath: facts.transcriptPath ?? null,
-                  mtime: stub.mtime,
-                  size: stub.size,
-                  // The same cap the walk applies where the text is produced,
-                  // re-applied where it lands: a plugin that derives its
-                  // content some other way still cannot grow the index.
-                  content: content.slice(0, CONTENT_CAP),
-                },
-              };
+              return { kind: "read", row: await readRow(history, stub, facts) };
             } catch (e) {
               refusedSessions += 1;
               log.warn(
@@ -247,6 +290,8 @@ export async function scanAgentHistories(
           onProgress?.();
         }
       }
+      // Retain every migrated key for at least the first complete pass.
+      if (moved) continue;
       // An empty LEGACY listing over a NON-empty index is ambiguous: a
       // legacy `list()` degrades a read failure (permissions, a detached
       // volume, a moved store) to [], which reads exactly like "the CLI

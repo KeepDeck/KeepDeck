@@ -438,6 +438,7 @@ export function createAppRuntime(
   // surfaces (browser, spawn picker), when to scan is decided here.
   const sessionIndex = createSessionIndexManager(
     plugins.pluginRegistries.agents,
+    { stores: plugins.historyStores },
   );
   // Who may speak for a pane. Built before the lanes that ask it, and handed
   // to each as a value, so identity, usage and status cannot drift apart on
