@@ -1,9 +1,12 @@
 //! The rows covered by a seated viewport, measured from its own top.
 //! Only the resident scrollbar adapter needs absolute history coordinates.
 
+use std::borrow::Cow;
 use std::time::Duration;
 
-use keepdeck_vt::{DisplayRows, DisplayStop, Need, RenderView, RowId, Seek, SeekFrom, SeekResult};
+use keepdeck_vt::{
+    DisplayRow, DisplayStop, Need, RenderView, Row, RowId, Seek, SeekFrom, SeekResult,
+};
 
 use super::{FrameGlide, Viewport};
 use crate::domain::scroll::{offset_at, Segment};
@@ -115,40 +118,107 @@ impl Plan {
     }
 }
 
-/// Request at most `limit` display rows starting at `first`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Shown {
-    pub first: RowId,
-    pub limit: usize,
-    above: usize,
-    plan: Plan,
+/// A display row of the history, owned so that it outlives the record it
+/// was read from. The live ring's rows never wait for a read.
+#[derive(Clone, Debug, PartialEq)]
+struct StoredRow {
+    id: RowId,
+    start: u32,
+    row: Row,
 }
 
-impl Shown {
-    /// A partial read cannot decide whether a fractional offset fits.
-    /// Check the anchor too, since VT can clamp a shortened line's sub-row.
-    /// `End` refuses a seated top with less than a view of rows below it;
-    /// a short history shown from its bottom is whole.
-    pub(crate) fn finish(self, display: &DisplayRows<'_>) -> Result<Placement, DisplayStop> {
-        match display.stop {
-            stop @ (DisplayStop::Need { .. } | DisplayStop::Lost) => return Err(stop),
-            DisplayStop::End | DisplayStop::Limit { .. } => {}
+impl From<DisplayRow<'_>> for StoredRow {
+    fn from(row: DisplayRow<'_>) -> Self {
+        Self {
+            id: row.id,
+            start: row.start,
+            row: row.row.into_owned(),
         }
-        if display.rows.first().map(|row| row.id) != Some(self.first)
-            || self.plan.top.is_some_and(|top| {
-                display.rows.get(self.above).map(|row| row.id) != Some(top)
-            })
-        {
-            return Err(DisplayStop::Lost);
-        }
-        if self.plan.top.is_some() && display.rows.len() - self.above < self.plan.rows {
-            return Err(DisplayStop::End);
-        }
-        Ok(self.plan.place(self.above, display.rows.len()))
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+impl From<StoredRow> for DisplayRow<'_> {
+    fn from(row: StoredRow) -> Self {
+        Self {
+            id: row.id,
+            start: row.start,
+            row: Cow::Owned(row.row),
+        }
+    }
+}
+
+/// A measured range and how far it is read: the history's rows already
+/// there, then at most `remaining` more from `next`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Shown {
+    above: usize,
+    plan: Plan,
+    rows: Vec<StoredRow>,
+    next: RowId,
+    remaining: usize,
+}
+
+/// Every row of a frame, and how they stand in it.
+#[derive(Debug)]
+pub(crate) struct Whole<'a> {
+    pub rows: Vec<DisplayRow<'a>>,
+    pub placement: Placement,
+}
+
+#[derive(Debug)]
+pub(crate) enum Read<'a> {
+    Whole(Whole<'a>),
+    /// `range` goes on from the missing record, keeping the rows before it.
+    Need { need: Need, range: Shown },
+    /// Less than a view of rows is held below the seated top. A short
+    /// history shown from its bottom is whole instead.
+    Short,
+    Lost,
+}
+
+impl Shown {
+    /// Read on from where the range stopped. A partial read cannot decide
+    /// whether a fractional offset fits, so only a whole one is placed.
+    pub(crate) fn read<'a>(mut self, screen: &RenderView<'a>) -> Read<'a> {
+        let display = screen.display_rows(self.next, self.remaining);
+        // VT can clamp a shortened line's sub-row: the batch must start at
+        // the very row asked for.
+        if display.rows.first().is_some_and(|row| row.id != self.next) {
+            return Read::Lost;
+        }
+        match display.stop {
+            DisplayStop::Need {
+                need,
+                next,
+                remaining,
+            } => {
+                self.rows.extend(display.rows.into_iter().map(StoredRow::from));
+                self.next = next;
+                self.remaining = remaining;
+                return Read::Need { need, range: self };
+            }
+            DisplayStop::Lost => return Read::Lost,
+            DisplayStop::End | DisplayStop::Limit { .. } => {}
+        }
+        if display.rows.is_empty() {
+            return Read::Lost;
+        }
+        let mut rows = display.rows;
+        rows.splice(..0, self.rows.into_iter().map(DisplayRow::from));
+        if let Some(top) = self.plan.top {
+            if rows.get(self.above).map(|row| row.id) != Some(top) {
+                return Read::Lost;
+            }
+            if rows.len() - self.above < self.plan.rows {
+                return Read::Short;
+            }
+        }
+        let placement = self.plan.place(self.above, rows.len());
+        Read::Whole(Whole { rows, placement })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Outcome {
     Ready(Shown),
     Need { need: Need, progress: Progress },
@@ -227,10 +297,11 @@ fn advance(
         };
         let ready = |first, above, limit| {
             Outcome::Ready(Shown {
-                first,
                 above,
-                limit,
                 plan,
+                rows: Vec::new(),
+                next: first,
+                remaining: limit,
             })
         };
         let (top, first, above) = match phase {

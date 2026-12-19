@@ -3,11 +3,11 @@
 
 use std::sync::Arc;
 
-use keepdeck_vt::{DisplayRow, DisplayStop, LineNo, Need, RenderView, ShowError};
+use keepdeck_vt::{LineNo, Need, RenderView, ShowError};
 
 use super::relative::{self, Outcome, Progress, Tail};
 use super::{Attempt, Draw, Effect, FrameRead, Position, Resume, Row, Seated, ViewId, Views};
-use crate::domain::frame::shown::{self, Placement};
+use crate::domain::frame::shown::{self, Read, Shown, Whole};
 use crate::domain::frame::Viewport;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,11 +64,20 @@ pub(crate) struct Seat {
     pub stamp: Stamp,
 }
 
-/// Every row of a frame, and how they stand in it.
-#[derive(Debug)]
-pub(crate) struct Whole<'a> {
-    pub rows: Vec<DisplayRow<'a>>,
-    pub placement: Placement,
+/// A frame begun for `seat` that misses a record.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Gathering {
+    seat: Seat,
+    at: Suspended,
+}
+
+/// Where its reading stopped. Nothing here borrows the screen.
+#[derive(Clone, Debug, PartialEq)]
+enum Suspended {
+    /// Measuring the range.
+    Range(shown::Progress),
+    /// Reading the measured range, with its first rows already there.
+    Rows(Shown),
 }
 
 /// Why a seated view has no whole frame to show.
@@ -76,8 +85,9 @@ pub(crate) struct Whole<'a> {
 pub(crate) enum Miss {
     /// The target or the screen it was seated on has moved on.
     Stale,
-    /// A record of the range is not in memory.
-    Need,
+    /// This record of the range is not in memory. The rows read so far wait
+    /// for it with the target.
+    Need(Need),
     /// Rows of the range are gone, or no longer follow one another.
     Lost,
 }
@@ -265,30 +275,56 @@ impl Views {
     }
 
     /// The rows `seat` shows, once all of them are there and both its
-    /// target and its screen are still the ones it was found for.
+    /// target and its screen are still the ones it was found for. A missing
+    /// record suspends the reading with the target; the next call for the
+    /// same seat goes on from there, without the rows already read.
     pub(crate) fn gather<'a>(
-        &self,
+        &mut self,
         screen: &RenderView<'a>,
         draw: &Draw,
         seat: &Seat,
         wipes: u64,
     ) -> Result<Whole<'a>, Miss> {
-        let current = self.rows.get(&draw.view).is_some_and(|row| {
-            row.attempt == seat.seated.attempt && row.read.waiting().is_none()
-        });
-        if !current
-            || screen.width() != usize::from(draw.cols).max(1)
-            || seat.stamp != self.stamp(screen, wipes)
-        {
+        let stamp = self.stamp(screen, wipes);
+        let row = self
+            .rows
+            .get_mut(&draw.view)
+            .filter(|row| row.attempt == seat.seated.attempt && row.read.waiting().is_none())
+            .ok_or(Miss::Stale)?;
+        // Whatever this call comes to, what was suspended before is spent.
+        let gathering = row.gathering.take();
+        if screen.width() != usize::from(draw.cols).max(1) || seat.stamp != stamp {
             return Err(Miss::Stale);
         }
         let rows = usize::from(draw.rows);
-        match whole(screen, seat.seated.viewport, rows)? {
-            Some(whole) => Ok(whole),
-            // Less than a view is held below the top: it shows the newest
-            // rows, pressed to the bottom.
-            None => whole(screen, Viewport::Bottom, rows)?.ok_or(Miss::Lost),
-        }
+        // The seat names the target, the screen and the viewport, and a
+        // view of another size is another target.
+        let mut outcome = match gathering.filter(|gathering| gathering.seat == *seat) {
+            Some(gathering) => match Arc::unwrap_or_clone(gathering).at {
+                Suspended::Range(progress) => progress.resume(screen),
+                Suspended::Rows(range) => shown::Outcome::Ready(range),
+            },
+            None => shown::start(screen, seat.seated.viewport, rows),
+        };
+        let (need, at) = loop {
+            let range = match outcome {
+                shown::Outcome::Ready(range) => range,
+                shown::Outcome::Need { need, progress } => {
+                    break (need, Suspended::Range(progress));
+                }
+                shown::Outcome::Lost => return Err(Miss::Lost),
+            };
+            match range.read(screen) {
+                Read::Whole(whole) => return Ok(whole),
+                Read::Need { need, range } => break (need, Suspended::Rows(range)),
+                // It shows the newest rows, pressed to the bottom, where
+                // no range is short.
+                Read::Short => outcome = shown::start(screen, Viewport::Bottom, rows),
+                Read::Lost => return Err(Miss::Lost),
+            }
+        };
+        row.gathering = Some(Arc::new(Gathering { seat: *seat, at }));
+        Err(Miss::Need(need))
     }
 
     /// Whether to seat a missed frame again, from its anchor. Only lost
@@ -312,29 +348,5 @@ impl Views {
             FrameRead::Idle | FrameRead::Waiting { .. } | FrameRead::Failed(_) => {}
         }
         true
-    }
-}
-
-/// Read the range `viewport` shows; none when less than a view of rows is
-/// held below its top.
-fn whole<'a>(
-    screen: &RenderView<'a>,
-    viewport: Viewport,
-    rows: usize,
-) -> Result<Option<Whole<'a>>, Miss> {
-    let range = match shown::start(screen, viewport, rows) {
-        shown::Outcome::Ready(range) => range,
-        shown::Outcome::Need { .. } => return Err(Miss::Need),
-        shown::Outcome::Lost => return Err(Miss::Lost),
-    };
-    let display = screen.display_rows(range.first, range.limit);
-    match range.finish(&display) {
-        Ok(placement) => Ok(Some(Whole {
-            rows: display.rows,
-            placement,
-        })),
-        Err(DisplayStop::End) => Ok(None),
-        Err(DisplayStop::Need { .. }) => Err(Miss::Need),
-        Err(DisplayStop::Lost | DisplayStop::Limit { .. }) => Err(Miss::Lost),
     }
 }

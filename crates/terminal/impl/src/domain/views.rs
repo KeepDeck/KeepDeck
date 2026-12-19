@@ -276,6 +276,8 @@ struct Row {
     /// This target was seated again from its anchor after losing the rows
     /// of its frame: once, until it is drawn or gives way to another.
     reseated: bool,
+    /// The frame this target has begun to read and still misses a record of.
+    gathering: Option<Arc<seating::Gathering>>,
     /// Direction of the last unseated wheel turn, independent of the
     /// cumulative distance still owed (which can have the opposite sign).
     wheel_up: Option<bool>,
@@ -1081,6 +1083,7 @@ impl Row {
             read: FrameRead::Idle,
             tail: None,
             reseated: false,
+            gathering: None,
             wheel_up: None,
             grid,
             input,
@@ -1253,6 +1256,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 }
                 row.tail = None;
                 row.reseated = false;
+                row.gathering = None;
                 row.wheel_up = turn;
                 // Rebasing a glide on output must not retry a refused read.
                 if !refresh || !matches!(row.read, FrameRead::Failed(_)) {
@@ -1640,9 +1644,11 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 };
                 to(next).run(Effect::Resume(resume))
             } else {
-                // This transition also drops the walk and its input anchor.
+                // This transition also drops the walk, its input anchor and
+                // the rows read for a frame it can no longer complete.
                 row.read = FrameRead::Failed(need);
                 row.tail = None;
+                row.gathering = None;
                 to(next)
             }
         }
