@@ -9,6 +9,7 @@ The guides distinguish checks on a running CLI from observations in source
 or a binary. Version and date notes refer to those checks. For the current
 host contract see [the plugin API](../../packages/plugin-api/src/manifest/version.ts).
 
+See [Shared agent servers](shared-services.md) for process ownership, terminal routing and role checks.
 ## How an integration is shaped
 
 Every mechanism has the same two layers:
