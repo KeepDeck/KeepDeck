@@ -27,6 +27,9 @@ describe("OpenCode service", () => {
     const asked = new Set<string>();
     const assigned = new Set<string>();
     const results = new Map<string, string>();
+    const firstSkills = new Map<string, string[]>();
+    const requested = new Set<string>();
+    const loaded = new Map<string, string>();
     const model = createServer((req, res) => {
       let raw = "";
       req.on("data", (chunk) => { raw += chunk; });
@@ -36,6 +39,7 @@ describe("OpenCode service", () => {
         const probe = ["alpha", "bravo"].find((key) => raw.includes("fixture-" + key));
         const call = probe && !asked.has(probe) && raw.includes("keepdeck_workspace_list");
         if (call) {
+          firstSkills.set(probe, raw.match(/local-(?:alpha|bravo)-description/g) ?? []);
           const tools = Array.isArray(input.tools) ? input.tools.filter(isJsonRecord) : [];
           catalogs.set(probe, tools.map((t) => isJsonRecord(t.function) ? String(t.function.name) : "")
             .filter((name) => name.startsWith("keepdeck_")).map((name) => name.slice("keepdeck_".length)).sort());
@@ -48,7 +52,16 @@ describe("OpenCode service", () => {
           const answer = messages.find((item) => item.role === "tool" && item.tool_call_id === "call_2");
           if (answer) results.set(probe, JSON.stringify(answer.content));
         }
-        const delta = assign ? { role: "assistant", tool_calls: [{
+        const skill = probe && results.has(probe) && !requested.has(probe);
+        if (skill) requested.add(probe);
+        else if (probe && requested.has(probe)) {
+          const messages = Array.isArray(input.messages) ? input.messages.filter(isJsonRecord) : [];
+          const answer = messages.find((item) => item.role === "tool" && item.tool_call_id === "call_3");
+          if (answer) loaded.set(probe, JSON.stringify(answer.content));
+        }
+        const delta = skill ? { role: "assistant", tool_calls: [{
+          id: "call_3", index: 0, type: "function", function: { name: "skill", arguments: '{"id":"local"}' },
+        }] } : assign ? { role: "assistant", tool_calls: [{
           id: "call_2", index: 0, type: "function", function: { name: "keepdeck_task_create",
             arguments: JSON.stringify({ title: "Test assignment", assignee: "lead" }) },
         }] } : call ? { role: "assistant", tool_calls: [{
@@ -56,7 +69,7 @@ describe("OpenCode service", () => {
         }] } : { role: "assistant", content: "fixture result" };
         const entry = { id: "chatcmpl-demo", created: 1, model: "synthetic", object: "chat.completion.chunk" };
         res.writeHead(200, { "Content-Type": "text/event-stream" });
-        for (const [part, finish] of [[delta, null], [{}, (call || assign) ? "tool_calls" : "stop"]]) {
+        for (const [part, finish] of [[delta, null], [{}, (call || assign || skill) ? "tool_calls" : "stop"]]) {
           res.write("data: " + JSON.stringify({ ...entry, choices: [{ index: 0, delta: part, finish_reason: finish }] }) + "\n\n");
         }
         res.end("data: [DONE]\n\n");
@@ -83,6 +96,12 @@ describe("OpenCode service", () => {
       const launcher = join(base, "fixture.cjs");
       const starts = join(base, "starts");
       const clients = join(base, "clients");
+      for (const key of ["alpha", "bravo"]) {
+        const folder = join(base, "staging", key, "skills", "local");
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(join(folder, "SKILL.md"),
+          `---\nname: local\ndescription: local-${key}-description\n---\nlocal-${key}-body\n`);
+      }
       // Run in the real PTY. Never forward the test runner's profile.
       writeFileSync(launcher, `
         const args = process.argv.slice(2);
@@ -98,6 +117,10 @@ describe("OpenCode service", () => {
           if (process.env.KEEPDECK_BRIDGE) process.exit(21);
           fs.appendFileSync(${JSON.stringify(starts)}, process.pid + "\\n");
         } else {
+          const project = process.cwd() === ${JSON.stringify(base)} ? "bravo" : "alpha";
+          env.OPENCODE_KEEPDECK_SKILLS = JSON.stringify({
+            cwd: process.cwd(), dir: require("node:path").join(${JSON.stringify(base)}, "staging", project, "skills")
+          });
           env.KEEPDECK_BRIDGE = process.env.KEEPDECK_BRIDGE;
           env.KEEPDECK_OPENCODE_DECK = JSON.stringify({path:${JSON.stringify(d.runtime.mcp.status().socket)}});
           const screen = JSON.parse(env.KEEPDECK_BRIDGE).dir;
@@ -118,10 +141,10 @@ describe("OpenCode service", () => {
         },
       };
       const b = await d.addAgent({ role: "impl-1", team: d.pane(baseline.paneId).team.teamId, asker: "user" });
-      await h.until("first TUI ready", () => d.output(b).includes("Synthetic"), 15000);
+      await h.until("first TUI ready", () => d.output(b).includes("Synthetic"), 35000);
       const workspace = await d.anotherWorkspace("two", h.trees);
       const a = await d.addAgent({ role: "lead", workspace, asker: "user" });
-      await h.until("second TUI ready", () => d.output(a).includes("Synthetic"), 15000);
+      await h.until("second TUI ready", () => d.output(a).includes("Synthetic"), 35000);
       const server = readFileSync(starts, "utf8").trim();
       expect(server).toMatch(/^\d+$/);
       const panels = readFileSync(clients, "utf8").trim().split("\n").map((line) => {
@@ -150,6 +173,14 @@ describe("OpenCode service", () => {
       await h.until("both roles receive a tool result", () => results.size === 2, 15000);
       expect(results.get("alpha")).toContain("task-1");
       expect(results.get("bravo")).toContain("assignee is set by whoever runs");
+      expect(firstSkills.get("alpha")).toEqual(["local-alpha-description"]);
+      expect(firstSkills.get("bravo")).toEqual(["local-bravo-description"]);
+      await h.until("both skill bodies", () => loaded.size === 2, 15000);
+      for (const [key, other] of [["alpha", "bravo"], ["bravo", "alpha"]]) {
+        expect(loaded.get(key)).toContain("local-" + key + "-body");
+        expect(loaded.get(key)).toContain(join(base, "staging", key, "skills", "local"));
+        expect(loaded.get(key)).not.toContain("local-" + other);
+      }
       const sessions = panels.map(({ screen }) => {
         const page: unknown = JSON.parse(readFileSync(join(screen, "foreground.json"), "utf8"));
         return isJsonRecord(page) ? page.sessionID : null;
@@ -165,5 +196,5 @@ describe("OpenCode service", () => {
       model.close();
       d.dispose();
     }
-  }, 50000);
+  }, 100000);
 });

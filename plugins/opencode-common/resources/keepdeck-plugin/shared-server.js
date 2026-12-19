@@ -5,15 +5,18 @@ import { setTimeout as wait } from "node:timers/promises";
 import { installMailHooks } from "./mail-courier-v2.js";
 import { registerTools, toolsOf } from "./deck-tools.js";
 import { readFrames, send } from "./shared-channel.js";
+import { locationSkills } from "./shared-skills.js";
 
 /** @typedef {{ socket: import("node:net").Socket, session: string | null, revision: number,
- * tools: ReturnType<typeof toolsOf>, pending: Map<number,(reply?: unknown)=>void> }} Peer */
+ * skills?:string|null, tools: ReturnType<typeof toolsOf>, pending: Map<number,(reply?: unknown)=>void> }} Peer */
 
-/** @param {import("./opencode-v2.js").V2Context & import("./deck-tools.js").DeckToolsContext} context
+/** @param {import("./opencode-v2.js").V2Context & import("./deck-tools.js").DeckToolsContext & {skill?:import("./shared-skills.js").Domain}} context
  * @param {string} path */
 export async function servePanels(context, path) {
   /** @type {Set<Peer>} */
   const peers = new Set();
+  const skills = await locationSkills(context.skill);
+  const updateSkills = () => skills.update([...peers].flatMap((peer) => peer.skills === undefined ? [] : [peer.skills]));
   let next = 0;
   let closed = false;
   let catalogReady = false;
@@ -77,7 +80,10 @@ export async function servePanels(context, path) {
     const peer = { socket, session: null, revision: 0, tools: [], pending: new Map() };
     peers.add(peer);
     readFrames(socket, (frame) => {
-      if (frame.kind === "route" && typeof frame.revision === "number" && frame.revision > peer.revision) {
+      if (frame.kind === "skills" && peer.skills === undefined) {
+        peer.skills = typeof frame.dir === "string" && frame.dir.startsWith("/") ? frame.dir : null;
+        updateSkills();
+      } else if (frame.kind === "route" && typeof frame.revision === "number" && frame.revision > peer.revision) {
         peer.session = typeof frame.session === "string" ? frame.session : null;
         peer.revision = frame.revision;
         for (const fail of peer.pending.values()) fail();
@@ -90,6 +96,7 @@ export async function servePanels(context, path) {
     });
     socket.on("close", () => {
       peers.delete(peer);
+      if (!closed) updateSkills();
       for (const fail of peer.pending.values()) fail();
       void reload();
     });
@@ -127,6 +134,7 @@ export async function servePanels(context, path) {
       // The input box can be available a few milliseconds before the
       // terminal has registered its catalog. Gate the first prompt only.
       for (let n = 0; !afterTool && !catalogReady && !closed && n < 100; n++) await wait(20);
+      if (!afterTool) await skills.ready();
       if (!afterTool && !owner(id)) {
         // An interrupted prompt may never reach a first step.
         if (deferred.size >= 512) deferred.delete(deferred.values().next().value ?? "");

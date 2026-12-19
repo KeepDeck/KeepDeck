@@ -140,13 +140,14 @@ describe("shared OpenCode server", () => {
     expect((await plan({ ...launch, cliVersion: "2.6.5" }))?.service.key).not.toBe(service.key);
   });
 
-  it("shares config across project directories while retaining each workspace's staged skills", async () => {
-    const agent = activate("/App/resources");
+  it.each(["opencode", "opencode-native"] as const)("keeps %s skills in the location's client plan", async (client) => {
+    const services = opencodeServices({ generation: 2, answer: () => ({ text: "opencode v2.6.4", code: 0 }) });
+    const agent = activate("/App/resources", services, {}, client);
     const spawn = present(agent.hooks["spawn.plan"], "spawn.plan");
     const connect = present(agent.hooks["service.connect"], "service.connect");
     const config = async (id: string, cwd: string, skills?: string) => {
       const local = {
-        ...input, cwd, cliVersion: "2.6.4", workspace: { id, instance: id + "-instance" },
+        ...input, cwd, cliVersion: client === "opencode" ? "2.6.4" : "0.1.0", workspace: { id, instance: id + "-instance" },
         ...(skills && { skills: { dir: skills, skills: [] } }),
         mcp: { servers: [{
           name: "keepdeck", transport: "stdio" as const, command: "/bin/keepdeck", args: [],
@@ -156,14 +157,20 @@ describe("shared OpenCode server", () => {
       const out = output();
       await spawn(local, out);
       const plan = present(await connect(local, out), "shared service");
-      return Object.fromEntries(plan.service.env).OPENCODE_CONFIG_CONTENT;
+      const env = Object.fromEntries(plan.env ?? out.env);
+      if (skills) {
+        expect(JSON.parse(env.OPENCODE_KEEPDECK_SKILLS)).toEqual({ cwd, dir: skills });
+        expect(JSON.parse(Object.fromEntries(out.env).OPENCODE_CONFIG_CONTENT).skills).toEqual([skills]);
+      } else {
+        expect(env.OPENCODE_KEEPDECK_SKILLS).toBeUndefined();
+      }
+      return plan.service;
     };
-    expect(await config("ws-1", "/a")).toBe(await config("ws-2", "/b"));
+    const bare = await config("ws-1", "/a");
     const a = await config("ws-1", "/a", "/staging/ws-1/skills");
-    expect(a).toBe(await config("ws-1", "/b", "/staging/ws-1/skills"));
     const b = await config("ws-2", "/b", "/staging/ws-2/skills");
-    expect(JSON.parse(a)).toEqual({ ...JSON.parse(b), skills: ["/staging/ws-1/skills"] });
-    expect(JSON.parse(b).skills).toEqual(["/staging/ws-2/skills"]);
+    expect(a).toEqual(bare);
+    expect(b).toEqual(bare);
   });
 
   it("shares by default on Native and skips the opencode probe when disabled", async () => {

@@ -38,7 +38,7 @@ export function servicePlan(
   ctx: ExecPorts & { settings: Pick<PluginSettings, "read"> },
   client: Client,
 ): NonNullable<AgentHooks["service.connect"]> {
-  return async ({ cliVersion, target, yolo, mcp }, direct) => {
+  return async ({ cliVersion, target, yolo, mcp, skills, cwd }, direct) => {
     if (target || yolo || direct.args[0] !== "--standalone") return null;
     // A library server can depend on values scoped to this terminal.
     // Forwarding it without those values would silently drop its tools.
@@ -56,14 +56,22 @@ export function servicePlan(
     if (!version?.startsWith("2.")) return null;
     const [, minor, patch] = version.split(".").map(Number);
     if (minor < 6 || (minor === 6 && patch < 4)) return null;
+    // The same server loads its inline config for every location. Deliver
+    // the staged directory through the terminal for this location only.
+    const common: Record<string, unknown> = JSON.parse(config[1]);
+    delete common.skills;
+    const env: [string, string][] = [...direct.env];
+    if (skills) env.push(["OPENCODE_KEEPDECK_SKILLS", JSON.stringify({ cwd, dir: skills.dir })]);
+    if (native) {
+      env.push(["OPENCODE_KEEPDECK_DECK", deck[1]]);
+      if (resumed) env.push(["OPENCODE_KEEPDECK_SESSION", resumed[1]]);
+    }
     return {
       service: {
         key: native ? `${client}-${clientVersion}-${version}` : `opencode-${version}`,
         command: "opencode",
         args: ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"],
-        // The normal launch has already separated the deck socket and
-        // the pane's identity from the location's plugin and skill paths.
-        env: [config],
+        env: [[config[0], JSON.stringify(common)]],
         channelEnv: "OPENCODE_KEEPDECK_CHANNEL",
         // OpenCode 2's server-process.ts and database-path.ts select the
         // profile by path. Inline config can carry pane tools and credentials.
@@ -72,14 +80,8 @@ export function servicePlan(
         clientFlag: "--server",
       },
       // Native passes only OPENCODE_* variables to the TUI plugin worker.
-      ...(native && {
-        clientBridgeEnv: "OPENCODE_KEEPDECK_BRIDGE",
-        env: [
-          ...direct.env,
-          ["OPENCODE_KEEPDECK_DECK", deck[1]] as [string, string],
-          ...(resumed ? [["OPENCODE_KEEPDECK_SESSION", resumed[1]] as [string, string]] : []),
-        ],
-      }),
+      ...(native && { clientBridgeEnv: "OPENCODE_KEEPDECK_BRIDGE" }),
+      ...((native || skills) && { env }),
       args: direct.args.slice(1),
     };
   };

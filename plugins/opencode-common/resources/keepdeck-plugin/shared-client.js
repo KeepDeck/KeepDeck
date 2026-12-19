@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { decodeDeckSocket, DECK_SOCKET_ENV } from "./deck-socket.js";
 import { NAMESPACE, request, toolsOf } from "./deck-tools.js";
 import { isRecord } from "./guards.js";
-import { readFrames, send } from "./shared-channel.js";
+import { channelPath, readFrames, send } from "./shared-channel.js";
 import { readBridge } from "./keepdeck-bridge.js";
 
 /** @typedef {{sessionID:string, messageID:string, id:string, name:string, args:Record<string,unknown>}} Call */
@@ -47,6 +47,9 @@ export function connectPanel(path, router, messages, bus, boundary) {
   const token = deck?.client ?? readBridge()?.token;
   if (!deck || !token) throw new Error("Missing KeepDeck client");
   const address = deck.path;
+  const staged = JSON.parse(process.env.OPENCODE_KEEPDECK_SKILLS || "null");
+  const skills = isRecord(staged) && typeof staged.cwd === "string" && channelPath(staged.cwd) === path
+    ? staged.dir : null;
   /** @type {Set<import("node:net").Socket>} */
   const open = new Set();
   /** @type {Map<number,AbortController>} */
@@ -133,7 +136,12 @@ export function connectPanel(path, router, messages, bus, boundary) {
     if (closed) return;
     const socket = connect(path);
     connection = socket;
-    socket.on("connect", () => { session = undefined; publish(); void catalog(); });
+    socket.on("connect", () => {
+      send(socket, { kind: "skills", dir: skills });
+      session = undefined;
+      publish();
+      void catalog();
+    });
     readFrames(socket, (frame) => {
       const seq = frame.seq;
       if (typeof seq !== "number") return;
