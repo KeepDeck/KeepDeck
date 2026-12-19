@@ -37,6 +37,7 @@ mod tests;
 use keepdeck_fsm::{stay, to, Next};
 use keepdeck_vt::{MouseAction, MouseButton, MouseEvent};
 
+use super::jump::Intent;
 use super::{
     cell_at, css_px, Attempt, Effect, Metrics, Press, Row, Seen, ViewId, Views, BAR_ZONE,
 };
@@ -235,8 +236,8 @@ fn handle(
             } else {
                 0.0
             };
-            if row.jump != Some(down) {
-                row.jump = Some(down);
+            if row.jump.map(|intent| intent.down()) != Some(down) {
+                row.jump = Some(Intent::to(down));
                 row.owed = 0.0;
                 row.glide = None;
                 done.redraw = true;

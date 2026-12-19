@@ -114,7 +114,7 @@
 #[cfg(test)]
 mod tests;
 
-// No seat lands by a count in portions yet.
+// No count in portions answers it yet.
 #[allow(dead_code)]
 pub(crate) mod jump;
 mod press;
@@ -319,9 +319,8 @@ struct Row {
     /// Its scrollbar over the content shows a while after it scrolled,
     /// until this attempt's timer.
     fade: Option<Attempt>,
-    /// Where down the rows above the bottom's the thumb was dragged to, as
-    /// a fraction of them: where it stands once drawn.
-    jump: Option<f64>,
+    /// Where the thumb was dragged to: where it stands once drawn.
+    jump: Option<jump::Intent>,
     /// Its search.
     finding: Option<Finding>,
     /// Its search's Find has not had the screen's lines read yet: nothing
@@ -518,6 +517,12 @@ pub enum Event {
         used: f64,
         caret: Option<Caret>,
         thumb: Option<Thumb>,
+    },
+    /// The exact height a view waited for is counted, or cannot be: where
+    /// `wanted` puts the view by it.
+    Jumped {
+        wanted: jump::Wanted,
+        answer: jump::Answer,
     },
     /// The pointer over `view`, `hit` what lies under it, the program
     /// hearing the mouse (`tracking`) or not; for a press, what the view
@@ -789,7 +794,7 @@ impl Views {
             attempt: row.attempt,
             position: row.position,
             by: row.owed,
-            jump: row.jump,
+            jump: row.jump.map(|intent| intent.down()),
             reveal: row.reveal,
             cols: row.grid.cols,
             rows: row.grid.rows,
@@ -1131,7 +1136,7 @@ impl Row {
 
     fn same_origin(&self, before: &Row) -> bool {
         self.position == before.position
-            && self.jump == before.jump
+            && self.jump.map(|intent| intent.down()) == before.jump.map(|intent| intent.down())
             && self.reveal == before.reveal
             && self.grid == before.grid
             && self.glide == before.glide
@@ -1266,6 +1271,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     let reset = wrote || state.metrics != after.metrics;
     let last = &mut after.last;
     let listed = &after.listed;
+    let revision = after.geometry.revision;
     let mut before_draw = Vec::new();
     let mut after_draw = Vec::new();
     let told: Vec<Effect> = after
@@ -1274,7 +1280,12 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
         .flat_map(|(&view, row)| {
             let before = state.rows.get(&view);
             let hidden = relaid && state.shown(view) && !listed.contains(&view);
-            if !seated && (reset || hidden || before.is_none_or(|old| !row.same_target(old))) {
+            let renewed =
+                !seated && (reset || hidden || before.is_none_or(|old| !row.same_target(old)));
+            if let Some(intent) = &mut row.jump {
+                intent.refresh(renewed, revision);
+            }
+            if renewed {
                 let turn = wheel
                     .filter(|(id, _)| *id == view && !reset && !hidden)
                     .map(|(_, up)| up);
@@ -1736,6 +1747,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 _ => to(next),
             }
         }
+        Event::Jumped { wanted, answer } => jump::answered(state, wanted, answer),
         Event::Pointer {
             view,
             pointer,

@@ -1,6 +1,18 @@
 //! Where a thumb dragged to a share of its way puts a view: the one rule
 //! from the share and the rows held to the row at the view's top. A view put
 //! there stands at that row's top, with no part of it above the edge.
+//!
+//! The share stays with the view as its [`Intent`] until the view stands
+//! there, and with it what the exact height said of it, once it is counted.
+//! Whether a view waits for a height follows from its state alone
+//! ([`Views::wanted`]); what changed of that from one state to the next is
+//! told to the queue of counts ([`told`]).
+
+use keepdeck_fsm::{stay, to, Next};
+use keepdeck_vt::ExactTarget;
+
+use super::{Attempt, Effect, ViewId, Views};
+use crate::domain::jumps;
 
 /// How much of the history's height the share takes to be placed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,4 +71,137 @@ pub(super) fn bottom(held: u64, rows: u16) -> u64 {
 /// The row `down` of the way from the oldest to `bottom`.
 pub(super) fn index(down: f64, bottom: u64) -> u64 {
     (down.clamp(0.0, 1.0) * bottom as f64).round() as u64
+}
+
+/// Where the person's thumb takes a view, until the view stands there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Intent {
+    /// How far down the rows above the bottom's, as a share of them.
+    down: f64,
+    /// What the exact height said of it, at this revision of the screen.
+    place: Option<(u64, Place)>,
+}
+
+impl Intent {
+    pub(super) fn to(down: f64) -> Self {
+        Self { down, place: None }
+    }
+
+    pub(super) fn down(&self) -> f64 {
+        self.down
+    }
+
+    /// Drops the place found for another attempt, or at another revision
+    /// than `revision`.
+    pub(super) fn refresh(&mut self, renewed: bool, revision: u64) {
+        self.place = self.place.filter(|(at, _)| !renewed && *at == revision);
+    }
+}
+
+/// Where the exact height puts a view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Place {
+    /// At the top of this row, wherever it is by the time it is shown.
+    Row(ExactTarget),
+    /// At the oldest row held: the one chosen left.
+    Oldest,
+    /// At the bottom, following the output.
+    Follow,
+}
+
+/// What became of the height a view waited for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Answer {
+    Placed(Place),
+    /// It cannot be told: the view stays as it is shown.
+    Refused,
+}
+
+/// A view's wait for the exact height, as it stands now. An answer names the
+/// one it is for, and is taken only while the view still waits so.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wanted {
+    pub view: ViewId,
+    pub attempt: Attempt,
+    pub revision: u64,
+    pub cols: u16,
+    /// The share to place by the height.
+    pub down: f64,
+}
+
+impl Views {
+    /// What `view` waits for the exact height with, answered already or not:
+    /// while it is shown, its thumb is between the ends of its track, and
+    /// the screen has a history.
+    pub(crate) fn wanted(&self, view: ViewId) -> Option<Wanted> {
+        let row = self.rows.get(&view).filter(|_| self.shown(view))?;
+        let down = row.jump?.down;
+        let main = !self.buffer.is_some_and(|(alt, _)| alt);
+        (main && Jump::to(down) == Jump::Counted).then_some(Wanted {
+            view,
+            attempt: row.attempt,
+            revision: self.geometry.revision,
+            cols: row.grid.cols,
+            down,
+        })
+    }
+
+    fn placed(&self, view: ViewId) -> bool {
+        self.rows
+            .get(&view)
+            .and_then(|row| row.jump)
+            .is_some_and(|intent| intent.place.is_some())
+    }
+}
+
+/// The exact height's `answer` to `wanted`: a place is kept with the intent,
+/// for the same attempt; a refusal ends the intent alone, with nothing drawn
+/// and what the view owes still owed.
+pub(super) fn answered(state: &Views, wanted: Wanted, answer: Answer) -> Next<Views, Effect> {
+    if state.wanted(wanted.view) != Some(wanted) {
+        // Of another share, width, attempt or screen, or of no wait at all.
+        return stay();
+    }
+    let mut next = state.clone();
+    let Some(row) = next.rows.get_mut(&wanted.view) else {
+        return stay();
+    };
+    row.jump = match answer {
+        Answer::Placed(place) => Some(Intent {
+            down: wanted.down,
+            place: Some((wanted.revision, place)),
+        }),
+        Answer::Refused => None,
+    };
+    to(next)
+}
+
+/// What the queue of counts is told as the views go from `before` to
+/// `after`: each view that waits no more, and each that waits anew — for
+/// another target, or with the place found for it gone. A view drawn again
+/// as it was tells nothing, and one that waits on is never told to leave
+/// first.
+pub(crate) fn told(before: &Views, after: &Views) -> Vec<jumps::Event> {
+    let gone = before
+        .rows
+        .keys()
+        .filter(|&view| !after.rows.contains_key(view));
+    after
+        .rows
+        .keys()
+        .chain(gone)
+        .filter_map(|&view| match (before.wanted(view), after.wanted(view)) {
+            (Some(_), None) => Some(jumps::Event::Unwanted(view)),
+            (was, Some(now))
+                if was.map(|was| was.attempt) != Some(now.attempt)
+                    || (before.placed(view) && !after.placed(view)) =>
+            {
+                Some(jumps::Event::Wanted {
+                    view,
+                    cols: now.cols,
+                })
+            }
+            _ => None,
+        })
+        .collect()
 }
