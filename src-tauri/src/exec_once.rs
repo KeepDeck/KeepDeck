@@ -244,6 +244,30 @@ pub(crate) fn refuse_command(command: &str) -> Option<String> {
     None
 }
 
+// An installed built-in can check its worker before preparing a service.
+// Only the running executable can handle this operation. No caller path is
+// used to select a program and no environment override reaches the host.
+fn resolve_once(
+    command: &str,
+    args: &[String],
+    env: &[(String, String)],
+) -> Result<std::path::PathBuf, String> {
+    if env.is_empty()
+        && matches!(args, [flag, id, operation, ..]
+            if flag == "--plugin-worker" && !id.is_empty() && operation == "--check")
+    {
+        let host = std::env::current_exe().map_err(|e| e.to_string())?;
+        if host.as_os_str() == command {
+            return Ok(host);
+        }
+    }
+    if let Some(why) = refuse_command(command) {
+        return Err(format!("refused: {why}"));
+    }
+    keepdeck_env::find_program(command, keepdeck_env::augmented_path())
+        .ok_or_else(|| format!("{command} not found on PATH"))
+}
+
 /// How long one handed-over run may take.
 /// Generous on purpose: the host cannot know what the caller asked for, and
 /// a kill here should mean "hung", never "slower than we guessed".
@@ -270,14 +294,10 @@ pub async fn exec_run_once(
     args: Vec<String>,
     env: Vec<(String, String)>,
 ) -> Result<OnceOutcome, String> {
-    if let Some(why) = refuse_command(&command) {
-        return Err(format!("refused: {why}"));
-    }
     if let Some(why) = env.iter().find_map(|(name, value)| refuse_pair(name, value)) {
         return Err(format!("refused: {why}"));
     }
-    let program = keepdeck_env::find_program(&command, keepdeck_env::augmented_path())
-        .ok_or_else(|| format!("{command} not found on PATH"))?;
+    let program = resolve_once(&command, &args, &env)?;
     // The wait is measured in tens of seconds: it belongs on the blocking
     // pool, never on an async worker, and the runner is cloned out of the
     // State because a State cannot cross into a blocking task.
@@ -294,6 +314,19 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+
+    #[test]
+    fn only_a_worker_check_can_use_the_running_host_path() {
+        let exe = std::env::current_exe().unwrap();
+        let host = exe.to_str().unwrap();
+        let check = ["--plugin-worker", "plugin.test", "--check"].map(String::from);
+        assert_eq!(resolve_once(host, &check, &[]).unwrap(), exe);
+        assert!(resolve_once("/tmp/other/keepdeck", &check, &[]).is_err());
+        assert!(resolve_once(host, &check[..2], &[]).is_err());
+        assert!(resolve_once(host, &check, &[("HOME".into(), "/tmp".into())]).is_err());
+        assert!(resolve_once(host, &args("exit"), &[]).is_err());
+        assert!(refuse_command(host).is_some());
+    }
 
     fn sh() -> std::path::PathBuf {
         std::path::PathBuf::from("/bin/sh")

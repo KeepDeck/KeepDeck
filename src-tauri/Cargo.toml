@@ -25,6 +25,7 @@ serde_json = "1"
 tauri-utils = { version = "2.9.3", features = ["resources"] }
 
 [dependencies]
+keepdeck-plugin-workers = { path = "../plugins/native" }
 # Reading a session store an agent compressed (codex's `.jsonl.zst`,
 # task-418): the same library codex writes it with. No legacy formats and
 # no dictionary builder — decoding a stream is all it is here for.

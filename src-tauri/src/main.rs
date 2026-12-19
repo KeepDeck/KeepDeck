@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    keepdeck_plugin_workers::dispatch();
     // `keepdeck --mcp-shim` is the stdio adapter MCP clients spawn — a pure
     // byte pump that must never boot Tauri, log, or touch the home beyond
     // the socket. Decided before anything else runs.

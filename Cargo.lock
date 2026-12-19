@@ -2985,6 +2985,7 @@ dependencies = [
  "keepdeck-index",
  "keepdeck-lifecycle",
  "keepdeck-lifecycle-api",
+ "keepdeck-plugin-workers",
  "keepdeck-proc",
  "keepdeck-pty",
  "keepdeck-pty-sessions",
@@ -3120,6 +3121,19 @@ dependencies = [
  "serde",
  "serde_json",
  "ts-rs",
+]
+
+[[package]]
+name = "keepdeck-plugin-workers"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-env",
+ "keepdeck-pty",
+ "libc",
+ "serde_json",
+ "tempfile",
+ "tungstenite",
+ "uuid",
 ]
 
 [[package]]
