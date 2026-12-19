@@ -120,7 +120,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
-use keepdeck_vt::{LineNo, Mods, MouseAction, MouseButton, MouseEvent, RenderView, RowId, Toward};
+use keepdeck_vt::{
+    LineNo, Mods, MouseAction, MouseButton, MouseEvent, Need, RenderView, RowId, Toward,
+};
 
 use super::display::{cell_facts, ScrollerStyle};
 use super::frame::{
@@ -131,6 +133,7 @@ use super::keys::{Page, Writer};
 use super::layout::{Listed, ViewId};
 use super::metrics::CellMetrics;
 use super::pointer::{Hit, Hover, Pointer, ALT_CLICK, DRAG_TICK};
+use super::reads::RequestId;
 use super::scroll::{self, offset_at, stops_after, Segment, SCROLL_BOTTOM_EPSILON};
 use super::search::{
     self, Change, Chunk, Finding, Findings, Found, History, Page as SearchPage, PageScanned,
@@ -261,6 +264,9 @@ impl Blink {
 struct Row {
     /// The current seating target, even while its draw is deferred.
     attempt: Attempt,
+    /// Only this target's frame read. Its ID belongs to the consumer,
+    /// independent of the worker attempt shared by several consumers.
+    read: FrameRead,
     /// Its size in cells.
     grid: Grid,
     /// The person's input through it reaches the program, as last laid.
@@ -313,6 +319,44 @@ struct Row {
     step_active: bool,
     step_quiet: bool,
     deferred: Option<(Attempt, Scanned)>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FrameRead {
+    #[default]
+    Idle,
+    Waiting { request: RequestId, need: Need },
+    /// Keep the last ID so a delayed Waiting cannot reopen a finished read.
+    Loaded(RequestId),
+    /// A frame may still be drawn from memory, but this target owes no
+    /// more IO, even if a different missing record is encountered first.
+    Failed(Need),
+}
+
+impl FrameRead {
+    fn accepts(self, request: RequestId, need: Need) -> bool {
+        match self {
+            Self::Idle => true,
+            Self::Waiting {
+                request: old,
+                need: current,
+            } => request > old && need != current,
+            Self::Loaded(old) => request > old,
+            Self::Failed(_) => false,
+        }
+    }
+
+    fn waiting(self) -> Option<RequestId> {
+        match self {
+            Self::Waiting { request, .. } => Some(request),
+            _ => None,
+        }
+    }
+
+    fn cancel(self, view: ViewId) -> Option<Effect> {
+        self.waiting()
+            .map(|request| Effect::CancelRead { view, request })
+    }
 }
 
 /// What the pointer pressed in a view and holds.
@@ -401,6 +445,25 @@ pub enum Event {
     /// The program asks for a blinking cursor, or for a steady one: told
     /// before each change of the screen.
     Blinks(bool),
+    /// Register the draw's missing record before submitting its read.
+    Waiting {
+        view: ViewId,
+        attempt: Attempt,
+        request: RequestId,
+        need: Need,
+    },
+    /// Retry this target once its exact request has loaded.
+    Loaded {
+        view: ViewId,
+        attempt: Attempt,
+        request: RequestId,
+    },
+    /// Leave the last frame in place and stop requesting reads for this target.
+    Failed {
+        view: ViewId,
+        attempt: Attempt,
+        request: RequestId,
+    },
     /// `view` was drawn standing at `position`, `used` points of what it
     /// owed seated, the text input at `caret` in it, its thumb at `thumb`:
     /// the answer to its [`Effect::Draw`], before its next one.
@@ -470,6 +533,8 @@ pub enum Event {
 /// What the views ask, in order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
+    /// Withdraw this view's exact request, leaving other readers alone.
+    CancelRead { view: ViewId, request: RequestId },
     /// The terminal takes this size; once it has, its screen changed.
     Size(Grid),
     /// Draw a view: seat it ([`seat`]), hand over its Frame, answer
@@ -920,6 +985,7 @@ impl Row {
     fn new(grid: Grid, input: bool) -> Row {
         Row {
             attempt: Attempt::default(),
+            read: FrameRead::Idle,
             grid,
             input,
             position: Position::Follow,
@@ -1051,6 +1117,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     let reads = !matches!(event, Event::Pointer { .. } | Event::Under { .. });
     let seated = matches!(event, Event::Seated { .. });
     let wrote = matches!(event, Event::Wrote(Writer::Person));
+    let relaid = matches!(event, Event::Laid(_) | Event::Metrics(_) | Event::Scroller(_));
     let mut next = decide(state, event);
     let Some(after) = &mut next.state else {
         return next;
@@ -1059,12 +1126,17 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     // consumes the current target without asking for another one.
     let reset = wrote || state.metrics != after.metrics;
     let last = &mut after.last;
+    let listed = &after.listed;
+    let mut cancelled = Vec::new();
     let told: Vec<Effect> = after
         .rows
         .iter_mut()
         .flat_map(|(&view, row)| {
             let before = state.rows.get(&view);
-            if !seated && (reset || before.is_none_or(|old| !row.same_target(old))) {
+            let hidden = relaid && state.shown(view) && !listed.contains(&view);
+            if !seated && (reset || hidden || before.is_none_or(|old| !row.same_target(old))) {
+                cancelled.extend(row.read.cancel(view));
+                row.read = FrameRead::Idle;
                 *last = last.next();
                 row.attempt = *last;
             }
@@ -1096,20 +1168,35 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
         .collect();
     // The effects were built during the decision, before targets were
     // compared. Publish the attempt the row now holds on every draw.
-    let again: Vec<Effect> = next
-        .effects
-        .iter_mut()
-        .filter_map(|effect| {
-            let Effect::Draw(draw) = effect else {
-                return None;
-            };
-            let view = draw.view;
-            let row = after.rows.get(&view)?;
-            draw.attempt = row.attempt;
-            let pointer = row.hovering.filter(|_| reads)?;
-            Some(Effect::Under { view, pointer })
-        })
-        .collect();
+    let mut again = Vec::new();
+    next.effects.retain_mut(|effect| {
+        match effect {
+            Effect::Draw(draw) => {
+                let view = draw.view;
+                let Some(row) = after.rows.get(&view) else {
+                    return false;
+                };
+                if row.read.waiting().is_some() {
+                    return false;
+                }
+                draw.attempt = row.attempt;
+                if let Some(pointer) = row.hovering.filter(|_| reads) {
+                    again.push(Effect::Under { view, pointer });
+                }
+            }
+            // Gone and Free removed these rows before the comparison above.
+            Effect::Gone(view) | Effect::Release(view) if !after.rows.contains_key(view) => {
+                if let Some(row) = state.rows.get(view) {
+                    cancelled.extend(row.read.cancel(*view));
+                }
+            }
+            _ => {}
+        }
+        true
+    });
+    if !cancelled.is_empty() {
+        next.effects.splice(..0, cancelled);
+    }
     told.into_iter().chain(again).fold(next, Next::run)
 }
 
@@ -1347,6 +1434,60 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 ..state.clone()
             }),
         },
+        Event::Waiting {
+            view,
+            attempt,
+            request,
+            need,
+        } => {
+            if !state.shown(view)
+                || !state.rows.get(&view).is_some_and(|row| {
+                    row.attempt == attempt && row.read.accepts(request, need)
+                })
+            {
+                return stay();
+            }
+            // A replacement is submitted to Reads under the same source.
+            // Cancelling in between could withdraw a shared queued job.
+            let mut next = state.clone();
+            if let Some(row) = next.rows.get_mut(&view) {
+                row.read = FrameRead::Waiting { request, need };
+            }
+            to(next)
+        }
+        Event::Loaded {
+            view,
+            attempt,
+            request,
+        }
+        | Event::Failed {
+            view,
+            attempt,
+            request,
+        } => {
+            let Some(FrameRead::Waiting {
+                request: current,
+                need,
+            }) = state
+                .rows
+                .get(&view)
+                .filter(|row| row.attempt == attempt)
+                .map(|row| row.read)
+            else {
+                return stay();
+            };
+            if current != request {
+                return stay();
+            }
+            if matches!(event, Event::Loaded { .. }) {
+                return state.changed(view, |row| row.read = FrameRead::Loaded(request));
+            }
+            let mut next = state.clone();
+            if let Some(row) = next.rows.get_mut(&view) {
+                row.read = FrameRead::Failed(need);
+            }
+            to(next)
+        }
         Event::Seated {
             view,
             attempt,
@@ -1358,7 +1499,9 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             if !state
                 .rows
                 .get(&view)
-                .is_some_and(|row| row.attempt == attempt && row.owed == used)
+                .is_some_and(|row| {
+                    row.attempt == attempt && row.owed == used && row.read.waiting().is_none()
+                })
             {
                 return stay();
             }

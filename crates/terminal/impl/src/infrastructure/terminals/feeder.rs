@@ -921,6 +921,12 @@ impl Feeder {
         match effect {
             views::Effect::Size(grid) => queue.push_back(Step::Terminal(Event::Resized(grid))),
             views::Effect::Draw(draw) => self.draw(&draw, queue),
+            views::Effect::CancelRead { view, request } => {
+                self.apply_read_event(reads::Event::Cancel {
+                    source: reads::Source::Frame(view),
+                    request,
+                });
+            }
             views::Effect::Turn {
                 view,
                 event,
