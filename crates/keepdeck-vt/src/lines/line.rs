@@ -487,6 +487,79 @@ impl Wrap {
     }
 }
 
+/// A line's items in order, each where `Wrap` puts it at a width. The columns
+/// a unit loses to the width come after it as empty items of their own.
+struct PlacedItems<'a> {
+    items: Items<'a>,
+    wrap: Wrap,
+    /// The columns the last unit lost.
+    lost: Range<u32>,
+}
+
+impl<'a> PlacedItems<'a> {
+    fn new(line: Encoded<'a>, prefix: LinePrefix, width: usize) -> Self {
+        let LinePrefix { shape, end } = prefix;
+        Self {
+            items: Items::new(line.text, line.layout, shape.cells(), end),
+            wrap: Wrap::new(shape, width),
+            lost: 0..0,
+        }
+    }
+}
+
+impl Iterator for PlacedItems<'_> {
+    type Item = (Item, Placed);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let item = match self.lost.next() {
+            Some(at) => Item::lost(at),
+            None => self.items.next()?,
+        };
+        let gap = item.gap.map(|(gap, _)| gap as usize);
+        let placed = self.wrap.place(item.columns as usize, item.unit, gap);
+        if item.unit {
+            self.lost = item.at + placed.take as u32..item.at + item.columns;
+        }
+        Some((item, placed))
+    }
+}
+
+/// The cell offset of each row's first cell of `line` at `width`, as `layout`
+/// gives them, without building the rows.
+fn row_starts<'a>(
+    line: Encoded<'a>,
+    prefix: LinePrefix,
+    width: usize,
+) -> impl Iterator<Item = u32> + 'a {
+    let breaks = PlacedItems::new(line, prefix, width).filter(|(_, placed)| placed.breaks);
+    std::iter::once(0).chain(breaks.map(|(item, _)| item.at))
+}
+
+/// The row at `width` that holds the first cell of row `row` of `line` as it
+/// arrived; none when it arrived in fewer rows.
+pub(super) fn rearrived(
+    line: Encoded<'_>,
+    prefix: LinePrefix,
+    row: u32,
+    width: usize,
+) -> Option<u32> {
+    let arrived = usize::from(prefix.shape.width());
+    let first = row_starts(line, prefix, arrived).nth(row as usize)?;
+    let rows = row_starts(line, prefix, width).take_while(|&start| start <= first);
+    u32::try_from(rows.count() - 1).ok()
+}
+
+/// The same for a line without a unit, whose rows but the last are full at
+/// every width: read from its shape alone.
+pub(super) fn rearrived_simple(prefix: LinePrefix, row: u32, width: usize) -> Option<u32> {
+    let LinePrefix { shape, end } = prefix;
+    let first = u64::from(row) * u64::from(shape.width());
+    if row > 0 && first >= u64::from(end) {
+        return None;
+    }
+    u32::try_from(first / width.max(1) as u64).ok()
+}
+
 /// Lays `line` out at `width` columns (at least 1) up to `prefix`'s boundary:
 /// its rows from `skip` on go to `rows`, and the line's cell offset of each
 /// row's first cell to `starts`. Rows before `skip` are followed through their
@@ -520,9 +593,7 @@ pub(super) fn layout_until(
     if limit == Some(0) {
         return false;
     }
-    let LinePrefix { shape, end } = prefix;
-    let mut wrap = Wrap::new(shape, width);
-    let width = wrap.width;
+    let width = width.max(1);
     let mut runs = None;
     let start_rows = rows.len();
     let mut styles = Styles {
@@ -535,14 +606,9 @@ pub(super) fn layout_until(
     } else {
         Vec::new()
     };
-    let (mut wrapped, mut start) = (shape.continues, 0);
+    let (mut wrapped, mut start) = (prefix.shape.continues, 0);
     let mut row = 0u32;
-    let mut items = Items::new(line.text, line.layout, shape.cells(), end);
-    // The columns the last unit lost to the width.
-    let mut lost = 0..0;
-    while let Some(item) = lost.next().map(Item::lost).or_else(|| items.next()) {
-        let gap = item.gap.map(|(gap, _)| gap as usize);
-        let placed = wrap.place(item.columns as usize, item.unit, gap);
+    for (item, placed) in PlacedItems::new(line, prefix, width) {
         if placed.breaks {
             if row >= skip {
                 let fill = match item.gap {
@@ -584,9 +650,6 @@ pub(super) fn layout_until(
                     cells.push(cell);
                 }
             }
-        }
-        if item.unit {
-            lost = item.at + take as u32..item.at + item.columns;
         }
     }
     if row >= skip {

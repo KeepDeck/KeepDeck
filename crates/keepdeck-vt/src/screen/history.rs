@@ -375,7 +375,7 @@ impl Screen {
     // --- Numbers --------------------------------------------------------------
 
     /// Each ring row's id and the offset of its first cell in its line.
-    fn ring_ids(&self) -> impl Iterator<Item = (RowId, u32)> + '_ {
+    pub(super) fn ring_ids(&self) -> impl Iterator<Item = (RowId, u32)> + '_ {
         let main = self.store.is_some();
         let cols = self.cols;
         let (mut line, mut sub, mut start) = (self.base, 0, 0);

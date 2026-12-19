@@ -33,7 +33,9 @@ pub use line::WIDE_BIT;
 pub(crate) use line::{given_len, wrapped_len, Scratch};
 pub use line::{Cluster, GeometryLine, LineText};
 pub use pack::{pack, PackJob, PackOutcome, Packed};
-pub(crate) use store::{Closed, LineStore, Pulled};
+pub(crate) use store::{
+    Closed, CountedLines, HeightStep, HeightWalk, IndexedRow, LineStore, Pulled,
+};
 pub use store::{
     Finished, ProtectedTail, ReadAvailability, ReadFinish, ReadJob, ReadKind, ReadOutcome, Receipt,
     Refusal, Reserve, Seek, SeekFrom, SeekResult, SpillJob, SpillOutcome, WindowAction, WindowBody,

@@ -6,6 +6,9 @@
 //! is a screen row, and a held line is an index into the ring (history
 //! first).
 
+// No view asks for it yet.
+#[allow(dead_code)]
+mod exact;
 mod history;
 // No view looks for a row by them yet.
 #[allow(dead_code)]

@@ -5,7 +5,7 @@
 //! stands while the lines below its end only leave from the oldest: a
 //! resize, ED3 and RIS change them otherwise, and take a new walk. Once all
 //! of them are counted, the row at an index among theirs is found from the
-//! nearest mark below it.
+//! nearest mark after it.
 
 use super::{LineStore, Need, Seek, SeekFrom, SeekResult};
 use crate::{LineNo, RowId};
@@ -44,10 +44,9 @@ struct Mark {
 }
 
 /// What a portion of the count came to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum HeightStep {
-    /// Every line still held below the walk's end is counted: their rows.
-    Done(u64),
+pub(crate) enum HeightStep<'a> {
+    /// Every line still held below the walk's end is counted.
+    Done(CountedLines<'a>),
     /// More is left for another portion.
     Paused,
     /// The next fragment takes this record; it is not counted yet.
@@ -56,19 +55,22 @@ pub(crate) enum HeightStep {
     Overflow,
 }
 
+/// The lines below a walk's end, all counted. Only a finished count gives
+/// it, and while it is borrowed none of them can leave.
+pub(crate) struct CountedLines<'a> {
+    store: &'a LineStore,
+    walk: &'a HeightWalk,
+}
+
 /// What looking for a counted row came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum IndexedRow {
     Found(RowId),
-    /// Load this record and go on with `resume_indexed`: the row looked for
-    /// stays the same, whatever leaves meanwhile.
+    /// Load this record and go on from `resume`: the row looked for stays
+    /// the same, whatever leaves meanwhile.
     Need { need: Need, resume: Seek },
     /// The row itself left.
     Lost,
-    /// No row was counted at the index.
-    Outside,
-    /// The row is further from its mark than a seek can go.
-    Overflow,
 }
 
 impl HeightWalk {
@@ -120,7 +122,7 @@ impl LineStore {
     /// Count the next portion: at most [`PORTION`] lines, and at most one
     /// fragment whose body is unpacked for it. At least one fragment is
     /// passed unless it needs a record. The store keeps none of the count.
-    pub(crate) fn count_height(&self, walk: &mut HeightWalk) -> HeightStep {
+    pub(crate) fn count_height<'a>(&'a self, walk: &'a mut HeightWalk) -> HeightStep<'a> {
         walk.trim(self.first().unwrap_or(walk.until));
         let mut passed = 0;
         let mut unpacked = false;
@@ -156,41 +158,11 @@ impl LineStore {
             walk.pass(block.number(block.front), rows);
             passed += lines;
         }
-        HeightStep::Done(walk.rows)
+        HeightStep::Done(CountedLines { store: self, walk })
     }
 
-    /// Row `index` of those `walk` counted, from the oldest, once it is
-    /// `Done`. The row is settled here against the count as it came to then.
-    /// No more fragments are crossed than lie between two marks.
-    pub(crate) fn indexed_row(&self, walk: &HeightWalk, index: u64) -> IndexedRow {
-        debug_assert_eq!(self.fragments_below(walk.from), 0, "the count is done");
-        // The rows from the one looked for to the walk's end, itself too.
-        let Some(rest) = walk.rows.checked_sub(index).filter(|&rest| rest > 0) else {
-            return IndexedRow::Outside;
-        };
-        // The walk's end is a mark too, with no rows after it. Each mark
-        // has more rows than the one before.
-        let newer = walk.marks.partition_point(|mark| mark.rows < rest);
-        let (line, rows) = newer
-            .checked_sub(1)
-            .map_or((walk.until, 0), |at| (walk.marks[at].line, walk.marks[at].rows));
-        let Some(at) = self.fragments_below(line).checked_sub(1) else {
-            return IndexedRow::Lost;
-        };
-        // The last row held before the mark: the numbers may skip there, and
-        // the block open at the walk's start may go on past it.
-        let from = RowId {
-            line: LineNo(line.min(self.blocks[at].end_number()) - 1),
-            sub: u32::MAX,
-        };
-        let Some(by) = 0i64.checked_sub_unsigned(rest - rows - 1) else {
-            return IndexedRow::Overflow;
-        };
-        self.resume_indexed(Seek::new(SeekFrom::Row(from), walk.width, by))
-    }
-
-    /// Go on to the row looked for from where a missing record stopped it.
-    pub(crate) fn resume_indexed(&self, seek: Seek) -> IndexedRow {
+    /// The row `seek` looks for, or where a missing record stopped it.
+    pub(crate) fn indexed_row(&self, seek: Seek) -> IndexedRow {
         match self.seek(seek) {
             // Stopped short by the first held row: the one looked for left.
             SeekResult::Reached { moved, .. } if moved != seek.by => IndexedRow::Lost,
@@ -204,5 +176,41 @@ impl LineStore {
     fn fragments_below(&self, line: u64) -> usize {
         self.blocks
             .partition_point(|block| block.number(block.front) < line)
+    }
+}
+
+impl CountedLines<'_> {
+    pub(crate) fn rows(&self) -> u64 {
+        self.walk.rows
+    }
+
+    /// The width they are counted at.
+    pub(crate) fn width(&self) -> usize {
+        self.walk.width
+    }
+
+    /// The way to row `index` from the oldest, for `indexed_row`: from the
+    /// nearest mark after it, so no more fragments are crossed than lie
+    /// between two marks. None past the last row, or when the row is further
+    /// from its mark than a seek can go.
+    pub(crate) fn seek(&self, index: u64) -> Option<Seek> {
+        let Self { store, walk } = self;
+        // The rows from the one looked for to the walk's end, itself too.
+        let rest = walk.rows.checked_sub(index).filter(|&rest| rest > 0)?;
+        // The walk's end is a mark too, with no rows after it. Each mark
+        // has more rows than the one before.
+        let newer = walk.marks.partition_point(|mark| mark.rows < rest);
+        let (line, rows) = newer
+            .checked_sub(1)
+            .map_or((walk.until, 0), |at| (walk.marks[at].line, walk.marks[at].rows));
+        let at = store.fragments_below(line).checked_sub(1)?;
+        // The last row held before the mark: the numbers may skip there, and
+        // the block open at the walk's start may go on past it.
+        let from = RowId {
+            line: LineNo(line.min(store.blocks[at].end_number()) - 1),
+            sub: u32::MAX,
+        };
+        let by = 0i64.checked_sub_unsigned(rest - rows - 1)?;
+        Some(Seek::new(SeekFrom::Row(from), walk.width, by))
     }
 }

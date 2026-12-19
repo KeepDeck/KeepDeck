@@ -104,7 +104,7 @@ impl LinesAt<'_> {
     }
 }
 
-fn geometry_need(block: &Block) -> Need {
+pub(super) fn geometry_need(block: &Block) -> Need {
     Need::geometry(
         block
             .recorded_reserve()

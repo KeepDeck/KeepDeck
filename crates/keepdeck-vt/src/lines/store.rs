@@ -19,6 +19,9 @@ use super::{LineNo, Need, Scratch, Toward};
 use crate::record;
 use crate::{Row, RowId};
 
+// No view looks for a row by it yet.
+#[allow(dead_code)]
+mod arrived;
 mod body;
 mod estimate;
 // No view counts by it yet.
@@ -31,6 +34,7 @@ mod spill;
 mod width;
 mod window;
 mod window_facts;
+pub(crate) use height::{CountedLines, HeightStep, HeightWalk, IndexedRow};
 pub use spill::{
     Finished, ReadAvailability, ReadFinish, ReadJob, ReadKind, ReadOutcome, Receipt, Refusal,
     Reserve, SpillJob, SpillOutcome,
