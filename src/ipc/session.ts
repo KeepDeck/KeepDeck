@@ -29,6 +29,7 @@ function fromWire(event: WireSessionEvent): SessionEvent {
 }
 
 export interface SpawnOptions {
+  service?: SpawnSpec["service"];
   /** Program to run; omit/null to use the user's shell. */
   command?: string | null;
   args?: string[];
@@ -81,6 +82,7 @@ export async function openSession(
   const channel = new Channel<WireSessionEvent>();
   channel.onmessage = (event) => onEvent(fromWire(event));
   const spec: SpawnSpec = {
+    ...(opts.service && { service: opts.service }),
     command: opts.command ?? null,
     args: opts.args ?? [],
     env: opts.env ?? [],

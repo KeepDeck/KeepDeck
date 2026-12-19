@@ -125,6 +125,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
       pane.id,
       {
         command: plan.command !== undefined ? plan.command : (agents.commands().get(pane.agentType) ?? pane.agentType),
+        ...(plan.service && { service: plan.service }),
         args: plan.args,
         env: plan.env,
         envDefaults: plan.envDefaults,

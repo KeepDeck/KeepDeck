@@ -1,4 +1,4 @@
-import { openSession, type Session, type SpawnSecrets } from "../ipc/session";
+import { openSession, type Session, type SpawnOptions, type SpawnSecrets } from "../ipc/session";
 import type { CommandId } from "../ipc/generated/lifecycle/CommandId";
 import type { LaunchOwner } from "../ipc/generated/lifecycle/LaunchOwner";
 import type { PermitId } from "../ipc/generated/lifecycle/PermitId";
@@ -38,6 +38,7 @@ import { errorMessage } from "@keepdeck/plugin-api";
 
 /** What a pane runs — mirrors the Rust `SpawnSpec`. */
 export interface PaneSpawnSpec {
+  service?: SpawnOptions["service"];
   /** Program to run; omitted/null spawns the user's shell. */
   command?: string | null;
   /** Read once at spawn time; later changes never restart a live session. */
@@ -356,6 +357,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
     open(
       {
         command: spec.command,
+        ...(spec.service && { service: spec.service }),
         args: spec.args,
         env: spec.env,
         envDefaults: spec.envDefaults,

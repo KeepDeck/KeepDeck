@@ -201,6 +201,7 @@ export function paneSpawnFacts(
   const endpoint = remoteEndpointOf(pane);
   return {
     paneId: pane.id,
+    teamId: pane.team.teamId,
     workspace,
     cwd,
     branch: paneBranch(ws, pane),

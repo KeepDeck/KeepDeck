@@ -139,7 +139,7 @@ export function initUnconnectedLaunchNotifications(
     for (const ws of workspaces) {
       for (const pane of ws.panes) {
         const plan = plans.peek(pane.id);
-        if (!plan?.unconnected || announced.has(plan)) continue;
+        if (!plan?.unconnected || plan.unconnected.cause === "shared-service" || announced.has(plan)) continue;
         announced.add(plan);
         const ctx = paneContext(workspaces, ws.id, pane.id, agents);
         if (!ctx) continue;

@@ -55,6 +55,8 @@ export interface StagedSkillsViews {
 /** The pane-side facts a plan is built from — the hook input's shape minus
  * the resume session (that arrives with the resume request, not the pane). */
 export interface PaneSpawnFacts extends SpawnPlanInput {
+  /** Absent for continuations. Only fresh starts may share a service. */
+  teamId?: string;
   /** This workspace's staged shared skills, resolved by whoever owns the
    * worktrees — asked for here, never computed here. Absent = this build has
    * no skills source and the hook input stays sparse.
@@ -205,6 +207,39 @@ export async function buildPlan(
 ): Promise<BuiltPlan> {
   const { entry, pluginId } = agent;
   const { paneId } = facts;
+  const owner = plugins.installed(pluginId);
+  const cliVersion = await plugins.cliVersion(entry.id);
+  const shared = entry.hooks["service.plan"];
+  // A shared server has no per-pane caller identity. Decide before even
+  // asking for MCP access, staging files or minting a pane credential.
+  if (
+    variant.kind === "spawn" && facts.teamId && !facts.target && !facts.yolo &&
+    owner?.source === "builtin" && shared
+  ) {
+    const client = await shared({ cwd: facts.cwd, ...(cliVersion ? { cliVersion } : {}) });
+    if (client) {
+      const grants = owner.manifest.capabilities;
+      if (!execCovers(grants, entry.detect.bin) || !execCovers(grants, client.service.command)) {
+        throw new Error(`${pluginId}: shared launch requires exec grants for both commands`);
+      }
+      return {
+        plan: {
+          command: entry.detect.bin,
+          args: client.args ?? [],
+          env: [],
+          ...(client.envDefaults?.length ? { envDefaults: client.envDefaults } : {}),
+          service: {
+            ...client.service,
+            plugin: pluginId,
+            workspace: facts.workspace.instance,
+            team: facts.teamId,
+          },
+          unconnected: { cause: "shared-service" },
+        },
+        deliver: async () => {},
+      };
+    }
+  }
   const output: SpawnPlanOutput = {
     // Prefilled with the detected command; a hook may override (null = the
     // user's shell).
@@ -236,9 +271,6 @@ export async function buildPlan(
         client: mcpToken,
       })
     : null;
-  // The hook's owner, looked up BEFORE the hook runs: its manifest bounds
-  // what it may answer (the command clamp below).
-  const owner = plugins.installed(pluginId);
   // The plugin renders every server it is handed — on argv, or in a file it
   // declares for the cwd: every plugin the host loads takes every arm.
   const injected = access ? access.entries : [];
@@ -250,11 +282,6 @@ export async function buildPlan(
   /** Owed by every exit that produces a plan, and by none that throws: a
    * rejected resume or fork must plant nothing. */
   const deliver = (stands?: () => boolean) => armCwd(stands);
-  // Asked before the hook runs, because what it decides — argv — cannot be
-  // corrected once the process has started (opencode 2.x needs a flag 1.x
-  // does not have). Remembered per binary, so only an agent's first pane in
-  // a run waits for it.
-  const cliVersion = await plugins.cliVersion(entry.id);
   const base: SpawnPlanInput = {
     paneId,
     workspace: facts.workspace,

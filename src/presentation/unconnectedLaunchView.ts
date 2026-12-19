@@ -15,6 +15,12 @@ export interface UnconnectedLaunchView {
 
 export function unconnectedLaunchView(launch: UnconnectedLaunch): UnconnectedLaunchView {
   switch (launch.cause) {
+    case "shared-service":
+      return {
+        label: "Shared server",
+        sentence: "This terminal uses a shared server",
+        reason: "KeepDeck tools, mail, status and automatic resume are unavailable. Turn off server sharing in the plugin settings for future launches.",
+      };
     case "plan-failed":
     case "command-refused": {
       const why =
