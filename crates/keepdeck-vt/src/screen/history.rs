@@ -7,7 +7,7 @@
 //! ring's rows cut to it: the ring is the live screen, which keeps its own.
 
 use std::borrow::Cow;
-use std::ops::{ControlFlow, Range};
+use std::ops::{ControlFlow, Range, RangeInclusive};
 
 use super::{exact_store, Screen};
 use crate::lines::{
@@ -19,7 +19,7 @@ use crate::lines::{
 use crate::record::{GeometryDone, ReadDone};
 use crate::{
     Cell, DisplayRow, DisplayRows, DisplayStop, LineNo, PackJob, PackOutcome, Packed, Row, RowId,
-    Seek, SeekFrom, SeekResult, ShownRow, Toward,
+    Seek, SeekFrom, SeekResult, ShowError, ShownRow, Toward,
 };
 
 /// The rows a line pulled back for a resize counts against the limit, by
@@ -759,6 +759,58 @@ impl Screen {
     }
 
     // --- Packing --------------------------------------------------------------
+
+    /// Validate the emitted IDs, without reading geometry or pinning any
+    /// bodies. A stored line's last sub-row was established by layout.
+    pub(crate) fn prepared_window(
+        &self,
+        mut rows: impl Iterator<Item = RowId>,
+    ) -> Result<Option<RangeInclusive<LineNo>>, ShowError> {
+        let first = rows.next().ok_or(ShowError::Empty)?;
+        let mut ring = self.ring_ids().map(|(id, _)| id);
+        let mut rows = rows.peekable();
+        let window = if first.line.0 < self.base {
+            let mut lines = self
+                .store
+                .as_ref()
+                .and_then(|store| store.lines_after(first.line))
+                .ok_or(ShowError::Lost)?;
+            let mut previous = first;
+            while let Some(row) = rows.next_if(|row| row.line.0 < self.base) {
+                let follows = if row.line == previous.line {
+                    previous.sub.checked_add(1) == Some(row.sub)
+                } else {
+                    row.sub == 0 && lines.next() == Some(row.line)
+                };
+                if !follows {
+                    return Err(ShowError::Discontinuous);
+                }
+                previous = row;
+            }
+            // A frame crossing into the ring must exhaust stored lines.
+            if rows.peek().is_some() && lines.next().is_some() {
+                return Err(ShowError::Discontinuous);
+            }
+            Some(first.line..=previous.line)
+        } else {
+            if !ring.any(|id| id == first) {
+                return Err(ShowError::Lost);
+            }
+            None
+        };
+        for row in rows {
+            if ring.next() != Some(row) {
+                return Err(ShowError::Discontinuous);
+            }
+        }
+        Ok(window)
+    }
+
+    pub(crate) fn replace_window(&mut self, view: u64, lines: Option<RangeInclusive<LineNo>>) {
+        if let Some(store) = &mut self.store {
+            store.replace_window(view, lines);
+        }
+    }
 
     /// View `view`, `width` wide, shows `rows` held rows from `top`: the
     /// stored lines among them stay unpacked — one window a view, until the

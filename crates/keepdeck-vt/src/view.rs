@@ -49,6 +49,17 @@ pub struct DisplayRows<'a> {
     pub stop: DisplayStop,
 }
 
+/// Why a prepared frame could not replace the view's history window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShowError {
+    /// No rows were supplied. Clearing a view is an explicit operation.
+    Empty,
+    /// The starting history line or screen row is no longer available.
+    Lost,
+    /// A later row does not follow its predecessor in the held sequence.
+    Discontinuous,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayStop {
     /// The limit was reached. The next request can start at this row.

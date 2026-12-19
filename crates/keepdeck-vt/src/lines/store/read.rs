@@ -1,6 +1,6 @@
 //! Exact row reads, counts and view windows over the held blocks.
 
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use super::super::block::{count_line, Block, Counted};
 use super::super::line::{layout_until, rows_at, LinePrefix, Links, Shape};
@@ -453,6 +453,31 @@ impl LineStore {
         Ok(before)
     }
 
+    /// Held line numbers strictly after `first`, or none if it was lost.
+    /// Fragment boundaries can skip numbers, including within one record.
+    pub(crate) fn lines_after(&self, first: LineNo) -> Option<impl Iterator<Item = LineNo> + '_> {
+        let at = self.holding(first.0)?;
+        let rest = first.0 + 1..self.blocks[at].end_number();
+        let later = self
+            .blocks
+            .range(at + 1..)
+            .flat_map(|block| block.number(block.front)..block.end_number());
+        Some(rest.chain(later).map(LineNo))
+    }
+
+    /// Replace the window only after its whole range has been established.
+    pub(crate) fn replace_window(&mut self, view: u64, lines: Option<RangeInclusive<LineNo>>) {
+        self.forget_view(view);
+        if let Some(lines) = lines {
+            self.windows.push(Window {
+                view,
+                first: lines.start().0,
+                last: lines.end().0,
+            });
+            self.pack_next = None;
+        }
+    }
+
     /// View `view` (the caller's number for it), `width` wide, shows held
     /// rows `rows` at that width (counted first: `count`): the blocks
     /// holding their lines are unpacked into the cache, and not handed out
@@ -486,9 +511,7 @@ impl LineStore {
                 body::take(cache, block)?;
             }
         }
-        self.forget_view(view);
-        self.windows.push(Window { view, first, last });
-        self.pack_next = None;
+        self.replace_window(view, Some(LineNo(first)..=LineNo(last)));
         Ok(())
     }
 }

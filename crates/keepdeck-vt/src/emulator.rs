@@ -23,7 +23,7 @@ use std::ops::ControlFlow;
 use crate::{
     Changes, Colors, CursorShape, CursorState, Fact, Finished, LineNo, LineText, Modes, MouseEvent,
     Need, PackJob, PackOutcome, Packed, Palette, ProtectedTail, ReadAvailability, ReadFinish,
-    ReadJob, ReadKind, ReadOutcome, Receipt, Refusal, RenderView, Reserve, RowId, SpillJob,
+    ReadJob, ReadKind, ReadOutcome, Receipt, Refusal, RenderView, Reserve, RowId, ShowError, SpillJob,
     SpillOutcome, Toward, Wheel, WindowAction, WindowFacts, WindowOutcome, WindowSignal,
 };
 
@@ -403,6 +403,22 @@ impl VtEmulator {
             .buffers
             .main_mut()
             .show(view, width.max(1), top, rows);
+    }
+
+    /// Commit a complete, current frame's actual row IDs in display order.
+    /// The caller checks the rendering attempt, screen and width. A rejected
+    /// range leaves the previous window intact. A screen-only frame clears
+    /// it, including on the alternate screen. To clear without a frame use
+    /// [`forget_view`](Self::forget_view).
+    pub fn show_prepared(
+        &mut self,
+        view: u64,
+        rows: impl IntoIterator<Item = RowId>,
+    ) -> Result<(), ShowError> {
+        let buffers = &mut self.state.buffers;
+        let window = buffers.active().prepared_window(rows.into_iter())?;
+        buffers.main_mut().replace_window(view, window);
+        Ok(())
     }
 
     /// View `view` shows nothing any more, for good: the window its last
