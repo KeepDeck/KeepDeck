@@ -308,7 +308,7 @@ fn release_body_drops_packed_until_a_verified_read_restores_it() {
     assert_eq!(
         flow,
         ControlFlow::Break(ScanStop::Need {
-            need: Need { reserve },
+            need: Need::full(reserve),
             from: LineNo(0),
             toward: Toward::Newer,
         })
@@ -320,12 +320,12 @@ fn release_body_drops_packed_until_a_verified_read_restores_it() {
     let mut walk = store.rows_from(0, 8).expect("the body is available");
     assert_eq!(
         walk.next_line(&mut rows, &mut starts),
-        Err(Need { reserve })
+        Err(Need::full(reserve))
     );
     assert!(rows.is_empty() && starts.is_empty());
     assert_eq!(
         walk.next_line(&mut rows, &mut starts),
-        Err(Need { reserve })
+        Err(Need::full(reserve))
     );
     assert!(
         rows.is_empty() && starts.is_empty(),
@@ -348,7 +348,7 @@ fn release_body_drops_packed_until_a_verified_read_restores_it() {
     assert_eq!(
         flow,
         ControlFlow::Break(ScanStop::Need {
-            need: Need { reserve },
+            need: Need::full(reserve),
             from: LineNo(0),
             toward: Toward::Newer,
         })
@@ -356,7 +356,7 @@ fn release_body_drops_packed_until_a_verified_read_restores_it() {
     let mut walk = store.rows_from(0, 8).expect("the body is available");
     assert_eq!(
         walk.next_line(&mut Vec::new(), &mut Vec::new()),
-        Err(Need { reserve })
+        Err(Need::full(reserve))
     );
 }
 

@@ -61,12 +61,12 @@ impl Iterator for LinesAt<'_> {
     }
 }
 
-fn head_need(block: &Block) -> Need {
-    Need {
-        reserve: block
+fn geometry_need(block: &Block) -> Need {
+    Need::geometry(
+        block
             .recorded_reserve()
-            .expect("a trimmed head is a recorded block"),
-    }
+            .expect("simple geometry belongs to a recorded block"),
+    )
 }
 
 impl LineStore {
@@ -79,7 +79,7 @@ impl LineStore {
             .front()
             .expect("a trimmed head remains held");
         debug_assert_eq!(head.made, trimmed.made, "trimmed rows belong to the head");
-        Some(head_need(head))
+        Some(geometry_need(head))
     }
 
     /// The held lines' rows at `width`: kept at the store's width, and at
@@ -171,11 +171,7 @@ impl LineStore {
         if let Some(max_cells) = simple_max {
             if width < max_cells as usize {
                 let Some(known) = self.cache.shapes(block.made) else {
-                    return Err(Need {
-                        reserve: block
-                            .recorded_reserve()
-                            .expect("simple geometry belongs to a recorded block"),
-                    });
+                    return Err(geometry_need(block));
                 };
                 shapes = Some(known);
             }

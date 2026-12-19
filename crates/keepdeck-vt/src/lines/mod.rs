@@ -46,6 +46,24 @@ pub use store::{
 pub struct Need {
     /// The record whose exact geometry or body is unavailable.
     pub reserve: Reserve,
+    /// The smallest read that supplies the missing data.
+    pub kind: ReadKind,
+}
+
+impl Need {
+    fn geometry(reserve: Reserve) -> Self {
+        Self {
+            reserve,
+            kind: ReadKind::Geometry,
+        }
+    }
+
+    fn full(reserve: Reserve) -> Self {
+        Self {
+            reserve,
+            kind: ReadKind::Full,
+        }
+    }
 }
 
 /// A logical line's number: a line of output from one line break to the

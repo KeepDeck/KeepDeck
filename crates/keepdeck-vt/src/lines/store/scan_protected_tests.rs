@@ -64,7 +64,7 @@ fn released_scan_requires_the_protected_pair_and_resumes_in_both_directions() {
     assert_eq!(
         stop,
         ControlFlow::Break(ScanStop::Need {
-            need: Need { reserve: reserve_a },
+            need: Need::full(reserve_a),
             from: LineNo(200),
             toward: Toward::Older,
         }),
@@ -101,7 +101,7 @@ fn released_scan_requires_the_protected_pair_and_resumes_in_both_directions() {
     assert_eq!(
         stop,
         ControlFlow::Break(ScanStop::Need {
-            need: Need { reserve: reserve_b },
+            need: Need::full(reserve_b),
             from: LineNo(256),
             toward: Toward::Newer,
         }),
@@ -119,7 +119,7 @@ fn released_scan_requires_the_protected_pair_and_resumes_in_both_directions() {
     assert_eq!(
         stop,
         ControlFlow::Break(ScanStop::Need {
-            need: Need { reserve: reserve_a },
+            need: Need::full(reserve_a),
             from: LineNo(255),
             toward: Toward::Older,
         }),

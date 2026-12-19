@@ -5,13 +5,11 @@ use crate::lines::pack::{pack, unpack_count, Cache, PackJob, Source, Unpacked};
 use crate::lines::{Need, Reserve};
 
 fn need() -> Need {
-    Need {
-        reserve: Reserve {
-            session: 1,
-            generation: 2,
-            id: 3,
-        },
-    }
+    Need::full(Reserve {
+        session: 1,
+        generation: 2,
+        id: 3,
+    })
 }
 
 #[test]

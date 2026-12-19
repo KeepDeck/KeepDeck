@@ -161,7 +161,7 @@ impl Held {
     pub(super) fn source(&self, reserve: Reserve) -> Result<Source<'_>, Need> {
         match &self.body {
             HeldBody::Packed(packed) => Ok(Source::Packed(&packed.bytes)),
-            HeldBody::Released => Err(Need { reserve }),
+            HeldBody::Released => Err(Need::full(reserve)),
         }
     }
 
@@ -289,7 +289,7 @@ impl Held {
             if width >= max_cells as usize {
                 return Ok((last - first) as u64);
             }
-            let shapes = cache.shapes(made).ok_or(Need { reserve })?;
+            let shapes = cache.shapes(made).ok_or(Need::geometry(reserve))?;
             let mut total = 0u64;
             for index in first..last {
                 let shape = shapes[index];
@@ -316,7 +316,7 @@ impl Held {
                     cache
                         .resident(made)
                         .map(|(bytes, _)| bytes)
-                        .ok_or(Need { reserve })?,
+                        .ok_or(Need::full(reserve))?,
                 )),
             }
         } else {

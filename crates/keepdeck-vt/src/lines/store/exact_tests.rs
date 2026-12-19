@@ -37,7 +37,7 @@ fn show_keeps_its_old_window_for_a_need_and_replaces_it_after_a_read() {
 
     assert_eq!(
         store.show(1, 8, 256..258),
-        Err(Need { reserve: B }),
+        Err(Need::full(B)),
         "showing the released B needs B's body"
     );
     assert_eq!(
@@ -126,7 +126,7 @@ fn exact_reads_surface_a_missing_unit_body_and_do_not_record_a_count() {
     );
     assert!(store.blocks[0].has_units());
     assert!(store.blocks[0].release_body(reserve));
-    let need = Need { reserve };
+    let need = Need::full(reserve);
     assert_eq!(store.count(4), Err(need));
     assert!(
         store.blocks[0].other.is_none(),
