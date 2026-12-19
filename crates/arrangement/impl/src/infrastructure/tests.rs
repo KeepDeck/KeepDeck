@@ -387,7 +387,7 @@ async fn an_intent_is_answered_in_the_version_its_change_is_framed_in() {
     .await;
     let before = arrangement.state().borrow().version;
 
-    let heard = answered(arrangement.ask(team(), Intent::LeadOthers)).await;
+    let heard = answered(arrangement.ask(team(), Intent::LeadOthers { selected: None })).await;
     let framed = arrangement
         .frame(&[team_asked()], None)
         .expect("the chrome is in");

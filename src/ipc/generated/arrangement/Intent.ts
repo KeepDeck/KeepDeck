@@ -9,4 +9,4 @@ import type { ZonesAsk } from "./ZonesAsk";
 /**
  * What the page asks of a team's arrangement.
  */
-export type Intent = { "kind": "undo" } | { "kind": "evenGrid" } | { "kind": "leadOthers" } | { "kind": "resize", track: TrackAsk, by: number, } | { "kind": "equalize", track: TrackAsk, } | { "kind": "resizeCorner", corner: CornerAsk, by: CornerBy, } | { "kind": "equalizeCorner", corner: CornerAsk, } | { "kind": "gestureMinimized", panes: Array<PaneId>, } | { "kind": "move", zones: ZonesAsk, target: PaneId, how: How, };
+export type Intent = { "kind": "undo" } | { "kind": "evenGrid" } | { "kind": "leadOthers", selected?: PaneId, } | { "kind": "resize", track: TrackAsk, by: number, } | { "kind": "equalize", track: TrackAsk, } | { "kind": "resizeCorner", corner: CornerAsk, by: CornerBy, } | { "kind": "equalizeCorner", corner: CornerAsk, } | { "kind": "gestureMinimized", panes: Array<PaneId>, } | { "kind": "move", zones: ZonesAsk, target: PaneId, how: How, };

@@ -1472,11 +1472,13 @@ fn after_asked(state: &State, event: Event) -> State {
     stepped(state, event).0
 }
 
+const FOCUS_TEAM_LEAD: Intent = Intent::LeadOthers { selected: None };
+
 #[test]
 fn lead_others_chosen_for_the_even_grid_lays_the_lead_at_the_left_and_keeps_the_even_grid_as_its_step(
 ) {
     let before = with_c();
-    let (state, effects) = stepped(&before, ask(C, Intent::LeadOthers));
+    let (state, effects) = stepped(&before, ask(C, FOCUS_TEAM_LEAD));
     assert_eq!(
         effects,
         [answer(Outcome::Applied {
@@ -1500,9 +1502,36 @@ fn lead_others_chosen_for_the_even_grid_lays_the_lead_at_the_left_and_keeps_the_
 }
 
 #[test]
+fn focus_lays_the_selected_member_first_and_keeps_the_grid_for_undo() {
+    let intent = serde_json::from_str(r#"{"kind":"leadOthers","selected":"pane-11"}"#).unwrap();
+    let (state, effects) = stepped(&with_c(), ask(C, intent));
+    assert_eq!(
+        effects,
+        [answer(Outcome::Applied {
+            step: UndoKind::LeadOthers { lead: PaneId(11) }
+        })]
+    );
+    assert_eq!(
+        state.rows[&team(C)].shape,
+        Shape::Custom(lead_others(PaneId(11), &members(&[9, 10, 11])))
+    );
+    assert_eq!(state.rows[&team(C)].undo, Some(led_from(Shape::Even, 11)));
+}
+
+#[test]
+fn focus_refuses_a_pane_outside_the_team_without_moving_the_layout() {
+    let intent = Intent::LeadOthers {
+        selected: Some(PaneId(1)),
+    };
+    let next = update(&with_c(), ask(C, intent));
+    assert_eq!(next.state, None);
+    assert_eq!(next.effects, [refusal(Refusal::PairGone)]);
+}
+
+#[test]
 fn lead_others_chosen_for_an_arrangement_keeps_the_arrangement_as_its_step() {
     let before = world();
-    let (state, effects) = stepped(&before, ask(A, Intent::LeadOthers));
+    let (state, effects) = stepped(&before, ask(A, FOCUS_TEAM_LEAD));
     assert_eq!(
         effects,
         [answer(Outcome::Applied {
@@ -1521,10 +1550,10 @@ fn lead_others_chosen_for_an_arrangement_keeps_the_arrangement_as_its_step() {
 
 #[test]
 fn a_shape_chosen_that_is_the_team_s_already_is_unchanged_its_step_and_revision_kept() {
-    let mut before = after_asked(&with_c(), ask(C, Intent::LeadOthers));
+    let mut before = after_asked(&with_c(), ask(C, FOCUS_TEAM_LEAD));
     // Another step than the shape's own: kept as it is.
     before.rows.get_mut(&team(C)).expect("C's row").undo = Some(Step::Minimized(panes(&[10])));
-    let next = update(&before, ask(C, Intent::LeadOthers));
+    let next = update(&before, ask(C, FOCUS_TEAM_LEAD));
     assert_eq!(next.state, None, "nothing changed, the step neither");
     assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
 }
@@ -1543,7 +1572,7 @@ fn lead_others_for_too_few_too_many_or_no_lead_is_refused_and_changes_nothing() 
     ] {
         let mut before = world();
         before.rosters.insert(team(C), members);
-        let next = update(&before, ask(C, Intent::LeadOthers));
+        let next = update(&before, ask(C, FOCUS_TEAM_LEAD));
         assert_eq!(next.state, None, "{code:?}");
         assert_eq!(next.effects, [refusal(code)]);
     }
@@ -1567,7 +1596,7 @@ fn an_intent_asked_before_the_shapes_file_is_read_is_refused_and_the_file_s_row_
     for before in [&unread, &quarantining] {
         for intent in [
             Intent::EvenGrid,
-            Intent::LeadOthers,
+            FOCUS_TEAM_LEAD,
             Intent::Undo,
             resize(divider(), 98.2),
             Intent::Equalize { track: divider() },
@@ -1622,7 +1651,7 @@ fn undo_takes_back_what_was_chosen_once_and_then_there_is_nothing_to_undo() {
     assert_eq!(again.effects, [refusal(Refusal::NothingToUndo)]);
 
     // Lead + others chosen for C, taken back: the even grid, no row.
-    let chosen = after_asked(&before, ask(C, Intent::LeadOthers));
+    let chosen = after_asked(&before, ask(C, FOCUS_TEAM_LEAD));
     let (state, effects) = stepped(&chosen, undo(C));
     assert_eq!(effects, [undone(&[])]);
     assert_eq!(state.rows.get(&team(C)), None);
@@ -1634,7 +1663,7 @@ fn undo_takes_back_what_was_chosen_once_and_then_there_is_nothing_to_undo() {
 
 #[test]
 fn the_members_told_after_a_choice_keep_its_step_reconciled_and_undo_open() {
-    let led = after_asked(&with_c(), ask(C, Intent::LeadOthers));
+    let led = after_asked(&with_c(), ask(C, FOCUS_TEAM_LEAD));
     for (n, ids) in [(2, &[9, 10, 11, 12][..]), (3, &[9, 11])] {
         let state = after(
             &led,
@@ -1689,7 +1718,7 @@ fn the_members_told_after_a_choice_keep_its_step_reconciled_and_undo_open() {
 #[test]
 fn a_step_raises_no_revision_and_is_never_written() {
     let before = with_c();
-    for (name, intent) in [(A, Intent::EvenGrid), (C, Intent::LeadOthers)] {
+    for (name, intent) in [(A, Intent::EvenGrid), (C, FOCUS_TEAM_LEAD)] {
         let state = after_asked(&before, ask(name, intent));
         let mut stepless = state.clone();
         stepless.rows.get_mut(&team(name)).expect("a row").undo = None;
@@ -2615,7 +2644,7 @@ fn the_page_s_intents_read_as_it_sends_them() {
     let read = |json: &str| serde_json::from_str::<Intent>(json).expect(json);
     assert_eq!(read(r#"{"kind":"undo"}"#), Intent::Undo);
     assert_eq!(read(r#"{"kind":"evenGrid"}"#), Intent::EvenGrid);
-    assert_eq!(read(r#"{"kind":"leadOthers"}"#), Intent::LeadOthers);
+    assert_eq!(read(r#"{"kind":"leadOthers"}"#), FOCUS_TEAM_LEAD);
     let track = r#"{"frame":{"team":"team-c","members":["pane-9","pane-10","pane-11"],"view":{"hidden":[],"maximized":null}},"area":{"width":1000,"height":600},"between":{"before":"pane-9","after":"pane-10"},"alone":false}"#;
     assert_eq!(
         read(&format!(
