@@ -60,6 +60,8 @@ impl CellFlags {
     pub(crate) const OVERLINE: u16 = 1 << 12;
     /// Written under DECSCA: DECSED and DECSEL leave it.
     pub(crate) const PROTECTED: u16 = 1 << 13;
+    /// OSC 8 presence on a display-only cell. Never a stored style bit.
+    pub(crate) const LINK_MARKER: u16 = 1 << 14;
 
     /// The flags as one word, as a stored line keeps them.
     pub(crate) fn bits(self) -> u16 {
@@ -98,7 +100,7 @@ impl CellFlags {
     }
 
     pub(crate) fn style_bits(self) -> u16 {
-        self.bits() & !(Self::WIDE | Self::SPACER)
+        self.bits() & !(Self::WIDE | Self::SPACER | Self::LINK_MARKER)
     }
 
     pub(crate) fn from_style_bits(bits: u16) -> Option<Self> {

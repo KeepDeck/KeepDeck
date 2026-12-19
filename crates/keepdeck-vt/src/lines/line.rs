@@ -27,7 +27,7 @@
 use std::ops::Range;
 
 use super::numbers::read_u32;
-use super::style::style_cell;
+use super::style::{display_cell, style_cell};
 
 mod encoder;
 mod exceptions;
@@ -219,11 +219,14 @@ impl<'a> Palette<'a> {
     }
 
     /// An empty cell in style `id`.
-    fn cell(&self, id: u32) -> Cell {
-        style_cell(
-            self.style(id)
-                .expect("a verified style id lies in the palette offsets"),
-        )
+    fn cell(&self, id: u32, links: Links) -> Cell {
+        let bytes = self
+            .style(id)
+            .expect("a verified style id lies in the palette offsets");
+        match links {
+            Links::Full => style_cell(bytes),
+            Links::Presence => display_cell(bytes),
+        }
     }
 }
 
@@ -382,9 +385,17 @@ fn kept_len(cells: &[Cell], cols: usize, keep_one: bool) -> usize {
 
 // --- Reading a line back --------------------------------------------------
 
-/// Empty cells in each style, the last one asked for kept.
+/// How much of an OSC 8 link to restore for one layout.
+#[derive(Clone, Copy)]
+pub(super) enum Links {
+    Full,
+    Presence,
+}
+
+/// Empty cells in each style, cached only within one layout and link mode.
 struct Styles<'a> {
     palette: Palette<'a>,
+    links: Links,
     last: Option<(u32, Cell)>,
 }
 
@@ -396,7 +407,7 @@ impl Styles<'_> {
         match &self.last {
             Some((last, cell)) if *last == id => cell.clone(),
             _ => {
-                let cell = self.palette.cell(id);
+                let cell = self.palette.cell(id, self.links);
                 self.last = Some((id, cell.clone()));
                 cell
             }
@@ -489,7 +500,7 @@ pub(super) fn layout(
     rows: &mut Vec<Row>,
     starts: &mut Vec<u32>,
 ) {
-    let _ = layout_until(line, prefix, palette, width, skip, None, rows, starts);
+    let _ = layout_until(line, prefix, palette, Links::Full, width, skip, None, rows, starts);
 }
 
 /// Lays out at most `limit` rows of `line` from `skip` on. Returns whether
@@ -499,6 +510,7 @@ pub(super) fn layout_until(
     line: Encoded<'_>,
     prefix: LinePrefix,
     palette: Palette<'_>,
+    links: Links,
     width: usize,
     skip: u32,
     limit: Option<usize>,
@@ -515,6 +527,7 @@ pub(super) fn layout_until(
     let start_rows = rows.len();
     let mut styles = Styles {
         palette,
+        links,
         last: None,
     };
     let mut cells: Vec<Cell> = if skip == 0 {

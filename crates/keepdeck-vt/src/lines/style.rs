@@ -15,12 +15,12 @@ pub(super) enum StyleError {
     Extra,
 }
 
-struct ParsedStyle<'a> {
+struct ParsedStyle<L> {
     fg: TermColor,
     bg: TermColor,
     flags: CellFlags,
     underline: Option<TermColor>,
-    link: Option<&'a str>,
+    link: Option<L>,
 }
 
 fn put_color(out: &mut Vec<u8>, color: TermColor) {
@@ -99,7 +99,10 @@ fn parse_color(bytes: &[u8], at: &mut usize) -> Result<TermColor, StyleError> {
     }
 }
 
-fn parse_style(bytes: &[u8]) -> Result<ParsedStyle<'_>, StyleError> {
+fn parse_style_with<'a, L>(
+    bytes: &'a [u8],
+    read_link: impl FnOnce(&'a [u8]) -> Result<L, StyleError>,
+) -> Result<ParsedStyle<L>, StyleError> {
     let mut at = 0;
     let fg = parse_color(bytes, &mut at)?;
     let bg = parse_color(bytes, &mut at)?;
@@ -122,9 +125,8 @@ fn parse_style(bytes: &[u8]) -> Result<ParsedStyle<'_>, StyleError> {
         let payload = usize::try_from(len - 1).map_err(|_| StyleError::LinkTooLong)?;
         let end = at.checked_add(payload).ok_or(StyleError::LinkTooLong)?;
         let slice = bytes.get(at..end).ok_or(StyleError::LinkTooLong)?;
-        let link = std::str::from_utf8(slice).map_err(|_| StyleError::LinkUtf8)?;
         at = end;
-        Some(link)
+        Some(read_link(slice)?)
     };
     if at != bytes.len() {
         return Err(StyleError::Extra);
@@ -138,21 +140,34 @@ fn parse_style(bytes: &[u8]) -> Result<ParsedStyle<'_>, StyleError> {
     })
 }
 
+fn parse_style(bytes: &[u8]) -> Result<ParsedStyle<&str>, StyleError> {
+    parse_style_with(bytes, |link| {
+        std::str::from_utf8(link).map_err(|_| StyleError::LinkUtf8)
+    })
+}
+
 pub(super) fn check_style(bytes: &[u8]) -> Result<(), StyleError> {
     parse_style(bytes).map(|_| ())
 }
 
+impl<L> ParsedStyle<L> {
+    fn cell(self, link: Option<Arc<str>>) -> Cell {
+        Cell::new(Cell::EMPTY, self.fg, self.bg, self.flags, self.underline, link)
+    }
+}
+
 pub(super) fn style_cell(bytes: &[u8]) -> Cell {
     let style = parse_style(bytes).expect("a verified style is whole");
-    let link: Option<Arc<str>> = style.link.map(Arc::from);
-    Cell::new(
-        Cell::EMPTY,
-        style.fg,
-        style.bg,
-        style.flags,
-        style.underline,
-        link,
-    )
+    let link = style.link.map(Arc::from);
+    style.cell(link)
+}
+
+/// The record has already passed check_style. Skip the URI payload even
+/// when alternating styles would otherwise decode it on every cell.
+pub(super) fn display_cell(bytes: &[u8]) -> Cell {
+    let mut style = parse_style_with(bytes, |_| Ok(())).expect("a verified style is whole");
+    style.flags.set(CellFlags::LINK_MARKER, style.link.is_some());
+    style.cell(None)
 }
 
 #[cfg(test)]

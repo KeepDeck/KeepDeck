@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use super::super::block::{count_line, Block, Counted};
-use super::super::line::{layout_until, LinePrefix, Shape};
+use super::super::line::{layout_until, LinePrefix, Links, Shape};
 use super::super::pack::Unpacked;
 use super::{body, clipped_end, LineStore, Need, Seek, SeekFrom, SeekResult, Toward, Window};
 use crate::{LineNo, Row, RowId};
@@ -530,6 +530,7 @@ impl StoredRows<'_> {
             line,
             LinePrefix::new(shape, end),
             view.palette(),
+            Links::Full,
             self.width,
             skip,
             Some(limit),

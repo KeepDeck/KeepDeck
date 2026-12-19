@@ -113,7 +113,12 @@ impl Cell {
         self.extra.as_ref().and_then(|extra| extra.underline_color)
     }
 
-    /// The URI of the OSC 8 hyperlink the cell was written under.
+    /// Whether to draw the OSC 8 decoration, even on a display-only cell.
+    pub fn has_hyperlink(&self) -> bool {
+        self.flags.contains(CellFlags::LINK_MARKER) || self.hyperlink().is_some()
+    }
+
+    /// The actual OSC 8 URI. Display-only cells omit it.
     pub fn hyperlink(&self) -> Option<&str> {
         self.extra
             .as_ref()
