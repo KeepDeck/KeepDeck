@@ -533,6 +533,8 @@ pub enum Event {
 /// What the views ask, in order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
+    /// Consume the installed record before another read can displace it.
+    Resume(Resume),
     /// Withdraw this view's exact request, leaving other readers alone.
     CancelRead { view: ViewId, request: RequestId },
     /// The terminal takes this size; once it has, its screen changed.
@@ -613,6 +615,18 @@ pub struct Draw {
     pub bar: Bar,
 }
 
+/// A frame read accepted by the current target. Access to the record is
+/// immediate even while a synchronized update prohibits publication.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Resume {
+    pub view: ViewId,
+    pub attempt: Attempt,
+    pub request: RequestId,
+    pub need: Need,
+    pub cols: u16,
+    pub publish: bool,
+}
+
 /// Where a drawn view stands, and the viewport its Frame is built through.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Seated {
@@ -649,6 +663,15 @@ impl Views {
             changing: false,
             last: Attempt::default(),
         }
+    }
+
+    /// The consumer binding, independent of the shared read attempt.
+    pub(crate) fn frame_wait(&self, view: ViewId) -> Option<(Attempt, RequestId, Need)> {
+        let row = self.rows.get(&view)?;
+        let FrameRead::Waiting { request, need } = row.read else {
+            return None;
+        };
+        Some((row.attempt, request, need))
     }
 
     /// The draw `view` owes, as it stands.
@@ -1465,28 +1488,31 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             attempt,
             request,
         } => {
-            let Some(FrameRead::Waiting {
-                request: current,
-                need,
-            }) = state
-                .rows
-                .get(&view)
-                .filter(|row| row.attempt == attempt)
-                .map(|row| row.read)
-            else {
+            let Some((target, current, need)) = state.frame_wait(view) else {
                 return stay();
             };
-            if current != request {
+            if target != attempt || current != request {
                 return stay();
             }
-            if matches!(event, Event::Loaded { .. }) {
-                return state.changed(view, |row| row.read = FrameRead::Loaded(request));
-            }
             let mut next = state.clone();
-            if let Some(row) = next.rows.get_mut(&view) {
+            let Some(row) = next.rows.get_mut(&view) else {
+                return stay();
+            };
+            if matches!(event, Event::Loaded { .. }) {
+                row.read = FrameRead::Loaded(request);
+                let resume = Resume {
+                    view,
+                    attempt,
+                    request,
+                    need,
+                    cols: row.grid.cols,
+                    publish: !state.held,
+                };
+                to(next).run(Effect::Resume(resume))
+            } else {
                 row.read = FrameRead::Failed(need);
+                to(next)
             }
-            to(next)
         }
         Event::Seated {
             view,

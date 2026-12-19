@@ -4,15 +4,21 @@
 //! reservation are obtained together before the attempt is issued, and a
 //! started read is always finished once by its worker or its owner.
 
+use std::collections::VecDeque;
+
 use keepdeck_fsm::Next;
 use keepdeck_vt::{
-    ReadAvailability, ReadFinish as VtReadFinish, ReadJob, ReadKind as VtReadKind,
-    ReadOutcome as VtReadOutcome,
+    Need, ReadAvailability, ReadFinish as VtReadFinish, ReadJob, ReadKind as VtReadKind,
+    ReadOutcome as VtReadOutcome, RenderView,
 };
 
-use super::{Feeder, Flow, Inbound};
+use super::{Feeder, Flow, Inbound, Step};
+use crate::domain::layout::ViewId;
 use crate::domain::packing::Kind;
-use crate::domain::reads::{self, AttemptId, Choice, Effect, Event, Outcome, ReadKind};
+use crate::domain::reads::{
+    self, AttemptId, Choice, Effect, Event, Outcome, Priority, ReadKind, RequestId, Source,
+};
+use crate::domain::views;
 use crate::infrastructure::packer::{
     ReadRequest, SpillReadData, SpillReadFailure, SpillReadResult,
 };
@@ -29,12 +35,58 @@ enum IssueStep {
     /// VT reported the record missing or invalid; fail its needs without
     /// waiting.
     Unavailable,
-    /// VT gave a job/reservation that was cleaned up without a running
-    /// attempt; do not spin retrying it now.
-    Lost,
+    /// The issued attempt ended synchronously and notified its consumers.
+    Finished,
 }
 
 impl Feeder {
+    /// Register synchronously, but only admit work after the current draw
+    /// and any other consumers of the installed record have returned.
+    pub(super) fn request_frame_read(
+        &mut self,
+        view: ViewId,
+        attempt: views::Attempt,
+        need: Need,
+        queue: &mut VecDeque<Step>,
+    ) -> Option<RequestId> {
+        if let Some((target, request, current)) = self.views.frame_wait(view) {
+            if target == attempt && current == need {
+                return Some(request);
+            }
+        }
+        let id = self.next_frame_request?;
+        let request = RequestId(id);
+        self.step_views(
+            views::Event::Waiting {
+                view,
+                attempt,
+                request,
+                need,
+            },
+            queue,
+        );
+        if self.views.frame_wait(view) != Some((attempt, request, need)) {
+            return None;
+        }
+        self.next_frame_request = id.checked_add(1);
+        self.apply_read_event(Event::Need {
+            source: Source::Frame(view),
+            request,
+            reserve: need.reserve,
+            kind: match need.kind {
+                VtReadKind::Geometry => ReadKind::Geometry,
+                VtReadKind::Full => ReadKind::Full,
+            },
+            priority: Priority::Visible,
+        });
+        queue.push_back(Step::Reads);
+        Some(request)
+    }
+
+    /// Synchronous handoff for the pending seek or row walk. The borrow
+    /// ends here, before the next admission. Frame assembly is not wired yet.
+    pub(super) fn resume_frame(_view: RenderView<'_>, _resume: views::Resume) {}
+
     /// Applies one consumer need/cancellation and tries to issue the current
     /// read choice if no attempt is already running.
     pub(super) fn read_event(&mut self, event: Event) -> Flow {
@@ -64,10 +116,9 @@ impl Feeder {
         Flow::On
     }
 
-    /// Drives at most one new read attempt whenever the [`Reads`] machine has
-    /// no issued attempt. VT temporary refusals preserve the current needs;
-    /// unavailable records fail their waiting needs and are removed by
-    /// [`Reads`], so one error is never retried in a loop.
+    /// Stop at one live attempt or a temporary wait. A synchronous failure
+    /// removes its consumers before the next choice, so another record
+    /// does not have to wait for a wake that will never arrive.
     pub(super) fn drive_reads(&mut self) {
         loop {
             if self.reads.attempt().is_some() {
@@ -78,10 +129,8 @@ impl Feeder {
                 return;
             };
             match self.try_issue_read(choice) {
-                IssueStep::Active
-                | IssueStep::Waiting
-                | IssueStep::Temporary
-                | IssueStep::Lost => return,
+                IssueStep::Active | IssueStep::Waiting | IssueStep::Temporary => return,
+                IssueStep::Finished => continue,
                 IssueStep::Unavailable => {
                     self.apply_read_event(Event::Unavailable {
                         reserve: choice.reserve,
@@ -96,12 +145,17 @@ impl Feeder {
         if let Some(state) = state {
             self.reads = state;
         }
+        // All recipients precede any Step::Reads appended by a consumer.
+        let mut deliveries = VecDeque::new();
         for effect in effects {
-            self.carry_out_read(effect);
+            self.carry_out_read(effect, &mut deliveries);
+        }
+        if !deliveries.is_empty() {
+            self.run_steps(deliveries);
         }
     }
 
-    fn carry_out_read(&mut self, effect: Effect) {
+    fn carry_out_read(&mut self, effect: Effect, deliveries: &mut VecDeque<Step>) {
         match effect {
             // Enqueue is carried out directly by try_issue_read, where the
             // VT job and reservation just obtained are held together.
@@ -120,12 +174,22 @@ impl Feeder {
                 // A started job cannot be cancelled by the queue; its worker
                 // result will finish this attempt exactly once.
             }
-            // Recipient delivery of loaded/failed needs belongs to the UI and
-            // search consumers (stage 03); Reads has already removed needs.
-            // The Pane window only watches its own geometry-recovery source.
-            Effect::Loaded { source, request } | Effect::Failed { source, request } => {
-                self.window_read_done(source, request);
-            }
+            Effect::Loaded { source, request } | Effect::Failed { source, request } => match source {
+                Source::Window => self.window_read_done(request),
+                Source::Frame(view) => {
+                    let Some((attempt, current, _)) = self.views.frame_wait(view) else {
+                        return;
+                    };
+                    if current != request {
+                        return;
+                    }
+                    let event = match effect {
+                        Effect::Loaded { .. } => views::Event::Loaded { view, attempt, request },
+                        _ => views::Event::Failed { view, attempt, request },
+                    };
+                    deliveries.push_back(Step::Views(event));
+                }
+            },
         }
     }
 
@@ -226,7 +290,7 @@ impl Feeder {
         let Some((attempt, reserve, kind, priority)) = enqueue else {
             self.cancel_obtained_read(job);
             drop(token);
-            return IssueStep::Lost;
+            return IssueStep::Unavailable;
         };
         if reserve != choice.reserve || kind != choice.kind {
             self.cancel_obtained_read(job);
@@ -235,7 +299,7 @@ impl Feeder {
                 attempt,
                 outcome: Outcome::Cancelled,
             });
-            return IssueStep::Lost;
+            return IssueStep::Finished;
         }
         let request = ReadRequest {
             attempt,
@@ -264,7 +328,7 @@ impl Feeder {
                     attempt,
                     outcome: Outcome::Cancelled,
                 });
-                IssueStep::Lost
+                IssueStep::Finished
             }
         }
     }

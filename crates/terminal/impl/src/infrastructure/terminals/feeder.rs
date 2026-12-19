@@ -230,6 +230,8 @@ pub(super) struct Feeder {
     pack_waiting: bool,
     /// Coalesced read needs and the one issued read attempt.
     reads: Reads,
+    /// Frame consumer requests never reuse an ID, even across views.
+    next_frame_request: Option<u64>,
     /// Whether the budget holds a waiting request for this sender's reads.
     read_waiting: bool,
     /// Pure spill-write, record and removal decisions for this generation.
@@ -285,6 +287,7 @@ impl Feeder {
             closing,
             pack_waiting: false,
             reads: Reads::new(),
+            next_frame_request: Some(0),
             read_waiting: false,
             spilling: Spilling::new(),
             window: window::WindowDriver::new(),
@@ -714,7 +717,10 @@ impl Feeder {
     /// `first` stepped, then every step its effects queue for the other
     /// machine, in order, until none is left or the feeder ends.
     fn steps(&mut self, first: Step) -> Flow {
-        let mut queue = VecDeque::from([first]);
+        self.run_steps(VecDeque::from([first]))
+    }
+
+    fn run_steps(&mut self, mut queue: VecDeque<Step>) -> Flow {
         while let Some(step) = queue.pop_front() {
             match step {
                 Step::Terminal(event) => self.step(event, &mut queue),
@@ -921,11 +927,18 @@ impl Feeder {
         match effect {
             views::Effect::Size(grid) => queue.push_back(Step::Terminal(Event::Resized(grid))),
             views::Effect::Draw(draw) => self.draw(&draw, queue),
+            views::Effect::Resume(resume) => {
+                if let Some(screen) = &self.screen {
+                    let view = screen.view_for_step(usize::from(resume.cols));
+                    Self::resume_frame(view, resume);
+                }
+            }
             views::Effect::CancelRead { view, request } => {
                 self.apply_read_event(reads::Event::Cancel {
                     source: reads::Source::Frame(view),
                     request,
                 });
+                queue.push_back(Step::Reads);
             }
             views::Effect::Turn {
                 view,

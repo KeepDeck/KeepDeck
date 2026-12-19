@@ -302,14 +302,7 @@ impl Feeder {
 
     /// Clears a geometry wait when its exact read request resolves. A stale
     /// request notification changes nothing.
-    pub(super) fn window_read_done(
-        &mut self,
-        source: reads::Source,
-        request: reads::RequestId,
-    ) {
-        if source != reads::Source::Window {
-            return;
-        }
+    pub(super) fn window_read_done(&mut self, request: reads::RequestId) {
         if self
             .window
             .geometry
