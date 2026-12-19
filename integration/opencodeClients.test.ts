@@ -11,7 +11,7 @@ import standardManifest from "../plugins/opencode/manifest.json";
 import standard from "../plugins/opencode/src";
 import nativeManifest from "../plugins/opencode-native/manifest.json";
 import native from "../plugins/opencode-native/src";
-import { fakeOpencode, v2Session } from "../plugins/opencode-common/src/fakeOpencode.test-support";
+import { fakeOpencode, fakeOpencodeSettings, v2Session } from "../plugins/opencode-common/src/fakeOpencode.test-support";
 import { createAgentBins } from "../src/app/plugins/agentBins";
 import { fakePluginContext } from "../src/plugins/pluginContext.testSupport";
 import { hydrateDeck, serializeDeck } from "../src/domain/deck/persist";
@@ -40,7 +40,9 @@ describe("the two OpenCode clients", () => {
       expect(probeableAgentBins(result.manifest)).toEqual(names);
       await bins.detect(names);
       if (!names.every(bins.installed)) continue;
+      const settings = fakeOpencodeSettings();
       await client.module.activate(fakePluginContext({
+        settings,
         agents: {
           register(agent) {
             expect(agent.detect.bin).toBe(names[0]);
@@ -51,6 +53,8 @@ describe("the two OpenCode clients", () => {
           },
         },
       }));
+      expect(client.manifest.contributes.settings).toBe(true);
+      expect(await settings.read()).toMatchObject({ sessionTabs: false });
     }
     expect(agents.map((a) => a.id)).toEqual(installed);
   });
@@ -82,6 +86,7 @@ describe("the two OpenCode clients", () => {
     const notify = vi.fn();
     const agents: AgentContribution[] = [];
     await native.activate(fakePluginContext({
+      settings: fakeOpencodeSettings(),
       agents: { register(agent) { agents.push(agent); return { dispose() {} }; } },
       services,
       log: { warn: vi.fn() },
@@ -101,6 +106,7 @@ describe("the two OpenCode clients", () => {
     await present(agent.hooks["fork.plan"], "fork")(input, fork);
     for (const out of [fresh, resume, fork]) {
       expect(out.command).toBe("opencode-native");
+      expect(out.envDefaults).toContainEqual(["OPENCODE_CLI_CONFIG_CONTENT", '{"tabs":{"mode":"off"}}']);
       expect(out.args.slice(0, 2)).toEqual(["--standalone", "--auto"]);
       expect(Object.fromEntries(out.env).OPENCODE_KEEPDECK_SCREEN_DIR).toBe("/plugin/ws-1/screen-pane-1");
     }

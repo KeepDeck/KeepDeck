@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentContribution, SpawnPlanOutput } from "@keepdeck/plugin-api";
 import {
   fakeOpencode,
+  fakeOpencodeSettings,
   v1Session,
   v2Session,
   type FakeOpencodeOptions,
@@ -29,12 +30,14 @@ type Services = OpencodePorts["services"];
 function activate(
   resourcesRoot: string | null,
   services: { [K in keyof Services]?: Partial<Services[K]> } = {},
+  stored: Record<string, unknown> = {},
 ): AgentContribution {
   let agent: AgentContribution | undefined;
   const absent = (what: string) => async (): Promise<never> => {
     throw new Error(`${what} is not available here`);
   };
   const ports: OpencodePorts = {
+    settings: fakeOpencodeSettings(stored),
     agents: { register: (a: AgentContribution) => ((agent = a), { dispose() {} }) },
     resources: {
       path: async (name: string) => {
@@ -446,6 +449,22 @@ describe("opencode plugin hooks", () => {
     }
   });
 
+  it("reads the session tab switch for each 2.x launch, including remote clients", async () => {
+    const stored = { sessionTabs: false };
+    const agent = activate("/App/resources", {}, stored);
+    const spawn = present(agent.hooks["spawn.plan"], "spawn.plan");
+    const v2 = { ...input, cliVersion: "2.6.4" };
+    const local = output();
+    await spawn(v2, local);
+    expect(local.envDefaults).toContainEqual(["OPENCODE_CLI_CONFIG_CONTENT", '{"tabs":{"mode":"off"}}']);
+    stored.sessionTabs = true;
+    const remote = output();
+    await spawn({ ...v2, target: { kind: "nativeServer", endpoint: "http://vps:4096" } }, remote);
+    expect(remote.envDefaults).toContainEqual(["OPENCODE_CLI_CONFIG_CONTENT", '{"tabs":{"mode":"on"}}']);
+    expect(Object.fromEntries(remote.env)).not.toHaveProperty("OPENCODE_CLI_CONFIG_CONTENT");
+    expect(JSON.parse(Object.fromEntries(remote.env).OPENCODE_CONFIG_CONTENT)).not.toHaveProperty("tabs");
+  });
+
   it("hands 2.x its skills in the config, and never OPENCODE_CONFIG_DIR — there it replaces the user's", async () => {
     const agent = activate("/App/resources");
     // The generic `dir`, whatever the host's older view says.
@@ -459,7 +478,7 @@ describe("opencode plugin hooks", () => {
     for (const hook of ["spawn.plan", "resume.plan"] as const) {
       const out = output();
       await present(agent.hooks[hook], "the agent.hooks at the index")({ ...input, skills, sessionId: "s", cliVersion: "2.1.2" }, out);
-      expect(out.envDefaults ?? [], hook).toEqual([]);
+      expect(Object.fromEntries(out.envDefaults ?? []), hook).not.toHaveProperty("OPENCODE_CONFIG_DIR");
       const env = Object.fromEntries(out.env);
       expect(env.OPENCODE_CONFIG_DIR, hook).toBeUndefined();
       expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT).skills, hook).toEqual(["/kd/staging/ws-1/skills"]);
@@ -558,11 +577,15 @@ describe("opencode plugin hooks", () => {
     await present(agent.hooks["resume.plan"], "the resume.plan hook")({ ...v2, sessionId: "ses_x" }, resume);
     const fork = output();
     await present(agent.hooks["fork.plan"], "the fork.plan hook")({ ...v2, sessionId: SRC, sourceCwd: "/repo" }, fork);
-    for (const plan of [spawn, resume, fork]) expect(plan.args).toContain("--standalone");
+    for (const plan of [spawn, resume, fork]) {
+      expect(plan.args).toContain("--standalone");
+      expect(plan.envDefaults).toContainEqual(["OPENCODE_CLI_CONFIG_CONTENT", '{"tabs":{"mode":"off"}}']);
+    }
 
     const v1 = output();
     await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, cliVersion: "1.19.3" }, v1);
     expect(v1.args).not.toContain("--standalone");
+    expect(Object.fromEntries(v1.envDefaults ?? [])).not.toHaveProperty("OPENCODE_CLI_CONFIG_CONTENT");
   });
 
   it("puts 2.x's own server ahead of the YOLO flag, and the session after both", async () => {
@@ -622,7 +645,9 @@ describe("opencode plugin hooks", () => {
     for (const cliVersion of ["1.19.3", "opencode v2.1.2", undefined]) {
       const spawn = output();
       await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, target, skills, cliVersion }, spawn);
-      expect(spawn.envDefaults ?? []).toEqual([]);
+      expect(spawn.envDefaults ?? []).toEqual(
+        cliVersion === "opencode v2.1.2" ? [["OPENCODE_CLI_CONFIG_CONTENT", '{"tabs":{"mode":"off"}}']] : [],
+      );
       const config = JSON.parse(Object.fromEntries(spawn.env).OPENCODE_CONFIG_CONTENT);
       expect(config).not.toHaveProperty("skills");
       expect(config.plugin).toEqual(["/App/resources/keepdeck-plugin"]);

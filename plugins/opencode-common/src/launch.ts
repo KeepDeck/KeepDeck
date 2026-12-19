@@ -38,6 +38,7 @@ export interface LaunchPorts extends WarmPorts {
   client?: Client;
   resources: PluginResources;
   configDirs: SkillsConfigDirs;
+  tabs: OpencodeLaunch;
 }
 
 /** What a launch is decided from. */
@@ -326,11 +327,13 @@ export function launchFor(
   const shared = [keepdeckServerPlugin(ctx), mcpServers];
   const v2 = generationOf(input.cliVersion, ctx.client) === 2;
   if (input.target?.kind === "nativeServer") {
-    const remote = v2 ? remoteServer(input.target.endpoint, ctx.client) : remoteAttach(input.target.endpoint);
+    const remote = v2
+      ? composed(ctx.tabs, remoteServer(input.target.endpoint, ctx.client))
+      : remoteAttach(input.target.endpoint);
     return { launch: composed(...shared, remote, permissionMode), settles: true };
   }
   if (v2) {
-    return { launch: composed(keepdeckV2(ctx), skillsInConfig, invocationV2(ctx.client), permissionMode), settles: false };
+    return { launch: composed(ctx.tabs, keepdeckV2(ctx), skillsInConfig, invocationV2(ctx.client), permissionMode), settles: false };
   }
   return {
     launch: composed(...shared, skillsConfigDir(ctx), tuiObserver(ctx), invocationV1, permissionMode),

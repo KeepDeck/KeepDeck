@@ -1,7 +1,7 @@
 {
   "id": "keepdeck.opencode",
   "name": "OpenCode",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "minApiVersion": 86,
   "category": "cli",
   "description": "Teaches KeepDeck the OpenCode CLI: identity and detection, spawn/resume/fork with session relocation, session-store history, pane usage, and team mail delivered into the session itself.",
@@ -13,6 +13,7 @@
     { "kind": "notifications" }
   ],
   "contributes": {
+    "settings": true,
     "agents": [
       {
         "id": "opencode",

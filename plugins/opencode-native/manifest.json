@@ -1,7 +1,7 @@
 {
   "id": "keepdeck.opencode-native",
   "name": "OpenCode Native (Preview)",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minApiVersion": 86,
   "category": "cli",
   "description": "Official Rust terminal client for OpenCode. If prompted, open /plugins and approve the KeepDeck plugin to follow the active chat and receive team mail.",
@@ -13,6 +13,7 @@
     { "kind": "notifications" }
   ],
   "contributes": {
+    "settings": true,
     "agents": [
       {
         "id": "opencode-native",
