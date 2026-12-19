@@ -108,6 +108,7 @@ impl Screen {
                 store.push(rows, self.base, arrival);
             }
             self.base += 1;
+            self.departed.add(n);
             let mut leaving = self.ring.lines.drain(..n);
             if self.ring.spare.is_none() {
                 self.ring.spare = leaving.next();
@@ -125,6 +126,7 @@ impl Screen {
         let over = store.fit(self.ring.history());
         if over > 0 {
             self.ring.lines.drain(..over);
+            self.departed.add(over);
             // The open line lost its start: its rows took other places.
             self.ring.lines[0].mark();
         }
@@ -149,7 +151,9 @@ impl Screen {
         let limit = store.limit();
         if limit < PIECE {
             // The open line keeps at most the limit's rows.
-            rows = rows.min(limit + 1);
+            let kept = rows.min(limit + 1);
+            self.departed.add(rows - kept);
+            rows = kept;
         } else {
             let history = self.ring.history();
             let pieces = (history + rows) / PIECE;
@@ -159,6 +163,8 @@ impl Screen {
                 self.ring.lines.drain(..history);
                 store.pass(self.base + skipped as u64 - 1);
                 self.base += skipped as u64;
+                // The rows drained above are the first of these pieces.
+                self.departed.add(skipped * PIECE);
                 rows = history + rows - skipped * PIECE;
                 self.restructured = true;
             }
@@ -191,6 +197,7 @@ impl Screen {
         let history = self.ring.history();
         let ended = (1..=history).any(|row| !self.ring.lines[row].wrapped());
         self.ring.lines.drain(..history);
+        self.departed.add(history);
         if ended {
             // The screen's lines take the numbers of the lines that left:
             // a reprint numbers them as they were.

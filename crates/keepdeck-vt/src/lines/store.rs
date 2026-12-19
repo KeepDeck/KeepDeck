@@ -311,9 +311,7 @@ impl LineStore {
         self.limit = limit;
     }
 
-    /// The held lines' rows at the widths they arrived at, as the
-    /// invariants and the reference read them.
-    #[cfg(test)]
+    /// The held lines' rows at the widths they arrived at.
     pub(crate) fn arrival(&self) -> u64 {
         self.arrival
     }

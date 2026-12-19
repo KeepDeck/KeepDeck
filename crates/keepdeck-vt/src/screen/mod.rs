@@ -7,6 +7,9 @@
 //! first).
 
 mod history;
+// No view looks for a row by them yet.
+#[allow(dead_code)]
+mod live;
 mod print;
 mod reflow;
 mod resize;
@@ -22,6 +25,7 @@ use std::ops::Range;
 use crate::lines::{LineStore, Need};
 use crate::pen::SavedCursor;
 use crate::{Cell, LineNo, Row};
+use live::Departed;
 pub(crate) use print::Print;
 use ring::Ring;
 
@@ -61,6 +65,8 @@ pub(crate) struct Screen {
     /// How many times ED3 or RIS wiped the history: the main buffer's
     /// count; the alternate buffer keeps no history to wipe.
     wipes: u64,
+    /// The main buffer's rows that left the ring's start.
+    departed: Departed,
     /// Scratch space for the grapheme cluster tests, kept so a join allocates
     /// nothing.
     scratch: String,
@@ -109,6 +115,7 @@ impl Screen {
             restructured: false,
             renumbered: false,
             wipes: 0,
+            departed: Departed::new(),
             scratch: String::new(),
         };
         screen.reset_tabs();
