@@ -113,14 +113,14 @@ describe("reporter shell scripts", () => {
     // knows the answer is one it can read; a courier that rejects it drops
     // messages the deck has already booked as delivered.
     const courier = readFileSync(
-      "plugins/opencode/resources/keepdeck-plugin/mail-courier.js",
+      "plugins/opencode-common/resources/keepdeck-plugin/mail-courier.js",
       "utf8",
     );
-    const renderer = readFileSync("plugins/opencode/src/mail.ts", "utf8");
+    const renderer = readFileSync("plugins/opencode-common/src/mail.ts", "utf8");
     // The ask itself — its default channel and the reply version it reads —
     // is the part both opencode generations share.
     const asker = readFileSync(
-      "plugins/opencode/resources/keepdeck-plugin/mail-ask.js",
+      "plugins/opencode-common/resources/keepdeck-plugin/mail-ask.js",
       "utf8",
     );
 
@@ -349,7 +349,7 @@ describe("reporter shell scripts", () => {
     );
     expect(shared).not.toMatch(/mktemp/);
     const plugin = readFileSync(
-      "plugins/opencode/resources/keepdeck-plugin/keepdeck-bridge.js",
+      "plugins/opencode-common/resources/keepdeck-plugin/keepdeck-bridge.js",
       "utf8",
     );
     expect(plugin, "the plugin still knows how to write an inbox")

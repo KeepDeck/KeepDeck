@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { findPluginDirs } from "./lib/plugin-dirs.mjs";
 import {
   API_VERSION,
   MIN_COMPATIBLE_API_VERSION,
@@ -23,9 +24,15 @@ import {
  * below on an empty list. */
 const PLUGINS = join(dirname(fileURLToPath(import.meta.url)), "..", "plugins");
 
-const MANIFESTS = readdirSync(PLUGINS, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory())
-  .map((entry) => join(PLUGINS, entry.name, "manifest.json"));
+const MANIFESTS = findPluginDirs(PLUGINS).map((dir) => join(dir, "manifest.json"));
+
+// Shared plugin code ships inside each consumer and counts toward its API floor.
+function sharedSources(/** @type {string} */ dir) {
+  const { dependencies } = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+  return Object.keys(dependencies ?? {})
+    .filter((name) => name.startsWith("@keepdeck-plugins/"))
+    .map((name) => join(PLUGINS, name.split("/")[1], "src"));
+}
 
 /** What a cross-check reads of a plugin: every shipped `.ts`/`.tsx` under
  * its `src/`, as text, tests excluded — a test file mentioning a symbol is
@@ -33,8 +40,9 @@ const MANIFESTS = readdirSync(PLUGINS, { withFileTypes: true })
  * @param {string} manifestPath
  * @returns {string[]} */
 function pluginSources(manifestPath) {
-  const src = join(dirname(manifestPath), "src");
-  return readdirSync(src, { withFileTypes: true, recursive: true })
+  const dir = dirname(manifestPath);
+  return [join(dir, "src"), ...sharedSources(dir)]
+    .flatMap((src) => readdirSync(src, { withFileTypes: true, recursive: true }))
     .filter((entry) => entry.isFile() && /\.tsx?$/.test(entry.name))
     .filter((entry) => !entry.name.includes(".test."))
     .map((entry) => readFileSync(join(entry.parentPath, entry.name), "utf8"));
@@ -44,11 +52,19 @@ function pluginSources(manifestPath) {
  * would make every assertion below vacuous, and a plugin quietly dropped
  * from the bundle is worth failing over. Adding one keeps this passing;
  * removing one should be a deliberate edit here too. */
-const BUILT_INS = 8;
+const BUILT_INS = 9;
 
 describe("built-in plugin manifests", () => {
   it("finds every built-in", () => {
     expect(MANIFESTS.length).toBeGreaterThanOrEqual(BUILT_INS);
+  });
+
+  it("shares code through libraries without depending on another built-in plugin", () => {
+    for (const path of MANIFESTS) {
+      for (const src of sharedSources(dirname(path))) {
+        expect(existsSync(join(dirname(src), "manifest.json")), path).toBe(false);
+      }
+    }
   });
 
   // A floor inside the window is not by itself high enough for whatever

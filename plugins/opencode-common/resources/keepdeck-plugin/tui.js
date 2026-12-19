@@ -20,7 +20,7 @@
  * fails is a toast in the user's session (task-448).
  */
 import { readBridge } from "./keepdeck-bridge.js";
-import { POLL_MS, observeRoute } from "./foreground.js";
+import { POLL_MS, nativeScreenDir, observeRoute } from "./foreground.js";
 import { takeShowRequest } from "./show-request.js";
 
 /** A 2.x route as the server half reads it.
@@ -66,9 +66,10 @@ export default {
   /** @param {{ renderer?: { currentFocusedRenderable?: { plainText?: string } }, ui?: { router?: { current: () => unknown, navigate?: (route: { type: string, sessionID: string }) => unknown } } } | undefined} context */
   setup(context) {
     try {
-      const bridge = readBridge();
+      const native = nativeScreenDir();
+      const dir = native ?? readBridge()?.dir;
       const router = context?.ui?.router;
-      if (!bridge || typeof router?.current !== "function") return undefined;
+      if (!dir || typeof router?.current !== "function") return undefined;
       // A draft on home belongs to the user. Report only that the screen
       // is unavailable, never the draft. Check again at navigation time.
       const hasDraft = () => Boolean(context?.renderer?.currentFocusedRenderable?.plainText);
@@ -76,8 +77,8 @@ export default {
         const route = routeOfV2(router.current());
         return route.route === "home" && hasDraft() ? { route: "other" } : route;
       };
-      const stopRoute = observeRoute(readRoute, bridge.dir);
-      const stopShow = obeyShowRequests(router, bridge.dir, hasDraft);
+      const stopRoute = observeRoute(readRoute, dir, undefined, native ? process.ppid : process.pid);
+      const stopShow = obeyShowRequests(router, dir, hasDraft);
       // opencode 2.x calls this on reload and shutdown: a reloaded plugin
       // must not leave the old watch writing beside the new one.
       return () => {

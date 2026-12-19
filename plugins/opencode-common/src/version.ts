@@ -6,6 +6,7 @@
  * `2.1.2` for `opencode v2.1.2`, measured, task-376); this reads its major
  * wherever it stands. Null when there is none: the host could not ask.
  */
+export type Client = "opencode" | "opencode-native";
 export type Generation = 1 | 2;
 
 export function opencodeGeneration(cliVersion: string | undefined): Generation | null {
@@ -15,10 +16,11 @@ export function opencodeGeneration(cliVersion: string | undefined): Generation |
 }
 
 /**
- * The generation a pane is launched, resumed and forked as — the one place
+ * Native has its own 0.x CLI version and ships an OpenCode 2.x server.
+ * The generation a regular pane is launched, resumed and forked as — the one place
  * an unknown version gets its answer: it runs as 1.x, because 1.x exits on
  * 2.x's flags while 2.x merely lacks 1.x's extras, and a fork recipe of the
  * wrong generation fails at its first command rather than doing harm.
  */
-export const generationOf = (cliVersion: string | undefined): Generation =>
-  opencodeGeneration(cliVersion) ?? 1;
+export const generationOf = (cliVersion: string | undefined, client: Client = "opencode"): Generation =>
+  client === "opencode-native" ? 2 : opencodeGeneration(cliVersion) ?? 1;

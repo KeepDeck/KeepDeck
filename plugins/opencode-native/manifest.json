@@ -1,0 +1,78 @@
+{
+  "id": "keepdeck.opencode-native",
+  "name": "OpenCode Native (Preview)",
+  "version": "0.1.0",
+  "minApiVersion": 86,
+  "category": "cli",
+  "description": "Official Rust terminal client for OpenCode. If prompted, open /plugins and approve the KeepDeck plugin to follow the active chat and receive team mail.",
+  "capabilities": [
+    { "kind": "exec", "commands": ["opencode-native"] },
+    { "kind": "sqliteReadonly", "paths": ["~/.local/share/opencode"] },
+    { "kind": "fs", "scope": "everywhere" },
+    { "kind": "fsWrite", "paths": ["/tmp/keepdeck-opencode", "/private/tmp/keepdeck-opencode"] },
+    { "kind": "notifications" }
+  ],
+  "contributes": {
+    "agents": [
+      {
+        "id": "opencode-native",
+        "label": "OpenCode Native (Preview)",
+        "bin": "opencode-native",
+        "features": [
+          { "id": "session.new", "label": "New sessions", "group": "sessions" },
+          {
+            "id": "session.resume",
+            "label": "Resume saved sessions",
+            "group": "sessions"
+          },
+          {
+            "id": "session.fork",
+            "label": "Fork sessions",
+            "group": "sessions"
+          },
+          {
+            "id": "session.history",
+            "label": "Session history",
+            "group": "sessions"
+          },
+          {
+            "id": "usage.pane",
+            "label": "Session analytics",
+            "group": "usage"
+          },
+          {
+            "id": "execution.yolo",
+            "label": "YOLO mode",
+            "group": "execution"
+          },
+          {
+            "id": "target.remote",
+            "label": "Remote targets",
+            "group": "execution",
+            "parameters": { "schemes": ["http", "https"] }
+          },
+          {
+            "id": "integration.mcp",
+            "label": "MCP servers from the library",
+            "group": "integration"
+          },
+          {
+            "id": "integration.skills",
+            "label": "Skills from the library",
+            "group": "integration"
+          },
+          {
+            "id": "mail.turn-end",
+            "label": "Mail at the turn boundary",
+            "group": "mail"
+          },
+          {
+            "id": "mail.mid-turn",
+            "label": "Mail while the agent is working",
+            "group": "mail"
+          }
+        ]
+      }
+    ]
+  }
+}

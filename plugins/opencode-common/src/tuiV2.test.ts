@@ -62,6 +62,21 @@ describe("the 2.x route, as the server half reads it", () => {
 });
 
 describe("the 2.x TUI half in a pane", () => {
+  it("reports Native's terminal PID from its separate UI host without a bridge token", () => {
+    vi.useFakeTimers();
+    vi.stubEnv("KEEPDECK_BRIDGE", undefined);
+    vi.stubEnv("OPENCODE_KEEPDECK_SCREEN_DIR", dir);
+    const tui = routerAt({ type: "home" });
+    const cleanup = startTui({ ui: { router: tui.router } });
+    vi.advanceTimersByTime(600);
+    expect(readForeground(dir, Date.now(), process.ppid)).toEqual({ kind: "home" });
+    expect(readForeground(dir)).toEqual({ kind: "unknown" });
+    requestShow(dir, "ses_mail");
+    vi.advanceTimersByTime(1000);
+    expect(readForeground(dir, Date.now(), process.ppid)).toEqual({ kind: "session", sessionID: "ses_mail" });
+    cleanup();
+  });
+
   it("writes the screen it shows, and stops when opencode cleans it up", () => {
     vi.useFakeTimers();
     inPane();

@@ -39,7 +39,7 @@ export const askMail = (bridge) => async (target, type = "mail.ask") => {
     // the session it is about to write into is the root. An ask naming no
     // target is refused before anything leaves the queue.
     //
-    // `type` is the channel (plugins/opencode/src/mail.ts): `mail.ask` at a
+    // `type` is the channel (plugins/opencode-common/src/mail.ts): `mail.ask` at a
     // turn's edges, `mail.ask.tool` after a tool call mid-turn.
     event: { type, target },
   });

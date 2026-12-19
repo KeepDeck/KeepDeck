@@ -986,6 +986,27 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       expect(ofType(await reported(), "session.bound").map(binding)).toEqual([{ sessionId: "ses_b", source: "resume" }]);
     });
 
+    it("counts a Native turn once when another directory also loads the plugin", async () => {
+      vi.stubEnv("OPENCODE_KEEPDECK_SCREEN_DIR", join(dir, "screen"));
+      try {
+        const primary = createContext();
+        const secondary = createContext();
+        await setup({ ...primary.context, location: { directory: process.cwd() } });
+        await setup({ ...secondary.context, location: { directory: dir } });
+        for (const { bus } of [primary, secondary]) {
+          bus.push("session.created", { sessionID: "ses_native" });
+          bus.push("session.execution.started", { sessionID: "ses_native" });
+        }
+        await reported();
+        expect(posted().filter((type) => type === READY_EVENT)).toHaveLength(1);
+        expect(posted().filter((type) => type === "session.execution.started")).toHaveLength(1);
+        expect(ofType(deck.envelopes, "session.bound").map((e) => e.payload.agent)).toEqual(["opencode-native"]);
+        expect(watchers.opened).toHaveLength(2);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it("stops everything when opencode cleans the plugin up", async () => {
       const { context, bus, prompts } = createContext();
       const cleanup = await setup(context);

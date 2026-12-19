@@ -15,9 +15,11 @@
  * badge — and made the scanner untestable without spawning something.
  */
 import type { PluginSessionHandle, PluginSessions } from "@keepdeck/plugin-api";
+import type { Client } from "./version";
 
 /** What running a command needs from the host: its PTY sessions. */
 export interface ExecPorts {
+  client?: Client;
   services: { sessions: Pick<PluginSessions, "spawn"> };
 }
 
@@ -51,6 +53,7 @@ export async function runOpencode(
   args: readonly string[],
   cwd?: string,
 ): Promise<CommandRun> {
+  const command = ctx.client ?? "opencode";
   const chunks: Uint8Array[] = [];
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -61,13 +64,13 @@ export async function runOpencode(
       fn();
     };
     const spawned: Promise<PluginSessionHandle> = ctx.services.sessions.spawn(
-      { command: "opencode", args: [...args], ...(cwd ? { cwd } : {}), cols: 120, rows: 40 },
+      { command, args: [...args], ...(cwd ? { cwd } : {}), cols: 120, rows: 40 },
       (event) => {
         if (event.type === "output") chunks.push(event.bytes);
         else finish(() => resolve({ text: decode(chunks), code: event.code }));
       },
     );
-    const named = `opencode ${args.slice(0, 2).join(" ")}`;
+    const named = `${command} ${args.slice(0, 2).join(" ")}`;
     const timer = setTimeout(() => {
       // A settled run has nothing to stop — its exit beat the timer.
       if (settled) return;

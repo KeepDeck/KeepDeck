@@ -17,8 +17,10 @@
  * through which the deck places this process as the pane's. A remote pane is
  * a `--server` client and loads no plugin.
  */
+import { mkdirSync, realpathSync } from "node:fs";
 import { startComponents } from "./components.js";
 import { startDeckTools } from "./deck-tools.js";
+import { nativeScreenDir } from "./foreground.js";
 import { follower } from "./follower.js";
 import { isRecord } from "./guards.js";
 import { readBridge } from "./keepdeck-bridge.js";
@@ -29,7 +31,7 @@ import { startReporterV2 } from "./session-reporter-v2.js";
 
 /** @typedef {{ content?: unknown, output?: unknown }} ToolResult */
 /** @typedef {{ sessionID?: string, parentID?: string, prompt?: { text?: string }, metadata?: Record<string, unknown>, status?: string, result?: ToolResult }} EventData */
-/** @typedef {{ event: { subscribe: () => AsyncIterable<unknown> }, model: { list: () => Promise<{ data?: Array<{ providerID: string, id: string, limit?: { context?: number } }> }> }, session: { get: (query: { sessionID: string }) => Promise<{ id?: string, parentID?: string, agent?: unknown, model?: unknown }>, create: (query: Record<string, unknown>) => Promise<{ id?: string } | undefined>, synthetic: (input: { sessionID: string, text: string, resume: boolean }) => Promise<unknown>, prompt: (input: { sessionID: string, text: string, metadata: Record<string, unknown> }) => Promise<unknown>, hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> }, tool: { hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> } }} V2Context */
+/** @typedef {{ location?: { directory?: string }, event: { subscribe: () => AsyncIterable<unknown> }, model: { list: () => Promise<{ data?: Array<{ providerID: string, id: string, limit?: { context?: number } }> }> }, session: { get: (query: { sessionID: string }) => Promise<{ id?: string, parentID?: string, agent?: unknown, model?: unknown }>, create: (query: Record<string, unknown>) => Promise<{ id?: string } | undefined>, synthetic: (input: { sessionID: string, text: string, resume: boolean }) => Promise<unknown>, prompt: (input: { sessionID: string, text: string, metadata: Record<string, unknown> }) => Promise<unknown>, hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> }, tool: { hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> } }} V2Context */
 
 /** Whether `context` is a 2.x host's: the domains this plugin uses.
  * @param {unknown} context
@@ -58,8 +60,18 @@ export const parentLookupV2 = (context) => async (/** @type {string} */ sessionI
  * it twice — `-s` for the TUI, this for us: under `--standalone` this plugin
  * runs in the child `opencode serve`, whose arguments carry no `-s`, while
  * the environment passes through (task-382, measured). Mirrors
- * OPENCODE_SESSION_ENV in plugins/opencode/src/launch.ts. */
+ * OPENCODE_SESSION_ENV in plugins/opencode-common/src/opening.ts. */
 export const resumedSession = () => process.env.KEEPDECK_OPENCODE_SESSION || undefined;
+
+/** @param {string} directory */
+function launchDirectory(directory) {
+  try {
+    return realpathSync(directory) === realpathSync(process.cwd());
+  } catch {
+    // Removing a worktree must not disable its reporter.
+    return true;
+  }
+}
 
 /**
  * Start the components on a 2.x host, feed them the bus, and follow the
@@ -79,10 +91,22 @@ export async function setupV2(context) {
   // are separate facts. Their list is then on its way before READY lets the
   // deck deliver the pane its mail.
   const tools = await startComponents([startDeckTools], { context });
-  const bridge = readBridge();
+  const screenDir = nativeScreenDir();
+  // Native loads the plugin for every open directory. All subscriptions
+  // hear the same server events. Keep tools available in each location,
+  // but bind the pane and count usage only once, in the launch directory.
+  const secondary = screenDir && context.location?.directory && !launchDirectory(context.location.directory);
+  const bridge = secondary ? null : readBridge();
+  if (bridge && screenDir) {
+    try {
+      mkdirSync(screenDir, { recursive: true, mode: 0o700 });
+    } catch {
+      // The reporter can still serve the current conversation.
+    }
+  }
   const reporting = bridge ? await startReporting(context, bridge) : [];
   // The reporter and the courier have joined the follower by now (follower.js).
-  const stopFollowing = bridge ? follower().start(bridge.dir, process.ppid) : () => {};
+  const stopFollowing = bridge ? follower().start(screenDir ?? bridge.dir, process.ppid) : () => {};
   const components = [...tools, ...reporting].filter(isRecord);
   const listeners = components.filter((component) => typeof component.onEvent === "function");
   const stopFeed = listeners.length > 0 ? feed(context, listeners) : () => {};

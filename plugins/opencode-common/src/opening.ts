@@ -59,7 +59,6 @@ type Opening = Pick<ResumePlanInput, "sessionId" | "cliVersion">;
 
 export function sessionOpening(ports: OpeningPorts) {
   const store = opencodeStore(ports);
-
   /** Why `input`'s session cannot be opened by this generation — undefined
    * when it can, or when it is in neither table set and `nowhereAsked` is
    * false (opencode says so itself then). A store that cannot be read
@@ -74,12 +73,12 @@ export function sessionOpening(ports: OpeningPorts) {
       return undefined;
     }
     if (verdict === "nowhere" && !nowhereAsked) return undefined;
-    return refusalOf(verdict, generation, input.cliVersion, input.sessionId);
+    return refusalOf(verdict, generation, input.cliVersion, input.sessionId, ports.client);
   };
 
   return {
     async resume(input: ResumePlanInput): Promise<ResumeLaunch> {
-      const generation = generationOf(input.cliVersion);
+      const generation = generationOf(input.cliVersion, ports.client);
       const opener = OPENERS[generation];
       const refused = await refusal(input, generation, opener.makesMissing);
       if (refused) throw new Error(refused);
@@ -87,12 +86,12 @@ export function sessionOpening(ports: OpeningPorts) {
     },
 
     async fork(input: ForkPlanInput): Promise<readonly string[]> {
-      const generation = generationOf(input.cliVersion);
+      const generation = generationOf(input.cliVersion, ports.client);
       const refused = await refusal(input, generation, false);
       if (refused) throw new Error(refused);
       const forked = await OPENERS[generation].fork(ports, {
         ...input,
-        missing: missingFrom(generation, input.cliVersion, input.sessionId),
+        missing: missingFrom(generation, input.cliVersion, input.sessionId, ports.client),
       });
       // The clone is a session of its own now, opened as any other; the
       // launch flags are already on the plan (launch.ts).

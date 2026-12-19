@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { claudeBinding } from "../plugins/claude/src/binding";
 import { codexBinding } from "../plugins/codex/src/binding";
 import { kimiBinding } from "../plugins/kimi/src/binding";
-import { opencodeBinding } from "../plugins/opencode/src/binding";
+import { opencodeBinding } from "../plugins/opencode-common/src/binding";
 import { bindingOrigin } from "../src/app/paneAttribution";
 
 /**

@@ -41,18 +41,19 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
-  readdirSync,
+  realpathSync,
   readFileSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { isEntryPoint } from "./lib/entry.mjs";
+import { findPluginDirs } from "./lib/plugin-dirs.mjs";
+
+export { findPluginDirs };
 
 /** @typedef {import("@keepdeck/plugin-api").PluginManifest} PluginManifest */
 /** @typedef {{ id: string, css: boolean }} BuiltPlugin What a plugin's build reports: its id, and whether it emitted a stylesheet. */
 
-const PLUGINS_ROOT = "plugins";
 const DEFAULT_DIST_ROOT = "dist";
 const ENTRY_NAMES = ["index.ts", "index.tsx"];
 // The host's bridge chunks (src/plugins/bridges/) stand in for all five at
@@ -78,23 +79,6 @@ export function resolveDistRoot(argv = process.argv.slice(2), env = process.env)
     return dir;
   }
   return env.KEEPDECK_PLUGINS_OUT ?? DEFAULT_DIST_ROOT;
-}
-
-/** Every plugins/<name> directory that carries a manifest.json — the
- * pipeline's unit of work. Sorted by directory name so build order (and
- * hence build log order) is stable; index.json's own order is sorted by
- * manifest id separately, since a folder name need not match its id.
- * @param {string} [pluginsRoot]
- * @returns {string[]}
- */
-export function findPluginDirs(pluginsRoot = PLUGINS_ROOT) {
-  if (!existsSync(pluginsRoot)) return [];
-  return readdirSync(pluginsRoot)
-    .map((name) => join(pluginsRoot, name))
-    .filter(
-      (dir) => statSync(dir).isDirectory() && existsSync(join(dir, "manifest.json")),
-    )
-    .sort();
 }
 
 /** src/index.ts or src/index.tsx — whichever the plugin ships.
@@ -160,7 +144,9 @@ async function buildOne(pluginDir, distRoot) {
   // shipped verbatim under <out>/resources/, resolved via ctx.resources.path.
   const resources = join(pluginDir, "resources");
   if (existsSync(resources)) {
-    cpSync(resources, join(outDir, "resources"), { recursive: true });
+    // Built-in variants may share a source directory. Ship its files so
+    // the bundle has no link back to the checkout.
+    cpSync(realpathSync(resources), join(outDir, "resources"), { recursive: true });
   }
   // Whether the build emitted the plugin's stylesheet — the OUTPUT is the
   // ground truth (not a manifest claim), so the flag can never point the

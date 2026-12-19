@@ -22,7 +22,14 @@
  * Rewritten on every change and once a second as a heartbeat, atomically.
  */
 import { readFileSync, renameSync, watch, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
+
+// Only OPENCODE_* variables reach the Native TUI's separate JS host.
+// Its sibling server uses this same directory just for routes and navigation.
+export function nativeScreenDir() {
+  const dir = process.env.OPENCODE_KEEPDECK_SCREEN_DIR;
+  return dir && isAbsolute(dir) ? dir : undefined;
+}
 
 export const FOREGROUND_FILE = "foreground.json";
 
@@ -105,8 +112,9 @@ const same = (a, b) => a?.route === b?.route && a?.sessionID === b?.sessionID;
  * @param {() => unknown} read
  * @param {string} dir
  * @param {() => number} [now]
+ * @param {number} [owner] PID of the terminal client.
  */
-export function observeRoute(read, dir, now = () => Date.now()) {
+export function observeRoute(read, dir, now = () => Date.now(), owner = process.pid) {
   /** @type {Route | undefined} */
   let seen; // the last route read
   /** @type {Route | undefined} */
@@ -129,7 +137,7 @@ export function observeRoute(read, dir, now = () => Date.now()) {
     if (!held) return;
     try {
       writtenAt = now();
-      writeForeground(dir, held, writtenAt);
+      writeForeground(dir, held, writtenAt, owner);
     } catch {
       // Best-effort, as above.
     }
