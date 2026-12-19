@@ -114,6 +114,9 @@
 #[cfg(test)]
 mod tests;
 
+// No seat lands by a count in portions yet.
+#[allow(dead_code)]
+pub(crate) mod jump;
 mod press;
 pub(crate) mod relative;
 pub(crate) mod seating;
@@ -2185,15 +2188,11 @@ pub fn stands(views: &Views, view: ViewId, at: Duration) -> Option<Draw> {
 /// top, where any other view follows — until the person moves it: by what
 /// it owes, a glide or its thumb.
 pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
-    let held = screen.held();
     let rows = usize::from(draw.rows).max(1);
-    let bottom = held.saturating_sub(rows);
+    let bottom = jump::bottom(screen.held() as u64, draw.rows) as usize;
     let row_pt = draw.metrics.and_then(|metrics| metrics.row_pt());
     let (from, stays) = match (draw.jump, draw.position) {
-        (Some(down), _) => (
-            ((down.clamp(0.0, 1.0) * bottom as f64).round() as usize, 0.0),
-            false,
-        ),
+        (Some(down), _) => ((jump::index(down, bottom as u64) as usize, 0.0), false),
         (None, Position::Follow) => ((bottom, 0.0), false),
         (
             None,
