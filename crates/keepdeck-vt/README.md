@@ -24,7 +24,12 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   cursor and the colours; `view_at` the same at any width — the history
   laid out at it, the screen's rows cut to it or filled with empty cells,
   keeping their ids, as a view narrower or wider than the program's screen
-  shows them; `set_history_limit` to change how many rows the
+  shows them; `view_for_step` a view whose rows are not counted, to step from
+  a row it has, or to count its exact height in portions while output goes on
+  (`RenderView::exact_height`, `count_exact`), choose a row by its index once
+  all is counted and find that row again wherever it went (`target_row`) — a
+  resize, a switch of the screen or a wipe ends both the count and the row;
+  `set_history_limit` to change how many rows the
   history keeps, at once; `close_frame` when a frame of output ends (the
   lines a program printed again after ED3 or RIS take back their numbers,
   and every window `show` kept goes);

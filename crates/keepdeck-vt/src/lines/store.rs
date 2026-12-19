@@ -19,13 +19,9 @@ use super::{LineNo, Need, Scratch, Toward};
 use crate::record;
 use crate::{Row, RowId};
 
-// No view looks for a row by it yet.
-#[allow(dead_code)]
 mod arrived;
 mod body;
 mod estimate;
-// No view counts by it yet.
-#[allow(dead_code)]
 mod height;
 mod partial;
 mod read;

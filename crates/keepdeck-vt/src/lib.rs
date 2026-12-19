@@ -42,6 +42,7 @@ pub use lines::{
     WindowOutcome, WindowSignal, WindowWriteState,
 };
 pub use modes::{Modes, MouseEncoding, MouseProtocol, MouseTracking};
+pub use screen::{ExactHeight, ExactRows, ExactStep, ExactTarget, NoHeight, TargetRow};
 pub use view::{
     CursorShape, CursorState, DisplayRow, DisplayRows, DisplayStop, RenderView, ScrollExtent,
     ShowError, ShownRow,

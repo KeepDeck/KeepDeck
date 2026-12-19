@@ -52,15 +52,16 @@ pub(crate) enum LiveLeft {
     Unknown,
 }
 
-/// Where a chosen row is now.
+/// Where a row chosen by the exact height is now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TargetRow {
+pub enum TargetRow {
+    /// Here, at the width of its count.
     Found(RowId),
     /// Load this record and look again.
     Need(Need),
     /// The row itself left.
     Lost,
-    /// What is counted cannot tell.
+    /// What is counted cannot tell: never a row in its place.
     Unknown,
 }
 

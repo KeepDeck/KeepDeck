@@ -5,7 +5,10 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::screen::Screen;
-use crate::{Colors, LineNo, Need, ProtectedTail, Row, RowId, Seek, SeekFrom, SeekResult};
+use crate::{
+    Colors, ExactHeight, ExactStep, ExactTarget, LineNo, Need, NoHeight, ProtectedTail, Row, RowId,
+    Seek, SeekFrom, SeekResult, TargetRow,
+};
 
 /// A view of the shown screen at a width (`width`): the held rows (history
 /// first, then the screen), each known by its `RowId`, the cursor and the
@@ -149,6 +152,29 @@ impl<'a> RenderView<'a> {
     /// Continue a suspended step on the same screen at the same width.
     pub fn resume_step(&self, resume: Seek) -> SeekResult {
         self.screen.step(resume)
+    }
+
+    /// Begin to count the exact height at the view's width of all held now,
+    /// a portion at a time (`count_exact`). Rows printed later never enter
+    /// it.
+    pub fn exact_height(&self) -> Result<ExactHeight, NoHeight> {
+        self.screen.exact_height(self.width)
+    }
+
+    /// Count the next portion of `height`, at the width it began at. Once
+    /// done, choose the row at once: the count borrows the screen.
+    pub fn count_exact<'h>(&self, height: &'h mut ExactHeight) -> ExactStep<'h>
+    where
+        'a: 'h,
+    {
+        self.screen.count_exact(height)
+    }
+
+    /// Where the row chosen by an exact height is now, at the width of that
+    /// count. Ask anew each time before it is shown, as output moves it, and
+    /// with the same `target` once a record it needs is loaded.
+    pub fn target_row(&self, target: &mut ExactTarget) -> TargetRow {
+        self.screen.target_row(target)
     }
 
     /// Read up to `limit` rows starting at `top` without counting history.
