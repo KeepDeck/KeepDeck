@@ -6,9 +6,11 @@ use std::sync::Arc;
 use keepdeck_vt::{LineNo, Need, RenderView, ShowError};
 
 use super::relative::{self, Outcome, Progress, Tail};
-use super::{Attempt, Draw, Effect, FrameRead, Position, Row, Seated, ViewId, Views};
+use super::{Attempt, Draw, Effect, FrameRead, Position, Row, Seated, Seen, ViewId, Views};
+use crate::domain::display::DrawnThumb;
 use crate::domain::frame::shown::{self, Halt, Shown, Whole};
 use crate::domain::frame::Viewport;
+use crate::domain::terminal::Grid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Screen {
@@ -200,6 +202,34 @@ impl Views {
             geometry.revision += 1;
             geometry.screen = Some(screen);
         }
+    }
+
+    /// What `view` shows on screen, as `drawn` tells it: none once it is of
+    /// another screen than the one last observed, of other cells than the
+    /// view has now, or its top row is above `first`, the first line held —
+    /// eviction alone leaves the revision as it was.
+    pub(crate) fn seen(&self, view: ViewId, drawn: DrawnThumb, first: LineNo) -> Option<Seen> {
+        let row = self.rows.get(&view)?;
+        let screen = self.geometry.screen?;
+        let metrics = self.metrics?;
+        let source = drawn.source;
+        let grid = Grid {
+            cols: source.cols,
+            rows: drawn.rows,
+        };
+        let stands = source.revision == self.geometry.revision
+            && source.metrics == Some(metrics)
+            && grid == row.grid
+            && first <= drawn.top.line;
+        stands.then(|| Seen {
+            thumb: drawn.thumb,
+            position: Position::Pinned {
+                top: drawn.top,
+                into: f64::from(drawn.offset_px) / metrics.scale,
+                wipes: screen.wipes,
+                revealed: false,
+            },
+        })
     }
 
     /// The revision of the screen last observed.

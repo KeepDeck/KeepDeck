@@ -156,14 +156,18 @@ fn press(action: Action, button: Button, clicks: u32, mods: Mods, x: f64, y: f64
     }
 }
 
-/// `pointer` over `V`, over `text`, the program hearing the mouse or not.
+/// `pointer` over `V`, over `text`, the program hearing the mouse or not;
+/// a press sees the thumb at [`THUMB`], the view at the bottom.
 fn over(pointer: Pointer, text: Option<TextHit>, tracking: bool) -> Event {
     Event::Pointer {
         view: V,
         pointer,
         hit: Box::new(Hit { text, link: None }),
         tracking,
-        at: ms(10),
+        seen: (pointer.action == Action::Down).then_some(Seen {
+            thumb: THUMB,
+            position: Position::Follow,
+        }),
     }
 }
 
@@ -636,7 +640,7 @@ fn hover(views: &mut Views, mods: Mods, x: f64, link: bool, tracking: bool) -> V
                 link: link.then_some(found),
             }),
             tracking,
-            at: ms(10),
+            seen: None,
         },
     )
 }

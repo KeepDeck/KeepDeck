@@ -38,6 +38,8 @@ impl Glide {
 pub(crate) struct Placement {
     pub offset_px: f32,
     pub glide: Option<Glide>,
+    /// It shows the newest rows, whichever they are.
+    pub bottom: bool,
 }
 
 /// The unclipped distances to either end of the motion. The lower part
@@ -115,7 +117,11 @@ impl Plan {
         } else {
             0.0
         };
-        Placement { offset_px, glide }
+        Placement {
+            offset_px,
+            glide,
+            bottom: self.top.is_none(),
+        }
     }
 }
 

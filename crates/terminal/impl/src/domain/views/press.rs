@@ -2,9 +2,11 @@
 //!
 //! - **Over the scrollbar** — beside the grid, or along its right edge when
 //!   the scrollbar is drawn over it, there only while it has a thumb and
-//!   the program does not hear the mouse — a press on the thumb drags it,
-//!   and the view stands as far down the rows above the bottom's as the
-//!   thumb down its track; a press on the track pages toward the pointer.
+//!   the program does not hear the mouse — a press stops the view where it
+//!   is seen. On the thumb, as it is seen too, it drags it, and the view
+//!   stands as far down the rows above the bottom's as the thumb down its
+//!   track; on the track it pages toward the pointer. A press on a
+//!   scrollbar not known as it is seen does nothing.
 //! - **The program hears it** while it tracks the mouse in SGR, Shift is
 //!   not held as a press goes down, or a move goes with no button, and the
 //!   view takes input: each press it hears, its moves and its release are
@@ -32,12 +34,12 @@
 #[cfg(test)]
 mod tests;
 
-use std::time::Duration;
-
 use keepdeck_fsm::{stay, to, Next};
 use keepdeck_vt::{MouseAction, MouseButton, MouseEvent};
 
-use super::{cell_at, css_px, Attempt, Effect, Metrics, Press, Row, ViewId, Views, BAR_ZONE};
+use super::{
+    cell_at, css_px, Attempt, Effect, Metrics, Press, Row, Seen, ViewId, Views, BAR_ZONE,
+};
 use crate::domain::display::ScrollerStyle;
 use crate::domain::pointer::{self, Action, Button, Hit, Hover, Pointer, TextHit};
 use crate::domain::selection::{Kind, Selection, Unit};
@@ -90,7 +92,7 @@ pub(super) fn pointer(
     pointer: Pointer,
     hit: Box<Hit>,
     tracking: bool,
-    at: Duration,
+    seen: Option<Seen>,
 ) -> Next<Views, Effect> {
     let Some(cx) = context(state, view, tracking) else {
         return stay();
@@ -100,7 +102,7 @@ pub(super) fn pointer(
     let Some(row) = next.rows.get_mut(&view) else {
         return stay();
     };
-    let done = handle(row, &mut last, &cx, pointer, &hit, at);
+    let done = handle(row, &mut last, &cx, pointer, &hit, seen);
     next.last = last;
     let drawn = if done.redraw {
         next.drawn([view])
@@ -193,7 +195,7 @@ fn handle(
     cx: &Context,
     pointer: Pointer,
     hit: &Hit,
-    at: Duration,
+    seen: Option<Seen>,
 ) -> Done {
     let mut attempt = || {
         *last = last.next();
@@ -213,12 +215,18 @@ fn handle(
     match (pointer.action, row.press) {
         (Action::Down, _) => {
             row.press = None;
-            down(row, &mut attempt, cx, pointer, hit, at, &mut done);
+            down(row, &mut attempt, cx, pointer, hit, seen, &mut done);
         }
         (Action::Move, Some(Press::Select { .. })) | (Action::Up, Some(Press::Select { .. })) => {
             drag(row, &mut attempt, cx, pointer, hit, &mut done);
         }
-        (Action::Move, Some(Press::Thumb { grab })) => {
+        // Only a move along the track drags: the view stays where the press
+        // stopped it until then.
+        (Action::Move, Some(Press::Thumb { grab, y })) if pointer.at.y != y => {
+            row.press = Some(Press::Thumb {
+                grab,
+                y: pointer.at.y,
+            });
             let height = f64::from(row.grid.rows) * cx.row_pt;
             let thumb = row.thumb.map_or(1.0, |thumb| f64::from(thumb.height));
             let span = height * (1.0 - thumb);
@@ -238,7 +246,7 @@ fn handle(
             row.press = None;
             let_go_bar(row, &mut attempt, cx, &mut done);
         }
-        (Action::Move, Some(Press::Track)) => {}
+        (Action::Move, Some(Press::Thumb { .. } | Press::Track)) => {}
         (Action::Move | Action::Up, Some(Press::Report)) => {
             // The program heard the press: it hears the rest of it, whatever
             // Shift does meanwhile.
@@ -318,11 +326,11 @@ fn down(
     cx: &Context,
     pointer: Pointer,
     hit: &Hit,
-    at: Duration,
+    seen: Option<Seen>,
     done: &mut Done,
 ) {
     if row.over_bar && pointer.button == Button::Left {
-        bar(row, attempt, cx, pointer, at, done);
+        bar(row, attempt, cx, pointer, seen, done);
         return;
     }
     if reports(cx, pointer) {
@@ -434,30 +442,33 @@ fn head(selection: &Selection, text: &TextHit) -> Unit {
     }
 }
 
-/// A press of the left button on the scrollbar: the thumb grabbed, or the
-/// track paged toward the pointer — when anything is held to scroll.
+/// A press of the left button on the scrollbar: the view stops where it is
+/// seen, and the thumb seen there is grabbed, or the track paged toward the
+/// pointer. With no thumb known as it is seen the press only holds, so the
+/// program does not hear the rest of it.
 fn bar(
     row: &mut Row,
     attempt: &mut impl FnMut() -> Attempt,
     cx: &Context,
     pointer: Pointer,
-    at: Duration,
+    seen: Option<Seen>,
     done: &mut Done,
 ) {
-    let Some(thumb) = row.thumb else {
+    let Some(Seen { thumb, position }) = seen else {
+        row.press = Some(Press::Track);
         return;
     };
+    row.stop(position);
     let height = f64::from(row.grid.rows) * cx.row_pt;
     let top = f64::from(thumb.top) * height;
     let bottom = top + f64::from(thumb.height) * height;
     let y = pointer.at.y;
     if (top..=bottom).contains(&y) {
-        row.press = Some(Press::Thumb { grab: y - top });
+        row.press = Some(Press::Thumb { grab: y - top, y });
     } else {
         row.press = Some(Press::Track);
         // A page: the view's rows less one, as the page keys go.
         let page = f64::from(row.grid.rows.saturating_sub(1)) * cx.row_pt;
-        row.fold(at);
         row.owed += if y < top { -page } else { page };
         if cx.style == ScrollerStyle::Overlay {
             row.fade = Some(attempt());

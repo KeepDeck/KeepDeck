@@ -400,9 +400,10 @@ enum Press {
         tick: Option<Attempt>,
         alt: Option<Attempt>,
     },
-    /// The thumb, grabbed `grab` points below its top.
-    Thumb { grab: f64 },
-    /// The track: it paged once.
+    /// The thumb, grabbed `grab` points below its top, the pointer last at
+    /// `y` along the track.
+    Thumb { grab: f64, y: f64 },
+    /// The track: it paged once, if what it shows was known.
     Track,
     /// A press the program heard: its moves and its release are its too.
     Report,
@@ -414,6 +415,15 @@ enum Press {
 struct Glide {
     segment: Segment,
     attempt: Attempt,
+}
+
+/// What a view shows on screen as its scrollbar is pressed, which may be
+/// behind the last Frame seated: its thumb, and the place its top row stands
+/// at, a glide's at the moment it was drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seen {
+    pub thumb: Thumb,
+    pub position: Position,
 }
 
 /// What reaches a terminal's views.
@@ -506,14 +516,15 @@ pub enum Event {
         caret: Option<Caret>,
         thumb: Option<Thumb>,
     },
-    /// The pointer over `view` at `at`, `hit` what lies under it, the
-    /// program hearing the mouse (`tracking`) or not.
+    /// The pointer over `view`, `hit` what lies under it, the program
+    /// hearing the mouse (`tracking`) or not; for a press, what the view
+    /// shows on screen, if that is known and still stands.
     Pointer {
         view: ViewId,
         pointer: Pointer,
         hit: Box<Hit>,
         tracking: bool,
-        at: Duration,
+        seen: Option<Seen>,
     },
     /// What lies under `view`'s still `pointer` now, read again as its text
     /// moved under it ([`Effect::Under`]), the program hearing the mouse
@@ -1184,6 +1195,27 @@ impl Row {
         }
     }
 
+    /// Whatever moves it dropped — a glide, what it owes, where its thumb or
+    /// its search takes it — and a pinned view left at `position`, where it
+    /// is seen. One at the bottom stays there, and one nothing moves stays
+    /// where it stands.
+    fn stop(&mut self, position: Position) {
+        if self.owed == 0.0
+            && self.glide.is_none()
+            && self.jump.is_none()
+            && self.reveal.is_none()
+        {
+            return;
+        }
+        if self.position != Position::Follow {
+            self.position = position;
+        }
+        self.owed = 0.0;
+        self.glide = None;
+        self.jump = None;
+        self.reveal = None;
+    }
+
     /// The glide, if any, started anew at `at` (not before its start) from
     /// where it stands then, at the speed it has then: the distance it went
     /// is owed, and it goes on along the same curve to the same stop.
@@ -1706,8 +1738,8 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             pointer,
             hit,
             tracking,
-            at,
-        } => press::pointer(state, view, pointer, hit, tracking, at),
+            seen,
+        } => press::pointer(state, view, pointer, hit, tracking, seen),
         Event::Under {
             view,
             pointer,

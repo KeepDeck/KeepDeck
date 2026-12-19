@@ -105,7 +105,7 @@ pub(crate) fn prepare(
     theme: &TerminalTheme,
     overlay: &Overlay<'_>,
 ) -> Prepared {
-    let shown = Indexed::read(screen, display, placement);
+    let shown = Indexed::read(screen, display, placement, rows.max(1));
     prepare_range(screen, shown, rows, display, theme, overlay)
 }
 
@@ -313,21 +313,31 @@ impl Indexed {
         let top = plan.top.map_or(bottom, |id| screen.index_of(id).min(bottom));
         let start = top.saturating_sub(plan.above);
         let end = top.saturating_add(plan.from_top).min(held);
-        Self::placed(start..end, held, plan.place(top - start, end - start))
+        let extent = ScrollExtent { above: start, held };
+        Self::placed(start..end, extent, plan.place(top - start, end - start))
     }
 
-    /// Rows already read. Only the scrollbar and a rectangle's corners
-    /// still count them from the first held row.
-    fn read(screen: &RenderView<'_>, display: &[DisplayRow<'_>], placement: Placement) -> Self {
-        let start = display.first().map_or(0, |row| screen.index_of(row.id));
-        Self::placed(start..start + display.len(), screen.held(), placement)
-    }
-
-    fn placed(rows: Range<usize>, held: usize, placement: Placement) -> Self {
-        let extent = ScrollExtent {
-            above: rows.start,
-            held,
+    /// Rows already read, in a view of `rows`. Only a rectangle's corners
+    /// still count them from the first held row: the scrollbar takes an
+    /// estimate, held to the track's end while the view is at the bottom.
+    fn read(
+        screen: &RenderView<'_>,
+        display: &[DisplayRow<'_>],
+        placement: Placement,
+        rows: usize,
+    ) -> Self {
+        let Some(first) = display.first().map(|row| row.id) else {
+            return Self::placed(0..0, ScrollExtent { above: 0, held: 0 }, placement);
         };
+        let start = screen.index_of(first);
+        let mut extent = screen.scroll_extent(first);
+        if placement.bottom {
+            extent.above = extent.held.saturating_sub(rows);
+        }
+        Self::placed(start..start + display.len(), extent, placement)
+    }
+
+    fn placed(rows: Range<usize>, extent: ScrollExtent, placement: Placement) -> Self {
         Self {
             start: rows.start,
             end: rows.end,

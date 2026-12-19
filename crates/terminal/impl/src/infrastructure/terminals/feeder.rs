@@ -525,17 +525,31 @@ impl Feeder {
     }
 
     /// The pointer over `view` at `at`, as its views hear it: with what
-    /// lies under it where the view stands then, and whether the program
-    /// hears the mouse. None for a view with no row, or a fallen screen.
+    /// lies under it where the view stands then, whether the program hears
+    /// the mouse and, for a press, what the view shows on screen. None for
+    /// a view with no row, or a fallen screen.
     fn hit(&mut self, view: ViewId, pointer: Pointer, at: Duration) -> Option<views::Event> {
         let (hit, tracking) = self.under(view, pointer, at)?;
+        let seen = match pointer.action {
+            pointer::Action::Down => self.seen(view),
+            pointer::Action::Move | pointer::Action::Up => None,
+        };
         Some(views::Event::Pointer {
             view,
             pointer,
             hit,
             tracking,
-            at,
+            seen,
         })
+    }
+
+    /// What `view` shows on screen, while the screen and the view are still
+    /// as it was drawn of them.
+    fn seen(&mut self, view: ViewId) -> Option<views::Seen> {
+        let screen = self.screen.as_ref()?;
+        let drawn = self.shown.drawn(self.session, view)?;
+        self.views.observe(seating::facts(screen));
+        self.views.seen(view, drawn, screen.view().first())
     }
 
     /// What lies under `pointer` over `view` where the view stands at `at`,

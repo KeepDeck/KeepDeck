@@ -3099,7 +3099,7 @@ fn a_view_let_go_is_forgotten_whole_and_nothing_that_names_it_after_changes_anyt
                 link: None,
             }),
             tracking: false,
-            at: ms(60),
+            seen: None,
         },
         Event::Gone(vec![V]),
     ];
