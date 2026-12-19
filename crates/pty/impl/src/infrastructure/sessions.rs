@@ -24,6 +24,7 @@ use serde::Serialize;
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use ts_rs::TS;
 
@@ -55,6 +56,8 @@ pub struct SessionMachine<T> {
     pub machine: Machine<T>,
     pub table: Arc<Table>,
     pub boundary: Arc<Boundary>,
+    page_epoch: Arc<AtomicU64>,
+    launching_page: Option<u64>,
 }
 
 struct Handler {
@@ -108,6 +111,8 @@ where
             machine,
             table,
             boundary: Arc::new(Boundary::default()),
+            page_epoch: Arc::default(),
+            launching_page: None,
         }
     }
 
@@ -120,9 +125,18 @@ where
         self.machine.send(Event::Stop { id: session.0 });
     }
 
+    /// Pin launches to the page that asked, before awaiting admission.
+    pub fn for_current_page(&self) -> Self {
+        Self {
+            launching_page: Some(self.page_epoch.load(Ordering::Acquire)),
+            ..self.clone()
+        }
+    }
+
     /// The page that started the sessions is gone: every live one is
     /// stopped, of either mode ([`Event::PageGone`]).
     pub fn page_gone(&self) {
+        self.page_epoch.fetch_add(1, Ordering::AcqRel);
         self.machine.send(Event::PageGone);
     }
 
@@ -245,6 +259,12 @@ where
         mut page: impl FnMut(SessionEvent) -> bool + Send + 'static,
         screens: Arc<dyn Screens>,
     ) -> Result<SessionId, NotStarted> {
+        let epoch = self
+            .launching_page
+            .unwrap_or_else(|| self.page_epoch.load(Ordering::Acquire));
+        if self.page_epoch.load(Ordering::Acquire) != epoch {
+            return Err(NotStarted::Cancelled);
+        }
         if spec.service.is_some()
             && (pane.is_none()
                 || spec.mode != SessionMode::Pane
@@ -283,40 +303,46 @@ where
         };
         let this = self.clone();
         let screen = screens.clone();
-        let crossed = supervised(move || {
-            // Readiness can block. Keep it outside the attempt lock so
-            // cancellation can win until the actual PTY spawn.
-            let lease = if let Some(plan) = spec.service {
-                if let Err(why) = this.boundary.check(attempt) {
-                    return Ok(Err(why));
+        // A service belongs to all the waiters. Never hold a launch
+        // boundary lock or a blocking-pool thread while waiting for it.
+        let lease = if let Some(plan) = &spec.service {
+            this.boundary.preparing(attempt)?;
+            let check = || {
+                if this.page_epoch.load(Ordering::Acquire) != epoch {
+                    return Err(NotStarted::Cancelled);
                 }
-                match this
-                    .table
-                    .services
-                    .attach(&plan, &mut pty, || this.boundary.check(attempt).is_err())
-                {
-                    Ok(lease) => Some(lease),
-                    Err(why) => {
-                        return Ok(Err(this
-                            .boundary
-                            .check(attempt)
-                            .err()
-                            .unwrap_or(NotStarted::Failed(why))))
-                    }
-                }
-            } else {
-                None
+                this.boundary.check(attempt)
             };
+            Some(
+                this.table
+                    .services
+                    .attach(plan, &pty, || check().is_err())
+                    .await
+                    .map_err(|why| check().err().unwrap_or(NotStarted::Failed(why)))?,
+            )
+        } else {
+            None
+        };
+        let (crossed, lease) = supervised(move || {
             let mut read: Option<PtyOutput> = None;
             let crossed = this.boundary.cross(attempt, || {
                 // From the OS spawn until the handle is in the table, the
                 // process may run where no terminal places it: an early
                 // caller waits for this to end.
+                if this.page_epoch.load(Ordering::Acquire) != epoch {
+                    return Err("the launching page is gone".into());
+                }
                 let _opening = this.table.opening();
                 // Even a host launched inside another terminal can carry a
                 // bridge in its inherited environment. A shared client has
                 // no pane authority, regardless of how the host was opened.
-                let exclude: &[&str] = if lease.is_some() { &["KEEPDECK_"] } else { &[] };
+                let exclude: &[&str] =
+                    if let (Some(service), Some(plan)) = (lease.as_ref(), spec.service) {
+                        service.prepare(&mut pty, &plan.client_flag)?;
+                        &["KEEPDECK_"]
+                    } else {
+                        &[]
+                    };
                 let (session, output) =
                     PtySession::spawn_without(pty, exclude).map_err(|e| e.to_string())?;
                 // No machine to own the session, or the app going: the door
@@ -337,18 +363,27 @@ where
                 read = Some(output);
                 Ok(id)
             });
-            Ok(match (crossed, read) {
-                (Ok(id), Some(output)) => this
-                    .screen(mode, id, cols, rows, output, &*screen)
-                    .map(|(id, output)| (id, output, lease)),
+            let opened = match (crossed, read) {
+                (Ok(id), Some(output)) if this.page_epoch.load(Ordering::Acquire) != epoch => {
+                    this.let_go(id, output);
+                    Err(NotStarted::Cancelled)
+                }
+                (Ok(id), Some(output)) => this.screen(mode, id, cols, rows, output, &*screen),
                 (Err(why), _) => Err(why),
                 (Ok(_), None) => Err(NotStarted::Failed("the spawn did not finish".into())),
-            })
+            };
+            Ok((opened, lease))
         })
-        .await;
-        let (id, output, lease) = match crossed {
-            Ok(opened) => opened?,
-            Err(_) => return Err(NotStarted::Failed("the spawn did not finish".into())),
+        .await
+        .map_err(|_| NotStarted::Failed("the spawn did not finish".into()))?;
+        let (id, output) = match crossed {
+            Ok(opened) => opened,
+            Err(error) => {
+                if let Some(service) = lease {
+                    service.release().await;
+                }
+                return Err(error);
+            }
         };
         let sent = self.machine.send(Event::Registered {
             id: id.0,
@@ -356,6 +391,11 @@ where
             secrets,
             mode,
         });
+        // PageGone may have run before Registered. Once Registered is
+        // queued, either this check or PageGone itself stops the row.
+        if self.page_epoch.load(Ordering::Acquire) != epoch {
+            self.stop(id);
+        }
         // The doors drive a session only once the machine has published its
         // row: until then the screen's answer to the program's first bytes,
         // or the page's first size, would be refused. So its output is read,
@@ -370,6 +410,11 @@ where
             // No machine to own the session: the app is going.
             self.unstart(mode, id, output, &*screens).await;
             return Err(NotStarted::Failed("the sessions machine is gone".into()));
+        }
+        let runtime = tokio::runtime::Handle::current();
+        if let Some(service) = &lease {
+            let client = self.clone();
+            service.on_loss(move || client.stop(id));
         }
         let (producer, events) = OutputQueue::new(OUTPUT_CAP_BYTES, when_full(mode)).split();
         reader::start(output, producer, STOP_GRACE);
@@ -394,7 +439,9 @@ where
                     }));
                 }
             }
-            drop(lease);
+            if let Some(service) = lease {
+                runtime.block_on(service.release());
+            }
             this.table.remove(id);
             this.machine.send(Event::Exited { id: id.0 });
         });

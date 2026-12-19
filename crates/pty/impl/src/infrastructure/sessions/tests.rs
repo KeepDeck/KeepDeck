@@ -971,7 +971,7 @@ async fn shared_clients_refuse_secrets_and_cancellation_releases_the_start() {
         "echo waiting > waiting; read line; echo stopped >> stops".into();
     let (result, ()) = tokio::join!(connect(&machine, 3, waiting), async {
         wait_for_lines(&root.join("waiting"), 1).await;
-        assert!(machine.boundary.cancel(&[AttemptId(3)]).is_empty());
+        assert_eq!(machine.boundary.cancel(&[AttemptId(3)]), [AttemptId(3)]);
     });
     assert_eq!(result, Err(NotStarted::Cancelled));
     wait_for_lines(&root.join("stops"), 1).await;
@@ -1004,12 +1004,20 @@ async fn a_stale_client_cannot_release_a_replacement_service() {
     let root = dir.path();
     std::fs::write(
         root.join("client.sh"),
-        "echo live >> clients; exec sleep 30",
+        r#"
+          trap 'echo lost >> lost; while [ ! -f release ]; do sleep 0.02; done; exit' TERM
+          echo live >> clients
+          while true; do sleep 0.05; done
+        "#,
     )
     .unwrap();
     let recipe = || {
         let mut launch = shared_spec(root);
         launch.service.as_mut().unwrap().args[1] = r#"
+          if [ -f starts ]; then
+              echo starting >> replacement
+              while [ ! -f proceed ]; do sleep 0.02; done
+          fi
           echo $$ >> starts
           echo '{"url":"http://127.0.0.1:1234"}'
           read line
@@ -1027,11 +1035,95 @@ async fn a_stale_client_cannot_release_a_replacement_service() {
         .unwrap();
     // Only the fixture the test just started.
     assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
-    machine.table.services.wait_for_exit().await;
-    let b = connect(&machine, 2, recipe()).await.unwrap();
+    // No further attach should be needed to detect a crash.
+    wait_for_lines(&root.join("lost"), 1).await;
+    let (b, ()) = tokio::join!(connect(&machine, 2, recipe()), async {
+        wait_for_lines(&root.join("replacement"), 1).await;
+        // The replacement is blocked. The old exit must still publish.
+        std::fs::write(root.join("release"), "").unwrap();
+        let mut states = machine.machine.state();
+        drop(
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                states.wait_for(|at| at.value.rows[&a.0].over()),
+            )
+            .await
+            .unwrap()
+            .unwrap(),
+        );
+        assert!(machine.table.get(a).is_none());
+        std::fs::write(root.join("proceed"), "").unwrap();
+    });
+    let b = b.unwrap();
     wait_for_lines(&root.join("starts"), 2).await;
     machine.stop_and_wait(a).await;
     assert!(!root.join("stops").exists());
     machine.stop_and_wait(b).await;
     wait_for_lines(&root.join("stops"), 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn losing_the_page_cancels_the_handshake_but_allows_the_next_page() {
+    let machine = SessionMachine::<Tag>::start();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let previous = machine.for_current_page();
+    let mut launch = shared_spec(root);
+    launch.service.as_mut().unwrap().args[1] =
+        "echo waiting > waiting; read line; sleep 0.1; echo stopped >> stops".into();
+    let (result, ()) = tokio::join!(connect(&machine, 1, launch), async {
+        wait_for_lines(&root.join("waiting"), 1).await;
+        machine.page_gone();
+    });
+    assert_eq!(result, Err(NotStarted::Cancelled));
+    assert_eq!(
+        connect(&previous, 3, shared_spec(root)).await,
+        Err(NotStarted::Cancelled)
+    );
+    assert!(!root.join("starts").exists());
+    assert!(
+        root.join("stops").exists(),
+        "helper still owns the directory"
+    );
+    std::fs::write(root.join("client.sh"), "exec sleep 30").unwrap();
+    let id = connect(&machine, 2, shared_spec(root)).await.unwrap();
+    machine.stop_and_wait(id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_the_starter_preserves_the_pending_handshake_for_the_other_client() {
+    let machine = SessionMachine::<Tag>::start();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("client.sh"), "exec sleep 30").unwrap();
+    let mut launch = shared_spec(root);
+    launch.service.as_mut().unwrap().args[1] = r#"
+        echo start >> starts
+        while [ ! -f proceed ]; do sleep 0.02; done
+        echo '{"url":"http://127.0.0.1:1234"}'
+        read line
+    "#
+    .into();
+    let first = launch;
+    let mut second = shared_spec(root);
+    second.service.clone_from(&first.service);
+    let (a, b, ()) = tokio::join!(
+        connect(&machine, 1, first),
+        async {
+            wait_for_lines(&root.join("starts"), 1).await;
+            connect(&machine, 2, second).await
+        },
+        async {
+            machine.table.services.wait_for_waiters(2).await;
+            assert_eq!(machine.boundary.cancel(&[AttemptId(1)]), [AttemptId(1)]);
+            machine.table.services.wait_for_waiters(1).await;
+            std::fs::write(root.join("proceed"), "").unwrap();
+        }
+    );
+    assert_eq!(a, Err(NotStarted::Cancelled));
+    assert_eq!(
+        std::fs::read_to_string(root.join("starts")).unwrap(),
+        "start\n"
+    );
+    machine.stop_and_wait(b.unwrap()).await;
 }

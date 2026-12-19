@@ -125,6 +125,30 @@ pub async fn open(
     on_event: impl FnMut(SessionEvent) -> bool + Send + 'static,
     screens: Arc<dyn Screens>,
 ) -> Result<SessionId, OpenError> {
+    let sessions = sessions.for_current_page();
+    let lifecycle = lifecycle.clone();
+    let (send, receive) = tokio::sync::oneshot::channel();
+    // Dropping the command future cannot cancel a blocking OS spawn.
+    // Own the entire admission through registration, including the answer
+    // to the lifecycle. If the receiver went away, retire that exact row.
+    tokio::spawn(async move {
+        let result = launch(&sessions, &lifecycle, permit, owner, spec, on_event, screens).await;
+        if let Err(Ok(id)) = send.send(result) {
+            sessions.stop(id);
+        }
+    });
+    receive.await.unwrap_or(Err(OpenError::Unavailable))
+}
+
+async fn launch(
+    sessions: &SessionMachine,
+    lifecycle: &LifecycleRequester,
+    permit: PermitId,
+    owner: LaunchOwner,
+    spec: SpawnSpec,
+    on_event: impl FnMut(SessionEvent) -> bool + Send + 'static,
+    screens: Arc<dyn Screens>,
+) -> Result<SessionId, OpenError> {
     let dir = match owner {
         LaunchOwner::Remote { .. } => None,
         _ => spec.cwd.as_deref().map(Dir::new),

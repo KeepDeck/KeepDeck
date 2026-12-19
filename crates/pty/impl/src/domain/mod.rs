@@ -9,5 +9,6 @@
 
 pub mod mode;
 pub mod screens;
+pub(crate) mod service;
 pub mod sessions;
 pub mod wire;
