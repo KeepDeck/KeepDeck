@@ -66,6 +66,18 @@ impl Seek {
         }
     }
 
+    /// Change the total distance without retracing the rows already crossed.
+    /// The cursor and width still belong to the same walk.
+    pub fn retarget(mut self, by: i64) -> Option<Self> {
+        if by.is_negative() != self.by.is_negative() {
+            return None;
+        }
+        let crossed = self.by.unsigned_abs() - self.remaining;
+        self.remaining = by.unsigned_abs().checked_sub(crossed)?;
+        self.by = by;
+        Some(self)
+    }
+
     /// The signed distance already covered, including earlier attempts.
     /// Even i64::MIN can be completely unspent at the oldest row.
     pub(crate) fn moved(self, unused: u64) -> i64 {

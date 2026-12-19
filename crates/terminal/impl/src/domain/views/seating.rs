@@ -6,7 +6,7 @@ use std::sync::Arc;
 use keepdeck_vt::{LineNo, Need, RenderView};
 
 use super::relative::{self, Outcome, Progress, Tail};
-use super::{Attempt, Draw, FrameRead, Resume, Seated, ViewId, Views};
+use super::{Attempt, Draw, Effect, FrameRead, Position, Resume, Row, Seated, ViewId, Views};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Screen {
@@ -61,6 +61,64 @@ impl Geometry {
 }
 
 impl Views {
+    /// Keep the input anchor across turns of one unseated scroll. A reversal
+    /// still starts a fresh walk even when the accumulated debt has not yet
+    /// changed direction. The caller has already ruled out changed metrics.
+    pub(super) fn continue_wheel(
+        &self,
+        view: ViewId,
+        old: &Row,
+        row: &mut Row,
+        up: bool,
+    ) -> Option<Effect> {
+        let previous = old.wheel_up?;
+        if !row.same_origin(old)
+            || row.jump.is_some()
+            || row.reveal.is_some()
+            || !old.owed.is_finite()
+            || !row.owed.is_finite()
+            || old.owed == 0.0
+            || row.owed == 0.0
+            || old.owed.is_sign_negative() != row.owed.is_sign_negative()
+        {
+            return None;
+        }
+        if row.position == Position::Follow {
+            let anchor = old.tail?;
+            if anchor.buffer != self.geometry.buffer
+                || anchor.tail.wipes != self.geometry.screen?.wipes
+            {
+                return None;
+            }
+            row.tail = Some(anchor);
+        }
+        if up != previous {
+            return None;
+        }
+        let (walk, need) = match &old.read {
+            FrameRead::Waiting { walk, need, .. } => (walk, Some(*need)),
+            FrameRead::Continuing(walk) => (walk, None),
+            _ => return None,
+        };
+        let progress = self.geometry.resume(walk)?.retarget(
+            &self.seat_draw(view, row),
+            row.tail.map(|anchor| anchor.tail),
+        )?;
+        row.read = FrameRead::Continuing(Arc::new(self.geometry.walk(progress)));
+        // A normal Draw can check the cursor immediately and register the
+        // record it actually needs before cancellation. While held only
+        // an unchanged outstanding cursor can be rebound without a draw.
+        if !self.held || !progress.awaits_record() {
+            return None;
+        }
+        Some(Effect::ContinueRead {
+            view,
+            attempt: row.attempt,
+            need: need?,
+            progress,
+        })
+    }
+
     /// Record a VT observation in place. These facts affect neither timers
     /// nor other view effects and never require cloning the views.
     pub(crate) fn observe(&mut self, screen: Screen) {
@@ -115,7 +173,11 @@ impl Views {
                 return (ready.publish || !self.held).then_some(Outcome::Ready(ready.seated));
             }
         }
-        Some(self.stood(screen, draw, wipes))
+        let progress = match &row.read {
+            FrameRead::Continuing(walk) => self.geometry.resume(walk),
+            _ => None,
+        };
+        Some(relative::seat(screen, draw, wipes, self.tail(draw), progress))
     }
 
     /// Finish the accepted read synchronously. A held update can consume

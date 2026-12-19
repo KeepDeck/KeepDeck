@@ -273,6 +273,9 @@ struct Row {
     /// independent of the worker attempt shared by several consumers.
     read: FrameRead,
     tail: Option<seating::Anchor>,
+    /// Direction of the last unseated wheel turn, independent of the
+    /// cumulative distance still owed (which can have the opposite sign).
+    wheel_up: Option<bool>,
     /// Its size in cells.
     grid: Grid,
     /// The person's input through it reaches the program, as last laid.
@@ -331,6 +334,8 @@ struct Row {
 enum FrameRead {
     #[default]
     Idle,
+    /// A compatible point on a new target, with no request registered yet.
+    Continuing(Arc<seating::Walk>),
     Waiting {
         request: RequestId,
         need: Need,
@@ -349,7 +354,7 @@ enum FrameRead {
 impl FrameRead {
     fn accepts(&self, request: RequestId, need: Need) -> bool {
         match *self {
-            Self::Idle => true,
+            Self::Idle | Self::Continuing(_) => true,
             Self::Waiting {
                 request: old,
                 need: current,
@@ -552,6 +557,13 @@ pub enum Effect {
     Anchor { view: ViewId, attempt: Attempt },
     /// Consume the installed record before another read can displace it.
     Resume(Resume),
+    /// Rebind an outstanding record to a fresh attempt, even while held.
+    ContinueRead {
+        view: ViewId,
+        attempt: Attempt,
+        need: Need,
+        progress: relative::Progress,
+    },
     /// Submit only the wait accepted by this view's current target.
     RequestRead {
         view: ViewId,
@@ -1065,6 +1077,7 @@ impl Row {
             attempt: Attempt::default(),
             read: FrameRead::Idle,
             tail: None,
+            wheel_up: None,
             grid,
             input,
             position: Position::Follow,
@@ -1096,8 +1109,11 @@ impl Row {
     /// The row-local inputs to seating. Decoration and timers such as
     /// cursor blink and thumb fade do not move the view.
     fn same_target(&self, before: &Row) -> bool {
+        self.owed == before.owed && self.same_origin(before)
+    }
+
+    fn same_origin(&self, before: &Row) -> bool {
         self.position == before.position
-            && self.owed == before.owed
             && self.jump == before.jump
             && self.reveal == before.reveal
             && self.grid == before.grid
@@ -1198,6 +1214,11 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     let refresh = matches!(event, Event::Changed { .. } | Event::Blinked(_));
     let wrote = matches!(event, Event::Wrote(Writer::Person));
     let relaid = matches!(event, Event::Laid(_) | Event::Metrics(_) | Event::Scroller(_));
+    let wheel = match &event {
+        Event::Scrolled { view, by, .. } | Event::Wheel { view, by, .. }
+            if by.is_finite() && *by != 0.0 => Some((*view, *by > 0.0)),
+        _ => None,
+    };
     let mut next = decide(state, event);
     let Some(after) = &mut next.state else {
         return next;
@@ -1208,6 +1229,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     let last = &mut after.last;
     let listed = &after.listed;
     let mut before_draw = Vec::new();
+    let mut after_draw = Vec::new();
     let told: Vec<Effect> = after
         .rows
         .iter_mut()
@@ -1215,15 +1237,29 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             let before = state.rows.get(&view);
             let hidden = relaid && state.shown(view) && !listed.contains(&view);
             if !seated && (reset || hidden || before.is_none_or(|old| !row.same_target(old))) {
-                before_draw.extend(row.read.cancel(view));
+                let turn = wheel
+                    .filter(|(id, _)| *id == view && !reset && !hidden)
+                    .map(|(_, up)| up);
+                if turn.is_some() {
+                    // A synchronous Draw or ContinueRead can replace this
+                    // source before its old request is withdrawn.
+                    after_draw.extend(row.read.cancel(view));
+                } else {
+                    before_draw.extend(row.read.cancel(view));
+                }
                 row.tail = None;
+                row.wheel_up = turn;
                 // Rebasing a glide on output must not retry a refused read.
                 if !refresh || !matches!(row.read, FrameRead::Failed(_)) {
                     row.read = FrameRead::Idle;
                 }
                 *last = last.next();
                 row.attempt = *last;
-                if row.position == Position::Follow
+                if let (Some(up), Some(old)) = (turn, before) {
+                    before_draw.extend(state.continue_wheel(view, old, row, up));
+                }
+                if row.tail.is_none()
+                    && row.position == Position::Follow
                     && row.owed < 0.0
                     && row.jump.is_none()
                     && row.reveal.is_none()
@@ -1292,6 +1328,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     if !before_draw.is_empty() {
         next.effects.splice(..0, before_draw);
     }
+    next.effects.extend(after_draw);
     told.into_iter().chain(again).fold(next, Next::run)
 }
 
@@ -1627,6 +1664,10 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             };
             row.position = position;
             row.tail = None;
+            row.wheel_up = None;
+            if matches!(row.read, FrameRead::Continuing(_)) {
+                row.read = FrameRead::Idle;
+            }
             if let FrameRead::Loaded { ready, .. } = &mut row.read {
                 *ready = None;
             }

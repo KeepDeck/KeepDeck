@@ -954,6 +954,12 @@ impl Feeder {
                 }
             }
             views::Effect::Resume(resume) => self.resume_frame(resume, queue),
+            views::Effect::ContinueRead {
+                view,
+                attempt,
+                need,
+                progress,
+            } => self.request_frame_read(view, attempt, need, progress, queue),
             views::Effect::RequestRead { view, request, need } => {
                 self.submit_frame_read(view, request, need, queue);
             }

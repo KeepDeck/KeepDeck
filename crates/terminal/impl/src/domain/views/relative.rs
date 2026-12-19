@@ -9,7 +9,7 @@ use super::{row_shift, Draw, Position, Seated, SCROLL_BOTTOM_EPSILON};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Tail {
     position: RowId,
-    wipes: u64,
+    pub(super) wipes: u64,
 }
 
 impl Tail {
@@ -34,7 +34,7 @@ pub(crate) enum Outcome {
 pub(crate) struct Progress {
     movement: Movement,
     phase: Phase,
-    resume: Seek,
+    resume: Option<Seek>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,7 +48,114 @@ struct Movement {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Phase {
     Move,
-    Bottom { top: RowId, into: f64, by: i64 },
+    /// A later turn extended the move past a previously reached candidate.
+    From { top: RowId, moved: i64 },
+    Bottom { top: RowId, moved: i64 },
+}
+
+impl Movement {
+    fn start(draw: &Draw, from: SeekFrom, into: f64, wipes: u64) -> Option<Self> {
+        let row_pt = draw.metrics.and_then(|metrics| metrics.row_pt());
+        let (by, into) = row_shift(into, draw.by, row_pt);
+        let by = if from == SeekFrom::Last {
+            // The last row is rows - 1 below the top of the newest window.
+            if by >= 0 {
+                return None;
+            }
+            by.saturating_sub(i64::from(draw.rows.saturating_sub(1)))
+        } else {
+            by
+        };
+        Some(Self {
+            from,
+            wipes,
+            by,
+            into,
+        })
+    }
+
+    fn for_draw(draw: &Draw, wipes: u64, tail: Option<Tail>) -> Option<Self> {
+        match draw.position {
+            Position::Follow => {
+                let mut movement = Self::start(draw, SeekFrom::Last, 0.0, wipes)?;
+                if let Some(tail) = tail {
+                    movement.from = SeekFrom::Row(tail.position);
+                    movement.wipes = tail.wipes;
+                }
+                Some(movement)
+            }
+            Position::Pinned {
+                top, into, wipes, ..
+            } => Self::start(draw, SeekFrom::Row(top), into, wipes),
+        }
+    }
+
+    /// Only a move past the first row loses its fractional offset.
+    fn offset(self, moved: i64) -> f64 {
+        if moved > self.by {
+            0.0
+        } else {
+            self.into
+        }
+    }
+
+    fn probe(self, moved: i64, draw: &Draw) -> i64 {
+        let row_pt = draw.metrics.and_then(|metrics| metrics.row_pt());
+        let extra = row_pt.map_or(0, |height| {
+            ((self.offset(moved) + SCROLL_BOTTOM_EPSILON) / height).floor() as i64
+        });
+        i64::from(draw.rows).max(1).saturating_add(extra)
+    }
+}
+
+impl Progress {
+    /// The caller has matched the wheel gesture, target and screen. Keep a
+    /// seek only if it still visits the same record on the same leg.
+    pub(super) fn retarget(mut self, draw: &Draw, tail: Option<Tail>) -> Option<Self> {
+        let old = self.movement;
+        let movement = Movement::for_draw(draw, old.wipes, tail)?;
+        let crossed = self.phase.crossed();
+        if movement.from != old.from
+            || movement.wipes != old.wipes
+            || movement.by.is_negative() != old.by.is_negative()
+            || movement.by.unsigned_abs() < crossed.unsigned_abs()
+        {
+            return None;
+        }
+        match self.phase {
+            Phase::Bottom { moved, .. } if movement.by == old.by || movement.by == moved => {
+                // A shorter probe may end before the suspended cursor.
+                // In that case restart just the probe at this candidate.
+                self.resume = self
+                    .resume
+                    .and_then(|seek| seek.retarget(movement.probe(moved, draw)));
+            }
+            Phase::Bottom { top, moved } => {
+                self.phase = Phase::From { top, moved };
+                self.resume = None;
+            }
+            Phase::Move | Phase::From { .. } => {
+                if let Some(seek) = self.resume {
+                    self.resume = Some(seek.retarget(movement.by - crossed)?);
+                }
+            }
+        }
+        self.movement = movement;
+        Some(self)
+    }
+
+    pub(super) fn awaits_record(self) -> bool {
+        self.resume.is_some()
+    }
+}
+
+impl Phase {
+    fn crossed(self) -> i64 {
+        match self {
+            Self::Move => 0,
+            Self::From { moved, .. } | Self::Bottom { moved, .. } => moved,
+        }
+    }
 }
 
 /// Start or continue the same draw at the same width. Only the eventual
@@ -64,44 +171,11 @@ pub(crate) fn seat(
         return Outcome::Absolute;
     }
 
-    let rows = i64::from(draw.rows).max(1);
-    let row_pt = draw.metrics.and_then(|metrics| metrics.row_pt());
     let follow = || Outcome::Ready(draw.seated(Position::Follow));
-    let start = |from, into, seen| {
-        let (by, into) = row_shift(into, draw.by, row_pt);
-        let by = if from == SeekFrom::Last {
-            // The last row is rows - 1 below the top of the newest window.
-            if by >= 0 {
-                return None;
-            }
-            by.saturating_sub(rows - 1)
-        } else {
-            by
-        };
-        Some(Movement {
-            from,
-            wipes: seen,
-            by,
-            into,
-        })
-    };
-
     let (mut movement, mut phase, mut resume) = match progress {
-        Some(progress) => (progress.movement, progress.phase, Some(progress.resume)),
+        Some(progress) => (progress.movement, progress.phase, progress.resume),
         None => {
-            let movement = match draw.position {
-                Position::Follow => start(SeekFrom::Last, 0.0, wipes).map(|mut movement| {
-                    if let Some(tail) = tail {
-                        movement.from = SeekFrom::Row(tail.position);
-                        movement.wipes = tail.wipes;
-                    }
-                    movement
-                }),
-                Position::Pinned {
-                    top, into, wipes, ..
-                } => start(SeekFrom::Row(top), into, wipes),
-            };
-            let Some(movement) = movement else {
+            let Some(movement) = Movement::for_draw(draw, wipes, tail) else {
                 return follow();
             };
             (movement, Phase::Move, None)
@@ -111,11 +185,14 @@ pub(crate) fn seat(
     loop {
         let (from, by) = match phase {
             Phase::Move => (movement.from, movement.by),
-            Phase::Bottom { top, by, .. } => (SeekFrom::Row(top), by),
+            Phase::From { top, moved } => (SeekFrom::Row(top), movement.by - moved),
+            Phase::Bottom { top, moved } => (SeekFrom::Row(top), movement.probe(moved, draw)),
         };
         let step = if let Some(seek) = resume.take() {
             // A newer continuation can survive eviction of the candidate.
-            if matches!(phase, Phase::Bottom { top, .. } if top.line < screen.first()) {
+            if matches!(phase, Phase::Bottom { top, .. } | Phase::From { top, .. }
+                if top.line < screen.first())
+            {
                 phase = Phase::Move;
                 continue;
             }
@@ -143,11 +220,14 @@ pub(crate) fn seat(
                     progress: Progress {
                         movement,
                         phase,
-                        resume,
+                        resume: Some(resume),
                     },
                 };
             }
             SeekResult::Empty => return follow(),
+            SeekResult::Lost if !matches!(phase, Phase::Move) => {
+                phase = Phase::Move;
+            }
             SeekResult::Lost => {
                 // The original line itself is gone. Start the entire scroll
                 // at the new bottom after a wipe, or at the oldest held row.
@@ -156,7 +236,7 @@ pub(crate) fn seat(
                 } else {
                     SeekFrom::First
                 };
-                let Some(restarted) = start(from, 0.0, wipes) else {
+                let Some(restarted) = Movement::start(draw, from, 0.0, wipes) else {
                     return follow();
                 };
                 movement = restarted;
@@ -165,28 +245,19 @@ pub(crate) fn seat(
             SeekResult::Reached {
                 position, moved, ..
             } => match phase {
-                Phase::Move => {
-                    // A shorter upward step passed the top. Landing on the
-                    // first row exactly still keeps its fractional offset.
-                    let into = if moved > by { 0.0 } else { movement.into };
-                    // A full window plus the rows within the bottom
-                    // tolerance must fit *after* the candidate to pin it.
-                    let extra = row_pt.map_or(0, |height| {
-                        ((into + SCROLL_BOTTOM_EPSILON) / height).floor() as i64
-                    });
+                Phase::Move | Phase::From { .. } => {
                     phase = Phase::Bottom {
                         top: position,
-                        into,
-                        by: rows.saturating_add(extra),
+                        moved: phase.crossed() + moved,
                     };
                 }
-                Phase::Bottom { top, into, .. } => {
+                Phase::Bottom { top, moved: crossed } => {
                     if moved < by {
                         return follow();
                     }
                     return Outcome::Ready(draw.seated(Position::Pinned {
                         top,
-                        into,
+                        into: movement.offset(crossed),
                         wipes,
                         revealed: false,
                     }));
