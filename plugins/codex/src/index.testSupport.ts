@@ -1,4 +1,9 @@
-import type { AgentContribution, PluginRpc } from "@keepdeck/plugin-api";
+import {
+  mergeSectionValues,
+  type AgentContribution,
+  type PluginRpc,
+  type SettingsSectionContribution,
+} from "@keepdeck/plugin-api";
 import { registerCodex } from "./index";
 
 /** Register against typed fake ports; returns the registered agent. A
@@ -10,12 +15,24 @@ import { registerCodex } from "./index";
  * or misspelling a resource name, left every test green while production
  * lost all status and all mail. Null means nothing resolves, as on a broken
  * install. */
-export function activateCodex(scriptPath: string | null, rpc?: PluginRpc): AgentContribution {
+export function activateCodex(
+  scriptPath: string | null,
+  rpc?: PluginRpc,
+  stored: Record<string, unknown> = {},
+): AgentContribution {
   let agent: AgentContribution | undefined;
+  let section: SettingsSectionContribution | undefined;
   const absent = (what: string) => async (): Promise<never> => {
     throw new Error(`${what} is not available here`);
   };
   registerCodex({
+    settings: {
+      registerSection(value) {
+        section = value;
+        return { dispose() {} };
+      },
+      read: async () => mergeSectionValues(section, stored),
+    },
     agents: { register: (a: AgentContribution) => ((agent = a), { dispose() {} }) },
     resources: {
       path: async (name: string) =>

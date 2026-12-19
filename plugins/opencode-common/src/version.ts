@@ -9,10 +9,14 @@
 export type Client = "opencode" | "opencode-native";
 export type Generation = 1 | 2;
 
+export function opencodeVersion(answer: string | undefined): string | undefined {
+  return answer?.match(/\d+\.\d+\.\d+/)?.[0];
+}
+
 export function opencodeGeneration(cliVersion: string | undefined): Generation | null {
-  const major = /(\d+)\.\d+\.\d+/.exec(cliVersion ?? "")?.[1];
-  if (major === undefined) return null;
-  return Number(major) >= 2 ? 2 : 1;
+  const version = opencodeVersion(cliVersion);
+  if (!version) return null;
+  return Number.parseInt(version, 10) >= 2 ? 2 : 1;
 }
 
 /**

@@ -23,6 +23,7 @@ import { OPENCODE_MAIL_CHANNELS, renderOpencodeMail } from "./mail";
 import { sessionOpening, type OpeningPorts } from "./opening";
 import { attributeOpencodeEvent, normalizeOpencodeStatus } from "./status";
 import { SESSION_TABS, sessionTabs } from "./tabs";
+import { servicePlan, sharedServerField } from "./service";
 import { normalizeOpencodeUsage } from "./usage";
 
 /** What the plugin needs from the host — the parts of its context it uses. */
@@ -45,7 +46,7 @@ export function registerOpencode(
   registration: ClientRegistration,
 ): void {
   const { client, label, prepareLocal } = registration;
-  ctx.settings.registerSection({ label, fields: [SESSION_TABS] });
+  ctx.settings.registerSection({ label, fields: [SESSION_TABS, sharedServerField(client)] });
   const opening = sessionOpening({ ...ctx, client });
   const launchPorts: LaunchPorts = { ...ctx, client, configDirs: skillsConfigDirs(ctx), tabs: sessionTabs(ctx.settings) };
   ctx.agents.register({
@@ -91,6 +92,7 @@ export function registerOpencode(
       wake: "bridge",
     },
     hooks: {
+      "service.plan": servicePlan(ctx, client),
       ...launchPlans({
         async stage(input, output) {
           const settled = await stageLaunch(launchPorts, input, output);

@@ -26,6 +26,7 @@
     { "kind": "fs", "scope": "everywhere" }
   ],
   "contributes": {
+    "settings": true,
     "agents": [
       {
         "id": "codex",

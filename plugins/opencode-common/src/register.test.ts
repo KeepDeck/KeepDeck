@@ -31,6 +31,7 @@ function activate(
   resourcesRoot: string | null,
   services: { [K in keyof Services]?: Partial<Services[K]> } = {},
   stored: Record<string, unknown> = {},
+  client: "opencode" | "opencode-native" = "opencode",
 ): AgentContribution {
   let agent: AgentContribution | undefined;
   const absent = (what: string) => async (): Promise<never> => {
@@ -65,7 +66,7 @@ function activate(
       env: { get: absent("env"), ...services.env },
     },
   };
-  registerOpencode(ports, { client: "opencode", label: "OpenCode" });
+  registerOpencode(ports, { client, label: "OpenCode" });
   if (!agent) throw new Error("plugin registered no agent");
   return agent;
 }
@@ -92,6 +93,83 @@ const input = {
   workspace: { id: "ws-1", instance: "workspace-instance-1" },
   cwd: "/repo",
 };
+
+describe("shared OpenCode server", () => {
+  const service = {
+    key: "opencode-2.1.3",
+    command: "opencode",
+    args: ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"],
+    env: [],
+    ready: { kind: "jsonLine", field: "url", passwordEnv: "OPENCODE_PASSWORD" },
+    clientFlag: "--server",
+  };
+
+  it("requires opt-in and a known 2.x release, keeping tabs on the client", async () => {
+    const stored: Record<string, unknown> = {};
+    const agent = activate(null, {}, stored);
+    const plan = present(agent.hooks["service.plan"], "service.plan");
+    const launch = { cwd: "/repo", cliVersion: "opencode v2.1.3" };
+    expect(await plan(launch)).toBeNull();
+    stored.sharedServer = true;
+    for (const cliVersion of [undefined, "unknown", "1.19.3", "3.0.0"]) {
+      expect(await plan({ ...launch, cliVersion })).toBeNull();
+    }
+    expect(await plan(launch)).toEqual({
+      service,
+      envDefaults: [["OPENCODE_CLI_CONFIG_CONTENT", '{"tabs":{"mode":"off"}}']],
+    });
+    stored.sessionTabs = true;
+    expect(await plan(launch)).toEqual({
+      service,
+      envDefaults: [["OPENCODE_CLI_CONFIG_CONTENT", '{"tabs":{"mode":"on"}}']],
+    });
+    expect((await plan({ ...launch, cliVersion: "2.1.4" }))?.service.key).not.toBe(service.key);
+  });
+
+  it("checks the separate opencode on PATH for Native only after opt-in", async () => {
+    const stored: Record<string, unknown> = {};
+    const fake = fakeOpencode({ generation: 2, answer: () => ({ text: "opencode v2.6.4\r\n", code: 0 }) });
+    const spawn = vi.spyOn(fake.ports.services.sessions, "spawn");
+    const agent = activate(null, fake.ports.services, stored, "opencode-native");
+    const plan = present(agent.hooks["service.plan"], "service.plan");
+    const launch = { cwd: "/repo", cliVersion: "0.1.0-preview.6" };
+    expect(await plan(launch)).toBeNull();
+    expect(spawn).not.toHaveBeenCalled();
+    stored.sharedServer = true;
+    expect(await plan(launch)).toEqual({
+      service: { ...service, key: "opencode-native-0.1.0-2.6.4" },
+      envDefaults: [["OPENCODE_CLI_CONFIG_CONTENT", '{"tabs":{"mode":"off"}}']],
+    });
+    expect(spawn.mock.calls[0][0]).toMatchObject({ command: "opencode", args: ["--version"] });
+  });
+
+  it("keeps the normal Native path if opencode is missing, old or exits unsuccessfully", async () => {
+    for (const ports of [
+      {},
+      opencodeServices({ answer: () => ({ text: "1.18.1", code: 0 }) }),
+      opencodeServices({ answer: () => ({ text: "2.1.3", code: 1 }) }),
+    ]) {
+      const agent = activate(null, ports, { sharedServer: true }, "opencode-native");
+      const plan = present(agent.hooks["service.plan"], "service.plan");
+      expect(await plan({ cwd: "/repo", cliVersion: "0.12.0" })).toBeNull();
+    }
+  });
+
+  it("stops a stalled version probe before falling back to Native", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = fakeOpencode({ generation: 2, hang: () => true });
+      const agent = activate(null, fake.ports.services, { sharedServer: true }, "opencode-native");
+      const plan = present(agent.hooks["service.plan"], "service.plan");
+      const pending = plan({ cwd: "/repo", cliVersion: "0.12.0" });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(await pending).toBeNull();
+      expect(fake.kills.count).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("opencode plugin hooks", () => {
   it("injects KeepDeck's plugin DIRECTORY via a MERGING per-invocation config", async () => {

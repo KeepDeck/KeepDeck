@@ -13,3 +13,10 @@ export const sessionTabs = (settings: Pick<PluginSettings, "read">): CliSettings
   const values = await settings.read();
   return { tabs: { mode: values[SESSION_TABS.key] === true ? "on" : "off" } };
 };
+
+// OpenCode merges CLI settings over cli.json separately from the server
+// config. Preserve a whole inline config supplied by the user's shell.
+export function tabsDefault(values: Record<string, unknown>): [string, string] {
+  const mode = values[SESSION_TABS.key] === true ? "on" : "off";
+  return ["OPENCODE_CLI_CONFIG_CONTENT", JSON.stringify({ tabs: { mode } })];
+}

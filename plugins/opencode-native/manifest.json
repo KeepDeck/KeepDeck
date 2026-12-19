@@ -6,7 +6,7 @@
   "category": "cli",
   "description": "Official Rust terminal client for OpenCode.",
   "capabilities": [
-    { "kind": "exec", "commands": ["opencode-native"] },
+    { "kind": "exec", "commands": ["opencode-native", "opencode"] },
     { "kind": "sqliteReadonly", "paths": ["~/.local/share/opencode"] },
     { "kind": "fs", "scope": "everywhere" },
     { "kind": "fsWrite", "paths": ["/tmp/keepdeck-opencode", "/private/tmp/keepdeck-opencode"] },
