@@ -167,8 +167,8 @@ impl Table {
             inner.exiting = true;
             inner.sessions.drain().map(|(_, session)| session).collect()
         };
-        self.services.shutdown();
         if sessions.is_empty() {
+            self.services.shutdown();
             return;
         }
         log::info!(
@@ -179,6 +179,7 @@ impl Table {
             let _ = session.signal_stop();
         }
         let deadline = Instant::now() + grace;
+        self.services.shutdown();
         while Instant::now() < deadline && sessions.iter().any(|session| !session.has_exited()) {
             thread::sleep(SHUTDOWN_POLL);
         }

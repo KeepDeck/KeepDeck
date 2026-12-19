@@ -5,4 +5,8 @@ import type { Readiness } from "./Readiness";
  * A built-in plugin's service recipe, scoped by the host. Equality is
  * deliberately exact. The working directory is part of the pool key too.
  */
-export type SharedService = { plugin: string, workspace: string, team: string, key: string, command: string, args: Array<string>, env: Array<[string, string]>, ready: Readiness, clientFlag: string, };
+export type SharedService = { plugin: string, workspace: string, team: string, key: string, command: string, args: Array<string>, env: Array<[string, string]>, 
+/**
+ * Profile variable names. Only the host resolves their values.
+ */
+inheritEnv?: Array<string>, ready: Readiness, clientFlag: string, };

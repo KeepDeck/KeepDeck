@@ -290,9 +290,19 @@ where
                 if let Err(why) = this.boundary.check(attempt) {
                     return Ok(Err(why));
                 }
-                match this.table.services.attach(&plan, &mut pty) {
+                match this
+                    .table
+                    .services
+                    .attach(&plan, &mut pty, || this.boundary.check(attempt).is_err())
+                {
                     Ok(lease) => Some(lease),
-                    Err(why) => return Ok(Err(NotStarted::Failed(why))),
+                    Err(why) => {
+                        return Ok(Err(this
+                            .boundary
+                            .check(attempt)
+                            .err()
+                            .unwrap_or(NotStarted::Failed(why))))
+                    }
                 }
             } else {
                 None
@@ -303,7 +313,12 @@ where
                 // process may run where no terminal places it: an early
                 // caller waits for this to end.
                 let _opening = this.table.opening();
-                let (session, output) = PtySession::spawn(pty).map_err(|e| e.to_string())?;
+                // Even a host launched inside another terminal can carry a
+                // bridge in its inherited environment. A shared client has
+                // no pane authority, regardless of how the host was opened.
+                let exclude: &[&str] = if lease.is_some() { &["KEEPDECK_"] } else { &[] };
+                let (session, output) =
+                    PtySession::spawn_without(pty, exclude).map_err(|e| e.to_string())?;
                 // No machine to own the session, or the app going: the door
                 // stops what it started itself, and reaps it.
                 if !this.alive() {

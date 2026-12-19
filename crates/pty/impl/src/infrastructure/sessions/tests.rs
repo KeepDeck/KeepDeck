@@ -845,10 +845,14 @@ fn shared_spec(dir: &std::path::Path) -> SpawnSpec {
     let mut launch = spec("", SessionMode::Pane);
     launch.cwd = Some(dir.to_str().unwrap().into());
     launch.args.clear();
+    launch
+        .env_defaults
+        .push(("KEEPDECK_FIXTURE".into(), "never".into()));
     launch.service = Some(SharedService {
         plugin: "example".into(),
         workspace: "workspace".into(),
         team: "one".into(),
+        inherit_env: None,
         key: "v1".into(),
         command: "/bin/sh".into(),
         args: vec![
@@ -912,7 +916,7 @@ async fn shared_clients_start_once_and_only_the_last_exit_stops_their_service() 
     std::fs::write(
         root.join("client.sh"),
         r#"
-        test "$1" = http://127.0.0.1:1234 && test -n "$CLIENT_PASSWORD" || exit 1
+        test "$1" = http://127.0.0.1:1234 && test -n "$CLIENT_PASSWORD" && test -z "$KEEPDECK_FIXTURE" || exit 1
         echo ready >> clients
         exec sleep 30
     "#,
@@ -963,19 +967,71 @@ async fn shared_clients_refuse_secrets_and_cancellation_releases_the_start() {
     );
     assert!(!root.join("starts").exists());
     let mut waiting = shared_spec(root);
-    waiting.service.as_mut().unwrap().args[1].insert_str(
-        0,
-        "touch waiting; while test ! -f go; do sleep 0.01; done; ",
-    );
+    waiting.service.as_mut().unwrap().args[1] =
+        "echo waiting > waiting; read line; echo stopped >> stops".into();
     let (result, ()) = tokio::join!(connect(&machine, 3, waiting), async {
-        let start = Instant::now();
-        while !root.join("waiting").exists() {
-            assert!(start.elapsed() < Duration::from_secs(5));
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_for_lines(&root.join("waiting"), 1).await;
         assert!(machine.boundary.cancel(&[AttemptId(3)]).is_empty());
-        std::fs::write(root.join("go"), "").unwrap();
     });
     assert_eq!(result, Err(NotStarted::Cancelled));
+    wait_for_lines(&root.join("stops"), 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_interrupts_readiness_and_prevents_relaunch() {
+    let machine = SessionMachine::<Tag>::start();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut launch = shared_spec(root);
+    launch.service.as_mut().unwrap().args[1] =
+        "echo waiting > waiting; read line; echo stopped >> stops".into();
+    let (result, ()) = tokio::join!(connect(&machine, 1, launch), async {
+        wait_for_lines(&root.join("waiting"), 1).await;
+        let start = Instant::now();
+        machine.table.shutdown(Duration::from_millis(250));
+        assert!(start.elapsed() < Duration::from_secs(3));
+    });
+    assert!(matches!(result, Err(NotStarted::Failed(_))));
+    wait_for_lines(&root.join("stops"), 1).await;
+    assert!(connect(&machine, 2, shared_spec(root)).await.is_err());
+    assert!(!root.join("starts").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stale_client_cannot_release_a_replacement_service() {
+    let machine = SessionMachine::<Tag>::start();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("client.sh"),
+        "echo live >> clients; exec sleep 30",
+    )
+    .unwrap();
+    let recipe = || {
+        let mut launch = shared_spec(root);
+        launch.service.as_mut().unwrap().args[1] = r#"
+          echo $$ >> starts
+          echo '{"url":"http://127.0.0.1:1234"}'
+          read line
+          echo stopped >> stops
+        "#
+        .into();
+        launch
+    };
+    let a = connect(&machine, 1, recipe()).await.unwrap();
+    wait_for_lines(&root.join("clients"), 1).await;
+    let pid: i32 = std::fs::read_to_string(root.join("starts"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // Only the fixture the test just started.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    machine.table.services.wait_for_exit().await;
+    let b = connect(&machine, 2, recipe()).await.unwrap();
+    wait_for_lines(&root.join("starts"), 2).await;
+    machine.stop_and_wait(a).await;
+    assert!(!root.join("stops").exists());
+    machine.stop_and_wait(b).await;
     wait_for_lines(&root.join("stops"), 1).await;
 }
