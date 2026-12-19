@@ -268,6 +268,16 @@ describe("a member on loan to a maximize, from the stage's writer", () => {
     expect(deck.store.getSnapshot()).toBe(before);
   });
 
+  it("keeps the selected pane on the grid when Focus ends its maximize and it already owns the wide tile", async () => {
+    const deck = await rig(onLoan());
+    deck.answer(1, { kind: "unchanged" });
+
+    await deck.stage.shape("ws-1", "team-1", { asker: "crumb", intent: { kind: "leadOthers", selected: "pane-2" } });
+
+    expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1", select: "pane-2" });
+    expect(deck.unframed).toEqual([]);
+  });
+
   it("ends its loan with the maximize: back on the shelf for its reason, the selection on the first member on the grid", async () => {
     const deck = await rig(onLoan());
     const asked = deck.door.calls.length;

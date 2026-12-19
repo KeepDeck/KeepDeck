@@ -15,7 +15,7 @@ import type { FrameFaultCode } from "../arrangementWords";
 import type { RevealSteps } from "../paneViewActions";
 import { afterMoveOn } from "./afterMove";
 import { minimizeOn, type MinimizeSteps } from "./minimize";
-import { endMaximizeOn, settleLoneLoanOn, unhideOn, type UnhideSteps } from "./unhide";
+import { endMaximizeOn, keepOn, settleLoneLoanOn, unhideOn, type UnhideSteps } from "./unhide";
 
 /** Where a shape's item was chosen: a team card's ⋯ (the team is not
  * open), the crumb's ⋯, a divider between the open team's tiles, or the
@@ -50,7 +50,7 @@ export type ShapeSteps = UnhideSteps & MinimizeSteps & Pick<RevealSteps, "open">
  * when its card asked — unless the person has opened a team since; a
  * member on loan standing alone on its grid kept on the stage
  * (`settleLoneLoanOn`), as a show keeps it; the members it brings back
- * shown without the keyboard — the lead of lead + others, those Undo
+ * shown without the keyboard — the wide tile of Focus, those Undo
  * unhides; the side a divider's release took past its minimum minimized,
  * each member as View ▸ Minimize Agent minimizes it (`minimizeOn`) — by its
  * one rule, the last on its grid kept there — the keyboard of one selected
@@ -66,6 +66,7 @@ export function afterShapeOn(
   /** A rename started on the workspace's team cards since the item was
    * asked. */
   renamed = false,
+  intent?: Intent,
 ): void {
   // The team first, as a show opens it: a team keeps its own maximize, and
   // the one it is opened with is ended below; the selection the opening
@@ -77,6 +78,11 @@ export function afterShapeOn(
   // that maximize would spring up, and its end below send the member to
   // the shelf the person never saw it leave.
   settleLoneLoanOn(steps, workspaceId, team);
+  // A repeated Focus has no applied step to name its wide tile. If that
+  // pane is on loan, keep it visible when the maximize ends below.
+  if (outcome.kind === "unchanged" && intent?.kind === "leadOthers" && intent.selected) {
+    keepOn(steps, workspaceId, intent.selected);
+  }
   for (const paneId of shownBy(outcome)) unhideOn(steps, workspaceId, paneId, "leave");
   for (const paneId of minimizedBy(outcome)) minimizeOn(steps, workspaceId, paneId);
   // Every outcome, unchanged too: each item ends the maximize, so what it
@@ -93,8 +99,8 @@ export function openFromCardOn(steps: Pick<ShapeSteps, "open">, workspaceId: str
   if (!renamed) steps.open(workspaceId, team);
 }
 
-/** The members `outcome` brings back onto the grid: the lead lead + others
- * stands around, the members Undo unhides — no one else. */
+/** The members `outcome` brings back onto the grid: the wide tile of
+ * Focus and the members Undo unhides. */
 function shownBy(outcome: Exclude<Outcome, { kind: "refused" }>): readonly string[] {
   switch (outcome.kind) {
     case "applied":

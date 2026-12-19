@@ -49,9 +49,10 @@
 //!   code; an arrival already written, at once; any other once its revision
 //!   is written. Those waiting are told the code as soon as there is
 //!   nothing left to wait for.
-//! - THE PERSON CHOOSES A TEAM'S SHAPE. The even grid and lead + others are
-//!   taken as the team's ⋯ offers them, and refused with the offer's code
-//!   otherwise. A shape chosen that is the team's already changes nothing,
+//! - THE PERSON CHOOSES A TEAM'S SHAPE. The even grid and Focus follow the
+//!   team's offers. Focus gives the wide tile to the selected member, or
+//!   to the team lead when the request names no pane. A selected pane that
+//!   has left the team is refused. Choosing the current shape changes nothing,
 //!   its step kept; another is the team's, and its step is the shape before
 //!   it — as it was reconciled — and what changed it.
 //! - A DIVIDER'S GESTURE RESHAPES ITS TEAM. A divider released, or
@@ -289,8 +290,11 @@ pub enum Intent {
     Undo,
     /// Lay the team in the even grid.
     EvenGrid,
-    /// Lay the team as lead + others.
-    LeadOthers,
+    /// Focus the selected pane, defaulting to the team lead from a card.
+    LeadOthers {
+        #[ts(optional)]
+        selected: Option<PaneId>,
+    },
     /// The divider `track` names released with its boundary `by` px from
     /// the press.
     Resize { track: TrackAsk, by: f64 },
@@ -367,8 +371,7 @@ pub enum Refusal {
     /// A tile moved beside another would leave a half of the two under the
     /// least size, on the team's shape as it stands.
     NoRoom,
-    /// The tile moved, or the one it was released on, is no member of the
-    /// team any more, or stands on no tile of the team's picture.
+    /// A pane named by Focus or a move is no longer on the team's grid.
     PairGone,
 }
 
@@ -760,11 +763,15 @@ fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State
             offers::even_grid(read, &current)
                 .map(|()| reshape(state, ask, team, current, Shape::Even, Change::EvenGrid))
         }
-        Intent::LeadOthers => offers::lead_around(read, members).map(|lead| {
+        Intent::LeadOthers { selected } => offers::lead_around(read, members).and_then(|default| {
+            let lead = selected.unwrap_or(default);
+            if !panes.contains(&lead) {
+                return Err(Refusal::PairGone);
+            }
             let shape = Shape::Custom(lead_others(lead, members));
             let shape = state.reconciled(team, &shape, &panes);
             let by = Change::LeadOthers { lead };
-            reshape(state, ask, team, current(), shape, by)
+            Ok(reshape(state, ask, team, current(), shape, by))
         }),
         Intent::Resize { track, by } => {
             resized(state, ask, team, &panes, |current, chrome, cell| {

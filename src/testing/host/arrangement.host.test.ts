@@ -716,7 +716,7 @@ describe("a team's shape, on the host", () => {
       (onDisk, made) => made.sessions.every((session) => onDisk.includes(session)),
       (made) => writeFileSync(shapesPath(), shapesFile(made)),
     );
-    const d = (deck = await startDeck(host()));
+    const d = (deck = await startDeck(host(), {}, { stage: STAGE }));
     return { d, team: { team, lead, top, bottom } };
   }
 
@@ -838,6 +838,40 @@ describe("a team's shape, on the host", () => {
     expect(again).toEqual({ kind: "refused", refusal: { kind: "nothingToUndo" } });
     expect(d.runtime.deckStore.revision()).toBe(revision);
     expect(shownNow(d)).toBe(takenBack);
+  });
+
+  it("Focus gives the selected agent the wide tile and the keyboard, preserving the team lead and the previous layout for Undo", async () => {
+    const { d, team: { team, lead, top, bottom } } = await arrangedTeam();
+    await host().until("the restored team has settled", () => d.settled(), 15_000);
+    const ws = d.workspace().id;
+    const before = await shapeOf(d, team);
+    expect(await d.runtime.stageActions.show(ws, bottom)).toEqual(DONE);
+    const original = shownNow(d);
+
+    await d.runtime.paneViewActions.shapeTeam(ws, team, { asker: "crumb", intent: { kind: "leadOthers" } });
+
+    expect(d.runtime.paneInputFocus.getSnapshot().paneId).toBe(bottom);
+    expect(d.runtime.deckStore.getSnapshot().viewByWs[ws]?.select).toBe(bottom);
+    expect(await shapeMovedFrom(d, team, before)).toMatchObject({
+      lead,
+      places: [bottom, lead, top],
+      undo: { kind: "leadOthers", lead: bottom },
+    });
+    const widths = new Map(shownNow(d)?.frame.tiles.map(({ pane, hole }) => [pane, boxOf(hole, STAGE).width]));
+    expect(widths.get(bottom)).toBeGreaterThan(Math.max(widths.get(lead) ?? Infinity, widths.get(top) ?? Infinity));
+
+    // Show the minimized pane inside a maximize, then repeat Focus. Its
+    // tile is already wide, but it must stay visible as the maximize ends.
+    expect(await d.runtime.stageActions.minimize(ws, bottom)).toEqual(DONE);
+    expect(await d.runtime.stageActions.flipMaximized(ws, lead)).toEqual(DONE);
+    expect(await d.runtime.stageActions.show(ws, bottom)).toEqual(DONE);
+    expect(shownNow(d)?.ask.view.maximized).toBe(bottom);
+    await d.runtime.paneViewActions.shapeTeam(ws, team, { asker: "crumb", intent: { kind: "leadOthers" } });
+    expect(shownNow(d)?.ask.view).toEqual({ hidden: [], maximized: null });
+    expect(d.runtime.deckStore.getSnapshot().viewByWs[ws]?.select).toBe(bottom);
+
+    await d.runtime.paneViewActions.shapeTeam(ws, team, { asker: "crumb", intent: { kind: "undo" } });
+    expect(shownNow(d)).toEqual(original);
   });
 
   it("keeps the person's shape of a team through the app's launches: read from the shapes' file as the app starts, and again after a quit", async () => {

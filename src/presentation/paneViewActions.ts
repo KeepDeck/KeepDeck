@@ -159,7 +159,12 @@ export function createPaneViewActions(
       const view = viewByWs[workspaceId];
       const select = ws && resolveSelectedPaneId(stagePanes(ws, view), view);
       if (select) paneInputFocus.requestFocus(select);
-      await stage.shape(workspaceId, team, ask);
+      // Focus enlarges the same pane that gets the keyboard. A team card
+      // has no selection of its own, so it leaves the target to the layout.
+      const request = ask.asker === "crumb" && ask.intent.kind === "leadOthers" && select
+        ? { ...ask, intent: { ...ask.intent, selected: select } }
+        : ask;
+      await stage.shape(workspaceId, team, request);
     },
   };
 }

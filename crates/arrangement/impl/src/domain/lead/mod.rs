@@ -1,11 +1,11 @@
-//! Lead + others: a team's shape around its lead — the lead at the left, the
-//! others stacked at the right.
+//! Focus puts one pane on the left and stacks the others on the right.
+//! The selected member leads this layout. The team lead is the default.
 //!
 //! The rules it holds:
 //!
-//! - THE LEAD IS THE FIRST MEMBER THE ROLES PUT AT THE HEAD, in the deck's
+//! - THE TEAM LEAD IS THE FIRST MEMBER THE ROLES PUT AT THE HEAD, in the deck's
 //!   order. A team with none has no lead.
-//! - THE LEAD STANDS AT THE LEFT, `LEAD_SHARE` OF THE WIDTH, wherever it is
+//! - THE CHOSEN PANE STANDS AT THE LEFT, `LEAD_SHARE` OF THE WIDTH, wherever it is
 //!   in the deck. The others take the rest, stacked in the deck's order,
 //!   each as tall as the next — the hidden ones too: the shape holds their
 //!   places. One other is its own leaf.

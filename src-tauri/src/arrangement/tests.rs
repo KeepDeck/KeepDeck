@@ -1328,7 +1328,7 @@ fn the_frame_door_asked_after_the_ask_door_lays_the_team_as_its_answer_made_it()
     let framed =
         || arrangement_frame(app.state(), vec![ask.clone()], None).expect("the chrome is in");
 
-    let led = asked(app, Intent::LeadOthers);
+    let led = asked(app, Intent::LeadOthers { selected: None });
     let laid = framed();
     let undone = asked(app, Intent::Undo);
     let even = framed();

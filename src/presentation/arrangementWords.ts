@@ -83,7 +83,7 @@ export function shapeRefusalText(refusal: Refusal): string {
  * mark a custom layout wears on its crumb. */
 export const SHAPE_WORDS = {
   evenGrid: "Even grid",
-  /** The team laid around its lead — one tile large, the others stacked —
+  /** The team laid around one pane — one tile large, the others stacked —
    * named for the layout, never by a pane or a role. */
   leadOthers: "Focus",
   /** Members minimized — never named: a pane's name may be its terminal's
