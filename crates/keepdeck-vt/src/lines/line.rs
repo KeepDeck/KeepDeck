@@ -511,7 +511,7 @@ pub(super) fn layout_until(
     let LinePrefix { shape, end } = prefix;
     let mut wrap = Wrap::new(shape, width);
     let width = wrap.width;
-    let mut runs = Runs::new(line.runs);
+    let mut runs = None;
     let start_rows = rows.len();
     let mut styles = Styles {
         palette,
@@ -537,10 +537,7 @@ pub(super) fn layout_until(
                     _ => Cell::default(),
                 };
                 cells.resize(width, fill);
-                rows.push(Row::of(
-                    std::mem::replace(&mut cells, Vec::with_capacity(width)),
-                    wrapped,
-                ));
+                rows.push(Row::of(std::mem::take(&mut cells), wrapped));
                 starts.push(start);
                 if let Some(limit) = limit {
                     if rows.len() - start_rows >= limit {
@@ -550,13 +547,15 @@ pub(super) fn layout_until(
             }
             row += 1;
             (wrapped, start) = (true, item.at);
-            if row >= skip && cells.capacity() < width {
+            if row >= skip {
                 cells = Vec::with_capacity(width);
             }
         }
         let take = placed.take;
-        let style = styles.cell(runs.at(item.at));
         if row >= skip {
+            // The first visible item advances past all skipped style runs.
+            let runs = runs.get_or_insert_with(|| Runs::new(line.runs));
+            let style = styles.cell(runs.at(item.at));
             let text = &line.text[item.text.clone()];
             if item.empty {
                 cells.push(style);
