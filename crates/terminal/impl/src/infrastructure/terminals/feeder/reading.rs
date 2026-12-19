@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use keepdeck_fsm::Next;
 use keepdeck_vt::{
     Need, ReadAvailability, ReadFinish as VtReadFinish, ReadJob, ReadKind as VtReadKind,
-    ReadOutcome as VtReadOutcome, RenderView,
+    ReadOutcome as VtReadOutcome,
 };
 
 use super::{Feeder, Flow, Inbound, Step};
@@ -83,21 +83,6 @@ impl Feeder {
             queue,
         );
         Some(request)
-    }
-
-    /// Synchronous handoff for the pending seek or row walk. The borrow
-    /// ends here, before the next admission. Frame assembly is not wired yet.
-    pub(super) fn resume_frame(_view: RenderView<'_>, _resume: views::Resume) {}
-
-    /// The matching continuation ends here even if no draw follows. There
-    /// is no stored walk to discard yet, and no frame to publish or seat.
-    pub(super) fn frame_read_failed(
-        &mut self,
-        _view: ViewId,
-        _attempt: views::Attempt,
-        _request: RequestId,
-        _need: Need,
-    ) {
     }
 
     /// Update the binding now. Admission waits for the current queue to drain.

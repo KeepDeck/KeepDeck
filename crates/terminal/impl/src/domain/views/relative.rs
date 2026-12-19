@@ -4,6 +4,23 @@ use keepdeck_vt::{Need, RenderView, RowId, Seek, SeekFrom, SeekResult};
 
 use super::{row_shift, Draw, Position, Seated, SCROLL_BOTTOM_EPSILON};
 
+/// The last row when the person started moving away from Follow. Its
+/// identity survives a delayed draw and a restart at another width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Tail {
+    position: RowId,
+    wipes: u64,
+}
+
+impl Tail {
+    pub(crate) fn at(screen: &RenderView<'_>, wipes: u64) -> Option<Self> {
+        match screen.step(SeekFrom::Last, 0) {
+            SeekResult::Reached { position, .. } => Some(Self { position, wipes }),
+            _ => None,
+        }
+    }
+}
+
 pub(crate) enum Outcome {
     /// A thumb jump or search placement still needs the indexed seat.
     Absolute,
@@ -40,6 +57,7 @@ pub(crate) fn seat(
     screen: &RenderView<'_>,
     draw: &Draw,
     wipes: u64,
+    tail: Option<Tail>,
     progress: Option<Progress>,
 ) -> Outcome {
     if draw.jump.is_some() || draw.reveal.is_some() || draw.stays_revealed() {
@@ -72,7 +90,13 @@ pub(crate) fn seat(
         Some(progress) => (progress.movement, progress.phase, Some(progress.resume)),
         None => {
             let movement = match draw.position {
-                Position::Follow => start(SeekFrom::Last, 0.0, wipes),
+                Position::Follow => start(SeekFrom::Last, 0.0, wipes).map(|mut movement| {
+                    if let Some(tail) = tail {
+                        movement.from = SeekFrom::Row(tail.position);
+                        movement.wipes = tail.wipes;
+                    }
+                    movement
+                }),
                 Position::Pinned {
                     top, into, wipes, ..
                 } => start(SeekFrom::Row(top), into, wipes),
@@ -110,8 +134,8 @@ pub(crate) fn seat(
                 // Only a wait needs to freeze the tail. The live screen
                 // always holds its last row, even with history on disk.
                 if movement.from == SeekFrom::Last {
-                    if let SeekResult::Reached { position, .. } = screen.step(SeekFrom::Last, 0) {
-                        movement.from = SeekFrom::Row(position);
+                    if let Some(tail) = Tail::at(screen, wipes) {
+                        movement.from = SeekFrom::Row(tail.position);
                     }
                 }
                 return Outcome::Need {

@@ -534,6 +534,8 @@ pub enum Event {
 /// What the views ask, in order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
+    /// Remember the tail at input even when a held update defers the draw.
+    Anchor { view: ViewId, attempt: Attempt },
     /// Consume the installed record before another read can displace it.
     Resume(Resume),
     /// End just this continuation. The last frame and owed scroll stand.
@@ -703,6 +705,16 @@ impl Views {
             return None;
         };
         Some((row.attempt, request, need))
+    }
+
+    /// The current target of an accepted read, including any visual changes
+    /// since the request. A glide is already accounted for in the row.
+    pub(crate) fn resume_draw(&self, resume: Resume) -> Option<Draw> {
+        let row = self.rows.get(&resume.view)?;
+        (self.shown(resume.view)
+            && row.attempt == resume.attempt
+            && row.read == FrameRead::Loaded(resume.request))
+            .then(|| self.draw_of(resume.view, row))
     }
 
     /// The draw `view` owes, as it stands.
@@ -1170,6 +1182,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     // The pointer's own events read what lies under it themselves.
     let reads = !matches!(event, Event::Pointer { .. } | Event::Under { .. });
     let seated = matches!(event, Event::Seated { .. });
+    let refresh = matches!(event, Event::Changed { .. } | Event::Blinked(_));
     let wrote = matches!(event, Event::Wrote(Writer::Person));
     let relaid = matches!(event, Event::Laid(_) | Event::Metrics(_) | Event::Scroller(_));
     let mut next = decide(state, event);
@@ -1181,7 +1194,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     let reset = wrote || state.metrics != after.metrics;
     let last = &mut after.last;
     let listed = &after.listed;
-    let mut cancelled = Vec::new();
+    let mut before_draw = Vec::new();
     let told: Vec<Effect> = after
         .rows
         .iter_mut()
@@ -1189,10 +1202,24 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             let before = state.rows.get(&view);
             let hidden = relaid && state.shown(view) && !listed.contains(&view);
             if !seated && (reset || hidden || before.is_none_or(|old| !row.same_target(old))) {
-                cancelled.extend(row.read.cancel(view));
-                row.read = FrameRead::Idle;
+                before_draw.extend(row.read.cancel(view));
+                // Rebasing a glide on output must not retry a refused read.
+                if !refresh || !matches!(row.read, FrameRead::Failed(_)) {
+                    row.read = FrameRead::Idle;
+                }
                 *last = last.next();
                 row.attempt = *last;
+                if row.position == Position::Follow
+                    && row.owed < 0.0
+                    && row.jump.is_none()
+                    && row.reveal.is_none()
+                    && listed.contains(&view)
+                {
+                    before_draw.push(Effect::Anchor {
+                        view,
+                        attempt: row.attempt,
+                    });
+                }
             }
             let had = before.is_some_and(Row::selects);
             let hover = before.map_or(Hover::default(), |before| before.hover);
@@ -1241,15 +1268,15 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             // Gone and Free removed these rows before the comparison above.
             Effect::Gone(view) | Effect::Release(view) if !after.rows.contains_key(view) => {
                 if let Some(row) = state.rows.get(view) {
-                    cancelled.extend(row.read.cancel(*view));
+                    before_draw.extend(row.read.cancel(*view));
                 }
             }
             _ => {}
         }
         true
     });
-    if !cancelled.is_empty() {
-        next.effects.splice(..0, cancelled);
+    if !before_draw.is_empty() {
+        next.effects.splice(..0, before_draw);
     }
     told.into_iter().chain(again).fold(next, Next::run)
 }
