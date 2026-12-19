@@ -5,8 +5,11 @@
 //! Disposable is the design's load-bearing property: truth stays in the
 //! agent stores (and KeepDeck's journal); this file only holds derived
 //! data. A schema change bumps [`SCHEMA_VERSION`] and the index is deleted
-//! and rebuilt by the next scan — there are NO data migrations, ever, and
-//! no backup story. Losing the file costs one re-scan.
+//! and rebuilt by the next scan. Sharing a store is a key change within
+//! the same schema. Preserve previously indexed text even when offline.
+
+mod merge;
+pub use merge::StoreMerge;
 
 use rusqlite::{params, Connection, OpenFlags};
 use std::path::Path;
@@ -329,12 +332,16 @@ impl SessionIndex {
     /// Insert-or-replace sessions with their searchable content.
     pub fn upsert(&mut self, rows: &[IndexRow]) -> Result<(), String> {
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        Self::write_rows(&tx, rows).map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    fn write_rows(tx: &Connection, rows: &[IndexRow]) -> rusqlite::Result<()> {
         for row in rows {
             tx.execute(
                 "DELETE FROM fts WHERE agent = ?1 AND session_id = ?2",
                 params![row.agent, row.session_id],
-            )
-            .map_err(|e| e.to_string())?;
+            )?;
             tx.execute(
                 "INSERT OR REPLACE INTO sessions
                  (agent, session_id, ref, cwd, title, transcript_path, mtime, size)
@@ -349,15 +356,13 @@ impl SessionIndex {
                     row.mtime,
                     row.size
                 ],
-            )
-            .map_err(|e| e.to_string())?;
+            )?;
             tx.execute(
                 "INSERT INTO fts (content, agent, session_id) VALUES (?1, ?2, ?3)",
                 params![row.content, row.agent, row.session_id],
-            )
-            .map_err(|e| e.to_string())?;
+            )?;
         }
-        tx.commit().map_err(|e| e.to_string())
+        Ok(())
     }
 
     /// Move indexed sessions to a new ref without reading them again: the
@@ -1042,6 +1047,56 @@ mod tests {
             size: 10,
             content: content.into(),
         }
+    }
+
+    #[test]
+    fn merge_preserves_the_union_and_backs_up_both_versions_before_rekeying() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("i.sqlite");
+        let mut index = SessionIndex::open(&file).unwrap();
+        index.upsert(&[
+            row("base", "a", 1, "same"),
+            row("second", "a", 1, "same"),
+            row("base", "b", 2, "left"),
+            row("second", "c", 3, "right"),
+            row("base", "d", 4, "old"),
+            row("second", "d", 4, "stale"),
+            row("other", "a", 5, "same"),
+        ]).unwrap();
+        assert_eq!(index.merge_store("base", "second", &[]).unwrap(),
+                   StoreMerge::Conflicts(vec!["d".into()]));
+        assert_eq!(index.search_total("", None, None).unwrap(), 7);
+        let StoreMerge::Merged(copy) = index.merge_store(
+            "base", "second", &[row("base", "d", 4, "fresh")],
+        ).unwrap() else { panic!("expected backup") };
+        drop(index);
+        let mut index = SessionIndex::open(&file).unwrap();
+        assert_eq!(index.merge_store("base", "second", &[]).unwrap(), StoreMerge::Unchanged);
+        assert!(index.refs("second").unwrap().is_empty());
+        assert_eq!(index.search_total("", None, None).unwrap(), 5);
+        assert_eq!(index.search_total("same", None, None).unwrap(), 2);
+        for term in ["same", "left", "right", "fresh"] {
+            assert_eq!(index.search_total(term, Some("base"), None).unwrap(), 1);
+            assert!(index.search(term, 1, 1, Some("base"), None).unwrap().is_empty());
+        }
+        let backup = SessionIndex::open(&copy).unwrap();
+        assert_eq!(backup.search_total("", None, None).unwrap(), 7);
+        assert_eq!(backup.search_total("old", Some("base"), None).unwrap(), 1);
+        assert_eq!(backup.search_total("stale", Some("second"), None).unwrap(), 1);
+    }
+
+    #[test]
+    fn failed_merge_rolls_back_both_tables() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut index = SessionIndex::open(&dir.path().join("i.sqlite")).unwrap();
+        index.upsert(&[row("second", "a", 1, "recover")]).unwrap();
+        index.conn.execute_batch("CREATE TEMP TRIGGER fail BEFORE UPDATE ON sessions
+            BEGIN SELECT RAISE(ABORT,'interrupted'); END").unwrap();
+        assert!(index.merge_store("base", "second", &[]).unwrap_err().contains("interrupted"));
+        assert_eq!(index.search_total("recover", Some("second"), None).unwrap(), 1);
+        index.conn.execute_batch("DROP TRIGGER fail").unwrap();
+        assert!(matches!(index.merge_store("base", "second", &[]).unwrap(), StoreMerge::Merged(_)));
+        assert_eq!(index.search_total("recover", Some("base"), None).unwrap(), 1);
     }
 
     #[test]

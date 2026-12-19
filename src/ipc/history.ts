@@ -49,6 +49,19 @@ export function indexUpsert(agent: string, rows: IndexRowInput[]): Promise<void>
   return invoke("index_upsert", { agent, rows });
 }
 
+export type StoreMerge =
+  | { status: "unchanged" }
+  | { status: "conflicts"; ids: string[] }
+  | { status: "merged"; backup: string };
+
+export function indexMergeStore(
+  store: string,
+  alias: string,
+  fresh: IndexRowInput[],
+): Promise<StoreMerge> {
+  return invoke("index_merge_store", { store, alias, fresh });
+}
+
 /** A session's new ref, carried over without a re-read. */
 export interface CarriedRefInput {
   sessionId: string;

@@ -517,6 +517,7 @@ fn compose<R: tauri::Runtime>(
             journal::journal_compact,
             history::index_refs,
             history::index_upsert,
+            history::index_merge_store,
             history::index_carry,
             history::index_prune,
             history::index_search,

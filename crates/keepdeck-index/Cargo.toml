@@ -5,7 +5,5 @@ edition = "2021"
 description = "Disposable SQLite+FTS5 search index over agent session stores."
 
 [dependencies]
-rusqlite = { version = "0.40", features = ["bundled", "limits"] }
-
-[dev-dependencies]
+rusqlite = { version = "0.40", features = ["bundled", "limits", "backup"] }
 tempfile = "3"

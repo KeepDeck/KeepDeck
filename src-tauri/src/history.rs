@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use keepdeck_index::{
     CarriedRef, FolderScope, IndexRow, IndexedRef, KeyedAnswer, LookupKind, SearchHit,
-    SessionIndex,
+    SessionIndex, StoreMerge,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -90,21 +90,48 @@ pub fn index_upsert(
     rows: Vec<IndexRowDto>,
 ) -> Result<(), String> {
     with_index(&state, |index| {
-        let rows: Vec<IndexRow> = rows
-            .into_iter()
-            .map(|r| IndexRow {
-                agent: agent.clone(),
-                session_id: r.session_id,
-                reference: r.reference,
-                cwd: r.cwd,
-                title: r.title,
-                transcript_path: r.transcript_path,
-                mtime: r.mtime,
-                size: r.size,
-                content: r.content,
-            })
-            .collect();
-        index.upsert(&rows)
+        index.upsert(&index_rows(&agent, rows))
+    })
+}
+
+fn index_rows(agent: &str, rows: Vec<IndexRowDto>) -> Vec<IndexRow> {
+    rows.into_iter()
+        .map(|r| IndexRow {
+            agent: agent.to_owned(),
+            session_id: r.session_id,
+            reference: r.reference,
+            cwd: r.cwd,
+            title: r.title,
+            transcript_path: r.transcript_path,
+            mtime: r.mtime,
+            size: r.size,
+            content: r.content,
+        })
+        .collect()
+}
+
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum StoreMergeDto {
+    Unchanged,
+    Conflicts { ids: Vec<String> },
+    Merged { backup: std::path::PathBuf },
+}
+
+#[tauri::command(async)]
+pub fn index_merge_store(
+    state: State<'_, HistoryIndex>,
+    store: String,
+    alias: String,
+    fresh: Vec<IndexRowDto>,
+) -> Result<StoreMergeDto, String> {
+    with_index(&state, |index| {
+        let rows = index_rows(&store, fresh);
+        Ok(match index.merge_store(&store, &alias, &rows)? {
+            StoreMerge::Unchanged => StoreMergeDto::Unchanged,
+            StoreMerge::Conflicts(ids) => StoreMergeDto::Conflicts { ids },
+            StoreMerge::Merged(backup) => StoreMergeDto::Merged { backup },
+        })
     })
 }
 
