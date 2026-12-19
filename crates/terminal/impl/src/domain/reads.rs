@@ -44,9 +44,16 @@ use keepdeck_fsm::{stay, to, Next};
 
 pub use keepdeck_vt::Reserve;
 
+use super::layout::ViewId;
+
 /// A consumer of read data within one terminal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Source(pub u64);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Source {
+    /// The terminal's history window.
+    Window,
+    /// The frame being prepared for this view.
+    Frame(ViewId),
+}
 
 /// One source's current request identity. A newer request replaces an older
 /// one; a cancellation naming another request id changes nothing.

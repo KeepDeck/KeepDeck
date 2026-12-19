@@ -34,9 +34,6 @@ pub(super) const WINDOW_ROWS: usize = 5_000;
 /// the measurements of stage 05 tune it.
 pub(super) const WINDOW_OUTPUT_INTERVAL: Duration = Duration::from_millis(50);
 
-/// The read-needs source reserved for the window's geometry recovery.
-pub(super) const GEOMETRY_SOURCE: reads::Source = reads::Source(u64::MAX);
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct GeometryWait {
     request: reads::RequestId,
@@ -310,7 +307,7 @@ impl Feeder {
         source: reads::Source,
         request: reads::RequestId,
     ) {
-        if source != GEOMETRY_SOURCE {
+        if source != reads::Source::Window {
             return;
         }
         if self
@@ -386,7 +383,7 @@ impl Feeder {
         let request = reads::RequestId(id);
         self.window.geometry = Some(GeometryWait { request, reserve });
         self.apply_read_event(reads::Event::Need {
-            source: GEOMETRY_SOURCE,
+            source: reads::Source::Window,
             request,
             reserve,
             kind: reads::ReadKind::Geometry,
