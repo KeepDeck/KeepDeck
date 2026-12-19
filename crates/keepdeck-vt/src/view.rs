@@ -46,6 +46,9 @@ pub struct DisplayRow<'a> {
 #[derive(Debug)]
 pub struct DisplayRows<'a> {
     pub rows: Vec<DisplayRow<'a>>,
+    /// Number of leading rows supplied by stored history in this batch.
+    /// The rest come from the live ring, including rows cut to another width.
+    pub history_rows: usize,
     pub stop: DisplayStop,
 }
 

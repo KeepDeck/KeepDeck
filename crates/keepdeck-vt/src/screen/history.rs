@@ -613,10 +613,11 @@ impl Screen {
         if limit == 0 {
             return DisplayRows {
                 rows,
+                history_rows: 0,
                 stop: DisplayStop::Limit { next: top },
             };
         }
-        let start = if top.line.0 < self.base {
+        let (start, history_rows) = if top.line.0 < self.base {
             let Some(mut walk) = self
                 .store
                 .as_ref()
@@ -624,6 +625,7 @@ impl Screen {
             else {
                 return DisplayRows {
                     rows,
+                    history_rows: 0,
                     stop: DisplayStop::Lost,
                 };
             };
@@ -634,37 +636,40 @@ impl Screen {
                     row: Cow::Owned(row),
                 });
             });
+            let history_rows = rows.len();
             match stop {
                 Err((need, next)) => {
-                    let remaining = limit - rows.len();
                     return DisplayRows {
                         rows,
+                        history_rows,
                         stop: DisplayStop::Need {
                             need,
                             next,
-                            remaining,
+                            remaining: limit - history_rows,
                         },
                     };
                 }
                 Ok(Some(next)) => {
                     return DisplayRows {
                         rows,
+                        history_rows,
                         stop: DisplayStop::Limit { next },
                     };
                 }
-                Ok(None) => 0,
+                Ok(None) => (0, history_rows),
             }
         } else {
             let Some(at) = self.ring_index(top) else {
                 return DisplayRows {
                     rows,
+                    history_rows: 0,
                     stop: DisplayStop::Lost,
                 };
             };
-            at
+            (at, 0)
         };
         let mut ring = self.ring_ids().zip(&self.ring.lines).skip(start);
-        for ((id, start), row) in ring.by_ref().take(limit - rows.len()) {
+        for ((id, start), row) in ring.by_ref().take(limit - history_rows) {
             rows.push(DisplayRow {
                 id,
                 start,
@@ -675,7 +680,11 @@ impl Screen {
             Some(((next, _), _)) => DisplayStop::Limit { next },
             None => DisplayStop::End,
         };
-        DisplayRows { rows, stop }
+        DisplayRows {
+            rows,
+            history_rows,
+            stop,
+        }
     }
 
     /// Held rows `range` of a view `width` wide, each with its id and its
