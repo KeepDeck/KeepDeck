@@ -316,6 +316,19 @@ importers:
         specifier: ~5.8.3
         version: 5.8.3
 
+  plugins/opencode-native:
+    dependencies:
+      '@keepdeck-plugins/opencode-common':
+        specifier: workspace:*
+        version: link:../opencode-common
+      '@keepdeck/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+    devDependencies:
+      typescript:
+        specifier: ~5.8.3
+        version: 5.8.3
+
   plugins/run:
     dependencies:
       '@keepdeck/plugin-api':

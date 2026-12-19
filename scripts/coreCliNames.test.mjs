@@ -35,7 +35,7 @@ function* rustFiles(path) {
 
 describe("CLI names in the core", () => {
   it("reads a name as a word, not a substring", () => {
-    expect(CLI_NAMES).toEqual(new Set(["claude", "codex", "kimi", "opencode", "gemini", "aider", "copilot", "anthropic", "openai", "moonshot"]));
+    expect(CLI_NAMES).toEqual(new Set(["claude", "codex", "kimi", "opencode", "opencode-native", "gemini", "aider", "copilot", "anthropic", "openai", "moonshot"]));
     for (const text of ["ClaudeHooks", "CODEX_HOME", "OpenCode", ".kimi/sessions", "claude-code", "codexAppServer", "fetchCodexRateLimits", "src/app/mcp/kimi.ts"]) {
       expect(cliNamesIn(text), text).toHaveLength(1);
     }

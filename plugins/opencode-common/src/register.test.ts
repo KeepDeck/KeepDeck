@@ -34,7 +34,7 @@ function activate(
   const absent = (what: string) => async (): Promise<never> => {
     throw new Error(`${what} is not available here`);
   };
-  registerOpencode({
+  const ports: OpencodePorts = {
     agents: { register: (a: AgentContribution) => ((agent = a), { dispose() {} }) },
     resources: {
       path: async (name: string) => {
@@ -60,7 +60,8 @@ function activate(
       sqlite: { query: absent("sqlite"), ...services.sqlite },
       exec: { runOnce: absent("exec"), ...services.exec },
     },
-  });
+  };
+  registerOpencode(ports, { client: "opencode", label: "OpenCode" });
   if (!agent) throw new Error("plugin registered no agent");
   return agent;
 }

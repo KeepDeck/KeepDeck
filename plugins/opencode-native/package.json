@@ -1,0 +1,14 @@
+{
+  "name": "@keepdeck-plugins/opencode-native",
+  "private": true,
+  "version": "0.1.0",
+  "description": "OpenCode Native (Preview) built-in plugin for KeepDeck.",
+  "type": "module",
+  "dependencies": {
+    "@keepdeck-plugins/opencode-common": "workspace:*",
+    "@keepdeck/plugin-api": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "~5.8.3"
+  }
+}

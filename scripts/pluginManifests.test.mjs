@@ -52,7 +52,7 @@ function pluginSources(manifestPath) {
  * would make every assertion below vacuous, and a plugin quietly dropped
  * from the bundle is worth failing over. Adding one keeps this passing;
  * removing one should be a deliberate edit here too. */
-const BUILT_INS = 8;
+const BUILT_INS = 9;
 
 describe("built-in plugin manifests", () => {
   it("finds every built-in", () => {

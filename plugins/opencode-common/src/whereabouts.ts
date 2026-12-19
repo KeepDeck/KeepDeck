@@ -1,5 +1,5 @@
 import type { Whereabouts } from "./store";
-import type { Generation } from "./version";
+import type { Client, Generation } from "./version";
 
 /**
  * Whether a pane's opencode may open a recorded session — the one rule a
@@ -52,15 +52,16 @@ export function verdictOn(generation: Generation, where: Whereabouts): Verdict {
 }
 
 /** The pane's opencode, in the user's words: its release, or its line. */
-export const releaseName = (generation: Generation, cliVersion: string | undefined) =>
-  `opencode ${cliVersion ?? `${generation}.x`}`;
+export const releaseName = (generation: Generation, cliVersion: string | undefined, client: Client = "opencode") =>
+  `${client} ${cliVersion ?? (client === "opencode-native" ? "(Preview)" : `${generation}.x`)}`;
 
 /** The words for a session the pane's opencode does not have. */
 export const missingFrom = (
   generation: Generation,
   cliVersion: string | undefined,
   sessionId: string,
-) => `${releaseName(generation, cliVersion)} has no session ${sessionId}.`;
+  client?: Client,
+) => `${releaseName(generation, cliVersion, client)} has no session ${sessionId}.`;
 
 /** Why the session cannot be opened here — `undefined` when it can. */
 export function refusalOf(
@@ -68,14 +69,15 @@ export function refusalOf(
   generation: Generation,
   cliVersion: string | undefined,
   sessionId: string,
+  client?: Client,
 ): string | undefined {
-  const here = releaseName(generation, cliVersion);
+  const here = releaseName(generation, cliVersion, client);
   const other = generation === 2 ? "opencode 1.x" : "opencode 2.x";
   switch (verdict) {
     case "here":
       return undefined;
     case "nowhere":
-      return missingFrom(generation, cliVersion, sessionId);
+      return missingFrom(generation, cliVersion, sessionId, client);
     case "copy-pending":
       return (
         `${here} has not copied this 1.x conversation yet. The copy runs whenever any opencode 2.x ` +

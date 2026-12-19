@@ -8,7 +8,10 @@
 import {
   launchPlans,
   type PluginAgents,
+  type SpawnPlanInput,
+  type SpawnPlanOutput,
 } from "@keepdeck/plugin-api";
+import type { Client } from "./version";
 import { icon } from "./icon";
 import { opencodeBinding } from "./binding";
 import { opencodePresentation } from "./presentation";
@@ -21,19 +24,29 @@ import { attributeOpencodeEvent, normalizeOpencodeStatus } from "./status";
 import { normalizeOpencodeUsage } from "./usage";
 
 /** What the plugin needs from the host — the parts of its context it uses. */
-export type OpencodePorts = Omit<LaunchPorts, "configDirs"> &
+export type OpencodePorts = Omit<LaunchPorts, "configDirs" | "client"> &
   LayoutPorts &
-  OpeningPorts &
+  Omit<OpeningPorts, "client"> &
   HistoryPorts & { agents: PluginAgents };
 
-export function registerOpencode(ctx: OpencodePorts): void {
-  const opening = sessionOpening(ctx);
-  const launchPorts: LaunchPorts = { ...ctx, configDirs: skillsConfigDirs(ctx) };
+interface ClientRegistration {
+  client: Client;
+  label: string;
+  prepareLocal?(input: SpawnPlanInput, output: SpawnPlanOutput): Promise<void>;
+}
+
+export function registerOpencode(
+  ctx: OpencodePorts,
+  registration: ClientRegistration,
+): void {
+  const { client, label, prepareLocal } = registration;
+  const opening = sessionOpening({ ...ctx, client });
+  const launchPorts: LaunchPorts = { ...ctx, client, configDirs: skillsConfigDirs(ctx) };
   ctx.agents.register({
-    id: "opencode",
-    label: "OpenCode",
+    id: client,
+    label,
     icon,
-    detect: { bin: "opencode" },
+    detect: { bin: client },
     presentation: opencodePresentation,
     binding: opencodeBinding,
     // opencode has a native client/server split: the host can run this pane
@@ -73,7 +86,11 @@ export function registerOpencode(ctx: OpencodePorts): void {
     },
     hooks: {
       ...launchPlans({
-        stage: (input, output) => stageLaunch(launchPorts, input, output),
+        async stage(input, output) {
+          const settled = await stageLaunch(launchPorts, input, output);
+          if (!settled) await prepareLocal?.(input, output);
+          return settled;
+        },
         // Both ask the store first where the session lives, and refuse one
         // this pane's opencode would open as something else (opening.ts).
         // A fork copies the session INTO the pane's directory (fork.ts), or
@@ -81,7 +98,7 @@ export function registerOpencode(ctx: OpencodePorts): void {
         resume: (input) => opening.resume(input),
         fork: (input) => opening.fork(input),
       }),
-      "bare.plan": bareFloor,
+      "bare.plan": bareFloor(client),
     },
   });
 }

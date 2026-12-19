@@ -28,13 +28,14 @@ import {
 import { DECK_SOCKET_ENV, encodeDeckSocket } from "../resources/keepdeck-plugin/deck-socket.js";
 import type { SkillsConfigDirs } from "./layout";
 import { mcpConfigFragment } from "./mcp";
-import { generationOf } from "./version";
+import { generationOf, type Client } from "./version";
 import { warmConfigDir, type WarmPorts } from "./warm";
 
 /** What a launch needs: the plugin's own resources, what warming a config
  * dir takes, and the builder of the skills config dirs (one per plugin, so
  * its builds are ordered across launches). */
 export interface LaunchPorts extends WarmPorts {
+  client?: Client;
   resources: PluginResources;
   configDirs: SkillsConfigDirs;
 }
@@ -177,7 +178,8 @@ const YOLO_SWITCH = ["--dangerously-skip-permissions"];
 
 /** The floor of a launch whose plan threw: still in YOLO, when it was
  * asked — the switch both lines take. */
-export const bareFloor = yoloFloor(YOLO_SWITCH);
+const yoloFlags = (client?: Client) => client === "opencode-native" ? ["--auto"] : YOLO_SWITCH;
+export const bareFloor = (client: Client) => yoloFloor(yoloFlags(client));
 
 /**
  * 1.x: the shared skills as an EXTRA config directory — opencode loads
@@ -266,8 +268,8 @@ const invocationV1 = part((input, draft) => {
  * started it — so every other pane's reports would carry that pane's bridge.
  * 1.x has no such flag and EXITS on it (1.19.3, measured).
  */
-const invocationV2 = part((input, draft) => {
-  draft.args.push("--standalone", ...yoloSwitch(input, draft, YOLO_SWITCH));
+const invocationV2 = (client?: Client) => part((input, draft) => {
+  draft.args.push("--standalone", ...yoloSwitch(input, draft, yoloFlags(client)));
 });
 
 /**
@@ -302,9 +304,9 @@ const remoteAttach = (endpoint: string) =>
  * The YOLO switch works there: the TUI answers the server's asks itself
  * (commands/handlers/default.ts:133).
  */
-const remoteServer = (endpoint: string) =>
+const remoteServer = (endpoint: string, client?: Client) =>
   part((input, draft) => {
-    draft.args.push("--server", endpoint, ...yoloSwitch(input, draft, YOLO_SWITCH));
+    draft.args.push("--server", endpoint, ...yoloSwitch(input, draft, yoloFlags(client)));
   });
 
 /** Which launch this pane gets, and whether it settles the invocation whole
@@ -322,13 +324,13 @@ export function launchFor(
   input: LaunchInput,
 ): { launch: OpencodeLaunch; settles: boolean } {
   const shared = [keepdeckServerPlugin(ctx), mcpServers];
-  const v2 = generationOf(input.cliVersion) === 2;
+  const v2 = generationOf(input.cliVersion, ctx.client) === 2;
   if (input.target?.kind === "nativeServer") {
-    const remote = v2 ? remoteServer : remoteAttach;
-    return { launch: composed(...shared, remote(input.target.endpoint), permissionMode), settles: true };
+    const remote = v2 ? remoteServer(input.target.endpoint, ctx.client) : remoteAttach(input.target.endpoint);
+    return { launch: composed(...shared, remote, permissionMode), settles: true };
   }
   if (v2) {
-    return { launch: composed(keepdeckV2(ctx), skillsInConfig, invocationV2, permissionMode), settles: false };
+    return { launch: composed(keepdeckV2(ctx), skillsInConfig, invocationV2(ctx.client), permissionMode), settles: false };
   }
   return {
     launch: composed(...shared, skillsConfigDir(ctx), tuiObserver(ctx), invocationV1, permissionMode),
