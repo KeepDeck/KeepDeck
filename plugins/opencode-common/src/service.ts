@@ -1,5 +1,6 @@
 import type { AgentHooks, PluginSettings, SettingsField } from "@keepdeck/plugin-api";
 import { plainText, runOpencode, type ExecPorts } from "./exec";
+import { localServerConfig } from "./launch";
 import { tabsDefault } from "./tabs";
 import { opencodeVersion, type Client } from "./version";
 
@@ -50,7 +51,7 @@ export function servicePlan(
         key: native ? `${client}-${clientVersion}-${version}` : `opencode-${version}`,
         command: "opencode",
         args: ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"],
-        env: [],
+        env: [["OPENCODE_CONFIG_CONTENT", JSON.stringify(localServerConfig())]],
         // OpenCode 2's server-process.ts and database-path.ts select the
         // profile by path. Inline config can carry pane tools and credentials.
         inheritEnv: ["OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "OPENCODE_DB", "OPENCODE_DISABLE_CHANNEL_DB"],

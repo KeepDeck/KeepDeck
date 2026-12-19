@@ -16,6 +16,7 @@
  */
 import {
   errorMessage,
+  isJsonRecord,
   yoloFloor,
   yoloSwitch,
   type McpDeckSocket,
@@ -264,6 +265,13 @@ const invocationV1 = part((input, draft) => {
   draft.args.push(...yoloSwitch(input, draft, YOLO_SWITCH));
 });
 
+/** An idle sweep unloads the location's plugins, including the mail.wake
+ * watcher. Keep the location in memory for the life of the local 2.x server. */
+export function localServerConfig(config: Record<string, unknown> = {}) {
+  const experimental = isJsonRecord(config.experimental) ? config.experimental : {};
+  return { ...config, experimental: { ...experimental, location_idle_timeout: false } };
+}
+
 /**
  * 2.x arguments: `--standalone` first.
  *
@@ -273,6 +281,7 @@ const invocationV1 = part((input, draft) => {
  * 1.x has no such flag and EXITS on it (1.19.3, measured).
  */
 const invocationV2 = (client?: Client) => part((input, draft) => {
+  draft.config = localServerConfig(draft.config);
   draft.args.push("--standalone", ...yoloSwitch(input, draft, yoloFlags(client)));
 });
 

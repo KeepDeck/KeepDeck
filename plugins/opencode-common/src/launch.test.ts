@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { SpawnPlanOutput } from "@keepdeck/plugin-api";
-import { composed, render, type LaunchDraft, type OpencodeLaunch } from "./launch";
+import { composed, localServerConfig, render, type LaunchDraft, type OpencodeLaunch } from "./launch";
 
 const draft = (): LaunchDraft => ({ config: {}, env: [], envDefaults: [], args: [] });
+
+it("overrides only the local server's idle timeout", () => {
+  const config = { plugin: ["/p"], experimental: { part_rows: true, location_idle_timeout: "1 second" } };
+  expect(localServerConfig(config)).toEqual({
+    plugin: ["/p"],
+    experimental: { part_rows: true, location_idle_timeout: false },
+  });
+  expect(config.experimental.location_idle_timeout).toBe("1 second");
+});
 
 describe("a composed launch", () => {
   it("runs its parts in order, each after the last one finished", async () => {

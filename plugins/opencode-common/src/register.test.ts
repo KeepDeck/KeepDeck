@@ -99,7 +99,7 @@ describe("shared OpenCode server", () => {
     key: "opencode-2.1.3",
     command: "opencode",
     args: ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"],
-    env: [],
+    env: [["OPENCODE_CONFIG_CONTENT", '{"experimental":{"location_idle_timeout":false}}']],
     inheritEnv: ["OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "OPENCODE_DB", "OPENCODE_DISABLE_CHANNEL_DB"],
     ready: { kind: "jsonLine", field: "url", passwordEnv: "OPENCODE_PASSWORD" },
     clientFlag: "--server",
@@ -173,6 +173,49 @@ describe("shared OpenCode server", () => {
 });
 
 describe("opencode plugin hooks", () => {
+  it.each([
+    ["opencode", "2.6.4"],
+    ["opencode-native", "0.1.0-preview.6"],
+  ] as const)("keeps %s local services loaded alongside the plugin, skills and MCP", async (client, cliVersion) => {
+    const agent = activate("/App/resources", opencodeServices({ generation: 2 }), {}, client);
+    const local = {
+      ...input,
+      cliVersion,
+      skills: { dir: "/fixture/skills", skills: [] },
+      mcp: { servers: [{ name: "fixture", transport: "stdio" as const, command: "/fixture/server", args: [] }] },
+    };
+    for (const hook of ["spawn.plan", "resume.plan", "fork.plan"] as const) {
+      const out = output();
+      await present(agent.hooks[hook], hook)({ ...local, sessionId: SRC, sourceCwd: local.cwd }, out);
+      const configs = out.env.filter(([name]) => name === "OPENCODE_CONFIG_CONTENT");
+      expect(configs).toHaveLength(1);
+      expect(JSON.parse(configs[0][1])).toEqual({
+        plugin: ["/App/resources/keepdeck-plugin"],
+        mcp: { fixture: { type: "local", command: ["/fixture/server"], enabled: true } },
+        skills: ["/fixture/skills"],
+        experimental: { location_idle_timeout: false },
+      });
+    }
+
+    const remote = output();
+    await present(agent.hooks["spawn.plan"], "spawn.plan")(
+      { ...local, target: { kind: "nativeServer", endpoint: "https://example.test" } },
+      remote,
+    );
+    expect(JSON.parse(Object.fromEntries(remote.env).OPENCODE_CONFIG_CONTENT))
+      .not.toHaveProperty("experimental.location_idle_timeout");
+  });
+
+  it("leaves the 1.x config alone when the CLI is old or unidentified", async () => {
+    const agent = activate("/App/resources");
+    for (const cliVersion of ["1.19.3", undefined]) {
+      const out = output();
+      await present(agent.hooks["spawn.plan"], "spawn.plan")({ ...input, cliVersion }, out);
+      expect(JSON.parse(Object.fromEntries(out.env).OPENCODE_CONFIG_CONTENT))
+        .not.toHaveProperty("experimental.location_idle_timeout");
+    }
+  });
+
   it("injects KeepDeck's plugin DIRECTORY via a MERGING per-invocation config", async () => {
     // One directory, under the legacy `plugin` key: the one shape both
     // opencode generations load. It rides an additive array — the user's own
