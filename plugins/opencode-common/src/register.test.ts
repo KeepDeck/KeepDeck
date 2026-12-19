@@ -9,7 +9,7 @@ import {
   type FakeOpencodeOptions,
 } from "./fakeOpencode.test-support";
 import { decodeDeckSocket, DECK_SOCKET_ENV } from "../resources/keepdeck-plugin/deck-socket.js";
-import { registerOpencode, type OpencodePorts } from "./index";
+import { registerOpencode, type OpencodePorts } from "./register";
 import { OPENCODE_SESSION_ENV } from "./opening";
 import { present } from "@keepdeck/plugin-api/testing";
 

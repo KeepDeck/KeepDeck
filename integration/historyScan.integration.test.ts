@@ -6,7 +6,7 @@ import {
   claudeHistory,
   type HistoryPorts as ClaudeHistoryPorts,
 } from "../plugins/claude/src/history";
-import { opencodeHistory, type HistoryPorts } from "../plugins/opencode/src/history";
+import { opencodeHistory, type HistoryPorts } from "../plugins/opencode-common/src/history";
 import { sessionIds } from "../src/testing/values.test-support";
 
 // The scan's own ipc surface never runs here — ops are injected below; the

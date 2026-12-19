@@ -52,7 +52,7 @@ export const REPORTERS = [
   {
     name: "keepdeck-wire.js",
     destinations: [
-      "plugins/opencode/resources/keepdeck-plugin",
+      "plugins/opencode-common/resources/keepdeck-plugin",
       "plugins/claude/resources/keepdeck-mod/hooks",
     ],
   },

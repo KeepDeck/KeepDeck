@@ -1,0 +1,14 @@
+{
+  "name": "@keepdeck-plugins/opencode-common",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Shared integration for KeepDeck\u2019s OpenCode clients.",
+  "type": "module",
+  "dependencies": {
+    "@keepdeck/plugin-api": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "~5.8.3"
+  },
+  "exports": "./src/register.ts"
+}

@@ -12,7 +12,7 @@
  *    the home screen lets it go (leaving.js) — and stops nothing, since 2.x
  *    runs a tab left behind to completion (user decision, task-436).
  *  - STATUS: the turn events, forwarded whole as `agent.status` — what they
- *    MEAN is read in plugins/opencode/src/status.ts, never here. 2.x calls the
+ *    MEAN is read in plugins/opencode-common/src/status.ts, never here. 2.x calls the
  *    payload `data`; it travels as `properties`, the shape 1.x gave it.
  *  - USAGE: `usage.report` in the shape 1.x sends. Each model step of the
  *    pane's conversation and its subagents is a call: its model and dispatch

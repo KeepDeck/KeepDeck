@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { CLAUDE_MAIL_CHANNELS } from "../plugins/claude/src/status";
 import { CODEX_MAIL_CHANNELS } from "../plugins/codex/src/status";
 import { KIMI_MAIL_CHANNELS } from "../plugins/kimi/src/status";
-import { OPENCODE_MAIL_CHANNELS } from "../plugins/opencode/src/mail";
+import { OPENCODE_MAIL_CHANNELS } from "../plugins/opencode-common/src/mail";
 import { decideDelivery } from "../src/domain/mail/policy";
 import type { Mail } from "../src/domain/mail/message";
 import type { PaneActivity } from "../src/domain/status";

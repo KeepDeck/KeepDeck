@@ -58,7 +58,7 @@ export const parentLookupV2 = (context) => async (/** @type {string} */ sessionI
  * it twice — `-s` for the TUI, this for us: under `--standalone` this plugin
  * runs in the child `opencode serve`, whose arguments carry no `-s`, while
  * the environment passes through (task-382, measured). Mirrors
- * OPENCODE_SESSION_ENV in plugins/opencode/src/launch.ts. */
+ * OPENCODE_SESSION_ENV in plugins/opencode-common/src/opening.ts. */
 export const resumedSession = () => process.env.KEEPDECK_OPENCODE_SESSION || undefined;
 
 /**

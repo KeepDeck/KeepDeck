@@ -34,7 +34,7 @@ const HISTORY = [
   "plugins/codex/src/history.test.ts",
   "plugins/kimi/src/history.test.ts",
 ];
-const REPORTER = "plugins/opencode/src/sessionReporter.test.ts";
+const REPORTER = "plugins/opencode-common/src/sessionReporter.test.ts";
 
 const seed = process.env.Q1_SEED ?? "85";
 const reps = Number(process.env.Q1_REPS ?? "20");

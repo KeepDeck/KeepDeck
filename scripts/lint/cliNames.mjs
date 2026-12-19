@@ -1,6 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { findPluginDirs } from "../lib/plugin-dirs.mjs";
 import { CLI_NAME_EXEMPTIONS } from "./cliNameExemptions.mjs";
 
 /**
@@ -26,9 +27,8 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), "../..");
  * without touching the lint. */
 function pluginAgentIds() {
   const ids = [];
-  for (const entry of readdirSync(join(REPO, "plugins"), { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const manifest = JSON.parse(readFileSync(join(REPO, "plugins", entry.name, "manifest.json"), "utf8"));
+  for (const dir of findPluginDirs(join(REPO, "plugins"))) {
+    const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
     for (const agent of manifest.contributes?.agents ?? []) ids.push(agent.id);
   }
   return ids;
