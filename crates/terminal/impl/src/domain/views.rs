@@ -276,7 +276,8 @@ struct Row {
     /// This target was seated again from its anchor after losing the rows
     /// of its frame: once, until it is drawn or gives way to another.
     reseated: bool,
-    /// The frame this target has begun to read and still misses a record of.
+    /// The frame this target has begun to read: it misses a record, or waits
+    /// for a held update to be shown.
     gathering: Option<seating::Gathering>,
     /// Direction of the last unseated wheel turn, independent of the
     /// cumulative distance still owed (which can have the opposite sign).
@@ -344,12 +345,15 @@ enum FrameRead {
     Waiting {
         request: RequestId,
         need: Need,
-        walk: Arc<seating::Walk>,
+        /// Where the search for the position goes on. None when the view is
+        /// seated and reads its rows: the row's gathering holds that.
+        walk: Option<Arc<seating::Walk>>,
     },
-    /// Keep the last ID so a delayed Waiting cannot reopen a finished read.
+    /// Keep the last ID so a delayed Waiting cannot reopen a finished read,
+    /// and the walk that read was for until the view is seated.
     Loaded {
         request: RequestId,
-        ready: Option<Arc<seating::Ready>>,
+        walk: Option<Arc<seating::Walk>>,
     },
     /// A frame may still be drawn from memory, but this target owes no
     /// more IO, even if a different missing record is encountered first.
@@ -469,15 +473,17 @@ pub enum Event {
     /// The program asks for a blinking cursor, or for a steady one: told
     /// before each change of the screen.
     Blinks(bool),
-    /// Register the draw's missing record before submitting its read.
+    /// Register the draw's missing record before submitting its read: for
+    /// the position `progress` looks for, or else for the rows of a frame
+    /// already seated.
     Waiting {
         view: ViewId,
         attempt: Attempt,
         request: RequestId,
         need: Need,
-        progress: relative::Progress,
+        progress: Option<relative::Progress>,
     },
-    /// Retry this target once its exact request has loaded.
+    /// Go on with this target once its exact request has loaded.
     Loaded {
         view: ViewId,
         attempt: Attempt,
@@ -560,8 +566,11 @@ pub enum Event {
 pub enum Effect {
     /// Remember the tail at input even when a held update defers the draw.
     Anchor { view: ViewId, attempt: Attempt },
-    /// Consume the installed record before another read can displace it.
-    Resume(Resume),
+    /// Take from the history what this view's frame needs while an update
+    /// is held, before another read can displace the installed record.
+    /// Nothing is shown, nor is what the view owes spent: the change that
+    /// shows the screen draws it.
+    Resume(Draw),
     /// Rebind an outstanding record to a fresh attempt, even while held.
     ContinueRead {
         view: ViewId,
@@ -653,19 +662,6 @@ pub struct Draw {
     pub found: Option<Box<Found>>,
     pub highlights: Vec<Highlight>,
     pub bar: Bar,
-}
-
-/// A frame read accepted by the current target. Access to the record is
-/// immediate even while a synchronized update prohibits publication.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Resume {
-    pub view: ViewId,
-    pub attempt: Attempt,
-    pub request: RequestId,
-    pub need: Need,
-    pub cols: u16,
-    pub publish: bool,
-    pub(crate) progress: Option<relative::Progress>,
 }
 
 /// Where a drawn view stands, and the viewport its Frame is built through.
@@ -1596,7 +1592,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 row.read = FrameRead::Waiting {
                     request,
                     need,
-                    walk: Arc::new(state.geometry.walk(progress)),
+                    walk: progress.map(|progress| Arc::new(state.geometry.walk(progress))),
                 };
             }
             to(next).run(Effect::RequestRead { view, request, need })
@@ -1631,18 +1627,13 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             if matches!(event, Event::Loaded { .. }) {
                 row.read = FrameRead::Loaded {
                     request,
-                    ready: None,
+                    walk: walk.clone(),
                 };
-                let resume = Resume {
-                    view,
-                    attempt,
-                    request,
-                    need,
-                    cols: row.grid.cols,
-                    publish: !state.held,
-                    progress: state.geometry.resume(walk),
-                };
-                to(next).run(Effect::Resume(resume))
+                if !next.held {
+                    return next.drawn([view]);
+                }
+                let draw = next.rows.get(&view).map(|row| next.seat_draw(view, row));
+                draw.into_iter().map(Effect::Resume).fold(to(next), Next::run)
             } else {
                 // This transition also drops the walk, its input anchor and
                 // the rows read for a frame it can no longer complete.
@@ -1681,8 +1672,8 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             if matches!(row.read, FrameRead::Continuing(_)) {
                 row.read = FrameRead::Idle;
             }
-            if let FrameRead::Loaded { ready, .. } = &mut row.read {
-                *ready = None;
+            if let FrameRead::Loaded { walk, .. } = &mut row.read {
+                *walk = None;
             }
             row.owed -= used;
             row.thumb = thumb;

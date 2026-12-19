@@ -47,7 +47,7 @@ impl Feeder {
         view: ViewId,
         attempt: views::Attempt,
         need: Need,
-        progress: views::relative::Progress,
+        progress: Option<views::relative::Progress>,
         queue: &mut VecDeque<Step>,
     ) {
         let Some(id) = self.next_frame_request else {

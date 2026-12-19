@@ -6,8 +6,8 @@ use std::sync::Arc;
 use keepdeck_vt::{LineNo, Need, RenderView, ShowError};
 
 use super::relative::{self, Outcome, Progress, Tail};
-use super::{Attempt, Draw, Effect, FrameRead, Position, Resume, Row, Seated, ViewId, Views};
-use crate::domain::frame::shown::{self, Read, Shown, Whole};
+use super::{Attempt, Draw, Effect, FrameRead, Position, Row, Seated, ViewId, Views};
+use crate::domain::frame::shown::{self, Halt, Shown, Whole};
 use crate::domain::frame::Viewport;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,13 +40,6 @@ pub(super) struct Walk {
     progress: Progress,
 }
 
-#[derive(Debug, PartialEq)]
-pub(super) struct Ready {
-    stamp: Stamp,
-    publish: bool,
-    seated: Seated,
-}
-
 /// The screen a position was found on, at the width it was read at. A
 /// position stands only while the screen still has the same stamp.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,8 +57,8 @@ pub(crate) struct Seat {
     pub stamp: Stamp,
 }
 
-/// A frame begun for `seat` that misses a record. The rows read so far are
-/// shared, as the views' state is cloned at every step.
+/// A frame begun for `seat` that misses a record, or waits for a held
+/// update to be shown. The rows read so far are shared, as the views' state is cloned at every step.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Gathering {
     seat: Seat,
@@ -96,7 +89,7 @@ impl Gathering {
 enum Suspended {
     /// Measuring the range.
     Range(shown::Progress),
-    /// Reading the measured range, with its first rows already there.
+    /// Reading the measured range, with the history's rows already there.
     Rows(Shown),
 }
 
@@ -169,7 +162,11 @@ impl Views {
             return None;
         }
         let (walk, need) = match &old.read {
-            FrameRead::Waiting { walk, need, .. } => (walk, Some(*need)),
+            FrameRead::Waiting {
+                walk: Some(walk),
+                need,
+                ..
+            } => (walk, Some(*need)),
             FrameRead::Continuing(walk) => (walk, None),
             _ => return None,
         };
@@ -226,10 +223,10 @@ impl Views {
         relative::seat(screen, draw, wipes, self.tail(draw), None)
     }
 
-    /// Only a Draw can use a prepared position. A successful Seated
-    /// consumes it along with the movement owed by this attempt. A frame
+    /// Where `draw`'s view stands, or the record missing to tell. A frame
     /// already begun keeps its seat, taken over to the screen of `stamp`:
-    /// seating it anew could ask again for records it no longer needs.
+    /// seating it anew could ask again for records it no longer needs. Only
+    /// a successful Seated spends the movement owed by this attempt.
     pub(crate) fn seat_frame(
         &mut self,
         screen: &RenderView<'_>,
@@ -246,52 +243,14 @@ impl Views {
             begun.seat.stamp = stamp;
             return Some(Outcome::Ready(begun.seat.seated));
         }
-        let row = self.rows.get(&draw.view)?;
-        if let FrameRead::Loaded { ready: Some(ready), .. } = &row.read {
-            if ready.stamp == stamp {
-                return (ready.publish || !self.held).then_some(Outcome::Ready(ready.seated));
-            }
-        }
         let progress = match &row.read {
-            FrameRead::Continuing(walk) => self.geometry.resume(walk),
+            FrameRead::Continuing(walk)
+            | FrameRead::Loaded {
+                walk: Some(walk), ..
+            } => self.geometry.resume(walk),
             _ => None,
         };
         Some(relative::seat(screen, draw, wipes, self.tail(draw), progress))
-    }
-
-    /// Finish the accepted read synchronously. A held update can consume
-    /// the record now, but this pass never publishes or spends movement.
-    pub(crate) fn resume_frame(
-        &mut self,
-        screen: &RenderView<'_>,
-        resume: Resume,
-        wipes: u64,
-    ) -> Option<(Need, Progress)> {
-        let row = self.rows.get(&resume.view)?;
-        if row.attempt != resume.attempt
-            || !matches!(row.read, FrameRead::Loaded { request, ready: None } if request == resume.request)
-        {
-            return None;
-        }
-        let draw = self.seat_draw(resume.view, row);
-        let progress = resume.progress.filter(|_| screen.width() == usize::from(draw.cols).max(1));
-        match relative::seat(screen, &draw, wipes, self.tail(&draw), progress) {
-            Outcome::Need { need, progress } => Some((need, progress)),
-            Outcome::Absolute => None,
-            Outcome::Ready(seated) => {
-                let stamp = self.stamp(screen, wipes);
-                let row = self.rows.get_mut(&resume.view)?;
-                row.read = FrameRead::Loaded {
-                    request: resume.request,
-                    ready: Some(Arc::new(Ready {
-                        stamp,
-                        publish: resume.publish,
-                        seated,
-                    })),
-                };
-                None
-            }
-        }
     }
 
     pub(crate) fn stamp(&self, screen: &RenderView<'_>, wipes: u64) -> Stamp {
@@ -303,10 +262,9 @@ impl Views {
         }
     }
 
-    /// The rows `seat` shows, once all of them are there and both its
-    /// target and its screen are still the ones it was found for. A missing
-    /// record suspends the reading with the target; the next call for the
-    /// same seat goes on from there, without the rows already read.
+    /// The rows `seat` shows, once all of them are there. A missing record
+    /// suspends the reading with the target; the next call for the same
+    /// seat goes on from there, without the rows already read.
     pub(crate) fn gather<'a>(
         &mut self,
         screen: &RenderView<'a>,
@@ -314,49 +272,99 @@ impl Views {
         seat: &Seat,
         wipes: u64,
     ) -> Result<Whole<'a>, Miss> {
+        let mut range = self.range(screen, draw, seat, wipes)?;
+        loop {
+            match range.read(screen) {
+                Ok(whole) => return Ok(whole),
+                Err(Halt::Need(need)) => {
+                    self.suspend(draw.view, seat, Suspended::Rows(range));
+                    return Err(Miss::Need(need));
+                }
+                // It shows the newest rows, pressed to the bottom, where
+                // no range is short.
+                Err(Halt::Short) => {
+                    let bottom = shown::start(screen, Viewport::Bottom, usize::from(draw.rows));
+                    range = self.measured(draw.view, seat, bottom)?;
+                }
+                Err(Halt::Lost) => return Err(Miss::Lost),
+            }
+        }
+    }
+
+    /// Take the history's part of what `seat` shows and suspend there: the
+    /// live screen is read once it may be shown.
+    pub(crate) fn hold(
+        &mut self,
+        screen: &RenderView<'_>,
+        draw: &Draw,
+        seat: &Seat,
+        wipes: u64,
+    ) -> Result<(), Miss> {
+        let mut range = self.range(screen, draw, seat, wipes)?;
+        let held = match range.stock(screen) {
+            Ok(_) => Ok(()),
+            Err(Halt::Need(need)) => Err(Miss::Need(need)),
+            Err(Halt::Short | Halt::Lost) => return Err(Miss::Lost),
+        };
+        self.suspend(draw.view, seat, Suspended::Rows(range));
+        held
+    }
+
+    /// The range of `seat` as far as it is read, once it is measured, while
+    /// its target and its screen are still the ones it was found for.
+    fn range(
+        &mut self,
+        screen: &RenderView<'_>,
+        draw: &Draw,
+        seat: &Seat,
+        wipes: u64,
+    ) -> Result<Shown, Miss> {
         let stamp = self.stamp(screen, wipes);
         let row = self
             .rows
             .get_mut(&draw.view)
             .filter(|row| row.attempt == seat.seated.attempt && row.read.waiting().is_none())
             .ok_or(Miss::Stale)?;
-        // Whatever this call comes to, what was suspended before is spent.
+        // Whatever this pass comes to, what was suspended before is spent.
         let gathering = row.gathering.take();
         if screen.width() != usize::from(draw.cols).max(1) || seat.stamp != stamp {
             return Err(Miss::Stale);
         }
-        let rows = usize::from(draw.rows);
         // Seating has settled whether the frame begun still holds. Within
         // a pass it must be for this very seat, on this very screen.
-        let mut outcome = match gathering.filter(|gathering| gathering.seat == *seat) {
+        let outcome = match gathering.filter(|gathering| gathering.seat == *seat) {
             Some(gathering) => match Arc::unwrap_or_clone(gathering.at) {
                 Suspended::Range(progress) => progress.resume(screen),
-                Suspended::Rows(range) => shown::Outcome::Ready(range),
+                Suspended::Rows(range) => return Ok(range),
             },
-            None => shown::start(screen, seat.seated.viewport, rows),
+            None => shown::start(screen, seat.seated.viewport, usize::from(draw.rows)),
         };
-        let (need, at) = loop {
-            let range = match outcome {
-                shown::Outcome::Ready(range) => range,
-                shown::Outcome::Need { need, progress } => {
-                    break (need, Suspended::Range(progress));
-                }
-                shown::Outcome::Lost => return Err(Miss::Lost),
-            };
-            match range.read(screen) {
-                Read::Whole(whole) => return Ok(whole),
-                Read::Need { need, range } => break (need, Suspended::Rows(range)),
-                // It shows the newest rows, pressed to the bottom, where
-                // no range is short.
-                Read::Short => outcome = shown::start(screen, Viewport::Bottom, rows),
-                Read::Lost => return Err(Miss::Lost),
+        self.measured(draw.view, seat, outcome)
+    }
+
+    fn measured(
+        &mut self,
+        view: ViewId,
+        seat: &Seat,
+        outcome: shown::Outcome,
+    ) -> Result<Shown, Miss> {
+        match outcome {
+            shown::Outcome::Ready(range) => Ok(range),
+            shown::Outcome::Need { need, progress } => {
+                self.suspend(view, seat, Suspended::Range(progress));
+                Err(Miss::Need(need))
             }
-        };
-        row.gathering = Some(Gathering {
-            seat: *seat,
-            at: Arc::new(at),
-        });
-        Err(Miss::Need(need))
+            shown::Outcome::Lost => Err(Miss::Lost),
+        }
+    }
+
+    fn suspend(&mut self, view: ViewId, seat: &Seat, at: Suspended) {
+        if let Some(row) = self.rows.get_mut(&view) {
+            row.gathering = Some(Gathering {
+                seat: *seat,
+                at: Arc::new(at),
+            });
+        }
     }
 
     /// Whether to seat a missed frame again, from its anchor. Only lost
@@ -376,7 +384,7 @@ impl Views {
         row.reseated = true;
         match &mut row.read {
             FrameRead::Continuing(_) => row.read = FrameRead::Idle,
-            FrameRead::Loaded { ready, .. } => *ready = None,
+            FrameRead::Loaded { walk, .. } => *walk = None,
             FrameRead::Idle | FrameRead::Waiting { .. } | FrameRead::Failed(_) => {}
         }
         true

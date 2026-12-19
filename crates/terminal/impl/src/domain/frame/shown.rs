@@ -165,11 +165,10 @@ pub(crate) struct Whole<'a> {
     pub placement: Placement,
 }
 
-#[derive(Debug)]
-pub(crate) enum Read<'a> {
-    Whole(Whole<'a>),
-    /// `range` goes on from the missing record, keeping the rows before it.
-    Need { need: Need, range: Shown },
+/// Why a range is not whole. It stays where its reading stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Halt {
+    Need(Need),
     /// Less than a view of rows is held below the seated top. A short
     /// history shown from its bottom is whole instead.
     Short,
@@ -188,44 +187,61 @@ impl Shown {
         Some(self.rows.first().map_or(self.next, |row| row.id).line)
     }
 
-    /// Read on from where the range stopped. A partial read cannot decide
-    /// whether a fractional offset fits, so only a whole one is placed.
-    pub(crate) fn read<'a>(mut self, screen: &RenderView<'a>) -> Read<'a> {
-        let display = screen.display_rows(self.next, self.remaining);
+    /// Take over the history's rows from where the range stopped, and
+    /// answer with the live screen's rows after them. Those change under
+    /// the range and are read again each time.
+    pub(crate) fn stock<'a>(
+        &mut self,
+        screen: &RenderView<'a>,
+    ) -> Result<Vec<DisplayRow<'a>>, Halt> {
+        if self.remaining == 0 {
+            return Ok(Vec::new());
+        }
+        let mut display = screen.display_rows(self.next, self.remaining);
         // VT can clamp a shortened line's sub-row: the batch must start at
         // the very row asked for.
-        if display.rows.first().is_some_and(|row| row.id != self.next) {
-            return Read::Lost;
+        match (display.rows.first(), display.stop) {
+            (Some(row), _) if row.id == self.next => {}
+            (None, DisplayStop::Need { .. }) => {}
+            _ => return Err(Halt::Lost),
+        }
+        let live = display.rows.split_off(display.history_rows);
+        self.remaining -= display.rows.len();
+        self.rows.extend(display.rows.into_iter().map(StoredRow::from));
+        match (live.first(), display.stop) {
+            (Some(row), _) => self.next = row.id,
+            (None, DisplayStop::Need { next, .. } | DisplayStop::Limit { next }) => {
+                self.next = next;
+            }
+            (None, DisplayStop::End | DisplayStop::Lost) => {}
         }
         match display.stop {
-            DisplayStop::Need {
-                need,
-                next,
-                remaining,
-            } => {
-                self.rows.extend(display.rows.into_iter().map(StoredRow::from));
-                self.next = next;
-                self.remaining = remaining;
-                return Read::Need { need, range: self };
-            }
-            DisplayStop::Lost => return Read::Lost,
-            DisplayStop::End | DisplayStop::Limit { .. } => {}
+            DisplayStop::Need { need, .. } => Err(Halt::Need(need)),
+            DisplayStop::Lost => Err(Halt::Lost),
+            DisplayStop::End | DisplayStop::Limit { .. } => Ok(live),
         }
-        if display.rows.is_empty() {
-            return Read::Lost;
-        }
-        let mut rows = display.rows;
-        rows.splice(..0, self.rows.into_iter().map(DisplayRow::from));
+    }
+
+    /// Read the range to its end, handing over its rows. A partial read
+    /// cannot decide whether a fractional offset fits, so only a whole one
+    /// is placed.
+    pub(crate) fn read<'a>(&mut self, screen: &RenderView<'a>) -> Result<Whole<'a>, Halt> {
+        let live = self.stock(screen)?;
+        let rows: Vec<_> = std::mem::take(&mut self.rows)
+            .into_iter()
+            .map(DisplayRow::from)
+            .chain(live)
+            .collect();
         if let Some(top) = self.plan.top {
             if rows.get(self.above).map(|row| row.id) != Some(top) {
-                return Read::Lost;
+                return Err(Halt::Lost);
             }
             if rows.len() - self.above < self.plan.rows {
-                return Read::Short;
+                return Err(Halt::Short);
             }
         }
         let placement = self.plan.place(self.above, rows.len());
-        Read::Whole(Whole { rows, placement })
+        Ok(Whole { rows, placement })
     }
 }
 
