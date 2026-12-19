@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::screen::Screen;
-use crate::{Colors, LineNo, Need, ProtectedTail, Row, RowId};
+use crate::{Colors, LineNo, Need, ProtectedTail, Row, RowId, Seek, SeekFrom, SeekResult};
 
 /// A view of the shown screen at a width (`width`): the held rows (history
 /// first, then the screen), each known by its `RowId`, the cursor and the
@@ -82,6 +82,17 @@ impl<'a> RenderView<'a> {
     /// record needed to determine it. This does not read the rows' text.
     pub fn try_held(&self) -> Result<usize, Need> {
         self.screen.try_held_at(self.width)
+    }
+
+    /// Move by held rows without counting the whole history. Positive
+    /// distances move toward newer rows, negative toward older ones.
+    pub fn step(&self, from: SeekFrom, by: i64) -> SeekResult {
+        self.screen.step(Seek::new(from, self.width, by))
+    }
+
+    /// Continue a suspended step on the same screen at the same width.
+    pub fn resume_step(&self, resume: Seek) -> SeekResult {
+        self.screen.step(resume)
     }
 
     pub fn visible_rows(&self) -> usize {

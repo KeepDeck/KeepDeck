@@ -223,6 +223,12 @@ impl VtEmulator {
         self.render(self.state.buffers.active().cols())
     }
 
+    /// Borrow a view for [`RenderView::step`] without preparing history
+    /// counts. Its total height and row text may still require reads.
+    pub fn view_for_step(&self, width: usize) -> RenderView<'_> {
+        self.render(width.max(1))
+    }
+
     /// The shown screen as a view `width` columns wide (at least 1) reads
     /// it: the history's lines laid out at `width`, as xterm's reflow lays
     /// them, and the screen's rows — the newest line's above it with them —

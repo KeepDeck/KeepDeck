@@ -365,16 +365,12 @@ impl LineStore {
                     unused,
                 }) => {
                     let block = &self.blocks[at];
-                    // Subtract in the wider type so even i64::MIN can be
-                    // completely unspent when starting at the oldest row.
-                    let moved = i128::from(seek.by)
-                        - i128::from(seek.by.signum()) * i128::from(unused);
                     return SeekResult::Reached {
                         position: RowId {
                             line: LineNo(block.number(index)),
                             sub,
                         },
-                        moved: moved as i64,
+                        moved: seek.moved(unused),
                         first: first && index == block.front && sub == 0,
                         last: last && index + 1 == block.end && sub + 1 == rows,
                     };

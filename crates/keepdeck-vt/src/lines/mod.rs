@@ -36,8 +36,9 @@ pub use pack::{pack, PackJob, PackOutcome, Packed};
 pub(crate) use store::{Closed, LineStore, Pulled};
 pub use store::{
     Finished, ProtectedTail, ReadAvailability, ReadFinish, ReadJob, ReadKind, ReadOutcome, Receipt,
-    Refusal, Reserve, SpillJob, SpillOutcome, WindowAction, WindowBody, WindowBodyState,
-    WindowBoundary, WindowFacts, WindowLineRef, WindowOutcome, WindowSignal, WindowWriteState,
+    Refusal, Reserve, Seek, SeekFrom, SeekResult, SpillJob, SpillOutcome, WindowAction, WindowBody,
+    WindowBodyState, WindowBoundary, WindowFacts, WindowLineRef, WindowOutcome, WindowSignal,
+    WindowWriteState,
 };
 
 /// One held record whose exact data must be loaded before its lines can be

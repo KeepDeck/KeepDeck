@@ -17,7 +17,10 @@ use crate::lines::{
     WindowWriteState, PIECE,
 };
 use crate::record::{GeometryDone, ReadDone};
-use crate::{Cell, LineNo, PackJob, PackOutcome, Packed, Row, RowId, ShownRow, Toward};
+use crate::{
+    Cell, LineNo, PackJob, PackOutcome, Packed, Row, RowId, Seek, SeekFrom, SeekResult, ShownRow,
+    Toward,
+};
 
 /// The rows a line pulled back for a resize counts against the limit, by
 /// its number: it keeps them when it goes back to the history.
@@ -430,6 +433,73 @@ impl Screen {
         Ok(self.try_stored_at(width)? + self.ring.lines.len())
     }
 
+    /// The ring starts at `base`, even when its first row was wrapped
+    /// from a stored piece. Crossing that boundary spends one step.
+    pub(crate) fn step(&self, mut seek: Seek) -> SeekResult {
+        let history = self.store.as_ref().filter(|store| store.lines() != 0);
+        let start = match seek.from {
+            SeekFrom::First if history.is_some() => None,
+            SeekFrom::First => Some(0),
+            SeekFrom::Last => self.ring.lines.len().checked_sub(1),
+            SeekFrom::Row(id) if id.line.0 < self.base => None,
+            SeekFrom::Row(id) => match self.ring_index(id) {
+                Some(index) => Some(index),
+                None => return SeekResult::Lost,
+            },
+        };
+        if let Some(start) = start {
+            let target = start as i128 + i128::from(seek.by);
+            if target >= 0 || history.is_none() {
+                return self.ring_step(seek, target, history.is_some());
+            }
+            // The final stored row is at -1 relative to the ring. A miss
+            // here resumes in the store with this crossing already spent.
+            seek.from = SeekFrom::Last;
+            seek.remaining = (-1 - target) as u64;
+        }
+
+        let Some(store) = history else {
+            return match seek.from {
+                SeekFrom::Row(_) => SeekResult::Lost,
+                _ => SeekResult::Empty,
+            };
+        };
+        match store.seek(seek) {
+            SeekResult::Reached {
+                position,
+                moved,
+                first,
+                last,
+            } if !self.ring.lines.is_empty() => {
+                if last && seek.by > moved {
+                    let target = i128::from(seek.by) - i128::from(moved) - 1;
+                    return self.ring_step(seek, target, true);
+                }
+                SeekResult::Reached {
+                    position,
+                    moved,
+                    first,
+                    last: false,
+                }
+            }
+            result => result,
+        }
+    }
+
+    fn ring_step(&self, seek: Seek, target: i128, history: bool) -> SeekResult {
+        let last = self.ring.lines.len().saturating_sub(1);
+        let at = target.clamp(0, last as i128) as usize;
+        let Some((position, _)) = self.ring_ids().nth(at) else {
+            return SeekResult::Empty;
+        };
+        SeekResult::Reached {
+            position,
+            moved: seek.moved(target.abs_diff(at as i128) as u64),
+            first: !history && at == 0,
+            last: at == last,
+        }
+    }
+
     /// Ring row `row` as a view `width` wide shows it: borrowed at the
     /// screen's width; else cut — a wide head the cut splits blanked — or
     /// filled with empty cells, as the alternate screen's cut does it.
@@ -611,6 +681,12 @@ impl Screen {
             });
         }
         let stored = self.stored_at(width);
+        self.ring_index(id)
+            .map_or_else(|| self.held_at(width), |at| stored + at)
+    }
+
+    /// Ring position with a sub-row beyond the line clamped to its last.
+    fn ring_index(&self, id: RowId) -> Option<usize> {
         let mut found = None;
         for (at, (row, _)) in self.ring_ids().enumerate() {
             if row.line == id.line {
@@ -622,7 +698,7 @@ impl Screen {
                 break;
             }
         }
-        found.map_or(self.held_at(width), |at| stored + at)
+        found
     }
 
     // --- Packing --------------------------------------------------------------

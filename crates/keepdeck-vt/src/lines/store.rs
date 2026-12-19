@@ -38,8 +38,9 @@ pub use window_facts::{
 };
 use spill::{Read, Spill};
 
+/// The row from which to move at the view's width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SeekFrom {
+pub enum SeekFrom {
     First,
     Last,
     Row(RowId),
@@ -48,11 +49,11 @@ pub(crate) enum SeekFrom {
 /// A relative move at one width. On a miss only the current row and
 /// remaining distance change. No block or queue index survives the read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Seek {
-    from: SeekFrom,
+pub struct Seek {
+    pub(crate) from: SeekFrom,
     width: usize,
-    by: i64,
-    remaining: u64,
+    pub(crate) by: i64,
+    pub(crate) remaining: u64,
 }
 
 impl Seek {
@@ -64,18 +65,29 @@ impl Seek {
             remaining: by.unsigned_abs(),
         }
     }
+
+    /// The signed distance already covered, including earlier attempts.
+    /// Even i64::MIN can be completely unspent at the oldest row.
+    pub(crate) fn moved(self, unused: u64) -> i64 {
+        (i128::from(self.by) - i128::from(self.by.signum()) * i128::from(unused)) as i64
+    }
 }
 
+/// The outcome of moving through the held rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SeekResult {
+pub enum SeekResult {
+    /// The actual destination, distance and edges, even for a zero move.
     Reached {
         position: RowId,
         moved: i64,
         first: bool,
         last: bool,
     },
+    /// Load this record and continue with `RenderView::resume_step`.
     Need { need: Need, resume: Seek },
+    /// The requested row or the continuation line is no longer held.
     Lost,
+    /// There is no first or last row.
     Empty,
 }
 
