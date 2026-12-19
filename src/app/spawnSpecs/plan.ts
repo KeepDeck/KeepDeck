@@ -22,6 +22,8 @@ import {
 import { log } from "../../ipc/log";
 import { execCovers } from "../../plugins/capabilities/execCovers";
 import { mintBridgeToken, mintMcpToken } from "../ids";
+import { projectTools } from "../../domain/mcp";
+import { commands } from "../commandRegistry";
 import { postbackCount } from "../postbacks";
 import { peekPaneSpawnSpec } from "./cache";
 import type { SpawnPluginAccess } from "./index";
@@ -436,7 +438,12 @@ export async function buildPlan(
   const connect = entry.hooks["service.connect"];
   if (!facts.target && !facts.yolo && !unconnected &&
       owner?.source === "builtin" && connect) {
-    const client = await connect(base, output);
+    // A continuation may have persisted the original list of tools. Give
+    // the adapter the same catalog as tools/list before it gives up the
+    // prepared plan. The live transport still authorizes each command.
+    const client = variant.kind === "resume" || variant.kind === "fork"
+      ? await connect(base, output, projectTools(commands.list()).tools)
+      : await connect(base, output);
     if (client) {
       const grants = owner.manifest.capabilities;
       const command = client.command ?? output.command;

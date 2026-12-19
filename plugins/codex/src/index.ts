@@ -13,6 +13,7 @@ import {
   type CwdArm,
   type KeepDeckPlugin,
   type PluginAgents,
+  type PluginExec,
   type PluginResources,
   type PluginRpc,
   type PluginSettings,
@@ -24,7 +25,7 @@ import { icon } from "./icon";
 import { codexPresentation } from "./presentation";
 import { mcpArgs } from "./mcp";
 import { processArgs } from "./process";
-import { servicePlan, SHARED_SERVER } from "./service";
+import { connectCodex, SHARED_SERVER } from "./service";
 import { cliArgs } from "./trust";
 import {
   attributeCodexEvent,
@@ -179,7 +180,7 @@ export type CodexPorts = HistoryPorts & {
   agents: PluginAgents;
   settings: Pick<PluginSettings, "registerSection" | "read">;
   resources: PluginResources;
-  services: { rpc: PluginRpc };
+  services: { rpc: PluginRpc; exec: PluginExec };
 };
 
 export function registerCodex(ctx: CodexPorts): void {
@@ -222,7 +223,7 @@ export function registerCodex(ctx: CodexPorts): void {
     binding: codexBinding,
     history: codexHistory(ctx),
     hooks: {
-      "service.plan": servicePlan(ctx.settings),
+      "service.connect": connectCodex(ctx),
       ...launchPlans({
         // Every `-c` flag, the process flag and the yolo switch are GLOBAL:
         // they precede the `resume`/`fork` subcommand the tail adds.

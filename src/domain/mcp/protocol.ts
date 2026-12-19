@@ -91,7 +91,7 @@ function schemaOf(args: ArgSpec[]): Record<string, unknown> {
  * nor an underscore (`isCommandId`), and the registry holds an id once. The
  * deck's own commands only: a plugin's acts for the person, and an agent is
  * never lent the person's hand. */
-function projectTools(list: CommandInfo[]): {
+export function projectTools(list: CommandInfo[]): {
   tools: Record<string, unknown>[];
   byName: Map<string, CommandInfo>;
 } {

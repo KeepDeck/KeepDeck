@@ -2,6 +2,7 @@ import {
   mergeSectionValues,
   type AgentContribution,
   type PluginRpc,
+  type PluginExec,
   type SettingsSectionContribution,
 } from "@keepdeck/plugin-api";
 import { registerCodex } from "./index";
@@ -19,6 +20,7 @@ export function activateCodex(
   scriptPath: string | null,
   rpc?: PluginRpc,
   stored: Record<string, unknown> = {},
+  exec: PluginExec = { runOnce: async () => ({ ran: true, ok: true, said: "" }) },
 ): AgentContribution {
   let agent: AgentContribution | undefined;
   let section: SettingsSectionContribution | undefined;
@@ -40,6 +42,7 @@ export function activateCodex(
     },
     log: { info() {}, warn() {}, error() {} },
     services: {
+      exec,
       fs: { readDir: absent("fs") },
       sessionStore: { read: absent("sessionStore") },
       rpc: rpc ?? { request: absent("rpc") },

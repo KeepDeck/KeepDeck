@@ -1,0 +1,169 @@
+// @vitest-environment happy-dom
+import { tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { isJsonRecord } from "@keepdeck/plugin-api";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { execRunOnce } from "../src/ipc/exec";
+import { mcpConnectionCommand } from "../src/ipc/mcp";
+import { connectCodex } from "../plugins/codex/src/service";
+import { startDeck } from "../src/testing/host/deck";
+import { useHost } from "../src/testing/host/host";
+
+// Opt in with KEEPDECK_TEST_CODEX=/path/to/native/codex (0.179.0).
+// Only the copied executable and a loopback Responses fixture are used.
+const binary = process.env.KEEPDECK_TEST_CODEX;
+describe("Codex service", () => {
+  beforeEach(() => {
+    if (!binary) return;
+    // The host runs the plugin's preflight itself. Give it the same native
+    // executable as the PTY, including on machines with a wrapper on PATH.
+    const bin = mkdtempSync(join(tmpdir(), "kd-codex-bin-"));
+    copyFileSync(binary, join(bin, "codex"));
+    vi.stubEnv("PATH", bin + ":" + process.env.PATH);
+    return () => {
+      vi.unstubAllEnvs();
+      rmSync(bin, { recursive: true, force: true });
+    };
+  });
+  const host = useHost();
+  it.skipIf(!binary || process.platform !== "darwin")("preserves each PTY's identity, tools and role on one server", async () => {
+    if (!binary) return;
+    const h = host();
+    const base = h.work;
+    const home = join(base, "profile");
+    const exe = join(base, "codex");
+    const { command: worker } = await mcpConnectionCommand();
+    mkdirSync(home);
+    copyFileSync(binary, exe);
+    const catalogs = new Map<string, string[]>();
+    const results = new Map<string, string>();
+    const model = createServer((req, res) => {
+      let raw = "";
+      req.on("data", (chunk) => { raw += chunk; });
+      req.on("end", () => {
+        const input: unknown = JSON.parse(raw);
+        if (!isJsonRecord(input) || !Array.isArray(input.input)) {
+          res.writeHead(400).end();
+          return;
+        }
+        // Codex also asks for a title in a separate background thread.
+        const tools = Array.isArray(input.tools)
+          ? input.tools.filter(isJsonRecord).find((tool) => tool.name === "keepdeck")?.tools
+          : undefined;
+        const key = Array.isArray(tools) && ["alpha", "bravo"].find((name) => raw.includes("fixture-" + name));
+        const items = input.input.filter(isJsonRecord);
+        const answer = (id: string) => items.find((item) =>
+          item.type === "function_call_output" && item.call_id === id);
+        let name: string | undefined;
+        if (key && Array.isArray(tools)) {
+          catalogs.set(key, tools.filter(isJsonRecord).map((tool) => String(tool.name)).sort());
+          if (!answer("workspace")) name = "workspace_list";
+          else if (!answer("assign")) name = "task_create";
+          else results.set(key, JSON.stringify(answer("assign")?.output));
+        }
+        const item = name ? {
+          type: "function_call", id: "fc_" + name, namespace: "keepdeck", name,
+          call_id: name === "task_create" ? "assign" : "workspace",
+          arguments: name === "task_create" ? JSON.stringify({ title: "Test assignment", assignee: "lead" }) : "{}",
+        } : {
+          type: "message", id: "msg_done", role: "assistant", status: "completed",
+          content: [{ type: "output_text", text: "fixture result", annotations: [] }],
+        };
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        for (const event of [
+          { type: "response.created", response: { id: "resp_fixture", status: "in_progress" } },
+          { type: "response.output_item.done", item, output_index: 0 },
+          { type: "response.completed", response: { id: "resp_fixture", status: "completed", output: [item],
+            usage: { input_tokens: 10, output_tokens: 10, total_tokens: 20 } } },
+        ]) res.write("event: " + event.type + "\ndata: " + JSON.stringify(event) + "\n\n");
+        res.end();
+      });
+    });
+    const d = await startDeck(h);
+    try {
+      await new Promise<void>((ready) => model.listen(0, "127.0.0.1", ready));
+      const address = model.address();
+      if (!address || typeof address === "string") throw new Error("no local model");
+      writeFileSync(join(home, "config.toml"), [
+        'model = "gpt-5.4"', 'model_provider = "fixture"', "check_for_update_on_startup = false",
+        "[model_providers.fixture]", 'name = "Fixture"',
+        'base_url = "http://127.0.0.1:' + address.port + '/v1"',
+        'wire_api = "responses"', "requires_openai_auth = false",
+        "request_max_retries = 0", "stream_max_retries = 0",
+        "[projects." + JSON.stringify(base) + "]", 'trust_level = "trusted"',
+      ].join("\n"));
+      await d.tasksOn();
+      await h.until("MCP listening", () => !!d.runtime.mcp.status().socket);
+      const baseline = await d.agentUp();
+      const offered = (await d.tools(baseline.paneId)).sort();
+      await d.closeAgent(baseline.paneId);
+      const env = {
+        PATH: base + ":/usr/bin:/bin", HOME: home, CODEX_HOME: home, TMPDIR: home,
+        TERM: "xterm-256color", LANG: "en_US.UTF-8",
+      };
+      const connect = connectCodex({
+        settings: { read: async () => ({ sharedServer: true }) },
+        services: { exec: { runOnce: execRunOnce } },
+      });
+      const socket = d.runtime.mcp.status().socket;
+      if (!socket) throw new Error("MCP unavailable");
+      const plan = await connect({
+        cwd: base, cliVersion: "0.179.0", workspace: { id: "fixture", instance: "fixture" }, paneId: "fixture",
+        mcp: { servers: [{ name: "keepdeck", transport: "stdio", command: worker, args: [],
+          deckSocket: { path: socket, client: "per-terminal" } }] },
+      }, { command: "codex", args: ["--version"], env: [] });
+      if (!plan) throw new Error("missing Codex service recipe");
+      const launcher = join(base, "fixture.cjs");
+      const starts = join(base, "starts");
+      // The stub grants node. Replace it in place, keeping the controlling
+      // terminal. Only the PTY knows its own bridge token, accepted by MCP.
+      writeFileSync(launcher, `
+        const args = process.argv.slice(2);
+        const env = ${JSON.stringify(env)};
+        const serving = args[0] === "app-server";
+        if (serving) {
+          if (process.env.KEEPDECK_BRIDGE || process.env.KEEPDECK_CODEX_PANE) process.exit(21);
+          require("node:fs").appendFileSync(${JSON.stringify(starts)}, "1");
+        } else {
+          env.KEEPDECK_BRIDGE = process.env.KEEPDECK_BRIDGE;
+          const pane = JSON.parse(process.env.KEEPDECK_CODEX_PANE);
+          pane.deck.client = JSON.parse(env.KEEPDECK_BRIDGE).token;
+          env.KEEPDECK_CODEX_PANE = JSON.stringify(pane);
+        }
+        const sandbox = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*") (remote unix-socket))';
+        const program = serving ? ${JSON.stringify(exe)} : ${JSON.stringify(worker)};
+        process.execve("/usr/bin/sandbox-exec", ["sandbox-exec", "-p", sandbox, program, ...args], env);
+      `);
+      d.stub.shared = {
+        ...plan, command: "node", args: [launcher, ...(plan.args ?? [])],
+        service: { ...plan.service, command: "node", args: [launcher, ...plan.service.args],
+          clientArgIndex: (plan.service.clientArgIndex ?? 0) + 1 },
+      };
+      const a = await d.addAgent({ role: "lead", asker: "user" });
+      const b = await d.addAgent({ role: "impl-1", team: d.pane(a).team.teamId, asker: "user" });
+      await h.until("both Codex TUIs ready", () => [a, b].every((id) => d.output(id).includes("gpt-5.4")), 15000);
+      expect(readFileSync(starts, "utf8")).toBe("1");
+      await Promise.all([d.type(a, "fixture-alpha"), d.type(b, "fixture-bravo")]);
+      await h.until("both roles receive a tool result", () => results.size === 2, 15000);
+      expect(catalogs.get("alpha")).toEqual(offered);
+      expect(catalogs.get("bravo")).toEqual(offered);
+      const calls = d.journal().filter((entry) => entry.commandId === "workspace.list");
+      expect(calls).toHaveLength(2);
+      for (const pane of [a, b]) {
+        expect(calls).toContainEqual(expect.objectContaining({
+          source: expect.objectContaining({ pane: expect.objectContaining({ id: pane }) }),
+        }));
+      }
+      expect(results.get("alpha")).toContain("task-1");
+      expect(results.get("bravo")).toContain("assignee is set by whoever runs");
+      await d.closeAgent(a);
+      await d.closeAgent(b);
+    } finally {
+      model.closeAllConnections();
+      model.close();
+      d.dispose();
+    }
+  }, 55000);
+});
