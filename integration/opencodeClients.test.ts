@@ -4,6 +4,7 @@ import {
   probeableAgentBins,
   readManifest,
   type AgentContribution,
+  type AgentContributionSummary,
   type SpawnPlanOutput,
 } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -12,6 +13,8 @@ import standard from "../plugins/opencode/src";
 import nativeManifest from "../plugins/opencode-native/manifest.json";
 import native from "../plugins/opencode-native/src";
 import { fakeOpencode, fakeOpencodeSettings, v2Session } from "../plugins/opencode-common/src/fakeOpencode.test-support";
+import { historyStores } from "../src/app/historyStores";
+import { createSessionIndexManager } from "../src/app/sessionIndexManager";
 import { createAgentBins } from "../src/app/plugins/agentBins";
 import { fakePluginContext } from "../src/plugins/pluginContext.testSupport";
 import { hydrateDeck, serializeDeck } from "../src/domain/deck/persist";
@@ -32,9 +35,11 @@ describe("the two OpenCode clients", () => {
   ])("detects and activates the installed clients independently ($installed)", async ({ installed }) => {
     const bins = createAgentBins(async (names) => names.map((bin) => ({ bin, installed: installed.includes(bin) })));
     const agents: AgentContribution[] = [];
+    const declarations: AgentContributionSummary[] = [];
     for (const client of clients) {
       const result = readManifest(client.manifest);
       if (!result.ok) throw new Error(JSON.stringify(result.errors));
+      declarations.push(...(result.manifest.contributes.agents ?? []));
       const names = declaredAgentBins(result.manifest);
       expect(names).toHaveLength(1);
       expect(probeableAgentBins(result.manifest)).toEqual(names);
@@ -57,6 +62,24 @@ describe("the two OpenCode clients", () => {
       expect(await settings.read()).toMatchObject({ sessionTabs: false });
     }
     expect(agents.map((a) => a.id)).toEqual(installed);
+
+    const stores = historyStores(declarations);
+    const scan = vi.fn(async () => ({ dropped: [] }));
+    const manager = createSessionIndexManager({
+      list: () => agents.map((entry) => ({ entry })),
+      subscribe: () => () => {},
+    }, { stores: () => stores, scan });
+    manager.ensureFresh();
+    if (installed.length) {
+      expect(scan).toHaveBeenCalledWith([{
+        agentId: "opencode",
+        aliases: ["opencode-native"],
+        history: agents[0].history,
+      }], expect.any(Function));
+    } else {
+      expect(scan).not.toHaveBeenCalled();
+    }
+    manager.dispose();
   });
 
   it("restores both agent choices and their bound sessions from the saved deck", () => {
