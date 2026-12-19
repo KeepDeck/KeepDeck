@@ -343,6 +343,7 @@ async fn open(
     args: &[&str],
 ) -> (Result<SessionId, NotStarted>, Receiver<SessionEvent>) {
     let spec = SpawnSpec {
+        service: None,
         command: Some(command.into()),
         args: args.iter().map(|arg| arg.to_string()).collect(),
         env: Vec::new(),

@@ -12,6 +12,12 @@ fn spawn_spec_deserializes_the_webviews_camel_case_wire() {
         r#"{
             "command": "opencode",
             "args": ["-s", "x"],
+            "service": {
+                "plugin": "sample", "workspace": "ws", "key": "v1",
+                "command": "server", "args": [], "env": [],
+                "ready": {"kind":"jsonLine","field":"url","passwordEnv":"PASSWORD"},
+                "clientFlag": "--server"
+            },
             "env": [["A", "1"]],
             "envDefaults": [["OPENCODE_CONFIG_DIR", "/kd/opencode/ws-1"]],
             "cwd": "/repo",
@@ -21,6 +27,11 @@ fn spawn_spec_deserializes_the_webviews_camel_case_wire() {
         }"#,
     )
     .unwrap();
+    let service = spec.service.unwrap();
+    assert_eq!(service.client_flag, "--server");
+    assert!(
+        matches!(service.ready, Readiness::JsonLine {password_env, ..} if password_env == "PASSWORD")
+    );
     assert_eq!(
         spec.env_defaults,
         vec![(
@@ -36,6 +47,7 @@ fn spawn_spec_deserializes_the_webviews_camel_case_wire() {
             "env_defaults": [["K", "V"]], "cwd": null, "cols": 1, "rows": 1}"#,
     )
     .unwrap_or_else(|_| SpawnSpec {
+        service: None,
         command: None,
         args: vec![],
         env: vec![],

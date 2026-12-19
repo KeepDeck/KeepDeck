@@ -65,6 +65,7 @@ impl Screens for Refusing {
 /// `/bin/sh -c script` at 100×30 in `mode`.
 fn spec(script: &str, mode: SessionMode) -> SpawnSpec {
     SpawnSpec {
+        service: None,
         command: Some("/bin/sh".into()),
         args: vec!["-c".into(), script.into()],
         env: Vec::new(),
@@ -441,6 +442,7 @@ async fn open_printing(
         true
     };
     let spec = SpawnSpec {
+        service: None,
         command: Some("/bin/sh".into()),
         args: vec!["-c".into(), script.into()],
         env: Vec::new(),

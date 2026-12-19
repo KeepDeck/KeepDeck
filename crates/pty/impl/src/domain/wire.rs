@@ -9,6 +9,37 @@ use ts_rs::TS;
 use super::mode::SessionMode;
 use super::sessions::{PaneSecrets, Secret};
 
+/// A built-in plugin's service recipe, scoped by the host. Equality is
+/// deliberately exact. The working directory is part of the pool key too.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "pty/")]
+pub struct SharedService {
+    pub plugin: String,
+    pub workspace: String,
+    pub key: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub ready: Readiness,
+    pub client_flag: String,
+}
+
+/// A loopback URL announced on stdout, or an endpoint in a private directory.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "pty/")]
+pub enum Readiness {
+    JsonLine {
+        field: String,
+        #[serde(rename = "passwordEnv")]
+        password_env: String,
+    },
+    UnixSocket {
+        prefix: String,
+    },
+}
+
 /// The spawn request on the wire. `command` defaults to the user's shell.
 /// camelCase like every multi-word wire DTO: Tauri's own case conversion
 /// covers command PARAMETER names only — struct FIELDS are raw serde, and a
@@ -18,6 +49,8 @@ use super::sessions::{PaneSecrets, Secret};
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "pty/")]
 pub struct SpawnSpec {
+    #[ts(optional)]
+    pub service: Option<SharedService>,
     pub command: Option<String>,
     #[serde(default)]
     pub args: Vec<String>,

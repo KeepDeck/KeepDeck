@@ -118,6 +118,7 @@ impl Rig {
 
     fn spec(&self, script: &str) -> SpawnSpec {
         SpawnSpec {
+            service: None,
             command: Some("/bin/sh".into()),
             args: vec!["-c".into(), script.into()],
             env: Vec::new(),
