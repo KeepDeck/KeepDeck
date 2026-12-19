@@ -33,6 +33,38 @@ pub struct ShownRow<'a> {
     pub row: Cow<'a, Row>,
 }
 
+/// A row for painting only. Stored cells retain OSC 8 decoration without
+/// the URI. Use the full rows for link targets and copying.
+#[derive(Debug)]
+pub struct DisplayRow<'a> {
+    pub id: RowId,
+    pub start: u32,
+    pub row: Cow<'a, Row>,
+}
+
+/// The available prefix of a display request and where reading stopped.
+#[derive(Debug)]
+pub struct DisplayRows<'a> {
+    pub rows: Vec<DisplayRow<'a>>,
+    pub stop: DisplayStop,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayStop {
+    /// The limit was reached. The next request can start at this row.
+    Limit { next: RowId },
+    /// Resume at `next` for `remaining` rows after loading the record.
+    Need {
+        need: Need,
+        next: RowId,
+        remaining: usize,
+    },
+    /// The requested line is no longer held.
+    Lost,
+    /// The last available row was returned.
+    End,
+}
+
 /// The cursor as a renderer draws it, on the screen's rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CursorState {
@@ -93,6 +125,12 @@ impl<'a> RenderView<'a> {
     /// Continue a suspended step on the same screen at the same width.
     pub fn resume_step(&self, resume: Seek) -> SeekResult {
         self.screen.step(resume)
+    }
+
+    /// Read up to `limit` rows starting at `top` without counting history.
+    /// A zero limit leaves the position untouched and reads nothing.
+    pub fn display_rows(&self, top: RowId, limit: usize) -> DisplayRows<'a> {
+        self.screen.display_rows(top, self.width, limit)
     }
 
     pub fn visible_rows(&self) -> usize {

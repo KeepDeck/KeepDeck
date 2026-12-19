@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use super::super::block::{count_line, Block, Counted};
-use super::super::line::{layout_until, LinePrefix, Links, Shape};
+use super::super::line::{layout_until, rows_at, LinePrefix, Links, Shape};
 use super::super::pack::Unpacked;
 use super::{body, clipped_end, LineStore, Need, Seek, SeekFrom, SeekResult, Toward, Window};
 use crate::{LineNo, Row, RowId};
@@ -408,6 +408,22 @@ impl LineStore {
             at,
             index,
             skip,
+            links: Links::Full,
+            read: None,
+        })
+    }
+
+    /// Begin on this held line without counting its predecessors. The
+    /// first body read supplies the shape for clamping the requested sub.
+    pub(crate) fn display_from(&self, top: RowId, width: usize) -> Option<StoredRows<'_>> {
+        let at = self.holding(top.line.0)?;
+        Some(StoredRows {
+            store: self,
+            width,
+            at,
+            index: (top.line.0 - self.blocks[at].base) as usize,
+            skip: top.sub,
+            links: Links::Presence,
             read: None,
         })
     }
@@ -486,12 +502,47 @@ pub(crate) struct StoredRows<'a> {
     index: usize,
     /// The rows of the next line to leave out.
     skip: u32,
+    links: Links,
     /// Block `at`'s body and forms, once its first line is read: a packed
     /// body the cache does not hold is unpacked once for the walk.
     read: Option<body::BlockRead<'a>>,
 }
 
 impl StoredRows<'_> {
+    /// Emit only the requested rows. A limit or a miss leaves the cursor
+    /// on the first unconsumed row, including across gaps in line numbers.
+    pub(crate) fn visit_within(
+        &mut self,
+        mut limit: usize,
+        mut emit: impl FnMut(RowId, u32, Row),
+    ) -> Result<Option<RowId>, (Need, RowId)> {
+        let (mut rows, mut starts) = (Vec::new(), Vec::new());
+        while let Some(block) = self.store.blocks.get(self.at) {
+            let next = RowId {
+                line: LineNo(block.number(self.index)),
+                sub: self.skip,
+            };
+            if limit == 0 {
+                return Ok(Some(next));
+            }
+            let Some((line, skip)) = self
+                .next_line_within(&mut rows, &mut starts, limit)
+                .map_err(|need| (need, next))?
+            else {
+                break;
+            };
+            limit -= rows.len();
+            for (sub, (row, start)) in (skip..).zip(rows.drain(..).zip(starts.drain(..))) {
+                let id = RowId {
+                    line: LineNo(line),
+                    sub,
+                };
+                emit(id, start, row);
+            }
+        }
+        Ok(None)
+    }
+
     /// The next line's number, its rows from the first asked, and each row's
     /// first cell's offset in the line, appended to `rows` and `starts`;
     /// `Ok(None)` past the last and `Err(Need)` when its body is missing.
@@ -522,15 +573,21 @@ impl StoredRows<'_> {
         }
         let source = self.read.as_ref().expect("the block's body is read");
         let view = source.bytes.view();
-        let (index, skip) = (self.index, self.skip);
+        let index = self.index;
         let (line, shape) = body::line(block, &view, source.shapes, index);
         let end = clipped_end(store.clip, &store.blocks, block, index).unwrap_or(shape.cells());
+        let prefix = LinePrefix::new(shape, end);
+        let skip = if self.skip != 0 && matches!(self.links, Links::Presence) {
+            clamp_sub(self.skip, rows_at(prefix, line.layout, self.width))
+        } else {
+            self.skip
+        };
         let before = rows.len();
         let complete = layout_until(
             line,
-            LinePrefix::new(shape, end),
+            prefix,
             view.palette(),
-            Links::Full,
+            self.links,
             self.width,
             skip,
             Some(limit),

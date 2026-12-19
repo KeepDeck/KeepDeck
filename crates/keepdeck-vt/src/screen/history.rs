@@ -18,8 +18,8 @@ use crate::lines::{
 };
 use crate::record::{GeometryDone, ReadDone};
 use crate::{
-    Cell, LineNo, PackJob, PackOutcome, Packed, Row, RowId, Seek, SeekFrom, SeekResult, ShownRow,
-    Toward,
+    Cell, DisplayRow, DisplayRows, DisplayStop, LineNo, PackJob, PackOutcome, Packed, Row, RowId,
+    Seek, SeekFrom, SeekResult, ShownRow, Toward,
 };
 
 /// The rows a line pulled back for a resize counts against the limit, by
@@ -606,6 +606,78 @@ impl Screen {
         (id.line, start as usize + self.x)
     }
 
+    /// Read directly from a line number. Only exhaustion of the stored
+    /// fragments lets the walk continue at the first ring row.
+    pub(crate) fn display_rows(&self, top: RowId, width: usize, limit: usize) -> DisplayRows<'_> {
+        let mut rows = Vec::new();
+        if limit == 0 {
+            return DisplayRows {
+                rows,
+                stop: DisplayStop::Limit { next: top },
+            };
+        }
+        let start = if top.line.0 < self.base {
+            let Some(mut walk) = self
+                .store
+                .as_ref()
+                .and_then(|store| store.display_from(top, width))
+            else {
+                return DisplayRows {
+                    rows,
+                    stop: DisplayStop::Lost,
+                };
+            };
+            let stop = walk.visit_within(limit, |id, start, row| {
+                rows.push(DisplayRow {
+                    id,
+                    start,
+                    row: Cow::Owned(row),
+                });
+            });
+            match stop {
+                Err((need, next)) => {
+                    let remaining = limit - rows.len();
+                    return DisplayRows {
+                        rows,
+                        stop: DisplayStop::Need {
+                            need,
+                            next,
+                            remaining,
+                        },
+                    };
+                }
+                Ok(Some(next)) => {
+                    return DisplayRows {
+                        rows,
+                        stop: DisplayStop::Limit { next },
+                    };
+                }
+                Ok(None) => 0,
+            }
+        } else {
+            let Some(at) = self.ring_index(top) else {
+                return DisplayRows {
+                    rows,
+                    stop: DisplayStop::Lost,
+                };
+            };
+            at
+        };
+        let mut ring = self.ring_ids().zip(&self.ring.lines).skip(start);
+        for ((id, start), row) in ring.by_ref().take(limit - rows.len()) {
+            rows.push(DisplayRow {
+                id,
+                start,
+                row: self.cut(row, width),
+            });
+        }
+        let stop = match ring.next() {
+            Some(((next, _), _)) => DisplayStop::Limit { next },
+            None => DisplayStop::End,
+        };
+        DisplayRows { rows, stop }
+    }
+
     /// Held rows `range` of a view `width` wide, each with its id and its
     /// first cell's offset in its line: the stored ones laid out at
     /// `width`, the ring's cut to it (`cut`) with the ids and offsets they
@@ -618,31 +690,16 @@ impl Screen {
         let stored = self.stored_at(width);
         let mut laid = Vec::new();
         if let (Some(store), true) = (&self.store, range.start < stored) {
-            let mut want = range.end.min(stored) - range.start;
+            let want = range.end.min(stored) - range.start;
             let mut walk = exact_store(store.rows_from(range.start as u64, width));
-            let (mut rows, mut starts) = (Vec::new(), Vec::new());
-            while want > 0 {
-                let (line, skip) =
-                    match exact_store(walk.next_line_within(&mut rows, &mut starts, want)) {
-                        Some(next) => next,
-                        None => break,
-                    };
-                let take = want.min(rows.len());
-                for (sub, (row, start)) in (skip..)
-                    .zip(rows.drain(..).zip(starts.drain(..)))
-                    .take(take)
-                {
-                    laid.push(ShownRow {
-                        id: RowId {
-                            line: LineNo(line),
-                            sub,
-                        },
-                        start,
-                        row: Cow::Owned(row),
-                    });
-                }
-                want -= take;
-            }
+            let result = walk.visit_within(want, |id, start, row| {
+                laid.push(ShownRow {
+                    id,
+                    start,
+                    row: Cow::Owned(row),
+                });
+            });
+            let _ = exact_store(result.map_err(|(need, _)| need));
         }
         let ring = range.start.saturating_sub(stored)..range.end.saturating_sub(stored);
         laid.into_iter().chain(

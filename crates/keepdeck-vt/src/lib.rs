@@ -42,5 +42,5 @@ pub use lines::{
     WindowOutcome, WindowSignal, WindowWriteState,
 };
 pub use modes::{Modes, MouseEncoding, MouseProtocol, MouseTracking};
-pub use view::{CursorShape, CursorState, RenderView, ShownRow};
+pub use view::{CursorShape, CursorState, DisplayRow, DisplayRows, DisplayStop, RenderView, ShownRow};
 pub use width::clusters;
