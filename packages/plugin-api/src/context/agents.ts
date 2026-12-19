@@ -172,6 +172,12 @@ export interface AgentIconPath {
 }
 
 export interface AgentHooks {
+  /** Experimental, built-in plugins only. A fresh, local terminal without
+   * pane tools or tracking. Return null to use the normal launch path.
+   * The host adds the endpoint at spawn and owns the process lifetime. */
+  "service.plan"?(
+    input: Pick<SpawnPlanInput, "cwd" | "cliVersion">,
+  ): Promise<SharedClientPlan | null>;
   /** Fill in how THIS CLI spawns for a pane: args, env, config injection. */
   "spawn.plan"?(
     input: SpawnPlanInput,
@@ -610,6 +616,25 @@ export interface ForkPlanInput extends SpawnPlanInput {
    * from the session index (walking the agent's store again on a miss);
    * absent only when neither knows it, which a recipe that copies refuses. */
   transcriptPath?: string;
+}
+
+/** A declarative service and the remaining client arguments. No pane
+ * credentials belong here. The host scopes reuse by plugin, workspace,
+ * directory and the entire recipe, including the plugin's compatibility key. */
+export interface SharedClientPlan {
+  service: {
+    key: string;
+    command: string;
+    args: string[];
+    env: [string, string][];
+    ready:
+      | { kind: "jsonLine"; field: string; passwordEnv: string }
+      | { kind: "unixSocket"; prefix: string };
+    /** Prepended to the client's arguments, followed by the ready endpoint. */
+    clientFlag: string;
+  };
+  args?: string[];
+  envDefaults?: [string, string][];
 }
 
 /** Mutate-in-place spawn plan: hooks adjust what the host will run. */

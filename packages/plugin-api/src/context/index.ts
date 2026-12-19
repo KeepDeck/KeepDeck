@@ -22,6 +22,7 @@ export type {
   ResumePlanInput,
   Shortfall,
   SpawnPlanInput,
+  SharedClientPlan,
   SpawnPlanOutput,
   McpDeckSocket,
   McpHttpServerSpec,
