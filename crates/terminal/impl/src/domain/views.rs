@@ -2046,10 +2046,7 @@ pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
         }
     };
     let by = if draw.jump.is_some() { 0.0 } else { draw.by };
-    let (index, into) = match row_pt {
-        Some(row_pt) if by.is_finite() => moved(from.0, from.1, by, row_pt),
-        _ => from,
-    };
+    let (index, into) = moved(from.0, from.1, by, row_pt);
     if let Some(point) = draw.reveal {
         let top = frame::locate(screen, point)
             .map_or(index, |at| search::reveal(at.row, index, rows))
@@ -2104,14 +2101,40 @@ fn row_id(screen: &RenderView<'_>, index: usize) -> Option<RowId> {
 
 /// Row `index`, `into` points down it, moved `by` points over rows of
 /// `row_pt`: the row it reaches and how far into it, never above the first.
-fn moved(index: usize, into: f64, by: f64, row_pt: f64) -> (usize, f64) {
-    let total = index as f64 * row_pt + into + by;
-    if total.is_nan() || total <= 0.0 {
+fn moved(index: usize, into: f64, by: f64, row_pt: Option<f64>) -> (usize, f64) {
+    let (rows, into) = row_shift(into, by, row_pt);
+    let index = index as i128 + i128::from(rows);
+    if index < 0 {
         return (0, 0.0);
     }
-    // The remainder is exact: never below 0, never a whole row.
-    let into = total % row_pt;
-    (((total - into) / row_pt).round() as usize, into)
+    (usize::try_from(index).unwrap_or(usize::MAX), into)
+}
+
+/// Whole rows to move from the current row and points into the destination.
+/// Without a measured row or a finite scroll, keep the current offset.
+fn row_shift(into: f64, by: f64, row_pt: Option<f64>) -> (i64, f64) {
+    let Some(row_pt) = row_pt.filter(|_| by.is_finite()) else {
+        return (0, into);
+    };
+    let total = into + by;
+    if !total.is_finite() {
+        // A NaN offset lands at the very start.
+        let rows = if total > 0.0 { i64::MAX } else { i64::MIN };
+        return (rows, 0.0);
+    }
+    let remainder = total % row_pt;
+    let rows = ((total - remainder) / row_pt).round() as i64;
+    if remainder >= 0.0 {
+        return (rows, remainder);
+    }
+    // Measure a negative remainder from the preceding row's top. A tiny
+    // distance back can round to a whole row, leaving us at this row's top.
+    let into = row_pt + remainder;
+    if into < row_pt {
+        (rows.saturating_sub(1), into)
+    } else {
+        (rows, 0.0)
+    }
 }
 
 /// The viewport a view at `position` shows through: the newest rows when
