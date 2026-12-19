@@ -95,6 +95,7 @@ fn seated(views: &mut Views, effects: &[Effect], position: Position) {
                 views,
                 Event::Seated {
                     view: draw.view,
+                    attempt: draw.attempt,
                     position,
                     used: draw.by,
                     caret: None,
@@ -195,6 +196,7 @@ fn a_new_view_follows_the_newest_output() {
         effects,
         [Effect::Draw(Draw {
             view: V,
+            attempt: views.rows[&V].attempt,
             position: Position::Follow,
             by: 0.0,
             cols: 80,
@@ -796,10 +798,12 @@ fn a_new_glide_adds_the_distance_the_one_before_went_by_its_start() {
 #[test]
 fn a_view_seated_at_the_bottom_glides_no_more() {
     let (mut views, _) = gliding_v();
+    let attempt = views.rows[&V].attempt;
     on(
         &mut views,
         Event::Seated {
             view: V,
+            attempt,
             position: Position::Follow,
             used: 0.0,
             caret: None,
@@ -972,6 +976,7 @@ fn twenty(limit: usize) -> VtEmulator {
 fn draw(position: Position, by: f64) -> Draw {
     Draw {
         view: V,
+        attempt: Attempt::default(),
         position,
         by,
         cols: 4,
@@ -1141,6 +1146,7 @@ fn a_gliding_view_is_seated_where_it_stands_when_the_screen_changes() {
             views,
             Event::Seated {
                 view: V,
+                attempt: draw.attempt,
                 position,
                 used: draw.by,
                 caret: None,
@@ -1633,45 +1639,50 @@ fn caret(row: u16, col: u16) -> Caret {
 }
 
 /// `view` drawn at the bottom, its text input at `caret`.
-fn seated_at(view: ViewId, caret: Option<Caret>) -> Event {
-    Event::Seated {
-        view,
-        position: Position::Follow,
-        used: 0.0,
-        caret,
-        thumb: None,
-    }
+fn seated_at(views: &mut Views, view: ViewId, caret: Option<Caret>) -> Vec<Effect> {
+    let attempt = views.rows[&view].attempt;
+    on(
+        views,
+        Event::Seated {
+            view,
+            attempt,
+            position: Position::Follow,
+            used: 0.0,
+            caret,
+            thumb: None,
+        },
+    )
 }
 
 #[test]
 fn where_the_text_input_stands_is_told_for_the_view_with_the_focus_as_it_moves() {
     let mut views = showing(&[V, W]);
     assert!(
-        on(&mut views, seated_at(V, Some(caret(0, 2)))).is_empty(),
+        seated_at(&mut views, V, Some(caret(0, 2))).is_empty(),
         "no focus"
     );
     on(&mut views, Event::Focus { view: V, on: true });
     assert_eq!(
-        on(&mut views, seated_at(V, Some(caret(0, 2)))),
+        seated_at(&mut views, V, Some(caret(0, 2))),
         [Effect::Caret {
             view: V,
             caret: caret(0, 2)
         }]
     );
     assert!(
-        on(&mut views, seated_at(V, Some(caret(0, 2)))).is_empty(),
+        seated_at(&mut views, V, Some(caret(0, 2))).is_empty(),
         "unmoved"
     );
     assert!(
-        on(&mut views, seated_at(V, None)).is_empty(),
+        seated_at(&mut views, V, None).is_empty(),
         "its line not shown"
     );
     assert!(
-        on(&mut views, seated_at(W, Some(caret(1, 1)))).is_empty(),
+        seated_at(&mut views, W, Some(caret(1, 1))).is_empty(),
         "W has no focus"
     );
     assert_eq!(
-        on(&mut views, seated_at(V, Some(caret(1, 0)))),
+        seated_at(&mut views, V, Some(caret(1, 0))),
         [Effect::Caret {
             view: V,
             caret: caret(1, 0)
@@ -1681,7 +1692,7 @@ fn where_the_text_input_stands_is_told_for_the_view_with_the_focus_as_it_moves()
     on(&mut views, Event::Focus { view: W, on: true });
     on(&mut views, Event::Focus { view: V, on: true });
     assert_eq!(
-        on(&mut views, seated_at(V, Some(caret(1, 0)))),
+        seated_at(&mut views, V, Some(caret(1, 0))),
         [Effect::Caret {
             view: V,
             caret: caret(1, 0)
@@ -3129,7 +3140,7 @@ fn a_view_only_hidden_keeps_its_row_whole_when_another_is_let_go() {
 fn a_view_let_go_takes_the_focus_and_the_caret_and_the_program_hears_it_lost_if_it_heard_it() {
     let mut views = showing(&[V, W]);
     on(&mut views, Event::Focus { view: V, on: true });
-    on(&mut views, seated_at(V, Some(caret(2, 3))));
+    seated_at(&mut views, V, Some(caret(2, 3)));
     assert_eq!(views.caret, Some((V, caret(2, 3))));
     assert_eq!(
         on(&mut views, Event::Gone(vec![V])),

@@ -259,6 +259,8 @@ impl Blink {
 /// One view of the terminal.
 #[derive(Clone, Debug, PartialEq)]
 struct Row {
+    /// The current seating target, even while its draw is deferred.
+    attempt: Attempt,
     /// Its size in cells.
     grid: Grid,
     /// The person's input through it reaches the program, as last laid.
@@ -404,6 +406,7 @@ pub enum Event {
     /// the answer to its [`Effect::Draw`], before its next one.
     Seated {
         view: ViewId,
+        attempt: Attempt,
         position: Position,
         used: f64,
         caret: Option<Caret>,
@@ -529,6 +532,7 @@ pub enum Effect {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Draw {
     pub view: ViewId,
+    pub attempt: Attempt,
     pub position: Position,
     pub by: f64,
     pub jump: Option<f64>,
@@ -547,6 +551,7 @@ pub struct Draw {
 /// Where a drawn view stands, and the viewport its Frame is built through.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Seated {
+    pub attempt: Attempt,
     pub position: Position,
     pub viewport: Viewport,
 }
@@ -608,6 +613,7 @@ impl Views {
         });
         Draw {
             view,
+            attempt: row.attempt,
             position: row.position,
             by: row.owed,
             jump: row.jump,
@@ -913,6 +919,7 @@ impl Row {
     /// A view newly shown at `grid`, taking `input` or not: at the bottom.
     fn new(grid: Grid, input: bool) -> Row {
         Row {
+            attempt: Attempt::default(),
             grid,
             input,
             position: Position::Follow,
@@ -939,6 +946,17 @@ impl Row {
             step_quiet: false,
             deferred: None,
         }
+    }
+
+    /// The row-local inputs to seating. Decoration and timers such as
+    /// cursor blink and thumb fade do not move the view.
+    fn same_target(&self, before: &Row) -> bool {
+        self.position == before.position
+            && self.owed == before.owed
+            && self.jump == before.jump
+            && self.reveal == before.reveal
+            && self.grid == before.grid
+            && self.glide == before.glide
     }
 
     fn queue_step(&mut self, toward: Toward) {
@@ -1031,26 +1049,25 @@ impl Row {
 pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     // The pointer's own events read what lies under it themselves.
     let reads = !matches!(event, Event::Pointer { .. } | Event::Under { .. });
-    let next = decide(state, event);
-    let Some(after) = &next.state else {
+    let seated = matches!(event, Event::Seated { .. });
+    let wrote = matches!(event, Event::Wrote(Writer::Person));
+    let mut next = decide(state, event);
+    let Some(after) = &mut next.state else {
         return next;
     };
-    let drawn = next.effects.iter().filter(|_| reads);
-    let again: Vec<Effect> = drawn
-        .filter_map(|effect| match effect {
-            Effect::Draw(draw) => Some(draw.view),
-            _ => None,
-        })
-        .filter_map(|view| {
-            let pointer = after.rows.get(&view)?.hovering?;
-            Some(Effect::Under { view, pointer })
-        })
-        .collect();
+    // A person's write supersedes even an outstanding Follow. Seating
+    // consumes the current target without asking for another one.
+    let reset = wrote || state.metrics != after.metrics;
+    let last = &mut after.last;
     let told: Vec<Effect> = after
         .rows
-        .iter()
+        .iter_mut()
         .flat_map(|(&view, row)| {
             let before = state.rows.get(&view);
+            if !seated && (reset || before.is_none_or(|old| !row.same_target(old))) {
+                *last = last.next();
+                row.attempt = *last;
+            }
             let had = before.is_some_and(Row::selects);
             let hover = before.map_or(Hover::default(), |before| before.hover);
             let selected = (row.selects() != had).then_some(Effect::Selected {
@@ -1075,6 +1092,22 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             }
             .map(|findings| Effect::Found { view, findings });
             selected.into_iter().chain(hovered).chain(found)
+        })
+        .collect();
+    // The effects were built during the decision, before targets were
+    // compared. Publish the attempt the row now holds on every draw.
+    let again: Vec<Effect> = next
+        .effects
+        .iter_mut()
+        .filter_map(|effect| {
+            let Effect::Draw(draw) = effect else {
+                return None;
+            };
+            let view = draw.view;
+            let row = after.rows.get(&view)?;
+            draw.attempt = row.attempt;
+            let pointer = row.hovering.filter(|_| reads)?;
+            Some(Effect::Under { view, pointer })
         })
         .collect();
     told.into_iter().chain(again).fold(next, Next::run)
@@ -1316,11 +1349,19 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
         },
         Event::Seated {
             view,
+            attempt,
             position,
             used,
             caret,
             thumb,
         } => {
+            if !state
+                .rows
+                .get(&view)
+                .is_some_and(|row| row.attempt == attempt && row.owed == used)
+            {
+                return stay();
+            }
             let mut next = state.clone();
             let Some(row) = next.rows.get_mut(&view) else {
                 return stay();
@@ -1854,6 +1895,7 @@ pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
             _ => Position::Follow,
         };
         return Seated {
+            attempt: draw.attempt,
             position,
             viewport: viewport(position, None, draw.metrics),
         };
@@ -1877,6 +1919,7 @@ pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
             revealed: stays,
         });
     Seated {
+        attempt: draw.attempt,
         position,
         viewport: viewport(position, draw.glide, draw.metrics),
     }

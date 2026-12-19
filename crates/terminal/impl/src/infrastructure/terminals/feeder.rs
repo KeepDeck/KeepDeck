@@ -1080,6 +1080,7 @@ impl Feeder {
             .show(self.session, draw.view, Arc::new(built.frame));
         queue.push_front(Step::Views(views::Event::Seated {
             view: draw.view,
+            attempt: seated.attempt,
             position: seated.position,
             used: draw.by,
             caret: built.caret,

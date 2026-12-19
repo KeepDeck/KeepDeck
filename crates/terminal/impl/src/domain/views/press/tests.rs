@@ -89,6 +89,7 @@ fn seat_with(views: &mut Views, effects: &[Effect], thumb: Option<Thumb>) {
                 views,
                 Event::Seated {
                     view: draw.view,
+                    attempt: draw.attempt,
                     position: Position::Follow,
                     used: draw.by,
                     caret: None,
@@ -1066,6 +1067,7 @@ fn a_gliding_view_underlines_no_link_until_it_stops() {
                 &mut views,
                 Event::Seated {
                     view: draw.view,
+                    attempt: draw.attempt,
                     position: pinned,
                     used: draw.by,
                     caret: None,
