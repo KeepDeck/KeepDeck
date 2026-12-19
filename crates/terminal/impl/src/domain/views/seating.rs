@@ -3,10 +3,12 @@
 
 use std::sync::Arc;
 
-use keepdeck_vt::{LineNo, Need, RenderView};
+use keepdeck_vt::{DisplayRow, DisplayStop, LineNo, Need, RenderView, ShowError};
 
 use super::relative::{self, Outcome, Progress, Tail};
 use super::{Attempt, Draw, Effect, FrameRead, Position, Resume, Row, Seated, ViewId, Views};
+use crate::domain::frame::shown::{self, Placement};
+use crate::domain::frame::Viewport;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Screen {
@@ -40,11 +42,52 @@ pub(super) struct Walk {
 
 #[derive(Debug, PartialEq)]
 pub(super) struct Ready {
-    revision: u64,
-    first: LineNo,
-    last: Option<Tail>,
+    stamp: Stamp,
     publish: bool,
     seated: Seated,
+}
+
+/// The screen a position was found on, at the width it was read at. A
+/// position stands only while the screen still has the same stamp.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Stamp {
+    revision: u64,
+    width: usize,
+    first: LineNo,
+    last: Option<Tail>,
+}
+
+/// Where a frame is to stand, and the screen that was decided on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Seat {
+    pub seated: Seated,
+    pub stamp: Stamp,
+}
+
+/// Every row of a frame, and how they stand in it.
+#[derive(Debug)]
+pub(crate) struct Whole<'a> {
+    pub rows: Vec<DisplayRow<'a>>,
+    pub placement: Placement,
+}
+
+/// Why a seated view has no whole frame to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Miss {
+    /// The target or the screen it was seated on has moved on.
+    Stale,
+    /// A record of the range is not in memory.
+    Need,
+    /// Rows of the range are gone, or no longer follow one another.
+    Lost,
+}
+
+impl From<ShowError> for Miss {
+    fn from(error: ShowError) -> Self {
+        match error {
+            ShowError::Empty | ShowError::Lost | ShowError::Discontinuous => Self::Lost,
+        }
+    }
 }
 
 impl Geometry {
@@ -166,10 +209,7 @@ impl Views {
             return None;
         }
         if let FrameRead::Loaded { ready: Some(ready), .. } = &row.read {
-            if ready.revision == self.geometry.revision
-                && ready.first == screen.first()
-                && ready.last == Tail::at(screen, wipes)
-            {
+            if ready.stamp == self.stamp(screen, wipes) {
                 return (ready.publish || !self.held).then_some(Outcome::Ready(ready.seated));
             }
         }
@@ -200,13 +240,12 @@ impl Views {
             Outcome::Need { need, progress } => Some((need, progress)),
             Outcome::Absolute => None,
             Outcome::Ready(seated) => {
+                let stamp = self.stamp(screen, wipes);
                 let row = self.rows.get_mut(&resume.view)?;
                 row.read = FrameRead::Loaded {
                     request: resume.request,
                     ready: Some(Arc::new(Ready {
-                        revision: self.geometry.revision,
-                        first: screen.first(),
-                        last: Tail::at(screen, wipes),
+                        stamp,
                         publish: resume.publish,
                         seated,
                     })),
@@ -214,5 +253,88 @@ impl Views {
                 None
             }
         }
+    }
+
+    pub(crate) fn stamp(&self, screen: &RenderView<'_>, wipes: u64) -> Stamp {
+        Stamp {
+            revision: self.geometry.revision,
+            width: screen.width(),
+            first: screen.first(),
+            last: Tail::at(screen, wipes),
+        }
+    }
+
+    /// The rows `seat` shows, once all of them are there and both its
+    /// target and its screen are still the ones it was found for.
+    pub(crate) fn gather<'a>(
+        &self,
+        screen: &RenderView<'a>,
+        draw: &Draw,
+        seat: &Seat,
+        wipes: u64,
+    ) -> Result<Whole<'a>, Miss> {
+        let current = self.rows.get(&draw.view).is_some_and(|row| {
+            row.attempt == seat.seated.attempt && row.read.waiting().is_none()
+        });
+        if !current
+            || screen.width() != usize::from(draw.cols).max(1)
+            || seat.stamp != self.stamp(screen, wipes)
+        {
+            return Err(Miss::Stale);
+        }
+        let rows = usize::from(draw.rows);
+        match whole(screen, seat.seated.viewport, rows)? {
+            Some(whole) => Ok(whole),
+            // Less than a view is held below the top: it shows the newest
+            // rows, pressed to the bottom.
+            None => whole(screen, Viewport::Bottom, rows)?.ok_or(Miss::Lost),
+        }
+    }
+
+    /// Whether to seat a missed frame again, from its anchor. Only lost
+    /// rows are worth it, and only once for a target. Otherwise the frame
+    /// on screen stays.
+    pub(crate) fn reseat(&mut self, view: ViewId, attempt: Attempt, miss: Miss) -> bool {
+        if miss != Miss::Lost {
+            return false;
+        }
+        let Some(row) = self
+            .rows
+            .get_mut(&view)
+            .filter(|row| row.attempt == attempt && !row.reseated)
+        else {
+            return false;
+        };
+        row.reseated = true;
+        match &mut row.read {
+            FrameRead::Continuing(_) => row.read = FrameRead::Idle,
+            FrameRead::Loaded { ready, .. } => *ready = None,
+            FrameRead::Idle | FrameRead::Waiting { .. } | FrameRead::Failed(_) => {}
+        }
+        true
+    }
+}
+
+/// Read the range `viewport` shows; none when less than a view of rows is
+/// held below its top.
+fn whole<'a>(
+    screen: &RenderView<'a>,
+    viewport: Viewport,
+    rows: usize,
+) -> Result<Option<Whole<'a>>, Miss> {
+    let range = match shown::start(screen, viewport, rows) {
+        shown::Outcome::Ready(range) => range,
+        shown::Outcome::Need { .. } => return Err(Miss::Need),
+        shown::Outcome::Lost => return Err(Miss::Lost),
+    };
+    let display = screen.display_rows(range.first, range.limit);
+    match range.finish(&display) {
+        Ok(placement) => Ok(Some(Whole {
+            rows: display.rows,
+            placement,
+        })),
+        Err(DisplayStop::End) => Ok(None),
+        Err(DisplayStop::Need { .. }) => Err(Miss::Need),
+        Err(DisplayStop::Lost | DisplayStop::Limit { .. }) => Err(Miss::Lost),
     }
 }

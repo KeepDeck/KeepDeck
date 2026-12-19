@@ -13,7 +13,7 @@ use keepdeck_vt::{
 };
 
 use super::contrast::readable;
-use super::shown::Plan;
+use super::shown::{Placement, Plan};
 use super::{
     Bar, Caret, CellStyle, CellText, CellWidth, CursorLook, CursorShape, Frame, FrameBar,
     FrameCell, FrameCursor, FrameGlide, FrameRow, FrameSpan, Highlight, HighlightKind, Overlay,
@@ -70,6 +70,11 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
+    /// The rows painted, as the history is to keep them.
+    pub(crate) fn ids(&self) -> impl Iterator<Item = RowId> + '_ {
+        self.built.frame.rows.iter().map(|row| row.id)
+    }
+
     pub(crate) fn lines(&self) -> Option<RangeInclusive<LineNo>> {
         let rows = &self.built.frame.rows;
         Some(rows.first()?.id.line..=rows.last()?.id.line)
@@ -91,16 +96,16 @@ impl Prepared {
     }
 }
 
-/// Paint the display rows already obtained for the current viewport.
+/// Paint the display rows of a whole frame, standing at `placement`.
 pub(crate) fn prepare(
     screen: &RenderView<'_>,
-    viewport: Viewport,
+    placement: Placement,
     rows: usize,
     display: &[DisplayRow<'_>],
     theme: &TerminalTheme,
     overlay: &Overlay<'_>,
 ) -> Prepared {
-    let shown = Indexed::of(screen, viewport, rows);
+    let shown = Indexed::read(screen, display, placement);
     prepare_range(screen, shown, rows, display, theme, overlay)
 }
 
@@ -306,12 +311,22 @@ impl Indexed {
         let top = plan.top.map_or(bottom, |id| screen.index_of(id).min(bottom));
         let start = top.saturating_sub(plan.above);
         let end = top.saturating_add(plan.from_top).min(held);
-        let placement = plan.place(top - start, end - start);
+        Self::placed(start..end, held, plan.place(top - start, end - start))
+    }
+
+    /// Rows already read. Only the scrollbar, a rectangle's corners and the
+    /// glide's thumb still count them from the first held row.
+    fn read(screen: &RenderView<'_>, display: &[DisplayRow<'_>], placement: Placement) -> Self {
+        let start = display.first().map_or(0, |row| screen.index_of(row.id));
+        Self::placed(start..start + display.len(), screen.held(), placement)
+    }
+
+    fn placed(rows: Range<usize>, held: usize, placement: Placement) -> Self {
         Self {
-            start,
-            end,
+            start: rows.start,
+            end: rows.end,
             offset_px: placement.offset_px,
-            glide: placement.glide.map(|glide| glide.indexed(start, held)),
+            glide: placement.glide.map(|glide| glide.indexed(rows.start, held)),
         }
     }
 

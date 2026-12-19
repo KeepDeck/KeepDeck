@@ -9,7 +9,7 @@ mod glide;
 pub(crate) mod shown;
 
 pub use build::{build, locate, origin, window, Built, Located};
-pub(crate) use build::prepare;
+pub(crate) use build::{prepare, Prepared};
 pub use glide::glide_at;
 
 use std::time::Duration;

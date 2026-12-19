@@ -273,6 +273,9 @@ struct Row {
     /// independent of the worker attempt shared by several consumers.
     read: FrameRead,
     tail: Option<seating::Anchor>,
+    /// This target was seated again from its anchor after losing the rows
+    /// of its frame: once, until it is drawn or gives way to another.
+    reseated: bool,
     /// Direction of the last unseated wheel turn, independent of the
     /// cumulative distance still owed (which can have the opposite sign).
     wheel_up: Option<bool>,
@@ -1077,6 +1080,7 @@ impl Row {
             attempt: Attempt::default(),
             read: FrameRead::Idle,
             tail: None,
+            reseated: false,
             wheel_up: None,
             grid,
             input,
@@ -1248,6 +1252,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                     before_draw.extend(row.read.cancel(view));
                 }
                 row.tail = None;
+                row.reseated = false;
                 row.wheel_up = turn;
                 // Rebasing a glide on output must not retry a refused read.
                 if !refresh || !matches!(row.read, FrameRead::Failed(_)) {
@@ -1664,6 +1669,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             };
             row.position = position;
             row.tail = None;
+            row.reseated = false;
             row.wheel_up = None;
             if matches!(row.read, FrameRead::Continuing(_)) {
                 row.read = FrameRead::Idle;

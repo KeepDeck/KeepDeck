@@ -61,12 +61,12 @@ use std::time::{Duration, Instant};
 use keepdeck_fsm::Next;
 use keepdeck_fsm_runtime::Timers;
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_vt::{DisplayStop, MouseTracking, PackOutcome, Packed, Setup, Toward, VtEmulator, Wheel};
+use keepdeck_vt::{MouseTracking, PackOutcome, Packed, Setup, Toward, VtEmulator, Wheel};
 
 use super::shown::Shown;
 use super::{Common, Credit, Out, Outs};
 use crate::domain::clipboard::{self, Clipboard, Copied, PasteboardNext, PasteboardRead, Text};
-use crate::domain::frame::{self, Overlay, Viewport};
+use crate::domain::frame::Viewport;
 use crate::domain::gesture::CssPoint;
 use crate::domain::keys::{self, Input, Route, Writer};
 use crate::domain::layout::ViewId;
@@ -1083,43 +1083,19 @@ impl Feeder {
         self.shown.tell(session, view, || outs(session, out));
     }
 
-    /// `draw`'s view seated against the history, the rows it shows kept
-    /// unpacked as its own window, its Frame built and shown — all on the
-    /// screen as a view of its width reads it — and the view told where it
+    /// `draw`'s view seated against the history and its Frame painted, the
+    /// rows it shows kept unpacked as its own window — all on the screen as
+    /// a view of its width reads it — then shown and the view told where it
     /// stands, before anything else queued, so no later draw of the view
-    /// starts from where it stood before. A fallen screen draws nothing.
+    /// starts from where it stood before. A fallen screen draws nothing,
+    /// and neither does a frame that did not come out whole: the last one
+    /// stays.
     fn draw(&mut self, draw: &Draw, queue: &mut VecDeque<Step>) {
-        let Some(seated) = self.seat_frame(draw, queue) else {
+        let Some((seated, prepared)) = self.whole_frame(draw, queue) else {
             return;
         };
         let Some(screen) = &mut self.screen else {
             return;
-        };
-        let cols = usize::from(draw.cols);
-        let rows = usize::from(draw.rows);
-        let (top, count) = frame::window(&screen.view_at(cols), seated.viewport, rows);
-        screen.show(draw.view.0, cols, top, count);
-        let overlay = Overlay {
-            found: None,
-            highlights: &draw.highlights,
-            cursor: draw.cursor,
-            preedit: draw.preedit.as_deref(),
-            bar: draw.bar,
-        };
-        let prepared = {
-            let view = screen.view_at(cols);
-            let display = view.display_rows(top, count);
-            if matches!(display.stop, DisplayStop::Need { .. } | DisplayStop::Lost) {
-                return;
-            }
-            frame::prepare(
-                &view,
-                seated.viewport,
-                rows,
-                &display.rows,
-                &self.theme,
-                &overlay,
-            )
         };
         let hits = match (draw.found.as_deref(), prepared.lines()) {
             (Some(found), Some(lines)) => found.shown(screen, lines),

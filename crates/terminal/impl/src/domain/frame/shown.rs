@@ -127,6 +127,8 @@ pub(crate) struct Shown {
 impl Shown {
     /// A partial read cannot decide whether a fractional offset fits.
     /// Check the anchor too, since VT can clamp a shortened line's sub-row.
+    /// `End` refuses a seated top with less than a view of rows below it;
+    /// a short history shown from its bottom is whole.
     pub(crate) fn finish(self, display: &DisplayRows<'_>) -> Result<Placement, DisplayStop> {
         match display.stop {
             stop @ (DisplayStop::Need { .. } | DisplayStop::Lost) => return Err(stop),
@@ -138,6 +140,9 @@ impl Shown {
             })
         {
             return Err(DisplayStop::Lost);
+        }
+        if self.plan.top.is_some() && display.rows.len() - self.above < self.plan.rows {
+            return Err(DisplayStop::End);
         }
         Ok(self.plan.place(self.above, display.rows.len()))
     }
