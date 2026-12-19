@@ -21,7 +21,7 @@ pub(crate) struct ServiceProcess {
     child: Helper,
     endpoint: String,
     client_env: Option<(String, String)>,
-    _directory: Option<TempDir>,
+    directory: Option<TempDir>,
 }
 
 impl ServiceProcess {
@@ -80,7 +80,7 @@ impl ServiceProcess {
             child,
             endpoint,
             client_env,
-            _directory: directory,
+            directory,
         };
         let deadline = Instant::now() + wait;
         match ready {
@@ -152,7 +152,13 @@ impl ServiceProcess {
 impl Drop for ServiceProcess {
     fn drop(&mut self) {
         drop(self.child.stdin.take());
-        if self.child.wait_until(Instant::now() + EOF_GRACE).is_none() {
+        let deadline = Instant::now() + EOF_GRACE;
+        // A socket listener may ignore stdin. Give it a chance to unlink
+        // its physical endpoint before forcibly reaping the process group.
+        if self.directory.is_some() && self.child.wait_until(Instant::now() + POLL).is_none() {
+            self.child.terminate_tree();
+        }
+        if self.child.wait_until(deadline).is_none() {
             self.child.kill_tree();
             let _ = self.child.wait();
         }
@@ -267,8 +273,37 @@ fn socket_directory() -> Result<TempDir, String> {
 
 #[cfg(unix)]
 fn socket_ready(path: &str) -> Result<Option<()>, String> {
-    use std::os::unix::fs::FileTypeExt;
-    match std::fs::symlink_metadata(path) {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let address = std::path::Path::new(path);
+    match std::fs::symlink_metadata(address) {
+        // Some servers expose a short physical socket via a logical
+        // address. Accept only a private socket in a private directory
+        // owned by the same user as the address directory we created.
+        Ok(meta) if meta.is_symlink() => {
+            let inspect = || -> io::Result<bool> {
+                let target = address.canonicalize()?;
+                let socket = target.metadata()?;
+                let parent = target
+                    .parent()
+                    .ok_or(io::ErrorKind::InvalidInput)?
+                    .metadata()?;
+                let uid = address
+                    .parent()
+                    .ok_or(io::ErrorKind::InvalidInput)?
+                    .metadata()?
+                    .uid();
+                Ok(socket.file_type().is_socket()
+                    && socket.uid() == uid
+                    && parent.uid() == uid
+                    && socket.mode() & 0o077 == 0
+                    && parent.mode() & 0o077 == 0)
+            };
+            match inspect() {
+                Ok(true) => Ok(Some(())),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+                _ => Err("expected a private service socket".into()),
+            }
+        }
         Ok(meta) if meta.file_type().is_socket() => Ok(Some(())),
         Ok(_) => Err("service endpoint is not a Unix socket".into()),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),

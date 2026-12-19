@@ -245,6 +245,7 @@ fn cancellation_interrupts_both_stalled_handshakes_and_cleans_up() {
         // Signal cancellation only after the fixture starts. Neither the
         // unfinished line nor the absent socket can complete the handshake.
         let script = r#"
+            trap 'echo stopped > eof; exit 0' TERM
             printf partial
             echo "${1#unix://}" > address
             : > waiting
@@ -326,4 +327,30 @@ fn an_exited_leader_is_not_alive_and_drop_stops_its_remaining_group() {
     assert!(!service.alive());
     drop(service);
     assert!(dir.path().join("stopped").is_file());
+}
+
+#[test]
+fn a_link_to_a_private_socket_is_ready_and_the_service_removes_it_on_term() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let service = fixture(
+        &dir,
+        r#"
+        exec /usr/bin/perl -MIO::Socket::UNIX -e '
+            $SIG{TERM}=sub { unlink "actual"; exit 0 };
+            my $listener = IO::Socket::UNIX->new(Local => "actual", Listen => 1) or die;
+            chmod 0600, "actual";
+            symlink "$ENV{PWD}/actual", $ARGV[0] or die;
+            sleep 30
+        ' "${1#unix://}"
+    "#,
+        &socket(),
+    )
+    .unwrap();
+    let address = service.endpoint().strip_prefix("unix://").unwrap();
+    assert!(Path::new(address).is_symlink());
+    fs::set_permissions(dir.path().join("actual"), fs::Permissions::from_mode(0o666)).unwrap();
+    assert!(socket_ready(address).is_err());
+    drop(service);
+    assert!(!dir.path().join("actual").exists());
 }
