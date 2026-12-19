@@ -500,6 +500,7 @@ function reportToSender(mail: Mail, id: string, at: number, body: string): Mail 
  * the catalog cannot place — nobody but its user. Not where it stands: a
  * standing says nothing of who assigns once a role's powers are its own. */
 export type SendRefusal =
+  | { kind: "mail-disabled" }
   | { kind: "self-addressed" }
   /** A sender whose role the catalog cannot place: its user is the one to
    * ask, not a teammate. */

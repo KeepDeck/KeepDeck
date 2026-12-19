@@ -43,6 +43,7 @@ import { createTeamPresence } from "./teamPresence";
  * here is a piece OF the feature; those are all built below.
  */
 export interface MailServiceDeps {
+  mailDisabled(paneId: string): boolean;
   registry: CommandRegistry;
   deck: {
     workspaces(): readonly Workspace[];
@@ -296,6 +297,7 @@ export function createMailService(deps: MailServiceDeps): MailService {
   const manager = createMailManager({
     activityOf: deps.status.activityOf,
     subscribeActivity: deps.status.subscribe,
+    mailDisabled: deps.mailDisabled,
     subscribeChannels: deps.subscribeChannels,
     wake: createMailWake({
       channelOf: (paneId) => statusOfPane(paneId)?.wake,

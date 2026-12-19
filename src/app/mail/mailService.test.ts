@@ -44,6 +44,7 @@ function setup(
   ]);
   const paneListeners = new Set<() => void>();
   const activityListeners = new Set<() => void>();
+  const disabled = new Set<string>();
   const woken: string[] = [];
   /** Doorbells rung — the companion's wake, as `woken` is the terminal's. */
   const rung: string[] = [];
@@ -107,6 +108,7 @@ function setup(
         },
         onContextRebuilt: () => () => {},
       },
+      mailDisabled: (id) => disabled.has(id),
       subscribeChannels: () => () => {},
       onSessionBegan: (listener) => {
         sessionListeners.add(listener);
@@ -143,6 +145,7 @@ function setup(
   return {
     service,
     registry,
+    disabled,
     woken,
     rung,
     replies,
@@ -226,6 +229,25 @@ describe("mail service — a forgotten pane writes and receives nothing", () => 
 });
 
 describe("createMailService", () => {
+  it("preserves queued mail without nudging a shared terminal or accepting new mail", async () => {
+    const h = setup();
+    h.reports("pane-2", APPROVING);
+    expect((await h.send("held")).ok).toBe(true);
+    h.disabled.add("pane-2");
+    h.reports("pane-2", READY);
+    h.service.current()?.reconsider();
+    expect((await h.send("refused")).ok).toBe(false);
+    expect(h.woken).toEqual([]);
+    expect(h.rung).toEqual([]);
+    expect(h.bodiesFor("pane-2")).toEqual([]);
+    expect(h.service.current()?.inbox("pane-2")).toEqual({ messages: [], waiting: 1 });
+    h.disabled.clear();
+    h.service.current()?.reconsider();
+    expect(h.bodiesFor("pane-2")).toEqual(["held"]);
+    expect(h.bodiesFor("pane-2")).toEqual([]);
+    h.service.dispose();
+  });
+
   it("registers the mail commands as soon as it exists", () => {
     // A registered command IS an MCP tool: the tools exist for exactly as
     // long as the manager behind them.

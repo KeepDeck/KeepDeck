@@ -43,6 +43,8 @@ export function unresolvedWords(resolved: Unresolved, teamName: (id: string) => 
 
 export function sendRefusalWords(refusal: SendRefusal): string {
   switch (refusal.kind) {
+    case "mail-disabled":
+      return "this terminal cannot receive KeepDeck mail while using a shared server";
     case "self-addressed":
       return "a pane cannot send mail to itself";
     case "not-yours-to-assign":

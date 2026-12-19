@@ -165,6 +165,9 @@ export type MailSendResult =
   | { ok: false; refusal: SendRefusal };
 
 export interface MailManagerDeps {
+  /** Temporarily unable to receive mail. Keep existing mail for a later
+   * connected launch, without nudging this terminal or accepting more. */
+  mailDisabled?(paneId: string): boolean;
   /** What this pane is doing right now, or undefined when nothing reports
    * for it. Read per call, never cached: activity moves under us. */
   activityOf(paneId: string): PaneActivity | undefined;
@@ -696,6 +699,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
    * `delivered: false`, queued behind briefings restated at session start.
    */
   function drainPane(paneId: string, queue: Mail[], at: number): number | null {
+    if (deps.mailDisabled?.(paneId)) return null;
     let index = 0;
     while (index < queue.length) {
       const head = queue[index];
@@ -941,6 +945,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
 
   return {
     send(request) {
+      if (deps.mailDisabled?.(request.toPaneId)) return { ok: false, refusal: { kind: "mail-disabled" } };
       const refusal = sendRefusal(request.from, request.roleId, request.toPaneId, request.kind, request.team);
       if (refusal) return { ok: false, refusal };
       // Derived, never taken from the caller. An agent maintaining this by
@@ -975,6 +980,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
     },
 
     takeAtTurnEnd(paneId, activity, door = "turn-boundary") {
+      if (deps.mailDisabled?.(paneId)) return [];
       // A pane being closed takes nothing more: what waits for it goes with
       // the forget, and its senders hear so once.
       if (closed(paneId)) return [];
@@ -1118,6 +1124,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
     },
 
     inbox(paneId, options) {
+      if (deps.mailDisabled?.(paneId)) return { messages: [], waiting: waitingFor(paneId) };
       const messages: Mail[] = [];
       let carried = 0;
       /** Whether one more message of this size still fits. Checked AFTER the
