@@ -92,26 +92,6 @@ impl FrameGlide {
     pub fn moving(&self, at: Duration) -> bool {
         at < self.stop
     }
-
-    /// The moment of it a Frame drawn for `at` shows: past its stop, it
-    /// stands where it stopped.
-    pub fn cut(&self, at: Duration) -> GlideCut {
-        GlideCut {
-            start: self.segment.t0,
-            stop: self.stop,
-            at: at.min(self.stop),
-        }
-    }
-}
-
-/// A moment of a glide, `at`, with the times the glide started and stops at:
-/// a glide started anew, or another one, has others, and `at` is not a
-/// moment of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GlideCut {
-    pub start: Duration,
-    pub stop: Duration,
-    pub at: Duration,
 }
 
 /// One row: row `id.sub` of logical line `id.line`. A row cache keys by `id`

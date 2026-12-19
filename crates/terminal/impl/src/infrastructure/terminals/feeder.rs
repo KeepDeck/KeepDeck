@@ -66,6 +66,7 @@ use keepdeck_vt::{MouseTracking, PackOutcome, Packed, Setup, Toward, VtEmulator,
 use super::shown::Shown;
 use super::{Common, Credit, Out, Outs};
 use crate::domain::clipboard::{self, Clipboard, Copied, PasteboardNext, PasteboardRead, Text};
+use crate::domain::display::FrameSource;
 use crate::domain::frame::Viewport;
 use crate::domain::gesture::CssPoint;
 use crate::domain::keys::{self, Input, Route, Writer};
@@ -1103,8 +1104,14 @@ impl Feeder {
         };
         let built = prepared.finish(&hits, &self.theme);
         let thumb = built.frame.bar.thumb;
-        self.shown
-            .show(self.session, draw.view, Arc::new(built.frame));
+        // Nothing was observed since the rows were read.
+        let source = FrameSource {
+            session: self.session,
+            revision: self.views.revision(),
+            cols: draw.cols,
+            metrics: draw.metrics,
+        };
+        self.shown.show(draw.view, Arc::new(built.frame), source);
         queue.push_front(Step::Views(views::Event::Seated {
             view: draw.view,
             attempt: seated.attempt,

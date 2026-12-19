@@ -202,6 +202,11 @@ impl Views {
         }
     }
 
+    /// The revision of the screen last observed.
+    pub(crate) fn revision(&self) -> u64 {
+        self.geometry.revision
+    }
+
     pub(crate) fn anchored(&mut self, view: ViewId, attempt: Attempt, tail: Option<Tail>) {
         if let Some(row) = self.rows.get_mut(&view).filter(|row| row.attempt == attempt) {
             row.tail = tail.map(|tail| Anchor {

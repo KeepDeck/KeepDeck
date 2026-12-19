@@ -26,7 +26,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
 use super::wake_main;
-use crate::domain::display::{DrawnThumb, TerminalDisplay};
+use crate::domain::display::{DrawnThumb, FrameSource, TerminalDisplay};
 use crate::domain::frame::Frame;
 use crate::domain::layout::{Layout, ViewId};
 use crate::infrastructure::render_loop::{lock, Input, Shared};
@@ -84,9 +84,9 @@ impl TerminalDisplay for Port {
         self.mailbox.post(Call::Place(layout));
     }
 
-    fn show(&self, view: ViewId, frame: Arc<Frame>) {
+    fn show(&self, view: ViewId, frame: Arc<Frame>, source: FrameSource) {
         let background = frame.background;
-        let before = self.shared.submit(view, frame);
+        let before = self.shared.submit(view, frame, source);
         if before.is_none_or(|before| before.background != background) {
             self.mailbox.note(view);
         }

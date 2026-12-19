@@ -6,14 +6,17 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use keepdeck_lifecycle_api::SessionId;
 use keepdeck_terminal_api::CellFacts;
+use keepdeck_vt::RowId;
 use serde::Serialize;
 use ts_rs::TS;
 
 use super::epochs::CommitSync;
-use super::frame::{Frame, GlideCut, Thumb};
+use super::frame::{Frame, Thumb};
 use super::layout::{Layout, ViewId};
 use super::metrics::CellMetrics;
+use super::views::Metrics;
 
 /// A display of terminal views. Any thread may call it; the calls take effect
 /// in the order they were made.
@@ -31,9 +34,9 @@ pub trait TerminalDisplay: Send + Sync {
     /// (and its ghost), every other view hidden.
     fn place(&self, layout: Layout);
 
-    /// `frame` is `view`'s latest: drawn if it differs from the one the view
-    /// shows.
-    fn show(&self, view: ViewId, frame: Arc<Frame>);
+    /// `frame`, made from `source`, is `view`'s latest: drawn if it differs
+    /// from the one the view shows. The source alone draws nothing anew.
+    fn show(&self, view: ViewId, frame: Arc<Frame>, source: FrameSource);
 
     /// `view` is gone: its Frame is forgotten and its panes go.
     fn release(&self, view: ViewId);
@@ -47,13 +50,27 @@ pub trait TerminalDisplay: Send + Sync {
     /// The thumb `view`'s hole was last drawn with: none before its first
     /// draw, after one without a thumb, and once the hole has no pane or
     /// the view's Frame is forgotten. A Frame shown and not drawn yet
-    /// changes nothing here. It answers at once, from what the last draw
-    /// left.
+    /// changes nothing here, unless it equals what the hole shows: then its
+    /// source is told. It answers at once, from what the render thread left.
     fn drawn(&self, view: ViewId) -> Option<DrawnThumb>;
 }
 
-/// The thumb of a Frame as it was drawn: a gliding one's, where its cut put
-/// it.
+/// What a Frame was made from, told beside it: two equal Frames are drawn
+/// once, whatever each was made from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameSource {
+    /// The terminal it shows.
+    pub session: SessionId,
+    /// The revision of that terminal's screen its rows were read at.
+    pub revision: u64,
+    /// The width of the view it was made for, in cells.
+    pub cols: u16,
+    /// The cell and the scale it was made at.
+    pub metrics: Option<Metrics>,
+}
+
+/// The thumb of a Frame as it was drawn, with where the Frame stood then: a
+/// gliding one, at its cut.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawnThumb {
     /// Its place as fractions of the height of `rows` rows; drawn only if it
@@ -61,19 +78,24 @@ pub struct DrawnThumb {
     pub thumb: Thumb,
     /// The rows of the grid it was drawn along.
     pub rows: u16,
-    /// The moment of the glide it was drawn at; none when the Frame stood
-    /// still.
-    pub glide: Option<GlideCut>,
+    /// The first row drawn.
+    pub top: RowId,
+    /// How far that row was drawn above the pane's top edge, physical px.
+    pub offset_px: f32,
+    pub source: FrameSource,
 }
 
 impl DrawnThumb {
-    /// The thumb of `frame`, drawn as it is, cut from a glide at `glide`;
-    /// none without one.
-    pub fn of(frame: &Frame, glide: Option<GlideCut>) -> Option<DrawnThumb> {
+    /// The thumb of `frame`, drawn as it is and made from `source`; none
+    /// without a thumb, or without a row to say where the Frame stands.
+    pub fn of(frame: &Frame, source: FrameSource) -> Option<DrawnThumb> {
+        let top = frame.rows.first()?.id;
         frame.bar.thumb.map(|thumb| DrawnThumb {
             thumb,
             rows: frame.grid().rows,
-            glide,
+            top,
+            offset_px: frame.offset_px,
+            source,
         })
     }
 }

@@ -5,7 +5,9 @@
 
 use std::sync::Arc;
 
-use keepdeck_terminal::domain::display::{DisplayFact, DrawnThumb, ScrollerStyle, TerminalDisplay};
+use keepdeck_terminal::domain::display::{
+    DisplayFact, DrawnThumb, FrameSource, ScrollerStyle, TerminalDisplay,
+};
 use keepdeck_terminal::domain::frame::{CellText, Frame};
 use keepdeck_terminal::domain::layout::{Layout, ViewId};
 use keepdeck_terminal::domain::metrics::{CellMetrics, TextSize};
@@ -74,7 +76,7 @@ impl TerminalDisplay for Recording {
         (self.0)(Told::Place(layout));
     }
 
-    fn show(&self, view: ViewId, frame: Arc<Frame>) {
+    fn show(&self, view: ViewId, frame: Arc<Frame>, _: FrameSource) {
         (self.0)(Told::Show(view, frame));
     }
 

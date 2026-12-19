@@ -18,7 +18,7 @@ use keepdeck_vt::{Fact, LineNo, Mods, RowId};
 
 use super::{OpenError, Out, Terminals, Took, OUTPUT_IN_FLIGHT};
 use crate::domain::clipboard::{Clipboard, Copied, Reply};
-use crate::domain::display::{DrawnThumb, ScrollerStyle, TerminalDisplay};
+use crate::domain::display::{DrawnThumb, FrameSource, ScrollerStyle, TerminalDisplay};
 use crate::domain::frame::{Caret, CellText, CursorShape, Frame};
 use crate::domain::gesture::{CssPoint, Phase, ScrollInput};
 use crate::domain::keys::{Dropped, Entry, Input, Press, PressKey, Writer};
@@ -156,7 +156,7 @@ impl TerminalDisplay for Recorder {
         self.0.say(PAGE, Said::Placed(layout));
     }
 
-    fn show(&self, view: ViewId, frame: Arc<Frame>) {
+    fn show(&self, view: ViewId, frame: Arc<Frame>, _: FrameSource) {
         self.0.say(SessionId(view.0), Said::Shown(frame));
     }
 

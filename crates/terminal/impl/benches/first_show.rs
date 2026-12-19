@@ -54,7 +54,7 @@ mod measure {
     use std::time::{Duration, Instant};
 
     use keepdeck_lifecycle_api::SessionId;
-    use keepdeck_terminal::domain::display::{DrawnThumb, TerminalDisplay};
+    use keepdeck_terminal::domain::display::{DrawnThumb, FrameSource, TerminalDisplay};
     use keepdeck_terminal::domain::frame::Frame;
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
     use keepdeck_terminal::domain::metrics::{CellMetrics, TextSize};
@@ -141,7 +141,7 @@ mod measure {
 
         fn place(&self, _: Layout) {}
 
-        fn show(&self, view: ViewId, frame: Arc<Frame>) {
+        fn show(&self, view: ViewId, frame: Arc<Frame>, _: FrameSource) {
             if let Ok(mut latest) = self.latest.lock() {
                 latest.insert(view, frame);
             }

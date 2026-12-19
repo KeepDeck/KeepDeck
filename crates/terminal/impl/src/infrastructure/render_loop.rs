@@ -20,8 +20,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::domain::display::{DrawnThumb, FrameTick};
-use crate::domain::frame::{self, Frame, GlideCut};
+use crate::domain::display::{DrawnThumb, FrameSource, FrameTick};
+use crate::domain::frame::{self, Frame};
 use crate::domain::layout::{Slot, ViewId};
 use crate::infrastructure::paint::{
     Acquired, Face, GpuFault, PaintError, Painter, Pane, PaneSurface,
@@ -32,18 +32,25 @@ pub(crate) struct Shared {
     pub painting: Mutex<Painting>,
     /// What each view should show: the one table of Frames.
     pub latest: Mutex<BTreeMap<ViewId, Arc<Frame>>>,
-    /// What each view with a Frame was last drawn with. An entry comes with
-    /// the view's first Frame and goes when its Frame is forgotten, both
-    /// under the lock of `latest`: a draw of a forgotten Frame, still under
-    /// way, writes where nobody reads any more.
-    drawn: Mutex<BTreeMap<ViewId, DrawnEntry>>,
+    /// What is told beside each view's Frame. An entry comes with the
+    /// view's first Frame, changes with each next one and goes when its
+    /// Frame is forgotten, all under the lock of `latest`: a draw of a
+    /// forgotten Frame, still under way, writes where nobody reads any more.
+    beside: Mutex<BTreeMap<ViewId, Beside>>,
     /// `painting.generation`, read without the lock by whoever prepares
     /// panes, every turn.
     pub generation: AtomicU64,
 }
 
-/// The thumb a view's hole was last drawn with.
-type DrawnEntry = Arc<Mutex<Option<DrawnThumb>>>;
+/// What goes beside a view's latest Frame, and takes no part in comparing
+/// Frames.
+#[derive(Clone)]
+struct Beside {
+    /// What the Frame was made from.
+    source: FrameSource,
+    /// The thumb the view's hole was last drawn with.
+    drawn: Arc<Mutex<Option<DrawnThumb>>>,
+}
 
 /// The painter, and which one it is. Held only around the painter's own
 /// calls — never while a drawable is awaited or shown, never while a painter
@@ -65,47 +72,56 @@ impl Shared {
                 painter: Some(painter),
             }),
             latest: Mutex::default(),
-            drawn: Mutex::default(),
+            beside: Mutex::default(),
             generation: AtomicU64::new(0),
         }
     }
 
-    /// `frame` is `view`'s latest; the one before it, if it had one.
-    pub(crate) fn submit(&self, view: ViewId, frame: Arc<Frame>) -> Option<Arc<Frame>> {
+    /// `frame`, made from `source`, is `view`'s latest; the one before it, if
+    /// it had one.
+    pub(crate) fn submit(
+        &self,
+        view: ViewId,
+        frame: Arc<Frame>,
+        source: FrameSource,
+    ) -> Option<Arc<Frame>> {
         let mut latest = lock(&self.latest);
-        let before = latest.insert(view, frame);
-        if before.is_none() {
-            lock(&self.drawn).insert(view, DrawnEntry::default());
-        }
-        before
+        lock(&self.beside)
+            .entry(view)
+            .and_modify(|beside| beside.source = source)
+            .or_insert_with(|| Beside {
+                source,
+                drawn: Arc::default(),
+            });
+        latest.insert(view, frame)
     }
 
     /// `view`'s Frame is forgotten, with what was drawn of it.
     pub(crate) fn forget(&self, view: ViewId) {
         let mut latest = lock(&self.latest);
         latest.remove(&view);
-        lock(&self.drawn).remove(&view);
+        lock(&self.beside).remove(&view);
     }
 
     /// Every view's Frame is forgotten, with what was drawn of them.
     pub(crate) fn forget_all(&self) {
         let mut latest = lock(&self.latest);
         latest.clear();
-        lock(&self.drawn).clear();
+        lock(&self.beside).clear();
     }
 
     /// The thumb `view`'s hole was last drawn with, if it shows one.
     pub(crate) fn drawn(&self, view: ViewId) -> Option<DrawnThumb> {
-        let entry = lock(&self.drawn).get(&view).cloned()?;
-        let drawn = *lock(&entry);
-        drawn
+        let drawn = Arc::clone(&lock(&self.beside).get(&view)?.drawn);
+        let thumb = *lock(&drawn);
+        thumb
     }
 
     /// `slot` has no pane that shows a draw any more.
     fn undrawn(&self, slot: Slot) {
         if let Slot::Hole(view) = slot {
-            if let Some(entry) = lock(&self.drawn).get(&view) {
-                *lock(entry) = None;
+            if let Some(beside) = lock(&self.beside).get(&view) {
+                *lock(&beside.drawn) = None;
             }
         }
     }
@@ -192,10 +208,16 @@ struct Driven {
 /// What a pane is to show at a refresh.
 struct Wanted {
     frame: Arc<Frame>,
-    /// The moment of its glide the Frame was cut at.
-    glide: Option<GlideCut>,
-    /// Where its draw is told.
-    drawn: Option<DrawnEntry>,
+    beside: Option<Beside>,
+}
+
+impl Wanted {
+    /// `slot`'s pane shows it: a hole tells its thumb.
+    fn shown_in(&self, slot: Slot) {
+        if let (Slot::Hole(_), Some(beside)) = (slot, &self.beside) {
+            *lock(&beside.drawn) = DrawnThumb::of(&self.frame, beside.source);
+        }
+    }
 }
 
 pub(crate) struct RenderLoop {
@@ -269,7 +291,7 @@ impl RenderLoop {
             Input::Rescale(scale) => self.rescale(scale),
             Input::Fault(fault) => self.fault(fault, &mut outputs),
         }
-        let dirty = self.panes.keys().any(|&slot| self.dirty(slot));
+        let dirty = self.panes.keys().any(|&slot| self.due(slot).is_some());
         let gliding = self.panes.keys().any(|&slot| self.gliding(slot));
         let wanted = self.drawing() && (dirty || gliding || (self.ticking && !idle_tick));
         if wanted != self.ticking {
@@ -287,28 +309,33 @@ impl RenderLoop {
 
     /// The latest Frame of `view`, as it shows at the latest tick's time.
     fn wanted(&self, view: ViewId) -> Option<Wanted> {
-        let (latest, drawn) = {
+        let (latest, beside) = {
             let latest = lock(&self.shared.latest);
             let frame = Arc::clone(latest.get(&view)?);
-            (frame, lock(&self.shared.drawn).get(&view).cloned())
+            let beside = lock(&self.shared.beside).get(&view).cloned();
+            (frame, beside)
         };
         Some(Wanted {
             frame: shown_at(&latest, self.refresh),
-            glide: latest.glide.map(|glide| glide.cut(self.refresh.at)),
-            drawn,
+            beside,
         })
     }
 
-    /// Whether the latest Frame of `slot`'s view, as it shows at the latest
-    /// tick's time, is not what its pane shows (none, after a draw that left
+    /// The latest Frame of `slot`'s view, as it shows at the latest tick's
+    /// time, when it is not what its pane shows (none, after a draw that left
     /// glyphs out, a new scale, or before its first draw). Frames are
     /// compared by value: a Frame equal to the one shown is not drawn
     /// again, however it was made. The Frame the last draw showed is the
     /// same one until another is submitted, and is known equal without
-    /// reading a cell.
-    fn dirty(&self, slot: Slot) -> bool {
-        self.wanted(slot.view())
-            .is_some_and(|wanted| self.differs(slot, &wanted.frame))
+    /// reading a cell. An equal one is shown already, and what is told of
+    /// the pane follows its source.
+    fn due(&self, slot: Slot) -> Option<Wanted> {
+        let wanted = self.wanted(slot.view())?;
+        if self.differs(slot, &wanted.frame) {
+            return Some(wanted);
+        }
+        wanted.shown_in(slot);
+        None
     }
 
     /// Whether `slot` has a pane that does not show `wanted`.
@@ -362,11 +389,7 @@ impl RenderLoop {
         let dirty: Vec<(Slot, Wanted)> = self
             .panes
             .keys()
-            .filter_map(|&slot| {
-                let wanted = self.wanted(slot.view())?;
-                self.differs(slot, &wanted.frame)
-                    .then_some((slot, wanted))
-            })
+            .filter_map(|&slot| Some((slot, self.due(slot)?)))
             .collect();
         let found = !dirty.is_empty();
         for (slot, wanted) in dirty {
@@ -398,9 +421,7 @@ impl RenderLoop {
             None => return Ok(()),
         }
         drawable.present();
-        if let (Slot::Hole(_), Some(drawn)) = (slot, &wanted.drawn) {
-            *lock(drawn) = DrawnThumb::of(frame, wanted.glide);
-        }
+        wanted.shown_in(slot);
         Ok(())
     }
 

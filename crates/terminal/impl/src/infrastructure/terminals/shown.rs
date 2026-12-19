@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use keepdeck_fsm::Next;
 use keepdeck_lifecycle_api::SessionId;
 
-use crate::domain::display::TerminalDisplay;
+use crate::domain::display::{FrameSource, TerminalDisplay};
 use crate::domain::frame::Frame;
 use crate::domain::layout::{Layout, Listed, ViewId, ViewTerminal};
 use crate::domain::routes::{self, Effect, Event, Laid, Routes};
@@ -133,16 +133,16 @@ impl Shown {
         }
     }
 
-    /// `frame` is `view`'s latest, if `view` shows `session`'s terminal and
-    /// a display is attached.
-    pub fn show(&self, session: SessionId, view: ViewId, frame: Arc<Frame>) {
+    /// `frame` is `view`'s latest, if `view` shows the terminal of its
+    /// `source` and a display is attached.
+    pub fn show(&self, view: ViewId, frame: Arc<Frame>, source: FrameSource) {
         let gate = lock(&self.0);
         if let Some(display) = gate
             .display
             .as_ref()
-            .filter(|_| gate.routes.routes(view, session))
+            .filter(|_| gate.routes.routes(view, source.session))
         {
-            display.show(view, frame);
+            display.show(view, frame, source);
         }
     }
 
