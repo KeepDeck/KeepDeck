@@ -232,7 +232,7 @@ fn check_cancelled(cancelled: &dyn Fn() -> bool) -> Result<(), String> {
     Ok(())
 }
 
-fn valid_key(key: &str) -> bool {
+pub(super) fn valid_key(key: &str) -> bool {
     !key.is_empty() && !key.contains(['=', '\0']) && !key.starts_with("KEEPDECK_")
 }
 
@@ -398,7 +398,7 @@ fn loopback_endpoint(bytes: &[u8], field: &str) -> Result<SocketAddr, String> {
 }
 
 #[cfg(unix)]
-fn socket_directory() -> Result<TempDir, String> {
+pub(super) fn socket_directory() -> Result<TempDir, String> {
     use std::os::unix::fs::PermissionsExt;
     // Keep the address within sockaddr_un even with a long macOS TMPDIR.
     tempfile::Builder::new()
@@ -449,7 +449,7 @@ fn socket_ready(path: &str) -> Result<Option<()>, String> {
 }
 
 #[cfg(not(unix))]
-fn socket_directory() -> Result<TempDir, String> {
+pub(super) fn socket_directory() -> Result<TempDir, String> {
     Err("Unix sockets are unsupported on this platform".into())
 }
 

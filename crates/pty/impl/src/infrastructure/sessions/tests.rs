@@ -848,10 +848,15 @@ fn shared_spec(dir: &std::path::Path) -> SpawnSpec {
     launch
         .env_defaults
         .push(("KEEPDECK_FIXTURE".into(), "never".into()));
+    launch.secrets.mcp = Some("fixture-mcp-secret".into());
+    launch.secrets.bridge = Some("fixture-bridge-secret".into());
+    launch
+        .env
+        .push(("KEEPDECK_CLIENT_FIXTURE".into(), "ok".into()));
     launch.service = Some(SharedService {
+        client_arg_index: None,
+        channel_env: None,
         plugin: "example".into(),
-        workspace: "workspace".into(),
-        team: "one".into(),
         inherit_env: None,
         key: "v1".into(),
         command: "/bin/sh".into(),
@@ -865,7 +870,7 @@ fn shared_spec(dir: &std::path::Path) -> SpawnSpec {
         "#
             .into(),
         ],
-        env: vec![],
+        env: vec![("FIXTURE_ROOT".into(), dir.to_str().unwrap().into())],
         ready: Readiness::JsonLine {
             field: "url".into(),
             password_env: "CLIENT_PASSWORD".into(),
@@ -880,8 +885,10 @@ fn shared_spec(dir: &std::path::Path) -> SpawnSpec {
 async fn connect(
     machine: &SessionMachine<Tag>,
     pane: u64,
-    launch: SpawnSpec,
+    mut launch: SpawnSpec,
 ) -> Result<SessionId, NotStarted> {
+    let service = launch.service.as_mut().unwrap();
+    service.args[1].insert_str(0, "cd \"$FIXTURE_ROOT\" || exit 1; ");
     machine
         .open(
             AttemptId(pane),
@@ -917,18 +924,24 @@ async fn shared_clients_start_once_and_only_the_last_exit_stops_their_service() 
     std::fs::write(
         root.join("client.sh"),
         r#"
-        test "$1" = http://127.0.0.1:1234 && test -n "$CLIENT_PASSWORD" && test -z "$KEEPDECK_FIXTURE" || exit 1
+        test "$1" = http://127.0.0.1:1234 && test -n "$CLIENT_PASSWORD" && test -z "$KEEPDECK_FIXTURE" && test "$KEEPDECK_CLIENT_FIXTURE" = ok || exit 1
         echo ready >> clients
         exec sleep 30
     "#,
     )
     .unwrap();
+    let nested = root.join("other project");
+    std::fs::create_dir(&nested).unwrap();
+    std::fs::copy(root.join("client.sh"), nested.join("client.sh")).unwrap();
+    let mut second = shared_spec(root);
+    second.cwd = Some(nested.to_str().unwrap().into());
     let (a, b) = tokio::join!(
         connect(&machine, 1, shared_spec(root)),
-        connect(&machine, 2, shared_spec(root))
+        connect(&machine, 2, second)
     );
     let (a, b) = (a.unwrap(), b.unwrap());
-    wait_for_lines(&root.join("clients"), 2).await;
+    wait_for_lines(&root.join("clients"), 1).await;
+    wait_for_lines(&nested.join("clients"), 1).await;
     assert_eq!(
         std::fs::read_to_string(root.join("starts")).unwrap(),
         "started\n"
@@ -937,9 +950,15 @@ async fn shared_clients_start_once_and_only_the_last_exit_stops_their_service() 
     assert!(!root.join("stops").exists());
     assert!(machine.table.get(b).is_some());
     let mut other = shared_spec(root);
-    other.service.as_mut().unwrap().workspace = "other".into();
+    other.service.as_mut().unwrap().key = "different-profile".into();
+    assert!(matches!(
+        connect(&machine, 4, other).await,
+        Err(NotStarted::Failed(_))
+    ));
+    let mut other = shared_spec(root);
+    other.service.as_mut().unwrap().plugin = "another-agent".into();
     let c = connect(&machine, 3, other).await.unwrap();
-    wait_for_lines(&root.join("clients"), 3).await;
+    wait_for_lines(&root.join("clients"), 2).await;
     assert_eq!(
         std::fs::read_to_string(root.join("starts")).unwrap(),
         "started\nstarted\n"
@@ -951,12 +970,17 @@ async fn shared_clients_start_once_and_only_the_last_exit_stops_their_service() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn shared_clients_refuse_secrets_and_cancellation_releases_the_start() {
+async fn shared_clients_keep_secrets_private_and_cancellation_releases_the_start() {
     let machine = SessionMachine::<Tag>::start();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let mut launch = shared_spec(root);
-    launch.secrets.mcp = Some("fixture".into());
+    launch
+        .service
+        .as_mut()
+        .unwrap()
+        .args
+        .push("fixture-mcp-secret".into());
     assert!(matches!(
         connect(&machine, 1, launch).await,
         Err(NotStarted::Failed(_))

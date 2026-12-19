@@ -265,20 +265,29 @@ where
         if self.page_epoch.load(Ordering::Acquire) != epoch {
             return Err(NotStarted::Cancelled);
         }
-        if spec.service.is_some()
-            && (pane.is_none()
+        let secrets = spec.secrets.held();
+        if let Some(plan) = &spec.service {
+            let (Some(mcp), Some(bridge)) = (&secrets.mcp, &secrets.bridge) else {
+                return Err(NotStarted::Failed(
+                    "shared clients require their own pane credentials".into(),
+                ));
+            };
+            let recipe = serde_json::to_string(plan)
+                .map_err(|_| NotStarted::Failed("invalid service recipe".into()))?;
+            if pane.is_none()
                 || spec.mode != SessionMode::Pane
                 || spec.command.is_none()
-                || spec.secrets.mcp.is_some()
-                || spec.secrets.bridge.is_some()
-                || !spec.env.is_empty())
-        {
-            return Err(NotStarted::Failed(
-                "expected an unconnected pane client".into(),
-            ));
+                || recipe.contains(mcp.expose())
+                || recipe.contains(bridge.expose())
+                || plan.env.iter().any(|(key, _)| key.starts_with("KEEPDECK_"))
+                || plan.client_arg_index.unwrap_or_default() > spec.args.len()
+            {
+                return Err(NotStarted::Failed(
+                    "invalid shared pane or service recipe".into(),
+                ));
+            }
         }
         let command = resolve_command(spec.command, std::env::var("SHELL").ok());
-        let secrets = spec.secrets.held();
         log::info!(
             "{}",
             spawn_line(
@@ -334,11 +343,11 @@ where
                 }
                 let _opening = this.table.opening();
                 // Even a host launched inside another terminal can carry a
-                // bridge in its inherited environment. A shared client has
-                // no pane authority, regardless of how the host was opened.
+                // bridge in its inherited environment. Keep only the
+                // credentials explicitly issued to this client.
                 let exclude: &[&str] =
                     if let (Some(service), Some(plan)) = (lease.as_ref(), spec.service) {
-                        service.prepare(&mut pty, &plan.client_flag)?;
+                        service.prepare(&mut pty, &plan)?;
                         &["KEEPDECK_"]
                     } else {
                         &[]

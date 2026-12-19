@@ -1,7 +1,7 @@
-//! One independently supervised process per compatibility group. Only the
+//! One independently supervised process per built-in plugin. Only the
 //! worker owns the child. A late release never needs a lock
 //! held during a different generation's handshake.
-use super::service_process::ServiceProcess;
+use super::service_process::{socket_directory, valid_key, ServiceProcess};
 use crate::domain::service::{self, Effect, Event, State, Ticket};
 use crate::domain::wire::SharedService;
 use keepdeck_fsm_runtime::{Effects, Events, Runtime};
@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::Duration;
 
-type Groups = HashMap<(SharedService, String), Weak<Group>>;
+type Groups = HashMap<String, Weak<Group>>;
 
 #[derive(Default)]
 pub(super) struct Pool {
@@ -22,6 +22,7 @@ pub(super) struct Pool {
 }
 
 struct Group {
+    recipe: SharedService,
     machine: Runtime<State, Event>,
     worker: Arc<Worker>,
 }
@@ -30,6 +31,7 @@ struct Group {
 struct Endpoint {
     generation: u64,
     process: Weak<Mutex<ServiceProcess>>,
+    channel: Option<tempfile::TempDir>,
 }
 
 #[derive(Default)]
@@ -43,7 +45,6 @@ struct Worker {
 struct Handler {
     worker: Arc<Worker>,
     plan: SharedService,
-    cwd: String,
 }
 
 impl Effects<Effect, Event> for Handler {
@@ -63,15 +64,14 @@ impl Effects<Effect, Event> for Handler {
         }
         // Ended is emitted only after the previous tree has been reaped.
         worker.stop.store(false, Ordering::Release);
-        let (plan, cwd) = (self.plan.clone(), self.cwd.clone());
+        let plan = self.plan.clone();
         let target = worker.clone();
         let sender = events.clone();
         let started = thread::Builder::new()
             .name("shared-service".into())
             .spawn(move || {
-                let reason =
-                    std::panic::catch_unwind(|| target.serve(generation, &plan, &cwd, &sender))
-                        .unwrap_or_else(|_| Err("service worker failed".into()));
+                let reason = std::panic::catch_unwind(|| target.serve(generation, &plan, &sender))
+                    .unwrap_or_else(|_| Err("service worker failed".into()));
                 *target.endpoint.lock().expect("service endpoint") = None;
                 sender.send(Event::Ended(generation, reason.err().unwrap_or_default()));
             });
@@ -92,7 +92,6 @@ impl Worker {
         &self,
         generation: u64,
         plan: &SharedService,
-        cwd: &str,
         events: &Events<Event>,
     ) -> Result<(), String> {
         let cancelled = || self.stop.load(Ordering::Acquire);
@@ -108,6 +107,20 @@ impl Worker {
             }
         }
         env.extend_from_slice(&plan.env);
+        let channel = if let Some(name) = &plan.channel_env {
+            if !valid_key(name) {
+                return Err("invalid service channel variable".into());
+            }
+            let directory = socket_directory()?;
+            env.push((name.clone(), directory.path().display().to_string()));
+            Some(directory)
+        } else {
+            None
+        };
+        // A service outlives individual worktrees. It must not inherit the
+        // first client's project or keep a removed project as its cwd.
+        let root = socket_directory()?;
+        let cwd = root.path().to_str().ok_or("invalid service directory")?;
         let process = ServiceProcess::start(
             &plan.command,
             &plan.args,
@@ -120,6 +133,7 @@ impl Worker {
         *self.endpoint.lock().expect("service endpoint") = Some(Endpoint {
             generation,
             process: Arc::downgrade(&process),
+            channel,
         });
         if events.send(Event::Ready(generation)) {
             while !cancelled() {
@@ -167,7 +181,7 @@ pub(super) struct Lease {
 impl Lease {
     /// Recheck at the spawn boundary. The monitor may still be asleep
     /// when a second client arrives just after the server died.
-    pub(super) fn prepare(&self, client: &mut PtySpec, flag: &str) -> Result<(), String> {
+    pub(super) fn prepare(&self, client: &mut PtySpec, plan: &SharedService) -> Result<(), String> {
         let outcome = self
             .group
             .machine
@@ -177,18 +191,28 @@ impl Lease {
             .outcome(self.ticket);
         let generation = outcome.ok_or("service unavailable")??;
         let endpoint = self.group.worker.endpoint.lock().expect("service endpoint");
-        let process = endpoint
+        let endpoint = endpoint
             .as_ref()
             .filter(|e| e.generation == generation)
-            .and_then(|e| e.process.upgrade())
+            .ok_or("service exited before client startup")?;
+        let process = endpoint
+            .process
+            .upgrade()
             .ok_or("service exited before client startup")?;
         let mut process = process.lock().expect("service process");
         if !process.alive() {
             return Err("service exited before client startup".into());
         }
-        client
-            .args
-            .splice(0..0, [flag.to_owned(), process.endpoint().to_owned()]);
+        let index = plan.client_arg_index.unwrap_or_default();
+        client.args.splice(
+            index..index,
+            [plan.client_flag.clone(), process.endpoint().to_owned()],
+        );
+        if let (Some(name), Some(directory)) = (&plan.channel_env, &endpoint.channel) {
+            client
+                .env
+                .push((name.clone(), directory.path().display().to_string()));
+        }
         if let Some((name, value)) = process.client_env() {
             client.env.push((name.to_owned(), value.to_owned()));
         }
@@ -236,7 +260,7 @@ impl Pool {
         client: &PtySpec,
         cancelled: impl Fn() -> bool,
     ) -> Result<Lease, String> {
-        let cwd = client
+        client
             .cwd
             .as_ref()
             .and_then(|path| path.to_str())
@@ -248,15 +272,20 @@ impl Pool {
                 return Err("the app is exiting".into());
             }
             groups.retain(|_, slot| slot.strong_count() > 0);
-            let slot = groups.entry((plan.clone(), cwd.to_owned())).or_default();
-            slot.upgrade().unwrap_or_else(|| {
+            let slot = groups.entry(plan.plugin.clone()).or_default();
+            if let Some(active) = slot.upgrade() {
+                if active.recipe != *plan {
+                    return Err("this plugin already has a server with different settings".into());
+                }
+                active
+            } else {
                 let worker = Arc::new(Worker::default());
                 let handler = Handler {
                     worker: worker.clone(),
                     plan: plan.clone(),
-                    cwd: cwd.to_owned(),
                 };
                 let group = Arc::new(Group {
+                    recipe: plan.clone(),
                     machine: Runtime::start(
                         State::default(),
                         service::update,
@@ -267,7 +296,7 @@ impl Pool {
                 });
                 *slot = Arc::downgrade(&group);
                 group
-            })
+            }
         };
         let ticket = self.next.fetch_add(1, Ordering::Relaxed);
         let lease = Lease {

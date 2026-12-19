@@ -120,8 +120,8 @@ impl PtySession {
         Self::spawn_without(spec, &[])
     }
 
-    /// Exclude host-only environment namespaces from a child, including
-    /// any explicit variables and defaults supplied with the request.
+    /// Exclude inherited namespaces and defaults before applying explicit
+    /// variables for this launch. A host may itself run in a pane.
     pub fn spawn_without(
         spec: PtySpec,
         excluded_prefixes: &[&str],
@@ -154,10 +154,6 @@ impl PtySession {
                 cmd.env(key, value);
             }
         }
-        for (key, value) in &spec.env {
-            cmd.env(key, value);
-        }
-
         if !excluded_prefixes.is_empty() {
             let removed: Vec<_> = cmd
                 .iter_full_env_as_str()
@@ -171,6 +167,10 @@ impl PtySession {
             for key in removed {
                 cmd.env_remove(key);
             }
+        }
+
+        for (key, value) in &spec.env {
+            cmd.env(key, value);
         }
 
         let mut child = pair.slave.spawn_command(cmd).map_err(to_io)?;
@@ -485,3 +485,8 @@ fn pty_size(cols: u16, rows: u16) -> PtySize {
 fn to_io<E: std::fmt::Display>(err: E) -> io::Error {
     io::Error::other(err.to_string())
 }
+
+#[cfg(unix)]
+mod peer;
+#[cfg(unix)]
+pub use peer::peer_pid;

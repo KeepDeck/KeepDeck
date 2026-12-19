@@ -9,15 +9,13 @@ use ts_rs::TS;
 use super::mode::SessionMode;
 use super::sessions::{PaneSecrets, Secret};
 
-/// A built-in plugin's service recipe, scoped by the host. Equality is
-/// deliberately exact. The working directory is part of the pool key too.
-#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, TS)]
+/// The host allows a single active recipe per plugin across all workspaces.
+/// Each terminal keeps its own directory, credentials and team.
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, Hash, PartialEq, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "pty/")]
 pub struct SharedService {
     pub plugin: String,
-    pub workspace: String,
-    pub team: String,
     pub key: String,
     pub command: String,
     pub args: Vec<String>,
@@ -27,10 +25,14 @@ pub struct SharedService {
     pub inherit_env: Option<Vec<String>>,
     pub ready: Readiness,
     pub client_flag: String,
+    #[ts(optional)]
+    pub client_arg_index: Option<usize>,
+    #[ts(optional)]
+    pub channel_env: Option<String>,
 }
 
 /// A loopback URL announced on stdout, or an endpoint in a private directory.
-#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, TS)]
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, Hash, PartialEq, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "pty/")]
 pub enum Readiness {
@@ -48,13 +50,13 @@ pub enum Readiness {
     },
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, TS)]
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, Hash, PartialEq, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum LoopbackProbe {
     Tcp,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, TS)]
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, Hash, PartialEq, TS)]
 #[serde(tag = "kind", rename = "webSocket", rename_all = "camelCase")]
 pub struct WebSocketProbe {
     pub method: String,
