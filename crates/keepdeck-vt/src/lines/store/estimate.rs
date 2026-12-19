@@ -32,7 +32,7 @@ impl LineStore {
     }
 
     /// The height of the lines held now, when it is known without a walk.
-    fn exact_height(&self, at: usize, block: &Block, width: usize) -> Option<u64> {
+    pub(super) fn exact_height(&self, at: usize, block: &Block, width: usize) -> Option<u64> {
         if width == self.width && self.trimmed_from(at).is_some() {
             return None;
         }

@@ -173,11 +173,14 @@ impl LineStore {
     /// holds a unit, and its protected forms when a Simple record is
     /// narrower than its `max_cells`.
     pub(super) fn count_block(&self, block: &Block, width: usize) -> Result<u64, Need> {
-        let mut rows = 0;
-        for (_, line_rows) in self.lines_at(block, width)? {
-            rows += u64::from(line_rows);
-        }
-        Ok(rows)
+        self.count_to(block, block.end, width)
+    }
+
+    /// The same for its held lines before index `end` alone.
+    pub(super) fn count_to(&self, block: &Block, end: usize, width: usize) -> Result<u64, Need> {
+        let mut lines = self.lines_at(block, width)?;
+        lines.end = lines.end.min(end);
+        Ok(lines.map(|(_, rows)| u64::from(rows)).sum())
     }
 
     /// The count available without walking lines. At the store's width

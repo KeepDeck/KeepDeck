@@ -21,6 +21,9 @@ use crate::{Row, RowId};
 
 mod body;
 mod estimate;
+// No view counts by it yet.
+#[allow(dead_code)]
+mod height;
 mod partial;
 mod read;
 mod release;
