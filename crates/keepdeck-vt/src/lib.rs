@@ -43,6 +43,7 @@ pub use lines::{
 };
 pub use modes::{Modes, MouseEncoding, MouseProtocol, MouseTracking};
 pub use view::{
-    CursorShape, CursorState, DisplayRow, DisplayRows, DisplayStop, RenderView, ShowError, ShownRow,
+    CursorShape, CursorState, DisplayRow, DisplayRows, DisplayStop, RenderView, ScrollExtent,
+    ShowError, ShownRow,
 };
 pub use width::clusters;

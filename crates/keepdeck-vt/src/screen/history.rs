@@ -19,7 +19,7 @@ use crate::lines::{
 use crate::record::{GeometryDone, ReadDone};
 use crate::{
     Cell, DisplayRow, DisplayRows, DisplayStop, LineNo, PackJob, PackOutcome, Packed, Row, RowId,
-    Seek, SeekFrom, SeekResult, ShowError, ShownRow, Toward,
+    ScrollExtent, Seek, SeekFrom, SeekResult, ShowError, ShownRow, Toward,
 };
 
 /// The rows a line pulled back for a resize counts against the limit, by
@@ -749,6 +749,25 @@ impl Screen {
         let stored = self.stored_at(width);
         self.ring_index(id)
             .map_or_else(|| self.held_at(width), |at| stored + at)
+    }
+
+    /// Where row `top` stands in a view `width` wide, the history's part
+    /// estimated where its exact rows are not at hand (`LineStore::extent`).
+    pub(crate) fn extent_at(&self, top: RowId, width: usize) -> ScrollExtent {
+        let (above, stored) = self
+            .store
+            .as_ref()
+            .map_or((0, 0), |store| store.extent(top, width));
+        let (above, stored) = (above as usize, stored as usize);
+        let ring = self.ring.lines.len();
+        ScrollExtent {
+            above: if top.line.0 < self.base {
+                above
+            } else {
+                stored.saturating_add(self.ring_index(top).unwrap_or(ring))
+            },
+            held: stored.saturating_add(ring),
+        }
     }
 
     /// Ring position with a sub-row beyond the line clamped to its last.

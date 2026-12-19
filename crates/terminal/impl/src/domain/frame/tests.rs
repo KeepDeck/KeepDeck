@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use keepdeck_terminal_api::Grid;
-use keepdeck_vt::{LineNo, RowId, Setup, VtEmulator};
+use keepdeck_vt::{LineNo, RowId, ScrollExtent, Setup, VtEmulator};
 
 use super::contrast::readable;
 use super::*;
@@ -1345,8 +1345,7 @@ fn a_glide_moves_until_its_speed_has_decayed_to_a_stop() {
         stop: stop(v0),
         rows: 2,
         row_px: ROW_PX,
-        start: 0,
-        held: 10,
+        extent: ScrollExtent { above: 0, held: 10 },
     };
     let fast = glide(2000.0);
     assert!(fast.moving(ms(0)) && fast.moving(ms(100)));

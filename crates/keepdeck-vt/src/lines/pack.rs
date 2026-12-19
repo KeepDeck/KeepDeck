@@ -258,6 +258,19 @@ impl Cache {
         Some(entry.shapes.as_ref())
     }
 
+    /// The same shapes without counting as a use: a fresh entry stays
+    /// protected for the read that asked for it.
+    pub(super) fn peek_shapes(&self, made: u64) -> Option<&[Shape]> {
+        match &self.protected {
+            Some(protected) if protected.made == made => Some(&protected.shapes),
+            _ => self
+                .geometry
+                .iter()
+                .find(|entry| entry.made == made)
+                .map(|entry| entry.shapes.as_ref()),
+        }
+    }
+
     /// Keeps verified geometry shapes for block `made` without touching any
     /// cached body or the protected body-shape pair. A replacement clears
     /// the old entry's freshness before the new entry is protected.

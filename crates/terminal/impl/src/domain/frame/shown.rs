@@ -1,11 +1,12 @@
 //! The rows covered by a seated viewport, measured from its own top.
-//! Only the resident scrollbar adapter needs absolute history coordinates.
+//! Only the scrollbar needs to know where they stand in the history.
 
 use std::borrow::Cow;
 use std::time::Duration;
 
 use keepdeck_vt::{
-    DisplayRow, DisplayStop, LineNo, Need, RenderView, Row, RowId, Seek, SeekFrom, SeekResult,
+    DisplayRow, DisplayStop, LineNo, Need, RenderView, Row, RowId, ScrollExtent, Seek, SeekFrom,
+    SeekResult,
 };
 
 use super::{FrameGlide, Viewport};
@@ -21,14 +22,14 @@ pub(crate) struct Glide {
 }
 
 impl Glide {
-    pub(super) fn indexed(self, start: usize, held: usize) -> FrameGlide {
+    /// The Frame's glide, its first row standing at `extent`.
+    pub(super) fn standing(self, extent: ScrollExtent) -> FrameGlide {
         FrameGlide {
             segment: self.segment,
             stop: self.stop,
             rows: self.rows,
             row_px: self.row_px,
-            start,
-            held,
+            extent,
         }
     }
 }

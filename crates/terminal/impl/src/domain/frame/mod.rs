@@ -15,7 +15,7 @@ pub use glide::glide_at;
 use std::time::Duration;
 
 use keepdeck_terminal_api::Grid;
-use keepdeck_vt::{LineNo, RowId};
+use keepdeck_vt::{LineNo, RowId, ScrollExtent};
 
 use crate::domain::scroll::Segment;
 use crate::domain::theme::Rgba;
@@ -75,17 +75,16 @@ pub struct Thumb {
 /// px from the Frame's first row's top to the view's top edge — until
 /// `stop`, where it stands still, and the view's height, `rows` rows of
 /// `row_px` each. The stop is the glide's in points, where the views
-/// decide it: a segment in px alone would decay to its floor later. The
-/// Frame's first row is held row `start` of `held`, which is where its
-/// thumb is cut from.
+/// decide it: a segment in px alone would decay to its floor later.
+/// `extent` is where the Frame's first row stands among the held ones: only
+/// the thumb is cut from it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameGlide {
     pub segment: Segment,
     pub stop: Duration,
     pub rows: usize,
     pub row_px: f64,
-    pub start: usize,
-    pub held: usize,
+    pub extent: ScrollExtent,
 }
 
 impl FrameGlide {

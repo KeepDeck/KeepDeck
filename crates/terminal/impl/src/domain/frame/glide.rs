@@ -56,8 +56,8 @@ pub fn glide_at(frame: &Frame, at: Duration) -> Frame {
         bar: FrameBar {
             thumb: frame.bar.thumb.map(|thumb| Thumb {
                 top: thumb_top(
-                    (glide.start + first) as f64,
-                    glide.held.saturating_sub(glide.rows),
+                    (glide.extent.above + first) as f64,
+                    glide.extent.held.saturating_sub(glide.rows),
                     thumb.height,
                 ),
                 ..thumb

@@ -9,7 +9,7 @@ use std::ops::{Range, RangeInclusive};
 
 use keepdeck_vt::{
     clusters, Cell, CellFlags, Colors, CursorShape as VtCursorShape, DisplayRow, LineNo, RenderView,
-    RowId, SeekFrom, SeekResult, TermColor, UnderlineStyle as VtUnderline,
+    RowId, ScrollExtent, SeekFrom, SeekResult, TermColor, UnderlineStyle as VtUnderline,
 };
 
 use super::contrast::readable;
@@ -127,8 +127,8 @@ fn prepare_range(
     let bar = FrameBar {
         track_px: overlay.bar.track_px,
         thumb: thumb_at(
-            shown.top(),
-            screen.held(),
+            shown.extent,
+            shown.down(),
             rows.max(1),
             &overlay.bar,
             theme.scrollbar,
@@ -224,22 +224,22 @@ fn paint_rows(
     (built, starts)
 }
 
-/// The thumb of a view `rows` rows tall whose top stands `top` rows down
-/// the `held` rows, as `bar` draws it in `color`: as tall as the part of
+/// The thumb of a view `rows` rows tall whose top stands `down` rows below
+/// the row at `extent`, as `bar` draws it in `color`: as tall as the part of
 /// the rows held the view shows — never less than `bar.least` of the grid —
 /// and placed by [`thumb_top`]; none when nothing is held above the
 /// bottom's rows.
 fn thumb_at(
-    top: f64,
-    held: usize,
+    extent: ScrollExtent,
+    down: f64,
     rows: usize,
     bar: &Bar,
     color: crate::domain::theme::Rgba,
 ) -> Option<Thumb> {
-    let bottom = held.checked_sub(rows).filter(|&bottom| bottom > 0)?;
-    let height = (rows as f32 / held as f32).max(bar.least).min(1.0);
+    let bottom = extent.held.checked_sub(rows).filter(|&bottom| bottom > 0)?;
+    let height = (rows as f32 / extent.held as f32).max(bar.least).min(1.0);
     Some(Thumb {
-        top: thumb_top(top, bottom, height),
+        top: thumb_top(extent.above as f64 + down, bottom, height),
         height,
         shown: bar.shown,
         color,
@@ -288,9 +288,11 @@ pub fn window(screen: &RenderView<'_>, viewport: Viewport, rows: usize) -> (RowI
 
 /// The screen's rows a Frame shows, `rows[start..end]`, how far the first
 /// is drawn above the pane's top edge, and the glide they are held for.
+/// `extent` is where the first stands for the scrollbar alone.
 struct Indexed {
     start: usize,
     end: usize,
+    extent: ScrollExtent,
     offset_px: f32,
     glide: Option<FrameGlide>,
 }
@@ -314,30 +316,33 @@ impl Indexed {
         Self::placed(start..end, held, plan.place(top - start, end - start))
     }
 
-    /// Rows already read. Only the scrollbar, a rectangle's corners and the
-    /// glide's thumb still count them from the first held row.
+    /// Rows already read. Only the scrollbar and a rectangle's corners
+    /// still count them from the first held row.
     fn read(screen: &RenderView<'_>, display: &[DisplayRow<'_>], placement: Placement) -> Self {
         let start = display.first().map_or(0, |row| screen.index_of(row.id));
         Self::placed(start..start + display.len(), screen.held(), placement)
     }
 
     fn placed(rows: Range<usize>, held: usize, placement: Placement) -> Self {
+        let extent = ScrollExtent {
+            above: rows.start,
+            held,
+        };
         Self {
             start: rows.start,
             end: rows.end,
+            extent,
             offset_px: placement.offset_px,
-            glide: placement.glide.map(|glide| glide.indexed(rows.start, held)),
+            glide: placement.glide.map(|glide| glide.standing(extent)),
         }
     }
 
-    /// How far down the held rows the view stands: its first row's index —
-    /// for a glide, the one it starts from — in whole rows, as a view that
-    /// does not glide counts it.
-    fn top(&self) -> f64 {
-        match &self.glide {
-            Some(glide) => self.start as f64 + (glide.segment.o0 / glide.row_px).floor().max(0.0),
-            None => self.start as f64,
-        }
+    /// How far below the first row the view stands: where a glide starts
+    /// from, in whole rows, as a view that does not glide counts it.
+    fn down(&self) -> f64 {
+        self.glide.as_ref().map_or(0.0, |glide| {
+            (glide.segment.o0 / glide.row_px).floor().max(0.0)
+        })
     }
 }
 

@@ -20,6 +20,7 @@ use crate::record;
 use crate::{Row, RowId};
 
 mod body;
+mod estimate;
 mod partial;
 mod read;
 mod release;

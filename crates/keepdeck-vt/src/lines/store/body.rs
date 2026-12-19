@@ -1,8 +1,6 @@
 use super::super::block::{Block, BlockView};
 use super::super::line::{Encoded, Shape};
-#[cfg(test)]
-use super::super::pack::Source;
-use super::super::pack::{Cache, Unpacked};
+use super::super::pack::{Cache, Source, Unpacked};
 use super::super::Need;
 
 /// One block's bytes and, for a record without a local source, the forms
@@ -101,6 +99,17 @@ pub(super) fn peek<'a>(cache: &'a Cache, block: &'a Block) -> Result<Unpacked<'a
                 cache.get(block.made).expect("the resident body is cached"),
             ))
         }
+    }
+}
+
+/// Block `block`'s body if memory holds it unpacked.
+pub(super) fn held<'a>(cache: &'a Cache, block: &'a Block) -> Option<Unpacked<'a>> {
+    match block.source() {
+        Ok(Source::Packed(_)) => cache.get(block.made).map(Unpacked::Bytes),
+        Ok(source) => Some(cache.peek(block.made, source)),
+        Err(_) => cache
+            .resident(block.made)
+            .map(|(bytes, _)| Unpacked::Bytes(bytes)),
     }
 }
 

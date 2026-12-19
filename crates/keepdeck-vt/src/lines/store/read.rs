@@ -65,6 +65,19 @@ impl Iterator for LinesAt<'_> {
 }
 
 impl LinesAt<'_> {
+    /// The rows above row `sub` of line `line`, an oversized sub-row
+    /// clamped to the line's last.
+    pub(super) fn offset(self, line: usize, sub: u32) -> Option<u64> {
+        let mut above = 0;
+        for (index, rows) in self {
+            if index == line {
+                return Some(above + u64::from(clamp_sub(sub, rows)));
+            }
+            above += u64::from(rows);
+        }
+        None
+    }
+
     fn line_rows(&self, index: usize) -> u32 {
         if let Some(max_cells) = self.simple_max {
             if self.width >= max_cells as usize {
@@ -169,7 +182,7 @@ impl LineStore {
 
     /// The count available without walking lines. At the store's width
     /// the caller must first rule out a deferred trim on this fragment.
-    fn known_rows(&self, block: &Block, width: usize) -> Option<u64> {
+    pub(super) fn known_rows(&self, block: &Block, width: usize) -> Option<u64> {
         if width == self.width {
             return Some(block.rows);
         }
@@ -197,19 +210,53 @@ impl LineStore {
         block: &'a Block,
         width: usize,
     ) -> Result<LinesAt<'a>, Need> {
+        self.lines_from(
+            block,
+            width,
+            || {
+                self.cache
+                    .shapes(block.made)
+                    .ok_or_else(|| geometry_need(block))
+            },
+            || body::peek(&self.cache, block),
+        )
+    }
+
+    /// The same lines when memory already holds all that their rows take,
+    /// unpacked. The cache keeps its order.
+    pub(super) fn lines_held<'a>(
+        &'a self,
+        block: &'a Block,
+        width: usize,
+    ) -> Option<LinesAt<'a>> {
+        self.lines_from(
+            block,
+            width,
+            || self.cache.peek_shapes(block.made).ok_or(()),
+            || body::held(&self.cache, block).ok_or(()),
+        )
+        .ok()
+    }
+
+    /// `block`'s lines at `width`, its forms or its body asked for only
+    /// when their rows take them.
+    fn lines_from<'a, E>(
+        &'a self,
+        block: &'a Block,
+        width: usize,
+        forms: impl FnOnce() -> Result<&'a [Shape], E>,
+        body: impl FnOnce() -> Result<Unpacked<'a>, E>,
+    ) -> Result<LinesAt<'a>, E> {
         let own = width == self.width;
         let simple_max = block.simple_max_cells();
         let mut shapes = None;
         let mut bytes = None;
         if let Some(max_cells) = simple_max {
             if width < max_cells as usize {
-                let Some(known) = self.cache.shapes(block.made) else {
-                    return Err(geometry_need(block));
-                };
-                shapes = Some(known);
+                shapes = Some(forms()?);
             }
         } else if !own && block.has_units() {
-            bytes = Some(body::peek(&self.cache, block)?);
+            bytes = Some(body()?);
         }
         Ok(LinesAt {
             store: self,
@@ -300,14 +347,8 @@ impl LineStore {
         if !(block.number(block.front)..block.end_number()).contains(&id.line.0) {
             return Ok(None);
         }
-        let mut offset = 0;
-        for (index, rows) in self.lines_at(block, width)? {
-            if block.number(index) == id.line.0 {
-                return Ok(Some(offset + u64::from(clamp_sub(id.sub, rows))));
-            }
-            offset += u64::from(rows);
-        }
-        Ok(None)
+        let index = (id.line.0 - block.base) as usize;
+        Ok(self.lines_at(block, width)?.offset(index, id.sub))
     }
 
     /// Move by signed rows, positive toward newer lines. Retry a miss with

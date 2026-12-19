@@ -52,6 +52,16 @@ pub struct DisplayRows<'a> {
     pub stop: DisplayStop,
 }
 
+/// Where a row stands among the held rows, for drawing a scrollbar. Either
+/// number may be an estimate: neither addresses a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScrollExtent {
+    /// The rows above it.
+    pub above: usize,
+    /// All the held rows.
+    pub held: usize,
+}
+
 /// Why a prepared frame could not replace the view's history window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShowError {
@@ -192,6 +202,13 @@ impl<'a> RenderView<'a> {
     /// and `held()` past the last.
     pub fn index_of(&self, id: RowId) -> usize {
         self.screen.index_of_at(id, self.width)
+    }
+
+    /// Where held row `top` stands, for a scrollbar: exact where the rows
+    /// are known at the view's width, else estimated from what memory
+    /// holds. It reads, unpacks and counts nothing.
+    pub fn scroll_extent(&self, top: RowId) -> ScrollExtent {
+        self.screen.extent_at(top, self.width)
     }
 
     pub fn cursor(&self) -> CursorState {
