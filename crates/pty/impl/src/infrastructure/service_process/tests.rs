@@ -30,6 +30,7 @@ fn fixture(dir: &TempDir, script: &str, ready: &Readiness) -> Result<ServiceProc
         ],
         dir.path().to_str().unwrap(),
         ready,
+        &|| false,
     )
 }
 
@@ -146,6 +147,7 @@ fn socket_argument_is_last_private_and_removed_with_the_service() {
         &[],
         dir.path().to_str().unwrap(),
         &socket(),
+        &|| false,
     )
     .unwrap();
     assert!(service.alive());
@@ -193,10 +195,79 @@ fn both_handshakes_time_out_even_with_an_unfinished_line() {
             &[],
             dir.path().to_str().unwrap(),
         );
-        let err = ServiceProcess::launch(command, &ready, Duration::from_millis(100))
+        let err = ServiceProcess::launch(command, &ready, Duration::from_millis(100), &|| false)
             .err()
             .unwrap();
         assert!(err.contains("timed out"), "{err}");
+    }
+}
+
+#[test]
+fn service_keeps_the_hosts_xdg_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    let command = service_command("/bin/sh", &[], &[], dir.path().to_str().unwrap());
+    for key in [
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_RUNTIME_DIR",
+    ] {
+        let value = command
+            .get_envs()
+            .find(|(name, _)| *name == key)
+            .and_then(|(_, value)| value);
+        assert_eq!(value, std::env::var_os(key).as_deref(), "{key}");
+    }
+}
+
+#[test]
+fn a_cancelled_start_never_attempts_to_spawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = ServiceProcess::start(
+        "./no-such-fixture",
+        &[],
+        &[],
+        dir.path().to_str().unwrap(),
+        &json(),
+        &|| true,
+    )
+    .err()
+    .unwrap();
+    assert_eq!(error, "service startup cancelled");
+}
+
+#[test]
+fn cancellation_interrupts_both_stalled_handshakes_and_cleans_up() {
+    for ready in [json(), socket()] {
+        let dir = tempfile::tempdir().unwrap();
+        let waiting = dir.path().join("waiting");
+        // Signal cancellation only after the fixture starts. Neither the
+        // unfinished line nor the absent socket can complete the handshake.
+        let script = r#"
+            printf partial
+            echo "${1#unix://}" > address
+            : > waiting
+            read -r line || echo stopped > eof
+        "#;
+        let started = Instant::now();
+        let error = ServiceProcess::start(
+            "/bin/sh",
+            &["-c".into(), script.into(), "fixture".into()],
+            &[],
+            dir.path().to_str().unwrap(),
+            &ready,
+            &|| waiting.exists(),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error, "service startup cancelled");
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(dir.path().join("eof").is_file());
+        if matches!(ready, Readiness::UnixSocket { .. }) {
+            let address = fs::read_to_string(dir.path().join("address")).unwrap();
+            assert!(!Path::new(address.trim()).parent().unwrap().exists());
+        }
     }
 }
 

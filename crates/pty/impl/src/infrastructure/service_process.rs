@@ -31,11 +31,23 @@ impl ServiceProcess {
         env: &[(String, String)],
         cwd: &str,
         ready: &Readiness,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<Self, String> {
-        Self::launch(service_command(command, args, env, cwd), ready, START_WAIT)
+        check_cancelled(cancelled)?;
+        Self::launch(
+            service_command(command, args, env, cwd),
+            ready,
+            START_WAIT,
+            cancelled,
+        )
     }
 
-    fn launch(mut command: Command, ready: &Readiness, wait: Duration) -> Result<Self, String> {
+    fn launch(
+        mut command: Command,
+        ready: &Readiness,
+        wait: Duration,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self, String> {
         let mut endpoint = String::new();
         let mut client_env = None;
         let mut directory = None;
@@ -59,7 +71,9 @@ impl ServiceProcess {
             }
         }
 
-        // From here even a failed handshake goes through the same shutdown.
+        // Resolving the program may have waited for a login shell.
+        check_cancelled(cancelled)?;
+        // From here even a failed or cancelled handshake goes through Drop.
         let child = keepdeck_proc::spawn(&mut command)
             .map_err(|err| format!("could not start service: {err}"))?;
         let mut service = Self {
@@ -77,19 +91,21 @@ impl ServiceProcess {
                     .take()
                     .ok_or("missing service stdout")?;
                 let line = first_line(stdout)?;
-                let bytes = service.until_ready(deadline, |_| match line.try_recv() {
-                    Ok(bytes) => bytes.map(Some),
-                    Err(TryRecvError::Empty) => Ok(None),
-                    Err(TryRecvError::Disconnected) => Err("service reader stopped".into()),
-                })?;
+                let bytes =
+                    service.until_ready(deadline, cancelled, |_| match line.try_recv() {
+                        Ok(bytes) => bytes.map(Some),
+                        Err(TryRecvError::Empty) => Ok(None),
+                        Err(TryRecvError::Disconnected) => Err("service reader stopped".into()),
+                    })?;
                 service.endpoint = loopback_endpoint(&bytes, field)?;
             }
             Readiness::UnixSocket { prefix } => {
-                service.until_ready(deadline, |service| {
+                service.until_ready(deadline, cancelled, |service| {
                     socket_ready(&service.endpoint[prefix.len()..])
                 })?;
             }
         }
+        check_cancelled(cancelled)?;
         if !service.alive() {
             return Err("service exited during startup".into());
         }
@@ -99,9 +115,11 @@ impl ServiceProcess {
     fn until_ready<T>(
         &mut self,
         deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
         check: impl Fn(&Self) -> Result<Option<T>, String>,
     ) -> Result<T, String> {
         loop {
+            check_cancelled(cancelled)?;
             if !self.alive() {
                 return Err("service exited before readiness".into());
             }
@@ -142,6 +160,13 @@ impl Drop for ServiceProcess {
     }
 }
 
+fn check_cancelled(cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+    if cancelled() {
+        return Err("service startup cancelled".into());
+    }
+    Ok(())
+}
+
 fn valid_key(key: &str) -> bool {
     !key.is_empty() && !key.contains(['=', '\0']) && !key.starts_with("KEEPDECK_")
 }
@@ -159,7 +184,19 @@ fn service_command(command: &str, args: &[String], env: &[(String, String)], cwd
         .stderr(Stdio::null());
     // Only the system baseline and the service plan. Never copy a pane's environment.
     for key in [
-        "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_RUNTIME_DIR",
     ] {
         if let Some(value) = std::env::var_os(key) {
             child.env(key, value);
