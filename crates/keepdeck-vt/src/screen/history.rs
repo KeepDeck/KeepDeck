@@ -392,23 +392,42 @@ impl Screen {
 
     /// The rows the store holds at `width`.
     fn stored_at(&self, width: usize) -> usize {
-        self.store
-            .as_ref()
-            .map_or(0, |store| exact_store(store.rows_at(width)) as usize)
+        exact_store(self.try_stored_at(width))
+    }
+
+    fn try_stored_at(&self, width: usize) -> Result<usize, Need> {
+        match &self.store {
+            Some(store) => Ok(store.rows_at(width)? as usize),
+            None => Ok(0),
+        }
     }
 
     /// The history's rows at `width` counted, for a view that wide to read
     /// (`LineStore::count`).
-    pub(crate) fn count(&mut self, width: usize) {
+    fn count(&mut self, width: usize) {
+        exact_store(self.try_count(width));
+    }
+
+    pub(crate) fn try_count(&mut self, width: usize) -> Result<(), Need> {
         if let Some(store) = &mut self.store {
-            exact_store(store.count(width));
+            if width == store.width() {
+                // count skips the store's width, even with a trimmed head.
+                store.rows_at(width)?;
+            } else {
+                store.count(width)?;
+            }
         }
+        Ok(())
     }
 
     /// How many rows a view `width` wide holds: the history's laid out at
     /// it, then the screen's.
     pub(crate) fn held_at(&self, width: usize) -> usize {
-        self.stored_at(width) + self.ring.lines.len()
+        exact_store(self.try_held_at(width))
+    }
+
+    pub(crate) fn try_held_at(&self, width: usize) -> Result<usize, Need> {
+        Ok(self.try_stored_at(width)? + self.ring.lines.len())
     }
 
     /// Ring row `row` as a view `width` wide shows it: borrowed at the

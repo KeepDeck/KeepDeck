@@ -78,6 +78,12 @@ impl<'a> RenderView<'a> {
         self.screen.held_at(self.width)
     }
 
+    /// The exact height, including the open line and the screen, or the
+    /// record needed to determine it. This does not read the rows' text.
+    pub fn try_held(&self) -> Result<usize, Need> {
+        self.screen.try_held_at(self.width)
+    }
+
     pub fn visible_rows(&self) -> usize {
         self.screen.rows()
     }

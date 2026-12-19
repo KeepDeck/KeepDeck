@@ -17,6 +17,7 @@ use crate::modes::ScreenModes;
 use crate::parser::{Flow, Parser};
 use crate::pen::Pen;
 use crate::record::{GeometryDone, ReadDone};
+use crate::screen::exact_store;
 use std::ops::ControlFlow;
 
 use crate::{
@@ -232,9 +233,16 @@ impl VtEmulator {
     /// lines; a block keeps one other width counted, so a view at a third
     /// counts anew each time.
     pub fn view_at(&mut self, width: usize) -> RenderView<'_> {
+        exact_store(self.try_view_at(width))
+    }
+
+    /// Like [`view_at`](Self::view_at), but returns the record needed for an
+    /// exact height. Retrying reuses completed block counts. A known height
+    /// does not guarantee that the rows' text is available.
+    pub fn try_view_at(&mut self, width: usize) -> Result<RenderView<'_>, Need> {
         let width = width.max(1);
-        self.state.buffers.active_mut().count(width);
-        self.render(width)
+        self.state.buffers.active_mut().try_count(width)?;
+        Ok(self.render(width))
     }
 
     /// The protected fresh history tail for `rows` displayed history rows at
