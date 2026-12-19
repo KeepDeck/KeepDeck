@@ -116,8 +116,10 @@ mod tests;
 
 mod press;
 pub(crate) mod relative;
+pub(crate) mod seating;
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
@@ -228,6 +230,8 @@ pub struct Views {
     /// The screen's change is told ([`Event::Buffer`]) and not drawn yet
     /// ([`Event::Changed`]): what changes meanwhile is drawn by it.
     changing: bool,
+    /// Screen transitions since the last suspended row walk.
+    geometry: seating::Geometry,
     /// The last attempt given.
     last: Attempt,
 }
@@ -268,6 +272,7 @@ struct Row {
     /// Only this target's frame read. Its ID belongs to the consumer,
     /// independent of the worker attempt shared by several consumers.
     read: FrameRead,
+    tail: Option<seating::Anchor>,
     /// Its size in cells.
     grid: Grid,
     /// The person's input through it reaches the program, as last laid.
@@ -322,39 +327,47 @@ struct Row {
     deferred: Option<(Attempt, Scanned)>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 enum FrameRead {
     #[default]
     Idle,
-    Waiting { request: RequestId, need: Need },
+    Waiting {
+        request: RequestId,
+        need: Need,
+        walk: Arc<seating::Walk>,
+    },
     /// Keep the last ID so a delayed Waiting cannot reopen a finished read.
-    Loaded(RequestId),
+    Loaded {
+        request: RequestId,
+        ready: Option<Arc<seating::Ready>>,
+    },
     /// A frame may still be drawn from memory, but this target owes no
     /// more IO, even if a different missing record is encountered first.
     Failed(Need),
 }
 
 impl FrameRead {
-    fn accepts(self, request: RequestId, need: Need) -> bool {
-        match self {
+    fn accepts(&self, request: RequestId, need: Need) -> bool {
+        match *self {
             Self::Idle => true,
             Self::Waiting {
                 request: old,
                 need: current,
+                ..
             } => request > old && need != current,
-            Self::Loaded(old) => request > old,
+            Self::Loaded { request: old, .. } => request > old,
             Self::Failed(_) => false,
         }
     }
 
-    fn waiting(self) -> Option<RequestId> {
-        match self {
+    fn waiting(&self) -> Option<RequestId> {
+        match *self {
             Self::Waiting { request, .. } => Some(request),
             _ => None,
         }
     }
 
-    fn cancel(self, view: ViewId) -> Option<Effect> {
+    fn cancel(&self, view: ViewId) -> Option<Effect> {
         self.waiting()
             .map(|request| Effect::CancelRead { view, request })
     }
@@ -452,6 +465,7 @@ pub enum Event {
         attempt: Attempt,
         request: RequestId,
         need: Need,
+        progress: relative::Progress,
     },
     /// Retry this target once its exact request has loaded.
     Loaded {
@@ -538,10 +552,9 @@ pub enum Effect {
     Anchor { view: ViewId, attempt: Attempt },
     /// Consume the installed record before another read can displace it.
     Resume(Resume),
-    /// End just this continuation. The last frame and owed scroll stand.
-    ReadFailed {
+    /// Submit only the wait accepted by this view's current target.
+    RequestRead {
         view: ViewId,
-        attempt: Attempt,
         request: RequestId,
         need: Need,
     },
@@ -627,7 +640,7 @@ pub struct Draw {
 
 /// A frame read accepted by the current target. Access to the record is
 /// immediate even while a synchronized update prohibits publication.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Resume {
     pub view: ViewId,
     pub attempt: Attempt,
@@ -635,6 +648,7 @@ pub struct Resume {
     pub need: Need,
     pub cols: u16,
     pub publish: bool,
+    pub(crate) progress: Option<relative::Progress>,
 }
 
 /// Where a drawn view stands, and the viewport its Frame is built through.
@@ -694,27 +708,15 @@ impl Views {
             style: ScrollerStyle::Overlay,
             buffer: None,
             changing: false,
+            geometry: seating::Geometry::default(),
             last: Attempt::default(),
         }
     }
 
     /// The consumer binding, independent of the shared read attempt.
-    pub(crate) fn frame_wait(&self, view: ViewId) -> Option<(Attempt, RequestId, Need)> {
+    pub(crate) fn frame_attempt(&self, view: ViewId, request: RequestId) -> Option<Attempt> {
         let row = self.rows.get(&view)?;
-        let FrameRead::Waiting { request, need } = row.read else {
-            return None;
-        };
-        Some((row.attempt, request, need))
-    }
-
-    /// The current target of an accepted read, including any visual changes
-    /// since the request. A glide is already accounted for in the row.
-    pub(crate) fn resume_draw(&self, resume: Resume) -> Option<Draw> {
-        let row = self.rows.get(&resume.view)?;
-        (self.shown(resume.view)
-            && row.attempt == resume.attempt
-            && row.read == FrameRead::Loaded(resume.request))
-            .then(|| self.draw_of(resume.view, row))
+        (row.read.waiting() == Some(request)).then_some(row.attempt)
     }
 
     /// The draw `view` owes, as it stands.
@@ -725,13 +727,6 @@ impl Views {
 
     /// How `row`, `view`'s, is drawn.
     fn draw_of(&self, view: ViewId, row: &Row) -> Draw {
-        let cursor = if self.focused == Some(view) {
-            CursorLook::Focused {
-                on: self.blink.on(),
-            }
-        } else {
-            CursorLook::Unfocused
-        };
         let selection = row
             .selection
             .filter(Selection::has)
@@ -742,6 +737,26 @@ impl Views {
             end: link.end,
             shape: Shape::Linear,
         });
+        Draw {
+            preedit: row.preedit.clone(),
+            found: row
+                .finding
+                .as_ref()
+                .map(|finding| Box::new(finding.found().clone())),
+            highlights: selection.into_iter().chain(link).collect(),
+            ..self.seat_draw(view, row)
+        }
+    }
+
+    /// A walk needs no copy of the input text, selection or search hits.
+    fn seat_draw(&self, view: ViewId, row: &Row) -> Draw {
+        let cursor = if self.focused == Some(view) {
+            CursorLook::Focused {
+                on: self.blink.on(),
+            }
+        } else {
+            CursorLook::Unfocused
+        };
         Draw {
             view,
             attempt: row.attempt,
@@ -754,12 +769,9 @@ impl Views {
             metrics: self.metrics,
             glide: row.glide.map(|glide| glide.segment),
             cursor,
-            preedit: row.preedit.clone(),
-            found: row
-                .finding
-                .as_ref()
-                .map(|finding| Box::new(finding.found().clone())),
-            highlights: selection.into_iter().chain(link).collect(),
+            preedit: None,
+            found: None,
+            highlights: Vec::new(),
             bar: self.bar(row),
         }
     }
@@ -1052,6 +1064,7 @@ impl Row {
         Row {
             attempt: Attempt::default(),
             read: FrameRead::Idle,
+            tail: None,
             grid,
             input,
             position: Position::Follow,
@@ -1203,6 +1216,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             let hidden = relaid && state.shown(view) && !listed.contains(&view);
             if !seated && (reset || hidden || before.is_none_or(|old| !row.same_target(old))) {
                 before_draw.extend(row.read.cancel(view));
+                row.tail = None;
                 // Rebasing a glide on output must not retry a refused read.
                 if !refresh || !matches!(row.read, FrameRead::Failed(_)) {
                     row.read = FrameRead::Idle;
@@ -1520,6 +1534,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             attempt,
             request,
             need,
+            progress,
         } => {
             if !state.shown(view)
                 || !state.rows.get(&view).is_some_and(|row| {
@@ -1532,9 +1547,13 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             // Cancelling in between could withdraw a shared queued job.
             let mut next = state.clone();
             if let Some(row) = next.rows.get_mut(&view) {
-                row.read = FrameRead::Waiting { request, need };
+                row.read = FrameRead::Waiting {
+                    request,
+                    need,
+                    walk: Arc::new(state.geometry.walk(progress)),
+                };
             }
-            to(next)
+            to(next).run(Effect::RequestRead { view, request, need })
         }
         Event::Loaded {
             view,
@@ -1546,10 +1565,17 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             attempt,
             request,
         } => {
-            let Some((target, current, need)) = state.frame_wait(view) else {
+            let Some(target) = state.rows.get(&view) else {
                 return stay();
             };
-            if target != attempt || current != request {
+            let FrameRead::Waiting {
+                request: current,
+                need,
+                ref walk,
+            } = target.read else {
+                return stay();
+            };
+            if target.attempt != attempt || current != request {
                 return stay();
             }
             let mut next = state.clone();
@@ -1557,7 +1583,10 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 return stay();
             };
             if matches!(event, Event::Loaded { .. }) {
-                row.read = FrameRead::Loaded(request);
+                row.read = FrameRead::Loaded {
+                    request,
+                    ready: None,
+                };
                 let resume = Resume {
                     view,
                     attempt,
@@ -1565,16 +1594,14 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                     need,
                     cols: row.grid.cols,
                     publish: !state.held,
+                    progress: state.geometry.resume(walk),
                 };
                 to(next).run(Effect::Resume(resume))
             } else {
+                // This transition also drops the walk and its input anchor.
                 row.read = FrameRead::Failed(need);
-                to(next).run(Effect::ReadFailed {
-                    view,
-                    attempt,
-                    request,
-                    need,
-                })
+                row.tail = None;
+                to(next)
             }
         }
         Event::Seated {
@@ -1599,6 +1626,10 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 return stay();
             };
             row.position = position;
+            row.tail = None;
+            if let FrameRead::Loaded { ready, .. } = &mut row.read {
+                *ready = None;
+            }
             row.owed -= used;
             row.thumb = thumb;
             // Where the thumb was dragged to is where it stands now.

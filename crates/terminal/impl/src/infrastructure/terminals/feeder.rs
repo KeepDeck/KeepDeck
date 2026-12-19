@@ -233,7 +233,6 @@ pub(super) struct Feeder {
     reads: Reads,
     /// Frame consumer requests never reuse an ID, even across views.
     next_frame_request: Option<u64>,
-    seats: seating::Seats,
     /// Whether the budget holds a waiting request for this sender's reads.
     read_waiting: bool,
     /// Pure spill-write, record and removal decisions for this generation.
@@ -290,7 +289,6 @@ impl Feeder {
             pack_waiting: false,
             reads: Reads::new(),
             next_frame_request: Some(0),
-            seats: seating::Seats::default(),
             read_waiting: false,
             spilling: Spilling::new(),
             window: window::WindowDriver::new(),
@@ -403,7 +401,6 @@ impl Feeder {
             Ok(flow) => flow,
             Err(_) => {
                 if self.screen.take().is_some() {
-                    self.seats = seating::Seats::default();
                     self.fell();
                 }
                 Flow::On
@@ -583,7 +580,13 @@ impl Feeder {
     fn stood(&mut self, view: ViewId, at: Duration) -> Option<(&mut VtEmulator, Draw, Viewport)> {
         let screen = self.screen.as_mut()?;
         let draw = views::stands(&self.views, view, at)?;
-        let seated = self.seats.stood(screen, &draw)?;
+        let cols = usize::from(draw.cols);
+        let wipes = screen.wipes();
+        let seated = match self.views.stood(&screen.view_for_step(cols), &draw, wipes) {
+            views::relative::Outcome::Absolute => views::seat(&screen.view_at(cols), &draw, wipes),
+            views::relative::Outcome::Ready(seated) => seated,
+            views::relative::Outcome::Need { .. } => return None,
+        };
         Some((screen, draw, seated.viewport))
     }
 
@@ -693,7 +696,7 @@ impl Feeder {
                 break;
             };
             let stop = screen.process(rest);
-            self.seats.observe(screen);
+            self.views.observe(seating::facts(screen));
             let read = stop.unwrap_or(rest.len());
             rest = &rest[read..];
             let answers = screen.take_responses();
@@ -789,7 +792,7 @@ impl Feeder {
             Effect::Resize(grid) => {
                 if let Some(screen) = &mut self.screen {
                     screen.resize(grid.cols.into(), grid.rows.into());
-                    self.seats.observe(screen);
+                    self.views.observe(seating::facts(screen));
                     queue.push_back(Step::Reads);
                 }
                 self.window_facts_changed();
@@ -829,7 +832,7 @@ impl Feeder {
             return;
         };
         screen.close_frame();
-        self.seats.observe(screen);
+        self.views.observe(seating::facts(screen));
         let buffer = views::Event::Buffer {
             alt: screen.modes().alt_screen,
             history: History::of(screen),
@@ -945,18 +948,16 @@ impl Feeder {
             views::Effect::Draw(draw) => self.draw(&draw, queue),
             views::Effect::Anchor { view, attempt } => {
                 if let Some(screen) = &self.screen {
-                    self.seats.anchor(screen, view, attempt);
+                    self.views.observe(seating::facts(screen));
+                    let tail = views::relative::Tail::at(&screen.view(), screen.wipes());
+                    self.views.anchored(view, attempt, tail);
                 }
             }
             views::Effect::Resume(resume) => self.resume_frame(resume, queue),
-            views::Effect::ReadFailed {
-                view,
-                attempt,
-                request,
-                need,
-            } => self.seats.failed(view, attempt, request, need),
+            views::Effect::RequestRead { view, request, need } => {
+                self.submit_frame_read(view, request, need, queue);
+            }
             views::Effect::CancelRead { view, request } => {
-                self.seats.cancel(view, request);
                 self.queue_read(
                     reads::Event::Cancel {
                         source: reads::Source::Frame(view),
@@ -983,12 +984,8 @@ impl Feeder {
                     Wheel::Nothing => {}
                 }
             }
-            views::Effect::Release(view) => {
-                self.seats.forget(view);
-                self.shown.release(self.session, view);
-            }
+            views::Effect::Release(view) => self.shown.release(self.session, view),
             views::Effect::Gone(view) => {
-                self.seats.forget(view);
                 if let Some(screen) = &mut self.screen {
                     screen.forget_view(view.0);
                 }
@@ -1086,7 +1083,7 @@ impl Feeder {
     /// stands, before anything else queued, so no later draw of the view
     /// starts from where it stood before. A fallen screen draws nothing.
     fn draw(&mut self, draw: &Draw, queue: &mut VecDeque<Step>) {
-        let Some(seated) = self.seat_frame(draw, None, queue) else {
+        let Some(seated) = self.seat_frame(draw, queue) else {
             return;
         };
         let Some(screen) = &mut self.screen else {

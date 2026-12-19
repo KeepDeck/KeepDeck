@@ -47,28 +47,32 @@ impl Feeder {
         view: ViewId,
         attempt: views::Attempt,
         need: Need,
+        progress: views::relative::Progress,
         queue: &mut VecDeque<Step>,
-    ) -> Option<RequestId> {
-        if let Some((target, request, current)) = self.views.frame_wait(view) {
-            if target == attempt && current == need {
-                return Some(request);
-            }
-        }
-        let id = self.next_frame_request?;
-        let request = RequestId(id);
+    ) {
+        let Some(id) = self.next_frame_request else {
+            return;
+        };
         self.step_views(
             views::Event::Waiting {
                 view,
                 attempt,
-                request,
+                request: RequestId(id),
                 need,
+                progress,
             },
             queue,
         );
-        if self.views.frame_wait(view) != Some((attempt, request, need)) {
-            return None;
-        }
-        self.next_frame_request = id.checked_add(1);
+    }
+
+    pub(super) fn submit_frame_read(
+        &mut self,
+        view: ViewId,
+        request: RequestId,
+        need: Need,
+        queue: &mut VecDeque<Step>,
+    ) {
+        self.next_frame_request = request.0.checked_add(1);
         self.queue_read(
             Event::Need {
                 source: Source::Frame(view),
@@ -82,7 +86,6 @@ impl Feeder {
             },
             queue,
         );
-        Some(request)
     }
 
     /// Update the binding now. Admission waits for the current queue to drain.
@@ -175,12 +178,9 @@ impl Feeder {
             Effect::Loaded { source, request } | Effect::Failed { source, request } => match source {
                 Source::Window => self.window_read_done(request),
                 Source::Frame(view) => {
-                    let Some((attempt, current, _)) = self.views.frame_wait(view) else {
+                    let Some(attempt) = self.views.frame_attempt(view, request) else {
                         return;
                     };
-                    if current != request {
-                        return;
-                    }
                     let event = match effect {
                         Effect::Loaded { .. } => views::Event::Loaded { view, attempt, request },
                         _ => views::Event::Failed { view, attempt, request },
