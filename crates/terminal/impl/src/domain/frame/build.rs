@@ -6,7 +6,6 @@
 
 use std::iter;
 use std::ops::{Range, RangeInclusive};
-use std::time::Duration;
 
 use keepdeck_vt::{
     clusters, Cell, CellFlags, Colors, CursorShape as VtCursorShape, DisplayRow, LineNo, RenderView,
@@ -14,12 +13,12 @@ use keepdeck_vt::{
 };
 
 use super::contrast::readable;
+use super::shown::Plan;
 use super::{
     Bar, Caret, CellStyle, CellText, CellWidth, CursorLook, CursorShape, Frame, FrameBar,
     FrameCell, FrameCursor, FrameGlide, FrameRow, FrameSpan, Highlight, HighlightKind, Overlay,
     Shape, SpanLook, TextPoint, Thumb, Underline, UnderlineStyle, Viewport,
 };
-use crate::domain::scroll::{offset_at, Segment};
 use crate::domain::theme::{Rgba, TerminalTheme};
 
 /// A Frame, and where the text input stands in it: the cell after the text
@@ -49,7 +48,7 @@ pub fn build(
     theme: &TerminalTheme,
     overlay: &Overlay<'_>,
 ) -> Built {
-    let shown = Shown::of(&screen, viewport, rows);
+    let shown = Indexed::of(&screen, viewport, rows);
     let display: Vec<_> = screen
         .rows(shown.start..shown.end)
         .map(|row| DisplayRow {
@@ -101,13 +100,13 @@ pub(crate) fn prepare(
     theme: &TerminalTheme,
     overlay: &Overlay<'_>,
 ) -> Prepared {
-    let shown = Shown::of(screen, viewport, rows);
+    let shown = Indexed::of(screen, viewport, rows);
     prepare_range(screen, shown, rows, display, theme, overlay)
 }
 
 fn prepare_range(
     screen: &RenderView<'_>,
-    shown: Shown,
+    shown: Indexed,
     rows: usize,
     display: &[DisplayRow<'_>],
     theme: &TerminalTheme,
@@ -255,7 +254,7 @@ pub(super) fn thumb_top(top: f64, bottom: usize, height: f32) -> f32 {
 /// above the pane's top edge, physical px — for a glide, where the view
 /// stands as it starts.
 pub fn origin(screen: &RenderView<'_>, viewport: Viewport, rows: usize) -> (usize, f64) {
-    let shown = Shown::of(screen, viewport, rows);
+    let shown = Indexed::of(screen, viewport, rows);
     match shown.glide {
         Some(glide) => {
             let down = (glide.segment.o0 / glide.row_px).floor();
@@ -273,7 +272,7 @@ pub fn origin(screen: &RenderView<'_>, viewport: Viewport, rows: usize) -> (usiz
 /// of the first, and how many — the rows [`build`] makes a Frame of, which
 /// the history keeps unpacked while they are shown (keepdeck-vt's `show`).
 pub fn window(screen: &RenderView<'_>, viewport: Viewport, rows: usize) -> (RowId, usize) {
-    let shown = Shown::of(screen, viewport, rows);
+    let shown = Indexed::of(screen, viewport, rows);
     let top = screen
         .rows(shown.start..shown.start + 1)
         .next()
@@ -284,14 +283,14 @@ pub fn window(screen: &RenderView<'_>, viewport: Viewport, rows: usize) -> (RowI
 
 /// The screen's rows a Frame shows, `rows[start..end]`, how far the first
 /// is drawn above the pane's top edge, and the glide they are held for.
-struct Shown {
+struct Indexed {
     start: usize,
     end: usize,
     offset_px: f32,
     glide: Option<FrameGlide>,
 }
 
-impl Shown {
+impl Indexed {
     /// A view of `rows` (one at least): `Bottom` shows the newest held rows.
     /// `At` shows as many from `top`, clamped to the rows held (a row no
     /// longer held gives way to the next held one, and a top past the
@@ -300,77 +299,19 @@ impl Shown {
     /// to offset by. `Glide` holds the rows `At` would show wherever the
     /// glide passes — from its seated place to where it stops, clamped to
     /// the rows held — with the glide counted from the first of them.
-    fn of(screen: &RenderView<'_>, viewport: Viewport, rows: usize) -> Shown {
+    fn of(screen: &RenderView<'_>, viewport: Viewport, rows: usize) -> Self {
+        let plan = Plan::of(viewport, rows);
         let held = screen.held();
-        let rows = rows.max(1);
-        let bottom = held.saturating_sub(rows);
-        match viewport {
-            Viewport::Bottom => Shown {
-                start: bottom,
-                end: held,
-                offset_px: 0.0,
-                glide: None,
-            },
-            Viewport::At { top, offset_px } => {
-                let start = screen.index_of(top).min(bottom);
-                let end = (start + rows).min(held);
-                if offset_px > 0.0 && offset_px.is_finite() && end < held {
-                    Shown {
-                        start,
-                        end: end + 1,
-                        offset_px,
-                        glide: None,
-                    }
-                } else {
-                    Shown {
-                        start,
-                        end,
-                        offset_px: 0.0,
-                        glide: None,
-                    }
-                }
-            }
-            Viewport::Glide {
-                top,
-                offset_px,
-                segment,
-                stop,
-                row_px,
-            } => {
-                if !(row_px > 0.0 && row_px.is_finite()) {
-                    return Shown::of(screen, Viewport::At { top, offset_px }, rows);
-                }
-                let offset = if offset_px > 0.0 && offset_px.is_finite() {
-                    f64::from(offset_px)
-                } else {
-                    0.0
-                };
-                let seated = screen.index_of(top).min(bottom) as f64 * row_px + offset;
-                let travel = travel(&segment, stop);
-                let lowest = (seated + travel.min(0.0)).max(0.0);
-                let highest = seated + travel.max(0.0);
-                let start = ((lowest / row_px).floor() as usize).min(bottom);
-                let end = ((highest / row_px).ceil() as usize)
-                    .saturating_add(rows)
-                    .min(held);
-                let segment = Segment {
-                    o0: seated - start as f64 * row_px,
-                    ..segment
-                };
-                Shown {
-                    start,
-                    end,
-                    offset_px: 0.0,
-                    glide: Some(FrameGlide {
-                        segment,
-                        stop,
-                        rows,
-                        row_px,
-                        start,
-                        held,
-                    }),
-                }
-            }
+        let bottom = held.saturating_sub(plan.rows);
+        let top = plan.top.map_or(bottom, |id| screen.index_of(id).min(bottom));
+        let start = top.saturating_sub(plan.above);
+        let end = top.saturating_add(plan.from_top).min(held);
+        let placement = plan.place(top - start, end - start);
+        Self {
+            start,
+            end,
+            offset_px: placement.offset_px,
+            glide: placement.glide.map(|glide| glide.indexed(start, held)),
         }
     }
 
@@ -382,17 +323,6 @@ impl Shown {
             Some(glide) => self.start as f64 + (glide.segment.o0 / glide.row_px).floor().max(0.0),
             None => self.start as f64,
         }
-    }
-}
-
-/// How far `segment`'s glide goes from where it starts to `stop`, signed;
-/// nothing for a glide that is no number.
-fn travel(segment: &Segment, stop: Duration) -> f64 {
-    let travel = offset_at(segment, stop) - segment.o0;
-    if travel.is_finite() {
-        travel
-    } else {
-        0.0
     }
 }
 

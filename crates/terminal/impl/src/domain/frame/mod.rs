@@ -6,6 +6,7 @@
 mod build;
 mod contrast;
 mod glide;
+pub(crate) mod shown;
 
 pub use build::{build, locate, origin, window, Built, Located};
 pub(crate) use build::prepare;
