@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::time::Duration;
 
 use keepdeck_vt::{
-    DisplayRow, DisplayStop, Need, RenderView, Row, RowId, Seek, SeekFrom, SeekResult,
+    DisplayRow, DisplayStop, LineNo, Need, RenderView, Row, RowId, Seek, SeekFrom, SeekResult,
 };
 
 use super::{FrameGlide, Viewport};
@@ -177,6 +177,17 @@ pub(crate) enum Read<'a> {
 }
 
 impl Shown {
+    /// The oldest line this range needs, the rows already read included.
+    /// None when the newest rows set either end of it: it has no top of its
+    /// own, or the history ended before the motion did.
+    pub(crate) fn pinned_from(&self) -> Option<LineNo> {
+        let measured = self.rows.len().saturating_add(self.remaining);
+        if self.plan.top.is_none() || measured < self.above.saturating_add(self.plan.from_top) {
+            return None;
+        }
+        Some(self.rows.first().map_or(self.next, |row| row.id).line)
+    }
+
     /// Read on from where the range stopped. A partial read cannot decide
     /// whether a fractional offset fits, so only a whole one is placed.
     pub(crate) fn read<'a>(mut self, screen: &RenderView<'a>) -> Read<'a> {
@@ -254,6 +265,16 @@ pub(crate) fn start(screen: &RenderView<'_>, viewport: Viewport, rows: usize) ->
 }
 
 impl Progress {
+    /// The oldest line known to be needed; none when measuring from the
+    /// newest rows. A walk above the top reports a lost cursor by itself.
+    pub(crate) fn pinned_from(&self) -> Option<LineNo> {
+        match self.phase {
+            Phase::Bottom => None,
+            Phase::Anchor(top) | Phase::Up(top) => Some(top.line),
+            Phase::Down { first, .. } => Some(first.line),
+        }
+    }
+
     pub(crate) fn resume(self, screen: &RenderView<'_>) -> Outcome {
         if screen.width() != self.width
             || matches!(self.phase, Phase::Down { first, .. } if first.line < screen.first())

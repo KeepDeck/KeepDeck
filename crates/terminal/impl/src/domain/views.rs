@@ -277,7 +277,7 @@ struct Row {
     /// of its frame: once, until it is drawn or gives way to another.
     reseated: bool,
     /// The frame this target has begun to read and still misses a record of.
-    gathering: Option<Arc<seating::Gathering>>,
+    gathering: Option<seating::Gathering>,
     /// Direction of the last unseated wheel turn, independent of the
     /// cumulative distance still owed (which can have the opposite sign).
     wheel_up: Option<bool>,
@@ -1676,6 +1676,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             row.position = position;
             row.tail = None;
             row.reseated = false;
+            row.gathering = None;
             row.wheel_up = None;
             if matches!(row.read, FrameRead::Continuing(_)) {
                 row.read = FrameRead::Idle;

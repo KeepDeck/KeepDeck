@@ -89,7 +89,7 @@ impl Feeder {
         let wipes = screen.wipes();
         let view = screen.view_for_step(cols);
         let stamp = self.views.stamp(&view, wipes);
-        let seated = match self.views.seat_frame(&view, draw, wipes)? {
+        let seated = match self.views.seat_frame(&view, draw, stamp, wipes)? {
             Outcome::Absolute => views::seat(&screen.view_at(cols), draw, wipes),
             Outcome::Ready(seated) => seated,
             Outcome::Need { need, progress } => {

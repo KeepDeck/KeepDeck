@@ -64,11 +64,31 @@ pub(crate) struct Seat {
     pub stamp: Stamp,
 }
 
-/// A frame begun for `seat` that misses a record.
+/// A frame begun for `seat` that misses a record. The rows read so far are
+/// shared, as the views' state is cloned at every step.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Gathering {
     seat: Seat,
-    at: Suspended,
+    at: Arc<Suspended>,
+}
+
+impl Gathering {
+    /// Whether a later pass can go on with it on a screen stamped `now`.
+    /// Output below a pinned range and eviction above it leave its rows as
+    /// they were; one measured from the newest rows moves with them.
+    fn lasts(&self, now: &Stamp) -> bool {
+        let then = &self.seat.stamp;
+        if then == now {
+            return true;
+        }
+        let oldest = match &*self.at {
+            Suspended::Range(progress) => progress.pinned_from(),
+            Suspended::Rows(range) => range.pinned_from(),
+        };
+        then.revision == now.revision
+            && then.width == now.width
+            && oldest.is_some_and(|line| now.first <= line)
+    }
 }
 
 /// Where its reading stopped. Nothing here borrows the screen.
@@ -207,19 +227,28 @@ impl Views {
     }
 
     /// Only a Draw can use a prepared position. A successful Seated
-    /// consumes it along with the movement owed by this attempt.
+    /// consumes it along with the movement owed by this attempt. A frame
+    /// already begun keeps its seat, taken over to the screen of `stamp`:
+    /// seating it anew could ask again for records it no longer needs.
     pub(crate) fn seat_frame(
-        &self,
+        &mut self,
         screen: &RenderView<'_>,
         draw: &Draw,
+        stamp: Stamp,
         wipes: u64,
     ) -> Option<Outcome> {
-        let row = self.rows.get(&draw.view)?;
+        let row = self.rows.get_mut(&draw.view)?;
         if row.attempt != draw.attempt || row.read.waiting().is_some() {
             return None;
         }
+        row.gathering = row.gathering.take().filter(|begun| begun.lasts(&stamp));
+        if let Some(begun) = &mut row.gathering {
+            begun.seat.stamp = stamp;
+            return Some(Outcome::Ready(begun.seat.seated));
+        }
+        let row = self.rows.get(&draw.view)?;
         if let FrameRead::Loaded { ready: Some(ready), .. } = &row.read {
-            if ready.stamp == self.stamp(screen, wipes) {
+            if ready.stamp == stamp {
                 return (ready.publish || !self.held).then_some(Outcome::Ready(ready.seated));
             }
         }
@@ -297,10 +326,10 @@ impl Views {
             return Err(Miss::Stale);
         }
         let rows = usize::from(draw.rows);
-        // The seat names the target, the screen and the viewport, and a
-        // view of another size is another target.
+        // Seating has settled whether the frame begun still holds. Within
+        // a pass it must be for this very seat, on this very screen.
         let mut outcome = match gathering.filter(|gathering| gathering.seat == *seat) {
-            Some(gathering) => match Arc::unwrap_or_clone(gathering).at {
+            Some(gathering) => match Arc::unwrap_or_clone(gathering.at) {
                 Suspended::Range(progress) => progress.resume(screen),
                 Suspended::Rows(range) => shown::Outcome::Ready(range),
             },
@@ -323,7 +352,10 @@ impl Views {
                 Read::Lost => return Err(Miss::Lost),
             }
         };
-        row.gathering = Some(Arc::new(Gathering { seat: *seat, at }));
+        row.gathering = Some(Gathering {
+            seat: *seat,
+            at: Arc::new(at),
+        });
         Err(Miss::Need(need))
     }
 
