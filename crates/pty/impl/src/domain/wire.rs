@@ -22,6 +22,9 @@ pub struct SharedService {
     pub command: String,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// Profile variable names. Only the host resolves their values.
+    #[ts(optional)]
+    pub inherit_env: Option<Vec<String>>,
     pub ready: Readiness,
     pub client_flag: String,
 }

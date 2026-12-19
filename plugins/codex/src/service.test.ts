@@ -21,6 +21,7 @@ describe("shared Codex app-server", () => {
           command: "codex",
           args: ["app-server", "--listen"],
           env: [],
+          inheritEnv: ["CODEX_HOME"],
           ready: { kind: "unixSocket", prefix: "unix://" },
           clientFlag: "--remote",
         },

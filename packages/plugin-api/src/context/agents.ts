@@ -627,6 +627,9 @@ export interface SharedClientPlan {
     command: string;
     args: string[];
     env: [string, string][];
+    /** Names of host environment variables that select the service profile.
+     * The host supplies their values when starting the service. */
+    inheritEnv?: string[];
     ready:
       | { kind: "jsonLine"; field: string; passwordEnv: string }
       | { kind: "unixSocket"; prefix: string };

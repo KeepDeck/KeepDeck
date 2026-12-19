@@ -100,6 +100,7 @@ describe("shared OpenCode server", () => {
     command: "opencode",
     args: ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"],
     env: [],
+    inheritEnv: ["OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "OPENCODE_DB", "OPENCODE_DISABLE_CHANNEL_DB"],
     ready: { kind: "jsonLine", field: "url", passwordEnv: "OPENCODE_PASSWORD" },
     clientFlag: "--server",
   };

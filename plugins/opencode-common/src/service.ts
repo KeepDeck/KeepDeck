@@ -51,6 +51,9 @@ export function servicePlan(
         command: "opencode",
         args: ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"],
         env: [],
+        // OpenCode 2's server-process.ts and database-path.ts select the
+        // profile by path. Inline config can carry pane tools and credentials.
+        inheritEnv: ["OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "OPENCODE_DB", "OPENCODE_DISABLE_CHANNEL_DB"],
         ready: { kind: "jsonLine", field: "url", passwordEnv: "OPENCODE_PASSWORD" },
         clientFlag: "--server",
       },
