@@ -1,6 +1,7 @@
 //! Facts used by the views while placing a frame. The row's attempt
 //! identifies the target and its FrameRead owns the only read binding.
 
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,7 +15,7 @@ use super::{Attempt, Draw, Effect, FrameRead, Position, Row, Seated, Seen, ViewI
 use crate::domain::display::{Drawn, DrawnThumb, FrameSource};
 use crate::domain::frame::area::Area;
 use crate::domain::frame::shown::{self, Halt, Painted, Shown, Whole};
-use crate::domain::frame::Viewport;
+use crate::domain::frame::{TextPoint, Viewport};
 use crate::domain::terminal::Grid;
 use crate::domain::under::Moment;
 
@@ -83,6 +84,14 @@ pub(super) struct Gathering {
 }
 
 impl Gathering {
+    /// The text its history rows show, as far as they are read.
+    pub(super) fn text(&self, painted: &Painted<'_>) -> Option<Range<TextPoint>> {
+        match &*self.at {
+            Suspended::Range(_) => None,
+            Suspended::Rows(range) => range.text(painted),
+        }
+    }
+
     /// Whether a later pass can go on with it on a screen stamped `now`: a
     /// pinned range does while its rows are kept, and one measured from the
     /// newest rows moves with them.
@@ -119,6 +128,12 @@ pub(crate) enum Miss {
     /// The range is whole, and waits so for a corner of the rectangle over
     /// it.
     Corner(Missing),
+    /// Its search's hits take this record. Those found so far, and the rows
+    /// read so far, wait for it with the target.
+    Tints(Need),
+    /// The range is whole, and waits to have its search's hits found
+    /// ([`Views::tint`]).
+    Untinted,
     /// Rows of the range are gone, or no longer follow one another.
     Lost,
 }
@@ -408,9 +423,10 @@ impl Views {
 
     /// The rows `seat` shows, once all of them are there, then what `draw`'s
     /// rectangle covers ([`Views::area`]). A record missing for either
-    /// suspends the reading with the target; the next call for the same
-    /// seat goes on from there, without the rows already read. The history's
-    /// rows `painted` has are not read at all.
+    /// suspends the reading with the target, and so do its search's hits not
+    /// found yet on the history's rows; the next call for the same seat goes
+    /// on from there, without the rows already read. The history's rows
+    /// `painted` has are not read at all.
     pub(crate) fn gather<'a>(
         &mut self,
         screen: &RenderView<'a>,
@@ -437,6 +453,10 @@ impl Views {
             }
         };
         match self.area(draw, screen, &seat.stamp, &whole.rows) {
+            Ok(_) if !self.tinted(draw, whole.text(), &seat.stamp) => {
+                self.suspend(draw.view, seat, Suspended::Rows(whole.into_range()));
+                Err(Miss::Untinted)
+            }
             Ok(area) => Ok((whole, area)),
             Err(missing) => {
                 self.suspend(draw.view, seat, Suspended::Rows(whole.into_range()));

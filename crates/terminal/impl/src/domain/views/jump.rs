@@ -12,7 +12,7 @@ use keepdeck_fsm::{stay, to, Next};
 use keepdeck_vt::{ExactRows, ExactTarget, RenderView, RowId, SeekFrom, SeekResult, TargetRow};
 
 use super::relative::{self, Outcome, Progress};
-use super::{Attempt, Draw, Effect, FrameRead, Position, ViewId, Views};
+use super::{tinting, Attempt, Draw, Effect, FrameRead, Position, ViewId, Views};
 use crate::domain::jumps;
 
 /// How much of the history's height the share takes to be placed.
@@ -275,6 +275,7 @@ impl Views {
             row.renew(attempt);
             row.read = FrameRead::Idle;
             row.corners.forgive();
+            row.tinting.forgive();
         }
     }
 }
@@ -310,6 +311,7 @@ pub(super) fn answered(state: &Views, wanted: Wanted, answer: Answer) -> Next<Vi
     let read = row.read.cancel(wanted.view);
     row.read = FrameRead::Idle;
     row.corners.forgive();
+    row.tinting = tinting::Tinting::default();
     row.gathering = None;
     row.reseated = false;
     read.into_iter().fold(next.drawn([wanted.view]), Next::run)

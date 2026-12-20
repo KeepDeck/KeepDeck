@@ -123,7 +123,8 @@
 //!   its answer waiting for the next ready one. The record is read as soon
 //!   as what is shown, when the person waits for the hit. A
 //!   switch of the screens ends it. Its
-//!   hits are drawn under the selection and the link; a hit it moves to is
+//!   hits are drawn under the selection and the link, found as the frame is
+//!   read ([`tinting`]); a hit it moves to is
 //!   shown where the view is next drawn ([`seat`]), and the view stays
 //!   there, at the bottom too, until the person moves it. What it tells the
 //!   page is told when it changes ([`Effect::Found`]).
@@ -150,6 +151,7 @@ pub(crate) mod relative;
 pub(crate) mod seating;
 mod steps;
 pub(crate) mod taking;
+pub(crate) mod tinting;
 
 pub(crate) use press::{over_text, reads_text, takes, takes_link};
 
@@ -404,6 +406,8 @@ struct Row {
     /// The corners found of its rectangle: neither a new target nor other
     /// colours lose them.
     corners: corners::Corners,
+    /// The hits found of its search for the frame it is making.
+    tinting: tinting::Tinting,
     /// What of its selection is still read.
     taking: Option<taking::Taking>,
     /// The click on it that waits for its link.
@@ -469,9 +473,8 @@ enum FrameRead {
         /// Where the search for the position goes on. None when the view is
         /// seated and reads its rows: the row's gathering holds that.
         walk: Option<Arc<seating::Walk>>,
-        /// The corner of its rectangle it is for: the frame's rows are all
-        /// there.
-        corner: Option<TextPoint>,
+        /// What laid over the rows it is for; none for the rows themselves.
+        laid: Option<tinting::Laid>,
     },
     /// Keep the last ID so a delayed Waiting cannot reopen a finished read,
     /// and the walk that read was for until the view is seated.
@@ -608,16 +611,15 @@ pub enum Event {
     /// before each change of the screen.
     Blinks(bool),
     /// Register the draw's missing record before submitting its read: for
-    /// the position `progress` looks for, for the `corner` of the rectangle
-    /// over a frame whose rows are there, or else for the rows of a frame
-    /// already seated.
+    /// the position `progress` looks for, for what is `laid` over the rows of
+    /// a frame, or else for the rows of a frame already seated.
     Waiting {
         view: ViewId,
         attempt: Attempt,
         request: RequestId,
         need: Need,
         progress: Option<relative::Progress>,
-        corner: Option<TextPoint>,
+        laid: Option<tinting::Laid>,
     },
     /// Go on with this target once its exact request has loaded.
     Loaded {
@@ -626,8 +628,8 @@ pub enum Event {
         request: RequestId,
     },
     /// Leave the last frame in place and stop requesting reads for this
-    /// target; for a corner, draw the frame without its rectangle
-    /// ([`corners`]).
+    /// target; for what is laid over the frame, draw it without: without its
+    /// rectangle ([`corners`]) or that record's hits ([`tinting`]).
     Failed {
         view: ViewId,
         attempt: Attempt,
@@ -1085,19 +1087,18 @@ impl Views {
         });
         Draw {
             preedit: row.preedit.clone(),
-            found: row
-                .finding
-                .as_ref()
-                .map(|finding| Box::new(finding.found().clone())),
+            found: row.found(),
             highlights: row.selected().into_iter().chain(link).collect(),
             ..self.seat_draw(view, row)
         }
     }
 
-    /// How the history's part of `row`'s frame is held: its seat, and its
-    /// selection, as a rectangle's corners may miss a record too.
+    /// How the history's part of `row`'s frame is held: its seat, its
+    /// selection and its search, as a rectangle's corners and the hits may
+    /// miss a record too.
     fn hold_draw(&self, view: ViewId, row: &Row) -> Draw {
         Draw {
+            found: row.found(),
             highlights: row.selected().into_iter().collect(),
             ..self.seat_draw(view, row)
         }
@@ -1533,6 +1534,7 @@ impl Row {
             preedit: None,
             selection: None,
             corners: corners::Corners::default(),
+            tinting: tinting::Tinting::default(),
             taking: None,
             opening: None,
             press: None,
@@ -1562,7 +1564,15 @@ impl Row {
         self.tail = None;
         self.reseated = false;
         self.gathering = None;
+        self.tinting.drop_begun();
         self.wheel_up = None;
+    }
+
+    /// Its search, as its frame is drawn with it.
+    fn found(&self) -> Option<Box<Found>> {
+        self.finding
+            .as_ref()
+            .map(|finding| Box::new(finding.found().clone()))
     }
 
     /// The row-local inputs to seating. Decoration and timers such as
@@ -1844,6 +1854,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     let mut before_draw = Vec::new();
     let mut after_draw = Vec::new();
     let mut moved = Vec::new();
+    let mut vain = Vec::new();
     let mut freed = Vec::new();
     let opened = next.effects.iter().find_map(|effect| match effect {
         Effect::Opened { click, .. } => Some(*click),
@@ -1892,6 +1903,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 }
                 if !refresh {
                     row.corners.forgive();
+                    row.tinting.forgive();
                 }
                 if let (Some(up), Some(old)) = (turn, before) {
                     before_draw.extend(state.continue_wheel(view, old, row, up));
@@ -1909,13 +1921,14 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                     });
                 }
             }
-            if row.waits_for_gone_corner() {
-                // Another corner may take the same record: the read is
-                // withdrawn after the draw, which is a whole one, though
-                // the view stands where it did.
+            if row.waits_for_gone_corner() || row.waits_for_gone_tints() {
+                // Another corner, or other hits, may take the same record: the
+                // read is withdrawn after the draw, which is a whole one,
+                // though the view stands where it did.
                 after_draw.extend(row.read.cancel(view));
                 row.read = FrameRead::Idle;
                 moved.push(view);
+                vain.push(view);
             }
             row.forgive_gone_corner();
             // After the draw: the frame may have asked for the same record.
@@ -1960,13 +1973,32 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             selected.into_iter().chain(hovered).chain(found)
         })
         .collect();
+    // A frame whose read was withdrawn is made without it, whatever the event
+    // draws: by the screen's change when one is to come.
+    if !after.held && !after.changing {
+        for view in vain {
+            let drawn = next
+                .effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::Draw(draw) if draw.view == view));
+            if !drawn {
+                next.effects.extend(after.draw(view));
+            }
+        }
+    }
     // The effects were built during the decision, before targets were
     // compared. A draw that moves nothing only refreshes the frame on
-    // screen, whatever its view waits for.
+    // screen, whatever its view waits for, unless that frame lacks tints.
     next.effects = std::mem::take(&mut next.effects)
         .into_iter()
         .map(|effect| match effect {
-            Effect::Draw(draw) if !anew && !moved.contains(&draw.view) => Effect::Refresh(draw),
+            Effect::Draw(draw)
+                if !anew
+                    && !moved.contains(&draw.view)
+                    && !after.rows.get(&draw.view).is_some_and(Row::owes_tints) =>
+            {
+                Effect::Refresh(draw)
+            }
             effect => effect,
         })
         .collect();
@@ -1980,7 +2012,13 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                     return false;
                 };
                 if row.read.waiting().is_some() {
-                    return false;
+                    if !row.shows_other_tints() {
+                        return false;
+                    }
+                    // The tints on screen go before the frame comes.
+                    let refreshed = Effect::Refresh(draw.clone());
+                    *effect = refreshed;
+                    return true;
                 }
                 draw.attempt = row.attempt;
                 if let Some(pointer) = row.hovering.filter(|_| reads) {
@@ -2257,7 +2295,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             request,
             need,
             progress,
-            corner,
+            laid,
         } => {
             if !state.shown(view)
                 || !state.rows.get(&view).is_some_and(|row| {
@@ -2276,7 +2314,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                     request,
                     need,
                     walk: progress.map(|progress| Arc::new(state.geometry.walk(progress))),
-                    corner,
+                    laid,
                 };
             }
             let next = to(next).run(Effect::RequestRead { view, request, need });
@@ -2300,7 +2338,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 request: current,
                 need,
                 ref walk,
-                corner,
+                ref laid,
             } = target.read else {
                 return stay();
             };
@@ -2321,10 +2359,13 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 }
                 let draw = next.rows.get(&view).map(|row| next.hold_draw(view, row));
                 draw.into_iter().map(Effect::Resume).fold(to(next), Next::run)
-            } else if let Some(point) = corner {
+            } else if let Some(laid) = laid {
                 // The rows read wait on, and are shown without it.
                 row.read = FrameRead::Idle;
-                row.corners.refuse(point, need);
+                match laid {
+                    tinting::Laid::Corner(point) => row.corners.refuse(*point, need),
+                    tinting::Laid::Tints(needle) => row.tinting.refuse(needle.clone(), need),
+                }
                 next.drawn([view])
             } else {
                 // This transition also drops the walk, its input anchor and
@@ -2332,6 +2373,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 row.read = FrameRead::Failed(need);
                 row.tail = None;
                 row.gathering = None;
+                row.tinting.drop_begun();
                 to(next)
             }
         }
@@ -2360,6 +2402,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             row.tail = None;
             row.reseated = false;
             row.gathering = None;
+            row.tinting.drop_begun();
             row.wheel_up = None;
             if matches!(row.read, FrameRead::Continuing(_)) {
                 row.read = FrameRead::Idle;
@@ -2424,7 +2467,14 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             state.pages_on(view, |finding| finding.page_recorded(request, false))
         }
         Event::PageStopped { view, page, stop } => {
-            state.pages_on(view, |finding| finding.page_stopped(&page, stop))
+            let next = state.pages_on(view, |finding| finding.page_stopped(&page, stop));
+            // A Find is drawn with its answer, which is not to come at once:
+            // the tints of the one before go now.
+            let now = next.state.as_ref().unwrap_or(state);
+            let draw = (now.shows_other_tints(view) && !now.held && !now.changing)
+                .then(|| now.draw(view))
+                .flatten();
+            draw.into_iter().fold(next, Next::run)
         }
         Event::PageOn { view, page } => state.pages_on(view, |finding| finding.page_on(&page)),
         Event::Refreshed { view, caret, thumb } => {

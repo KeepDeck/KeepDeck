@@ -1,10 +1,10 @@
 //! How long a view has gone without the frame it is to show: one wait a
 //! view, from the first thing missing for a frame to that frame.
 //!
-//! - **What is waited for** is a record the frame misses, a rectangle's
-//!   corner among them, or the exact height a dragged thumb is placed by
+//! - **What is waited for** is a record the frame misses, one for a
+//!   rectangle's corner or its search's hits among them, or the exact height a dragged thumb is placed by
 //!   ([`Views::awaits`]). It follows from the view's own state: what is read
-//!   for a search, a link, the text of a selection or ahead of the view is
+//!   for a search's count or its pages, a link, the text of a selection or ahead of the view is
 //!   no wait of its frame.
 //! - **One wait, whatever it takes.** Record after record, and new targets
 //!   before any frame is shown, go on with it: it has a mark of its own,

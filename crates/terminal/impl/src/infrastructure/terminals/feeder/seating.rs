@@ -9,12 +9,13 @@ use super::{Feeder, Step};
 use crate::domain::frame::area::Area;
 use crate::domain::frame::shown::{Painted, Shown, Whole};
 use crate::domain::frame::{self, Overlay, Prepared};
-use crate::domain::search::Hit;
+use crate::domain::search::{live_text, Hit, Tints};
 use crate::domain::theme::TerminalTheme;
-use crate::domain::views::published::{self, Origin, Published};
+use crate::domain::views::published::{Origin, Published};
 use crate::domain::views::relative::Outcome;
 use crate::domain::views::seating::{Miss, Screen, Seat};
-use crate::domain::views::{self, Draw, Seated};
+use crate::domain::views::tinting::Laid;
+use crate::domain::views::{self, Draw, Seated, Views};
 
 pub(super) fn facts(screen: &VtEmulator) -> Screen {
     let view = screen.view();
@@ -27,20 +28,21 @@ pub(super) fn facts(screen: &VtEmulator) -> Screen {
     }
 }
 
-/// A frame painted but for its search's tints, with the hits to tint.
+/// A frame painted but for its search's tints, with the hits to tint: all of
+/// them, and those of its history rows as the next frame may take them.
 pub(super) struct Made {
     pub prepared: Prepared,
     pub origin: Origin,
     pub hits: Vec<Hit>,
+    pub tints: Option<Tints>,
 }
 
 /// Paint what `take` reads of `screen` for `draw`, seated at `seat`, with
 /// the rows `published` has — its rows and what the rectangle over them
-/// covers — and find its search's hits. The rows are painted before VT is
-/// told to keep them: what it keeps is what was read, not a range counted
-/// again. The history's rows on screen already are neither read nor searched
-/// again, and the whole history is never counted.
-fn make(
+/// covers. The rows are painted before VT is told to keep them: what it keeps
+/// is what was read, not a range counted again. The history's rows on screen
+/// already are not read again, and the whole history is never counted.
+fn paint(
     screen: &mut VtEmulator,
     theme: &TerminalTheme,
     draw: &Draw,
@@ -50,7 +52,7 @@ fn make(
         &RenderView<'a>,
         &Painted<'a>,
     ) -> Result<(Whole<'a>, Option<Area>), Miss>,
-) -> Result<Made, Miss> {
+) -> Result<(Prepared, Origin), Miss> {
     let overlay = Overlay {
         found: None,
         highlights: &draw.highlights,
@@ -59,13 +61,14 @@ fn make(
         bar: draw.bar,
     };
     let painted = published.map_or_else(Painted::default, Published::painted);
-    let (prepared, origin, fresh) = {
+    let (prepared, origin) = {
         let view = screen.view_for_step(usize::from(draw.cols));
         let (whole, area) = take(&view, &painted)?;
         let origin = Origin {
             seat,
             measured: whole.measured,
             history: whole.history,
+            text: whole.text(),
             colors: view.colors().clone(),
         };
         let prepared = frame::prepare(
@@ -77,18 +80,37 @@ fn make(
             &overlay,
             area,
         );
-        (prepared, origin, whole.fresh())
+        (prepared, origin)
     };
     screen.show_prepared(draw.view.0, prepared.ids())?;
-    let hits = match (draw.found.as_deref(), prepared.text()) {
-        (Some(found), Some(text)) => published::hits(screen, found, text, fresh, published),
-        _ => Vec::new(),
-    };
-    Ok(Made {
+    Ok((prepared, origin))
+}
+
+/// The hits of `draw`'s search on the frame painted: on the history's rows
+/// those `views` know, on the live screen's lines those they have now, which
+/// are always in memory.
+fn search(
+    screen: &mut VtEmulator,
+    views: &Views,
+    draw: &Draw,
+    (prepared, origin): (Prepared, Origin),
+) -> Made {
+    let tints = origin
+        .text
+        .as_ref()
+        .and_then(|text| views.tints_on(screen, draw, text, &origin.seat.stamp));
+    let mut hits = tints.as_ref().map_or_else(Vec::new, |tints| tints.hits().to_vec());
+    let live = screen.view().live();
+    let text = prepared.text().and_then(|text| live_text(text, live));
+    if let (Some(needle), Some(text)) = (draw.needle(), text) {
+        let _ = needle.hits(screen, text.start.line, &text, &mut hits);
+    }
+    Made {
         prepared,
         origin,
         hits,
-    })
+        tints,
+    }
 }
 
 impl Feeder {
@@ -125,11 +147,14 @@ impl Feeder {
             };
             let missing = match miss {
                 Miss::Need(need) => Some((need, None)),
-                Miss::Corner(corner) => Some((corner.need, Some(corner.point))),
-                Miss::Stale | Miss::Lost => None,
+                Miss::Corner(corner) => Some((corner.need, Some(Laid::Corner(corner.point)))),
+                Miss::Tints(need) => draw
+                    .needle()
+                    .map(|needle| (need, Some(Laid::Tints(needle.clone())))),
+                Miss::Untinted | Miss::Stale | Miss::Lost => None,
             };
-            if let Some((need, corner)) = missing {
-                self.request_frame_read(draw.view, draw.attempt, need, None, corner, queue);
+            if let Some((need, laid)) = missing {
+                self.request_frame_read(draw.view, draw.attempt, need, None, laid, queue);
             }
             if !self.views.reseat(draw.view, draw.attempt, miss) {
                 return None;
@@ -147,10 +172,45 @@ impl Feeder {
         let painted = published
             .as_deref()
             .map_or_else(Painted::default, Published::painted);
-        self.views.hold(&view, draw, seat, screen.wipes(), &painted)
+        let held = self.views.hold(&view, draw, seat, screen.wipes(), &painted);
+        if !matches!(held, Err(Miss::Stale | Miss::Lost)) {
+            self.tint(draw, seat)?;
+        }
+        held
     }
 
+    /// Find the hits of `draw`'s search on the history's rows just read, while
+    /// their records are in memory: one missing for that is asked for before
+    /// the next one of the rows.
+    fn tint(&mut self, draw: &Draw, seat: &Seat) -> Result<(), Miss> {
+        let Some(screen) = &mut self.screen else {
+            return Err(Miss::Stale);
+        };
+        let colors = screen.view().colors();
+        let published = self.views.published(draw.view, &seat.stamp, colors);
+        let painted = published
+            .as_deref()
+            .map_or_else(Painted::default, Published::painted);
+        self.views.tint(screen, draw, seat, &painted)
+    }
+
+    /// Paint the frame seated at `seat`, its search's hits found first.
     fn prepare_frame(&mut self, draw: &Draw, seat: &Seat) -> Result<Made, Miss> {
+        let miss = match self.paint_frame(draw, seat) {
+            Err(miss) => miss,
+            made => return made,
+        };
+        if matches!(miss, Miss::Stale | Miss::Lost) {
+            return Err(miss);
+        }
+        self.tint(draw, seat)?;
+        match miss {
+            Miss::Untinted => self.paint_frame(draw, seat),
+            miss => Err(miss),
+        }
+    }
+
+    fn paint_frame(&mut self, draw: &Draw, seat: &Seat) -> Result<Made, Miss> {
         let Some(screen) = &mut self.screen else {
             return Err(Miss::Stale);
         };
@@ -159,20 +219,22 @@ impl Feeder {
         let colors = screen.view().colors();
         let published = self.views.published(draw.view, &seat.stamp, colors);
         let views = &mut self.views;
-        make(
+        let painted = paint(
             screen,
             &self.theme,
             draw,
             *seat,
             published.as_deref(),
             |view, painted| views.gather(view, draw, seat, wipes, painted),
-        )
+        )?;
+        Ok(search(screen, &self.views, draw, painted))
     }
 
     /// The frame on screen in `draw`'s view painted again: the range it was
     /// measured at, its live rows as they are now. None when that range
     /// cannot be told by the screen any more, or it or the rectangle over it
-    /// misses a record, which is not asked for.
+    /// misses a record, which is not asked for; nor is one its search's hits
+    /// miss, which are tinted as far as they are known.
     pub(super) fn refreshed_frame(&mut self, draw: &Draw) -> Option<Made> {
         let screen = self.screen.as_mut()?;
         self.views.observe(facts(screen));
@@ -181,7 +243,7 @@ impl Feeder {
         let published = self.views.published(draw.view, &stamp, view.colors())?;
         let Origin { seat, measured, .. } = *published.origin();
         let views = &mut self.views;
-        make(
+        let painted = paint(
             screen,
             &self.theme,
             draw,
@@ -193,7 +255,8 @@ impl Feeder {
                 Ok((whole, area.map_err(Miss::Corner)?))
             },
         )
-        .ok()
+        .ok()?;
+        Some(search(screen, &self.views, draw, painted))
     }
 
     fn seat_frame(&mut self, draw: &Draw, queue: &mut VecDeque<Step>) -> Option<Seat> {

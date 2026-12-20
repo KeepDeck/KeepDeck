@@ -13,7 +13,6 @@ use keepdeck_vt::{
 };
 
 use super::{seating, Feeder, Flow, Inbound, Step};
-use crate::domain::frame::TextPoint;
 use crate::domain::jumps;
 use crate::domain::layout::ViewId;
 use crate::domain::packing::Kind;
@@ -21,6 +20,7 @@ use crate::domain::reads::{
     self, AttemptId, Choice, Effect, Event, Outcome, Priority, ReadKind, RequestId, Source,
 };
 use crate::domain::views;
+use crate::domain::views::tinting::Laid;
 use crate::infrastructure::packer::{
     ReadRequest, SpillReadData, SpillReadFailure, SpillReadResult,
 };
@@ -69,7 +69,7 @@ impl Feeder {
         attempt: views::Attempt,
         need: Need,
         progress: Option<views::relative::Progress>,
-        corner: Option<TextPoint>,
+        laid: Option<Laid>,
         queue: &mut VecDeque<Step>,
     ) {
         let Some(id) = self.next_frame_request else {
@@ -82,7 +82,7 @@ impl Feeder {
                 request: RequestId(id),
                 need,
                 progress,
-                corner,
+                laid,
             },
             queue,
         );

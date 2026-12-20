@@ -2,10 +2,9 @@
 //! summary, the history reading pass, and every pending page request.
 
 use std::collections::BTreeSet;
-use std::ops::Range;
 use std::sync::Arc;
 
-use keepdeck_vt::{LineNo, Need, Toward, VtEmulator};
+use keepdeck_vt::{LineNo, Need, Toward};
 
 use super::buckets::Buckets;
 use super::page::{
@@ -16,7 +15,7 @@ use super::scan::{Chunk, Scanned, Wait};
 use super::wire::{Findings, History};
 use super::{Hit, Needle, Refusal, SearchOptions};
 use crate::domain::attempt::Attempt;
-use crate::domain::frame::{Highlight, HighlightKind, TextPoint};
+use crate::domain::frame::{Highlight, HighlightKind};
 use crate::domain::reads::{RequestId, Reserve};
 
 /// What the view is told changed: its new state, a hit to reveal, and the
@@ -215,35 +214,6 @@ impl Found {
     /// What its hits are the matches of; none while it finds nothing.
     pub(crate) fn needle(&self) -> Option<&Needle> {
         self.needle.as_ref()
-    }
-
-    /// The hits that reach `text`, the visible part of its lines, each
-    /// whole.
-    pub fn shown(
-        &self,
-        screen: &mut VtEmulator,
-        text: Range<TextPoint>,
-    ) -> Vec<Hit> {
-        let Some(needle) = &self.needle else {
-            return Vec::new();
-        };
-        if text.is_empty() {
-            return Vec::new();
-        }
-        let mut out = Vec::new();
-        let mut clusters = Vec::new();
-        screen.scan(text.start.line, Toward::Newer, |line, read| {
-            if line > text.end.line {
-                return std::ops::ControlFlow::Break(());
-            }
-            needle.walk(line, read, &mut clusters, |hit| {
-                if hit.crosses(&text) {
-                    out.push(hit);
-                }
-            });
-            std::ops::ControlFlow::Continue(())
-        });
-        out
     }
 
     /// How `hits` are tinted, the current one marked.

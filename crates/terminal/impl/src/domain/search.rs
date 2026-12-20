@@ -48,14 +48,15 @@ mod finding;
 mod page;
 mod reading;
 mod scan;
+mod tints;
 mod wire;
 
 use std::borrow::Cow;
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 use std::sync::Arc;
 use std::sync::LazyLock;
 
-use keepdeck_vt::{Cluster, LineNo, LineText, VtEmulator};
+use keepdeck_vt::{Cluster, LineNo, LineText, Need, ScanStop, Toward, VtEmulator};
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -66,6 +67,7 @@ pub(crate) use page::{Band, Select};
 pub use page::{bucket_base, bucket_of, Page, PageScanned, BUCKET, WINDOW};
 pub use reading::{PageStop, Readings};
 pub use scan::{Chunk, Scanned, Wait};
+pub(crate) use tints::{live_text, Tints};
 pub use wire::{Findings, History, Search};
 
 use super::frame::{Highlight, HighlightKind, Shape, TextPoint};
@@ -178,6 +180,37 @@ impl Needle {
             }
         }
         tried
+    }
+
+    /// Adds to `hits` those that reach `text` on its lines from `from` on,
+    /// each whole: all of them, or those before the first line whose record
+    /// is not in memory, told with that record.
+    pub(crate) fn hits(
+        &self,
+        screen: &mut VtEmulator,
+        from: LineNo,
+        text: &Range<TextPoint>,
+        hits: &mut Vec<Hit>,
+    ) -> Option<(Need, LineNo)> {
+        let past = |line| TextPoint { line, col: 0 } >= text.end;
+        let mut clusters = Vec::new();
+        let end = screen.try_scan(from, Toward::Newer, |line, read| {
+            if past(line) {
+                return ControlFlow::Break(());
+            }
+            self.walk(line, read, &mut clusters, |hit| {
+                if hit.crosses(text) {
+                    hits.push(hit);
+                }
+            });
+            ControlFlow::Continue(())
+        });
+        match end {
+            ControlFlow::Break(ScanStop::Need { need, from, .. }) if !past(from) => {
+                Some((need, from))
+            }
+            _ => None,
+        }
     }
 
     /// How many hits line `line` has, and how many matches it tried.

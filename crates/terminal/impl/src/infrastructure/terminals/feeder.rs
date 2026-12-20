@@ -1234,10 +1234,14 @@ impl Feeder {
     /// stands, before anything else queued, so no later draw of the view
     /// starts from where it stood before. A fallen screen draws nothing,
     /// and neither does a frame that did not come out whole: the last one
-    /// stays, and the view is told so at once.
+    /// stays, without another search's tints, and the view is told so at
+    /// once.
     fn draw(&mut self, draw: &Draw, queue: &mut VecDeque<Step>) {
         let Some((seated, made)) = self.whole_frame(draw, queue) else {
             self.step_views(views::Event::Undrawn { view: draw.view }, queue);
+            if self.views.shows_other_tints(draw.view) {
+                self.refresh(draw, queue);
+            }
             return;
         };
         let position = seated.position.told(|top| made.prepared.start_of(top));
@@ -1285,9 +1289,8 @@ impl Feeder {
         };
         let frame = Arc::new(built.frame);
         if self.shown.show(draw.view, Arc::clone(&frame), source) {
-            let found = found.and_then(search::Found::needle).cloned();
-            let found = found.map(|needle| (needle, made.hits));
-            let published = Published::new(frame, source, made.origin, found);
+            let needle = draw.needle().cloned();
+            let published = Published::new(frame, source, made.origin, needle, made.tints);
             self.views.publish(draw.view, published);
         }
         (built.caret, thumb)

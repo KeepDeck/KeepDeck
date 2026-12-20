@@ -110,7 +110,7 @@ impl Prepared {
 
 /// The text `rows` show: to the last one's end in its line, as far as its
 /// cells go.
-pub(crate) fn text_of(rows: &[FrameRow]) -> Option<Range<TextPoint>> {
+fn text_of(rows: &[FrameRow]) -> Option<Range<TextPoint>> {
     let point = |row: &FrameRow, col| TextPoint {
         line: row.id.line,
         col,

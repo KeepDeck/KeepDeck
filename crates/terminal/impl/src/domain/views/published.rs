@@ -6,15 +6,15 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-use keepdeck_vt::{Colors, LineNo, RowId, Toward, VtEmulator};
+use keepdeck_vt::{Colors, LineNo, RowId, Toward};
 
 use super::seating::{Seat, Stamp};
 use super::Attempt;
 use crate::domain::display::{Drawn, FrameSource};
 use crate::domain::frame::area::row_holding;
 use crate::domain::frame::shown::{Measured, Painted, RowSource};
-use crate::domain::frame::{shown_at, text_of, Frame, TextPoint};
-use crate::domain::search::{Found, Hit, Needle};
+use crate::domain::frame::{shown_at, Frame, TextPoint};
+use crate::domain::search::{Needle, Tints};
 
 /// What a frame is made from, owned: the screen it was read on is let go.
 #[derive(Clone, Debug, PartialEq)]
@@ -24,17 +24,11 @@ pub(crate) struct Origin {
     /// How many of its first rows are the history's. The live screen's come
     /// after them, and may change under the same ids.
     pub history: usize,
+    /// The text those show; none without any.
+    pub text: Option<Range<TextPoint>>,
     /// The screen's colours its cells are resolved in. The theme's own stay
     /// the same for as long as the terminal does.
     pub colors: Colors,
-}
-
-/// A search's hits that reach a frame's history rows, each whole, whichever
-/// of them the search stands on.
-#[derive(Clone, Debug, PartialEq)]
-struct Matches {
-    needle: Needle,
-    hits: Vec<Hit>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -43,30 +37,47 @@ pub(crate) struct Published {
     frame: Arc<Frame>,
     source: FrameSource,
     origin: Origin,
-    matches: Option<Matches>,
+    /// What it is tinted for; none without a search.
+    needle: Option<Needle>,
+    /// The hits on its history rows, as far as they are found: a line of the
+    /// live screen may read otherwise by the next frame.
+    tints: Option<Tints>,
 }
 
 impl Published {
-    /// `frame` as it was shown, made from `source`, with the hits of a
-    /// needle that reach it. Of them it keeps those on its history rows: a
-    /// line of the live screen may read otherwise by the next frame.
+    /// `frame` as it was shown, made from `source`, tinted for `needle`, with
+    /// the `tints` of its history rows.
     pub(crate) fn new(
         frame: Arc<Frame>,
         source: FrameSource,
         origin: Origin,
-        found: Option<(Needle, Vec<Hit>)>,
+        needle: Option<Needle>,
+        tints: Option<Tints>,
     ) -> Self {
-        let matches = found.map(|(needle, mut hits)| {
-            let text = text_of(&frame.rows[..origin.history]);
-            hits.retain(|hit| text.as_ref().is_some_and(|text| hit.crosses(text)));
-            Matches { needle, hits }
-        });
         Self {
             frame,
             source,
             origin,
-            matches,
+            needle,
+            tints,
         }
+    }
+
+    pub(super) fn needle(&self) -> Option<&Needle> {
+        self.needle.as_ref()
+    }
+
+    pub(super) fn tints(&self) -> Option<&Tints> {
+        self.tints.as_ref()
+    }
+
+    /// Whether the hits of `needle` on its history rows are all found, but
+    /// for those passed over: nothing is to be read for them.
+    pub(super) fn tinted(&self, needle: &Needle) -> bool {
+        self.origin.text.as_ref().is_none_or(|text| {
+            let tints = self.tints.as_ref();
+            tints.is_some_and(|tints| tints.covers(needle, text))
+        })
     }
 
     /// Whether its history rows are still held, and read the same, on a
@@ -132,35 +143,4 @@ impl Published {
             history: self.origin.history,
         }
     }
-}
-
-/// The hits of `found` that reach `text`, what the rows of a frame show.
-/// The rows above line `fresh` — all of them when it is none — were taken
-/// from `published`, which knows theirs if they are the same needle's; the
-/// rest is read from `screen`.
-pub(crate) fn hits(
-    screen: &mut VtEmulator,
-    found: &Found,
-    text: Range<TextPoint>,
-    fresh: Option<LineNo>,
-    published: Option<&Published>,
-) -> Vec<Hit> {
-    let known = found
-        .needle()
-        .zip(published.and_then(|published| published.matches.as_ref()))
-        .filter(|(needle, matches)| **needle == matches.needle)
-        .map(|(_, matches)| &matches.hits);
-    let Some(known) = known else {
-        return found.shown(screen, text);
-    };
-    // A line taken over in part is read whole: the frame on screen knew the
-    // hits of the part it showed.
-    let split = fresh.map_or(text.end, |line| {
-        TextPoint { line, col: 0 }.max(text.start)
-    });
-    let taken = text.start..split;
-    let known = known.iter().filter(|hit| hit.crosses(&taken));
-    let mut hits: Vec<Hit> = known.copied().collect();
-    hits.extend(found.shown(screen, split..text.end));
-    hits
 }

@@ -10,7 +10,7 @@ use keepdeck_vt::{
     SeekResult,
 };
 
-use super::{CellWidth, FrameGlide, FrameRow, RowPrint, Viewport};
+use super::{CellWidth, FrameGlide, FrameRow, RowPrint, TextPoint, Viewport};
 use crate::domain::scroll::{offset_at, Segment};
 
 /// A glide measured in pixels from the first row of the batch.
@@ -268,6 +268,24 @@ impl RowSource<'_> {
     }
 }
 
+/// The text the history's rows from `first` to `last` show: to the start of
+/// the next line when `last` ends its own.
+fn text_between(first: &RowSource<'_>, last: &RowSource<'_>) -> Range<TextPoint> {
+    let start = TextPoint {
+        line: first.id().line,
+        col: first.start(),
+    };
+    let line = last.id().line;
+    let end = match last.end() {
+        Some(col) => TextPoint { line, col },
+        None => TextPoint {
+            line: LineNo(line.0.saturating_add(1)),
+            col: 0,
+        },
+    };
+    start..end
+}
+
 /// A measured range and how far it is read: the first `painted` rows are
 /// left to the frame on screen, the history's after them are already
 /// there, then at most `remaining` more from `next`.
@@ -294,9 +312,10 @@ pub(crate) struct Whole<'a> {
 }
 
 impl Whole<'_> {
-    /// The line of the first row read anew; none when there is none.
-    pub(crate) fn fresh(&self) -> Option<LineNo> {
-        self.rows.get(self.painted).map(|row| row.id().line)
+    /// The text its history rows show; none without any.
+    pub(crate) fn text(&self) -> Option<Range<TextPoint>> {
+        let rows = &self.rows[..self.history];
+        Some(text_between(rows.first()?, rows.last()?))
     }
 
     /// The range again, as far as it stays read: the history's rows are
@@ -413,6 +432,21 @@ impl Shown {
             DisplayStop::Lost => Err(Halt::Lost),
             DisplayStop::End | DisplayStop::Limit { .. } => Ok(live),
         }
+    }
+
+    /// The text the history's rows it has by now show, those left to
+    /// `painted` among them; none without any.
+    pub(crate) fn text(&self, painted: &Painted<'_>) -> Option<Range<TextPoint>> {
+        let from = painted.leading(&self.measured).start;
+        let leading = &painted.rows[from..from + self.painted];
+        let mut read = self.rows.iter().map(StoredRow::display).map(RowSource::Read);
+        let last = read.next_back();
+        let first = leading
+            .first()
+            .map(RowSource::Painted)
+            .or_else(|| self.rows.first().map(|row| RowSource::Read(row.display())))?;
+        let last = last.or_else(|| leading.last().map(RowSource::Painted))?;
+        Some(text_between(&first, &last))
     }
 
     /// The rows it has once [`stock`](Self::stock) answered with `live`,

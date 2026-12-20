@@ -29,6 +29,7 @@
 use keepdeck_vt::{Need, RenderView, Reserve, RowStart};
 
 use super::seating::Stamp;
+use super::tinting::Laid;
 use super::{Draw, FrameRead, Row, Views};
 use crate::domain::frame::area::{row_holding, Area, Corner};
 use crate::domain::frame::shown::RowSource;
@@ -83,7 +84,7 @@ impl Row {
     /// Whether its frame waits for a corner it has no use for any more.
     pub(super) fn waits_for_gone_corner(&self) -> bool {
         let FrameRead::Waiting {
-            corner: Some(point),
+            laid: Some(Laid::Corner(point)),
             ..
         } = self.read
         else {
