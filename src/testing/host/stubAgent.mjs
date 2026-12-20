@@ -102,9 +102,9 @@ const bridge = armed ? JSON.parse(armed) : null;
 
 /** A connection to the deck's MCP socket, greeted with `token` as an injected
  * shim greets it: each line asked is answered by the next line it sends.
- * @param {string} socket @param {string | undefined} token
+ * @param {string} socket @param {string | undefined} token @param {string} [library]
  * @returns {Promise<{ ask(line: string): Promise<string>, close(): void }>} */
-function openDeck(socket, token) {
+function openDeck(socket, token, library) {
   return new Promise((resolve, reject) => {
     const connection = connect(socket);
     /** @type {{ resolve(line: string): void, reject(error: Error): void }[]} */
@@ -126,7 +126,7 @@ function openDeck(socket, token) {
     connection.on("error", fail);
     connection.on("close", () => fail(new Error("the deck closed the connection")));
     connection.on("connect", () => {
-      if (token) connection.write(`${JSON.stringify({ jsonrpc: "2.0", method: "deck/client", params: { token } })}\n`);
+      if (token) connection.write(`${JSON.stringify({ jsonrpc: "2.0", method: "deck/client", params: { token, library } })}\n`);
       resolve({
         ask: (line) =>
           new Promise((answered, failed) => {
@@ -286,9 +286,9 @@ cues.on("line", (line) => {
     const shell = [process.argv[1], "--hook", rest, String(process.pid)];
     spawn(process.execPath, shell, { detached: true, stdio: ["ignore", "inherit", "inherit"] }).unref();
   }
-  if (cue === "mcp") {
+  if (cue === "mcp" || cue === "library") {
     const [socket = "", file = "", ...line] = words;
-    void openDeck(socket, bridge?.token)
+    void openDeck(socket, bridge?.token, cue === "library" ? line.shift() : undefined)
       .then(async (deck) => {
         const answer = await deck.ask(line.join(" ")).finally(() => deck.close());
         writeFileSync(`${file}.part`, answer);

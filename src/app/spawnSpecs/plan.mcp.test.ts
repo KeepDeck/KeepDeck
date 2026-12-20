@@ -180,6 +180,25 @@ describe("MCP servers through the plan", () => {
     expect(h.seen["pane-1"].env).toContainEqual(["GH_TOKEN", "ghp_secret"]);
   });
 
+  it("keeps a file-based library reference usable after a failed launch hook", async () => {
+    mcpState.entries = [
+      { spec: { transport: "stdio", name: "keepdeck", command: "deck", args: ["--mcp-shim", "/sock", "--client", "pane"],
+        deckSocket: { path: "/sock", client: "pane" } }, env: [] },
+      { ...github, spec: { ...github.spec, shareConnection: true } },
+    ];
+    h.register({
+      ...adopting,
+      hooks: { "spawn.plan": () => { throw new Error("hook broke"); } },
+    });
+    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await settle();
+    const plan = h.seen["pane-1"];
+    expect(plan.unconnected?.cause).toBe("plan-failed");
+    expect(plan.library).toMatchObject([{ name: "github", bearerToken: GH_TOKEN[1] }]);
+    expect(plan.env).not.toContainEqual(GH_TOKEN);
+    expect(plan.mcpToken).toBeTruthy();
+  });
+
   it("no MCP servers leaves the hook input sparse — nothing to tell apart", async () => {
     // Absent, not an empty list: a hook must not have to tell "the transport
     // is off" apart from "this host is too old to say".

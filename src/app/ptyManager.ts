@@ -39,6 +39,7 @@ import { errorMessage } from "@keepdeck/plugin-api";
 /** What a pane runs — mirrors the Rust `SpawnSpec`. */
 export interface PaneSpawnSpec {
   service?: SpawnOptions["service"];
+  library?: SpawnOptions["library"];
   /** Program to run; omitted/null spawns the user's shell. */
   command?: string | null;
   /** Read once at spawn time; later changes never restart a live session. */
@@ -361,6 +362,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
       {
         command: spec.command,
         ...(spec.service && { service: spec.service }),
+        ...(spec.library && { library: spec.library }),
         args: spec.args,
         env: spec.env,
         envDefaults: spec.envDefaults,

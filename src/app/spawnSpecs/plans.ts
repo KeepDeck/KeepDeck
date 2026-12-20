@@ -18,7 +18,7 @@
  */
 import type { ResumeOrigin, UnconnectedLaunch } from "../../domain/agents";
 import type { SharedService } from "../../ipc/generated/pty/SharedService";
-import type { SpawnSecrets } from "../../ipc/session";
+import type { SpawnOptions, SpawnSecrets } from "../../ipc/session";
 
 /** Bridge protocol version this app speaks — a plain change counter over the
  * env schema AND the envelope schema.
@@ -61,6 +61,7 @@ export const EMPTY_SPAWN_CONTEXT: SpawnPlanContext = {
 
 /** What a pane's PTY spawn needs beyond the pane itself. */
 export interface SpawnPlan {
+  library?: SpawnOptions["library"];
   service?: SharedService;
   /** Program to run — the hook's word (prefilled with the detected binary;
    * `null` = the user's shell). Absent only on degraded bare plans. */

@@ -26,6 +26,7 @@ import { postbackCount } from "../postbacks";
 import { peekPaneSpawnSpec } from "./cache";
 import type { SpawnPluginAccess } from "./index";
 import type { CwdArmRequest } from "../worktrees";
+import { routeMcp } from "./routeMcp";
 
 /** The host facts this consumer needs from a spawning MCP feature. Structural
  * on purpose: the feature's richer object remains assignable without making
@@ -34,7 +35,7 @@ export interface McpAccess {
   /** Each server with what the pane's environment must carry for it — the
    * values its spec only NAMES, kept off argv by design. One entry, so that
    * dropping a server here drops its values with it. */
-  entries: { spec: McpServerSpec; env: [string, string][] }[];
+  entries: { spec: McpServerSpec; env: [string, string][]; workspace?: string }[];
 }
 
 export interface McpAccessTarget {
@@ -302,7 +303,7 @@ export async function buildPlan(
     : null;
   // The plugin renders every server it is handed — on argv, or in a file it
   // declares for the cwd: every plugin the host loads takes every arm.
-  const injected = access ? access.entries : [];
+  const { injected, library } = routeMcp(access?.entries ?? [], !!connect, !!facts.target);
   const mcpServers = injected.map((item) => item.spec);
   // Owed by every plan, the bare one included: a file-fed CLI reads its
   // servers from its cwd whatever argv it was given, and their values live
@@ -399,6 +400,9 @@ export async function buildPlan(
     // secret rides along for the same reason — the planted config names it,
     // and dropping it would resolve that pane's every call to nobody.
     const floor = await bareFloor(entry, base);
+    if (library.length && !mcpServers.some((server) => server.transport === "stdio" && server.deckSocket?.client)) {
+      throw new Error("Cannot start the MCP library without the pane's bridge.");
+    }
     // Whether it starts its CLI in YOLO is the plan's own word.
     const bareYolo = floor.yolo;
     logLaunchYolo(paneId, entry.id, "bare", base.yolo === true, bareYolo);
@@ -407,6 +411,7 @@ export async function buildPlan(
         command: entry.detect.bin,
         args: floor.args,
         env: mcpEnv,
+        ...(library.length > 0 && { library }),
         mcpToken,
         ...(bareYolo && { yolo: true }),
         // The pane runs, and the deck cannot hear or reach it: said so on
@@ -489,6 +494,7 @@ export async function buildPlan(
     plan: {
       command: output.command,
       ...(service && { service }),
+      ...(library.length > 0 && { library }),
       args: output.args,
       env,
       ...(output.envDefaults?.length ? { envDefaults: output.envDefaults } : {}),

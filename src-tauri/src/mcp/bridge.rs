@@ -108,6 +108,7 @@ fn log_refusal(peer: Option<u32>, refusal: CallerRefusal) {
 /// Managed state: replies in flight, keyed by correlation id.
 #[derive(Default)]
 pub struct McpBridge {
+    pub(crate) connections: super::connections::Connections,
     next: AtomicU64,
     pending: Mutex<HashMap<u64, SyncSender<String>>>,
 }
@@ -250,9 +251,12 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
     Arc::new(move |peer| {
         let app = app.clone();
         let mut client: Option<Secret> = None;
+        let mut library = None;
         let mut refused: HashSet<CallerRefusal> = HashSet::new();
         Box::new(move |line: &str| {
         if let Some(token) = client_token(line) {
+            library = serde_json::from_str::<serde_json::Value>(line).ok()
+                .and_then(|v| v["params"]["library"].as_str().map(str::to_owned));
             client = Some(Secret::new(token));
             return None;
         }
@@ -267,6 +271,9 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
             }
         };
         let bridge = app.state::<McpBridge>();
+        if let (Some(server), Some(token)) = (&library, &client) {
+            return tauri::async_runtime::block_on(library_reply(&bridge, token, server, line));
+        }
         if is_notification(line) {
             let request = McpRequest {
                 id: NOTIFICATION_ID,
@@ -305,6 +312,24 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
             }
         }
         })
+    })
+}
+
+async fn library_reply(bridge: &McpBridge, token: &Secret, server: &str, line: &str) -> Option<String> {
+    let Ok(mut request) = serde_json::from_str::<serde_json::Value>(line) else {
+        return Some(error_reply(line, -32700, "Invalid JSON"));
+    };
+    let Some(id) = echoable_id(request.get("id")?.clone()) else {
+        return Some(error_reply(line, -32600, "Invalid request id"));
+    };
+    let params = request.get_mut("params").map(serde_json::Value::take).unwrap_or_default();
+    let method = request["method"].as_str().unwrap_or_default();
+    if !matches!(method, "initialize" | "ping" | "tools/list" | "tools/call") {
+        return Some(error_reply(line, -32601, "Method not found"));
+    }
+    Some(match bridge.connections.request(token.expose(), server, method, params).await {
+        Ok(result) => serde_json::json!({"jsonrpc":"2.0", "id":id, "result":result}).to_string(),
+        Err(message) => error_reply(line, -32603, message),
     })
 }
 

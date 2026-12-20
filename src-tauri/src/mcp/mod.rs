@@ -10,6 +10,7 @@
 //! user's server definitions on disk and owns its own commands.
 
 pub(crate) mod bridge;
+pub(crate) mod connections;
 pub mod library;
 pub(crate) mod server;
 pub(crate) mod shim;

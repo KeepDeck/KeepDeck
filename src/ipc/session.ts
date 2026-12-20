@@ -9,6 +9,7 @@ import type { SpawnSecrets } from "./generated/pty/SpawnSecrets";
 import type { SpawnSpec } from "./generated/pty/SpawnSpec";
 import type { Stopped } from "./generated/pty/Stopped";
 import type { Released } from "./generated/terminal/Released";
+import type { McpServerBody } from "../domain/mcp";
 
 export type { SpawnSecrets, Stopped };
 
@@ -29,6 +30,7 @@ function fromWire(event: WireSessionEvent): SessionEvent {
 }
 
 export interface SpawnOptions {
+  library?: Array<McpServerBody & { name: string; workspace?: string }>;
   service?: SpawnSpec["service"];
   /** Program to run; omit/null to use the user's shell. */
   command?: string | null;
@@ -93,7 +95,9 @@ export async function openSession(
     secrets: opts.secrets ?? {},
     mode: opts.mode,
   };
-  const id = await invoke<SessionId>("pty_open", { spec, permit, owner, onEvent: channel });
+  const id = await invoke<SessionId>("pty_open", {
+    spec, permit, owner, onEvent: channel, ...(opts.library && { library: opts.library }),
+  });
   return {
     id,
     write: (data) => invoke("pty_write", { id, data: Array.from(encoder.encode(data)) }),

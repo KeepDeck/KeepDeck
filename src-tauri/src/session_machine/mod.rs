@@ -208,22 +208,45 @@ async fn launch(
 /// The spawn door for the page. A Pane session's screen is the app's
 /// terminal engine's.
 #[tauri::command]
-pub async fn pty_open(
-    sessions: tauri::State<'_, SessionMachine>,
-    lifecycle: tauri::State<'_, crate::lifecycle::Lifecycle>,
-    core: tauri::State<'_, TerminalCore>,
+pub async fn pty_open<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    library: Option<Vec<crate::mcp::connections::Definition>>,
     spec: SpawnSpec,
     permit: PermitId,
     owner: LaunchOwner,
     on_event: tauri::ipc::Channel<SessionEvent>,
 ) -> Result<SessionId, String> {
+    use tauri::Manager;
+    let sessions = app.state::<SessionMachine>();
+    let lifecycle = app.state::<crate::lifecycle::Lifecycle>();
+    let core = app.state::<TerminalCore>();
+    // The delivery callback lives exactly as long as this spawn, including
+    // failed admission, failed exec, a closed channel and normal PTY exit.
+    let lease = match library {
+        Some(entries) if !entries.is_empty() => {
+            let mcp = app.state::<crate::mcp::bridge::McpBridge>();
+            if !matches!(owner, LaunchOwner::Pane { .. }) {
+                return Err("MCP library requires a local terminal".into());
+            }
+            Some(mcp.connections.attach(
+                spec.secrets.mcp.as_deref().ok_or("Missing MCP identity")?,
+                spec.secrets.bridge.as_deref(),
+                spec.cwd.as_deref().ok_or("Missing MCP directory")?,
+                entries,
+            )?)
+        }
+        _ => None,
+    };
     open(
         &sessions,
         &lifecycle.requester(),
         permit,
         owner,
         spec,
-        move |event| on_event.send(event).is_ok(),
+        move |event| {
+            let _keep_alive = &lease;
+            on_event.send(event).is_ok()
+        },
         Arc::new(core.inner().clone()),
     )
     .await

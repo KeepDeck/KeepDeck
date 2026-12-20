@@ -360,6 +360,9 @@ export interface SpawnMcpInput {
 
 /** One locally spawned (stdio) MCP server, as the host declares it. */
 export interface McpStdioServerSpec {
+  /** Host-managed library entry. A terminal plugin can use its own authenticated
+   * deck socket, adding this server's name as params.library to deck/client. */
+  libraryToolServer?: true;
   /** The key the CLI files this server under, and the prefix its tools carry
    * (`mcp__<name>__…`); constrained to `[A-Za-z0-9_-]`. */
   name: string;

@@ -30,6 +30,7 @@ pub(crate) const CLIENT_FLAG: &str = "--client";
 /// explicitly (the client's environment may resolve a different home), and
 /// it also serves test isolation and cross-flavor connects.
 pub struct ShimMode {
+    pub library: Option<String>,
     pub socket: Option<PathBuf>,
     /// The pane secret KeepDeck minted for this spawn, when the invocation
     /// was injected rather than written by hand. Announced once on connect
@@ -61,14 +62,16 @@ pub fn shim_mode(args: impl IntoIterator<Item = String>) -> Option<ShimMode> {
                 _ => {}
             }
             let mut client = None;
+            let mut library = None;
             let mut rest = next.into_iter().chain(args);
             while let Some(arg) = rest.next() {
-                if arg == CLIENT_FLAG {
+                if arg == "--library" {
+                    library = Some(rest.next().unwrap_or_default());
+                } else if arg == CLIENT_FLAG && client.is_none() {
                     client = rest.next().filter(|value| !value.starts_with('-'));
-                    break;
                 }
             }
-            return Some(ShimMode { socket, client });
+            return Some(ShimMode { socket, client, library });
         }
     }
     None
@@ -100,13 +103,16 @@ fn bridge_secret() -> Option<String> {
 /// only writer: the opencode plugin greets the socket itself
 /// (plugins/opencode/resources/keepdeck-plugin/deck-socket.js). Both are held
 /// to `client-greeting.json`, which the reader's tests read too.
-fn greeting(client: &str) -> String {
-    serde_json::json!({
+fn greeting(client: &str, library: Option<&str>) -> String {
+    let mut greeting = serde_json::json!({
         "jsonrpc": "2.0",
         "method": "deck/client",
         "params": { "token": client },
-    })
-    .to_string()
+    });
+    if let Some(name) = library {
+        greeting["params"]["library"] = name.into();
+    }
+    greeting.to_string()
 }
 
 /// Run the pump to completion. Returns the process exit code: 0 once the
@@ -138,7 +144,7 @@ pub fn run(mode: ShimMode) -> i32 {
     // variable a whole process tree shares.
     if let Some(client) = mode.client.or_else(bridge_secret) {
         let mut stream = &socket;
-        if let Err(e) = writeln!(stream, "{}", greeting(&client)) {
+        if let Err(e) = writeln!(stream, "{}", greeting(&client, mode.library.as_deref())) {
             eprintln!("keepdeck-mcp: could not announce this pane ({e})");
         }
     }
@@ -249,7 +255,7 @@ mod tests {
         let shared: serde_json::Value = serde_json::from_str(include_str!("client-greeting.json"))
             .expect("the shared greeting parses");
         let token = shared["token"].as_str().expect("a token");
-        assert_eq!(greeting(token), shared["line"].as_str().expect("a line"));
+        assert_eq!(greeting(token, None), shared["line"].as_str().expect("a line"));
     }
 
     #[test]
