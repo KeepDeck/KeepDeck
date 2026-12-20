@@ -94,7 +94,43 @@ impl LineStore {
         }
         self.width = width;
         self.rows = total;
+        self.stale = 0;
         *trimmed = None;
         Ok(())
+    }
+
+    /// Lays the newest held block out at the store's width, before its lines
+    /// are taken back or cut at it: its rows and the store's change
+    /// together. False, with nothing changed, when memory does not hold what
+    /// that takes.
+    pub(super) fn lay_last(&mut self) -> bool {
+        let Self {
+            blocks,
+            cache,
+            width,
+            rows,
+            stale,
+            trimmed,
+            trim_shifted,
+            ..
+        } = self;
+        let alone = blocks.len() == 1;
+        let Some(block) = blocks.back_mut() else {
+            return false;
+        };
+        if block.laid == *width {
+            return true;
+        }
+        let before = block.rows;
+        let Ok(after) = block.recount(*width, cache) else {
+            return false;
+        };
+        *rows = *rows - before + after;
+        *stale -= 1;
+        // The head's trimmed rows went with its old count.
+        if alone && trimmed.take().is_some() {
+            *trim_shifted = true;
+        }
+        true
     }
 }

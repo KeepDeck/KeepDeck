@@ -145,8 +145,11 @@ pub(crate) struct LineStore {
     limit: usize,
     /// The width lines are laid out at when read.
     width: usize,
-    /// The held lines' rows at `width`.
+    /// The held blocks' rows, each at the width it is laid out at: the held
+    /// lines' rows at `width` while none is `stale`.
     rows: u64,
+    /// How many held blocks are laid out at another width than `width`.
+    stale: usize,
     /// The held lines' rows at the widths they arrived at.
     arrival: u64,
     lines: usize,
@@ -230,6 +233,8 @@ struct Pending {
     /// when the history was set aside.
     end: u64,
     cut: bool,
+    /// The first block's rows trimmed then and not subtracted yet.
+    trimmed: Option<Trimmed>,
 }
 
 /// A line taken back off the store's tail.
@@ -277,6 +282,7 @@ impl LineStore {
             limit,
             width,
             rows: 0,
+            stale: 0,
             arrival: 0,
             lines: 0,
             high: 0,
@@ -371,7 +377,7 @@ impl LineStore {
         };
         let width = *width;
         *high = (*high).max(number + 1);
-        if !blocks.back().is_some_and(|block| block.takes(number)) {
+        if !blocks.back().is_some_and(|block| block.takes(number, width)) {
             if let Some(last) = blocks.back_mut() {
                 last.close();
             }
@@ -445,6 +451,15 @@ impl LineStore {
         self.cut = true;
     }
 
+    /// The emptied oldest block leaves the held ones.
+    fn pop_oldest(&mut self) -> Block {
+        let block = self.blocks.pop_front().expect("the emptied block");
+        if block.laid != self.width {
+            self.stale -= 1;
+        }
+        block
+    }
+
     /// Whether line `number` is held.
     pub(crate) fn holds(&self, number: u64) -> bool {
         self.holding(number).is_some()
@@ -502,7 +517,7 @@ impl LineStore {
             self.lines -= 1;
             self.cut = true;
             if emptied {
-                let block = self.blocks.pop_front().expect("the emptied block");
+                let block = self.pop_oldest();
                 self.rows -= block.rows;
                 if self
                     .trimmed
@@ -527,7 +542,7 @@ impl LineStore {
         self.cut = true;
         let emptied = block.front == block.end;
         if emptied {
-            let block = self.blocks.pop_front().expect("the emptied block");
+            let block = self.pop_oldest();
             if self
                 .trimmed
                 .as_ref()
@@ -551,18 +566,19 @@ impl LineStore {
         while let Some(block) = self.blocks.pop_front() {
             self.discard(block);
         }
-        (self.rows, self.arrival, self.lines) = (0, 0, 0);
+        (self.rows, self.stale, self.arrival, self.lines) = (0, 0, 0, 0);
         self.clip = None;
         self.trimmed = None;
     }
 
-    /// Takes the newest held line back, laid out at the store's width.
+    /// Takes the newest held line back, laid out at the store's width, its
+    /// block with it; none when its body is not in memory, and it stays.
     pub(crate) fn pull(&mut self) -> Option<Pulled> {
         let newest = self.blocks.back()?;
         if !body::available(&self.cache, newest) {
             return None;
         }
-        if !self.resolve_clip() {
+        if !self.resolve_clip() || !self.lay_last() {
             return None;
         }
         let width = self.width;
@@ -893,9 +909,9 @@ impl LineStore {
             blocks: std::mem::take(&mut self.blocks),
             end,
             cut: self.cut,
+            trimmed: self.trimmed.take(),
         });
-        self.trimmed = None;
-        (self.rows, self.arrival, self.lines, self.cut) = (0, 0, 0, false);
+        (self.rows, self.stale, self.arrival, self.lines, self.cut) = (0, 0, 0, 0, false);
     }
 
     /// The frame closed: the lines stored since the history was set aside
@@ -954,7 +970,7 @@ impl LineStore {
             let (start, block) = new_starts[at];
             (block, cycle[block].front + (index - start))
         };
-        (self.rows, self.arrival, self.lines) = (0, 0, 0);
+        (self.rows, self.stale, self.arrival, self.lines) = (0, 0, 0, 0);
         let mut changed = Vec::new();
         let mut first = 0;
         let mut cursor = 0usize;
@@ -991,12 +1007,17 @@ impl LineStore {
             if last_offset - first_offset + 1 == kept.len()
                 && kept.iter().all(|(_, kept)| matches!(kept, Kept::Same))
             {
-                // One run, unchanged: the body stays.
+                // One run, unchanged: the body stays, and so does the count
+                // of its rows when no line left.
+                let counted = kept.len() == lines_len
+                    && pending
+                        .trimmed
+                        .is_none_or(|trimmed| trimmed.made != block.made);
                 block.front += first_offset;
                 block.end -= lines_len - 1 - last_offset;
                 block.trim_open();
                 block.refresh_units();
-                self.adopt(block);
+                self.adopt(block, counted);
                 continue;
             }
             self.keep_kept(block, kept, &cycle, &locate, &mut changed);
@@ -1108,7 +1129,7 @@ impl LineStore {
                         .is_some_and(|fragment| fragment.front == index)
                     {
                         let fragment = fragments.next().expect("the fragment is waiting");
-                        self.adopt(fragment);
+                        self.adopt(fragment, false);
                     }
                 }
                 Kept::From(incoming) => {
@@ -1155,27 +1176,36 @@ impl LineStore {
     }
 
     /// Takes `block`, a pending one, back as the newest held block, its
-    /// rows summed anew at the width it is laid out at.
-    fn adopt(&mut self, mut block: Block) {
+    /// rows summed anew at the width it is laid out at unless `counted`: its
+    /// sum is of the very lines it holds. A Simple one whose forms are not
+    /// in memory is laid out as wide as its longest line instead, where each
+    /// line is a row: no sum stands that was not counted.
+    fn adopt(&mut self, mut block: Block, counted: bool) {
         if let Some(last) = self.blocks.back_mut() {
             last.close();
         }
         let held = block.front..block.end;
-        block.rows = if let Some(max_cells) = block.simple_max_cells() {
-            if block.laid >= max_cells as usize {
-                (block.end - block.front) as u64
-            } else if let Some(rows) = block.counted(block.laid) {
-                rows
-            } else if let Some(shapes) = self.cache.shapes(block.made) {
-                count_shapes(shapes, block.front..block.end, block.laid)
-            } else {
-                block.rows
+        if let Some(max_cells) = block.simple_max_cells() {
+            let max_cells = max_cells as usize;
+            if block.laid >= max_cells {
+                block.rows = held.len() as u64;
+            } else if !counted {
+                match self.cache.shapes(block.made) {
+                    Some(shapes) => {
+                        block.rows = count_shapes(shapes, held.clone(), block.laid);
+                    }
+                    None => (block.laid, block.rows) = (max_cells, held.len() as u64),
+                }
             }
         } else {
-            held.clone()
+            block.rows = held
+                .clone()
                 .map(|index| u64::from(block.rows(index)))
-                .sum()
-        };
+                .sum();
+        }
+        if block.laid != self.width {
+            self.stale += 1;
+        }
         self.rows += block.rows;
         self.arrival += held
             .map(|index| u64::from(block.arrival(index)))
@@ -1253,6 +1283,17 @@ impl LineStore {
                 "the store counts {:?} for {:?}",
                 (self.rows, self.arrival, self.lines),
                 (rows, arrival, lines)
+            ));
+        }
+        let stale = self
+            .blocks
+            .iter()
+            .filter(|block| block.laid != self.width)
+            .count();
+        if stale != self.stale {
+            return Err(format!(
+                "the store counts {} blocks of another width for {stale}",
+                self.stale
             ));
         }
         if let Some(spill) = &self.spill {

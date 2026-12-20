@@ -37,10 +37,12 @@ impl Screen {
         }
         let mut ybase = self.history();
         let mut pulled = 0;
+        // What the store can give back at once: a row whose record is on disk
+        // stays there, and the screen takes an empty one.
         let store_rows = if grow_height {
             self.store
                 .as_ref()
-                .map_or(0, |store| exact_store(store.rows_at(cols)))
+                .map_or(0, |store| store.tail_rows(rows - old_rows))
         } else {
             0
         };
@@ -54,7 +56,7 @@ impl Screen {
                         // ring's history.
                         ybase -= 1;
                         pulled += 1;
-                    } else if lines <= self.y + pulled + 1 && (height_need as u64) < store_rows {
+                    } else if lines <= self.y + pulled + 1 && height_need < store_rows {
                         // One comes from the stored history, taken after the
                         // ring's rows.
                         height_need += 1;

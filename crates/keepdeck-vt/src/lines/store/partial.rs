@@ -55,7 +55,7 @@ impl LineStore {
     }
 
     pub(super) fn cut_last(&mut self, need: usize) -> Option<Cut> {
-        if need == 0 {
+        if need == 0 || !self.lay_last() {
             return None;
         }
         let width = self.width;
@@ -153,7 +153,7 @@ impl LineStore {
         self.pack_next = None;
         let index = self.blocks.back()?.end.checked_sub(1)?;
         let number = self.blocks.back()?.number(index);
-        if !body::available(&self.cache, self.blocks.back()?) {
+        if !body::available(&self.cache, self.blocks.back()?) || !self.lay_last() {
             return None;
         }
         let prefix = {

@@ -129,36 +129,56 @@ impl LineStore {
         Some(geometry_need(head))
     }
 
-    /// The held lines' rows at `width`: kept at the store's width, and at
-    /// another as its blocks are counted (`count`). While the head's trimmed
-    /// rows are unresolved, the store's width has no exact height to report.
+    /// The held lines' rows at `width`: kept at the store's width while
+    /// every block is laid out at it, and otherwise as the blocks are counted
+    /// (`count`). While the head's trimmed rows are unresolved, the width it
+    /// is laid out at has no exact height to report.
     pub(crate) fn rows_at(&self, width: usize) -> Result<u64, Need> {
-        if width == self.width {
+        if width == self.width && self.stale == 0 {
             if let Some(need) = self.trimmed_need() {
                 return Err(need);
             }
             return Ok(self.rows);
         }
         let mut rows = 0;
-        for block in &self.blocks {
-            rows += self.block_rows(block, width)?;
+        for at in 0..self.blocks.len() {
+            rows += self.block_rows(at, width)?;
         }
         Ok(rows)
     }
 
-    /// Counts the held lines' rows at `width`, another than the store's, a
-    /// block at a time — only the blocks whose lines changed since they
-    /// were last counted at it: growth, eviction and a line taken back
-    /// change them. A block keeps the count of one other width. Bodies are
-    /// read around the cache, so a count never pushes out the bodies a view
-    /// shows. A block's count is kept only after all its lines are counted.
+    /// How many rows, up to `want`, the newest held lines can be taken back
+    /// for at the store's width with what memory holds: the blocks are passed
+    /// from the newest, no more of them than that takes, until one whose body
+    /// is not in memory.
+    pub(crate) fn tail_rows(&self, want: usize) -> usize {
+        let mut rows = 0;
+        for at in (0..self.blocks.len()).rev() {
+            if rows >= want || !body::available(&self.cache, &self.blocks[at]) {
+                break;
+            }
+            let Ok(more) = self.block_rows(at, self.width) else {
+                break;
+            };
+            rows = rows.saturating_add(usize::try_from(more).unwrap_or(usize::MAX));
+        }
+        rows.min(want)
+    }
+
+    /// Counts the held lines' rows at `width`, a block at a time — only the
+    /// blocks not laid out at it whose lines changed since they were last
+    /// counted at it: growth, eviction and a line taken back change them. A
+    /// block keeps the count of one other width. Bodies are read around the
+    /// cache, so a count never pushes out the bodies a view shows. A block's
+    /// count is kept only after all its lines are counted, and stays when a
+    /// later block's record is missing.
     pub(crate) fn count(&mut self, width: usize) -> Result<(), Need> {
-        if width == self.width {
+        if width == self.width && self.stale == 0 {
             return Ok(());
         }
         for at in 0..self.blocks.len() {
             let block = &self.blocks[at];
-            if block.counted(width).is_some() {
+            if self.exact_height(at, block, width).is_some() {
                 continue;
             }
             let rows = self.count_block(block, width)?;
@@ -187,8 +207,12 @@ impl LineStore {
         Ok(lines.map(|(_, rows)| u64::from(rows)).sum())
     }
 
-    fn block_rows(&self, block: &Block, width: usize) -> Result<u64, Need> {
-        match block.known_rows(width) {
+    /// The rows at `width` of held block `at`: known without a walk, or its
+    /// lines counted, the forms or the body read around the cache only when
+    /// their layout takes them.
+    fn block_rows(&self, at: usize, width: usize) -> Result<u64, Need> {
+        let block = &self.blocks[at];
+        match self.exact_height(at, block, width) {
             Some(rows) => Ok(rows),
             None => self.count_block(block, width),
         }
@@ -277,14 +301,9 @@ impl LineStore {
         clamp: bool,
     ) -> Result<FragmentRow, Need> {
         let block = &self.blocks[at];
-        if at == 0 && width == block.laid {
-            if let Some(need) = self.trimmed_need() {
-                return Err(need);
-            }
-        }
         let start = entry(block, toward);
         if !clamp && from == start {
-            if let Some(rows) = block.known_rows(width) {
+            if let Some(rows) = self.exact_height(at, block, width) {
                 if distance >= rows {
                     return Ok(FragmentRow::Past {
                         remaining: distance - rows,
@@ -579,23 +598,18 @@ impl LineStore {
     /// `line` (its last row past them); the next held line's first row for
     /// a line not held, and `rows_at(width)` past the last.
     pub(crate) fn index_of(&self, line: u64, sub: u32, width: usize) -> Result<u64, Need> {
-        if self.blocks.front().is_some_and(|head| width == head.laid) {
-            if let Some(need) = self.trimmed_need() {
-                return Err(need);
-            }
-        }
         let id = RowId {
             line: LineNo(line),
             sub,
         };
         let mut before = 0;
-        for block in &self.blocks {
+        for (at, block) in self.blocks.iter().enumerate() {
             // A gap belongs to the first row of the next held line.
             let first = entry(block, Toward::Newer);
             if let Some(offset) = self.offset_in(block, id.max(first), width)? {
                 return Ok(before + offset);
             }
-            before += self.block_rows(block, width)?;
+            before += self.block_rows(at, width)?;
         }
         Ok(before)
     }

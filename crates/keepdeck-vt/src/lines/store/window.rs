@@ -218,7 +218,8 @@ impl LineStore {
     /// are kept, so the block crossing the requested boundary is protected
     /// entirely, and a record's older fragments are kept with any of its
     /// protected fragments. Returns the `Need` of a record whose exact
-    /// geometry is unavailable before changing the boundary.
+    /// geometry is unavailable before changing the boundary, unless its
+    /// block is yet to be laid out at the store's width (`surely_rows`).
     pub(crate) fn protected_tail(
         &self,
         width: usize,
@@ -232,7 +233,7 @@ impl LineStore {
         let mut selected = None;
         let mut crossing = false;
         for at in (0..self.blocks.len()).rev() {
-            let block_rows = self.display_rows(at, width)?;
+            let block_rows = self.surely_rows(at, width)?;
             let next = counted.saturating_add(block_rows);
             if next >= requested {
                 selected = Some(at);
@@ -258,14 +259,15 @@ impl LineStore {
         }
     }
 
-    /// The displayed rows of held block `at` at `width`, reading forms or
-    /// body through the cache only when exact layout requires them. At the
-    /// width a block is laid out at, its rows are already exact, except for a
-    /// head whose trimmed rows are still deferred.
-    fn display_rows(&self, at: usize, width: usize) -> Result<u64, Need> {
+    /// The rows of held block `at` at `width` that its lines surely take. A
+    /// block laid out at another width than the store's and not counted at
+    /// `width` is taken for a row a line, the least it can have: the tail
+    /// then reaches further than it must, and waits for no record.
+    fn surely_rows(&self, at: usize, width: usize) -> Result<u64, Need> {
         let block = &self.blocks[at];
         match self.exact_height(at, block, width) {
             Some(rows) => Ok(rows),
+            None if block.laid != self.width => Ok((block.end - block.front) as u64),
             None => self.count_block(block, width),
         }
     }

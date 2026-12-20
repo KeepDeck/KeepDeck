@@ -431,11 +431,11 @@ impl Screen {
 
     pub(crate) fn try_count(&mut self, width: usize) -> Result<(), Need> {
         if let Some(store) = &mut self.store {
+            store.count(width)?;
             if width == store.width() {
-                // count skips the store's width, even with a trimmed head.
+                // count passes blocks laid out at the store's width, even
+                // with a trimmed head.
                 store.rows_at(width)?;
-            } else {
-                store.count(width)?;
             }
         }
         Ok(())

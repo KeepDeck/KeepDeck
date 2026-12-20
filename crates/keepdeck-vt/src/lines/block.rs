@@ -759,16 +759,20 @@ impl Block {
         self.pack_skipped = false;
     }
 
-    /// The open block that takes line `number` next: open, not full, and
-    /// holding every line it was given.
-    pub(super) fn takes(&self, number: u64) -> bool {
+    /// The open block that takes line `number` next: open, not full, laid
+    /// out at `width` as the line is to be, and holding every line it was
+    /// given.
+    pub(super) fn takes(&self, number: u64, width: usize) -> bool {
         let Content::Plain { headers, body } = &self.content else {
             return false;
         };
         let Body::Open(builder) = body else {
             return false;
         };
-        !builder.is_full() && self.end == headers.len() && self.end_number() == number
+        self.laid == width
+            && !builder.is_full()
+            && self.end == headers.len()
+            && self.end_number() == number
     }
 
     /// Lines from `end` on leave an open block's builder, so it takes the

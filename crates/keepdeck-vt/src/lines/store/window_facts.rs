@@ -174,6 +174,15 @@ struct BodyBuild {
 }
 
 impl LineStore {
+    /// Whether the oldest held block is laid out at the store's width: the
+    /// protected tail counts its rows then, and takes a row a line
+    /// otherwise.
+    fn head_laid(&self) -> bool {
+        self.blocks
+            .front()
+            .is_some_and(|head| head.laid == self.width)
+    }
+
     /// Builds the cheap material-change signal for the window policy without
     /// scanning blocks, rows or lines. Cost is O(shown views).
     pub(crate) fn window_signal(&self, wipes: u64) -> WindowSignal {
@@ -224,7 +233,7 @@ impl LineStore {
         let pending_open = self.pending.is_some();
         let boundary = if pending_open {
             WindowBoundary::FrameOpen
-        } else if self.trimmed.is_some() {
+        } else if self.trimmed.is_some() && self.head_laid() {
             WindowBoundary::NotReady
         } else {
             match self.protected_tail(self.width, rows) {
