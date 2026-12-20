@@ -35,11 +35,12 @@ pub use encode::{
 };
 pub use facts::{Clipboard, Fact, ProgramStatus, PromptMark};
 pub use lines::{
-    pack, Cluster, Finished, LineNo, LineText, Need, PackJob, PackOutcome, Packed,
+    pack, Cluster, Finished, HeldPart, LineNo, LineText, Need, PackJob, PackOutcome, Packed,
     ProtectedTail, ReadAvailability, ReadFinish, ReadJob, ReadKind, ReadOutcome, Receipt,
-    Refusal, Reserve, RowId, ScanStop, Seek, SeekFrom, SeekResult, SpillJob, SpillOutcome, Toward,
-    WindowAction, WindowBody, WindowBodyState, WindowBoundary, WindowFacts, WindowLineRef,
-    WindowOutcome, WindowSignal, WindowWriteState,
+    RecordedPart, Refusal, Reserve, RowId, ScanStop, Seek, SeekFrom, SeekResult, Snapshot,
+    SnapshotLine, SnapshotPart, SpillJob, SpillOutcome, Toward, WindowAction, WindowBody,
+    WindowBodyState, WindowBoundary, WindowFacts, WindowLineRef, WindowOutcome, WindowSignal,
+    WindowWriteState,
 };
 pub use modes::{Modes, MouseEncoding, MouseProtocol, MouseTracking};
 pub use screen::{ExactHeight, ExactRows, ExactStep, ExactTarget, NoHeight, TargetRow};

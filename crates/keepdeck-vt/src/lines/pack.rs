@@ -85,6 +85,17 @@ pub(super) enum Source<'a> {
     Packed(&'a [u8]),
 }
 
+impl<'a> Source<'a> {
+    /// The body read with no cache: a packed one is unpacked for this read.
+    pub(super) fn read(self) -> Unpacked<'a> {
+        match self {
+            Source::Builder(builder) => Unpacked::Builder(builder),
+            Source::Closed(bytes) => Unpacked::Bytes(bytes),
+            Source::Packed(bytes) => Unpacked::Owned(unpack(bytes)),
+        }
+    }
+}
+
 /// A block's bytes as a read takes them: in place — the open block's
 /// builder, a closed body, a body the cache holds — or unpacked for this read
 /// alone.
@@ -183,13 +194,13 @@ impl Cache {
     /// Block `made`'s bytes for a read that cannot fill the cache: a packed
     /// body the cache does not hold is unpacked for this read.
     pub(super) fn peek<'a>(&'a self, made: u64, source: Source<'a>) -> Unpacked<'a> {
-        match source {
-            Source::Builder(builder) => Unpacked::Builder(builder),
-            Source::Closed(bytes) => Unpacked::Bytes(bytes),
-            Source::Packed(bytes) => match self.get(made) {
-                Some(bytes) => Unpacked::Bytes(bytes),
-                None => Unpacked::Owned(unpack(bytes)),
-            },
+        let cached = match source {
+            Source::Packed(_) => self.get(made),
+            _ => None,
+        };
+        match cached {
+            Some(bytes) => Unpacked::Bytes(bytes),
+            None => source.read(),
         }
     }
 

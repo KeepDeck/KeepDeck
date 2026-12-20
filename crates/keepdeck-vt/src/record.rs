@@ -64,6 +64,11 @@ impl ReadDone {
         &self.loaded
     }
 
+    /// The verified geometry section.
+    pub fn geometry(&self) -> &Geometry {
+        &self.geometry
+    }
+
     pub(crate) fn into_verified(self) -> (ReadJob, u64, u64, Box<[u8]>, Geometry) {
         let Loaded { id, base, body } = self.loaded;
         (self.job, id, base, body, self.geometry)

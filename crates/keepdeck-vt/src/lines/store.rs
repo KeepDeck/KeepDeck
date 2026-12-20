@@ -26,6 +26,7 @@ mod height;
 mod partial;
 mod read;
 mod release;
+mod snapshot;
 mod spill;
 mod width;
 mod window;

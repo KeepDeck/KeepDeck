@@ -539,7 +539,7 @@ impl Iterator for PlacedItems<'_> {
 
 /// The cell offset of each row's first cell of `line` at `width`, as `layout`
 /// gives them, without building the rows.
-fn row_starts<'a>(
+pub(super) fn row_starts<'a>(
     line: Encoded<'a>,
     prefix: LinePrefix,
     width: usize,

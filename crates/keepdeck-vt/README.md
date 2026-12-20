@@ -36,8 +36,9 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   `wipes` to count the times ED3 or RIS wiped the history, which tells a
   line they took from one the limit evicted;
   `scan` the history's lines as text, from a line toward older or newer
-  ones; `show` the rows a view of a width shows, so the history keeps them
-  unpacked — one window a view, until the frame closes or `forget_view`
+  ones; `snapshot` a range of the lines as they stand, to read apart from
+  the emulator; `show` the rows a view of a width shows, so the history
+  keeps them unpacked — one window a view, until the frame closes or `forget_view`
   says the view is gone for good; `take_pack_job`
   for a closed block of the history to `pack` on
   any thread, and `install_packed` for the result; `modes` to encode input

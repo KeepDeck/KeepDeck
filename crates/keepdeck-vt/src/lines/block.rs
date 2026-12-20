@@ -7,6 +7,7 @@ use std::sync::Arc;
 use super::line::{rows_at, Encoded, LineHeader, LinePrefix, Palette, Shape};
 use super::numbers::read_u32;
 use super::pack::{Cache, PackJob, Packed, Source};
+use super::snapshot::HeldPart;
 use super::GeometryLine;
 use super::{Descriptor, Need, Reserve};
 use crate::Row;
@@ -288,11 +289,38 @@ impl Block {
         }
     }
 
-    pub(super) fn recorded_reserve(&self) -> Option<Reserve> {
+    /// The accepted record this block is a fragment of.
+    pub(super) fn recorded(&self) -> Option<Recorded> {
         match &self.content {
-            Content::Recorded { index, .. } => Some(index.recorded.reserve),
+            Content::Recorded { index, .. } => Some(index.recorded),
             Content::Plain { .. } => None,
         }
+    }
+
+    pub(super) fn recorded_reserve(&self) -> Option<Reserve> {
+        self.recorded().map(|recorded| recorded.reserve)
+    }
+
+    /// Held lines `places` of this block, which has no record, to read apart
+    /// from it, the last up to cell `clip` when it is told: they share its
+    /// closed body, and take a copy of their own from its open one, which
+    /// goes on changing.
+    pub(super) fn held_part(&self, places: Range<usize>, clip: Option<u32>) -> HeldPart {
+        let Content::Plain { headers, body } = &self.content else {
+            unreachable!("a recorded block's lines are read from its record");
+        };
+        let shapes = headers[places.clone()].iter().map(LineHeader::shape).collect();
+        let first = places.start;
+        let (base, places, body) = match body {
+            Body::Open(builder) => (
+                self.number(first),
+                0..places.len(),
+                Body::Open(Box::new(builder.text_of(places))),
+            ),
+            Body::Closed(bytes) => (self.base, places, Body::Closed(Arc::clone(bytes))),
+            Body::Packed(packed) => (self.base, places, Body::Packed(Arc::clone(packed))),
+        };
+        HeldPart::stored(base, places, clip, shapes, body)
     }
 
     fn packed_plain(&self) -> Option<(&[LineHeader], &Arc<Packed>)> {

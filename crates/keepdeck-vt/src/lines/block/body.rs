@@ -7,6 +7,7 @@
 //! then the text, the runs and the layout.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use super::super::line::{
@@ -15,6 +16,7 @@ use super::super::line::{
 use super::super::numbers::read_u32_verified;
 use super::super::pack::{Packed, Source};
 use super::{Input, Sections, BLOCK_LINES, BLOCK_TEXT, ENDS_LINE_LEN, HEAD};
+use crate::Row;
 
 #[cfg(test)]
 pub(super) mod memory;
@@ -48,10 +50,10 @@ impl Builder {
             text,
             runs,
             layout: layout_bytes,
-            ends,
             palette,
             offsets,
             ids,
+            ..
         } = self;
         let mut intern = |style: &[u8]| {
             if let Some(&id) = ids.get(style) {
@@ -101,10 +103,45 @@ impl Builder {
                 prefix.header
             }
         };
-        for end in [text.len(), runs.len(), layout_bytes.len()] {
-            ends.extend_from_slice(&(end as u32).to_le_bytes());
-        }
+        self.end_line();
         header
+    }
+
+    /// The bytes added since the line before are the next line's.
+    fn end_line(&mut self) {
+        for end in [self.text.len(), self.runs.len(), self.layout.len()] {
+            self.ends.extend_from_slice(&(end as u32).to_le_bytes());
+        }
+    }
+
+    /// Encodes the logical line `rows` as the next line without its styles:
+    /// its text and where its cells stand.
+    pub(in crate::lines) fn push_text(&mut self, rows: &[Row]) -> Shape {
+        let header = encode(
+            rows,
+            Sink {
+                text: &mut self.text,
+                runs: &mut self.runs,
+                layout: &mut self.layout,
+            },
+            None,
+        );
+        self.end_line();
+        header.shape()
+    }
+
+    /// A copy of lines `lines` alone, the first its line 0, without their
+    /// styles.
+    pub(in crate::lines) fn text_of(&self, lines: Range<usize>) -> Self {
+        let view = self.view();
+        let mut copy = Self::default();
+        for index in lines {
+            let line = view.line(index);
+            copy.text.extend_from_slice(line.text.as_bytes());
+            copy.layout.extend_from_slice(line.layout);
+            copy.end_line();
+        }
+        copy
     }
 
     pub(in crate::lines) fn lines(&self) -> usize {

@@ -11,15 +11,16 @@ use std::ops::{ControlFlow, Range, RangeInclusive};
 
 use super::{exact_store, Screen};
 use crate::lines::{
-    given_len, Closed, Finished, LineStore, LineText, Need, ProtectedTail, Pulled, ReadAvailability,
-    ReadJob, ReadKind, ReadFinish, ReadOutcome, Receipt, Refusal, Reserve, Scratch, SpillJob,
-    SpillOutcome, WindowAction, WindowBoundary, WindowFacts, WindowOutcome, WindowSignal,
-    WindowWriteState, PIECE,
+    given_len, Closed, Finished, HeldPart, LineStore, LineText, Need, ProtectedTail, Pulled,
+    ReadAvailability, ReadJob, ReadKind, ReadFinish, ReadOutcome, Receipt, Refusal, Reserve,
+    Scratch, SpillJob, SpillOutcome, WindowAction, WindowBoundary, WindowFacts, WindowOutcome,
+    WindowSignal, WindowWriteState, PIECE,
 };
 use crate::record::{GeometryDone, ReadDone};
 use crate::{
     Cell, DisplayRow, DisplayRows, DisplayStop, LineNo, PackJob, PackOutcome, Packed, Row, RowId,
-    RowStart, ScanStop, ScrollExtent, Seek, SeekFrom, SeekResult, ShowError, ShownRow, Toward,
+    RowStart, ScanStop, ScrollExtent, Seek, SeekFrom, SeekResult, ShowError, ShownRow, Snapshot,
+    SnapshotPart, Toward,
 };
 
 /// The rows a line pulled back for a resize counts against the limit, by
@@ -1132,13 +1133,7 @@ impl Screen {
         toward: Toward,
         visit: &mut dyn FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
     ) -> ControlFlow<ScanStop> {
-        let mut lines: Vec<(LineNo, Range<usize>)> = Vec::new();
-        for (at, (id, _)) in self.ring_ids().enumerate() {
-            match lines.last_mut() {
-                Some((line, rows)) if *line == id.line => rows.end = at + 1,
-                _ => lines.push((id.line, at..at + 1)),
-            }
-        }
+        let lines = self.ring_lines();
         let mut scratch = Scratch::default();
         let Screen { store, ring, .. } = self;
         match toward {
@@ -1160,6 +1155,40 @@ impl Screen {
                 }
             }
         }
+    }
+
+    /// The held lines numbered in `lines`, as they stand now, to read apart
+    /// from the screen: the history's (`LineStore::snapshot`), then a copy of
+    /// the ring's, with the cells their rows start at.
+    pub(crate) fn snapshot(&mut self, lines: Range<u64>) -> Snapshot {
+        let mut parts = Vec::new();
+        if let Some(store) = &self.store {
+            store.snapshot(lines.clone(), &mut parts);
+        }
+        let mut ring = self.ring_lines();
+        ring.retain(|(line, _)| lines.contains(&line.0));
+        if let Some(&(first, _)) = ring.first() {
+            let starts: Vec<u32> = self.ring_ids().map(|(_, start)| start).collect();
+            let rows: &[Row] = self.ring.lines.make_contiguous();
+            parts.push(SnapshotPart::Held(HeldPart::screen(
+                first,
+                ring.into_iter()
+                    .map(|(_, at)| (&rows[at.clone()], &starts[at])),
+            )));
+        }
+        Snapshot::new(parts)
+    }
+
+    /// The ring's lines, each with the range of its rows.
+    fn ring_lines(&self) -> Vec<(LineNo, Range<usize>)> {
+        let mut lines: Vec<(LineNo, Range<usize>)> = Vec::new();
+        for (at, (id, _)) in self.ring_ids().enumerate() {
+            match lines.last_mut() {
+                Some((line, rows)) if *line == id.line => rows.end = at + 1,
+                _ => lines.push((id.line, at..at + 1)),
+            }
+        }
+        lines
     }
 
     /// Visits the ring's `lines`, each its rows' range, with their texts.

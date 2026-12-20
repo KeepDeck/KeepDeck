@@ -24,8 +24,8 @@ use crate::{
     Changes, Colors, CursorShape, CursorState, Fact, Finished, LineNo, LineText, Modes, MouseEvent,
     Need, PackJob, PackOutcome, Packed, Palette, ProtectedTail, ReadAvailability, ReadFinish,
     ReadJob, ReadKind, ReadOutcome, Receipt, Refusal, RenderView, Reserve, RowId, ScanStop,
-    ShowError, SpillJob, SpillOutcome, Toward, Wheel, WindowAction, WindowFacts, WindowOutcome,
-    WindowSignal,
+    ShowError, Snapshot, SpillJob, SpillOutcome, Toward, Wheel, WindowAction, WindowFacts,
+    WindowOutcome, WindowSignal,
 };
 
 /// What the emulator starts with.
@@ -405,6 +405,20 @@ impl VtEmulator {
             .buffers
             .active_mut()
             .try_scan(from, toward, &mut visit)
+    }
+
+    /// The shown buffer's held lines from `from` to `last`, or to its newest
+    /// with none told, as they stand now: whole lines, to read apart from the
+    /// emulator and on any thread, whatever comes after. A line not held is
+    /// passed over, as [`try_scan`](Self::try_scan) passes it, and so are
+    /// those an open frame set aside.
+    ///
+    /// Nothing is read or unpacked for it. Lines of an accepted record come as
+    /// the record's name alone; a closed block's text is shared, and stays in
+    /// memory until its part is dropped; what still changes is copied.
+    pub fn snapshot(&mut self, from: LineNo, last: Option<LineNo>) -> Snapshot {
+        let end = last.map_or(u64::MAX, |last| last.0.saturating_add(1));
+        self.state.buffers.active_mut().snapshot(from.0..end)
     }
 
     /// View `view` — any number the caller keeps for it — `width` wide (as

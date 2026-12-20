@@ -6,7 +6,8 @@
 //! program's reprint is matched to the lines it erased (`reconcile`). A
 //! closed block no view's window shows — one window a view, until the
 //! frame closes — is compressed on the caller's thread and read back
-//! through a small cache (`pack`).
+//! through a small cache (`pack`). A range of lines is taken as it stands to
+//! be read apart from the store (`snapshot`).
 
 mod block;
 mod descriptor;
@@ -14,6 +15,7 @@ mod line;
 mod numbers;
 mod pack;
 mod reconcile;
+mod snapshot;
 mod store;
 mod style;
 
@@ -33,6 +35,7 @@ pub use line::WIDE_BIT;
 pub(crate) use line::{given_len, wrapped_len, Scratch};
 pub use line::{Cluster, GeometryLine, LineText};
 pub use pack::{pack, PackJob, PackOutcome, Packed};
+pub use snapshot::{HeldPart, RecordedPart, Snapshot, SnapshotLine, SnapshotPart};
 pub(crate) use store::{
     Closed, CountedLines, HeightStep, HeightWalk, IndexedRow, LineStore, Pulled,
 };
