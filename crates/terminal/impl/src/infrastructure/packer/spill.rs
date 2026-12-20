@@ -65,6 +65,12 @@ impl SpillDirs {
         }
     }
 
+    /// How many bytes the files of every directory take on the disk, as the
+    /// quota counts them.
+    pub(super) fn used_bytes(&self) -> u64 {
+        self.quota.used_bytes()
+    }
+
     /// Writes `prepared` into `sender`'s directory, creating it on the first
     /// write. A pair already closing, retained or closed never opens again.
     /// A leftover whose cleanup failed is already registered by the owner

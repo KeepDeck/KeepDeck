@@ -14,11 +14,15 @@
 //! The lines of a copy are read here too, a portion a job, its records from
 //! disk as any other read takes them, and whoever makes the copy hears of a
 //! job that panics as well.
+//! Every file is written and removed on this one thread, so it is also where
+//! a terminal whose write failed waits to hear that another freed room on the
+//! disk: no release can slip between its refusal and its wait.
 
 mod budget;
 mod queue;
 mod spill;
 
+use std::collections::BTreeMap;
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -65,7 +69,11 @@ struct WriteWork {
     job: SpillJob,
     reservation: Reserved,
     reply: Box<dyn FnOnce(SpillWriteResult) + Send>,
+    freed: RoomFreed,
 }
+
+/// Tells one terminal that another one's files went off the disk.
+type RoomFreed = Box<dyn FnOnce() + Send>;
 
 struct RemoveWork {
     reserve: Reserve,
@@ -185,6 +193,9 @@ struct Worker {
     queue: Arc<Queue<Job>>,
     history: Option<PathBuf>,
     spill: SpillDirs,
+    /// The open terminals whose last write failed, each told once when
+    /// another frees room.
+    waiting: BTreeMap<PackingSender, RoomFreed>,
 }
 
 impl Worker {
@@ -214,9 +225,27 @@ impl Worker {
                         self.history = Some(path);
                     }
                 }
-                QueueEvent::Close(sender) => self.spill.close(sender),
+                QueueEvent::Close(sender) => {
+                    self.waiting.remove(&sender);
+                    self.freeing(sender, |worker| worker.spill.close(sender));
+                }
             }
         }
+    }
+
+    /// Does `work`, for `sender`. If files are off the disk after it, whoever
+    /// else waits for room is told, and waits no more until its next write
+    /// fails; `sender` hears of its own files by their results.
+    fn freeing<T>(&mut self, sender: PackingSender, work: impl FnOnce(&mut Self) -> T) -> T {
+        let used = self.spill.used_bytes();
+        let done = work(self);
+        if self.spill.used_bytes() < used {
+            self.waiting.remove(&sender);
+            for freed in std::mem::take(&mut self.waiting).into_values() {
+                freed();
+            }
+        }
+        done
     }
 
     fn write(&mut self, work: WriteWork) {
@@ -224,6 +253,7 @@ impl Worker {
             job,
             reservation,
             reply,
+            freed,
         } = work;
         let reserve = job.reserve();
         let sender = sender_for(reserve);
@@ -241,6 +271,14 @@ impl Worker {
             Ok(outcome) => outcome,
             Err(_) => SpillWriteOutcome::Panicked,
         };
+        match &outcome {
+            SpillWriteOutcome::Written(_)
+            | SpillWriteOutcome::Refused(_)
+            | SpillWriteOutcome::Failed(WriteError::Closed) => self.waiting.remove(&sender),
+            SpillWriteOutcome::Failed(_) | SpillWriteOutcome::Panicked => {
+                self.waiting.insert(sender, freed)
+            }
+        };
         reply(SpillWriteResult {
             sender,
             job,
@@ -252,13 +290,15 @@ impl Worker {
     fn remove(&mut self, work: RemoveWork) {
         let RemoveWork { reserve, reply } = work;
         let sender = sender_for(reserve);
-        let outcome =
-            match panic::catch_unwind(AssertUnwindSafe(|| self.spill.remove(sender, reserve))) {
-                Ok(outcome) => outcome,
-                Err(_) => Err(crate::infrastructure::spill_file::Error::Io(
-                    io::Error::new(io::ErrorKind::Other, "spill removal worker panicked"),
-                )),
-            };
+        let outcome = self.freeing(sender, |worker| {
+            panic::catch_unwind(AssertUnwindSafe(|| worker.spill.remove(sender, reserve)))
+                .unwrap_or_else(|_| {
+                    Err(SpillError::Io(io::Error::new(
+                        io::ErrorKind::Other,
+                        "spill removal worker panicked",
+                    )))
+                })
+        });
         reply(SpillRemoveResult {
             sender,
             reserve,
@@ -320,15 +360,17 @@ impl Worker {
     ) {
         let reserve = job.reserve();
         let sender = sender_for(reserve);
-        let read = panic::catch_unwind(AssertUnwindSafe(|| self.read_job(sender, kind, job)));
-        let (data, removal) = match read {
-            Ok(outcome) => outcome,
-            Err(_) => (Err(SpillReadFailure::Panicked), Ok(Removal::NotRequested)),
-        };
-        let _ = panic::catch_unwind(AssertUnwindSafe(|| {
-            self.spill.operation_done(sender, reserve, &removal);
-        }));
-        (data, removal)
+        self.freeing(sender, |worker| {
+            let read = panic::catch_unwind(AssertUnwindSafe(|| worker.read_job(sender, kind, job)));
+            let (data, removal) = match read {
+                Ok(outcome) => outcome,
+                Err(_) => (Err(SpillReadFailure::Panicked), Ok(Removal::NotRequested)),
+            };
+            let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+                worker.spill.operation_done(sender, reserve, &removal);
+            }));
+            (data, removal)
+        })
     }
 
     fn read_job(
@@ -429,6 +471,7 @@ impl Packer {
             queue: Arc::clone(&queue),
             history: None,
             spill,
+            waiting: BTreeMap::new(),
         };
         let thread = thread::Builder::new()
             .name("keepdeck-terminal-history-packer".into())
@@ -548,13 +591,17 @@ impl Packer {
     /// its original job, outcome and reservation token back to `reply`. The
     /// worker does not finish VT; the owner applies the outcome (or cancels
     /// the original job) and releases the token. If the receiver is gone the
-    /// result is dropped once, releasing the reservation exactly once.
+    /// result is dropped once, releasing the reservation exactly once. When
+    /// the write failed, `freed` is called after `reply`, at most once: when
+    /// another terminal's files go off the disk before this one's next write
+    /// ends or it closes.
     #[allow(dead_code)]
     pub(crate) fn write_spill(
         &self,
         job: SpillJob,
         reservation: Reserved,
         reply: impl FnOnce(SpillWriteResult) + Send + 'static,
+        freed: impl FnOnce() + Send + 'static,
     ) -> bool {
         self.submit(
             Priority::Background,
@@ -562,6 +609,7 @@ impl Packer {
                 job,
                 reservation,
                 reply: Box::new(reply),
+                freed: Box::new(freed),
             }),
         )
     }

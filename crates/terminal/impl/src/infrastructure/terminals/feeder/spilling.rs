@@ -260,10 +260,17 @@ impl Feeder {
                 if target.is_some() {
                     self.window.clear_write_wait();
                 }
-                let inbox = self.inbox.clone();
-                let sent = self.packer.write_spill(job, token, move |result| {
-                    let _ = inbox.send(Inbound::SpillWritten(result));
-                });
+                let (written, freed) = (self.inbox.clone(), self.inbox.clone());
+                let sent = self.packer.write_spill(
+                    job,
+                    token,
+                    move |result| {
+                        let _ = written.send(Inbound::SpillWritten(result));
+                    },
+                    move || {
+                        let _ = freed.send(Inbound::RoomFreed);
+                    },
+                );
                 if sent {
                     None
                 } else {
@@ -376,6 +383,13 @@ impl Feeder {
         if !self.spill_resumed(Event::RemovalResult { reserve, outcome }) {
             self.window_delay_changed();
         }
+        Flow::On
+    }
+
+    /// Another terminal freed room on the disk: writing paused for want of it
+    /// is tried again, with no output to wait for.
+    pub(super) fn spill_room_freed(&mut self) -> Flow {
+        self.spill_resumed(Event::RoomFreed);
         Flow::On
     }
 

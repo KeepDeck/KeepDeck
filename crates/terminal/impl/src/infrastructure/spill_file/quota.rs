@@ -138,7 +138,6 @@ impl Quota {
     }
 
     /// Committed bytes currently accounted to the instance.
-    #[allow(dead_code)]
     pub(crate) fn used_bytes(&self) -> u64 {
         self.lock().used
     }

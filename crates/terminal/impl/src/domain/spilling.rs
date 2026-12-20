@@ -26,7 +26,7 @@
 //! failed is tried once more, after [`REMOVAL_RETRY`]; when that fails too, or
 //! trying again is no use, the record is stuck: its file still takes its
 //! space, nobody waits for it, and only a confirmation, however late, ends
-//! that. A closed generation tries nothing again: its directory's closing
+//! that; it is asked for again only as another terminal frees room. A closed generation tries nothing again: its directory's closing
 //! removes what is left.
 //!
 //! A read result's independent removal outcome is accounted once before any
@@ -41,6 +41,13 @@
 //! Space is reported released only by a confirmed removal, once per tracked
 //! record, and coalesced into one deferred signal while a write is active. A
 //! retryable failure consumes that signal once; success or closing clears it.
+//!
+//! The quota and the disk are shared, so another terminal's confirmed removal
+//! may end a pause for want of room here too ([`Event::RoomFreed`]), and only
+//! such a pause: the write is tried again first, for what it lacks now. It
+//! says nothing of this terminal's own files. But if the quota still refuses,
+//! those stuck are tried once more, once for that signal however many came
+//! meanwhile: whatever kept them may have passed as well.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -194,8 +201,8 @@ pub enum Event {
     },
     /// The generation or its worker stopped accepting work.
     Closed,
-    /// A confirmed removal released stored space.
-    SpaceReleased,
+    /// Another terminal's files were confirmed off the disk.
+    RoomFreed,
     /// A history cleanup/clear fact occurred.
     Cleaned,
     /// The last held fragment carrying this record left the history, and
@@ -246,8 +253,8 @@ pub enum Effect {
     /// Remove any waiting write-budget request.
     Withdraw,
     /// Send one remove command for this tracked record: its removal, the one
-    /// more try after it failed, or the protocol repeat after a read
-    /// confirmation.
+    /// more try after it failed or after another terminal freed room, or the
+    /// protocol repeat after a read confirmation.
     Remove { reserve: Reserve },
 }
 
@@ -263,7 +270,8 @@ enum Record {
     Failed { round: u64 },
     /// Tried once more, not yet confirmed.
     Retrying,
-    /// Not removed, and not tried again: its file still takes its space.
+    /// Not removed, and not tried again but after [`Event::RoomFreed`]: its
+    /// file still takes its space.
     Stuck,
 }
 
@@ -570,6 +578,9 @@ pub struct Spilling {
     /// At least one confirmed removal released space while a write attempt
     /// was active; coalesced until that attempt ends.
     space_released: bool,
+    /// Another terminal freed room while records here were stuck: they are
+    /// tried once more if the quota refuses the next write.
+    unstick: bool,
     /// Whether window policy scheduling owns attempts instead of the
     /// legacy external keep-depth trigger.
     window: bool,
@@ -595,6 +606,7 @@ impl Spilling {
             round: 0,
             retry_due: false,
             space_released: false,
+            unstick: false,
             window: false,
             target: None,
         }
@@ -612,7 +624,7 @@ impl Spilling {
     }
 
     /// Whether a record that left the history keeps its space on the disk: it
-    /// could not be removed, and is not tried again.
+    /// could not be removed, and is not tried again by itself.
     pub fn stuck(&self) -> bool {
         self.stuck > 0
     }
@@ -774,6 +786,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             {
                 if active == attempt {
                     next.space_released = false;
+                    next.unstick = false;
                     if accepted {
                         next.put(reserve, Some(Record::Stored));
                     } else if next.put(reserve, Some(Record::Removing)).is_none() {
@@ -829,14 +842,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                             _ if released => {
                                 next.phase = Phase::Idle;
                             }
-                            _ => {
-                                next.space_released = false;
-                                next.phase = Phase::Paused {
-                                    keep,
-                                    stop: failure.stop(),
-                                    rested: false,
-                                };
-                            }
+                            _ => pause(&mut next, keep, failure.stop(), &mut effects),
                         }
                     } else {
                         match failure {
@@ -853,11 +859,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                                     next.space_released = false;
                                     begin(&mut next, keep, true, &mut effects);
                                 } else {
-                                    next.phase = Phase::Paused {
-                                        keep,
-                                        stop: failure.stop(),
-                                        rested: false,
-                                    };
+                                    pause(&mut next, keep, failure.stop(), &mut effects);
                                 }
                             }
                         }
@@ -873,7 +875,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             next.phase = Phase::Closed;
             next.target = None;
         }
-        Event::SpaceReleased => emit_space_released(&mut next, &mut effects),
+        Event::RoomFreed => room_freed(&mut next, &mut effects),
         Event::Cleaned => resume(&mut next, &mut effects),
         Event::Output => {
             if matches!(next.phase, Phase::Paused { rested: true, .. }) {
@@ -928,6 +930,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
     let changed = next.next_id != state.next_id
         || next.phase != state.phase
         || next.space_released != state.space_released
+        || next.unstick != state.unstick
         || next.window != state.window
         || next.target != state.target
         || next.round != state.round
@@ -1000,6 +1003,43 @@ fn retry_removals(next: &mut Spilling, effects: &mut Vec<Effect>) {
     if later {
         next.begin_round();
     }
+}
+
+/// Writing pauses for `stop`. If that is the quota, and another terminal freed
+/// room since records here got stuck, each of them is tried once more.
+fn pause(next: &mut Spilling, keep: usize, stop: Stop, effects: &mut Vec<Effect>) {
+    next.phase = Phase::Paused {
+        keep,
+        stop,
+        rested: false,
+    };
+    if !matches!(stop, Stop::Quota { .. }) || !std::mem::take(&mut next.unstick) {
+        return;
+    }
+    for (reserve, record) in next.records.entries() {
+        if record == Record::Stuck {
+            next.put(reserve, Some(Record::Retrying));
+            effects.push(Effect::Remove { reserve });
+        }
+    }
+}
+
+/// Another terminal freed room: a pause for want of it ends, as a release of
+/// this terminal's own would end it, and the stuck records may be tried again
+/// if that is not enough. A pause for any other reason stays.
+fn room_freed(next: &mut Spilling, effects: &mut Vec<Effect>) {
+    if next.phase == Phase::Closed {
+        return;
+    }
+    next.unstick = next.stuck();
+    if let Phase::Paused {
+        stop: Stop::Refused | Stop::Failed,
+        ..
+    } = next.phase
+    {
+        return;
+    }
+    emit_space_released(next, effects);
 }
 
 /// The only place a confirmed release reaches the write phase: a pause

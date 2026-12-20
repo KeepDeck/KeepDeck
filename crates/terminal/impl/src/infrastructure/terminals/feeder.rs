@@ -149,6 +149,9 @@ pub(super) enum Inbound {
     SpillWritten(SpillWriteResult),
     /// The worker finished a spill removal attempt with this result.
     SpillRemoved(SpillRemoveResult),
+    /// Another terminal's history files went off the disk, after the last
+    /// write of this one's failed.
+    RoomFreed,
     /// The history limit changed.
     HistoryLimit(usize),
     /// Internal coalesced window-policy continuation, posted to this
@@ -549,6 +552,7 @@ impl Feeder {
             Inbound::Spill(keep) => self.spill_request(keep),
             Inbound::SpillWritten(result) => self.spill_written(result),
             Inbound::SpillRemoved(result) => self.spill_removed(result),
+            Inbound::RoomFreed => self.spill_room_freed(),
             Inbound::HistoryLimit(rows) => {
                 let Some(screen) = &mut self.screen else {
                     return Flow::On;
