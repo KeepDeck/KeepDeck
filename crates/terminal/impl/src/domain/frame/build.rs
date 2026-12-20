@@ -5,15 +5,15 @@
 //! laid over the cells at the cursor, and where the scrollbar's thumb stands.
 
 use std::iter;
-use std::ops::{Range, RangeInclusive};
+use std::ops::Range;
 
 use keepdeck_vt::{
-    clusters, Cell, CellFlags, Colors, CursorShape as VtCursorShape, DisplayRow, LineNo, RenderView,
-    RowId, ScrollExtent, SeekFrom, SeekResult, TermColor, UnderlineStyle as VtUnderline,
+    clusters, Cell, CellFlags, Colors, CursorShape as VtCursorShape, DisplayRow, RenderView, RowId,
+    ScrollExtent, SeekFrom, SeekResult, TermColor, UnderlineStyle as VtUnderline,
 };
 
 use super::contrast::readable;
-use super::shown::{Placement, Plan};
+use super::shown::{Placement, Plan, RowSource};
 use super::{
     Bar, Caret, CellStyle, CellText, CellWidth, CursorLook, CursorShape, Frame, FrameBar,
     FrameCell, FrameCursor, FrameGlide, FrameRow, FrameSpan, Highlight, HighlightKind, Overlay,
@@ -51,10 +51,12 @@ pub fn build(
     let shown = Indexed::of(&screen, viewport, rows);
     let display: Vec<_> = screen
         .rows(shown.start..shown.end)
-        .map(|row| DisplayRow {
-            id: row.id,
-            start: row.start,
-            row: row.row,
+        .map(|row| {
+            RowSource::Read(DisplayRow {
+                id: row.id,
+                start: row.start,
+                row: row.row,
+            })
         })
         .collect();
     prepare_range(&screen, shown, rows, &display, theme, overlay)
@@ -77,9 +79,9 @@ impl Prepared {
         self.built.frame.rows.iter().map(|row| row.id)
     }
 
-    pub(crate) fn lines(&self) -> Option<RangeInclusive<LineNo>> {
-        let rows = &self.built.frame.rows;
-        Some(rows.first()?.id.line..=rows.last()?.id.line)
+    /// The text its rows show.
+    pub(crate) fn text(&self) -> Option<Range<TextPoint>> {
+        text_of(&self.built.frame.rows, &self.starts)
     }
 
     /// Search produces linear hits. Lay them under the existing overlays,
@@ -103,12 +105,23 @@ impl Prepared {
     }
 }
 
+/// The text `rows` show, each from its place of `starts` in its line.
+pub(crate) fn text_of(rows: &[FrameRow], starts: &[u32]) -> Option<Range<TextPoint>> {
+    let point = |row: &FrameRow, col| TextPoint {
+        line: row.id.line,
+        col,
+    };
+    let (first, last) = (rows.first()?, rows.last()?);
+    let end = starts.last()?.saturating_add(last.cells.len() as u32);
+    Some(point(first, *starts.first()?)..point(last, end))
+}
+
 /// Paint the display rows of a whole frame, standing at `placement`.
 pub(crate) fn prepare(
     screen: &RenderView<'_>,
     placement: Placement,
     rows: usize,
-    display: &[DisplayRow<'_>],
+    display: &[RowSource<'_>],
     theme: &TerminalTheme,
     overlay: &Overlay<'_>,
 ) -> Prepared {
@@ -120,7 +133,7 @@ fn prepare_range(
     screen: &RenderView<'_>,
     shown: Indexed,
     rows: usize,
-    display: &[DisplayRow<'_>],
+    display: &[RowSource<'_>],
     theme: &TerminalTheme,
     overlay: &Overlay<'_>,
 ) -> Prepared {
@@ -168,7 +181,7 @@ struct Paint<'a> {
 }
 
 fn paint_rows(
-    display: &[DisplayRow<'_>],
+    display: &[RowSource<'_>],
     paint: Paint<'_>,
     theme: &TerminalTheme,
     overlay: &Overlay<'_>,
@@ -197,17 +210,23 @@ fn paint_rows(
         .iter()
         .enumerate()
         .map(|(index, shown)| {
-            starts.push(shown.start);
-            let under_block = covered(block, to_u16(index));
+            starts.push(shown.start());
+            let cells = match shown {
+                // The cursor and the text composed at it stand on the live
+                // screen alone: nothing is laid over the history's cells.
+                RowSource::Painted { row, .. } => row.cells.clone(),
+                RowSource::Read(read) => {
+                    let under_block = covered(block, to_u16(index));
+                    let under_block = |col| under_block.contains(&to_u16(col));
+                    let cells = read.row.cells().iter().enumerate();
+                    cells
+                        .map(|(col, cell)| frame_cell(cell, colors, under_block(col)))
+                        .collect()
+                }
+            };
             FrameRow {
-                id: shown.id,
-                cells: shown
-                    .row
-                    .cells()
-                    .iter()
-                    .enumerate()
-                    .map(|(col, cell)| frame_cell(cell, colors, under_block.contains(&to_u16(col))))
-                    .collect(),
+                id: shown.id(),
+                cells,
             }
         })
         .collect();
@@ -329,11 +348,11 @@ impl Indexed {
     /// estimate, held to the track's end while the view is at the bottom.
     fn read(
         screen: &RenderView<'_>,
-        display: &[DisplayRow<'_>],
+        display: &[RowSource<'_>],
         placement: Placement,
         rows: usize,
     ) -> Self {
-        let Some(first) = display.first().map(|row| row.id) else {
+        let Some(first) = display.first().map(RowSource::id) else {
             return Self::placed(0..0, ScrollExtent { above: 0, held: 0 }, placement);
         };
         let start = screen.index_of(first);
@@ -392,9 +411,9 @@ impl Cursor {
         })
     }
 
-    fn at(self, display: &[DisplayRow<'_>]) -> Option<Caret> {
-        let row = display.binary_search_by_key(&self.id, |row| row.id).ok()?;
-        (self.col < display[row].row.cells().len()).then(|| Caret {
+    fn at(self, display: &[RowSource<'_>]) -> Option<Caret> {
+        let row = display.binary_search_by_key(&self.id, RowSource::id).ok()?;
+        (self.col < display[row].cols()).then(|| Caret {
             row: to_u16(row),
             col: to_u16(self.col),
         })
@@ -408,7 +427,7 @@ impl Cursor {
 /// phase — and hollow in a view without; two columns wide on a wide
 /// character, in the screen's cursor colour.
 fn cursor(
-    display: &[DisplayRow<'_>],
+    display: &[RowSource<'_>],
     at: Caret,
     look: CursorLook,
     program: VtCursorShape,
@@ -420,9 +439,8 @@ fn cursor(
         CursorLook::Unfocused => CursorShape::Hollow,
     };
     let col = usize::from(at.col);
-    let cells = display.get(usize::from(at.row))?.row.cells();
-    let wide = cells.get(col)?.flags().wide_char();
-    let columns = if wide && col + 1 < cells.len() {
+    let row = display.get(usize::from(at.row))?;
+    let columns = if row.wide(col)? && col + 1 < row.cols() {
         2
     } else {
         1

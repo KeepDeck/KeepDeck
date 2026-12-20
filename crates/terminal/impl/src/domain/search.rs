@@ -232,14 +232,13 @@ impl Hit {
         }
     }
 
-    /// Whether any of its cells is among the text `from` to `to`, not
-    /// included.
-    pub(super) fn crosses(&self, from: TextPoint, to: TextPoint) -> bool {
+    /// Whether any of its cells is in `text`.
+    pub(super) fn crosses(&self, text: &Range<TextPoint>) -> bool {
         let end = TextPoint {
             line: self.line,
             col: self.end,
         };
-        from < end && self.point() < to
+        text.start < end && self.point() < text.end
     }
 
     pub(super) fn highlight(&self, kind: HighlightKind) -> Highlight {

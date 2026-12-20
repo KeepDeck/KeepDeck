@@ -2,6 +2,7 @@
 //! Only the scrollbar needs to know where they stand in the history.
 
 use std::borrow::Cow;
+use std::ops::Range;
 use std::time::Duration;
 
 use keepdeck_vt::{
@@ -9,7 +10,7 @@ use keepdeck_vt::{
     SeekResult,
 };
 
-use super::{FrameGlide, Viewport};
+use super::{CellWidth, FrameGlide, FrameRow, Viewport};
 use crate::domain::scroll::{offset_at, Segment};
 
 /// A glide measured in pixels from the first row of the batch.
@@ -171,11 +172,87 @@ impl Measured {
     }
 }
 
-/// A measured range and how far it is read: the history's rows already
+/// The frame on screen, to take rows from: the first `history` of its rows
+/// are the history's, and their cells are still drawn the same. None of it
+/// is taken where there is no such frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Painted<'a> {
+    pub rows: &'a [FrameRow],
+    /// Where each row starts in its line, in cells.
+    pub starts: &'a [u32],
+    pub history: usize,
+}
+
+impl<'a> Painted<'a> {
+    /// Its rows that `measured` begins with, found by the first one's id:
+    /// the same row may stand elsewhere in the two.
+    fn leading(&self, measured: &Measured) -> Range<usize> {
+        let history = &self.rows[..self.history];
+        let Ok(at) = history.binary_search_by_key(&measured.first, |row| row.id) else {
+            return 0..0;
+        };
+        let end = self.history.min(at.saturating_add(measured.limit));
+        // With no row after it here, the last one is read again: only the
+        // screen can tell which comes next.
+        let untold = end == self.rows.len() && end - at < measured.limit;
+        at..end - usize::from(untold)
+    }
+
+    fn sources(&self, rows: Range<usize>) -> impl Iterator<Item = RowSource<'a>> {
+        let starts = &self.starts[rows.clone()];
+        let rows = &self.rows[rows];
+        rows.iter()
+            .zip(starts)
+            .map(|(row, &start)| RowSource::Painted { row, start })
+    }
+}
+
+/// Where a frame's row comes from.
+#[derive(Debug)]
+pub(crate) enum RowSource<'a> {
+    Read(DisplayRow<'a>),
+    /// A row of the history, its cells as the frame on screen has them.
+    Painted { row: &'a FrameRow, start: u32 },
+}
+
+impl RowSource<'_> {
+    pub(super) fn id(&self) -> RowId {
+        match self {
+            Self::Read(read) => read.id,
+            Self::Painted { row, .. } => row.id,
+        }
+    }
+
+    pub(super) fn start(&self) -> u32 {
+        match self {
+            Self::Read(read) => read.start,
+            Self::Painted { start, .. } => *start,
+        }
+    }
+
+    pub(super) fn cols(&self) -> usize {
+        match self {
+            Self::Read(read) => read.row.cells().len(),
+            Self::Painted { row, .. } => row.cells.len(),
+        }
+    }
+
+    /// Whether a wide character starts at `col`; none past its cells.
+    pub(super) fn wide(&self, col: usize) -> Option<bool> {
+        match self {
+            Self::Read(read) => Some(read.row.cells().get(col)?.flags().wide_char()),
+            Self::Painted { row, .. } => Some(row.cells.get(col)?.width == CellWidth::Wide),
+        }
+    }
+}
+
+/// A measured range and how far it is read: the first `painted` rows are
+/// left to the frame on screen, the history's after them are already
 /// there, then at most `remaining` more from `next`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Shown {
     measured: Measured,
+    painted: usize,
     rows: Vec<StoredRow>,
     next: RowId,
     remaining: usize,
@@ -184,12 +261,21 @@ pub(crate) struct Shown {
 /// Every row of a frame, and how they stand in it.
 #[derive(Debug)]
 pub(crate) struct Whole<'a> {
-    pub rows: Vec<DisplayRow<'a>>,
+    pub rows: Vec<RowSource<'a>>,
+    /// How many of the first rows the frame on screen gave.
+    painted: usize,
     /// How many of the first rows are the history's: the live screen's come
     /// after them.
     pub history: usize,
     pub measured: Measured,
     pub placement: Placement,
+}
+
+impl Whole<'_> {
+    /// The line of the first row read anew; none when there is none.
+    pub(crate) fn fresh(&self) -> Option<LineNo> {
+        self.rows.get(self.painted).map(|row| row.id().line)
+    }
 }
 
 /// Why a range is not whole. It stays where its reading stopped.
@@ -214,13 +300,33 @@ impl Shown {
             .then(|| self.measured.oldest())
     }
 
-    /// Take over the history's rows from where the range stopped, and
-    /// answer with the live screen's rows after them. Those change under
-    /// the range and are read again each time.
+    /// Leave to `painted` the rows it begins with, and answer with which of
+    /// its they are. A range counting on others, of a frame that no longer
+    /// serves, is read from its start.
+    fn lean(&mut self, painted: &Painted<'_>) -> Range<usize> {
+        let Measured { first, limit, .. } = self.measured;
+        let leading = painted.leading(&self.measured);
+        if leading.len() != self.painted {
+            self.painted = leading.len();
+            self.rows.clear();
+            self.next = match painted.rows.get(leading.end) {
+                Some(row) if !leading.is_empty() => row.id,
+                _ => first,
+            };
+            self.remaining = limit - leading.len();
+        }
+        leading
+    }
+
+    /// Take over the history's rows from where the range stopped, but for
+    /// those `painted` has, and answer with the live screen's rows after
+    /// them. Those change under the range and are read again each time.
     pub(crate) fn stock<'a>(
         &mut self,
         screen: &RenderView<'a>,
+        painted: &Painted<'_>,
     ) -> Result<Vec<DisplayRow<'a>>, Halt> {
+        self.lean(painted);
         if self.remaining == 0 {
             return Ok(Vec::new());
         }
@@ -249,20 +355,28 @@ impl Shown {
         }
     }
 
-    /// Read the range to its end, handing over its rows. A partial read
-    /// cannot decide whether a fractional offset fits, so only a whole one
-    /// is placed.
-    pub(crate) fn read<'a>(&mut self, screen: &RenderView<'a>) -> Result<Whole<'a>, Halt> {
-        let live = self.stock(screen)?;
-        let history = self.rows.len();
+    /// Read the range to its end, handing over its rows, those `painted`
+    /// has among them. A partial read cannot decide whether a fractional
+    /// offset fits, so only a whole one is placed.
+    pub(crate) fn read<'a>(
+        &mut self,
+        screen: &RenderView<'a>,
+        painted: &Painted<'a>,
+    ) -> Result<Whole<'a>, Halt> {
+        let live = self.stock(screen, painted)?;
+        let leading = self.lean(painted);
+        let history = self.painted + self.rows.len();
         let Measured { plan, above, .. } = self.measured;
-        let rows: Vec<_> = std::mem::take(&mut self.rows)
+        let read = std::mem::take(&mut self.rows)
             .into_iter()
             .map(DisplayRow::from)
-            .chain(live)
+            .chain(live);
+        let rows: Vec<_> = painted
+            .sources(leading)
+            .chain(read.map(RowSource::Read))
             .collect();
         if let Some(top) = plan.top {
-            if rows.get(above).map(|row| row.id) != Some(top) {
+            if rows.get(above).map(RowSource::id) != Some(top) {
                 return Err(Halt::Lost);
             }
             if rows.len() - above < plan.rows {
@@ -272,6 +386,7 @@ impl Shown {
         let placement = plan.place(above, rows.len());
         Ok(Whole {
             rows,
+            painted: self.painted,
             history,
             measured: self.measured,
             placement,
@@ -374,6 +489,7 @@ fn advance(
                     above,
                     limit,
                 },
+                painted: 0,
                 rows: Vec::new(),
                 next: first,
                 remaining: limit,

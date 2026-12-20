@@ -1139,19 +1139,12 @@ impl Feeder {
     /// and neither does a frame that did not come out whole: the last one
     /// stays.
     fn draw(&mut self, draw: &Draw, queue: &mut VecDeque<Step>) {
-        let Some((seated, (prepared, origin))) = self.whole_frame(draw, queue) else {
-            return;
-        };
-        let Some(screen) = &mut self.screen else {
+        let Some((seated, made)) = self.whole_frame(draw, queue) else {
             return;
         };
         let found = draw.found.as_deref();
-        let hits = match (found, prepared.lines()) {
-            (Some(found), Some(lines)) => found.shown(screen, lines),
-            _ => Vec::new(),
-        };
-        let tints = found.map_or_else(Vec::new, |found| found.tinted(&hits));
-        let (built, starts) = prepared.finish(&tints, &self.theme);
+        let tints = found.map_or_else(Vec::new, |found| found.tinted(&made.hits));
+        let (built, starts) = made.prepared.finish(&tints, &self.theme);
         let thumb = built.frame.bar.thumb;
         // Nothing was observed since the rows were read.
         let source = FrameSource {
@@ -1163,8 +1156,8 @@ impl Feeder {
         let frame = Arc::new(built.frame);
         if self.shown.show(draw.view, Arc::clone(&frame), source) {
             let found = found.and_then(search::Found::needle).cloned();
-            let found = found.map(|needle| (needle, hits));
-            let published = Published::new(frame, starts, origin, found);
+            let found = found.map(|needle| (needle, made.hits));
+            let published = Published::new(frame, starts, made.origin, found);
             self.views.publish(draw.view, published);
         }
         queue.push_front(Step::Views(views::Event::Seated {

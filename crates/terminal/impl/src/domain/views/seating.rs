@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use keepdeck_vt::{LineNo, Need, RenderView, ShowError};
+use keepdeck_vt::{Colors, LineNo, Need, RenderView, ShowError};
 
 use super::jump::Landed;
 use super::published::Published;
@@ -12,7 +12,7 @@ use super::{
     viewport, Attempt, Draw, Effect, FrameRead, Position, Row, Seated, Seen, ViewId, Views,
 };
 use crate::domain::display::DrawnThumb;
-use crate::domain::frame::shown::{self, Halt, Shown, Whole};
+use crate::domain::frame::shown::{self, Halt, Painted, Shown, Whole};
 use crate::domain::frame::Viewport;
 use crate::domain::terminal::Grid;
 
@@ -250,6 +250,20 @@ impl Views {
         }
     }
 
+    /// The frame on screen in `view`, while its history rows read the same,
+    /// in these `colors`, where `seat` was found.
+    pub(crate) fn published(
+        &self,
+        view: ViewId,
+        seat: &Seat,
+        colors: &Colors,
+    ) -> Option<Arc<Published>> {
+        let published = self.rows.get(&view)?.published.as_ref()?;
+        published
+            .stands(&seat.stamp, colors)
+            .then(|| Arc::clone(published))
+    }
+
     /// The revision of the screen last observed.
     pub(crate) fn revision(&self) -> u64 {
         self.geometry.revision
@@ -367,17 +381,19 @@ impl Views {
 
     /// The rows `seat` shows, once all of them are there. A missing record
     /// suspends the reading with the target; the next call for the same
-    /// seat goes on from there, without the rows already read.
+    /// seat goes on from there, without the rows already read. The history's
+    /// rows `painted` has are not read at all.
     pub(crate) fn gather<'a>(
         &mut self,
         screen: &RenderView<'a>,
         draw: &Draw,
         seat: &Seat,
         wipes: u64,
+        painted: &Painted<'a>,
     ) -> Result<Whole<'a>, Miss> {
         let mut range = self.range(screen, draw, seat, wipes)?;
         loop {
-            match range.read(screen) {
+            match range.read(screen, painted) {
                 Ok(whole) => return Ok(whole),
                 Err(Halt::Need(need)) => {
                     self.suspend(draw.view, seat, Suspended::Rows(range));
@@ -395,16 +411,18 @@ impl Views {
     }
 
     /// Take the history's part of what `seat` shows and suspend there: the
-    /// live screen is read once it may be shown.
+    /// live screen is read once it may be shown, and the rows `painted` has
+    /// are taken from it then.
     pub(crate) fn hold(
         &mut self,
         screen: &RenderView<'_>,
         draw: &Draw,
         seat: &Seat,
         wipes: u64,
+        painted: &Painted<'_>,
     ) -> Result<(), Miss> {
         let mut range = self.range(screen, draw, seat, wipes)?;
-        let held = match range.stock(screen) {
+        let held = match range.stock(screen, painted) {
             Ok(_) => Ok(()),
             Err(Halt::Need(need)) => Err(Miss::Need(need)),
             Err(Halt::Short | Halt::Lost) => return Err(Miss::Lost),

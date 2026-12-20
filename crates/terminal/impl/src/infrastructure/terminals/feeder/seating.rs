@@ -6,8 +6,10 @@ use std::collections::VecDeque;
 use keepdeck_vt::VtEmulator;
 
 use super::{Feeder, Step};
+use crate::domain::frame::shown::Painted;
 use crate::domain::frame::{self, Overlay, Prepared};
-use crate::domain::views::published::Origin;
+use crate::domain::search::Hit;
+use crate::domain::views::published::{self, Origin, Published};
 use crate::domain::views::relative::Outcome;
 use crate::domain::views::seating::{Miss, Screen, Seat};
 use crate::domain::views::{self, Draw, Seated};
@@ -23,6 +25,18 @@ pub(super) fn facts(screen: &VtEmulator) -> Screen {
     }
 }
 
+/// The rows `published` gives the next frame; none without it.
+fn painted(published: Option<&Published>) -> Painted<'_> {
+    published.map_or_else(Painted::default, Published::painted)
+}
+
+/// A frame painted but for its search's tints, with the hits to tint.
+pub(super) struct Made {
+    pub prepared: Prepared,
+    pub origin: Origin,
+    pub hits: Vec<Hit>,
+}
+
 impl Feeder {
     /// Seat `draw`'s view and paint the frame it shows there, its rows kept
     /// by the history. With none, the frame on screen stays, and so do the
@@ -31,7 +45,7 @@ impl Feeder {
         &mut self,
         draw: &Draw,
         queue: &mut VecDeque<Step>,
-    ) -> Option<(Seated, (Prepared, Origin))> {
+    ) -> Option<(Seated, Made)> {
         self.assemble(draw, queue, Self::prepare_frame)
     }
 
@@ -70,12 +84,15 @@ impl Feeder {
         };
         self.views.observe(facts(screen));
         let view = screen.view_for_step(usize::from(draw.cols));
-        self.views.hold(&view, draw, seat, screen.wipes())
+        let published = self.views.published(draw.view, seat, view.colors());
+        let painted = painted(published.as_deref());
+        self.views.hold(&view, draw, seat, screen.wipes(), &painted)
     }
 
     /// The rows are painted before VT is told to keep them: what it keeps
-    /// is what was read, not a range counted again.
-    fn prepare_frame(&mut self, draw: &Draw, seat: &Seat) -> Result<(Prepared, Origin), Miss> {
+    /// is what was read, not a range counted again. The history's rows on
+    /// screen already are neither read nor searched again.
+    fn prepare_frame(&mut self, draw: &Draw, seat: &Seat) -> Result<Made, Miss> {
         let Some(screen) = &mut self.screen else {
             return Err(Miss::Stale);
         };
@@ -88,9 +105,12 @@ impl Feeder {
             preedit: draw.preedit.as_deref(),
             bar: draw.bar,
         };
-        let (prepared, origin) = {
+        let colors = screen.view().colors();
+        let published = self.views.published(draw.view, seat, colors);
+        let painted = painted(published.as_deref());
+        let (prepared, origin, fresh) = {
             let view = screen.view_at(usize::from(draw.cols));
-            let whole = self.views.gather(&view, draw, seat, wipes)?;
+            let whole = self.views.gather(&view, draw, seat, wipes, &painted)?;
             let origin = Origin {
                 seat: *seat,
                 measured: whole.measured,
@@ -105,10 +125,20 @@ impl Feeder {
                 &self.theme,
                 &overlay,
             );
-            (prepared, origin)
+            (prepared, origin, whole.fresh())
         };
         screen.show_prepared(draw.view.0, prepared.ids())?;
-        Ok((prepared, origin))
+        let hits = match (draw.found.as_deref(), prepared.text()) {
+            (Some(found), Some(text)) => {
+                published::hits(screen, found, text, fresh, published.as_deref())
+            }
+            _ => Vec::new(),
+        };
+        Ok(Made {
+            prepared,
+            origin,
+            hits,
+        })
     }
 
     fn seat_frame(&mut self, draw: &Draw, queue: &mut VecDeque<Step>) -> Option<Seat> {
