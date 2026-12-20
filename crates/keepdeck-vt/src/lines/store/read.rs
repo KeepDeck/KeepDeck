@@ -165,7 +165,8 @@ impl LineStore {
         rows.min(want)
     }
 
-    /// Counts the held lines' rows at `width`, a block at a time — only the
+    /// Counts the held lines' rows at `width`, a block at a time — at the
+    /// store's, laying the blocks that are not yet out at it — only the
     /// blocks not laid out at it whose lines changed since they were last
     /// counted at it: growth, eviction and a line taken back change them. A
     /// block keeps the count of one other width. Bodies are read around the
@@ -177,6 +178,10 @@ impl LineStore {
             return Ok(());
         }
         for at in 0..self.blocks.len() {
+            let awaits = width == self.width && self.blocks[at].laid != width;
+            if awaits && self.lay(at).is_ok() {
+                continue;
+            }
             let block = &self.blocks[at];
             if self.exact_height(at, block, width).is_some() {
                 continue;
@@ -258,7 +263,7 @@ impl LineStore {
 
     /// `block`'s lines at `width`, its forms or its body asked for only
     /// when their rows take them.
-    fn lines_from<'a, E>(
+    pub(super) fn lines_from<'a, E>(
         &'a self,
         block: &'a Block,
         width: usize,

@@ -722,7 +722,9 @@ impl LineStore {
             Err(status) => return status,
         };
         let shapes = self.install_geometry(made, geometry);
+        let lines = base..base + shapes.len() as u64;
         self.cache.protect(made, body, shapes);
+        self.lay_record(made, lines);
         ReadFinish::Installed
     }
 
@@ -735,12 +737,15 @@ impl LineStore {
             Err(status) => return status,
         };
         let shapes = self.install_geometry(made, geometry);
+        let lines = base..base + shapes.len() as u64;
         self.cache.keep_shapes(made, shapes);
+        self.lay_record(made, lines);
         ReadFinish::Installed
     }
 
-    /// Takes whether resolving the trimmed head has shifted the store's rows
-    /// since the owner last took the notification.
+    /// Takes whether resolving the trimmed head, or laying a record just read
+    /// out at the store's width, has shifted the store's rows since the owner
+    /// last took the notification.
     pub(crate) fn take_trim_shifted(&mut self) -> bool {
         std::mem::take(&mut self.trim_shifted)
     }

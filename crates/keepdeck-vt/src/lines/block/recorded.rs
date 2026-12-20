@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
 use super::super::line::{LineHeader, Shape};
-use super::super::pack::{Cache, Packed, Source, Unpacked};
+use super::super::pack::{Packed, Source};
 use super::super::{Descriptor, Need, Reserve};
-use super::body::count_line;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::lines) struct Recorded {
@@ -273,64 +272,6 @@ impl Held {
             HeldBody::Packed(packed) => Some(packed),
             HeldBody::Released => None,
         }
-    }
-
-    pub(super) fn recount(
-        &mut self,
-        made: u64,
-        reserve: Reserve,
-        first: usize,
-        last: usize,
-        width: usize,
-        cache: &mut Cache,
-        units: bool,
-    ) -> Result<u64, Need> {
-        if let Some(max_cells) = self.simple_max_cells() {
-            if width >= max_cells as usize {
-                return Ok((last - first) as u64);
-            }
-            let shapes = cache.shapes(made).ok_or(Need::geometry(reserve))?;
-            let mut total = 0u64;
-            for index in first..last {
-                let shape = shapes[index];
-                total += u64::from(count_line(
-                    shape,
-                    shape.cells(),
-                    None,
-                    index,
-                    width,
-                ));
-            }
-            return Ok(total);
-        }
-        let start = self.offset(first);
-        let end = self.offset(last);
-        let Self { body, lines, .. } = self;
-        let HeldLines::Lines(lines) = lines else {
-            unreachable!("simple geometry was handled above");
-        };
-        let bytes = if units {
-            match body {
-                HeldBody::Packed(packed) => Some(cache.take(made, Source::Packed(&packed.bytes))),
-                HeldBody::Released => Some(Unpacked::Bytes(
-                    cache
-                        .resident(made)
-                        .map(|(bytes, _)| bytes)
-                        .ok_or(Need::full(reserve))?,
-                )),
-            }
-        } else {
-            None
-        };
-        let view = bytes.as_ref().map(Unpacked::view);
-        Ok(super::recount_lines(
-            lines[start..end]
-                .iter_mut()
-                .map(|line| (line.shape, &mut line.rows)),
-            first,
-            width,
-            view.as_ref(),
-        ))
     }
 }
 

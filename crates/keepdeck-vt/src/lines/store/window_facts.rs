@@ -92,14 +92,16 @@ pub struct WindowFacts {
 ///
 /// Comparing this value avoids gathering exact window facts or recomputing
 /// the protected tail on every output packet, frame close or redraw. It
-/// includes the history's geometry counters, block edges, pending/clip/trim
-/// state, active spill/read holds and an order-independent hash of the shown
-/// view windows; body packing and write results signal explicitly through the
-/// owner because they do not alter these cheap fields.
+/// includes the history's geometry counters, how many blocks are yet to be
+/// laid out at its width, as the protected tail moves with them, block edges,
+/// pending/clip/trim state, active spill/read holds and an order-independent
+/// hash of the shown view windows; body packing and write results signal
+/// explicitly through the owner because they do not alter these cheap fields.
 #[derive(Clone, Copy, Debug, Default, Eq)]
 pub struct WindowSignal {
     width: usize,
     rows: u64,
+    stale: usize,
     lines: usize,
     first: Option<u64>,
     high: u64,
@@ -137,6 +139,7 @@ impl PartialEq for WindowSignal {
     fn eq(&self, other: &Self) -> bool {
         self.width == other.width
             && self.rows == other.rows
+            && self.stale == other.stale
             && self.lines == other.lines
             && self.first == other.first
             && self.high == other.high
@@ -194,6 +197,7 @@ impl LineStore {
         WindowSignal {
             width: self.width,
             rows: self.rows,
+            stale: self.stale,
             lines: self.lines,
             first: self.first(),
             high: self.high,

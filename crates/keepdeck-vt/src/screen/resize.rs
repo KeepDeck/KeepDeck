@@ -10,7 +10,7 @@
 //! the height shrinks at the same width, no stored lines come back. The
 //! lines above the screen go back to the store after.
 
-use super::{exact_store, Screen};
+use super::Screen;
 use crate::{Cell, Row};
 
 impl Screen {
@@ -107,7 +107,9 @@ impl Screen {
         };
         let missing = if (widen || grow_height) && need > 0 {
             if let Some(store) = &mut self.store {
-                exact_store(store.set_width(cols));
+                // A record missing for the new width is asked for by whoever
+                // reads its lines: the resize waits for none.
+                let _ = store.set_width(cols);
             }
             let (pulled_arrivals, obtained) = self.pull_needed(need, &mut saved, grow_height);
             arrivals = pulled_arrivals;

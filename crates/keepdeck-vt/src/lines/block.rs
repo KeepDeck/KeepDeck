@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::line::{rows_at, Encoded, LineHeader, LinePrefix, Palette, Shape};
 use super::numbers::read_u32;
-use super::pack::{Cache, PackJob, Packed, Source, Unpacked};
+use super::pack::{Cache, PackJob, Packed, Source};
 use super::GeometryLine;
 use super::{Descriptor, Need, Reserve};
 use crate::Row;
@@ -674,70 +674,38 @@ impl Block {
         (u64::from(rows), arrival)
     }
 
-    /// Lays the held lines in `self.front..self.end` out at `width`: their
-    /// rows, the block's row sum and its width change together, or, when a
-    /// body is missing, none of them.
-    pub(super) fn recount(&mut self, width: usize, cache: &mut Cache) -> Result<u64, Need> {
-        let units = self.has_units();
-        let Self {
-            made,
-            front,
-            end,
-            content,
-            laid,
-            rows: block_rows,
-            ..
-        } = self;
-        let (first, last) = (*front, *end);
-        let total = match content {
-            Content::Plain { headers, body } => {
-                let bytes = units.then(|| cache.take(*made, body.source()));
-                let view = bytes.as_ref().map(Unpacked::view);
-                recount_lines(
-                    headers[first..last]
-                        .iter_mut()
-                        .map(|header| (header.shape(), &mut header.rows)),
-                    first,
-                    width,
-                    view.as_ref(),
-                )
-            }
-            Content::Recorded { index, held } => held.recount(
-                *made,
-                index.recorded.reserve,
-                first,
-                last,
-                width,
-                cache,
-                units,
-            )?,
-        };
-        (*laid, *block_rows) = (width, total);
-        Ok(total)
-    }
-
-    /// Writes rows already counted at `width` into this block's held lines,
-    /// laid out at it from now on, and returns their total.
-    pub(super) fn set_recounted_rows(&mut self, rows: &[u32], width: usize) -> u64 {
-        let mut total = 0u64;
+    /// Lays the held lines out at `width`, where each takes its `rows`, the
+    /// oldest's first. Returns their sum.
+    pub(super) fn lay_lines(&mut self, width: usize, rows: &[u32]) -> u64 {
+        debug_assert_eq!(rows.len(), self.end - self.front, "each held line's rows");
         match &mut self.content {
             Content::Plain { headers, .. } => {
                 for (header, &rows) in headers[self.front..self.end].iter_mut().zip(rows) {
                     header.rows = rows;
-                    total += u64::from(rows);
                 }
             }
             Content::Recorded { held, .. } => {
-                if held.simple_max_cells().is_none() {
-                    for (offset, &rows) in rows.iter().enumerate() {
-                        held.set_rows(self.front + offset, rows);
-                        total += u64::from(rows);
-                    }
+                for (index, &rows) in (self.front..self.end).zip(rows) {
+                    held.set_rows(index, rows);
                 }
             }
         }
-        (self.laid, self.rows) = (width, total);
-        total
+        self.laid = width;
+        self.rows = rows.iter().copied().map(u64::from).sum();
+        self.rows
+    }
+
+    /// The same for a Simple record, which keeps no line's rows: they take
+    /// `rows` together. The sum at the width it leaves is kept as the one
+    /// other count, unless it was not `exact`.
+    pub(super) fn lay_sum(&mut self, width: usize, rows: u64, exact: bool) {
+        self.other = exact.then_some(Counted {
+            width: self.laid,
+            front: self.front,
+            end: self.end,
+            rows: self.rows,
+        });
+        (self.laid, self.rows) = (width, rows);
     }
 
     /// Whether a held line in `self.front..self.end` holds a unit.
@@ -887,19 +855,4 @@ impl Block {
         }
         Ok(())
     }
-}
-
-fn recount_lines<'a>(
-    lines: impl Iterator<Item = (Shape, &'a mut u32)>,
-    first: usize,
-    width: usize,
-    view: Option<&BlockView<'_>>,
-) -> u64 {
-    let mut total = 0;
-    for (offset, (shape, rows)) in lines.enumerate() {
-        let line_rows = count_line(shape, shape.cells(), view, first + offset, width);
-        *rows = line_rows;
-        total += u64::from(line_rows);
-    }
-    total
 }

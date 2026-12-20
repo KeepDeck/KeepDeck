@@ -168,8 +168,9 @@ pub(crate) struct LineStore {
     /// The head Simple record's rows trimmed while laid out narrower than its
     /// `max_cells`, deferred until its forms are loaded.
     trimmed: Option<Trimmed>,
-    /// Resolving the trimmed head changed the store's rows since the owner
-    /// last took the notification.
+    /// Resolving the trimmed head, or laying a record just read out at the
+    /// store's width, changed the store's rows since the owner last took the
+    /// notification.
     trim_shifted: bool,
     /// The next block's serial.
     made: u64,
@@ -223,7 +224,7 @@ struct Clip {
     /// The physical cell boundary `k` of the newest held line.
     k: u32,
     /// The empty cells immediately before `k` at the end of its last row,
-    /// capped by the store's width.
+    /// capped by the width its block is laid out at, where it was cut.
     free: u32,
 }
 
@@ -1468,23 +1469,23 @@ impl LineStore {
             }
             let free_in_width = usize::try_from(free)
                 .ok()
-                .is_some_and(|free| free <= self.width);
+                .is_some_and(|free| free <= last.laid);
             if free > k || !free_in_width {
                 return Err(format!(
                     "the deferred prefix {k} has {free} free cells outside k and width {}",
-                    self.width
+                    last.laid
                 ));
             }
             let on_row = usize::try_from(k)
                 .ok()
-                .is_some_and(|k| self.width > 0 && k % self.width == 0);
+                .is_some_and(|k| last.laid > 0 && k % last.laid == 0);
             if !on_row {
                 return Err(format!(
                     "the deferred prefix {k} is not on a row at width {}",
-                    self.width
+                    last.laid
                 ));
             }
-            let rows = count_line(shape, k, None, index, self.width);
+            let rows = count_line(shape, k, None, index, last.laid);
             if last.simple_max_cells().is_none() && last.rows(index) != rows {
                 return Err(format!(
                     "the deferred prefix of line {} displays {} rows for {rows}",

@@ -56,14 +56,9 @@ pub struct History {
 impl History {
     pub fn of(screen: &keepdeck_vt::VtEmulator) -> History {
         let view = screen.view();
-        let top = view.visible_start();
-        let live = view
-            .rows(top..top + 1)
-            .next()
-            .map_or(view.first(), |row| row.id.line);
         History {
             first: view.first(),
-            live,
+            live: view.live(),
             wipes: screen.wipes(),
         }
     }

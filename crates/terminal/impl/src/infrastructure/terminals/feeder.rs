@@ -73,7 +73,9 @@ use std::time::{Duration, Instant};
 use keepdeck_fsm::Next;
 use keepdeck_fsm_runtime::Timers;
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_vt::{MouseTracking, PackOutcome, Packed, Setup, Toward, VtEmulator, Wheel};
+use keepdeck_vt::{
+    MouseTracking, PackOutcome, Packed, SeekFrom, SeekResult, Setup, Toward, VtEmulator, Wheel,
+};
 
 use super::shown::Shown;
 use super::{Common, Credit, Out, Outs};
@@ -544,14 +546,14 @@ impl Feeder {
                     return Flow::On;
                 };
                 let screen = screen.view();
-                let held = screen.held();
-                let Some(last) = screen.rows(held.saturating_sub(1)..held).next() else {
+                let SeekResult::Reached { position: last, .. } = screen.step(SeekFrom::Last, 0)
+                else {
                     return Flow::On;
                 };
                 let all = views::Event::SelectAll {
                     view,
                     first: screen.first(),
-                    last: last.id.line,
+                    last: last.line,
                 };
                 self.steps(Step::Views(all))
             }

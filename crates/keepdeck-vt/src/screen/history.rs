@@ -360,12 +360,13 @@ impl Screen {
 
     /// After a resize: the store lays its lines out at the new width and the
     /// lines above the screen go back to it; `saved`, a ring index, moves up
-    /// with the ring.
+    /// with the ring. Lines whose record that takes are laid out when it is
+    /// read.
     pub(super) fn push_back(&mut self, arrivals: &[Arrival], saved: &mut usize) {
         let Some(store) = &mut self.store else {
             return;
         };
-        exact_store(store.set_width(self.cols));
+        let _ = store.set_width(self.cols);
         let before = self.ring.history();
         self.settle(arrivals);
         let gone = before - self.ring.history();
