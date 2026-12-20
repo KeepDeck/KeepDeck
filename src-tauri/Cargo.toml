@@ -32,6 +32,7 @@ zstd = { version = "0.14", default-features = false }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 # `float_roundtrip`: the default float parser is NOT correctly rounded, so
 # a JSON number written in float syntax can parse to a different value here

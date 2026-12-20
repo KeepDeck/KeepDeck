@@ -1,5 +1,6 @@
 import type { AgentHooks, SpawnPlanInput } from "@keepdeck/plugin-api";
 import manifest from "../manifest.json";
+import { releasedSince } from "./version";
 
 // Pane clients and account reads must use the exact same server recipe.
 export const CODEX_SERVICE = {
@@ -23,8 +24,8 @@ export const CODEX_SERVICE = {
 
 function clientSettings(input: SpawnPlanInput) {
   if (!input.serviceOperation) throw new Error("Missing Codex service operation.");
-  if (input.cliVersion && input.cliVersion !== "0.179.0") {
-    throw new Error("Shared Codex requires CLI 0.179.0. Check the installed version.");
+  if (releasedSince(input.cliVersion, [0, 179, 0]) === false) {
+    throw new Error("Shared Codex requires CLI 0.179.0 or later.");
   }
   const library: string[] = [];
   let socket: string | undefined;

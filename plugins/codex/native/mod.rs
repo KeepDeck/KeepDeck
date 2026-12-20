@@ -28,12 +28,13 @@ fn remote_tools(initialized: &Value) -> Result<Value, String> {
         .as_str()
         .and_then(|s| s.split_whitespace().next())
         .and_then(|s| s.rsplit_once('/'))
-        .map(|(_, version)| version);
-    match version {
-        Some("0.179.0") => serde_json::from_str(include_str!("remote-tools-0.179.0.json"))
-            .map_err(|_| "invalid Codex TUI schemas".into()),
-        _ => Err("Shared Codex requires CLI 0.179.0. Check the installed version.".into()),
+        .and_then(|(_, version)| semver::Version::parse(version).ok())
+        .ok_or("Cannot determine the Codex app-server version")?;
+    if version < semver::Version::new(0, 179, 0) {
+        return Err("Shared Codex requires CLI 0.179.0 or later.".into());
     }
+    serde_json::from_str(include_str!("remote-tools-0.179.0.json"))
+        .map_err(|_| "invalid Codex TUI schemas".into())
 }
 static REGISTRY: Mutex<Vec<Weak<Grant>>> = Mutex::new(Vec::new());
 
@@ -372,14 +373,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_verified_server_version_gets_remote_tool_schemas() {
+    fn remote_tools_accept_upgrades_and_check_the_server_version() {
         let schemas = remote_tools(&json!({"userAgent":"keepdeck/0.179.0 (macOS)"})).unwrap();
         assert_eq!(schemas[0]["name"], "codex_tui");
         assert_eq!(schemas[0]["tools"].as_array().unwrap().len(), 6);
+        for version in ["0.179.1", "0.180.0-alpha.8", "0.180.0", "1.0.0"] {
+            let init = json!({"userAgent": format!("keepdeck/{version} (macOS)")});
+            assert_eq!(remote_tools(&init).unwrap(), schemas);
+        }
         for agent in [
             "",
+            "keepdeck/invalid",
+            "keepdeck/0.99.0",
             "keepdeck/0.179.0-beta",
-            "other/0.180.0 keepdeck/0.179.0",
+            "other/0.178.0 keepdeck/0.179.0",
         ] {
             assert!(remote_tools(&json!({"userAgent":agent})).is_err());
         }

@@ -3080,6 +3080,7 @@ dependencies = [
  "reqwest",
  "rfd",
  "rmcp",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

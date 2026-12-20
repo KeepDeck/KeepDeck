@@ -13,7 +13,7 @@ import { keys, startDeck } from "../src/testing/host/deck";
 import { type Host, useHost } from "../src/testing/host/host";
 import { memoryFixture } from "./memoryFixture";
 
-// Opt in with KEEPDECK_TEST_CODEX=/path/to/native/codex (0.179.0).
+// Opt in with KEEPDECK_TEST_CODEX=/path/to/native/codex (0.179.0 or later).
 // Only the copied executable and a loopback Responses fixture are used.
 const binary = process.env.KEEPDECK_TEST_CODEX;
 
