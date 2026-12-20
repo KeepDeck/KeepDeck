@@ -39,8 +39,8 @@
 //! its text made elsewhere a part at a time ([`copying`]). A new history
 //! limit is set on the screen at once and told to the terminal's machine,
 //! which says whether to show it. A view's search reads the screen's lines
-//! here as its views ask: a Find that offers the selection is given its text first; the
-//! live lines are read at once, what they hold told before anything else
+//! here as its views ask: a Find that offers the selection is given its
+//! text first, when the views say; the live lines are read at once, what they hold told before anything else
 //! queued, so the change that asked draws it; a page that has to wait is kept
 //! here as far as it is read ([`Readings`]); a chunk of the history is
 //! read and what it found posted to this inbox, behind whatever waits
@@ -101,7 +101,7 @@ use crate::domain::theme::TerminalTheme;
 use crate::domain::under::TextRead;
 use crate::domain::views::opening::ClickId;
 use crate::domain::views::published::Published;
-use crate::domain::views::taking::{Ask, Part};
+use crate::domain::views::taking::{Ask, Ended, Part};
 use crate::domain::views::{self, Draw, Views};
 use crate::infrastructure::packer::{
     CopyOutcome, Packer, Reserved, SpillReadResult, SpillRemoveResult, SpillWriteResult,
@@ -575,13 +575,6 @@ impl Feeder {
                 answer,
             } => self.open(view, point, answer),
             Inbound::Search { view, search } => {
-                // A Find that offers the selection searches its text.
-                let search = match &mut self.screen {
-                    Some(screen) => {
-                        search::offer(search, screen, views::selection(&self.views, view))
-                    }
-                    None => search,
-                };
                 self.steps(Step::Views(views::Event::Search { view, search }))
             }
             Inbound::Stop => Flow::End,
@@ -1141,6 +1134,23 @@ impl Feeder {
                 pointer,
             } => self.go_on(view, request, pointer, queue),
             views::Effect::Selected { view, has } => self.tell(view, Out::Selected { view, has }),
+            views::Effect::SelectionRead { view, ended } => {
+                queue.push_back(Step::Copies(copies::Event::Selected {
+                    view,
+                    stands: ended != Ended::Dropped,
+                }));
+            }
+            views::Effect::Offer {
+                view,
+                search,
+                selection,
+            } => {
+                let search = match &mut self.screen {
+                    Some(screen) => search::offer(search, screen, selection),
+                    None => search,
+                };
+                queue.push_back(Step::Views(views::Event::Offered { view, search }));
+            }
             views::Effect::Hovered { view, hover } => self.tell(view, Out::Hovered { view, hover }),
             views::Effect::Scan { view, chunk } => {
                 let Some(screen) = &mut self.screen else {

@@ -29,7 +29,7 @@ use keepdeck_vt::{clusters, LineNo, LineText, RowId, VtEmulator};
 use serde::Deserialize;
 use ts_rs::TS;
 
-use super::clipboard::{Clip, Refused, Text};
+use super::clipboard::{self, Clip, Refused, Text};
 use super::frame::{self, Highlight, HighlightKind, Shape, TextPoint};
 
 /// A cell past every line's end: what a line's end, or a row's last, is
@@ -302,10 +302,21 @@ pub fn copy(
     selection: &Selection,
     width: usize,
 ) -> Result<Option<Clip>, Refused> {
+    copy_within(screen, selection, width, clipboard::LIMIT)
+}
+
+/// What [`copy`] copies, refused past `limit` bytes before more of it is
+/// read.
+pub fn copy_within(
+    screen: &mut VtEmulator,
+    selection: &Selection,
+    width: usize,
+    limit: u32,
+) -> Result<Option<Clip>, Refused> {
     if !selection.has() {
         return Ok(None);
     }
-    let mut text = Text::default();
+    let mut text = Text::within(limit);
     if selection.rect {
         rect(screen, selection, width, &mut text)?;
     } else {

@@ -46,10 +46,11 @@ impl Feeder {
             made: Ok(None),
         };
         self.copying.insert(turn, copy);
-        self.run_steps(VecDeque::from([
-            Step::Copies(Event::Asked(turn)),
-            Step::Terminal(terminal::Event::Copy),
-        ]))
+        let reading = match reads {
+            Copying::Buffer => None,
+            Copying::Selection(view) => Some(view).filter(|&view| self.views.taking(view)),
+        };
+        self.steps(Step::Copies(Event::Asked { turn, reading }))
     }
 
     /// `event` told to the copies' machine, and what it asks carried out.
@@ -60,6 +61,7 @@ impl Feeder {
         }
         for effect in effects {
             match effect {
+                Effect::Show => queue.push_back(Step::Terminal(terminal::Event::Copy)),
                 Effect::Take(turn) => {
                     let came = self.take_copy(turn);
                     queue.push_back(Step::Copies(came));

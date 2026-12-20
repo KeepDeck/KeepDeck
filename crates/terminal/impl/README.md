@@ -44,7 +44,10 @@ Through that port the feeder carries out:
   them, a part a job, while output goes on (`domain::copies`). A part in a
   record on disk is read and verified there, past the history's own reads and
   cache, and the record's file outlives its lines until the copy has read it;
-  a record that cannot be read refuses the copy. A terminal
+  a record that cannot be read refuses the copy. A copy of a selection whose
+  word or line is still read waits for it; one that cannot be read leaves the
+  cells the selection shows, and a selection dropped meanwhile copies nothing.
+  The copy of the whole buffer waits for none. A terminal
   makes one copy at a time, and a newer one ends it. Every text for the
   clipboard, a program's too, has the turn it was asked at, and a late one
   never replaces a later one's (`Turns`). A rectangle is still read at once.
@@ -172,7 +175,9 @@ the screen and the whole history in one numbering, packed blocks read
 through the history's cache. `Terminals::search` takes what the page asks
 of a view's search — a Find, a step older or newer, the end — in the
 order it comes with the input; a Find that offers the selection is given
-its text by the feeder first. Then, on the feeder's thread:
+its text by the feeder first, when it lies within one line and takes 4096
+bytes at most, once its word or line is read. Its own query stays otherwise,
+and a newer Find or the search's end drops it meanwhile. Then, on the feeder's thread:
 
 - **A Find** reads the screen's lines at once, and the history from the
   screen's top toward the oldest line 4096 lines at a time — less, once a

@@ -77,6 +77,11 @@ use super::selection::{self, Selection};
 /// nearer edge.
 pub const MARGIN: usize = 5;
 
+/// The most a selection's text takes, in bytes of UTF-8, to be a query by
+/// itself; one the person types has no such limit. Preliminary, until it is
+/// measured what a query that long costs.
+pub const OFFERED: u32 = 4096;
+
 /// How a query is matched; all off by default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -303,7 +308,7 @@ impl Hit {
 
 /// The Find a search runs: one that offers the selection searches the
 /// selection's text when it lies within one line and holds some text, all of
-/// it read; else its own query stays.
+/// it read and no more than [`OFFERED`]; else its own query stays.
 pub fn offer(
     search: Search,
     screen: &mut VtEmulator,
@@ -322,7 +327,9 @@ pub fn offer(
                     start.line == end.line
                 })
                 .and_then(|(selection, width)| {
-                    selection::copy(screen, &selection, width).ok().flatten()
+                    selection::copy_within(screen, &selection, width, OFFERED)
+                        .ok()
+                        .flatten()
                 })
                 .map(|clip| clip.text)
                 .filter(|text| !text.is_empty());

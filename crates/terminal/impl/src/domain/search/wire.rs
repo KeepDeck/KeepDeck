@@ -23,6 +23,16 @@ pub enum Search {
     End,
 }
 
+impl Search {
+    /// The number of the Find it is; none for anything else.
+    pub fn asked(&self) -> Option<u32> {
+        match self {
+            Search::Find { asked, .. } => Some(*asked),
+            Search::Older | Search::Newer | Search::End => None,
+        }
+    }
+}
+
 /// What a view's search tells the page: codes and numbers, never words.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]

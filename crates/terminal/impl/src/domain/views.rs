@@ -95,8 +95,8 @@
 //!   once it is read ([`taking`]), and a click that asks for a link is
 //!   answered then too ([`opening`]). Each view keeps its selection, which a
 //!   person's input, a switch of the screens and the history's eviction
-//!   clear, and tells whether it has one and what the pointer shows over it
-//!   when that changes.
+//!   clear, and tells whether it has one — or one is still read, as a copy
+//!   waits for it — and what the pointer shows over it when that changes.
 //! - **The scrollbar** follows the display's style: beside the grid,
 //!   always shown, or over it, shown while the view scrolls and a second
 //!   after, and while the pointer is over it. Its thumb stands where the
@@ -122,7 +122,8 @@
 //!   ([`search::Readings`]): while a frame is unfinished the history only,
 //!   its answer waiting for the next ready one. The record is read as soon
 //!   as what is shown, when the person waits for the hit. A
-//!   switch of the screens ends it. Its
+//!   switch of the screens ends it. A Find that offers the selection waits
+//!   until that is read ([`offering`]). Its
 //!   hits are drawn under the selection and the link, found as the frame is
 //!   read ([`tinting`]); a hit it moves to is
 //!   shown where the view is next drawn ([`revealing`]), once its records
@@ -144,6 +145,7 @@ mod ahead;
 mod awaited;
 pub(crate) mod corners;
 pub(crate) mod jump;
+mod offering;
 pub(crate) mod opening;
 pub(crate) mod over;
 mod press;
@@ -441,6 +443,8 @@ struct Row {
     jump: Option<jump::Intent>,
     /// Its search.
     finding: Option<Finding>,
+    /// Its last Find, while it offers the selection and has no query yet.
+    offer: Option<Search>,
     /// Its search's Find has not had the screen's lines read yet: nothing
     /// of it is told until they are, so the page never hears of a count
     /// before it.
@@ -768,9 +772,11 @@ pub enum Event {
         history: History,
         at: Duration,
     },
-    /// The page asks `search` of `view`'s search: a Find's query is the
-    /// selection's text already, when it offered it ([`search::offer`]).
+    /// The page asks `search` of `view`'s search.
     Search { view: ViewId, search: Search },
+    /// The Find that offered `view`'s selection has its query, in `search`:
+    /// the selection's text or its own ([`Effect::Offer`]).
+    Offered { view: ViewId, search: Search },
     /// A chunk of `view`'s search's reading under `attempt` found
     /// `scanned`.
     Scanned {
@@ -938,8 +944,18 @@ pub enum Effect {
         request: RequestId,
         pointer: Pointer,
     },
-    /// Whether `view` has a selection changed.
+    /// Whether `view` has a selection changed; one still read counts.
     Selected { view: ViewId, has: bool },
+    /// What was read of `view`'s selection `ended`.
+    SelectionRead { view: ViewId, ended: taking::Ended },
+    /// Give the Find `search` of `view` the text of `selection`, read at this
+    /// width, for its query when it can have it ([`search::offer`]), and tell
+    /// it ([`Event::Offered`]).
+    Offer {
+        view: ViewId,
+        search: Search,
+        selection: Option<(Selection, usize)>,
+    },
     /// What the pointer over `view` shows changed.
     Hovered { view: ViewId, hover: Hover },
     /// Read `chunk` of `view`'s search's reading of the history, and tell
@@ -1555,6 +1571,7 @@ impl Row {
             fade: None,
             jump: None,
             finding: None,
+            offer: None,
             answering: false,
             reveal: None,
             steps: steps::Steps::default(),
@@ -1733,6 +1750,19 @@ impl Row {
         self.selection.is_some_and(|selection| selection.has())
     }
 
+    /// Whether a copy of its selection takes something, or waits for what is
+    /// still read of it.
+    fn copies(&self) -> bool {
+        self.taking.is_some() || self.selects()
+    }
+
+    /// Its selection, when it has something in it, and the width it is read
+    /// at.
+    fn copied(&self) -> Option<(Selection, usize)> {
+        let selection = self.selection.filter(Selection::has)?;
+        Some((selection, usize::from(self.grid.cols)))
+    }
+
     /// At the bottom, owing nothing, not gliding: where an Option+click
     /// moves the cursor.
     fn at_bottom(&self) -> bool {
@@ -1876,6 +1906,10 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
         Effect::Opened { click, .. } => Some(*click),
         _ => None,
     });
+    let read = next.effects.iter().find_map(|effect| match effect {
+        Effect::SelectionRead { view, ended } => Some((*view, *ended)),
+        _ => None,
+    });
     let told: Vec<Effect> = after
         .rows
         .iter_mut()
@@ -1963,30 +1997,41 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 // No link was looked for meanwhile.
                 freed.extend(row.hovering.map(|pointer| Effect::Under { view, pointer }));
             }
-            let had = before.is_some_and(Row::selects);
+            let ended = read.filter(|(of, _)| *of == view).map(|(_, ended)| ended);
+            let settled = before.and_then(|old| old.settles(Some(row), ended));
+            let dropped = settled
+                .filter(|_| ended.is_none())
+                .map(|ended| Effect::SelectionRead { view, ended });
+            let offer = settled.and_then(|ended| row.offers(view, ended));
+            let had = before.is_some_and(Row::copies);
             let hover = before.map_or(Hover::default(), |before| before.hover);
-            let selected = (row.selects() != had).then_some(Effect::Selected {
+            let selected = (row.copies() != had).then_some(Effect::Selected {
                 view,
-                has: row.selects(),
+                has: row.copies(),
             });
             let hovered = (row.hover != hover).then_some(Effect::Hovered {
                 view,
                 hover: row.hover,
             });
-            let had = before.and_then(|before| before.finding.as_ref());
             let told = before
                 .filter(|before| !before.answering)
                 .and_then(|before| before.finding.as_ref());
             let found = match &row.finding {
                 // Over, told or not yet: the page waits on no answer.
-                None => had.map(Finding::ended),
+                None if row.offer.is_some() => None,
+                None => before.and_then(Row::search_over),
                 Some(_) if row.answering => None,
                 Some(now) if told == Some(now) => None,
                 Some(now) => Some(now.findings())
                     .filter(|findings| told.map(Finding::findings).as_ref() != Some(findings)),
             }
             .map(|findings| Effect::Found { view, findings });
-            selected.into_iter().chain(hovered).chain(found)
+            selected
+                .into_iter()
+                .chain(hovered)
+                .chain(found)
+                .chain(dropped)
+                .chain(offer)
         })
         .collect();
     // A frame whose read was withdrawn is made without it, whatever the event
@@ -2051,6 +2096,10 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                     before_draw.extend(row.late_over(*view));
                     before_draw.extend(row.unopened(None, opened));
                     before_draw.extend(row.drops(*view, None));
+                    let ended = row.settles(None, None);
+                    before_draw.extend(
+                        ended.map(|ended| Effect::SelectionRead { view: *view, ended }),
+                    );
                 }
             }
             _ => {}
@@ -2469,10 +2518,16 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
         Event::Undrawn { view } if state.awaits_draw(view) => to(state.clone()),
         Event::Undrawn { .. } => stay(),
         Event::Late { view, wait } => awaited::lasted(state, view, wait),
-        Event::Fell => to(Views {
-            fallen: true,
-            ..state.clone()
-        }),
+        Event::Fell => {
+            let mut next = Views {
+                fallen: true,
+                ..state.clone()
+            };
+            for row in next.rows.values_mut() {
+                row.taking = None;
+            }
+            to(next)
+        }
         Event::Ahead {
             view,
             attempt,
@@ -2559,6 +2614,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                     row.link = None;
                     row.over = over::Over::Idle;
                     row.finding = None;
+                    row.offer = None;
                     row.answering = false;
                     row.clear_steps();
                     row.deferred = None;
@@ -2597,7 +2653,11 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             }
             asked.into_iter().fold(to(next), Next::run)
         }
-        Event::Search { view, search } => searched(state, view, search),
+        Event::Search { view, search } => match search {
+            Search::Find { offered: true, .. } => offering::offered(state, view, search),
+            search => searches(state, view, search),
+        },
+        Event::Offered { view, search } => offering::came(state, view, search),
         Event::Scanned {
             view,
             attempt,
@@ -2842,13 +2902,13 @@ fn gone(state: &Views, views: &[ViewId]) -> Next<Views, Effect> {
     state.focus_told(unshown.fold(to(next), Next::run))
 }
 
-/// What the page asks of `view`'s search: a Find replaces it — a new one,
-/// its reading under a new attempt, none while an update is held, which
-/// the screen's next change starts, and nothing told of it until the
-/// screen's lines are read; a step moves its current hit, and an end ends
-/// it. A view drawn with the hits gone or moved to: a Find's, as the
-/// answer to its rescan, when it asked one.
-fn searched(state: &Views, view: ViewId, search: Search) -> Next<Views, Effect> {
+/// What the page asks of `view`'s search, a Find of the query it has: a Find
+/// replaces it — a new one, its reading under a new attempt, none while an
+/// update is held, which the screen's next change starts, and nothing told
+/// of it until the screen's lines are read; a step moves its current hit,
+/// and an end ends it. A view drawn with the hits gone or moved to: a
+/// Find's, as the answer to its rescan, when it asked one.
+fn searches(state: &Views, view: ViewId, search: Search) -> Next<Views, Effect> {
     let Some(row) = state.rows.get(&view) else {
         return stay();
     };
@@ -2870,6 +2930,7 @@ fn searched(state: &Views, view: ViewId, search: Search) -> Next<Views, Effect> 
             }
             let answered = !change.pages.is_empty();
             if let Some(row) = next.rows.get_mut(&view) {
+                row.offer = None;
                 row.answering = reads;
                 row.reveal = None;
                 row.clear_steps();
@@ -2900,17 +2961,19 @@ fn searched(state: &Views, view: ViewId, search: Search) -> Next<Views, Effect> 
             next.run_step(view, toward, true, &mut asked)
         }
         Search::End => {
-            if row.finding.is_none() {
+            let drawn = row.finding.is_some();
+            if !drawn && row.offer.is_none() {
                 return stay();
             }
             if let Some(row) = next.rows.get_mut(&view) {
                 row.finding = None;
+                row.offer = None;
                 row.answering = false;
                 row.reveal = None;
                 row.clear_steps();
                 row.deferred = None;
             }
-            true
+            drawn
         }
     };
     next.asking(asked, view, redraw)
@@ -2967,9 +3030,7 @@ pub fn work(state: &Views) -> Owed<Effect, Event> {
 /// `view`'s selection, when it has something in it, and the width it is
 /// read at: what a copy of it reads.
 pub fn selection(views: &Views, view: ViewId) -> Option<(Selection, usize)> {
-    let row = views.rows.get(&view)?;
-    let selection = row.selection.filter(Selection::has)?;
-    Some((selection, usize::from(row.grid.cols)))
+    views.rows.get(&view)?.copied()
 }
 
 /// Whether what the person wrote through `view` — a key, typed text, a

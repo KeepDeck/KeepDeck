@@ -114,7 +114,8 @@ pub enum Out {
     /// `caret` now: the cursor's cell, after the text an input method
     /// composes.
     Caret { view: ViewId, caret: Caret },
-    /// Whether `view` has a selection changed: what a copy of it reads.
+    /// Whether `view` has a selection changed: what a copy of it reads, or
+    /// waits for while a word or a line of it is still read.
     Selected { view: ViewId, has: bool },
     /// What the pointer over `view` shows changed: its cursor, and whether
     /// a link is under it.
@@ -590,8 +591,10 @@ impl Terminals {
     }
 
     /// `view`'s selection in `session`'s terminal copied to the clipboard,
-    /// as [`Terminals::copy`] copies the buffer: [`Copied::Nothing`] when
-    /// the view selects nothing — at once for a view the page let go.
+    /// as [`Terminals::copy`] copies the buffer, once the word or the line the
+    /// selection takes is read: [`Copied::Nothing`] when the view selects
+    /// nothing or the selection is dropped before that — at once for a view
+    /// the page let go.
     pub fn copy_view(
         &self,
         session: SessionId,

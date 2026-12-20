@@ -20,10 +20,12 @@
 //!   again.
 //! - **Nothing read in doubt is taken.** Text that is not what was drawn, or
 //!   cannot be read, leaves the cells.
+//! - **Its end is told** ([`Ended`]), whatever it is: a copy and a Find of the
+//!   selection wait for it. Until then the view says it has a selection.
 
 use keepdeck_fsm::{stay, to, Next};
 
-use super::{Effect, ViewId, Views};
+use super::{Effect, Row, ViewId, Views};
 use crate::domain::reads::{Priority, RequestId, Reserve};
 use crate::domain::selection::{Kind, Selection};
 use crate::domain::under::{Grain, Taken};
@@ -60,6 +62,18 @@ pub enum Came {
     Told(Taken),
     /// What was drawn is not there any more.
     Untold,
+}
+
+/// How the reading of a selection ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// The selection is what the pointer took.
+    Whole,
+    /// Its word or its line was not read: it stays by the cells it shows.
+    Cells,
+    /// Nothing waits for it any more: the selection is gone, or the person
+    /// went on to something else.
+    Dropped,
 }
 
 /// A selection's reading that is not over.
@@ -130,6 +144,15 @@ impl Views {
     }
 }
 
+impl Row {
+    /// How the reading of its selection ended once it stands as `now`, or is
+    /// gone: as `told`, else dropped. None while it goes on, or with none.
+    pub(super) fn settles(&self, now: Option<&Row>, told: Option<Ended>) -> Option<Ended> {
+        let goes_on = now.is_some_and(|row| row.taking.is_some());
+        (self.taking.is_some() && !goes_on).then(|| told.unwrap_or(Ended::Dropped))
+    }
+}
+
 /// `view`'s selection ends where the pointer has it, with no text to read
 /// there: none read for its end before counts.
 pub(super) fn settled(state: &Views, view: ViewId) -> Next<Views, Effect> {
@@ -147,7 +170,14 @@ pub(super) fn settled(state: &Views, view: ViewId) -> Next<Views, Effect> {
     if let Some(row) = next.rows.get_mut(&view) {
         row.taking = start;
     }
-    to(next)
+    let next = to(next);
+    if start.is_some() {
+        return next;
+    }
+    next.run(Effect::SelectionRead {
+        view,
+        ended: Ended::Whole,
+    })
 }
 
 /// The reading for `ask` of `view`'s selection came to `came`.
@@ -164,6 +194,7 @@ pub(super) fn took(state: &Views, view: ViewId, ask: Ask, came: Came) -> Next<Vi
     };
     let mut selection = row.selection;
     let mut asks = None;
+    let mut ended = Ended::Cells;
     let taking = match came {
         Came::Behind => before.map(|taking| Taking {
             behind: true,
@@ -206,10 +237,12 @@ pub(super) fn took(state: &Views, view: ViewId, ask: Ask, came: Came) -> Next<Vi
             match (ask.part, unit, selection) {
                 (Part::Whole, Some(word), _) => {
                     selection = Some(Selection::new(word, Kind::Words, false));
+                    ended = Ended::Whole;
                     None
                 }
                 (Part::End, Some(unit), Some(had)) => {
                     selection = Some(had.to(unit));
+                    ended = Ended::Whole;
                     None
                 }
                 (Part::Start, Some(unit), Some(had)) => {
@@ -221,6 +254,7 @@ pub(super) fn took(state: &Views, view: ViewId, ask: Ask, came: Came) -> Next<Vi
                         whole.to(had.head)
                     });
                     asks = end.map(|end| end.goes_on(view));
+                    ended = Ended::Whole;
                     end
                 }
                 _ => None,
@@ -244,7 +278,10 @@ pub(super) fn took(state: &Views, view: ViewId, ask: Ask, came: Came) -> Next<Vi
     } else {
         to(next)
     };
-    asks.into_iter().fold(next, Next::run)
+    let over = before.is_some() && taking.is_none();
+    asks.into_iter()
+        .chain(over.then_some(Effect::SelectionRead { view, ended }))
+        .fold(next, Next::run)
 }
 
 /// The record `view`'s selection waits for by `request` is `loaded`, and its
@@ -274,8 +311,14 @@ pub(super) fn recorded(
     if let Some(row) = next.rows.get_mut(&view) {
         row.taking = after;
     }
-    let goes_on = after.map(|taking| taking.goes_on(view));
-    Some(goes_on.into_iter().fold(to(next), Next::run))
+    let effect = match after {
+        Some(taking) => taking.goes_on(view),
+        None => Effect::SelectionRead {
+            view,
+            ended: Ended::Cells,
+        },
+    };
+    Some(to(next).run(effect))
 }
 
 /// The frame is closed: every reading of `views` that waited for that goes
