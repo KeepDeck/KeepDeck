@@ -10,12 +10,13 @@
 //! equal groups the oldest waiting need goes first. Cancelling one source
 //! leaves the other sources' needs untouched.
 //!
-//! A read ahead ([`Source::Ahead`]) gives way to everything else. A group
-//! only such needs ask for comes after all the others, whatever their
-//! priority, and an attempt only they cover is cancelled while it is still
-//! queued, once another source needs what it does not bring: they go on
-//! waiting for a later attempt. A record both ask for is read once, in the
-//! other source's turn.
+//! A read ahead ([`Source::Ahead`]) and one of a search's count
+//! ([`Source::Count`]) give way to everything else, and neither to the
+//! other: they go as they came. A group only such needs ask for comes after
+//! all the others, whatever their priority, and an attempt only they cover
+//! is cancelled while it is still queued, once another source needs what it
+//! does not bring: they go on waiting for a later attempt. A record both
+//! kinds ask for is read once, in the other source's turn.
 //!
 //! Selection ([`Reads::choice`]) is pure and revisable: while the caller
 //! waits for admission outside this machine, changing needs are simply
@@ -70,15 +71,18 @@ pub enum Source {
     /// [`Priority::Background`].
     Text(ViewId),
     /// The record this view comes to next if it scrolls on, which nothing
-    /// shown waits for: [`Priority::Background`], and after every other
+    /// shown waits for: [`Priority::Background`], and after every awaited
     /// source's.
     Ahead(ViewId),
+    /// The record this view's search comes to as it counts the history:
+    /// [`Priority::Background`], and after every awaited source's too.
+    Count(ViewId),
 }
 
 impl Source {
     /// Whether what is shown, or the person, waits for its read.
     fn awaited(self) -> bool {
-        !matches!(self, Source::Ahead(_))
+        !matches!(self, Source::Ahead(_) | Source::Count(_))
     }
 }
 
@@ -262,8 +266,8 @@ impl StoredNeed {
     }
 }
 
-/// When a need came, the awaited ones before those only read ahead. A
-/// group's is its first need's: a read ahead lends it no earlier one.
+/// When a need came, the awaited ones before those nothing shown waits for.
+/// A group's is its first need's: one of those lends it no earlier one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Turn {
     ahead: bool,
@@ -502,8 +506,8 @@ impl Reads {
         }
     }
 
-    /// A queued attempt that lost its last covered need, or only reads ahead
-    /// while an awaited need waits for another, is canceled once and remains
+    /// A queued attempt that lost its last covered need, or that nothing
+    /// shown waits for while an awaited need waits for another, is canceled once and remains
     /// issued until a matching finish. A started attempt loses interest
     /// without a queue cancel and keeps running.
     fn settle(&mut self, effects: &mut Vec<Effect>) {

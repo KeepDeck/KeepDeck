@@ -258,6 +258,13 @@ impl Feeder {
                     let event = views::Event::AheadAnswered { view, request };
                     deliveries.push_back(Step::Views(event));
                 }
+                Source::Count(view) => {
+                    let event = match effect {
+                        Effect::Loaded { .. } => views::Event::CountLoaded { view, request },
+                        _ => views::Event::CountFailed { view, request },
+                    };
+                    deliveries.push_back(Step::Views(event));
+                }
             },
         }
     }

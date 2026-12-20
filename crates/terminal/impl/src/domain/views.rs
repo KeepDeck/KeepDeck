@@ -106,7 +106,11 @@
 //!   in chunks toward the oldest line, each told back after whatever waits
 //!   ([`Effect::Scan`]), so output and input are read between two of them.
 //!   Pages are read while the frame is ready — no update held or a change not
-//!   yet drawn — and no chunk is read while an update is held. A response
+//!   yet drawn — and no chunk is begun while an update is held, but for one
+//!   that waited for a record: it is read as the record comes, before another
+//!   takes its place. A chunk that stops at a record not in memory has it
+//!   read behind all that is shown ([`Effect::ReadCount`]), and the request
+//!   is withdrawn once its search, or its reading, is over. A
 //!   scanned response that arrives while the frame is unfinished waits in its
 //!   view until the next ready frame, and steps wait behind those pages and
 //!   each other in order. Before every change of the screen its search is told what the
@@ -305,6 +309,9 @@ pub struct Views {
     texts: u64,
     /// The next request for a record ahead of a view, the same way.
     aheads: u64,
+    /// The next request for a record a search's count waits for, the same
+    /// way.
+    counts: u64,
     /// The mark of the next wait for a frame, the same way.
     waits: u64,
     /// The terminal's screen fell: no frame comes any more.
@@ -647,6 +654,10 @@ pub enum Event {
     /// The record asked for by `request` ([`Effect::ReadAhead`]) is loaded,
     /// or cannot be read: either way it is not asked for again.
     AheadAnswered { view: ViewId, request: RequestId },
+    /// The record asked for by `request` ([`Effect::ReadCount`]) is loaded.
+    CountLoaded { view: ViewId, request: RequestId },
+    /// It cannot be read.
+    CountFailed { view: ViewId, request: RequestId },
     /// `view`'s frame on screen was drawn again ([`Effect::Refresh`]), its
     /// text input at `caret` and its thumb at `thumb`: the view stands, and
     /// owes, as it did.
@@ -802,6 +813,15 @@ pub enum Effect {
     },
     /// Withdraw this exact request of [`Effect::ReadAhead`].
     CancelAhead { view: ViewId, request: RequestId },
+    /// Read the record `need` names for the count of `view`'s search: it
+    /// takes the place of the one asked for before.
+    ReadCount {
+        view: ViewId,
+        request: RequestId,
+        need: Need,
+    },
+    /// The count of `view`'s search does not wait for `request` any more.
+    CancelCount { view: ViewId, request: RequestId },
     /// `view` has gone without its frame for [`LATE`], or does so no more:
     /// told as it changes.
     Late { view: ViewId, late: bool },
@@ -994,6 +1014,7 @@ impl Views {
             last: Attempt::default(),
             texts: 0,
             aheads: 0,
+            counts: 0,
             waits: 0,
             fallen: false,
         }
@@ -1336,8 +1357,8 @@ impl Views {
 
     /// `view`'s search changed to `change`: kept in its row with the hit it
     /// moved to, to show once drawn, its rescan asked onto `asked`, and the
-    /// next chunk of its reading — none while an update is held. Whether
-    /// what the view draws of it changed.
+    /// next chunk of its reading — none while an update is held — or the
+    /// record that chunk waits for. Whether what the view draws of it changed.
     fn search(&mut self, view: ViewId, change: Change, asked: &mut Vec<Effect>) -> bool {
         let held = self.held;
         let Some(row) = self.rows.get_mut(&view) else {
@@ -1355,12 +1376,39 @@ impl Views {
                 asked.push(Effect::Scan { view, chunk });
             }
         }
+        let request = RequestId(self.counts);
+        if let Some(need) = finding.ask(request) {
+            self.counts += 1;
+            asked.push(Effect::ReadCount {
+                view,
+                request,
+                need,
+            });
+        }
         let drawn = row.finding.as_ref().map(Finding::found) != Some(finding.found());
         if let Some(hit) = reveal {
             row.reveal = Some(hit.point());
         }
         row.finding = Some(finding);
         drawn || reveal.is_some()
+    }
+
+    /// The record the count of `view`'s search waits for by `request` is
+    /// `loaded`, or cannot be read: its next chunk is read at once, an update
+    /// held or not, while that record is there.
+    fn count_on(&self, view: ViewId, request: RequestId, loaded: bool) -> Next<Views, Effect> {
+        let finding = self.rows.get(&view).and_then(|row| row.finding.as_ref());
+        let going = finding
+            .and_then(|finding| finding.recorded(request, loaded))
+            .and_then(|finding| finding.chunk());
+        let Some((finding, chunk)) = going else {
+            return stay();
+        };
+        let mut next = self.clone();
+        if let Some(row) = next.rows.get_mut(&view) {
+            row.finding = Some(finding);
+        }
+        to(next).run(Effect::Scan { view, chunk })
     }
 
     /// `asked`, in order, then `view` drawn when `redraw`.
@@ -1500,6 +1548,21 @@ impl Row {
         Some(Effect::DropText { view, request })
     }
 
+    /// The request its search's count waited for, withdrawn once it waits for
+    /// none as it stands as `now`, or is gone, unless it was `answered`.
+    fn drops_count(
+        &self,
+        view: ViewId,
+        now: Option<&Row>,
+        answered: Option<RequestId>,
+    ) -> Option<Effect> {
+        let waited = |row: &Row| row.finding.as_ref().and_then(Finding::request);
+        let request = waited(self).filter(|request| answered != Some(*request))?;
+        now.and_then(waited)
+            .is_none()
+            .then_some(Effect::CancelCount { view, request })
+    }
+
     /// Its click that is over once it stands as `now`, or is gone.
     fn ended(&self, now: Option<&Row>) -> Option<&opening::Opening> {
         let waits = now.and_then(|row| row.opening.as_ref());
@@ -1627,6 +1690,10 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
         Event::Seated { view, .. } | Event::Undrawn { view } => Some(view),
         _ => None,
     };
+    let counted = match event {
+        Event::CountLoaded { request, .. } | Event::CountFailed { request, .. } => Some(request),
+        _ => None,
+    };
     let refresh = matches!(event, Event::Changed { .. } | Event::Blinked(_));
     // A glide folded or stopped goes where it went.
     let settles = seated || matches!(event, Event::Changed { .. } | Event::Stopped { .. });
@@ -1744,6 +1811,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             }
             before_draw.extend(before.and_then(|old| old.unopened(Some(row), opened)));
             before_draw.extend(before.and_then(|old| old.drops(view, Some(row))));
+            after_draw.extend(before.and_then(|old| old.drops_count(view, Some(row), counted)));
             if before.is_some_and(Row::claimed) && !row.claimed() {
                 // No link was looked for meanwhile.
                 freed.extend(row.hovering.map(|pointer| Effect::Under { view, pointer }));
@@ -1806,6 +1874,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 if let Some(row) = state.rows.get(view) {
                     before_draw.extend(row.read.cancel(*view));
                     before_draw.extend(row.drops_ahead(*view, None));
+                    before_draw.extend(row.drops_count(*view, None, None));
                     before_draw.extend(row.late_over(*view));
                     before_draw.extend(row.unopened(None, opened));
                     before_draw.extend(row.drops(*view, None));
@@ -2227,6 +2296,8 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             record,
         } => ahead::looked(state, view, attempt, toward, record),
         Event::AheadAnswered { view, request } => ahead::answered(state, view, request),
+        Event::CountLoaded { view, request } => state.count_on(view, request, true),
+        Event::CountFailed { view, request } => state.count_on(view, request, false),
         Event::Refreshed { view, caret, thumb } => {
             let mut next = state.clone();
             let Some(row) = next.rows.get_mut(&view) else {

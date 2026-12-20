@@ -22,6 +22,12 @@
 //!   for old lines live in one bounded page for the bucket the current hit
 //!   stands in; navigation into another bucket asks for that bucket's page.
 //!   Highlighting visible rows is computed from the needle when drawn.
+//! - **The reading of the history** goes from its newest line to its oldest
+//!   in chunks, each from where the one before stopped. A line whose record
+//!   is not in memory waits for it, and while a frame is open nothing is
+//!   read. The lines of a record that cannot be read are passed over, those
+//!   between its parts are not; the count is told as not final for as long
+//!   as any line it lacks is held.
 //! - **The current hit** is held as itself: output grows the count and
 //!   leaves it where it is. With hits and none current, the newest is; the
 //!   first one the Find's own reading brings is revealed. A step goes one
@@ -51,7 +57,7 @@ pub use finding::{Change, Finding, Found};
 #[cfg(test)]
 pub(crate) use page::{Band, Select};
 pub use page::{bucket_base, bucket_of, Page, PageScanned, BUCKET, WINDOW};
-pub use scan::{Chunk, Scanned};
+pub use scan::{Chunk, Scanned, Wait};
 pub use wire::{Findings, History, Search};
 
 use super::frame::{Highlight, HighlightKind, Shape, TextPoint};

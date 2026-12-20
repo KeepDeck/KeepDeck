@@ -1032,6 +1032,28 @@ impl Feeder {
                     queue,
                 );
             }
+            views::Effect::ReadCount {
+                view,
+                request,
+                need,
+            } => self.queue_read(
+                reading::needed(
+                    reads::Source::Count(view),
+                    request,
+                    need,
+                    reads::Priority::Background,
+                ),
+                queue,
+            ),
+            views::Effect::CancelCount { view, request } => {
+                self.queue_read(
+                    reads::Event::Cancel {
+                        source: reads::Source::Count(view),
+                        request,
+                    },
+                    queue,
+                );
+            }
             views::Effect::Turn {
                 view,
                 event,

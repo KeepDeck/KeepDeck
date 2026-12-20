@@ -1865,6 +1865,8 @@ fn scanned(chunk: &Chunk, hits: &[search::Hit], next: Option<u64>) -> Event {
         scanned: Scanned {
             counts,
             next: next.map(LineNo),
+            wait: None,
+            missed: None,
         },
     }
 }

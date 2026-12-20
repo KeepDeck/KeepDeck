@@ -293,6 +293,7 @@ fn a_chunk_stops_past_its_text_and_a_query_tried_at_every_char_costs_its_tries()
             .expect("a query")
             .expect("a needle"),
         from: LineNo(2),
+        refused: None,
     };
     let read = chunk("y", PLAIN).read(&mut em);
     assert_eq!(read.next, Some(LineNo(0)), "two lines read: past its text");

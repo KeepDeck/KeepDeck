@@ -5,17 +5,18 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::Arc;
 
-use keepdeck_vt::{LineNo, Toward, VtEmulator};
+use keepdeck_vt::{LineNo, Need, Toward, VtEmulator};
 
 use super::buckets::Buckets;
 use super::page::{
     bucket_base, bucket_of, zone_buckets, Band, Page, PageScanned, Select, Window, BUCKET,
 };
-use super::scan::{Chunk, Scanned};
+use super::scan::{Chunk, Scanned, Wait};
 use super::wire::{Findings, History};
 use super::{Hit, Needle, Refusal, SearchOptions};
 use crate::domain::attempt::Attempt;
 use crate::domain::frame::{Highlight, HighlightKind, TextPoint};
+use crate::domain::reads::{RequestId, Reserve};
 
 /// What the view is told changed: its new state, a hit to reveal, and the
 /// page requests the feeder must carry out next.
@@ -38,6 +39,9 @@ pub struct Finding {
     found: Found,
     zone_counts: Buckets,
     pass: Option<Pass>,
+    /// The newest line its summary lacks, as its record cannot be read: while
+    /// that line is held, the count is of the others only.
+    missed: Option<LineNo>,
     live: LineNo,
     first: LineNo,
     wipes: u64,
@@ -219,15 +223,39 @@ impl Found {
 struct Pass {
     attempt: Attempt,
     next: LineNo,
-    asked: bool,
+    stage: Stage,
+    /// The record last found unreadable: its lines are passed over.
+    refused: Option<Reserve>,
+    /// The record just loaded for the next chunk. Missing again before a
+    /// line of it is read, it is not asked for anew.
+    loaded: Option<Reserve>,
     first: bool,
     aside: Option<Aside>,
     exact: BTreeSet<u64>,
 }
 
+/// How a pass stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stage {
+    /// Its next chunk is to be asked for.
+    Due,
+    /// A chunk of it is read.
+    Reading,
+    /// It waits for this record, by `request` once it is asked for.
+    Record {
+        need: Need,
+        request: Option<RequestId>,
+    },
+    /// It waits for the close of the frame.
+    Frame,
+}
+
+/// The summary a pass reads to take the place of the one shown.
 #[derive(Clone, Debug, PartialEq)]
 struct Aside {
     buckets: Buckets,
+    /// The newest line it lacks ([`Finding::missed`]).
+    missed: Option<LineNo>,
 }
 
 impl Pass {
@@ -242,9 +270,14 @@ impl Pass {
         (next >= first).then(|| Pass {
             attempt,
             next,
-            asked: false,
+            stage: Stage::Due,
+            refused: None,
+            loaded: None,
             first: first_flag,
-            aside: aside.map(|buckets| Aside { buckets }),
+            aside: aside.map(|buckets| Aside {
+                buckets,
+                missed: None,
+            }),
             exact: BTreeSet::new(),
         })
     }
@@ -289,6 +322,7 @@ impl Finding {
             found,
             zone_counts: Buckets::new(edge_bucket, edge_bucket),
             pass,
+            missed: None,
             live: history.live,
             first: history.first,
             wipes: history.wipes,
@@ -331,7 +365,54 @@ impl Finding {
     pub fn expects_scanned(&self, attempt: Attempt) -> bool {
         self.pass
             .as_ref()
-            .is_some_and(|pass| pass.asked && pass.attempt == attempt)
+            .is_some_and(|pass| pass.stage == Stage::Reading && pass.attempt == attempt)
+    }
+
+    /// The record its reading came to miss, asked for by `request` from now
+    /// on; none when it waits for none, or has asked already.
+    pub fn ask(&mut self, request: RequestId) -> Option<Need> {
+        match &mut self.pass.as_mut()?.stage {
+            Stage::Record {
+                need,
+                request: asked @ None,
+            } => {
+                *asked = Some(request);
+                Some(*need)
+            }
+            _ => None,
+        }
+    }
+
+    /// The request its reading waits for.
+    pub fn request(&self) -> Option<RequestId> {
+        match self.pass.as_ref()?.stage {
+            Stage::Record { request, .. } => request,
+            _ => None,
+        }
+    }
+
+    /// It goes on, as the record it waits for by `request` is `loaded` or
+    /// cannot be read; none when it waits for another.
+    pub fn recorded(&self, request: RequestId, loaded: bool) -> Option<Finding> {
+        let mut next = self.clone();
+        let pass = next.pass.as_mut()?;
+        let Stage::Record {
+            need,
+            request: Some(asked),
+        } = pass.stage
+        else {
+            return None;
+        };
+        if asked != request {
+            return None;
+        }
+        pass.stage = Stage::Due;
+        if loaded {
+            pass.loaded = Some(need.reserve);
+        } else {
+            pass.refused = Some(need.reserve);
+        }
+        Some(next)
     }
 
     pub fn ended(&self) -> Findings {
@@ -350,7 +431,10 @@ impl Finding {
                 query: self.query.to_string(),
                 count: wire_u32(self.found.count()),
                 current: self.found.place(),
-                scanning: self.pass.as_ref().is_some_and(|pass| pass.first),
+                // A count that lacks lines is no more final than one still
+                // read.
+                scanning: self.missed.is_some()
+                    || self.pass.as_ref().is_some_and(|pass| pass.first),
             },
         }
     }
@@ -384,16 +468,17 @@ impl Finding {
     }
 
     pub fn chunk(&self) -> Option<(Finding, Chunk)> {
-        let pass = self.pass.as_ref().filter(|pass| !pass.asked)?;
+        let pass = self.pass.as_ref().filter(|pass| pass.stage == Stage::Due)?;
         let needle = self.needle_ok()?;
         let chunk = Chunk {
             attempt: pass.attempt,
             needle,
             from: pass.next,
+            refused: pass.refused,
         };
         let mut next = self.clone();
         if let Some(pass) = &mut next.pass {
-            pass.asked = true;
+            pass.stage = Stage::Reading;
         }
         Some((next, chunk))
     }
@@ -424,6 +509,19 @@ impl Finding {
                 Arc::make_mut(&mut next.found.past).add(bucket, u64::from(amount));
             }
         }
+    }
+
+    /// Keeps that the summary lacks `line` and maybe older ones, if it is
+    /// still held.
+    fn miss(&mut self, line: LineNo) {
+        if line < self.first {
+            return;
+        }
+        let missed = match self.pass.as_mut().and_then(|pass| pass.aside.as_mut()) {
+            Some(aside) => &mut aside.missed,
+            None => &mut self.missed,
+        };
+        *missed = (*missed).max(Some(line));
     }
 
     fn set_past_bucket(next: &mut Finding, bucket: u64, total: u64) {
@@ -469,6 +567,7 @@ impl Finding {
         let Some(aside) = pass.aside else {
             return PassEnd::Done;
         };
+        self.missed = aside.missed;
         self.found.past = if empty_past {
             let bucket = bucket_of(self.found.edge);
             Arc::new(Buckets::new(bucket, bucket))
@@ -489,6 +588,11 @@ impl Finding {
         let pass = self.pass.as_ref().filter(|pass| pass.attempt == attempt)?;
         let mut next = self.clone();
         Self::add_counts(&mut next, &scanned.counts);
+        if let Some(line) = scanned.missed {
+            // Those above went to the live zone since.
+            next.miss(line.min(pass.next));
+        }
+        let unread = scanned.next == Some(pass.next);
         let edge = next.found.edge;
         let remaining = scanned
             .next
@@ -496,7 +600,19 @@ impl Finding {
             .filter(|line| *line >= next.first && *line < edge);
         let over = remaining.is_none();
         if let Some(pass) = &mut next.pass {
-            pass.asked = false;
+            let loaded = pass.loaded.take();
+            pass.stage = match scanned.wait {
+                None => Stage::Due,
+                Some(Wait::Frame) => Stage::Frame,
+                Some(Wait::Record(need)) if unread && loaded == Some(need.reserve) => {
+                    pass.refused = loaded;
+                    Stage::Due
+                }
+                Some(Wait::Record(need)) => Stage::Record {
+                    need,
+                    request: None,
+                },
+            };
             if let Some(line) = remaining {
                 pass.next = line;
             }
@@ -1170,6 +1286,17 @@ impl Finding {
         let mut moved_to_past = None;
         let need_zone = matches!(next.needle, Some(Ok(_)));
         let wiped = history.wipes > self.wipes;
+        let held = |line: &LineNo| *line >= history.first;
+        next.missed = next.missed.filter(held);
+        if let Some(pass) = next.pass.as_mut() {
+            if pass.stage == Stage::Frame {
+                // The frame is closed.
+                pass.stage = Stage::Due;
+            }
+            if let Some(aside) = pass.aside.as_mut() {
+                aside.missed = aside.missed.filter(held);
+            }
+        }
 
         if new_edge > old_edge {
             let fold_from = bucket_of(old_edge);
@@ -1306,6 +1433,7 @@ impl Finding {
                     Some(Buckets::new(first_bucket, edge_bucket)),
                 );
                 if next.pass.is_none() {
+                    next.missed = None;
                     next.found.past = Arc::new(Buckets::new(edge_bucket, edge_bucket));
                     next.found.window = None;
                     if next.found.current.is_some_and(|cur| cur.line < new_edge) {
