@@ -143,9 +143,6 @@ pub(super) enum Inbound {
     /// An event for the queue of thumb jumps: a pass that let this inbox's
     /// other messages through has its turn.
     Jumps(jumps::Event),
-    /// The window policy asks to spill packed history blocks before the
-    /// newest `keep` held lines; the feeder chooses no boundary itself.
-    Spill(usize),
     /// The worker finished a spill write attempt with this result.
     SpillWritten(SpillWriteResult),
     /// The worker finished a spill removal attempt with this result.
@@ -303,7 +300,8 @@ pub(super) struct Feeder {
     /// Pure spill-write, record and removal decisions for this generation.
     spilling: Spilling,
     spill_timers: Timers<spills::Event>,
-    /// Owner window policy, disabled until explicit isolated integration.
+    /// The history's memory window: what of it stays in memory, is written
+    /// to disk or goes.
     window: window::WindowDriver,
 }
 
@@ -559,7 +557,6 @@ impl Feeder {
             Inbound::ReadStarted(attempt) => self.read_started(attempt),
             Inbound::ReadFinished(result) => self.read_finished(result),
             Inbound::Jumps(event) => self.steps(Step::Jumps(event)),
-            Inbound::Spill(keep) => self.spill_request(keep),
             Inbound::SpillWritten(result) => self.spill_written(result),
             Inbound::SpillRemoved(result) => self.spill_removed(result),
             Inbound::RoomFreed => self.spill_room_freed(),
@@ -903,9 +900,9 @@ impl Feeder {
     /// Handles one budget wake for `kind`. A late wake for a request that
     /// was already answered is ignored so it cannot reserve a second job.
     /// A packing wake retries with the candidate VT offers now; a read wake
-    /// retries the current read need; a write wake resumes the explicit
-    /// spill issuance that was waiting for admission; a copy's wake sends the
-    /// part that waits.
+    /// retries the current read need; a write wake has the window policy
+    /// decide anew on the write that was waiting for admission; a copy's wake
+    /// sends the part that waits.
     fn wake(&mut self, kind: Kind) -> Flow {
         match kind {
             Kind::Packing => {
@@ -917,11 +914,8 @@ impl Feeder {
             }
             Kind::Read => self.steps(Step::Reads),
             Kind::Write => {
-                if self.window_write_wake() {
-                    Flow::On
-                } else {
-                    self.spill_wake()
-                }
+                self.window_write_wake();
+                Flow::On
             }
             Kind::Copy => self.steps(Step::Copies(copies::Event::Room)),
         }

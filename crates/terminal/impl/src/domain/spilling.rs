@@ -4,18 +4,18 @@
 //! The machine owns the write phase, the next attempt identity, the actual
 //! records keyed by their full VT [`Reserve`], and the one coalesced
 //! space-release fact deferred during an active write. It takes facts as
-//! events and returns effects for the feeder to execute. A write attempt is
-//! active until its I/O outcome arrives. A lack of room, a disk error or a
-//! worker panic cancels the attempt's VT cell, preserving the source, and
-//! pauses the phase, which keeps the reason ([`Stop`]) until it goes on; a new
-//! readiness fact, confirmed space release, depth change or cleanup may start
-//! at most one new attempt per event. A repeated failure pauses again without
-//! another attempt, for its own reason. A pause for a full disk or a passing
-//! failure is also ended by the program's output, once [`WRITE_RETRY`] is
-//! over: with none coming nothing piles up, so nothing is tried. No timer
-//! resumes a pause by itself. A closed generation is absorbing. A permanent
-//! preparation refusal is executed through `Refuse` and the machine continues
-//! with the next candidate.
+//! events and returns effects for the feeder to execute. What is written, and
+//! when, the window policy chooses ([`Event::WindowChoice`]): the machine
+//! starts no attempt of its own. A write attempt is active until its I/O
+//! outcome arrives. A lack of room, a disk error or a worker panic cancels the
+//! attempt's VT cell, preserving the source, and pauses the phase, which keeps
+//! the reason ([`Stop`]) until it goes on; a new readiness fact, confirmed
+//! space release or cleanup ends the pause, and the policy may choose again. A
+//! repeated failure pauses again, for its own reason. A pause for a full disk
+//! or a passing failure is also ended by the program's output, once
+//! [`WRITE_RETRY`] is over: with none coming nothing piles up, so nothing is
+//! tried. No timer resumes a pause by itself. A closed generation is
+//! absorbing. A permanent preparation refusal is executed through `Refuse`.
 //!
 //! Removal is part of this machine, but its file commands remain feeder
 //! effects. The last held fragment leaving or VT rejecting a successful write
@@ -75,22 +75,18 @@ pub struct AttemptId(pub u64);
 /// What the terminal's spill-write phase is waiting on now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
-    /// No keep boundary is requested.
+    /// No body is chosen.
     Idle,
-    /// A requested boundary waits for the run path's readiness fact.
-    WaitingReady { keep: usize },
-    /// A candidate waits for admission by the shared write budget.
+    /// The body chosen waits for the run path's readiness fact.
+    WaitingReady,
+    /// The body chosen waits for admission by the shared write budget.
     WaitingBudget { keep: usize },
     /// One spill job is out for this attempt.
     Active { keep: usize, attempt: AttemptId },
     /// Writing is paused, for the reason `stop` names; the source is
     /// preserved in VT and a new resume fact may try again: output too once
     /// it has `rested`.
-    Paused {
-        keep: usize,
-        stop: Stop,
-        rested: bool,
-    },
+    Paused { stop: Stop, rested: bool },
     /// The generation is closed and no fact revives it.
     Closed,
 }
@@ -128,20 +124,8 @@ impl Stop {
 pub enum WriteFailure {
     /// The session generation's directory is closed.
     Closed,
-    /// The directory was not open when the write was attempted.
-    NotOpen,
     /// The record was not written, for this reason.
     Stopped(Stop),
-}
-
-impl WriteFailure {
-    /// Why writing pauses, when it pauses for this.
-    fn stop(self) -> Stop {
-        match self {
-            WriteFailure::Stopped(stop) => stop,
-            WriteFailure::Closed | WriteFailure::NotOpen => Stop::Failed,
-        }
-    }
 }
 
 /// The removal result delivered by the worker for one full Reserve.
@@ -163,21 +147,15 @@ pub enum RemovalOutcome {
 /// release.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// A window policy asks for this keep depth, or changes it, with the
-    /// current readiness fact. A changed depth also resumes a pause; the
-    /// same depth never does.
-    DepthChanged { keep: usize, ready: bool },
     /// A new readiness fact arrived for the run path.
     Ready,
-    /// The write-budget wake for a waiting candidate arrived.
-    BudgetWake,
-    /// Taking a candidate found no job for this active attempt.
+    /// Taking the body found no job for this active attempt.
     NoJob { attempt: AttemptId },
-    /// Taking a candidate received a waiting budget decision for this
+    /// Taking the body received a waiting budget decision for this
     /// active attempt.
     BudgetWaiting { attempt: AttemptId },
     /// The worker wrote the record for this active attempt; VT must finish
-    /// it with the receipt before the record and next attempt are decided.
+    /// it with the receipt before the record is decided.
     Written { attempt: AttemptId },
     /// VT finished the written record for this active attempt.
     Finished {
@@ -186,19 +164,17 @@ pub enum Event {
         accepted: bool,
     },
     /// The worker permanently refused preparation for this active attempt;
-    /// VT must refuse its block and the next candidate may be taken.
+    /// VT must refuse its block.
     Refused { attempt: AttemptId },
-    /// The worker failed or panicked for this active attempt. `ready` is the
-    /// readiness fact at the failure.
+    /// The worker failed or panicked for this active attempt.
     Failed {
         attempt: AttemptId,
         failure: WriteFailure,
-        ready: bool,
     },
     /// The window policy selected (`Some`) or cleared (`None`) the exact
     /// body it wants written, with the derived `keep` boundary and current
-    /// run-path readiness. In this mode the owner re-decides on later facts;
-    /// the machine never chooses another target or depth itself.
+    /// run-path readiness. The policy decides anew on later facts; the
+    /// machine never chooses another target or boundary itself.
     WindowChoice {
         target: Option<u64>,
         keep: usize,
@@ -240,13 +216,11 @@ pub enum Event {
 /// What the feeder executes after a decision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
-    /// Take one candidate for this attempt id and keep depth, then report
-    /// its admission outcome back as `NoJob`, `BudgetWaiting`, or leave the
-    /// phase active once the worker accepts it.
-    Take { attempt: AttemptId, keep: usize },
     /// Take exactly the body identity chosen by the window policy for this
-    /// attempt id and derived keep depth.
-    TakeTarget {
+    /// attempt id and derived keep boundary, then report its admission
+    /// outcome back as `NoJob`, `BudgetWaiting`, or leave the phase active
+    /// once the worker accepts it.
+    Take {
         attempt: AttemptId,
         keep: usize,
         target: u64,
@@ -593,9 +567,6 @@ pub struct Spilling {
     /// What the disk lacked when history was last dropped for room on it,
     /// until a record is written.
     made_room: Option<u64>,
-    /// Whether window policy scheduling owns attempts instead of the
-    /// legacy external keep-depth trigger.
-    window: bool,
     /// The exact body identity selected by the window policy for the
     /// current waiting or active attempt.
     target: Option<u64>,
@@ -621,7 +592,6 @@ impl Spilling {
             space_released: false,
             unstick: false,
             made_room: None,
-            window: false,
             target: None,
         }
     }
@@ -664,11 +634,6 @@ impl Spilling {
     /// could not be removed, and is not tried again by itself.
     pub fn stuck(&self) -> bool {
         self.stuck > 0
-    }
-
-    /// Whether the owner's window policy drives this write path.
-    pub fn is_window(&self) -> bool {
-        self.window
     }
 
     /// The body identity chosen by the window policy for the current
@@ -748,26 +713,10 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
     let mut next = state.clone();
     let mut effects = Vec::new();
     match event {
-        Event::DepthChanged { keep, ready } => {
-            if !next.window {
-                depth(&mut next, keep, ready, &mut effects);
-            }
-        }
         Event::Ready => {
-            if next.window {
-                if matches!(next.phase, Phase::WaitingReady { .. } | Phase::Paused { .. }) {
-                    next.phase = Phase::Idle;
-                    next.target = None;
-                }
-            } else if let Phase::WaitingReady { keep } | Phase::Paused { keep, .. } = next.phase {
-                begin(&mut next, keep, true, &mut effects);
-            }
-        }
-        Event::BudgetWake => {
-            if !next.window {
-                if let Phase::WaitingBudget { keep } = next.phase {
-                    begin(&mut next, keep, true, &mut effects);
-                }
+            if matches!(next.phase, Phase::WaitingReady | Phase::Paused { .. }) {
+                next.phase = Phase::Idle;
+                next.target = None;
             }
         }
         Event::WindowChoice {
@@ -783,9 +732,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                 if active == attempt {
                     next.phase = Phase::Idle;
                     next.space_released = false;
-                    if next.window {
-                        next.target = None;
-                    }
+                    next.target = None;
                     effects.push(Effect::Withdraw);
                 }
             }
@@ -818,8 +765,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             accepted,
         } => {
             if let Phase::Active {
-                keep,
-                attempt: active,
+                attempt: active, ..
             } = next.phase
             {
                 if active == attempt {
@@ -831,77 +777,37 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                     } else if next.put(reserve, Some(Record::Removing)).is_none() {
                         effects.push(Effect::Remove { reserve });
                     }
-                    if next.window {
-                        next.phase = Phase::Idle;
-                        next.target = None;
-                    } else {
-                        begin(&mut next, keep, true, &mut effects);
-                    }
+                    next.phase = Phase::Idle;
+                    next.target = None;
                 }
             }
         }
         Event::Refused { attempt } => {
             if let Phase::Active {
-                keep,
-                attempt: active,
+                attempt: active, ..
             } = next.phase
             {
                 if active == attempt {
                     next.space_released = false;
                     effects.push(Effect::Refuse { attempt });
-                    if next.window {
-                        next.phase = Phase::Idle;
-                        next.target = None;
-                    } else {
-                        begin(&mut next, keep, true, &mut effects);
-                    }
+                    next.phase = Phase::Idle;
+                    next.target = None;
                 }
             }
         }
-        Event::Failed {
-            attempt,
-            failure,
-            ready,
-        } => {
+        Event::Failed { attempt, failure } => {
             if let Phase::Active {
-                keep,
-                attempt: active,
+                attempt: active, ..
             } = next.phase
             {
                 if active == attempt {
                     effects.push(Effect::Cancel { attempt });
-                    if next.window {
-                        let released = std::mem::take(&mut next.space_released);
-                        next.target = None;
-                        match failure {
-                            WriteFailure::Closed => {
-                                next.space_released = false;
-                                next.phase = Phase::Closed;
-                            }
-                            _ if released => {
-                                next.phase = Phase::Idle;
-                            }
-                            _ => pause(&mut next, keep, failure.stop(), &mut effects),
-                        }
-                    } else {
-                        match failure {
-                            WriteFailure::Closed => {
-                                next.space_released = false;
-                                next.phase = Phase::Closed;
-                            }
-                            WriteFailure::NotOpen if !ready => {
-                                next.space_released = false;
-                                next.phase = Phase::WaitingReady { keep };
-                            }
-                            _ => {
-                                if next.space_released {
-                                    next.space_released = false;
-                                    begin(&mut next, keep, true, &mut effects);
-                                } else {
-                                    pause(&mut next, keep, failure.stop(), &mut effects);
-                                }
-                            }
-                        }
+                    let released = std::mem::take(&mut next.space_released);
+                    next.target = None;
+                    match failure {
+                        WriteFailure::Closed => next.phase = Phase::Closed,
+                        WriteFailure::Stopped(_) if released => next.phase = Phase::Idle,
+                        WriteFailure::Stopped(stop) => pause(&mut next, stop, &mut effects),
                     }
                 }
             }
@@ -914,7 +820,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             next.phase = Phase::Closed;
             next.target = None;
         }
-        Event::RoomFreed => room_freed(&mut next, &mut effects),
+        Event::RoomFreed => room_freed(&mut next),
         Event::MadeRoom => {
             if let Phase::Paused {
                 stop: Stop::NoSpace { missing },
@@ -924,10 +830,10 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                 next.made_room = missing;
             }
         }
-        Event::Cleaned => resume(&mut next, &mut effects),
+        Event::Cleaned => resume(&mut next),
         Event::Output => {
             if matches!(next.phase, Phase::Paused { rested: true, .. }) {
-                resume(&mut next, &mut effects);
+                resume(&mut next);
             }
         }
         Event::Rested => {
@@ -980,7 +886,6 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
         || next.space_released != state.space_released
         || next.unstick != state.unstick
         || next.made_room != state.made_room
-        || next.window != state.window
         || next.target != state.target
         || next.round != state.round
         || next.retry_due != state.retry_due
@@ -1008,7 +913,7 @@ fn confirm_removed(
     if from_read && !matches!(record, Record::Stored | Record::Kept) {
         effects.push(Effect::Remove { reserve });
     }
-    emit_space_released(next, effects);
+    emit_space_released(next);
 }
 
 /// The one path of a removal that did nothing: tried once more when `again`
@@ -1056,9 +961,8 @@ fn retry_removals(next: &mut Spilling, effects: &mut Vec<Effect>) {
 
 /// Writing pauses for `stop`. If that is the quota, and another terminal freed
 /// room since records here got stuck, each of them is tried once more.
-fn pause(next: &mut Spilling, keep: usize, stop: Stop, effects: &mut Vec<Effect>) {
+fn pause(next: &mut Spilling, stop: Stop, effects: &mut Vec<Effect>) {
     next.phase = Phase::Paused {
-        keep,
         stop,
         rested: false,
     };
@@ -1076,7 +980,7 @@ fn pause(next: &mut Spilling, keep: usize, stop: Stop, effects: &mut Vec<Effect>
 /// Another terminal freed room: a pause for want of it ends, as a release of
 /// this terminal's own would end it, and the stuck records may be tried again
 /// if that is not enough. A pause for any other reason stays.
-fn room_freed(next: &mut Spilling, effects: &mut Vec<Effect>) {
+fn room_freed(next: &mut Spilling) {
     if next.phase == Phase::Closed {
         return;
     }
@@ -1088,73 +992,29 @@ fn room_freed(next: &mut Spilling, effects: &mut Vec<Effect>) {
     {
         return;
     }
-    emit_space_released(next, effects);
+    emit_space_released(next);
 }
 
-/// The only place a confirmed release reaches the write phase: a pause
-/// consumes it immediately for one attempt, an active write defers one
-/// coalesced signal until that attempt's outcome, and other phases ignore it.
-fn emit_space_released(next: &mut Spilling, effects: &mut Vec<Effect>) {
+/// The only place a confirmed release reaches the write phase: it ends a pause
+/// at once, an active write defers one coalesced signal until that attempt's
+/// outcome, and other phases ignore it.
+fn emit_space_released(next: &mut Spilling) {
     match next.phase {
-        Phase::Paused { .. } => resume(next, effects),
+        Phase::Paused { .. } => resume(next),
         Phase::Active { .. } => next.space_released = true,
         _ => {}
     }
 }
 
-/// A pause ended: one new attempt, which the window policy chooses itself
-/// when it drives the writing. Any other phase stays.
-fn resume(next: &mut Spilling, effects: &mut Vec<Effect>) {
-    let Phase::Paused { keep, .. } = next.phase else {
+/// A pause ended: the window policy chooses what is tried next. Any other
+/// phase stays.
+fn resume(next: &mut Spilling) {
+    if !matches!(next.phase, Phase::Paused { .. }) {
         return;
-    };
+    }
     next.space_released = false;
-    if next.window {
-        next.phase = Phase::Idle;
-        next.target = None;
-    } else {
-        begin(next, keep, true, effects);
-    }
-}
-
-/// A depth request or change. The same depth never resumes a pause: only a
-/// changed boundary or the other explicit resume facts do.
-fn depth(next: &mut Spilling, keep: usize, ready: bool, effects: &mut Vec<Effect>) {
-    match next.phase {
-        Phase::Closed => {}
-        Phase::Idle => begin(next, keep, ready, effects),
-        Phase::WaitingReady { keep: old } => {
-            if keep != old {
-                next.phase = Phase::WaitingReady { keep };
-            }
-            if ready {
-                begin(next, keep, true, effects);
-            }
-        }
-        Phase::WaitingBudget { keep: old } => {
-            if keep != old {
-                if ready {
-                    begin(next, keep, true, effects);
-                } else {
-                    next.phase = Phase::WaitingReady { keep };
-                    effects.push(Effect::Withdraw);
-                }
-            }
-        }
-        Phase::Active {
-            keep: old,
-            attempt,
-        } => {
-            if keep != old {
-                next.phase = Phase::Active { keep, attempt };
-            }
-        }
-        Phase::Paused { keep: old, .. } => {
-            if keep != old {
-                begin(next, keep, ready, effects);
-            }
-        }
-    }
+    next.phase = Phase::Idle;
+    next.target = None;
 }
 
 /// Applies one owner window-policy choice. A selected target starts one
@@ -1167,7 +1027,6 @@ fn window_choice(
     ready: bool,
     effects: &mut Vec<Effect>,
 ) {
-    next.window = true;
     match target {
         Some(target) => {
             if matches!(next.phase, Phase::Closed | Phase::Active { .. }) {
@@ -1180,9 +1039,9 @@ fn window_choice(
             }
             next.target = Some(target);
             if ready {
-                begin_window(next, keep, target, effects);
+                begin(next, keep, target, effects);
             } else {
-                next.phase = Phase::WaitingReady { keep };
+                next.phase = Phase::WaitingReady;
             }
         }
         None => match next.phase {
@@ -1192,7 +1051,7 @@ fn window_choice(
                 next.space_released = false;
                 next.target = None;
             }
-            Phase::WaitingReady { .. } | Phase::Idle => {
+            Phase::WaitingReady | Phase::Idle => {
                 next.phase = Phase::Idle;
                 next.target = None;
             }
@@ -1202,12 +1061,9 @@ fn window_choice(
     }
 }
 
-fn begin_window(
-    next: &mut Spilling,
-    keep: usize,
-    target: u64,
-    effects: &mut Vec<Effect>,
-) {
+/// Begins one attempt for `target`; an exhausted attempt id closes the
+/// generation.
+fn begin(next: &mut Spilling, keep: usize, target: u64, effects: &mut Vec<Effect>) {
     let Some(attempt) = next.take_id() else {
         next.phase = Phase::Closed;
         next.target = None;
@@ -1215,24 +1071,9 @@ fn begin_window(
     };
     next.phase = Phase::Active { keep, attempt };
     next.target = Some(target);
-    effects.push(Effect::TakeTarget {
+    effects.push(Effect::Take {
         attempt,
         keep,
         target,
     });
-}
-
-/// Begins one attempt when ready; a missing readiness fact waits, and an
-/// exhausted attempt id closes the generation rather than looping.
-fn begin(next: &mut Spilling, keep: usize, ready: bool, effects: &mut Vec<Effect>) {
-    if !ready {
-        next.phase = Phase::WaitingReady { keep };
-        return;
-    }
-    let Some(attempt) = next.take_id() else {
-        next.phase = Phase::Closed;
-        return;
-    };
-    next.phase = Phase::Active { keep, attempt };
-    effects.push(Effect::Take { attempt, keep });
 }

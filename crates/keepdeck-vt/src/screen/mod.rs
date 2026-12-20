@@ -75,10 +75,9 @@ pub(crate) struct Screen {
     scratch: String,
 }
 
-/// The one boundary for the invariant that the screen holds no record whose
-/// body has been released: until a release path exists from the emulator every
-/// exact store read here must succeed. The `Need` moves to the view readers
-/// when release is connected.
+/// What a reader that tells of no missing record gets: it is for a screen that
+/// holds no record whose body has been released, as the alternate one, which
+/// has no history. The main screen's readers are those that return the `Need`.
 pub(super) fn exact_store<T>(result: Result<T, Need>) -> T {
     match result {
         Ok(value) => value,

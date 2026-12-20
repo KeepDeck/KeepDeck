@@ -5,9 +5,9 @@
 //! behind queued input, gathers exact facts at the agreed store width on that
 //! turn, and carries out one owner decision before rescheduling only on real
 //! progress. Budget and geometry waits pause continuation without rebuilding
-//! facts on unrelated frames or packets. Automatic activation is off in the
-//! running application until stage 03; isolated integration tests may enable
-//! it through [`Feeder::enable_window_policy`].
+//! facts on unrelated frames or packets. Every terminal has it from its open:
+//! with no history directory, or before it is ready, nothing is written, and
+//! the bodies in memory are held to the policy's limits all the same.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::atomic::Ordering;
@@ -62,7 +62,6 @@ struct WriteWait {
 /// coalesced evaluation, pending budget request, geometry wait and bodies
 /// skipped after a targeted `NoJob` until facts change.
 pub(super) struct WindowDriver {
-    enabled: bool,
     dirty: bool,
     wake: bool,
     scheduled: bool,
@@ -85,7 +84,6 @@ pub(super) struct WindowDriver {
 impl WindowDriver {
     pub(super) fn new() -> Self {
         Self {
-            enabled: false,
             dirty: false,
             wake: false,
             scheduled: false,
@@ -102,12 +100,6 @@ impl WindowDriver {
             overload: Overload::default(),
             timers: Timers::default(),
         }
-    }
-
-    fn enable(&mut self) {
-        self.enabled = true;
-        self.dirty = true;
-        self.signal = None;
     }
 
     pub(super) fn continuation_started(&mut self) {
@@ -156,24 +148,9 @@ impl WindowDriver {
 }
 
 impl Feeder {
-    /// Enables the Pane window policy for isolated integration. Production
-    /// construction leaves it off until the later terminal wiring stage.
-    pub(super) fn enable_window_policy(&mut self) {
-        self.window.enable();
-        self.window_after_event();
-    }
-
-    /// Whether the Pane window policy is enabled for this feeder.
-    pub(super) fn window_policy_enabled(&self) -> bool {
-        self.window.enabled
-    }
-
     /// Marks a material fact change: clears targeted NoJob skips and
     /// coalesces one future evaluation behind already queued messages.
     pub(super) fn window_facts_changed(&mut self) {
-        if !self.window.enabled {
-            return;
-        }
         self.window.dirty = true;
         self.window.no_job.clear();
         self.window.output_due = None;
@@ -183,7 +160,7 @@ impl Feeder {
     /// The first unprocessed output batch fixes the deadline; later packets
     /// do not move it.
     fn window_output_changed(&mut self, now: Instant) {
-        if self.window.enabled && self.screen.is_some() && self.window.output_due.is_none() {
+        if self.screen.is_some() && self.window.output_due.is_none() {
             self.window.output_due = Some(now + WINDOW_OUTPUT_INTERVAL);
         }
     }
@@ -193,8 +170,7 @@ impl Feeder {
     /// deadline. A full collection already requested, geometry wait, deferred
     /// frame/width wait, or pending continuation will cover it instead.
     pub(super) fn window_delay_changed(&mut self) {
-        if !self.window.enabled
-            || self.screen.is_none()
+        if self.screen.is_none()
             || self.window.dirty
             || self.window.scheduled
             || self.window.geometry.is_some()
@@ -208,41 +184,28 @@ impl Feeder {
 
     /// Earliest output-driven collection deadline for the feeder's wait.
     pub(super) fn window_output_deadline(&self) -> Option<Instant> {
-        if self.window.enabled && self.screen.is_some() {
-            self.window.output_due
-        } else {
-            None
-        }
+        self.window.output_due.filter(|_| self.screen.is_some())
     }
 
     /// Whether the output-driven deadline has come and is ready to run after
     /// a timeout while the inbox is idle.
     pub(super) fn window_output_is_due(&self) -> bool {
-        self.window.enabled
-            && self.screen.is_some()
-            && self
-                .window
-                .output_due
-                .is_some_and(|deadline| Instant::now() >= deadline)
+        self.window_output_deadline()
+            .is_some_and(|deadline| Instant::now() >= deadline)
     }
 
     /// Records actual policy progress: an action changed window facts, so
     /// targeted NoJob skips may be retried once on the next bounded turn.
     fn window_progress(&mut self) {
-        if self.window.enabled {
-            self.window.dirty = true;
-            self.window.no_job.clear();
-        }
+        self.window.dirty = true;
+        self.window.no_job.clear();
     }
 
     /// Posts one non-blocking continuation to the end of this Feeder's inbox.
     /// At most one continuation is outstanding; input and Stop already in the
     /// inbox stay ahead of it.
     fn schedule_window_continue(&mut self) {
-        if !self.window.enabled
-            || self.window.scheduled
-            || self.closing.load(Ordering::Relaxed)
-        {
+        if self.window.scheduled || self.closing.load(Ordering::Relaxed) {
             return;
         }
         if self.inbox.send(Inbound::WindowContinue).is_ok() {
@@ -255,9 +218,6 @@ impl Feeder {
     /// a frame/width-deferred decision once, and post at most one continuation
     /// behind queued input and Stop.
     pub(super) fn window_after_event(&mut self) {
-        if !self.window.enabled {
-            return;
-        }
         if self.screen.is_none() {
             self.window.output_due = None;
             self.step_overload(overload::Event::Within);
@@ -427,7 +387,7 @@ impl Feeder {
     /// Exact facts are gathered only here, after material facts changed or a
     /// budget wake arrived; one decision is carried out per turn.
     pub(super) fn settle_window(&mut self, queue: &mut VecDeque<Step>) {
-        if !self.window.enabled || !self.window.dirty {
+        if !self.window.dirty {
             return;
         }
         if self.window.geometry.is_some() || self.screen.is_none() {
@@ -469,7 +429,7 @@ impl Feeder {
         let write_unavailable = !self.packer.history_ready()
             || matches!(
                 self.spilling.phase(),
-                Phase::WaitingReady { .. } | Phase::Paused { .. } | Phase::Closed
+                Phase::WaitingReady | Phase::Paused { .. } | Phase::Closed
             );
         if write_unavailable && raw.write == WindowWriteState::Ready {
             raw.write = WindowWriteState::Unavailable;
@@ -628,17 +588,14 @@ impl Feeder {
 
     /// A write-budget wake resumes only the waiting window request after a
     /// fresh decision. A late wake without a waiting request is ignored.
-    pub(super) fn window_write_wake(&mut self) -> bool {
-        if !self.window.enabled
-            || !self.spilling.is_window()
-            || !matches!(self.spilling.phase(), Phase::WaitingBudget { .. })
+    pub(super) fn window_write_wake(&mut self) {
+        if !matches!(self.spilling.phase(), Phase::WaitingBudget { .. })
             || !self.packer.is_waiting(self.sender, Kind::Write)
         {
-            return false;
+            return;
         }
         self.window.wake = true;
         self.window.dirty = true;
         self.window.output_due = None;
-        true
     }
 }

@@ -212,7 +212,10 @@ and a newer Find or the search's end drops it meanwhile. Then, on the feeder's t
 
 The app (`src-tauri/src/terminal_core`) builds the window's terminals at
 the page's first claim, in the page's theme, each screen keeping
-`HISTORY_ROWS` (100 000) rows of history, and links them to the rest:
+`HISTORY_ROWS` (100 000) rows of history, and links them to the rest. The
+newest 5 000 rows of a history stay in memory; older lines are written to the
+run's history directory and read back when a view, a search or a copy needs
+them:
 
 - **A Pane session's output** is read into its terminal: the app's
   terminals are the PTY feature's screens. The terminal writes its program

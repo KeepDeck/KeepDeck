@@ -36,20 +36,6 @@ impl Feeder {
         reserve.session == self.sender.session.0 && reserve.generation == self.sender.generation
     }
 
-    /// Translates one explicit policy depth fact (and the current readiness
-    /// fact) into the domain machine and executes its effects. With the
-    /// window policy enabled, the same internal message only marks a depth
-    /// event for coalesced policy evaluation; the Pane chooses its own
-    /// boundary.
-    pub(super) fn spill_request(&mut self, keep: usize) -> Flow {
-        if self.window_policy_enabled() {
-            self.window_facts_changed();
-            return Flow::On;
-        }
-        let ready = self.packer.history_ready();
-        self.spill_event(Event::DepthChanged { keep, ready })
-    }
-
     /// A new run-path readiness fact arrived. A stale Ready after the path
     /// was not actually ready changes nothing.
     pub(super) fn spill_ready(&mut self) -> Flow {
@@ -61,20 +47,9 @@ impl Feeder {
         Flow::On
     }
 
-    /// A write-budget wake resumes the one waiting boundary. The guard is the
-    /// budget's own fact that a write request is still waiting; late wakes
-    /// never create another reservation.
-    pub(super) fn spill_wake(&mut self) -> Flow {
-        if !self.packer.is_waiting(self.sender, Kind::Write) {
-            return Flow::On;
-        }
-        self.spill_event(Event::BudgetWake)
-    }
-
     /// Feeds one fact directly to the pure state machine.
-    pub(super) fn spill_event(&mut self, event: Event) -> Flow {
+    pub(super) fn spill_event(&mut self, event: Event) {
         self.apply_spill_outcome(event, Settlement::default());
-        Flow::On
     }
 
     /// Applies the owner window policy's exact target choice (`Some`) or
@@ -108,18 +83,7 @@ impl Feeder {
             }
             for effect in effects {
                 match effect {
-                    Effect::Take { attempt, keep } => {
-                        drop(settlement.reservation.take());
-                        drop(settlement.receipt.take());
-                        drop(settlement.refusal.take());
-                        drop(settlement.job.take());
-                        if let Some((next, next_settlement)) =
-                            self.issue_spill_attempt(attempt, keep, None)
-                        {
-                            pending.push_back((next, next_settlement));
-                        }
-                    }
-                    Effect::TakeTarget {
+                    Effect::Take {
                         attempt,
                         keep,
                         target,
@@ -129,7 +93,7 @@ impl Feeder {
                         drop(settlement.refusal.take());
                         drop(settlement.job.take());
                         if let Some((next, next_settlement)) =
-                            self.issue_spill_attempt(attempt, keep, Some(target))
+                            self.issue_spill_attempt(attempt, keep, target)
                         {
                             pending.push_back((next, next_settlement));
                         }
@@ -183,21 +147,20 @@ impl Feeder {
         }
     }
 
-    /// Executes one `Take` decision. The target Reserve carries the feeder's
-    /// exact session/generation and the attempt id minted by the machine.
-    /// A synchronous result is returned as the next event for the executor's
-    /// loop; an issued job or a closed submit completes asynchronously.
+    /// Executes one `Take` decision for the body `target`. The Reserve carries
+    /// the feeder's exact session/generation and the attempt id minted by the
+    /// machine. A synchronous result is returned as the next event for the
+    /// executor's loop; an issued job or a closed submit completes
+    /// asynchronously.
     fn issue_spill_attempt(
         &mut self,
         attempt: AttemptId,
         keep: usize,
-        target: Option<u64>,
+        target: u64,
     ) -> Option<(Event, Settlement)> {
         if self.screen.is_none() {
-            if let Some(made) = target {
-                self.window.clear_write_wait();
-                self.window.no_job(made);
-            }
+            self.window.clear_write_wait();
+            self.window.no_job(target);
             return Some((Event::NoJob { attempt }, Settlement::default()));
         }
         let reserve = Reserve {
@@ -205,51 +168,33 @@ impl Feeder {
             generation: self.sender.generation,
             id: attempt.0,
         };
-        let tail = target.and_then(|_| self.window.current_tail());
-        let old_estimate = target.and_then(|made| {
-            self.window
-                .wait_estimate_for(made, keep, tail)
-        });
+        let tail = self.window.current_tail();
+        let old_estimate = self.window.wait_estimate_for(target, keep, tail);
         let mut estimate_seen = None;
         let outcome = {
             let screen = self.screen.as_mut().expect("screen checked above");
             let packer = &*self.packer;
             let sender = self.sender;
-            match target {
-                Some(made) => screen.take_spill_job_for_with(
-                    reserve,
-                    made,
-                    keep,
-                    |estimate| {
-                        estimate_seen = Some(estimate);
-                        if old_estimate.is_some_and(|old| old != estimate) {
-                            packer.withdraw(sender, Kind::Write);
-                        }
-                        packer.reserve(sender, Kind::Write, estimate, WaitPriority::Background)
-                    },
-                ),
-                None => screen.take_spill_job_with(reserve, keep, |estimate| {
-                    estimate_seen = Some(estimate);
-                    packer.reserve(sender, Kind::Write, estimate, WaitPriority::Background)
-                }),
-            }
+            screen.take_spill_job_for_with(reserve, target, keep, |estimate| {
+                estimate_seen = Some(estimate);
+                if old_estimate.is_some_and(|old| old != estimate) {
+                    packer.withdraw(sender, Kind::Write);
+                }
+                packer.reserve(sender, Kind::Write, estimate, WaitPriority::Background)
+            })
         };
         match outcome {
             SpillOutcome::NoJob => {
-                if let Some(made) = target {
-                    self.window.clear_write_wait();
-                    self.window.no_job(made);
-                }
+                self.window.clear_write_wait();
+                self.window.no_job(target);
                 Some((Event::NoJob { attempt }, Settlement::default()))
             }
             SpillOutcome::Waiting => {
-                if let Some(made) = target {
-                    match estimate_seen {
-                        Some(estimate) => {
-                            self.window.remember_wait(made, keep, tail, estimate);
-                        }
-                        None => self.window.clear_write_wait(),
+                match estimate_seen {
+                    Some(estimate) => {
+                        self.window.remember_wait(target, keep, tail, estimate);
                     }
+                    None => self.window.clear_write_wait(),
                 }
                 Some((
                     Event::BudgetWaiting { attempt },
@@ -257,9 +202,7 @@ impl Feeder {
                 ))
             }
             SpillOutcome::Issued { job, token } => {
-                if target.is_some() {
-                    self.window.clear_write_wait();
-                }
+                self.window.clear_write_wait();
                 let (written, freed) = (self.inbox.clone(), self.inbox.clone());
                 let sent = self.packer.write_spill(
                     job,
@@ -278,12 +221,8 @@ impl Feeder {
                 }
             }
             SpillOutcome::Refused(refusal) => {
-                if target.is_some() {
-                    self.window.clear_write_wait();
-                    if self.packer.is_waiting(self.sender, Kind::Write) {
-                        self.packer.withdraw(self.sender, Kind::Write);
-                    }
-                }
+                self.window.clear_write_wait();
+                self.withdraw_spill_wait();
                 let settlement = Settlement {
                     reserve: Some(reserve),
                     receipt: None,
@@ -355,12 +294,10 @@ impl Feeder {
             SpillWriteOutcome::Failed(error) => Event::Failed {
                 attempt,
                 failure: io_failure(&error),
-                ready: self.packer.history_ready(),
             },
             SpillWriteOutcome::Panicked => Event::Failed {
                 attempt,
                 failure: WriteFailure::Stopped(Stop::Failed),
-                ready: self.packer.history_ready(),
             },
         };
         self.apply_spill_outcome(event, settlement);
@@ -486,11 +423,6 @@ fn removal_outcome(outcome: &Result<Removal, Error>) -> RemovalOutcome {
 fn io_failure(error: &WriteError) -> WriteFailure {
     match error {
         WriteError::Closed => WriteFailure::Closed,
-        WriteError::Refused(Error::Io(error))
-            if error.kind() == io::ErrorKind::NotConnected =>
-        {
-            WriteFailure::NotOpen
-        }
         WriteError::Quota { missing } => {
             WriteFailure::Stopped(Stop::Quota { missing: *missing })
         }
