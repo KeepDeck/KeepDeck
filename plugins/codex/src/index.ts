@@ -5,6 +5,7 @@
  * through the bridge. The `-c` flags are GLOBAL and must precede the
  * `resume` subcommand.
  */
+import protocol from "./protocol.json";
 import {
   launchPlans,
   yoloSwitch,
@@ -98,7 +99,7 @@ async function hookArgs(resources: PluginResources): Promise<string[]> {
         ]
       : []),
     ...(status
-      ? ["SessionStart", "UserPromptSubmit", "PreModelRequest", "Stop", "PermissionRequest", "PostToolUse", "Interrupt", "PostCompact"].map(
+      ? Object.keys(protocol.statusHooks).map(
           (event) => ({
             event,
             // Mail rides `additionalContext`, and past ~2500 tokens codex
@@ -106,7 +107,7 @@ async function hookArgs(resources: PluginResources): Promise<string[]> {
             // file. 0 keeps a long message whole on every event that can
             // carry context (trust.ts keeps the field only there); `Stop`
             // ignores it, verified live.
-            additionalContextLimit: 0,
+            additionalContextLimit: protocol.contextLimit,
             // `--ask` makes the reporter WAIT for the deck and print its
             // answer. Stop blocks and continues; UserPromptSubmit spills
             // extra context into the turn just opened; PostToolUse does the

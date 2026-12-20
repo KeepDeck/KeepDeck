@@ -1,3 +1,4 @@
+import protocol from "./protocol.json";
 import type { AgentHooks, SpawnPlanInput } from "@keepdeck/plugin-api";
 import manifest from "../manifest.json";
 import { releasedSince } from "./version";
@@ -24,8 +25,8 @@ export const CODEX_SERVICE = {
 
 function clientSettings(input: SpawnPlanInput) {
   if (!input.serviceOperation) throw new Error("Missing Codex service operation.");
-  if (releasedSince(input.cliVersion, [0, 177, 0]) === false) {
-    throw new Error("Shared Codex requires CLI 0.177.0 or later.");
+  if (releasedSince(input.cliVersion, protocol.minimumVersion) === false) {
+    throw new Error(`Shared Codex requires CLI ${protocol.minimumVersion.join(".")} or later.`);
   }
   const library: string[] = [];
   let socket: string | undefined;

@@ -29,8 +29,10 @@ fn server_version(initialized: &Value) -> Result<Version, String> {
         .and_then(|s| s.rsplit_once('/'))
         .and_then(|(_, version)| Version::parse(version).ok())
         .ok_or("Cannot determine the Codex app-server version")?;
-    if version < Version::new(0, 177, 0) {
-        return Err("Shared Codex requires CLI 0.177.0 or later.".into());
+    let [major, minor, patch] = config::protocol().minimum_version;
+    let minimum = Version::new(major, minor, patch);
+    if version < minimum {
+        return Err(format!("Shared Codex requires CLI {minimum} or later."));
     }
     Ok(version)
 }

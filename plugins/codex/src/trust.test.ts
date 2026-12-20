@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import protocol from "./protocol.json";
 import { createHash } from "node:crypto";
 import {
   cliArgs,
@@ -16,6 +17,14 @@ const fingerprint = (identity: unknown) =>
 const sessionStart = (command: string) => ({ event: "SessionStart", command });
 
 describe("codex trust fingerprint (TS port of the host's Rust module)", () => {
+  it("defines one status handler for every mail channel and a normalized key for every handler", () => {
+    expect(protocol.statusHooks.SessionStart).toBe("session_start");
+    for (const { event } of protocol.mailChannels) expect(Object.keys(protocol.statusHooks)).toContain(event);
+    for (const [event, key] of Object.entries(protocol.statusHooks)) {
+      expect(key.split("_").map((part) => part[0].toUpperCase() + part.slice(1)).join("")).toBe(event);
+    }
+  });
+
   /** The worked example verified against codex-rs 0.142.5 (its own
    * hooks_list test suite reimplements the same chain) — if this hash ever
    * drifts, codex changed its fingerprint and the port must be re-checked.

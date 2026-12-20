@@ -1,0 +1,23 @@
+{
+  "minimumVersion": [0, 177, 0],
+  "statusHooks": {
+    "SessionStart": "session_start",
+    "UserPromptSubmit": "user_prompt_submit",
+    "PreModelRequest": "pre_model_request",
+    "Stop": "stop",
+    "PermissionRequest": "permission_request",
+    "PostToolUse": "post_tool_use",
+    "Interrupt": "interrupt",
+    "PostCompact": "post_compact"
+  },
+  "mailChannels": [
+    { "event": "SessionStart", "atTurnEnd": false, "outsideTurn": true },
+    { "event": "UserPromptSubmit", "atTurnEnd": false },
+    { "event": "PostToolUse", "atTurnEnd": false },
+    { "event": "Stop", "atTurnEnd": true }
+  ],
+  "contextEvents": ["PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit", "SubagentStart"],
+  "contextLimit": 0,
+  "defaultTimeout": 600,
+  "timeouts": { "Interrupt": 1, "SessionEnd": 1 }
+}

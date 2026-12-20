@@ -2,9 +2,34 @@
 //! credential. Reporters read their separate credential from the private
 //! pane directory, never from arguments or the server environment.
 use super::{Grant, Settings, SpawnSpec};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path, sync::LazyLock};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Protocol {
+    pub minimum_version: [u64; 3],
+    status_hooks: BTreeMap<String, String>,
+    mail_channels: Vec<Channel>,
+    context_events: Vec<String>,
+    context_limit: u64,
+    default_timeout: u64,
+    timeouts: BTreeMap<String, u64>,
+}
+
+#[derive(Deserialize)]
+struct Channel {
+    event: String,
+}
+
+pub(super) fn protocol() -> &'static Protocol {
+    static SPEC: LazyLock<Protocol> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../src/protocol.json")).expect("bundled Codex protocol")
+    });
+    &SPEC
+}
 
 pub(super) fn configure(
     spec: &SpawnSpec,
@@ -70,30 +95,26 @@ fn arm_hooks(config: &mut Value, profile: &Path) {
     // Match the direct client's rules (trust.ts). The fingerprint hashes
     // normalized defaults, even when omitted from the declared command.
     let mut trust = json!({});
-    for (event, key, script, ask) in [
-        ("SessionStart", "session_start", "session", false),
-        ("SessionStart", "session_start", "status", true),
-        ("UserPromptSubmit", "user_prompt_submit", "status", true),
-        ("PreModelRequest", "pre_model_request", "status", false),
-        ("Stop", "stop", "status", true),
-        ("PermissionRequest", "permission_request", "status", false),
-        ("PostToolUse", "post_tool_use", "status", true),
-        ("Interrupt", "interrupt", "status", false),
-        ("PostCompact", "post_compact", "status", false),
-    ] {
+    let spec = protocol();
+    let identity = std::iter::once(("SessionStart", "session"));
+    let status = spec
+        .status_hooks
+        .keys()
+        .map(|event| (event.as_str(), "status"));
+    for (event, script) in identity.chain(status) {
+        let key = &spec.status_hooks[event];
+        let ask = script == "status" && spec.mail_channels.iter().any(|ch| ch.event == event);
         let dir = profile.display();
         let ask = if ask { " --ask" } else { "" };
         let command =
             format!("KEEPDECK_BRIDGE=$(cat '{dir}/hook') exec /bin/sh '{dir}/{script}' codex{ask}");
         let mut hook = json!({"command":command,"type":"command"});
-        if script == "status"
-            && matches!(event, "SessionStart" | "UserPromptSubmit" | "PostToolUse")
-        {
-            hook["additionalContextLimit"] = json!(0);
+        if script == "status" && spec.context_events.iter().any(|name| name == event) {
+            hook["additionalContextLimit"] = json!(spec.context_limit);
         }
         let mut normalized = hook.clone();
         normalized["async"] = json!(false);
-        normalized["timeout"] = json!(if event == "Interrupt" { 1 } else { 600 });
+        normalized["timeout"] = json!(spec.timeouts.get(event).unwrap_or(&spec.default_timeout));
         let mut fingerprint = json!({"event_name":key,"hooks":[normalized]});
         fingerprint.sort_all_objects();
         let hash = format!(

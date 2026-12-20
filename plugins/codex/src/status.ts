@@ -1,3 +1,4 @@
+import protocol from "./protocol.json";
 import {
   actorFromFields,
   asNonEmptyString,
@@ -135,12 +136,7 @@ function renderLegacyCodexMail(
  * `SessionStart` fires before any turn — a session starting or resumed — so
  * it takes standing context, and leaves work to the turn that acts on it.
  */
-export const CODEX_MAIL_CHANNELS: readonly MailChannel[] = [
-  { event: "SessionStart", atTurnEnd: false, outsideTurn: true },
-  { event: "UserPromptSubmit", atTurnEnd: false },
-  { event: "PostToolUse", atTurnEnd: false },
-  { event: "Stop", atTurnEnd: true },
-];
+export const CODEX_MAIL_CHANNELS: readonly MailChannel[] = protocol.mailChannels;
 
 /**
  * Whose report this is. A subagent's hook carries `agent_id` and
