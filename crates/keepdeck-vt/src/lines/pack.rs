@@ -1,7 +1,9 @@
 //! Packing the history: a closed block's body compressed with LZ4 (the block
 //! format, its length first), on whatever thread the caller runs `pack` on,
 //! and the small cache of unpacked bodies that scrolling, search and copy
-//! read packed blocks through.
+//! read packed blocks through. A body read from disk is kept there with its
+//! verified shapes: it can be read for as long as it stays, whichever record
+//! is read after it.
 //!
 //! A body never changes once its block closes, and a block's serial (`made`)
 //! is never given to another, so a result that comes back late is right for
@@ -107,10 +109,19 @@ const CACHED: usize = 4;
 /// How many bodyless geometry entries the cache keeps.
 const GEOMETRY_CACHED: usize = 4;
 
-/// One verified geometry entry kept without a body, byte- or row-cached by
-/// its block serial and ordered by last use. A freshly installed entry is
-/// protected from LRU eviction until its first `shapes` hit or until the
-/// entry leaves the cache.
+/// One body the cache keeps for its block.
+struct Body {
+    made: u64,
+    bytes: Box<[u8]>,
+    /// Its verified shapes, when it was read from disk; a body unpacked from
+    /// memory has none here.
+    shapes: Option<Box<[Shape]>>,
+}
+
+/// One verified geometry entry kept without a body, by its block serial and
+/// ordered by last use. A freshly installed entry is protected from LRU
+/// eviction until its first `shapes` hit or until the entry leaves the
+/// cache: only another fresh one takes its place.
 struct GeometryEntry {
     made: u64,
     shapes: Box<[Shape]>,
@@ -118,16 +129,14 @@ struct GeometryEntry {
     fresh: Cell<bool>,
 }
 
-/// The unpacked bodies of the packed blocks read last, by their blocks'
-/// serials, the least recently used first.
-struct Protected {
-    made: u64,
-    shapes: Box<[Shape]>,
-}
-
+/// The unpacked bodies of the blocks read last, by their blocks' serials,
+/// and the shapes read without one.
 pub(super) struct Cache {
-    bodies: Vec<(u64, Box<[u8]>)>,
-    protected: Option<Protected>,
+    /// The least recently used first.
+    bodies: Vec<Body>,
+    /// The block whose body came from disk last: its body, always here with
+    /// its shapes, does not leave for another.
+    protected: Option<u64>,
     geometry: Vec<GeometryEntry>,
     clock: Cell<u64>,
 }
@@ -145,25 +154,30 @@ impl Default for Cache {
 
 impl Cache {
     fn position(&self, made: u64) -> Option<usize> {
-        self.bodies.iter().position(|(at, _)| *at == made)
+        self.bodies.iter().position(|body| body.made == made)
     }
 
     /// The installed body for block `made`, or `None` on a miss.
     pub(super) fn get(&self, made: u64) -> Option<&[u8]> {
-        self.position(made).map(|at| &*self.bodies[at].1)
+        self.position(made).map(|at| &*self.bodies[at].bytes)
     }
 
+    /// Makes room for one body: the least recently used unprotected one
+    /// leaves past four, its shapes staying as long as no fresh ones have to
+    /// leave for them.
     fn evict_unprotected(&mut self) {
         if self.bodies.len() < CACHED {
             return;
         }
-        let protected = self.protected.as_ref().map(|protected| protected.made);
         let at = self
             .bodies
             .iter()
-            .position(|(made, _)| protected != Some(*made))
+            .position(|body| self.protected != Some(body.made))
             .expect("one of four bodies is unprotected");
-        self.bodies.remove(at);
+        let Body { made, shapes, .. } = self.bodies.remove(at);
+        if let Some(shapes) = shapes {
+            self.insert_geometry(made, shapes, false);
+        }
     }
 
     /// Block `made`'s bytes for a read that cannot fill the cache: a packed
@@ -201,16 +215,21 @@ impl Cache {
         if !self.touch(made) {
             self.admit(made, unpack(bytes));
         }
-        let (_, bytes) = self.bodies.last().expect("the body just cached");
-        Unpacked::Bytes(bytes)
+        let body = self.bodies.last().expect("the body just cached");
+        Unpacked::Bytes(&body.bytes)
     }
 
     /// Keeps an ordinary body for block `made` without unpacking or copying;
-    /// the least recently used unprotected body leaves past four.
-    pub(super) fn admit(&mut self, made: u64, body: Box<[u8]>) {
-        self.bodies.retain(|(at, _)| *at != made);
+    /// the least recently used unprotected body leaves past four. Shapes
+    /// cached with a body of the block stay with it.
+    pub(super) fn admit(&mut self, made: u64, bytes: Box<[u8]>) {
+        let had = self.position(made).map(|at| self.bodies.remove(at));
         self.evict_unprotected();
-        self.bodies.push((made, body));
+        self.bodies.push(Body {
+            made,
+            bytes,
+            shapes: had.and_then(|body| body.shapes),
+        });
     }
 
     fn tick(&self) -> u64 {
@@ -223,16 +242,22 @@ impl Cache {
         self.geometry.retain(|entry| entry.made != made);
     }
 
+    /// Keeps `shapes` without a body, the least recently used entry leaving
+    /// past four, a fresh one last. Those not `fresh` are dropped when only
+    /// fresh ones could leave for them.
     fn insert_geometry(&mut self, made: u64, shapes: Box<[Shape]>, fresh: bool) {
         self.remove_geometry(made);
         while self.geometry.len() >= GEOMETRY_CACHED {
-            let victim = self
+            let (victim, awaited) = self
                 .geometry
                 .iter()
                 .enumerate()
                 .min_by_key(|(_, entry)| (entry.fresh.get(), entry.used.get()))
-                .map(|(at, _)| at)
+                .map(|(at, entry)| (at, entry.fresh.get()))
                 .expect("a full geometry cache has an eviction victim");
+            if awaited && !fresh {
+                return;
+            }
             self.geometry.remove(victim);
         }
         let used = self.tick();
@@ -244,13 +269,16 @@ impl Cache {
         });
     }
 
-    /// Verified shapes for block `made`, from the protected body-shape pair
-    /// when it is that record or from the bounded geometry cache.
+    /// The shapes kept with block `made`'s body.
+    fn body_shapes(&self, made: u64) -> Option<&[Shape]> {
+        self.bodies[self.position(made)?].shapes.as_deref()
+    }
+
+    /// Verified shapes for block `made`, from its body when they came with
+    /// it or from the bounded geometry cache.
     pub(super) fn shapes(&self, made: u64) -> Option<&[Shape]> {
-        if let Some(protected) = &self.protected {
-            if protected.made == made {
-                return Some(&protected.shapes);
-            }
+        if let Some(shapes) = self.body_shapes(made) {
+            return Some(shapes);
         }
         let entry = self.geometry.iter().find(|entry| entry.made == made)?;
         entry.fresh.set(false);
@@ -261,70 +289,56 @@ impl Cache {
     /// The same shapes without counting as a use: a fresh entry stays
     /// protected for the read that asked for it.
     pub(super) fn peek_shapes(&self, made: u64) -> Option<&[Shape]> {
-        match &self.protected {
-            Some(protected) if protected.made == made => Some(&protected.shapes),
-            _ => self
-                .geometry
+        self.body_shapes(made).or_else(|| {
+            self.geometry
                 .iter()
                 .find(|entry| entry.made == made)
-                .map(|entry| entry.shapes.as_ref()),
-        }
+                .map(|entry| entry.shapes.as_ref())
+        })
     }
 
     /// Keeps verified geometry shapes for block `made` without touching any
-    /// cached body or the protected body-shape pair. A replacement clears
-    /// the old entry's freshness before the new entry is protected.
+    /// cached body; a body that has its shapes needs no others. A replacement
+    /// clears the old entry's freshness before the new entry is protected.
     pub(super) fn keep_shapes(&mut self, made: u64, shapes: Box<[Shape]>) {
         self.remove_geometry(made);
-        if self
-            .protected
-            .as_ref()
-            .is_some_and(|protected| protected.made == made)
-        {
+        if self.body_shapes(made).is_some() {
             return;
         }
         self.insert_geometry(made, shapes, true);
     }
 
-    /// The protected body and its shapes for `made`, only together while
-    /// `made` is still the protected key and its body is cached.
+    /// The cached body for `made` and its shapes, only together: none for a
+    /// body unpacked from memory.
     pub(super) fn resident(&self, made: u64) -> Option<(&[u8], &[Shape])> {
-        let protected = self.protected.as_ref()?;
-        if protected.made != made {
-            return None;
-        }
-        let bytes = self.get(made)?;
-        Some((bytes, &protected.shapes))
+        let body = &self.bodies[self.position(made)?];
+        Some((&body.bytes, body.shapes.as_deref()?))
     }
 
-    /// Keeps one verified body and its shapes for block `made`, moving the
-    /// previously protected record's shapes into the bounded geometry cache
-    /// when the protected record changes, without unpacking or copying the
-    /// body; all bodies share the four-body limit and the least recently
-    /// used unprotected leaves.
-    pub(super) fn protect(&mut self, made: u64, body: Box<[u8]>, shapes: Box<[Shape]>) {
-        self.bodies.retain(|(at, _)| *at != made);
-        let previous = self.protected.take();
-        self.remove_geometry(made);
-        if let Some(previous) = previous {
-            if previous.made != made {
-                self.insert_geometry(previous.made, previous.shapes, true);
-            }
+    /// Keeps one verified body and its shapes for block `made`, without
+    /// unpacking or copying the body, and protects it in place of the one
+    /// before. That one becomes the most recently used of the others, as a
+    /// frame may still be reading it; all bodies share the four-body limit
+    /// and the least recently used unprotected leaves.
+    pub(super) fn protect(&mut self, made: u64, bytes: Box<[u8]>, shapes: Box<[Shape]>) {
+        self.forget(made);
+        if let Some(previous) = self.protected.replace(made) {
+            self.touch(previous);
         }
-        self.protected = Some(Protected { made, shapes });
         self.evict_unprotected();
-        self.bodies.push((made, body));
+        self.bodies.push(Body {
+            made,
+            bytes,
+            shapes: Some(shapes),
+        });
     }
 
-    /// Block `made` left the store: its body and protected pair leave the cache.
+    /// Block `made` left the store: its body, its shapes and their
+    /// protection leave the cache.
     pub(super) fn forget(&mut self, made: u64) {
-        self.bodies.retain(|(at, _)| *at != made);
+        self.bodies.retain(|body| body.made != made);
         self.remove_geometry(made);
-        if self
-            .protected
-            .as_ref()
-            .is_some_and(|protected| protected.made == made)
-        {
+        if self.protected == Some(made) {
             self.protected = None;
         }
     }

@@ -42,7 +42,7 @@ fn one_protected_body_survives_four_other_packed_reads() {
     assert_eq!(got, b"verified response");
     assert_eq!(cache.bodies.len(), CACHED, "the shared limit is kept");
     assert_eq!(
-        cache.bodies.iter().filter(|(made, _)| *made == 42).count(),
+        cache.bodies.iter().filter(|body| body.made == 42).count(),
         1
     );
     assert!(cache.get(0).is_none(), "the oldest unprotected body left");
@@ -75,7 +75,7 @@ fn a_new_protected_body_replaces_the_previous_protection() {
     let second = b"second verified".to_vec().into_boxed_slice();
     let second_at = second.as_ptr();
     cache.protect(5, second, shapes());
-    assert_eq!(cache.protected.as_ref().map(|pair| pair.made), Some(5));
+    assert_eq!(cache.protected, Some(5));
     assert!(
         cache.get(1).is_none(),
         "the previous protected body is now ordinary and oldest"
@@ -105,7 +105,7 @@ fn the_same_made_has_no_duplicate_and_forget_clears_its_protection() {
     assert_eq!(cache.bodies.len(), 1, "no duplicate for the same made");
     assert_eq!(cache.get(7).map(|body| body.as_ptr()), Some(second_at));
     assert_eq!(cache.get(7), Some(&b"second body"[..]));
-    assert_eq!(cache.protected.as_ref().map(|pair| pair.made), Some(7));
+    assert_eq!(cache.protected, Some(7));
 
     cache.forget(7);
     assert!(cache.get(7).is_none(), "forget removes the body");
@@ -114,7 +114,7 @@ fn the_same_made_has_no_duplicate_and_forget_clears_its_protection() {
     let other = b"other body".to_vec().into_boxed_slice();
     cache.protect(8, other, shapes());
     cache.forget(7);
-    assert_eq!(cache.protected.as_ref().map(|pair| pair.made), Some(8));
+    assert_eq!(cache.protected, Some(8));
     assert!(cache.get(8).is_some());
 }
 
