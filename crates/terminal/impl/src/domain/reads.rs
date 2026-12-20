@@ -10,6 +10,13 @@
 //! equal groups the oldest waiting need goes first. Cancelling one source
 //! leaves the other sources' needs untouched.
 //!
+//! A read ahead ([`Source::Ahead`]) gives way to everything else. A group
+//! only such needs ask for comes after all the others, whatever their
+//! priority, and an attempt only they cover is cancelled while it is still
+//! queued, once another source needs what it does not bring: they go on
+//! waiting for a later attempt. A record both ask for is read once, in the
+//! other source's turn.
+//!
 //! Selection ([`Reads::choice`]) is pure and revisable: while the caller
 //! waits for admission outside this machine, changing needs are simply
 //! reflected in the next choice; no issuance loop runs. [`Event::Issue`] is
@@ -62,6 +69,17 @@ pub enum Source {
     /// a press asked for, [`Priority::Visible`], or else the link there,
     /// [`Priority::Background`].
     Text(ViewId),
+    /// The record this view comes to next if it scrolls on, which nothing
+    /// shown waits for: [`Priority::Background`], and after every other
+    /// source's.
+    Ahead(ViewId),
+}
+
+impl Source {
+    /// Whether what is shown, or the person, waits for its read.
+    fn awaited(self) -> bool {
+        !matches!(self, Source::Ahead(_))
+    }
 }
 
 /// One source's current request identity. A newer request replaces an older
@@ -235,6 +253,21 @@ impl StoredNeed {
     fn key(self) -> (u64, u64, u64) {
         (self.reserve.session, self.reserve.generation, self.reserve.id)
     }
+
+    fn turn(self) -> Turn {
+        Turn {
+            ahead: !self.source.awaited(),
+            order: self.order,
+        }
+    }
+}
+
+/// When a need came, the awaited ones before those only read ahead. A
+/// group's is its first need's: a read ahead lends it no earlier one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Turn {
+    ahead: bool,
+    order: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,7 +275,7 @@ struct Group {
     reserve: Reserve,
     kind: ReadKind,
     priority: Priority,
-    order: u64,
+    turn: Turn,
 }
 
 /// One terminal's read needs and its at most one issued attempt.
@@ -274,7 +307,7 @@ impl Reads {
                 reserve: need.reserve,
                 kind: need.kind,
                 priority: need.priority,
-                order: need.order,
+                turn: need.turn(),
             });
             if need.kind == ReadKind::Full {
                 group.kind = ReadKind::Full;
@@ -282,16 +315,16 @@ impl Reads {
             if need.priority > group.priority {
                 group.priority = need.priority;
             }
-            if need.order < group.order {
-                group.order = need.order;
-            }
+            group.turn = group.turn.min(need.turn());
         }
         groups
             .into_values()
             .min_by(|a, b| {
-                b.priority
-                    .cmp(&a.priority)
-                    .then(a.order.cmp(&b.order))
+                a.turn
+                    .ahead
+                    .cmp(&b.turn.ahead)
+                    .then(b.priority.cmp(&a.priority))
+                    .then(a.turn.order.cmp(&b.turn.order))
                     .then_with(|| key(a.reserve).cmp(&key(b.reserve)))
             })
             .map(|group| Choice {
@@ -469,9 +502,10 @@ impl Reads {
         }
     }
 
-    /// A queued attempt that lost its last covered need is canceled once
-    /// and remains issued until a matching finish. A started attempt loses
-    /// interest without a queue cancel and keeps running.
+    /// A queued attempt that lost its last covered need, or only reads ahead
+    /// while an awaited need waits for another, is canceled once and remains
+    /// issued until a matching finish. A started attempt loses interest
+    /// without a queue cancel and keeps running.
     fn settle(&mut self, effects: &mut Vec<Effect>) {
         let Some(attempt) = self.attempt else {
             return;
@@ -479,10 +513,15 @@ impl Reads {
         if attempt.started || attempt.cancel_requested {
             return;
         }
+        let covers = |need: &StoredNeed| attempt.covers(need.reserve, need.kind);
+        let gives_way = self
+            .needs
+            .values()
+            .any(|need| need.source.awaited() && !covers(need));
         if self
             .needs
             .values()
-            .any(|need| attempt.covers(need.reserve, need.kind))
+            .any(|need| covers(need) && (need.source.awaited() || !gives_way))
         {
             return;
         }

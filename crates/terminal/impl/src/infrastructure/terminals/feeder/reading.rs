@@ -215,6 +215,9 @@ impl Feeder {
                     };
                     deliveries.push_back(Step::Views(event));
                 }
+                // No frame waits for it: one that did has its own need for
+                // the record, and is answered by that.
+                Source::Ahead(_) => {}
             },
         }
     }
