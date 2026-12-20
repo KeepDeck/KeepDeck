@@ -14,8 +14,7 @@
 //! any fragment touches the protected tail, the whole body is protected and
 //! accounted separately. A retained, reference-less or temporarily
 //! non-executable body is never offered for Write/Release repeatedly; a
-//! trim counts only bodies whose complete reference coverage is trimmable,
-//! so units keep their bytes counted but still let trimming free memory.
+//! trim counts only bodies whose complete reference coverage is trimmable.
 //!
 //! One write body actually accepted into work may be temporarily above the
 //! waiting allowance. Its bytes remain accounted until released; while busy
@@ -81,14 +80,12 @@ pub struct Body {
     /// is gone.
     pub retained: bool,
     /// Whether the owner can execute the state-appropriate Write or Release
-    /// on this body now. Units forbid both until stepwise width recount
-    /// exists; temporary holds also clear it. A temporarily non-executable
-    /// body still counts in memory.
+    /// on this body now. Temporary holds clear it. A temporarily
+    /// non-executable body still counts in memory.
     pub executable: bool,
     /// Whether a logical trim may drop this body's complete reference
-    /// coverage and count its bytes freed now. Units forbid Write and
-    /// Release, not trimming; shows, reads, spills, clips, retention and
-    /// non-ready boundaries keep this false.
+    /// coverage and count its bytes freed now. Shows, reads, spills,
+    /// clips, retention and non-ready boundaries keep this false.
     pub trimmable: bool,
 }
 

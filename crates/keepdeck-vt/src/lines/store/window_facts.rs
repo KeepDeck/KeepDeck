@@ -63,15 +63,13 @@ pub struct WindowBody {
     /// Whether a live reference outside the fragments' own body owners keeps
     /// the body resident.
     pub retained: bool,
-    /// Whether the relevant action on the body can execute now. Any unit in
-    /// the held fragments keeps it false until stepwise width recount exists;
-    /// temporary read, window, clip, pending-frame and refused-write holds
-    /// also clear it.
+    /// Whether the relevant action on the body can execute now.
+    /// Temporary read, window, clip, pending-frame and refused-write holds
+    /// clear it.
     pub executable: bool,
     /// Whether a trim may drop this body's complete line coverage and count
-    /// its bytes freed now. Units forbid Write and Release, not trimming;
-    /// shows, reads, spills, clips, retention, non-ready boundaries and open
-    /// frames keep this false.
+    /// its bytes freed now. Shows, reads, spills, clips, retention,
+    /// non-ready boundaries and open frames keep this false.
     pub trimmable: bool,
 }
 
@@ -168,7 +166,6 @@ struct BodyBuild {
     refs: Vec<WindowLineRef>,
     own_refs: usize,
     strong: usize,
-    units: bool,
     shown: bool,
     clipped: bool,
     read_active: bool,
@@ -296,7 +293,6 @@ impl LineStore {
                         refs: Vec::new(),
                         own_refs: 0,
                         strong: 0,
-                        units: false,
                         shown: false,
                         clipped: false,
                         read_active: false,
@@ -317,7 +313,6 @@ impl LineStore {
             entry.refs.push(WindowLineRef { first, last });
             entry.own_refs += 1;
             entry.strong = entry.strong.max(Arc::strong_count(packed));
-            entry.units |= block.has_units();
             entry.shown |= holds.shown;
             entry.clipped |=
                 clipped_end(self.clip, &self.blocks, block, block.end - 1).is_some();
@@ -329,8 +324,7 @@ impl LineStore {
             .into_iter()
             .map(|build| {
                 let retained = build.strong > build.own_refs;
-                let held = build.units
-                    || build.read_active
+                let held = build.read_active
                     || build.spill_active
                     || build.shown
                     || build.clipped;
@@ -339,8 +333,7 @@ impl LineStore {
                 } else {
                     match build.state {
                         WindowBodyState::Unwritten => {
-                            !build.units
-                                && !(build.spill_active && accepted != Some(build.id))
+                            !(build.spill_active && accepted != Some(build.id))
                         }
                         WindowBodyState::TooLarge | WindowBodyState::Written => !held,
                     }
